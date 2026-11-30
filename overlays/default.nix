@@ -250,10 +250,6 @@ final: prev: let
       completion = "gen-completions --shell";
     };
     carapace-current = cliRelease {binary = "carapace";};
-    dua-current = cliRelease {
-      binary = "*/dua";
-      completion = "completions";
-    };
     uv-current = row:
       cliRelease {
         binary = "*/uv";
@@ -412,9 +408,6 @@ final: prev: let
     in {
       propagatedBuildInputs = old.propagatedBuildInputs ++ extras.woff ++ extras.unicode;
     };
-    librsvg-current = _: {
-      cargoDeps = prev.rustPlatform.importCargoLock generatedSources.design-librsvg.cargoLock."Cargo.lock";
-    };
     powershell-current = old: {
       nativeBuildInputs = old.nativeBuildInputs ++ [prev.unzip];
       postInstall = lib.concatStrings (lib.mapAttrsToList (name: module: ''
@@ -422,9 +415,6 @@ final: prev: let
           unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${module.version}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
         '')
         manifest.packages.powershell-current.modules);
-    };
-    rsync-current = old: {
-      buildInputs = old.buildInputs ++ [prev.libidn2];
     };
     jdupes-current = _: {
       patches = [];

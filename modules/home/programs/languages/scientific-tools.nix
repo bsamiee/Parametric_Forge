@@ -27,7 +27,7 @@
     fontconfig
     gdalMuparser
     libjpeg_turbo
-    librsvg-current
+    librsvg
     mupdf-current
     pangoView
     pdal

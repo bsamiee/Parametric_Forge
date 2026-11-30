@@ -83,11 +83,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-b1pdUj8Si/pzaEFSP6vpNqmkydp/znJzxTUEOlMBbqU=",
+            "sha256": "sha256-aKfhM5giSuvXtZfXuA64uL+5/UoWsqC8HkrC05BLVaI=",
             "type": "url",
-            "url": "https://awscli.amazonaws.com/AWSCLIV2-2.42.4.pkg"
+            "url": "https://awscli.amazonaws.com/AWSCLIV2-2.42.6.pkg"
         },
-        "version": "2.42.4"
+        "version": "2.42.6"
     },
     "bambu-aarch64-darwin": {
         "cargoLock": null,
@@ -113,11 +113,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-22Ci5gp0LyIq/evT0H4R3a91wsgdd32K6C2D168QquQ=",
+            "sha256": "sha256-Ni3ZPNjkIyEqn47YccuIANUeAzorZI5egtbnsoh0Sks=",
             "type": "url",
-            "url": "https://registry.npmjs.org/bambu-printer-mcp/-/bambu-printer-mcp-1.1.104.tgz"
+            "url": "https://registry.npmjs.org/bambu-printer-mcp/-/bambu-printer-mcp-1.1.105.tgz"
         },
-        "version": "1.1.104"
+        "version": "1.1.105"
     },
     "blender-asset-tracer": {
         "cargoLock": null,
@@ -232,11 +232,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-UZx753ViTM9EjyfE8ac/J9d0BgBDPKZrvF2HzLoGW1U=",
+            "sha256": "sha256-onJoI40wz6aYGcoop16bbg8GxXzYN8a58wEx7y1Oi9c=",
             "type": "tarball",
-            "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.3.2/curl-impersonate-v2.3.2.arm64-macos.tar.gz"
+            "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.3.3/curl-impersonate-v2.3.3.arm64-macos.tar.gz"
         },
-        "version": "2.3.2"
+        "version": "2.3.3"
     },
     "design-fonttools": {
         "cargoLock": null,
@@ -268,25 +268,6 @@
         },
         "version": "15.2.0"
     },
-    "design-librsvg": {
-        "cargoLock": {
-            "Cargo.lock": [
-                "sha256-JBySEGwNHwSqkgruEGn0Wv_VqpXf1awrBEUb8GVhlG8=/Cargo.lock",
-                {}
-            ]
-        },
-        "date": null,
-        "extract": null,
-        "name": "design-librsvg",
-        "passthru": null,
-        "pinned": false,
-        "src": {
-            "sha256": "sha256-JBySEGwNHwSqkgruEGn0Wv/VqpXf1awrBEUb8GVhlG8=",
-            "type": "tarball",
-            "url": "https://gitlab.gnome.org/GNOME/librsvg/-/archive/2.63.4/librsvg-2.63.4.tar.gz"
-        },
-        "version": "2.63.4"
-    },
     "design-mupdf": {
         "cargoLock": null,
         "date": null,
@@ -296,11 +277,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-3IUABkCkXZDKm3ewYfbKZ8zgxNT77PiBlke69XPu8QE=",
+            "sha256": "sha256-QFJSfFBk3BUDP4wthCZlr9QJvlIMn1KUXvcD5d7J0+o=",
             "type": "url",
-            "url": "https://mupdf.com/downloads/archive/mupdf-1.28.6-source.tar.gz"
+            "url": "https://mupdf.com/downloads/archive/mupdf-1.28.7-source.tar.gz"
         },
-        "version": "1.28.6"
+        "version": "1.28.7"
     },
     "design-pandoc-aarch64-darwin": {
         "cargoLock": null,
@@ -354,11 +335,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-qKgHwYLZrvWCEQWCnwAtmSvrjbGF3R2MWzD8airvQ+w=",
+            "sha256": "sha256-orkA7b31VVIxBZAoEtg89u5KVIVmEfoK6yeq7LLGyfQ=",
             "type": "url",
-            "url": "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/1.31.243/cli-1.31.243.jar"
+            "url": "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/1.31.246/cli-1.31.246.jar"
         },
-        "version": "1.31.243"
+        "version": "1.31.246"
     },
     "diffenator3-aarch64-darwin": {
         "cargoLock": null,
@@ -388,21 +369,6 @@
             "url": "https://github.com/digitalocean/doctl/releases/download/v2.11.0/doctl-2.11.0-darwin-arm64.tar.gz"
         },
         "version": "2.11.0"
-    },
-    "dua-aarch64-darwin": {
-        "cargoLock": null,
-        "date": null,
-        "extract": null,
-        "name": "dua-aarch64-darwin",
-        "passthru": null,
-        "pinned": false,
-        "src": {
-            "name": null,
-            "sha256": "sha256-EzYEf16joRHBBJKGGt4DIzVFom/9TK3U/T68L02xS2U=",
-            "type": "url",
-            "url": "https://github.com/Byron/dua-cli/releases/download/v3.0.3/dua-v3.0.3-aarch64-apple-darwin.tar.gz"
-        },
-        "version": "3.0.3"
     },
     "duckdb-aarch64-darwin": {
         "cargoLock": null,
@@ -638,11 +604,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-2PILetMQWiK8MriY81m0iDdg01ZkCVmZGg/VdmHvQjI=",
+            "sha256": "sha256-q+R56gDjCynw7blKdxUcs/76WefZJpXCqvVxA4ZmSyM=",
             "type": "tarball",
-            "url": "https://github.com/GAM-team/GAM/releases/download/v7.52.05/gam-7.52.05-macos27.0-arm64.tar.xz"
+            "url": "https://github.com/GAM-team/GAM/releases/download/v7.53.01/gam-7.53.01-macos27.0-arm64.tar.xz"
         },
-        "version": "v7.52.05/gam-7.52.05-macos27.0-arm64.tar.xz"
+        "version": "v7.53.01/gam-7.53.01-macos27.0-arm64.tar.xz"
     },
     "gemini-api-aarch64-darwin": {
         "cargoLock": null,
@@ -658,21 +624,6 @@
             "url": "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.5.0/gemini-api_Darwin_arm64.tar.gz"
         },
         "version": "0.5.0"
-    },
-    "git": {
-        "cargoLock": null,
-        "date": null,
-        "extract": null,
-        "name": "git",
-        "passthru": null,
-        "pinned": false,
-        "src": {
-            "name": null,
-            "sha256": "sha256-8LC/iSZLm9LhxkA2PnUpZDmJ2nYoFgBHPFB0XNNKYH8=",
-            "type": "url",
-            "url": "https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz"
-        },
-        "version": "2.56.1"
     },
     "gltf-transform-cli": {
         "cargoLock": null,
@@ -728,11 +679,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-2dC3NJadzfQjiZ4qn6XnVWf6INCq69XNvgzLvG7AyeQ=",
+            "sha256": "sha256-2fl7iiMCPuVOwP4DZx9UoP/9ZAjnRZJOBBnBfgjbezw=",
             "type": "url",
-            "url": "https://registry.npmjs.org/hyperframes/-/hyperframes-0.9.102.tgz"
+            "url": "https://registry.npmjs.org/hyperframes/-/hyperframes-0.10.0.tgz"
         },
-        "version": "0.9.102"
+        "version": "0.10.0"
     },
     "hyperglot": {
         "cargoLock": null,
@@ -802,11 +753,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-KUpEoQaBYONPyma/fkpxMtmy9GHo43vmNISVySC8HnU=",
+            "sha256": "sha256-GcbHglNlZZ3/woSMtk+QeLH4khc2eiqb2qIlG5jJoc0=",
             "type": "url",
-            "url": "https://github.com/blacktop/ipsw/releases/download/v3.1.752/ipsw_3.1.752_macOS_arm64.tar.gz"
+            "url": "https://github.com/blacktop/ipsw/releases/download/v3.1.754/ipsw_3.1.754_macOS_arm64.tar.gz"
         },
-        "version": "3.1.752"
+        "version": "3.1.754"
     },
     "jdupes": {
         "cargoLock": null,
@@ -832,11 +783,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-j5bVytavBeuMD1vIW3+cQ6jN5aCRLxP0W2uafyH7iNQ=",
+            "sha256": "sha256-6JybKJ14mwCVL+8kLCUxWhe8i5vh0qLSodoXoMOGHhw=",
             "type": "url",
-            "url": "https://registry.npmjs.org/@pnp/cli-microsoft365/-/cli-microsoft365-12.0.0.tgz"
+            "url": "https://registry.npmjs.org/@pnp/cli-microsoft365/-/cli-microsoft365-12.1.0.tgz"
         },
-        "version": "12.0.0"
+        "version": "12.1.0"
     },
     "macmon-aarch64-darwin": {
         "cargoLock": null,
@@ -846,11 +797,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-cuaP23XtUUb5BYMPcMH/ywh5KZ3i9o6Vlpt2qOGNyvA=",
+            "sha256": "sha256-coPF8CJcRqV3Y4O5bPP1WixVQMg33C4yNj5NEoCcRb0=",
             "type": "tarball",
-            "url": "https://github.com/vladkens/macmon/releases/download/v0.12.1/macmon-v0.12.1-aarch64-apple-darwin.tar.gz"
+            "url": "https://github.com/vladkens/macmon/releases/download/v0.12.2/macmon-v0.12.2-aarch64-apple-darwin.tar.gz"
         },
-        "version": "0.12.1"
+        "version": "0.12.2"
     },
     "mcp-remote": {
         "cargoLock": null,
@@ -861,11 +812,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-xYL4JvFEL8nns0RA67hnQeiutaGXojmjl71yBKSx4fM=",
+            "sha256": "sha256-E7wmuvIDqHvgyDlBnqIm3jSkHN2KAZWaZtYF8rnmDxM=",
             "type": "url",
-            "url": "https://registry.npmjs.org/mcp-remote/-/mcp-remote-0.17.1.tgz"
+            "url": "https://registry.npmjs.org/mcp-remote/-/mcp-remote-0.17.2.tgz"
         },
-        "version": "0.17.1"
+        "version": "0.17.2"
     },
     "microsoft-teams-module": {
         "cargoLock": null,
@@ -1254,26 +1205,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-hlxdv6HAcKWWxQR1Ac1D9AifywWFgRYaLqx7erEyIj4=",
+            "sha256": "sha256-sHEqWbwIOPRucDgRs54u6UAjh4Ri7W/wza7D+Xk94vw=",
             "type": "url",
-            "url": "https://files.pythonhosted.org/packages/source/p/pymobiledevice3/pymobiledevice3-11.66.1.tar.gz"
+            "url": "https://files.pythonhosted.org/packages/source/p/pymobiledevice3/pymobiledevice3-11.67.1.tar.gz"
         },
-        "version": "11.66.1"
-    },
-    "rsync": {
-        "cargoLock": null,
-        "date": null,
-        "extract": null,
-        "name": "rsync",
-        "passthru": null,
-        "pinned": false,
-        "src": {
-            "name": null,
-            "sha256": "sha256-oQ1ZGCUlHgcPdMmN89qtGV3vTtgbSi3hYWkCauoz9sg=",
-            "type": "url",
-            "url": "https://download.samba.org/pub/rsync/src/rsync-3.5.2.tar.gz"
-        },
-        "version": "3.5.2"
+        "version": "11.67.1"
     },
     "session-manager-plugin-aarch64-darwin": {
         "cargoLock": null,
@@ -1299,11 +1235,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-C4Umump/EOk3lV2OQHxNewtEWNEzNa9pUPRb/gizXvk=",
+            "sha256": "sha256-azZB5mdXm6nwZcRbOmUf9B5mfmA4shISpOJ76kVJm+0=",
             "type": "url",
-            "url": "https://github.com/gildas-lormeau/single-file-cli/releases/download/v2.28.0/single-file-aarch64-apple-darwin"
+            "url": "https://github.com/gildas-lormeau/single-file-cli/releases/download/v2.30.0/single-file-aarch64-apple-darwin"
         },
-        "version": "2.28.0"
+        "version": "2.30.0"
     },
     "sqlean-aarch64-darwin": {
         "cargoLock": null,
@@ -1313,11 +1249,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-gcT71ee8A5+M7gvlomxismKoqz6kqf9cQeFui9eC04U=",
+            "sha256": "sha256-KKBvi7QC2qTdfdKw2siiILNS/E4/RQOZ0O64n3gYQLc=",
             "type": "tarball",
-            "url": "https://github.com/nalgeon/sqlean/releases/download/0.29.0/sqlean-macos-arm64.zip"
+            "url": "https://github.com/nalgeon/sqlean/releases/download/0.29.1/sqlean-macos-arm64.zip"
         },
-        "version": "0.29.0"
+        "version": "0.29.1"
     },
     "swift-section-aarch64-darwin": {
         "cargoLock": null,

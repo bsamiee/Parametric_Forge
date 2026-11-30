@@ -41,7 +41,7 @@ in {
       pkgs.curl-impersonate-current
       pkgs.defuddle
       pkgs.doctl-current
-      pkgs.dua-current
+      pkgs.dua
       pkgs.duckdb-current
       pkgs.fq
       pkgs.gawk
@@ -60,7 +60,7 @@ in {
       pkgs.powershell-current
       pkgs.rclone
       pkgs.ripgrep
-      pkgs.rsync-current
+      pkgs.rsync
       pkgs.sd
       pkgs.ssm-session-manager-plugin-current
       pkgs.swift-section

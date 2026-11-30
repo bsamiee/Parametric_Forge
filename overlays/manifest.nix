@@ -29,16 +29,6 @@ in {
       asset = pinAsset "nvfetcher";
       inherit (generatedPins.nvfetcher) version;
     };
-    git-current = {
-      sourcePackage = "git";
-      asset = pinAsset "git";
-      inherit (generatedPins.git) version;
-    };
-    rsync-current = {
-      sourcePackage = "rsync";
-      asset = pinAsset "rsync";
-      inherit (generatedPins.rsync) version;
-    };
     jdupes-current = {
       sourcePackage = "jdupes";
       asset = pinAsset "jdupes";
@@ -136,14 +126,6 @@ in {
       };
     mupdf-current = designSource "mupdf";
     fonttools-current = designSource "fonttools";
-    librsvg-current =
-      designSource "librsvg"
-      // {
-        sourceOverride = {
-          withIntrospection = false;
-          withPixbufLoader = false;
-        };
-      };
 
     utiluti = {
       version = generatedPins.design-utiluti.version;
@@ -368,15 +350,6 @@ in {
       description = "Multi-shell multi-command argument completer";
       homepage = "https://carapace.sh";
       mainProgram = "carapace";
-    };
-
-    dua-current = {
-      version = generatedPins.dua-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "dua-aarch64-darwin";
-      license = "mit";
-      description = "Disk usage analyzer";
-      homepage = "https://github.com/Byron/dua-cli";
-      mainProgram = "dua";
     };
 
     uv-current = {

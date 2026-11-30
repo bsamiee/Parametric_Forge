@@ -40,7 +40,7 @@
 in {
   programs.git = {
     enable = true;
-    package = pkgs.git-current;
+    package = pkgs.git;
 
     ignores = [".DS_Store"];
     attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
