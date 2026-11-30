@@ -1039,18 +1039,22 @@
         },
         "version": "8.1.0"
     },
-    "mise-aarch64-darwin": {
-        "cargoLock": null,
+    "mise": {
+        "cargoLock": {
+            "Cargo.lock": [
+                "sha256-_dmTSVZorUNiL9+gKR2kz_PWS3rhvExUvIKTUqhzvA0=/Cargo.lock",
+                {}
+            ]
+        },
         "date": null,
         "extract": null,
-        "name": "mise-aarch64-darwin",
+        "name": "mise",
         "passthru": null,
         "pinned": false,
         "src": {
-            "name": null,
-            "sha256": "sha256-Z7O07Uy+8rZ/B3yi9BiIa8Dt6GyI3NYG2KfDyQgEaxo=",
-            "type": "url",
-            "url": "https://github.com/jdx/mise/releases/download/v2026.11.15/mise-v2026.11.15-macos-arm64.tar.gz"
+            "sha256": "sha256-/dmTSVZorUNiL9+gKR2kz/PWS3rhvExUvIKTUqhzvA0=",
+            "type": "tarball",
+            "url": "https://github.com/jdx/mise/archive/refs/tags/v2026.11.15.tar.gz"
         },
         "version": "2026.11.15"
     },

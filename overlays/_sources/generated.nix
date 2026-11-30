@@ -581,12 +581,18 @@
       sha256 = "sha256-eMX3M0epey5IECIucC95sP5tXI7E87UrSyiRxwtEWrc=";
     };
   };
-  mise-aarch64-darwin = {
-    pname = "mise-aarch64-darwin";
+  mise = {
+    pname = "mise";
     version = "2026.11.15";
-    src = fetchurl {
-      url = "https://github.com/jdx/mise/releases/download/v2026.11.15/mise-v2026.11.15-macos-arm64.tar.gz";
-      sha256 = "sha256-Z7O07Uy+8rZ/B3yi9BiIa8Dt6GyI3NYG2KfDyQgEaxo=";
+    src = fetchTarball {
+      url = "https://github.com/jdx/mise/archive/refs/tags/v2026.11.15.tar.gz";
+      sha256 = "sha256-/dmTSVZorUNiL9+gKR2kz/PWS3rhvExUvIKTUqhzvA0=";
+    };
+    cargoLock."Cargo.lock" = {
+      lockFile = ./. + "/sha256-_dmTSVZorUNiL9+gKR2kz_PWS3rhvExUvIKTUqhzvA0=/Cargo.lock";
+      outputHashes = {
+        
+      };
     };
   };
   mpv = {

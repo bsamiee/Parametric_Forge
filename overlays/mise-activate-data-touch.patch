@@ -1,0 +1,23 @@
+diff --git a/src/cli/activate.rs b/src/cli/activate.rs
+index 5aa614a..872df94 100644
+--- a/src/cli/activate.rs
++++ b/src/cli/activate.rs
+@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
+ use crate::config::Settings;
+ use crate::env::PATH_KEY;
+ use crate::file;
+-use crate::file::{canonicalize_or_self, canonicalize_path_entry_or_self, touch_dir};
++use crate::file::{canonicalize_or_self, canonicalize_path_entry_or_self};
+ use crate::shell::{
+     ActivateOptions, ActivatePrelude, EXAMPLE_SHELL, Shell, ShellType, require_shell,
+ };
+@@ -87,9 +87,6 @@ impl Activate {
+             &format!("Name the shell: `mise activate {EXAMPLE_SHELL}`."),
+         )?;
+ 
+-        // touch ROOT to allow hook-env to run
+-        let _ = touch_dir(&dirs::DATA);
+-
+         let mise_bin = if cfg!(target_os = "linux") {
+             // linux dereferences symlinks, so use argv0 instead
+             let argv0 = PathBuf::from(&*env::ARGV0);

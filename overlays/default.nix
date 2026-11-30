@@ -377,22 +377,6 @@ final: prev: let
       nativeInstallCheckInputs = [prev.versionCheckHook];
       versionCheckProgram = "${placeholder "out"}/bin/verapdf";
     };
-    mise-current = _: {
-      nativeBuildInputs = [prev.installShellFiles];
-      installPhase = ''
-        runHook preInstall
-        install -Dm755 bin/mise "$out/bin/mise"
-        installManPage man/man1/mise.1
-        export HOME="$TMPDIR/home"
-        mkdir -p "$HOME" "$out/lib/mise"
-        touch "$out/lib/mise/.disable-self-update"
-        installShellCompletion --cmd mise \
-          --bash <("$out/bin/mise" completion bash) \
-          --fish <("$out/bin/mise" completion fish) \
-          --zsh <("$out/bin/mise" completion zsh)
-        runHook postInstall
-      '';
-    };
     duckdb-current = _: {
       sourceRoot = ".";
       installPhase = ''
@@ -491,6 +475,14 @@ final: prev: let
     };
     bottom-current = _: {
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.bottom.cargoLock."Cargo.lock";
+    };
+    mise-current = _: {
+      cargoDeps = prev.rustPlatform.importCargoLock generatedSources.mise.cargoLock."Cargo.lock";
+      cargoBuildType = "serious";
+      cargoBuildNoDefaultFeatures = true;
+      cargoBuildFeatures = ["rustls-native-roots" "self_update" "vfox/vendored-lua"];
+      postPatch = "";
+      patches = [./mise-activate-data-touch.patch ./mise-trusted-path-no-record.patch];
     };
     yt-dlp-current = old: {
       postPatch = old.postPatch + "rm -r README.txt yt-dlp.1 completions\n";

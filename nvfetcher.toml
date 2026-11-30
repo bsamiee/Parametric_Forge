@@ -72,12 +72,6 @@ src.github = "jgm/pandoc"
 src.prerelease = true
 fetch.tarball = "https://github.com/jgm/pandoc/releases/download/$ver/pandoc-$ver-arm64-macOS.zip"
 
-[mise-aarch64-darwin]
-src.github = "jdx/mise"
-src.prerelease = true
-src.prefix = "v"
-fetch.url = "https://github.com/jdx/mise/releases/download/v$ver/mise-v$ver-macos-arm64.tar.gz"
-
 [duckdb-aarch64-darwin]
 src.cmd = "gh api repos/duckdb/duckdb/releases --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == \"duckdb-cli-osx-arm64.tar.gz\")) | .tag_name' | while read -r t; do for e in spatial excel httpfs sqlite_scanner fts; do curl -fsI -o /dev/null https://extensions.duckdb.org/$t/osx_arm64/$e.duckdb_extension.gz || continue 2; done; echo $t; break; done"
 src.prefix = "v"
@@ -203,6 +197,13 @@ src.github_tag = "ggml-org/whisper.cpp"
 src.include_regex = "^v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.]+)?$"
 src.prefix = "v"
 fetch.tarball = "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v$ver.tar.gz"
+
+[mise]
+src.github = "jdx/mise"
+src.prerelease = true
+src.prefix = "v"
+fetch.tarball = "https://github.com/jdx/mise/archive/refs/tags/v$ver.tar.gz"
+cargo_lock = ["Cargo.lock"]
 
 [jdupes]
 src.cmd = '''curl -fsSL https://codeberg.org/api/v1/repos/jbruchon/jdupes/releases/latest | jq -r '.tag_name | ltrimstr("v")' '''

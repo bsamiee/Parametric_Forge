@@ -67,6 +67,11 @@ in {
       asset = pinAsset "bottom";
       inherit (generatedPins.bottom) version;
     };
+    mise-current = {
+      sourcePackage = "mise";
+      asset = pinAsset "mise";
+      inherit (generatedPins.mise) version;
+    };
     yt-dlp-current = {
       sourcePackage = "yt-dlp";
       sourceInputs.ffmpeg-headless = "ffmpeg-full";
@@ -261,15 +266,6 @@ in {
           hash = "sha256-Ogue9B88TXEIAJYxNh85SXJ0wlLTmg0YFci9E7eBo8Q=";
         }
       ];
-    };
-
-    mise-current = {
-      version = generatedPins.mise-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "mise-aarch64-darwin";
-      license = "mit";
-      description = "mise runtime manager: per-project toolchains, env, and tasks";
-      homepage = "https://mise.jdx.dev/";
-      mainProgram = "mise";
     };
 
     hostinger = {
