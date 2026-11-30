@@ -160,7 +160,7 @@ in {
         {
           type = "wifi";
           key = "NET  ";
-          format = "{ssid}";
+          format = "{protocol} · {band} GHz";
         }
         {
           type = "localip";
@@ -171,6 +171,8 @@ in {
         {
           type = "publicip";
           key = " ├   ";
+          url = "http://api.ipify.org";
+          timeout = 1000;
         }
         {
           type = "netio";
