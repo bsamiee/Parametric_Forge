@@ -59,18 +59,22 @@
         },
         "version": "0.12.0"
     },
-    "atuin-aarch64-darwin": {
-        "cargoLock": null,
+    "atuin": {
+        "cargoLock": {
+            "Cargo.lock": [
+                "sha256-fZpe677ju8n3X4Csj7HJDPqcWEFyPE7FL0zVNpiI72g=/Cargo.lock",
+                {}
+            ]
+        },
         "date": null,
         "extract": null,
-        "name": "atuin-aarch64-darwin",
+        "name": "atuin",
         "passthru": null,
         "pinned": false,
         "src": {
-            "name": null,
-            "sha256": "sha256-wtlK502lXGRN4Izj7tsKvV9KMjQPPpuOLa3il2SsUkw=",
-            "type": "url",
-            "url": "https://github.com/atuinsh/atuin/releases/download/v18.25.1/atuin-aarch64-apple-darwin.tar.gz"
+            "sha256": "sha256-fZpe677ju8n3X4Csj7HJDPqcWEFyPE7FL0zVNpiI72g=",
+            "type": "tarball",
+            "url": "https://github.com/atuinsh/atuin/archive/refs/tags/v18.25.1.tar.gz"
         },
         "version": "18.25.1"
     },

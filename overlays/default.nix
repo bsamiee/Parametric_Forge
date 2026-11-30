@@ -245,10 +245,6 @@ final: prev: let
       completion = "completion";
       man = "yq.1";
     };
-    atuin-current = cliRelease {
-      binary = "*/atuin";
-      completion = "gen-completions --shell";
-    };
     carapace-current = cliRelease {binary = "carapace";};
     uv-current = row:
       cliRelease {
@@ -426,6 +422,10 @@ final: prev: let
       cargoBuildNoDefaultFeatures = true;
       cargoBuildFeatures = ["plugins_from_target"];
       patches = [./zellij-synchronized-update-idle-cap.patch];
+    };
+    atuin-current = _: {
+      cargoDeps = prev.rustPlatform.importCargoLock generatedSources.atuin.cargoLock."Cargo.lock";
+      patches = [./atuin-threads-batch.patch];
     };
     yt-dlp-current = old: {
       postPatch = old.postPatch + "rm -r README.txt yt-dlp.1 completions\n";

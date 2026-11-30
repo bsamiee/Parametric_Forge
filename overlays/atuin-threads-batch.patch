@@ -1,0 +1,352 @@
+diff --git a/crates/atuin-client/src/ai_session/database.rs b/crates/atuin-client/src/ai_session/database.rs
+index 61614d18..1aa8e826 100644
+--- a/crates/atuin-client/src/ai_session/database.rs
++++ b/crates/atuin-client/src/ai_session/database.rs
+@@ -712,18 +712,34 @@ impl AiSessionDatabase {
+         session: &HarnessSession,
+         checkpoint: Checkpoint,
+     ) -> Result<(), DbError> {
+-        db::query(
+-            "INSERT OR REPLACE INTO checkpoints (harness, session_id, \"offset\", digest) VALUES \
+-             (?, ?, ?, ?)",
+-        )
+-        .bind(session.harness as i64)
+-        .bind(session.session.as_ref())
+-        // Both are kept bit for bit: a checkpoint may use every bit of either (opencode's packs
+-        // two places into `at`, its top bit set).
+-        .bind(checkpoint.at.cast_signed())
+-        .bind(checkpoint.digest.cast_signed())
+-        .execute(self.db.pool())
+-        .await?;
++        self.set_checkpoints(&[(session.clone(), checkpoint)]).await
++    }
++
++    /// [`Self::set_checkpoint`] for each of `checkpoints`, in one transaction: capture stores a
++    /// batch of rows from many sessions at once, and checkpoints each of them with one commit.
++    pub async fn set_checkpoints(
++        &self,
++        checkpoints: &[(HarnessSession, Checkpoint)],
++    ) -> Result<(), DbError> {
++        if checkpoints.is_empty() {
++            return Ok(());
++        }
++        let mut tx = self.db.pool().begin_with("BEGIN IMMEDIATE").await?;
++        for (session, checkpoint) in checkpoints {
++            db::query(
++                "INSERT OR REPLACE INTO checkpoints (harness, session_id, \"offset\", digest) \
++                 VALUES (?, ?, ?, ?)",
++            )
++            .bind(session.harness as i64)
++            .bind(session.session.as_ref())
++            // Both are kept bit for bit: a checkpoint may use every bit of either (opencode's
++            // packs two places into `at`, its top bit set).
++            .bind(checkpoint.at.cast_signed())
++            .bind(checkpoint.digest.cast_signed())
++            .execute(&mut *tx)
++            .await?;
++        }
++        tx.commit().await?;
+ 
+         Ok(())
+     }
+diff --git a/crates/atuin-daemon/src/session_capture/engine/mod.rs b/crates/atuin-daemon/src/session_capture/engine/mod.rs
+index b013ae8f..fb0f8bbb 100644
+--- a/crates/atuin-daemon/src/session_capture/engine/mod.rs
++++ b/crates/atuin-daemon/src/session_capture/engine/mod.rs
+@@ -46,6 +46,17 @@ const UNTIMED_GRACE: Duration = Duration::from_secs(5);
+ /// sessions keep coming, when none is waiting to be handled (see [`UNTIMED_GRACE`]).
+ const UNTIMED_GRACE_BUSY: u32 = 12;
+ 
++/// How long the rows of a line read wait for the lines read after it, across every session of
++/// the harness, to be stored with them: one append of the batch (a transaction of the record
++/// store, one of the sidecar, one move of the watermark) and one write of its checkpoints, in
++/// place of one of each per line. The watcher looks at a transcript written lately at least
++/// this often, so a batch holds what every busy session wrote meanwhile; search and the tail
++/// see a row within it.
++const BATCH_WINDOW: Duration = Duration::from_secs(2);
++
++/// The most rows a batch holds: one this full is stored at once (a backlog read in).
++const BATCH_ROWS: usize = 256;
++
+ pub struct SessionCaptureEngine {
+     listeners: Vec<JoinHandle<()>>,
+ }
+@@ -184,6 +195,11 @@ async fn capture(
+     // content's first line may end past where the old content was read to).
+     // ponytail: kept for every session seen, as `events()` keeps its handles.
+     let mut reads: HashMap<SessionId, u32> = HashMap::new();
++    // Rows read and not stored yet (see [`BATCH_WINDOW`]). Stored before anything reads a
++    // session's stored rows back (a warm-up) or appends rows of its own (see [`hold`]), so the
++    // sidecar is never read short of a row captured before, nor a session's rows stored out of
++    // order.
++    let mut batch = Batch::default();
+ 
+     loop {
+         // When a session's rows waiting for a timestamp may be stored with capture time.
+@@ -191,6 +207,7 @@ async fn capture(
+         let due_of =
+             move |seen: Instant| (quiet_from + grace).min(seen + grace * UNTIMED_GRACE_BUSY);
+         let due = untimed.values().map(|(seen, _)| due_of(*seen)).min();
++        let flush_at = batch.due();
+         tokio::select! {
+             // A line already read goes first, as it may give them their timestamp.
+             biased;
+@@ -214,11 +231,13 @@ async fn capture(
+                     let read = reads.insert(session.clone(), checkpoint.generation);
+                     if let Some(from) = opened {
+                         let start = Start::of(from, checkpoint);
++                        flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
+                         // A new read retries whatever a failed append lost.
+                         stuck.remove(&session);
+                         untimed.remove(&session);
+                         warm(sink, &mut enricher, &session, start).await;
+                     } else if read.is_some_and(|read| read != checkpoint.generation) {
++                        flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
+                         restarted(sink, &mut enricher, &mut stuck, &mut held, &mut untimed, &session)
+                             .await;
+                     }
+@@ -230,7 +249,7 @@ async fn capture(
+                         return;
+                     }
+                     untimed.remove(&session);
+-                    store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
++                    batch.push(session.clone(), rows, checkpoint);
+                 };
+                 if let Err(panic) = AssertUnwindSafe(line).catch_unwind().await {
+                     tracing::error!(
+@@ -242,12 +261,18 @@ async fn capture(
+                     // Its bookkeeping may be half set up (not warmed yet, or half captured): set
+                     // up again from what the sidecar holds of the session, whichever read of its
+                     // transcript this is, as the lines after this one follow what is stored. Rows
+-                    // waiting for a timestamp are stored first, as on a restart.
++                    // waiting for a timestamp are stored first, as on a restart, after the rows
++                    // read before them.
++                    flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
+                     untimed.remove(&session);
+                     let rows = enricher.finish(&session);
+                     hold(sink, &mut held, &session, rows).await;
+                     warm(sink, &mut enricher, &session, Start::Resumed).await;
+                 }
++                // Lines read go first, so a busy capture stores its batch here once it is due.
++                if batch.ready() {
++                    flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
++                }
+             }
+             () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                 let now = Instant::now();
+@@ -256,11 +281,91 @@ async fn capture(
+                 for session in quiet {
+                     let Some((_, checkpoint)) = untimed.remove(&session) else { continue };
+                     let rows = enricher.finish(&session);
+-                    store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
++                    batch.push(session, rows, checkpoint);
+                 }
++                flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
++            }
++            () = tokio::time::sleep_until(flush_at.unwrap_or_else(Instant::now)), if flush_at.is_some() => {
++                flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
+             }
+         }
+     }
++    flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
++}
++
++/// Lines read whose rows are not stored yet: their rows in the order read, and each line's
++/// session, how many of the rows it made and the checkpoint just past it.
++#[derive(Default)]
++struct Batch {
++    rows: Vec<Message>,
++    lines: Vec<(SessionId, usize, Checkpoint)>,
++    /// When its first line was read.
++    since: Option<Instant>,
++}
++
++impl Batch {
++    fn push(&mut self, session: SessionId, rows: Vec<Message>, checkpoint: Checkpoint) {
++        self.since.get_or_insert_with(Instant::now);
++        self.lines.push((session, rows.len(), checkpoint));
++        self.rows.extend(rows);
++    }
++
++    /// When it is stored, however many lines come meanwhile: [`BATCH_WINDOW`] after its first.
++    fn due(&self) -> Option<Instant> {
++        self.since.map(|since| since + BATCH_WINDOW)
++    }
++
++    /// Whether it is stored now: due, or holding [`BATCH_ROWS`].
++    fn ready(&self) -> bool {
++        self.rows.len() >= BATCH_ROWS || self.due().is_some_and(|due| due <= Instant::now())
++    }
++}
++
++/// [`store`] each of `batch`'s lines, emptying it: every row in one append, then each session
++/// checkpointed just past its last line, all in one write, unless an append of it failed
++/// ([`store`]'s `stuck`).
++///
++/// Should the append fail, each line is stored again on its own, as [`store`] does, so a failure
++/// holds back only the checkpoints of the sessions whose rows it lost: the dedup gate passes
++/// over what the failed append stored. A session holding rows no read can bring back ([`Held`])
++/// has them retried before its new rows, so a batch with one is stored line by line too.
++async fn flush(
++    sink: &Sink,
++    enricher: &MessageEnricher,
++    stuck: &mut HashSet<SessionId>,
++    held: &mut Held,
++    batch: &mut Batch,
++) {
++    let Batch { rows, lines, .. } = std::mem::take(batch);
++    let one_by_one = if lines.iter().any(|(session, ..)| held.contains_key(session)) {
++        true
++    } else if rows.is_empty() {
++        false
++    } else if let Err(e) = append_rows(sink, &rows).await {
++        tracing::warn!(?e, "failed to capture a batch of ai-session messages; storing each line");
++        true
++    } else {
++        false
++    };
++    if one_by_one {
++        let mut rows = rows.into_iter();
++        for (session, count, checkpoint) in lines {
++            let line = rows.by_ref().take(count).collect();
++            store(sink, enricher, stuck, held, &session, line, checkpoint).await;
++        }
++        return;
++    }
++    // A session's lines come in the order of its read, so its last checkpoint is its furthest.
++    let last: HashMap<SessionId, Checkpoint> =
++        lines.into_iter().map(|(session, _, checkpoint)| (session, checkpoint)).collect();
++    let checkpoints: Vec<_> = last
++        .into_iter()
++        .filter(|(session, _)| !stuck.contains(session))
++        .map(|(session, checkpoint)| (enricher.handle(&session), checkpoint))
++        .collect();
++    if let Err(e) = sink.sidecar.set_checkpoints(&checkpoints).await {
++        tracing::warn!(?e, "failed to record ai-session checkpoints");
++    }
+ }
+ 
+ /// The read of `session` started over from the beginning of its transcript, which was replaced
+@@ -322,7 +427,7 @@ async fn hold(sink: &Sink, held: &mut Held, session: &SessionId, rows: Vec<Messa
+ /// append failed, or the session holds rows no read can bring back ([`Held`]), which are retried
+ /// first.
+ ///
+-/// A row refused because the store is unavailable (see [`Sink::append`]) pauses the listener
++/// A row refused because the store is unavailable (see [`Sink::append_live`]) pauses the listener
+ /// until the store is ready again (a rebuild succeeding), then is retried, so the line is neither
+ /// lost nor checkpointed past meanwhile. Should the store stay unavailable, a restart re-reads it
+ /// from the checkpoint.
+@@ -347,19 +452,24 @@ pub(super) async fn store(
+     if stuck.contains(session) || held.contains_key(session) {
+         return;
+     }
+-    // ponytail: one checkpoint write per row; batch per session on idle if it shows up in
+-    // profiles.
+     if let Err(e) = sink.sidecar.set_checkpoint(&enricher.handle(session), checkpoint).await {
+         tracing::warn!(?e, "failed to record ai-session checkpoint");
+     }
+ }
+ 
+-/// Append `msg`, waiting (not retrying hot) for the store to be ready whenever it is refused as
+-/// unavailable. Gives up only if the store's state can no longer change (the facade is gone).
++/// Append `msg` ([`append_rows`]).
+ pub(super) async fn append(sink: &Sink, msg: Message) -> Result<Appended, AppendError> {
++    let appended = append_rows(sink, std::slice::from_ref(&msg)).await?;
++    Ok(appended[0])
++}
++
++/// Append `rows` in order, their records pushed in one transaction and projected in another,
++/// waiting (not retrying hot) for the store to be ready whenever it is refused as unavailable.
++/// Gives up only if the store's state can no longer change (the facade is gone).
++async fn append_rows(sink: &Sink, rows: &[Message]) -> Result<Vec<Appended>, AppendError> {
+     let mut state = sink.state.clone();
+     loop {
+-        match sink.append(msg.clone()).await {
++        match sink.append_live(rows.to_vec()).await {
+             Err(AppendError::Unavailable) => {
+                 tracing::debug!("ai-session store unavailable; capture paused until it is ready");
+                 if state.wait_for(|state| *state == StoreState::Ready).await.is_err() {
+diff --git a/crates/atuin-daemon/src/session_capture/mod.rs b/crates/atuin-daemon/src/session_capture/mod.rs
+index 918deb3c..eb9c2a91 100644
+--- a/crates/atuin-daemon/src/session_capture/mod.rs
++++ b/crates/atuin-daemon/src/session_capture/mod.rs
+@@ -95,7 +95,7 @@ pub enum RebuildError {
+ 
+ /// Capture's locks, as [`Sink::lock_ready`] takes them: the record being pushed or pushed but
+ /// not projected yet, and the sidecar's local projection lock. Owned, so a capture can hand them
+-/// to the task that finishes it (see [`Sink::append`]).
++/// to the task that finishes it (see [`Sink::append_live`]).
+ type CaptureLocks =
+     (tokio::sync::OwnedMutexGuard<Arc<[Message]>>, tokio::sync::OwnedMutexGuard<()>);
+ 
+@@ -204,7 +204,17 @@ impl Sink {
+         self.tools != ToolCapture::Names
+     }
+ 
+-    /// Persist and project `msg`, unless its logical message is already projected.
++    /// [`Self::append_live`] of `msg` alone.
++    #[cfg(test)]
++    pub(crate) async fn append(&self, msg: Message) -> Result<Appended, AppendError> {
++        let appended = self.append_live(vec![msg]).await?;
++        Ok(appended[0])
++    }
++
++    /// Persist and project each of `msgs`, in order, unless its logical message is already
++    /// projected, as [`Self::append_all`] does, for rows captured as they happen, which an
++    /// import's aren't: each thread one written since capture started is stored new in may be
++    /// shared.
+     ///
+     /// Only while the store is [`StoreState::Ready`]: this waits out a rebuild, and refuses with
+     /// [`AppendError::Unavailable`] (writing nothing) while the store is unavailable, as the
+@@ -213,17 +223,10 @@ impl Sink {
+     /// Cancel-safe: dropped while it waits for the store or its locks, it has written nothing;
+     /// once it has them, the rest (capture policy, dedup check, push and projection) runs to the
+     /// end in a task of its own, which dropping this does not stop. (Stopped between its push and
+-    /// its projection, the record would be in the record store but neither projected nor
+-    /// pending, so the next capture of the line would find it missing from the sidecar and push
+-    /// it again; stopped once policy forgot a credential command waiting for its output, the
++    /// its projection, the records would be in the record store but neither projected nor
++    /// pending, so the next capture of the lines would find them missing from the sidecar and push
++    /// them again; stopped once policy forgot a credential command waiting for its output, the
+     /// output appended again would be kept.)
+-    pub(crate) async fn append(&self, msg: Message) -> Result<Appended, AppendError> {
+-        let appended = self.append_live(vec![msg]).await?;
+-        Ok(appended[0])
+-    }
+-
+-    /// [`Self::append_all`] for rows captured as they happen, which an import's aren't: each thread
+-    /// one written since capture started is stored new in may be shared.
+     pub(crate) async fn append_live(
+         &self,
+         msgs: Vec<Message>,
+@@ -231,7 +234,7 @@ impl Sink {
+         self.append_from(Origin::Live, msgs).await
+     }
+ 
+-    /// [`Self::append`] each of `msgs`, in order (each session's lines as they come): their
++    /// [`Self::append_live`] each of `msgs`, in order (each session's lines as they come): their
+     /// records pushed in one transaction and projected in another, as an import needs to be
+     /// quick. Returns what became of each.
+     pub(crate) async fn append_all(
+@@ -811,8 +814,8 @@ pub(crate) enum StoreState {
+     /// The sidecar holds every record: capture (when enabled) and import are running.
+     Ready,
+     /// Opening or reprojecting the store failed; capture and import are refused (see
+-    /// [`Sink::append`]) until restart, or, once startup recovery had succeeded, until a rebuild
+-    /// succeeds.
++    /// [`Sink::append_live`]) until restart, or, once startup recovery had succeeded, until a
++    /// rebuild succeeds.
+     Unavailable,
+ }
+ 
+@@ -1055,8 +1058,8 @@ impl AiHarnessSessionCapture {
+         // unavailable by the time this looks.) From then on it follows the setting
+         // ([`Self::set_capture`]), so turning it on or off takes effect without a restart.
+         // Stopping aborts the listeners mid-read, as a restart does: an append runs to the end on
+-        // its own (see [`Sink::append`]), and the checkpoint never passes a line not stored, so
+-        // turning capture back on reads again whatever was not. Rows a listener holds in memory
++        // its own (see [`Sink::append_live`]), and the checkpoint never passes a line not stored,
++        // so turning capture back on reads again whatever was not. Rows a listener holds in memory
+         // for a transcript replaced under it ([`engine::Held`]) go with it, as on a restart.
+         // On from the start, capture starts from when the daemon did, not once the store is
+         // ready: a session written while it recovers is new (see [`SessionCaptureEngine::spawn`]).

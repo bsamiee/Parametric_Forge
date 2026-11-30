@@ -38,12 +38,18 @@
       sha256 = "sha256-e3NUjgGQxm2gXbQS9DofH8d0rxaArGfpRLvTtKmtyjg=";
     };
   };
-  atuin-aarch64-darwin = {
-    pname = "atuin-aarch64-darwin";
+  atuin = {
+    pname = "atuin";
     version = "18.25.1";
-    src = fetchurl {
-      url = "https://github.com/atuinsh/atuin/releases/download/v18.25.1/atuin-aarch64-apple-darwin.tar.gz";
-      sha256 = "sha256-wtlK502lXGRN4Izj7tsKvV9KMjQPPpuOLa3il2SsUkw=";
+    src = fetchTarball {
+      url = "https://github.com/atuinsh/atuin/archive/refs/tags/v18.25.1.tar.gz";
+      sha256 = "sha256-fZpe677ju8n3X4Csj7HJDPqcWEFyPE7FL0zVNpiI72g=";
+    };
+    cargoLock."Cargo.lock" = {
+      lockFile = ./. + "/sha256-fZpe677ju8n3X4Csj7HJDPqcWEFyPE7FL0zVNpiI72g=/Cargo.lock";
+      outputHashes = {
+        
+      };
     };
   };
   awscli-aarch64-darwin = {

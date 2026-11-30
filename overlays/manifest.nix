@@ -39,6 +39,11 @@ in {
       asset = pinAsset "zellij";
       inherit (generatedPins.zellij) version;
     };
+    atuin-current = {
+      sourcePackage = "atuin";
+      asset = pinAsset "atuin";
+      inherit (generatedPins.atuin) version;
+    };
     yt-dlp-current = {
       sourcePackage = "yt-dlp";
       asset = pinAsset "yt-dlp";
@@ -332,15 +337,6 @@ in {
       description = "YAML, JSON, XML, CSV, TOML, and properties processor";
       homepage = "https://mikefarah.gitbook.io/yq/";
       mainProgram = "yq";
-    };
-
-    atuin-current = {
-      version = generatedPins.atuin-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "atuin-aarch64-darwin";
-      license = "mit";
-      description = "Shell history with sync, search, and agent threads";
-      homepage = "https://atuin.sh";
-      mainProgram = "atuin";
     };
 
     carapace-current = {
