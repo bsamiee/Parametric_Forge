@@ -8,8 +8,9 @@
   _module.args.toolchainEnv = let
     inherit (host.user) home;
     inherit (config.home-manager.users.${host.user.name}) xdg;
+    localRoot = "${home}/.local";
     userPathEntries = [
-      "${home}/.local/bin"
+      "${localRoot}/bin"
       "${home}/.cargo/bin"
       "/etc/profiles/per-user/${host.user.name}/bin"
       "/run/current-system/sw/bin"
@@ -115,6 +116,9 @@
           AB_AV1_TEMP_DIR = "${xdg.cacheHome}/ab-av1";
           PROJ_NETWORK = "ON";
           BLENDER_SYSTEM_SCRIPTS = "${xdg.dataHome}/blender/scripts";
+
+          # --- [TOOLCHAINS]
+          CARGO_INSTALL_ROOT = localRoot;
 
           # --- [DIAGNOSTICS]
           RUST_BACKTRACE = "1";
