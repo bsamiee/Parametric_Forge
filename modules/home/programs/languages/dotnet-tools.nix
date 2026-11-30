@@ -4,7 +4,8 @@
   pkgs,
   ...
 }: let
-  dotnet = "${config.programs.mise.globalConfig.settings.dotnet.dotnet_root}/dotnet";
+  dotnetRoot = config.programs.mise.globalConfig.settings.dotnet.dotnet_root;
+  dotnet = "${dotnetRoot}/dotnet";
   root = "${config.xdg.dataHome}/dotnet-tools";
   tools =
     lib.mapAttrs (package: row: {
@@ -22,6 +23,7 @@
   commands = lib.concatMapAttrs (_: tool:
     lib.genAttrs tool.commands (command:
       pkgs.writeShellScriptBin command ''
+        export DOTNET_ROOT="''${DOTNET_ROOT-${dotnetRoot}}"
         exec ${lib.escapeShellArg "${tool.prefix}/${command}"} "$@"
       ''))
   tools;
