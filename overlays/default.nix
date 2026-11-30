@@ -447,7 +447,7 @@ final: prev: let
             inherit (patch) hash;
           })
         manifest.packages.zellij-current.patches
-        ++ [./zellij-synchronized-update-idle-cap.patch ./zellij-cli-config-on-demand.patch];
+        ++ [./zellij-synchronized-update-idle-cap.patch ./zellij-cli-config-on-demand.patch ./zellij-layout-metadata-contents-on-disk.patch];
     };
     atuin-current = _: {
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.atuin.cargoLock."Cargo.lock";
