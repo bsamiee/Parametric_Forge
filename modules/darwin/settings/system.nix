@@ -37,16 +37,18 @@ in {
           flags = ["N"];
         }
       ];
-      files.launchd-agents =
-        map (logfilename: {
-          inherit logfilename;
-          owner = primaryUser;
-          group = "staff";
-          count = 3;
-          size = "1024";
-          flags = ["N"];
-        }) (lib.unique (lib.mapAttrsToList (_: agent: agent.config.StandardOutPath) (lib.filterAttrs (_: agent: agent.enable && agent.config.StandardOutPath != null) userHome.launchd.agents)
-            ++ lib.mapAttrsToList (_: agent: agent.serviceConfig.StandardOutPath) config.launchd.user.agents));
+      files.launchd-agents = let
+        rotate = owner: group: jobs:
+          map (logfilename: {
+            inherit logfilename owner group;
+            count = 3;
+            size = "1024";
+            flags = ["N"];
+          }) (lib.unique (lib.filter (path: path != null) (map (job: job.StandardOutPath) jobs)));
+      in
+        rotate primaryUser "staff" (map (agent: agent.config) (lib.filter (agent: agent.enable) (lib.attrValues userHome.launchd.agents))
+          ++ map (agent: agent.serviceConfig) (lib.attrValues config.launchd.user.agents))
+        ++ rotate "root" "wheel" (map (daemon: daemon.serviceConfig) (lib.attrValues config.launchd.daemons));
     };
   };
 
@@ -110,6 +112,8 @@ in {
       LowPriorityIO = true;
       LowPriorityBackgroundIO = true;
       ProcessType = "Background";
+      StandardOutPath = "/Library/Logs/nh-clean.log";
+      StandardErrorPath = "/Library/Logs/nh-clean.log";
     };
   };
 
