@@ -35,6 +35,7 @@ in {
 
       # --- [STORE_MANAGEMENT]
       auto-optimise-store = true;
+      eval-cache = false;
 
       # --- [CACHE_CONFIGURATION]
       substituters = [
