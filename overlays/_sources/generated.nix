@@ -695,10 +695,10 @@
   };
   pnp-powershell = {
     pname = "pnp-powershell";
-    version = "3.5.0";
+    version = "3.5.17-nightly";
     src = fetchurl {
-      url = "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.0";
-      sha256 = "sha256-jLnBPl275pVzwtZcvLBeaNUCCQK5FpLLc18S3XSiDOc=";
+      url = "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.17-nightly";
+      sha256 = "sha256-eNEZguHZ2bwD0hAMjNgPMHR9AQ49JjQNXDGJClD68rc=";
     };
   };
   powershell-aarch64-darwin = {

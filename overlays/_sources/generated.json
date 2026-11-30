@@ -1257,11 +1257,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-jLnBPl275pVzwtZcvLBeaNUCCQK5FpLLc18S3XSiDOc=",
+            "sha256": "sha256-eNEZguHZ2bwD0hAMjNgPMHR9AQ49JjQNXDGJClD68rc=",
             "type": "url",
-            "url": "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.0"
+            "url": "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.17-nightly"
         },
-        "version": "3.5.0"
+        "version": "3.5.17-nightly"
     },
     "powershell-aarch64-darwin": {
         "cargoLock": null,

@@ -409,7 +409,7 @@ final: prev: let
       nativeBuildInputs = old.nativeBuildInputs ++ [prev.unzip];
       postInstall = lib.concatStrings (lib.mapAttrsToList (name: module: ''
           mkdir -p "$out/share/powershell/Modules/${name}"
-          unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${module.version}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
+          unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${lib.head (lib.splitString "-" module.version)}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
         '')
         manifest.packages.powershell-current.modules);
     };

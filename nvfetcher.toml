@@ -335,21 +335,19 @@ src.cmd = "curl -fsSL https://cli.coderabbit.ai/releases/latest/VERSION"
 fetch.url = "https://cli.coderabbit.ai/releases/$ver/coderabbit-darwin-arm64.zip"
 
 [powershell-aarch64-darwin]
-src.github = "PowerShell/PowerShell"
-src.prerelease = true
-src.prefix = "v"
+src.cmd = '''gh api 'repos/PowerShell/PowerShell/releases?per_page=50' --jq '[.[] | select(.draft | not) | .tag_name | ltrimstr("v") | select(test("^[0-9.]+(-[a-z]+[.][0-9]+)?$"))] | max_by(capture("^(?<v>[0-9.]+)(-(?<p>[a-z]+)[.](?<n>[0-9]+))?$") | [(.v | split(".") | map(tonumber)), (.p == null), .p, (.n // "0" | tonumber)])' '''
 fetch.url = "https://github.com/PowerShell/PowerShell/releases/download/v$ver/powershell-$ver-osx-arm64.tar.gz"
 
 [exchange-online-management]
-src.cmd = '''curl -fsSL 'https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27ExchangeOnlineManagement%27%20and%20IsLatestVersion' | grep -o '<d:Version>[^<]*' | cut -d'>' -f2'''
+src.cmd = '''curl -fsSL 'https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27ExchangeOnlineManagement%27%20and%20IsAbsoluteLatestVersion' | grep -o '<d:Version>[^<]*' | cut -d'>' -f2'''
 fetch.url = "https://www.powershellgallery.com/api/v2/package/ExchangeOnlineManagement/$ver"
 
 [microsoft-teams-module]
-src.cmd = '''curl -fsSL 'https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27MicrosoftTeams%27%20and%20IsLatestVersion' | grep -o '<d:Version>[^<]*' | cut -d'>' -f2'''
+src.cmd = '''curl -fsSL 'https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27MicrosoftTeams%27%20and%20IsAbsoluteLatestVersion' | grep -o '<d:Version>[^<]*' | cut -d'>' -f2'''
 fetch.url = "https://www.powershellgallery.com/api/v2/package/MicrosoftTeams/$ver"
 
 [pnp-powershell]
-src.cmd = '''curl -fsSL 'https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27PnP.PowerShell%27%20and%20IsLatestVersion' | grep -o '<d:Version>[^<]*' | cut -d'>' -f2'''
+src.cmd = '''curl -fsSL 'https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27PnP.PowerShell%27%20and%20IsAbsoluteLatestVersion' | grep -o '<d:Version>[^<]*' | cut -d'>' -f2'''
 fetch.url = "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/$ver"
 
 [m365-cli]
