@@ -475,62 +475,20 @@ in
       patches = (old.patches or []) ++ [./nvfetcher-extract-untracked-copy.patch];
     });
     ocrmypdf-current = let
-      row = manifest.packages.ocrmypdf-current;
       python = prev.python3.override {
         packageOverrides = pythonFinal: pythonPrev: let
           overrides = {
-            ocrmypdf = old: {
-              build-system = [pythonFinal.hatchling];
-              nativeCheckInputs = old.nativeCheckInputs ++ [pythonFinal.numpy];
-              postPatch =
-                (old.postPatch or "")
-                + ''
-                  substituteInPlace tests/test_plugin_manager.py \
-                    --replace-fail "monkeypatch.setattr(ocrmypdf.builtin_plugins, '__path__', [])" \
-                    "monkeypatch.setattr(pkgutil, 'iter_modules', lambda *args, **kwargs: iter(()))"
-                '';
-            };
-            pikepdf = old: {
-              nativeCheckInputs = old.nativeCheckInputs ++ old.optional-dependencies.pdfa ++ [pythonFinal.pytest-timeout];
-            };
-            pydantic = old: {
-              patches = [];
-              disabledTests = (old.disabledTests or []) ++ ["test_exceptions_and_markers_report_python_references"];
-              nativeCheckInputs = old.nativeCheckInputs ++ [prev.python3Packages.pytest-examples];
-            };
-            pydantic-core = old: {
-              cargoDeps = prev.rustPlatform.importCargoLock generatedSources.ocr-pydantic-core.cargoLock."pydantic-core/Cargo.lock";
-              passthru =
-                old.passthru
-                // {
-                  tests =
-                    old.passthru.tests
-                    // {
-                      pytest = pythonFinal.pydantic-core.overridePythonAttrs {doCheck = true;};
-                    };
-                };
-            };
-            pypdfium2 = old: let
-              release = builtins.fromJSON (builtins.readFile generatedSources.ocr-pypdfium2.extract."autorelease/record.json");
-              ctypesgen = prev.fetchFromGitHub {
-                owner = "pypdfium2-team";
-                repo = "ctypesgen";
-                rev = release.ctypesgen;
-                hash = row.ctypesgenHash;
-              };
-            in {
-              postPatch = ''
-                mkdir -p deps
-                ln -s ${ctypesgen} deps/ctypesgen
-              '';
-              passthru = old.passthru // {inherit ctypesgen;};
-            };
+            ocrmypdf.build-system = [pythonFinal.hatchling];
+            pydantic.patches = [];
+            pydantic-core.cargoDeps = prev.rustPlatform.importCargoLock generatedSources.ocr-pydantic-core.cargoLock."pydantic-core/Cargo.lock";
           };
+          calls.ocrmypdf.tesseract = final.tesseract-current;
         in
           lib.mapAttrs (name: source:
-            pythonPrev.${name}.overridePythonAttrs (old:
+            (pythonPrev.${name}.override (calls.${name} or {})).overridePythonAttrs (old:
               {
                 inherit (source) version;
+                doCheck = false;
                 src =
                   (srcOf source.asset)
                   // {
@@ -545,11 +503,17 @@ in
                     changelog = lib.replaceStrings [old.version] [source.version] old.meta.changelog;
                   };
               }
-              // (overrides.${name} or (_: {})) old))
-          row.pythonPackages;
+              // overrides.${name} or {}))
+          manifest.packages.ocrmypdf-current.pythonPackages;
       };
     in
       python.pkgs.toPythonApplication python.pkgs.ocrmypdf;
+    tesseract-current = prev.tesseract.override {
+      tesseractBase = prev.tesseract.tesseractBase.overrideAttrs {
+        inherit (manifest.packages.tesseract-current) version;
+        src = srcOf manifest.packages.tesseract-current.asset;
+      };
+    };
     zsh-you-should-use-current = prev.zsh-you-should-use.overrideAttrs (old: {
       patches = (old.patches or []) ++ [./zsh-you-should-use-terminfo.patch];
       postPatch = "";

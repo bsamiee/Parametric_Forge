@@ -33,7 +33,7 @@
     pdal
     qpdf
     qpdfCompletion
-    tesseract
+    tesseract-current
     vips
   ];
 

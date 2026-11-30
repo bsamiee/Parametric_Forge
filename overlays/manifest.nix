@@ -73,7 +73,10 @@ in {
           pydantic-core = "ocr-pydantic-core";
           pypdfium2 = "ocr-pypdfium2";
         };
-      ctypesgenHash = "sha256-2+JEjAWGK1lCPeLX4BAIiIXlQo7+OgZ8oh6plwfrHuY=";
+    };
+    tesseract-current = {
+      asset = pinAsset "tesseract";
+      inherit (generatedPins.tesseract) version;
     };
     vl-convert = {
       version = generatedPins.vl-convert-aarch64-darwin.version;

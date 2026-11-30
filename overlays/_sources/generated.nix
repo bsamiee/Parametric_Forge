@@ -616,12 +616,9 @@
   ocr-pypdfium2 = {
     pname = "ocr-pypdfium2";
     version = "5.15.2";
-    src = fetchTarball {
-      url = "https://github.com/pypdfium2-team/pypdfium2/archive/refs/tags/5.15.2.tar.gz";
-      sha256 = "sha256-xomIK2uW7xdBd9zaXblUWqwb0mpfGSsbLwr+kV4ZHU0=";
-    };
-    extract = {
-      "autorelease/record.json" = ./. + "/sha256-xomIK2uW7xdBd9zaXblUWqwb0mpfGSsbLwr+kV4ZHU0=/autorelease/record.json";
+    src = fetchurl {
+      url = "https://pypi.org/packages/source/p/pypdfium2/pypdfium2-5.15.2.tar.gz";
+      sha256 = "sha256-AYUZO73wzDnwvzGVTCXxLtuBBIvLYo6k/D3M+NLOKu8=";
     };
   };
   ocrmypdf = {
@@ -790,6 +787,14 @@
     src = fetchurl {
       url = "https://registry.npmjs.org/@tavily/cli/-/cli-1.0.2.tgz";
       sha256 = "sha256-0USyuRFrZnMrIAFj0j9GWmNKz8VQENYU8QgCSPrC3xY=";
+    };
+  };
+  tesseract = {
+    pname = "tesseract";
+    version = "5.5.5";
+    src = fetchTarball {
+      url = "https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.5.tar.gz";
+      sha256 = "sha256-eK+BDUcwEay7Irev35Byl3YdDuGoYbyRHTe3hulT0H8=";
     };
   };
   trafilatura = {

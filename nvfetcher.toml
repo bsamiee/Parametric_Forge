@@ -23,8 +23,12 @@ cargo_lock = ["pydantic-core/Cargo.lock"]
 
 [ocr-pypdfium2]
 src.pypi = "pypdfium2"
-fetch.tarball = "https://github.com/pypdfium2-team/pypdfium2/archive/refs/tags/$ver.tar.gz"
-extract = ["autorelease/record.json"]
+fetch.pypi = "pypdfium2"
+
+[tesseract]
+src.github = "tesseract-ocr/tesseract"
+src.prerelease = true
+fetch.tarball = "https://github.com/tesseract-ocr/tesseract/archive/refs/tags/$ver.tar.gz"
 
 [design-harfbuzz]
 src.github = "harfbuzz/harfbuzz"
