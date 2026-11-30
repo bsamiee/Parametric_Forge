@@ -96,6 +96,7 @@
 
           # --- [VERSION_CONTROL]
           GIT_CONFIG_NOSYSTEM = "1";
+          GIT_LFS_SET_LOCKABLE_READONLY = "0";
 
           # --- [SEARCH_DATA]
           RIPGREP_CONFIG_PATH = "${xdg.configHome}/ripgrep/config";
