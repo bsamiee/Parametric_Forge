@@ -27,6 +27,7 @@ in {
       # --- [BUILD_BEHAVIOR]
       keep-going = true;
       warn-dirty = false;
+      accept-flake-config = true;
       show-trace = true;
       log-lines = 100;
       connect-timeout = 10;
