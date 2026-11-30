@@ -35,7 +35,7 @@ in {
       fi
       [[ ! -f ${lib.escapeShellArg opSessionCache} ]] || source ${lib.escapeShellArg opSessionCache}
 
-      [[ -o interactive || -o login ]] || eval "$(${mise} env -s zsh)"
+      [[ -o interactive ]] || eval "$(${mise} env -s zsh)"
     '';
     initContent = lib.mkOrder 1950 ''
       # --- [SESSION_CACHE_REFRESH]

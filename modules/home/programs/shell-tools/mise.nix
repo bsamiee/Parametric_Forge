@@ -11,6 +11,7 @@ in {
     globalConfig = {
       settings = {
         experimental = true;
+        activate_aggressive = true;
         trusted_config_paths = ["~/Developer"];
         shims.fallback_to_installed = true;
         ignored_config_paths = ["/private/tmp" "/private/var/folders"];
