@@ -128,6 +128,11 @@ src.prerelease = true
 src.prefix = "v"
 fetch.url = "https://github.com/digitalocean/doctl/releases/download/v$ver/doctl-$ver-darwin-arm64.tar.gz"
 
+[rclone-aarch64-darwin]
+src.webpage = "https://beta.rclone.org/version.txt"
+src.regex = "rclone v(\\S+)"
+fetch.tarball = "https://beta.rclone.org/v$ver/rclone-v$ver-osx-arm64.zip"
+
 [swift-section-aarch64-darwin]
 src.github = "MxIris-Reverse-Engineering/MachOSwiftSection"
 fetch.url = "https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/releases/download/$ver/swift-section-macos-universal.zip"

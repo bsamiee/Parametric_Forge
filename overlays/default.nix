@@ -83,10 +83,13 @@ final: prev: let
   cliRelease = {
     binary,
     completion ? null,
+    completionFile ? null,
     man ? null,
     versionArg ? "--version",
     unpack ? true,
-  }: row:
+  }: row: let
+    complete = shell: lib.concatStringsSep " " ([completion shell] ++ lib.optional (completionFile != null) completionFile);
+  in
     {
       nativeBuildInputs = [prev.installShellFiles];
       installPhase = ''
@@ -96,9 +99,9 @@ final: prev: let
         ${lib.optionalString (completion != null) ''
           export HOME="$TMPDIR"
           installShellCompletion --cmd ${row.mainProgram} \
-            --bash <("$out/bin/${row.mainProgram}" ${completion} bash) \
-            --fish <("$out/bin/${row.mainProgram}" ${completion} fish) \
-            --zsh <("$out/bin/${row.mainProgram}" ${completion} zsh)
+            --bash <("$out/bin/${row.mainProgram}" ${complete "bash"}) \
+            --fish <("$out/bin/${row.mainProgram}" ${complete "fish"}) \
+            --zsh <("$out/bin/${row.mainProgram}" ${complete "zsh"})
         ''}
         runHook postInstall
       '';
@@ -172,6 +175,14 @@ final: prev: let
       binary = "doctl";
       completion = "completion";
       versionArg = "version";
+    };
+    rclone-current = cliRelease {
+      binary = ''"$src/rclone"'';
+      completion = "completion";
+      completionFile = "-";
+      man = ''"$src/rclone.1"'';
+      versionArg = "version";
+      unpack = false;
     };
     awscli2-current = _: {
       dontUnpack = true;

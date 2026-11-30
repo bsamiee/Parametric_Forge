@@ -31,6 +31,9 @@
       TYPE = _: "sftp";
       SSH = remote: "ssh ${remote}";
       KNOWN_HOSTS_FILE = _: "none";
+      SHELL_TYPE = _: "unix";
+      MD5SUM_COMMAND = _: "md5sum";
+      SHA1SUM_COMMAND = _: "sha1sum";
     };
     envByClass = {
       all =
@@ -76,13 +79,13 @@
           TLRC_CONFIG = "${xdg.configHome}/tlrc/config.toml";
           RCLONE_ASK_PASSWORD = "false";
           RCLONE_CACHE_DIR = "${xdg.cacheHome}/rclone";
+          RCLONE_USE_JSON_LOG = "true";
           RCLONE_ONEDRIVE_DELTA = "true";
           RCLONE_CONFIG_B2_TYPE = "b2";
           RCLONE_CONFIG_R2_TYPE = "s3";
           RCLONE_CONFIG_R2_PROVIDER = "Cloudflare";
           RCLONE_CONFIG_R2_REGION = "auto";
           RCLONE_CONFIG_DRIVE_WORK_TYPE = "drive";
-          RCLONE_CONFIG_DRIVE_WORK_SCOPE = "drive";
           RCLONE_CONFIG_DRIVE_WORK_IMPERSONATE = "b.samiee@mzn-group.com";
           TSCLI_OUTPUT = "json";
           PYMOBILEDEVICE3_NATIVE = "1";

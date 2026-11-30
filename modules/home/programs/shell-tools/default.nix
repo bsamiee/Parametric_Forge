@@ -58,7 +58,7 @@ in {
       pkgs.ouch
       pkgs.parallel
       pkgs.powershell-current
-      pkgs.rclone
+      pkgs.rclone-current
       pkgs.ripgrep
       pkgs.rsync
       pkgs.sd

@@ -247,6 +247,15 @@ in {
       mainProgram = "doctl";
     };
 
+    rclone-current = {
+      version = generatedPins.rclone-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "rclone-aarch64-darwin";
+      license = "mit";
+      description = "rclone beta build of each master commit: cloud, object-store, and SFTP remotes";
+      homepage = "https://rclone.org/downloads/#beta";
+      mainProgram = "rclone";
+    };
+
     swift-section = {
       version = generatedPins.swift-section-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "swift-section-aarch64-darwin";
