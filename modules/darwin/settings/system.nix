@@ -24,9 +24,19 @@ in {
       fi
     '';
 
-    # --- [AGENT_LOG_ROTATION]
+    # --- [LOG_ROTATION]
     newsyslog = {
       enable = true;
+      files.determinate-nixd = [
+        {
+          logfilename = "/var/log/determinate-nix-daemon.log";
+          owner = "root";
+          group = "wheel";
+          count = 2;
+          size = "10240";
+          flags = ["N"];
+        }
+      ];
       files.launchd-agents =
         map (logfilename: {
           inherit logfilename;
