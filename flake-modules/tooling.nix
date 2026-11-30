@@ -1,5 +1,5 @@
 _: {
-  perSystem = _: let
+  perSystem = {pkgs, ...}: let
     style = import ../modules/style.nix;
   in {
     treefmt = {
@@ -19,6 +19,7 @@ _: {
         };
         oxfmt = {
           enable = true;
+          package = pkgs.oxfmt-current;
           includes = ["*.json" "*.jsonc"];
         };
       };

@@ -257,6 +257,7 @@ final: prev: let
       }
       row
       // {postInstall = ''install -Dm755 -t "$out/bin" */uvx'';};
+    oxfmt-current = cliRelease {binary = "oxfmt-aarch64-apple-darwin";};
     coderabbit = _: {
       nativeBuildInputs = [prev.installShellFiles prev.unzip];
       sourceRoot = ".";

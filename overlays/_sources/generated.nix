@@ -613,6 +613,14 @@
       sha256 = "sha256-eJGcGU8Hj1fOmmRkwcYHpJRJmqqz2MNRWc5ecdX80jU=";
     };
   };
+  oxfmt-aarch64-darwin = {
+    pname = "oxfmt-aarch64-darwin";
+    version = "0.80.0";
+    src = fetchurl {
+      url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.80.0/oxfmt-aarch64-apple-darwin.tar.gz";
+      sha256 = "sha256-MqA4OPUNJBe1Xq5xImyUDanXlkt35JZIpRlXeVUntHk=";
+    };
+  };
   pdfm-mcp-aarch64-darwin = {
     pname = "pdfm-mcp-aarch64-darwin";
     version = "0.1.4";

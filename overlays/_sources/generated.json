@@ -1106,6 +1106,21 @@
         },
         "version": "1.0.0"
     },
+    "oxfmt-aarch64-darwin": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "oxfmt-aarch64-darwin",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-MqA4OPUNJBe1Xq5xImyUDanXlkt35JZIpRlXeVUntHk=",
+            "type": "url",
+            "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.80.0/oxfmt-aarch64-apple-darwin.tar.gz"
+        },
+        "version": "0.80.0"
+    },
     "pdfm-mcp-aarch64-darwin": {
         "cargoLock": null,
         "date": null,

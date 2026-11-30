@@ -361,6 +361,15 @@ in {
       mainProgram = "uv";
     };
 
+    oxfmt-current = {
+      version = generatedPins.oxfmt-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "oxfmt-aarch64-darwin";
+      license = "mit";
+      description = "Oxc formatter for the JavaScript ecosystem and JSON";
+      homepage = "https://oxc.rs/docs/guide/usage/formatter";
+      mainProgram = "oxfmt";
+    };
+
     coderabbit = {
       version = generatedPins.coderabbit-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "coderabbit-aarch64-darwin";
