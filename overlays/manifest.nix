@@ -46,11 +46,13 @@ in {
     };
     yt-dlp-current = {
       sourcePackage = "yt-dlp";
+      sourceInputs.ffmpeg-headless = "ffmpeg-full";
       asset = pinAsset "yt-dlp";
       inherit (generatedPins.yt-dlp) version;
     };
     gallery-dl-current = {
       sourcePackage = "gallery-dl";
+      sourceInputs.yt-dlp = "yt-dlp-current";
       asset = pinAsset "gallery-dl";
       inherit (generatedPins.gallery-dl) version;
     };

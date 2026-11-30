@@ -437,8 +437,8 @@ final: prev: let
     package = lib.getAttrFromPath (lib.splitString "." row.sourcePackage) prev;
   in
     (
-      if row ? sourceOverride
-      then package.override row.sourceOverride
+      if row ? sourceOverride || row ? sourceInputs
+      then package.override ((row.sourceOverride or {}) // lib.mapAttrs (_: attr: final.${attr}) (row.sourceInputs or {}))
       else package
     ).overrideAttrs (old:
       {
