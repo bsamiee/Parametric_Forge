@@ -52,6 +52,14 @@
       };
     };
   };
+  auto-editor-aarch64-darwin = {
+    pname = "auto-editor-aarch64-darwin";
+    version = "31.11.0";
+    src = fetchurl {
+      url = "https://github.com/WyattBlue/auto-editor/releases/download/31.11.0/auto-editor-macos-arm64";
+      sha256 = "sha256-Nqo+Q2Xiv60guLQqQDY5gzty1Xfr83U8OuS0TkLvGfE=";
+    };
+  };
   awscli-aarch64-darwin = {
     pname = "awscli-aarch64-darwin";
     version = "2.42.6";
@@ -173,6 +181,14 @@
     src = fetchTarball {
       url = "https://github.com/lexiforest/curl-impersonate/releases/download/v2.3.3/curl-impersonate-v2.3.3.arm64-macos.tar.gz";
       sha256 = "sha256-onJoI40wz6aYGcoop16bbg8GxXzYN8a58wEx7y1Oi9c=";
+    };
+  };
+  defuddle = {
+    pname = "defuddle";
+    version = "0.19.13";
+    src = fetchurl {
+      url = "https://registry.npmjs.org/defuddle/-/defuddle-0.19.13.tgz";
+      sha256 = "sha256-iIoQ78DOSJcyA29ctPtPU9o5RCSVYydTNhyXLDrC9U4=";
     };
   };
   design-fonttools = {
@@ -325,6 +341,14 @@
     src = fetchurl {
       url = "https://www.powershellgallery.com/api/v2/package/ExchangeOnlineManagement/3.11.1";
       sha256 = "sha256-C0EmVrdY2OpXl4rz6mzSjbhEMxjIbPUjdVRdQ0HpdZE=";
+    };
+  };
+  exiftool = {
+    pname = "exiftool";
+    version = "13.64";
+    src = fetchTarball {
+      url = "https://github.com/exiftool/exiftool/archive/refs/tags/13.64.tar.gz";
+      sha256 = "sha256-E+n3/xtJ8EZzFtzU/2+ybhHbiRMpUi+eRhJXI0azqak=";
     };
   };
   fontc-aarch64-darwin = {
@@ -509,6 +533,14 @@
       sha256 = "sha256-coPF8CJcRqV3Y4O5bPP1WixVQMg33C4yNj5NEoCcRb0=";
     };
   };
+  manim = {
+    pname = "manim";
+    version = "0.30.0a1";
+    src = fetchTarball {
+      url = "https://github.com/ManimCommunity/manim/archive/refs/tags/v0.30.0a1.tar.gz";
+      sha256 = "sha256-88Ep52k4qL2QoJaMVZyA+76LLcuw3HoFD9KIOmd/gP8=";
+    };
+  };
   mcp-debugger = {
     pname = "mcp-debugger";
     version = "0.27.0";
@@ -665,6 +697,30 @@
     src = fetchurl {
       url = "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.163/officecli-mac-arm64";
       sha256 = "sha256-ErvnwyKkEUUzvMEV6P9iVZF6Nd4EMshREb5TTIKpy+E=";
+    };
+  };
+  opencolorio = {
+    pname = "opencolorio";
+    version = "2.6.0";
+    src = fetchTarball {
+      url = "https://github.com/AcademySoftwareFoundation/OpenColorIO/archive/refs/tags/v2.6.0.tar.gz";
+      sha256 = "sha256-+EeQbu8739inUW6Az5TfDxajDzUZ1lmh7rgpBSHtp+U=";
+    };
+  };
+  openexr = {
+    pname = "openexr";
+    version = "3.5.5";
+    src = fetchTarball {
+      url = "https://github.com/AcademySoftwareFoundation/openexr/archive/refs/tags/v3.5.5.tar.gz";
+      sha256 = "sha256-ptr0exmyn6HIVEt2WhAboHpq+EdxuLy8FrsavNKlO3A=";
+    };
+  };
+  openimageio = {
+    pname = "openimageio";
+    version = "3.2.2.0";
+    src = fetchTarball {
+      url = "https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/v3.2.2.0.tar.gz";
+      sha256 = "sha256-uaty6r5SKS/YWYVW/voQaFPy2jUrwaYThSC5V51PKHY=";
     };
   };
   openstudio-aarch64-darwin = {
@@ -859,12 +915,28 @@
       sha256 = "sha256-5Bm/B1M72/SHlfx5NgHINN1521eoxJzo4lz+OoY5lY0=";
     };
   };
+  vips = {
+    pname = "vips";
+    version = "8.19.0-rc4";
+    src = fetchTarball {
+      url = "https://github.com/libvips/libvips/archive/refs/tags/v8.19.0-rc4.tar.gz";
+      sha256 = "sha256-ByKLpWPulUol3d59y5g4CAarJqcErpOVau6QINg2jIA=";
+    };
+  };
   vl-convert-aarch64-darwin = {
     pname = "vl-convert-aarch64-darwin";
     version = "2.0.0-rc7";
     src = fetchTarball {
       url = "https://github.com/vega/vl-convert/releases/download/v2.0.0-rc7/vl-convert_osx-arm64.zip";
       sha256 = "sha256-6rlQo5Cn1kc0ujrWO5ZxLyHhe6IaqKI2N4wAcPtXPlM=";
+    };
+  };
+  vtracer-aarch64-darwin = {
+    pname = "vtracer-aarch64-darwin";
+    version = "1.0.0";
+    src = fetchTarball {
+      url = "https://github.com/visioncortex/vtracer/releases/download/1.0.0/vtracer-aarch64-apple-darwin.tar.gz";
+      sha256 = "sha256-+HmuGGsEYkkkI8nV9nzxQMhr5+YCoq8Sp3XJqoXHPwM=";
     };
   };
   whisper-cpp = {

@@ -171,7 +171,11 @@ final: prev: let
       completion = "completion";
       unpack = false;
     };
-    single-file = cliRelease {
+    single-file-cli-current = cliRelease {
+      binary = ''"$src"'';
+      unpack = false;
+    };
+    auto-editor-current = cliRelease {
       binary = ''"$src"'';
       unpack = false;
     };
@@ -415,6 +419,7 @@ final: prev: let
     };
     diffenator3 = binaryInstall {binaries = ["diffenator3" "diff3proof"];};
     macmon-current = binaryInstall {binaries = ["macmon"];};
+    vtracer-current = binaryInstall {binaries = ["vtracer"];};
     ifcconvert = row: {
       dontUnpack = true;
       installPhase = ''
@@ -454,6 +459,9 @@ final: prev: let
     };
     jdupes-current = _: {
       patches = [];
+    };
+    opencolorio-current = _: {
+      postPatch = "";
     };
     zellij-current = old: {
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.zellij.cargoLock."Cargo.lock";

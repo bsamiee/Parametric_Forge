@@ -34,7 +34,7 @@
     qpdf
     qpdfCompletion
     tesseract-current
-    vips
+    vips-current
   ];
 
   aecTools = [

@@ -31,7 +31,7 @@
     };
     exif = {
       glob = "*.psd";
-      command = lib.getExe pkgs.exiftool;
+      command = lib.getExe pkgs.exiftool-current;
     };
     idml = {
       glob = "*.idml";

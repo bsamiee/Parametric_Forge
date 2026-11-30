@@ -90,6 +90,44 @@ in {
       asset = pinAsset "whisper-cpp";
       inherit (generatedPins.whisper-cpp) version;
     };
+    openexr-current = {
+      sourcePackage = "openexr";
+      asset = pinAsset "openexr";
+      inherit (generatedPins.openexr) version;
+    };
+    opencolorio-current = {
+      sourcePackage = "opencolorio";
+      sourceOverride.pythonBindings = false;
+      sourceInputs.openexr = "openexr-current";
+      asset = pinAsset "opencolorio";
+      inherit (generatedPins.opencolorio) version;
+    };
+    openimageio-current = {
+      sourcePackage = "openimageio";
+      sourceOverride.enablePython = false;
+      sourceInputs = {
+        openexr = "openexr-current";
+        opencolorio = "opencolorio-current";
+      };
+      asset = pinAsset "openimageio";
+      inherit (generatedPins.openimageio) version;
+    };
+    vips-current = {
+      sourcePackage = "vips";
+      sourceInputs.openexr = "openexr-current";
+      asset = pinAsset "vips";
+      inherit (generatedPins.vips) version;
+    };
+    manim-current = {
+      sourcePackage = "manim";
+      asset = pinAsset "manim";
+      inherit (generatedPins.manim) version;
+    };
+    exiftool-current = {
+      sourcePackage = "exiftool";
+      asset = pinAsset "exiftool";
+      inherit (generatedPins.exiftool) version;
+    };
     ocrmypdf-current = {
       pythonPackages =
         builtins.mapAttrs (_: pin: {
@@ -333,13 +371,31 @@ in {
       mainProgram = "mq";
     };
 
-    single-file = {
+    single-file-cli-current = {
       version = generatedPins.single-file-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "single-file-aarch64-darwin";
       license = "agpl3Plus";
       description = "Saves a web page with its resources as one HTML file through Chrome";
       homepage = "https://github.com/gildas-lormeau/single-file-cli";
       mainProgram = "single-file";
+    };
+
+    auto-editor-current = {
+      version = generatedPins.auto-editor-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "auto-editor-aarch64-darwin";
+      license = "unlicense";
+      description = "Cuts media by loudness and motion and exports timelines Premiere, Resolve, and Final Cut open";
+      homepage = "https://auto-editor.com";
+      mainProgram = "auto-editor";
+    };
+
+    vtracer-current = {
+      version = generatedPins.vtracer-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "vtracer-aarch64-darwin" // {stripRoot = false;};
+      license = "mit";
+      description = "Color raster image to SVG path tracing";
+      homepage = "https://github.com/visioncortex/vtracer";
+      mainProgram = "vtracer";
     };
 
     curl-impersonate-current = {
@@ -666,6 +722,11 @@ in {
         ctx7 = {
           pin = "ctx7";
           commands = ["ctx7"];
+          license = "MIT";
+        };
+        defuddle = {
+          pin = "defuddle";
+          commands = ["defuddle"];
           license = "MIT";
         };
         hyperframes = {

@@ -220,6 +220,33 @@ fetch.tarball = "https://codeberg.org/mikf/gallery-dl/archive/$ver.tar.gz"
 src.cmd = '''gh api repos/mpv-player/mpv/releases/tags/git-release --jq '.body | capture("Version: `v(?<v>[^`]+)`").v' '''
 fetch.tarball = "https://github.com/mpv-player/mpv/archive/v$ver.tar.gz"
 
+[openexr]
+src.cmd = '''gh api repos/AcademySoftwareFoundation/openexr/releases --jq '[.[] | select(.draft | not) | .tag_name | ltrimstr("v")] | max_by(capture("^(?<v>[0-9.]+)(?<p>-.*)?$") | [(.v | split(".") | map(tonumber)), (.p == null), (.p // "")])' '''
+fetch.tarball = "https://github.com/AcademySoftwareFoundation/openexr/archive/refs/tags/v$ver.tar.gz"
+
+[opencolorio]
+src.cmd = '''gh api repos/AcademySoftwareFoundation/OpenColorIO/releases --jq '[.[] | select(.draft | not) | .tag_name | ltrimstr("v")] | max_by(capture("^(?<v>[0-9.]+)(?<p>-.*)?$") | [(.v | split(".") | map(tonumber)), (.p == null), (.p // "")])' '''
+fetch.tarball = "https://github.com/AcademySoftwareFoundation/OpenColorIO/archive/refs/tags/v$ver.tar.gz"
+
+[openimageio]
+src.cmd = '''gh api repos/AcademySoftwareFoundation/OpenImageIO/releases --jq '[.[] | select(.draft | not) | .tag_name | ltrimstr("v")] | max_by(capture("^(?<v>[0-9.]+)(?<p>-.*)?$") | [(.v | split(".") | map(tonumber)), (.p == null), (.p // "")])' '''
+fetch.tarball = "https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/v$ver.tar.gz"
+
+[vips]
+src.cmd = '''gh api repos/libvips/libvips/releases --jq '[.[] | select(.draft | not) | .tag_name | ltrimstr("v")] | max_by(capture("^(?<v>[0-9.]+)(?<p>-.*)?$") | [(.v | split(".") | map(tonumber)), (.p == null), (.p // "")])' '''
+fetch.tarball = "https://github.com/libvips/libvips/archive/refs/tags/v$ver.tar.gz"
+
+[manim]
+src.github = "ManimCommunity/manim"
+src.prerelease = true
+src.prefix = "v"
+fetch.tarball = "https://github.com/ManimCommunity/manim/archive/refs/tags/v$ver.tar.gz"
+
+[exiftool]
+src.github_tag = "exiftool/exiftool"
+src.include_regex = "^[0-9]+\\.[0-9]+$"
+fetch.tarball = "https://github.com/exiftool/exiftool/archive/refs/tags/$ver.tar.gz"
+
 [notebooklm-py]
 src.pypi = "notebooklm-py"
 fetch.url = "https://files.pythonhosted.org/packages/source/n/notebooklm-py/notebooklm_py-$ver.tar.gz"
@@ -239,6 +266,14 @@ src.github = "gildas-lormeau/single-file-cli"
 src.prerelease = true
 src.prefix = "v"
 fetch.url = "https://github.com/gildas-lormeau/single-file-cli/releases/download/v$ver/single-file-aarch64-apple-darwin"
+
+[auto-editor-aarch64-darwin]
+src.cmd = "gh api repos/WyattBlue/auto-editor/releases --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name == \"auto-editor-macos-arm64\"))][0].tag_name'"
+fetch.url = "https://github.com/WyattBlue/auto-editor/releases/download/$ver/auto-editor-macos-arm64"
+
+[vtracer-aarch64-darwin]
+src.cmd = "gh api repos/visioncortex/vtracer/releases --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name == \"vtracer-aarch64-apple-darwin.tar.gz\"))][0].tag_name'"
+fetch.tarball = "https://github.com/visioncortex/vtracer/releases/download/$ver/vtracer-aarch64-apple-darwin.tar.gz"
 
 [curl-impersonate-aarch64-darwin]
 src.github = "lexiforest/curl-impersonate"
@@ -380,6 +415,10 @@ fetch.url = "https://registry.npmjs.org/@tavily/cli/-/cli-$ver.tgz"
 [ctx7]
 src.cmd = "curl -fsSL https://registry.npmjs.org/ctx7/latest | jq -r .version"
 fetch.url = "https://registry.npmjs.org/ctx7/-/ctx7-$ver.tgz"
+
+[defuddle]
+src.cmd = "curl -fsSL https://registry.npmjs.org/defuddle/latest | jq -r .version"
+fetch.url = "https://registry.npmjs.org/defuddle/-/defuddle-$ver.tgz"
 
 [bambu-printer-mcp]
 src.cmd = "curl -fsSL https://registry.npmjs.org/bambu-printer-mcp/latest | jq -r .version"

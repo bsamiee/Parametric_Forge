@@ -78,6 +78,21 @@
         },
         "version": "18.25.1"
     },
+    "auto-editor-aarch64-darwin": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "auto-editor-aarch64-darwin",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-Nqo+Q2Xiv60guLQqQDY5gzty1Xfr83U8OuS0TkLvGfE=",
+            "type": "url",
+            "url": "https://github.com/WyattBlue/auto-editor/releases/download/31.11.0/auto-editor-macos-arm64"
+        },
+        "version": "31.11.0"
+    },
     "awscli-aarch64-darwin": {
         "cargoLock": null,
         "date": null,
@@ -295,6 +310,21 @@
             "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.3.3/curl-impersonate-v2.3.3.arm64-macos.tar.gz"
         },
         "version": "2.3.3"
+    },
+    "defuddle": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "defuddle",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-iIoQ78DOSJcyA29ctPtPU9o5RCSVYydTNhyXLDrC9U4=",
+            "type": "url",
+            "url": "https://registry.npmjs.org/defuddle/-/defuddle-0.19.13.tgz"
+        },
+        "version": "0.19.13"
     },
     "design-fonttools": {
         "cargoLock": null,
@@ -576,6 +606,20 @@
             "url": "https://www.powershellgallery.com/api/v2/package/ExchangeOnlineManagement/3.11.1"
         },
         "version": "3.11.1"
+    },
+    "exiftool": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "exiftool",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-E+n3/xtJ8EZzFtzU/2+ybhHbiRMpUi+eRhJXI0azqak=",
+            "type": "tarball",
+            "url": "https://github.com/exiftool/exiftool/archive/refs/tags/13.64.tar.gz"
+        },
+        "version": "13.64"
     },
     "fontc-aarch64-darwin": {
         "cargoLock": null,
@@ -906,6 +950,20 @@
         },
         "version": "0.12.2"
     },
+    "manim": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "manim",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-88Ep52k4qL2QoJaMVZyA+76LLcuw3HoFD9KIOmd/gP8=",
+            "type": "tarball",
+            "url": "https://github.com/ManimCommunity/manim/archive/refs/tags/v0.30.0a1.tar.gz"
+        },
+        "version": "0.30.0a1"
+    },
     "mcp-debugger": {
         "cargoLock": null,
         "date": null,
@@ -1192,6 +1250,48 @@
             "url": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.163/officecli-mac-arm64"
         },
         "version": "1.0.163"
+    },
+    "opencolorio": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "opencolorio",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-+EeQbu8739inUW6Az5TfDxajDzUZ1lmh7rgpBSHtp+U=",
+            "type": "tarball",
+            "url": "https://github.com/AcademySoftwareFoundation/OpenColorIO/archive/refs/tags/v2.6.0.tar.gz"
+        },
+        "version": "2.6.0"
+    },
+    "openexr": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "openexr",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-ptr0exmyn6HIVEt2WhAboHpq+EdxuLy8FrsavNKlO3A=",
+            "type": "tarball",
+            "url": "https://github.com/AcademySoftwareFoundation/openexr/archive/refs/tags/v3.5.5.tar.gz"
+        },
+        "version": "3.5.5"
+    },
+    "openimageio": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "openimageio",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-uaty6r5SKS/YWYVW/voQaFPy2jUrwaYThSC5V51PKHY=",
+            "type": "tarball",
+            "url": "https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/v3.2.2.0.tar.gz"
+        },
+        "version": "3.2.2.0"
     },
     "openstudio-aarch64-darwin": {
         "cargoLock": null,
@@ -1549,6 +1649,20 @@
         },
         "version": "0.13.10"
     },
+    "vips": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "vips",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-ByKLpWPulUol3d59y5g4CAarJqcErpOVau6QINg2jIA=",
+            "type": "tarball",
+            "url": "https://github.com/libvips/libvips/archive/refs/tags/v8.19.0-rc4.tar.gz"
+        },
+        "version": "8.19.0-rc4"
+    },
     "vl-convert-aarch64-darwin": {
         "cargoLock": null,
         "date": null,
@@ -1562,6 +1676,20 @@
             "url": "https://github.com/vega/vl-convert/releases/download/v2.0.0-rc7/vl-convert_osx-arm64.zip"
         },
         "version": "2.0.0-rc7"
+    },
+    "vtracer-aarch64-darwin": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "vtracer-aarch64-darwin",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-+HmuGGsEYkkkI8nV9nzxQMhr5+YCoq8Sp3XJqoXHPwM=",
+            "type": "tarball",
+            "url": "https://github.com/visioncortex/vtracer/releases/download/1.0.0/vtracer-aarch64-apple-darwin.tar.gz"
+        },
+        "version": "1.0.0"
     },
     "whisper-cpp": {
         "cargoLock": null,

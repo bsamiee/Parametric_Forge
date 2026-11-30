@@ -37,7 +37,6 @@ in {
       pkgs.awscli2-current
       pkgs.coderabbit
       pkgs.curl-impersonate-current
-      pkgs.defuddle
       pkgs.doctl-current
       pkgs.dua
       pkgs.duckdb-current
@@ -50,7 +49,7 @@ in {
       pkgs.jq
       pkgs.macmon-current
       pkgs.mq
-      pkgs.single-file
+      pkgs.single-file-cli-current
       pkgs.oha
       pkgs.openssl_4_1
       pkgs.ouch

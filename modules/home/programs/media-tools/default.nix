@@ -65,7 +65,7 @@ in {
     pkgs.chafa
     videoSheets
     czkawkaCli
-    pkgs.exiftool
+    pkgs.exiftool-current
     pkgs.ffmpeg-full
     pkgs.gifski
     pkgs.graphviz
@@ -81,19 +81,19 @@ in {
     pkgs.vl-convert
     pkgs.potrace
     pkgs.verapdf-current
-    pkgs.vtracer
+    pkgs.vtracer-current
 
     # --- [MOTION_AND_DELIVERY]
     pkgs.asciinema
     pkgs.asciinema-agg
-    pkgs.auto-editor
+    pkgs.auto-editor-current
     pkgs.charm-freeze
     pkgs.gifsicle
     pkgs.higgsfield
-    pkgs.manim
-    pkgs.opencolorio
-    pkgs.openexr.bin
-    pkgs.openimageio.bin
+    pkgs.manim-current
+    pkgs.opencolorio-current
+    pkgs.openexr-current.bin
+    pkgs.openimageio-current.bin
     pkgs.vhs
 
     # --- [3D_FILES]
