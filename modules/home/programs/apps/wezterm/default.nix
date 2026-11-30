@@ -190,12 +190,7 @@
     return ${lib.generators.toLua {} rows}
   '';
   weztermLua = pkgs.writeText "wezterm-entry.lua" ''
-    local wezterm = require("wezterm")
-    local config = wezterm.config_builder()
-    local settings = ${lib.generators.toLua {} settings}
-    for k, v in pairs(settings) do
-      config[k] = v
-    end
+    local config = ${lib.generators.toLua {} settings}
     require("deck").apply(config)
     require("events").apply(config)
     return config
