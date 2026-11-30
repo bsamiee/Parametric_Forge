@@ -70,6 +70,7 @@
           HOMEBREW_NO_AUTO_UPDATE = "1";
           HOSTINGER_FORMAT = "json";
           HOSTINGER_NO_INPUT = "true";
+          OP_FORMAT = "json";
           OFFICECLI_SKIP_UPDATE = "1";
           OFFICECLI_NO_AUTO_INSTALL = "1";
           CF_SEND_TELEMETRY = "false";
