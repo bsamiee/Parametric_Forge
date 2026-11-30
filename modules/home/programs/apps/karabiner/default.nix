@@ -33,6 +33,13 @@
     ];
 
   karabinerJson = pkgs.writeText "karabiner.json" (builtins.toJSON {
+    global = {
+      check_for_updates = false;
+      accessibility_monitoring = {
+        focused_ui_element = false;
+        focused_window = false;
+      };
+    };
     profiles = [
       {
         name = "Default profile";
@@ -46,13 +53,11 @@
   mergeProgram = ''
     ($live[0]) as $l
     | (.profiles | map(.name)) as $names
-    | ($l | del(.profiles)) + .
+    | $l * .
     | .profiles = (.profiles | map(
         . as $p
         | (first($l.profiles[]? | select(.name == $p.name)) // {}) as $m
-        | $m + $p
-        | .complex_modifications = (($m.complex_modifications // {}) + $p.complex_modifications)
-        | .virtual_hid_keyboard = (($m.virtual_hid_keyboard // {}) + $p.virtual_hid_keyboard)
+        | $m * $p
         | (if $m | has("selected") then .selected = $m.selected else . end)
       ))
       + [$l.profiles[]? | select(.name as $n | $names | index($n) | not)]
