@@ -26,7 +26,7 @@ in {
 
   # --- [PTY_PROXY]
   programs.zsh.initContent = lib.mkOrder 0 ''
-    eval "$(${atuin} pty-proxy init zsh)"
+    source ${pkgs.runCommand "atuin-pty-proxy-init.zsh" {} "${atuin} pty-proxy init zsh > $out"}
   '';
 
   programs.atuin = {
