@@ -71,6 +71,7 @@ in {
       };
       feature.experimental = true;
       core.untrackedCache = true;
+      credential.helper = "osxkeychain";
       index.skipHash = true;
       lfs.ssh.automultiplex = false;
 

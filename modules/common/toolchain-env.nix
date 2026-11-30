@@ -95,6 +95,9 @@
           PYMOBILEDEVICE3_NATIVE = "1";
           __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = host.tailnet.node;
 
+          # --- [VERSION_CONTROL]
+          GIT_CONFIG_NOSYSTEM = "1";
+
           # --- [SEARCH_DATA]
           RIPGREP_CONFIG_PATH = "${xdg.configHome}/ripgrep/config";
           DFT_UNSTABLE = "yes";
