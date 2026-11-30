@@ -9,9 +9,9 @@
     "Microsoft Word" = 462054704;
     "Microsoft Excel" = 462058435;
   };
-  rootSetup.Xcode = app: [
-    ["/usr/bin/xcode-select" "--switch" "${app}/Contents/Developer"]
-  ];
+  rootSetup.Xcode = app: let
+    developer = lib.escapeShellArg "${app}/Contents/Developer";
+  in "[[ $(/usr/bin/xcode-select --print-path) == ${developer} ]] || run --quiet /usr/bin/sudo -n /usr/bin/xcode-select --switch ${developer}";
   minutes = 60;
 in {
   home.packages = [pkgs.mas];
@@ -24,8 +24,7 @@ in {
   in
     if rootSetup ? ${name}
     then ''
-      { ${install} || { ${report}; false; }; } && {
-      ${lib.concatMapStrings (argv: "  run --quiet /usr/bin/sudo -n ${lib.escapeShellArgs argv}\n") (rootSetup.${name} app)}}
+      { ${install} || { ${report}; false; }; } && { ${rootSetup.${name} app}; }
     ''
     else ''
       ${install} || ${report}
