@@ -96,9 +96,6 @@
           RIPGREP_CONFIG_PATH = "${xdg.configHome}/ripgrep/config";
           DFT_UNSTABLE = "yes";
           DFT_DISPLAY = "inline";
-          QSV_CACHE_DIR = "${xdg.cacheHome}/qsv";
-          QSV_DOTENV_PATH = "<NONE>";
-          QSV_ERROR_FORMAT = "json";
 
           # --- [FONTS_MEDIA]
           FONTCONFIG_FILE = "${xdg.configHome}/fontconfig/fonts.conf";

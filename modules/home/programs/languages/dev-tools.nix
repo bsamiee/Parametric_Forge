@@ -5,9 +5,6 @@
     shellcheck
     shfmt
 
-    # --- [GENERAL_DATA_TOOLS]
-    qsv
-
     # --- [GOOGLE_WORKSPACE]
     gogcli
     gemini-api
