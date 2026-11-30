@@ -18,8 +18,6 @@
       use-xdg-base-directories = true;
 
       # --- [PERFORMANCE]
-      max-jobs = 4;
-      cores = 4;
       max-substitution-jobs = 32;
       always-allow-substitutes = false;
       http-connections = 50;
