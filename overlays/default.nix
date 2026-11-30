@@ -476,6 +476,9 @@ final: prev: let
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.atuin.cargoLock."Cargo.lock";
       patches = [./atuin-threads-batch.patch ./atuin-sync-body-limit.patch ./atuin-pty-proxy-hangup.patch];
     };
+    bottom-current = _: {
+      cargoDeps = prev.rustPlatform.importCargoLock generatedSources.bottom.cargoLock."Cargo.lock";
+    };
     yt-dlp-current = old: {
       postPatch = old.postPatch + "rm -r README.txt yt-dlp.1 completions\n";
       makeWrapperArgs = map (arg: lib.removePrefix "\"" (lib.removeSuffix "\"" arg)) old.makeWrapperArgs;

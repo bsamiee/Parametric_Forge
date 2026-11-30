@@ -1,15 +1,19 @@
-{theme, ...}: let
+{
+  pkgs,
+  theme,
+  ...
+}: let
   inherit (theme) roles palette;
 in {
   programs.bottom = {
     enable = true;
+    package = pkgs.bottom-current;
     settings = {
       # --- [GENERAL_FLAGS]
       flags = {
         rate = 2000;
         table_gap = "none";
         show_table_scroll_position = true;
-        disable_gpu = true;
         retention = "5m";
         battery = true;
       };

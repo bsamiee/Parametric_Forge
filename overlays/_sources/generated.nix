@@ -113,6 +113,20 @@
       sha256 = "sha256-pYeByO4Oi5eyynsJhGVd1vBWXHvhGn+Y5LGit6Kazlw=";
     };
   };
+  bottom = {
+    pname = "bottom";
+    version = "ed27699103ae1b40f63c9ccc44cd76957916f6e0";
+    src = fetchTarball {
+      url = "https://github.com/ClementTsang/bottom/archive/ed27699103ae1b40f63c9ccc44cd76957916f6e0.tar.gz";
+      sha256 = "sha256-SLuWtd2y1ZihE5b6aywYYJw+4YGViG/SZIpxm9TG3wQ=";
+    };
+    cargoLock."Cargo.lock" = {
+      lockFile = ./. + "/sha256-SLuWtd2y1ZihE5b6aywYYJw+4YGViG_SZIpxm9TG3wQ=/Cargo.lock";
+      outputHashes = {
+        
+      };
+    };
+  };
   carapace-aarch64-darwin = {
     pname = "carapace-aarch64-darwin";
     version = "1.8.5";
@@ -747,6 +761,14 @@
     src = fetchurl {
       url = "https://files.pythonhosted.org/packages/source/p/pymobiledevice3/pymobiledevice3-11.67.1.tar.gz";
       sha256 = "sha256-sHEqWbwIOPRucDgRs54u6UAjh4Ri7W/wza7D+Xk94vw=";
+    };
+  };
+  rclone-aarch64-darwin = {
+    pname = "rclone-aarch64-darwin";
+    version = "1.77.0-beta.10847.13afa4832";
+    src = fetchTarball {
+      url = "https://beta.rclone.org/v1.77.0-beta.10847.13afa4832/rclone-v1.77.0-beta.10847.13afa4832-osx-arm64.zip";
+      sha256 = "sha256-tVGhiM0PD+shio5UtdMPsG1DOAk8zXzETO8d8wZ+d4U=";
     };
   };
   roslyn-codelens-mcp = {

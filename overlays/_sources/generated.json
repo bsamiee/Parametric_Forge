@@ -188,6 +188,25 @@
         },
         "version": "2cea8d566dde07fbac28a61d698909d69724e853"
     },
+    "bottom": {
+        "cargoLock": {
+            "Cargo.lock": [
+                "sha256-SLuWtd2y1ZihE5b6aywYYJw+4YGViG_SZIpxm9TG3wQ=/Cargo.lock",
+                {}
+            ]
+        },
+        "date": null,
+        "extract": null,
+        "name": "bottom",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-SLuWtd2y1ZihE5b6aywYYJw+4YGViG/SZIpxm9TG3wQ=",
+            "type": "tarball",
+            "url": "https://github.com/ClementTsang/bottom/archive/ed27699103ae1b40f63c9ccc44cd76957916f6e0.tar.gz"
+        },
+        "version": "ed27699103ae1b40f63c9ccc44cd76957916f6e0"
+    },
     "carapace-aarch64-darwin": {
         "cargoLock": null,
         "date": null,
@@ -1352,6 +1371,20 @@
             "url": "https://files.pythonhosted.org/packages/source/p/pymobiledevice3/pymobiledevice3-11.67.1.tar.gz"
         },
         "version": "11.67.1"
+    },
+    "rclone-aarch64-darwin": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "rclone-aarch64-darwin",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-tVGhiM0PD+shio5UtdMPsG1DOAk8zXzETO8d8wZ+d4U=",
+            "type": "tarball",
+            "url": "https://beta.rclone.org/v1.77.0-beta.10847.13afa4832/rclone-v1.77.0-beta.10847.13afa4832-osx-arm64.zip"
+        },
+        "version": "1.77.0-beta.10847.13afa4832"
     },
     "roslyn-codelens-mcp": {
         "cargoLock": null,

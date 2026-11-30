@@ -88,7 +88,7 @@
       id = "telemetry";
       label = "deck: system telemetry";
       float = "log";
-      args = ["${pkgs.bottom}/bin/btm"];
+      args = [(lib.getExe config.programs.bottom.package)];
     }
     {
       id = "scratch";

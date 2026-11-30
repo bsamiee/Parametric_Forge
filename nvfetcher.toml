@@ -188,6 +188,11 @@ src.prefix = "v"
 fetch.tarball = "https://github.com/atuinsh/atuin/archive/refs/tags/v$ver.tar.gz"
 cargo_lock = ["Cargo.lock"]
 
+[bottom]
+src.cmd = '''gh api "repos/ClementTsang/bottom/commits/$(gh api repos/ClementTsang/bottom/releases --jq '[.[] | select(.tag_name | startswith("nightly-"))][0].tag_name | split("-")[1]')" --jq .sha'''
+fetch.tarball = "https://github.com/ClementTsang/bottom/archive/$ver.tar.gz"
+cargo_lock = ["Cargo.lock"]
+
 [whisper-cpp]
 src.github_tag = "ggml-org/whisper.cpp"
 src.include_regex = "^v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.]+)?$"

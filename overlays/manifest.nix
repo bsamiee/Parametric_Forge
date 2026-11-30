@@ -62,6 +62,11 @@ in {
       asset = pinAsset "atuin";
       inherit (generatedPins.atuin) version;
     };
+    bottom-current = {
+      sourcePackage = "bottom";
+      asset = pinAsset "bottom";
+      inherit (generatedPins.bottom) version;
+    };
     yt-dlp-current = {
       sourcePackage = "yt-dlp";
       sourceInputs.ffmpeg-headless = "ffmpeg-full";
