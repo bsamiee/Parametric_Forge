@@ -47,7 +47,7 @@ in {
 
     includes = [
       {
-        condition = "gitdir:${host.user.home}/Developer/";
+        condition = "gitdir:${host.user.home}/Developer/**/.git/modules/";
         contents.core.fsmonitor = true;
       }
     ];
@@ -71,6 +71,7 @@ in {
       };
       feature.experimental = true;
       core.untrackedCache = true;
+      index.skipHash = true;
       lfs.ssh.automultiplex = false;
 
       pull.rebase = false;
@@ -115,10 +116,7 @@ in {
         updateRefs = true;
       };
 
-      status = {
-        branch = true;
-        submoduleSummary = true;
-      };
+      status.branch = true;
 
       log.date = "iso";
 
