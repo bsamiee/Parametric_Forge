@@ -1,0 +1,45 @@
+diff --git a/crates/atuin-pty-proxy/src/runtime.rs b/crates/atuin-pty-proxy/src/runtime.rs
+index 7d6f695c..4e7dd0fa 100644
+--- a/crates/atuin-pty-proxy/src/runtime.rs
++++ b/crates/atuin-pty-proxy/src/runtime.rs
+@@ -244,6 +244,10 @@ async fn run(options: RuntimeOptions) -> Result<i32, Error> {
+     let foreground_updater = ForegroundUpdater::new(pair.master.as_ref(), child_pid, leaders_tx);
+     let mut title = TerminalTitle::new();
+     let mut sigchld = signal(SignalKind::child())?;
++    // A closed pane hangs its terminal up, and an ending session terminates what runs in it. Their
++    // default actions would end the proxy before its socket is deleted, so both are taken here.
++    let mut sighup = signal(SignalKind::hangup())?;
++    let mut sigterm = signal(SignalKind::terminate())?;
+     spawn_resize_handler(pair.master, msg_tx.clone())?;
+     terminal::enable_raw_mode()?;
+ 
+@@ -318,18 +322,23 @@ async fn run(options: RuntimeOptions) -> Result<i32, Error> {
+     });
+ 
+     // Checked once before the first wait, since the child may have exited before the handler was
+-    // installed.
+-    let status = loop {
++    // installed. A hangup or termination ends the proxy with the status a shell gives a process the
++    // signal killed (128 plus its number), and the PTY it closes hangs the shell up.
++    let code = loop {
+         if let Some(status) = child.try_wait()? {
+-            break status;
++            let _ = output.await;
++            break process_exit_code(status.exit_code());
++        }
++        tokio::select! {
++            _ = sigchld.recv() => {}
++            _ = sighup.recv() => break 128 + libc::SIGHUP,
++            _ = sigterm.recv() => break 128 + libc::SIGTERM,
+         }
+-        sigchld.recv().await;
+     };
+-    let _ = output.await;
+ 
+     let _ = terminal::disable_raw_mode();
+     drop(socket_path); // delete the socket
+-    Ok(process_exit_code(status.exit_code()))
++    Ok(code)
+ }
+ 
+ /// Where the user's input comes from.
