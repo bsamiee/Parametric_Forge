@@ -1,0 +1,25 @@
+--- a/you-should-use.plugin.zsh
++++ b/you-should-use.plugin.zsh
+@@ -2,16 +2,12 @@
+
+ export YSU_VERSION='1.11.1'
+
+-if ! type "tput" > /dev/null; then
+-    printf "WARNING: tput command not found on your PATH.\n"
+-    printf "zsh-you-should-use will fallback to uncoloured messages\n"
+-else
+-    NONE="$(tput sgr0)"
+-    BOLD="$(tput bold)"
+-    RED="$(tput setaf 1)"
+-    YELLOW="$(tput setaf 3)"
+-    PURPLE="$(tput setaf 5)"
+-fi
++zmodload zsh/terminfo
++NONE=$terminfo[sgr0]
++BOLD=$terminfo[bold]
++RED=${(%):-%F{1}}
++YELLOW=${(%):-%F{3}}
++PURPLE=${(%):-%F{5}}
+
+ function check_alias_usage() {
+     # Optional parameter that limits how far back history is checked

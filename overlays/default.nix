@@ -551,6 +551,10 @@ in
           })
         manifest.packages.fontforge-current.patches;
     });
+    zsh-you-should-use-current = prev.zsh-you-should-use.overrideAttrs (old: {
+      patches = (old.patches or []) ++ [./zsh-you-should-use-terminfo.patch];
+      postPatch = "";
+    });
     fontheight-cli = let
       row = manifest.packages.fontheight-cli;
     in
