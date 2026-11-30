@@ -763,6 +763,14 @@
       sha256 = "sha256-7SKQqXiKsiXxMjqnhtVHY6oS97RQlnuyOSLo1w2EAQ8=";
     };
   };
+  uv-aarch64-darwin = {
+    pname = "uv-aarch64-darwin";
+    version = "0.13.10";
+    src = fetchurl {
+      url = "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-aarch64-apple-darwin.tar.gz";
+      sha256 = "sha256-5Bm/B1M72/SHlfx5NgHINN1521eoxJzo4lz+OoY5lY0=";
+    };
+  };
   vl-convert-aarch64-darwin = {
     pname = "vl-convert-aarch64-darwin";
     version = "2.0.0-rc7";

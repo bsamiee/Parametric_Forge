@@ -65,7 +65,7 @@ in {
       pkgs.ssm-session-manager-plugin-current
       pkgs.swift-section
       pkgs.tscli-current
-      pkgs.uv
+      pkgs.uv-current
       pkgs.yq-go-current
     ];
 

@@ -23,7 +23,7 @@
   pins = builtins.fromJSON (builtins.readFile ../../../../overlays/_sources/generated.json);
   uvRun = name: package: command:
     pkgs.writeShellScriptBin name ''
-      exec ${pkgs.uv}/bin/uv run -q --no-project --with ${package}==${pins.${package}.version} ${command} "$@"
+      exec ${pkgs.uv-current}/bin/uv run -q --no-project --with ${package}==${pins.${package}.version} ${command} "$@"
     '';
   videoSheets = pkgs.writeShellApplication {
     name = "video-sheets";

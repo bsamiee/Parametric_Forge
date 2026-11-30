@@ -166,6 +166,11 @@ src.prerelease = true
 src.prefix = "v"
 fetch.url = "https://github.com/Byron/dua-cli/releases/download/v$ver/dua-v$ver-aarch64-apple-darwin.tar.gz"
 
+[uv-aarch64-darwin]
+src.github = "astral-sh/uv"
+src.prerelease = true
+fetch.url = "https://github.com/astral-sh/uv/releases/download/$ver/uv-aarch64-apple-darwin.tar.gz"
+
 [git]
 src.github_tag = "git/git"
 src.include_regex = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"

@@ -1379,6 +1379,21 @@
         },
         "version": "0.12.0"
     },
+    "uv-aarch64-darwin": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "uv-aarch64-darwin",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-5Bm/B1M72/SHlfx5NgHINN1521eoxJzo4lz+OoY5lY0=",
+            "type": "url",
+            "url": "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-aarch64-apple-darwin.tar.gz"
+        },
+        "version": "0.13.10"
+    },
     "vl-convert-aarch64-darwin": {
         "cargoLock": null,
         "date": null,

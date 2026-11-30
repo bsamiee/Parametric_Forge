@@ -7,7 +7,7 @@
   commands = lib.concatMapAttrs (package: row:
     lib.genAttrs row.commands (command:
       pkgs.writeShellScriptBin command ''
-        exec ${pkgs.uv}/bin/uvx ${lib.concatMapStrings (dep: "--with ${lib.escapeShellArg dep} ") (row.withPackages or [])}--from ${lib.escapeShellArg "${package}[${lib.concatStringsSep "," (row.extras or [])}]==${row.version}"} ${command} "$@"
+        exec ${pkgs.uv-current}/bin/uvx ${lib.concatMapStrings (dep: "--with ${lib.escapeShellArg dep} ") (row.withPackages or [])}--from ${lib.escapeShellArg "${package}[${lib.concatStringsSep "," (row.extras or [])}]==${row.version}"} ${command} "$@"
       ''))
   toolRows;
 in {

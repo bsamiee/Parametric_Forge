@@ -379,6 +379,15 @@ in {
       mainProgram = "dua";
     };
 
+    uv-current = {
+      version = generatedPins.uv-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "uv-aarch64-darwin";
+      license = "asl20";
+      description = "Python package and project manager";
+      homepage = "https://docs.astral.sh/uv/";
+      mainProgram = "uv";
+    };
+
     coderabbit = {
       version = generatedPins.coderabbit-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "coderabbit-aarch64-darwin";

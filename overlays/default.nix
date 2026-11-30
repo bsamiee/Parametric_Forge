@@ -254,6 +254,13 @@ final: prev: let
       binary = "*/dua";
       completion = "completions";
     };
+    uv-current = row:
+      cliRelease {
+        binary = "*/uv";
+        completion = "generate-shell-completion";
+      }
+      row
+      // {postInstall = ''install -Dm755 -t "$out/bin" */uvx'';};
     coderabbit = _: {
       nativeBuildInputs = [prev.installShellFiles prev.unzip];
       sourceRoot = ".";
