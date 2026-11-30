@@ -47,7 +47,7 @@ Parametric_Forge/
 
 ## [02]-[HOSTS]
 
-`hosts/context.nix` registers `macbook` (aarch64-darwin). Its row carries identity, platform, state versions, the SSH public key, and the tailnet facts (node name, address ranges, server names); `flake-modules/hosts.nix` projects it into `darwinSystem` on the one perSystem nixpkgs instance (`flake-modules/nixpkgs.nix`, overlay and unfree included) and derives the flake's systems from the rows, and the home graph reads the same row.
+`hosts/context.nix` registers `macbook` (aarch64-darwin). Its row carries identity, platform, state versions, the SSH public key, and the tailnet facts (node name, address ranges, server names); `flake-modules/hosts.nix` projects it into `darwinSystem` on the one perSystem nixpkgs instance (`flake-modules/nixpkgs.nix`, overlay and unfree included) and derives the flake's systems from the rows, and the home graph reads the same row. The system builds without `darwin-uninstaller` (`system.tools.darwin-uninstaller.enable = false`), as its package evaluates and builds a second nix-darwin system with its manual and options JSON on every rebuild.
 
 ## [03]-[DECISION_FRAMEWORK]
 

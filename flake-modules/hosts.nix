@@ -31,6 +31,7 @@ in {
               configurationRevision = self.rev or self.dirtyRev or null;
               stateVersion = host.stateVersion.system;
               primaryUser = host.user.name;
+              tools.darwin-uninstaller.enable = false;
             };
 
             programs.zsh = {
