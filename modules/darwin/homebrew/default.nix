@@ -7,7 +7,9 @@
 }: let
   inherit (lib) mkDefault;
   brewfile = "homebrew/Brewfile";
+  cfg = config.homebrew;
   user = config.system.primaryUser;
+  userHome = config.home-manager.users.${user};
   # Casks every switch upgrades under a running app: the greedy rows, which hold each prerelease channel.
   freshCasks = map (cask: cask.name) (lib.filter (cask: cask.greedy == true) config.homebrew.casks);
 in {
@@ -16,12 +18,11 @@ in {
   # --- [ENVIRONMENT]
   environment = {
     etc = {
-      ${brewfile}.text = config.homebrew.brewfile;
+      ${brewfile}.text = cfg.brewfile;
       "homebrew/brew.env".text = ''
         HOMEBREW_BUNDLE_FILE=/etc/${brewfile}
-        HOMEBREW_XDG_CONFIG_HOME=${config.home-manager.users.${config.system.primaryUser}.xdg.configHome}
+        HOMEBREW_XDG_CONFIG_HOME=${userHome.xdg.configHome}
         HOMEBREW_UPDATE_TO_TAG=1
-        HOMEBREW_FORCE_API_AUTO_UPDATE=1
         HOMEBREW_NO_ANALYTICS=1
         HOMEBREW_NO_ENV_HINTS=1
         HOMEBREW_NO_UPDATE_REPORT_NEW=1
@@ -32,6 +33,16 @@ in {
         HOMEBREW_UPGRADE_GREEDY_CASKS=${toString (map (cask: lib.last (lib.splitString "/" cask.name)) (lib.filter (cask: cask.greedy == true) config.homebrew.casks))}
       '';
     };
+  };
+
+  # --- [CATALOG_UPDATE]
+  launchd.user.agents.brew-update.serviceConfig = {
+    Label = "dev.bsamiee.brew-update";
+    ProgramArguments = ["${cfg.prefix}/bin/brew" "update" "--quiet"];
+    StartInterval = 3600;
+    ProcessType = "Background";
+    StandardOutPath = "${userHome.home.homeDirectory}/Library/Logs/brew-update.log";
+    StandardErrorPath = "${userHome.home.homeDirectory}/Library/Logs/brew-update.log";
   };
 
   # --- [STALE_APP_RESTART]
@@ -68,13 +79,8 @@ in {
 
     # --- [ACTIVATION_BEHAVIOR]
     onActivation = {
-      autoUpdate = true;
       upgrade = true;
       cleanup = "uninstall";
-      extraEnv = {
-        HOMEBREW_AUTO_UPDATE_SECS = "0";
-        HOMEBREW_AUTO_UPDATE_SKIP_OUTDATED = "1";
-      };
       extraFlags = ["--quiet"];
     };
   };
