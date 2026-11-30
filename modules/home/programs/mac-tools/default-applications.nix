@@ -5,7 +5,8 @@
   ...
 }: let
   rhinoMajor = "9";
-  unrealEngine = "/Users/Shared/Epic Games/UE_5.8/Engine";
+  engines = "${config.home.homeDirectory}/Library/Application Support/Epic/UnrealEngineLauncher/LauncherInstalled.dat";
+  newestEngine = ''[.InstallationList[] | select(.AppName | test("^UE_[0-9]+[.][0-9]+$"))] | max_by(.AppName[3:] | split(".") | map(tonumber)) // error("${engines} lists no UE_<major>.<minor> engine") | .InstallLocation'';
   adobeYear = "2027";
   adobeBeta = true;
   adobeLine =
@@ -167,12 +168,21 @@
     orca-slicer = "${apps.orcaSlicer.path}/Contents/MacOS/OrcaSlicer";
     rasad = "${apps.rasad.path}/Contents/Helpers/server";
     rhino-mcp-router = "${config.home.homeDirectory}/Library/Application Support/McNeel/Rhinoceros/ai/bin/rhino-mcp-router";
-    UnrealPak = "${unrealEngine}/Binaries/Mac/UnrealPak";
-    UnrealEditor-Cmd = "${unrealEngine}/Binaries/Mac/UnrealEditor-Cmd";
-    UnrealAtoS = "${unrealEngine}/Binaries/Mac/UnrealAtoS";
-    zen = "${unrealEngine}/Binaries/Mac/zen";
-    RunUAT = "${unrealEngine}/Build/BatchFiles/RunUAT.sh";
-    RunUBT = "${unrealEngine}/Build/BatchFiles/RunUBT.sh";
+  };
+  engineCli = lib.mapAttrsToList (name: path:
+    pkgs.writeShellApplication {
+      inherit name;
+      text = ''
+        engine=$(${lib.getExe pkgs.jq} -r ${lib.escapeShellArg newestEngine} ${lib.escapeShellArg engines})
+        exec "$engine/Engine/${path}" "$@"
+      '';
+    }) {
+    UnrealPak = "Binaries/Mac/UnrealPak";
+    UnrealEditor-Cmd = "Binaries/Mac/UnrealEditor-Cmd";
+    UnrealAtoS = "Binaries/Mac/UnrealAtoS";
+    zen = "Binaries/Mac/zen";
+    RunUAT = "Build/BatchFiles/RunUAT.sh";
+    RunUBT = "Build/BatchFiles/RunUBT.sh";
   };
   rows = lib.attrValues apps;
   roster = pkgs.writeText "default-applications.json" (builtins.toJSON rows);
@@ -202,7 +212,7 @@ in {
   config = {
     _module.args.applications = apps;
     home = {
-      packages = [command] ++ bundledCli;
+      packages = [command] ++ bundledCli ++ engineCli;
       activation.setDefaultApplications = lib.hm.dag.entryAfter ["writeBoundary" "copyApps"] ''
         run ${command}/bin/default-applications
       '';
