@@ -345,10 +345,10 @@
   };
   gallery-dl = {
     pname = "gallery-dl";
-    version = "1.32.21";
+    version = "5bfee8ef9c90a52b2f22856a102dfd4afb9e1036";
     src = fetchTarball {
-      url = "https://codeberg.org/mikf/gallery-dl/archive/v1.32.21.tar.gz";
-      sha256 = "sha256-xyNbp6LbH0V8FOyas+8DHSE3cYxFTCuSKoMQIDhumbI=";
+      url = "https://codeberg.org/mikf/gallery-dl/archive/5bfee8ef9c90a52b2f22856a102dfd4afb9e1036.tar.gz";
+      sha256 = "sha256-qQZNMWC4rlRL5wf0DCyU7lHhV9khzVQjbcWAttr3rGY=";
     };
   };
   gam-aarch64-darwin = {

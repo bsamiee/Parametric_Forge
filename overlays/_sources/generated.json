@@ -614,11 +614,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-xyNbp6LbH0V8FOyas+8DHSE3cYxFTCuSKoMQIDhumbI=",
+            "sha256": "sha256-qQZNMWC4rlRL5wf0DCyU7lHhV9khzVQjbcWAttr3rGY=",
             "type": "tarball",
-            "url": "https://codeberg.org/mikf/gallery-dl/archive/v1.32.21.tar.gz"
+            "url": "https://codeberg.org/mikf/gallery-dl/archive/5bfee8ef9c90a52b2f22856a102dfd4afb9e1036.tar.gz"
         },
-        "version": "1.32.21"
+        "version": "5bfee8ef9c90a52b2f22856a102dfd4afb9e1036"
     },
     "gam-aarch64-darwin": {
         "cargoLock": null,

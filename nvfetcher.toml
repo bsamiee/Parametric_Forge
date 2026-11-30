@@ -182,9 +182,8 @@ src.github = "yt-dlp/yt-dlp-nightly-builds"
 fetch.tarball = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/$ver/yt-dlp.tar.gz"
 
 [gallery-dl]
-src.github = "mikf/gallery-dl"
-src.prefix = "v"
-fetch.tarball = "https://codeberg.org/mikf/gallery-dl/archive/v$ver.tar.gz"
+src.cmd = '''gh api repos/gdl-org/builds/releases/latest --jq '.body | capture("/commit/(?<rev>[0-9a-f]{40})").rev' '''
+fetch.tarball = "https://codeberg.org/mikf/gallery-dl/archive/$ver.tar.gz"
 
 [notebooklm-py]
 src.pypi = "notebooklm-py"
