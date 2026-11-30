@@ -116,7 +116,10 @@ in {
     pandoc = {
       enable = true;
       package = pkgs.pandoc-current;
-      defaults.pdf-engine = "typst";
+      defaults = {
+        pdf-engine = "typst";
+        wrap = "none";
+      };
     };
   };
 
