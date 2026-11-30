@@ -1,12 +1,14 @@
 {
   config,
   lib,
+  pkgs,
   toolchainEnv,
   host,
   ...
 }: let
   inherit (config.system) primaryUser;
   userHome = config.home-manager.users.${primaryUser};
+  recentBuilds = "/nix/var/nix/gcroots/recent-builds";
 in {
   system = {
     defaults = {
@@ -97,9 +99,16 @@ in {
   };
 
   # --- [GENERATION_RETENTION]
+  determinateNix.customSettings.post-build-hook = "${pkgs.writeShellScript "root-recent-builds" ''
+    /bin/mkdir -p ${recentBuilds}
+    for path in $OUT_PATHS; do /bin/ln -sfn "$path" "${recentBuilds}/''${path##*/}"; done
+  ''}";
   launchd.daemons.nh-clean = {
     path = ["/nix/var/nix/profiles/default/bin"];
-    command = "${lib.getExe userHome.programs.nh.package} clean all --keep 1";
+    command = "${pkgs.writeShellScript "nh-clean" ''
+      /usr/bin/find ${recentBuilds} -type l -mtime +7 -delete
+      exec ${lib.getExe userHome.programs.nh.package} clean all --keep 1
+    ''}";
     serviceConfig = {
       Label = "dev.bsamiee.nh-clean";
       StartCalendarInterval = [
