@@ -86,6 +86,25 @@ in {
     StandardErrorPath = "${userHome.home.homeDirectory}/Library/Logs/menu-record.log";
   };
 
+  # --- [GENERATION_RETENTION]
+  launchd.daemons.nh-clean = {
+    path = ["/nix/var/nix/profiles/default/bin"];
+    command = "${lib.getExe userHome.programs.nh.package} clean all --keep 1";
+    serviceConfig = {
+      Label = "dev.bsamiee.nh-clean";
+      StartCalendarInterval = [
+        {
+          Hour = 3;
+          Minute = 15;
+        }
+      ];
+      WorkingDirectory = "/var/root";
+      LowPriorityIO = true;
+      LowPriorityBackgroundIO = true;
+      ProcessType = "Background";
+    };
+  };
+
   # --- [APPLICATION_FIREWALL]
   networking.applicationFirewall.enable = false;
 }
