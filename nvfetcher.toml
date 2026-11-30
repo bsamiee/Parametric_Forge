@@ -112,6 +112,11 @@ src.prerelease = true
 src.prefix = "v"
 fetch.url = "https://github.com/hostinger/api-cli/releases/download/v$ver/hostinger-$ver-darwin-arm64.tar.gz"
 
+[higgsfield-aarch64-darwin]
+src.github = "higgsfield-ai/cli"
+src.prefix = "v"
+fetch.url = "https://github.com/higgsfield-ai/cli/releases/download/v$ver/hf_$ver_darwin_arm64.tar.gz"
+
 [awscli-aarch64-darwin]
 src.webpage = "https://raw.githubusercontent.com/aws/aws-cli/v2/CHANGELOG.rst"
 src.regex = "\n(2\\.[0-9]+\\.[0-9]+)\n="

@@ -421,6 +421,14 @@
       sha256 = "sha256-WZRru1VhKzx38frKvaIXP817SP6RMeihEad3AiFej8I=";
     };
   };
+  higgsfield-aarch64-darwin = {
+    pname = "higgsfield-aarch64-darwin";
+    version = "1.2.3";
+    src = fetchurl {
+      url = "https://github.com/higgsfield-ai/cli/releases/download/v1.2.3/hf_1.2.3_darwin_arm64.tar.gz";
+      sha256 = "sha256-YT2DuSiKvewIuF4NqYTfYvr1UOORl2x/5EaNWqNNrq4=";
+    };
+  };
   hostinger-aarch64-darwin = {
     pname = "hostinger-aarch64-darwin";
     version = "7.0.0";

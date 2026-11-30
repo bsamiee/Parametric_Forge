@@ -743,6 +743,21 @@
         },
         "version": "594.0.1"
     },
+    "higgsfield-aarch64-darwin": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "higgsfield-aarch64-darwin",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-YT2DuSiKvewIuF4NqYTfYvr1UOORl2x/5EaNWqNNrq4=",
+            "type": "url",
+            "url": "https://github.com/higgsfield-ai/cli/releases/download/v1.2.3/hf_1.2.3_darwin_arm64.tar.gz"
+        },
+        "version": "1.2.3"
+    },
     "hostinger-aarch64-darwin": {
         "cargoLock": null,
         "date": null,

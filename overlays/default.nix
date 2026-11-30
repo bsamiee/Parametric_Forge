@@ -155,6 +155,11 @@ final: prev: let
       man = "manpages/*.1";
       versionArg = "version";
     };
+    higgsfield = cliRelease {
+      binary = "hf";
+      completion = "completion";
+      versionArg = "version";
+    };
     ipsw-current = cliRelease {
       binary = "ipsw";
       completion = "completion";

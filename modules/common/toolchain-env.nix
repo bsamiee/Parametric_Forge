@@ -61,6 +61,8 @@
           DOCTL_NO_UPDATE_CHECK = "1";
           DOCTL_DISABLE_DEVICE_ID = "1";
           DOPPLER_ENABLE_VERSION_CHECK = "false";
+          HIGGSFIELD_NO_UPDATE_CHECK = "1";
+          HIGGSFIELD_DISABLE_TELEMETRY = "1";
           HOMEBREW_NO_AUTO_UPDATE = "1";
           HOSTINGER_FORMAT = "json";
           HOSTINGER_NO_INPUT = "true";

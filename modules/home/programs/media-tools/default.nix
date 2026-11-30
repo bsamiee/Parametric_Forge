@@ -89,6 +89,7 @@ in {
     pkgs.auto-editor
     pkgs.charm-freeze
     pkgs.gifsicle
+    pkgs.higgsfield
     pkgs.manim
     pkgs.opencolorio
     pkgs.openexr.bin

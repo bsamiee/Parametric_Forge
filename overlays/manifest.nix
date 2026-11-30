@@ -243,6 +243,15 @@ in {
       mainProgram = "hostinger";
     };
 
+    higgsfield = {
+      version = generatedPins.higgsfield-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "higgsfield-aarch64-darwin";
+      license = "mit";
+      description = "Higgsfield CLI: image, video, and marketing generation on a Higgsfield plan";
+      homepage = "https://github.com/higgsfield-ai/cli";
+      mainProgram = "higgsfield";
+    };
+
     awscli2-current = {
       version = generatedPins.awscli-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "awscli-aarch64-darwin";
