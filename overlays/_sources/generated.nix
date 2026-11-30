@@ -88,8 +88,8 @@
     pname = "blender-debugpy";
     version = "1.8.22";
     src = fetchurl {
-      url = "https://files.pythonhosted.org/packages/source/d/debugpy/debugpy-1.8.22.tar.gz";
-      sha256 = "sha256-5InHJo4ce0HhO0ONnFM9Knr3P7Wb+M0w/q2ChsHDnE4=";
+      url = "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-1.8.22-cp313-cp313-macosx_15_0_universal2.whl";
+      sha256 = "sha256-wh3X4ewiVWu0HcO/a4bGA+RA7IicSssn1yBjVLIQbFQ=";
     };
   };
   carapace-aarch64-darwin = {

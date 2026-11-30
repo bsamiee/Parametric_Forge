@@ -1,8 +1,7 @@
 {pkgs, ...}: let
   pin = (builtins.fromJSON (builtins.readFile ../../../../../overlays/_sources/generated.json)).blender-debugpy;
-  debugpy = pkgs.runCommand "blender-debugpy-${pin.version}" {src = pkgs.fetchurl {inherit (pin.src) url sha256;};} ''
-    mkdir -p "$out"
-    tar -xzf "$src" -C "$out" --strip-components=2 "debugpy-${pin.version}/src/debugpy"
+  debugpy = pkgs.runCommand "blender-debugpy-${pin.version}" {nativeBuildInputs = [pkgs.unzip];} ''
+    unzip -q ${pkgs.fetchurl {inherit (pin.src) url sha256;}} 'debugpy/*' -d "$out"
   '';
 in {
   xdg.dataFile = {
