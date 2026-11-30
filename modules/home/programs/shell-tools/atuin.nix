@@ -4,16 +4,17 @@
   lib,
   pkgs,
   theme,
+  zshCompiled,
   ...
 }: let
   inherit (theme) roles;
   atuin = lib.getExe config.programs.atuin.package;
-  ptyProxyInit = pkgs.runCommand "atuin-pty-proxy-init.zsh" {} "${atuin} pty-proxy init zsh > $out";
-  shellInit = pkgs.runCommand "atuin-init.zsh" {} ''
-    mkdir config
+  ptyProxyInit = zshCompiled (pkgs.runCommand "atuin-pty-proxy-init" {} "mkdir $out && ${atuin} pty-proxy init zsh > $out/init.zsh");
+  shellInit = zshCompiled (pkgs.runCommand "atuin-init" {} ''
+    mkdir config $out
     ln -s ${config.xdg.configFile."atuin/config.toml".source} config/config.toml
-    HOME=$PWD ATUIN_CONFIG_DIR=$PWD/config ${atuin} init zsh ${lib.escapeShellArgs config.programs.atuin.flags} > $out
-  '';
+    HOME=$PWD ATUIN_CONFIG_DIR=$PWD/config ${atuin} init zsh ${lib.escapeShellArgs config.programs.atuin.flags} > $out/init.zsh
+  '');
 in {
   # --- [DAEMON]
   launchd.agents.atuin-daemon = launchdAgent {
@@ -33,11 +34,11 @@ in {
   # --- [SHELL_INIT]
   programs.zsh = {
     envExtra = lib.mkOrder 600 ''
-      [[ ! -o interactive ]] || source ${ptyProxyInit}
+      [[ ! -o interactive ]] || source ${ptyProxyInit}/init.zsh
     '';
     initContent = lib.mkOrder 1005 ''
       if [[ $options[zle] = on ]]; then
-        source ${shellInit}
+        source ${shellInit}/init.zsh
       fi
     '';
   };
