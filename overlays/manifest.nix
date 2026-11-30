@@ -124,7 +124,7 @@ in {
       // {
         sourceOverride = {
           withVector = true;
-          withGPU = true;
+          withIntrospection = false;
           withRaster = true;
           withCairo = true;
         };
