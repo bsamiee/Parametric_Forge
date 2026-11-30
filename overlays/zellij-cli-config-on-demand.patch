@@ -1,0 +1,37 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 6f5eade8..06ad78df 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -39,6 +39,21 @@ pub fn run_zellij() {
+     main()
+ }
+ 
++// Only a prompt and the actions that resolve a layout folder read the configuration, so every
++// other command skips parsing the default and user config files.
++fn reads_config(command: &Option<Command>) -> bool {
++    match command {
++        Some(Command::Prompt(_)) => true,
++        Some(Command::Action(action)) => matches!(
++            **action,
++            CliAction::NewTab { .. }
++                | CliAction::OverrideLayout { .. }
++                | CliAction::SwitchSession { .. }
++        ),
++        _ => false,
++    }
++}
++
+ pub(crate) fn socket_dir_override(opts: &CliArgs) -> Option<&std::path::Path> {
+     match opts.command.as_ref() {
+         Some(Command::Terminal(TerminalArgs {
+@@ -76,7 +91,9 @@ fn main() {
+     }
+ 
+     {
+-        let config = Config::try_from(&opts).ok();
++        let config = reads_config(&opts.command)
++            .then(|| Config::try_from(&opts).ok())
++            .flatten();
+         if let Some(Command::Action(cli_action)) = opts.command {
+             commands::send_action_to_session(*cli_action, opts.session, config);
+             std::process::exit(0);
