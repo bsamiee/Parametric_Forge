@@ -425,7 +425,7 @@ final: prev: let
     };
     atuin-current = _: {
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.atuin.cargoLock."Cargo.lock";
-      patches = [./atuin-threads-batch.patch];
+      patches = [./atuin-threads-batch.patch ./atuin-sync-body-limit.patch];
     };
     yt-dlp-current = old: {
       postPatch = old.postPatch + "rm -r README.txt yt-dlp.1 completions\n";
