@@ -124,6 +124,7 @@ in {
       git_state.style = "attention";
 
       git_status = {
+        ignore_submodules = true;
         format = "([\\[ ](muted)$all_status$ahead_behind[\\]](muted) )";
         conflicted = "[${m.conflict}$count ](bold accent2)";
         stashed = "[${m.stashed}$count ](muted)";
