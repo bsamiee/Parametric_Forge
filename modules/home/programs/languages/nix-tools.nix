@@ -6,10 +6,8 @@
   programs = {
     nh = {
       enable = true;
-      package = pkgs.nh;
       flake = host.flakeRoot;
     };
-    nix-index.enable = true;
     nix-index-database.comma.enable = true;
   };
 
