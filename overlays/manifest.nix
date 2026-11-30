@@ -361,6 +361,15 @@ in {
       mainProgram = "atuin";
     };
 
+    carapace-current = {
+      version = generatedPins.carapace-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "carapace-aarch64-darwin";
+      license = "mit";
+      description = "Multi-shell multi-command argument completer";
+      homepage = "https://carapace.sh";
+      mainProgram = "carapace";
+    };
+
     dua-current = {
       version = generatedPins.dua-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "dua-aarch64-darwin";

@@ -86,6 +86,14 @@
       sha256 = "sha256-5InHJo4ce0HhO0ONnFM9Knr3P7Wb+M0w/q2ChsHDnE4=";
     };
   };
+  carapace-aarch64-darwin = {
+    pname = "carapace-aarch64-darwin";
+    version = "1.8.5";
+    src = fetchurl {
+      url = "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.5/carapace-bin_1.8.5_darwin_arm64.tar.gz";
+      sha256 = "sha256-VwkXcEEFviorsPPUNr8T93KhUd3rbWRHZ8q6kyWYoo8=";
+    };
+  };
   chrome-devtools-mcp = {
     pname = "chrome-devtools-mcp";
     version = "1.14.0";

@@ -149,6 +149,21 @@
         },
         "version": "1.8.22"
     },
+    "carapace-aarch64-darwin": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "carapace-aarch64-darwin",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-VwkXcEEFviorsPPUNr8T93KhUd3rbWRHZ8q6kyWYoo8=",
+            "type": "url",
+            "url": "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.5/carapace-bin_1.8.5_darwin_arm64.tar.gz"
+        },
+        "version": "1.8.5"
+    },
     "chrome-devtools-mcp": {
         "cargoLock": null,
         "date": null,

@@ -249,6 +249,7 @@ final: prev: let
       binary = "*/atuin";
       completion = "gen-completions --shell";
     };
+    carapace-current = cliRelease {binary = "carapace";};
     dua-current = cliRelease {
       binary = "*/dua";
       completion = "completions";
