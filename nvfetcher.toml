@@ -69,8 +69,7 @@ src.prefix = "v"
 fetch.url = "https://github.com/jdx/mise/releases/download/v$ver/mise-v$ver-macos-arm64.tar.gz"
 
 [duckdb-aarch64-darwin]
-src.github = "duckdb/duckdb"
-src.prerelease = true
+src.cmd = "gh api repos/duckdb/duckdb/releases --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == \"duckdb-cli-osx-arm64.tar.gz\")) | .tag_name' | while read -r t; do for e in spatial excel httpfs sqlite_scanner fts; do curl -fsI -o /dev/null https://extensions.duckdb.org/$t/osx_arm64/$e.duckdb_extension.gz || continue 2; done; echo $t; break; done"
 src.prefix = "v"
 fetch.url = "https://github.com/duckdb/duckdb/releases/download/v$ver/duckdb-cli-osx-arm64.tar.gz"
 
@@ -240,32 +239,27 @@ src.pypi = "trafilatura"
 fetch.url = "https://files.pythonhosted.org/packages/source/t/trafilatura/trafilatura-$ver.tar.gz"
 
 [duckdb-spatial-aarch64-darwin]
-src.github = "duckdb/duckdb"
-src.prerelease = true
+src.cmd = "gh api repos/duckdb/duckdb/releases --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == \"duckdb-cli-osx-arm64.tar.gz\")) | .tag_name' | while read -r t; do for e in spatial excel httpfs sqlite_scanner fts; do curl -fsI -o /dev/null https://extensions.duckdb.org/$t/osx_arm64/$e.duckdb_extension.gz || continue 2; done; echo $t; break; done"
 src.prefix = "v"
 fetch.url = "https://extensions.duckdb.org/v$ver/osx_arm64/spatial.duckdb_extension.gz"
 
 [duckdb-excel-aarch64-darwin]
-src.github = "duckdb/duckdb"
-src.prerelease = true
+src.cmd = "gh api repos/duckdb/duckdb/releases --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == \"duckdb-cli-osx-arm64.tar.gz\")) | .tag_name' | while read -r t; do for e in spatial excel httpfs sqlite_scanner fts; do curl -fsI -o /dev/null https://extensions.duckdb.org/$t/osx_arm64/$e.duckdb_extension.gz || continue 2; done; echo $t; break; done"
 src.prefix = "v"
 fetch.url = "https://extensions.duckdb.org/v$ver/osx_arm64/excel.duckdb_extension.gz"
 
 [duckdb-httpfs-aarch64-darwin]
-src.github = "duckdb/duckdb"
-src.prerelease = true
+src.cmd = "gh api repos/duckdb/duckdb/releases --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == \"duckdb-cli-osx-arm64.tar.gz\")) | .tag_name' | while read -r t; do for e in spatial excel httpfs sqlite_scanner fts; do curl -fsI -o /dev/null https://extensions.duckdb.org/$t/osx_arm64/$e.duckdb_extension.gz || continue 2; done; echo $t; break; done"
 src.prefix = "v"
 fetch.url = "https://extensions.duckdb.org/v$ver/osx_arm64/httpfs.duckdb_extension.gz"
 
 [duckdb-sqlite-scanner-aarch64-darwin]
-src.github = "duckdb/duckdb"
-src.prerelease = true
+src.cmd = "gh api repos/duckdb/duckdb/releases --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == \"duckdb-cli-osx-arm64.tar.gz\")) | .tag_name' | while read -r t; do for e in spatial excel httpfs sqlite_scanner fts; do curl -fsI -o /dev/null https://extensions.duckdb.org/$t/osx_arm64/$e.duckdb_extension.gz || continue 2; done; echo $t; break; done"
 src.prefix = "v"
 fetch.url = "https://extensions.duckdb.org/v$ver/osx_arm64/sqlite_scanner.duckdb_extension.gz"
 
 [duckdb-fts-aarch64-darwin]
-src.github = "duckdb/duckdb"
-src.prerelease = true
+src.cmd = "gh api repos/duckdb/duckdb/releases --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == \"duckdb-cli-osx-arm64.tar.gz\")) | .tag_name' | while read -r t; do for e in spatial excel httpfs sqlite_scanner fts; do curl -fsI -o /dev/null https://extensions.duckdb.org/$t/osx_arm64/$e.duckdb_extension.gz || continue 2; done; echo $t; break; done"
 src.prefix = "v"
 fetch.url = "https://extensions.duckdb.org/v$ver/osx_arm64/fts.duckdb_extension.gz"
 
