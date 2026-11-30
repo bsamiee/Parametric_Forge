@@ -15,7 +15,6 @@
       "/run/current-system/sw/bin"
       "/nix/var/nix/profiles/default/bin"
       "/opt/homebrew/bin"
-      "${xdg.configHome}/carapace/bin"
     ];
     fallbackPathEntries = [
       "/usr/local/bin"
