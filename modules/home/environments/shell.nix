@@ -60,6 +60,8 @@ in {
           Label = "dev.bsamiee.${name}";
           ProgramArguments = argv;
           ProcessType = "Background";
+        }
+        // lib.optionalAttrs (!(row.KeepAlive or false)) {
           StandardOutPath = "${config.home.homeDirectory}/Library/Logs/${name}.log";
           StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/${name}.log";
         }
