@@ -11,7 +11,7 @@
     file = "${config.xdg.stateHome}/op/service-account";
     reference = "op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token";
   };
-  op = lib.getExe pkgs._1password-cli-current;
+  op = ''TMPDIR="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)" ${lib.getExe pkgs._1password-cli-current}'';
   tokenRows = {
     GREPTILE_API_KEY = null;
     GEMINI_API_KEY = null;
