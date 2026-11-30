@@ -2,7 +2,7 @@
   svgoConfig = pkgs.writeText "svgo.config.mjs" ''
     export default {
       multipass: true,
-      js2svg: { eol: "lf", finalNewline: true },
+      js2svg: { finalNewline: true },
       plugins: [
         {
           name: "preset-default",
@@ -15,7 +15,7 @@
               removeEditorsNSData: false,
               convertShapeToPath: false,
               cleanupNumericValues: { convertToPx: false },
-              convertPathData: { floatPrecision: 3, transformPrecision: 4, makeArcs: false, forceAbsolutePath: false },
+              convertPathData: { transformPrecision: 4, makeArcs: false },
             },
           },
         },
@@ -23,8 +23,8 @@
     };
   '';
   svgo = pkgs.symlinkJoin {
-    inherit (pkgs.svgo) pname version meta;
-    paths = [pkgs.svgo];
+    inherit (pkgs.svgo-current) pname version meta;
+    paths = [pkgs.svgo-current];
     nativeBuildInputs = [pkgs.makeWrapper];
     postBuild = ''
       wrapProgram "$out/bin/svgo" --add-flags "--config ${svgoConfig}"

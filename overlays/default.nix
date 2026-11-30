@@ -441,17 +441,26 @@ final: prev: let
       then package.override ((row.sourceOverride or {}) // lib.mapAttrs (_: attr: final.${attr}) (row.sourceInputs or {}))
       else package
     ).overrideAttrs (old:
-      {
-        inherit (row) version;
-        doCheck = false;
-        doInstallCheck = false;
-        passthru = removeAttrs (old.passthru or {}) ["updateScript"];
-      }
-      // (
-        if old ? srcs
-        then {srcs = [src];}
-        else {inherit src;}
+      lib.optionalAttrs (row ? asset) (
+        {
+          inherit (row) version;
+          doCheck = false;
+          doInstallCheck = false;
+          passthru = removeAttrs (old.passthru or {}) ["updateScript"];
+        }
+        // (
+          if old ? srcs
+          then {srcs = [src];}
+          else {inherit src;}
+        )
       )
+      // lib.optionalAttrs (row ? patches) {
+        patches =
+          (old.patches or [])
+          ++ map (patch:
+            prev.fetchpatch ({url = "https://github.com/${old.src.owner}/${old.src.repo}/commit/${patch.rev}.patch";} // removeAttrs patch ["rev"]))
+          row.patches;
+      }
       // (sourceRecipes.${name} or (_: {})) old);
 in
   lib.mapAttrs mkBinaryRelease recipes
@@ -538,16 +547,6 @@ in
       };
     in
       python.pkgs.toPythonApplication python.pkgs.ocrmypdf;
-    fontforge-current = prev.fontforge.overrideAttrs (old: {
-      patches =
-        old.patches
-        ++ map (patch:
-          prev.fetchpatch {
-            url = "https://github.com/fontforge/fontforge/commit/${patch.rev}.patch";
-            inherit (patch) hash;
-          })
-        manifest.packages.fontforge-current.patches;
-    });
     zsh-you-should-use-current = prev.zsh-you-should-use.overrideAttrs (old: {
       patches = (old.patches or []) ++ [./zsh-you-should-use-terminfo.patch];
       postPatch = "";
