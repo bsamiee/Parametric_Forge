@@ -47,7 +47,7 @@ in {
 
     includes = [
       {
-        condition = "gitdir:${host.user.home}/Developer/**/.git/modules/";
+        condition = "gitdir:${host.user.home}/Developer/*/.git/modules/";
         contents.core.fsmonitor = true;
       }
     ];
