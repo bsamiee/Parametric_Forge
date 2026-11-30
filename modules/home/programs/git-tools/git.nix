@@ -45,6 +45,13 @@ in {
     ignores = [".DS_Store"];
     attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
 
+    includes = [
+      {
+        condition = "gitdir:${host.user.home}/Developer/";
+        contents.core.fsmonitor = true;
+      }
+    ];
+
     signing = {
       key = "key::${identity.publicKey}";
       format = "ssh";
@@ -63,6 +70,7 @@ in {
         defaultRefFormat = "files";
       };
       feature.experimental = true;
+      core.untrackedCache = true;
       lfs.ssh.automultiplex = false;
 
       pull.rebase = false;
