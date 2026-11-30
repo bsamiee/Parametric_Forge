@@ -76,6 +76,14 @@
       sha256 = "sha256-Ni3ZPNjkIyEqn47YccuIANUeAzorZI5egtbnsoh0Sks=";
     };
   };
+  binlog-mcp = {
+    pname = "binlog-mcp";
+    version = "3.0.5";
+    src = fetchurl {
+      url = "https://api.nuget.org/v3-flatcontainer/microsoft.aitools.binlogmcp/3.0.5/microsoft.aitools.binlogmcp.3.0.5.nupkg";
+      sha256 = "sha256-7mxKsIatvtXP2RiHLNAnIal7u/kNb8U6SmSmnOcyGuE=";
+    };
+  };
   blender-asset-tracer = {
     pname = "blender-asset-tracer";
     version = "2.2.1";
@@ -471,6 +479,14 @@
       sha256 = "sha256-coPF8CJcRqV3Y4O5bPP1WixVQMg33C4yNj5NEoCcRb0=";
     };
   };
+  mcp-debugger = {
+    pname = "mcp-debugger";
+    version = "0.27.0";
+    src = fetchurl {
+      url = "https://registry.npmjs.org/@debugmcp/mcp-debugger/-/mcp-debugger-0.27.0.tgz";
+      sha256 = "sha256-fWmBAAe40v5UUIJxMyjVCn5bfS0onau3jGZ5f5SdxbI=";
+    };
+  };
   mcp-for-blender = {
     pname = "mcp-for-blender";
     version = "2.4.0";
@@ -718,6 +734,14 @@
     src = fetchurl {
       url = "https://files.pythonhosted.org/packages/source/p/pymobiledevice3/pymobiledevice3-11.67.1.tar.gz";
       sha256 = "sha256-sHEqWbwIOPRucDgRs54u6UAjh4Ri7W/wza7D+Xk94vw=";
+    };
+  };
+  roslyn-codelens-mcp = {
+    pname = "roslyn-codelens-mcp";
+    version = "2.21.2";
+    src = fetchurl {
+      url = "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.21.2/roslyncodelens.mcp.2.21.2.nupkg";
+      sha256 = "sha256-Il3fv3AtTUyhrTipEpI1aXBOQFnU8ZHxyOuIhx0LABE=";
     };
   };
   session-manager-plugin-aarch64-darwin = {

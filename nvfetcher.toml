@@ -362,6 +362,18 @@ fetch.url = "https://registry.npmjs.org/@n8n/cli/-/cli-$ver.tgz"
 src.cmd = "curl -fsSL https://registry.npmjs.org/mcp-remote/latest | jq -r .version"
 fetch.url = "https://registry.npmjs.org/mcp-remote/-/mcp-remote-$ver.tgz"
 
+[mcp-debugger]
+src.cmd = '''curl -fsSL https://registry.npmjs.org/-/package/@debugmcp/mcp-debugger/dist-tags | jq -r '[.latest, .beta | strings] | max_by(capture("^(?<v>[0-9.]+)(?<p>-.*)?$") | [(.v | split(".") | map(tonumber)), (.p == null)])' '''
+fetch.url = "https://registry.npmjs.org/@debugmcp/mcp-debugger/-/mcp-debugger-$ver.tgz"
+
+[binlog-mcp]
+src.cmd = "curl -fsSL https://api.nuget.org/v3-flatcontainer/microsoft.aitools.binlogmcp/index.json | jq -r '.versions[-1]'"
+fetch.url = "https://api.nuget.org/v3-flatcontainer/microsoft.aitools.binlogmcp/$ver/microsoft.aitools.binlogmcp.$ver.nupkg"
+
+[roslyn-codelens-mcp]
+src.cmd = "curl -fsSL https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/index.json | jq -r '.versions[-1]'"
+fetch.url = "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/$ver/roslyncodelens.mcp.$ver.nupkg"
+
 [cloudflare-cf]
 src.cmd = "curl -fsSL https://registry.npmjs.org/cf/latest | jq -r .version"
 fetch.url = "https://registry.npmjs.org/cf/-/cf-$ver.tgz"

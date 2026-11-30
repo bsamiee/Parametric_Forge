@@ -523,6 +523,11 @@ in {
           commands = ["arena"];
           license = "MIT";
         };
+        "@debugmcp/mcp-debugger" = {
+          pin = "mcp-debugger";
+          commands = ["mcp-debugger"];
+          license = "MIT";
+        };
         "@electron/asar" = {
           pin = "electron-asar";
           commands = ["asar"];
@@ -592,6 +597,26 @@ in {
         mcp-remote = {
           pin = "mcp-remote";
           commands = ["mcp-remote"];
+          license = "MIT";
+        };
+      };
+    };
+    dotnet-tools = {
+      source = "nuget";
+      rows = builtins.mapAttrs (_: row:
+        removeAttrs row ["pin"]
+        // {
+          asset = pinAsset row.pin;
+          inherit (generatedPins.${row.pin}) version;
+        }) {
+        "Microsoft.AITools.BinlogMcp" = {
+          pin = "binlog-mcp";
+          commands = ["binlog-mcp"];
+          license = "unfree";
+        };
+        "RoslynCodeLens.Mcp" = {
+          pin = "roslyn-codelens-mcp";
+          commands = ["roslyn-codelens-mcp"];
           license = "MIT";
         };
       };

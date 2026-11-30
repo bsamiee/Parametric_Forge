@@ -123,6 +123,21 @@
         },
         "version": "1.1.105"
     },
+    "binlog-mcp": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "binlog-mcp",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-7mxKsIatvtXP2RiHLNAnIal7u/kNb8U6SmSmnOcyGuE=",
+            "type": "url",
+            "url": "https://api.nuget.org/v3-flatcontainer/microsoft.aitools.binlogmcp/3.0.5/microsoft.aitools.binlogmcp.3.0.5.nupkg"
+        },
+        "version": "3.0.5"
+    },
     "blender-asset-tracer": {
         "cargoLock": null,
         "date": null,
@@ -842,6 +857,21 @@
         },
         "version": "0.12.2"
     },
+    "mcp-debugger": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "mcp-debugger",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-fWmBAAe40v5UUIJxMyjVCn5bfS0onau3jGZ5f5SdxbI=",
+            "type": "url",
+            "url": "https://registry.npmjs.org/@debugmcp/mcp-debugger/-/mcp-debugger-0.27.0.tgz"
+        },
+        "version": "0.27.0"
+    },
     "mcp-for-blender": {
         "cargoLock": null,
         "date": null,
@@ -1294,6 +1324,21 @@
             "url": "https://files.pythonhosted.org/packages/source/p/pymobiledevice3/pymobiledevice3-11.67.1.tar.gz"
         },
         "version": "11.67.1"
+    },
+    "roslyn-codelens-mcp": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "roslyn-codelens-mcp",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-Il3fv3AtTUyhrTipEpI1aXBOQFnU8ZHxyOuIhx0LABE=",
+            "type": "url",
+            "url": "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.21.2/roslyncodelens.mcp.2.21.2.nupkg"
+        },
+        "version": "2.21.2"
     },
     "session-manager-plugin-aarch64-darwin": {
         "cargoLock": null,
