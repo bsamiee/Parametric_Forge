@@ -5,14 +5,13 @@
   ...
 }: let
   inherit (lib) mkDefault;
-  brewfile = "homebrew/Brewfile";
   cfg = config.homebrew;
+  brewfile = "homebrew/Brewfile";
   user = config.system.primaryUser;
   userHome = config.home-manager.users.${user};
   tap = "bsamiee/parametric-forge";
   tapEtc = "homebrew/tap";
-  # Casks every switch upgrades under a running app: the greedy rows, which hold each prerelease channel.
-  freshCasks = map (cask: cask.name) (lib.filter (cask: cask.greedy == true) config.homebrew.casks);
+  greedyCasks = map (cask: cask.name) (lib.filter (cask: cask.greedy == true) cfg.casks);
 in {
   imports = [./casks.nix];
 
@@ -31,7 +30,7 @@ in {
         HOMEBREW_NO_EMOJI=1
         HOMEBREW_NO_ASK=1
         HOMEBREW_CLEANUP_MAX_AGE_DAYS=3
-        HOMEBREW_UPGRADE_GREEDY_CASKS=${toString (map (cask: lib.last (lib.splitString "/" cask.name)) (lib.filter (cask: cask.greedy == true) config.homebrew.casks))}
+        HOMEBREW_UPGRADE_GREEDY_CASKS=${toString (map (name: lib.last (lib.splitString "/" name)) greedyCasks)}
       '';
     };
   };
@@ -59,10 +58,12 @@ in {
   # --- [STALE_APP_RESTART]
   # A running app whose code hash differs from its bundle on disk was replaced underneath
   # itself; macOS then refuses its TCC and notification grants until it relaunches.
+  # Homebrew replaces the app of each greedy row and of each cask without auto_updates.
   system.activationScripts.postActivation.text = ''
     uid=$(/usr/bin/id -u ${user})
-    for app in $(/usr/bin/sudo -u ${user} -H ${config.homebrew.prefix}/bin/brew info --cask --json=v2 ${lib.escapeShellArgs freshCasks} \
-      | ${lib.getExe pkgs.jq} -r '.casks[].artifacts[] | .app? // empty | .[0] | strings'); do
+    /usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew info --cask --json=v2 ${lib.escapeShellArgs (map (cask: cask.name) cfg.casks)} \
+      | ${lib.getExe pkgs.jq} -r --args '.casks[] | select(.auto_updates != true or IN(.full_token; $ARGS.positional[])) | .artifacts[] | .app? // empty | .[1].target? // (.[0] | split("/") | last) | strings' ${lib.escapeShellArgs greedyCasks} \
+      | while IFS= read -r app; do
       bundle="/Applications/$app"
       exe=$(/usr/bin/plutil -extract CFBundleExecutable raw "$bundle/Contents/Info.plist" 2>/dev/null) || continue
       pid=$(/usr/bin/pgrep -o -f "^$bundle/Contents/MacOS/$exe") || continue
