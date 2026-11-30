@@ -221,6 +221,8 @@ in {
     "com.microsoft.Excel".OfficeWebAddinDeveloperExtras = true;
     "${home}/Library/Group Containers/8C7439RJLG.group.codes.rambo.AirBuddy/Library/Preferences/8C7439RJLG.group.codes.rambo.AirBuddy".isMultiHostEnabled = false;
     ${applications.tailscale.id}.TailscaleStartOnLogin = true;
+    # --- [DOWNLOAD_QUARANTINE]
+    "com.apple.LaunchServices".LSQuarantine = false;
     # --- [ARCHIVES]
     ${applications.betterzip.id} = {
       SUEnableAutomaticChecks = true;

@@ -14,8 +14,6 @@ in {
       loginwindow.SHOWFULLNAME = true;
       # --- [SOFTWARE_UPDATES]
       SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
-      # --- [DOWNLOAD_QUARANTINE]
-      LaunchServices.LSQuarantine = false;
     };
 
     # --- [LAUNCHD_USER_PATH_AND_STACK_BUFFER]
