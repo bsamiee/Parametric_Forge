@@ -326,7 +326,7 @@ src.cmd = '''curl -fsSL 'https://www.powershellgallery.com/api/v2/Packages()?$fi
 fetch.url = "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/$ver"
 
 [m365-cli]
-src.cmd = "curl -fsSL https://registry.npmjs.org/@pnp/cli-microsoft365/latest | jq -r .version"
+src.cmd = '''curl -fsSL https://registry.npmjs.org/-/package/@pnp/cli-microsoft365/dist-tags | jq -r '[.latest, .next | strings] | max_by(capture("^(?<v>[0-9.]+)(?<p>-.*)?$") | [(.v | split(".") | map(tonumber)), (.p == null)])' '''
 fetch.url = "https://registry.npmjs.org/@pnp/cli-microsoft365/-/cli-microsoft365-$ver.tgz"
 
 [tavily-cli]
@@ -342,7 +342,7 @@ src.cmd = "curl -fsSL https://registry.npmjs.org/bambu-printer-mcp/latest | jq -
 fetch.url = "https://registry.npmjs.org/bambu-printer-mcp/-/bambu-printer-mcp-$ver.tgz"
 
 [n8n-cli]
-src.cmd = "curl -fsSL https://registry.npmjs.org/-/package/@n8n/cli/dist-tags | jq -r '[.latest, .beta] | max_by(split(\".\") | map(tonumber))'"
+src.cmd = '''curl -fsSL https://registry.npmjs.org/-/package/@n8n/cli/dist-tags | jq -r '[.latest, .beta | strings] | max_by(capture("^(?<v>[0-9.]+)(?<p>-.*)?$") | [(.v | split(".") | map(tonumber)), (.p == null)])' '''
 fetch.url = "https://registry.npmjs.org/@n8n/cli/-/cli-$ver.tgz"
 
 [mcp-remote]
@@ -422,7 +422,7 @@ src.cmd = "curl -fsSL https://registry.npmjs.org/hyperframes/latest | jq -r .ver
 fetch.url = "https://registry.npmjs.org/hyperframes/-/hyperframes-$ver.tgz"
 
 [gltf-transform-cli]
-src.cmd = "curl -fsSL https://registry.npmjs.org/@gltf-transform/cli/latest | jq -r .version"
+src.cmd = '''curl -fsSL https://registry.npmjs.org/-/package/@gltf-transform/cli/dist-tags | jq -r '[.latest, .next | strings] | max_by(capture("^(?<v>[0-9.]+)(?<p>-.*)?$") | [(.v | split(".") | map(tonumber)), (.p == null)])' '''
 fetch.url = "https://registry.npmjs.org/@gltf-transform/cli/-/cli-$ver.tgz"
 
 [opentimelineio]

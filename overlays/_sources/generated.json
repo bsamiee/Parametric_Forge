@@ -787,11 +787,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-6JybKJ14mwCVL+8kLCUxWhe8i5vh0qLSodoXoMOGHhw=",
+            "sha256": "sha256-0VkzmkUBC41OAfZPSUwH9cK29Ty9LJ+mOahKRp0lZ1g=",
             "type": "url",
-            "url": "https://registry.npmjs.org/@pnp/cli-microsoft365/-/cli-microsoft365-12.1.0.tgz"
+            "url": "https://registry.npmjs.org/@pnp/cli-microsoft365/-/cli-microsoft365-12.2.0-beta.27b1dab.tgz"
         },
-        "version": "12.1.0"
+        "version": "12.2.0-beta.27b1dab"
     },
     "macmon-aarch64-darwin": {
         "cargoLock": null,

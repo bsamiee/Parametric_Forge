@@ -436,10 +436,10 @@
   };
   m365-cli = {
     pname = "m365-cli";
-    version = "12.1.0";
+    version = "12.2.0-beta.27b1dab";
     src = fetchurl {
-      url = "https://registry.npmjs.org/@pnp/cli-microsoft365/-/cli-microsoft365-12.1.0.tgz";
-      sha256 = "sha256-6JybKJ14mwCVL+8kLCUxWhe8i5vh0qLSodoXoMOGHhw=";
+      url = "https://registry.npmjs.org/@pnp/cli-microsoft365/-/cli-microsoft365-12.2.0-beta.27b1dab.tgz";
+      sha256 = "sha256-0VkzmkUBC41OAfZPSUwH9cK29Ty9LJ+mOahKRp0lZ1g=";
     };
   };
   macmon-aarch64-darwin = {
