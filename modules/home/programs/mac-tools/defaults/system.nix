@@ -58,9 +58,7 @@ in {
       + jsonMerge "${support}/discord/settings.json" {DANGEROUS_ENABLE_DEVTOOLS_ONLY_ENABLE_IF_YOU_KNOW_WHAT_YOURE_DOING = true;}
     );
     setCreativeDeveloperPrefs = lib.hm.dag.entryAfter ["setDarwinDefaults"] ''
-      if /usr/bin/pgrep -qf '\.app/Contents/MacOS/After Effects'; then
-        noteEcho "After Effects is running: its scripting preferences wait for the next switch"
-      else
+      if ! /usr/bin/pgrep -qf '\.app/Contents/MacOS/After Effects'; then
         for f in ${lib.escapeShellArg "${preferences}/Adobe"}/After\ Effects*/*/Adobe\ After\ Effects\ *\ Prefs.txt; do
           [ -f "$f" ] || continue
           if /usr/bin/grep -qF '"Pref_SCRIPTING_FILE_NETWORK_SECURITY" = "0"' "$f"; then
@@ -73,9 +71,7 @@ in {
           fi
         done
       fi
-      if /usr/bin/pgrep -qf '\.app/Contents/MacOS/(After Effects|Adobe Premiere Pro|Adobe Media Encoder) \(Beta\)'; then
-        noteEcho "A DVA beta app is running: its Debug Database rows and Premiere MCP preferences wait for the next switch"
-      else
+      if ! /usr/bin/pgrep -qf '\.app/Contents/MacOS/(After Effects|Adobe Premiere Pro|Adobe Media Encoder) \(Beta\)'; then
         ${lib.concatStrings (lib.mapAttrsToList (app: rows: ''
           for f in ${lib.escapeShellArg "${preferences}/Adobe/${app}"}/*/Debug\ Database.txt; do
             [ -f "$f" ] || continue
@@ -101,9 +97,7 @@ in {
           fi
         done
       fi
-      if /usr/bin/pgrep -qf 'Adobe Illustrator\.app/Contents/MacOS/Adobe Illustrator'; then
-        noteEcho "Illustrator is running: AllowVSCodeDebuggerConnections waits for the next switch"
-      else
+      if ! /usr/bin/pgrep -qf 'Adobe Illustrator\.app/Contents/MacOS/Adobe Illustrator'; then
         for f in ${lib.escapeShellArg preferences}/Adobe\ Illustrator\ */*/Adobe\ Illustrator\ Prefs; do
           [ -f "$f" ] || continue
           if /usr/bin/grep -qF '/AllowVSCodeDebuggerConnections 0' "$f"; then
@@ -111,9 +105,7 @@ in {
           fi
         done
       fi
-      if /usr/bin/pgrep -qx AdobeAcrobat; then
-        noteEcho "Acrobat is running: JSPrefs waits for the next switch"
-      else
+      if ! /usr/bin/pgrep -qx AdobeAcrobat; then
         acrobat=$(mktemp)
         /usr/bin/defaults export ${applications.acrobat.id} "$acrobat"
         keys="EnableDebugger ConsoleOpen ConsoleInput EnableMenuItems"
@@ -128,9 +120,7 @@ in {
         rm -f "$acrobat"
       fi
       xcu=${lib.escapeShellArg "${support}/LibreOffice/4/user/registrymodifications.xcu"}
-      if /usr/bin/pgrep -qx soffice; then
-        noteEcho "LibreOffice is running: macro security and experimental mode wait for the next switch"
-      elif [ -f "$xcu" ]; then
+      if [ -f "$xcu" ] && ! /usr/bin/pgrep -qx soffice; then
         updated="$(mktemp)"
         /bin/cp "$xcu" "$updated"
         ${sd} -A '<item oor:path="/org.openoffice.Office.Common/(?:Security/Scripting|Misc)"><prop oor:name="(?:MacroSecurityLevel|MacroRecorderMode|ExperimentalMode)"[^\n]*\n' "" "$updated"
