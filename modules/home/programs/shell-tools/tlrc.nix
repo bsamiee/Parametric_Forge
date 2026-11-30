@@ -9,7 +9,6 @@
   configToml = toml.generate "tlrc-config.toml" {
     cache = {
       dir = "${config.xdg.cacheHome}/tlrc";
-      languages = ["en"];
       defer_auto_update = true;
     };
     output = {
