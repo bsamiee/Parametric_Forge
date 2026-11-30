@@ -1,21 +1,11 @@
-{
-  config,
-  pkgs,
-  ...
-}: {
+{pkgs, ...}: {
   programs.gallery-dl = {
     enable = true;
     package = pkgs.gallery-dl-current;
     settings = {
       extractor = {
         cookies = ["chrome" "Default"];
-        archive = "${config.xdg.dataHome}/gallery-dl/archive.sqlite3";
-        postprocessors = [
-          {
-            name = "metadata";
-            mode = "json";
-          }
-        ];
+        postprocessors = [{name = "metadata";}];
       };
       output.jsonl = true;
     };
