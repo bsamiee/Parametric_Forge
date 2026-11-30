@@ -177,6 +177,14 @@
       sha256 = "sha256-QFJSfFBk3BUDP4wthCZlr9QJvlIMn1KUXvcD5d7J0+o=";
     };
   };
+  design-nerd-fonts-symbols-only = {
+    pname = "design-nerd-fonts-symbols-only";
+    version = "3.5.1";
+    src = fetchurl {
+      url = "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/NerdFontsSymbolsOnly.tar.xz";
+      sha256 = "sha256-ARcvN9uFQ+2xAuXLXGQQHJ9GhmMIBNSbQZqgeyOmmZY=";
+    };
+  };
   design-pandoc-aarch64-darwin = {
     pname = "design-pandoc-aarch64-darwin";
     version = "3.14";

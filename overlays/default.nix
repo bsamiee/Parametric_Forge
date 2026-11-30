@@ -433,8 +433,13 @@ final: prev: let
   };
   mkSourceRelease = name: row: let
     src = srcOf row.asset;
+    package = lib.getAttrFromPath (lib.splitString "." row.sourcePackage) prev;
   in
-    (prev.${row.sourcePackage}.override (row.sourceOverride or {})).overrideAttrs (old:
+    (
+      if row ? sourceOverride
+      then package.override row.sourceOverride
+      else package
+    ).overrideAttrs (old:
       {
         inherit (row) version;
         doCheck = false;

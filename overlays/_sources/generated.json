@@ -307,6 +307,21 @@
         },
         "version": "1.28.7"
     },
+    "design-nerd-fonts-symbols-only": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "design-nerd-fonts-symbols-only",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-ARcvN9uFQ+2xAuXLXGQQHJ9GhmMIBNSbQZqgeyOmmZY=",
+            "type": "url",
+            "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/NerdFontsSymbolsOnly.tar.xz"
+        },
+        "version": "3.5.1"
+    },
     "design-pandoc-aarch64-darwin": {
         "cargoLock": null,
         "date": null,

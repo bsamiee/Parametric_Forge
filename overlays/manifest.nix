@@ -119,14 +119,15 @@ in {
       mainProgram = "fontheight";
     };
     scheherazade-new-current = designSource "scheherazade-new";
+    nerd-fonts-symbols-only-current = designSource "nerd-fonts-symbols-only" // {sourcePackage = "nerd-fonts.symbols-only";};
     harfbuzz-current =
       designSource "harfbuzz"
       // {
         sourceOverride = {
           withVector = true;
-          withIntrospection = false;
           withRaster = true;
           withCairo = true;
+          withIntrospection = false;
         };
       };
     mupdf-current = designSource "mupdf";

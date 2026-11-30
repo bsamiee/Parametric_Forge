@@ -30,7 +30,7 @@ in {
   };
   Geist.package = geist;
   "Symbols Nerd Font Mono" = {
-    package = selectPaths pkgs.nerd-fonts.symbols-only ["share/fonts/truetype/NerdFonts/Symbols/SymbolsNerdFontMono-Regular.ttf"];
+    package = selectPaths pkgs.nerd-fonts-symbols-only-current ["share/fonts/truetype/NerdFonts/Symbols/SymbolsNerdFontMono-Regular.ttf"];
     inherit statusAlphabet;
   };
   "Scheherazade New".package = pkgs.scheherazade-new-current;

@@ -51,6 +51,12 @@ fetch.url = "https://artifactory.openpreservation.org/artifactory/vera-dev/org/v
 src.pypi = "fonttools"
 fetch.pypi = "fonttools"
 
+[design-nerd-fonts-symbols-only]
+src.github = "ryanoasis/nerd-fonts"
+src.prerelease = true
+src.prefix = "v"
+fetch.url = "https://github.com/ryanoasis/nerd-fonts/releases/download/v$ver/NerdFontsSymbolsOnly.tar.xz"
+
 [design-scheherazade-new]
 src.github = "silnrsi/font-scheherazade"
 src.prerelease = true
