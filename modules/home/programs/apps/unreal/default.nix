@@ -1,4 +1,12 @@
-_: {
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}: let
+  launcherSettings = "${config.home.homeDirectory}/Library/Application Support/Epic/EpicGamesLauncher/Saved/Config/MacEditor/GameUserSettings.ini";
+  autoUpdate = "^(ue:[^:]+:UE_[0-9]+\\.[0-9]+_AutoUpdate)=False$";
+in {
   home = {
     file = {
       "Library/Application Support/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml".text = ''
@@ -35,5 +43,15 @@ _: {
         bSendUsageData=False
       '';
     };
+    activation.setUnrealEngineAutoUpdate = lib.hm.dag.entryAfter ["writeBoundary"] ''
+      launcher=${lib.escapeShellArg launcherSettings}
+      if [ -f "$launcher" ] && /usr/bin/grep -qE ${lib.escapeShellArg autoUpdate} "$launcher"; then
+        if /usr/bin/pgrep -qf 'Epic Games Launcher\.app/Contents/MacOS/'; then
+          noteEcho "Epic Games Launcher is running: engine auto-update waits for the next switch"
+        else
+          run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?m)${autoUpdate}"} '$1=True' "$launcher"
+        fi
+      fi
+    '';
   };
 }
