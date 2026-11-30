@@ -70,6 +70,7 @@ in {
     onActivation = {
       autoUpdate = true;
       upgrade = true;
+      cleanup = "uninstall";
       extraEnv = {
         HOMEBREW_AUTO_UPDATE_SECS = "0";
         HOMEBREW_AUTO_UPDATE_SKIP_OUTDATED = "1";
