@@ -92,6 +92,19 @@
       sha256 = "sha256-wh3X4ewiVWu0HcO/a4bGA+RA7IicSssn1yBjVLIQbFQ=";
     };
   };
+  blender-mcp = {
+    pname = "blender-mcp";
+    version = "2cea8d566dde07fbac28a61d698909d69724e853";
+    src = fetchgit {
+      url = "https://projects.blender.org/lab/blender_mcp.git";
+      rev = "2cea8d566dde07fbac28a61d698909d69724e853";
+      fetchSubmodules = false;
+      deepClone = false;
+      leaveDotGit = false;
+      sparseCheckout = [ ];
+      sha256 = "sha256-pYeByO4Oi5eyynsJhGVd1vBWXHvhGn+Y5LGit6Kazlw=";
+    };
+  };
   carapace-aarch64-darwin = {
     pname = "carapace-aarch64-darwin";
     version = "1.8.5";
@@ -448,6 +461,14 @@
     src = fetchTarball {
       url = "https://github.com/vladkens/macmon/releases/download/v0.12.2/macmon-v0.12.2-aarch64-apple-darwin.tar.gz";
       sha256 = "sha256-coPF8CJcRqV3Y4O5bPP1WixVQMg33C4yNj5NEoCcRb0=";
+    };
+  };
+  mcp-for-blender = {
+    pname = "mcp-for-blender";
+    version = "2.4.0";
+    src = fetchurl {
+      url = "https://files.pythonhosted.org/packages/source/m/mcp-for-blender/mcp_for_blender-2.4.0.tar.gz";
+      sha256 = "sha256-o2o07rEEYNMVD1QgLKrtDxwwJ9uJB1vKj3LLYerkV/M=";
     };
   };
   mcp-remote = {

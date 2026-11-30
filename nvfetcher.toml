@@ -232,6 +232,14 @@ fetch.url = "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-$ver-
 src.pypi = "blender-asset-tracer"
 fetch.url = "https://files.pythonhosted.org/packages/source/b/blender-asset-tracer/blender_asset_tracer-$ver.tar.gz"
 
+[blender-mcp]
+src.cmd = '''git ls-remote --tags --sort=-v:refname https://projects.blender.org/lab/blender_mcp.git | awk '{ tag = $2; sub(/\^\{\}$/, "", tag) } NR == 1 { top = tag } tag == top && (commit == "" || $2 ~ /\^\{\}$/) { commit = $1 } END { print commit }' '''
+fetch.git = "https://projects.blender.org/lab/blender_mcp.git"
+
+[mcp-for-blender]
+src.pypi = "mcp-for-blender"
+fetch.url = "https://files.pythonhosted.org/packages/source/m/mcp-for-blender/mcp_for_blender-$ver.tar.gz"
+
 [ifctester]
 src.pypi = "ifctester"
 fetch.url = "https://files.pythonhosted.org/packages/py3/i/ifctester/ifctester-$ver-py3-none-any.whl"

@@ -153,6 +153,26 @@
         },
         "version": "1.8.22"
     },
+    "blender-mcp": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "blender-mcp",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "deepClone": false,
+            "fetchSubmodules": false,
+            "leaveDotGit": false,
+            "name": null,
+            "rev": "2cea8d566dde07fbac28a61d698909d69724e853",
+            "sha256": "sha256-pYeByO4Oi5eyynsJhGVd1vBWXHvhGn+Y5LGit6Kazlw=",
+            "sparseCheckout": [],
+            "type": "git",
+            "url": "https://projects.blender.org/lab/blender_mcp.git"
+        },
+        "version": "2cea8d566dde07fbac28a61d698909d69724e853"
+    },
     "carapace-aarch64-darwin": {
         "cargoLock": null,
         "date": null,
@@ -806,6 +826,21 @@
             "url": "https://github.com/vladkens/macmon/releases/download/v0.12.2/macmon-v0.12.2-aarch64-apple-darwin.tar.gz"
         },
         "version": "0.12.2"
+    },
+    "mcp-for-blender": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "mcp-for-blender",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-o2o07rEEYNMVD1QgLKrtDxwwJ9uJB1vKj3LLYerkV/M=",
+            "type": "url",
+            "url": "https://files.pythonhosted.org/packages/source/m/mcp-for-blender/mcp_for_blender-2.4.0.tar.gz"
+        },
+        "version": "2.4.0"
     },
     "mcp-remote": {
         "cargoLock": null,

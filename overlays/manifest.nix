@@ -656,6 +656,18 @@ in {
           commands = ["ifcquery"];
           license = "LGPL-3.0-or-later";
         };
+        blender-mcp = {
+          inherit (generatedPins.blender-mcp) version;
+          git = generatedPins.blender-mcp.src.url;
+          subdirectory = "mcp";
+          commands = ["blender-mcp"];
+          license = "GPL-3.0-or-later";
+        };
+        mcp-for-blender = {
+          inherit (generatedPins.mcp-for-blender) version;
+          commands = ["mcp-for-blender"];
+          license = "MIT";
+        };
         psd-tools = {
           inherit (generatedPins.psd-tools) version;
           commands = ["psd-tools"];

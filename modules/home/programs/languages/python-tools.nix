@@ -6,7 +6,12 @@
 }: let
   toolRows = (import ../../../../overlays/manifest.nix).extensions.uv-tools.rows;
   toolRoot = "${config.xdg.dataHome}/uv-tools";
-  requirement = package: row: "${package}${lib.optionalString (row ? extras) "[${lib.concatStringsSep "," row.extras}]"}==${row.version}";
+  requirement = package: row: let
+    named = "${package}${lib.optionalString (row ? extras) "[${lib.concatStringsSep "," row.extras}]"}";
+  in
+    if row ? git
+    then "${named} @ git+${row.git}@${row.version}${lib.optionalString (row ? subdirectory) "#subdirectory=${row.subdirectory}"}"
+    else "${named}==${row.version}";
   withArguments = row: lib.concatMapStrings (dep: "--with ${lib.escapeShellArg dep} ") (row.withPackages or []);
   commands = lib.concatMapAttrs (package: row:
     lib.genAttrs row.commands (command:
