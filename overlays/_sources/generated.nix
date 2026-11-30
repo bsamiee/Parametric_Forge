@@ -829,6 +829,14 @@
       sha256 = "sha256-6rlQo5Cn1kc0ujrWO5ZxLyHhe6IaqKI2N4wAcPtXPlM=";
     };
   };
+  whisper-cpp = {
+    pname = "whisper-cpp";
+    version = "1.9.6";
+    src = fetchTarball {
+      url = "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz";
+      sha256 = "sha256-FAlGoCPE/Y9nB16GSNAYjAN6ddvgQMk6siiUFRzAx2I=";
+    };
+  };
   youseedee = {
     pname = "youseedee";
     version = "0.7.0";

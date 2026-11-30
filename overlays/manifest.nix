@@ -61,6 +61,12 @@ in {
       asset = pinAsset "mpv";
       inherit (generatedPins.mpv) version;
     };
+    whisper-cpp-current = {
+      sourcePackage = "whisper-cpp";
+      sourceOverride.coreMLSupport = false;
+      asset = pinAsset "whisper-cpp";
+      inherit (generatedPins.whisper-cpp) version;
+    };
     ocrmypdf-current = {
       pythonPackages =
         builtins.mapAttrs (_: pin: {
@@ -743,35 +749,20 @@ in {
         };
       };
     };
-    models = let
-      whisperCpp = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
-    in {
+    models = {
       source = "fetchurl";
       rows = {
-        "ggml-base.en-q5_1.bin" = {
-          base = whisperCpp;
-          hash = "sha256-S69w3Q18Qke6K4H6/ZwBAFrHfC+e8GTgDc8ZXQ4v3S8=";
-          license = "MIT";
-        };
-        "ggml-small.en-q5_1.bin" = {
-          base = whisperCpp;
-          hash = "sha256-v9/0iU3Ldrv2R9ViY+oqlmRUI/FmkXb0hEob+OR4rTA=";
-          license = "MIT";
-        };
         "ggml-large-v3-turbo-q5_0.bin" = {
-          base = whisperCpp;
+          base = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
           hash = "sha256-OUIhcJzVrR9AxG5gMcphvOiJMebgiMGIKUxtWlX/p+I=";
           license = "MIT";
+          flag = "-m";
         };
         "ggml-silero-v6.2.0.bin" = {
           base = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b";
           hash = "sha256-KqJpt4XutTqCmDogUB3ffB2cSOM6tjpBORrGyff7aYc=";
           license = "MIT";
-        };
-        "cb.rnnn" = {
-          base = "https://raw.githubusercontent.com/GregorR/rnnoise-models/3eee541a283fd3b8f81b85b1748e3b9ccbefa04d/conjoined-burgers-2018-08-28";
-          hash = "sha256-8TV8Tlvp3uhGe+rUht/O0tdbZAwmrQtZT6fxAjIjcdk=";
-          license = "public-domain";
+          flag = "-vm";
         };
       };
     };

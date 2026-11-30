@@ -434,6 +434,12 @@ final: prev: let
     mpv-current = old: {
       postPatch = old.postPatch + "\necho ${manifest.packages.mpv-current.version} > MPV_VERSION\n";
     };
+    whisper-cpp-current = _: let
+      row = manifest.packages.whisper-cpp-current;
+    in {
+      src = srcOf row.asset // {tag = "v${row.version}";};
+      patches = [(prev.path + "/pkgs/by-name/wh/whisper-cpp/download-models.patch")];
+    };
   };
   mkSourceRelease = name: row: let
     src = srcOf row.asset;

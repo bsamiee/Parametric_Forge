@@ -1500,6 +1500,20 @@
         },
         "version": "2.0.0-rc7"
     },
+    "whisper-cpp": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "whisper-cpp",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-FAlGoCPE/Y9nB16GSNAYjAN6ddvgQMk6siiUFRzAx2I=",
+            "type": "tarball",
+            "url": "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz"
+        },
+        "version": "1.9.6"
+    },
     "youseedee": {
         "cargoLock": null,
         "date": null,

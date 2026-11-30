@@ -183,6 +183,12 @@ src.prefix = "v"
 fetch.tarball = "https://github.com/atuinsh/atuin/archive/refs/tags/v$ver.tar.gz"
 cargo_lock = ["Cargo.lock"]
 
+[whisper-cpp]
+src.github_tag = "ggml-org/whisper.cpp"
+src.include_regex = "^v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.]+)?$"
+src.prefix = "v"
+fetch.tarball = "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v$ver.tar.gz"
+
 [jdupes]
 src.cmd = '''curl -fsSL https://codeberg.org/api/v1/repos/jbruchon/jdupes/releases/latest | jq -r '.tag_name | ltrimstr("v")' '''
 fetch.url = "https://codeberg.org/jbruchon/jdupes/archive/v$ver.tar.gz"
