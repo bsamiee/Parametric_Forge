@@ -50,12 +50,6 @@ scratch/
 _tmp/
 .tmp/
 
-# --- [AI_TOOLING] -------------------------------------------------------------
-
-.claude/agent-memory-local/
-.claude/settings.local.json
-.claude/worktrees/
-
 # --- [SECRETS] ---------------------------------------------------------------
 
 *.pem

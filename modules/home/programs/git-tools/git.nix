@@ -43,7 +43,7 @@ in {
     enable = true;
     package = pkgs.git;
 
-    ignores = [".DS_Store"];
+    ignores = [".DS_Store" ".claude/agent-memory-local/" ".claude/settings.local.json" ".claude/worktrees/"];
     attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
 
     includes = [
