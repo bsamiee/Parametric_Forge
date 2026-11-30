@@ -21,25 +21,26 @@
   toolRows;
   toolNames = map (package: lib.toLower (lib.concatStringsSep "-" (lib.filter builtins.isString (builtins.split "[-_.]+" package)))) (lib.attrNames toolRows);
 in {
-  home.packages = lib.attrValues commands;
-  home.extraActivationPath = [config.programs.git.package];
-
   xdg.configFile."uv/.python-version".text = "3.13\n";
 
-  home.activation.uvTools = lib.hm.dag.entryAfter ["linkGeneration"] ''
-    (
-      export UV_TOOL_DIR=${lib.escapeShellArg "${toolRoot}/tools"} UV_TOOL_BIN_DIR=${lib.escapeShellArg "${toolRoot}/bin"}
-      for environment in "$UV_TOOL_DIR"/*/; do
-        name="''${environment%/}" && name="''${name##*/}"
-        [[ -d $environment && " ${toString toolNames} " != *" $name "* ]] || continue
-        run ${pkgs.uv-current}/bin/uv tool uninstall -q "$name" || echo "uv-tools failed: $name | uninstall" >&2
-      done
-      ${lib.concatStrings (lib.mapAttrsToList (package: row: ''
-        if ! error="$(run ${pkgs.uv-current}/bin/uv tool install -q ${withArguments row}${lib.escapeShellArg (requirement package row)} 2>&1)"; then
-          cause="''${error##*$'\n'}" && echo "uv-tools failed: ${requirement package row} | ''${cause#"''${cause%%[! ]*}"}" >&2
-        fi
-      '')
-      toolRows)}
-    )
-  '';
+  home = {
+    packages = lib.attrValues commands;
+    extraActivationPath = [config.programs.git.package];
+    activation.uvTools = lib.hm.dag.entryAfter ["linkGeneration"] ''
+      (
+        export UV_TOOL_DIR=${lib.escapeShellArg "${toolRoot}/tools"} UV_TOOL_BIN_DIR=${lib.escapeShellArg "${toolRoot}/bin"}
+        for environment in "$UV_TOOL_DIR"/*/; do
+          name="''${environment%/}" && name="''${name##*/}"
+          [[ -d $environment && " ${toString toolNames} " != *" $name "* ]] || continue
+          run ${pkgs.uv-current}/bin/uv tool uninstall -q "$name" || echo "uv-tools failed: $name | uninstall" >&2
+        done
+        ${lib.concatStrings (lib.mapAttrsToList (package: row: ''
+          if ! error="$(run ${pkgs.uv-current}/bin/uv tool install -q ${withArguments row}${lib.escapeShellArg (requirement package row)} 2>&1)"; then
+            cause="''${error##*$'\n'}" && echo "uv-tools failed: ${requirement package row} | ''${cause#"''${cause%%[! ]*}"}" >&2
+          fi
+        '')
+        toolRows)}
+      )
+    '';
+  };
 }
