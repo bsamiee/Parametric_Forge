@@ -45,12 +45,8 @@ in {
     };
     activation.setUnrealEngineAutoUpdate = lib.hm.dag.entryAfter ["writeBoundary"] ''
       launcher=${lib.escapeShellArg launcherSettings}
-      if [ -f "$launcher" ] && /usr/bin/grep -qE ${lib.escapeShellArg autoUpdate} "$launcher"; then
-        if /usr/bin/pgrep -qf 'Epic Games Launcher\.app/Contents/MacOS/'; then
-          noteEcho "Epic Games Launcher is running: engine auto-update waits for the next switch"
-        else
-          run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?m)${autoUpdate}"} '$1=True' "$launcher"
-        fi
+      if [ -f "$launcher" ] && /usr/bin/grep -qE ${lib.escapeShellArg autoUpdate} "$launcher" && ! /usr/bin/pgrep -qf 'Epic Games Launcher\.app/Contents/MacOS/'; then
+        run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?m)${autoUpdate}"} '$1=True' "$launcher"
       fi
     '';
   };
