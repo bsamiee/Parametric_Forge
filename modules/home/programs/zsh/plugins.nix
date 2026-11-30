@@ -7,7 +7,7 @@
   inherit (theme) roles;
   sgr = c: "\\e[38;2;${toString c.r};${toString c.g};${toString c.b}m";
 in {
-  home.packages = [pkgs.zsh-forgit];
+  home.packages = [(pkgs.zsh-forgit.override {git = pkgs.git-current;})];
 
   # --- [FORGIT]
   home.sessionVariables = {

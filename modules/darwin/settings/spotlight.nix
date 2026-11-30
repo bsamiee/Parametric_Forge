@@ -155,7 +155,7 @@
         repository=''${repository%/}
         repository=''${repository%/.git}
         {
-          /usr/bin/sudo -H -u ${lib.escapeShellArg primaryUser} ${pkgs.git}/bin/git -c core.fsmonitor=false -C "$repository" \
+          /usr/bin/sudo -H -u ${lib.escapeShellArg primaryUser} ${pkgs.git-current}/bin/git -c core.fsmonitor=false -C "$repository" \
             ls-files --others --ignored --exclude-standard --directory -z
         } > "$work/ignored"
         while IFS= read -r -d "" relative; do
