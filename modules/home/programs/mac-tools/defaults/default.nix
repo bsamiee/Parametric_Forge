@@ -41,7 +41,7 @@ in {
           while IFS= read -r client; do
             for key in kScreenCapturePrivacyHintDate kScreenCaptureApprovalLastAlerted; do
               keypath="$(printf '%s' "$client" | /usr/bin/sed 's/\./\\./g').$key"
-              if [ "$(/usr/bin/plutil -extract "$keypath" raw -o - "$approvals")" != 4000-01-01T00:00:00Z ]; then
+              if [ "$(/usr/bin/plutil -extract "$keypath" raw -o - "$approvals" 2>/dev/null)" != 4000-01-01T00:00:00Z ]; then
                 run /usr/bin/plutil -replace "$keypath" -date 4000-01-01T00:00:00Z "$approvals"
                 changed=1
               fi
