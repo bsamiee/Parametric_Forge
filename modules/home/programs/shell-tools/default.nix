@@ -105,6 +105,8 @@ in {
     "ripgrep/config".text = ''
       --hidden
       --glob=!.git
+      --max-columns=500
+      --max-columns-preview
     '';
 
     # --- [GNU_PARALLEL]
