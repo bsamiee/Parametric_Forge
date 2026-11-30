@@ -58,6 +58,8 @@
       input=$(cat)
       [[ $harness == agy ]] && printf '{}\n'
       [[ -n ''${ZELLIJ_PANE_ID-} && -z ''${CLAUDE_JOB_DIR-} ]] || exit 0
+      { read -r event; read -r id; read -r cwd; read -r step; } < <(jq -r '.hook_event_name // .hookEventName, .session_id // .conversationId, .cwd, .invocationNum // 0' <<<"$input")
+      ((step == 0)) || exit 0
       read -r group foreground < <(/bin/ps -o pgid=,tpgid= -p "$PPID")
       [[ $group == "$foreground" ]] || exit 0
       read -ra argv < <(/bin/ps -o args= -p "$PPID")
@@ -66,7 +68,6 @@
           claude/-p | claude/--print | codex/exec | agy/-p | agy/-p=* | agy/--print | agy/--print=* | agy/--prompt | agy/--prompt=*) exit 0 ;;
         esac
       done
-      { read -r event; read -r id; read -r cwd; } < <(jq -r '.hook_event_name // .hookEventName, .session_id // .conversationId, .cwd' <<<"$input")
       case $harness in
         claude) resume="claude --resume $id" ;;
         codex) resume="codex resume --no-daemon $id" ;;
