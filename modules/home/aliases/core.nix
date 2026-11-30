@@ -5,9 +5,6 @@
     ["opr" "op run --"]
     ["opi" "op inject -i"]
   ];
-  actions = [
-    ["actl" "act -l"]
-  ];
   data = [
     ["sqlite3" "sqlite3 -column -header -nullvalue NULL"]
     ["fqd" "fq d"]
@@ -73,7 +70,6 @@
   ];
   text-search = [
     ["tldru" "tldr --update"]
-    ["sr" "serpl"]
   ];
   time = [
     ["timestamp" "date +'%Y%m%d_%H%M%S'"]

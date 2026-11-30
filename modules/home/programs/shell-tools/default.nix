@@ -10,7 +10,6 @@
 in {
   imports = [
     ./1password.nix
-    ./act.nix
     ./atuin.nix
     ./bat.nix
     ./bottom.nix
@@ -22,7 +21,6 @@ in {
     ./mise.nix
     ./procs.nix
     ./redeploy.nix
-    ./serpl.nix
     ./ssh.nix
     ./starship.nix
     ./tlrc.nix
