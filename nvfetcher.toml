@@ -314,6 +314,10 @@ fetch.git = "https://projects.blender.org/lab/blender_mcp.git"
 src.pypi = "mcp-for-blender"
 fetch.url = "https://files.pythonhosted.org/packages/source/m/mcp-for-blender/mcp_for_blender-$ver.tar.gz"
 
+[mcp-proxy-for-aws-cli]
+src.pypi = "mcp-proxy-for-aws-cli"
+fetch.url = "https://files.pythonhosted.org/packages/source/m/mcp-proxy-for-aws-cli/mcp_proxy_for_aws_cli-$ver.tar.gz"
+
 [ifctester]
 src.pypi = "ifctester"
 fetch.url = "https://files.pythonhosted.org/packages/py3/i/ifctester/ifctester-$ver-py3-none-any.whl"

@@ -175,9 +175,9 @@ Everything lands declaratively with the first switch; only these steps are manua
     - Verify: `systemextensionsctl list` shows Karabiner `[activated enabled]`; affected agents run without prompting
 9. Confirm the one root setting activation cannot write: Privacy & Security → Allow applications from → Anywhere (`sudo spctl --global-disable` reveals it and exits 1 until confirmed; the choice lands in a SIP-protected file).
     - Verify: `spctl --status` reports `assessments disabled`
-10. Sign in to AWS and add its MCP server: `aws login` is the owner's browser sign-in, and the `aws-mcp` server is each harness's own state, which no switch writes; mazan-group `runbooks/access/aws.md` holds both sign-ins and the server.
-    - Command: `aws login --region us-east-1 --profile bsamiee`, then `aws-mcp` through each harness's own command on `mcp-proxy-for-aws-cli`, which pins every proxy dependency and which `aws configure agent-toolkit` writes, with `UV_CACHE_DIR` set, as a harness started in a project inherits that project's uv cache: `claude mcp add -s user aws-mcp -e AWS_MCP_PROXY_PROFILES=bsamiee -e UV_CACHE_DIR="$XDG_CACHE_HOME/uv" -- uvx mcp-proxy-for-aws-cli@latest https://aws-mcp.us-east-1.api.aws/mcp --metadata INSTALL_SOURCE=aws-cli`, `codex mcp add aws-mcp --env AWS_MCP_PROXY_PROFILES=bsamiee --env UV_CACHE_DIR="$XDG_CACHE_HOME/uv" -- uvx mcp-proxy-for-aws-cli@latest https://aws-mcp.us-east-1.api.aws/mcp --metadata INSTALL_SOURCE=aws-cli`, and `agy mcp add --env AWS_MCP_PROXY_PROFILES=bsamiee --env UV_CACHE_DIR="$XDG_CACHE_HOME/uv" aws-mcp -- uvx mcp-proxy-for-aws-cli@latest https://aws-mcp.us-east-1.api.aws/mcp --metadata INSTALL_SOURCE=aws-cli`
-    - Verify: `aws sts get-caller-identity --profile bsamiee` answers `arn:aws:iam::<account>:root`, and `claude mcp get aws-mcp` reads `Connected` with no `Issue` line; after the `aws login` session expires it reads `tools fetch failed` until `aws login --profile bsamiee` runs again
+10. Sign in to AWS: `aws login` is the owner's browser sign-in, which no switch writes, and Rasm plugin `tool` serves `aws-mcp` to every harness through uv-tools row `mcp-proxy-for-aws-cli` under that profile; mazan-group `runbooks/access/aws.md` holds both sign-ins and the server.
+    - Command: `aws login --region us-east-1 --profile bsamiee`
+    - Verify: `aws sts get-caller-identity --profile bsamiee` answers `arn:aws:iam::<account>:root`, and `claude mcp list` reads `plugin:tool:aws-mcp` as `✔ Connected`
 
 Day-2 rebuilds: `redeploy switch`.
 

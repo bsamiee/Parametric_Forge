@@ -834,6 +834,11 @@ in {
           commands = ["mcp-for-blender"];
           license = "MIT";
         };
+        mcp-proxy-for-aws-cli = {
+          inherit (generatedPins.mcp-proxy-for-aws-cli) version;
+          commands = ["mcp-proxy-for-aws-cli"];
+          license = "Apache-2.0";
+        };
         psd-tools = {
           inherit (generatedPins.psd-tools) version;
           commands = ["psd-tools"];

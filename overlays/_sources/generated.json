@@ -994,6 +994,21 @@
         },
         "version": "2.4.0"
     },
+    "mcp-proxy-for-aws-cli": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "mcp-proxy-for-aws-cli",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-d0PbIgkOkGuExY227C/ZxthiXV9ctNsKoLg7MMpIJZ8=",
+            "type": "url",
+            "url": "https://files.pythonhosted.org/packages/source/m/mcp-proxy-for-aws-cli/mcp_proxy_for_aws_cli-2.0.0.tar.gz"
+        },
+        "version": "2.0.0"
+    },
     "mcp-remote": {
         "cargoLock": null,
         "date": null,

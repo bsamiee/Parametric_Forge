@@ -557,6 +557,14 @@
       sha256 = "sha256-o2o07rEEYNMVD1QgLKrtDxwwJ9uJB1vKj3LLYerkV/M=";
     };
   };
+  mcp-proxy-for-aws-cli = {
+    pname = "mcp-proxy-for-aws-cli";
+    version = "2.0.0";
+    src = fetchurl {
+      url = "https://files.pythonhosted.org/packages/source/m/mcp-proxy-for-aws-cli/mcp_proxy_for_aws_cli-2.0.0.tar.gz";
+      sha256 = "sha256-d0PbIgkOkGuExY227C/ZxthiXV9ctNsKoLg7MMpIJZ8=";
+    };
+  };
   mcp-remote = {
     pname = "mcp-remote";
     version = "0.17.2";
