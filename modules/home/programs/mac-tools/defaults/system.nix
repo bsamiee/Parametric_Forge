@@ -169,11 +169,8 @@ in {
     };
     # --- [ACCESSIBILITY]
     "com.apple.universalaccess" = {
-      closeViewScrollWheelToggle = false;
-      closeViewZoomFollowsFocus = false;
       reduceMotion = false;
       reduceTransparency = false;
-      mouseDriverCursorSize = 1.0;
     };
     # --- [GLOBAL_SYSTEM_BEHAVIOR]
     NSGlobalDomain = {
@@ -229,12 +226,10 @@ in {
       "qlmarkdown-suppress-editor-warning" = true;
       SUEnableAutomaticChecks = true;
       SUAutomaticallyUpdate = true;
-      SUSendProfileInfo = false;
     };
     "org.sbarex.SourceCodeSyntaxHighlight" = {
       SUEnableAutomaticChecks = true;
       SUAutomaticallyUpdate = true;
-      SUSendProfileInfo = false;
     };
     "${preferences}/org.sbarex.SourceCodeSyntaxHighlight" = {
       format = "html";
@@ -242,9 +237,7 @@ in {
       "font-family" = typography.roles.${typography.surfaces.quicklook.family};
       "font-size" = typography.surfaces.quicklook.size;
       "word-wrap" = 2;
-      "word-wrap-hard" = false;
       "line-numbers" = true;
-      "line-fill-zero" = false;
       "indent-guides" = true;
       interactive = true;
       about = false;

@@ -17,7 +17,6 @@
       minimize-to-application = true;
       mineffect = "scale";
       launchanim = false;
-      showhidden = false;
       expose-group-apps = false;
       mru-spaces = false;
       appswitcher-all-displays = false;
@@ -117,7 +116,6 @@
       "com.apple.springing.delay" = 0.25;
       AppleSpacesSwitchOnActivate = false;
       AppleActionOnDoubleClick = "Maximize";
-      AppleMiniaturizeOnDoubleClick = false;
       AppleMenuBarVisibleInFullscreen = true;
     };
   };
