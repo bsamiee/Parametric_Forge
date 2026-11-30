@@ -72,7 +72,6 @@ in {
     pkgs.imagemagickBig
     pkgs.jpegli
     pkgs.ocrmypdf-current
-    pkgs.pngquant
     pkgs.officecli-current
     pkgs.oxipng
     pkgs.pdfcpu
