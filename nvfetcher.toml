@@ -274,7 +274,7 @@ fetch.url = "https://github.com/WyattBlue/auto-editor/releases/download/$ver/aut
 
 [vtracer-aarch64-darwin]
 src.cmd = "gh api repos/visioncortex/vtracer/releases --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name == \"vtracer-aarch64-apple-darwin.tar.gz\"))][0].tag_name'"
-fetch.tarball = "https://github.com/visioncortex/vtracer/releases/download/$ver/vtracer-aarch64-apple-darwin.tar.gz"
+fetch.url = "https://github.com/visioncortex/vtracer/releases/download/$ver/vtracer-aarch64-apple-darwin.tar.gz"
 
 [curl-impersonate-aarch64-darwin]
 src.github = "lexiforest/curl-impersonate"

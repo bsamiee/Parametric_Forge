@@ -403,7 +403,7 @@ final: prev: let
     };
     diffenator3 = binaryInstall {binaries = ["diffenator3" "diff3proof"];};
     macmon-current = binaryInstall {binaries = ["macmon"];};
-    vtracer-current = binaryInstall {binaries = ["vtracer"];};
+    vtracer-current = cliRelease {binary = "vtracer";};
     ifcconvert = row: {
       dontUnpack = true;
       installPhase = ''

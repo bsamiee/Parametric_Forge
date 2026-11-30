@@ -940,9 +940,9 @@
   vtracer-aarch64-darwin = {
     pname = "vtracer-aarch64-darwin";
     version = "1.0.0";
-    src = fetchTarball {
+    src = fetchurl {
       url = "https://github.com/visioncortex/vtracer/releases/download/1.0.0/vtracer-aarch64-apple-darwin.tar.gz";
-      sha256 = "sha256-+HmuGGsEYkkkI8nV9nzxQMhr5+YCoq8Sp3XJqoXHPwM=";
+      sha256 = "sha256-jycV92fgAoRGZovSXZBD+jxmI+dqNO0R8RMCcqamo50=";
     };
   };
   whisper-cpp = {

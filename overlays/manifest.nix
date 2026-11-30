@@ -387,7 +387,7 @@ in {
 
     vtracer-current = {
       version = generatedPins.vtracer-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "vtracer-aarch64-darwin" // {stripRoot = false;};
+      assets.aarch64-darwin = pinAsset "vtracer-aarch64-darwin";
       license = "mit";
       description = "Color raster image to SVG path tracing";
       homepage = "https://github.com/visioncortex/vtracer";
