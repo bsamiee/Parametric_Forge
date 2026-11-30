@@ -51,6 +51,7 @@
 
           # --- [SERVICE_CLIENTS]
           GOG_KEYRING_BACKEND = "file";
+          GOG_AUTO_JSON = "1";
           GAMCFGDIR = "${xdg.configHome}/gam";
           AWS_REGION = "us-east-1";
           AWS_CLI_SESSION_ID_DISABLED = "true";
