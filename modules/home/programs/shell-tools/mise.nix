@@ -14,7 +14,6 @@ in {
         activate_aggressive = true;
         trusted_config_paths = ["~/Developer"];
         shims.fallback_to_installed = true;
-        ignored_config_paths = ["/private/tmp" "/private/var/folders"];
         disable_hints = ["*"];
         disable_update_warning = true;
         use_versions_host_track = false;
