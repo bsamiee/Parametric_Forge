@@ -12,7 +12,7 @@ in {
       settings = {
         experimental = true;
         activate_aggressive = true;
-        trusted_config_paths = ["~/Developer"];
+        trusted_config_paths = ["/"];
         shims.fallback_to_installed = true;
         disable_hints = ["*"];
         disable_update_warning = true;
