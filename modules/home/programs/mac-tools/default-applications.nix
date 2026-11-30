@@ -33,6 +33,9 @@
     bambuStudio = app "com.bambulab.bambu-studio" "/Applications/BambuStudio.app" [] [];
     orcaSlicer = app "com.orcaslicer.OrcaSlicer" "/Applications/OrcaSlicer.app" [] [];
     pluginInstaller = app "Adobe.UnifiedPluginInstallerAgent" "/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app" [] [];
+    rasad = app "app.rasm.rasad" "/Applications/Rasad.app" [] [];
+    onePassword = app "com.1password.1password" "/Applications/1Password.app" [] [];
+    parallels = app "com.parallels.desktop.console" "/Applications/Parallels Desktop.app" [] [];
     # --- [HANDLERS]
     indesign = app "com.adobe.InDesign" "/Applications/Adobe InDesign ${adobeDatedLine}/Adobe InDesign ${adobeDatedLine}.app" ["indd" "indt" "indb" "idml" "idms" "indl" "icml" "icma" "idap"] [];
     illustrator = app "com.adobe.illustrator${lib.optionalString adobeBeta "Beta"}" "/Applications/Adobe Illustrator ${adobeLine}/Adobe Illustrator.app" ["ai" "ait" "aia" "svg" "svgz" "eps" "ase"] [];
@@ -162,7 +165,7 @@
     UnifiedPluginInstallerAgent = "${apps.pluginInstaller.path}/Contents/MacOS/UnifiedPluginInstallerAgent";
     bambu-studio = "${apps.bambuStudio.path}/Contents/MacOS/BambuStudio";
     orca-slicer = "${apps.orcaSlicer.path}/Contents/MacOS/OrcaSlicer";
-    rasad = "/Applications/Rasad.app/Contents/Helpers/server";
+    rasad = "${apps.rasad.path}/Contents/Helpers/server";
     rhino-mcp-router = "${config.home.homeDirectory}/Library/Application Support/McNeel/Rhinoceros/ai/bin/rhino-mcp-router";
     UnrealPak = "${unrealEngine}/Binaries/Mac/UnrealPak";
     UnrealEditor-Cmd = "${unrealEngine}/Binaries/Mac/UnrealEditor-Cmd";

@@ -1,4 +1,5 @@
 {
+  applications,
   host,
   lib,
   pkgs,
@@ -56,7 +57,7 @@ in {
       key = "key::${identity.publicKey}";
       format = "ssh";
       signByDefault = true;
-      signer = "/Applications/1Password.app/Contents/MacOS/op-ssh-sign";
+      signer = "${applications.onePassword.path}/Contents/MacOS/op-ssh-sign";
       allowedSigners =
         lib.concatMapStrings
         (principal: "${principal} namespaces=\"git\" ${identity.publicKey}\n")

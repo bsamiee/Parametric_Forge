@@ -115,7 +115,7 @@ in {
         noteEcho "Acrobat is running: JSPrefs waits for the next switch"
       else
         acrobat=$(mktemp)
-        /usr/bin/defaults export com.adobe.Acrobat.Pro "$acrobat"
+        /usr/bin/defaults export ${applications.acrobat.id} "$acrobat"
         keys="EnableDebugger ConsoleOpen ConsoleInput EnableMenuItems"
         if /usr/bin/plutil -type DC "$acrobat" >/dev/null 2>&1 \
           && ! /usr/bin/plutil -extract DC.JSPrefs json -o - "$acrobat" 2>/dev/null | ${lib.getExe pkgs.jq} -e --arg keys "$keys" '[.[$keys | splits(" ")]] | all(. == [0, true])' >/dev/null; then
@@ -123,7 +123,7 @@ in {
           for key in $keys; do
             /usr/bin/plutil -replace "DC.JSPrefs.$key" -json '[0,true]' "$acrobat"
           done
-          run /usr/bin/defaults import com.adobe.Acrobat.Pro "$acrobat"
+          run /usr/bin/defaults import ${applications.acrobat.id} "$acrobat"
         fi
         rm -f "$acrobat"
       fi
@@ -143,7 +143,7 @@ in {
       fi
     '';
     setParallelsServer = lib.hm.dag.entryAfter ["writeBoundary"] ''
-      prlsrvctl="/Applications/Parallels Desktop.app/Contents/MacOS/prlsrvctl"
+      prlsrvctl=${lib.escapeShellArg "${applications.parallels.path}/Contents/MacOS/prlsrvctl"}
       if server=$("$prlsrvctl" info --json 2>/dev/null) && user=$("$prlsrvctl" user list --json 2>/dev/null); then
         vmHome=${lib.escapeShellArg "${home}/Parallels"}
         [ "$(${lib.getExe pkgs.jq} -r '.[0].DEF_VM_HOME' <<<"$user")" = "$vmHome" ] || run "$prlsrvctl" user set --def-vm-home "$vmHome"
@@ -222,7 +222,7 @@ in {
     "${home}/Library/Group Containers/8C7439RJLG.group.codes.rambo.AirBuddy/Library/Preferences/8C7439RJLG.group.codes.rambo.AirBuddy".isMultiHostEnabled = false;
     ${applications.tailscale.id}.TailscaleStartOnLogin = true;
     # --- [ARCHIVES]
-    "com.macitbetter.betterzip" = {
+    ${applications.betterzip.id} = {
       SUEnableAutomaticChecks = true;
       MIBDirectExtractByDefault = true;
       MIBShowFinderButton = true;
@@ -265,16 +265,16 @@ in {
       "WelcomeScreenPromo.PromoOff" = 1;
     };
     # --- [AGENT_HOSTS]
-    "com.github.wez.wezterm".NSAppSleepDisabled = true;
-    "com.openai.codex".NSAppSleepDisabled = true;
-    "com.anthropic.claudefordesktop".NSAppSleepDisabled = true;
-    "com.microsoft.VSCode".NSAppSleepDisabled = true;
+    ${applications.wezterm.id}.NSAppSleepDisabled = true;
+    ${applications.chatgpt.id}.NSAppSleepDisabled = true;
+    ${applications.claude.id}.NSAppSleepDisabled = true;
+    ${applications.vscode.id}.NSAppSleepDisabled = true;
     # --- [BATTERY_SLEEP_FLOOR]
     "com.apphousekitchen.aldente-pro" = {
       completelyDisableSleep = 1;
       manualSleepReenableBatteryPercent = 20;
     };
-    pbs.NSServicesStatus."com.mothersruin.SuspiciousPackageApp - Open With Suspicious Package - openSelectedPackage" = {
+    pbs.NSServicesStatus."${applications.suspiciousPackage.id} - Open With Suspicious Package - openSelectedPackage" = {
       enabled_context_menu = true;
       enabled_services_menu = true;
       presentation_modes = {
