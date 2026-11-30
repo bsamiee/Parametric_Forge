@@ -431,7 +431,14 @@ final: prev: let
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.zellij.cargoLock."Cargo.lock";
       buildInputs = old.buildInputs ++ [prev.aws-lc];
       cargoBuildNoDefaultFeatures = true;
-      cargoBuildFeatures = ["plugins_from_target"];
+      cargoBuildFeatures = ["plugins_from_target" "isahc/static-curl"];
+      dontCargoUseSystemLibs = true;
+      env =
+        old.env
+        // {
+          AWS_LC_SYS_USE_SYSTEM = 1;
+          NIX_LDFLAGS = "-dead_strip_dylibs";
+        };
       patches =
         map (patch:
           prev.fetchpatch {
