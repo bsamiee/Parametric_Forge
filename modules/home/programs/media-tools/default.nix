@@ -1,24 +1,9 @@
-{
-  lib,
-  pkgs,
-  toolchainEnv,
-  ...
-}: let
+{pkgs, ...}: let
   czkawkaCli = pkgs.czkawka.overrideAttrs {
     cargoBuildFlags = ["--package" "czkawka_cli"];
     buildInputs = [];
     postInstall = "";
     postFixup = "";
-  };
-  resvg = pkgs.symlinkJoin {
-    inherit (pkgs.resvg) pname version meta;
-    paths = [pkgs.resvg];
-    nativeBuildInputs = [pkgs.makeWrapper];
-    postBuild = ''
-      for command in resvg usvg; do
-        wrapProgram "$out/bin/$command" --add-flags ${lib.escapeShellArg "--use-fonts-dir ${lib.escapeShellArg toolchainEnv.designFontDirectory}"}
-      done
-    '';
   };
   pins = builtins.fromJSON (builtins.readFile ../../../../overlays/_sources/generated.json);
   uvRun = name: package: command:
@@ -87,7 +72,7 @@ in {
     pkgs.officecli-current
     pkgs.oxipng
     pkgs.pdfcpu
-    resvg
+    pkgs.resvg
     pkgs.ssimulacra2
     pkgs.typst
     pkgs.vl-convert

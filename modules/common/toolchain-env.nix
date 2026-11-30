@@ -26,13 +26,6 @@
     ];
     pathEntries = userPathEntries ++ ["${xdg.dataHome}/mise/shims"] ++ fallbackPathEntries;
     runtimeEnv = lib.concatMapAttrs (_: package: package.runtimeEnvAt "/etc/profiles/per-user/${host.user.name}") {inherit (pkgs) energyplus openstudio;};
-    designFontDirectory = "${home}/Library/Application Support/design-tools/fonts";
-    fontDirectories = [
-      "/System/Library/Fonts"
-      "/Library/Fonts"
-      "${home}/Library/Fonts"
-      designFontDirectory
-    ];
     editor = pkgs.writeShellScriptBin "code-wait" ''exec code --wait "$@"'';
     sftpRemotes = lib.concatMapAttrs (name: value: lib.genAttrs' host.tailnet.servers (remote: lib.nameValuePair "RCLONE_CONFIG_${lib.toUpper remote}_${name}" (value remote))) {
       TYPE = _: "sftp";
@@ -108,10 +101,8 @@
 
           # --- [FONTS_MEDIA]
           FONTCONFIG_FILE = "${xdg.configHome}/fontconfig/fonts.conf";
-          TYPST_FONT_PATHS = designFontDirectory;
           TYPST_PACKAGE_PATH = "${xdg.dataHome}/typst/packages";
           TYPST_PACKAGE_CACHE_PATH = "${xdg.cacheHome}/typst/packages";
-          VLC_FONT_DIR = designFontDirectory;
           VLC_MISSING_FONTS = "error";
           EXIFTOOL_HOME = "${xdg.configHome}/exiftool";
           CZKAWKA_CONFIG_PATH = "${xdg.configHome}/czkawka";
@@ -136,8 +127,6 @@
   in {
     inherit
       editor
-      designFontDirectory
-      fontDirectories
       runtimeEnv
       pathEntries
       ;

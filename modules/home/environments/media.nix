@@ -1,7 +1,6 @@
 {
   config,
   pkgs,
-  toolchainEnv,
   ...
 }: {
   xdg.configFile."fontconfig/fonts.conf".source = (pkgs.formats.xml {}).generate "fonts.conf" {
@@ -14,7 +13,7 @@
           "${pkgs.fontconfig.out}/etc/fonts/fonts.conf"
           "${pkgs.fontconfig.out}/etc/fonts/conf.d"
         ];
-      dir = toolchainEnv.fontDirectories;
+      dir = ["/System/Library/Fonts" "/Library/Fonts" "${config.home.homeDirectory}/Library/Fonts"];
       cachedir = "${config.xdg.cacheHome}/fontconfig";
       selectfont.rejectfont.glob = "${config.home.homeDirectory}/Library/Fonts/HomeManager/*";
     };
