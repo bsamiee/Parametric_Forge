@@ -22,6 +22,7 @@
   toolNames = map (package: lib.toLower (lib.concatStringsSep "-" (lib.filter builtins.isString (builtins.split "[-_.]+" package)))) (lib.attrNames toolRows);
 in {
   home.packages = lib.attrValues commands;
+  home.extraActivationPath = [config.programs.git.package];
 
   xdg.configFile."uv/.python-version".text = "3.13\n";
 
