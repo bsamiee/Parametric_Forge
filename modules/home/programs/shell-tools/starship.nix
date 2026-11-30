@@ -145,6 +145,7 @@ in {
 
       git_status = {
         ignore_submodules = true;
+        use_git_executable = true;
         format = "([\\[ ](muted)$all_status$ahead_behind[\\]](muted) )";
         conflicted = "[${m.conflict}$count ](bold accent2)";
         stashed = "[${m.stashed}$count ](muted)";
