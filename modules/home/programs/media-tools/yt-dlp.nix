@@ -13,11 +13,11 @@
       write-info-json = true;
       parse-metadata = "'video::(?P<automatic_captions>)'";
       embed-metadata = true;
-      embed-chapters = true;
       extractor-args = [
         "youtubetab:approximate_date"
         "'youtube:max_comments=500,all,100,10;comment_sort=top'"
       ];
+      remote-components = "ejs:github";
       concurrent-fragments = 4;
       newline = true;
       progress-delta = 10;
