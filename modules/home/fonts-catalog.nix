@@ -11,7 +11,7 @@
           done
         '';
     });
-  notoArabic = pkgs.noto-fonts.override {variants = ["NotoSansArabic" "NotoNaskhArabic"];};
+  notoArabic = selectPaths pkgs.noto-fonts (map (name: "share/fonts/noto/${name}.ttf") ["NotoNaskhArabic" "NotoSansArabic"]);
   geist = selectPaths pkgs.geist-font (map (name: "share/fonts/truetype/${name}[wght].ttf") ["Geist" "Geist-Italic" "GeistMono" "GeistMono-Italic"]);
   statusAlphabet = [
     ["running" "ea71" "[>]"]
