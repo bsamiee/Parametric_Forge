@@ -432,7 +432,15 @@ final: prev: let
       buildInputs = old.buildInputs ++ [prev.aws-lc];
       cargoBuildNoDefaultFeatures = true;
       cargoBuildFeatures = ["plugins_from_target"];
-      patches = [./zellij-synchronized-update-idle-cap.patch];
+      patches =
+        map (patch:
+          prev.fetchpatch {
+            url = "https://github.com/zellij-org/zellij/commit/${patch.rev}.patch";
+            excludes = ["CHANGELOG.md"];
+            inherit (patch) hash;
+          })
+        manifest.packages.zellij-current.patches
+        ++ [./zellij-synchronized-update-idle-cap.patch];
     };
     atuin-current = _: {
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.atuin.cargoLock."Cargo.lock";

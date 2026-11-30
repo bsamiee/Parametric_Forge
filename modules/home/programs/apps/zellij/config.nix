@@ -197,7 +197,6 @@
         (launchRow "c" "configuration" "config" 30)
         (launchRow "p" "plugin-manager" "plugins" 40)
         (launchRow "a" "zellij:about" "about" 50)
-        (launchRow "z" "zellij:share" "share" 60)
       ];
     };
     entersearch = {
@@ -409,6 +408,7 @@ in {
         post_command_discovery_hook   "set -- $RESURRECT_COMMAND; case $1:$2:$# in claude:attach:3|claude:--resume:3) echo zellij-claude $2 $3 ;; *) echo ${host.user.shell} ;; esac"
         show_startup_tips             false
         show_release_notes            false
+        show_setup_screen             false
         simplified_ui                 true
         auto_layout                   false
         visual_bell                   false

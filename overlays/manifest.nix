@@ -38,6 +38,24 @@ in {
       sourcePackage = "zellij-unwrapped";
       asset = pinAsset "zellij";
       inherit (generatedPins.zellij) version;
+      patches = [
+        {
+          rev = "2d26ee5c630eec3f958493da466c2122d8f75584";
+          hash = "sha256-S+H0wEirFrTLRUkqH2kDVzzLXm0pEmRhQNatU8Ra1X4=";
+        }
+        {
+          rev = "c340372545d0533fee95b49e181ba75cec086565";
+          hash = "sha256-aywZmbGjd+gm62h6GAuX8tngZiB52b3pNEq0jcFfGNo=";
+        }
+        {
+          rev = "bc4a09876518590663317c0d76bf0eb92440bd9a";
+          hash = "sha256-3ipG5LTUss0MgGiltlaJJyX3jQWt9FHLRqeYpqrRWh8=";
+        }
+        {
+          rev = "b161064bb7f824c31ce5c6480b297b8b800c326c";
+          hash = "sha256-wlSW7XAEXvp4EVWYlrp2GpZyWJkoXSWDjuCiTf4YXFE=";
+        }
+      ];
     };
     atuin-current = {
       sourcePackage = "atuin";
