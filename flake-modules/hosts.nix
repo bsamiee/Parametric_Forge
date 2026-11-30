@@ -51,7 +51,10 @@ in {
                   inputs.nix-index-database.homeModules.nix-index
                   ../modules/home
                 ];
-                home.stateVersion = host.stateVersion.home;
+                home = {
+                  stateVersion = host.stateVersion.home;
+                  enableNixpkgsReleaseCheck = false;
+                };
                 manual = {
                   html.enable = false;
                   json.enable = false;
