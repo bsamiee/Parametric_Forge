@@ -4,8 +4,9 @@ local rows = require("rows")
 
 local M = {}
 
--- Zellij attention → Notification Center while WezTerm is not the focused window.
+-- Zellij attention → Notification Center while no WezTerm window is focused.
 -- Workspace names are Zellij session names; `seen` asks never ping.
+-- Every GUI window shows the active workspace, so its first window polls alone.
 -- Ping and landing state sits in wezterm.GLOBAL (string keys), so a config reload keeps it.
 -- An OSC 777 sender (detail.title beside detail.body) heads its banner in place of `notice`.
 local KINDS = { Question = "question", Permission = "permission", Auth = "login" }
@@ -31,7 +32,21 @@ local function asks(session)
     return found
 end
 
+local function poller()
+    local windows = wezterm.gui.gui_windows()
+    for _, w in ipairs(windows) do
+        if w:is_focused() then
+            return nil
+        end
+    end
+    return windows[1]
+end
+
 local function ping(window)
+    local lead = poller()
+    if not lead or lead:window_id() ~= window:window_id() then
+        return
+    end
     local session = window:active_workspace()
     local pinged = wezterm.GLOBAL.attention_pinged or {}
     local landing = wezterm.GLOBAL.attention_landing or {}
@@ -78,7 +93,7 @@ local handlers = {
     ["update-status"] = function(window)
         -- set_*_status is what re-arms the status_update_interval timer.
         window:set_right_status("")
-        if polling or window:is_focused() then
+        if polling then
             return
         end
         polling = true

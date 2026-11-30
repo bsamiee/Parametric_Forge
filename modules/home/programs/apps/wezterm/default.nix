@@ -122,7 +122,6 @@
 
     native_macos_fullscreen_mode = true;
     enable_kitty_keyboard = true;
-    enable_kitty_graphics = true;
     adjust_window_size_when_changing_font_size = false;
     window_close_confirmation = "NeverPrompt";
     use_cap_height_to_scale_fallback_fonts = true;
@@ -131,7 +130,6 @@
     audible_bell = "Disabled";
 
     disable_default_key_bindings = true;
-    send_composed_key_when_right_alt_is_pressed = false;
 
     enable_tab_bar = false;
     window_content_alignment = {
