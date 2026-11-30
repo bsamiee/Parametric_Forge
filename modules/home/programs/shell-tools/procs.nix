@@ -129,10 +129,7 @@
     };
 
     # --- [PAGER_CONFIGURATION]
-    pager = {
-      detect_width = true;
-      command = "less -SRX";
-    };
+    pager.detect_width = true;
   };
 in {
   home.packages = [pkgs.procs];
