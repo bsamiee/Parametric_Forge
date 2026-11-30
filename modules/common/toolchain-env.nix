@@ -118,8 +118,8 @@
           RUST_LIB_BACKTRACE = "0";
         };
       session = {
-        BAT_PAGER = "less -RFXK";
-        MANPAGER = "sh -c 'col -bx | bat -plman'";
+        BAT_PAGER = "less -K";
+        MANPAGER = "bat -plman";
         SQLITE_HISTORY = "${xdg.stateHome}/sqlite/history";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
         INFOPATH = "/opt/homebrew/share/info:";
