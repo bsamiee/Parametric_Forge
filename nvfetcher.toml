@@ -425,6 +425,10 @@ fetch.url = "https://registry.npmjs.org/hyperframes/-/hyperframes-$ver.tgz"
 src.cmd = '''curl -fsSL https://registry.npmjs.org/-/package/@gltf-transform/cli/dist-tags | jq -r '[.latest, .next | strings] | max_by(capture("^(?<v>[0-9.]+)(?<p>-.*)?$") | [(.v | split(".") | map(tonumber)), (.p == null)])' '''
 fetch.url = "https://registry.npmjs.org/@gltf-transform/cli/-/cli-$ver.tgz"
 
+[mermaid-cli]
+src.cmd = "curl -fsSL https://registry.npmjs.org/@mermaid-js/mermaid-cli/latest | jq -r .version"
+fetch.url = "https://registry.npmjs.org/@mermaid-js/mermaid-cli/-/mermaid-cli-$ver.tgz"
+
 [opentimelineio]
 src.pypi = "opentimelineio"
 fetch.url = "https://files.pythonhosted.org/packages/source/o/opentimelineio/opentimelineio-$ver.tar.gz"

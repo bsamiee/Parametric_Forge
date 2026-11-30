@@ -822,6 +822,21 @@
         },
         "version": "0.17.2"
     },
+    "mermaid-cli": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "mermaid-cli",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-WuptifPFTP3/lpQw4bzcAhJFmAbXT9RQ1KNtMUSGmjs=",
+            "type": "url",
+            "url": "https://registry.npmjs.org/@mermaid-js/mermaid-cli/-/mermaid-cli-12.2.0.tgz"
+        },
+        "version": "12.2.0"
+    },
     "microsoft-teams-module": {
         "cargoLock": null,
         "date": null,

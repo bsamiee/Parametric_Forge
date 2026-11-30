@@ -458,6 +458,14 @@
       sha256 = "sha256-E7wmuvIDqHvgyDlBnqIm3jSkHN2KAZWaZtYF8rnmDxM=";
     };
   };
+  mermaid-cli = {
+    pname = "mermaid-cli";
+    version = "12.2.0";
+    src = fetchurl {
+      url = "https://registry.npmjs.org/@mermaid-js/mermaid-cli/-/mermaid-cli-12.2.0.tgz";
+      sha256 = "sha256-WuptifPFTP3/lpQw4bzcAhJFmAbXT9RQ1KNtMUSGmjs=";
+    };
+  };
   microsoft-teams-module = {
     pname = "microsoft-teams-module";
     version = "8.1.0";

@@ -501,77 +501,87 @@ in {
       };
     };
     npm-tools = {
-      source = "npx";
-      rows = {
+      source = "npm";
+      rows = builtins.mapAttrs (_: row:
+        removeAttrs row ["pin"]
+        // {
+          asset = pinAsset row.pin;
+          inherit (generatedPins.${row.pin}) version;
+        }) {
         "@adobe/aio-cli" = {
-          inherit (generatedPins.aio-cli) version;
+          pin = "aio-cli";
           commands = ["aio"];
           license = "Apache-2.0";
         };
         "@aredotna/cli" = {
-          inherit (generatedPins.aredotna-cli) version;
+          pin = "aredotna-cli";
           commands = ["arena"];
           license = "MIT";
         };
         "@electron/asar" = {
-          inherit (generatedPins.electron-asar) version;
+          pin = "electron-asar";
           commands = ["asar"];
           license = "MIT";
         };
         "@gltf-transform/cli" = {
-          inherit (generatedPins.gltf-transform-cli) version;
+          pin = "gltf-transform-cli";
           commands = ["gltf-transform"];
           license = "MIT";
         };
+        "@mermaid-js/mermaid-cli" = {
+          pin = "mermaid-cli";
+          commands = ["mmdc"];
+          license = "MIT";
+        };
         "@nexrender/cli" = {
-          inherit (generatedPins.nexrender-cli) version;
+          pin = "nexrender-cli";
           commands = ["nexrender-cli"];
           license = "MIT";
         };
         "@n8n/cli" = {
-          inherit (generatedPins.n8n-cli) version;
+          pin = "n8n-cli";
           commands = ["n8n-cli"];
           license = "SUL-1.0";
         };
         "@pnp/cli-microsoft365" = {
-          inherit (generatedPins.m365-cli) version;
+          pin = "m365-cli";
           commands = ["m365"];
           license = "MIT";
         };
         "@tavily/cli" = {
-          inherit (generatedPins.tavily-cli) version;
+          pin = "tavily-cli";
           commands = ["tvly"];
           license = "MIT";
         };
         bambu-printer-mcp = {
-          inherit (generatedPins.bambu-printer-mcp) version;
+          pin = "bambu-printer-mcp";
           commands = ["bambu-printer-mcp"];
           license = "GPL-2.0";
           env.BAMBU_MODEL = "h2d";
         };
         cf = {
-          inherit (generatedPins.cloudflare-cf) version;
+          pin = "cloudflare-cf";
           commands = ["cf"];
           license = "Apache-2.0";
         };
         chrome-devtools-mcp = {
-          inherit (generatedPins.chrome-devtools-mcp) version;
+          pin = "chrome-devtools-mcp";
           commands = ["chrome-devtools-mcp" "chrome-devtools"];
           license = "Apache-2.0";
         };
         ctx7 = {
-          inherit (generatedPins.ctx7) version;
+          pin = "ctx7";
           commands = ["ctx7"];
           license = "MIT";
         };
         hyperframes = {
-          inherit (generatedPins.hyperframes) version;
+          pin = "hyperframes";
           commands = ["hyperframes"];
           license = "Apache-2.0";
           env.HYPERFRAMES_NO_TELEMETRY = "1";
         };
         mcp-remote = {
-          inherit (generatedPins.mcp-remote) version;
+          pin = "mcp-remote";
           commands = ["mcp-remote"];
           license = "MIT";
         };
