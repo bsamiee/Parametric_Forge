@@ -78,4 +78,10 @@ in {
     prompt = false;
     showHelpOnFailure = false;
   };
+
+  # --- [CHROME_DEVTOOLS_MCP]
+  xdg.configFile."cd4a/config.json".text = builtins.toJSON {
+    usageStatistics = false;
+    performanceCrux = false;
+  };
 }

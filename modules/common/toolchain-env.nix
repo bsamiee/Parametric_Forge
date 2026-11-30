@@ -73,9 +73,10 @@
           CF_SEND_TELEMETRY = "false";
           CTX7_TELEMETRY_DISABLED = "1";
           NPM_CONFIG_CACHE = "${xdg.cacheHome}/npm";
+          NPM_CONFIG_UPDATE_NOTIFIER = "false";
+          NO_UPDATE_NOTIFIER = "1";
           POWERSHELL_UPDATECHECK = "Off";
           POWERSHELL_TELEMETRY_OPTOUT = "1";
-          CLIMICROSOFT365_NOUPDATE = "1";
           CODERABBIT_CLI_DISABLE_AUTO_UPDATE = "true";
           PDFM_MCP_TELEMETRY_DISABLED = "true";
           TLRC_CONFIG = "${xdg.configHome}/tlrc/config.toml";

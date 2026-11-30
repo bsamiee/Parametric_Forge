@@ -512,6 +512,10 @@ in {
           pin = "aio-cli";
           commands = ["aio"];
           license = "Apache-2.0";
+          env = {
+            AIO_TELEMETRY_DISABLED = "1";
+            AIO_SKIP_NEW_VERSION_CHECK = "1";
+          };
         };
         "@aredotna/cli" = {
           pin = "aredotna-cli";
@@ -568,6 +572,7 @@ in {
           pin = "chrome-devtools-mcp";
           commands = ["chrome-devtools-mcp" "chrome-devtools"];
           license = "Apache-2.0";
+          env.CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS = "1";
         };
         ctx7 = {
           pin = "ctx7";
@@ -578,7 +583,10 @@ in {
           pin = "hyperframes";
           commands = ["hyperframes"];
           license = "Apache-2.0";
-          env.HYPERFRAMES_NO_TELEMETRY = "1";
+          env = {
+            HYPERFRAMES_NO_TELEMETRY = "1";
+            HYPERFRAMES_NO_UPDATE_CHECK = "1";
+          };
         };
         mcp-remote = {
           pin = "mcp-remote";
