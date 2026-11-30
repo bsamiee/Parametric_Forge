@@ -8,7 +8,7 @@
     name = "redeploy";
     runtimeInputs = [config.programs.nh.package];
     text = ''
-      exec nh darwin "''${1:?usage: redeploy build|switch [nh args]}" ${host.flakeRoot} -H ${host.name} "''${@:2}"
+      exec nh -q darwin "''${1:?usage: redeploy build|switch [nh args]}" ${host.flakeRoot} -H ${host.name} "''${@:2}"
     '';
   };
 in {
