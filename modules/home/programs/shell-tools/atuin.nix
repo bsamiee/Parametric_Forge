@@ -8,6 +8,12 @@
 }: let
   inherit (theme) roles;
   atuin = lib.getExe config.programs.atuin.package;
+  ptyProxyInit = pkgs.runCommand "atuin-pty-proxy-init.zsh" {} "${atuin} pty-proxy init zsh > $out";
+  shellInit = pkgs.runCommand "atuin-init.zsh" {} ''
+    mkdir config
+    ln -s ${config.xdg.configFile."atuin/config.toml".source} config/config.toml
+    HOME=$PWD ATUIN_CONFIG_DIR=$PWD/config ${atuin} init zsh ${lib.escapeShellArgs config.programs.atuin.flags} > $out
+  '';
 in {
   # --- [DAEMON]
   launchd.agents.atuin-daemon = launchdAgent {
@@ -24,13 +30,21 @@ in {
 
   home.sessionVariables.ATUIN_LOG = "error";
 
-  # --- [PTY_PROXY]
-  programs.zsh.initContent = lib.mkOrder 0 ''
-    source ${pkgs.runCommand "atuin-pty-proxy-init.zsh" {} "${atuin} pty-proxy init zsh > $out"}
-  '';
+  # --- [SHELL_INIT]
+  programs.zsh = {
+    envExtra = lib.mkOrder 600 ''
+      [[ ! -o interactive ]] || source ${ptyProxyInit}
+    '';
+    initContent = lib.mkOrder 1005 ''
+      if [[ $options[zle] = on ]]; then
+        source ${shellInit}
+      fi
+    '';
+  };
 
   programs.atuin = {
     enable = true;
+    enableZshIntegration = false;
     package = pkgs.atuin-current;
     flags = ["--bind-ai-resume"];
 
