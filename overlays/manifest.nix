@@ -391,6 +391,15 @@ in {
       mainProgram = "gam";
     };
 
+    google-cloud-sdk-current = {
+      version = generatedPins.google-cloud-sdk-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "google-cloud-sdk-aarch64-darwin";
+      license = "asl20";
+      description = "Google Cloud CLI: gcloud, bq, and gsutil";
+      homepage = "https://cloud.google.com/sdk/";
+      mainProgram = "gcloud";
+    };
+
     yq-go-current = {
       version = generatedPins.yq-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "yq-aarch64-darwin";

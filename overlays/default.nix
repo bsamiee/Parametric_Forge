@@ -251,6 +251,29 @@ final: prev: let
         runHook postInstall
       '';
     };
+    google-cloud-sdk-current = row: let
+      python = prev.python314.withPackages (p: [p.cffi p.cryptography p.pyopenssl p.crcmod p.grpcio p.numpy]);
+    in {
+      nativeBuildInputs = [prev.makeWrapper];
+      dontFixup = true;
+      installPhase = ''
+        runHook preInstall
+        mkdir -p "$out/bin" "$out/lib"
+        cp -R . "$out/lib/google-cloud-sdk"
+        for program in gcloud bq gsutil docker-credential-gcloud git-credential-gcloud.sh; do
+          makeWrapper "$out/lib/google-cloud-sdk/bin/$program" "$out/bin/$program" \
+            --set CLOUDSDK_PYTHON ${lib.getExe python} \
+            --set CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK true \
+            --run 'export PYTHONPYCACHEPREFIX="''${XDG_CACHE_HOME:-$HOME/.cache}/google-cloud-sdk"'
+        done
+        export HOME="$TMPDIR"
+        runHook postInstall
+      '';
+      doInstallCheck = true;
+      nativeInstallCheckInputs = [prev.versionCheckHook];
+      versionCheckProgram = "${placeholder "out"}/bin/${row.mainProgram}";
+      versionCheckKeepEnvironment = "HOME";
+    };
     yq-go-current = cliRelease {
       binary = "yq_darwin_arm64";
       completion = "completion";

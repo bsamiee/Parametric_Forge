@@ -709,6 +709,21 @@
         },
         "version": "6.17.2"
     },
+    "google-cloud-sdk-aarch64-darwin": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "google-cloud-sdk-aarch64-darwin",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-WZRru1VhKzx38frKvaIXP817SP6RMeihEad3AiFej8I=",
+            "type": "url",
+            "url": "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-sdk-594.0.1-darwin-arm.tar.gz"
+        },
+        "version": "594.0.1"
+    },
     "hostinger-aarch64-darwin": {
         "cargoLock": null,
         "date": null,

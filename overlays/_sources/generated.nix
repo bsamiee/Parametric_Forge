@@ -399,6 +399,14 @@
       sha256 = "sha256-MNHrJq6Nq0FvUq3bz+YKRxhv59dLBwJox5FwdhugkH4=";
     };
   };
+  google-cloud-sdk-aarch64-darwin = {
+    pname = "google-cloud-sdk-aarch64-darwin";
+    version = "594.0.1";
+    src = fetchurl {
+      url = "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-sdk-594.0.1-darwin-arm.tar.gz";
+      sha256 = "sha256-WZRru1VhKzx38frKvaIXP817SP6RMeihEad3AiFej8I=";
+    };
+  };
   hostinger-aarch64-darwin = {
     pname = "hostinger-aarch64-darwin";
     version = "7.0.0";

@@ -5,10 +5,11 @@
     shellcheck
     shfmt
 
-    # --- [GOOGLE_WORKSPACE]
+    # --- [GOOGLE]
     gogcli
     gemini-api
     gam-current
+    google-cloud-sdk-current
 
     # --- [DEVICES_AND_VMS]
     bambu
