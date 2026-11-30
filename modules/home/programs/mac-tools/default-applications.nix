@@ -162,6 +162,7 @@
     bambu-studio = "${apps.bambuStudio.path}/Contents/MacOS/BambuStudio";
     orca-slicer = "${apps.orcaSlicer.path}/Contents/MacOS/OrcaSlicer";
     rasad = "/Applications/Rasad.app/Contents/Helpers/server";
+    rhino-mcp-router = "${config.home.homeDirectory}/Library/Application Support/McNeel/Rhinoceros/ai/bin/rhino-mcp-router";
     UnrealPak = "${unrealEngine}/Binaries/Mac/UnrealPak";
     UnrealEditor-Cmd = "${unrealEngine}/Binaries/Mac/UnrealEditor-Cmd";
     UnrealAtoS = "${unrealEngine}/Binaries/Mac/UnrealAtoS";
