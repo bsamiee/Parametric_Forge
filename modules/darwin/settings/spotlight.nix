@@ -92,7 +92,6 @@
       const paths = read(input).split('\0').filter(Boolean).map(path => path.replace(/\/+$/, ""));
       const queued = path => Number($(volume + path).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding)) + 1;
       const queueable = path => queued(path) <= 0x400 && (queued(path) & 0x80) === 0;
-      const declared = new Set(paths);
       const settable = new Set(paths.filter(queueable));
       const covered = path => {
         for (let index = path.lastIndexOf('/'); index > 0; index = path.lastIndexOf('/', index - 1)) {
@@ -116,9 +115,7 @@
       if (!write(prepared, [...managed].filter(path => owned.has(path) !== failed.has(path)))) {
         throw new Error('Cannot write Spotlight exclusions to ' + prepared);
       }
-      const unsettable = [...declared].filter(path => !settable.has(path) && !covered(path));
-      if (unsettable.length === 0 && failed.size === 0) return;
-      return JSON.stringify({ unsettable, failed: Object.fromEntries(failed) });
+      if (failed.size > 0) return [...failed].map(([path, status]) => 'spotlight-exclusions failed: ' + path + ' | ' + status).join('\n');
     }
   '';
   command = pkgs.writeShellApplication {
