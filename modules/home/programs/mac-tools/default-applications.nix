@@ -78,6 +78,7 @@
     distiller = app "com.adobe.distiller" null ["joboptions"] [];
     typeface = app "com.criminalbird.typeface.beta" null ["otf" "ttf" "ttc" "otc" "woff" "woff2" "dfont" "typeface-license" "typeface-backup"] [];
     colorsync = app "com.apple.ColorSyncUtility" null ["icc" "icm"] [];
+    finder = app "com.apple.finder" null [] ["ftp"];
     vscode = app "com.microsoft.VSCode" "/Applications/Visual Studio Code.app" [
       "txt"
       "md"
@@ -149,7 +150,7 @@
     ] [];
     wezterm = app "com.github.wez.wezterm" "/Applications/WezTerm.app" ["command" "tool"] [];
     arc = app "company.thebrowser.Browser" "/Applications/Arc.app" [] [];
-    chrome = app "com.google.Chrome" "/Applications/Google Chrome.app" [] ["http" "ftp"];
+    chrome = app "com.google.Chrome" "/Applications/Google Chrome.app" [] ["http"];
     superhuman = app "com.superhuman.electron" "/Applications/Superhuman.app" [] ["mailto"];
   };
   bundledCli = lib.mapAttrsToList (name: path: pkgs.writeShellScriptBin name ''exec ${lib.escapeShellArg path} "$@"'') {
