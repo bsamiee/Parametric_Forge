@@ -21,6 +21,7 @@ in {
 
       # --- [PERFORMANCE]
       max-substitution-jobs = 32;
+      always-allow-substitutes = false;
       http-connections = 50;
       download-buffer-size = 268435456;
 
