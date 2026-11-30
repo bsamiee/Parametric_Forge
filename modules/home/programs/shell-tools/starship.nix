@@ -1,5 +1,7 @@
 {
+  config,
   lib,
+  pkgs,
   theme,
   ...
 }: let
@@ -13,11 +15,29 @@
   m = lib.mapAttrs (_: r: lib.escape ["$"] (lib.removePrefix "[" (lib.removeSuffix "]" r.ascii))) roles.git;
   badges = projections.contextBadges;
   badgeRole = b: lib.last (lib.splitString "." b.role);
+  starship = lib.getExe config.programs.starship.package;
 in {
   home.sessionVariables.STARSHIP_LOG = "error";
 
+  # --- [ZSH_INIT]
+  programs.zsh.initContent = ''
+    if [[ "$TERM" != "dumb" && "$TERM" != "linux" ]]; then
+      source ${pkgs.runCommand "starship-init.zsh" {
+        STARSHIP_CONFIG = config.home.file.${config.programs.starship.configPath}.source;
+        STARSHIP_SHELL = "zsh";
+      } ''
+        export STARSHIP_CACHE=$TMPDIR
+        ${starship} init zsh > $out
+        substituteInPlace $out --replace-fail \
+          'PROMPT2="$(${starship} prompt --continuation)"' \
+          "PROMPT2=$(printf %q "$(${starship} prompt --continuation)")"
+      ''}
+    fi
+  '';
+
   programs.starship = {
     enable = true;
+    enableZshIntegration = false;
     validateFiles.config = true;
 
     settings = {

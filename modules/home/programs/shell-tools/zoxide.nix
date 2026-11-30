@@ -1,6 +1,15 @@
-{config, ...}: {
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}: let
+  zoxide = lib.getExe config.programs.zoxide.package;
+  zoxideEnv = lib.filterAttrs (name: _: lib.hasPrefix "_ZO_" name) config.home.sessionVariables;
+in {
   programs.zoxide = {
     enable = true;
+    enableZshIntegration = false;
 
     options = [
       "--cmd=cd"
@@ -12,4 +21,9 @@
     _ZO_RESOLVE_SYMLINKS = "1";
     _ZO_EXCLUDE_DIRS = "${config.home.homeDirectory}:/private/tmp:/private/tmp/*:/private/var/tmp/*:/private/var/folders/*:/usr/bin/*:/usr/sbin/*:/sbin/*:/bin/*";
   };
+
+  # --- [ZSH_INIT]
+  programs.zsh.initContent = lib.mkOrder 851 ''
+    source ${pkgs.runCommand "zoxide-init.zsh" zoxideEnv "${zoxide} init zsh ${lib.escapeShellArgs config.programs.zoxide.options} > $out"}
+  '';
 }
