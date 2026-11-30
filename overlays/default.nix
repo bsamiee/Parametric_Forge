@@ -429,6 +429,7 @@ final: prev: let
     };
     yt-dlp-current = old: {
       postPatch = old.postPatch + "rm -r README.txt yt-dlp.1 completions\n";
+      makeWrapperArgs = map (arg: lib.removePrefix "\"" (lib.removeSuffix "\"" arg)) old.makeWrapperArgs;
     };
   };
   mkSourceRelease = name: row: let
