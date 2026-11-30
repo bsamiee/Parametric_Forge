@@ -28,7 +28,6 @@
 
     // --- [NIX] -------------------------------------------------------------------------
     "nix.enableLanguageServer": true,
-    "nix.serverPath": "nixd",
     "nix.serverSettings": {
         "nixd": {
             "formatting": { "command": ["alejandra"] },
@@ -41,20 +40,10 @@
             }
         }
     },
-    "nix.formatterPath": "alejandra",
     "[nix]": { "editor.defaultFormatter": "jnoortheen.nix-ide" },
 
-    // --- [LUA] -------------------------------------------------------------------------
-    "[lua]": { "editor.defaultFormatter": "johnnymorganz.stylua" },
-
     // --- [JSON] ------------------------------------------------------------------------
-    "[json][jsonc]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
-
-    // --- [YAML] ------------------------------------------------------------------------
-    "yaml.format.enable": false,
-
-    // --- [SHELL] -----------------------------------------------------------------------
-    "[shellscript]": { "editor.defaultFormatter": "mads-hartmann.bash-ide-vscode" },
+    "json.format.enable": false,
 
     // --- [TOML] ------------------------------------------------------------------------
     "[toml]": { "editor.defaultFormatter": "tombi-toml.tombi" },

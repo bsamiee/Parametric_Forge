@@ -8,9 +8,11 @@ in {
   home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter ["writeBoundary"] ''
     if [[ -x ${code} ]]; then
       installed="$(${code} --list-extensions)"
-      for extension in adobe.extendscript-debug jaroslavbereza.uxpdebugger jaroslavbereza.uxpvalidator; do
-        /usr/bin/grep -qixF "$extension" <<<"$installed" || run ${code} --install-extension "$extension"
+      missing=()
+      for extension in adobe.extendscript-debug jaroslavbereza.uxpdebugger; do
+        /usr/bin/grep -qixF "$extension" <<<"$installed" || missing+=(--install-extension "$extension")
       done
+      ((''${#missing[@]} == 0)) || run ${code} "''${missing[@]}"
     fi
   '';
 }
