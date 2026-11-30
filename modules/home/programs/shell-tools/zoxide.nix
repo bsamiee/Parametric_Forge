@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  zshCompiled,
   ...
 }: let
   zoxide = lib.getExe config.programs.zoxide.package;
@@ -24,6 +25,6 @@ in {
 
   # --- [ZSH_INIT]
   programs.zsh.initContent = lib.mkOrder 851 ''
-    source ${pkgs.runCommand "zoxide-init.zsh" zoxideEnv "${zoxide} init zsh ${lib.escapeShellArgs config.programs.zoxide.options} > $out"}
+    source ${zshCompiled (pkgs.runCommand "zoxide-init" zoxideEnv "mkdir $out && ${zoxide} init zsh ${lib.escapeShellArgs config.programs.zoxide.options} > $out/init.zsh")}/init.zsh
   '';
 }

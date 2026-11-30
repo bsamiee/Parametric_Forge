@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  zshCompiled,
   ...
 }: let
   carapace = lib.getExe config.programs.carapace.finalPackage;
@@ -17,6 +18,6 @@ in {
 
   # --- [ZSH_INIT]
   programs.zsh.initContent = ''
-    source ${pkgs.runCommand "carapace-init.zsh" carapaceEnv "XDG_CONFIG_HOME=$HOME PATH=$HOME/carapace/bin:$PATH ${carapace} _carapace zsh > $out"}
+    source ${zshCompiled (pkgs.runCommand "carapace-init" carapaceEnv "mkdir $out && XDG_CONFIG_HOME=$HOME PATH=$HOME/carapace/bin:$PATH ${carapace} _carapace zsh > $out/init.zsh")}/init.zsh
   '';
 }

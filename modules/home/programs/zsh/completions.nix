@@ -3,6 +3,7 @@
   lib,
   pkgs,
   theme,
+  zshCompiled,
   ...
 }: let
   inherit (theme) palette;
@@ -156,7 +157,7 @@ in {
 
       (lib.mkOrder 580 ''
         # --- [FZF_TAB_SOURCE]
-        source ${pkgs.zsh-fzf-tab}/share/fzf-tab/fzf-tab.plugin.zsh
+        source ${zshCompiled pkgs.zsh-fzf-tab}/share/fzf-tab/fzf-tab.plugin.zsh
       '')
     ];
   };

@@ -2,13 +2,14 @@
   config,
   lib,
   theme,
+  zshCompiled,
   ...
 }: let
   inherit (theme) projections;
   fd = "fd --hidden --follow";
   fdFiles = "${fd} --type f";
   fdDirs = "${fd} --type d";
-  share = "${config.programs.fzf.package}/share/fzf";
+  share = zshCompiled "${config.programs.fzf.package}/share/fzf";
 in {
   # --- [ZSH_WIDGETS]
   programs.zsh.initContent = lib.mkOrder 910 ''

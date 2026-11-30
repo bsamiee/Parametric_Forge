@@ -1,6 +1,9 @@
 {
   config,
+  lib,
+  pkgs,
   theme,
+  zshCompiled,
   ...
 }: let
   inherit (theme) roles palette;
@@ -19,13 +22,13 @@ in {
     };
 
     # --- [SUGGESTION_HIGHLIGHTING]
-    autosuggestion = {
-      enable = true;
-      strategy = [];
-      highlight = fg roles.text.muted;
-    };
+    initContent = lib.mkOrder 700 ''
+      source ${zshCompiled pkgs.zsh-autosuggestions}/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+      ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="${fg roles.text.muted}"
+    '';
     syntaxHighlighting = {
       enable = true;
+      package = zshCompiled pkgs.zsh-syntax-highlighting;
       styles = {
         unknown-token = "${fg roles.state.danger},bold";
         reserved-word = fg roles.accent.tertiary;

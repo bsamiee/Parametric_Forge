@@ -2,6 +2,7 @@
   lib,
   pkgs,
   theme,
+  zshCompiled,
   ...
 }: let
   inherit (theme) roles;
@@ -43,7 +44,7 @@ in {
     };
     localVariables.YSU_MESSAGE_FORMAT = "${sgr roles.state.warning}Found existing %alias_type for ${sgr roles.accent.primary}\"%command\"${sgr roles.state.warning}. You should use: ${sgr roles.accent.primary}\"%alias\"\\e[0m";
     initContent = lib.mkOrder 950 ''
-      source ${pkgs.zsh-you-should-use-current}/share/zsh/plugins/you-should-use/you-should-use.plugin.zsh
+      source ${zshCompiled pkgs.zsh-you-should-use-current}/share/zsh/plugins/you-should-use/you-should-use.plugin.zsh
       add-zsh-hook -d preexec _check_global_aliases
     '';
   };
