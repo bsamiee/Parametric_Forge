@@ -22,7 +22,7 @@
     };
 
     home-manager = {
-      url = "github:nix-community/home-manager/master";
+      url = "github:nix-community/home-manager/refs/pull/10233/merge";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
