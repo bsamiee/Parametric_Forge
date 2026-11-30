@@ -2,7 +2,6 @@
   config,
   lib,
   pkgs,
-  host,
   ...
 }: let
   inherit (lib) mkDefault;
@@ -10,6 +9,8 @@
   cfg = config.homebrew;
   user = config.system.primaryUser;
   userHome = config.home-manager.users.${user};
+  tap = "bsamiee/parametric-forge";
+  tapEtc = "homebrew/tap";
   # Casks every switch upgrades under a running app: the greedy rows, which hold each prerelease channel.
   freshCasks = map (cask: cask.name) (lib.filter (cask: cask.greedy == true) config.homebrew.casks);
 in {
@@ -19,6 +20,7 @@ in {
   environment = {
     etc = {
       ${brewfile}.text = cfg.brewfile;
+      "${tapEtc}/Casks".source = ../../../Casks;
       "homebrew/brew.env".text = ''
         HOMEBREW_BUNDLE_FILE=/etc/${brewfile}
         HOMEBREW_XDG_CONFIG_HOME=${userHome.xdg.configHome}
@@ -45,6 +47,16 @@ in {
     StandardErrorPath = "${userHome.home.homeDirectory}/Library/Logs/brew-update.log";
   };
 
+  # --- [TAP_LINK]
+  system.activationScripts.homebrew.text = lib.mkBefore ''
+    tap=$(/usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew --repository ${tap})
+    if [ "$(/usr/bin/readlink "$tap")" != /etc/${tapEtc} ]; then
+      /bin/rm -rf "$tap"
+      /usr/bin/sudo -u ${user} /bin/mkdir -p "$(/usr/bin/dirname "$tap")"
+      /usr/bin/sudo -u ${user} /bin/ln -s /etc/${tapEtc} "$tap"
+    fi
+  '';
+
   # --- [STALE_APP_RESTART]
   # A running app whose code hash differs from its bundle on disk was replaced underneath
   # itself; macOS then refuses its TCC and notification grants until it relaunches.
@@ -70,8 +82,7 @@ in {
 
     taps = [
       {
-        name = "bsamiee/parametric-forge";
-        clone_target = host.flakeRoot;
+        name = tap;
         trusted = true;
       }
       "rive-app/tap"
