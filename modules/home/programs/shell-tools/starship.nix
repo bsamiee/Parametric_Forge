@@ -3,6 +3,7 @@
   lib,
   pkgs,
   theme,
+  zshCompiled,
   ...
 }: let
   inherit (theme) roles palette icons projections;
@@ -22,16 +23,17 @@ in {
   # --- [ZSH_INIT]
   programs.zsh.initContent = ''
     if [[ "$TERM" != "dumb" && "$TERM" != "linux" ]]; then
-      source ${pkgs.runCommand "starship-init.zsh" {
+      source ${zshCompiled (pkgs.runCommand "starship-init" {
         STARSHIP_CONFIG = config.home.file.${config.programs.starship.configPath}.source;
         STARSHIP_SHELL = "zsh";
       } ''
+        mkdir $out
         export STARSHIP_CACHE=$TMPDIR
-        ${starship} init zsh > $out
-        substituteInPlace $out --replace-fail \
+        ${starship} init zsh > $out/init.zsh
+        substituteInPlace $out/init.zsh --replace-fail \
           'PROMPT2="$(${starship} prompt --continuation)"' \
           "PROMPT2=$(printf %q "$(${starship} prompt --continuation)")"
-      ''}
+      '')}/init.zsh
     fi
   '';
 
