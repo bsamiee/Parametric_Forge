@@ -431,6 +431,9 @@ final: prev: let
       postPatch = old.postPatch + "rm -r README.txt yt-dlp.1 completions\n";
       makeWrapperArgs = map (arg: lib.removePrefix "\"" (lib.removeSuffix "\"" arg)) old.makeWrapperArgs;
     };
+    mpv-current = old: {
+      postPatch = old.postPatch + "\necho ${manifest.packages.mpv-current.version} > MPV_VERSION\n";
+    };
   };
   mkSourceRelease = name: row: let
     src = srcOf row.asset;

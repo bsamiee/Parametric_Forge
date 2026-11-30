@@ -56,6 +56,11 @@ in {
       asset = pinAsset "gallery-dl";
       inherit (generatedPins.gallery-dl) version;
     };
+    mpv-current = {
+      sourcePackage = "mpv-unwrapped";
+      asset = pinAsset "mpv";
+      inherit (generatedPins.mpv) version;
+    };
     ocrmypdf-current = {
       pythonPackages =
         builtins.mapAttrs (_: pin: {

@@ -1,4 +1,8 @@
-{pkgs, ...}: let
+{
+  config,
+  pkgs,
+  ...
+}: let
   czkawkaCli = pkgs.czkawka.overrideAttrs {
     cargoBuildFlags = ["--package" "czkawka_cli"];
     buildInputs = [];
@@ -103,7 +107,10 @@ in {
     # --- [MPV]
     mpv = {
       enable = true;
-      config.input-ipc-server = "~~/socket";
+      package = pkgs.mpv.override {
+        mpv-unwrapped = pkgs.mpv-current;
+        yt-dlp = config.programs.yt-dlp.package;
+      };
     };
 
     # --- [PANDOC]

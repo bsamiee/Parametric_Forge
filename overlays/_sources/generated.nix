@@ -527,6 +527,14 @@
       sha256 = "sha256-Z7O07Uy+8rZ/B3yi9BiIa8Dt6GyI3NYG2KfDyQgEaxo=";
     };
   };
+  mpv = {
+    pname = "mpv";
+    version = "0.42.0-239-g6a9819831";
+    src = fetchTarball {
+      url = "https://github.com/mpv-player/mpv/archive/v0.42.0-239-g6a9819831.tar.gz";
+      sha256 = "sha256-vmTwAtdkSGUIpGn4u3Tb6olM7irH/lK5+VRLd6+E1u4=";
+    };
+  };
   mq-aarch64-darwin = {
     pname = "mq-aarch64-darwin";
     version = "0.10.2";

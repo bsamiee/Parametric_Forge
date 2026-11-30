@@ -947,6 +947,20 @@
         },
         "version": "2026.11.15"
     },
+    "mpv": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "mpv",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-vmTwAtdkSGUIpGn4u3Tb6olM7irH/lK5+VRLd6+E1u4=",
+            "type": "tarball",
+            "url": "https://github.com/mpv-player/mpv/archive/v0.42.0-239-g6a9819831.tar.gz"
+        },
+        "version": "0.42.0-239-g6a9819831"
+    },
     "mq-aarch64-darwin": {
         "cargoLock": null,
         "date": null,

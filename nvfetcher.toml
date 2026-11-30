@@ -191,6 +191,10 @@ fetch.tarball = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/downlo
 src.cmd = '''gh api repos/gdl-org/builds/releases/latest --jq '.body | capture("/commit/(?<rev>[0-9a-f]{40})").rev' '''
 fetch.tarball = "https://codeberg.org/mikf/gallery-dl/archive/$ver.tar.gz"
 
+[mpv]
+src.cmd = '''gh api repos/mpv-player/mpv/releases/tags/git-release --jq '.body | capture("Version: `v(?<v>[^`]+)`").v' '''
+fetch.tarball = "https://github.com/mpv-player/mpv/archive/v$ver.tar.gz"
+
 [notebooklm-py]
 src.pypi = "notebooklm-py"
 fetch.url = "https://files.pythonhosted.org/packages/source/n/notebooklm-py/notebooklm_py-$ver.tar.gz"
