@@ -29,7 +29,6 @@ in {
         HOMEBREW_NO_UPDATE_REPORT_NEW=1
         HOMEBREW_NO_EMOJI=1
         HOMEBREW_NO_ASK=1
-        HOMEBREW_CLEANUP_MAX_AGE_DAYS=3
         HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS=1
         HOMEBREW_UPGRADE_GREEDY_CASKS=${toString (map (name: lib.last (lib.splitString "/" name)) greedyCasks)}
       '';
@@ -46,15 +45,32 @@ in {
     StandardErrorPath = "${userHome.home.homeDirectory}/Library/Logs/brew-update.log";
   };
 
-  # --- [TAP_LINK]
-  system.activationScripts.homebrew.text = lib.mkBefore ''
-    tap=$(/usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew --repository ${tap})
-    if [ "$(/usr/bin/readlink "$tap")" != /etc/${tapEtc} ]; then
-      /bin/rm -rf "$tap"
-      /usr/bin/sudo -u ${user} /bin/mkdir -p "$(/usr/bin/dirname "$tap")"
-      /usr/bin/sudo -u ${user} /bin/ln -s /etc/${tapEtc} "$tap"
-    fi
-  '';
+  # --- [TAP_LINK_AND_DOWNLOAD_PRUNE]
+  # A greedy cask without a version is outdated when its download's hash changes, and Homebrew
+  # revalidates its cached download against the server's Last-Modified and size before fetching
+  # it again, so that download alone outlives the switch. Every other download of a formula or
+  # cask installed before or after the bundle goes, removed rows' included. Names carry their
+  # tap, as `brew cleanup` resolves each name as both formula and cask and warns on a rename.
+  system.activationScripts.homebrew.text = lib.mkMerge [
+    (lib.mkBefore ''
+      tap=$(/usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew --repository ${tap})
+      if [ "$(/usr/bin/readlink "$tap")" != /etc/${tapEtc} ]; then
+        /bin/rm -rf "$tap"
+        /usr/bin/sudo -u ${user} /bin/mkdir -p "$(/usr/bin/dirname "$tap")"
+        /usr/bin/sudo -u ${user} /bin/ln -s /etc/${tapEtc} "$tap"
+      fi
+      brewInstalled=$(/usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew info --json=v2 --installed)
+    '')
+    (lib.mkAfter ''
+      mapfile -t brewPrune < <(
+        { printf '%s\n' "$brewInstalled"; /usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew info --json=v2 --installed; } \
+          | ${lib.getExe pkgs.jq} -rs --args '[.[] | (.formulae[] | [.tap // empty, .name]), (.casks[] | select(.version != "latest" or (IN(.full_token; $ARGS.positional[]) | not)) | [.tap // empty, .token]) | join("/")] | unique[]' ${lib.escapeShellArgs greedyCasks}
+      )
+      if [ "''${#brewPrune[@]}" -gt 0 ]; then
+        /usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew cleanup --prune=all "''${brewPrune[@]}"
+      fi
+    '')
+  ];
 
   # --- [STALE_APP_RESTART]
   # A running app whose code hash differs from its bundle on disk was replaced underneath
@@ -102,7 +118,7 @@ in {
     # --- [ACTIVATION_BEHAVIOR]
     onActivation = {
       upgrade = true;
-      cleanup = "uninstall";
+      cleanup = "zap";
       extraFlags = ["--quiet"];
     };
   };
