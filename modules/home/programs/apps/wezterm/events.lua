@@ -54,21 +54,7 @@ local function poller()
     return windows[1]
 end
 
-local function ping(window)
-    local lead = poller()
-    if not lead or lead:window_id() ~= window:window_id() then
-        return
-    end
-    local session = window:active_workspace()
-    local pinged = wezterm.GLOBAL.attention_pinged or {}
-    local landing = wezterm.GLOBAL.attention_landing or {}
-    local found, err = asks(session)
-    if not found then
-        report(err)
-        return
-    end
-    local seen = pinged[session] or {}
-    local target = landing[session]
+local function sweep(window, session, found, seen, target)
     local now, newest = {}, nil
     for id, ask in pairs(found) do
         local a, d = ask.attention, ask.attention.detail
@@ -77,19 +63,36 @@ local function ping(window)
         end
         if not seen[id] and not a.seen then
             local kind = KINDS[d.kind] or (d.body and d.title) or SOURCES[a.source] or "input"
-            window:toast_notification(
-                string.format("%s · %s", kind, ask.pane.title),
-                string.format("tab %d · %s", ask.pane.tab_position + 1, d.body or (a.text ~= "" and a.text) or session)
-            )
+            local place = string.format("%s · tab %d", session, ask.pane.tab_position + 1)
+            local text = d.body or (a.text ~= "" and a.text)
+            window:toast_notification(string.format("%s · %s", kind, ask.pane.title), text and string.format("%s · %s", place, text) or place)
             if not newest or a.since_ms > found[newest].attention.since_ms then
                 newest = id
             end
         end
     end
-    pinged[session] = now
-    landing[session] = newest or (found[target] and target) or nil
-    wezterm.GLOBAL.attention_pinged = pinged
-    wezterm.GLOBAL.attention_landing = landing
+    return now, newest or (found[target] and target) or nil
+end
+
+local function ping(window)
+    local lead = poller()
+    if not lead or lead:window_id() ~= window:window_id() then
+        return
+    end
+    local pinged = wezterm.GLOBAL.attention_pinged or {}
+    local landing = wezterm.GLOBAL.attention_landing or {}
+    local kept, landed = {}, {}
+    for _, session in ipairs(wezterm.mux.get_workspace_names()) do
+        local found, err = asks(session)
+        if found then
+            kept[session], landed[session] = sweep(window, session, found, pinged[session] or {}, landing[session])
+        else
+            report(err)
+            kept[session], landed[session] = pinged[session], landing[session]
+        end
+    end
+    wezterm.GLOBAL.attention_pinged = kept
+    wezterm.GLOBAL.attention_landing = landed
 end
 
 local handlers = {
