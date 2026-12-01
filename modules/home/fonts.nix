@@ -31,7 +31,6 @@ in {
           inherit (surfaces.terminal) size;
           line_height = surfaces.terminal.leading;
         };
-        cssMono = lib.concatStringsSep ", " (chains.mono ++ ["monospace"]);
         fastfetchLabel = "${roles.mono} ${toString (builtins.floor surfaces.terminal.size)}pt";
       };
     };
