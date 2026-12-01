@@ -159,7 +159,6 @@
   };
   bundledCli = lib.mapAttrsToList (name: path: pkgs.writeShellScriptBin name ''exec ${lib.escapeShellArg path} "$@"'') {
     tailscale = "${apps.tailscale.path}/Contents/MacOS/Tailscale";
-    spkg = "${apps.suspiciousPackage.path}/Contents/SharedSupport/spkg";
     spotify_cli = "${apps.spotify.path}/Contents/MacOS/spotify_cli";
     save-to-spotify = "${apps.spotify.path}/Contents/MacOS/save-to-spotify";
     aerender = "${dirOf apps.afterEffects.path}/aerender";
