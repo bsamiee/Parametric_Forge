@@ -68,7 +68,6 @@
 
     # --- [MOTION_AND_REVIEW]
     "bsamiee/parametric-forge/mrv2"
-    "rive-app/tap/rive-cli"
 
     # --- [VIRTUALIZATION]
     "parallels"

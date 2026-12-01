@@ -97,7 +97,6 @@ in {
         name = tap;
         trusted = true;
       }
-      "rive-app/tap"
     ];
 
     # --- [ACTIVATION_BEHAVIOR]

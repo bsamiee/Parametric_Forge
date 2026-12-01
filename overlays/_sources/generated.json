@@ -1549,6 +1549,21 @@
         },
         "version": "1.77.0-beta.10847.13afa4832"
     },
+    "rive-cli-aarch64-darwin": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "rive-cli-aarch64-darwin",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-GOJFvhgVdRbphiZL/+blRDKL2w6iQFvLHanVHGhamjo=",
+            "type": "url",
+            "url": "https://releases.rive.app/cli/v1.12.0/rive-macos-arm64.tar.gz"
+        },
+        "version": "1.12.0"
+    },
     "roslyn-codelens-mcp": {
         "cargoLock": null,
         "date": null,

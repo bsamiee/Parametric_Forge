@@ -865,6 +865,14 @@
       sha256 = "sha256-tVGhiM0PD+shio5UtdMPsG1DOAk8zXzETO8d8wZ+d4U=";
     };
   };
+  rive-cli-aarch64-darwin = {
+    pname = "rive-cli-aarch64-darwin";
+    version = "1.12.0";
+    src = fetchurl {
+      url = "https://releases.rive.app/cli/v1.12.0/rive-macos-arm64.tar.gz";
+      sha256 = "sha256-GOJFvhgVdRbphiZL/+blRDKL2w6iQFvLHanVHGhamjo=";
+    };
+  };
   roslyn-codelens-mcp = {
     pname = "roslyn-codelens-mcp";
     version = "2.22.0";

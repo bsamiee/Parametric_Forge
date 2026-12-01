@@ -288,6 +288,10 @@ fetch.url = "https://github.com/WyattBlue/auto-editor/releases/download/$ver/aut
 src.cmd = "gh api repos/visioncortex/vtracer/releases --jq '[.[] | select(.draft | not) | select(any(.assets[]; .name == \"vtracer-aarch64-apple-darwin.tar.gz\"))][0].tag_name'"
 fetch.url = "https://github.com/visioncortex/vtracer/releases/download/$ver/vtracer-aarch64-apple-darwin.tar.gz"
 
+[rive-cli-aarch64-darwin]
+src.cmd = "curl -fsSL https://releases.rive.app/cli/latest/manifest.json | jq -r .version"
+fetch.url = "https://releases.rive.app/cli/v$ver/rive-macos-arm64.tar.gz"
+
 [curl-impersonate-aarch64-darwin]
 src.github = "lexiforest/curl-impersonate"
 src.prerelease = true

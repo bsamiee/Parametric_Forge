@@ -93,6 +93,7 @@ in {
     pkgs.opencolorio-current
     pkgs.openexr-current.bin
     pkgs.openimageio-current.bin
+    pkgs.rive-cli
     pkgs.vhs
 
     # --- [3D_FILES]

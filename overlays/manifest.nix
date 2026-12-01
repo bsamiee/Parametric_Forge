@@ -387,6 +387,15 @@ in {
       mainProgram = "auto-editor";
     };
 
+    rive-cli = {
+      version = generatedPins.rive-cli-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "rive-cli-aarch64-darwin";
+      license = "unfree";
+      description = "Rive scene build, verify, and capture command line";
+      homepage = "https://rive.app/";
+      mainProgram = "rive";
+    };
+
     vtracer-current = {
       version = generatedPins.vtracer-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "vtracer-aarch64-darwin";

@@ -384,6 +384,7 @@ final: prev: let
     diffenator3 = binaryInstall {binaries = ["diffenator3" "diff3proof"];};
     macmon-current = binaryInstall {binaries = ["macmon"];};
     vtracer-current = cliRelease {binary = "vtracer";};
+    rive-cli = cliRelease {binary = "rive";};
     ifcconvert = row: {
       dontUnpack = true;
       installPhase = ''
