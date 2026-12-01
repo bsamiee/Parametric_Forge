@@ -155,6 +155,7 @@
     char_select_font_size = fontRow.size;
 
     front_end = "WebGpu";
+    max_fps = 120;
 
     default_workspace = defaultWorkspace;
     quick_select_patterns = map (r: r.regex) quickSelectRows;

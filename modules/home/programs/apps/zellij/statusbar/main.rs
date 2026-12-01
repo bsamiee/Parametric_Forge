@@ -1004,25 +1004,24 @@ struct State(Option<Bar>);
 register_shared_plugin!(State);
 
 impl ZellijSharedPlugin for State {
-    fn load(&mut self, configuration: BTreeMap<String, String>) {
-        let data = Data::decode(&configuration).unwrap_or_else(|error| panic!("{error}"));
-        request_permission(&data.permissions);
-        subscribe(&[
-            EventType::ModeUpdate,
-            EventType::TabUpdate,
-            EventType::PaneUpdate,
-            EventType::ListClients,
-            EventType::Mouse,
-            EventType::Timer,
-            EventType::PermissionRequestResult,
-        ]);
-        self.0 = Some(Bar::new(data));
-    }
+    fn load(&mut self, _configuration: BTreeMap<String, String>) {}
 
     fn slot_added(&mut self, slot: Slot) {
-        if let Some(bar) = &mut self.0 {
-            bar.slot_added(slot);
-        }
+        let bar = self.0.get_or_insert_with(|| {
+            let data = Data::decode(&slot.configuration).unwrap_or_else(|error| panic!("{error}"));
+            request_permission(&data.permissions);
+            subscribe(&[
+                EventType::ModeUpdate,
+                EventType::TabUpdate,
+                EventType::PaneUpdate,
+                EventType::ListClients,
+                EventType::Mouse,
+                EventType::Timer,
+                EventType::PermissionRequestResult,
+            ]);
+            Bar::new(data)
+        });
+        bar.slot_added(slot);
     }
 
     fn slot_removed(&mut self, slot_id: SlotId) {

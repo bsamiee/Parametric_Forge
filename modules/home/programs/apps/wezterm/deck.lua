@@ -200,11 +200,6 @@ function M.apply(config)
     config.line_height = rows.font.line_height
     config.window_frame = { font = config.font }
 
-    local main = wezterm.gui and wezterm.gui.screens().main
-    if main and main.max_fps then
-        config.max_fps = main.max_fps
-    end
-
     config.mouse_bindings = {
         { event = { Down = { streak = 1, button = "Left" } }, mods = "SUPER", mouse_reporting = true, action = act.Nop },
         { event = { Up = { streak = 1, button = "Left" } }, mods = "SUPER", mouse_reporting = true, action = act.OpenLinkAtMouseCursor },
