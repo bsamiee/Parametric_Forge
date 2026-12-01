@@ -591,7 +591,6 @@ in
     in
       final.writeShellApplication {
         name = "sqlite-extended";
-        runtimeInputs = [final.sqlite-interactive];
         text = ''
           profile="''${SQLITE_EXTENDED_PROFILE:-safe}"
           modules=(${toString row.shell.baseModules})
@@ -602,7 +601,7 @@ in
               ;;
           esac
 
-          exec sqlite3 -init <(
+          exec ${lib.getExe' final.sqlite-interactive "sqlite3"} -init <(
             printf '.load ${final.sqlean}/lib/%s${ext}\n' "''${modules[@]}"
             printf '.load %s\n' '${final.sqlite-vec}/lib/vec0${ext}' '${final.libspatialite}/lib/mod_spatialite${ext}'
           ) "$@"
