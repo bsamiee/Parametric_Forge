@@ -457,6 +457,10 @@ fetch.url = "https://registry.npmjs.org/mcp-remote/-/mcp-remote-$ver.tgz"
 src.cmd = '''curl -fsSL https://registry.npmjs.org/-/package/@debugmcp/mcp-debugger/dist-tags | jq -r '[.latest, .beta | strings] | max_by(capture("^(?<v>[0-9.]+)(?<p>-.*)?$") | [(.v | split(".") | map(tonumber)), (.p == null)])' '''
 fetch.url = "https://registry.npmjs.org/@debugmcp/mcp-debugger/-/mcp-debugger-$ver.tgz"
 
+[jsonc-parser]
+src.cmd = "curl -fsSL https://registry.npmjs.org/jsonc-parser/latest | jq -r .version"
+fetch.url = "https://registry.npmjs.org/jsonc-parser/-/jsonc-parser-$ver.tgz"
+
 [binlog-mcp]
 src.cmd = "curl -fsSL https://api.nuget.org/v3-flatcontainer/microsoft.aitools.binlogmcp/index.json | jq -r '.versions[-1]'"
 fetch.url = "https://api.nuget.org/v3-flatcontainer/microsoft.aitools.binlogmcp/$ver/microsoft.aitools.binlogmcp.$ver.nupkg"

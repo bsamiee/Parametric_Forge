@@ -935,6 +935,21 @@
         },
         "version": "1.31.3"
     },
+    "jsonc-parser": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "jsonc-parser",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-SgMVuGcedGO65698FCzfGemqe6Oes23C3zg7hkjjy8k=",
+            "type": "url",
+            "url": "https://registry.npmjs.org/jsonc-parser/-/jsonc-parser-3.3.1.tgz"
+        },
+        "version": "3.3.1"
+    },
     "m365-cli": {
         "cargoLock": null,
         "date": null,

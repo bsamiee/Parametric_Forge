@@ -632,6 +632,10 @@ in {
       source = "fetchurl";
       rows.debugpy = pinAsset "debugpy" // {inherit (generatedPins.debugpy) version;};
     };
+    node-modules = {
+      source = "fetchurl";
+      rows.jsonc-parser = pinAsset "jsonc-parser" // {inherit (generatedPins.jsonc-parser) version;};
+    };
     unreal-modules = {
       source = "fetchurl";
       rows.debugpy = pinAsset "unreal-debugpy" // {inherit (generatedPins.unreal-debugpy) version;};

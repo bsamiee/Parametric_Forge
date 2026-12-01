@@ -32,11 +32,43 @@
     run ${pkgs.runtimeShell} -c ${lib.escapeShellArg ''
       set -eu
       f=${lib.escapeShellArg file}
+      trap '${pkgs.coreutils}/bin/rm -f "$f.tmp"' EXIT
       ${pkgs.coreutils}/bin/mkdir -p "''${f%/*}"
-      { [ -s "$f" ] && ${pkgs.gnugrep}/bin/grep -v '^[[:space:]]*//' "$f" || printf '{}'; } \
-        | ${lib.getExe pkgs.jq} ${lib.escapeShellArg ". + ${builtins.toJSON keys}"} >"$f.tmp"
-      if ${pkgs.diffutils}/bin/cmp -s "$f.tmp" "$f"; then ${pkgs.coreutils}/bin/rm "$f.tmp"; else ${pkgs.coreutils}/bin/mv "$f.tmp" "$f"; fi
+      { [ -s "$f" ] && ${pkgs.coreutils}/bin/cat "$f" || printf '{}'; } | ${lib.getExe pkgs.jq} ${lib.escapeShellArg ". + ${builtins.toJSON keys}"} >"$f.tmp"
+      ${pkgs.diffutils}/bin/cmp -s "$f.tmp" "$f" || ${pkgs.coreutils}/bin/mv "$f.tmp" "$f"
     ''}
+  '';
+  jsoncParser = let
+    row = (import ../../../../../overlays/manifest.nix).extensions.node-modules.rows.jsonc-parser;
+  in
+    pkgs.runCommand "jsonc-parser-${row.version}" {} ''
+      mkdir "$out"
+      tar -xzf ${pkgs.fetchurl {inherit (row) url hash;}} -C "$out" --strip-components 1
+    '';
+  jsoncMergeScript = pkgs.writeText "jsonc-merge.cjs" ''
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const { applyEdits, modify, parse, printParseErrorCode } = require("${jsoncParser}/lib/umd/main.js");
+    const [file, keys] = process.argv.slice(2);
+    const before = fs.existsSync(file) && fs.statSync(file).size > 0 ? fs.readFileSync(file, "utf8") : "{}";
+    const errors = [];
+    parse(before, errors, { allowTrailingComma: true, disallowComments: false });
+    if (errors.length > 0) {
+      console.error(`''${file}: ''${errors.map((e) => `''${printParseErrorCode(e.error)} at offset ''${e.offset}`).join(", ")}`);
+      process.exit(1);
+    }
+    const after = Object.entries(JSON.parse(keys)).reduce(
+      (text, [key, value]) => applyEdits(text, modify(text, [key], value, { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" } })),
+      before,
+    );
+    if (after !== before) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(`''${file}.tmp`, after);
+      fs.renameSync(`''${file}.tmp`, file);
+    }
+  '';
+  jsoncMerge = file: keys: ''
+    run ${pkgs.nodejs_latest}/bin/node ${jsoncMergeScript} ${lib.escapeShellArg file} ${lib.escapeShellArg (builtins.toJSON keys)}
   '';
 in {
   home.file =
@@ -53,7 +85,7 @@ in {
     };
   home.activation = {
     setElectronDevTools = lib.hm.dag.entryAfter ["writeBoundary"] (
-      jsonMerge "${home}/.vscode/argv.json" {"remote-debugging-port" = "9223";}
+      jsoncMerge "${home}/.vscode/argv.json" {"remote-debugging-port" = "9223";}
       + jsonMerge "${support}/Claude/developer_settings.json" {allowDevTools = true;}
       + jsonMerge "${support}/discord/settings.json" {DANGEROUS_ENABLE_DEVTOOLS_ONLY_ENABLE_IF_YOU_KNOW_WHAT_YOURE_DOING = true;}
     );

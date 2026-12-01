@@ -525,6 +525,14 @@
       sha256 = "sha256-P3YYgIIzDMKNN3iDd/DtBrC6GB/NTYiCelnyagw5YWg=";
     };
   };
+  jsonc-parser = {
+    pname = "jsonc-parser";
+    version = "3.3.1";
+    src = fetchurl {
+      url = "https://registry.npmjs.org/jsonc-parser/-/jsonc-parser-3.3.1.tgz";
+      sha256 = "sha256-SgMVuGcedGO65698FCzfGemqe6Oes23C3zg7hkjjy8k=";
+    };
+  };
   m365-cli = {
     pname = "m365-cli";
     version = "12.2.0-beta.27b1dab";
