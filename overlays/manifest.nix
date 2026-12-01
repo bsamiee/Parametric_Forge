@@ -64,7 +64,7 @@ in {
     bottom-current = {
       sourcePackage = "bottom";
       asset = pinAsset "bottom";
-      inherit ((builtins.fromTOML (builtins.readFile (./_sources + "/${generatedPins.bottom.extract."Cargo.toml"}"))).package) version;
+      inherit ((fromTOML (builtins.readFile (./_sources + "/${generatedPins.bottom.extract."Cargo.toml"}"))).package) version;
     };
     mise-current = {
       sourcePackage = "mise";
