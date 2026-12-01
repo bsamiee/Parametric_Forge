@@ -91,10 +91,7 @@ end
 local handlers = {
     ["gui-startup"] = function(cmd)
         local _, _, window = wezterm.mux.spawn_window(cmd or {})
-        local gui = window:gui_window()
-        if gui then
-            gui:maximize()
-        end
+        window:gui_window():maximize()
     end,
 
     ["format-window-title"] = function(tab, _, tabs)

@@ -37,15 +37,12 @@ end
 
 local function focus_float(cmd)
     local window_id = (wezterm.GLOBAL.deck_floats or {})[float_key(cmd)]
-    if not window_id then
-        return false
-    end
     local ok, mux_window = pcall(wezterm.mux.get_window, window_id)
-    local gui = ok and mux_window and mux_window:gui_window() or nil
-    if not gui then
+    if not ok then
         return false
     end
-    gui:focus()
+    mux_window:set_workspace(wezterm.mux.get_active_workspace())
+    mux_window:gui_window():focus()
     return true
 end
 
@@ -66,12 +63,10 @@ local function spawn_float(cmd)
         return
     end
     local gui = window:gui_window()
-    if gui then
-        gui:set_config_overrides({
-            window_background_opacity = float.opacity,
-        })
-        gui:perform_action(act.SetWindowLevel(float.level), pane)
-    end
+    gui:set_config_overrides({
+        window_background_opacity = float.opacity,
+    })
+    gui:perform_action(act.SetWindowLevel(float.level), pane)
     local registry = wezterm.GLOBAL.deck_floats or {}
     registry[float_key(cmd)] = window:window_id()
     wezterm.GLOBAL.deck_floats = registry
