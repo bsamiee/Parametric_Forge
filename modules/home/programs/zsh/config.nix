@@ -37,7 +37,11 @@ in {
         fi
         [[ ! -f ${lib.escapeShellArg opSessionCache} ]] || source ${lib.escapeShellArg opSessionCache}
 
-        [[ -o interactive ]] || eval "$(${mise} env -s zsh)"
+        if [[ ! -o interactive ]]; then
+          _mise_env=$(${mise} env -s zsh) || exit $?
+          eval "$_mise_env" || exit $?
+          unset _mise_env
+        fi
       ''
     ];
     initContent = lib.mkOrder 1950 ''
