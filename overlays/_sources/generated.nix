@@ -100,14 +100,6 @@
       sha256 = "sha256-tPH6ul05EoqZdfsps0ruas9nI8/sDwc7vj026G25QjA=";
     };
   };
-  blender-debugpy = {
-    pname = "blender-debugpy";
-    version = "1.8.22";
-    src = fetchurl {
-      url = "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-1.8.22-cp313-cp313-macosx_15_0_universal2.whl";
-      sha256 = "sha256-wh3X4ewiVWu0HcO/a4bGA+RA7IicSssn1yBjVLIQbFQ=";
-    };
-  };
   blender-mcp = {
     pname = "blender-mcp";
     version = "2cea8d566dde07fbac28a61d698909d69724e853";
@@ -181,6 +173,14 @@
     src = fetchTarball {
       url = "https://github.com/lexiforest/curl-impersonate/releases/download/v2.3.3/curl-impersonate-v2.3.3.arm64-macos.tar.gz";
       sha256 = "sha256-onJoI40wz6aYGcoop16bbg8GxXzYN8a58wEx7y1Oi9c=";
+    };
+  };
+  debugpy = {
+    pname = "debugpy";
+    version = "1.8.22";
+    src = fetchurl {
+      url = "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-1.8.22-cp313-cp313-macosx_15_0_universal2.whl";
+      sha256 = "sha256-wh3X4ewiVWu0HcO/a4bGA+RA7IicSssn1yBjVLIQbFQ=";
     };
   };
   defuddle = {

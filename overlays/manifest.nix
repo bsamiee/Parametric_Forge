@@ -617,6 +617,10 @@ in {
         };
       };
     };
+    blender-modules = {
+      source = "fetchurl";
+      rows.debugpy = pinAsset "debugpy" // {inherit (generatedPins.debugpy) version;};
+    };
     duckdb-extensions = {
       source = "fetchurl";
       rows = {

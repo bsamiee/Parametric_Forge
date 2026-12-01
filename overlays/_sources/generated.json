@@ -168,21 +168,6 @@
         },
         "version": "2.2.1"
     },
-    "blender-debugpy": {
-        "cargoLock": null,
-        "date": null,
-        "extract": null,
-        "name": "blender-debugpy",
-        "passthru": null,
-        "pinned": false,
-        "src": {
-            "name": null,
-            "sha256": "sha256-wh3X4ewiVWu0HcO/a4bGA+RA7IicSssn1yBjVLIQbFQ=",
-            "type": "url",
-            "url": "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-1.8.22-cp313-cp313-macosx_15_0_universal2.whl"
-        },
-        "version": "1.8.22"
-    },
     "blender-mcp": {
         "cargoLock": null,
         "date": null,
@@ -310,6 +295,21 @@
             "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.3.3/curl-impersonate-v2.3.3.arm64-macos.tar.gz"
         },
         "version": "2.3.3"
+    },
+    "debugpy": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "debugpy",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-wh3X4ewiVWu0HcO/a4bGA+RA7IicSssn1yBjVLIQbFQ=",
+            "type": "url",
+            "url": "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-1.8.22-cp313-cp313-macosx_15_0_universal2.whl"
+        },
+        "version": "1.8.22"
     },
     "defuddle": {
         "cargoLock": null,

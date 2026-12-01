@@ -298,7 +298,7 @@ fetch.url = "https://files.pythonhosted.org/packages/cp313/p/psd-tools/psd_tools
 src.pypi = "psd2svg"
 fetch.url = "https://files.pythonhosted.org/packages/py3/p/psd2svg/psd2svg-$ver-py3-none-any.whl"
 
-[blender-debugpy]
+[debugpy]
 src.pypi = "debugpy"
 fetch.url = "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-$ver-cp313-cp313-macosx_15_0_universal2.whl"
 
