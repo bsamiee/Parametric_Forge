@@ -46,8 +46,5 @@
     "json.format.enable": false,
 
     // --- [TOML] ------------------------------------------------------------------------
-    "[toml]": { "editor.defaultFormatter": "tombi-toml.tombi" },
-
-    // --- [MISE] ------------------------------------------------------------------------
-    "mise.enableConfigDiagnostics": false
+    "[toml]": { "editor.defaultFormatter": "tombi-toml.tombi" }
 }
