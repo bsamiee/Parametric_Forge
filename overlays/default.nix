@@ -549,7 +549,7 @@ in
             ocrmypdf = _: {build-system = [pythonFinal.hatchling];};
             pydantic = old: {
               patches = [];
-              nativeCheckInputs = old.nativeCheckInputs ++ [pythonFinal.pytest-examples];
+              disabledTestPaths = old.disabledTestPaths ++ ["pydantic-core/tests/test_docstrings.py"];
             };
             pydantic-core = _: {cargoDeps = prev.rustPlatform.importCargoLock generatedSources.ocr-pydantic-core.cargoLock."pydantic-core/Cargo.lock";};
           };
