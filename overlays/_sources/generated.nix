@@ -769,6 +769,14 @@
       sha256 = "sha256-pOUIbirM1MqYU6tIv1MeDBSO/0eIk2Om2joD9mL79eg=";
     };
   };
+  otel-desktop-viewer-aarch64-darwin = {
+    pname = "otel-desktop-viewer-aarch64-darwin";
+    version = "0.9.0";
+    src = fetchTarball {
+      url = "https://github.com/CtrlSpice/otel-desktop-viewer/releases/download/v0.9.0/otel-desktop-viewer_darwin_arm64.tar.gz";
+      sha256 = "sha256-opM3SG0+d22JKUyhMmc3ymrGZOXXwiSGAz8cLDcsCN8=";
+    };
+  };
   otio-aaf-adapter = {
     pname = "otio-aaf-adapter";
     version = "2.0.0";

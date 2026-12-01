@@ -387,6 +387,15 @@ in {
       mainProgram = "auto-editor";
     };
 
+    otel-desktop-viewer-current = {
+      version = generatedPins.otel-desktop-viewer-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "otel-desktop-viewer-aarch64-darwin" // {stripRoot = false;};
+      license = "asl20";
+      description = "OpenTelemetry OTLP receiver with a DuckDB store, query commands, and a browser viewer";
+      homepage = "https://github.com/CtrlSpice/otel-desktop-viewer";
+      mainProgram = "otel-desktop-viewer";
+    };
+
     rive-cli = {
       version = generatedPins.rive-cli-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "rive-cli-aarch64-darwin";

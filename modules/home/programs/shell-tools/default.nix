@@ -18,6 +18,7 @@ in {
     ./fd.nix
     ./fzf.nix
     ./mise.nix
+    ./otel-desktop-viewer.nix
     ./procs.nix
     ./redeploy.nix
     ./ssh.nix

@@ -383,6 +383,7 @@ final: prev: let
     vl-convert = binaryInstall {binaries = ["vl-convert"];};
     diffenator3 = binaryInstall {binaries = ["diffenator3" "diff3proof"];};
     macmon-current = binaryInstall {binaries = ["macmon"];};
+    otel-desktop-viewer-current = binaryInstall {binaries = ["otel-desktop-viewer"];};
     vtracer-current = cliRelease {binary = "vtracer";};
     rive-cli = cliRelease {binary = "rive";};
     ifcconvert = row: {

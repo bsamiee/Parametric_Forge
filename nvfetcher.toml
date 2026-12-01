@@ -292,6 +292,12 @@ fetch.url = "https://github.com/visioncortex/vtracer/releases/download/$ver/vtra
 src.cmd = "curl -fsSL https://releases.rive.app/cli/latest/manifest.json | jq -r .version"
 fetch.url = "https://releases.rive.app/cli/v$ver/rive-macos-arm64.tar.gz"
 
+[otel-desktop-viewer-aarch64-darwin]
+src.github = "CtrlSpice/otel-desktop-viewer"
+src.prerelease = true
+src.prefix = "v"
+fetch.tarball = "https://github.com/CtrlSpice/otel-desktop-viewer/releases/download/v$ver/otel-desktop-viewer_darwin_arm64.tar.gz"
+
 [curl-impersonate-aarch64-darwin]
 src.github = "lexiforest/curl-impersonate"
 src.prerelease = true
