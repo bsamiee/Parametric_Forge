@@ -719,6 +719,7 @@ in {
           pin = "ctx7";
           commands = ["ctx7"];
           license = "MIT";
+          env.CTX7_TELEMETRY_DISABLED = "1";
         };
         defuddle = {
           pin = "defuddle";

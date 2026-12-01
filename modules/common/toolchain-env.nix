@@ -72,7 +72,6 @@
           OFFICECLI_SKIP_UPDATE = "1";
           OFFICECLI_NO_AUTO_INSTALL = "1";
           CF_SEND_TELEMETRY = "false";
-          CTX7_TELEMETRY_DISABLED = "1";
           NPM_CONFIG_CACHE = "${xdg.cacheHome}/npm";
           NPM_CONFIG_UPDATE_NOTIFIER = "false";
           NO_UPDATE_NOTIFIER = "1";
