@@ -126,6 +126,7 @@
         SQLITE_HISTORY = "${xdg.stateHome}/sqlite/history";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
         INFOPATH = "/opt/homebrew/share/info:";
+        TERMINFO_DIRS = "/etc/profiles/per-user/${host.user.name}/share/terminfo:/usr/share/terminfo";
       };
     };
   in {
