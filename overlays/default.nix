@@ -472,6 +472,10 @@ final: prev: let
     mpv-current = old: {
       postPatch = old.postPatch + "\necho ${manifest.packages.mpv-current.version} > MPV_VERSION\n";
     };
+    zsh-you-should-use-current = old: {
+      patches = (old.patches or []) ++ [./zsh-you-should-use-terminfo.patch];
+      postPatch = "";
+    };
     whisper-cpp-current = _: let
       row = manifest.packages.whisper-cpp-current;
     in {
@@ -558,10 +562,6 @@ in
         src = srcOf manifest.packages.tesseract-current.asset;
       };
     };
-    zsh-you-should-use-current = prev.zsh-you-should-use.overrideAttrs (old: {
-      patches = (old.patches or []) ++ [./zsh-you-should-use-terminfo.patch];
-      postPatch = "";
-    });
     fontheight-cli = let
       row = manifest.packages.fontheight-cli;
     in

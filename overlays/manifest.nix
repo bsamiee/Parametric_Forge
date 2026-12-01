@@ -138,6 +138,7 @@ in {
       asset = pinAsset "assimp";
       inherit (generatedPins.assimp) version;
     };
+    zsh-you-should-use-current = {sourcePackage = "zsh-you-should-use";};
     exiftool-current = {
       sourcePackage = "exiftool";
       asset = pinAsset "exiftool";
