@@ -128,7 +128,9 @@
       url = "https://github.com/ClementTsang/bottom/archive/7f0faeb32da8b77de15c0e26680fb7ab20bc9485.tar.gz";
       sha256 = "sha256-YVzy/7G4IWhacGRrf7PuND2k9q0naaInM7D3cdJbhQI=";
     };
-    cargoLock."Cargo.lock" = {
+    extract = {
+      "Cargo.toml" = ./. + "/sha256-YVzy_7G4IWhacGRrf7PuND2k9q0naaInM7D3cdJbhQI=/Cargo.toml";
+    };cargoLock."Cargo.lock" = {
       lockFile = ./. + "/sha256-YVzy_7G4IWhacGRrf7PuND2k9q0naaInM7D3cdJbhQI=/Cargo.lock";
       outputHashes = {
         
@@ -202,9 +204,9 @@
   design-fonttools = {
     pname = "design-fonttools";
     version = "4.69.1";
-    src = fetchurl {
-      url = "https://pypi.org/packages/source/f/fonttools/fonttools-4.69.1.tar.gz";
-      sha256 = "sha256-0JouqO1McaxS54m6kxPaPibO4/gSQA1+ios6OND5jf4=";
+    src = fetchTarball {
+      url = "https://github.com/fonttools/fonttools/archive/refs/tags/4.69.1.tar.gz";
+      sha256 = "sha256-B5U/gxIo+4/eJvlaq/8ml3MSSGuvxmG/jbYR16d8Lqo=";
     };
   };
   design-harfbuzz = {

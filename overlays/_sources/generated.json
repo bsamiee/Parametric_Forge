@@ -210,7 +210,9 @@
             ]
         },
         "date": null,
-        "extract": null,
+        "extract": {
+            "Cargo.toml": "sha256-YVzy_7G4IWhacGRrf7PuND2k9q0naaInM7D3cdJbhQI=/Cargo.toml"
+        },
         "name": "bottom",
         "passthru": null,
         "pinned": false,
@@ -348,10 +350,9 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "name": null,
-            "sha256": "sha256-0JouqO1McaxS54m6kxPaPibO4/gSQA1+ios6OND5jf4=",
-            "type": "url",
-            "url": "https://pypi.org/packages/source/f/fonttools/fonttools-4.69.1.tar.gz"
+            "sha256": "sha256-B5U/gxIo+4/eJvlaq/8ml3MSSGuvxmG/jbYR16d8Lqo=",
+            "type": "tarball",
+            "url": "https://github.com/fonttools/fonttools/archive/refs/tags/4.69.1.tar.gz"
         },
         "version": "4.69.1"
     },

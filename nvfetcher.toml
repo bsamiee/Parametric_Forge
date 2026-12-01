@@ -51,8 +51,9 @@ src.regex = "<latest>([0-9]+\\.[0-9]+\\.[0-9]+)</latest>"
 fetch.url = "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/$ver/cli-$ver.jar"
 
 [design-fonttools]
-src.pypi = "fonttools"
-fetch.pypi = "fonttools"
+src.github = "fonttools/fonttools"
+src.prerelease = true
+fetch.tarball = "https://github.com/fonttools/fonttools/archive/refs/tags/$ver.tar.gz"
 
 [design-nerd-fonts-symbols-only]
 src.github = "ryanoasis/nerd-fonts"
@@ -195,6 +196,7 @@ cargo_lock = ["Cargo.lock"]
 src.cmd = '''gh api "repos/ClementTsang/bottom/commits/$(gh api repos/ClementTsang/bottom/releases --jq '[.[] | select(.tag_name | startswith("nightly-"))][0].tag_name | split("-")[1]')" --jq .sha'''
 fetch.tarball = "https://github.com/ClementTsang/bottom/archive/$ver.tar.gz"
 cargo_lock = ["Cargo.lock"]
+extract = ["Cargo.toml"]
 
 [whisper-cpp]
 src.github_tag = "ggml-org/whisper.cpp"
