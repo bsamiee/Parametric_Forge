@@ -93,9 +93,8 @@
   # --- [CLAUDE_PANE]
   claudePane = pkgs.writeShellApplication {
     name = "zellij-claude";
-    runtimeInputs = [config.programs.zellij.package];
     text = ''
-      zellij action rename-pane --pane-id "$ZELLIJ_PANE_ID" ""
+      ${lib.getExe' config.programs.zellij.package "zellij"} action rename-pane --pane-id "$ZELLIJ_PANE_ID" ""
       if (($#)); then
         run="claude $*"
       else
