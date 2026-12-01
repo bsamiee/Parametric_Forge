@@ -68,7 +68,8 @@ local function ping(window)
         return
     end
     local seen = pinged[session] or {}
-    local now = {}
+    local target = landing[session]
+    local now, newest = {}, nil
     for id, ask in pairs(found) do
         local a, d = ask.attention, ask.attention.detail
         if seen[id] or not a.seen then
@@ -80,10 +81,13 @@ local function ping(window)
                 string.format("%s · %s", kind, ask.pane.title),
                 string.format("tab %d · %s", ask.pane.tab_position + 1, d.body or (a.text ~= "" and a.text) or session)
             )
-            landing[session] = landing[session] or id
+            if not newest or a.since_ms > found[newest].attention.since_ms then
+                newest = id
+            end
         end
     end
     pinged[session] = now
+    landing[session] = newest or (found[target] and target) or nil
     wezterm.GLOBAL.attention_pinged = pinged
     wezterm.GLOBAL.attention_landing = landing
 end
