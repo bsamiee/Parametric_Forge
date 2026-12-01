@@ -1,23 +1,8 @@
 {
-  darwin = [
-    ["drs" "redeploy switch"]
-    ["drb" "redeploy build"]
-  ];
-  flake = [
-    ["nfu" "nix flake update && redeploy build"]
-    ["nfn" "nix flake update nixpkgs && redeploy build"]
-    ["nfl" "nix flake lock"]
-    ["nfc" "nix flake check && nix flake show"]
-  ];
   nix = [
     ["ns" "nix search nixpkgs"]
     ["nw" "nix-locate -w"]
-    ["nps" "nix ps"]
-    ["nconfig" "nix config show"]
-    ["ncheck" "nix config check"]
     ["nparse" "nix-instantiate --parse"]
-    ["nhash" "nix hash convert --to sri"]
-    ["nversion" "determinate-nixd version"]
     ["nupdate" "sudo determinate-nixd upgrade"]
   ];
 }

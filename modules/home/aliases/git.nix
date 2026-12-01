@@ -1,33 +1,7 @@
 {
-  git-branch = [
-    ["gb" "git branch -avv"]
-    ["gbd" "git branch -d"]
-    ["gco" "git checkout"]
-    ["gcob" "git checkout -b"]
-    ["gf" "git fetch --all"]
-    ["gps" "git push"]
-    ["gpsf" "git push --force-with-lease"]
-  ];
   git-daily = [
     ["g" "git"]
-    ["gstatus" "git status -sb"]
-    ["ga" "git add -A"]
-    ["gap" "git add -p"]
     ["gcm" "git commit -m"]
-    ["gcq" "git commit --amend --no-edit"]
-    ["gm" "git merge --no-ff"]
-    ["gd" "git diff"]
-    ["gds" "git diff --staged"]
-  ];
-  git-history = [
-    ["gl" "git log --oneline --graph --decorate --all"]
-    ["gst" "git stash push -m"]
-    ["gstp" "git stash pop"]
-    ["gstl" "git stash list"]
-    ["grb" "git rebase"]
-    ["grbi" "git rebase -i"]
-    ["grs" "git reset"]
-    ["gcp" "git cherry-pick"]
   ];
   git-forgit = [
     ["gaf" "git forgit add"]
@@ -57,11 +31,5 @@
     ["gi" "git forgit ignore"]
     ["gat" "git forgit attributes"]
     ["gwd" "git forgit worktree_delete"]
-  ];
-  git-tools = [
-    ["ghpr" "gh pr list"]
-    ["prc" "gh pr create"]
-    ["prv" "gh pr view"]
-    ["prco" "gh pr checkout"]
   ];
 }
