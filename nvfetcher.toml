@@ -179,6 +179,11 @@ src.prefix = "v"
 fetch.tarball = "https://github.com/zellij-org/zellij/archive/refs/tags/v$ver.tar.gz"
 cargo_lock = ["Cargo.lock"]
 
+[zellij-forgot]
+src.github = "karimould/zellij-forgot"
+src.prerelease = true
+fetch.url = "https://github.com/karimould/zellij-forgot/releases/download/$ver/zellij_forgot.wasm"
+
 [atuin]
 src.github = "atuinsh/atuin"
 src.prerelease = true

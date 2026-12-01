@@ -643,12 +643,12 @@ in {
     zellij-plugins = {
       source = "fetchurl";
       rows = {
-        zellij_forgot = {
-          url = "https://github.com/karimould/zellij-forgot/releases/download/0.4.2/zellij_forgot.wasm";
-          hash = "sha256-MRlBRVGdvcEoaFtFb5cDdDePoZ/J2nQvvkoyG6zkSds=";
-          license = "MIT";
-          permissions = ["ReadApplicationState" "ChangeApplicationState"];
-        };
+        zellij_forgot =
+          pinAsset "zellij-forgot"
+          // {
+            license = "MIT";
+            permissions = ["ReadApplicationState" "ChangeApplicationState"];
+          };
       };
     };
     blender-modules = {

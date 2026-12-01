@@ -1890,5 +1890,20 @@
             "url": "https://github.com/zellij-org/zellij/archive/refs/tags/v0.46.1.tar.gz"
         },
         "version": "0.46.1"
+    },
+    "zellij-forgot": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "zellij-forgot",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-MRlBRVGdvcEoaFtFb5cDdDePoZ/J2nQvvkoyG6zkSds=",
+            "type": "url",
+            "url": "https://github.com/karimould/zellij-forgot/releases/download/0.4.2/zellij_forgot.wasm"
+        },
+        "version": "0.4.2"
     }
 }
