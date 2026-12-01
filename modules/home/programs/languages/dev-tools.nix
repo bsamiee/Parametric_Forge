@@ -17,6 +17,9 @@
 
     # --- [CONTAINER_REGISTRY]
     regclient.regctl
+
+    # --- [PROFILES_AND_TRACES]
+    samply
   ];
 
   # --- [ANTIGRAVITY_REMOTE_CONTROL]
