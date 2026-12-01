@@ -734,7 +734,7 @@ in {
         };
         chrome-devtools-mcp = {
           pin = "chrome-devtools-mcp";
-          commands = ["chrome-devtools-mcp" "chrome-devtools"];
+          commands = ["chrome-devtools"];
           license = "Apache-2.0";
           env.CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS = "1";
         };
