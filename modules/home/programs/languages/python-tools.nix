@@ -13,7 +13,7 @@
     if row ? git
     then "${named} @ git+${row.git}@${row.version}${lib.optionalString (row ? subdirectory) "#subdirectory=${row.subdirectory}"}"
     else "${named}==${row.version}";
-  withArguments = row: lib.concatMapStrings (dep: "--with ${lib.escapeShellArg dep} ") (row.withPackages or []);
+  withArguments = row: lib.optionalString (row ? python) "--python ${lib.escapeShellArg row.python} " + lib.concatMapStrings (dep: "--with ${lib.escapeShellArg dep} ") (row.withPackages or []);
   commands = lib.concatMapAttrs (_: row:
     lib.genAttrs row.commands (command:
       pkgs.writeShellScriptBin command ''

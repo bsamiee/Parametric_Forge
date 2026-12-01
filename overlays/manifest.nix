@@ -826,6 +826,12 @@ in {
           launchers.blender-asset-tracer = "bat";
           license = "GPL-3.0-or-later";
         };
+        debugpy = {
+          inherit (generatedPins.debugpy) version;
+          python = "3.15";
+          commands = ["debugpy" "debugpy-adapter"];
+          license = "MIT";
+        };
         blender-mcp = {
           inherit (generatedPins.blender-mcp) version;
           git = generatedPins.blender-mcp.src.url;
