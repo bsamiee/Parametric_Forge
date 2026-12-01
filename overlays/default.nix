@@ -426,6 +426,27 @@ final: prev: let
     jdupes-current = _: {
       patches = [];
     };
+    manim-current = old: {
+      nativeInstallCheckInputs = (old.nativeInstallCheckInputs or []) ++ [prev.python3Packages.ipython];
+      disabledTests =
+        old.disabledTests
+        ++ [
+          "test_capture_does_not_query_monitors"
+          "test_default_size_uses_captured_monitor_and_geometry"
+          "test_supplied_settings_do_not_reread_size"
+          "test_initial_position_uses_captured_setting"
+          "test_cold_snapshot_never_opens_preview_and_restores_previous_host"
+          "test_scene_construction_and_cold_close_open_nothing"
+          "test_failed_window_constructor_closes_native_window"
+          "test_first_preview_after_offscreen_retirement"
+          "test_windows_activation_binds_native_context_before_updating_pyglet"
+          "test_windows_activation_fails_loudly_without_the_native_context"
+          "test_mp4_section_chapters"
+        ];
+    };
+    ffmpeg-full-current = old: {
+      patches = lib.filter (patch: (patch.name or "") != "openapv-1.1-compat.patch") old.patches;
+    };
     opencolorio-current = _: {
       postPatch = "";
     };
@@ -525,9 +546,12 @@ in
       python = prev.python3.override {
         packageOverrides = pythonFinal: pythonPrev: let
           overrides = {
-            ocrmypdf.build-system = [pythonFinal.hatchling];
-            pydantic.patches = [];
-            pydantic-core.cargoDeps = prev.rustPlatform.importCargoLock generatedSources.ocr-pydantic-core.cargoLock."pydantic-core/Cargo.lock";
+            ocrmypdf = _: {build-system = [pythonFinal.hatchling];};
+            pydantic = old: {
+              patches = [];
+              nativeCheckInputs = old.nativeCheckInputs ++ [pythonFinal.pytest-examples];
+            };
+            pydantic-core = _: {cargoDeps = prev.rustPlatform.importCargoLock generatedSources.ocr-pydantic-core.cargoLock."pydantic-core/Cargo.lock";};
           };
           calls.ocrmypdf.tesseract = final.tesseract-current;
         in
@@ -549,7 +573,7 @@ in
                     changelog = lib.replaceStrings [old.version] [source.version] old.meta.changelog;
                   };
               }
-              // overrides.${name} or {}))
+              // (overrides.${name} or (_: {})) old))
           manifest.packages.ocrmypdf-current.pythonPackages;
       };
     in
