@@ -13,8 +13,8 @@
     symbols = "Symbols Nerd Font Mono";
     scripts = ["Scheherazade New" "Noto Naskh Arabic" "Noto Sans Arabic"];
     emoji = "Apple Color Emoji";
-    # macOS fonts closing the arrow, math, technical, shape, braille, and dingbat blocks the families above lack.
-    gaps = ["Apple Symbols" "STIX Two Math" "Zapf Dingbats"];
+    # macOS fonts close arrow, math, technical, shape, braille, and dingbat blocks earlier families lack, and SF Pro closes SF Symbols private-use code points CoreText fallback skips.
+    gaps = ["Apple Symbols" "STIX Two Math" "Zapf Dingbats" "SF Pro"];
   };
   chains.mono = [roles.mono roles.symbols] ++ roles.scripts ++ [roles.emoji] ++ roles.gaps;
 
