@@ -199,7 +199,7 @@ impl State {
                 client.hover = None;
                 (true, pending)
             },
-            Some((_, until)) => (expired, Some(pending.map_or(until - now, |held| held.max(until - now)))),
+            Some((_, until)) => (expired, Some(pending.map_or(until - now, |held| held.min(until - now)))),
             None => (expired, pending),
         });
         if let Some(wait) = pending {
