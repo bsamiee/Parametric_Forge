@@ -67,13 +67,24 @@ in {
       | while IFS= read -r app; do
       bundle="/Applications/$app"
       exe=$(/usr/bin/plutil -extract CFBundleExecutable raw "$bundle/Contents/Info.plist" 2>/dev/null) || continue
-      pid=$(/usr/bin/pgrep -o -f "^$bundle/Contents/MacOS/$exe") || continue
-      running=$(/usr/bin/codesign -dvvv "$pid" 2>&1 | /usr/bin/grep '^CDHash=')
-      disk=$(/usr/bin/codesign -dvvv "$bundle" 2>&1 | /usr/bin/grep '^CDHash=')
+      pids=$(/bin/ps -axo pid=,comm= | /usr/bin/awk -v executable="$bundle/Contents/MacOS/$exe" '{pid = $1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); if ($0 == executable) print pid}')
+      [ -n "$pids" ] || continue
+      count=$(printf '%s\n' "$pids" | /usr/bin/wc -l | /usr/bin/tr -d ' ')
+      if [ "$count" -gt 1 ]; then
+        echo "skipping $app: $count processes" >&2
+        continue
+      fi
+      pid=$pids
+      running=$(/usr/bin/codesign -dvvv "$pid" 2>&1 | /usr/bin/grep '^CDHash=') || true
+      disk=$(/usr/bin/codesign -dvvv "$bundle" 2>&1 | /usr/bin/grep '^CDHash=') || true
+      if [ -z "$running" ] || [ -z "$disk" ]; then
+        echo "cannot read the code hash of $app" >&2
+        continue
+      fi
       [ "$running" = "$disk" ] && continue
       echo "restarting $app: running code no longer matches its bundle" >&2
       /bin/launchctl asuser "$uid" /usr/bin/sudo -u ${user} /usr/bin/nohup /bin/sh -c \
-        '/usr/bin/osascript -e "quit app \"$1\""; while /bin/kill -0 "$2" 2>/dev/null; do /bin/sleep 0.5; done; /usr/bin/open "$1"' \
+        '/usr/bin/osascript -e "quit app \"$1\"" || exit; while /bin/kill -0 "$2" 2>/dev/null; do /bin/sleep 0.5; done; /usr/bin/open "$1"' \
         sh "$bundle" "$pid" >/dev/null 2>&1 &
     done
   '';
