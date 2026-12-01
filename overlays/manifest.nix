@@ -621,6 +621,10 @@ in {
       source = "fetchurl";
       rows.debugpy = pinAsset "debugpy" // {inherit (generatedPins.debugpy) version;};
     };
+    unreal-modules = {
+      source = "fetchurl";
+      rows.debugpy = pinAsset "unreal-debugpy" // {inherit (generatedPins.unreal-debugpy) version;};
+    };
     duckdb-extensions = {
       source = "fetchurl";
       rows = {

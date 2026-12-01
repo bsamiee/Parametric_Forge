@@ -6,6 +6,10 @@
 }: let
   launcherSettings = "${config.home.homeDirectory}/Library/Application Support/Epic/EpicGamesLauncher/Saved/Config/MacEditor/GameUserSettings.ini";
   autoUpdate = "^(ue:[^:]+:UE_[0-9]+\\.[0-9]+_AutoUpdate)=False$";
+  pin = (import ../../../../../overlays/manifest.nix).extensions.unreal-modules.rows.debugpy;
+  debugpy = pkgs.runCommand "unreal-debugpy-${pin.version}" {nativeBuildInputs = [pkgs.unzip];} ''
+    unzip -q ${pkgs.fetchurl {inherit (pin) url hash;}} 'debugpy/*' -d "$out"
+  '';
 in {
   home = {
     file = {
@@ -20,6 +24,7 @@ in {
       "Library/Application Support/Epic/Unreal Engine/Engine/Config/UserEngine.ini".text = ''
         [/Script/PythonScriptPlugin.PythonScriptPluginSettings]
         bRemoteExecution=True
+        +AdditionalPaths=(Path="${debugpy}")
 
         [Core.Log]
         LogPython=Verbose

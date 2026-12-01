@@ -302,6 +302,10 @@ fetch.url = "https://files.pythonhosted.org/packages/py3/p/psd2svg/psd2svg-$ver-
 src.pypi = "debugpy"
 fetch.url = "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-$ver-cp313-cp313-macosx_15_0_universal2.whl"
 
+[unreal-debugpy]
+src.pypi = "debugpy"
+fetch.url = "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-$ver-cp311-cp311-macosx_15_0_universal2.whl"
+
 [blender-asset-tracer]
 src.pypi = "blender-asset-tracer"
 fetch.url = "https://files.pythonhosted.org/packages/source/b/blender-asset-tracer/blender_asset_tracer-$ver.tar.gz"

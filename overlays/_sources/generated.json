@@ -1639,6 +1639,21 @@
         },
         "version": "0.12.0"
     },
+    "unreal-debugpy": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "unreal-debugpy",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-ZuSsPW5wJug+fZPX7i9R3UpOjf9nNXjUJOYHlok+Wyw=",
+            "type": "url",
+            "url": "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-1.8.22-cp311-cp311-macosx_15_0_universal2.whl"
+        },
+        "version": "1.8.22"
+    },
     "uv-aarch64-darwin": {
         "cargoLock": null,
         "date": null,

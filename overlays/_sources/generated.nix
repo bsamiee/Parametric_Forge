@@ -913,6 +913,14 @@
       sha256 = "sha256-7SKQqXiKsiXxMjqnhtVHY6oS97RQlnuyOSLo1w2EAQ8=";
     };
   };
+  unreal-debugpy = {
+    pname = "unreal-debugpy";
+    version = "1.8.22";
+    src = fetchurl {
+      url = "https://files.pythonhosted.org/packages/py3/d/debugpy/debugpy-1.8.22-cp311-cp311-macosx_15_0_universal2.whl";
+      sha256 = "sha256-ZuSsPW5wJug+fZPX7i9R3UpOjf9nNXjUJOYHlok+Wyw=";
+    };
+  };
   uv-aarch64-darwin = {
     pname = "uv-aarch64-darwin";
     version = "0.13.10";
