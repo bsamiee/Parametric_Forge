@@ -29,16 +29,12 @@
 
         def listen(port=0):
             sys.path[:0] = [path for path in bpy.utils.script_paths(subdir="modules") if path not in sys.path]
-            written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-            try:
-                import debugpy
-                import debugpy._vendored.force_pydevd
-                from _pydevd_sys_monitoring import pydevd_sys_monitoring
-            finally:
-                sys.dont_write_bytecode = written
+            import debugpy
+            import debugpy._vendored.force_pydevd
+            from _pydevd_sys_monitoring import pydevd_sys_monitoring
             if not pydevd_sys_monitoring.start_monitoring.__module__.endswith("_cython"):
                 raise ImportError(f"debugpy {debugpy.__version__} holds no compiled tracer for Python {sys.version_info.major}.{sys.version_info.minor}")
-            debugpy.configure(python="${pkgs.python313}/bin/python3.13", subProcess=False)
+            debugpy.configure(subProcess=False)
             record(port=debugpy.listen(("127.0.0.1", port))[1])
             return debugpy
 
@@ -55,7 +51,7 @@
 
         def register():
             FOLDER.mkdir(parents=True, exist_ok=True)
-            if not RECORD.exists():
+            if signal.getsignal(signal.SIGUSR2) is signal.SIG_DFL:
                 stacks = STACKS.open("w")
                 faulthandler.register(signal.SIGUSR1, file=stacks, all_threads=True, chain=False)
                 if not bpy.app.background:

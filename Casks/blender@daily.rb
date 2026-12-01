@@ -16,7 +16,7 @@ cask "blender@daily" do
                   executable: "#{appdir}/Blender.app/Contents/MacOS/Blender"
 
   preflight_steps do
-    set_permissions "*.app/**/__pycache__", "u+w", recursive: false
+    set_permissions "*.app/Contents/Resources", "a-w"
   end
 
   zap trash: [
