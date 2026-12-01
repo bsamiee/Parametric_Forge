@@ -217,7 +217,7 @@ in {
           withIntrospection = false;
         };
       };
-    mupdf-current = designSource "mupdf";
+    mupdf-current = designSource "mupdf" // {sourceOverride.enableGL = false;};
     fonttools-current = designSource "fonttools";
 
     utiluti = {
