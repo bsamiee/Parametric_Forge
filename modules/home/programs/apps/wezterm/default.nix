@@ -7,12 +7,13 @@
   applications,
   chords,
   zellijAttach,
+  zellijAsks,
   host,
   ...
 }: let
   inherit (theme) roles projections;
   chordRows = chords.wezterm.rows;
-  profileBin = "/etc/profiles/per-user/${config.home.username}/bin";
+  profileBin = "${config.home.profileDirectory}/bin";
   homeDir = config.home.homeDirectory;
 
   # --- [FONT_ROW]
@@ -101,7 +102,7 @@
 
   # --- [PURE_DATA_SETTINGS_RENDERED_VIA_LIB_GENERATORS_TOLUA]
   settings = {
-    color_scheme = "dracula";
+    color_scheme = theme.name;
     check_for_updates = false;
 
     window_background_opacity = 0.85;
@@ -181,6 +182,7 @@
     floats = floatRows;
     workspaces = workspaceRows;
     quick_select = quickSelectRows;
+    asks = zellijAsks;
     palette_icons = {
       command = "md_dock_window";
       quick_select = "md_select_search";
@@ -195,9 +197,9 @@
     require("events").apply(config)
     return config
   '';
-  schemeToml = (pkgs.formats.toml {}).generate "dracula.toml" {
+  schemeToml = (pkgs.formats.toml {}).generate "${theme.name}.toml" {
     colors = projections.weztermColorScheme;
-    metadata.name = "dracula";
+    metadata.name = theme.name;
   };
 in {
   xdg.configFile."wezterm" = {
@@ -206,7 +208,7 @@ in {
       "events.lua" = ./events.lua;
       "wezterm.lua" = weztermLua;
       "rows.lua" = rowsLua;
-      "colors/dracula.toml" = schemeToml;
+      "colors/${theme.name}.toml" = schemeToml;
     };
     recursive = false;
   };

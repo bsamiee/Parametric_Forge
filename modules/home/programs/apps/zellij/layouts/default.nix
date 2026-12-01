@@ -1,4 +1,4 @@
-_: let
+{chords, ...}: let
   bar = location: {
     pane = {
       _props = {
@@ -12,9 +12,9 @@ in {
   programs.zellij.layouts.default.layout._children = [
     {
       default_tab_template._children = [
-        (bar "statusbar-top")
+        (bar chords.zellij.aliases.top)
         {children = {};}
-        (bar "statusbar-bottom")
+        (bar chords.zellij.aliases.bottom)
       ];
     }
   ];

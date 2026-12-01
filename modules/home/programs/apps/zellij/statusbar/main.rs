@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     time::{Duration, Instant},
 };
 
@@ -119,10 +119,28 @@ struct Ribbon {
 struct Next {
     #[serde(deserialize_with = "key")]
     key: KeyWithModifier,
+    pipe: String,
     #[serde(deserialize_with = "key")]
     chord: KeyWithModifier,
     modes: Vec<InputMode>,
     layer: Layer,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asks {
+    kinds: HashMap<BlockedKind, String>,
+    sources: HashMap<AttentionSource, String>,
+    other: String,
+}
+
+impl Asks {
+    fn word(&self, ask: Ask) -> &str {
+        ask.kind
+            .and_then(|kind| self.kinds.get(&kind))
+            .or_else(|| ask.source.and_then(|source| self.sources.get(&source)))
+            .map_or(self.other.as_str(), String::as_str)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -132,6 +150,8 @@ struct Data {
     legend: Vec<Layer>,
     next: Next,
     ribbons: BTreeMap<InputMode, Ribbon>,
+    asks: Asks,
+    permissions: Vec<PermissionType>,
 }
 
 impl Data {
@@ -153,9 +173,15 @@ struct Face {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Ask {
+    kind: Option<BlockedKind>,
+    source: Option<AttentionSource>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
     Tally(Count),
-    Ask(&'static str),
+    Ask(Ask),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,13 +303,13 @@ impl Bar {
         }
     }
 
-    fn ask(&self, id: u32) -> Option<(&Row, &'static str)> {
+    fn ask(&self, id: u32) -> Option<(&Row, &str)> {
         self.census
             .rows
             .iter()
             .find(|row| row.id == id)
             .and_then(|row| match row.class {
-                Class::Ask(kind) => Some((row, kind)),
+                Class::Ask(ask) => Some((row, self.data.asks.word(ask))),
                 Class::Tally(_) => None,
             })
     }
@@ -370,7 +396,7 @@ impl Bar {
     fn bind(&self) {
         let next = &self.data.next;
         let pipe = Action::KeybindPipe {
-            name: Some("next".to_owned()),
+            name: Some(next.pipe.clone()),
             payload: None,
             args: None,
             plugin: None,
@@ -451,9 +477,9 @@ impl Bar {
                     .iter()
                     .filter(|row| row.tab == position)
                     .for_each(|row| match row.class {
-                        Class::Ask(kind) => {
+                        Class::Ask(ask) => {
                             line.push(ink(p.subtle), " · ")
-                                .push(bold(ink(p.need)), kind);
+                                .push(bold(ink(p.need)), self.data.asks.word(ask));
                         }
                         Class::Tally(Count::Failed) => {
                             line.push(ink(p.subtle), " · ")
@@ -882,7 +908,10 @@ impl Bar {
         let only = (self.clients.len() == 1)
             .then(|| self.clients.keys().next().copied())
             .flatten();
-        if let (true, Some(client_id)) = (message.name == "next", context.client_id.or(only)) {
+        if let (true, Some(client_id)) = (
+            message.name == self.data.next.pipe,
+            context.client_id.or(only),
+        ) {
             self.click(client_id, Hit::Notice);
         }
         RenderResponse::Nothing
@@ -916,17 +945,10 @@ fn classify(pane: &PaneInfo) -> Option<Class> {
         && pane.program_status.iter().any(|record| record.is_root());
     match (attention.is_muted(), attention.status, attention.source) {
         (true, ..) => None,
-        (_, AttentionStatus::NeedsYou, source) => {
-            Some(Class::Ask(match (source, attention.detail.kind) {
-                (_, Some(BlockedKind::Question)) => "question",
-                (_, Some(BlockedKind::Permission)) => "permission",
-                (_, Some(BlockedKind::Auth)) => "login",
-                (Some(AttentionSource::Bell), None) => "bell",
-                (Some(AttentionSource::Notification), None) => "notice",
-                (Some(AttentionSource::Watch), None) => "watch",
-                _ => "input",
-            }))
-        }
+        (_, AttentionStatus::NeedsYou, source) => Some(Class::Ask(Ask {
+            kind: attention.detail.kind,
+            source,
+        })),
         (_, AttentionStatus::Failed, _) => Some(Class::Tally(Count::Failed)),
         (_, AttentionStatus::Working, Some(AttentionSource::ProgramStatus)) if agent => {
             Some(Class::Tally(Count::Working))
@@ -984,13 +1006,7 @@ register_shared_plugin!(State);
 impl ZellijSharedPlugin for State {
     fn load(&mut self, configuration: BTreeMap<String, String>) {
         let data = Data::decode(&configuration).unwrap_or_else(|error| panic!("{error}"));
-        request_permission(&[
-            PermissionType::ReadApplicationState,
-            PermissionType::ChangeApplicationState,
-            PermissionType::RunActionsAsUser,
-            PermissionType::ReadPaneContents,
-            PermissionType::Reconfigure,
-        ]);
+        request_permission(&data.permissions);
         subscribe(&[
             EventType::ModeUpdate,
             EventType::TabUpdate,

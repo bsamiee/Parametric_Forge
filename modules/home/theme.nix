@@ -197,5 +197,8 @@
     ];
   };
 in {
-  _module.args.theme = {inherit palette roles icons projections;};
+  _module.args.theme = {
+    name = "dracula";
+    inherit palette roles icons projections;
+  };
 }

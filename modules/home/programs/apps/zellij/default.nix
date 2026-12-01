@@ -6,7 +6,13 @@
   ...
 }: let
   statusbar = pkgs.pkgsCross.wasm32-wasip1.callPackage ./statusbar/package.nix {};
-  plugins =
+  plugDir = "zellij/plugins";
+  plugins = lib.mapAttrs (name: row:
+    row
+    // rec {
+      path = "${plugDir}/${name}.wasm";
+      file = "${config.xdg.configHome}/${path}";
+    }) (
     lib.mapAttrs (_: row: row // {source = pkgs.fetchurl {inherit (row) url hash;};})
     (import ../../../../../overlays/manifest.nix).extensions.zellij-plugins.rows
     // {
@@ -14,7 +20,8 @@
         source = "${statusbar}/bin/statusbar.wasm";
         permissions = ["ReadApplicationState" "ChangeApplicationState" "RunActionsAsUser" "ReadPaneContents" "Reconfigure"];
       };
-    };
+    }
+  );
 
   # --- [SESSION_ATTACH]
   sessionAttach = pkgs.writeShellApplication {
@@ -110,7 +117,10 @@ in {
   ];
 
   config = {
-    _module.args.zellijAttach = sessionAttach;
+    _module.args = {
+      zellijAttach = sessionAttach;
+      zellijPlugins = lib.mapAttrs (_: row: {inherit (row) file permissions;}) plugins;
+    };
     programs.zellij = {
       enable = true;
       package = pkgs.zellij-current;
@@ -118,9 +128,8 @@ in {
     home.packages = [agentResume claudePane];
 
     home.activation.zellijPluginGrants = lib.hm.dag.entryAfter ["writeBoundary"] (let
-      plugDir = "${config.xdg.configHome}/zellij/plugins";
-      grantBlocks = pkgs.writeText "zellij-plugin-grants.kdl" (lib.concatStrings (lib.mapAttrsToList (name: row: ''
-          "${plugDir}/${name}.wasm" {
+      grantBlocks = pkgs.writeText "zellij-plugin-grants.kdl" (lib.concatStrings (lib.mapAttrsToList (_: row: ''
+          "${row.file}" {
           ${lib.concatMapStrings (p: "    ${p}\n") row.permissions}}
         '')
         plugins));
@@ -141,7 +150,7 @@ in {
           permsFile="${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij/permissions.kdl"
           desired() {
             if [[ -f $permsFile ]]; then
-              awk -v dir="${plugDir}/" -v q='"' -f ${pruneAwk} "$permsFile"
+              awk -v dir="${config.xdg.configHome}/${plugDir}/" -v q='"' -f ${pruneAwk} "$permsFile"
             fi
             cat ${grantBlocks}
           }
@@ -159,6 +168,6 @@ in {
     '');
 
     # --- [PLUGIN_INSTALLATION]
-    xdg.configFile = lib.mapAttrs' (name: row: lib.nameValuePair "zellij/plugins/${name}.wasm" {inherit (row) source;}) plugins;
+    xdg.configFile = lib.mapAttrs' (_: row: lib.nameValuePair row.path {inherit (row) source;}) plugins;
   };
 }

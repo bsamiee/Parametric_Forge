@@ -41,7 +41,7 @@
   };
   players = [palette.cyan palette.yellow palette.magenta palette.green palette.pink palette.orange palette.comment palette.red palette.purple palette.blue];
 in {
-  programs.zellij.themes.dracula.themes.dracula =
+  programs.zellij.themes.${theme.name}.themes.${theme.name} =
     lib.mapAttrs (_: shades: lib.listToAttrs (lib.zipListsWith (slot: role: lib.nameValuePair slot (rgb c.${role})) slots shades)) components
     // {multiplayer_user_colors = lib.listToAttrs (lib.imap1 (i: color: lib.nameValuePair "player_${toString i}" (rgb color)) players);};
 }

@@ -3,13 +3,14 @@
   theme,
   chords,
   host,
+  zellijPlugins,
   ...
 }: let
   inherit (theme) roles;
 
   pH = chords.zellij.prefix.hyper;
   inherit (chords) modes layers;
-  inherit (chords.zellij) normal;
+  inherit (chords.zellij) aliases next normal;
 
   # --- [MODE_INTERIOR_ROW_TABLE]
   bind = keys: actions: {inherit keys actions;};
@@ -178,7 +179,7 @@
         (mkExit modes.session.key)
         (bindH ["d"] [{Detach = {};}] ["detach" 20])
         (bindH ["i"] [{ToggleSessionCard = {};} normal] ["inbox" 3])
-        (bindH [chords.zellij.next.key] (chords.zellij.next.actions ++ [normal]) ["next" 5])
+        (bindH [next.key] (next.actions ++ [normal]) ["next" 5])
         (bindH ["u"] [{MuteSession = {};} normal] ["mute" 7])
         (bindH ["Tab"] [{ToggleSession = {};} normal] ["⇥" "last" 8])
         (bindH ["Left"] [{GoToPreviousSession = {};} normal] ["← →" "history" 9])
@@ -345,6 +346,19 @@
         done = false;
       };
     };
+  asks = {
+    kinds = {
+      Question = "question";
+      Permission = "permission";
+      Auth = "login";
+    };
+    sources = {
+      Bell = "bell";
+      Notification = "notice";
+      Watch = "watch";
+    };
+    other = "input";
+  };
   statusbarData = builtins.toJSON {
     palette = lib.mapAttrs (_: hex) {
       surface = roles.surface.surface;
@@ -362,18 +376,21 @@
     };
     legend = [hyper super];
     next = {
-      inherit (chords.zellij.next) key;
-      chord = "${pH} ${chords.zellij.next.key}";
+      inherit (next) key pipe;
+      chord = "${pH} ${next.key}";
       modes = lib.remove "locked" (lib.attrNames ribbonModes);
       layer = hyper;
     };
     ribbons = lib.mapAttrs ribbon ribbonModes;
+    inherit asks;
+    inherit (zellijPlugins.statusbar) permissions;
   };
 in {
   imports = [../chords.nix];
+  _module.args.zellijAsks = asks;
 
   programs.zellij.settings = {
-    theme = "dracula";
+    theme = theme.name;
     default_shell = host.user.shell;
     post_command_discovery_hook = "set -- $RESURRECT_COMMAND; case $1:$2:$# in claude:attach:3|claude:--resume:3) echo zellij-claude $2 $3 ;; *) echo ${host.user.shell} ;; esac";
     show_startup_tips = false;
@@ -398,19 +415,14 @@ in {
       track_commands = true;
       tray_badge_colors = lib.mapAttrs (_: c: c.hex) roles.inbox;
     };
-    plugins = {
-      zellij-forgot._props.location = "file:~/.config/zellij/plugins/zellij_forgot.wasm";
-      statusbar-top = {
-        _props.location = "file:~/.config/zellij/plugins/statusbar.wasm";
-        role = "top";
-        data = statusbarData;
-      };
-      statusbar-bottom = {
-        _props.location = "file:~/.config/zellij/plugins/statusbar.wasm";
-        role = "bottom";
-        data = statusbarData;
-      };
-    };
+    plugins =
+      {${aliases.forgot}._props.location = "file:${zellijPlugins.zellij_forgot.file}";}
+      // lib.genAttrs' ["top" "bottom"] (role:
+        lib.nameValuePair aliases.${role} {
+          _props.location = "file:${zellijPlugins.statusbar.file}";
+          inherit role;
+          data = statusbarData;
+        });
     inherit keybinds;
   };
 }

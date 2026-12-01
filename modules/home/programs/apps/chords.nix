@@ -8,7 +8,7 @@
       else short
     )
     t;
-  mkForgot = sub ["label" "display" "rank"] ["label" "rank"];
+  mkForgot = sub ["label" "keys" "rank"] ["label" "rank"];
   mkRibbon = sub ["label" "key" "rank"] ["label" "rank"];
 
   # --- [PHYSICAL_LAYERS]
@@ -95,21 +95,27 @@
     };
   };
   normal = {SwitchToMode = "Normal";};
+  aliases = {
+    forgot = "zellij-forgot";
+    top = "statusbar-top";
+    bottom = "statusbar-bottom";
+  };
   cheatsheetKey = "/";
-  next = {
+  next = rec {
     key = "n";
+    pipe = "next";
     actions = [
       {
         MessagePlugin = {
-          _args = ["statusbar-top"];
-          name = "next";
+          _args = [aliases.top];
+          name = pipe;
         };
       }
     ];
   };
   cheatsheet = {
     LaunchOrFocusPlugin = {
-      _args = ["zellij-forgot"];
+      _args = [aliases.forgot];
       _children = map (r: {${builtins.toJSON r.label} = r.display;}) forgotRows;
       LOAD_ZELLIJ_BINDINGS = "false";
       floating = true;
@@ -168,17 +174,17 @@
   ];
 
   superRows = map mkBind [
-    ["[" [{GoToPreviousTab = {};}] ["previous/next tab" "Super Alt Ctrl [ / ]" 170] ["tab ±" "[ ]" 50]]
+    ["[" [{GoToPreviousTab = {};}] ["previous/next tab" "[ / ]" 170] ["tab ±" "[ ]" 50]]
     ["]" [{GoToNextTab = {};}]]
     ["f" [{ToggleFloatingPanes = {};}] ["toggle floating panes" 190] ["float" 30]]
     ["n" [{NewPane = {};}] ["new pane" 180] ["pane" 20]]
-    [["h" "Left"] [{MoveFocusOrTab = "Left";}] ["move focus" "Super Alt Ctrl h/j/k/l" 200]]
+    [["h" "Left"] [{MoveFocusOrTab = "Left";}] ["move focus" "h/j/k/l" 200]]
     [["l" "Right"] [{MoveFocusOrTab = "Right";}]]
     [["j" "Down"] [{MoveFocus = "Down";}]]
     [["k" "Up"] [{MoveFocus = "Up";}]]
-    [["=" "+"] [{Resize = "Increase";}] ["resize" "Super Alt Ctrl = / -" 210]]
+    [["=" "+"] [{Resize = "Increase";}] ["resize" "= / -" 210]]
     ["-" [{Resize = "Decrease";}]]
-    ["p" [{TogglePaneInGroup = {};}] ["pane group toggle/mark" "Super Alt Ctrl p / g" 220]]
+    ["p" [{TogglePaneInGroup = {};}] ["pane group toggle/mark" "p / g" 220]]
     ["g" [{ToggleGroupMarking = {};}]]
   ];
 
@@ -250,7 +256,7 @@
       r:
         lib.optional (r ? forgot) {
           inherit (r.forgot) label rank;
-          display = r.forgot.display or "${prefix} ${builtins.head r.keys}";
+          display = "${prefix} ${r.forgot.keys or (builtins.head r.keys)}";
         }
     )
     rows;
@@ -331,7 +337,7 @@ in {
           inherit (l) from to;
         }) (layersByRank (a: b: a < b));
     zellij = {
-      inherit bind normal next normalBinds entryBinds;
+      inherit aliases bind normal next normalBinds entryBinds;
       sheetKey = cheatsheetKey;
       hyperBinds = layerBinds.hyper;
       superBinds = layerBinds.super;

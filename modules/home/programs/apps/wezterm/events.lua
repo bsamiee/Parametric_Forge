@@ -9,8 +9,6 @@ local M = {}
 -- Every GUI window shows the active workspace, so its first window polls alone.
 -- Ping and landing state sits in wezterm.GLOBAL (string keys), so a config reload keeps it.
 -- An OSC 777 sender (detail.title beside detail.body) heads its banner in place of `notice`.
-local KINDS = { Question = "question", Permission = "permission", Auth = "login" }
-local SOURCES = { Bell = "bell", Notification = "notice", Watch = "watch" }
 local polling = false
 local logged = {}
 
@@ -62,7 +60,7 @@ local function sweep(window, session, found, seen, target)
             now[id] = true
         end
         if not seen[id] and not a.seen then
-            local kind = KINDS[d.kind] or (d.body and d.title) or SOURCES[a.source] or "input"
+            local kind = rows.asks.kinds[d.kind] or (d.body and d.title) or rows.asks.sources[a.source] or rows.asks.other
             local place = string.format("%s · tab %d", session, ask.pane.tab_position + 1)
             local text = d.body or (a.text ~= "" and a.text)
             window:toast_notification(string.format("%s · %s", kind, ask.pane.title), text and string.format("%s · %s", place, text) or place)
