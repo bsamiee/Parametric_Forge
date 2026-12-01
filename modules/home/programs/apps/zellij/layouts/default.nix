@@ -1,17 +1,21 @@
-_: {
-  programs.zellij.layouts.default = ''
-
-    layout {
-        default_tab_template {
-            pane size=1 borderless=true {
-                plugin location="statusbar-top"
-            }
-            children
-            pane size=1 borderless=true {
-                plugin location="statusbar-bottom"
-            }
-        }
+_: let
+  bar = location: {
+    pane = {
+      _props = {
+        size = 1;
+        borderless = true;
+      };
+      plugin._props = {inherit location;};
+    };
+  };
+in {
+  programs.zellij.layouts.default.layout._children = [
+    {
+      default_tab_template._children = [
+        (bar "statusbar-top")
+        {children = {};}
+        (bar "statusbar-bottom")
+      ];
     }
-
-  '';
+  ];
 }

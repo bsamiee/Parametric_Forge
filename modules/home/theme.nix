@@ -12,10 +12,7 @@
     r = byte hex 1;
     g = byte hex 3;
     b = byte hex 5;
-  in {
-    inherit hex r g b;
-    triple = "${toString r} ${toString g} ${toString b}";
-  };
+  in {inherit hex r g b;};
 
   # --- [ROW_GRAMMAR]
   row = fields: t: lib.filterAttrs (_: v: v != null) (lib.listToAttrs (lib.zipListsWith lib.nameValuePair fields t));

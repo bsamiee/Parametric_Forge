@@ -73,26 +73,6 @@
     };
   };
 
-  headerRoles = ["Primary" "Secondary" "Tertiary" "Quaternary"];
-  headerComment = let
-    rows = layersByRank (a: b: a > b);
-    roles = headerRoles;
-    pad = n: lib.strings.replicate (lib.max 0 n) " ";
-    padTo = w: s: s + pad (w - lib.stringLength s);
-    roleW = 2 + lib.foldl' lib.max 0 (map (r: lib.stringLength "${r} Modifier:") (lib.take (builtins.length rows) roles));
-    physW = 3 + lib.foldl' lib.max 0 (map (l: lib.stringLength l.physical) rows);
-    maxG = lib.foldl' lib.max 0 (map (l: builtins.length l.mods) rows);
-    maxN = lib.foldl' lib.max 0 (map (l: lib.stringLength l.name) rows);
-    line = role: l:
-      "    // "
-      + padTo roleW "${role} Modifier:"
-      + padTo physW l.physical
-      + "→ ${l.name} (${l.glyphs})"
-      + pad ((maxG - builtins.length l.mods) + (maxN - lib.stringLength l.name) + 2)
-      + "leader | ${l.zellij}";
-  in
-    lib.concatStringsSep "\n" (lib.zipListsWith line roles rows);
-
   # --- [MODE_TABLE]
   modes = lib.mapAttrs (_: row ["key" "ribbon" "rank" "exitKey"]) {
     pane = ["p" "pane" 30];
@@ -107,58 +87,99 @@
   entryOrder = ["pane" "resize" "scroll" "session" "tab" "move" "tmux"];
   ribbonOrder = ["pane" "tab" "resize" "move" "scroll" "session" "locked"];
 
+  # --- [ZELLIJ_NODES]
+  bind = keys: actions: {
+    bind = {
+      _args = keys;
+      _children = actions;
+    };
+  };
+  normal = {SwitchToMode = "Normal";};
+  cheatsheetKey = "/";
+  next = {
+    key = "n";
+    actions = [
+      {
+        MessagePlugin = {
+          _args = ["statusbar-top"];
+          name = "next";
+        };
+      }
+    ];
+  };
+  cheatsheet = {
+    LaunchOrFocusPlugin = {
+      _args = ["zellij-forgot"];
+      _children = map (r: {${builtins.toJSON r.label} = r.display;}) forgotRows;
+      LOAD_ZELLIJ_BINDINGS = "false";
+      floating = true;
+      move_to_focused_tab = true;
+    };
+  };
+
   # --- [BIND_ROWS]
-  mkBind = spec: let
-    base =
-      if lib.isList spec
-      then {t = spec;}
-      else spec;
-    r = row ["keys" "kdl" "label" "forgot" "ribbon"] base.t;
+  mkBind = t: let
+    r = row ["keys" "actions" "forgot" "ribbon"] t;
   in
-    (removeAttrs base ["t"])
-    // (removeAttrs r ["keys" "forgot" "ribbon"])
+    (removeAttrs r ["keys" "forgot" "ribbon"])
     // {keys = lib.toList r.keys;}
     // lib.optionalAttrs (r ? forgot) {forgot = mkForgot r.forgot;}
     // lib.optionalAttrs (r ? ribbon) {ribbon = mkRibbon r.ribbon;};
   hyperRows = map mkBind [
-    [modes.locked.key ''SwitchToMode "Locked";'' "locked mode" ["lock" 10]]
-    ["i" "ToggleSessionCard;" null ["attention inbox" 104]]
-    [next.key next.kdl null ["next pane that needs you" 106]]
-    ["c" ''Run "zellij-claude" { close_on_exit true; }; SwitchToMode "Normal";'' null ["claude pane kept by its supervisor" 107]]
-    ["a" ''Run "atuin" "resume" { floating true; close_on_exit true; }; SwitchToMode "Normal";'' null ["resume agent thread" 108]]
-    {
-      t = [cheatsheetKey null null ["cheatsheet" 120]];
-      body = cheatsheetBody;
-    }
+    [modes.locked.key [{SwitchToMode = "Locked";}] ["lock" 10]]
+    ["i" [{ToggleSessionCard = {};}] ["attention inbox" 104]]
+    [next.key next.actions ["next pane that needs you" 106]]
+    [
+      "c"
+      [
+        {
+          Run = {
+            _args = ["zellij-claude"];
+            close_on_exit = true;
+          };
+        }
+        normal
+      ]
+      ["claude pane kept by its supervisor" 107]
+    ]
+    [
+      "a"
+      [
+        {
+          Run = {
+            _args = ["atuin" "resume"];
+            floating = true;
+            close_on_exit = true;
+          };
+        }
+        normal
+      ]
+      ["resume agent thread" 108]
+    ]
+    [cheatsheetKey [cheatsheet normal] ["cheatsheet" 120]]
   ];
 
   normalRows = map (t: let
-    r = row ["key" "action" "comment" "forgot"] t;
+    r = row ["key" "action" "forgot"] t;
   in
     r // {forgot = mkForgot r.forgot;}) [
-    ["t" "NewTab;" "Create new tab without entering tab mode" ["new tab" 130]]
-    ["w" "CloseFocus;" "Close pane without entering pane mode" ["close pane" 140]]
+    ["t" {NewTab = {};} ["new tab" 130]]
+    ["w" {CloseFocus = {};} ["close pane" 140]]
   ];
 
   superRows = map mkBind [
-    ["[" "GoToPreviousTab;" null ["previous/next tab" "Super Alt Ctrl [ / ]" 170] ["tab ±" "[ ]" 50]]
-    ["]" "GoToNextTab;"]
-    {
-      t = ["f" "ToggleFloatingPanes;" null ["toggle floating panes" 190] ["float" 30]];
-      gap = true;
-    }
-    ["n" "NewPane;" null ["new pane" 180] ["pane" 20]]
-    {
-      t = [["h" "Left"] ''MoveFocusOrTab "Left";'' null ["move focus" "Super Alt Ctrl h/j/k/l" 200]];
-      gap = true;
-    }
-    [["l" "Right"] ''MoveFocusOrTab "Right";'']
-    [["j" "Down"] ''MoveFocus "Down";'']
-    [["k" "Up"] ''MoveFocus "Up";'']
-    [["=" "+"] ''Resize "Increase";'' null ["resize" "Super Alt Ctrl = / -" 210]]
-    ["-" ''Resize "Decrease";'']
-    ["p" "TogglePaneInGroup;" null ["pane group toggle/mark" "Super Alt Ctrl p / g" 220]]
-    ["g" "ToggleGroupMarking;"]
+    ["[" [{GoToPreviousTab = {};}] ["previous/next tab" "Super Alt Ctrl [ / ]" 170] ["tab ±" "[ ]" 50]]
+    ["]" [{GoToNextTab = {};}]]
+    ["f" [{ToggleFloatingPanes = {};}] ["toggle floating panes" 190] ["float" 30]]
+    ["n" [{NewPane = {};}] ["new pane" 180] ["pane" 20]]
+    [["h" "Left"] [{MoveFocusOrTab = "Left";}] ["move focus" "Super Alt Ctrl h/j/k/l" 200]]
+    [["l" "Right"] [{MoveFocusOrTab = "Right";}]]
+    [["j" "Down"] [{MoveFocus = "Down";}]]
+    [["k" "Up"] [{MoveFocus = "Up";}]]
+    [["=" "+"] [{Resize = "Increase";}] ["resize" "Super Alt Ctrl = / -" 210]]
+    ["-" [{Resize = "Decrease";}]]
+    ["p" [{TogglePaneInGroup = {};}] ["pane group toggle/mark" "Super Alt Ctrl p / g" 220]]
+    ["g" [{ToggleGroupMarking = {};}]]
   ];
 
   bindRows = {
@@ -224,13 +245,6 @@
     weztermRows;
 
   # --- [PROJECTIONS]
-  kdlEsc = lib.replaceStrings ["\\" "\""] ["\\\\" "\\\""];
-  cheatsheetKey = "/";
-  next = {
-    key = "n";
-    kdl = ''MessagePlugin "statusbar-top" { name "next"; };'';
-  };
-
   forgotOf = prefix: rows:
     lib.concatMap (
       r:
@@ -263,11 +277,6 @@
       ++ forgotExtras
       ++ weztermForgot);
 
-  forgotKdl =
-    lib.concatMapStringsSep "\n"
-    (r: "            \"${kdlEsc r.label}\" \"${kdlEsc r.display}\"")
-    forgotRows;
-
   shiftedGlyph = let
     plain = ["`" "1" "2" "3" "4" "5" "6" "7" "8" "9" "0" "-" "=" "[" "]" "\\" ";" "'" "," "." "/"];
     shifted = ["~" "!" "@" "#" "$" "%" "^" "&" "*" "(" ")" "_" "+" "{" "}" "|" ":" "\"" "<" ">" "?"];
@@ -276,49 +285,21 @@
   stripShift = prefix: lib.concatStringsSep " " (lib.filter (w: w != "Shift") (lib.splitString " " prefix));
   bindKeys = prefix: k:
     if lib.hasInfix "Shift" prefix && shiftedGlyph ? ${k}
-    then ["${prefix} ${kdlEsc shiftedGlyph.${k}}" "${stripShift prefix} ${kdlEsc shiftedGlyph.${k}}"]
-    else ["${prefix} ${kdlEsc k}"];
+    then ["${prefix} ${shiftedGlyph.${k}}" "${stripShift prefix} ${shiftedGlyph.${k}}"]
+    else ["${prefix} ${k}"];
 
-  renderBind = prefix: row: let
-    keysStr = lib.concatMapStringsSep " " (s: "\"${s}\"") (lib.concatMap (bindKeys prefix) row.keys);
-  in
-    lib.concatStrings [
-      (lib.optionalString (row.gap or false) "\n")
-      (
-        if row ? body
-        then "        bind ${keysStr} {\n${row.body}\n        }"
-        else "        bind ${keysStr} { ${row.kdl} }"
-      )
-    ];
+  layerBinds = lib.mapAttrs (n: map (r: bind (lib.concatMap (bindKeys layers.${n}.zellij) r.keys) r.actions)) bindRows;
 
-  cheatsheetBody = lib.concatStringsSep "\n" [
-    "          LaunchOrFocusPlugin \"zellij-forgot\" {"
-    "            \"LOAD_ZELLIJ_BINDINGS\" \"false\""
-    forgotKdl
-    "            floating true"
-    "            move_to_focused_tab true"
-    "          };"
-    "          SwitchToMode \"Normal\""
-  ];
+  normalBinds = map (r: bind ["Super ${r.key}"] [r.action normal]) normalRows;
 
-  bindsKdl = lib.mapAttrs (n: lib.concatMapStringsSep "\n" (renderBind layers.${n}.zellij)) bindRows;
-
-  renderNormal = r:
-    lib.concatStringsSep "\n" [
-      "        bind \"Super ${r.key}\" {            // ${r.comment}"
-      "          ${r.action}"
-      "          SwitchToMode \"Normal\";"
-      "        }"
-    ];
-  normalBindsKdl = lib.concatMapStringsSep "\n" renderNormal normalRows;
-
-  entryBindsKdl = lib.concatMapStringsSep "\n" (m:
-    lib.concatStringsSep "\n" [
-      "      shared_except \"${m}\" \"locked\" {"
-      "        bind \"${layers.hyper.zellij} ${modes.${m}.key}\" { SwitchToMode \"${lib.strings.toSentenceCase m}\"; }"
-      "      }"
-    ])
-  entryOrder;
+  entryBinds =
+    map (m: {
+      shared_except = {
+        _args = [m "locked"];
+        _children = [(bind ["${layers.hyper.zellij} ${modes.${m}.key}"] [{SwitchToMode = lib.strings.toSentenceCase m;}])];
+      };
+    })
+    entryOrder;
 
   ribbonHyperGroup =
     map (m: {
@@ -334,7 +315,7 @@
     ];
   ribbonSuperGroup =
     map (r: {
-      k = r.ribbon.key or (kdlEsc (builtins.head r.keys));
+      k = r.ribbon.key or (builtins.head r.keys);
       l = r.ribbon.label;
     }) (lib.sort (a: b: a.ribbon.rank < b.ribbon.rank)
       (builtins.filter (r: r ? ribbon) superRows));
@@ -350,10 +331,10 @@ in {
           inherit (l) from to;
         }) (layersByRank (a: b: a < b));
     zellij = {
-      inherit headerComment normalBindsKdl entryBindsKdl next;
+      inherit bind normal next normalBinds entryBinds;
       sheetKey = cheatsheetKey;
-      hyperBindsKdl = bindsKdl.hyper;
-      superBindsKdl = bindsKdl.super;
+      hyperBinds = layerBinds.hyper;
+      superBinds = layerBinds.super;
       prefix = lib.mapAttrs (_: l: l.zellij) layers;
       ribbon = {
         hyperGroup = ribbonHyperGroup;
