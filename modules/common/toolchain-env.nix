@@ -68,6 +68,7 @@
           OP_FORMAT = "json";
           OFFICECLI_SKIP_UPDATE = "1";
           OFFICECLI_NO_AUTO_INSTALL = "1";
+          OFFICECLI_RESIDENT_FLUSH = "each";
           CF_SEND_TELEMETRY = "false";
           NPM_CONFIG_CACHE = "${xdg.cacheHome}/npm";
           NPM_CONFIG_UPDATE_NOTIFIER = "false";
