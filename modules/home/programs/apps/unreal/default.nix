@@ -18,6 +18,7 @@ in {
         <Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">
           <BuildConfiguration>
             <bAllowUBAExecutor>false</bAllowUBAExecutor>
+            <bUseDSYMFiles>true</bUseDSYMFiles>
           </BuildConfiguration>
         </Configuration>
       '';
