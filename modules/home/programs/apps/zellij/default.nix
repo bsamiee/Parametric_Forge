@@ -120,7 +120,6 @@ in {
 
     home.activation.zellijPluginGrants = lib.hm.dag.entryAfter ["writeBoundary"] (let
       plugDir = "${config.xdg.configHome}/zellij/plugins";
-      permsFile = "${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij/permissions.kdl";
       grantBlocks = pkgs.writeText "zellij-plugin-grants.kdl" (lib.concatStrings (lib.mapAttrsToList (name: row: ''
           "${plugDir}/${name}.wasm" {
           ${lib.concatMapStrings (p: "    ${p}\n") row.permissions}}
@@ -131,20 +130,33 @@ in {
         !drop { print }
         /^}/ { drop = 0 }
       '';
+      grantsAwk = pkgs.writeText "zellij-grant-pairs.awk" ''
+        /^"/ { key = $0; sub(/ *\{ *$/, "", key); print key; next }
+        /^}/ { next }
+        NF { print key "\t" $1 }
+      '';
+      reconcile = pkgs.writeShellApplication {
+        name = "zellij-plugin-grants";
+        runtimeInputs = [pkgs.coreutils pkgs.diffutils pkgs.gawk];
+        text = ''
+          permsFile="${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij/permissions.kdl"
+          desired() {
+            if [[ -f $permsFile ]]; then
+              awk -v dir="${plugDir}/" -v q='"' -f ${pruneAwk} "$permsFile"
+            fi
+            cat ${grantBlocks}
+          }
+          grants() { awk -f ${grantsAwk} | sort -u; }
+          if [[ -f $permsFile ]] && cmp -s <(desired | grants) <(grants <"$permsFile"); then
+            exit 0
+          fi
+          mkdir -p "''${permsFile%/*}"
+          desired >"$permsFile.tmp"
+          mv "$permsFile.tmp" "$permsFile"
+        '';
+      };
     in ''
-      run ${pkgs.runtimeShell} -c ${lib.escapeShellArg ''
-        set -eu
-        permsFile="${permsFile}"
-        tmp="$permsFile.tmp"
-        ${pkgs.coreutils}/bin/mkdir -p "''${permsFile%/*}"
-        if [ -f "$permsFile" ]; then
-          ${pkgs.gawk}/bin/awk -v dir="${plugDir}/" -v q='"' -f ${pruneAwk} "$permsFile" >"$tmp"
-        else
-          : >"$tmp"
-        fi
-        ${pkgs.coreutils}/bin/cat ${grantBlocks} >>"$tmp"
-        if ${pkgs.diffutils}/bin/cmp -s "$tmp" "$permsFile"; then ${pkgs.coreutils}/bin/rm "$tmp"; else ${pkgs.coreutils}/bin/mv "$tmp" "$permsFile"; fi
-      ''}
+      run ${lib.getExe reconcile}
     '');
 
     # --- [PLUGIN_INSTALLATION]
