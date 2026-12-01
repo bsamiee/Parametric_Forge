@@ -42,7 +42,6 @@
     # --- [NOTES_READING]
     "calibre"
     "libreoffice"
-    "scrivener"
 
     # --- [QUICKLOOK_PLUGINS]
     "syntax-highlight"
