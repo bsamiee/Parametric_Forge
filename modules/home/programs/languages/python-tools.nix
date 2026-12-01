@@ -36,7 +36,7 @@
       VIRTUAL_ENV=${lib.escapeShellArg launcher.environment} exec ${lib.escapeShellArg launcher.entry} ${lib.escapeShellArgs launcher.args} "$@"
     '')
   launchers;
-  present = package: row:
+  present = row:
     lib.concatStringsSep " && " (map (path: "[[ -x ${lib.escapeShellArg path} ]]") (
       map (command: "${toolRoot}/bin/${command}") row.commands
       ++ lib.mapAttrsToList (name: _: launchers.${name}.entry) (row.launchers or {})
@@ -58,7 +58,7 @@ in {
               cause="''${error##*$'\n'}" && echo "uv-tools failed: ${requirement package row} | ''${cause#"''${cause%%[! ]*}"}" >&2
               exit 1
             fi
-            { ${present package row}; } || { echo "uv-tools failed: ${requirement package row} | entrypoint missing" >&2; exit 1; }
+            { ${present row}; } || { echo "uv-tools failed: ${requirement package row} | entrypoint missing" >&2; exit 1; }
           '')
           toolRows)}
         )
