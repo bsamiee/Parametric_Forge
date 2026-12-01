@@ -198,7 +198,17 @@ function M.apply(config)
     config.font = wezterm.font_with_fallback(rows.font.chain)
     config.font_size = rows.font.size
     config.line_height = rows.font.line_height
-    config.command_palette_font = config.font
+    config.window_frame = { font = config.font }
+
+    local main = wezterm.gui and wezterm.gui.screens().main
+    if main and main.max_fps then
+        config.max_fps = main.max_fps
+    end
+
+    config.mouse_bindings = {
+        { event = { Down = { streak = 1, button = "Left" } }, mods = "SUPER", mouse_reporting = true, action = act.Nop },
+        { event = { Up = { streak = 1, button = "Left" } }, mods = "SUPER", mouse_reporting = true, action = act.OpenLinkAtMouseCursor },
+    }
 
     config.default_prog = session_args(config.default_workspace)
 
@@ -207,18 +217,20 @@ function M.apply(config)
         M.palette[#M.palette + 1] = { brief = cmd.label, icon = rows.palette_icons.command, action = command_action(cmd) }
     end
     for _, pattern in ipairs(rows.quick_select) do
+        local action = select_action(pattern)
         M.palette[#M.palette + 1] = {
             brief = "quick select: " .. pattern.id,
             icon = rows.palette_icons.quick_select,
             action = act.QuickSelectArgs({
                 label = pattern.id,
                 patterns = { pattern.regex },
-                action = select_action(pattern),
+                action = action,
+                skip_action_on_paste = action and true or nil,
             }),
         }
     end
 
-    local quick_select = act.QuickSelectArgs({ skip_action_on_paste = true })
+    local quick_select = act.QuickSelect
     local launcher = {
         flags = "FUZZY|COMMANDS|KEY_ASSIGNMENTS|WORKSPACES",
         title = "deck launcher",

@@ -37,11 +37,11 @@
     }
     {
       id = "flake-ref";
-      regex = "(github|gitlab|sourcehut):[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(/[A-Za-z0-9._/-]+)?";
+      regex = "(?:github|gitlab|sourcehut):[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._/-]+)?";
     }
     {
       id = "file-span";
-      regex = "[A-Za-z0-9~._/-]+[.][a-z]+:[0-9]+(:[0-9]+)?";
+      regex = "[A-Za-z0-9~._/-]+[.][a-z]+:[0-9]+(?::[0-9]+)?";
       select = "edit";
     }
     {
@@ -50,7 +50,7 @@
     }
     {
       id = "open-target";
-      regex = "(https?|file)://[^\\s'\"<>]+|[A-Za-z0-9~._/-]+[.](png|jpe?g|gif|webp|pdf|svg|html|mp4|mov)";
+      regex = "(?:https?|file)://[^\\s'\"<>]+|[A-Za-z0-9~._/-]+[.](?:png|jpe?g|gif|webp|pdf|svg|html|mp4|mov)";
       select = "open";
     }
   ];
@@ -109,10 +109,10 @@
     macos_window_background_blur = 20;
     window_decorations = "RESIZE";
     window_padding = {
-      left = 10;
-      right = 10;
-      top = 5;
-      bottom = 10;
+      left = "5pt";
+      right = "5pt";
+      top = "2.5pt";
+      bottom = "5pt";
     };
     initial_cols = 150;
     initial_rows = 34;
@@ -125,6 +125,7 @@
     enable_kitty_keyboard = true;
     adjust_window_size_when_changing_font_size = false;
     window_close_confirmation = "NeverPrompt";
+    exit_behavior = "CloseOnCleanExit";
     use_cap_height_to_scale_fallback_fonts = true;
     text_min_contrast_ratio = 4.5;
     bidi_enabled = true;
@@ -143,8 +144,6 @@
     text_blink_rate = 400;
     text_blink_ease_in = "Constant";
     text_blink_ease_out = "Constant";
-    text_blink_rapid_ease_in = "Constant";
-    text_blink_rapid_ease_out = "Constant";
     unicode_version = 14;
 
     command_palette_bg_color = roles.surface.raised.hex;
@@ -156,7 +155,6 @@
     char_select_font_size = fontRow.size;
 
     front_end = "WebGpu";
-    max_fps = 120;
 
     default_workspace = defaultWorkspace;
     quick_select_patterns = map (r: r.regex) quickSelectRows;
@@ -192,9 +190,13 @@
     return ${lib.generators.toLua {} rows}
   '';
   weztermLua = pkgs.writeText "wezterm-entry.lua" ''
-    local config = ${lib.generators.toLua {} settings}
+    local config = require("wezterm").config_builder()
+    config:set_strict_mode(true)
+    for key, value in pairs(${lib.generators.toLua {} settings}) do
+      config[key] = value
+    end
     require("deck").apply(config)
-    require("events").apply(config)
+    require("events").apply()
     return config
   '';
   schemeToml = (pkgs.formats.toml {}).generate "${theme.name}.toml" {
