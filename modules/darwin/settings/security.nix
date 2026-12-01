@@ -13,6 +13,10 @@ in {
     if [ -d '/Applications/Adobe Illustrator (Beta)' ]; then
       printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<Features>' '<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>' '<Feature name="UXPPluginRuntimeGroupFor3P" enabled="1" configurableInRelease="1"/>' '</Features>' > '/Applications/Adobe Illustrator (Beta)/AIFeatures.cfg'
     fi
+    if [ -d '/Applications/Adobe After Effects (Beta)' ]; then
+      /bin/mkdir -p '/Library/Application Support/Adobe/After Effects (Beta)'
+      /usr/bin/touch '/Library/Application Support/Adobe/After Effects (Beta)/developer-mode'
+    fi
   '';
 
   # --- [UNIFIED_LOG_PRIVATE_DATA]
