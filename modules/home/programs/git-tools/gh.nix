@@ -3,7 +3,7 @@ _: {
     enable = true;
     settings = {
       git_protocol = "ssh";
-      pager = "delta";
+      pager = "cat";
       telemetry = "disabled";
       prompt = "disabled";
       spinner = "disabled";
