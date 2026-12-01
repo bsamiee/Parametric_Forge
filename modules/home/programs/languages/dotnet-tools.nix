@@ -29,21 +29,28 @@
   tools;
   install = package: tool: let
     prefix = lib.escapeShellArg tool.prefix;
+    present = lib.concatMapStringsSep " && " (command: "[[ -x ${prefix}/${command} ]]") tool.commands;
   in ''
-    [[ -x ${prefix}/${lib.head tool.commands} ]] || { run rm -rf ${prefix} && run ${lib.escapeShellArg dotnet} tool install ${package} --version ${tool.version} --tool-path ${prefix} --source ${tool.feed} >/dev/null; } || echo "dotnet-tools failed: ${tool.label} | dotnet tool install" >&2
+    { ${present}; } || { run rm -rf ${prefix} && run ${lib.escapeShellArg dotnet} tool install ${package} --version ${tool.version} --tool-path ${prefix} --source ${tool.feed} >/dev/null && ${present}; } || { echo "dotnet-tools failed: ${tool.label} | dotnet tool install" >&2; exit 1; }
   '';
 in {
   home.packages = lib.attrValues commands;
 
-  home.activation.dotnetTools = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    (
-      cd / && export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-      ${lib.concatStrings (lib.mapAttrsToList install tools)}
-      shopt -s nullglob
-      declare -A keep=(${lib.concatMapStrings (tool: "[${lib.escapeShellArg tool.prefix}]=1 ") (lib.attrValues tools)})
-      for dir in ${lib.escapeShellArg root}/*; do
-        [[ -n ''${keep[$dir]-} ]] || run rm -rf "$dir" || echo "dotnet-tools failed: $dir | remove" >&2
-      done
-    )
-  '';
+  home.activation = {
+    dotnetTools = lib.hm.dag.entryBetween ["linkGeneration"] ["writeBoundary"] ''
+      (
+        cd / && export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+        ${lib.concatStrings (lib.mapAttrsToList install tools)}
+      )
+    '';
+    dotnetToolsPrune = lib.hm.dag.entryAfter ["linkGeneration" "dotnetTools"] ''
+      (
+        shopt -s nullglob
+        declare -A keep=(${lib.concatMapStrings (tool: "[${lib.escapeShellArg tool.prefix}]=1 ") (lib.attrValues tools)})
+        for dir in ${lib.escapeShellArg root}/*; do
+          [[ -n ''${keep[$dir]-} ]] || run rm -rf "$dir" || echo "dotnet-tools failed: $dir | remove" >&2
+        done
+      )
+    '';
+  };
 }
