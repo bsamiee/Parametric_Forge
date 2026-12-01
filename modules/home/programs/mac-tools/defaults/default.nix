@@ -9,8 +9,10 @@
     "com.apple.controlcenter" = "/usr/bin/killall ControlCenter";
     pbs = "/System/Library/CoreServices/pbs -update";
   };
-  rendered = domain: lib.removePrefix "${config.home.homeDirectory}/" "${config.xdg.stateHome}/macos-defaults/${domain}.plist";
-  plist = lib.generators.toPlist {escape = true;};
+  managed = rows: lib.attrNames (lib.filterAttrs (_: v: v != null) rows);
+  values = domain:
+    lib.concatMapStrings (key: "/usr/bin/defaults read ${domain} ${lib.escapeShellArg key} 2>/dev/null || echo absent\n") (managed (config.targets.darwin.defaults.${domain} or {}))
+    + lib.concatMapStrings (key: "/usr/bin/defaults -currentHost read ${domain} ${lib.escapeShellArg key} 2>/dev/null || echo absent\n") (managed (config.targets.darwin.currentHostDefaults.${domain} or {}));
 in {
   imports = [
     ./input.nix
@@ -19,19 +21,23 @@ in {
   ];
 
   config = {
-    home.file = lib.mapAttrs' (domain: _:
-      lib.nameValuePair (rendered domain) {
-        text = plist (lib.filterAttrs (_: v: v != null) ((config.targets.darwin.defaults.${domain} or {}) // (config.targets.darwin.currentHostDefaults.${domain} or {})));
-      })
-    readers;
-
     home.activation = {
+      readDefaults = lib.hm.dag.entryBefore ["setDarwinDefaults"] (''
+          defaultsRead=$(mktemp -d)
+        ''
+        + lib.concatStrings (lib.mapAttrsToList (domain: _: ''
+            { ${values domain}true; } >"$defaultsRead/${domain}"
+          '')
+          readers));
       rereadDefaults = lib.hm.dag.entryAfter ["setDarwinDefaults"] (lib.concatStrings (lib.mapAttrsToList (domain: command: ''
-          if ! cmp -s "''${oldGenPath:-/dev/null}/home-files/${rendered domain}" "$newGenPath/home-files/${rendered domain}"; then
-            run ${command}
-          fi
-        '')
-        readers));
+            if ! { ${values domain}true; } | cmp -s "$defaultsRead/${domain}" -; then
+              run ${command}
+            fi
+          '')
+          readers)
+        + ''
+          rm -rf "$defaultsRead"
+        '');
 
       # --- [SCREEN_CAPTURE_HINTS]
       screenCaptureHints = lib.hm.dag.entryAfter ["writeBoundary"] ''
