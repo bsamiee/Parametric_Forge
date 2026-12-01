@@ -283,7 +283,7 @@ src.prefix = "v"
 fetch.tarball = "https://github.com/lexiforest/curl-impersonate/releases/download/v$ver/curl-impersonate-v$ver.arm64-macos.tar.gz"
 
 [gam-aarch64-darwin]
-src.cmd = "gh api repos/GAM-team/GAM/releases --jq '[.[] | select(.draft or .prerelease | not)][0] | . as $r | [.assets[].name | select(test(\"-macos[0-9.]+-arm64\\\\.tar\\\\.xz$\"))] | max_by(capture(\"-macos(?<os>[0-9.]+)-\").os | split(\".\") | map(tonumber)) | $r.tag_name + \"/\" + .'"
+src.cmd = "gh api repos/GAM-team/GAM/releases --jq '[.[] | select(.draft | not)][0] | . as $r | [.assets[].name | select(test(\"-macos[0-9.]+-arm64\\\\.tar\\\\.xz$\"))] | max_by(capture(\"-macos(?<os>[0-9.]+)-\").os | split(\".\") | map(tonumber)) | $r.tag_name + \"/\" + .'"
 fetch.tarball = "https://github.com/GAM-team/GAM/releases/download/$ver"
 
 [google-cloud-sdk-aarch64-darwin]

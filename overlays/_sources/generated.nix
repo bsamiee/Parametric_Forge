@@ -399,10 +399,10 @@
   };
   gam-aarch64-darwin = {
     pname = "gam-aarch64-darwin";
-    version = "v7.53.01/gam-7.53.01-macos27.0-arm64.tar.xz";
+    version = "20261129.194927/gam-7.53.01-macos27.0-arm64.tar.xz";
     src = fetchTarball {
-      url = "https://github.com/GAM-team/GAM/releases/download/v7.53.01/gam-7.53.01-macos27.0-arm64.tar.xz";
-      sha256 = "sha256-q+R56gDjCynw7blKdxUcs/76WefZJpXCqvVxA4ZmSyM=";
+      url = "https://github.com/GAM-team/GAM/releases/download/20261129.194927/gam-7.53.01-macos27.0-arm64.tar.xz";
+      sha256 = "sha256-RUV11osYmTFkRJrrC1uG7AE2wXK3gyQLABOJMAZRif8=";
     };
   };
   gemini-api-aarch64-darwin = {

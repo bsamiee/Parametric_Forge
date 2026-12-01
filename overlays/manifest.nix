@@ -21,7 +21,6 @@ let
   v = builtins.mapAttrs (_: pin: builtins.head (builtins.match "v([^/]+)/.*" generatedPins.${pin}.version)) {
     openstudio = "openstudio-aarch64-darwin";
     energyplus = "energyplus-aarch64-darwin";
-    gam = "gam-aarch64-darwin";
   };
 in {
   packages = {
@@ -441,7 +440,7 @@ in {
     };
 
     gam-current = {
-      version = v.gam;
+      version = builtins.head (builtins.match "[^/]+/gam-([^/]+)-macos[0-9.]+-arm64[.]tar[.]xz" generatedPins.gam-aarch64-darwin.version);
       assets.aarch64-darwin = pinAsset "gam-aarch64-darwin";
       license = "asl20";
       description = "Google Workspace administration command-line client";

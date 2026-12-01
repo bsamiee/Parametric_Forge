@@ -707,11 +707,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-q+R56gDjCynw7blKdxUcs/76WefZJpXCqvVxA4ZmSyM=",
+            "sha256": "sha256-RUV11osYmTFkRJrrC1uG7AE2wXK3gyQLABOJMAZRif8=",
             "type": "tarball",
-            "url": "https://github.com/GAM-team/GAM/releases/download/v7.53.01/gam-7.53.01-macos27.0-arm64.tar.xz"
+            "url": "https://github.com/GAM-team/GAM/releases/download/20261129.194927/gam-7.53.01-macos27.0-arm64.tar.xz"
         },
-        "version": "v7.53.01/gam-7.53.01-macos27.0-arm64.tar.xz"
+        "version": "20261129.194927/gam-7.53.01-macos27.0-arm64.tar.xz"
     },
     "gemini-api-aarch64-darwin": {
         "cargoLock": null,
