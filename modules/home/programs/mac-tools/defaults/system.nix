@@ -140,7 +140,7 @@ in {
       if ! /usr/bin/pgrep -qx AdobeAcrobat; then
         acrobat=$(mktemp)
         /usr/bin/defaults export ${applications.acrobat.id} "$acrobat"
-        keys="EnableDebugger ConsoleOpen ConsoleInput EnableMenuItems"
+        keys="EnableDebugger ConsoleInput EnableMenuItems"
         if /usr/bin/plutil -type DC "$acrobat" >/dev/null 2>&1 \
           && ! /usr/bin/plutil -extract DC.JSPrefs json -o - "$acrobat" 2>/dev/null | ${lib.getExe pkgs.jq} -e --arg keys "$keys" '[.[$keys | splits(" ")]] | all(. == [0, true])' >/dev/null; then
           /usr/bin/plutil -type DC.JSPrefs "$acrobat" >/dev/null 2>&1 || /usr/bin/plutil -insert DC.JSPrefs -dictionary "$acrobat"
