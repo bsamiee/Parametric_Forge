@@ -3,12 +3,13 @@
   pkgs,
   ...
 }: let
-  czkawkaCli = pkgs.czkawka.overrideAttrs {
+  czkawkaCli = pkgs.czkawka.overrideAttrs (old: {
     cargoBuildFlags = ["--package" "czkawka_cli"];
     buildInputs = [];
     postInstall = "";
     postFixup = "";
-  };
+    meta = old.meta // {mainProgram = "czkawka_cli";};
+  });
   videoSheets = pkgs.writeShellApplication {
     name = "video-sheets";
     runtimeInputs = [pkgs.ffmpeg-full pkgs.gawk pkgs.imagemagickBig];
