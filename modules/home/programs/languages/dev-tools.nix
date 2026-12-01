@@ -19,6 +19,11 @@
     dive
     regclient.regctl
 
+    # --- [PROTOCOLS]
+    grpcurl
+    websocat
+    wireshark-cli-current
+
     # --- [PROFILES_AND_TRACES]
     perfetto
     samply

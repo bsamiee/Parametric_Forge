@@ -1009,6 +1009,14 @@
       sha256 = "sha256-FAlGoCPE/Y9nB16GSNAYjAN6ddvgQMk6siiUFRzAx2I=";
     };
   };
+  wireshark = {
+    pname = "wireshark";
+    version = "5.0.0rc2";
+    src = fetchurl {
+      url = "https://www.wireshark.org/download/src/all-versions/wireshark-5.0.0rc2.tar.xz";
+      sha256 = "sha256-o20g/dML5L3/nmw5fX9mmUui+A2Yo1+8/0Adjl91Z1k=";
+    };
+  };
   youseedee = {
     pname = "youseedee";
     version = "0.7.0";

@@ -255,6 +255,11 @@ src.prerelease = true
 src.prefix = "v"
 fetch.tarball = "https://github.com/assimp/assimp/archive/refs/tags/v$ver.tar.gz"
 
+[wireshark]
+src.webpage = "https://www.wireshark.org/download/src/"
+src.regex = "wireshark-([0-9]+\\.[0-9]+\\.[0-9]+(?:rc[0-9]+)?)\\.tar\\.xz"
+fetch.url = "https://www.wireshark.org/download/src/all-versions/wireshark-$ver.tar.xz"
+
 [exiftool]
 src.github_tag = "exiftool/exiftool"
 src.include_regex = "^[0-9]+\\.[0-9]+$"

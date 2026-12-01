@@ -139,6 +139,11 @@ in {
       inherit (generatedPins.assimp) version;
     };
     zsh-you-should-use-current = {sourcePackage = "zsh-you-should-use";};
+    wireshark-cli-current = {
+      sourcePackage = "wireshark-cli";
+      asset = pinAsset "wireshark";
+      inherit (generatedPins.wireshark) version;
+    };
     exiftool-current = {
       asset = pinAsset "exiftool";
       inherit (generatedPins.exiftool) version;
