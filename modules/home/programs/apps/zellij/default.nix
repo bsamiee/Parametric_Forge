@@ -3,10 +3,9 @@
   lib,
   pkgs,
   host,
-  statusbarData,
   ...
 }: let
-  statusbar = pkgs.pkgsCross.wasm32-wasip1.callPackage ./statusbar/package.nix {data = statusbarData;};
+  statusbar = pkgs.pkgsCross.wasm32-wasip1.callPackage ./statusbar/package.nix {};
   plugins =
     lib.mapAttrs (_: row: row // {source = pkgs.fetchurl {inherit (row) url hash;};})
     (import ../../../../../overlays/manifest.nix).extensions.zellij-plugins.rows

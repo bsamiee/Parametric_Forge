@@ -1,59 +1,27 @@
-mod view;
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
 use anstyle::{Effects, Style};
+use serde::{
+    Deserialize, Deserializer,
+    de::{self, IntoDeserializer},
+};
+use strum::IntoEnumIterator;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use zellij_tile::prelude::{actions::Action, *};
 
 use crate::view::{Count, Hit, Line, bold, compose, ink, on, underline_if, with};
 
-mod data {
-    use zellij_tile::prelude::InputMode;
+// --- [TYPES] ---------------------------------------------------------------------------
 
-    pub struct Palette {
-        pub surface: u32,
-        pub fg: u32,
-        pub muted: u32,
-        pub subtle: u32,
-        pub selected: u32,
-        pub inverse: u32,
-        pub focus: u32,
-        pub session: u32,
-        pub run: u32,
-        pub idle: u32,
-        pub need: u32,
-        pub fail: u32,
-    }
-
-    pub struct Layer {
-        pub mark: &'static str,
-        pub color: u32,
-        pub name: &'static str,
-    }
-
-    pub struct Group {
-        pub layer: Option<&'static Layer>,
-        pub joined: bool,
-        pub hints: &'static [(&'static str, &'static str, bool)],
-    }
-
-    pub struct Ribbon {
-        pub chip: &'static str,
-        pub fill: u32,
-        pub label: u32,
-        pub note: &'static str,
-        pub groups: &'static [Group],
-        pub done: bool,
-    }
-
-    include!(env!("STATUSBAR_DATA"));
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Role {
+    Top,
+    Bottom,
 }
-
-use data::{HYPER, NEXT_CHORD, NEXT_KEY, NEXT_MODES, PALETTE as P, SUPER, ribbon};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -65,10 +33,123 @@ const COUNTS: [Count; 4] = [Count::Failed, Count::Working, Count::Idle, Count::C
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
-    Top,
-    Bottom,
+// --- [DATA]
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Palette {
+    surface: u32,
+    fg: u32,
+    muted: u32,
+    subtle: u32,
+    selected: u32,
+    inverse: u32,
+    focus: u32,
+    session: u32,
+    run: u32,
+    idle: u32,
+    need: u32,
+    fail: u32,
+}
+
+impl Palette {
+    const fn face(self, count: Count) -> Face {
+        match count {
+            Count::Failed => Face {
+                glyph: "x",
+                word: "failed",
+                tone: self.fail,
+            },
+            Count::Working => Face {
+                glyph: "●",
+                word: "working",
+                tone: self.run,
+            },
+            Count::Idle => Face {
+                glyph: "○",
+                word: "idle",
+                tone: self.idle,
+            },
+            Count::Command => Face {
+                glyph: "›",
+                word: "command",
+                tone: self.subtle,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layer {
+    mark: String,
+    color: u32,
+    name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Hint {
+    key: String,
+    word: String,
+    keep: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Group {
+    layer: Option<Layer>,
+    joined: bool,
+    hints: Vec<Hint>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ribbon {
+    chip: String,
+    fill: u32,
+    label: u32,
+    note: Option<String>,
+    groups: Vec<Group>,
+    done: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Next {
+    #[serde(deserialize_with = "key")]
+    key: KeyWithModifier,
+    #[serde(deserialize_with = "key")]
+    chord: KeyWithModifier,
+    modes: Vec<InputMode>,
+    layer: Layer,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Data {
+    palette: Palette,
+    legend: Vec<Layer>,
+    next: Next,
+    ribbons: BTreeMap<InputMode, Ribbon>,
+}
+
+impl Data {
+    fn decode(configuration: &BTreeMap<String, String>) -> Result<Self, DataError> {
+        let text = configuration.get("data").ok_or(DataError::Missing)?;
+        let data: Self = serde_json::from_str(text)?;
+        let missing = InputMode::iter().find(|mode| !data.ribbons.contains_key(mode));
+        missing.map_or(Ok(data), |mode| Err(DataError::Ribbon(mode)))
+    }
+}
+
+// --- [STATE]
+
+#[derive(Debug, Clone, Copy)]
+struct Face {
+    glyph: &'static str,
+    word: &'static str,
+    tone: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,103 +173,7 @@ struct Census {
     focused: Vec<u32>,
 }
 
-#[derive(Debug, Default)]
-struct Client {
-    mode: InputMode,
-    session: String,
-    tabs: Vec<TabInfo>,
-    hover: Option<(Hit, Instant)>,
-    cursors: BTreeMap<Hit, usize>,
-    bound: bool,
-}
-
-#[derive(Default)]
-struct State {
-    slots: BTreeMap<SlotId, Role>,
-    clients: BTreeMap<ClientId, Client>,
-    census: Census,
-    asks: Vec<u32>,
-    focus: BTreeMap<ClientId, u32>,
-    lit: BTreeSet<u32>,
-    reconciled: bool,
-    granted: bool,
-    drawn: BTreeMap<(SlotId, ClientId), Line>,
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fn face(count: Count) -> (&'static str, &'static str, u32) {
-    match count {
-        Count::Failed => ("x", "failed", P.fail),
-        Count::Working => ("●", "working", P.run),
-        Count::Idle => ("○", "idle", P.idle),
-        Count::Command => ("›", "command", P.subtle),
-    }
-}
-
-fn classify(pane: &PaneInfo) -> Option<Class> {
-    let attention = &pane.attention;
-    let agent = pane.nested_session_name.is_none()
-        && pane.program_status.iter().any(|record| record.is_root());
-    match (attention.is_muted(), attention.status, attention.source) {
-        (true, ..) => None,
-        (_, AttentionStatus::NeedsYou, source) => {
-            Some(Class::Ask(match (source, attention.detail.kind) {
-                (_, Some(BlockedKind::Question)) => "question",
-                (_, Some(BlockedKind::Permission)) => "permission",
-                (_, Some(BlockedKind::Auth)) => "login",
-                (Some(AttentionSource::Bell), None) => "bell",
-                (Some(AttentionSource::Notification), None) => "notice",
-                (Some(AttentionSource::Watch), None) => "watch",
-                _ => "input",
-            }))
-        }
-        (_, AttentionStatus::Failed, _) => Some(Class::Tally(Count::Failed)),
-        (_, AttentionStatus::Working, Some(AttentionSource::ProgramStatus)) if agent => {
-            Some(Class::Tally(Count::Working))
-        }
-        (
-            _,
-            AttentionStatus::Working,
-            Some(
-                AttentionSource::ShellCommand
-                | AttentionSource::ForegroundProcess
-                | AttentionSource::CommandPane,
-            ),
-        ) => Some(Class::Tally(Count::Command)),
-        (_, AttentionStatus::Idle, _) if agent => Some(Class::Tally(Count::Idle)),
-        _ => None,
-    }
-}
-
-fn shorten(text: &str, cols: usize) -> String {
-    if text.width() <= cols {
-        return text.to_owned();
-    }
-    let kept: String = text
-        .chars()
-        .scan(0, |used, glyph| {
-            *used += glyph.width().unwrap_or(0);
-            (*used < cols).then_some(glyph)
-        })
-        .collect();
-    format!("{kept}…")
-}
-
-fn label(pane: &PaneInfo) -> String {
-    let state = &pane.command_state;
-    let command = state
-        .running
-        .as_ref()
-        .and_then(|running| running.command.as_ref())
-        .or_else(|| state.last.as_ref().and_then(|last| last.command.as_ref()));
-    shorten(
-        command.map_or(pane.title.as_str(), |command| command.text.as_str()),
-        LABEL_COLS,
-    )
-}
-
-impl Census {
+impl From<&PaneManifest> for Census {
     fn from(manifest: &PaneManifest) -> Self {
         let terminals = manifest.panes.iter().flat_map(|(tab, panes)| {
             panes
@@ -218,7 +203,9 @@ impl Census {
             terminals: terminals.map(|(_, pane)| pane.id).collect(),
         }
     }
+}
 
+impl Census {
     fn of(&self, count: Count) -> impl Iterator<Item = &Row> {
         self.rows
             .iter()
@@ -226,7 +213,70 @@ impl Census {
     }
 }
 
-impl State {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Hover {
+    hit: Hit,
+    until: Instant,
+}
+
+#[derive(Debug, Default)]
+struct Client {
+    mode: InputMode,
+    session: String,
+    tabs: Vec<TabInfo>,
+    hover: Option<Hover>,
+    cursors: BTreeMap<Hit, usize>,
+}
+
+impl Client {
+    fn hovering(&self) -> Option<Hit> {
+        self.hover.map(|hover| hover.hit)
+    }
+}
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+enum DataError {
+    #[error("statusbar configuration holds no data")]
+    Missing,
+    #[error(transparent)]
+    Decode(#[from] serde_json::Error),
+    #[error("statusbar data holds no ribbon for {0:?}")]
+    Ribbon(InputMode),
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+struct Bar {
+    data: Data,
+    slots: BTreeMap<SlotId, Role>,
+    clients: BTreeMap<ClientId, Client>,
+    census: Census,
+    asks: Vec<u32>,
+    focus: BTreeMap<ClientId, u32>,
+    lit: Option<BTreeSet<u32>>,
+    bound: Option<BTreeSet<ClientId>>,
+    drawn: BTreeMap<(SlotId, ClientId), Line>,
+}
+
+impl Bar {
+    // --- [STATE]
+
+    fn new(data: Data) -> Self {
+        Self {
+            data,
+            slots: BTreeMap::new(),
+            clients: BTreeMap::new(),
+            census: Census::default(),
+            asks: Vec::new(),
+            focus: BTreeMap::new(),
+            lit: None,
+            bound: None,
+            drawn: BTreeMap::new(),
+        }
+    }
+
     fn ask(&self, id: u32) -> Option<(&Row, &'static str)> {
         self.census
             .rows
@@ -243,13 +293,13 @@ impl State {
         let (expired, pending) = self.clients.values_mut().fold(
             (false, None::<Duration>),
             |(expired, pending), client| match client.hover {
-                Some((_, until)) if until <= now => {
+                Some(hover) if hover.until <= now => {
                     client.hover = None;
                     (true, pending)
                 }
-                Some((_, until)) => (
+                Some(hover) => (
                     expired,
-                    Some(pending.map_or(until - now, |held| held.min(until - now))),
+                    Some(pending.map_or(hover.until - now, |held| held.min(hover.until - now))),
                 ),
                 None => (expired, pending),
             },
@@ -266,7 +316,7 @@ impl State {
 
     fn panes(&mut self, manifest: &PaneManifest) -> bool {
         let census = Census::from(manifest);
-        if census == self.census && self.reconciled {
+        if census == self.census && self.lit.is_some() {
             return false;
         }
         self.census = census;
@@ -294,33 +344,31 @@ impl State {
             .copied()
             .filter(|id| !self.focus.values().any(|focused| focused == id))
             .collect();
-        let stale: Vec<u32> = if self.reconciled {
-            self.lit.difference(&want).copied().collect()
-        } else {
-            self.census
+        let stale: Vec<u32> = match &self.lit {
+            Some(lit) => (lit - &want).into_iter().collect(),
+            None => self
+                .census
                 .terminals
                 .iter()
                 .filter(|id| !want.contains(id))
                 .copied()
-                .collect()
+                .collect(),
         };
-        let fresh: Vec<u32> = want.difference(&self.lit).copied().collect();
+        let fresh: Vec<u32> = self.lit.as_ref().map_or_else(
+            || want.iter().copied().collect(),
+            |lit| (&want - lit).into_iter().collect(),
+        );
         if !fresh.is_empty() || !stale.is_empty() {
             highlight_and_unhighlight_panes(
                 fresh.into_iter().map(PaneId::Terminal).collect(),
                 stale.into_iter().map(PaneId::Terminal).collect(),
             );
         }
-        self.lit = want;
-        self.reconciled = true;
+        self.lit = Some(want);
     }
 
     fn bind(&self) {
-        let parse = |text: &str| {
-            text.parse::<KeyWithModifier>().unwrap_or_else(|error| {
-                panic!("generated chord {text:?} is no Zellij key: {error}")
-            })
-        };
+        let next = &self.data.next;
         let pipe = Action::KeybindPipe {
             name: Some("next".to_owned()),
             payload: None,
@@ -335,13 +383,13 @@ impl State {
             cwd: None,
             pane_title: None,
         };
-        let (chord, key) = (parse(NEXT_CHORD), parse(NEXT_KEY));
-        let rebinds = NEXT_MODES
+        let rebinds = next
+            .modes
             .iter()
-            .map(|mode| (*mode, chord.clone(), vec![pipe.clone()]))
+            .map(|mode| (*mode, next.chord.clone(), vec![pipe.clone()]))
             .chain([(
                 InputMode::Session,
-                key,
+                next.key.clone(),
                 vec![
                     pipe.clone(),
                     Action::SwitchToMode {
@@ -353,14 +401,13 @@ impl State {
         rebind_keys(Vec::new(), rebinds, false);
     }
 
-    fn hovering(client: &Client) -> Option<Hit> {
-        client.hover.map(|(hit, _)| hit)
-    }
+    // --- [RENDER]
 
     fn readout(&self, client: &Client, hit: Hit) -> Line {
+        let p = self.data.palette;
         let mut line = Line::default();
         let at = |line: &mut Line, tab: usize| {
-            line.push(bold(ink(P.fg)), format_args!(" tab {}", tab + 1));
+            line.push(bold(ink(p.fg)), format_args!(" tab {}", tab + 1));
         };
         match hit {
             Hit::Notice => self
@@ -370,32 +417,32 @@ impl State {
                 .enumerate()
                 .for_each(|(index, (row, kind))| {
                     line.gap(if index == 0 { 0 } else { 3 })
-                        .push(bold(ink(P.need)), kind)
-                        .push(ink(P.subtle), " ·");
+                        .push(bold(ink(p.need)), kind)
+                        .push(ink(p.subtle), " ·");
                     at(&mut line, row.tab);
                 }),
             Hit::Count(count) => {
-                let (_, word, tone) = face(count);
-                line.push(bold(ink(tone)), word);
+                let face = p.face(count);
+                line.push(bold(ink(face.tone)), face.word);
                 let rows: Vec<&Row> = self.census.of(count).collect();
                 if rows.is_empty() {
-                    line.push(ink(P.subtle), " · none");
+                    line.push(ink(p.subtle), " · none");
                 }
                 rows.iter().for_each(|row| {
-                    line.push(ink(P.subtle), " ·");
+                    line.push(ink(p.subtle), " ·");
                     if matches!(count, Count::Failed | Count::Command) {
-                        line.push(ink(P.subtle), format_args!(" {}", row.label));
+                        line.push(ink(p.subtle), format_args!(" {}", row.label));
                     }
                     at(&mut line, row.tab);
                 });
             }
             Hit::Tab(position) => {
-                line.push(bold(ink(P.fg)), format_args!("tab {}", position + 1));
+                line.push(bold(ink(p.fg)), format_args!("tab {}", position + 1));
                 if let Some(tab) = client.tabs.get(position).filter(|tab| {
                     !tab.name.is_empty() && tab.name != format!("Tab #{}", tab.tab_id + 1)
                 }) {
                     line.push(
-                        ink(P.subtle),
+                        ink(p.subtle),
                         format_args!(" · {}", shorten(&tab.name, LABEL_COLS)),
                     );
                 }
@@ -405,20 +452,20 @@ impl State {
                     .filter(|row| row.tab == position)
                     .for_each(|row| match row.class {
                         Class::Ask(kind) => {
-                            line.push(ink(P.subtle), " · ")
-                                .push(bold(ink(P.need)), kind);
+                            line.push(ink(p.subtle), " · ")
+                                .push(bold(ink(p.need)), kind);
                         }
                         Class::Tally(Count::Failed) => {
-                            line.push(ink(P.subtle), " · ")
-                                .push(bold(ink(P.fail)), "failed");
+                            line.push(ink(p.subtle), " · ")
+                                .push(bold(ink(p.fail)), "failed");
                         }
                         Class::Tally(_) => {}
                     });
             }
             Hit::Session => {
-                line.push(bold(ink(P.fg)), format_args!("session {}", client.session))
+                line.push(bold(ink(p.fg)), format_args!("session {}", client.session))
                     .push(
-                        ink(P.subtle),
+                        ink(p.subtle),
                         format_args!(
                             " · {} tabs · {} panes",
                             client.tabs.len(),
@@ -431,11 +478,12 @@ impl State {
     }
 
     fn top(&self, client: &Client, cols: usize) -> Line {
-        let hovered = |hit: Hit| Self::hovering(client) == Some(hit);
-        let fill = on(ink(P.inverse), P.focus);
+        let p = self.data.palette;
+        let hovered = |hit: Hit| client.hovering() == Some(hit);
+        let fill = on(ink(p.inverse), p.focus);
         let tabs = |fold: bool| {
             let mut line = Line::default();
-            line.push(ink(P.focus), '▐').push(bold(fill), " TAB");
+            line.push(ink(p.focus), '▐').push(bold(fill), " TAB");
             let mut folded = false;
             client.tabs.iter().for_each(|tab| {
                 let mark = match (tab.attention.counts.needs_you, tab.attention.counts.failed) {
@@ -445,7 +493,7 @@ impl State {
                 };
                 if fold && !tab.active && mark.is_none() {
                     if !folded {
-                        line.push(on(ink(P.selected), P.focus), " …");
+                        line.push(on(ink(p.selected), p.focus), " …");
                     }
                     folded = true;
                     return;
@@ -474,21 +522,21 @@ impl State {
                         }
                         (false, None) => {
                             line.push(
-                                look(on(ink(P.selected), P.focus)),
+                                look(on(ink(p.selected), p.focus)),
                                 format_args!(" {number} "),
                             );
                         }
                     }
                 });
             });
-            line.push(fill, ' ').push(ink(P.focus), '▌');
+            line.push(fill, ' ').push(ink(p.focus), '▌');
             line
         };
         let notice = |word: bool| {
             let mut line = Line::default();
             if let Some((_, kind)) = self.asks.first().and_then(|id| self.ask(*id)) {
                 line.hit(Hit::Notice, |line| {
-                    let style = underline_if(bold(ink(P.need)), hovered(Hit::Notice));
+                    let style = underline_if(bold(ink(p.need)), hovered(Hit::Notice));
                     line.push(with(style, Effects::BLINK), '!');
                     if word {
                         line.push(style, format_args!(" {kind}"));
@@ -500,20 +548,20 @@ impl State {
         let counts = |short: bool| {
             let mut line = Line::default();
             COUNTS.into_iter().for_each(|count| {
-                let (glyph, _, tone) = face(count);
+                let face = p.face(count);
                 let n = self.census.of(count).count();
                 if n == 0 {
                     return;
                 }
                 line.hit(Hit::Count(count), |line| {
-                    let style = underline_if(ink(tone), hovered(Hit::Count(count)));
+                    let style = underline_if(ink(face.tone), hovered(Hit::Count(count)));
                     let style = if matches!(count, Count::Failed | Count::Command) {
                         bold(style)
                     } else {
                         style
                     };
-                    line.push(style, glyph)
-                        .push(ink(tone), format_args!(" {n}"));
+                    line.push(style, face.glyph)
+                        .push(ink(face.tone), format_args!(" {n}"));
                 });
                 line.gap(2);
             });
@@ -524,13 +572,13 @@ impl State {
                 &client.session.to_uppercase(),
                 if short { 3 } else { SESSION_COLS },
             );
-            line.push(ink(P.session), '▐').hit(Hit::Session, |line| {
+            line.push(ink(p.session), '▐').hit(Hit::Session, |line| {
                 line.push(
-                    underline_if(bold(on(ink(P.inverse), P.session)), hovered(Hit::Session)),
+                    underline_if(bold(on(ink(p.inverse), p.session)), hovered(Hit::Session)),
                     format_args!(" {name} "),
                 );
             });
-            line.push(ink(P.session), '▌');
+            line.push(ink(p.session), '▌');
             line
         };
         let anchor = (cols / 2).saturating_sub(NOTICE_LEAD);
@@ -556,7 +604,9 @@ impl State {
     }
 
     fn bottom(&self, client: &Client, cols: usize) -> Line {
-        let current = ribbon(client.mode);
+        let p = self.data.palette;
+        let next = &self.data.next;
+        let current = &self.data.ribbons[&client.mode];
         let normal = client.mode == InputMode::Normal;
         let inner = cols.saturating_sub(2);
         let left = |labels: bool| {
@@ -567,8 +617,8 @@ impl State {
             )
             .push(ink(current.fill), '▌')
             .gap(2);
-            if !current.note.is_empty() {
-                line.push(ink(P.muted), current.note).gap(4);
+            if let Some(note) = &current.note {
+                line.push(ink(p.muted), note).gap(4);
             }
             current
                 .groups
@@ -576,50 +626,47 @@ impl State {
                 .enumerate()
                 .for_each(|(index, group)| {
                     line.gap(if index == 0 { 0 } else { 4 });
-                    if let Some(layer) = group.layer {
-                        line.push(bold(ink(layer.color)), layer.mark)
+                    if let Some(layer) = &group.layer {
+                        line.push(bold(ink(layer.color)), &layer.mark)
                             .gap(if group.joined { 0 } else { 2 });
                     }
-                    group
-                        .hints
-                        .iter()
-                        .enumerate()
-                        .for_each(|(at, (key, word, keep))| {
-                            line.gap(if at == 0 { 0 } else { 2 })
-                                .push(bold(ink(P.fg)), key);
-                            if labels || *keep {
-                                line.push(ink(P.muted), format_args!(" {word}"));
-                            }
-                        });
+                    group.hints.iter().enumerate().for_each(|(at, hint)| {
+                        line.gap(if at == 0 { 0 } else { 2 })
+                            .push(bold(ink(p.fg)), &hint.key);
+                        if labels || hint.keep {
+                            line.push(ink(p.muted), format_args!(" {}", hint.word));
+                        }
+                    });
                 });
             line
         };
         let right = |left_width: usize, legend: bool, word: bool| {
             let mut line = Line::default();
             if current.done {
-                line.push(bold(ink(P.fg)), '⏎').push(ink(P.muted), " done");
+                line.push(bold(ink(p.fg)), '⏎').push(ink(p.muted), " done");
             }
             if normal && !self.asks.is_empty() {
-                line.push(bold(ink(HYPER.color)), HYPER.mark)
-                    .push(bold(ink(P.need)), format_args!(" {NEXT_KEY}"));
+                line.push(bold(ink(next.layer.color)), &next.layer.mark)
+                    .push(bold(ink(p.need)), format_args!(" {}", next.key));
                 if word {
-                    line.push(ink(P.muted), " next");
+                    line.push(ink(p.muted), " next");
                 }
                 line.gap(4);
             }
-            match Self::hovering(client).filter(|_| normal && legend) {
+            match client.hovering().filter(|_| normal && legend) {
                 Some(hit) => {
                     let room = inner.saturating_sub(left_width + line.width() + 2);
                     line.append(&self.readout(client, hit).clip(room));
                 }
                 None if legend && (normal || client.mode == InputMode::Locked) => {
-                    [&HYPER, &SUPER]
-                        .into_iter()
+                    self.data
+                        .legend
+                        .iter()
                         .enumerate()
                         .for_each(|(index, layer)| {
-                            line.push(ink(P.muted), if index == 0 { "" } else { " · " })
-                                .push(bold(ink(layer.color)), layer.mark)
-                                .push(ink(P.muted), format_args!(" {}", layer.name));
+                            line.push(ink(p.muted), if index == 0 { "" } else { " · " })
+                                .push(bold(ink(layer.color)), &layer.mark)
+                                .push(ink(p.muted), format_args!(" {}", layer.name));
                         });
                 }
                 None => {}
@@ -641,13 +688,15 @@ impl State {
             .or_else(|| compose(&left(false), &Line::default(), &Line::default(), inner, 0))
             .unwrap_or_else(|| left(false))
             .clip(inner)
-            .ground(P.surface);
+            .ground(p.surface);
         let mut line = Line::default();
         line.push(ink(current.fill), '▐')
             .append(&band)
-            .push(ink(P.surface), '▌');
+            .push(ink(p.surface), '▌');
         line
     }
+
+    // --- [INPUT]
 
     fn click(&mut self, client_id: ClientId, hit: Hit) {
         let targets: Vec<u32> = match hit {
@@ -705,8 +754,11 @@ impl State {
             Mouse::Hover(_, column) => {
                 let hover = at(*column).filter(|_| self.slots.get(&slot) == Some(&Role::Top));
                 let client = self.clients.entry(client_id).or_default();
-                let (changed, resting) = (Self::hovering(client) != hover, client.hover.is_none());
-                client.hover = hover.map(|hit| (hit, Instant::now() + HOVER));
+                let (changed, resting) = (client.hovering() != hover, client.hover.is_none());
+                client.hover = hover.map(|hit| Hover {
+                    hit,
+                    until: Instant::now() + HOVER,
+                });
                 if resting && hover.is_some() {
                     set_timeout(HOVER.as_secs_f64());
                 }
@@ -715,37 +767,17 @@ impl State {
             _ => false,
         }
     }
-}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-register_shared_plugin!(State);
-
-impl ZellijSharedPlugin for State {
-    fn load(&mut self, _configuration: BTreeMap<String, String>) {
-        request_permission(&[
-            PermissionType::ReadApplicationState,
-            PermissionType::ChangeApplicationState,
-            PermissionType::RunActionsAsUser,
-            PermissionType::ReadPaneContents,
-            PermissionType::Reconfigure,
-        ]);
-        subscribe(&[
-            EventType::ModeUpdate,
-            EventType::TabUpdate,
-            EventType::PaneUpdate,
-            EventType::ListClients,
-            EventType::Mouse,
-            EventType::Timer,
-            EventType::PermissionRequestResult,
-        ]);
-    }
+    // --- [EVENTS]
 
     fn slot_added(&mut self, slot: Slot) {
-        let role = match slot.configuration.get("role").map(String::as_str) {
-            Some("bottom") => Role::Bottom,
-            _ => Role::Top,
-        };
+        let role = slot
+            .configuration
+            .get("role")
+            .map_or("", String::as_str)
+            .into_deserializer();
+        let role = Role::deserialize(role)
+            .unwrap_or_else(|error: de::value::Error| panic!("statusbar slot role: {error}"));
         if slot.kind == SlotKind::Pane {
             set_selectable(false);
         }
@@ -759,6 +791,9 @@ impl ZellijSharedPlugin for State {
 
     fn client_disconnected(&mut self, client_id: ClientId) {
         self.clients.remove(&client_id);
+        if let Some(bound) = &mut self.bound {
+            bound.remove(&client_id);
+        }
         self.drawn.retain(|(_, client), _| *client != client_id);
     }
 
@@ -769,7 +804,7 @@ impl ZellijSharedPlugin for State {
         );
         match event {
             Event::PermissionRequestResult(PermissionStatus::Granted) => {
-                self.granted = true;
+                self.bound = Some(BTreeSet::new());
                 self.bind();
                 RenderResponse::Nothing
             }
@@ -783,12 +818,11 @@ impl ZellijSharedPlugin for State {
                     client.session = session;
                     changed | moved
                 });
-                let unbound = context
-                    .client_id
-                    .and_then(|client_id| self.clients.get_mut(&client_id))
-                    .filter(|client| !client.bound);
-                if let (true, Some(client)) = (self.granted, unbound) {
-                    client.bound = true;
+                let unbound = match (&mut self.bound, context.client_id) {
+                    (Some(bound), Some(client_id)) => bound.insert(client_id),
+                    (Some(_) | None, _) => false,
+                };
+                if unbound {
                     self.bind();
                 }
                 if changed {
@@ -854,16 +888,156 @@ impl ZellijSharedPlugin for State {
         RenderResponse::Nothing
     }
 
-    fn render(&mut self, _rows: usize, cols: usize, slot_id: SlotId, client_id: ClientId) {
+    fn render(&mut self, cols: usize, slot_id: SlotId, client_id: ClientId) {
         self.clients.entry(client_id).or_default();
         let Some(client) = self.clients.get(&client_id) else {
             return;
         };
         let line = match self.slots.get(&slot_id) {
             Some(Role::Bottom) => self.bottom(client, cols),
-            _ => self.top(client, cols),
+            Some(Role::Top) | None => self.top(client, cols),
         };
         print!("{}", line.ansi());
         self.drawn.insert((slot_id, client_id), line);
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn key<'de, D: Deserializer<'de>>(deserializer: D) -> Result<KeyWithModifier, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    text.parse()
+        .map_err(|error| de::Error::custom(format!("{text:?} is no Zellij key: {error}")))
+}
+
+fn classify(pane: &PaneInfo) -> Option<Class> {
+    let attention = &pane.attention;
+    let agent = pane.nested_session_name.is_none()
+        && pane.program_status.iter().any(|record| record.is_root());
+    match (attention.is_muted(), attention.status, attention.source) {
+        (true, ..) => None,
+        (_, AttentionStatus::NeedsYou, source) => {
+            Some(Class::Ask(match (source, attention.detail.kind) {
+                (_, Some(BlockedKind::Question)) => "question",
+                (_, Some(BlockedKind::Permission)) => "permission",
+                (_, Some(BlockedKind::Auth)) => "login",
+                (Some(AttentionSource::Bell), None) => "bell",
+                (Some(AttentionSource::Notification), None) => "notice",
+                (Some(AttentionSource::Watch), None) => "watch",
+                _ => "input",
+            }))
+        }
+        (_, AttentionStatus::Failed, _) => Some(Class::Tally(Count::Failed)),
+        (_, AttentionStatus::Working, Some(AttentionSource::ProgramStatus)) if agent => {
+            Some(Class::Tally(Count::Working))
+        }
+        (
+            _,
+            AttentionStatus::Working,
+            Some(
+                AttentionSource::ShellCommand
+                | AttentionSource::ForegroundProcess
+                | AttentionSource::CommandPane,
+            ),
+        ) => Some(Class::Tally(Count::Command)),
+        (_, AttentionStatus::Idle, _) if agent => Some(Class::Tally(Count::Idle)),
+        _ => None,
+    }
+}
+
+fn shorten(text: &str, cols: usize) -> String {
+    if text.width() <= cols {
+        return text.to_owned();
+    }
+    let kept: String = text
+        .chars()
+        .scan(0, |used, glyph| {
+            *used += glyph.width().unwrap_or(0);
+            (*used < cols).then_some(glyph)
+        })
+        .collect();
+    format!("{kept}…")
+}
+
+fn label(pane: &PaneInfo) -> String {
+    let state = &pane.command_state;
+    let command = state
+        .running
+        .as_ref()
+        .and_then(|running| running.command.as_ref())
+        .or_else(|| state.last.as_ref().and_then(|last| last.command.as_ref()));
+    shorten(
+        command.map_or(pane.title.as_str(), |command| command.text.as_str()),
+        LABEL_COLS,
+    )
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+mod view;
+
+#[derive(Default)]
+struct State(Option<Bar>);
+
+register_shared_plugin!(State);
+
+impl ZellijSharedPlugin for State {
+    fn load(&mut self, configuration: BTreeMap<String, String>) {
+        let data = Data::decode(&configuration).unwrap_or_else(|error| panic!("{error}"));
+        request_permission(&[
+            PermissionType::ReadApplicationState,
+            PermissionType::ChangeApplicationState,
+            PermissionType::RunActionsAsUser,
+            PermissionType::ReadPaneContents,
+            PermissionType::Reconfigure,
+        ]);
+        subscribe(&[
+            EventType::ModeUpdate,
+            EventType::TabUpdate,
+            EventType::PaneUpdate,
+            EventType::ListClients,
+            EventType::Mouse,
+            EventType::Timer,
+            EventType::PermissionRequestResult,
+        ]);
+        self.0 = Some(Bar::new(data));
+    }
+
+    fn slot_added(&mut self, slot: Slot) {
+        if let Some(bar) = &mut self.0 {
+            bar.slot_added(slot);
+        }
+    }
+
+    fn slot_removed(&mut self, slot_id: SlotId) {
+        if let Some(bar) = &mut self.0 {
+            bar.slot_removed(slot_id);
+        }
+    }
+
+    fn client_disconnected(&mut self, client_id: ClientId) {
+        if let Some(bar) = &mut self.0 {
+            bar.client_disconnected(client_id);
+        }
+    }
+
+    fn update(&mut self, event: Event, context: EventContext) -> RenderResponse {
+        self.0
+            .as_mut()
+            .map(|bar| bar.update(event, context))
+            .unwrap_or_default()
+    }
+
+    fn pipe(&mut self, message: PipeMessage, context: EventContext) -> RenderResponse {
+        self.0
+            .as_mut()
+            .map(|bar| bar.pipe(message, context))
+            .unwrap_or_default()
+    }
+
+    fn render(&mut self, _rows: usize, cols: usize, slot_id: SlotId, client_id: ClientId) {
+        if let Some(bar) = &mut self.0 {
+            bar.render(cols, slot_id, client_id);
+        }
     }
 }

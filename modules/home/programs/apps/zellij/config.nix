@@ -1,6 +1,5 @@
 {
   lib,
-  pkgs,
   theme,
   chords,
   host,
@@ -58,7 +57,7 @@
   modeTable = {
     locked = {
       chip = "LOCKED";
-      tail = "none";
+      done = false;
       rows = [(bindH ["${pH} ${modes.locked.exitKey}"] [normal] ["${layers.hyper.chip}${modes.locked.exitKey}" "unlock" 10])];
     };
     tab = {
@@ -194,7 +193,7 @@
     entersearch = {
       chip = "FIND";
       note = "type query";
-      tail = "none";
+      done = false;
       rows = [
         (bindH ["Ctrl c" "Esc"] [{SwitchToMode = "Scroll";}] ["esc" "back" 20])
         (bindH ["Enter"] [{SwitchToMode = "Search";}] ["⏎" "search" 10])
@@ -203,7 +202,7 @@
     renametab = {
       chip = "RENAME TAB";
       note = "type name";
-      tail = "none";
+      done = false;
       rows = [
         (bind ["Ctrl c"] [normal])
         (bindH ["Esc"] [{UndoRenameTab = {};} {SwitchToMode = "Tab";}] ["esc" "undo" 20])
@@ -213,7 +212,7 @@
     renamepane = {
       chip = "RENAME PANE";
       note = "type name";
-      tail = "none";
+      done = false;
       rows = [
         (bind ["Ctrl c"] [normal])
         (bindH ["Esc"] [{UndoRenamePane = {};} {SwitchToMode = "Pane";}] ["esc" "undo" 20])
@@ -222,7 +221,7 @@
     };
     prompt = {
       chip = "PROMPT";
-      tail = "none";
+      done = false;
       rows = [];
     };
     tmux = {
@@ -281,114 +280,97 @@
   };
 
   # --- [STATUSBAR_DATA]
-  rsStr = builtins.toJSON;
-  rsHex = color: "0x${lib.removePrefix "#" color.hex}";
-  variants = {
-    normal = "Normal";
-    locked = "Locked";
-    resize = "Resize";
-    pane = "Pane";
-    tab = "Tab";
-    scroll = "Scroll";
-    entersearch = "EnterSearch";
-    search = "Search";
-    renametab = "RenameTab";
-    renamepane = "RenamePane";
-    renamesession = "RenameSession";
-    session = "Session";
-    move = "Move";
-    prompt = "Prompt";
-    tmux = "Tmux";
+  hex = color: lib.fromHexString (lib.removePrefix "#" color.hex);
+  barLayer = n: color: {
+    mark = layers.${n}.chip;
+    color = hex color;
+    name = lib.toLower layers.${n}.name;
   };
-  barLayers = {
-    hyper = roles.accent.secondary;
-    super = roles.accent.structural;
+  hyper = barLayer "hyper" roles.accent.secondary;
+  super = barLayer "super" roles.accent.structural;
+  hint = h: {
+    key = h.k;
+    word = h.l;
+    keep = h.k == chords.zellij.sheetKey;
   };
-  layerRs = n: "pub const ${lib.toUpper n}: Layer = Layer { mark: ${rsStr layers.${n}.chip}, color: ${rsHex barLayers.${n}}, name: ${rsStr (lib.toLower layers.${n}.name)} };";
-  hintRs = h: "(${rsStr h.k}, ${rsStr h.l}, ${lib.boolToString (h.k == chords.zellij.sheetKey)})";
-  groupRs = g: "Group { layer: ${g.layer or "None"}, joined: ${lib.boolToString (g.joined or false)}, hints: &[${lib.concatMapStringsSep ", " hintRs g.hints}] }";
+  group = layer: joined: hints: {
+    inherit layer joined;
+    hints = map hint hints;
+  };
   groupsOf = name: m:
     if name == "normal"
     then [
-      {
-        layer = "Some(&HYPER)";
-        hints = chords.zellij.ribbon.hyperGroup;
-      }
-      {
-        layer = "Some(&SUPER)";
-        hints = chords.zellij.ribbon.superGroup;
-      }
+      (group hyper false chords.zellij.ribbon.hyperGroup)
+      (group super false chords.zellij.ribbon.superGroup)
     ]
     else if name == "locked"
     then [
-      {
-        layer = "Some(&HYPER)";
-        joined = true;
-        hints = [
-          {
-            k = modes.locked.exitKey;
-            l = "unlock";
-          }
-        ];
-      }
+      (group hyper true [
+        {
+          k = modes.locked.exitKey;
+          l = "unlock";
+        }
+      ])
     ]
     else [
-      {
-        hints = map (x: {
-          k = x.hint.k or (builtins.head x.keys);
-          inherit (x.hint) l;
-        }) (lib.sort (a: b: a.hint.rank < b.hint.rank) (lib.filter (x: x ? hint) (m.rows or [])));
-      }
+      (group null false (map (x: {
+        k = x.hint.k or (builtins.head x.keys);
+        inherit (x.hint) l;
+      }) (lib.sort (a: b: a.hint.rank < b.hint.rank) (lib.filter (x: x ? hint) (m.rows or [])))))
     ];
-  ribbonRs = name: m: let
+  ribbon = name: m: let
     fill = roles.mode.${name};
-    label =
+  in {
+    inherit (m) chip;
+    fill = hex fill;
+    label = hex (
       if fill.hex == roles.surface.selected.hex
       then roles.text.primary
-      else roles.text.inverse;
-  in "        InputMode::${variants.${name}} => Ribbon { chip: ${rsStr m.chip}, fill: ${rsHex fill}, label: ${rsHex label}, note: ${rsStr (m.note or "")}, groups: &[${lib.concatMapStringsSep ", " groupRs (groupsOf name m)}], done: ${lib.boolToString ((m.tail or "done") == "done")} },";
+      else roles.text.inverse
+    );
+    note = m.note or null;
+    groups = groupsOf name m;
+    done = m.done or true;
+  };
   ribbonModes =
     modeTable
     // {
       normal = {
         chip = "NORMAL";
-        tail = "none";
+        done = false;
       };
       renamesession = {
         chip = "RENAME SESSION";
         note = "type name";
-        tail = "none";
+        done = false;
       };
     };
-  statusbarData = pkgs.writeText "statusbar-data.rs" ''
-    pub const PALETTE: Palette = Palette {
-        surface: ${rsHex roles.surface.surface},
-        fg: ${rsHex roles.text.primary},
-        muted: ${rsHex roles.text.muted},
-        subtle: ${rsHex roles.text.subtle},
-        selected: ${rsHex roles.surface.selected},
-        inverse: ${rsHex roles.text.inverse},
-        focus: ${rsHex roles.accent.primary},
-        session: ${rsHex roles.accent.secondary},
-        run: ${rsHex roles.inbox.working},
-        idle: ${rsHex roles.state.info},
-        need: ${rsHex roles.inbox.needs_you},
-        fail: ${rsHex roles.inbox.failed},
+  statusbarData = builtins.toJSON {
+    palette = lib.mapAttrs (_: hex) {
+      surface = roles.surface.surface;
+      fg = roles.text.primary;
+      muted = roles.text.muted;
+      subtle = roles.text.subtle;
+      selected = roles.surface.selected;
+      inverse = roles.text.inverse;
+      focus = roles.accent.primary;
+      session = roles.accent.secondary;
+      run = roles.inbox.working;
+      idle = roles.state.info;
+      need = roles.inbox.needs_you;
+      fail = roles.inbox.failed;
     };
-    ${layerRs "hyper"}
-    ${layerRs "super"}
-    pub const NEXT_KEY: &str = ${rsStr chords.zellij.next.key};
-    pub const NEXT_CHORD: &str = ${rsStr "${pH} ${chords.zellij.next.key}"};
-    pub const NEXT_MODES: &[InputMode] = &[${lib.concatMapStringsSep ", " (v: "InputMode::${v}") (lib.attrValues (removeAttrs variants ["locked"]))}];
-    pub const fn ribbon(mode: InputMode) -> Ribbon {
-        match mode {
-    ${lib.concatStringsSep "\n" (lib.mapAttrsToList ribbonRs ribbonModes)}
-        }
-    }
-  '';
+    legend = [hyper super];
+    next = {
+      inherit (chords.zellij.next) key;
+      chord = "${pH} ${chords.zellij.next.key}";
+      modes = lib.remove "locked" (lib.attrNames ribbonModes);
+      layer = hyper;
+    };
+    ribbons = lib.mapAttrs ribbon ribbonModes;
+  };
 in {
   imports = [../chords.nix];
-  _module.args.statusbarData = statusbarData;
 
   programs.zellij.settings = {
     theme = "dracula";
@@ -421,10 +403,12 @@ in {
       statusbar-top = {
         _props.location = "file:~/.config/zellij/plugins/statusbar.wasm";
         role = "top";
+        data = statusbarData;
       };
       statusbar-bottom = {
         _props.location = "file:~/.config/zellij/plugins/statusbar.wasm";
         role = "bottom";
+        data = statusbarData;
       };
     };
     inherit keybinds;

@@ -1,7 +1,4 @@
-use std::{
-    fmt::{self, Write},
-    ops::Range,
-};
+use std::{fmt, ops::Range};
 
 use anstyle::{Color, Effects, Reset, RgbColor, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -35,17 +32,12 @@ pub struct Line {
 
 impl Line {
     pub fn push(&mut self, style: Style, text: impl fmt::Display) -> &mut Self {
-        let start = self.runs.last().is_none_or(|(last, _)| *last != style);
-        if start {
-            self.runs.push((style, String::new()));
-        }
-        if let Some((_, run)) = self.runs.last_mut() {
-            let before = run.len();
-            let _ = write!(run, "{text}");
-            self.width += run[before..].width();
-        }
-        if self.runs.last().is_some_and(|(_, run)| run.is_empty()) {
-            self.runs.pop();
+        let text = text.to_string();
+        self.width += text.width();
+        match self.runs.last_mut() {
+            Some((last, run)) if *last == style => run.push_str(&text),
+            _ if text.is_empty() => {}
+            Some(_) | None => self.runs.push((style, text)),
         }
         self
     }

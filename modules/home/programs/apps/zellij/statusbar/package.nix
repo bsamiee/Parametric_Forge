@@ -2,7 +2,6 @@
   lib,
   lld,
   rustPlatform,
-  data,
 }: let
   manifest = lib.importTOML ./Cargo.toml;
 in
@@ -15,10 +14,7 @@ in
     };
     cargoLock.lockFile = ./Cargo.lock;
     nativeBuildInputs = [lld];
-    env = {
-      RUSTFLAGS = "-C linker=wasm-ld";
-      STATUSBAR_DATA = "${data}";
-    };
+    env.RUSTFLAGS = "-C linker=wasm-ld";
     preBuild = ''
       export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$NIX_BUILD_TOP=/build"
     '';
