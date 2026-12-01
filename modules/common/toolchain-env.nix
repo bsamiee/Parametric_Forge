@@ -32,9 +32,6 @@
       TYPE = _: "sftp";
       SSH = remote: "ssh ${remote}";
       KNOWN_HOSTS_FILE = _: "none";
-      SHELL_TYPE = _: "unix";
-      MD5SUM_COMMAND = _: "md5sum";
-      SHA1SUM_COMMAND = _: "sha1sum";
     };
     envByClass = {
       all =
@@ -83,6 +80,9 @@
           RCLONE_CACHE_DIR = "${xdg.cacheHome}/rclone";
           RCLONE_USE_JSON_LOG = "true";
           RCLONE_ONEDRIVE_DELTA = "true";
+          RCLONE_SFTP_SHELL_TYPE = "unix";
+          RCLONE_SFTP_MD5SUM_COMMAND = "md5sum";
+          RCLONE_SFTP_SHA1SUM_COMMAND = "sha1sum";
           RCLONE_CONFIG_B2_TYPE = "b2";
           RCLONE_CONFIG_R2_TYPE = "s3";
           RCLONE_CONFIG_R2_PROVIDER = "Cloudflare";
