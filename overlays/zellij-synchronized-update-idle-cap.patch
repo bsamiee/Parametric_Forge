@@ -1,5 +1,5 @@
 diff --git a/zellij-server/src/panes/grid.rs b/zellij-server/src/panes/grid.rs
-index cddad330..eb3b9581 100644
+index cddad33..7a4b81f 100644
 --- a/zellij-server/src/panes/grid.rs
 +++ b/zellij-server/src/panes/grid.rs
 @@ -985,6 +985,7 @@ pub struct Grid {
@@ -10,22 +10,17 @@ index cddad330..eb3b9581 100644
      pub cursor_key_mode: bool, // DECCKM - when set, cursor keys should send ANSI direction codes (eg. "OD") instead of the arrow keys (eg. "[D")
      pub bracketed_paste_mode: bool, // when set, paste instructions to the terminal should be escaped with a special sequence
      pub erasure_mode: bool,         // ERM
-@@ -1158,7 +1159,13 @@ impl CompiledHighlight {
+@@ -1158,7 +1159,8 @@ impl CompiledHighlight {
  
  const CLICK_TIME_THRESHOLD: u128 = 400; // Doherty Threshold
  
 -const SYNCHRONIZED_UPDATE_CAP: std::time::Duration = std::time::Duration::from_millis(150);
-+// A synchronized update is released once the program has sent nothing into it for
-+// SYNCHRONIZED_UPDATE_IDLE_CAP, so a frame that is still arriving is never cut, or once it
-+// has been open for SYNCHRONIZED_UPDATE_CAP, so a program that died mid-update while the
-+// pane keeps receiving bytes (a shell prompt, typed input) cannot freeze it. The screen
-+// schedules a render at the earlier of the two, so a pane that receives nothing more repaints.
 +const SYNCHRONIZED_UPDATE_IDLE_CAP: std::time::Duration = std::time::Duration::from_secs(1);
 +const SYNCHRONIZED_UPDATE_CAP: std::time::Duration = std::time::Duration::from_secs(2);
  
  #[derive(Clone, Debug, Default)]
  struct Click {
-@@ -1430,6 +1437,7 @@ impl Grid {
+@@ -1430,6 +1432,7 @@ impl Grid {
              osc8_hyperlinks,
              lock_renders: false,
              render_lock_opened_at: None,
@@ -33,7 +28,7 @@ index cddad330..eb3b9581 100644
              supports_kitty_keyboard_protocol: false,
              explicitly_disable_kitty_keyboard_protocol,
              click: Click::default(),
-@@ -4994,16 +5002,27 @@ impl Grid {
+@@ -4994,16 +4997,27 @@ impl Grid {
          }
      }
      pub fn lock_renders(&mut self) {
@@ -64,7 +59,7 @@ index cddad330..eb3b9581 100644
      fn render_lock_outlived_its_cap(&self) -> bool {
          self.synchronized_render_deadline()
 diff --git a/zellij-server/src/panes/terminal_pane.rs b/zellij-server/src/panes/terminal_pane.rs
-index 6a77ec83..b1ec4788 100644
+index 6a77ec8..b1ec478 100644
 --- a/zellij-server/src/panes/terminal_pane.rs
 +++ b/zellij-server/src/panes/terminal_pane.rs
 @@ -234,6 +234,7 @@ impl Pane for TerminalPane {
@@ -76,7 +71,7 @@ index 6a77ec83..b1ec4788 100644
              let mut joined = Vec::with_capacity(bytes.len() + 1);
              joined.push(0x1b);
 diff --git a/zellij-server/src/panes/unit/grid_tests.rs b/zellij-server/src/panes/unit/grid_tests.rs
-index b7dd0433..fa9732d8 100644
+index b7dd043..fa9732d 100644
 --- a/zellij-server/src/panes/unit/grid_tests.rs
 +++ b/zellij-server/src/panes/unit/grid_tests.rs
 @@ -6493,7 +6493,40 @@ fn a_synchronized_update_holds_renders_back_until_the_program_closes_it() {

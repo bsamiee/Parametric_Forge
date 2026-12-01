@@ -13,6 +13,8 @@ pub enum Count {
     Command,
 }
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Hit {
     Tab(usize),
@@ -20,8 +22,6 @@ pub enum Hit {
     Count(Count),
     Session,
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Line {

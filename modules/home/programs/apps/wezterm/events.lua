@@ -2,14 +2,8 @@ local wezterm = require("wezterm")
 local deck = require("deck")
 local rows = require("rows")
 
-local M = {}
+-- --- [OPERATIONS] ----------------------------------------------------------------------
 
--- Zellij attention → Notification Center while no WezTerm window is focused.
--- Workspace names are Zellij session names; `seen` asks never ping.
--- Every GUI window shows the active workspace, so its first window polls alone.
--- Ping and landing state sits in wezterm.GLOBAL (string keys), so a config reload keeps it.
--- An OSC 777 sender (detail.title beside detail.body) heads its banner in place of `notice`.
-local polling = false
 local logged = {}
 
 local function report(message)
@@ -93,6 +87,11 @@ local function ping(window)
     wezterm.GLOBAL.attention_landing = landed
 end
 
+-- --- [COMPOSITION] ---------------------------------------------------------------------
+
+local M = {}
+local polling = false
+
 local handlers = {
     ["gui-startup"] = function(cmd)
         local _, _, window = wezterm.mux.spawn_window(cmd or {})
@@ -110,7 +109,6 @@ local handlers = {
     end,
 
     ["update-status"] = function(window)
-        -- set_*_status is what re-arms the status_update_interval timer.
         window:set_right_status("")
         if polling then
             return
@@ -139,5 +137,7 @@ function M.apply()
         wezterm.on(name, handler)
     end
 end
+
+-- --- [EXPORTS] -------------------------------------------------------------------------
 
 return M

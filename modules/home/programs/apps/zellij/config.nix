@@ -12,7 +12,7 @@
   inherit (chords) modes layers;
   inherit (chords.zellij) aliases next normal;
 
-  # --- [MODE_INTERIOR_ROW_TABLE]
+  # --- [MODE_TABLE]
   bind = keys: actions: {inherit keys actions;};
   hintOf = h:
     if builtins.length h == 3

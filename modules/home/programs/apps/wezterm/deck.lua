@@ -2,9 +2,7 @@ local wezterm = require("wezterm")
 local act = wezterm.action
 local rows = require("rows")
 
-local M = {}
-
-M.palette = {}
+-- --- [OPERATIONS] ----------------------------------------------------------------------
 
 local function workspace_row(name)
     for _, w in ipairs(rows.workspaces) do
@@ -14,7 +12,7 @@ local function workspace_row(name)
     end
 end
 
-function M.session_args(name)
+local function session_args(name)
     local w = workspace_row(name)
     local launch = [[unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*'; cd -- "$1" && shift && exec "$@"]]
     return {
@@ -138,7 +136,7 @@ local function workspace_choices()
 end
 
 local function switch_workspace(window, pane, name)
-    local spawn = { args = M.session_args(name), cwd = wezterm.home_dir }
+    local spawn = { args = session_args(name), cwd = wezterm.home_dir }
     window:perform_action(act.SwitchToWorkspace({ name = name, spawn = spawn }), pane)
 end
 
@@ -163,7 +161,7 @@ local function key_actions(launcher, quick_select)
         ["paste"] = act.PasteFrom("Clipboard"),
         ["spawn-window"] = wezterm.action_callback(function(window, _)
             local ws = window:active_workspace()
-            wezterm.mux.spawn_window({ workspace = ws, cwd = wezterm.home_dir, args = M.session_args(ws) })
+            wezterm.mux.spawn_window({ workspace = ws, cwd = wezterm.home_dir, args = session_args(ws) })
         end),
         ["quit"] = act.QuitApplication,
         ["hide-app"] = act.HideApplication,
@@ -192,13 +190,17 @@ local function key_actions(launcher, quick_select)
     }
 end
 
+-- --- [COMPOSITION] ---------------------------------------------------------------------
+
+local M = { palette = {} }
+
 function M.apply(config)
     config.font = wezterm.font_with_fallback(rows.font.chain)
     config.font_size = rows.font.size
     config.line_height = rows.font.line_height
     config.command_palette_font = config.font
 
-    config.default_prog = M.session_args(config.default_workspace)
+    config.default_prog = session_args(config.default_workspace)
 
     M.palette = {}
     for _, cmd in ipairs(rows.commands) do
@@ -235,5 +237,7 @@ function M.apply(config)
         end
     end
 end
+
+-- --- [EXPORTS] -------------------------------------------------------------------------
 
 return M

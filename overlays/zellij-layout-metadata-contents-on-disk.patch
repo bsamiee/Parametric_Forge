@@ -1,5 +1,5 @@
 diff --git a/zellij-server/src/screen.rs b/zellij-server/src/screen.rs
-index 68cf37de..c8a4c6f3 100644
+index 68cf37d..33608bb 100644
 --- a/zellij-server/src/screen.rs
 +++ b/zellij-server/src/screen.rs
 @@ -7763,7 +7763,7 @@ impl Screen {
@@ -11,13 +11,7 @@ index 68cf37de..c8a4c6f3 100644
          self.bus
              .senders
              .send_to_plugin(PluginInstruction::LogLayoutToHd(session_layout_metadata))
-@@ -10206,10 +10206,13 @@ impl Screen {
-         }
-         Ok(())
-     }
-+    // Pane contents are serialized only for a layout written to disk; a dumped layout and a
-+    // client list drop them.
-     fn get_layout_metadata(
+@@ -10210,6 +10210,7 @@ impl Screen {
          &self,
          default_shell: Option<PathBuf>,
          tab_index: Option<usize>,
@@ -25,7 +19,7 @@ index 68cf37de..c8a4c6f3 100644
      ) -> SessionLayoutMetadata {
          let mut session_layout_metadata = SessionLayoutMetadata::new(self.default_layout.clone());
          if let Some(default_shell) = default_shell {
-@@ -10294,7 +10297,7 @@ impl Screen {
+@@ -10294,7 +10295,7 @@ impl Screen {
                          p.invoked_with().clone(),
                          p.custom_title(),
                          !focused_clients.is_empty(),
@@ -34,7 +28,7 @@ index 68cf37de..c8a4c6f3 100644
                              p.serialize(self.scrollback_lines_to_serialize)
                          } else {
                              None
-@@ -10341,7 +10344,7 @@ impl Screen {
+@@ -10341,7 +10342,7 @@ impl Screen {
                          p.invoked_with().clone(),
                          p.custom_title(),
                          !focused_clients.is_empty(),
@@ -43,7 +37,7 @@ index 68cf37de..c8a4c6f3 100644
                              p.serialize(self.scrollback_lines_to_serialize)
                          } else {
                              None
-@@ -12097,7 +12100,7 @@ pub(crate) fn screen_thread_main(
+@@ -12097,7 +12098,7 @@ pub(crate) fn screen_thread_main(
              },
              ScreenInstruction::DumpLayout(default_shell, client_id, completion_tx) => {
                  let err_context = || format!("Failed to dump layout");
@@ -52,7 +46,7 @@ index 68cf37de..c8a4c6f3 100644
                  screen
                      .bus
                      .senders
-@@ -12110,7 +12113,7 @@ pub(crate) fn screen_thread_main(
+@@ -12110,7 +12111,7 @@ pub(crate) fn screen_thread_main(
              },
              ScreenInstruction::ListClientsMetadata(default_shell, client_id, completion_tx) => {
                  let err_context = || format!("Failed to dump layout");
@@ -61,7 +55,7 @@ index 68cf37de..c8a4c6f3 100644
                  screen
                      .bus
                      .senders
-@@ -12158,7 +12161,7 @@ pub(crate) fn screen_thread_main(
+@@ -12158,7 +12159,7 @@ pub(crate) fn screen_thread_main(
              } => {
                  let err_context = || format!("Failed to dump layout");
                  let session_layout_metadata =
@@ -70,7 +64,7 @@ index 68cf37de..c8a4c6f3 100644
                  screen
                      .bus
                      .senders
-@@ -12209,7 +12212,7 @@ pub(crate) fn screen_thread_main(
+@@ -12209,7 +12210,7 @@ pub(crate) fn screen_thread_main(
              ScreenInstruction::ListClientsToPlugin(plugin_id, client_id) => {
                  let err_context = || format!("Failed to dump layout");
                  let session_layout_metadata =
@@ -79,7 +73,7 @@ index 68cf37de..c8a4c6f3 100644
                  screen
                      .bus
                      .senders
-@@ -14809,7 +14812,7 @@ pub(crate) fn screen_thread_main(
+@@ -14809,7 +14810,7 @@ pub(crate) fn screen_thread_main(
                  };
  
                  let session_layout_metadata = if screen.session_serialization {
@@ -89,7 +83,7 @@ index 68cf37de..c8a4c6f3 100644
                      // Create empty metadata if serialization is disabled
                      SessionLayoutMetadata::new(screen.default_layout.clone())
 diff --git a/zellij-server/src/unit/screen_tests.rs b/zellij-server/src/unit/screen_tests.rs
-index f1fa476b..5a745cee 100644
+index f1fa476..5a745ce 100644
 --- a/zellij-server/src/unit/screen_tests.rs
 +++ b/zellij-server/src/unit/screen_tests.rs
 @@ -17926,7 +17926,7 @@ fn stack_orientation_toggles_survive_session_serialization() {

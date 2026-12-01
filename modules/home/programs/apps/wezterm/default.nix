@@ -29,7 +29,7 @@
   ];
   defaultWorkspace = "main";
 
-  # --- [ACTION_BUS_ROWS_QUICK_SELECT_PATTERNS_HYPERLINK_RULES]
+  # --- [QUICK_SELECT_ROWS]
   quickSelectRows = [
     {
       id = "nix-store-path";
@@ -54,7 +54,7 @@
       select = "open";
     }
   ];
-  # --- [FLOATING_UTILITY_DECK_ROWS]
+  # --- [FLOAT_ROWS]
   floatRows = {
     utility = {
       width = 120;
@@ -100,7 +100,7 @@
     }
   ];
 
-  # --- [PURE_DATA_SETTINGS_RENDERED_VIA_LIB_GENERATORS_TOLUA]
+  # --- [SETTINGS]
   settings = {
     color_scheme = theme.name;
     check_for_updates = false;
@@ -164,7 +164,7 @@
     mux_enable_ssh_agent = false;
   };
 
-  # --- [GENERATED_LUA_DATA_ENTRY_POINT]
+  # --- [LUA_FILES]
   rows = {
     paths = {
       zsh = host.user.shell;
