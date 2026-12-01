@@ -117,36 +117,20 @@ final: prev: let
       else {dontUnpack = true;}
     );
 
-  binaryInstall = {
-    binaries,
-    reportsVersion ? true,
-  }: row:
-    {
-      dontUnpack = true;
-      installPhase = ''
-        runHook preInstall
-        ${lib.concatMapStrings (binary: ''
-            install -Dm755 "$src/${binary}" "$out/bin/${binary}"
-          '')
-          binaries}
-        runHook postInstall
-      '';
-      doInstallCheck = true;
-    }
-    // (
-      if reportsVersion
-      then {
-        nativeInstallCheckInputs = [prev.versionCheckHook];
-        versionCheckProgram = "${placeholder "out"}/bin/${row.mainProgram}";
-      }
-      else {
-        installCheckPhase = ''
-          runHook preInstallCheck
-          "$out/bin/${row.mainProgram}" --version
-          runHook postInstallCheck
-        '';
-      }
-    );
+  binaryInstall = {binaries}: row: {
+    dontUnpack = true;
+    installPhase = ''
+      runHook preInstall
+      ${lib.concatMapStrings (binary: ''
+          install -Dm755 "$src/${binary}" "$out/bin/${binary}"
+        '')
+        binaries}
+      runHook postInstall
+    '';
+    doInstallCheck = true;
+    nativeInstallCheckInputs = [prev.versionCheckHook];
+    versionCheckProgram = "${placeholder "out"}/bin/${row.mainProgram}";
+  };
 
   recipes = {
     hostinger = cliRelease {
@@ -397,10 +381,6 @@ final: prev: let
       '';
     };
     vl-convert = binaryInstall {binaries = ["vl-convert"];};
-    fontspector = binaryInstall {
-      binaries = ["fontspector"];
-      reportsVersion = false;
-    };
     diffenator3 = binaryInstall {binaries = ["diffenator3" "diff3proof"];};
     macmon-current = binaryInstall {binaries = ["macmon"];};
     vtracer-current = cliRelease {binary = "vtracer";};

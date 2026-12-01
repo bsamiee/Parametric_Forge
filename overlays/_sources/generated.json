@@ -670,20 +670,6 @@
         },
         "version": "3.12.2"
     },
-    "fontspector-aarch64-darwin": {
-        "cargoLock": null,
-        "date": null,
-        "extract": null,
-        "name": "fontspector-aarch64-darwin",
-        "passthru": null,
-        "pinned": false,
-        "src": {
-            "sha256": "sha256-DGemClAy754Z+39kQ9urx+3OJng5QRhkvFEDwmioDxc=",
-            "type": "tarball",
-            "url": "https://github.com/fonttools/fontspector/releases/download/fontspector-v1.9.1/fontspector-1.9.1-aarch64-apple-darwin.tar.gz"
-        },
-        "version": "1.9.1"
-    },
     "foundrytools-cli": {
         "cargoLock": null,
         "date": null,

@@ -158,14 +158,6 @@ in {
       homepage = "https://github.com/vega/vl-convert";
       mainProgram = "vl-convert";
     };
-    fontspector = {
-      version = generatedPins.fontspector-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "fontspector-aarch64-darwin";
-      license = "asl20";
-      description = "OpenType font quality checks with universal, OpenType, and Google Fonts profiles";
-      homepage = "https://github.com/fonttools/fontspector";
-      mainProgram = "fontspector";
-    };
     diffenator3 = {
       version = generatedPins.diffenator3-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "diffenator3-aarch64-darwin";

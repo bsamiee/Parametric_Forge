@@ -381,14 +381,6 @@
       sha256 = "sha256-AgtGLOflHpTtl5wWIstotFIfX2pedAkuBhuX+/+KpA8=";
     };
   };
-  fontspector-aarch64-darwin = {
-    pname = "fontspector-aarch64-darwin";
-    version = "1.9.1";
-    src = fetchTarball {
-      url = "https://github.com/fonttools/fontspector/releases/download/fontspector-v1.9.1/fontspector-1.9.1-aarch64-apple-darwin.tar.gz";
-      sha256 = "sha256-DGemClAy754Z+39kQ9urx+3OJng5QRhkvFEDwmioDxc=";
-    };
-  };
   foundrytools-cli = {
     pname = "foundrytools-cli";
     version = "2.2.2";

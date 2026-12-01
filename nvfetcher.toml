@@ -469,11 +469,6 @@ fetch.url = "https://registry.npmjs.org/@nexrender/cli/-/cli-$ver.tgz"
 src.cmd = "curl -fsSL https://registry.npmjs.org/@electron/asar/latest | jq -r .version"
 fetch.url = "https://registry.npmjs.org/@electron/asar/-/asar-$ver.tgz"
 
-[fontspector-aarch64-darwin]
-src.cmd = '''gh api repos/fonttools/fontspector/releases --jq '[.[] | select(.tag_name | startswith("fontspector-v"))][0].tag_name' '''
-src.prefix = "fontspector-v"
-fetch.tarball = "https://github.com/fonttools/fontspector/releases/download/fontspector-v$ver/fontspector-$ver-aarch64-apple-darwin.tar.gz"
-
 [diffenator3-aarch64-darwin]
 src.github = "googlefonts/diffenator3"
 src.prefix = "v"

@@ -46,7 +46,6 @@ in {
     pkgs.fontc-current
     pkgs.fontforge-current
     pkgs.fontheight-cli
-    pkgs.fontspector
     pkgs.fonttools-current
     pkgs.fribidi
     pkgs.gftools
@@ -70,7 +69,6 @@ in {
     pkgs.officecli-current
     pkgs.oxipng
     pkgs.pdfcpu
-    pkgs.resvg
     pkgs.ssimulacra2
     pkgs.typst
     pkgs.vl-convert
