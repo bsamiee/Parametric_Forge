@@ -1,4 +1,10 @@
-{pkgs, ...}: {
+{
+  lib,
+  pkgs,
+  ...
+}: let
+  tmux = lib.getExe pkgs.tmux;
+in {
   home.packages = [pkgs.tmux];
   xdg.configFile."tmux/tmux.conf".text = ''
     set -s escape-time 0
@@ -7,9 +13,6 @@
     set -g status off
     set -g window-size manual
     set -g remain-on-exit on
-    set-environment -gu ZELLIJ
-    set-environment -gu ZELLIJ_PANE_ID
-    set-environment -gu ZELLIJ_SESSION_ID
-    set-environment -gu ZELLIJ_SESSION_NAME
+    run-shell '${tmux} show-environment -g | while IFS== read -r name _; do case $name in ZELLIJ*) ${tmux} set-environment -gu "$name" ;; esac; done'
   '';
 }
