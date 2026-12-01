@@ -8,7 +8,6 @@
       "${config.home.homeDirectory}/.ssh"
       "${config.home.homeDirectory}/.ssh/sockets"
       "${config.xdg.configHome}/op"
-      "${config.xdg.configHome}/pg"
       "${config.xdg.stateHome}/op"
       "${config.home.homeDirectory}/Library/LaunchAgents"
     ];
