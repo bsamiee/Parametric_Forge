@@ -15,7 +15,8 @@
     bambu
     pdfm-mcp
 
-    # --- [CONTAINER_REGISTRY]
+    # --- [CONTAINER_IMAGES]
+    dive
     regclient.regctl
 
     # --- [PROFILES_AND_TRACES]
