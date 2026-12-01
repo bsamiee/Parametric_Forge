@@ -556,6 +556,17 @@ in
       };
     in
       python.pkgs.toPythonApplication python.pkgs.ocrmypdf;
+    exiftool-current = let
+      row = manifest.packages.exiftool-current;
+    in
+      prev.exiftool.override {
+        buildPerlPackage = args:
+          prev.perlPackages.buildPerlPackage (args
+            // {
+              inherit (row) version;
+              src = srcOf row.asset;
+            });
+      };
     tesseract-current = prev.tesseract.override {
       tesseractBase = prev.tesseract.tesseractBase.overrideAttrs {
         inherit (manifest.packages.tesseract-current) version;

@@ -140,7 +140,6 @@ in {
     };
     zsh-you-should-use-current = {sourcePackage = "zsh-you-should-use";};
     exiftool-current = {
-      sourcePackage = "exiftool";
       asset = pinAsset "exiftool";
       inherit (generatedPins.exiftool) version;
     };
