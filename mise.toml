@@ -1,4 +1,4 @@
 # --- [ENV] ------------------------------------------------------------------------------
 [env]
-DOPPLER_CONFIG  = "dev_machine"
+DOPPLER_CONFIG = "dev_machine"
 DOPPLER_PROJECT = "parametric-forge"

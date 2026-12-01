@@ -63,7 +63,12 @@ impl Line {
 
     pub fn append(&mut self, other: &Self) -> &mut Self {
         let offset = self.width;
-        self.hits.extend(other.hits.iter().map(|(range, hit)| (range.start + offset..range.end + offset, *hit)));
+        self.hits.extend(
+            other
+                .hits
+                .iter()
+                .map(|(range, hit)| (range.start + offset..range.end + offset, *hit)),
+        );
         other.runs.iter().for_each(|(style, text)| {
             self.push(*style, text);
         });
@@ -71,7 +76,10 @@ impl Line {
     }
 
     pub fn ground(mut self, hex: u32) -> Self {
-        self.runs.iter_mut().filter(|(style, _)| style.get_bg_color().is_none()).for_each(|(style, _)| *style = on(*style, hex));
+        self.runs
+            .iter_mut()
+            .filter(|(style, _)| style.get_bg_color().is_none())
+            .for_each(|(style, _)| *style = on(*style, hex));
         self
     }
 
@@ -80,13 +88,24 @@ impl Line {
             return self;
         }
         let room = cols.saturating_sub(1);
-        let mut out = Self { hits: self.hits.iter().filter(|(range, _)| range.end <= room).cloned().collect(), ..Self::default() };
+        let mut out = Self {
+            hits: self
+                .hits
+                .iter()
+                .filter(|(range, _)| range.end <= room)
+                .cloned()
+                .collect(),
+            ..Self::default()
+        };
         let mut last = Style::new();
         for (style, text) in &self.runs {
-            let kept: String = text.chars().scan(out.width, |used, glyph| {
-                *used += glyph.width().unwrap_or(0);
-                (*used <= room).then_some(glyph)
-            }).collect();
+            let kept: String = text
+                .chars()
+                .scan(out.width, |used, glyph| {
+                    *used += glyph.width().unwrap_or(0);
+                    (*used <= room).then_some(glyph)
+                })
+                .collect();
             last = *style;
             let full = kept.len() == text.len();
             out.push(*style, &kept);
@@ -103,12 +122,16 @@ impl Line {
     }
 
     pub fn at(&self, column: usize) -> Option<Hit> {
-        self.hits.iter().find_map(|(range, hit)| range.contains(&column).then_some(*hit))
+        self.hits
+            .iter()
+            .find_map(|(range, hit)| range.contains(&column).then_some(*hit))
     }
 
     pub fn ansi(&self) -> impl fmt::Display + '_ {
         fmt::from_fn(|out| {
-            self.runs.iter().try_for_each(|(style, run)| write!(out, "{}{}{run}", Reset.render(), style.render()))?;
+            self.runs.iter().try_for_each(|(style, run)| {
+                write!(out, "{}{}{run}", Reset.render(), style.render())
+            })?;
             write!(out, "{}", Reset.render())
         })
     }
@@ -138,19 +161,34 @@ pub fn on(style: Style, hex: u32) -> Style {
 }
 
 pub fn underline_if(style: Style, on: bool) -> Style {
-    if on { with(style, Effects::DOTTED_UNDERLINE) } else { style }
+    if on {
+        with(style, Effects::DOTTED_UNDERLINE)
+    } else {
+        style
+    }
 }
 
-pub fn compose(left: &Line, center: &Line, right: &Line, cols: usize, anchor: usize) -> Option<Line> {
+pub fn compose(
+    left: &Line,
+    center: &Line,
+    right: &Line,
+    cols: usize,
+    anchor: usize,
+) -> Option<Line> {
     let free = cols.checked_sub(left.width + right.width)?;
     let lead = if center.width == 0 {
         free
     } else {
         let slack = free.checked_sub(center.width + 2)?;
-        let anchored = anchor.checked_sub(left.width).filter(|lead| *lead >= 1 && lead + center.width < free);
+        let anchored = anchor
+            .checked_sub(left.width)
+            .filter(|lead| *lead >= 1 && lead + center.width < free);
         anchored.unwrap_or(slack / 2 + 1)
     };
     let mut out = left.clone();
-    out.gap(lead).append(center).gap(free - lead - center.width).append(right);
+    out.gap(lead)
+        .append(center)
+        .gap(free - lead - center.width)
+        .append(right);
     Some(out)
 }
