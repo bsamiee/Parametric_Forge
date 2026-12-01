@@ -15,8 +15,6 @@
   in {
     inherit hex r g b;
     triple = "${toString r} ${toString g} ${toString b}";
-    csv = "${toString r},${toString g},${toString b}";
-    rgba = alpha: "rgba(${toString r}, ${toString g}, ${toString b}, ${alpha})";
   };
 
   # --- [ROW_GRAMMAR]
@@ -198,10 +196,8 @@
       };
     timeDisplay = {
       sameDay = "%H:%M";
-      dated = "%d/%m %H:%M";
     };
     inherit fzfColorRows;
-    fzfArgs = fzfColorRows ++ ["--border=sharp" "--layout=reverse" "--info=right" "--highlight-line" "--prompt=❯ " "--pointer=❯"];
     blameRamp = lib.concatMapStringsSep " " (c: c.hex) [
       roles.surface.base
       roles.surface.raised
@@ -210,5 +206,5 @@
     ];
   };
 in {
-  _module.args.theme = {inherit palette derived roles ansi16 syntaxScopes icons projections;};
+  _module.args.theme = {inherit palette roles icons projections;};
 }
