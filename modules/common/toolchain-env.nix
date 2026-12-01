@@ -77,7 +77,6 @@
           NPM_CONFIG_UPDATE_NOTIFIER = "false";
           NO_UPDATE_NOTIFIER = "1";
           POWERSHELL_UPDATECHECK = "Off";
-          POWERSHELL_TELEMETRY_OPTOUT = "1";
           CODERABBIT_CLI_DISABLE_AUTO_UPDATE = "true";
           PDFM_MCP_TELEMETRY_DISABLED = "true";
           TLRC_CONFIG = "${xdg.configHome}/tlrc/config.toml";
@@ -101,8 +100,6 @@
 
           # --- [SEARCH_DATA]
           RIPGREP_CONFIG_PATH = "${xdg.configHome}/ripgrep/config";
-          DFT_UNSTABLE = "yes";
-          DFT_DISPLAY = "inline";
 
           # --- [FONTS_MEDIA]
           FONTCONFIG_FILE = "${xdg.configHome}/fontconfig/fonts.conf";
