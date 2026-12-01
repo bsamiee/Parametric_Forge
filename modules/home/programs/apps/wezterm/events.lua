@@ -12,18 +12,30 @@ local M = {}
 local KINDS = { Question = "question", Permission = "permission", Auth = "login" }
 local SOURCES = { Bell = "bell", Notification = "notice", Watch = "watch" }
 local polling = false
+local logged = {}
+
+local function report(message)
+    if not logged[message] then
+        logged[message] = true
+        wezterm.log_error(message)
+    end
+end
 
 local function zellij(session, ...)
     return wezterm.run_child_process({ rows.paths.zellij, "--session", session, "action", ... })
 end
 
 local function asks(session)
-    local ok, out = zellij(session, "list-panes", "--json")
+    local ok, out, err = zellij(session, "list-panes", "--json")
     if not ok then
-        return {}
+        return nil, string.format("zellij list-panes of %s failed: %s", session, err)
+    end
+    local decoded, panes = pcall(wezterm.serde.json_decode, out)
+    if not decoded then
+        return nil, string.format("zellij list-panes of %s: %s", session, panes)
     end
     local found = {}
-    for _, pane in ipairs(wezterm.serde.json_decode(out)) do
+    for _, pane in ipairs(panes) do
         local a = pane.attention
         if not pane.is_plugin and a and a.status == "NeedsYou" and not a.muted then
             found[tostring(pane.id)] = { pane = pane, attention = a }
@@ -50,9 +62,14 @@ local function ping(window)
     local session = window:active_workspace()
     local pinged = wezterm.GLOBAL.attention_pinged or {}
     local landing = wezterm.GLOBAL.attention_landing or {}
+    local found, err = asks(session)
+    if not found then
+        report(err)
+        return
+    end
     local seen = pinged[session] or {}
     local now = {}
-    for id, ask in pairs(asks(session)) do
+    for id, ask in pairs(found) do
         local a, d = ask.attention, ask.attention.detail
         if seen[id] or not a.seen then
             now[id] = true
@@ -97,18 +114,20 @@ local handlers = {
             return
         end
         polling = true
-        pcall(ping, window)
+        local ok, err = pcall(ping, window)
         polling = false
+        if not ok then
+            report(tostring(err))
+        end
     end,
 
     ["window-focus-changed"] = function(window)
         local session = window:active_workspace()
         local landing = wezterm.GLOBAL.attention_landing or {}
         local id = landing[session]
-        if window:is_focused() and id then
+        if window:is_focused() and id and zellij(session, "focus-pane-id", "terminal_" .. id) then
             landing[session] = nil
             wezterm.GLOBAL.attention_landing = landing
-            zellij(session, "focus-pane-id", "terminal_" .. id)
         end
     end,
 }
