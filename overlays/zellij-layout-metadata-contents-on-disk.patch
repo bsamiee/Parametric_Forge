@@ -82,25 +82,3 @@ index 68cf37d..33608bb 100644
                  } else {
                      // Create empty metadata if serialization is disabled
                      SessionLayoutMetadata::new(screen.default_layout.clone())
-diff --git a/zellij-server/src/unit/screen_tests.rs b/zellij-server/src/unit/screen_tests.rs
-index f1fa476..5a745ce 100644
---- a/zellij-server/src/unit/screen_tests.rs
-+++ b/zellij-server/src/unit/screen_tests.rs
-@@ -17926,7 +17926,7 @@ fn stack_orientation_toggles_survive_session_serialization() {
-             .get_active_tab_mut(1)
-             .unwrap()
-             .toggle_stack_list_orientation(1));
--        let metadata = screen.get_layout_metadata(None, None);
-+        let metadata = screen.get_layout_metadata(None, None, true);
-         assert!(metadata.is_dirty());
-         let (kdl, _) =
-             zellij_utils::session_serialization::serialize_session_layout(metadata.into()).unwrap();
-@@ -17956,7 +17956,7 @@ fn a_session_with_a_collapsed_pane_serializes_as_if_the_pane_were_expanded() {
-     }
-     let serialize = |screen: &Screen| {
-         zellij_utils::session_serialization::serialize_session_layout(
--            screen.get_layout_metadata(None, None).into(),
-+            screen.get_layout_metadata(None, None, true).into(),
-         )
-     };
-     let expanded = serialize(&screen).expect("the expanded session should serialize");

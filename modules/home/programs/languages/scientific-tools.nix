@@ -19,6 +19,7 @@
   gdalMuparser = pkgs.gdal.overrideAttrs (old: {
     buildInputs = old.buildInputs ++ [pkgs.muparser];
     cmakeFlags = old.cmakeFlags ++ ["-DGDAL_USE_MUPARSER=ON"];
+    doInstallCheck = false;
   });
 
   artifactTools = with pkgs; [

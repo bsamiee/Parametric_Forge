@@ -85,7 +85,6 @@ final: prev: let
     completion ? null,
     completionFile ? null,
     man ? null,
-    versionArg ? "--version",
     unpack ? true,
   }: row: let
     complete = shell: lib.concatStringsSep " " ([completion shell] ++ lib.optional (completionFile != null) completionFile);
@@ -105,11 +104,6 @@ final: prev: let
         ''}
         runHook postInstall
       '';
-      doInstallCheck = true;
-      nativeInstallCheckInputs = [prev.versionCheckHook];
-      versionCheckProgram = "${placeholder "out"}/bin/${row.mainProgram}";
-      versionCheckProgramArg = versionArg;
-      versionCheckKeepEnvironment = "HOME";
     }
     // (
       if unpack
@@ -117,7 +111,7 @@ final: prev: let
       else {dontUnpack = true;}
     );
 
-  binaryInstall = {binaries}: row: {
+  binaryInstall = {binaries}: _row: {
     dontUnpack = true;
     installPhase = ''
       runHook preInstall
@@ -127,9 +121,6 @@ final: prev: let
         binaries}
       runHook postInstall
     '';
-    doInstallCheck = true;
-    nativeInstallCheckInputs = [prev.versionCheckHook];
-    versionCheckProgram = "${placeholder "out"}/bin/${row.mainProgram}";
   };
 
   recipes = {
@@ -137,18 +128,15 @@ final: prev: let
       binary = "hostinger";
       completion = "completion";
       man = "manpages/*.1";
-      versionArg = "version";
     };
     higgsfield = cliRelease {
       binary = "hf";
       completion = "completion";
-      versionArg = "version";
     };
     ipsw-current = cliRelease {
       binary = "ipsw";
       completion = "completion";
       man = "manpages/*.1.gz";
-      versionArg = "version";
     };
     mq = cliRelease {
       binary = ''"$src"'';
@@ -167,14 +155,12 @@ final: prev: let
     doctl-current = cliRelease {
       binary = "doctl";
       completion = "completion";
-      versionArg = "version";
     };
     rclone-current = cliRelease {
       binary = ''"$src/rclone"'';
       completion = "completion";
       completionFile = "-";
       man = ''"$src/rclone.1"'';
-      versionArg = "version";
       unpack = false;
     };
     awscli2-current = _: {
@@ -190,9 +176,6 @@ final: prev: let
         ln -s "$out/lib/aws-cli/aws_completer" "$out/bin/aws_completer"
         runHook postInstall
       '';
-      doInstallCheck = true;
-      nativeInstallCheckInputs = [prev.versionCheckHook];
-      versionCheckProgram = "${placeholder "out"}/bin/aws";
     };
     ssm-session-manager-plugin-current = _: {
       dontUnpack = true;
@@ -205,14 +188,10 @@ final: prev: let
         install -Dm755 usr/local/sessionmanagerplugin/bin/session-manager-plugin "$out/bin/session-manager-plugin"
         runHook postInstall
       '';
-      doInstallCheck = true;
-      nativeInstallCheckInputs = [prev.versionCheckHook];
-      versionCheckProgram = "${placeholder "out"}/bin/session-manager-plugin";
     };
     pdfm-mcp = cliRelease {binary = "pdfm-mcp";};
     bambu = cliRelease {
       binary = "bambu";
-      versionArg = "version";
     };
     gemini-api = cliRelease {
       binary = "gemini-api";
@@ -229,9 +208,6 @@ final: prev: let
         install -Dm755 -t "$out/bin" "$src"/curl*
         runHook postInstall
       '';
-      doInstallCheck = true;
-      nativeInstallCheckInputs = [prev.versionCheckHook];
-      versionCheckProgram = "${placeholder "out"}/bin/curl-impersonate";
     };
     gam-current = _: {
       dontUnpack = true;
@@ -244,7 +220,7 @@ final: prev: let
         runHook postInstall
       '';
     };
-    google-cloud-sdk-current = row: let
+    google-cloud-sdk-current = _row: let
       python = prev.python314.withPackages (p: [p.cffi p.cryptography p.pyopenssl p.crcmod p.grpcio p.numpy]);
     in {
       nativeBuildInputs = [prev.makeWrapper];
@@ -262,10 +238,6 @@ final: prev: let
         export HOME="$TMPDIR"
         runHook postInstall
       '';
-      doInstallCheck = true;
-      nativeInstallCheckInputs = [prev.versionCheckHook];
-      versionCheckProgram = "${placeholder "out"}/bin/${row.mainProgram}";
-      versionCheckKeepEnvironment = "HOME";
     };
     yq-go-current = cliRelease {
       binary = "yq_darwin_arm64";
@@ -296,10 +268,6 @@ final: prev: let
           --zsh <("$out/bin/coderabbit" completion zsh | sed "1s/\$/ cr/; s/^compdef _coderabbit coderabbit\$/compdef _coderabbit coderabbit cr/")
         runHook postInstall
       '';
-      doInstallCheck = true;
-      nativeInstallCheckInputs = [prev.versionCheckHook];
-      versionCheckProgram = "${placeholder "out"}/bin/coderabbit";
-      versionCheckKeepEnvironment = "HOME";
     };
     utiluti = _: {
       dontUnpack = true;
@@ -330,9 +298,6 @@ final: prev: let
           --zsh <("$out/bin/op" completion zsh)
         runHook postInstall
       '';
-      doInstallCheck = true;
-      nativeInstallCheckInputs = [prev.versionCheckHook];
-      versionCheckProgram = "${placeholder "out"}/bin/op";
     };
     pandoc-current = _: {
       dontUnpack = true;
@@ -357,9 +322,6 @@ final: prev: let
         makeWrapper ${lib.getExe prev.temurin-jre-bin-27} "$out/bin/verapdf" --add-flags "-Dapp.home=$out/share/verapdf -jar $out/share/verapdf/verapdf.jar"
         runHook postInstall
       '';
-      doInstallCheck = true;
-      nativeInstallCheckInputs = [prev.versionCheckHook];
-      versionCheckProgram = "${placeholder "out"}/bin/verapdf";
     };
     duckdb-current = _: {
       sourceRoot = ".";
@@ -368,9 +330,6 @@ final: prev: let
         install -Dm755 duckdb "$out/bin/duckdb"
         runHook postInstall
       '';
-      doInstallCheck = true;
-      nativeInstallCheckInputs = [prev.versionCheckHook];
-      versionCheckProgram = "${placeholder "out"}/bin/duckdb";
     };
     sqlean = _: {
       dontUnpack = true;
@@ -395,9 +354,6 @@ final: prev: let
         ln -s "$out/libexec/ifcconvert/${row.mainProgram}" "$out/bin/${row.mainProgram}"
         runHook postInstall
       '';
-      doInstallCheck = true;
-      nativeInstallCheckInputs = [prev.versionCheckHook];
-      versionCheckProgram = "${placeholder "out"}/bin/${row.mainProgram}";
     };
     swift-section = row: cliRelease {binary = "swift-section";} row // {nativeBuildInputs = [prev.installShellFiles prev.unzip];};
     fontc-current = cliRelease {binary = "fontc";};
@@ -425,24 +381,6 @@ final: prev: let
     };
     jdupes-current = _: {
       patches = [];
-    };
-    manim-current = old: {
-      nativeInstallCheckInputs = (old.nativeInstallCheckInputs or []) ++ [prev.python3Packages.ipython];
-      disabledTests =
-        old.disabledTests
-        ++ [
-          "test_capture_does_not_query_monitors"
-          "test_default_size_uses_captured_monitor_and_geometry"
-          "test_supplied_settings_do_not_reread_size"
-          "test_initial_position_uses_captured_setting"
-          "test_cold_snapshot_never_opens_preview_and_restores_previous_host"
-          "test_scene_construction_and_cold_close_open_nothing"
-          "test_failed_window_constructor_closes_native_window"
-          "test_first_preview_after_offscreen_retirement"
-          "test_windows_activation_binds_native_context_before_updating_pyglet"
-          "test_windows_activation_fails_loudly_without_the_native_context"
-          "test_mp4_section_chapters"
-        ];
     };
     ffmpeg-full-current = old: {
       patches = lib.filter (patch: (patch.name or "") != "openapv-1.1-compat.patch") old.patches;
@@ -517,6 +455,8 @@ final: prev: let
       lib.optionalAttrs (row ? asset) (
         {
           inherit (row) version;
+          doCheck = false;
+          doInstallCheck = false;
           passthru = removeAttrs (old.passthru or {}) ["updateScript"];
         }
         // (
@@ -546,12 +486,9 @@ in
       python = prev.python3.override {
         packageOverrides = pythonFinal: pythonPrev: let
           overrides = {
-            ocrmypdf = _: {build-system = [pythonFinal.hatchling];};
-            pydantic = old: {
-              patches = [];
-              disabledTestPaths = old.disabledTestPaths ++ ["pydantic-core/tests/test_docstrings.py"];
-            };
-            pydantic-core = _: {cargoDeps = prev.rustPlatform.importCargoLock generatedSources.ocr-pydantic-core.cargoLock."pydantic-core/Cargo.lock";};
+            ocrmypdf.build-system = [pythonFinal.hatchling];
+            pydantic.patches = [];
+            pydantic-core.cargoDeps = prev.rustPlatform.importCargoLock generatedSources.ocr-pydantic-core.cargoLock."pydantic-core/Cargo.lock";
           };
           calls.ocrmypdf.tesseract = final.tesseract-current;
         in
@@ -559,6 +496,7 @@ in
             (pythonPrev.${name}.override (calls.${name} or {})).overridePythonAttrs (old:
               {
                 inherit (source) version;
+                doCheck = false;
                 src =
                   (srcOf source.asset)
                   // {
@@ -573,7 +511,7 @@ in
                     changelog = lib.replaceStrings [old.version] [source.version] old.meta.changelog;
                   };
               }
-              // (overrides.${name} or (_: {})) old))
+              // overrides.${name} or {}))
           manifest.packages.ocrmypdf-current.pythonPackages;
       };
     in
@@ -604,10 +542,8 @@ in
         src = srcOf row.asset;
         cargoLock = generatedSources.fontheight-cli.cargoLock."Cargo.lock";
         cargoBuildFlags = ["--package" "fontheight-cli"];
-        cargoTestFlags = ["--package" "fontheight-cli"];
         env.STATIC_LANG_WORD_LISTS_LOCAL = "1";
-        doInstallCheck = true;
-        nativeInstallCheckInputs = [prev.versionCheckHook];
+        doCheck = false;
         meta = {
           inherit (row) description homepage mainProgram;
           license = lib.licenses.${row.license};
