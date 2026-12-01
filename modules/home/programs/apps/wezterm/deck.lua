@@ -14,7 +14,7 @@ end
 
 local function session_args(name)
     local w = workspace_row(name)
-    local launch = [[unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*'; cd -- "$1" && shift && exec "$@"]]
+    local launch = [[unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*'; cd -- "$1" && shift && exec "$@"]]
     return {
         rows.paths.zsh,
         "-lc",
