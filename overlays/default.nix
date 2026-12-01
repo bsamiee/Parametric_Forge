@@ -418,9 +418,10 @@ final: prev: let
     bottom-current = _: {
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.bottom.cargoLock."Cargo.lock";
     };
-    mise-current = _: {
+    mise-current = old: {
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.mise.cargoLock."Cargo.lock";
       cargoBuildType = "serious";
+      env = (old.env or {}) // {CARGO_PROFILE_SERIOUS_LTO = "thin";};
       cargoBuildNoDefaultFeatures = true;
       cargoBuildFeatures = ["rustls-native-roots" "self_update" "vfox/vendored-lua"];
       postPatch = "";
