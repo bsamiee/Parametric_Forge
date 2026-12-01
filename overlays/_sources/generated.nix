@@ -62,10 +62,10 @@
   };
   awscli-aarch64-darwin = {
     pname = "awscli-aarch64-darwin";
-    version = "2.42.6";
+    version = "2.43.0";
     src = fetchurl {
-      url = "https://awscli.amazonaws.com/AWSCLIV2-2.42.6.pkg";
-      sha256 = "sha256-aKfhM5giSuvXtZfXuA64uL+5/UoWsqC8HkrC05BLVaI=";
+      url = "https://awscli.amazonaws.com/AWSCLIV2-2.43.0.pkg";
+      sha256 = "sha256-RYhV1aEd0P0NQxtaKQ27rJQz0Jtx91vnBANZeLSuDAs=";
     };
   };
   bambu-aarch64-darwin = {
@@ -78,10 +78,10 @@
   };
   bambu-printer-mcp = {
     pname = "bambu-printer-mcp";
-    version = "1.1.105";
+    version = "1.1.106";
     src = fetchurl {
-      url = "https://registry.npmjs.org/bambu-printer-mcp/-/bambu-printer-mcp-1.1.105.tgz";
-      sha256 = "sha256-Ni3ZPNjkIyEqn47YccuIANUeAzorZI5egtbnsoh0Sks=";
+      url = "https://registry.npmjs.org/bambu-printer-mcp/-/bambu-printer-mcp-1.1.106.tgz";
+      sha256 = "sha256-IhCUiYwhd2vMpEmHpGh8rap5SrtT8789YwN+LNZYkGU=";
     };
   };
   binlog-mcp = {
@@ -123,13 +123,13 @@
   };
   bottom = {
     pname = "bottom";
-    version = "ed27699103ae1b40f63c9ccc44cd76957916f6e0";
+    version = "7f0faeb32da8b77de15c0e26680fb7ab20bc9485";
     src = fetchTarball {
-      url = "https://github.com/ClementTsang/bottom/archive/ed27699103ae1b40f63c9ccc44cd76957916f6e0.tar.gz";
-      sha256 = "sha256-SLuWtd2y1ZihE5b6aywYYJw+4YGViG/SZIpxm9TG3wQ=";
+      url = "https://github.com/ClementTsang/bottom/archive/7f0faeb32da8b77de15c0e26680fb7ab20bc9485.tar.gz";
+      sha256 = "sha256-YVzy/7G4IWhacGRrf7PuND2k9q0naaInM7D3cdJbhQI=";
     };
     cargoLock."Cargo.lock" = {
-      lockFile = ./. + "/sha256-SLuWtd2y1ZihE5b6aywYYJw+4YGViG_SZIpxm9TG3wQ=/Cargo.lock";
+      lockFile = ./. + "/sha256-YVzy_7G4IWhacGRrf7PuND2k9q0naaInM7D3cdJbhQI=/Cargo.lock";
       outputHashes = {
         
       };
@@ -153,10 +153,10 @@
   };
   cloudflare-cf = {
     pname = "cloudflare-cf";
-    version = "1.0.0-rc.6";
+    version = "1.0.0-rc.7";
     src = fetchurl {
-      url = "https://registry.npmjs.org/cf/-/cf-1.0.0-rc.6.tgz";
-      sha256 = "sha256-IHdDn1toqes0iRHCaO7GzkmuUp0RTJjj+r8caEtLTlA=";
+      url = "https://registry.npmjs.org/cf/-/cf-1.0.0-rc.7.tgz";
+      sha256 = "sha256-wFK2S5B7ycnef7eoYB2ma+DO1tcBOlBkc7dKC9XvWfU=";
     };
   };
   coderabbit-aarch64-darwin = {
@@ -249,10 +249,10 @@
   };
   design-verapdf-cli = {
     pname = "design-verapdf-cli";
-    version = "1.31.246";
+    version = "1.31.248";
     src = fetchurl {
-      url = "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/1.31.246/cli-1.31.246.jar";
-      sha256 = "sha256-orkA7b31VVIxBZAoEtg89u5KVIVmEfoK6yeq7LLGyfQ=";
+      url = "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/1.31.248/cli-1.31.248.jar";
+      sha256 = "sha256-+Iw/ZxVZy6GT2AFVGGTMapOK7cE0vYYgo34Mwjxkozk=";
     };
   };
   diffenator3-aarch64-darwin = {
@@ -391,10 +391,10 @@
   };
   gallery-dl = {
     pname = "gallery-dl";
-    version = "5bfee8ef9c90a52b2f22856a102dfd4afb9e1036";
+    version = "23d3eeb325fb9e0438d5fb70519c5ecac0ee11d5";
     src = fetchTarball {
-      url = "https://codeberg.org/mikf/gallery-dl/archive/5bfee8ef9c90a52b2f22856a102dfd4afb9e1036.tar.gz";
-      sha256 = "sha256-qQZNMWC4rlRL5wf0DCyU7lHhV9khzVQjbcWAttr3rGY=";
+      url = "https://codeberg.org/mikf/gallery-dl/archive/23d3eeb325fb9e0438d5fb70519c5ecac0ee11d5.tar.gz";
+      sha256 = "sha256-QHqTopaH/K7c2fqQwB++R9XeX60urkMtxWA29rm/YsM=";
     };
   };
   gam-aarch64-darwin = {
@@ -447,18 +447,18 @@
   };
   hostinger-aarch64-darwin = {
     pname = "hostinger-aarch64-darwin";
-    version = "7.0.0";
+    version = "7.3.0";
     src = fetchurl {
-      url = "https://github.com/hostinger/api-cli/releases/download/v7.0.0/hostinger-7.0.0-darwin-arm64.tar.gz";
-      sha256 = "sha256-IHSy6r1Aw16hDiFd2vg4h8ymlnBFYG+hyN0tY9684ag=";
+      url = "https://github.com/hostinger/api-cli/releases/download/v7.3.0/hostinger-7.3.0-darwin-arm64.tar.gz";
+      sha256 = "sha256-InXTzgSs2DvcKmqKpPTsNi8pwWv6Yvkw7EjV2e06i/w=";
     };
   };
   hyperframes = {
     pname = "hyperframes";
-    version = "0.10.0";
+    version = "0.10.4";
     src = fetchurl {
-      url = "https://registry.npmjs.org/hyperframes/-/hyperframes-0.10.0.tgz";
-      sha256 = "sha256-2fl7iiMCPuVOwP4DZx9UoP/9ZAjnRZJOBBnBfgjbezw=";
+      url = "https://registry.npmjs.org/hyperframes/-/hyperframes-0.10.4.tgz";
+      sha256 = "sha256-H/1xDYmU8H5jz0BYf8tyyYsQTBKdLH1+musmfvVF0XE=";
     };
   };
   hyperglot = {
@@ -495,10 +495,10 @@
   };
   ipsw-aarch64-darwin = {
     pname = "ipsw-aarch64-darwin";
-    version = "3.1.754";
+    version = "3.1.756";
     src = fetchurl {
-      url = "https://github.com/blacktop/ipsw/releases/download/v3.1.754/ipsw_3.1.754_macOS_arm64.tar.gz";
-      sha256 = "sha256-GcbHglNlZZ3/woSMtk+QeLH4khc2eiqb2qIlG5jJoc0=";
+      url = "https://github.com/blacktop/ipsw/releases/download/v3.1.756/ipsw_3.1.756_macOS_arm64.tar.gz";
+      sha256 = "sha256-K95ZKVJLoYgssj2KCGpAFVzN7VZ+dS3bK4cPOKmIDXk=";
     };
   };
   jdupes = {
@@ -583,13 +583,13 @@
   };
   mise = {
     pname = "mise";
-    version = "2026.11.15";
+    version = "2026.11.16";
     src = fetchTarball {
-      url = "https://github.com/jdx/mise/archive/refs/tags/v2026.11.15.tar.gz";
-      sha256 = "sha256-/dmTSVZorUNiL9+gKR2kz/PWS3rhvExUvIKTUqhzvA0=";
+      url = "https://github.com/jdx/mise/archive/refs/tags/v2026.11.16.tar.gz";
+      sha256 = "sha256-NGCLzFMCCQ/i8jrq5lVJAHX+o3bNynR9jA2E834P4g4=";
     };
     cargoLock."Cargo.lock" = {
-      lockFile = ./. + "/sha256-_dmTSVZorUNiL9+gKR2kz_PWS3rhvExUvIKTUqhzvA0=/Cargo.lock";
+      lockFile = ./. + "/sha256-NGCLzFMCCQ_i8jrq5lVJAHX+o3bNynR9jA2E834P4g4=/Cargo.lock";
       outputHashes = {
         
       };
@@ -723,10 +723,10 @@
   };
   openimageio = {
     pname = "openimageio";
-    version = "3.2.2.0";
+    version = "3.2.3.0";
     src = fetchTarball {
-      url = "https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/v3.2.2.0.tar.gz";
-      sha256 = "sha256-uaty6r5SKS/YWYVW/voQaFPy2jUrwaYThSC5V51PKHY=";
+      url = "https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/v3.2.3.0.tar.gz";
+      sha256 = "sha256-iUEr6w8RqMpVI2PXqTcJ+1ALRP6fUJlo6DI+b24vG9o=";
     };
   };
   openstudio-aarch64-darwin = {
@@ -771,10 +771,10 @@
   };
   oxfmt-aarch64-darwin = {
     pname = "oxfmt-aarch64-darwin";
-    version = "0.80.0";
+    version = "0.81.0";
     src = fetchurl {
-      url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.80.0/oxfmt-aarch64-apple-darwin.tar.gz";
-      sha256 = "sha256-MqA4OPUNJBe1Xq5xImyUDanXlkt35JZIpRlXeVUntHk=";
+      url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.81.0/oxfmt-aarch64-apple-darwin.tar.gz";
+      sha256 = "sha256-S8df09qWN9SmOsaS+Rz1ttgBV6g13/FMOj8B4qm4rXw=";
     };
   };
   pdfm-mcp-aarch64-darwin = {
@@ -787,10 +787,10 @@
   };
   pnp-powershell = {
     pname = "pnp-powershell";
-    version = "3.5.17-nightly";
+    version = "3.5.18-nightly";
     src = fetchurl {
-      url = "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.17-nightly";
-      sha256 = "sha256-eNEZguHZ2bwD0hAMjNgPMHR9AQ49JjQNXDGJClD68rc=";
+      url = "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.18-nightly";
+      sha256 = "sha256-YMuWo3TRCLeLR/Ua9ayXBL1c8C7QRhfMqYmAmjBQuEE=";
     };
   };
   powershell-aarch64-darwin = {
@@ -819,18 +819,18 @@
   };
   py-aep = {
     pname = "py-aep";
-    version = "0.20.0";
+    version = "0.21.0";
     src = fetchurl {
-      url = "https://files.pythonhosted.org/packages/source/p/py-aep/py_aep-0.20.0.tar.gz";
-      sha256 = "sha256-0fJGpRvmZsSkZ+y+mj5Fq3JgN9M6TmHEcmtvJwRBNZY=";
+      url = "https://files.pythonhosted.org/packages/source/p/py-aep/py_aep-0.21.0.tar.gz";
+      sha256 = "sha256-bxfHq8p7JQsbmgGVDl+f5rIKoJd+SDycFMAU/udnakY=";
     };
   };
   pymobiledevice3 = {
     pname = "pymobiledevice3";
-    version = "11.67.1";
+    version = "11.67.2";
     src = fetchurl {
-      url = "https://files.pythonhosted.org/packages/source/p/pymobiledevice3/pymobiledevice3-11.67.1.tar.gz";
-      sha256 = "sha256-sHEqWbwIOPRucDgRs54u6UAjh4Ri7W/wza7D+Xk94vw=";
+      url = "https://files.pythonhosted.org/packages/source/p/pymobiledevice3/pymobiledevice3-11.67.2.tar.gz";
+      sha256 = "sha256-oxIz/HllIdS+kxOsv42ZnZfhlPDXqlVVP+/pPYSL5+Y=";
     };
   };
   rclone-aarch64-darwin = {
@@ -843,10 +843,10 @@
   };
   roslyn-codelens-mcp = {
     pname = "roslyn-codelens-mcp";
-    version = "2.21.2";
+    version = "2.22.0";
     src = fetchurl {
-      url = "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.21.2/roslyncodelens.mcp.2.21.2.nupkg";
-      sha256 = "sha256-Il3fv3AtTUyhrTipEpI1aXBOQFnU8ZHxyOuIhx0LABE=";
+      url = "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.22.0/roslyncodelens.mcp.2.22.0.nupkg";
+      sha256 = "sha256-Pu3Ck+74xcMatnZQMnQRSHGQ0R5UKLP15tGlBO+0B/A=";
     };
   };
   session-manager-plugin-aarch64-darwin = {
@@ -923,10 +923,10 @@
   };
   vips = {
     pname = "vips";
-    version = "8.19.0-rc4";
+    version = "8.19.0";
     src = fetchTarball {
-      url = "https://github.com/libvips/libvips/archive/refs/tags/v8.19.0-rc4.tar.gz";
-      sha256 = "sha256-ByKLpWPulUol3d59y5g4CAarJqcErpOVau6QINg2jIA=";
+      url = "https://github.com/libvips/libvips/archive/refs/tags/v8.19.0.tar.gz";
+      sha256 = "sha256-MewSnGtSq1WLfosLmZuaPaVgxe3cvpbLbj5ULmP1K9M=";
     };
   };
   vl-convert-aarch64-darwin = {
