@@ -38,6 +38,14 @@
       sha256 = "sha256-e3NUjgGQxm2gXbQS9DofH8d0rxaArGfpRLvTtKmtyjg=";
     };
   };
+  assimp = {
+    pname = "assimp";
+    version = "6.0.6";
+    src = fetchTarball {
+      url = "https://github.com/assimp/assimp/archive/refs/tags/v6.0.6.tar.gz";
+      sha256 = "sha256-p0f+deb5ba96k3iNlPE6M8i97xHIvEWeufWQ3qJ54pQ=";
+    };
+  };
   atuin = {
     pname = "atuin";
     version = "18.25.1";

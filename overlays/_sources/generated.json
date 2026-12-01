@@ -59,6 +59,20 @@
         },
         "version": "0.12.0"
     },
+    "assimp": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "assimp",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-p0f+deb5ba96k3iNlPE6M8i97xHIvEWeufWQ3qJ54pQ=",
+            "type": "tarball",
+            "url": "https://github.com/assimp/assimp/archive/refs/tags/v6.0.6.tar.gz"
+        },
+        "version": "6.0.6"
+    },
     "atuin": {
         "cargoLock": {
             "Cargo.lock": [

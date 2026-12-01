@@ -133,6 +133,11 @@ in {
       asset = pinAsset "manim";
       inherit (generatedPins.manim) version;
     };
+    assimp-current = {
+      sourcePackage = "assimp";
+      asset = pinAsset "assimp";
+      inherit (generatedPins.assimp) version;
+    };
     exiftool-current = {
       sourcePackage = "exiftool";
       asset = pinAsset "exiftool";

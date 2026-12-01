@@ -249,6 +249,12 @@ src.include_regex = "^n[0-9]+\\.[0-9]+(\\.[0-9]+)?$"
 src.prefix = "n"
 fetch.tarball = "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$ver.tar.gz"
 
+[assimp]
+src.github = "assimp/assimp"
+src.prerelease = true
+src.prefix = "v"
+fetch.tarball = "https://github.com/assimp/assimp/archive/refs/tags/v$ver.tar.gz"
+
 [exiftool]
 src.github_tag = "exiftool/exiftool"
 src.include_regex = "^[0-9]+\\.[0-9]+$"

@@ -96,7 +96,7 @@ in {
     pkgs.vhs
 
     # --- [3D_FILES]
-    pkgs.assimp
+    pkgs.assimp-current
     pkgs.ifcconvert
   ];
 
