@@ -13,13 +13,11 @@
   };
   op = ''TMPDIR="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)" ${lib.getExe pkgs._1password-cli-current}'';
   tokenRows = {
-    GREPTILE_API_KEY = null;
     GEMINI_API_KEY = null;
     GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY = null;
     GOG_KEYRING_PASSWORD = null;
     EXA_API_KEY = null;
     TAVILY_API_KEY = null;
-    CACHIX_AUTH_TOKEN = null;
     CONTEXT7_API_KEY = null;
     BLENDERMCP_SKETCHFAB_API_KEY = null;
     BLENDERMCP_POLYPIZZA_API_KEY = null;
@@ -55,7 +53,6 @@
     CLIMICROSOFT365_TENANT = null;
     MICROSOFT_AGENT_CERTIFICATE = null;
     NODE_AUTH_TOKEN = null;
-    UV_PUBLISH_TOKEN = null;
     CARGO_REGISTRY_TOKEN = null;
   };
   fileRows = lib.mapAttrs' (file: lib.nameValuePair "${config.xdg.configHome}/gam/${file}") {
