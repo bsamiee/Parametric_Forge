@@ -3,9 +3,12 @@
   lib,
   pkgs,
   host,
+  zellijStatusbarData,
   ...
 }: let
-  statusbar = pkgs.pkgsCross.wasm32-wasip1.callPackage ./statusbar/package.nix {};
+  statusbar = pkgs.pkgsCross.wasm32-wasip1.callPackage ./statusbar/package.nix {
+    data = pkgs.writeText "statusbar.json" zellijStatusbarData;
+  };
   plugDir = "zellij/plugins";
   plugins = lib.mapAttrs (name: row:
     row

@@ -387,7 +387,10 @@
   };
 in {
   imports = [../chords.nix];
-  _module.args.zellijAsks = asks;
+  _module.args = {
+    zellijAsks = asks;
+    zellijStatusbarData = statusbarData;
+  };
 
   programs.zellij.settings = {
     theme = theme.name;
@@ -422,7 +425,6 @@ in {
         lib.nameValuePair aliases.${role} {
           _props.location = "file:${zellijPlugins.statusbar.file}";
           inherit role;
-          data = statusbarData;
         });
     inherit keybinds;
   };

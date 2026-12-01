@@ -25,6 +25,7 @@ enum Role {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const DATA: &str = include_str!(env!("STATUSBAR_DATA"));
 const HOVER: Duration = Duration::from_secs(10);
 const LABEL_COLS: usize = 24;
 const SESSION_COLS: usize = 12;
@@ -155,8 +156,7 @@ struct Data {
 }
 
 impl Data {
-    fn decode(configuration: &BTreeMap<String, String>) -> Result<Self, DataError> {
-        let text = configuration.get("data").ok_or(DataError::Missing)?;
+    fn decode(text: &str) -> Result<Self, DataError> {
         let data: Self = serde_json::from_str(text)?;
         let missing = InputMode::iter().find(|mode| !data.ribbons.contains_key(mode));
         missing.map_or(Ok(data), |mode| Err(DataError::Ribbon(mode)))
@@ -264,8 +264,6 @@ impl Client {
 
 #[derive(Debug, thiserror::Error)]
 enum DataError {
-    #[error("statusbar configuration holds no data")]
-    Missing,
     #[error(transparent)]
     Decode(#[from] serde_json::Error),
     #[error("statusbar data holds no ribbon for {0:?}")]
@@ -1004,24 +1002,25 @@ struct State(Option<Bar>);
 register_shared_plugin!(State);
 
 impl ZellijSharedPlugin for State {
-    fn load(&mut self, _configuration: BTreeMap<String, String>) {}
+    fn load(&mut self, _configuration: BTreeMap<String, String>) {
+        let data = Data::decode(DATA).unwrap_or_else(|error| panic!("{error}"));
+        request_permission(&data.permissions);
+        subscribe(&[
+            EventType::ModeUpdate,
+            EventType::TabUpdate,
+            EventType::PaneUpdate,
+            EventType::ListClients,
+            EventType::Mouse,
+            EventType::Timer,
+            EventType::PermissionRequestResult,
+        ]);
+        self.0 = Some(Bar::new(data));
+    }
 
     fn slot_added(&mut self, slot: Slot) {
-        let bar = self.0.get_or_insert_with(|| {
-            let data = Data::decode(&slot.configuration).unwrap_or_else(|error| panic!("{error}"));
-            request_permission(&data.permissions);
-            subscribe(&[
-                EventType::ModeUpdate,
-                EventType::TabUpdate,
-                EventType::PaneUpdate,
-                EventType::ListClients,
-                EventType::Mouse,
-                EventType::Timer,
-                EventType::PermissionRequestResult,
-            ]);
-            Bar::new(data)
-        });
-        bar.slot_added(slot);
+        if let Some(bar) = &mut self.0 {
+            bar.slot_added(slot);
+        }
     }
 
     fn slot_removed(&mut self, slot_id: SlotId) {
