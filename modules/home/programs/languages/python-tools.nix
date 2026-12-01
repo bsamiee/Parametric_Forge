@@ -20,14 +20,34 @@
         exec ${lib.escapeShellArg "${toolRoot}/bin/${command}"} "$@"
       ''))
   toolRows;
-  present = row: lib.concatMapStringsSep " && " (command: "[[ -x ${lib.escapeShellArg "${toolRoot}/bin/${command}"} ]]") row.commands;
-  toolNames = map (package: lib.toLower (lib.concatStringsSep "-" (lib.filter builtins.isString (builtins.split "[-_.]+" package)))) (lib.attrNames toolRows);
+  normalize = package: lib.toLower (lib.concatStringsSep "-" (lib.filter builtins.isString (builtins.split "[-_.]+" package)));
+  launchers = lib.concatMapAttrs (package: row:
+    lib.mapAttrs (_: line: let
+      words = lib.splitString " " line;
+      environment = "${toolRoot}/tools/${normalize package}";
+    in {
+      inherit environment;
+      entry = "${environment}/bin/${lib.head words}";
+      args = lib.tail words;
+    }) (row.launchers or {}))
+  toolRows;
+  launcherCommands = lib.mapAttrs (name: launcher:
+    pkgs.writeShellScriptBin name ''
+      VIRTUAL_ENV=${lib.escapeShellArg launcher.environment} exec ${lib.escapeShellArg launcher.entry} ${lib.escapeShellArgs launcher.args} "$@"
+    '')
+  launchers;
+  present = package: row:
+    lib.concatStringsSep " && " (map (path: "[[ -x ${lib.escapeShellArg path} ]]") (
+      map (command: "${toolRoot}/bin/${command}") row.commands
+      ++ lib.mapAttrsToList (name: _: launchers.${name}.entry) (row.launchers or {})
+    ));
+  toolNames = map normalize (lib.attrNames toolRows);
   toolEnv = "export UV_TOOL_DIR=${lib.escapeShellArg "${toolRoot}/tools"} UV_TOOL_BIN_DIR=${lib.escapeShellArg "${toolRoot}/bin"}";
 in {
   xdg.configFile."uv/.python-version".text = "3.13\n";
 
   home = {
-    packages = lib.attrValues commands;
+    packages = lib.attrValues commands ++ lib.attrValues launcherCommands;
     extraActivationPath = [config.programs.git.package];
     activation = {
       uvTools = lib.hm.dag.entryBetween ["linkGeneration"] ["writeBoundary"] ''
@@ -38,7 +58,7 @@ in {
               cause="''${error##*$'\n'}" && echo "uv-tools failed: ${requirement package row} | ''${cause#"''${cause%%[! ]*}"}" >&2
               exit 1
             fi
-            { ${present row}; } || { echo "uv-tools failed: ${requirement package row} | entrypoint missing" >&2; exit 1; }
+            { ${present package row}; } || { echo "uv-tools failed: ${requirement package row} | entrypoint missing" >&2; exit 1; }
           '')
           toolRows)}
         )

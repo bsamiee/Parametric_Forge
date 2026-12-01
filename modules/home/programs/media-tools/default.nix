@@ -9,11 +9,6 @@
     postInstall = "";
     postFixup = "";
   };
-  pins = builtins.fromJSON (builtins.readFile ../../../../overlays/_sources/generated.json);
-  uvRun = name: package: command:
-    pkgs.writeShellScriptBin name ''
-      exec ${pkgs.uv-current}/bin/uv run -q --no-project --with ${package}==${pins.${package}.version} ${command} "$@"
-    '';
   videoSheets = pkgs.writeShellApplication {
     name = "video-sheets";
     runtimeInputs = [pkgs.ffmpeg-full pkgs.gawk pkgs.imagemagickBig];
@@ -99,8 +94,6 @@ in {
     # --- [3D_FILES]
     pkgs.assimp
     pkgs.ifcconvert
-    (uvRun "blender-asset-tracer" "blender-asset-tracer" "bat")
-    (uvRun "ifctester" "ifctester" "python -I -m ifctester")
   ];
 
   programs = {

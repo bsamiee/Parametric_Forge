@@ -820,8 +820,16 @@ in {
         };
         ifcquery = {
           inherit (generatedPins.ifcquery) version;
+          withPackages = ["ifctester==${generatedPins.ifctester.version}"];
           commands = ["ifcquery"];
+          launchers.ifctester = "python -I -m ifctester";
           license = "LGPL-3.0-or-later";
+        };
+        blender-asset-tracer = {
+          inherit (generatedPins.blender-asset-tracer) version;
+          commands = [];
+          launchers.blender-asset-tracer = "bat";
+          license = "GPL-3.0-or-later";
         };
         blender-mcp = {
           inherit (generatedPins.blender-mcp) version;
