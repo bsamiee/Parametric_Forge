@@ -61,7 +61,6 @@ const HOVER: Duration = Duration::from_secs(10);
 const LABEL_COLS: usize = 24;
 const SESSION_COLS: usize = 12;
 const NOTICE_LEAD: usize = 6;
-const NESTED_APP: &str = "zellij";
 const COUNTS: [Count; 4] = [Count::Failed, Count::Working, Count::Idle, Count::Command];
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -129,11 +128,8 @@ const fn face(count: Count) -> (&'static str, &'static str, u32) {
 
 fn classify(pane: &PaneInfo) -> Option<Class> {
     let attention = &pane.attention;
-    let agent = pane
-        .program_status
-        .iter()
-        .find(|record| record.is_root())
-        .is_some_and(|record| record.app.as_deref() != Some(NESTED_APP));
+    let agent = pane.nested_session_name.is_none()
+        && pane.program_status.iter().any(|record| record.is_root());
     match (attention.is_muted(), attention.status, attention.source) {
         (true, ..) => None,
         (_, AttentionStatus::NeedsYou, source) => {
