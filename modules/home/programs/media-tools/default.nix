@@ -14,13 +14,18 @@
     name = "video-sheets";
     runtimeInputs = [pkgs.ffmpeg-full pkgs.gawk pkgs.imagemagickBig];
     text = ''
-      video="$(realpath "''${1:?usage: video-sheets <video> <dir> [threshold] [gap] [floor]}")"
-      out="''${2:?usage: video-sheets <video> <dir> [threshold] [gap] [floor]}"
-      mkdir -p "$out/all" "$out/keep" "$out/sheets"
+      usage="usage: video-sheets <video> <dir> [threshold] [gap] [floor]"
+      video="$(realpath "''${1:?$usage}")"
+      out="''${2:?$usage}"
+      threshold="''${3:-0.01}" gap="''${4:-3}" floor="''${5:-15}"
+      awk -v T="$threshold" -v G="$gap" -v F="$floor" 'BEGIN { exit !(T ~ /^([0-9]+([.][0-9]*)?|[.][0-9]+)$/ && T + 0 <= 1 && G ~ /^[1-9][0-9]*$/ && F ~ /^[1-9][0-9]*$/) }' \
+        || { echo "$usage: threshold in [0, 1], gap and floor positive integers" >&2; exit 2; }
+      mkdir "$out"
+      mkdir "$out/all" "$out/keep" "$out/sheets"
       cd "$out"
       ffmpeg -nostdin -v error -i "$video" -an -vf "fps=1,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=scores.txt" \
         -fps_mode passthrough -start_number 0 -q:v 2 all/%05d.jpg
-      awk -v T="''${3:-0.01}" -v G="''${4:-3}" -v F="''${5:-15}" -F= '
+      awk -v T="$threshold" -v G="$gap" -v F="$floor" -F= '
         /^frame:/ { n++ }
         /scene_score/ { score[n - 1] = $2 }
         END { last = -1e9; for (i = 0; i < n; i++) if ((score[i + 1] > T && i - last >= G) || i - last >= F || i == n - 1) { print i; last = i } }
