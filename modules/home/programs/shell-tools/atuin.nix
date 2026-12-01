@@ -55,10 +55,7 @@ in {
       output = {
         enabled = true;
         max_disk_usage = "10GiB";
-        command_filter = [
-          "(^|&&|;)\\s*(cat|bat|head|tail|nl|less)(\\s|$)"
-          "(^|&&|;)\\s*sed\\s+-[a-zA-Z]*n[a-zA-Z]*\\s"
-        ];
+        command_filter = ["^\\s*(cd\\s+\\S+\\s*(&&|;)\\s*)?(cat|bat|head|tail|nl|less|sed\\s+-[a-zA-Z]*n[a-zA-Z]*)\\s[^;&|\\n]*$"];
       };
       threads = {
         enabled = true;
@@ -94,8 +91,6 @@ in {
       ];
       history_filter = ["^echo wait(ing)?$"];
       cwd_filter = [
-        "^(/private)?/tmp(/|$)"
-        "^(/private)?/var/tmp(/|$)"
         ".*/\\.git/.*"
         ".*/node_modules/.*"
         ".*/target/debug/.*"
