@@ -316,6 +316,11 @@ impl State {
     }
 
     fn bind(&self) {
+        let parse = |text: &str| {
+            text.parse::<KeyWithModifier>().unwrap_or_else(|error| {
+                panic!("generated chord {text:?} is no Zellij key: {error}")
+            })
+        };
         let pipe = Action::KeybindPipe {
             name: Some("next".to_owned()),
             payload: None,
@@ -330,12 +335,7 @@ impl State {
             cwd: None,
             pane_title: None,
         };
-        let (Ok(chord), Ok(key)) = (
-            NEXT_CHORD.parse::<KeyWithModifier>(),
-            NEXT_KEY.parse::<KeyWithModifier>(),
-        ) else {
-            return;
-        };
+        let (chord, key) = (parse(NEXT_CHORD), parse(NEXT_KEY));
         let rebinds = NEXT_MODES
             .iter()
             .map(|mode| (*mode, chord.clone(), vec![pipe.clone()]))
