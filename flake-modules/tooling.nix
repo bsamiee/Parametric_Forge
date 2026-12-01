@@ -8,7 +8,12 @@ _: {
         alejandra.enable = true;
         deadnix.enable = true;
         statix.enable = true;
-        nixf-diagnose.enable = true;
+        nixf-diagnose = {
+          enable = true;
+          variableLookup = true;
+        };
+        rustfmt.enable = true;
+        tombi.enable = true;
         stylua = {
           enable = true;
           settings = {
@@ -20,7 +25,6 @@ _: {
         oxfmt = {
           enable = true;
           package = pkgs.oxfmt-current;
-          includes = ["*.json" "*.jsonc"];
         };
       };
     };

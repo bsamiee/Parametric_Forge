@@ -117,7 +117,7 @@ Recurring machine work is launchd-owned under the `dev.bsamiee.<name>` label gra
 
 | [INDEX] | [SURFACE]       | [STANDARD]                                                                                                      |
 | :-----: | :-------------- | :-------------------------------------------------------------------------------------------------------------- |
-|  [01]   | Nix             | `alejandra`/`deadnix`/`statix`/`nixf-diagnose` gate via treefmt, `statix check` via `nix flake check`.          |
+|  [01]   | Nix             | `alejandra`/`deadnix`/`statix`/`nixf-diagnose` (variable lookup), `rustfmt`, `tombi`, `stylua`, and `oxfmt` via treefmt; `statix check` and `nixf-tidy --variable-lookup` via `nix flake check`. |
 |  [02]   | Shell packaging | `writeShellApplication` for any body with a runtime closure; `writeShellScriptBin` for closure-free one-liners. |
 |  [03]   | launchd         | Declared agent rows under the label, log, and lifecycle law, each beside the surface it serves.                 |
 
