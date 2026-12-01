@@ -1,37 +1,115 @@
+diff --git a/src/commands.rs b/src/commands.rs
+index 27aec51..1c8bbab 100644
+--- a/src/commands.rs
++++ b/src/commands.rs
+@@ -526,7 +526,7 @@ pub(crate) fn toggle_tray_icon_at(socket: &std::path::Path) -> Result<(), String
+ pub(crate) fn send_action_to_session(
+     cli_action: zellij_utils::cli::CliAction,
+     requested_session_name: Option<String>,
+-    config: Option<Config>,
++    config: impl FnOnce() -> Option<Config>,
+ ) {
+     if matches!(cli_action, zellij_utils::cli::CliAction::ToggleTrayIcon) {
+         match toggle_tray_icon_at(&zellij_utils::consts::app_control_socket()) {
+@@ -591,7 +591,7 @@ pub(crate) fn send_action_to_session(
+ pub(crate) fn subscribe_to_session(
+     subscribe_cli: zellij_utils::cli::SubscribeCli,
+     requested_session_name: Option<String>,
+-    _config: Option<Config>,
++    _config: impl FnOnce() -> Option<Config>,
+ ) {
+     let session_name = session_to_subscribe_from_here(requested_session_name);
+     let os_input = get_os_input(zellij_client::os_input_output::get_cli_client_os_input);
+@@ -728,11 +728,11 @@ pub(crate) fn prompt_in_session(
+ fn attach_with_cli_client(
+     cli_action: zellij_utils::cli::CliAction,
+     session_name: &str,
+-    config: Option<Config>,
++    config: impl FnOnce() -> Option<Config>,
+ ) {
+     let os_input = get_os_input(zellij_client::os_input_output::get_cli_client_os_input);
+     let get_current_dir = || std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+-    match Action::actions_from_cli(cli_action, Box::new(get_current_dir), config) {
++    match Action::actions_from_cli_lazy(cli_action, Box::new(get_current_dir), config) {
+         Ok(actions) => {
+             let exit_status = zellij_client::cli_client::start_cli_client(
+                 Box::new(os_input),
 diff --git a/src/lib.rs b/src/lib.rs
-index 6f5eade8..06ad78df 100644
+index 6f5eade..a72176d 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -39,6 +39,21 @@ pub fn run_zellij() {
-     main()
- }
- 
-+// Only a prompt and the actions that resolve a layout folder read the configuration, so every
-+// other command skips parsing the default and user config files.
-+fn reads_config(command: &Option<Command>) -> bool {
-+    match command {
-+        Some(Command::Prompt(_)) => true,
-+        Some(Command::Action(action)) => matches!(
-+            **action,
-+            CliAction::NewTab { .. }
-+                | CliAction::OverrideLayout { .. }
-+                | CliAction::SwitchSession { .. }
-+        ),
-+        _ => false,
-+    }
-+}
-+
- pub(crate) fn socket_dir_override(opts: &CliArgs) -> Option<&std::path::Path> {
-     match opts.command.as_ref() {
-         Some(Command::Terminal(TerminalArgs {
-@@ -76,7 +91,9 @@ fn main() {
+@@ -76,7 +76,10 @@ fn main() {
      }
  
      {
 -        let config = Config::try_from(&opts).ok();
-+        let config = reads_config(&opts.command)
-+            .then(|| Config::try_from(&opts).ok())
-+            .flatten();
++        let config = {
++            let opts = opts.clone();
++            move || Config::try_from(&opts).ok()
++        };
          if let Some(Command::Action(cli_action)) = opts.command {
              commands::send_action_to_session(*cli_action, opts.session, config);
              std::process::exit(0);
+@@ -90,7 +93,7 @@ fn main() {
+             std::process::exit(0);
+         }
+         if let Some(Command::Prompt(prompt_cli)) = opts.command {
+-            commands::prompt_in_session(prompt_cli, opts.session, config);
++            commands::prompt_in_session(prompt_cli, opts.session, config());
+         }
+         if let Some(Command::Sessions(Sessions::Run {
+             command,
+@@ -342,7 +345,7 @@ fn main() {
+             .or_else(|| commands::session_of_this_pane(1))
+             .or_else(|| envs::get_session_name().ok())
+         {
+-            let config = Config::try_from(&opts).ok();
++            let config = || Config::try_from(&opts).ok();
+             let options = Setup::from_cli_args(&opts).ok().map(|r| r.2);
+             let new_layout_cli_action = CliAction::NewTab {
+                 layout: opts.layout.clone(),
+diff --git a/zellij-utils/src/input/actions.rs b/zellij-utils/src/input/actions.rs
+index 70b2d15..f035d8b 100644
+--- a/zellij-utils/src/input/actions.rs
++++ b/zellij-utils/src/input/actions.rs
+@@ -972,6 +972,13 @@ impl Action {
+         cli_action: CliAction,
+         get_current_dir: Box<dyn Fn() -> PathBuf>,
+         config: Option<Config>,
++    ) -> Result<Vec<Action>, String> {
++        Self::actions_from_cli_lazy(cli_action, get_current_dir, || config)
++    }
++    pub fn actions_from_cli_lazy(
++        cli_action: CliAction,
++        get_current_dir: Box<dyn Fn() -> PathBuf>,
++        config: impl FnOnce() -> Option<Config>,
+     ) -> Result<Vec<Action>, String> {
+         match cli_action {
+             CliAction::Write { bytes, pane_id } => match pane_id {
+@@ -1889,7 +1896,7 @@ impl Action {
+                     }
+                 } else if let Some(layout_path) = layout {
+                     let layout_dir = layout_dir
+-                        .or_else(|| config.and_then(|c| c.options.layout_dir))
++                        .or_else(|| config().and_then(|c| c.options.layout_dir))
+                         .or_else(|| get_layout_dir(find_default_config_dir()));
+ 
+                     let mut should_start_layout_commands_suspended = false;
+@@ -2050,7 +2057,7 @@ impl Action {
+             } => {
+                 // Determine layout_dir: CLI arg > config > default
+                 let layout_dir = layout_dir
+-                    .or_else(|| config.and_then(|c| c.options.layout_dir))
++                    .or_else(|| config().and_then(|c| c.options.layout_dir))
+                     .or_else(|| get_layout_dir(find_default_config_dir()));
+ 
+                 // Load layout from string, URL, or file path
+@@ -2614,7 +2621,7 @@ impl Action {
+                     Some(LayoutInfo::Stringified(layout_string))
+                 } else if let Some(layout_path) = layout {
+                     let layout_dir = layout_dir
+-                        .or_else(|| config.and_then(|c| c.options.layout_dir.clone()))
++                        .or_else(|| config().and_then(|c| c.options.layout_dir.clone()))
+                         .or_else(|| get_layout_dir(find_default_config_dir()));
+                     // validate the layout file before sending it to the target session
+                     let layout_source_name = layout_path.display().to_string();
