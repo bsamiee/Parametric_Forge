@@ -16,7 +16,6 @@
     pdfm-mcp
 
     # --- [CONTAINER_REGISTRY]
-    crane
     regclient.regctl
   ];
 
