@@ -19,6 +19,7 @@
     regclient.regctl
 
     # --- [PROFILES_AND_TRACES]
+    perfetto
     samply
   ];
 
