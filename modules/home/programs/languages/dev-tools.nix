@@ -27,6 +27,9 @@
     # --- [PROFILES_AND_TRACES]
     perfetto
     samply
+
+    # --- [DEBUGGERS]
+    llvmPackages_23.lldb
   ];
 
   # --- [ANTIGRAVITY_REMOTE_CONTROL]
