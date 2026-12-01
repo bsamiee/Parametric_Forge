@@ -9,7 +9,7 @@ in {
     if [[ -x ${code} ]]; then
       installed="$(${code} --list-extensions)"
       missing=()
-      for extension in adobe.extendscript-debug jaroslavbereza.uxpdebugger; do
+      for extension in adobe.extendscript-debug; do
         /usr/bin/grep -qixF "$extension" <<<"$installed" || missing+=(--install-extension "$extension")
       done
       ((''${#missing[@]} == 0)) || run ${code} "''${missing[@]}"
