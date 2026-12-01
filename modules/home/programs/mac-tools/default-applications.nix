@@ -210,7 +210,7 @@
       ${lib.concatMapStrings (r: ''
         /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArg r.path}
       '') (lib.filter (r: lib.hasPrefix "${copyRoot}/" (toString r.path)) rows)}
-      while IFS=$'\t' read -r kind key id; do
+      jq -r '.[] | . as $app | (.extensions[] | ["extension", ., $app.id]), (.schemes[] | ["scheme", ., $app.id]) | @tsv' ${roster} | while IFS=$'\t' read -r kind key id; do
         if [[ $kind == extension ]]; then
           getter=(type get "$key" --extension --bundle-id)
           setter=(type set "$key" --extension "$id")
@@ -218,11 +218,14 @@
           getter=(url get "$key" --bundle-id)
           setter=(url set "$key" "$id")
         fi
-        if [[ $(utiluti "''${getter[@]}") != "$id" ]]; then
+        current=$(utiluti "''${getter[@]}")
+        if [[ $current != "$id" ]]; then
           printf 'setting %s %s → %s\n' "$kind" "$key" "$id"
           utiluti "''${setter[@]}"
+          current=$(utiluti "''${getter[@]}")
+          [[ $current == "$id" ]] || { printf 'default-applications: %s %s reads %s after setting %s\n' "$kind" "$key" "$current" "$id" >&2; exit 1; }
         fi
-      done < <(jq -r '.[] | . as $app | (.extensions[] | ["extension", ., $app.id]), (.schemes[] | ["scheme", ., $app.id]) | @tsv' ${roster})
+      done
     '';
   };
 in {
