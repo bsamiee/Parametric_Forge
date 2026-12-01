@@ -116,40 +116,34 @@
       fonts.catalog."Symbols Nerd Font Mono".statusAlphabet);
   };
 
-  scopeRule = row: let
-    style = row.style or null;
-    background = row.background or null;
-  in ''
-        <dict>
-          <key>name</key><string>${row.name}</string>
-          <key>scope</key><string>${row.scope}</string>
-          <key>settings</key>
-          <dict>
-            <key>foreground</key><string>${row.color.hex}</string>
-    ${lib.optionalString (background != null) "        <key>background</key><string>${background.hex}</string>\n"}${lib.optionalString (style != null) "        <key>fontStyle</key><string>${style}</string>\n"}      </dict>
-        </dict>'';
-
-  tmSetting = p: "        <key>${builtins.elemAt p 0}</key><string>${(builtins.elemAt p 1).hex}</string>";
-  tmTheme = ''
-    <?xml version="1.0" encoding="UTF-8"?>
-    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-    <plist version="1.0">
-    <dict>
-      <key>name</key>
-      <string>Dracula</string>
-      <key>settings</key>
-      <array>
-        <dict>
-          <key>settings</key>
-          <dict>
-    ${lib.concatMapStringsSep "\n" tmSetting [["background" roles.surface.base] ["foreground" roles.text.primary] ["caret" roles.text.primary] ["selection" roles.surface.selected] ["lineHighlight" roles.surface.raised] ["invisibles" roles.surface.selected] ["gutterForeground" roles.text.subtle] ["findHighlight" roles.ui.match] ["findHighlightForeground" roles.text.primary] ["misspelling" roles.state.danger]]}
-          </dict>
-        </dict>
-    ${lib.concatMapStringsSep "\n" scopeRule syntaxScopes}
-      </array>
-    </dict>
-    </plist>
-  '';
+  tmTheme = lib.generators.toPlist {escape = true;} {
+    name = "Dracula";
+    settings =
+      [
+        {
+          settings = lib.mapAttrs (_: c: c.hex) {
+            background = roles.surface.base;
+            foreground = roles.text.primary;
+            caret = roles.text.primary;
+            selection = roles.surface.selected;
+            lineHighlight = roles.surface.raised;
+            invisibles = roles.surface.selected;
+            gutterForeground = roles.text.subtle;
+            findHighlight = roles.ui.match;
+            findHighlightForeground = roles.text.primary;
+            misspelling = roles.state.danger;
+          };
+        }
+      ]
+      ++ map (r: {
+        inherit (r) name scope;
+        settings =
+          {foreground = r.color.hex;}
+          // lib.optionalAttrs (r ? background) {background = r.background.hex;}
+          // lib.optionalAttrs (r ? style) {fontStyle = r.style;};
+      })
+      syntaxScopes;
+  };
   tmThemeFile = pkgs.writeText "dracula.tmTheme" tmTheme;
 
   fzfColorRows = [
