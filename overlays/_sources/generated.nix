@@ -351,6 +351,14 @@
       sha256 = "sha256-E+n3/xtJ8EZzFtzU/2+ybhHbiRMpUi+eRhJXI0azqak=";
     };
   };
+  ffmpeg = {
+    pname = "ffmpeg";
+    version = "9.1";
+    src = fetchTarball {
+      url = "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz";
+      sha256 = "sha256-XK9nk9wqoINbMqjTE6dWm4E5b3wmke4vsqeHshgu6UQ=";
+    };
+  };
   fontc-aarch64-darwin = {
     pname = "fontc-aarch64-darwin";
     version = "2.0.1";

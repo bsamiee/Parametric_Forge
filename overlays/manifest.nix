@@ -71,9 +71,15 @@ in {
       asset = pinAsset "mise";
       inherit (generatedPins.mise) version;
     };
+    ffmpeg-full-current = {
+      sourcePackage = "ffmpeg-full";
+      sourceInputs.whisper-cpp = "whisper-cpp-current";
+      asset = pinAsset "ffmpeg";
+      inherit (generatedPins.ffmpeg) version;
+    };
     yt-dlp-current = {
       sourcePackage = "yt-dlp";
-      sourceInputs.ffmpeg-headless = "ffmpeg-full";
+      sourceInputs.ffmpeg-headless = "ffmpeg-full-current";
       asset = pinAsset "yt-dlp";
       inherit (generatedPins.yt-dlp) version;
     };

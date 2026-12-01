@@ -621,6 +621,20 @@
         },
         "version": "13.64"
     },
+    "ffmpeg": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "ffmpeg",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-XK9nk9wqoINbMqjTE6dWm4E5b3wmke4vsqeHshgu6UQ=",
+            "type": "tarball",
+            "url": "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz"
+        },
+        "version": "9.1"
+    },
     "fontc-aarch64-darwin": {
         "cargoLock": null,
         "date": null,

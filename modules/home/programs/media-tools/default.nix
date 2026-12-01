@@ -12,7 +12,7 @@
   });
   videoSheets = pkgs.writeShellApplication {
     name = "video-sheets";
-    runtimeInputs = [pkgs.ffmpeg-full pkgs.gawk pkgs.imagemagickBig];
+    runtimeInputs = [pkgs.ffmpeg-full-current pkgs.gawk pkgs.imagemagickBig];
     text = ''
       usage="usage: video-sheets <video> <dir> [threshold] [gap] [floor]"
       video="$(realpath "''${1:?$usage}")"
@@ -66,7 +66,7 @@ in {
     videoSheets
     czkawkaCli
     pkgs.exiftool-current
-    pkgs.ffmpeg-full
+    pkgs.ffmpeg-full-current
     pkgs.gifski
     pkgs.graphviz
     pkgs.imagemagickBig
