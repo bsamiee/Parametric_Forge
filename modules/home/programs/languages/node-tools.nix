@@ -42,7 +42,7 @@
         ${lib.concatStrings (lib.mapAttrsToList (name: value: ''
             export ${name}="''${${name}-${value}}"
           '')
-          tool.env)}PATH=${node}/bin:$PATH exec ${lib.escapeShellArg "${tool.prefix}/node_modules/.bin/${command}"} ${lib.concatMapStrings (arg: "${lib.escapeShellArg arg} ") tool.args}"$@"
+          tool.env)}exec ${node}/bin/node ${lib.escapeShellArg "${tool.prefix}/node_modules/.bin/${command}"} ${lib.concatMapStrings (arg: "${lib.escapeShellArg arg} ") tool.args}"$@"
       ''))
   tools;
   install = tool: let
