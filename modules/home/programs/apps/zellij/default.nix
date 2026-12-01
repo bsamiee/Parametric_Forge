@@ -86,7 +86,6 @@
         else
           zellij action set-resurrect-command --cwd "$cwd" -- ${host.user.shell} -ic "$resume; exec ${host.user.shell}"
         fi
-        zellij action save-session
       }
       if [[ $harness == agy ]]; then
         declare_pane >/dev/null 2>&1 &

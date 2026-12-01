@@ -403,15 +403,16 @@ in {
     pane_frame_style = "full";
     stacked_pane_list = false;
     serialize_pane_viewport = true;
-    scrollback_lines_to_serialize = 5000;
+    scrollback_lines_to_serialize = 1000;
     scroll_buffer_size = 100000;
     host_notification_protocol = "off";
+    load_plugins = {};
     env = {
       TERM = "xterm-256color";
       COLORTERM = "truecolor";
+      FORCE_HYPERLINK = "1";
     };
     attention = {
-      host_status = false;
       track_commands = true;
       tray_badge_colors = lib.mapAttrs (_: c: c.hex) roles.inbox;
     };
