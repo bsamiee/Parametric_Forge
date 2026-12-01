@@ -705,6 +705,11 @@ in {
           commands = ["gltf-transform"];
           license = "MIT";
         };
+        "@modelcontextprotocol/inspector" = {
+          pin = "mcp-inspector";
+          commands = ["mcp-inspector" "mcpdo"];
+          license = "Apache-2.0 AND MIT";
+        };
         "@mermaid-js/mermaid-cli" = {
           pin = "mermaid-cli";
           commands = ["mmdc"];

@@ -573,6 +573,14 @@
       sha256 = "sha256-o2o07rEEYNMVD1QgLKrtDxwwJ9uJB1vKj3LLYerkV/M=";
     };
   };
+  mcp-inspector = {
+    pname = "mcp-inspector";
+    version = "2.17.0";
+    src = fetchurl {
+      url = "https://registry.npmjs.org/@modelcontextprotocol/inspector/-/inspector-2.17.0.tgz";
+      sha256 = "sha256-NpHA4W8XIFWV6ftCuhG1VY0XXirQzbuNX6ebfdzRPBs=";
+    };
+  };
   mcp-proxy-for-aws-cli = {
     pname = "mcp-proxy-for-aws-cli";
     version = "2.0.0";
