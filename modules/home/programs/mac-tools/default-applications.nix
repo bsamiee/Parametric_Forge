@@ -172,14 +172,32 @@
   engineCli = lib.mapAttrsToList (name: path:
     pkgs.writeShellApplication {
       inherit name;
+      runtimeInputs = [pkgs.jq];
       text = ''
-        engine=$(${lib.getExe pkgs.jq} -r ${lib.escapeShellArg newestEngine} ${lib.escapeShellArg engines})
+        shopt -s nullglob
+        project="" folder=$PWD
+        while [[ -z $project ]]; do
+          for file in "$folder"/*.uproject; do project=$file; done
+          [[ -n $project || $folder == / ]] && break
+          folder=$(dirname "$folder")
+        done
+        if [[ -n $project ]]; then
+          association=$(jq -r '.EngineAssociation // ""' "$project")
+          engine=$(jq -r --arg app "UE_$association" '.InstallationList[] | select(.AppName == $app) | .InstallLocation' ${lib.escapeShellArg engines})
+          [[ -n $engine ]] || { printf '%s: %s names engine %s, which %s lists no install of\n' ${name} "$project" "$association" ${lib.escapeShellArg engines} >&2; exit 1; }
+        else
+          engine=$(jq -r ${lib.escapeShellArg newestEngine} ${lib.escapeShellArg engines})
+        fi
         exec "$engine/Engine/${path}" "$@"
       '';
     }) {
     UnrealPak = "Binaries/Mac/UnrealPak";
     UnrealEditor-Cmd = "Binaries/Mac/UnrealEditor-Cmd";
+    "UnrealEditor-Mac-DebugGame-Cmd" = "Binaries/Mac/UnrealEditor-Mac-DebugGame-Cmd";
     UnrealAtoS = "Binaries/Mac/UnrealAtoS";
+    UnrealInsights = "Binaries/Mac/UnrealInsights.app/Contents/MacOS/UnrealInsights";
+    UnrealTraceServer = "Binaries/Mac/UnrealTraceServer";
+    UnrealObjectPtrTool = "Binaries/Mac/UnrealObjectPtrTool";
     zen = "Binaries/Mac/zen";
     RunUAT = "Build/BatchFiles/RunUAT.sh";
     RunUBT = "Build/BatchFiles/RunUBT.sh";
