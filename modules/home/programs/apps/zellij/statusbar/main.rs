@@ -395,14 +395,12 @@ impl State {
             }
             Hit::Tab(position) => {
                 line.push(bold(ink(P.fg)), format_args!("tab {}", position + 1));
-                let name = client
-                    .tabs
-                    .get(position)
-                    .map_or("", |tab| tab.name.as_str());
-                if !name.is_empty() && name != format!("Tab #{}", position + 1) {
+                if let Some(tab) = client.tabs.get(position).filter(|tab| {
+                    !tab.name.is_empty() && tab.name != format!("Tab #{}", tab.tab_id + 1)
+                }) {
                     line.push(
                         ink(P.subtle),
-                        format_args!(" · {}", shorten(name, LABEL_COLS)),
+                        format_args!(" · {}", shorten(&tab.name, LABEL_COLS)),
                     );
                 }
                 self.census
