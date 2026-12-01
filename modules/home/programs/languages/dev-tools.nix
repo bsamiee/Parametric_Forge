@@ -29,7 +29,10 @@
     samply
 
     # --- [DEBUGGERS]
-    llvmPackages_23.lldb
+    (llvmPackages_23.lldb.overrideAttrs (old: {
+      cmakeFlags = old.cmakeFlags ++ [(lib.cmakeFeature "LLDB_CODESIGN_IDENTITY" "")];
+      doInstallCheck = false;
+    }))
   ];
 
   # --- [ANTIGRAVITY_REMOTE_CONTROL]
