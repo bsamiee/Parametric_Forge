@@ -14,10 +14,10 @@
     then "${named} @ git+${row.git}@${row.version}${lib.optionalString (row ? subdirectory) "#subdirectory=${row.subdirectory}"}"
     else "${named}==${row.version}";
   withArguments = row: lib.concatMapStrings (dep: "--with ${lib.escapeShellArg dep} ") (row.withPackages or []);
-  commands = lib.concatMapAttrs (package: row:
+  commands = lib.concatMapAttrs (_: row:
     lib.genAttrs row.commands (command:
       pkgs.writeShellScriptBin command ''
-        UV_TOOL_DIR=${lib.escapeShellArg "${toolRoot}/tools"} exec ${pkgs.uv-current}/bin/uvx ${withArguments row}--from ${lib.escapeShellArg (requirement package row)} ${command} "$@"
+        exec ${lib.escapeShellArg "${toolRoot}/bin/${command}"} "$@"
       ''))
   toolRows;
   present = row: lib.concatMapStringsSep " && " (command: "[[ -x ${lib.escapeShellArg "${toolRoot}/bin/${command}"} ]]") row.commands;
