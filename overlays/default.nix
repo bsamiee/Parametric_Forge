@@ -495,8 +495,6 @@ final: prev: let
       lib.optionalAttrs (row ? asset) (
         {
           inherit (row) version;
-          doCheck = false;
-          doInstallCheck = false;
           passthru = removeAttrs (old.passthru or {}) ["updateScript"];
         }
         // (
@@ -536,7 +534,6 @@ in
             (pythonPrev.${name}.override (calls.${name} or {})).overridePythonAttrs (old:
               {
                 inherit (source) version;
-                doCheck = false;
                 src =
                   (srcOf source.asset)
                   // {
