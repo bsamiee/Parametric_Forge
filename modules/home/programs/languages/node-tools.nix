@@ -16,10 +16,6 @@
     withWebkit = false;
   };
   headlessShellRevision = pkgs.playwright-driver.browsersJSON."chromium-headless-shell".revision;
-  launch."@debugmcp/mcp-debugger".env = {
-    PYTHON_PATH = "${config.xdg.dataHome}/uv-tools/tools/debugpy/bin/python";
-    DEBUG_MCP_DISABLE_LANGUAGES = "ruby,go,cobol,dart,mock";
-  };
   launch."@mermaid-js/mermaid-cli" = {
     env.PUPPETEER_EXECUTABLE_PATH = "${headlessShell}/chromium_headless_shell-${headlessShellRevision}/chrome-headless-shell-mac-arm64/chrome-headless-shell";
     args = [

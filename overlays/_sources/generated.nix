@@ -559,14 +559,6 @@
       sha256 = "sha256-88Ep52k4qL2QoJaMVZyA+76LLcuw3HoFD9KIOmd/gP8=";
     };
   };
-  mcp-debugger = {
-    pname = "mcp-debugger";
-    version = "0.27.0";
-    src = fetchurl {
-      url = "https://registry.npmjs.org/@debugmcp/mcp-debugger/-/mcp-debugger-0.27.0.tgz";
-      sha256 = "sha256-fWmBAAe40v5UUIJxMyjVCn5bfS0onau3jGZ5f5SdxbI=";
-    };
-  };
   mcp-for-blender = {
     pname = "mcp-for-blender";
     version = "2.4.0";

@@ -695,11 +695,6 @@ in {
           commands = ["arena"];
           license = "MIT";
         };
-        "@debugmcp/mcp-debugger" = {
-          pin = "mcp-debugger";
-          commands = ["mcp-debugger"];
-          license = "MIT";
-        };
         "@electron/asar" = {
           pin = "electron-asar";
           commands = ["asar"];

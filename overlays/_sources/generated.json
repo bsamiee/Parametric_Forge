@@ -994,21 +994,6 @@
         },
         "version": "0.30.0a1"
     },
-    "mcp-debugger": {
-        "cargoLock": null,
-        "date": null,
-        "extract": null,
-        "name": "mcp-debugger",
-        "passthru": null,
-        "pinned": false,
-        "src": {
-            "name": null,
-            "sha256": "sha256-fWmBAAe40v5UUIJxMyjVCn5bfS0onau3jGZ5f5SdxbI=",
-            "type": "url",
-            "url": "https://registry.npmjs.org/@debugmcp/mcp-debugger/-/mcp-debugger-0.27.0.tgz"
-        },
-        "version": "0.27.0"
-    },
     "mcp-for-blender": {
         "cargoLock": null,
         "date": null,
