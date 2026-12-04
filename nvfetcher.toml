@@ -93,7 +93,7 @@ src.prerelease = true
 fetch.tarball = "https://github.com/nalgeon/sqlean/releases/download/$ver/sqlean-macos-arm64.zip"
 
 [energyplus-aarch64-darwin]
-src.cmd = "gh api repos/NatLabRockies/EnergyPlus/releases --jq '[.[] | select(.draft | not) | . as $r | .assets[].name | select(contains(\"-Darwin-\") and endswith(\"-arm64.tar.gz\")) | $r.tag_name + \"/\" + .][0]'"
+src.cmd = "gh api repos/NatLabRockies/EnergyPlus/releases --jq '[.[] | select(.draft | not) | select(.tag_name | test(\"^v[0-9.]+(-RC[0-9]+)?$\")) | . as $r | .assets[].name | select(contains(\"-Darwin-\") and endswith(\"-arm64.tar.gz\")) | $r.tag_name + \"/\" + .][0]'"
 fetch.tarball = "https://github.com/NatLabRockies/EnergyPlus/releases/download/$ver"
 
 [openstudio-aarch64-darwin]

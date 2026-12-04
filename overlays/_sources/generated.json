@@ -8,11 +8,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-nRMcFPjg3sgdbYu8pjSTHuzHZw4qUQfOG9OUszVyTOA=",
+            "sha256": "sha256-D+lQkujLHSu9ca6/Xxx6HcQ3A2jGL52E4slqpttAHSA=",
             "type": "url",
-            "url": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.44.0-beta.02/op_apple_universal_v2.44.0-beta.02.pkg"
+            "url": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.45.0-beta.01/op_apple_universal_v2.45.0-beta.01.pkg"
         },
-        "version": "2.44.0-beta.02"
+        "version": "2.45.0-beta.01"
     },
     "afdko": {
         "cargoLock": null,
@@ -76,7 +76,7 @@
     "atuin": {
         "cargoLock": {
             "Cargo.lock": [
-                "sha256-fZpe677ju8n3X4Csj7HJDPqcWEFyPE7FL0zVNpiI72g=/Cargo.lock",
+                "sha256-M7_+0jVkwD_ojZu84YaktMqvutkN3Xc3BAv6bnDjfQY=/Cargo.lock",
                 {}
             ]
         },
@@ -86,11 +86,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-fZpe677ju8n3X4Csj7HJDPqcWEFyPE7FL0zVNpiI72g=",
+            "sha256": "sha256-M7/+0jVkwD/ojZu84YaktMqvutkN3Xc3BAv6bnDjfQY=",
             "type": "tarball",
-            "url": "https://github.com/atuinsh/atuin/archive/refs/tags/v18.25.1.tar.gz"
+            "url": "https://github.com/atuinsh/atuin/archive/refs/tags/v18.26.0.tar.gz"
         },
-        "version": "18.25.1"
+        "version": "18.26.0"
     },
     "auto-editor-aarch64-darwin": {
         "cargoLock": null,
@@ -116,11 +116,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-RYhV1aEd0P0NQxtaKQ27rJQz0Jtx91vnBANZeLSuDAs=",
+            "sha256": "sha256-yFST2LqDmmGFNUvCxmss0adgPY9Dqti7DCOvjVQMZxo=",
             "type": "url",
-            "url": "https://awscli.amazonaws.com/AWSCLIV2-2.43.0.pkg"
+            "url": "https://awscli.amazonaws.com/AWSCLIV2-2.43.2.pkg"
         },
-        "version": "2.43.0"
+        "version": "2.43.2"
     },
     "bambu-aarch64-darwin": {
         "cargoLock": null,
@@ -146,11 +146,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-IhCUiYwhd2vMpEmHpGh8rap5SrtT8789YwN+LNZYkGU=",
+            "sha256": "sha256-KOKOcgxkoQZgYN2VhSqaS8NbtvyqbtBQT/jUnHRss3c=",
             "type": "url",
-            "url": "https://registry.npmjs.org/bambu-printer-mcp/-/bambu-printer-mcp-1.1.106.tgz"
+            "url": "https://registry.npmjs.org/bambu-printer-mcp/-/bambu-printer-mcp-1.1.108.tgz"
         },
-        "version": "1.1.106"
+        "version": "1.1.108"
     },
     "binlog-mcp": {
         "cargoLock": null,
@@ -277,11 +277,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-MZXeuvnGhbyDXHk6HTBsJYSGmcaBAMyGkqEy+qJSC9E=",
+            "sha256": "sha256-kYHweUa56CCx+XweGUANjmOJGAFWetrDZhKujv5foec=",
             "type": "url",
-            "url": "https://cli.coderabbit.ai/releases/0.9.7/coderabbit-darwin-arm64.zip"
+            "url": "https://cli.coderabbit.ai/releases/0.9.8/coderabbit-darwin-arm64.zip"
         },
-        "version": "0.9.7"
+        "version": "0.9.8"
     },
     "ctx7": {
         "cargoLock": null,
@@ -453,11 +453,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-+Iw/ZxVZy6GT2AFVGGTMapOK7cE0vYYgo34Mwjxkozk=",
+            "sha256": "sha256-PopcjQsPJdyRB8s/TQg271lYsYiDxKTOikm3yY+YcKo=",
             "type": "url",
-            "url": "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/1.31.248/cli-1.31.248.jar"
+            "url": "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/1.31.250/cli-1.31.250.jar"
         },
-        "version": "1.31.248"
+        "version": "1.31.250"
     },
     "diffenator3-aarch64-darwin": {
         "cargoLock": null,
@@ -482,11 +482,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-hMKAm6Zc/wZZf2t1Ux8Y22OJPjZ9GXafr+wOETQ9zms=",
+            "sha256": "sha256-mZI6BK1dByX1xnbvgjQnp4HyGUAMk89uGTOnGAHhI0w=",
             "type": "url",
-            "url": "https://github.com/digitalocean/doctl/releases/download/v2.11.0/doctl-2.11.0-darwin-arm64.tar.gz"
+            "url": "https://github.com/digitalocean/doctl/releases/download/v2.14.0/doctl-2.14.0-darwin-arm64.tar.gz"
         },
-        "version": "2.11.0"
+        "version": "2.14.0"
     },
     "duckdb-aarch64-darwin": {
         "cargoLock": null,
@@ -630,11 +630,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-E+n3/xtJ8EZzFtzU/2+ybhHbiRMpUi+eRhJXI0azqak=",
+            "sha256": "sha256-Cfz39kCk8S7EZ+NWquyPvTbXPUddZWcgndHgrxsmaKI=",
             "type": "tarball",
-            "url": "https://github.com/exiftool/exiftool/archive/refs/tags/13.64.tar.gz"
+            "url": "https://github.com/exiftool/exiftool/archive/refs/tags/13.65.tar.gz"
         },
-        "version": "13.64"
+        "version": "13.65"
     },
     "ffmpeg": {
         "cargoLock": null,
@@ -722,11 +722,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-QHqTopaH/K7c2fqQwB++R9XeX60urkMtxWA29rm/YsM=",
+            "sha256": "sha256-emzTsqBCoG0q3aE6FJh3d3P6Gt3E0JMV0J9FE44yQZw=",
             "type": "tarball",
-            "url": "https://codeberg.org/mikf/gallery-dl/archive/23d3eeb325fb9e0438d5fb70519c5ecac0ee11d5.tar.gz"
+            "url": "https://codeberg.org/mikf/gallery-dl/archive/f43519b0efa89c52b89fb8a806f9013a1324bd81.tar.gz"
         },
-        "version": "23d3eeb325fb9e0438d5fb70519c5ecac0ee11d5"
+        "version": "f43519b0efa89c52b89fb8a806f9013a1324bd81"
     },
     "gam-aarch64-darwin": {
         "cargoLock": null,
@@ -871,11 +871,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-InXTzgSs2DvcKmqKpPTsNi8pwWv6Yvkw7EjV2e06i/w=",
+            "sha256": "sha256-ciWO+7eQPFX+YSnSjZhfoVIYCx2AuM2O5/RIP+6Kmzw=",
             "type": "url",
-            "url": "https://github.com/hostinger/api-cli/releases/download/v7.3.0/hostinger-7.3.0-darwin-arm64.tar.gz"
+            "url": "https://github.com/hostinger/api-cli/releases/download/v7.5.3/hostinger-7.5.3-darwin-arm64.tar.gz"
         },
-        "version": "7.3.0"
+        "version": "7.5.3"
     },
     "hyperframes": {
         "cargoLock": null,
@@ -886,11 +886,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-H/1xDYmU8H5jz0BYf8tyyYsQTBKdLH1+musmfvVF0XE=",
+            "sha256": "sha256-eDoCgCX1TARz7PtfIcl7ElFdAdNs0R9PQRaMsiOXtnk=",
             "type": "url",
-            "url": "https://registry.npmjs.org/hyperframes/-/hyperframes-0.10.4.tgz"
+            "url": "https://registry.npmjs.org/hyperframes/-/hyperframes-0.10.11.tgz"
         },
-        "version": "0.10.4"
+        "version": "0.10.11"
     },
     "hyperglot": {
         "cargoLock": null,
@@ -960,11 +960,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-K95ZKVJLoYgssj2KCGpAFVzN7VZ+dS3bK4cPOKmIDXk=",
+            "sha256": "sha256-gumUZEEj6I6x8DbT80vQgVaRbDzVb0IMRp9AxmK+ejo=",
             "type": "url",
-            "url": "https://github.com/blacktop/ipsw/releases/download/v3.1.756/ipsw_3.1.756_macOS_arm64.tar.gz"
+            "url": "https://github.com/blacktop/ipsw/releases/download/v3.1.758/ipsw_3.1.758_macOS_arm64.tar.gz"
         },
-        "version": "3.1.756"
+        "version": "3.1.758"
     },
     "jdupes": {
         "cargoLock": null,
@@ -1048,11 +1048,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-o2o07rEEYNMVD1QgLKrtDxwwJ9uJB1vKj3LLYerkV/M=",
+            "sha256": "sha256-x7AbG1sLMVFH0GJnAqmRJI21D/TqaKqG3PS3bDoiZpk=",
             "type": "url",
-            "url": "https://files.pythonhosted.org/packages/source/m/mcp-for-blender/mcp_for_blender-2.4.0.tar.gz"
+            "url": "https://files.pythonhosted.org/packages/source/m/mcp-for-blender/mcp_for_blender-2.4.1.tar.gz"
         },
-        "version": "2.4.0"
+        "version": "2.4.1"
     },
     "mcp-inspector": {
         "cargoLock": null,
@@ -1093,11 +1093,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-E7wmuvIDqHvgyDlBnqIm3jSkHN2KAZWaZtYF8rnmDxM=",
+            "sha256": "sha256-xHHlTMrfd2vGM+powLt+rTBiOs/0mwfB5PKCBpsRnBY=",
             "type": "url",
-            "url": "https://registry.npmjs.org/mcp-remote/-/mcp-remote-0.17.2.tgz"
+            "url": "https://registry.npmjs.org/mcp-remote/-/mcp-remote-0.17.4.tgz"
         },
-        "version": "0.17.2"
+        "version": "0.17.4"
     },
     "mermaid-cli": {
         "cargoLock": null,
@@ -1132,7 +1132,7 @@
     "mise": {
         "cargoLock": {
             "Cargo.lock": [
-                "sha256-NGCLzFMCCQ_i8jrq5lVJAHX+o3bNynR9jA2E834P4g4=/Cargo.lock",
+                "sha256-p3X7UW_d4jzUqgce7XdpAU6GCRr_18uujXYFqkkJ+Ng=/Cargo.lock",
                 {}
             ]
         },
@@ -1142,11 +1142,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-NGCLzFMCCQ/i8jrq5lVJAHX+o3bNynR9jA2E834P4g4=",
+            "sha256": "sha256-p3X7UW/d4jzUqgce7XdpAU6GCRr/18uujXYFqkkJ+Ng=",
             "type": "tarball",
-            "url": "https://github.com/jdx/mise/archive/refs/tags/v2026.11.16.tar.gz"
+            "url": "https://github.com/jdx/mise/archive/refs/tags/v2026.12.2.tar.gz"
         },
-        "version": "2026.11.16"
+        "version": "2026.12.2"
     },
     "mpv": {
         "cargoLock": null,
@@ -1156,11 +1156,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-vmTwAtdkSGUIpGn4u3Tb6olM7irH/lK5+VRLd6+E1u4=",
+            "sha256": "sha256-0bdGKHvhuzvy4soIAmK6pXWcLFmmU3slkHhhBDTpTe0=",
             "type": "tarball",
-            "url": "https://github.com/mpv-player/mpv/archive/v0.42.0-239-g6a9819831.tar.gz"
+            "url": "https://github.com/mpv-player/mpv/archive/v0.42.0-248-g97f1d5071.tar.gz"
         },
-        "version": "0.42.0-239-g6a9819831"
+        "version": "0.42.0-248-g97f1d5071"
     },
     "mq-aarch64-darwin": {
         "cargoLock": null,
@@ -1186,11 +1186,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-qlUJctF6yz1ZJzFSynSVpwhq1aRx6A39uHMA4a/c4BE=",
+            "sha256": "sha256-iahhjVT7K/xqO8x8E0dyxNrF8GQmDyZ164LuCP3Upr4=",
             "type": "url",
-            "url": "https://registry.npmjs.org/@n8n/cli/-/cli-0.29.0.tgz"
+            "url": "https://registry.npmjs.org/@n8n/cli/-/cli-1.5.0.tgz"
         },
-        "version": "0.29.0"
+        "version": "1.5.0"
     },
     "nanoemoji": {
         "cargoLock": null,
@@ -1528,11 +1528,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-YMuWo3TRCLeLR/Ua9ayXBL1c8C7QRhfMqYmAmjBQuEE=",
+            "sha256": "sha256-yCJKz1eHIqrtRLAx9hq4zi0U96H/yJt5ajm5maPO+2Y=",
             "type": "url",
-            "url": "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.18-nightly"
+            "url": "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.19-nightly"
         },
-        "version": "3.5.18-nightly"
+        "version": "3.5.19-nightly"
     },
     "powershell-aarch64-darwin": {
         "cargoLock": null,
@@ -1603,11 +1603,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-oxIz/HllIdS+kxOsv42ZnZfhlPDXqlVVP+/pPYSL5+Y=",
+            "sha256": "sha256-Z5XnzlAfzjN5U+dUZqbaYRRMw9hW3kIpUqDP0jUlnss=",
             "type": "url",
-            "url": "https://files.pythonhosted.org/packages/source/p/pymobiledevice3/pymobiledevice3-11.67.2.tar.gz"
+            "url": "https://files.pythonhosted.org/packages/source/p/pymobiledevice3/pymobiledevice3-11.69.1.tar.gz"
         },
-        "version": "11.67.2"
+        "version": "11.69.1"
     },
     "rclone-aarch64-darwin": {
         "cargoLock": null,
@@ -1617,11 +1617,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-tVGhiM0PD+shio5UtdMPsG1DOAk8zXzETO8d8wZ+d4U=",
+            "sha256": "sha256-r1tlF9LOua9AucUjZt6PTXmgqWiaTPZm1/VUVvZQdkQ=",
             "type": "tarball",
-            "url": "https://beta.rclone.org/v1.77.0-beta.10847.13afa4832/rclone-v1.77.0-beta.10847.13afa4832-osx-arm64.zip"
+            "url": "https://beta.rclone.org/v1.77.0-beta.10868.d6ae4141c/rclone-v1.77.0-beta.10868.d6ae4141c-osx-arm64.zip"
         },
-        "version": "1.77.0-beta.10847.13afa4832"
+        "version": "1.77.0-beta.10868.d6ae4141c"
     },
     "rive-cli-aarch64-darwin": {
         "cargoLock": null,
@@ -1647,11 +1647,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-Pu3Ck+74xcMatnZQMnQRSHGQ0R5UKLP15tGlBO+0B/A=",
+            "sha256": "sha256-eHxO5C4M0UK39tW0PQzbPAyGW6hS4KoBvs2whn3L2zg=",
             "type": "url",
-            "url": "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.22.0/roslyncodelens.mcp.2.22.0.nupkg"
+            "url": "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.22.8/roslyncodelens.mcp.2.22.8.nupkg"
         },
-        "version": "2.22.0"
+        "version": "2.22.8"
     },
     "session-manager-plugin-aarch64-darwin": {
         "cargoLock": null,
@@ -1677,11 +1677,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-azZB5mdXm6nwZcRbOmUf9B5mfmA4shISpOJ76kVJm+0=",
+            "sha256": "sha256-DN5WQFCcupFpdeHJ30D/ljD+AyRQqx+vuSBM0mLrO0k=",
             "type": "url",
-            "url": "https://github.com/gildas-lormeau/single-file-cli/releases/download/v2.30.0/single-file-aarch64-apple-darwin"
+            "url": "https://github.com/gildas-lormeau/single-file-cli/releases/download/v2.31.0/single-file-aarch64-apple-darwin"
         },
-        "version": "2.30.0"
+        "version": "2.31.0"
     },
     "sqlean-aarch64-darwin": {
         "cargoLock": null,
@@ -1706,11 +1706,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-5Mw/AG2dtVQggUbIScseDJtbzyI4UczpqRSLqTKChG4=",
+            "sha256": "sha256-QHPIM3kHEbTDgcSJ9GtM5jEUTEImCrNN3CG68ExWh6Y=",
             "type": "url",
-            "url": "https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/releases/download/0.25.0/swift-section-macos-universal.zip"
+            "url": "https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/releases/download/0.28.0/swift-section-macos-universal.zip"
         },
-        "version": "0.25.0"
+        "version": "0.28.0"
     },
     "tavily-cli": {
         "cargoLock": null,
@@ -1795,11 +1795,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-5Bm/B1M72/SHlfx5NgHINN1521eoxJzo4lz+OoY5lY0=",
+            "sha256": "sha256-2QXhpkVIJVw+0SNfyTPl99DVtzUdK0WMcV1HV3/hQSw=",
             "type": "url",
-            "url": "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-aarch64-apple-darwin.tar.gz"
+            "url": "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-aarch64-apple-darwin.tar.gz"
         },
-        "version": "0.13.10"
+        "version": "0.13.12"
     },
     "vips": {
         "cargoLock": null,
@@ -1867,11 +1867,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-o20g/dML5L3/nmw5fX9mmUui+A2Yo1+8/0Adjl91Z1k=",
+            "sha256": "sha256-WdiWvkBtdfHS5D1GH5gE/8umIYJCqKH9S7LP2j8eK4o=",
             "type": "url",
-            "url": "https://www.wireshark.org/download/src/all-versions/wireshark-5.0.0rc2.tar.xz"
+            "url": "https://www.wireshark.org/download/src/all-versions/wireshark-5.0.0.tar.xz"
         },
-        "version": "5.0.0rc2"
+        "version": "5.0.0"
     },
     "youseedee": {
         "cargoLock": null,
@@ -1911,11 +1911,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-kBADAzU4RPtsILY5W/D60RWxrIOTtWR6W34zYnmJBlU=",
+            "sha256": "sha256-O60VzW3xHWlvRHq9xxzWPo3jyzF84pBQJ5rtp8ncmkw=",
             "type": "tarball",
-            "url": "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.11.24.232653/yt-dlp.tar.gz"
+            "url": "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.12.03.232933/yt-dlp.tar.gz"
         },
-        "version": "2026.11.24.232653"
+        "version": "2026.12.03.232933"
     },
     "zellij": {
         "cargoLock": {
