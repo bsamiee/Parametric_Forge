@@ -56,7 +56,7 @@ in {
   # its stable and beta casks, quits nothing before an upgrade, so a pending upgrade first ends
   # the login items its bundle holds, as its browser helper opens it again, then sends it TERM,
   # as its quit event only closes its window while it keeps to the menu bar, and waits for its
-  # exit; activation's exit opens it again behind the front app.
+  # exit; the owner opens it again.
   system.activationScripts.homebrew.text = lib.mkMerge [
     (lib.mkBefore ''
       tap=$(/usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew --repository ${tap})
@@ -72,7 +72,6 @@ in {
         onePasswordId=$(/usr/bin/plutil -extract CFBundleIdentifier raw "$onePassword/Contents/Info.plist")
         onePasswordPid=$(/bin/launchctl asuser "$onePasswordUid" /bin/launchctl list | /usr/bin/awk -v prefix="application.$onePasswordId." 'index($3, prefix) == 1 && $1 != "-" {print $1}')
         if [ -n "$onePasswordPid" ] && ! /usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew outdated --cask --greedy --quiet ${onePasswordCask} >/dev/null; then
-          trap '/bin/launchctl asuser "$onePasswordUid" /usr/bin/sudo -u ${user} /usr/bin/open -g -b "$onePasswordId"' EXIT
           for item in "$onePassword"/Contents/Library/LoginItems/*.app; do
             label=gui/$onePasswordUid/$(/usr/bin/plutil -extract CFBundleIdentifier raw "$item/Contents/Info.plist")
             if /bin/launchctl print "$label" >/dev/null 2>&1; then /bin/launchctl bootout "$label"; fi
