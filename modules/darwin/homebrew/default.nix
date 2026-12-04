@@ -54,8 +54,9 @@ in {
   # tap, as `brew cleanup` resolves each name as both formula and cask and warns on a rename.
   # 1Password aborts once the app.asar of its running bundle goes, and its nightly cask, unlike
   # its stable and beta casks, quits nothing before an upgrade, so a pending upgrade first ends
-  # the login items its bundle holds, as its browser helper opens it again, then quits it and
-  # waits for its exit; activation's exit opens it again behind the front app.
+  # the login items its bundle holds, as its browser helper opens it again, then sends it TERM,
+  # as its quit event only closes its window while it keeps to the menu bar, and waits for its
+  # exit; activation's exit opens it again behind the front app.
   system.activationScripts.homebrew.text = lib.mkMerge [
     (lib.mkBefore ''
       tap=$(/usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew --repository ${tap})
@@ -76,7 +77,7 @@ in {
             label=gui/$onePasswordUid/$(/usr/bin/plutil -extract CFBundleIdentifier raw "$item/Contents/Info.plist")
             if /bin/launchctl print "$label" >/dev/null 2>&1; then /bin/launchctl bootout "$label"; fi
           done
-          /bin/launchctl asuser "$onePasswordUid" /usr/bin/sudo -u ${user} /usr/bin/osascript -e "quit app id \"$onePasswordId\""
+          /bin/kill -TERM "$onePasswordPid"
           /usr/bin/caffeinate -w "$onePasswordPid"
         fi
       fi
