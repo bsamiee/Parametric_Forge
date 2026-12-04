@@ -2,7 +2,7 @@
   latest = name: {latest = name;};
   rows = [
     # --- [SYSTEM_CORE_TOOLS]
-    (latest "bsamiee/parametric-forge/1password@nightly")
+    (latest "1password@nightly")
     "cleanshot"
     (latest "wezterm@nightly")
 

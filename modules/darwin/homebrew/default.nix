@@ -11,6 +11,7 @@
   userHome = config.home-manager.users.${user};
   tap = "bsamiee/parametric-forge";
   tapEtc = "homebrew/tap";
+  onePasswordCask = "1password@nightly";
   greedyCasks = map (cask: cask.name) (lib.filter (cask: cask.greedy == true) cfg.casks);
 in {
   imports = [./casks.nix];
@@ -45,12 +46,16 @@ in {
     StandardErrorPath = "${userHome.home.homeDirectory}/Library/Logs/brew-update.log";
   };
 
-  # --- [TAP_LINK_AND_DOWNLOAD_PRUNE]
+  # --- [AROUND_THE_BUNDLE]
   # A greedy cask without a version is outdated when its download's hash changes, and Homebrew
   # revalidates its cached download against the server's Last-Modified and size before fetching
   # it again, so that download alone outlives the switch. Every other download of a formula or
   # cask installed before or after the bundle goes, removed rows' included. Names carry their
   # tap, as `brew cleanup` resolves each name as both formula and cask and warns on a rename.
+  # 1Password aborts once the app.asar of its running bundle goes, and its nightly cask, unlike
+  # its stable and beta casks, quits nothing before an upgrade, so a pending upgrade first ends
+  # the login items its bundle holds, as its browser helper opens it again, then quits it and
+  # waits for its exit; activation's exit opens it again behind the front app.
   system.activationScripts.homebrew.text = lib.mkMerge [
     (lib.mkBefore ''
       tap=$(/usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew --repository ${tap})
@@ -60,6 +65,21 @@ in {
         /usr/bin/sudo -u ${user} /bin/ln -s /etc/${tapEtc} "$tap"
       fi
       brewInstalled=$(/usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew info --json=v2 --installed)
+      onePasswordUid=$(/usr/bin/id -u ${user})
+      onePassword=$(printf '%s' "$brewInstalled" | ${lib.getExe pkgs.jq} -r '.casks[] | select(.token == "${onePasswordCask}") | .artifacts[] | .app? // empty | "/Applications/" + (.[1].target? // (.[0] | split("/") | last))')
+      if [ -n "$onePassword" ]; then
+        onePasswordId=$(/usr/bin/plutil -extract CFBundleIdentifier raw "$onePassword/Contents/Info.plist")
+        onePasswordPid=$(/bin/launchctl asuser "$onePasswordUid" /bin/launchctl list | /usr/bin/awk -v prefix="application.$onePasswordId." 'index($3, prefix) == 1 && $1 != "-" {print $1}')
+        if [ -n "$onePasswordPid" ] && ! /usr/bin/sudo -u ${user} -H ${cfg.prefix}/bin/brew outdated --cask --greedy --quiet ${onePasswordCask} >/dev/null; then
+          trap '/bin/launchctl asuser "$onePasswordUid" /usr/bin/sudo -u ${user} /usr/bin/open -g -b "$onePasswordId"' EXIT
+          for item in "$onePassword"/Contents/Library/LoginItems/*.app; do
+            label=gui/$onePasswordUid/$(/usr/bin/plutil -extract CFBundleIdentifier raw "$item/Contents/Info.plist")
+            if /bin/launchctl print "$label" >/dev/null 2>&1; then /bin/launchctl bootout "$label"; fi
+          done
+          /bin/launchctl asuser "$onePasswordUid" /usr/bin/sudo -u ${user} /usr/bin/osascript -e "quit app id \"$onePasswordId\""
+          /usr/bin/caffeinate -w "$onePasswordPid"
+        fi
+      fi
     '')
     (lib.mkAfter ''
       mapfile -t brewPrune < <(
