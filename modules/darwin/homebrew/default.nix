@@ -90,7 +90,8 @@ in {
           pid=$(appPid "$app")
           [ -n "$pid" ] || continue
           [[ $pid =~ ^[0-9]+$ ]] || { echo "skipping $app: more than one process runs it" >&2; continue; }
-          running=$(/usr/bin/codesign -dvvv "$pid" 2>&1 | /usr/bin/grep '^CDHash=') && disk=$(/usr/bin/codesign -dvvv "$app" 2>&1 | /usr/bin/grep '^CDHash=') || continue
+          running=$(/usr/bin/codesign -dvvv "$pid" 2>&1 | /usr/bin/grep '^CDHash=') || continue
+          disk=$(/usr/bin/codesign -dvvv "$app" 2>&1 | /usr/bin/grep '^CDHash=') || continue
           [ "$running" = "$disk" ] && continue
           echo "restarting $app: its running code no longer matches its bundle" >&2
           /bin/launchctl asuser "$uid" ${asUser} /usr/bin/nohup /bin/sh -c \
