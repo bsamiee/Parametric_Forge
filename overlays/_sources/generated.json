@@ -247,11 +247,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-bC6yvfxN0O12KAT+CGibjcIXu5NaWD4CN8nMNHzez4o=",
+            "sha256": "sha256-wffSD85ywWJN6wOBw6wagAm/v0pIAHz7HxorACIJ1uk=",
             "type": "url",
-            "url": "https://registry.npmjs.org/chrome-devtools-mcp/-/chrome-devtools-mcp-1.14.0.tgz"
+            "url": "https://registry.npmjs.org/chrome-devtools-mcp/-/chrome-devtools-mcp-1.15.0.tgz"
         },
-        "version": "1.14.0"
+        "version": "1.15.0"
     },
     "cloudflare-cf": {
         "cargoLock": null,
@@ -736,11 +736,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-RUV11osYmTFkRJrrC1uG7AE2wXK3gyQLABOJMAZRif8=",
+            "sha256": "sha256-SINjqnjBM+7TMyNB8kKAUVaU0gjB4oDKpYZEB3qWvZI=",
             "type": "tarball",
-            "url": "https://github.com/GAM-team/GAM/releases/download/20261129.194927/gam-7.53.01-macos27.0-arm64.tar.xz"
+            "url": "https://github.com/GAM-team/GAM/releases/download/v7.53.04/gam-7.53.04-macos27.0-arm64.tar.xz"
         },
-        "version": "20261129.194927/gam-7.53.01-macos27.0-arm64.tar.xz"
+        "version": "v7.53.04/gam-7.53.04-macos27.0-arm64.tar.xz"
     },
     "gemini-api-aarch64-darwin": {
         "cargoLock": null,
@@ -751,11 +751,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-rjGv1gFI7cS4VQgR1Aa4dcS3QWTKlqV4L/R79gBXrvc=",
+            "sha256": "sha256-j57dqZcGJjiWrblcZ9oFINIzR+rJo0tKvs6owZBnLdo=",
             "type": "url",
-            "url": "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.5.0/gemini-api_Darwin_arm64.tar.gz"
+            "url": "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.5.1/gemini-api_Darwin_arm64.tar.gz"
         },
-        "version": "0.5.0"
+        "version": "0.5.1"
     },
     "gltf-transform-cli": {
         "cargoLock": null,
@@ -801,6 +801,51 @@
             "url": "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-sdk-594.0.1-darwin-arm.tar.gz"
         },
         "version": "594.0.1"
+    },
+    "google-cloud-sdk-alpha": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "google-cloud-sdk-alpha",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-c+6wsCIsjHLOHLujwsp4fX2J6rxSJkY/1ZpAT3YoATg=",
+            "type": "url",
+            "url": "https://dl.google.com/dl/cloudsdk/channels/rapid/components/google-cloud-sdk-alpha-20261121205138.tar.gz"
+        },
+        "version": "components/google-cloud-sdk-alpha-20261121205138.tar.gz"
+    },
+    "google-cloud-sdk-beta": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "google-cloud-sdk-beta",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-ADQTj37o0TaQ2uChRDoJ7L2uHkVJc2DBTavSxXp5yKI=",
+            "type": "url",
+            "url": "https://dl.google.com/dl/cloudsdk/channels/rapid/components/google-cloud-sdk-beta-20261121205138.tar.gz"
+        },
+        "version": "components/google-cloud-sdk-beta-20261121205138.tar.gz"
+    },
+    "google-cloud-sdk-preview": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "google-cloud-sdk-preview",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-8TXl9t0zHSjz6/KZII2+GZODitTy2dh8veNlprdgxmw=",
+            "type": "url",
+            "url": "https://dl.google.com/dl/cloudsdk/channels/rapid/components/google-cloud-sdk-preview-20261121205138.tar.gz"
+        },
+        "version": "components/google-cloud-sdk-preview-20261121205138.tar.gz"
     },
     "higgsfield-aarch64-darwin": {
         "cargoLock": null,
@@ -1186,11 +1231,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-UaUKi0y5QlFHk+zSdoIonbme/OR1jRyzC+Is9SouSSU=",
+            "sha256": "sha256-WaHSa4fG/uPOGAnrs/+zZDVWf9qzVefkd1Gojk6+eXY=",
             "type": "url",
-            "url": "https://files.pythonhosted.org/packages/source/n/notebooklm-py/notebooklm_py-0.8.6.tar.gz"
+            "url": "https://files.pythonhosted.org/packages/source/n/notebooklm-py/notebooklm_py-0.8.7.tar.gz"
         },
-        "version": "0.8.6"
+        "version": "0.8.7"
     },
     "nvfetcher": {
         "cargoLock": null,
@@ -1459,6 +1504,20 @@
             "url": "https://github.com/Parallels/pdfm-mcp/releases/download/v0.1.4/pdfm-mcp_0.1.4_darwin_universal.tar.gz"
         },
         "version": "0.1.4"
+    },
+    "perfetto-aarch64-darwin": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "perfetto-aarch64-darwin",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "sha256": "sha256-g8SuWyGaN/cURFaNObqX10L0C64DbeADLszRoJVXgpU=",
+            "type": "tarball",
+            "url": "https://github.com/google/perfetto/releases/download/v59.1/mac-arm64.zip"
+        },
+        "version": "59.1"
     },
     "pnp-powershell": {
         "cargoLock": null,

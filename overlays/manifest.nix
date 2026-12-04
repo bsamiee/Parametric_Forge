@@ -365,6 +365,15 @@ in {
       mainProgram = "macmon";
     };
 
+    perfetto-current = {
+      version = generatedPins.perfetto-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "perfetto-aarch64-darwin";
+      license = "asl20";
+      description = "SQL queries over Perfetto and Chrome traces, and trace format conversion";
+      homepage = "https://perfetto.dev/";
+      mainProgram = "trace_processor_shell";
+    };
+
     mq = {
       version = generatedPins.mq-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "mq-aarch64-darwin";
@@ -486,7 +495,7 @@ in {
       version = generatedPins.google-cloud-sdk-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "google-cloud-sdk-aarch64-darwin";
       license = "asl20";
-      description = "Google Cloud CLI: gcloud, bq, and gsutil";
+      description = "Google Cloud CLI: gcloud with its alpha, beta, and preview tracks, bq, and gsutil";
       homepage = "https://cloud.google.com/sdk/";
       mainProgram = "gcloud";
     };

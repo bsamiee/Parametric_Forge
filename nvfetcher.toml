@@ -151,6 +151,11 @@ src.github = "vladkens/macmon"
 src.prefix = "v"
 fetch.tarball = "https://github.com/vladkens/macmon/releases/download/v$ver/macmon-v$ver-aarch64-apple-darwin.tar.gz"
 
+[perfetto-aarch64-darwin]
+src.github = "google/perfetto"
+src.prefix = "v"
+fetch.tarball = "https://github.com/google/perfetto/releases/download/v$ver/mac-arm64.zip"
+
 [yq-aarch64-darwin]
 src.github = "mikefarah/yq"
 src.prerelease = true
@@ -322,6 +327,18 @@ fetch.tarball = "https://github.com/GAM-team/GAM/releases/download/$ver"
 [google-cloud-sdk-aarch64-darwin]
 src.cmd = "curl -fsSL https://dl.google.com/dl/cloudsdk/channels/rapid/components-2.json | jq -r .version"
 fetch.url = "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-sdk-$ver-darwin-arm.tar.gz"
+
+[google-cloud-sdk-alpha]
+src.cmd = "curl -fsSL https://dl.google.com/dl/cloudsdk/channels/rapid/components-2.json | jq -r '.components[] | select(.id == \"alpha\").data.source'"
+fetch.url = "https://dl.google.com/dl/cloudsdk/channels/rapid/$ver"
+
+[google-cloud-sdk-beta]
+src.cmd = "curl -fsSL https://dl.google.com/dl/cloudsdk/channels/rapid/components-2.json | jq -r '.components[] | select(.id == \"beta\").data.source'"
+fetch.url = "https://dl.google.com/dl/cloudsdk/channels/rapid/$ver"
+
+[google-cloud-sdk-preview]
+src.cmd = "curl -fsSL https://dl.google.com/dl/cloudsdk/channels/rapid/components-2.json | jq -r '.components[] | select(.id == \"preview\").data.source'"
+fetch.url = "https://dl.google.com/dl/cloudsdk/channels/rapid/$ver"
 
 [psd-tools]
 src.pypi = "psd-tools"

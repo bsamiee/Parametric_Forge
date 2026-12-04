@@ -229,6 +229,10 @@ final: prev: let
         runHook preInstall
         mkdir -p "$out/bin" "$out/lib"
         cp -R . "$out/lib/google-cloud-sdk"
+        ${lib.concatMapStrings (track: ''
+            tar -xzf ${generatedSources."google-cloud-sdk-${track}".src} -C "$out/lib/google-cloud-sdk"
+          '')
+          ["alpha" "beta" "preview"]}
         for program in gcloud bq gsutil docker-credential-gcloud git-credential-gcloud.sh; do
           makeWrapper "$out/lib/google-cloud-sdk/bin/$program" "$out/bin/$program" \
             --set CLOUDSDK_PYTHON ${lib.getExe python} \
@@ -342,6 +346,7 @@ final: prev: let
     vl-convert = binaryInstall {binaries = ["vl-convert"];};
     diffenator3 = binaryInstall {binaries = ["diffenator3" "diff3proof"];};
     macmon-current = binaryInstall {binaries = ["macmon"];};
+    perfetto-current = binaryInstall {binaries = ["trace_processor_shell" "traceconv"];};
     otel-desktop-viewer-current = binaryInstall {binaries = ["otel-desktop-viewer"];};
     vtracer-current = cliRelease {binary = "vtracer";};
     rive-cli = cliRelease {binary = "rive";};

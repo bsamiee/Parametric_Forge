@@ -147,10 +147,10 @@
   };
   chrome-devtools-mcp = {
     pname = "chrome-devtools-mcp";
-    version = "1.14.0";
+    version = "1.15.0";
     src = fetchurl {
-      url = "https://registry.npmjs.org/chrome-devtools-mcp/-/chrome-devtools-mcp-1.14.0.tgz";
-      sha256 = "sha256-bC6yvfxN0O12KAT+CGibjcIXu5NaWD4CN8nMNHzez4o=";
+      url = "https://registry.npmjs.org/chrome-devtools-mcp/-/chrome-devtools-mcp-1.15.0.tgz";
+      sha256 = "sha256-wffSD85ywWJN6wOBw6wagAm/v0pIAHz7HxorACIJ1uk=";
     };
   };
   cloudflare-cf = {
@@ -417,18 +417,18 @@
   };
   gam-aarch64-darwin = {
     pname = "gam-aarch64-darwin";
-    version = "20261129.194927/gam-7.53.01-macos27.0-arm64.tar.xz";
+    version = "v7.53.04/gam-7.53.04-macos27.0-arm64.tar.xz";
     src = fetchTarball {
-      url = "https://github.com/GAM-team/GAM/releases/download/20261129.194927/gam-7.53.01-macos27.0-arm64.tar.xz";
-      sha256 = "sha256-RUV11osYmTFkRJrrC1uG7AE2wXK3gyQLABOJMAZRif8=";
+      url = "https://github.com/GAM-team/GAM/releases/download/v7.53.04/gam-7.53.04-macos27.0-arm64.tar.xz";
+      sha256 = "sha256-SINjqnjBM+7TMyNB8kKAUVaU0gjB4oDKpYZEB3qWvZI=";
     };
   };
   gemini-api-aarch64-darwin = {
     pname = "gemini-api-aarch64-darwin";
-    version = "0.5.0";
+    version = "0.5.1";
     src = fetchurl {
-      url = "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.5.0/gemini-api_Darwin_arm64.tar.gz";
-      sha256 = "sha256-rjGv1gFI7cS4VQgR1Aa4dcS3QWTKlqV4L/R79gBXrvc=";
+      url = "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.5.1/gemini-api_Darwin_arm64.tar.gz";
+      sha256 = "sha256-j57dqZcGJjiWrblcZ9oFINIzR+rJo0tKvs6owZBnLdo=";
     };
   };
   gltf-transform-cli = {
@@ -453,6 +453,30 @@
     src = fetchurl {
       url = "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-sdk-594.0.1-darwin-arm.tar.gz";
       sha256 = "sha256-WZRru1VhKzx38frKvaIXP817SP6RMeihEad3AiFej8I=";
+    };
+  };
+  google-cloud-sdk-alpha = {
+    pname = "google-cloud-sdk-alpha";
+    version = "components/google-cloud-sdk-alpha-20261121205138.tar.gz";
+    src = fetchurl {
+      url = "https://dl.google.com/dl/cloudsdk/channels/rapid/components/google-cloud-sdk-alpha-20261121205138.tar.gz";
+      sha256 = "sha256-c+6wsCIsjHLOHLujwsp4fX2J6rxSJkY/1ZpAT3YoATg=";
+    };
+  };
+  google-cloud-sdk-beta = {
+    pname = "google-cloud-sdk-beta";
+    version = "components/google-cloud-sdk-beta-20261121205138.tar.gz";
+    src = fetchurl {
+      url = "https://dl.google.com/dl/cloudsdk/channels/rapid/components/google-cloud-sdk-beta-20261121205138.tar.gz";
+      sha256 = "sha256-ADQTj37o0TaQ2uChRDoJ7L2uHkVJc2DBTavSxXp5yKI=";
+    };
+  };
+  google-cloud-sdk-preview = {
+    pname = "google-cloud-sdk-preview";
+    version = "components/google-cloud-sdk-preview-20261121205138.tar.gz";
+    src = fetchurl {
+      url = "https://dl.google.com/dl/cloudsdk/channels/rapid/components/google-cloud-sdk-preview-20261121205138.tar.gz";
+      sha256 = "sha256-8TXl9t0zHSjz6/KZII2+GZODitTy2dh8veNlprdgxmw=";
     };
   };
   higgsfield-aarch64-darwin = {
@@ -663,10 +687,10 @@
   };
   notebooklm-py = {
     pname = "notebooklm-py";
-    version = "0.8.6";
+    version = "0.8.7";
     src = fetchurl {
-      url = "https://files.pythonhosted.org/packages/source/n/notebooklm-py/notebooklm_py-0.8.6.tar.gz";
-      sha256 = "sha256-UaUKi0y5QlFHk+zSdoIonbme/OR1jRyzC+Is9SouSSU=";
+      url = "https://files.pythonhosted.org/packages/source/n/notebooklm-py/notebooklm_py-0.8.7.tar.gz";
+      sha256 = "sha256-WaHSa4fG/uPOGAnrs/+zZDVWf9qzVefkd1Gojk6+eXY=";
     };
   };
   nvfetcher = {
@@ -817,6 +841,14 @@
     src = fetchurl {
       url = "https://github.com/Parallels/pdfm-mcp/releases/download/v0.1.4/pdfm-mcp_0.1.4_darwin_universal.tar.gz";
       sha256 = "sha256-l1qOxVo1Pcieh6xqjVgbkQhW7l3O9CdBOV05zt5vHn8=";
+    };
+  };
+  perfetto-aarch64-darwin = {
+    pname = "perfetto-aarch64-darwin";
+    version = "59.1";
+    src = fetchTarball {
+      url = "https://github.com/google/perfetto/releases/download/v59.1/mac-arm64.zip";
+      sha256 = "sha256-g8SuWyGaN/cURFaNObqX10L0C64DbeADLszRoJVXgpU=";
     };
   };
   pnp-powershell = {

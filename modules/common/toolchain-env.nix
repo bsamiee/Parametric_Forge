@@ -51,6 +51,7 @@
           LESS = "-RFX";
 
           # --- [SERVICE_CLIENTS]
+          GOG_ACCOUNT = "personal";
           GOG_KEYRING_BACKEND = "file";
           GOG_AUTO_JSON = "1";
           GAMCFGDIR = "${xdg.configHome}/gam";
@@ -90,6 +91,7 @@
           RCLONE_CONFIG_R2_REGION = "auto";
           RCLONE_CONFIG_DRIVE_WORK_TYPE = "drive";
           RCLONE_CONFIG_DRIVE_WORK_IMPERSONATE = "b.samiee@mzn-group.com";
+          RCLONE_CONFIG_DRIVE_WORK_SERVICE_ACCOUNT_FILE = "${xdg.configHome}/gam/oauth2service.json";
           TSCLI_OUTPUT = "json";
           PYMOBILEDEVICE3_NATIVE = "1";
           __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = host.tailnet.node;

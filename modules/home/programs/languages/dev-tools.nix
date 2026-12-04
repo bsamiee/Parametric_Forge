@@ -25,7 +25,7 @@
     wireshark-cli-current
 
     # --- [PROFILES_AND_TRACES]
-    perfetto
+    perfetto-current
     samply
 
     # --- [DEBUGGERS]
