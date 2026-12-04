@@ -32,6 +32,7 @@
       connect-timeout = 10;
 
       # --- [STORE_MANAGEMENT]
+      keep-outputs = true;
       auto-optimise-store = true;
       eval-cache = false;
 

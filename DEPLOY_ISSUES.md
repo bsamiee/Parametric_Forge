@@ -76,16 +76,8 @@ Rebuild time follows from how derivations change:
 
 - Any attribute edit on a row (a check flag, a build profile, a patch) changes its derivation and every dependent, so each one compiles again
 - Rust release profiles with `lto = true` run their final optimization on one core for the whole program, so `mise-current` overrides its `serious` profile to thin LTO
-- Garbage collection keeps only the live system's runtime closure, so a rebuilt row's build-time inputs download again at the next change
 
-## [06]-[EVAL_FETCHES]
-
-`overlays/default.nix` passes `fetchurl`, `fetchgit`, `fetchFromGitHub`, and `dockerTools` to `_sources/generated.nix` and no `fetchTarball`, so its `fetchTarball` sources resolve to `builtins.fetchTarball`:
-
-- Downloads run inside evaluation, one at a time, and evaluation waits on each
-- Garbage collection deletes the fetched trees, as nothing roots them, so the next evaluation downloads every one again
-
-## [07]-[ACTIVATION]
+## [06]-[ACTIVATION]
 
 Home Manager runs 31 activation steps per switch, and these reach the network or add time to each one:
 
