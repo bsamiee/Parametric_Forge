@@ -71,18 +71,11 @@
     run ${pkgs.nodejs_latest}/bin/node ${jsoncMergeScript} ${lib.escapeShellArg file} ${lib.escapeShellArg (builtins.toJSON keys)}
   '';
 in {
-  home.file =
-    lib.genAttrs' ["Adobe Photoshop (Beta)"] (channel:
-      lib.nameValuePair "Library/Preferences/${channel} Settings/PSUserConfig.txt" {
-        text = "WarnRunningScripts 0\nWarnDeepLinkPluginContact 0\n";
-        force = true;
-      })
-    // {
-      ".rive/analytics" = {
-        text = "off\n";
-        force = true;
-      };
-    };
+  home.file = lib.genAttrs' ["Adobe Photoshop (Beta)"] (channel:
+    lib.nameValuePair "Library/Preferences/${channel} Settings/PSUserConfig.txt" {
+      text = "WarnRunningScripts 0\nWarnDeepLinkPluginContact 0\n";
+      force = true;
+    });
   home.activation = {
     setElectronDevTools = lib.hm.dag.entryAfter ["writeBoundary"] (
       jsoncMerge "${home}/.vscode/argv.json" {"remote-debugging-port" = "9223";}
