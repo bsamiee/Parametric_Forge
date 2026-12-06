@@ -39,8 +39,12 @@
             return debugpy
 
 
+        def _ignore_usr2(*_):
+            pass
+
+
         def signalled(*_):
-            if signal.signal(signal.SIGUSR2, signal.SIG_IGN) is signalled:
+            if signal.signal(signal.SIGUSR2, _ignore_usr2) is signalled:
                 listen()
 
 
@@ -50,16 +54,17 @@
 
 
         def register():
+            port = os.environ.pop("BLENDER_DEBUGPY_PORT", None)
             FOLDER.mkdir(parents=True, exist_ok=True)
             if signal.getsignal(signal.SIGUSR2) is signal.SIG_DFL:
                 stacks = STACKS.open("w")
                 faulthandler.register(signal.SIGUSR1, file=stacks, all_threads=True, chain=False)
                 if not bpy.app.background:
                     faulthandler.enable(file=stacks, all_threads=True)
-                signal.signal(signal.SIGUSR2, signalled)
+                signal.signal(signal.SIGUSR2, _ignore_usr2 if port else signalled)
                 atexit.register(release)
                 record()
-            if port := os.environ.pop("BLENDER_DEBUGPY_PORT", None):
+            if port:
                 listen(int(port)).wait_for_client()
       '';
     }
