@@ -27,16 +27,6 @@ in {
     # --- [LOG_ROTATION]
     newsyslog = {
       enable = true;
-      files.determinate-nixd = [
-        {
-          logfilename = "/var/log/determinate-nix-daemon.log";
-          owner = "root";
-          group = "wheel";
-          count = 2;
-          size = "10240";
-          flags = ["N"];
-        }
-      ];
       files.launchd-agents = let
         rotate = owner: group: jobs:
           map (logfilename: {
@@ -63,7 +53,7 @@ in {
 
   # --- [SHELL_ENVIRONMENT]
   environment = {
-    profiles = lib.mkForce ["/etc/profiles/per-user/$USER" "/run/current-system/sw" "/nix/var/nix/profiles/default"];
+    profiles = lib.mkForce ["/etc/profiles/per-user/$USER" "/run/current-system/sw"];
     pathsToLink = ["/opt"];
     systemPath = lib.mkForce toolchainEnv.pathEntries;
     variables = toolchainEnv.sharedEnv;
@@ -94,27 +84,6 @@ in {
     ProcessType = "Background";
     StandardOutPath = "${userHome.home.homeDirectory}/Library/Logs/menu-record.log";
     StandardErrorPath = "${userHome.home.homeDirectory}/Library/Logs/menu-record.log";
-  };
-
-  # --- [GENERATION_RETENTION]
-  launchd.daemons.nh-clean = {
-    path = ["/nix/var/nix/profiles/default/bin"];
-    command = "${lib.getExe userHome.programs.nh.package} clean all --keep 1";
-    serviceConfig = {
-      Label = "dev.bsamiee.nh-clean";
-      StartCalendarInterval = [
-        {
-          Hour = 3;
-          Minute = 15;
-        }
-      ];
-      WorkingDirectory = "/var/root";
-      LowPriorityIO = true;
-      LowPriorityBackgroundIO = true;
-      ProcessType = "Background";
-      StandardOutPath = "/Library/Logs/nh-clean.log";
-      StandardErrorPath = "/Library/Logs/nh-clean.log";
-    };
   };
 
   # --- [APPLICATION_FIREWALL]

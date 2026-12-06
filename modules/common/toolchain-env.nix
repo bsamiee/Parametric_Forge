@@ -14,7 +14,6 @@
       "${home}/.cargo/bin"
       "/etc/profiles/per-user/${host.user.name}/bin"
       "/run/current-system/sw/bin"
-      "/nix/var/nix/profiles/default/bin"
       "/opt/homebrew/bin"
     ];
     fallbackPathEntries = [

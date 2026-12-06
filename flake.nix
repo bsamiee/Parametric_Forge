@@ -2,9 +2,9 @@
   description = "nix-darwin + Home Manager for the Mac";
 
   inputs = {
-    nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.xz";
+    nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
 
-    determinate.url = "https://flakehub.com/f/DeterminateSystems/determinate/3";
+    import-tree.url = "github:denful/import-tree";
 
     flake-parts = {
       url = "github:hercules-ci/flake-parts";

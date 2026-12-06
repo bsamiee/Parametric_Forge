@@ -14,7 +14,6 @@ in {
       inputs.nix-darwin.lib.darwinSystem {
         specialArgs = {inherit inputs host;};
         modules = [
-          inputs.determinate.darwinModules.default
           inputs.home-manager.darwinModules.home-manager
           ../modules/common
           ../modules/darwin
