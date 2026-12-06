@@ -63,6 +63,7 @@ in {
       pkgs.swift-section
       pkgs.tscli-current
       pkgs.uv-current
+      pkgs.xdg-ninja
       pkgs.yq-go-current
     ];
 

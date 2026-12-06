@@ -5,7 +5,7 @@
   opSessionCache,
   ...
 }: let
-  sessionRows = removeAttrs (toolchainEnv.sessionEnv // toolchainEnv.sharedEnv) (builtins.attrNames toolchainEnv.runtimeEnv);
+  sessionRows = removeAttrs (config.home.sessionVariables // toolchainEnv.sharedEnv) (builtins.attrNames toolchainEnv.runtimeEnv);
   envStamp = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON sessionRows));
   mise = lib.getExe config.programs.mise.package;
 in {
