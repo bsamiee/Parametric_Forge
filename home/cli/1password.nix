@@ -7,6 +7,7 @@
 let
   opCache = "${config.xdg.stateHome}/op/session.sh";
   opManifest = "${opCache}.manifest";
+  nixNetrc = "${config.xdg.stateHome}/op/nix-netrc";
   opServiceAccount = {
     file = "${config.xdg.stateHome}/op/service-account";
     reference = "op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token";
@@ -42,6 +43,7 @@ let
     RCLONE_CONFIG_B2_KEY = "BACKBLAZE_SECRET_ACCESS_KEY/token";
     CLOUDFLARE_API_TOKEN = null;
     CLOUDFLARE_ACCOUNT_ID = null;
+    NIX_CACHE_API_TOKEN = null;
     AWS_ACCESS_KEY_ID = "AWS_ACCESS_KEY_ID/credential";
     AWS_SECRET_ACCESS_KEY = "AWS_SECRET_ACCESS_KEY/credential";
     DIGITALOCEAN_ACCESS_TOKEN = "DIGITALOCEAN_TOKEN/credential";
@@ -82,10 +84,13 @@ let
     for name in ${toString tokenNames}; do
       printf '[ -n "''${%s:-}" ] || export %s=%q\n' "$name" "$name" "''${!name}"
     done
+    if [[ -n "''${NETRC_TMP:-}" ]]; then
+      printf 'machine nix-cache.parametric-arsenal.cloud\nlogin niks3\npassword %s\n' "$NIX_CACHE_API_TOKEN" >"$NETRC_TMP"
+    fi
   '';
   manifestHash = builtins.hashString "sha256" (
     builtins.toJSON {
-      inherit tokenRows;
+      inherit tokenRows nixNetrc;
       opReference = opServiceAccount.reference;
     }
   );
@@ -95,19 +100,24 @@ let
     text = ''
       cache_file=${lib.escapeShellArg opCache}
       manifest_file=${lib.escapeShellArg opManifest}
+      netrc_file=${lib.escapeShellArg nixNetrc}
       account_file=${lib.escapeShellArg opServiceAccount.file}
       mkdir -p "''${cache_file%/*}"
       tmp_file=''${ mktemp "$cache_file.XXXXXX"; }
+      netrc_tmp=''${ mktemp "$netrc_file.XXXXXX"; }
+      chmod 600 "$netrc_tmp"
       manifest_tmp=""
-      trap 'rm -f "$tmp_file" "$manifest_tmp"' EXIT
+      trap 'rm -f "$tmp_file" "$netrc_tmp" "$manifest_tmp"' EXIT
 
       if { [[ -s $account_file ]] || ${op} read --force --out-file "$account_file" ${lib.escapeShellArg opServiceAccount.reference} >/dev/null; } \
-        && body=''${ /usr/bin/env -i HOME="$HOME" OP_SERVICE_ACCOUNT_TOKEN="$(<"$account_file")" ${op} run --no-masking --env-file ${tokenEnv} -- ${cacheRows}; }; then
+        && body=''${ /usr/bin/env -i HOME="$HOME" NETRC_TMP="$netrc_tmp" OP_SERVICE_ACCOUNT_TOKEN="$(<"$account_file")" ${op} run --no-masking --env-file ${tokenEnv} -- ${cacheRows}; }; then
         raw="$(<${cacheHeader})"$'\n'"$body"$'\n'
         stamp=''${ /usr/bin/shasum -a 256 <<<"$raw"; }
         printf '%s' "''${raw//@stamp@/''${stamp:0:16}}" >"$tmp_file"
         chmod 600 "$tmp_file"
         mv -f "$tmp_file" "$cache_file"
+        chmod 600 "$netrc_tmp"
+        mv -f "$netrc_tmp" "$netrc_file"
         manifest_tmp=''${ mktemp "$manifest_file.XXXXXX"; }
         printf '%s\n' ${lib.escapeShellArg manifestHash} >"$manifest_tmp"
         chmod 600 "$manifest_tmp"
@@ -151,10 +161,11 @@ in
         injectSecretsFromVault = lib.hm.dag.entryAfter [ "linkGeneration" "setupLaunchAgents" ] ''
           cache_file=${lib.escapeShellArg opCache}
           manifest_file=${lib.escapeShellArg opManifest}
+          netrc_file=${lib.escapeShellArg nixNetrc}
           current_hash=""
           [[ -f $manifest_file ]] && IFS= read -r current_hash <"$manifest_file" || true
 
-          if [[ -s $cache_file && $current_hash == ${lib.escapeShellArg manifestHash} ]]; then
+          if [[ -s $cache_file && -s $netrc_file && $current_hash == ${lib.escapeShellArg manifestHash} ]]; then
             verboseEcho "1Password token cache matches manifest; skipping op run"
           elif [[ -v DRY_RUN ]]; then
             echo "secrets-refresh > $cache_file"

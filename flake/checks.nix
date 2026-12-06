@@ -11,6 +11,18 @@
           statix check ${self}
           touch "$out"
         '';
+        actionlint =
+          pkgs.runCommand "actionlint"
+            {
+              nativeBuildInputs = [
+                pkgs.actionlint
+                pkgs.shellcheck
+              ];
+            }
+            ''
+              actionlint -shellcheck=${lib.getExe pkgs.shellcheck} ${self}/.github/workflows/*.yml
+              touch "$out"
+            '';
         nixf =
           pkgs.runCommand "nixf"
             {

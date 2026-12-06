@@ -1,0 +1,379 @@
+name: Build Nix Binary Cache
+
+on:
+    push:
+        branches: [main]
+    schedule:
+        - cron: "0 6 * * 1"
+    workflow_dispatch:
+        inputs:
+            package:
+                description: "Single packages.aarch64-darwin attribute to build and cache (empty runs full 3-stage matrix)"
+                required: false
+                type: string
+                default: ""
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.package || 'matrix' }}
+    cancel-in-progress: false
+
+permissions: {}
+
+env:
+    NIKS3_URL: https://nix-cache.parametric-arsenal.cloud
+
+jobs:
+    checks:
+        name: Flake Checks
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.package == '' }}
+        runs-on: macos-26
+        timeout-minutes: 20
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v5
+              with:
+                  persist-credentials: false
+
+            - name: Install Nix
+              uses: NixOS/nix-installer-action@v1
+              with:
+                  extra-conf: |
+                      extra-experimental-features = nix-command flakes pipe-operators
+                      cores = 2
+                      max-jobs = 1
+                      fallback = true
+
+            - name: Run flake checks
+              run: nix flake check --no-build
+
+            - name: Verify formatting and static checks
+              run: |
+                  nix build \
+                    .#checks.aarch64-darwin.treefmt \
+                    .#checks.aarch64-darwin.darwin-eval \
+                    .#checks.aarch64-darwin.statix \
+                    .#checks.aarch64-darwin.nixf \
+                    .#checks.aarch64-darwin.actionlint \
+                    --no-link
+
+    single:
+        name: Build (${{ inputs.package }})
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package != '' }}
+        runs-on: macos-26
+        timeout-minutes: 90
+        permissions:
+            contents: read
+            id-token: write
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v5
+              with:
+                  persist-credentials: false
+
+            - name: Reclaim runner disk space
+              run: |
+                  sudo rm -rf /Applications/Xcode*.app /Users/runner/Library/Android /usr/local/share/dotnet || true
+                  df -h /
+
+            - name: Install Nix
+              uses: NixOS/nix-installer-action@v1
+              with:
+                  extra-conf: |
+                      extra-experimental-features = nix-command flakes pipe-operators
+                      cores = 2
+                      max-jobs = 1
+                      fallback = true
+                      narinfo-cache-negative-ttl = 60
+
+            - name: Configure niks3 cache
+              id: niks3
+              uses: Mic92/niks3-action@v1
+              with:
+                  server-url: ${{ env.NIKS3_URL }}
+
+            - name: Build and push package
+              env:
+                  PACKAGES: ${{ inputs.package }}
+                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
+              run: |
+                  set -euo pipefail
+                  for pkg in $PACKAGES; do
+                    out_path="$(nix eval --raw ".#packages.aarch64-darwin.${pkg}.outPath")"
+                    hash="${out_path#/nix/store/}"
+                    hash="${hash%%-*}"
+                    token="$($AUTH_TOKEN_SCRIPT | jq -r .token)"
+                    if curl -fsI -H "Authorization: Bearer ${token}" "${NIKS3_URL}/${hash}.narinfo" >/dev/null; then
+                      echo "Cache hit: ${pkg} (${out_path})"
+                      continue
+                    fi
+                    umask 077
+                    printf 'machine nix-cache.parametric-arsenal.cloud\nlogin oidc\npassword %s\n' "$token" >"${RUNNER_TEMP}/netrc"
+                    echo "Building ${pkg} (${out_path})..."
+                    nix build ".#packages.aarch64-darwin.${pkg}" --no-link --option netrc-file "${RUNNER_TEMP}/netrc"
+                  done
+
+    stage-1:
+        name: Stage 1 (${{ matrix.name }})
+        needs: [checks]
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.package == '' }}
+        runs-on: macos-26
+        timeout-minutes: 90
+        permissions:
+            contents: read
+            id-token: write
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - name: whisper-cpp
+                      packages: whisper-cpp
+                      reclaim: false
+                    - name: openexr
+                      packages: openexr
+                      reclaim: false
+                    - name: tesseract
+                      packages: tesseract
+                      reclaim: false
+                    - name: sqlean
+                      packages: sqlean
+                      reclaim: false
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v5
+              with:
+                  persist-credentials: false
+
+            - name: Reclaim runner disk space
+              if: ${{ matrix.reclaim }}
+              run: |
+                  sudo rm -rf /Applications/Xcode*.app /Users/runner/Library/Android /usr/local/share/dotnet || true
+                  df -h /
+
+            - name: Install Nix
+              uses: NixOS/nix-installer-action@v1
+              with:
+                  extra-conf: |
+                      extra-experimental-features = nix-command flakes pipe-operators
+                      cores = 2
+                      max-jobs = 1
+                      fallback = true
+                      narinfo-cache-negative-ttl = 60
+
+            - name: Configure niks3 cache
+              id: niks3
+              uses: Mic92/niks3-action@v1
+              with:
+                  server-url: ${{ env.NIKS3_URL }}
+
+            - name: Build and push packages
+              env:
+                  PACKAGES: ${{ matrix.packages }}
+                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
+              run: |
+                  set -euo pipefail
+                  for pkg in $PACKAGES; do
+                    out_path="$(nix eval --raw ".#packages.aarch64-darwin.${pkg}.outPath")"
+                    hash="${out_path#/nix/store/}"
+                    hash="${hash%%-*}"
+                    token="$($AUTH_TOKEN_SCRIPT | jq -r .token)"
+                    if curl -fsI -H "Authorization: Bearer ${token}" "${NIKS3_URL}/${hash}.narinfo" >/dev/null; then
+                      echo "Cache hit: ${pkg} (${out_path})"
+                      continue
+                    fi
+                    umask 077
+                    printf 'machine nix-cache.parametric-arsenal.cloud\nlogin oidc\npassword %s\n' "$token" >"${RUNNER_TEMP}/netrc"
+                    echo "Building ${pkg} (${out_path})..."
+                    nix build ".#packages.aarch64-darwin.${pkg}" --no-link --option netrc-file "${RUNNER_TEMP}/netrc"
+                  done
+
+    stage-2:
+        name: Stage 2 (${{ matrix.name }})
+        needs: [stage-1]
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.package == '' }}
+        runs-on: macos-26
+        timeout-minutes: 90
+        permissions:
+            contents: read
+            id-token: write
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - name: ffmpeg-full
+                      packages: ffmpeg-full
+                      reclaim: true
+                    - name: opencolorio
+                      packages: opencolorio
+                      reclaim: false
+                    - name: vips
+                      packages: vips
+                      reclaim: false
+                    - name: ocrmypdf
+                      packages: ocrmypdf
+                      reclaim: false
+                    - name: sqlite-extended
+                      packages: sqlite-extended
+                      reclaim: false
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v5
+              with:
+                  persist-credentials: false
+
+            - name: Reclaim runner disk space
+              if: ${{ matrix.reclaim }}
+              run: |
+                  sudo rm -rf /Applications/Xcode*.app /Users/runner/Library/Android /usr/local/share/dotnet || true
+                  df -h /
+
+            - name: Install Nix
+              uses: NixOS/nix-installer-action@v1
+              with:
+                  extra-conf: |
+                      extra-experimental-features = nix-command flakes pipe-operators
+                      cores = 2
+                      max-jobs = 1
+                      fallback = true
+                      narinfo-cache-negative-ttl = 60
+
+            - name: Configure niks3 cache
+              id: niks3
+              uses: Mic92/niks3-action@v1
+              with:
+                  server-url: ${{ env.NIKS3_URL }}
+
+            - name: Build and push packages
+              env:
+                  PACKAGES: ${{ matrix.packages }}
+                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
+              run: |
+                  set -euo pipefail
+                  for pkg in $PACKAGES; do
+                    out_path="$(nix eval --raw ".#packages.aarch64-darwin.${pkg}.outPath")"
+                    hash="${out_path#/nix/store/}"
+                    hash="${hash%%-*}"
+                    token="$($AUTH_TOKEN_SCRIPT | jq -r .token)"
+                    if curl -fsI -H "Authorization: Bearer ${token}" "${NIKS3_URL}/${hash}.narinfo" >/dev/null; then
+                      echo "Cache hit: ${pkg} (${out_path})"
+                      continue
+                    fi
+                    umask 077
+                    printf 'machine nix-cache.parametric-arsenal.cloud\nlogin oidc\npassword %s\n' "$token" >"${RUNNER_TEMP}/netrc"
+                    echo "Building ${pkg} (${out_path})..."
+                    nix build ".#packages.aarch64-darwin.${pkg}" --no-link --option netrc-file "${RUNNER_TEMP}/netrc"
+                  done
+
+    stage-3:
+        name: Stage 3 (${{ matrix.name }})
+        needs: [stage-2]
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.package == '' }}
+        runs-on: macos-26
+        timeout-minutes: 90
+        permissions:
+            contents: read
+            id-token: write
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - name: openimageio
+                      packages: openimageio
+                      reclaim: false
+                    - name: dl-chain
+                      packages: yt-dlp gallery-dl
+                      reclaim: false
+                    - name: atuin
+                      packages: atuin
+                      reclaim: true
+                    - name: mise
+                      packages: mise
+                      reclaim: true
+                    - name: zellij
+                      packages: zellij
+                      reclaim: true
+                    - name: lldb
+                      packages: lldb
+                      reclaim: true
+                    - name: gdal
+                      packages: gdal
+                      reclaim: true
+                    - name: wireshark-cli
+                      packages: wireshark-cli
+                      reclaim: false
+                    - name: mpv
+                      packages: mpv
+                      reclaim: false
+                    - name: fontforge
+                      packages: fontforge
+                      reclaim: false
+                    - name: harfbuzz
+                      packages: harfbuzz
+                      reclaim: false
+                    - name: mupdf
+                      packages: mupdf
+                      reclaim: false
+                    - name: assimp
+                      packages: assimp
+                      reclaim: false
+                    - name: manim
+                      packages: manim
+                      reclaim: true
+                    - name: fontheight-cli
+                      packages: fontheight-cli
+                      reclaim: true
+                    - name: zellij-statusbar
+                      packages: zellij-statusbar
+                      reclaim: true
+                    - name: light-tools
+                      packages: exiftool fonttools jdupes svgo zsh-you-should-use
+                      reclaim: false
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v5
+              with:
+                  persist-credentials: false
+
+            - name: Reclaim runner disk space
+              if: ${{ matrix.reclaim }}
+              run: |
+                  sudo rm -rf /Applications/Xcode*.app /Users/runner/Library/Android /usr/local/share/dotnet || true
+                  df -h /
+
+            - name: Install Nix
+              uses: NixOS/nix-installer-action@v1
+              with:
+                  extra-conf: |
+                      extra-experimental-features = nix-command flakes pipe-operators
+                      cores = 2
+                      max-jobs = 1
+                      fallback = true
+                      narinfo-cache-negative-ttl = 60
+
+            - name: Configure niks3 cache
+              id: niks3
+              uses: Mic92/niks3-action@v1
+              with:
+                  server-url: ${{ env.NIKS3_URL }}
+
+            - name: Build and push packages
+              env:
+                  PACKAGES: ${{ matrix.packages }}
+                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
+              run: |
+                  set -euo pipefail
+                  for pkg in $PACKAGES; do
+                    out_path="$(nix eval --raw ".#packages.aarch64-darwin.${pkg}.outPath")"
+                    hash="${out_path#/nix/store/}"
+                    hash="${hash%%-*}"
+                    token="$($AUTH_TOKEN_SCRIPT | jq -r .token)"
+                    if curl -fsI -H "Authorization: Bearer ${token}" "${NIKS3_URL}/${hash}.narinfo" >/dev/null; then
+                      echo "Cache hit: ${pkg} (${out_path})"
+                      continue
+                    fi
+                    umask 077
+                    printf 'machine nix-cache.parametric-arsenal.cloud\nlogin oidc\npassword %s\n' "$token" >"${RUNNER_TEMP}/netrc"
+                    echo "Building ${pkg} (${out_path})..."
+                    nix build ".#packages.aarch64-darwin.${pkg}" --no-link --option netrc-file "${RUNNER_TEMP}/netrc"
+                  done

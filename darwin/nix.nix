@@ -71,12 +71,15 @@ in
       # --- [CACHE_CONFIGURATION]
       substituters = lib.mkForce [
         "https://cache.nixos.org"
+        "https://nix-cache.parametric-arsenal.cloud"
         "https://nix-community.cachix.org"
       ];
       trusted-public-keys = lib.mkForce [
         "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
+        "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo="
         "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
       ];
+      netrc-file = "${host.user.home}/.local/state/op/nix-netrc";
     };
   };
 
