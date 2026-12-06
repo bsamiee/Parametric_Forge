@@ -323,7 +323,9 @@ final: prev: let
       installPhase = ''
         runHook preInstall
         install -Dm644 "$src" "$out/share/verapdf/verapdf.jar"
-        makeWrapper ${lib.getExe prev.temurin-jre-bin-27} "$out/bin/verapdf" --add-flags "-Dapp.home=$out/share/verapdf -jar $out/share/verapdf/verapdf.jar"
+        makeWrapper ${lib.getExe prev.temurin-jre-bin-27} "$out/bin/verapdf" \
+          --run 'home=''${XDG_CONFIG_HOME:-$HOME/.config}/verapdf; mkdir -p "$home"' \
+          --add-flags '-Dapp.home="$home" -jar '"$out/share/verapdf/verapdf.jar"
         runHook postInstall
       '';
     };
