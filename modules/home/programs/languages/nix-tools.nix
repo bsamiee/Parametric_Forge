@@ -14,6 +14,7 @@
   home.packages = [
     pkgs.alejandra
     pkgs.dix
+    pkgs.nix-diff
     pkgs.nixd
   ];
 }

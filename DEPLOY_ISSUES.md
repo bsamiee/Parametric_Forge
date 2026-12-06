@@ -76,6 +76,7 @@ Rebuild time follows from how derivations change:
 
 - Any attribute edit on a row (a check flag, a build profile, a patch) changes its derivation and every dependent, so each one compiles again
 - Rust release profiles with `lto = true` run their final optimization on one core for the whole program, so `mise-current` overrides its `serious` profile to thin LTO
+- `nix-diff <old.drv> <new.drv>` names the input whose change rebuilt a row, and `nix-store -q --deriver <path>` gives each output's derivation
 
 ## [06]-[ACTIVATION]
 
