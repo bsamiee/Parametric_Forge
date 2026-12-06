@@ -77,6 +77,7 @@ in {
 
   # --- [SUDOERS_CONFIGURATION]
   security.sudo.extraConfig = ''
+    Defaults always_set_home
     ${primaryUser} ALL=(ALL) NOPASSWD: ALL
   '';
 }
