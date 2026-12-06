@@ -59,7 +59,7 @@ in {
   home.activation = {
     npmTools = lib.hm.dag.entryBetween ["linkGeneration"] ["writeBoundary"] ''
       (
-        export PATH=${node}/bin:$PATH PUPPETEER_SKIP_DOWNLOAD=1 ${lib.concatStrings (lib.mapAttrsToList (name: value: "${name}=${lib.escapeShellArg value} ") {inherit (toolchainEnv.sharedEnv) NPM_CONFIG_CACHE NPM_CONFIG_UPDATE_NOTIFIER;})}
+        export PATH=${node}/bin:$PATH PUPPETEER_SKIP_DOWNLOAD=1 ${lib.concatStrings (lib.mapAttrsToList (name: value: "${name}=${lib.escapeShellArg value} ") {inherit (toolchainEnv.sharedEnv) npm_config_cache npm_config_update_notifier;})}
         pids=() failed=0
         ${lib.concatMapStrings install (lib.attrValues tools)}
         for pid in "''${pids[@]}"; do wait "$pid" || failed=1; done

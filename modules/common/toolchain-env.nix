@@ -71,8 +71,8 @@
           OFFICECLI_NO_AUTO_INSTALL = "1";
           OFFICECLI_RESIDENT_FLUSH = "each";
           CF_SEND_TELEMETRY = "false";
-          NPM_CONFIG_CACHE = "${xdg.cacheHome}/npm";
-          NPM_CONFIG_UPDATE_NOTIFIER = "false";
+          npm_config_cache = "${xdg.cacheHome}/npm";
+          npm_config_update_notifier = "false";
           NO_UPDATE_NOTIFIER = "1";
           POWERSHELL_UPDATECHECK = "Off";
           CODERABBIT_CLI_DISABLE_AUTO_UPDATE = "true";
