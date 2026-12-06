@@ -1,28 +1,32 @@
 let
-  generatedPins = builtins.fromJSON (builtins.readFile ./_sources/generated.json);
-  pinAsset = pin:
+  generatedPins = builtins.fromJSON (builtins.readFile ./generated.json);
+  pinAsset =
+    pin:
     {
       inherit pin;
       inherit (generatedPins.${pin}.src) url;
       hash = generatedPins.${pin}.src.sha256;
     }
-    // (
-      if generatedPins.${pin}.src.type == "tarball"
-      then {fetch = "zip";}
-      else {}
-    );
-  designSource = name: let
-    pin = "design-${name}";
-  in {
-    sourcePackage = name;
-    asset = pinAsset pin;
-    inherit (generatedPins.${pin}) version;
-  };
-  v = builtins.mapAttrs (_: pin: builtins.head (builtins.match "v([^/]+)/.*" generatedPins.${pin}.version)) {
-    openstudio = "openstudio-aarch64-darwin";
-    energyplus = "energyplus-aarch64-darwin";
-  };
-in {
+    // (if generatedPins.${pin}.src.type == "tarball" then { fetch = "zip"; } else { });
+  designSource =
+    name:
+    let
+      pin = "design-${name}";
+    in
+    {
+      sourcePackage = name;
+      asset = pinAsset pin;
+      inherit (generatedPins.${pin}) version;
+    };
+  v =
+    builtins.mapAttrs
+      (_: pin: builtins.head (builtins.match "v([^/]+)/.*" generatedPins.${pin}.version))
+      {
+        openstudio = "openstudio-aarch64-darwin";
+        energyplus = "energyplus-aarch64-darwin";
+      };
+in
+{
   packages = {
     nvfetcher-current = {
       asset = pinAsset "nvfetcher";
@@ -64,7 +68,10 @@ in {
     bottom-current = {
       sourcePackage = "bottom";
       asset = pinAsset "bottom";
-      inherit ((fromTOML (builtins.readFile (./_sources + "/${generatedPins.bottom.extract."Cargo.toml"}"))).package) version;
+      inherit
+        ((fromTOML (builtins.readFile (./. + "/${generatedPins.bottom.extract."Cargo.toml"}"))).package)
+        version
+        ;
     };
     mise-current = {
       sourcePackage = "mise";
@@ -138,7 +145,9 @@ in {
       asset = pinAsset "assimp";
       inherit (generatedPins.assimp) version;
     };
-    zsh-you-should-use-current = {sourcePackage = "zsh-you-should-use";};
+    zsh-you-should-use-current = {
+      sourcePackage = "zsh-you-should-use";
+    };
     wireshark-cli-current = {
       sourcePackage = "wireshark-cli";
       asset = pinAsset "wireshark";
@@ -150,16 +159,18 @@ in {
     };
     ocrmypdf-current = {
       pythonPackages =
-        builtins.mapAttrs (_: pin: {
-          asset = pinAsset pin;
-          inherit (generatedPins.${pin}) version;
-        }) {
-          ocrmypdf = "ocrmypdf";
-          pikepdf = "ocr-pikepdf";
-          pydantic = "ocr-pydantic";
-          pydantic-core = "ocr-pydantic-core";
-          pypdfium2 = "ocr-pypdfium2";
-        };
+        builtins.mapAttrs
+          (_: pin: {
+            asset = pinAsset pin;
+            inherit (generatedPins.${pin}) version;
+          })
+          {
+            ocrmypdf = "ocrmypdf";
+            pikepdf = "ocr-pikepdf";
+            pydantic = "ocr-pydantic";
+            pydantic-core = "ocr-pydantic-core";
+            pypdfium2 = "ocr-pypdfium2";
+          };
     };
     tesseract-current = {
       asset = pinAsset "tesseract";
@@ -211,18 +222,20 @@ in {
       mainProgram = "fontheight";
     };
     scheherazade-new-current = designSource "scheherazade-new";
-    nerd-fonts-symbols-only-current = designSource "nerd-fonts-symbols-only" // {sourcePackage = "nerd-fonts.symbols-only";};
-    harfbuzz-current =
-      designSource "harfbuzz"
-      // {
-        sourceOverride = {
-          withVector = true;
-          withRaster = true;
-          withCairo = true;
-          withIntrospection = false;
-        };
+    nerd-fonts-symbols-only-current = designSource "nerd-fonts-symbols-only" // {
+      sourcePackage = "nerd-fonts.symbols-only";
+    };
+    harfbuzz-current = designSource "harfbuzz" // {
+      sourceOverride = {
+        withVector = true;
+        withRaster = true;
+        withCairo = true;
+        withIntrospection = false;
       };
-    mupdf-current = designSource "mupdf" // {sourceOverride.enableGL = false;};
+    };
+    mupdf-current = designSource "mupdf" // {
+      sourceOverride.enableGL = false;
+    };
     fonttools-current = designSource "fonttools";
 
     utiluti = {
@@ -349,7 +362,9 @@ in {
 
     ifcconvert = {
       version = generatedPins.ifcconvert-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "ifcconvert-aarch64-darwin" // {stripRoot = false;};
+      assets.aarch64-darwin = pinAsset "ifcconvert-aarch64-darwin" // {
+        stripRoot = false;
+      };
       license = "lgpl3Plus";
       description = "IFC geometry to glTF, OBJ, SVG, and STEP";
       homepage = "https://ifcopenshell.org";
@@ -367,7 +382,9 @@ in {
 
     macmon-current = {
       version = generatedPins.macmon-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "macmon-aarch64-darwin" // {stripRoot = false;};
+      assets.aarch64-darwin = pinAsset "macmon-aarch64-darwin" // {
+        stripRoot = false;
+      };
       license = "mit";
       description = "Apple Silicon CPU, GPU, ANE, power, disk, network, and battery monitor without sudo";
       homepage = "https://github.com/vladkens/macmon";
@@ -412,7 +429,9 @@ in {
 
     otel-desktop-viewer-current = {
       version = generatedPins.otel-desktop-viewer-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "otel-desktop-viewer-aarch64-darwin" // {stripRoot = false;};
+      assets.aarch64-darwin = pinAsset "otel-desktop-viewer-aarch64-darwin" // {
+        stripRoot = false;
+      };
       license = "asl20";
       description = "OpenTelemetry OTLP receiver with a DuckDB store, query commands, and a browser viewer";
       homepage = "https://github.com/CtrlSpice/otel-desktop-viewer";
@@ -439,7 +458,9 @@ in {
 
     curl-impersonate-current = {
       version = generatedPins.curl-impersonate-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "curl-impersonate-aarch64-darwin" // {stripRoot = false;};
+      assets.aarch64-darwin = pinAsset "curl-impersonate-aarch64-darwin" // {
+        stripRoot = false;
+      };
       license = "mit";
       description = "curl build that sends browser TLS and HTTP/2 fingerprints";
       homepage = "https://github.com/lexiforest/curl-impersonate";
@@ -492,7 +513,9 @@ in {
     };
 
     gam-current = {
-      version = builtins.head (builtins.match "[^/]+/gam-([^/]+)-macos[0-9.]+-arm64[.]tar[.]xz" generatedPins.gam-aarch64-darwin.version);
+      version = builtins.head (
+        builtins.match "[^/]+/gam-([^/]+)-macos[0-9.]+-arm64[.]tar[.]xz" generatedPins.gam-aarch64-darwin.version
+      );
       assets.aarch64-darwin = pinAsset "gam-aarch64-darwin";
       license = "asl20";
       description = "Google Workspace administration command-line client";
@@ -585,7 +608,9 @@ in {
 
     sqlean = {
       version = generatedPins.sqlean-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "sqlean-aarch64-darwin" // {stripRoot = false;};
+      assets.aarch64-darwin = pinAsset "sqlean-aarch64-darwin" // {
+        stripRoot = false;
+      };
       license = "mit";
       projection.package = true;
       description = "Bundled SQLite extension libraries from SQLean";
@@ -598,10 +623,12 @@ in {
       license = "bsd3";
       runtime = {
         root = "opt/openstudio";
-        shebangDirs = ["bin"];
+        shebangDirs = [ "bin" ];
         env = {
-          roots = [];
-          paths = {OPENSTUDIO_RADIANCE_ROOT = "Radiance";};
+          roots = [ ];
+          paths = {
+            OPENSTUDIO_RADIANCE_ROOT = "Radiance";
+          };
         };
         wrappers = {
           openstudio = "bin/openstudio";
@@ -619,10 +646,10 @@ in {
       license = "bsd3";
       runtime = {
         root = "opt/energyplus";
-        shebangDirs = ["."];
+        shebangDirs = [ "." ];
         env = {
-          roots = ["ENERGYPLUS_DIR"];
-          paths = {};
+          roots = [ "ENERGYPLUS_DIR" ];
+          paths = { };
         };
         wrappers = {
           energyplus = "energyplus";
@@ -640,52 +667,48 @@ in {
       homepage = "https://energyplus.net";
       mainProgram = "energyplus";
     };
-
-    sqlite-extended = {
-      projection = {
-        package = true;
-        app = true;
-      };
-      shell = {
-        baseModules = ["regexp" "uuid" "stats" "text" "time" "crypto" "math"];
-        profiles = {
-          safe = [];
-          extended = ["define" "vsv" "fuzzy" "ipaddr"];
-          fileio = ["fileio"];
-        };
-      };
-    };
   };
 
   extensions = {
     zellij-plugins = {
       source = "fetchurl";
       rows = {
-        zellij_forgot =
-          pinAsset "zellij-forgot"
-          // {
-            license = "MIT";
-            permissions = ["ReadApplicationState" "ChangeApplicationState"];
-          };
+        zellij_forgot = pinAsset "zellij-forgot" // {
+          license = "MIT";
+          permissions = [
+            "ReadApplicationState"
+            "ChangeApplicationState"
+          ];
+        };
       };
     };
     blender-modules = {
       source = "fetchurl";
-      rows.debugpy = pinAsset "debugpy" // {inherit (generatedPins.debugpy) version;};
+      rows.debugpy = pinAsset "debugpy" // {
+        inherit (generatedPins.debugpy) version;
+      };
     };
     node-modules = {
       source = "fetchurl";
-      rows.jsonc-parser = pinAsset "jsonc-parser" // {inherit (generatedPins.jsonc-parser) version;};
+      rows.jsonc-parser = pinAsset "jsonc-parser" // {
+        inherit (generatedPins.jsonc-parser) version;
+      };
     };
     unreal-modules = {
       source = "fetchurl";
-      rows.debugpy = pinAsset "unreal-debugpy" // {inherit (generatedPins.unreal-debugpy) version;};
+      rows.debugpy = pinAsset "unreal-debugpy" // {
+        inherit (generatedPins.unreal-debugpy) version;
+      };
     };
     duckdb-extensions = {
       source = "fetchurl";
       rows = {
-        spatial = pinAsset "duckdb-spatial-aarch64-darwin" // {load = true;};
-        excel = pinAsset "duckdb-excel-aarch64-darwin" // {load = true;};
+        spatial = pinAsset "duckdb-spatial-aarch64-darwin" // {
+          load = true;
+        };
+        excel = pinAsset "duckdb-excel-aarch64-darwin" // {
+          load = true;
+        };
         httpfs = pinAsset "duckdb-httpfs-aarch64-darwin";
         sqlite_scanner = pinAsset "duckdb-sqlite-scanner-aarch64-darwin";
         fts = pinAsset "duckdb-fts-aarch64-darwin";
@@ -693,240 +716,290 @@ in {
     };
     npm-tools = {
       source = "npm";
-      rows = builtins.mapAttrs (_: row:
-        removeAttrs row ["pin"]
-        // {
-          asset = pinAsset row.pin;
-          inherit (generatedPins.${row.pin}) version;
-        }) {
-        "@adobe/aio-cli" = {
-          pin = "aio-cli";
-          commands = ["aio"];
-          license = "Apache-2.0";
-          env = {
-            AIO_TELEMETRY_DISABLED = "1";
-            AIO_SKIP_NEW_VERSION_CHECK = "1";
+      rows =
+        builtins.mapAttrs
+          (
+            _: row:
+            removeAttrs row [ "pin" ]
+            // {
+              asset = pinAsset row.pin;
+              inherit (generatedPins.${row.pin}) version;
+            }
+          )
+          {
+            "@adobe/aio-cli" = {
+              pin = "aio-cli";
+              commands = [ "aio" ];
+              license = "Apache-2.0";
+              env = {
+                AIO_TELEMETRY_DISABLED = "1";
+                AIO_SKIP_NEW_VERSION_CHECK = "1";
+              };
+            };
+            "@aredotna/cli" = {
+              pin = "aredotna-cli";
+              commands = [ "arena" ];
+              license = "MIT";
+            };
+            "@electron/asar" = {
+              pin = "electron-asar";
+              commands = [ "asar" ];
+              license = "MIT";
+            };
+            "@gltf-transform/cli" = {
+              pin = "gltf-transform-cli";
+              commands = [ "gltf-transform" ];
+              license = "MIT";
+            };
+            "@modelcontextprotocol/inspector" = {
+              pin = "mcp-inspector";
+              commands = [
+                "mcp-inspector"
+                "mcpdo"
+              ];
+              license = "Apache-2.0 AND MIT";
+            };
+            "@mermaid-js/mermaid-cli" = {
+              pin = "mermaid-cli";
+              commands = [ "mmdc" ];
+              license = "MIT";
+            };
+            "@nexrender/cli" = {
+              pin = "nexrender-cli";
+              commands = [ "nexrender-cli" ];
+              license = "MIT";
+            };
+            "@n8n/cli" = {
+              pin = "n8n-cli";
+              commands = [ "n8n-cli" ];
+              license = "SUL-1.0";
+            };
+            "@pnp/cli-microsoft365" = {
+              pin = "m365-cli";
+              commands = [ "m365" ];
+              license = "MIT";
+              env.CLIMICROSOFT365_NOUPDATE = "1";
+            };
+            "@tavily/cli" = {
+              pin = "tavily-cli";
+              commands = [ "tvly" ];
+              license = "MIT";
+            };
+            bambu-printer-mcp = {
+              pin = "bambu-printer-mcp";
+              commands = [ "bambu-printer-mcp" ];
+              license = "GPL-2.0";
+              env.BAMBU_MODEL = "h2d";
+            };
+            cf = {
+              pin = "cloudflare-cf";
+              commands = [ "cf" ];
+              license = "Apache-2.0";
+            };
+            chrome-devtools-mcp = {
+              pin = "chrome-devtools-mcp";
+              commands = [ "chrome-devtools" ];
+              license = "Apache-2.0";
+              env.CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS = "1";
+            };
+            ctx7 = {
+              pin = "ctx7";
+              commands = [ "ctx7" ];
+              license = "MIT";
+              env.CTX7_TELEMETRY_DISABLED = "1";
+            };
+            defuddle = {
+              pin = "defuddle";
+              commands = [ "defuddle" ];
+              license = "MIT";
+            };
+            hyperframes = {
+              pin = "hyperframes";
+              commands = [ "hyperframes" ];
+              license = "Apache-2.0";
+              env = {
+                HYPERFRAMES_NO_TELEMETRY = "1";
+                HYPERFRAMES_NO_UPDATE_CHECK = "1";
+              };
+            };
+            mcp-remote = {
+              pin = "mcp-remote";
+              commands = [ "mcp-remote" ];
+              license = "MIT";
+            };
           };
-        };
-        "@aredotna/cli" = {
-          pin = "aredotna-cli";
-          commands = ["arena"];
-          license = "MIT";
-        };
-        "@electron/asar" = {
-          pin = "electron-asar";
-          commands = ["asar"];
-          license = "MIT";
-        };
-        "@gltf-transform/cli" = {
-          pin = "gltf-transform-cli";
-          commands = ["gltf-transform"];
-          license = "MIT";
-        };
-        "@modelcontextprotocol/inspector" = {
-          pin = "mcp-inspector";
-          commands = ["mcp-inspector" "mcpdo"];
-          license = "Apache-2.0 AND MIT";
-        };
-        "@mermaid-js/mermaid-cli" = {
-          pin = "mermaid-cli";
-          commands = ["mmdc"];
-          license = "MIT";
-        };
-        "@nexrender/cli" = {
-          pin = "nexrender-cli";
-          commands = ["nexrender-cli"];
-          license = "MIT";
-        };
-        "@n8n/cli" = {
-          pin = "n8n-cli";
-          commands = ["n8n-cli"];
-          license = "SUL-1.0";
-        };
-        "@pnp/cli-microsoft365" = {
-          pin = "m365-cli";
-          commands = ["m365"];
-          license = "MIT";
-        };
-        "@tavily/cli" = {
-          pin = "tavily-cli";
-          commands = ["tvly"];
-          license = "MIT";
-        };
-        bambu-printer-mcp = {
-          pin = "bambu-printer-mcp";
-          commands = ["bambu-printer-mcp"];
-          license = "GPL-2.0";
-          env.BAMBU_MODEL = "h2d";
-        };
-        cf = {
-          pin = "cloudflare-cf";
-          commands = ["cf"];
-          license = "Apache-2.0";
-        };
-        chrome-devtools-mcp = {
-          pin = "chrome-devtools-mcp";
-          commands = ["chrome-devtools"];
-          license = "Apache-2.0";
-          env.CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS = "1";
-        };
-        ctx7 = {
-          pin = "ctx7";
-          commands = ["ctx7"];
-          license = "MIT";
-          env.CTX7_TELEMETRY_DISABLED = "1";
-        };
-        defuddle = {
-          pin = "defuddle";
-          commands = ["defuddle"];
-          license = "MIT";
-        };
-        hyperframes = {
-          pin = "hyperframes";
-          commands = ["hyperframes"];
-          license = "Apache-2.0";
-          env = {
-            HYPERFRAMES_NO_TELEMETRY = "1";
-            HYPERFRAMES_NO_UPDATE_CHECK = "1";
-          };
-        };
-        mcp-remote = {
-          pin = "mcp-remote";
-          commands = ["mcp-remote"];
-          license = "MIT";
-        };
-      };
     };
     dotnet-tools = {
       source = "nuget";
-      rows = builtins.mapAttrs (_: row:
-        removeAttrs row ["pin"]
-        // {
-          asset = pinAsset row.pin;
-          inherit (generatedPins.${row.pin}) version;
-        }) {
-        "Microsoft.AITools.BinlogMcp" = {
-          pin = "binlog-mcp";
-          commands = ["binlog-mcp"];
-          license = "unfree";
-        };
-        "RoslynCodeLens.Mcp" = {
-          pin = "roslyn-codelens-mcp";
-          commands = ["roslyn-codelens-mcp"];
-          license = "MIT";
-        };
-      };
+      rows =
+        builtins.mapAttrs
+          (
+            _: row:
+            removeAttrs row [ "pin" ]
+            // {
+              asset = pinAsset row.pin;
+              inherit (generatedPins.${row.pin}) version;
+            }
+          )
+          {
+            "Microsoft.AITools.BinlogMcp" = {
+              pin = "binlog-mcp";
+              commands = [ "binlog-mcp" ];
+              license = "unfree";
+            };
+            "RoslynCodeLens.Mcp" = {
+              pin = "roslyn-codelens-mcp";
+              commands = [ "roslyn-codelens-mcp" ];
+              license = "MIT";
+            };
+          };
     };
     uv-tools = {
       source = "uvx";
       rows = {
         afdko = {
           inherit (generatedPins.afdko) version;
-          commands = ["spot" "tx" "otfautohint" "makeotf" "ttxn" "sfntdiff"];
+          commands = [
+            "spot"
+            "tx"
+            "otfautohint"
+            "makeotf"
+            "ttxn"
+            "sfntdiff"
+          ];
           license = "Apache-2.0";
         };
         fontmake = {
           inherit (generatedPins.fontmake) version;
-          extras = ["pathops"];
-          commands = ["fontmake"];
+          extras = [ "pathops" ];
+          commands = [ "fontmake" ];
           license = "Apache-2.0";
         };
         foundrytools-cli = {
           inherit (generatedPins.foundrytools-cli) version;
-          commands = ["ftcli"];
+          commands = [ "ftcli" ];
           license = "MIT";
         };
         glyphsLib = {
           inherit (generatedPins.glyphslib) version;
-          commands = ["glyphs2ufo" "ufo2glyphs"];
+          commands = [
+            "glyphs2ufo"
+            "ufo2glyphs"
+          ];
           license = "Apache-2.0";
         };
         hyperglot = {
           inherit (generatedPins.hyperglot) version;
-          commands = ["hyperglot" "hyperglot-data" "hyperglot-report"];
+          commands = [
+            "hyperglot"
+            "hyperglot-data"
+            "hyperglot-report"
+          ];
           license = "Apache-2.0";
         };
         nanoemoji = {
           inherit (generatedPins.nanoemoji) version;
-          commands = ["nanoemoji"];
+          commands = [ "nanoemoji" ];
           license = "Apache-2.0";
         };
         youseedee = {
           inherit (generatedPins.youseedee) version;
-          commands = ["youseedee"];
+          commands = [ "youseedee" ];
           license = "Apache-2.0";
         };
         notebooklm-py = {
           inherit (generatedPins.notebooklm-py) version;
-          extras = ["browser" "cookies" "headless"];
-          commands = ["notebooklm"];
+          extras = [
+            "browser"
+            "cookies"
+            "headless"
+          ];
+          commands = [ "notebooklm" ];
           license = "MIT";
         };
         opentimelineio = {
           inherit (generatedPins.opentimelineio) version;
-          withPackages = map (pin: "${pin}==${generatedPins.${pin}.version}") ["otio-fcp-adapter" "otio-fcpx-xml-adapter" "otio-aaf-adapter"];
-          commands = ["otiotool" "otioconvert" "otiocat" "otiostat" "otiopluginfo"];
+          withPackages = map (pin: "${pin}==${generatedPins.${pin}.version}") [
+            "otio-fcp-adapter"
+            "otio-fcpx-xml-adapter"
+            "otio-aaf-adapter"
+          ];
+          commands = [
+            "otiotool"
+            "otioconvert"
+            "otiocat"
+            "otiostat"
+            "otiopluginfo"
+          ];
           license = "Apache-2.0";
         };
         py-aep = {
           inherit (generatedPins.py-aep) version;
-          commands = ["aep-inspect" "aep-compare" "aep-validate" "aep-visualize"];
+          commands = [
+            "aep-inspect"
+            "aep-compare"
+            "aep-validate"
+            "aep-visualize"
+          ];
           license = "MIT";
         };
         ifcquery = {
           inherit (generatedPins.ifcquery) version;
-          withPackages = ["ifctester==${generatedPins.ifctester.version}"];
-          commands = ["ifcquery"];
+          withPackages = [ "ifctester==${generatedPins.ifctester.version}" ];
+          commands = [ "ifcquery" ];
           launchers.ifctester = "python -I -m ifctester";
           license = "LGPL-3.0-or-later";
         };
         blender-asset-tracer = {
           inherit (generatedPins.blender-asset-tracer) version;
-          commands = [];
+          commands = [ ];
           launchers.blender-asset-tracer = "bat";
           license = "GPL-3.0-or-later";
         };
         debugpy = {
           inherit (generatedPins.debugpy) version;
           python = "3.15";
-          commands = ["debugpy" "debugpy-adapter"];
+          commands = [
+            "debugpy"
+            "debugpy-adapter"
+          ];
           license = "MIT";
         };
         blender-mcp = {
           inherit (generatedPins.blender-mcp) version;
           git = generatedPins.blender-mcp.src.url;
           subdirectory = "mcp";
-          commands = ["blender-mcp"];
+          commands = [ "blender-mcp" ];
           license = "GPL-3.0-or-later";
         };
         mcp-for-blender = {
           inherit (generatedPins.mcp-for-blender) version;
-          commands = ["mcp-for-blender"];
+          commands = [ "mcp-for-blender" ];
           license = "MIT";
         };
         mcp-proxy-for-aws-cli = {
           inherit (generatedPins.mcp-proxy-for-aws-cli) version;
-          commands = ["mcp-proxy-for-aws-cli"];
+          commands = [ "mcp-proxy-for-aws-cli" ];
           license = "Apache-2.0";
         };
         psd-tools = {
           inherit (generatedPins.psd-tools) version;
-          commands = ["psd-tools"];
+          commands = [ "psd-tools" ];
           license = "MIT";
         };
         psd2svg = {
           inherit (generatedPins.psd2svg) version;
-          commands = ["psd2svg"];
+          commands = [ "psd2svg" ];
           license = "MIT";
         };
         pymobiledevice3 = {
           inherit (generatedPins.pymobiledevice3) version;
-          commands = ["pymobiledevice3"];
+          commands = [ "pymobiledevice3" ];
           license = "GPL-3.0-or-later";
         };
         trafilatura = {
           inherit (generatedPins.trafilatura) version;
-          commands = ["trafilatura"];
+          commands = [ "trafilatura" ];
           license = "Apache-2.0";
         };
       };

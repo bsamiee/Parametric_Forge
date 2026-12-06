@@ -8,3 +8,10 @@ indent_style = space
 insert_final_newline = true
 max_line_length = 150
 trim_trailing_whitespace = true
+
+[*.nix]
+indent_size = 2
+max_line_length = 100
+
+[*.rb]
+indent_size = 2

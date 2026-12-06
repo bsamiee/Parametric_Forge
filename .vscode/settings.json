@@ -9,7 +9,7 @@
         "result-*": true
     },
 
-    // --- [FILE_WATCHING] ---------------------------------------------------------------
+    // --- [FILE_WATCHING_AND_SEARCH] ----------------------------------------------------
     "files.watcherExclude": {
         "**/.artifacts/**": true,
         "**/.cache/**": true,
@@ -17,12 +17,13 @@
         "**/result/**": true,
         "**/result-*/**": true
     },
+    "search.followSymlinks": false,
 
     // --- [FILE_NESTING] ----------------------------------------------------------------
     "explorer.fileNesting.enabled": true,
     "explorer.fileNesting.patterns": {
         ".gitignore": ".gitattributes",
-        "flake.nix": "flake.lock, mise.toml, nvfetcher.toml",
+        "flake.nix": "flake.lock",
         "README.md": "LICENSE"
     },
 
@@ -30,7 +31,7 @@
     "nix.enableLanguageServer": true,
     "nix.serverSettings": {
         "nixd": {
-            "formatting": { "command": ["alejandra"] },
+            "formatting": { "command": ["nixfmt"] },
             "nixpkgs": { "expr": "(builtins.getFlake (builtins.toString ./.)).darwinConfigurations.macbook.pkgs" },
             "options": {
                 "nix-darwin": { "expr": "(builtins.getFlake (builtins.toString ./.)).darwinConfigurations.macbook.options" },
@@ -44,6 +45,8 @@
 
     // --- [JSON] ------------------------------------------------------------------------
     "json.format.enable": false,
+    "[json]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+    "[jsonc]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
 
     // --- [TOML] ------------------------------------------------------------------------
     "[toml]": { "editor.defaultFormatter": "tombi-toml.tombi" }

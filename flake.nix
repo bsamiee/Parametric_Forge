@@ -32,18 +32,15 @@
     };
   };
 
-  outputs = inputs @ {flake-parts, ...}:
-    flake-parts.lib.mkFlake {inherit inputs;} {
+  outputs =
+    inputs@{ flake-parts, ... }:
+    flake-parts.lib.mkFlake { inherit inputs; } {
       imports = [
         inputs.treefmt-nix.flakeModule
         inputs.nix-darwin.flakeModules.default
-        ./flake-modules/nixpkgs.nix
-        ./flake-modules/hosts.nix
-        ./flake-modules/packages.nix
-        ./flake-modules/qa.nix
-        ./flake-modules/tooling.nix
+        (inputs.import-tree ./flake)
       ];
 
-      flake.overlays.default = import ./overlays;
+      flake.overlays.default = import ./overlays/releases.nix;
     };
 }

@@ -1,5 +1,0 @@
-{
-  macos = [
-    ["awake" "caffeinate -dims"]
-  ];
-}

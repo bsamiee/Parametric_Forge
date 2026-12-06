@@ -1,3 +1,5 @@
 * text=auto eol=lf
 
-overlays/_sources/** -whitespace
+overlays/generated.nix -whitespace
+overlays/generated.json -whitespace
+overlays/sha256-*/** -whitespace
