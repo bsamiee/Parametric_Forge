@@ -15,18 +15,19 @@
           pkgs.runCommand "nixf"
             {
               nativeBuildInputs = [
-                pkgs.nixf
+                pkgs.fd
                 pkgs.jq
+                pkgs.nixf
               ];
             }
             ''
               set -euo pipefail
-              find ${self} -path '${self}/overlays/generated.nix' -prune -o -type f -name '*.nix' -print0 |
-                while IFS= read -r -d "" file; do
-                  printf '%s\n' "$file"
-                  nixf-tidy --variable-lookup < "$file" |
-                    jq -e 'if type == "array" and length == 0 then true else error(tostring) end' >/dev/null
-                done
+              mapfile -d "" -t files < <(fd -H --no-ignore -t f -e nix -E 'overlays/generated.nix' -0 . ${self})
+              for file in "''${files[@]}"; do
+                printf '%s\n' "$file"
+                nixf-tidy --variable-lookup < "$file" |
+                  jq -e 'type == "array" and length == 0 or error(tostring)' >/dev/null
+              done
               touch "$out"
             '';
       };

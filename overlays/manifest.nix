@@ -8,16 +8,6 @@ let
       hash = generatedPins.${pin}.src.sha256;
     }
     // (if generatedPins.${pin}.src.type == "tarball" then { fetch = "zip"; } else { });
-  designSource =
-    name:
-    let
-      pin = "design-${name}";
-    in
-    {
-      sourcePackage = name;
-      asset = pinAsset pin;
-      inherit (generatedPins.${pin}) version;
-    };
   v =
     builtins.mapAttrs
       (_: pin: builtins.head (builtins.match "v([^/]+)/.*" generatedPins.${pin}.version))
@@ -28,154 +18,6 @@ let
 in
 {
   packages = {
-    nvfetcher-current = {
-      asset = pinAsset "nvfetcher";
-      inherit (generatedPins.nvfetcher) version;
-    };
-    jdupes-current = {
-      sourcePackage = "jdupes";
-      asset = pinAsset "jdupes";
-      inherit (generatedPins.jdupes) version;
-    };
-    zellij-current = {
-      sourcePackage = "zellij-unwrapped";
-      asset = pinAsset "zellij";
-      inherit (generatedPins.zellij) version;
-      patches = [
-        {
-          rev = "2d26ee5c630eec3f958493da466c2122d8f75584";
-          hash = "sha256-S+H0wEirFrTLRUkqH2kDVzzLXm0pEmRhQNatU8Ra1X4=";
-        }
-        {
-          rev = "c340372545d0533fee95b49e181ba75cec086565";
-          hash = "sha256-aywZmbGjd+gm62h6GAuX8tngZiB52b3pNEq0jcFfGNo=";
-        }
-        {
-          rev = "bc4a09876518590663317c0d76bf0eb92440bd9a";
-          hash = "sha256-3ipG5LTUss0MgGiltlaJJyX3jQWt9FHLRqeYpqrRWh8=";
-        }
-        {
-          rev = "b161064bb7f824c31ce5c6480b297b8b800c326c";
-          hash = "sha256-wlSW7XAEXvp4EVWYlrp2GpZyWJkoXSWDjuCiTf4YXFE=";
-        }
-      ];
-    };
-    atuin-current = {
-      sourcePackage = "atuin";
-      asset = pinAsset "atuin";
-      inherit (generatedPins.atuin) version;
-    };
-    bottom-current = {
-      sourcePackage = "bottom";
-      asset = pinAsset "bottom";
-      inherit
-        ((fromTOML (builtins.readFile (./. + "/${generatedPins.bottom.extract."Cargo.toml"}"))).package)
-        version
-        ;
-    };
-    mise-current = {
-      sourcePackage = "mise";
-      asset = pinAsset "mise";
-      inherit (generatedPins.mise) version;
-    };
-    ffmpeg-full-current = {
-      sourcePackage = "ffmpeg-full";
-      sourceInputs.whisper-cpp = "whisper-cpp-current";
-      asset = pinAsset "ffmpeg";
-      inherit (generatedPins.ffmpeg) version;
-    };
-    yt-dlp-current = {
-      sourcePackage = "yt-dlp";
-      sourceInputs.ffmpeg-headless = "ffmpeg-full-current";
-      asset = pinAsset "yt-dlp";
-      inherit (generatedPins.yt-dlp) version;
-    };
-    gallery-dl-current = {
-      sourcePackage = "gallery-dl";
-      sourceInputs.yt-dlp = "yt-dlp-current";
-      asset = pinAsset "gallery-dl";
-      inherit (generatedPins.gallery-dl) version;
-    };
-    mpv-current = {
-      sourcePackage = "mpv-unwrapped";
-      asset = pinAsset "mpv";
-      inherit (generatedPins.mpv) version;
-    };
-    whisper-cpp-current = {
-      sourcePackage = "whisper-cpp";
-      sourceOverride.coreMLSupport = false;
-      asset = pinAsset "whisper-cpp";
-      inherit (generatedPins.whisper-cpp) version;
-    };
-    openexr-current = {
-      sourcePackage = "openexr";
-      asset = pinAsset "openexr";
-      inherit (generatedPins.openexr) version;
-    };
-    opencolorio-current = {
-      sourcePackage = "opencolorio";
-      sourceOverride.pythonBindings = false;
-      sourceInputs.openexr = "openexr-current";
-      asset = pinAsset "opencolorio";
-      inherit (generatedPins.opencolorio) version;
-    };
-    openimageio-current = {
-      sourcePackage = "openimageio";
-      sourceOverride.enablePython = false;
-      sourceInputs = {
-        openexr = "openexr-current";
-        opencolorio = "opencolorio-current";
-      };
-      asset = pinAsset "openimageio";
-      inherit (generatedPins.openimageio) version;
-    };
-    vips-current = {
-      sourcePackage = "vips";
-      sourceInputs.openexr = "openexr-current";
-      asset = pinAsset "vips";
-      inherit (generatedPins.vips) version;
-    };
-    manim-current = {
-      sourcePackage = "manim";
-      asset = pinAsset "manim";
-      inherit (generatedPins.manim) version;
-    };
-    assimp-current = {
-      sourcePackage = "assimp";
-      asset = pinAsset "assimp";
-      inherit (generatedPins.assimp) version;
-    };
-    zsh-you-should-use-current = {
-      sourcePackage = "zsh-you-should-use";
-    };
-    wireshark-cli-current = {
-      sourcePackage = "wireshark-cli";
-      asset = pinAsset "wireshark";
-      inherit (generatedPins.wireshark) version;
-    };
-    exiftool-current = {
-      asset = pinAsset "exiftool";
-      inherit (generatedPins.exiftool) version;
-    };
-    ocrmypdf-current = {
-      pythonPackages =
-        builtins.mapAttrs
-          (_: pin: {
-            asset = pinAsset pin;
-            inherit (generatedPins.${pin}) version;
-          })
-          {
-            ocrmypdf = "ocrmypdf";
-            pikepdf = "ocr-pikepdf";
-            pydantic = "ocr-pydantic";
-            pydantic-core = "ocr-pydantic-core";
-            pypdfium2 = "ocr-pypdfium2";
-          };
-    };
-    tesseract-current = {
-      asset = pinAsset "tesseract";
-      inherit (generatedPins.tesseract) version;
-    };
     vl-convert = {
       version = generatedPins.vl-convert-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "vl-convert-aarch64-darwin";
@@ -184,6 +26,7 @@ in
       homepage = "https://github.com/vega/vl-convert";
       mainProgram = "vl-convert";
     };
+
     diffenator3 = {
       version = generatedPins.diffenator3-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "diffenator3-aarch64-darwin";
@@ -192,7 +35,8 @@ in
       homepage = "https://github.com/googlefonts/diffenator3";
       mainProgram = "diffenator3";
     };
-    fontc-current = {
+
+    fontc = {
       version = generatedPins.fontc-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "fontc-aarch64-darwin";
       license = "asl20";
@@ -200,43 +44,22 @@ in
       homepage = "https://github.com/googlefonts/fontc";
       mainProgram = "fontc";
     };
-    fontforge-current = {
-      sourcePackage = "fontforge";
-      patches = [
-        {
-          rev = "fbc4114e1af657b0889f78d24f70c4d56937d189";
-          hash = "sha256-ALyD7faiy1RuOXyTTG+U+ab+9w4KA6bVZOGXrK6WqGA=";
-        }
-        {
-          rev = "763b8fc6d05815282b83f9668d23cd2fe58e310a";
-          hash = "sha256-q+HQoEldmaWfWwUbEkadQCHotGARuArIxfFfEH4k6Zc=";
-        }
-      ];
+
+    scheherazade-new = {
+      version = generatedPins.design-scheherazade-new.version;
+      assets.aarch64-darwin = pinAsset "design-scheherazade-new";
+      license = "ofl";
+      description = "Font designed in a similar style to traditional Naskh typefaces";
+      homepage = "https://software.sil.org/scheherazade/";
     };
-    fontheight-cli = {
-      asset = pinAsset "fontheight-cli";
-      inherit (generatedPins.fontheight-cli) version;
-      license = "asl20";
-      description = "Vertical extents a font reaches on shaped words of each language";
-      homepage = "https://github.com/googlefonts/fontheight";
-      mainProgram = "fontheight";
+
+    nerd-fonts-symbols-only = {
+      version = generatedPins.design-nerd-fonts-symbols-only.version;
+      assets.aarch64-darwin = pinAsset "design-nerd-fonts-symbols-only";
+      license = "mit";
+      description = "Nerd Fonts Symbols Only icon glyph font";
+      homepage = "https://nerdfonts.com/";
     };
-    scheherazade-new-current = designSource "scheherazade-new";
-    nerd-fonts-symbols-only-current = designSource "nerd-fonts-symbols-only" // {
-      sourcePackage = "nerd-fonts.symbols-only";
-    };
-    harfbuzz-current = designSource "harfbuzz" // {
-      sourceOverride = {
-        withVector = true;
-        withRaster = true;
-        withCairo = true;
-        withIntrospection = false;
-      };
-    };
-    mupdf-current = designSource "mupdf" // {
-      sourceOverride.enableGL = false;
-    };
-    fonttools-current = designSource "fonttools";
 
     utiluti = {
       version = generatedPins.design-utiluti.version;
@@ -247,7 +70,7 @@ in
       mainProgram = "utiluti";
     };
 
-    pandoc-current = {
+    pandoc = {
       version = generatedPins.design-pandoc-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "design-pandoc-aarch64-darwin";
       license = "gpl2Plus";
@@ -256,7 +79,7 @@ in
       mainProgram = "pandoc";
     };
 
-    _1password-cli-current = {
+    _1password-cli = {
       version = generatedPins."1password-cli-aarch64-darwin".version;
       assets.aarch64-darwin = pinAsset "1password-cli-aarch64-darwin";
       license = "unfree";
@@ -265,7 +88,7 @@ in
       mainProgram = "op";
     };
 
-    verapdf-current = {
+    verapdf = {
       version = generatedPins.design-verapdf-cli.version;
       assets.aarch64-darwin = pinAsset "design-verapdf-cli";
       license = "mpl20";
@@ -274,21 +97,7 @@ in
       mainProgram = "verapdf";
     };
 
-    svgo-current = {
-      sourcePackage = "svgo";
-      patches = [
-        {
-          rev = "7b0c68659bcd687de2387578eebe7ad6b834ab7c";
-          hash = "sha256-DjjO5OVeNXiTOhJFsa7Ymdf4NE244aWsWEqQg++J06s=";
-        }
-        {
-          rev = "31194fb4b3b592d7a65956f8f3b343b9fd6b80a6";
-          hash = "sha256-Ogue9B88TXEIAJYxNh85SXJ0wlLTmg0YFci9E7eBo8Q=";
-        }
-      ];
-    };
-
-    gogcli-current = {
+    gogcli = {
       version = generatedPins.gogcli-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "gogcli-aarch64-darwin";
       license = "mit";
@@ -315,7 +124,7 @@ in
       mainProgram = "higgsfield";
     };
 
-    awscli2-current = {
+    awscli2 = {
       version = generatedPins.awscli-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "awscli-aarch64-darwin";
       license = "asl20";
@@ -324,7 +133,7 @@ in
       mainProgram = "aws";
     };
 
-    ssm-session-manager-plugin-current = {
+    ssm-session-manager-plugin = {
       version = generatedPins.session-manager-plugin-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "session-manager-plugin-aarch64-darwin";
       license = "asl20";
@@ -333,7 +142,7 @@ in
       mainProgram = "session-manager-plugin";
     };
 
-    doctl-current = {
+    doctl = {
       version = generatedPins.doctl-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "doctl-aarch64-darwin";
       license = "asl20";
@@ -342,7 +151,7 @@ in
       mainProgram = "doctl";
     };
 
-    rclone-current = {
+    rclone = {
       version = generatedPins.rclone-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "rclone-aarch64-darwin";
       license = "mit";
@@ -371,7 +180,7 @@ in
       mainProgram = "IfcConvert";
     };
 
-    ipsw-current = {
+    ipsw = {
       version = generatedPins.ipsw-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "ipsw-aarch64-darwin";
       license = "mit";
@@ -380,7 +189,16 @@ in
       mainProgram = "ipsw";
     };
 
-    macmon-current = {
+    bottom = {
+      version = "0.15.0-nightly-${generatedPins.bottom-aarch64-darwin.version}";
+      assets.aarch64-darwin = pinAsset "bottom-aarch64-darwin";
+      license = "mit";
+      description = "Cross-platform graphical process and system monitor with Apple Silicon GPU support";
+      homepage = "https://github.com/ClementTsang/bottom";
+      mainProgram = "btm";
+    };
+
+    macmon = {
       version = generatedPins.macmon-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "macmon-aarch64-darwin" // {
         stripRoot = false;
@@ -389,15 +207,6 @@ in
       description = "Apple Silicon CPU, GPU, ANE, power, disk, network, and battery monitor without sudo";
       homepage = "https://github.com/vladkens/macmon";
       mainProgram = "macmon";
-    };
-
-    perfetto-current = {
-      version = generatedPins.perfetto-aarch64-darwin.version;
-      assets.aarch64-darwin = pinAsset "perfetto-aarch64-darwin";
-      license = "asl20";
-      description = "SQL queries over Perfetto and Chrome traces, and trace format conversion";
-      homepage = "https://perfetto.dev/";
-      mainProgram = "trace_processor_shell";
     };
 
     mq = {
@@ -409,7 +218,7 @@ in
       mainProgram = "mq";
     };
 
-    single-file-cli-current = {
+    single-file-cli = {
       version = generatedPins.single-file-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "single-file-aarch64-darwin";
       license = "agpl3Plus";
@@ -418,7 +227,7 @@ in
       mainProgram = "single-file";
     };
 
-    auto-editor-current = {
+    auto-editor = {
       version = generatedPins.auto-editor-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "auto-editor-aarch64-darwin";
       license = "unlicense";
@@ -427,7 +236,7 @@ in
       mainProgram = "auto-editor";
     };
 
-    otel-desktop-viewer-current = {
+    otel-desktop-viewer = {
       version = generatedPins.otel-desktop-viewer-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "otel-desktop-viewer-aarch64-darwin" // {
         stripRoot = false;
@@ -447,7 +256,7 @@ in
       mainProgram = "rive";
     };
 
-    vtracer-current = {
+    vtracer = {
       version = generatedPins.vtracer-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "vtracer-aarch64-darwin";
       license = "mit";
@@ -456,7 +265,7 @@ in
       mainProgram = "vtracer";
     };
 
-    curl-impersonate-current = {
+    curl-impersonate = {
       version = generatedPins.curl-impersonate-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "curl-impersonate-aarch64-darwin" // {
         stripRoot = false;
@@ -494,7 +303,7 @@ in
       mainProgram = "bambu";
     };
 
-    tscli-current = {
+    tscli = {
       version = generatedPins.tscli-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "tscli-aarch64-darwin";
       license = "mit";
@@ -503,7 +312,7 @@ in
       mainProgram = "tscli";
     };
 
-    officecli-current = {
+    officecli = {
       version = generatedPins.officecli-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "officecli-aarch64-darwin";
       license = "asl20";
@@ -512,7 +321,7 @@ in
       mainProgram = "officecli";
     };
 
-    gam-current = {
+    gam = {
       version = builtins.head (
         builtins.match "[^/]+/gam-([^/]+)-macos[0-9.]+-arm64[.]tar[.]xz" generatedPins.gam-aarch64-darwin.version
       );
@@ -523,7 +332,7 @@ in
       mainProgram = "gam";
     };
 
-    google-cloud-sdk-current = {
+    google-cloud-sdk = {
       version = generatedPins.google-cloud-sdk-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "google-cloud-sdk-aarch64-darwin";
       license = "asl20";
@@ -532,7 +341,7 @@ in
       mainProgram = "gcloud";
     };
 
-    yq-go-current = {
+    yq-go = {
       version = generatedPins.yq-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "yq-aarch64-darwin";
       license = "mit";
@@ -541,7 +350,7 @@ in
       mainProgram = "yq";
     };
 
-    carapace-current = {
+    carapace = {
       version = generatedPins.carapace-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "carapace-aarch64-darwin";
       license = "mit";
@@ -550,7 +359,7 @@ in
       mainProgram = "carapace";
     };
 
-    uv-current = {
+    uv = {
       version = generatedPins.uv-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "uv-aarch64-darwin";
       license = "asl20";
@@ -559,7 +368,7 @@ in
       mainProgram = "uv";
     };
 
-    oxfmt-current = {
+    oxfmt = {
       version = generatedPins.oxfmt-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "oxfmt-aarch64-darwin";
       license = "mit";
@@ -577,10 +386,13 @@ in
       mainProgram = "coderabbit";
     };
 
-    powershell-current = {
-      sourcePackage = "powershell";
-      asset = pinAsset "powershell-aarch64-darwin";
-      inherit (generatedPins.powershell-aarch64-darwin) version;
+    powershell = {
+      version = generatedPins.powershell-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "powershell-aarch64-darwin";
+      license = "mit";
+      description = "Cross-platform shell and scripting language based on .NET, bundled with M365 modules";
+      homepage = "https://microsoft.com/PowerShell";
+      mainProgram = "pwsh";
       modules = {
         ExchangeOnlineManagement = {
           asset = pinAsset "exchange-online-management";
@@ -597,7 +409,7 @@ in
       };
     };
 
-    duckdb-current = {
+    duckdb = {
       version = generatedPins.duckdb-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "duckdb-aarch64-darwin";
       license = "mit";
@@ -612,7 +424,6 @@ in
         stripRoot = false;
       };
       license = "mit";
-      projection.package = true;
       description = "Bundled SQLite extension libraries from SQLean";
       homepage = "https://github.com/nalgeon/sqlean";
     };

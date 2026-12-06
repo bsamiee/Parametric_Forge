@@ -6,7 +6,6 @@ _: {
         settings.excludes = [
           "overlays/generated.nix"
           "overlays/generated.json"
-          "overlays/sha256-*/**"
         ];
         programs = {
           nixfmt.enable = true;
@@ -18,6 +17,12 @@ _: {
           };
           rustfmt.enable = true;
           tombi.enable = true;
+          shellcheck.enable = true;
+          shfmt = {
+            enable = true;
+            simplify = true;
+            indent_size = 2;
+          };
           stylua = {
             enable = true;
             settings = {
@@ -28,7 +33,7 @@ _: {
           };
           oxfmt = {
             enable = true;
-            package = pkgs.oxfmt-current;
+            package = pkgs.local.oxfmt;
           };
         };
       };

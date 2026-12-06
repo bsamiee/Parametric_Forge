@@ -1,0 +1,74 @@
+diff --git a/src/cli/activate.rs b/src/cli/activate.rs
+index 5aa614a..e1a8f92 100644
+--- a/src/cli/activate.rs
++++ b/src/cli/activate.rs
+@@ -300,6 +300,9 @@ fn forwarded_logging_flags(args: &[String]) -> Vec<String> {
+ }
+ 
+ fn position_shims_before_path() -> std::io::Result<Option<ActivatePrelude>> {
++    if env::PATH.iter().any(|path| file::is_mise_shims_dir(path)) {
++        return Ok(None);
++    }
+     let user_shims = dirs::shims();
+     let system_shims = dirs::system_shims();
+     let mut path = vec![user_shims];
+diff --git a/src/cli/hook_env.rs b/src/cli/hook_env.rs
+index 7a11b20..f4d2c31 100644
+--- a/src/cli/hook_env.rs
++++ b/src/cli/hook_env.rs
+@@ -407,12 +407,16 @@ impl HookEnv {
+     ) -> Result<Vec<EnvDiffOperation>> {
+         let full = join_paths(&*env::PATH)?.to_string_lossy().to_string();
+         let current_paths: Vec<PathBuf> = split_paths(&full).collect();
++        let keep_shims_in_place =
++            retain_shims && current_paths.iter().any(|path| file::is_mise_shims_dir(path));
+ 
+         let (pre, post, post_user) = match &*env::__MISE_ORIG_PATH {
+             Some(orig_path) if !Settings::get().activate_aggressive => {
+                 let orig_path = crate::windows_posix::orig_path_for_windows(orig_path);
+                 let orig_paths: Vec<PathBuf> = split_paths(orig_path.as_ref()).collect();
+                 let orig_set: HashSet<_> = orig_paths.iter().collect();
++                let keep_orig_shims =
++                    retain_shims && orig_paths.iter().any(|path| file::is_mise_shims_dir(path));
+ 
+                 // Get all mise-managed paths from the previous session
+                 // to_remove contains ALL paths that mise added (tool installs, config paths, etc.)
+@@ -437,7 +441,8 @@ impl HookEnv {
+                     // Shim farms are a mise-managed boundary. Reinsert them below
+                     // the selected tool paths instead of preserving their temporary
+                     // activation-prelude position as a user-owned prefix.
+-                    if file::is_mise_shims_dir(path) {
++                    if file::is_mise_shims_dir(path) && !(keep_orig_shims && orig_set.contains(path))
++                    {
+                         continue;
+                     }
+                     if orig_set.contains(path) {
+@@ -471,7 +476,9 @@ impl HookEnv {
+                 // Append any orig paths that are no longer in current PATH
+                 // (to avoid losing paths that may have been temporarily removed)
+                 for path in &orig_paths {
+-                    if !file::is_mise_shims_dir(path) && !seen_in_current.contains(path) {
++                    if (keep_orig_shims || !file::is_mise_shims_dir(path))
++                        && !seen_in_current.contains(path)
++                    {
+                         orig_reordered.push(path.clone());
+                     }
+                 }
+@@ -482,7 +489,7 @@ impl HookEnv {
+                 vec![],
+                 current_paths
+                     .into_iter()
+-                    .filter(|path| !file::is_mise_shims_dir(path))
++                    .filter(|path| keep_shims_in_place || !file::is_mise_shims_dir(path))
+                     .collect(),
+                 vec![],
+             ),
+@@ -567,7 +574,7 @@ impl HookEnv {
+             .cloned()
+             .collect();
+ 
+-        let shim_dirs = if retain_shims {
++        let shim_dirs = if retain_shims && !post.iter().any(|path| file::is_mise_shims_dir(path)) {
+             crate::shims::shim_farm_dirs()
+         } else {
+             vec![]

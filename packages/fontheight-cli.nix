@@ -1,0 +1,30 @@
+{
+  fetchFromGitHub,
+  lib,
+  rustPlatform,
+}:
+rustPlatform.buildRustPackage (finalAttrs: {
+  pname = "fontheight-cli";
+  version = "0.1.3";
+  src = fetchFromGitHub {
+    owner = "googlefonts";
+    repo = "fontheight";
+    tag = "fontheight-cli-v${finalAttrs.version}";
+    hash = "sha256-VEbAOTB5404V89fxXsJ0lntptNPBgiEX3pKLjydx87U=";
+  };
+  cargoHash = "sha256-T7IsSAnnCe6KvfoeYaqFkk+TsLEX2pUOjYi5Jdw50fw=";
+  cargoBuildFlags = [
+    "--package"
+    "fontheight-cli"
+  ];
+  env.STATIC_LANG_WORD_LISTS_LOCAL = "1";
+  doCheck = false;
+  passthru.nixUpdate = [ "--version-regex=^fontheight-cli-v([0-9.]+)$" ];
+  meta = {
+    description = "Vertical extents a font reaches on shaped words of each language";
+    homepage = "https://github.com/googlefonts/fontheight";
+    license = lib.licenses.asl20;
+    mainProgram = "fontheight";
+    platforms = [ "aarch64-darwin" ];
+  };
+})

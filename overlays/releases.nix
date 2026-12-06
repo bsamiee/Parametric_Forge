@@ -1,4 +1,4 @@
-final: prev:
+_final: prev:
 let
   manifest = import ./manifest.nix;
   generatedSources = import ./generated.nix {
@@ -152,7 +152,7 @@ let
   };
 
   recipes = {
-    gogcli-current = cliRelease {
+    gogcli = cliRelease {
       binary = "gog";
       completion = "completion";
     };
@@ -165,7 +165,7 @@ let
       binary = "hf";
       completion = "completion";
     };
-    ipsw-current = cliRelease {
+    ipsw = cliRelease {
       binary = "ipsw";
       completion = "completion";
       man = "manpages/*.1.gz";
@@ -175,27 +175,27 @@ let
       completion = "completion";
       unpack = false;
     };
-    single-file-cli-current = cliRelease {
+    single-file-cli = cliRelease {
       binary = ''"$src"'';
       unpack = false;
     };
-    auto-editor-current = cliRelease {
+    auto-editor = cliRelease {
       binary = ''"$src"'';
       unpack = false;
     };
-    tscli-current = cliRelease { binary = "tscli"; };
-    doctl-current = cliRelease {
+    tscli = cliRelease { binary = "tscli"; };
+    doctl = cliRelease {
       binary = "doctl";
       completion = "completion";
     };
-    rclone-current = cliRelease {
+    rclone = cliRelease {
       binary = ''"$src/rclone"'';
       completion = "completion";
       completionFile = "-";
       man = ''"$src/rclone.1"'';
       unpack = false;
     };
-    awscli2-current = _: {
+    awscli2 = _: {
       dontUnpack = true;
       dontFixup = true;
       nativeBuildInputs = [
@@ -212,7 +212,7 @@ let
         runHook postInstall
       '';
     };
-    ssm-session-manager-plugin-current = _: {
+    ssm-session-manager-plugin = _: {
       dontUnpack = true;
       dontStrip = true;
       nativeBuildInputs = [
@@ -235,11 +235,11 @@ let
       binary = "gemini-api";
       completion = "completion";
     };
-    officecli-current = cliRelease {
+    officecli = cliRelease {
       binary = ''"$src"'';
       unpack = false;
     };
-    curl-impersonate-current = _: {
+    curl-impersonate = _: {
       dontUnpack = true;
       installPhase = ''
         runHook preInstall
@@ -247,7 +247,7 @@ let
         runHook postInstall
       '';
     };
-    gam-current = _: {
+    gam = _: {
       dontUnpack = true;
       dontFixup = true;
       installPhase = ''
@@ -258,7 +258,7 @@ let
         runHook postInstall
       '';
     };
-    google-cloud-sdk-current =
+    google-cloud-sdk =
       _row:
       let
         python = prev.python314.withPackages (p: [
@@ -296,13 +296,13 @@ let
           runHook postInstall
         '';
       };
-    yq-go-current = cliRelease {
+    yq-go = cliRelease {
       binary = "yq_darwin_arm64";
       completion = "completion";
       man = "yq.1";
     };
-    carapace-current = cliRelease { binary = "carapace"; };
-    uv-current =
+    carapace = cliRelease { binary = "carapace"; };
+    uv =
       row:
       cliRelease {
         binary = "*/uv";
@@ -311,7 +311,7 @@ let
       // {
         postInstall = ''install -Dm755 -t "$out/bin" */uvx'';
       };
-    oxfmt-current = cliRelease { binary = "oxfmt-aarch64-apple-darwin"; };
+    oxfmt = cliRelease { binary = "oxfmt-aarch64-apple-darwin"; };
     coderabbit = _: {
       # Bun's Intl.Segmenter loads macOS host ICU data during completion generation.
       __noChroot = true;
@@ -350,7 +350,7 @@ let
         runHook postInstall
       '';
     };
-    _1password-cli-current = _: {
+    _1password-cli = _: {
       dontUnpack = true;
       dontStrip = true;
       nativeBuildInputs = [
@@ -371,7 +371,7 @@ let
         runHook postInstall
       '';
     };
-    pandoc-current = _: {
+    pandoc = _: {
       dontUnpack = true;
       nativeBuildInputs = [ prev.lndir ];
       installPhase = ''
@@ -384,7 +384,7 @@ let
         runHook postInstall
       '';
     };
-    verapdf-current = _: {
+    verapdf = _: {
       dontUnpack = true;
       dontStrip = true;
       nativeBuildInputs = [ prev.makeWrapper ];
@@ -397,7 +397,60 @@ let
         runHook postInstall
       '';
     };
-    duckdb-current = _: {
+    powershell = row: {
+      dontUnpack = true;
+      dontStrip = true;
+      nativeBuildInputs = [
+        prev.makeWrapper
+        prev.unzip
+      ];
+      installPhase = ''
+        runHook preInstall
+        mkdir -p "$out/bin" "$out/share/powershell"
+        tar -xzf "$src" -C "$out/share/powershell"
+        chmod +x "$out/share/powershell/pwsh"
+        wrapProgram "$out/share/powershell/pwsh" \
+          --prefix DYLD_FALLBACK_LIBRARY_PATH : "${
+            lib.makeLibraryPath [
+              prev.curl
+              prev.icu
+              prev.libuuid
+              prev.libunwind
+              prev.openssl
+            ]
+          }" \
+          --set POWERSHELL_TELEMETRY_OPTOUT 1 \
+          --set DOTNET_CLI_TELEMETRY_OPTOUT 1
+        cp "$out/share/powershell/pwsh" "$out/bin/pwsh"
+        ${lib.concatStrings (
+          lib.mapAttrsToList (name: module: ''
+            mkdir -p "$out/share/powershell/Modules/${name}"
+            unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${lib.head (lib.splitString "-" module.version)}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
+          '') row.modules
+        )}
+        runHook postInstall
+      '';
+      passthru.shellPath = "/bin/pwsh";
+    };
+    nerd-fonts-symbols-only = _: {
+      sourceRoot = ".";
+      installPhase = ''
+        runHook preInstall
+        install -Dm644 *.ttf -t "$out/share/fonts/truetype/NerdFonts/Symbols"
+        runHook postInstall
+      '';
+    };
+    scheherazade-new = _: {
+      dontUnpack = true;
+      installPhase = ''
+        runHook preInstall
+        install -Dm644 "$src"/*.ttf -t "$out/share/fonts/truetype"
+        install -Dm644 "$src"/FONTLOG.txt "$src"/README.txt -t "$out/share/doc"
+        cp -R "$src/documentation" "$out/share/doc/"
+        runHook postInstall
+      '';
+    };
+    duckdb = _: {
       sourceRoot = ".";
       installPhase = ''
         runHook preInstall
@@ -420,15 +473,22 @@ let
         "diff3proof"
       ];
     };
-    macmon-current = binaryInstall { binaries = [ "macmon" ]; };
-    perfetto-current = binaryInstall {
-      binaries = [
-        "trace_processor_shell"
-        "traceconv"
-      ];
+    bottom = _: {
+      nativeBuildInputs = [ prev.installShellFiles ];
+      sourceRoot = ".";
+      installPhase = ''
+        runHook preInstall
+        install -Dm755 btm "$out/bin/btm"
+        installShellCompletion --cmd btm \
+          --bash completion/btm.bash \
+          --fish completion/btm.fish \
+          --zsh completion/_btm
+        runHook postInstall
+      '';
     };
-    otel-desktop-viewer-current = binaryInstall { binaries = [ "otel-desktop-viewer" ]; };
-    vtracer-current = cliRelease { binary = "vtracer"; };
+    macmon = binaryInstall { binaries = [ "macmon" ]; };
+    otel-desktop-viewer = binaryInstall { binaries = [ "otel-desktop-viewer" ]; };
+    vtracer = cliRelease { binary = "vtracer"; };
     rive-cli = cliRelease { binary = "rive"; };
     ifcconvert = row: {
       dontUnpack = true;
@@ -449,263 +509,18 @@ let
           prev.unzip
         ];
       };
-    fontc-current = cliRelease { binary = "fontc"; };
+    fontc = cliRelease { binary = "fontc"; };
     energyplus = optRuntime;
     openstudio = optRuntime;
   };
-
-  sourceRecipes = {
-    mupdf-current = old: {
-      patches = [
-        ./mupdf-darwin-system-deps.patch
-        (prev.path + "/pkgs/by-name/mu/mupdf/fix-cpp-build.patch")
-      ];
-      postInstall =
-        lib.replaceStrings [ old.version ] [ manifest.packages.mupdf-current.version ]
-          old.postInstall;
-    };
-    fonttools-current =
-      old:
-      let
-        extras = prev.python3Packages.fonttools.optional-dependencies;
-      in
-      {
-        propagatedBuildInputs = old.propagatedBuildInputs ++ extras.woff ++ extras.unicode;
-      };
-    powershell-current = old: {
-      nativeBuildInputs = old.nativeBuildInputs ++ [ prev.unzip ];
-      postInstall = lib.concatStrings (
-        lib.mapAttrsToList (name: module: ''
-          mkdir -p "$out/share/powershell/Modules/${name}"
-          unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${lib.head (lib.splitString "-" module.version)}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
-        '') manifest.packages.powershell-current.modules
-      );
-    };
-    jdupes-current = _: {
-      patches = [ ];
-    };
-    ffmpeg-full-current = old: {
-      patches = lib.filter (patch: (patch.name or "") != "openapv-1.1-compat.patch") old.patches;
-      configureFlags = lib.remove "--disable-opengl" old.configureFlags;
-    };
-    opencolorio-current = _: {
-      postPatch = "";
-    };
-    zellij-current = old: {
-      cargoDeps = prev.rustPlatform.importCargoLock generatedSources.zellij.cargoLock."Cargo.lock";
-      buildInputs = old.buildInputs ++ [ prev.aws-lc ];
-      cargoBuildNoDefaultFeatures = true;
-      cargoBuildFeatures = [
-        "plugins_from_target"
-        "isahc/static-curl"
-      ];
-      dontCargoUseSystemLibs = true;
-      env = old.env // {
-        AWS_LC_SYS_USE_SYSTEM = 1;
-        NIX_LDFLAGS = "-dead_strip_dylibs";
-      };
-      patches =
-        map (
-          patch:
-          prev.fetchpatch {
-            url = "https://github.com/zellij-org/zellij/commit/${patch.rev}.patch";
-            excludes = [ "CHANGELOG.md" ];
-            inherit (patch) hash;
-          }
-        ) manifest.packages.zellij-current.patches
-        ++ [
-          ./zellij-synchronized-update-idle-cap.patch
-          ./zellij-cli-config-on-demand.patch
-          ./zellij-layout-metadata-contents-on-disk.patch
-        ];
-    };
-    atuin-current = _: {
-      cargoDeps = prev.rustPlatform.importCargoLock generatedSources.atuin.cargoLock."Cargo.lock";
-      patches = [
-        ./atuin-threads-batch.patch
-        ./atuin-sync-body-limit.patch
-        ./atuin-pty-proxy-hangup.patch
-        ./atuin-threads-tool-output.patch
-      ];
-    };
-    bottom-current = _: {
-      cargoDeps = prev.rustPlatform.importCargoLock generatedSources.bottom.cargoLock."Cargo.lock";
-    };
-    mise-current = old: {
-      cargoDeps = prev.rustPlatform.importCargoLock generatedSources.mise.cargoLock."Cargo.lock";
-      cargoBuildType = "serious";
-      env = (old.env or { }) // {
-        CARGO_PROFILE_SERIOUS_LTO = "thin";
-      };
-      cargoBuildNoDefaultFeatures = true;
-      cargoBuildFeatures = [
-        "rustls-native-roots"
-        "self_update"
-        "vfox/vendored-lua"
-      ];
-      postPatch = "";
-      patches = [
-        ./mise-activate-data-touch.patch
-        ./mise-trusted-path-no-record.patch
-      ];
-    };
-    yt-dlp-current = old: {
-      postPatch = old.postPatch + "rm -r README.txt yt-dlp.1 completions\n";
-      makeWrapperArgs = map (arg: lib.removePrefix "\"" (lib.removeSuffix "\"" arg)) old.makeWrapperArgs;
-    };
-    mpv-current = old: {
-      postPatch = old.postPatch + "\necho ${manifest.packages.mpv-current.version} > MPV_VERSION\n";
-    };
-    zsh-you-should-use-current = old: {
-      patches = (old.patches or [ ]) ++ [ ./zsh-you-should-use-terminfo.patch ];
-      postPatch = "";
-    };
-    whisper-cpp-current =
-      _:
-      let
-        row = manifest.packages.whisper-cpp-current;
-      in
-      {
-        src = srcOf row.asset // {
-          tag = "v${row.version}";
-        };
-        patches = [ (prev.path + "/pkgs/by-name/wh/whisper-cpp/download-models.patch") ];
-      };
-  };
-  mkSourceRelease =
-    name: row:
-    let
-      src = srcOf row.asset;
-      package = lib.getAttrFromPath (lib.splitString "." row.sourcePackage) prev;
-    in
-    (
-      if row ? sourceOverride || row ? sourceInputs then
-        package.override (
-          (row.sourceOverride or { }) // lib.mapAttrs (_: attr: final.${attr}) (row.sourceInputs or { })
-        )
-      else
-        package
-    ).overrideAttrs
-      (
-        old:
-        lib.optionalAttrs (row ? asset) (
-          {
-            inherit (row) version;
-            doCheck = false;
-            doInstallCheck = false;
-            passthru = removeAttrs (old.passthru or { }) [ "updateScript" ];
-          }
-          // (if old ? srcs then { srcs = [ src ]; } else { inherit src; })
-        )
-        // lib.optionalAttrs (row ? patches) {
-          patches =
-            (old.patches or [ ])
-            ++ map (
-              patch:
-              prev.fetchpatch (
-                {
-                  url = "https://github.com/${old.src.owner}/${old.src.repo}/commit/${patch.rev}.patch";
-                }
-                // removeAttrs patch [ "rev" ]
-              )
-            ) row.patches;
-        }
-        // (sourceRecipes.${name} or (_: { })) old
-      );
 in
-lib.mapAttrs mkBinaryRelease recipes
-// lib.mapAttrs mkSourceRelease (lib.filterAttrs (_: row: row ? sourcePackage) manifest.packages)
-// {
-  nvfetcher-current = prev.haskell.lib.overrideCabal prev.nvfetcher (old: {
-    inherit (manifest.packages.nvfetcher-current) version;
-    src = srcOf manifest.packages.nvfetcher-current.asset;
-    patches = (old.patches or [ ]) ++ [ ./nvfetcher-extract-untracked-copy.patch ];
-  });
-  ocrmypdf-current =
-    let
-      python = prev.python3.override {
-        packageOverrides =
-          pythonFinal: pythonPrev:
-          let
-            overrides = {
-              ocrmypdf.build-system = [ pythonFinal.hatchling ];
-              pydantic.patches = [ ];
-              pydantic-core.cargoDeps =
-                prev.rustPlatform.importCargoLock
-                  generatedSources.ocr-pydantic-core.cargoLock."pydantic-core/Cargo.lock";
-            };
-            calls.ocrmypdf.tesseract = final.tesseract-current;
-          in
-          lib.mapAttrs (
-            name: source:
-            (pythonPrev.${name}.override (calls.${name} or { })).overridePythonAttrs (
-              old:
-              {
-                inherit (source) version;
-                doCheck = false;
-                src = (srcOf source.asset) // {
-                  tag =
-                    if source.asset ? fetch then
-                      lib.removeSuffix ".tar.gz" (baseNameOf source.asset.url)
-                    else
-                      old.src.tag;
-                };
-                meta =
-                  old.meta
-                  // lib.optionalAttrs (old.meta ? changelog) {
-                    changelog = lib.replaceStrings [ old.version ] [ source.version ] old.meta.changelog;
-                  };
-              }
-              // overrides.${name} or { }
-            )
-          ) manifest.packages.ocrmypdf-current.pythonPackages;
-      };
-    in
-    python.pkgs.toPythonApplication python.pkgs.ocrmypdf;
-  exiftool-current =
-    let
-      row = manifest.packages.exiftool-current;
-    in
-    prev.exiftool.override {
-      buildPerlPackage =
-        args:
-        prev.perlPackages.buildPerlPackage (
-          args
-          // {
-            inherit (row) version;
-            src = srcOf row.asset;
-          }
-        );
-    };
-  tesseract-current = prev.tesseract.override {
-    tesseractBase = prev.tesseract.tesseractBase.overrideAttrs {
-      inherit (manifest.packages.tesseract-current) version;
-      src = srcOf manifest.packages.tesseract-current.asset;
-    };
-  };
-  fontheight-cli =
-    let
-      row = manifest.packages.fontheight-cli;
-    in
-    prev.rustPlatform.buildRustPackage {
-      pname = "fontheight-cli";
-      inherit (row) version;
-      src = srcOf row.asset;
-      cargoLock = generatedSources.fontheight-cli.cargoLock."Cargo.lock";
-      cargoBuildFlags = [
-        "--package"
-        "fontheight-cli"
-      ];
-      env.STATIC_LANG_WORD_LISTS_LOCAL = "1";
-      doCheck = false;
-      meta = {
-        inherit (row) description homepage mainProgram;
-        license = lib.licenses.${row.license};
-        platforms = [ "aarch64-darwin" ];
-      };
-    };
-}
-// lib.filesystem.packagesFromDirectoryRecursive {
-  inherit (final) callPackage;
-  directory = ../packages;
+{
+  local = prev.lib.makeScope prev.newScope (
+    self:
+    lib.mapAttrs mkBinaryRelease recipes
+    // lib.filesystem.packagesFromDirectoryRecursive {
+      inherit (self) callPackage;
+      directory = ../packages;
+    }
+  );
 }
