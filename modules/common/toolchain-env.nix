@@ -123,7 +123,19 @@
 
           # --- [TOOLCHAINS]
           CARGO_INSTALL_ROOT = localRoot;
+          DYLINT_DRIVER_PATH = "${xdg.cacheHome}/dylint/drivers";
           MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
+          DRJIT_CACHE_DIR = "${xdg.cacheHome}/drjit";
+          DOCKER_CONFIG = "${xdg.configHome}/docker";
+          GEM_SPEC_CACHE = "${xdg.cacheHome}/gem/specs";
+          PIXI_HOME = "${xdg.dataHome}/pixi";
+          ASC_TELEMETRY_DISABLED = "1";
+          MCP_STORAGE_DIR = "${xdg.stateHome}/mcp-inspector";
+          MCP_CATALOG_PATH = "${xdg.configHome}/mcp-inspector/mcp.json";
+          DOTNET_CLI_TELEMETRY_OPTOUT = "1";
+          DOTNET_GENERATE_ASPNET_CERTIFICATE = "false";
+          DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = "false";
+          VCPKG_DISABLE_METRICS = "1";
 
           # --- [DIAGNOSTICS]
           RUST_BACKTRACE = "1";

@@ -38,7 +38,10 @@ in {
               enableCompletion = false;
               enableBashCompletion = false;
               promptInit = "";
+              histFile = "${toolchainEnv.sharedEnv.XDG_STATE_HOME}/zsh/history";
             };
+
+            programs.bash.interactiveShellInit = "HISTFILE=${toolchainEnv.sharedEnv.XDG_STATE_HOME}/bash/history";
 
             users.users.${host.user.name}.home = host.user.home;
 

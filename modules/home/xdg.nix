@@ -14,8 +14,10 @@
     "755" = [
       "${config.home.homeDirectory}/.local/bin"
       "${config.xdg.cacheHome}/ab-av1"
+      "${config.xdg.cacheHome}/dylint/drivers"
       "${config.xdg.cacheHome}/parallel"
       "${config.xdg.cacheHome}/zsh"
+      "${config.xdg.stateHome}/bash"
       "${config.xdg.stateHome}/sqlite"
     ];
   };

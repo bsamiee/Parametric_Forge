@@ -27,6 +27,7 @@ in {
       "homebrew/brew.env".text = ''
         HOMEBREW_BUNDLE_FILE=/etc/${brewfile}
         HOMEBREW_XDG_CONFIG_HOME=${userHome.xdg.configHome}
+        HOMEBREW_BUNDLE_USER_CACHE=${userHome.xdg.cacheHome}/homebrew/bundler
         HOMEBREW_UPDATE_TO_TAG=1
         HOMEBREW_NO_ANALYTICS=1
         HOMEBREW_NO_ENV_HINTS=1
