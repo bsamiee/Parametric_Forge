@@ -23,6 +23,7 @@
     # --- [DOCK_ONLY]
     drafts = app "com.agiletortoise.Drafts-OSX" "/Applications/Drafts.app" [] [];
     chatgpt = app "com.openai.codex" "/Applications/ChatGPT.app" [] [];
+    antigravity = app "com.google.antigravity" "/Applications/Antigravity.app" [] [];
     claude = app "com.anthropic.claudefordesktop" "/Applications/Claude.app" [] [];
     messages = app "com.apple.MobileSMS" "/System/Applications/Messages.app" [] [];
     epic = app "com.epicgames.EpicGamesLauncher" "/Applications/Epic Games Launcher.app" [] [];
