@@ -129,6 +129,7 @@
           DOCKER_CONFIG = "${xdg.configHome}/docker";
           GEM_SPEC_CACHE = "${xdg.cacheHome}/gem/specs";
           PIXI_HOME = "${xdg.dataHome}/pixi";
+          PULUMI_HOME = "${xdg.dataHome}/pulumi";
           ASC_TELEMETRY_DISABLED = "1";
           MCP_STORAGE_DIR = "${xdg.stateHome}/mcp-inspector";
           MCP_CATALOG_PATH = "${xdg.configHome}/mcp-inspector/mcp.json";
