@@ -100,6 +100,12 @@ fetch.tarball = "https://github.com/NatLabRockies/EnergyPlus/releases/download/$
 src.cmd = "gh api repos/NatLabRockies/OpenStudio/releases --jq '[.[] | select(.draft | not) | . as $r | .assets[].name | select(endswith(\"-Darwin-arm64.tar.gz\")) | $r.tag_name + \"/\" + @uri][0]'"
 fetch.tarball = "https://github.com/NatLabRockies/OpenStudio/releases/download/$ver"
 
+[gogcli-aarch64-darwin]
+src.github = "openclaw/gogcli"
+src.prerelease = true
+src.prefix = "v"
+fetch.url = "https://github.com/openclaw/gogcli/releases/download/v$ver/gogcli_$ver_darwin_arm64.tar.gz"
+
 [hostinger-aarch64-darwin]
 src.github = "hostinger/api-cli"
 src.prerelease = true

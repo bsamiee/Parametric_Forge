@@ -6,7 +6,7 @@
     shfmt
 
     # --- [GOOGLE]
-    gogcli
+    gogcli-current
     gemini-api
     gam-current
     google-cloud-sdk-current

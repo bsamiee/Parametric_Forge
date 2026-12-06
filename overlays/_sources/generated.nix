@@ -417,18 +417,18 @@
   };
   gam-aarch64-darwin = {
     pname = "gam-aarch64-darwin";
-    version = "v7.53.04/gam-7.53.04-macos27.0-arm64.tar.xz";
+    version = "v7.54.00/gam-7.54.00-macos27.0-arm64.tar.xz";
     src = fetchTarball {
-      url = "https://github.com/GAM-team/GAM/releases/download/v7.53.04/gam-7.53.04-macos27.0-arm64.tar.xz";
-      sha256 = "sha256-SINjqnjBM+7TMyNB8kKAUVaU0gjB4oDKpYZEB3qWvZI=";
+      url = "https://github.com/GAM-team/GAM/releases/download/v7.54.00/gam-7.54.00-macos27.0-arm64.tar.xz";
+      sha256 = "sha256-d5G9Le0nbm0uOKKnDgk8aarRBP6P+FrzizTFtvEG9nI=";
     };
   };
   gemini-api-aarch64-darwin = {
     pname = "gemini-api-aarch64-darwin";
-    version = "0.5.1";
+    version = "0.6.0";
     src = fetchurl {
-      url = "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.5.1/gemini-api_Darwin_arm64.tar.gz";
-      sha256 = "sha256-j57dqZcGJjiWrblcZ9oFINIzR+rJo0tKvs6owZBnLdo=";
+      url = "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.6.0/gemini-api_Darwin_arm64.tar.gz";
+      sha256 = "sha256-1xzqqQG2K8iciEpbyN2JnsdpKurZ8PkL5ZoPV1DXCS8=";
     };
   };
   gltf-transform-cli = {
@@ -445,6 +445,14 @@
     src = fetchurl {
       url = "https://files.pythonhosted.org/packages/source/g/glyphslib/glyphslib-6.17.2.tar.gz";
       sha256 = "sha256-MNHrJq6Nq0FvUq3bz+YKRxhv59dLBwJox5FwdhugkH4=";
+    };
+  };
+  gogcli-aarch64-darwin = {
+    pname = "gogcli-aarch64-darwin";
+    version = "0.48.3";
+    src = fetchurl {
+      url = "https://github.com/openclaw/gogcli/releases/download/v0.48.3/gogcli_0.48.3_darwin_arm64.tar.gz";
+      sha256 = "sha256-rj3wQHEpDvviJuUzMw7yVeeLmKfC8AyviHuv02vKW64=";
     };
   };
   google-cloud-sdk-aarch64-darwin = {

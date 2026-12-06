@@ -275,6 +275,15 @@ in {
       ];
     };
 
+    gogcli-current = {
+      version = generatedPins.gogcli-aarch64-darwin.version;
+      assets.aarch64-darwin = pinAsset "gogcli-aarch64-darwin";
+      license = "mit";
+      description = "Google Workspace command-line client for Gmail, Calendar, Drive, Docs, Sheets, and Slides";
+      homepage = "https://gogcli.sh/";
+      mainProgram = "gog";
+    };
+
     hostinger = {
       version = generatedPins.hostinger-aarch64-darwin.version;
       assets.aarch64-darwin = pinAsset "hostinger-aarch64-darwin";

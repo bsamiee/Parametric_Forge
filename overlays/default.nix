@@ -124,6 +124,10 @@ final: prev: let
   };
 
   recipes = {
+    gogcli-current = cliRelease {
+      binary = "gog";
+      completion = "completion";
+    };
     hostinger = cliRelease {
       binary = "hostinger";
       completion = "completion";
