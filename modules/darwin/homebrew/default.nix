@@ -67,7 +67,9 @@ in {
       brewBefore=$(${brew} info --json=v2 --installed)
       onePassword=$(${jq} -r '.casks[] | select(.full_token == "${onePasswordCask}") | .artifacts[] | select(has("app")) | .target' <<<"$brewBefore")
       onePasswordPid=$(appPid "$onePassword")
+      onePasswordQuit=
       if [ -n "$onePasswordPid" ] && ! ${brew} outdated --cask --greedy --quiet ${onePasswordCask} >/dev/null; then
+        onePasswordQuit=1
         for item in "$onePassword"/Contents/Library/LoginItems/*.app; do
           label=gui/$uid/$(/usr/bin/plutil -extract CFBundleIdentifier raw "$item/Contents/Info.plist")
           if /bin/launchctl print "$label" >/dev/null 2>&1; then /bin/launchctl bootout "$label"; fi
@@ -84,6 +86,9 @@ in {
       )
       if [ "''${#brewPrune[@]}" -gt 0 ]; then
         ${brew} cleanup --prune=all "''${brewPrune[@]}"
+      fi
+      if [ -n "$onePasswordQuit" ] && [ -z "$(appPid "$onePassword")" ]; then
+        /bin/launchctl asuser "$uid" ${asUser} /usr/bin/open "$onePassword"
       fi
       ${jq} -r --args '.casks[] | select(.auto_updates != true or IN(.full_token; $ARGS.positional[])) | .artifacts[] | select(has("app")) | .target' ${lib.escapeShellArgs greedyCasks} <<<"$brewAfter" \
         | while IFS= read -r app; do
