@@ -59,6 +59,7 @@ in {
       };
       threads = {
         enabled = true;
+        capture_tool_output = false;
         filter_mode = "workspace";
         resume.codex = "codex resume --no-daemon {id}";
       };

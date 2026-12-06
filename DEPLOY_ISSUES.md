@@ -32,7 +32,7 @@ Untracked files stay invisible to the flake, so a tracked file reading an untrac
 | [INDEX] | [ROW]                             | [BUILT_FROM_SOURCE_FOR]                                 | [COMPILE] |
 | :-----: | :-------------------------------- | :------------------------------------------------------ | :-------- |
 |  [01]   | `zellij-current`                  | 3 Forge patches, 4 main-branch commits                  | Rust      |
-|  [02]   | `atuin-current`                   | 3 Forge patches                                         | Rust      |
+|  [02]   | `atuin-current`                   | 4 Forge patches                                         | Rust      |
 |  [03]   | `mise-current`                    | 2 Forge patches                                         | Rust      |
 |  [04]   | `bottom-current`                  | Nightly commit                                          | Rust      |
 |  [05]   | `ffmpeg-full-current`             | Newest release, whisper filter on `whisper-cpp-current` | C         |

@@ -420,7 +420,7 @@ final: prev: let
     };
     atuin-current = _: {
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.atuin.cargoLock."Cargo.lock";
-      patches = [./atuin-threads-batch.patch ./atuin-sync-body-limit.patch ./atuin-pty-proxy-hangup.patch];
+      patches = [./atuin-threads-batch.patch ./atuin-sync-body-limit.patch ./atuin-pty-proxy-hangup.patch ./atuin-threads-tool-output.patch];
     };
     bottom-current = _: {
       cargoDeps = prev.rustPlatform.importCargoLock generatedSources.bottom.cargoLock."Cargo.lock";
