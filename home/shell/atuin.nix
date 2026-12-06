@@ -1,6 +1,5 @@
 {
   config,
-  launchdAgent,
   lib,
   pkgs,
   theme,
@@ -11,35 +10,60 @@ let
   inherit (theme) roles;
   atuin = lib.getExe config.programs.atuin.package;
   ptyProxyInit = zshCompiled (
-    pkgs.runCommand "atuin-pty-proxy-init" { }
-      "mkdir $out && ${atuin} pty-proxy init zsh > $out/init.zsh"
+    pkgs.runCommand "atuin-pty-proxy-init" { } ''
+      mkdir $out
+      ${atuin} pty-proxy init zsh > $out/init.zsh
+      substituteInPlace $out/init.zsh --replace-fail \
+        '  elif __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&' \
+        '  elif [[ -z ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then
+          __atuin_pty_proxy_owns_tty=0
+        elif __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&'
+    ''
   );
   shellInit = zshCompiled (
     pkgs.runCommand "atuin-init" { } ''
       mkdir config $out
       ln -s ${config.xdg.configFile."atuin/config.toml".source} config/config.toml
       HOME=$PWD ATUIN_CONFIG_DIR=$PWD/config ${atuin} init zsh ${lib.escapeShellArgs config.programs.atuin.flags} > $out/init.zsh
+      substituteInPlace $out/init.zsh \
+        --replace-fail \
+          'if [ -n "''${ZSH_AUTOSUGGEST_STRATEGY:-}" ]; then
+          ZSH_AUTOSUGGEST_STRATEGY=("atuin" "''${ZSH_AUTOSUGGEST_STRATEGY[@]}")
+      else
+          ZSH_AUTOSUGGEST_STRATEGY=("atuin")
+      fi' \
+          "" \
+        --replace-fail \
+          '    export ATUIN_SESSION=$(atuin uuid)' \
+          '    zmodload -F zsh/datetime p:EPOCHREALTIME
+          _atuin_t=''${EPOCHREALTIME}
+          _atuin_ms=$(( ''${_atuin_t%.*} * 1000 + 10#''${''${(r:3::0:)''${_atuin_t#*.}}:0:3} ))
+          printf -v ATUIN_SESSION "%012x7%03x%04x%03x%03x%03x%03x" $_atuin_ms $(( RANDOM & 0xfff )) $(( 0x8000 | (RANDOM & 0x3fff) )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff ))
+          export ATUIN_SESSION
+          unset _atuin_t _atuin_ms' \
+        --replace-fail \
+          'if [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then' \
+          'if [[ -t 0 && -t 1 ]] && [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then'
     ''
   );
 in
 {
   # --- [DAEMON]
-  launchd.agents.atuin-daemon = launchdAgent {
-    name = "atuin-daemon";
-    argv = [
-      atuin
-      "daemon"
-      "start"
-      "--force"
-    ];
-    RunAtLoad = true;
-    KeepAlive = true;
-    ProcessType = "Interactive";
+  launchd.agents.atuin-daemon = {
+    waitForNixStore = false;
+    launcher.name = "atuin";
+    config = {
+      Label = "dev.bsamiee.atuin-daemon";
+      ProgramArguments = lib.mkForce [
+        atuin
+        "daemon"
+        "start"
+        "--force"
+      ];
+      RunAtLoad = true;
+      ProcessType = lib.mkForce "Interactive";
+    };
   };
-
-  xdg.configFile."atuin/config.toml".onChange = ''
-    run /bin/launchctl kickstart -k "gui/$UID/${config.launchd.agents.atuin-daemon.config.Label}"
-  '';
 
   home.sessionVariables.ATUIN_LOG = "error";
 
@@ -58,12 +82,14 @@ in
   programs.atuin = {
     enable = true;
     enableZshIntegration = false;
-    package = pkgs.atuin-current;
-    flags = [ "--bind-ai-resume" ];
+    package = pkgs.local.atuin;
+    daemon = {
+      enable = true;
+      logLevel = "error";
+    };
 
     settings = {
       sync_address = "https://atuin.parametric-arsenal.cloud";
-      daemon.enabled = true;
       output = {
         enabled = true;
         max_disk_usage = "10GiB";
@@ -139,11 +165,11 @@ in
           "history"
         ];
       };
-      theme.name = "dracula";
+      theme.name = theme.name;
     };
 
-    themes.dracula = {
-      theme.name = "dracula";
+    themes.${theme.name} = {
+      theme.name = theme.name;
       colors = {
         Base = roles.text.primary.hex;
         Muted = roles.text.muted.hex;

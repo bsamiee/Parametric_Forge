@@ -11,7 +11,6 @@ let
     roles
     palette
     icons
-    projections
     ;
 
   glyph = lib.mapAttrs (_: c: builtins.fromJSON ''"\u${c}"'') {
@@ -22,8 +21,6 @@ let
   m = lib.mapAttrs (
     _: r: lib.escape [ "$" ] (lib.removePrefix "[" (lib.removeSuffix "]" r.ascii))
   ) roles.git;
-  badges = projections.contextBadges;
-  badgeRole = b: lib.last (lib.splitString "." b.role);
   starship = lib.getExe config.programs.starship.package;
 in
 {
@@ -61,7 +58,7 @@ in
       "$schema" = "https://starship.rs/config-schema.json";
 
       # --- [GLOBAL_CONFIGURATION]
-      palette = "dracula";
+      palette = theme.name;
       continuation_prompt = "[❯](muted) ";
       format = lib.concatStrings [
         "$username"
@@ -82,7 +79,7 @@ in
       ];
 
       # --- [SEMANTIC_ROLE_PALETTE]
-      palettes.dracula = {
+      palettes.${theme.name} = {
         primary = roles.text.primary.hex;
         subtle = roles.text.subtle.hex;
         muted = roles.text.muted.hex;
@@ -116,14 +113,14 @@ in
       };
 
       hostname = {
-        ssh_symbol = "${badges.remote.glyph} ";
-        style = "bold ${badgeRole badges.remote}";
+        ssh_symbol = "${icons.process.ssh} ";
+        style = "bold warning";
         format = "[$ssh_symbol$hostname]($style) ";
       };
 
       container = {
-        symbol = "${badges.container.glyph} ";
-        style = "bold ${badgeRole badges.container}";
+        symbol = "${icons.process.container} ";
+        style = "bold structural";
         format = "[$symbol$name]($style) ";
       };
 

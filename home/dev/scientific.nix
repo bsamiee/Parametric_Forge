@@ -17,30 +17,24 @@ let
     postBuild = ''wrapProgram "$out/bin/pango-view" --set-default PANGOCAIRO_BACKEND fc'';
   };
 
-  gdalMuparser = pkgs.gdal.overrideAttrs (old: {
-    buildInputs = old.buildInputs ++ [ pkgs.muparser ];
-    cmakeFlags = old.cmakeFlags ++ [ "-DGDAL_USE_MUPARSER=ON" ];
-    doInstallCheck = false;
-  });
-
-  artifactTools = with pkgs; [
-    file
-    fontconfig
-    gdalMuparser
-    libjpeg_turbo
-    librsvg
-    mupdf-current
+  artifactTools = [
+    pkgs.file
+    pkgs.fontconfig
+    pkgs.local.gdal
+    pkgs.libjpeg_turbo
+    pkgs.librsvg
+    pkgs.local.mupdf
     pangoView
-    pdal
-    qpdf
+    pkgs.pdal
+    pkgs.qpdf
     qpdfCompletion
-    tesseract-current
-    vips-current
+    pkgs.local.tesseract
+    pkgs.local.vips
   ];
 
   aecTools = [
-    pkgs.energyplus
-    pkgs.openstudio
+    pkgs.local.energyplus
+    pkgs.local.openstudio
   ];
 in
 {

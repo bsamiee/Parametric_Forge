@@ -1,18 +1,17 @@
 {
   config,
-  guiSetenv,
-  launchdAgent,
   lib,
   pkgs,
   ...
 }:
 let
   opCache = "${config.xdg.stateHome}/op/session.sh";
+  opManifest = "${opCache}.manifest";
   opServiceAccount = {
     file = "${config.xdg.stateHome}/op/service-account";
     reference = "op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token";
   };
-  op = ''TMPDIR="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)" ${lib.getExe pkgs._1password-cli-current}'';
+  op = ''TMPDIR="''${ /usr/bin/getconf DARWIN_USER_TEMP_DIR; }" ${lib.getExe pkgs.local._1password-cli}'';
   tokenRows = {
     GEMINI_API_KEY = null;
     GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY = null;
@@ -67,13 +66,13 @@ let
     stampName
     namesName
   ];
-  tokenEnv = pkgs.writeText "session-tokens.env" (
-    lib.concatLines (
-      lib.mapAttrsToList (
-        name: ref: "${name}=op://Tokens/${if ref == null then "${name}/token" else ref}"
-      ) tokenRows
+  tokenEnv =
+    tokenRows
+    |> lib.mapAttrsToList (
+      name: ref: "${name}=op://Tokens/${if ref == null then "${name}/token" else ref}"
     )
-  );
+    |> lib.concatLines
+    |> pkgs.writeText "session-tokens.env";
   cacheHeader = pkgs.writeText "session-cache-header.sh" ''
     [ "''${${stampName}:-}" = "@stamp@" ] || eval "unset ''${${namesName}:-} ${toString tokenNames}"
     export ${stampName}="@stamp@"
@@ -84,79 +83,102 @@ let
       printf '[ -n "''${%s:-}" ] || export %s=%q\n' "$name" "$name" "''${!name}"
     done
   '';
-  guiOpSecrets = pkgs.writeShellApplication {
-    name = "gui-op-secrets";
-    excludeShellChecks = [ "SC1091" ];
+  manifestHash = builtins.hashString "sha256" (
+    builtins.toJSON {
+      inherit tokenRows;
+      opReference = opServiceAccount.reference;
+    }
+  );
+  secretsRefresh = pkgs.writeShellApplication {
+    name = "secrets-refresh";
+    runtimeInputs = [ pkgs.coreutils ];
     text = ''
-      unset ${lib.escapeShellArgs cacheNames}
-      [ ! -f "${opCache}" ] || . "${opCache}"
-      rows=()
-      for k in ${lib.escapeShellArgs cacheNames}; do
-        rows+=("$k" "''${!k:-}")
-      done
-      exec ${guiSetenv}/bin/gui-setenv gui-op-secrets "''${rows[@]}"
+      cache_file=${lib.escapeShellArg opCache}
+      manifest_file=${lib.escapeShellArg opManifest}
+      account_file=${lib.escapeShellArg opServiceAccount.file}
+      mkdir -p "''${cache_file%/*}"
+      tmp_file=''${ mktemp "$cache_file.XXXXXX"; }
+      manifest_tmp=""
+      trap 'rm -f "$tmp_file" "$manifest_tmp"' EXIT
+
+      if { [[ -s $account_file ]] || ${op} read --force --out-file "$account_file" ${lib.escapeShellArg opServiceAccount.reference} >/dev/null; } \
+        && body=''${ /usr/bin/env -i HOME="$HOME" OP_SERVICE_ACCOUNT_TOKEN="$(<"$account_file")" ${op} run --no-masking --env-file ${tokenEnv} -- ${cacheRows}; }; then
+        raw="$(<${cacheHeader})"$'\n'"$body"$'\n'
+        stamp=''${ /usr/bin/shasum -a 256 <<<"$raw"; }
+        printf '%s' "''${raw//@stamp@/''${stamp:0:16}}" >"$tmp_file"
+        chmod 600 "$tmp_file"
+        mv -f "$tmp_file" "$cache_file"
+        manifest_tmp=''${ mktemp "$manifest_file.XXXXXX"; }
+        printf '%s\n' ${lib.escapeShellArg manifestHash} >"$manifest_tmp"
+        chmod 600 "$manifest_tmp"
+        mv -f "$manifest_tmp" "$manifest_file"
+      else
+        echo "WARNING: op run failed; $cache_file keeps its previous tokens. After rotating the service-account token, remove $account_file, then run secrets-refresh again." >&2
+        exit 1
+      fi
+
+      replay_label=${lib.escapeShellArg config.launchd.agents.gui-env.config.Label}
+      if job=''${ /bin/launchctl print "gui/$UID/$replay_label" 2>/dev/null; } && [[ $job =~ $'\n'[[:space:]]*pid\ =\ ([0-9]+) ]]; then
+        tail --pid="''${BASH_REMATCH[1]}" -f /dev/null
+      fi
+      /bin/launchctl kickstart "gui/$UID/$replay_label" || true
     '';
   };
+  secretFilesTable =
+    fileRows
+    |> lib.mapAttrsToList (file: item: "${file}|${item}")
+    |> lib.concatLines
+    |> pkgs.writeText "op-secret-files.table";
 in
 {
   config = {
-    _module.args.opSessionCache = opCache;
+    _module.args = {
+      opSessionCache = opCache;
+      opCacheNames = cacheNames;
+      inherit secretsRefresh;
+    };
+
     home = {
       packages = [
-        pkgs._1password-cli-current
+        pkgs.local._1password-cli
         pkgs.doppler
+        secretsRefresh
       ];
       file.".doppler".source = config.lib.file.mkOutOfStoreSymlink "${config.xdg.configHome}/doppler";
 
       activation = {
         # --- [TOKEN_CACHE]
         injectSecretsFromVault = lib.hm.dag.entryAfter [ "linkGeneration" "setupLaunchAgents" ] ''
-          cache_file="${opCache}"
-          account_file="${opServiceAccount.file}"
+          cache_file=${lib.escapeShellArg opCache}
+          manifest_file=${lib.escapeShellArg opManifest}
+          current_hash=""
+          [[ -f $manifest_file ]] && IFS= read -r current_hash <"$manifest_file" || true
 
-          if [[ -v DRY_RUN ]]; then
-            echo "op run --env-file ${tokenEnv} -- ${cacheRows} > $cache_file"
+          if [[ -s $cache_file && $current_hash == ${lib.escapeShellArg manifestHash} ]]; then
+            verboseEcho "1Password token cache matches manifest; skipping op run"
+          elif [[ -v DRY_RUN ]]; then
+            echo "secrets-refresh > $cache_file"
           else
             verboseEcho "Injecting secrets from 1Password vault"
-            tmp_file="$(mktemp "$cache_file.XXXXXX")"
-            if { [[ -s "$account_file" ]] || ${op} read --force --out-file "$account_file" ${lib.escapeShellArg opServiceAccount.reference} >/dev/null; } \
-              && { /bin/cat ${cacheHeader} && /usr/bin/env -i HOME="$HOME" OP_SERVICE_ACCOUNT_TOKEN="$(<"$account_file")" ${op} run --no-masking --env-file ${tokenEnv} -- ${cacheRows}; } >"$tmp_file"; then
-              stamp="$(/usr/bin/shasum -a 256 <"$tmp_file")"
-              /usr/bin/sed -i "" "s/@stamp@/''${stamp:0:16}/g" "$tmp_file"
-              chmod 600 "$tmp_file"
-              mv -f "$tmp_file" "$cache_file"
-              verboseEcho "Tokens cached"
-            else
-              echo "WARNING: op run failed; $cache_file keeps its previous tokens. After rotating the service-account token, remove $account_file, then switch again." >&2
-              rm -f "$tmp_file"
-            fi
+            ${lib.getExe secretsRefresh} || true
           fi
-
-          replay_label=${lib.escapeShellArg config.launchd.agents.gui-op-secrets.config.Label}
-          replay_pid=$(/bin/launchctl list | /usr/bin/awk -v label="$replay_label" '$3 == label && $1 != "-" { print $1 }')
-          if [[ -n "$replay_pid" ]]; then
-            run ${lib.getExe' pkgs.coreutils "tail"} --pid="$replay_pid" -f /dev/null
-          fi
-          run /bin/launchctl kickstart "gui/$UID/$replay_label"
         '';
 
         # --- [SECRET_FILES]
-        restoreSecretFiles = lib.hm.dag.entryAfter [ "injectSecretsFromVault" ] (
-          lib.concatStrings (
-            lib.mapAttrsToList (file: item: ''
-              if [[ ! -s ${lib.escapeShellArg file} ]]; then
-                if [[ -v DRY_RUN ]]; then
-                  echo "op read op://Tokens/${item}/token > ${file}"
-                elif mkdir -p ${lib.escapeShellArg (dirOf file)} \
-                  && OP_SERVICE_ACCOUNT_TOKEN="$(<${lib.escapeShellArg opServiceAccount.file})" ${op} read --force --out-file ${lib.escapeShellArg file} ${lib.escapeShellArg "op://Tokens/${item}/token"} >/dev/null; then
-                  verboseEcho "Restored ${file}"
-                else
-                  echo "WARNING: ${file} is absent and item ${item} did not restore it" >&2
-                fi
-              fi
-            '') fileRows
-          )
-        );
+        restoreSecretFiles = lib.hm.dag.entryAfter [ "injectSecretsFromVault" ] ''
+          account_file=${lib.escapeShellArg opServiceAccount.file}
+          while IFS='|' read -r file item; do
+            [[ ! -s $file ]] || continue
+            if [[ -v DRY_RUN ]]; then
+              echo "op read op://Tokens/$item/token > $file"
+            elif mkdir -p "''${file%/*}" \
+              && OP_SERVICE_ACCOUNT_TOKEN="$(<"$account_file")" ${op} read --force --out-file "$file" "op://Tokens/$item/token" >/dev/null; then
+              verboseEcho "Restored $file"
+            else
+              echo "WARNING: $file is absent and item $item did not restore it" >&2
+            fi
+          done <${secretFilesTable}
+        '';
       };
     };
 
@@ -170,13 +192,6 @@ in
 
       # --- [REGISTRY_AUTH]
       "pnpm/auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}\n";
-    };
-
-    # --- [GUI_SESSION_SECRETS]
-    launchd.agents.gui-op-secrets = launchdAgent {
-      name = "gui-op-secrets";
-      argv = [ "${guiOpSecrets}/bin/gui-op-secrets" ];
-      RunAtLoad = true;
     };
   };
 }

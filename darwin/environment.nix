@@ -33,7 +33,7 @@
       pathEntries = userPathEntries ++ [ "${xdg.dataHome}/mise/shims" ] ++ fallbackPathEntries;
       runtimeEnv = lib.concatMapAttrs (
         _: package: package.runtimeEnvAt "/etc/profiles/per-user/${host.user.name}"
-      ) { inherit (pkgs) energyplus openstudio; };
+      ) { inherit (pkgs.local) energyplus openstudio; };
       editor = pkgs.writeShellScriptBin "code-wait" ''exec code --wait "$@"'';
       sftpRemotes =
         lib.concatMapAttrs

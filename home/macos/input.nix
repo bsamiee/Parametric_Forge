@@ -12,8 +12,6 @@ in
     # --- [TRACKPAD_CONFIGURATION]
     "com.apple.AppleMultitouchTrackpad" = trackpad;
     "com.apple.driver.AppleBluetoothMultitouch.trackpad" = trackpad // {
-      FirstClickThreshold = 1;
-      SecondClickThreshold = 1;
       TrackpadThreeFingerTapGesture = 0;
     };
     # --- [MAGIC_MOUSE_SETTINGS]
@@ -27,7 +25,6 @@ in
       KeyRepeat = 2;
       ApplePressAndHoldEnabled = false;
       AppleKeyboardUIMode = 2;
-      "com.apple.keyboard.fnState" = false;
       NSAutomaticCapitalizationEnabled = false;
       NSAutomaticSpellingCorrectionEnabled = false;
       NSAutomaticPeriodSubstitutionEnabled = false;

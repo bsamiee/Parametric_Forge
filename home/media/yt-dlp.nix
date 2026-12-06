@@ -1,7 +1,7 @@
 { pkgs, ... }: {
   programs.yt-dlp = {
     enable = true;
-    package = pkgs.yt-dlp-current;
+    package = pkgs.local.yt-dlp;
     settings = {
       alias = [
         ''asr "--write-auto-subs --sub-langs en-orig,fa-orig,ar-orig --sub-format json3/vtt"''

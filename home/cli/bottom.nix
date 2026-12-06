@@ -9,7 +9,7 @@ in
 {
   programs.bottom = {
     enable = true;
-    package = pkgs.bottom-current;
+    package = pkgs.local.bottom;
     settings = {
       # --- [GENERAL_FLAGS]
       flags = {

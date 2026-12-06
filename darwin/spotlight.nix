@@ -130,53 +130,65 @@ let
       stateDirectory=/var/db/spotlight-exclusions
       mkdir -p "$stateDirectory"
       state="$stateDirectory/state.json"
-      work=$(mktemp -d "$stateDirectory/spotlight.XXXXXX")
+      work=''${ mktemp -d "$stateDirectory/spotlight.XXXXXX"; }
       finish() {
         local exitCode=$?
-        if ((exitCode == 0)); then
-          mv "$work/committed" "$state" || exitCode=$?
-        fi
+        (( exitCode != 0 )) || mv "$work/committed" "$state" || exitCode=$?
         rm -rf "$work"
         exit "$exitCode"
       }
       trap finish EXIT
-      touch "$work/desired" "$work/repositories"
+
+      : >"$work/desired"
+      : >"$work/repositories"
       for directory in ${lib.escapeShellArgs exclusions}; do
-        [[ ! -d $directory ]] || printf '%s\0' "$directory" >> "$work/desired"
+        [[ ! -d $directory ]] || printf '%s\0' "$directory" >>"$work/desired"
       done
       for directory in ${lib.escapeShellArg homeDirectory}/.*/ ${lib.escapeShellArg "${homeDirectory}/Developer"}/*/{.*,node_modules}/; do
-        [[ -L ''${directory%/} ]] || printf '%s\0' "$directory" >> "$work/desired"
+        [[ -L ''${directory%/} ]] || printf '%s\0' "$directory" >>"$work/desired"
       done
       for directory in ${lib.escapeShellArg "${homeDirectory}/Developer"}/*/; do
         fd --hidden --no-ignore --prune --glob .git --type directory --type file --print0 \
           ${
-            lib.concatMapStringsSep " " (name: "--exclude ${lib.escapeShellArg name}") generatedDirectories
+            generatedDirectories
+            |> map (name: "--exclude ${lib.escapeShellArg name}")
+            |> lib.concatStringsSep " "
           } \
-          "$directory" >> "$work/repositories"
+          "$directory" >>"$work/repositories"
       done
-      while IFS= read -r -d "" repository; do
+      mapfile -d "" -t repositories <"$work/repositories"
+      for repository in "''${repositories[@]}"; do
         repository=''${repository%/}
         repository=''${repository%/.git}
-        {
+        mapfile -d "" -t ignored < <(
           /usr/bin/sudo -H -u ${lib.escapeShellArg primaryUser} ${pkgs.git}/bin/git -c core.fsmonitor=false -C "$repository" \
             ls-files --others --ignored --exclude-standard --directory -z
-        } > "$work/ignored"
-        while IFS= read -r -d "" relative; do
+        )
+        for relative in "''${ignored[@]}"; do
           directory=''${relative%/}
           [[ $directory != "$relative" ]] || continue
           case "''${directory##*/}" in
-            ${lib.concatStringsSep "|" generatedDirectories}) printf '%s/%s\0' "$repository" "$directory" >> "$work/desired" ;;
+            ${lib.concatStringsSep "|" generatedDirectories}) printf '%s/%s\0' "$repository" "$directory" >>"$work/desired" ;;
           esac
-        done < "$work/ignored"
-      done < "$work/repositories"
-      /usr/bin/mdutil -P ${volume} > "$work/volume.plist"
+        done
+      done
+      /usr/bin/mdutil -P ${volume} >"$work/volume.plist"
       /usr/bin/osascript -l JavaScript ${reconcile} "$work/desired" "$state" "$work/committed" "$work/volume.plist" ${volume}
     '';
   };
 in
 {
   # --- [COMPOSITION] ---------------------------------------------------------------------
-  system.activationScripts.postActivation.text = ''
-    ${lib.getExe command} || printf 'spotlight-exclusions: exit %s\n' "$?" >&2
-  '';
+  environment.systemPackages = [ command ];
+
+  launchd.daemons.spotlight-exclusions.serviceConfig = {
+    Label = "dev.bsamiee.spotlight-exclusions";
+    ProgramArguments = [ (lib.getExe command) ];
+    StartInterval = 21600;
+    LowPriorityIO = true;
+    LowPriorityBackgroundIO = true;
+    ProcessType = "Background";
+    StandardOutPath = "/var/log/spotlight-exclusions.log";
+    StandardErrorPath = "/var/log/spotlight-exclusions.log";
+  };
 }

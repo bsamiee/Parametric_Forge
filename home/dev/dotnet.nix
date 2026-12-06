@@ -29,31 +29,61 @@ let
       ''
     )
   ) tools;
-  install =
-    package: tool:
-    let
-      prefix = lib.escapeShellArg tool.prefix;
-      present = lib.concatMapStringsSep " && " (command: "[[ -x ${prefix}/${command} ]]") tool.commands;
-    in
-    ''
-      { ${present}; } || { run rm -rf ${prefix} && run ${lib.escapeShellArg dotnet} tool install ${package} --version ${tool.version} --tool-path ${prefix} --source ${tool.feed} >/dev/null && ${present}; } || { echo "dotnet-tools failed: ${tool.label} | dotnet tool install" >&2; exit 1; }
-    '';
+  manifest =
+    tools
+    |> lib.mapAttrsToList (
+      package: tool:
+      lib.concatStringsSep "|" [
+        package
+        tool.version
+        tool.label
+        tool.prefix
+        (toString tool.feed)
+        (lib.concatStringsSep ":" tool.commands)
+      ]
+    )
+    |> lib.concatLines
+    |> pkgs.writeText "dotnet-tools.table";
 in
 {
   home.packages = lib.attrValues commands;
 
   home.activation = {
     dotnetTools = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] ''
-      (
-        cd / && export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-        ${lib.concatStrings (lib.mapAttrsToList install tools)}
-      )
+      if [[ -x ${lib.escapeShellArg dotnet} ]]; then
+        (
+          cd / && export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+          cmds_ok() {
+            local prefix=$1 c
+            local -a cs=()
+            IFS=: read -ra cs <<<"$2"
+            for c in "''${cs[@]}"; do [[ -x "$prefix/$c" ]] || return 1; done
+          }
+          while IFS='|' read -r pkg ver label prefix feed cmds; do
+            if ! cmds_ok "$prefix" "$cmds"; then
+              if ! {
+                run rm -rf "$prefix" \
+                  && run ${lib.escapeShellArg dotnet} tool install "$pkg" --version "$ver" --tool-path "$prefix" --source "$feed" >/dev/null \
+                  && { [[ -v DRY_RUN ]] || cmds_ok "$prefix" "$cmds"; }
+              }; then
+                echo "dotnet-tools failed: $label | dotnet tool install" >&2
+                exit 1
+              fi
+            fi
+          done <${manifest}
+        )
+      else
+        echo "WARNING: dotnet-tools skipped (${dotnet} not bootstrapped yet; install dotnet via mise, then switch again)" >&2
+      fi
     '';
     dotnetToolsPrune = lib.hm.dag.entryAfter [ "linkGeneration" "dotnetTools" ] ''
       (
         shopt -s nullglob
         declare -A keep=(${
-          lib.concatMapStrings (tool: "[${lib.escapeShellArg tool.prefix}]=1 ") (lib.attrValues tools)
+          tools
+          |> lib.attrValues
+          |> map (tool: "[${lib.escapeShellArg tool.prefix}]=1")
+          |> lib.concatStringsSep " "
         })
         for dir in ${lib.escapeShellArg root}/*; do
           [[ -n ''${keep[$dir]-} ]] || run rm -rf "$dir" || echo "dotnet-tools failed: $dir | remove" >&2

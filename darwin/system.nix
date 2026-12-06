@@ -22,12 +22,11 @@ in
     # --- [LAUNCHD_USER_PATH_SHELL_AND_STACK_BUFFER]
     activationScripts.postActivation.text = ''
       /bin/launchctl config user path ${lib.escapeShellArg config.environment.systemPath} >/dev/null
-      if [ "$(/usr/bin/dscl . -read /Users/${primaryUser} UserShell | /usr/bin/awk '{print $2}')" != ${lib.escapeShellArg host.user.shell} ]; then
-        /usr/bin/dscl . -create /Users/${primaryUser} UserShell ${lib.escapeShellArg host.user.shell}
-      fi
-      if /usr/bin/tailspin info 2>&1 | /usr/bin/grep -q '^tailspin has been disabled'; then
-        /usr/bin/tailspin enable >/dev/null
-      fi
+      user_shell=''${ /usr/bin/dscl . -read /Users/${primaryUser} UserShell; }
+      [[ ''${user_shell#UserShell: } == ${lib.escapeShellArg host.user.shell} ]] \
+        || /usr/bin/dscl . -create /Users/${primaryUser} UserShell ${lib.escapeShellArg host.user.shell}
+      ! /usr/bin/tailspin info 2>&1 | /usr/bin/grep -q '^tailspin has been disabled' \
+        || /usr/bin/tailspin enable >/dev/null
     '';
 
     # --- [LOG_ROTATION]

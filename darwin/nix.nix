@@ -1,20 +1,37 @@
 {
+  config,
   host,
   inputs,
   lib,
   pkgs,
   ...
 }:
+let
+  nixStoreMount = pkgs.writeText "nix-store-mount" ''
+    #!/bin/sh
+    [ -d /nix/store ] || /usr/bin/security find-generic-password -s 'Nix Store' -a 'Nix Store' -w /Library/Keychains/System.keychain \
+      | /usr/sbin/diskutil apfs unlockVolume 'DF3F5213-C3A9-46FB-8795-8F6AD98351A3' -mountpoint '/nix' -stdinpassphrase
+  '';
+  nixMaintenance = pkgs.writeShellApplication {
+    name = "nix-maintenance";
+    runtimeInputs = [
+      pkgs.nh
+      config.nix.package
+    ];
+    text = ''
+      nh clean all --keep 3 --keep-since 3d
+      printf -v dow '%(%u)T' -1
+      (( dow == 7 )) && nix store optimise || true
+    '';
+  };
+in
 {
   nix = {
     package = pkgs.nixVersions.nix_2_36;
     channel.enable = false;
 
     # --- [REGISTRY]
-    registry = lib.mapAttrs (_: flake: { inherit flake; }) (removeAttrs inputs [ "self" ]);
-
-    # --- [STORE_OPTIMISATION]
-    optimise.automatic = true;
+    registry = removeAttrs inputs [ "self" ] |> lib.mapAttrs (_: flake: { inherit flake; });
 
     settings = {
       experimental-features = [
@@ -36,6 +53,9 @@
       max-substitution-jobs = 32;
       download-buffer-size = 268435456;
       connect-timeout = 10;
+      stalled-download-timeout = 30;
+      narinfo-cache-negative-ttl = 60;
+      fallback = true;
 
       # --- [BUILD_BEHAVIOR]
       keep-going = true;
@@ -45,6 +65,8 @@
       accept-flake-config = true;
       show-trace = true;
       log-lines = 100;
+      lint-url-literals = "warn";
+      lint-short-path-literals = "warn";
 
       # --- [CACHE_CONFIGURATION]
       substituters = lib.mkForce [
@@ -62,48 +84,38 @@
   programs.nh = {
     enable = true;
     flake = host.flakeRoot;
-    clean = {
-      enable = true;
-      interval = [
+  };
+
+  # --- [ROOT_VOLUME_MOUNT_HELPER]
+  system.activationScripts.preActivation.text = ''
+    /usr/bin/cmp -s ${nixStoreMount} /usr/local/libexec/nix-store-mount 2>/dev/null \
+      || { /usr/bin/install -d -m 0755 -o root -g wheel /usr/local/libexec && /usr/bin/install -m 0755 -o root -g wheel ${nixStoreMount} /usr/local/libexec/nix-store-mount; }
+  '';
+
+  # --- [DAEMONS]
+  launchd.daemons = {
+    darwin-store.serviceConfig = {
+      Label = "org.nixos.darwin-store";
+      RunAtLoad = true;
+      ProgramArguments = [ "/usr/local/libexec/nix-store-mount" ];
+      StandardOutPath = "/var/log/nix-store-mount.log";
+      StandardErrorPath = "/var/log/nix-store-mount.log";
+    };
+
+    nix-maintenance.serviceConfig = {
+      Label = "dev.bsamiee.nix-maintenance";
+      ProgramArguments = [ (lib.getExe nixMaintenance) ];
+      StartCalendarInterval = [
         {
           Hour = 3;
           Minute = 15;
         }
       ];
-      extraArgs = "--keep 3 --keep-since 3d";
+      LowPriorityIO = true;
+      LowPriorityBackgroundIO = true;
+      ProcessType = "Background";
+      StandardOutPath = "/var/log/nix-maintenance.log";
+      StandardErrorPath = "/var/log/nix-maintenance.log";
     };
-  };
-
-  # --- [FILEVAULT_NIX_STORE]
-  launchd.daemons.darwin-store.serviceConfig = {
-    Label = "org.nixos.darwin-store";
-    RunAtLoad = true;
-    ProgramArguments = [
-      "/bin/sh"
-      "-c"
-      "[ -d /nix/store ] || /usr/bin/security find-generic-password -s 'Nix Store' -a 'Nix Store' -w /Library/Keychains/System.keychain | /usr/sbin/diskutil apfs unlockVolume 'DF3F5213-C3A9-46FB-8795-8F6AD98351A3' -mountpoint '/nix' -stdinpassphrase"
-    ];
-    StandardOutPath = "/var/log/nix-store-mount.log";
-    StandardErrorPath = "/var/log/nix-store-mount.log";
-  };
-
-  # --- [EVAL_CACHE_PRUNE]
-  launchd.user.agents.nix-eval-cache-prune.serviceConfig = {
-    Label = "dev.bsamiee.nix-eval-cache-prune";
-    ProgramArguments = [
-      "/bin/sh"
-      "-c"
-      ''[ -d "$1" ] && /usr/bin/find "$1" -name '*.sqlite*' -mtime +14 -delete || true''
-      "nix-eval-cache-prune"
-      "${host.user.home}/.cache/nix/eval-cache-v6"
-    ];
-    StartCalendarInterval = [
-      {
-        Weekday = 0;
-        Hour = 4;
-        Minute = 0;
-      }
-    ];
-    ProcessType = "Background";
   };
 }

@@ -19,10 +19,11 @@ let
     name = "idml-text";
     runtimeInputs = [
       pkgs.unzip
-      pkgs.yq-go-current
+      pkgs.local.yq-go
     ];
     text = ''
-      unzip -Z1 "$1" | LC_ALL=C sort | while IFS= read -r member; do
+      mapfile -t members < <(unzip -Z1 "$1" | LC_ALL=C sort)
+      for member in "''${members[@]}"; do
         printf '== %s\n' "$member"
         [[ $member != *.xml ]] || unzip -p "$1" "$member" | yq -p xml -o xml
       done
@@ -31,11 +32,11 @@ let
   textconv = {
     pdf = {
       glob = "*.pdf";
-      command = "${lib.getExe' pkgs.mupdf-current "mutool"} draw -F txt -o -";
+      command = "${lib.getExe' pkgs.local.mupdf "mutool"} draw -F txt -o -";
     };
     exif = {
       glob = "*.psd";
-      command = lib.getExe pkgs.exiftool-current;
+      command = lib.getExe pkgs.local.exiftool;
     };
     idml = {
       glob = "*.idml";
@@ -46,7 +47,6 @@ in
 {
   programs.git = {
     enable = true;
-    package = pkgs.git;
 
     ignores = [
       ".DS_Store"
@@ -175,14 +175,13 @@ in
       plus-emph-style = "syntax bold ${roles.diff.addEmph.hex}";
 
       grep-output-type = "ripgrep";
-      grep-match-line-style = "syntax";
       grep-match-word-style = "bold magenta";
       grep-file-style = "blue bold";
 
       word-diff-regex = "\\w+|[^[:space:]]";
       relative-paths = true;
 
-      syntax-theme = "dracula";
+      syntax-theme = theme.name;
       true-color = "always";
       zero-style = "dim syntax";
 

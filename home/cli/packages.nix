@@ -5,6 +5,7 @@
   ...
 }:
 let
+  inherit (pkgs) local;
   duckdbExtensionRows = (import ../../overlays/manifest.nix).extensions.duckdb-extensions.rows;
   duckdbLoads = lib.attrNames (lib.filterAttrs (_: row: row.load or false) duckdbExtensionRows);
 in
@@ -13,37 +14,37 @@ in
     packages = [
       pkgs._7zz-rar
       pkgs.ast-grep
-      pkgs.awscli2-current
-      pkgs.coderabbit
-      pkgs.curl-impersonate-current
-      pkgs.doctl-current
+      local.awscli2
+      local.coderabbit
+      local.curl-impersonate
+      local.doctl
       pkgs.dua
-      pkgs.duckdb-current
+      local.duckdb
       pkgs.fq
       pkgs.gawk
-      pkgs.hostinger
+      local.hostinger
       pkgs.hyperfine
-      pkgs.ipsw-current
-      pkgs.jdupes-current
+      local.ipsw
+      local.jdupes
       pkgs.jq
-      pkgs.macmon-current
-      pkgs.mq
-      pkgs.single-file-cli-current
+      local.macmon
+      local.mq
+      local.single-file-cli
       pkgs.oha
       pkgs.openssl_4_1
       pkgs.ouch
       pkgs.parallel
-      pkgs.powershell-current
-      pkgs.rclone-current
+      local.powershell
+      local.rclone
       pkgs.ripgrep
       pkgs.rsync
       pkgs.sd
-      pkgs.ssm-session-manager-plugin-current
-      pkgs.swift-section
-      pkgs.tscli-current
-      pkgs.uv-current
+      local.ssm-session-manager-plugin
+      local.swift-section
+      local.tscli
+      local.uv
       pkgs.xdg-ninja
-      pkgs.yq-go-current
+      local.yq-go
     ];
 
     # --- [DUCKDB]
@@ -60,14 +61,12 @@ in
     }
     // lib.mapAttrs' (
       name: row:
-      lib.nameValuePair
-        ".duckdb/extensions/v${pkgs.duckdb-current.version}/osx_arm64/${name}.duckdb_extension"
-        {
-          source = pkgs.runCommand "${name}.duckdb_extension" {
-            src = pkgs.fetchurl { inherit (row) url hash; };
-          } ''gzip -dc "$src" > "$out"'';
-          force = true;
-        }
+      lib.nameValuePair ".duckdb/extensions/v${local.duckdb.version}/osx_arm64/${name}.duckdb_extension" {
+        source = pkgs.runCommand "${name}.duckdb_extension" {
+          src = pkgs.fetchurl { inherit (row) url hash; };
+        } ''gzip -dc "$src" > "$out"'';
+        force = true;
+      }
     ) duckdbExtensionRows;
   };
 

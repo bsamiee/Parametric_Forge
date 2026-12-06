@@ -9,16 +9,13 @@ let
 in
 {
   system.activationScripts.postActivation.text = ''
-    /usr/sbin/DevToolsSecurity -enable >/dev/null
-    /bin/mkdir -p '/Library/Application Support/Adobe/UXP/Developer'
-    printf '%s\n' '{"developer": true}' > '/Library/Application Support/Adobe/UXP/Developer/settings.json'
-    if [ -d '/Applications/Adobe Illustrator (Beta)' ]; then
-      printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<Features>' '<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>' '<Feature name="UXPPluginRuntimeGroupFor3P" enabled="1" configurableInRelease="1"/>' '</Features>' > '/Applications/Adobe Illustrator (Beta)/AIFeatures.cfg'
-    fi
-    if [ -d '/Applications/Adobe After Effects (Beta)' ]; then
-      /bin/mkdir -p '/Library/Application Support/Adobe/After Effects (Beta)'
-      /usr/bin/touch '/Library/Application Support/Adobe/After Effects (Beta)/developer-mode'
-    fi
+    /usr/sbin/DevToolsSecurity -status 2>/dev/null | /usr/bin/grep -q 'enabled' || /usr/sbin/DevToolsSecurity -enable >/dev/null
+    uxp='/Library/Application Support/Adobe/UXP/Developer/settings.json'
+    [[ -f $uxp && $(<"$uxp") == '{"developer": true}' ]] || { /bin/mkdir -p "''${uxp%/*}" && printf '%s\n' '{"developer": true}' >"$uxp"; }
+    ai='/Applications/Adobe Illustrator (Beta)/AIFeatures.cfg'
+    [[ ! -d ''${ai%/*} || -f $ai ]] || printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<Features>' '<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>' '<Feature name="UXPPluginRuntimeGroupFor3P" enabled="1" configurableInRelease="1"/>' '</Features>' >"$ai"
+    ae='/Library/Application Support/Adobe/After Effects (Beta)/developer-mode'
+    [[ ! -d '/Applications/Adobe After Effects (Beta)' || -f $ae ]] || { /bin/mkdir -p "''${ae%/*}" && : >"$ae"; }
   '';
 
   # --- [UNIFIED_LOG_PRIVATE_DATA]

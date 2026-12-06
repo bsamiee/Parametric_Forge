@@ -1,7 +1,7 @@
 { pkgs, ... }: {
   programs.gallery-dl = {
     enable = true;
-    package = pkgs.gallery-dl-current;
+    package = pkgs.local.gallery-dl;
     settings = {
       extractor = {
         cookies = [

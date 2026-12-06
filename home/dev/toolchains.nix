@@ -1,44 +1,42 @@
 { pkgs, ... }:
+let
+  inherit (pkgs) local;
+in
 {
-  home.packages = with pkgs; [
+  home.packages = [
     # --- [SHELL_TOOLING]
-    bash
-    shellcheck
-    shfmt
+    pkgs.bash
+    pkgs.shellcheck
+    pkgs.shfmt
 
     # --- [DATABASES]
-    sqlite-extended
+    local.sqlite-extended
 
     # --- [GOOGLE]
-    gogcli-current
-    gemini-api
-    gam-current
-    google-cloud-sdk-current
+    local.gogcli
+    local.gemini-api
+    local.gam
+    local.google-cloud-sdk
 
     # --- [DEVICES_AND_VMS]
-    bambu
-    pdfm-mcp
+    local.bambu
+    local.pdfm-mcp
 
     # --- [CONTAINER_IMAGES]
-    dive
-    regclient.regctl
+    pkgs.dive
+    pkgs.regclient.regctl
 
     # --- [PROTOCOLS]
-    grpcurl
-    websocat
-    wireshark-cli-current
+    pkgs.grpcurl
+    pkgs.websocat
+    local.wireshark-cli
 
     # --- [PROFILES_AND_TRACES]
-    perfetto-current
-    samply
+    pkgs.perfetto.tools
+    pkgs.samply
 
     # --- [DEBUGGERS]
-    (llvmPackages_23.lldb.overrideAttrs (old: {
-      postPatch = (old.postPatch or "") + ''
-        substituteInPlace tools/driver/CMakeLists.txt --replace-fail 'set(LLVM_CODESIGNING_IDENTITY "-")' ""
-      '';
-      doInstallCheck = false;
-    }))
+    local.lldb
   ];
 
   # --- [ANTIGRAVITY_REMOTE_CONTROL]

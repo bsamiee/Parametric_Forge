@@ -15,7 +15,7 @@ let
     let
       developer = lib.escapeShellArg "${app}/Contents/Developer";
     in
-    "[[ $(/usr/bin/xcode-select --print-path) == ${developer} ]] || run --quiet /usr/bin/sudo -n /usr/bin/xcode-select --switch ${developer}";
+    "[[ \${ /usr/bin/xcode-select --print-path; } == ${developer} ]] || run --quiet /usr/bin/sudo -n /usr/bin/xcode-select --switch ${developer}";
   minutes = 60;
 in
 {
@@ -23,23 +23,23 @@ in
 
   # --- [MAC_APP_STORE]
   home.activation.appStoreApps = lib.hm.dag.entryAfter [ "writeBoundary" ] (
-    lib.concatStrings (
-      lib.mapAttrsToList (
-        name: id:
-        let
-          app = "/Applications/${name}.app";
-          install = "[[ -d ${lib.escapeShellArg app} ]] || run ${lib.getExe' pkgs.coreutils "timeout"} ${toString (minutes * 60)} ${lib.getExe pkgs.mas} install ${toString id}";
-          report = ''echo "app-store: ${name} is not installed (mas failed or passed ${toString minutes} minutes), the next switch retries" >&2'';
-        in
-        if rootSetup ? ${name} then
-          ''
-            { ${install} || { ${report}; false; }; } && { ${rootSetup.${name} app}; }
-          ''
-        else
-          ''
-            ${install} || ${report}
-          ''
-      ) apps
+    apps
+    |> lib.mapAttrsToList (
+      name: id:
+      let
+        app = "/Applications/${name}.app";
+        install = "[[ -d ${lib.escapeShellArg app} ]] || run ${lib.getExe' pkgs.coreutils "timeout"} ${toString (minutes * 60)} ${lib.getExe pkgs.mas} install ${toString id}";
+        report = ''echo "app-store: ${name} is not installed (mas failed or passed ${toString minutes} minutes), the next switch retries" >&2'';
+      in
+      if rootSetup ? ${name} then
+        ''
+          { ${install} || { ${report}; false; }; } && { ${rootSetup.${name} app}; }
+        ''
+      else
+        ''
+          ${install} || ${report}
+        ''
     )
+    |> lib.concatStrings
   );
 }

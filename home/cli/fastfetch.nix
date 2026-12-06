@@ -69,17 +69,6 @@ in
         size.ndigits = 1;
         separator = " ";
         key.width = 6;
-        bar = {
-          char = {
-            elapsed = "━";
-            total = "─";
-          };
-          width = 18;
-          color = {
-            elapsed = roles.state.success.hex;
-            total = roles.surface.selected.hex;
-          };
-        };
         percent = {
           type = 3;
           color = {
@@ -103,7 +92,6 @@ in
         padding = {
           top = 1;
           right = 3;
-          left = 0;
         };
       };
 
@@ -141,7 +129,17 @@ in
         {
           type = "packages";
           key = " └ 󰏖  ";
-          format = "{nix-all} (nix), {brew} (brew), {brew-cask} (cask)";
+          disabled = [
+            "nix"
+            "macports"
+            "pkgsrc"
+            "cargo"
+            "pip"
+            "npm"
+            "conda"
+            "vcpkg"
+          ];
+          format = "{brew} (brew), {brew-cask} (cask)";
         }
         { type = "break"; }
 
@@ -149,10 +147,6 @@ in
           type = "wm";
           key = "UI   ";
           format = "{pretty-name}";
-        }
-        {
-          type = "lm";
-          key = " ├   ";
         }
         {
           type = "wmtheme";
@@ -169,19 +163,15 @@ in
           format = "{pretty-name}";
         }
         {
-          type = "terminalfont";
+          type = "custom";
           key = " └   ";
           format = typography.projections.fastfetchLabel;
         }
         { type = "break"; }
 
         {
-          type = "chassis";
-          key = "HW   ";
-        }
-        {
           type = "cpu";
-          key = " ├   ";
+          key = "HW   ";
           format = "{name} ({cores-physical}) @ {freq-max}";
         }
         {
@@ -207,8 +197,13 @@ in
         }
         {
           type = "gpu";
-          key = " └ 󰍛  ";
+          key = " ├ 󰍛  ";
           format = "{name} ({core-count})";
+        }
+        {
+          type = "battery";
+          key = " └ 󰁹  ";
+          format = "{capacity} ({status})";
         }
         { type = "break"; }
 
@@ -219,19 +214,9 @@ in
         }
         {
           type = "localip";
-          key = " ├   ";
+          key = " └   ";
           format = "{ipv4}";
           compact = true;
-        }
-        {
-          type = "publicip";
-          key = " ├   ";
-          url = "http://api.ipify.org";
-          timeout = 1000;
-        }
-        {
-          type = "netio";
-          key = " └   ";
         }
         { type = "break"; }
 

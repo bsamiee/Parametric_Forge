@@ -10,7 +10,7 @@ let
   configToml = toml.generate "tlrc-config.toml" {
     cache = {
       dir = "${config.xdg.cacheHome}/tlrc";
-      defer_auto_update = true;
+      auto_update = false;
     };
     output = {
       show_hyphens = true;

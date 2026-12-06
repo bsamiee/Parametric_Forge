@@ -15,8 +15,8 @@ let
     }
   ) (import ../../overlays/manifest.nix).extensions.models.rows;
   whisperCpp = pkgs.symlinkJoin {
-    inherit (pkgs.whisper-cpp-current) pname version meta;
-    paths = [ pkgs.whisper-cpp-current ];
+    inherit (pkgs.local.whisper-cpp) pname version meta;
+    paths = [ pkgs.local.whisper-cpp ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
       wrapProgram "$out/bin/whisper-cli" --add-flags ${

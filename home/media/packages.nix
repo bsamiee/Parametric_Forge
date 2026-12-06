@@ -4,62 +4,56 @@
   ...
 }:
 let
-  czkawkaCli = pkgs.czkawka.overrideAttrs (old: {
-    cargoBuildFlags = [
-      "--package"
-      "czkawka_cli"
-    ];
-    buildInputs = [ ];
-    postInstall = "";
-    postFixup = "";
-    meta = old.meta // {
-      mainProgram = "czkawka_cli";
-    };
-  });
+  inherit (pkgs) local;
   videoSheets = pkgs.writeShellApplication {
     name = "video-sheets";
     runtimeInputs = [
-      pkgs.ffmpeg-full-current
+      local.ffmpeg-full
       pkgs.gawk
       pkgs.imagemagickBig
     ];
     text = ''
+      shopt -s nullglob
       usage="usage: video-sheets <video> <dir> [threshold] [gap] [floor]"
-      video="$(realpath "''${1:?$usage}")"
+      video=''${ realpath "''${1:?$usage}"; }
       out="''${2:?$usage}"
       threshold="''${3:-0.01}" gap="''${4:-3}" floor="''${5:-15}"
-      awk -v T="$threshold" -v G="$gap" -v F="$floor" 'BEGIN { exit !(T ~ /^([0-9]+([.][0-9]*)?|[.][0-9]+)$/ && T + 0 <= 1 && G ~ /^[1-9][0-9]*$/ && F ~ /^[1-9][0-9]*$/) }' \
+      [[ $threshold =~ ^(0([.][0-9]*)?|[.][0-9]+|1([.]0*)?)$ && $gap =~ ^[1-9][0-9]*$ && $floor =~ ^[1-9][0-9]*$ ]] \
         || { echo "$usage: threshold in [0, 1], gap and floor positive integers" >&2; exit 2; }
-      mkdir "$out"
-      mkdir "$out/all" "$out/keep" "$out/sheets"
+      mkdir -p "$out"/{all,keep,sheets}
       cd "$out"
       ffmpeg -nostdin -v error -i "$video" -an -vf "fps=1,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=scores.txt" \
         -fps_mode passthrough -start_number 0 -q:v 2 all/%05d.jpg
-      awk -v T="$threshold" -v G="$gap" -v F="$floor" -F= '
-        /^frame:/ { n++ }
-        /scene_score/ { score[n - 1] = $2 }
-        END { last = -1e9; for (i = 0; i < n; i++) if ((score[i + 1] > T && i - last >= G) || i - last >= F || i == n - 1) { print i; last = i } }
-      ' scores.txt | while read -r second; do
+      mapfile -t seconds < <(
+        awk -v T="$threshold" -v G="$gap" -v F="$floor" -F= '
+          /^frame:/ { n++ }
+          /scene_score/ { score[n - 1] = $2 }
+          END { last = -1e9; for (i = 0; i < n; i++) if ((score[i + 1] > T && i - last >= G) || i - last >= F || i == n - 1) { print i; last = i } }
+        ' scores.txt
+      )
+      for second in "''${seconds[@]}"; do
         printf -v name '%02d_%02d_%02d' $((second / 3600)) $((second % 3600 / 60)) $((second % 60))
         printf -v frame '%05d' "$second"
         cp "all/$frame.jpg" "keep/$name.jpg"
       done
       magick montage -label '%t' -pointsize 22 keep/*.jpg -tile 2x2 -geometry 960x+4+4 sheets/sheet_%03d.jpg
-      find keep sheets -name '*.jpg' | awk -F/ '{ count[$1]++ } END { printf "%d frames kept, %d sheets\n", count["keep"], count["sheets"] }'
+      keep=(keep/*.jpg)
+      sheets=(sheets/*.jpg)
+      printf '%d frames kept, %d sheets\n' "''${#keep[@]}" "''${#sheets[@]}"
     '';
   };
 in
 {
   home.packages = [
     # --- [FONTS]
-    pkgs.diffenator3
-    pkgs.fontc-current
-    pkgs.fontforge-current
-    pkgs.fontheight-cli
-    pkgs.fonttools-current
+    local.diffenator3
+    local.fontc
+    local.fontforge
+    local.fontheight-cli
+    local.fonttools
     pkgs.fribidi
     pkgs.gftools
-    pkgs.harfbuzz-current.dev
+    local.harfbuzz.dev
     pkgs.opentype-sanitizer
     pkgs.shaperglot-cli
     pkgs.ttfautohint
@@ -68,41 +62,41 @@ in
     pkgs.ab-av1
     pkgs.chafa
     videoSheets
-    czkawkaCli
-    pkgs.exiftool-current
-    pkgs.ffmpeg-full-current
+    pkgs.czkawka
+    local.exiftool
+    local.ffmpeg-full
     pkgs.gifski
     pkgs.graphviz
     pkgs.imagemagickBig
     pkgs.jpegli
-    pkgs.ocrmypdf-current
-    pkgs.officecli-current
+    local.ocrmypdf
+    local.officecli
     pkgs.oxipng
     pkgs.pdfcpu
     pkgs.ssimulacra2
     pkgs.typst
-    pkgs.vl-convert
+    local.vl-convert
     pkgs.potrace
-    pkgs.verapdf-current
-    pkgs.vtracer-current
+    local.verapdf
+    local.vtracer
 
     # --- [MOTION_AND_DELIVERY]
     pkgs.asciinema
     pkgs.asciinema-agg
-    pkgs.auto-editor-current
+    local.auto-editor
     pkgs.charm-freeze
     pkgs.gifsicle
-    pkgs.higgsfield
-    pkgs.manim-current
-    pkgs.opencolorio-current
-    pkgs.openexr-current.bin
-    pkgs.openimageio-current.bin
-    pkgs.rive-cli
+    local.higgsfield
+    local.manim
+    local.opencolorio
+    local.openexr.bin
+    local.openimageio.bin
+    local.rive-cli
     pkgs.vhs
 
     # --- [3D_FILES]
-    pkgs.assimp-current
-    pkgs.ifcconvert
+    local.assimp
+    local.ifcconvert
   ];
 
   programs = {
@@ -110,7 +104,7 @@ in
     mpv = {
       enable = true;
       package = pkgs.mpv.override {
-        mpv-unwrapped = pkgs.mpv-current;
+        mpv-unwrapped = local.mpv;
         yt-dlp = config.programs.yt-dlp.package;
       };
     };
@@ -118,7 +112,7 @@ in
     # --- [PANDOC]
     pandoc = {
       enable = true;
-      package = pkgs.pandoc-current;
+      package = local.pandoc;
       defaults = {
         pdf-engine = "typst";
         wrap = "none";

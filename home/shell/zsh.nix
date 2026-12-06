@@ -78,7 +78,7 @@ in
 
     # --- [ZLE_VARIABLES]
     localVariables = {
-      KEYTIMEOUT = 200;
+      KEYTIMEOUT = 10;
       ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE = 20;
       ZSH_AUTOSUGGEST_MANUAL_REBIND = 1;
       YSU_MESSAGE_FORMAT = "${sgr roles.state.warning}Found existing %alias_type for ${sgr roles.accent.primary}\"%command\"${sgr roles.state.warning}. You should use: ${sgr roles.accent.primary}\"%alias\"\\e[0m";
@@ -142,7 +142,6 @@ in
     history = {
       path = "${config.xdg.stateHome}/zsh/history";
       size = 50000;
-      save = 50000;
       expireDuplicatesFirst = true;
     };
 
@@ -184,7 +183,7 @@ in
         [[ ! -f ${lib.escapeShellArg opSessionCache} ]] || source ${lib.escapeShellArg opSessionCache}
 
         if [[ ! -o interactive ]]; then
-          _mise_env=$(${mise} env -s zsh) || exit $?
+          _mise_env=$(${mise} hook-env -s zsh) || exit $?
           eval "$_mise_env" || exit $?
           unset _mise_env
         fi
@@ -199,13 +198,14 @@ in
       '')
 
       (lib.mkOrder 950 ''
-        source ${zshCompiled pkgs.zsh-you-should-use-current}/share/zsh/plugins/you-should-use/you-should-use.plugin.zsh
+        source ${zshCompiled pkgs.local.zsh-you-should-use}/share/zsh/plugins/you-should-use/you-should-use.plugin.zsh
         add-zsh-hook -d preexec _check_global_aliases
+        add-zsh-hook -d preexec _check_git_aliases
+        add-zsh-hook -d precmd _flush_ysu_buffer
       '')
 
       (lib.mkOrder 1010 ''
         # --- [SUGGESTION_SOURCE]
-        ZSH_AUTOSUGGEST_STRATEGY=(history)
         unset ZSH_AUTOSUGGEST_USE_ASYNC
       '')
 
@@ -229,7 +229,7 @@ in
               else
                 pointer_color="${theme.roles.state.danger.hex}"
               fi
-              local PROMPT="%F{${theme.roles.text.muted.hex}}%D{${theme.projections.timeDisplay.sameDay}}%f %B%F{''${pointer_color}}''${pointer}%f%b "
+              local PROMPT="%F{${theme.roles.text.muted.hex}}%D{%H:%M}%f %B%F{''${pointer_color}}''${pointer}%f%b "
               zle .reset-prompt
             fi
           }
@@ -245,6 +245,10 @@ in
         typeset -gi _terminal_command=0
         _terminal-encode() {
           local LC_ALL=C char
+          if [[ $1 != *[^[:alnum:]/._~-]* ]]; then
+            REPLY=$1
+            return
+          fi
           REPLY=
           for char in ''${(s::)1}; do
             [[ $char == [[:alnum:]/._~-] ]] && REPLY+=$char || REPLY+=%''${(l:2::0:)$(( [##16] #char ))}
@@ -259,7 +263,7 @@ in
         }
         _terminal-marks-preexec() {
           _terminal_command=1
-          _terminal-encode $1
+          _terminal-encode ''${1:0:512}
           print -n "\e]133;C;cmdline_url=$REPLY\a"
         }
         add-zsh-hook precmd _terminal-marks-precmd
@@ -270,8 +274,18 @@ in
 
       (lib.mkOrder 1950 ''
         # --- [SESSION_CACHE_REFRESH]
+        zmodload -F zsh/stat b:zstat
+        typeset -ga _session_cache_stat
+        typeset -g _session_cache_stamp=
+        if zstat -A _session_cache_stat -- ${lib.escapeShellArg opSessionCache} 2>/dev/null; then
+          _session_cache_stamp="''${_session_cache_stat[10]}:''${_session_cache_stat[2]}"
+        fi
         _session-cache-refresh() {
-          [[ ! -f ${lib.escapeShellArg opSessionCache} ]] || source ${lib.escapeShellArg opSessionCache}
+          local -a st
+          if zstat -A st -- ${lib.escapeShellArg opSessionCache} 2>/dev/null && [[ "''${st[10]}:''${st[2]}" != $_session_cache_stamp ]]; then
+            _session_cache_stamp="''${st[10]}:''${st[2]}"
+            source ${lib.escapeShellArg opSessionCache}
+          fi
         }
         autoload -Uz add-zsh-hook
         add-zsh-hook precmd _session-cache-refresh

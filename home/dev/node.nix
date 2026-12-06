@@ -8,7 +8,7 @@
 let
   node = pkgs.nodejs_latest;
   root = "${config.xdg.dataHome}/npm-tools";
-  generation = "${root}/node-${node.version}";
+  generation = "${root}/node-${lib.versions.major node.version}";
   headlessShell = pkgs.playwright-driver.browsers.override {
     withChromium = false;
     withChromiumHeadlessShell = true;
@@ -57,18 +57,20 @@ let
       ''
     )
   ) tools;
-  install =
-    tool:
-    let
-      prefix = lib.escapeShellArg tool.prefix;
-      present = lib.concatMapStringsSep " && " (
-        command: "[[ -x ${prefix}/node_modules/.bin/${command} ]]"
-      ) tool.commands;
-    in
-    ''
-      { { ${present}; } || { run rm -rf ${prefix} && run npm install --prefix ${prefix} --no-audit --no-fund --loglevel=error ${tool.tarball} >/dev/null && ${present}; } || { echo "npm-tools failed: ${tool.label} | npm install" >&2; exit 1; }; } &
-      pids+=($!)
-    '';
+  manifest =
+    tools
+    |> lib.attrValues
+    |> map (
+      tool:
+      lib.concatStringsSep "|" [
+        tool.label
+        tool.prefix
+        (toString tool.tarball)
+        (lib.concatStringsSep ":" tool.commands)
+      ]
+    )
+    |> lib.concatLines
+    |> pkgs.writeText "npm-tools.table";
 in
 {
   home.packages = lib.attrValues commands;
@@ -77,24 +79,50 @@ in
   home.activation = {
     npmTools = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] ''
       (
+        shopt -s nullglob
         export PATH=${node}/bin:$PATH PUPPETEER_SKIP_DOWNLOAD=1 ${
-          lib.concatStrings (
-            lib.mapAttrsToList (name: value: "${name}=${lib.escapeShellArg value} ") {
-              inherit (toolchainEnv.sharedEnv) npm_config_cache npm_config_update_notifier;
-            }
-          )
+          {
+            inherit (toolchainEnv.sharedEnv) npm_config_cache npm_config_update_notifier;
+          }
+          |> lib.mapAttrsToList (name: value: "${name}=${lib.escapeShellArg value}")
+          |> lib.concatStringsSep " "
+        }
+        cmds_ok() {
+          local prefix=$1 c
+          local -a cs=()
+          IFS=: read -ra cs <<<"$2"
+          for c in "''${cs[@]}"; do [[ -x "$prefix/node_modules/.bin/$c" ]] || return 1; done
+        }
+        install_npm() {
+          local label=$1 prefix=$2 tarball=$3 cmds=$4
+          if ! {
+            run rm -rf "$prefix" \
+              && run npm install --prefix "$prefix" --no-audit --no-fund --loglevel=error "$tarball" >/dev/null \
+              && { [[ -v DRY_RUN ]] || cmds_ok "$prefix" "$cmds"; }
+          }; then
+            echo "npm-tools failed: $label | npm install" >&2
+            return 1
+          fi
         }
         pids=() failed=0
-        ${lib.concatMapStrings install (lib.attrValues tools)}
+        while IFS='|' read -r label prefix tarball cmds; do
+          if ! cmds_ok "$prefix" "$cmds"; then
+            install_npm "$label" "$prefix" "$tarball" "$cmds" &
+            pids+=($!)
+          fi
+        done <${manifest}
         for pid in "''${pids[@]}"; do wait "$pid" || failed=1; done
-        ((failed == 0))
+        (( failed == 0 ))
       )
     '';
     npmToolsPrune = lib.hm.dag.entryAfter [ "linkGeneration" "npmTools" ] ''
       (
         shopt -s nullglob
         declare -A keep=(${
-          lib.concatMapStrings (tool: "[${lib.escapeShellArg tool.prefix}]=1 ") (lib.attrValues tools)
+          tools
+          |> lib.attrValues
+          |> map (tool: "[${lib.escapeShellArg tool.prefix}]=1")
+          |> lib.concatStringsSep " "
         })
         for dir in ${lib.escapeShellArg root}/* ${lib.escapeShellArg generation}/*; do
           [[ $dir == ${lib.escapeShellArg generation} || -n ''${keep[$dir]-} ]] || run rm -rf "$dir" || echo "npm-tools failed: $dir | remove" >&2
