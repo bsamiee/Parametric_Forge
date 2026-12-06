@@ -1,74 +1,32 @@
 { lib, ... }:
 let
-  # --- [ROW_GRAMMAR]
-  row =
-    fields: t:
-    lib.filterAttrs (_: v: v != null) (lib.listToAttrs (lib.zipListsWith lib.nameValuePair fields t));
-  sub =
-    long: short: t:
-    row (if builtins.length t == 3 then long else short) t;
-  mkForgot = sub [ "label" "keys" "rank" ] [ "label" "rank" ];
-  mkRibbon = sub [ "label" "key" "rank" ] [ "label" "rank" ];
-
   # --- [PHYSICAL_LAYERS]
-  modVocab =
-    map
-      (row [
-        "kc"
-        "word"
-        "wez"
-        "glyph"
-      ])
-      [
-        [
-          "left_command"
-          "Super"
-          "CMD"
-          "⌘"
-        ]
-        [
-          "left_option"
-          "Alt"
-          "ALT"
-          "⌥"
-        ]
-        [
-          "left_control"
-          "Ctrl"
-          "CTRL"
-          "⌃"
-        ]
-        [
-          "left_shift"
-          "Shift"
-          "SHIFT"
-          "⇧"
-        ]
-      ];
-  mkLayer =
-    t:
-    let
-      r = row [
-        "name"
-        "physical"
-        "chip"
-        "rank"
-        "from"
-        "toKey"
-        "toMods"
-        "display"
-      ] t;
-    in
-    (removeAttrs r [
-      "toKey"
-      "toMods"
-    ])
-    // {
-      to = {
-        key_code = r.toKey;
-        modifiers = r.toMods;
-      };
-    };
+  modVocab = [
+    {
+      kc = "left_command";
+      word = "Super";
+      wez = "CMD";
+      glyph = "⌘";
+    }
+    {
+      kc = "left_option";
+      word = "Alt";
+      wez = "ALT";
+      glyph = "⌥";
+    }
+    {
+      kc = "left_control";
+      word = "Ctrl";
+      wez = "CTRL";
+      glyph = "⌃";
+    }
+    {
+      kc = "left_shift";
+      word = "Shift";
+      wez = "SHIFT";
+      glyph = "⇧";
+    }
+  ];
   layers =
     lib.mapAttrs
       (
@@ -84,49 +42,53 @@ let
           display = l.display or zellij;
         }
       )
-      (
-        lib.mapAttrs (_: mkLayer) {
-          hyper = [
-            "Hyper"
-            "Right Command"
-            "R⌘"
-            30
-            "right_command"
-            "left_shift"
-            [
+      {
+        hyper = {
+          name = "Hyper";
+          physical = "Right Command";
+          chip = "R⌘";
+          rank = 30;
+          from = "right_command";
+          to = {
+            key_code = "left_shift";
+            modifiers = [
               "left_command"
               "left_control"
               "left_option"
-            ]
-            "Hyper"
-          ];
-          super = [
-            "Super"
-            "Right Option"
-            "R⌥"
-            20
-            "right_option"
-            "left_control"
-            [
+            ];
+          };
+          display = "Hyper";
+        };
+        super = {
+          name = "Super";
+          physical = "Right Option";
+          chip = "R⌥";
+          rank = 20;
+          from = "right_option";
+          to = {
+            key_code = "left_control";
+            modifiers = [
               "left_command"
               "left_option"
-            ]
-          ];
-          power = [
-            "Power"
-            "Right Shift"
-            "R⇧"
-            10
-            "right_shift"
-            "left_option"
-            [
+            ];
+          };
+        };
+        power = {
+          name = "Power";
+          physical = "Right Shift";
+          chip = "R⇧";
+          rank = 10;
+          from = "right_shift";
+          to = {
+            key_code = "left_option";
+            modifiers = [
               "left_control"
               "left_shift"
-            ]
-          ];
-        }
-      );
-  layersByRank = dir: lib.sort (a: b: dir a.rank b.rank) (lib.attrValues layers);
+            ];
+          };
+        };
+      };
+  layersByRank = dir: layers |> lib.attrValues |> lib.sort (a: b: dir a.rank b.rank);
 
   mkKarabinerRule = r: {
     inherit (r) description;
@@ -158,60 +120,47 @@ let
   };
 
   # --- [MODE_TABLE]
-  modes =
-    lib.mapAttrs
-      (
-        _:
-        row [
-          "key"
-          "ribbon"
-          "rank"
-          "exitKey"
-        ]
-      )
-      {
-        pane = [
-          "p"
-          "pane"
-          30
-        ];
-        tab = [
-          "t"
-          "tab"
-          40
-        ];
-        resize = [
-          "r"
-          "resize"
-          50
-        ];
-        scroll = [
-          "s"
-          "scroll"
-          60
-        ];
-        session = [
-          "o"
-          "session"
-          70
-        ];
-        move = [
-          "m"
-          "move"
-          80
-        ];
-        tmux = [
-          "b"
-          null
-          90
-        ];
-        locked = [
-          "g"
-          "lock"
-          null
-          "l"
-        ];
-      };
+  modes = {
+    pane = {
+      key = "p";
+      ribbon = "pane";
+      rank = 30;
+    };
+    tab = {
+      key = "t";
+      ribbon = "tab";
+      rank = 40;
+    };
+    resize = {
+      key = "r";
+      ribbon = "resize";
+      rank = 50;
+    };
+    scroll = {
+      key = "s";
+      ribbon = "scroll";
+      rank = 60;
+    };
+    session = {
+      key = "o";
+      ribbon = "session";
+      rank = 70;
+    };
+    move = {
+      key = "m";
+      ribbon = "move";
+      rank = 80;
+    };
+    tmux = {
+      key = "b";
+      rank = 90;
+    };
+    locked = {
+      key = "g";
+      ribbon = "lock";
+      exitKey = "l";
+    };
+  };
   entryOrder = [
     "pane"
     "resize"
@@ -271,47 +220,32 @@ let
 
   # --- [BIND_ROWS]
   mkBind =
-    t:
-    let
-      r = row [ "keys" "actions" "forgot" "ribbon" ] t;
-    in
-    (removeAttrs r [
-      "keys"
-      "forgot"
-      "ribbon"
-    ])
-    // {
-      keys = lib.toList r.keys;
+    keys: actions: extra:
+    {
+      keys = lib.toList keys;
+      inherit actions;
     }
-    // lib.optionalAttrs (r ? forgot) { forgot = mkForgot r.forgot; }
-    // lib.optionalAttrs (r ? ribbon) { ribbon = mkRibbon r.ribbon; };
-  hyperRows = map mkBind [
-    [
-      modes.locked.key
-      [ { SwitchToMode = "Locked"; } ]
-      [
-        "lock"
-        10
-      ]
-    ]
-    [
-      "i"
-      [ { ToggleSessionCard = { }; } ]
-      [
-        "attention inbox"
-        104
-      ]
-    ]
-    [
-      next.key
-      next.actions
-      [
-        "next pane that needs you"
-        106
-      ]
-    ]
-    [
-      "c"
+    // extra;
+  hyperRows = [
+    (mkBind modes.locked.key [ { SwitchToMode = "Locked"; } ] {
+      forgot = {
+        label = "lock";
+        rank = 10;
+      };
+    })
+    (mkBind "i" [ { ToggleSessionCard = { }; } ] {
+      forgot = {
+        label = "attention inbox";
+        rank = 104;
+      };
+    })
+    (mkBind next.key next.actions {
+      forgot = {
+        label = "next pane that needs you";
+        rank = 106;
+      };
+    })
+    (mkBind "c"
       [
         {
           Run = {
@@ -321,13 +255,14 @@ let
         }
         normal
       ]
-      [
-        "claude pane kept by its supervisor"
-        107
-      ]
-    ]
-    [
-      "a"
+      {
+        forgot = {
+          label = "claude pane kept by its supervisor";
+          rank = 107;
+        };
+      }
+    )
+    (mkBind "a"
       [
         {
           Run = {
@@ -341,157 +276,104 @@ let
         }
         normal
       ]
-      [
-        "resume agent thread"
-        108
-      ]
-    ]
-    [
-      cheatsheetKey
-      [
-        cheatsheet
-        normal
-      ]
-      [
-        "cheatsheet"
-        120
-      ]
-    ]
+      {
+        forgot = {
+          label = "resume agent thread";
+          rank = 108;
+        };
+      }
+    )
+    (mkBind cheatsheetKey [ cheatsheet normal ] {
+      forgot = {
+        label = "cheatsheet";
+        rank = 120;
+      };
+    })
   ];
 
-  normalRows =
-    map
-      (
-        t:
-        let
-          r = row [ "key" "action" "forgot" ] t;
-        in
-        r // { forgot = mkForgot r.forgot; }
-      )
-      [
-        [
-          "t"
-          { NewTab = { }; }
-          [
-            "new tab"
-            130
-          ]
-        ]
-        [
-          "w"
-          { CloseFocus = { }; }
-          [
-            "close pane"
-            140
-          ]
-        ]
-      ];
+  normalRows = [
+    {
+      key = "t";
+      action = {
+        NewTab = { };
+      };
+      forgot = {
+        label = "new tab";
+        rank = 130;
+      };
+    }
+    {
+      key = "w";
+      action = {
+        CloseFocus = { };
+      };
+      forgot = {
+        label = "close pane";
+        rank = 140;
+      };
+    }
+  ];
 
-  superRows = map mkBind [
-    [
-      "["
-      [ { GoToPreviousTab = { }; } ]
-      [
-        "previous/next tab"
-        "[ / ]"
-        170
-      ]
-      [
-        "tab ±"
-        "[ ]"
-        50
-      ]
-    ]
-    [
-      "]"
-      [ { GoToNextTab = { }; } ]
-    ]
-    [
-      "f"
-      [ { ToggleFloatingPanes = { }; } ]
-      [
-        "toggle floating panes"
-        190
-      ]
-      [
-        "float"
-        30
-      ]
-    ]
-    [
-      "n"
-      [ { NewPane = { }; } ]
-      [
-        "new pane"
-        180
-      ]
-      [
-        "pane"
-        20
-      ]
-    ]
-    [
-      [
-        "h"
-        "Left"
-      ]
-      [ { MoveFocusOrTab = "Left"; } ]
-      [
-        "move focus"
-        "h/j/k/l"
-        200
-      ]
-    ]
-    [
-      [
-        "l"
-        "Right"
-      ]
-      [ { MoveFocusOrTab = "Right"; } ]
-    ]
-    [
-      [
-        "j"
-        "Down"
-      ]
-      [ { MoveFocus = "Down"; } ]
-    ]
-    [
-      [
-        "k"
-        "Up"
-      ]
-      [ { MoveFocus = "Up"; } ]
-    ]
-    [
-      [
-        "="
-        "+"
-      ]
-      [ { Resize = "Increase"; } ]
-      [
-        "resize"
-        "= / -"
-        210
-      ]
-    ]
-    [
-      "-"
-      [ { Resize = "Decrease"; } ]
-    ]
-    [
-      "p"
-      [ { TogglePaneInGroup = { }; } ]
-      [
-        "pane group toggle/mark"
-        "p / g"
-        220
-      ]
-    ]
-    [
-      "g"
-      [ { ToggleGroupMarking = { }; } ]
-    ]
+  superRows = [
+    (mkBind "[" [ { GoToPreviousTab = { }; } ] {
+      forgot = {
+        label = "previous/next tab";
+        keys = "[ / ]";
+        rank = 170;
+      };
+      ribbon = {
+        label = "tab ±";
+        key = "[ ]";
+        rank = 50;
+      };
+    })
+    (mkBind "]" [ { GoToNextTab = { }; } ] { })
+    (mkBind "f" [ { ToggleFloatingPanes = { }; } ] {
+      forgot = {
+        label = "toggle floating panes";
+        rank = 190;
+      };
+      ribbon = {
+        label = "float";
+        rank = 30;
+      };
+    })
+    (mkBind "n" [ { NewPane = { }; } ] {
+      forgot = {
+        label = "new pane";
+        rank = 180;
+      };
+      ribbon = {
+        label = "pane";
+        rank = 20;
+      };
+    })
+    (mkBind [ "h" "Left" ] [ { MoveFocusOrTab = "Left"; } ] {
+      forgot = {
+        label = "move focus";
+        keys = "h/j/k/l";
+        rank = 200;
+      };
+    })
+    (mkBind [ "l" "Right" ] [ { MoveFocusOrTab = "Right"; } ] { })
+    (mkBind [ "j" "Down" ] [ { MoveFocus = "Down"; } ] { })
+    (mkBind [ "k" "Up" ] [ { MoveFocus = "Up"; } ] { })
+    (mkBind [ "=" "+" ] [ { Resize = "Increase"; } ] {
+      forgot = {
+        label = "resize";
+        keys = "= / -";
+        rank = 210;
+      };
+    })
+    (mkBind "-" [ { Resize = "Decrease"; } ] { })
+    (mkBind "p" [ { TogglePaneInGroup = { }; } ] {
+      forgot = {
+        label = "pane group toggle/mark";
+        keys = "p / g";
+        rank = 220;
+      };
+    })
+    (mkBind "g" [ { ToggleGroupMarking = { }; } ] { })
   ];
 
   bindRows = {
@@ -499,180 +381,66 @@ let
     super = superRows;
   };
 
-  forgotExtras =
-    map
-      (row [
-        "rank"
-        "label"
-        "display"
-      ])
-      [
-        [
-          230
-          "editor"
-          "code <path> / code -g <file>:<line>"
-        ]
-        [
-          290
-          "deploy"
-          "redeploy build / switch"
-        ]
-        [
-          300
-          "http"
-          "GET/POST/PUT -> xh"
-        ]
-      ];
+  forgotExtras = [
+    {
+      rank = 230;
+      label = "editor";
+      display = "code <path> / code -g <file>:<line>";
+    }
+    {
+      rank = 290;
+      label = "deploy";
+      display = "redeploy build / switch";
+    }
+    {
+      rank = 300;
+      label = "http";
+      display = "GET/POST/PUT -> xh";
+    }
+  ];
 
   # --- [WEZTERM_OUTER_LAYER]
-  weztermModGlyph = lib.listToAttrs (map (m: lib.nameValuePair m.wez m.glyph) modVocab);
+  weztermModGlyph = modVocab |> map (m: lib.nameValuePair m.wez m.glyph) |> lib.listToAttrs;
   weztermDisplay =
-    row:
+    r:
     let
-      glyphs = lib.concatMapStrings (m: weztermModGlyph.${m}) (
-        lib.reverseList (lib.splitString "|" row.mods)
-      );
-      keyLabel = if lib.stringLength row.key == 1 then lib.toUpper row.key else row.key;
+      glyphs =
+        r.mods
+        |> lib.splitString "|"
+        |> lib.reverseList
+        |> lib.concatMapStrings (m: weztermModGlyph.${m});
+      keyLabel = if lib.stringLength r.key == 1 then lib.toUpper r.key else r.key;
     in
     "${glyphs}${keyLabel}";
-  mkWez =
-    t:
-    let
-      r = row [
-        "id"
-        "key"
-        "mods"
-        "label"
-        "frank"
-        "flabel"
-        "fdisplay"
-      ] t;
-    in
-    (removeAttrs r [
-      "frank"
-      "flabel"
-      "fdisplay"
-    ])
-    // {
-      action = r.id;
+  wez =
+    action: key: mods: label: extra:
+    {
+      inherit
+        action
+        key
+        mods
+        label
+        ;
     }
-    // lib.optionalAttrs (r ? frank) {
-      forgot = lib.filterAttrs (_: v: v != null) {
-        rank = r.frank;
-        label = r.flabel or null;
-        display = r.fdisplay or null;
-      };
-    };
-  weztermRows = map mkWez [
-    [
-      "copy"
-      "c"
-      "CMD"
-      "copy"
-    ]
-    [
-      "paste"
-      "v"
-      "CMD"
-      "paste"
-    ]
-    [
-      "spawn-window"
-      "n"
-      "CMD"
-      "new window"
-    ]
-    [
-      "quit"
-      "q"
-      "CMD"
-      "quit wezterm"
-    ]
-    [
-      "hide-app"
-      "h"
-      "CMD"
-      "hide app"
-    ]
-    [
-      "minimize"
-      "m"
-      "CMD"
-      "minimize"
-    ]
-    [
-      "font-inc"
-      "="
-      "CMD"
-      "font size +"
-    ]
-    [
-      "font-dec"
-      "-"
-      "CMD"
-      "font size -"
-    ]
-    [
-      "font-reset"
-      "0"
-      "CMD"
-      "font size reset"
-    ]
-    [
-      "reload"
-      "r"
-      "CMD"
-      "reload config"
-    ]
-    [
-      "palette"
-      "p"
-      "CMD|SHIFT"
-      "wezterm palette"
-      310
-    ]
-    [
-      "quick-select"
-      "Space"
-      "CMD|SHIFT"
-      "wezterm quick select"
-      320
-    ]
-    [
-      "launcher"
-      "l"
-      "CMD|SHIFT"
-      "wezterm launcher"
-      330
-    ]
-    [
-      "char-select"
-      "u"
-      "CMD|SHIFT"
-      "wezterm unicode picker"
-      340
-    ]
-    [
-      "debug-overlay"
-      "d"
-      "CMD|SHIFT"
-      "wezterm debug overlay"
-      350
-    ]
-    [
-      "workspace-switch"
-      "o"
-      "CMD|SHIFT"
-      "wezterm workspace switch"
-      360
-    ]
-    [
-      "workspace-new"
-      "n"
-      "CMD|SHIFT"
-      "wezterm workspace new"
-      365
-    ]
+    // extra;
+  weztermRows = [
+    (wez "copy" "c" "CMD" "copy" { })
+    (wez "paste" "v" "CMD" "paste" { })
+    (wez "spawn-window" "n" "CMD" "new window" { })
+    (wez "quit" "q" "CMD" "quit wezterm" { })
+    (wez "hide-app" "h" "CMD" "hide app" { })
+    (wez "minimize" "m" "CMD" "minimize" { })
+    (wez "font-inc" "=" "CMD" "font size +" { })
+    (wez "font-dec" "-" "CMD" "font size -" { })
+    (wez "font-reset" "0" "CMD" "font size reset" { })
+    (wez "reload" "r" "CMD" "reload config" { })
+    (wez "palette" "p" "CMD|SHIFT" "wezterm palette" { forgot.rank = 310; })
+    (wez "quick-select" "Space" "CMD|SHIFT" "wezterm quick select" { forgot.rank = 320; })
+    (wez "launcher" "l" "CMD|SHIFT" "wezterm launcher" { forgot.rank = 330; })
+    (wez "char-select" "u" "CMD|SHIFT" "wezterm unicode picker" { forgot.rank = 340; })
+    (wez "debug-overlay" "d" "CMD|SHIFT" "wezterm debug overlay" { forgot.rank = 350; })
+    (wez "workspace-switch" "o" "CMD|SHIFT" "wezterm workspace switch" { forgot.rank = 360; })
+    (wez "workspace-new" "n" "CMD|SHIFT" "wezterm workspace new" { forgot.rank = 365; })
   ];
   weztermForgot = lib.concatMap (
     r:
@@ -685,14 +453,14 @@ let
 
   # --- [PROJECTIONS]
   forgotOf =
-    prefix: rows:
+    prefix:
     lib.concatMap (
       r:
       lib.optional (r ? forgot) {
         inherit (r.forgot) label rank;
         display = "${prefix} ${r.forgot.keys or (builtins.head r.keys)}";
       }
-    ) rows;
+    );
 
   modeForgot = [
     {
@@ -701,11 +469,16 @@ let
       display = "${layers.hyper.display} ${modes.locked.exitKey}";
     }
   ]
-  ++ map (m: {
-    inherit (modes.${m}) rank;
-    label = "${m} mode";
-    display = "${layers.hyper.display} ${modes.${m}.key}";
-  }) (lib.filter (m: modes.${m} ? rank) (lib.attrNames modes));
+  ++ (
+    modes
+    |> lib.attrNames
+    |> lib.filter (m: modes.${m} ? rank)
+    |> map (m: {
+      inherit (modes.${m}) rank;
+      label = "${m} mode";
+      display = "${layers.hyper.display} ${modes.${m}.key}";
+    })
+  );
 
   forgotRows = lib.sort (a: b: a.rank < b.rank) (
     modeForgot
@@ -715,58 +488,35 @@ let
     ++ weztermForgot
   );
 
-  shiftedGlyph =
-    let
-      plain = [
-        "`"
-        "1"
-        "2"
-        "3"
-        "4"
-        "5"
-        "6"
-        "7"
-        "8"
-        "9"
-        "0"
-        "-"
-        "="
-        "["
-        "]"
-        "\\"
-        ";"
-        "'"
-        ","
-        "."
-        "/"
-      ];
-      shifted = [
-        "~"
-        "!"
-        "@"
-        "#"
-        "$"
-        "%"
-        "^"
-        "&"
-        "*"
-        "("
-        ")"
-        "_"
-        "+"
-        "{"
-        "}"
-        "|"
-        ":"
-        "\""
-        "<"
-        ">"
-        "?"
-      ];
-    in
-    lib.listToAttrs (lib.zipListsWith lib.nameValuePair plain shifted);
+  shiftedGlyph = {
+    "`" = "~";
+    "1" = "!";
+    "2" = "@";
+    "3" = "#";
+    "4" = "$";
+    "5" = "%";
+    "6" = "^";
+    "7" = "&";
+    "8" = "*";
+    "9" = "(";
+    "0" = ")";
+    "-" = "_";
+    "=" = "+";
+    "[" = "{";
+    "]" = "}";
+    "\\" = "|";
+    ";" = ":";
+    "'" = "\"";
+    "," = "<";
+    "." = ">";
+    "/" = "?";
+  };
   stripShift =
-    prefix: lib.concatStringsSep " " (lib.filter (w: w != "Shift") (lib.splitString " " prefix));
+    prefix:
+    prefix
+    |> lib.splitString " "
+    |> lib.filter (w: w != "Shift")
+    |> lib.concatStringsSep " ";
   bindKeys =
     prefix: k:
     if lib.hasInfix "Shift" prefix && shiftedGlyph ? ${k} then
@@ -781,7 +531,7 @@ let
     n: map (r: bind (lib.concatMap (bindKeys layers.${n}.zellij) r.keys) r.actions)
   ) bindRows;
 
-  normalBinds = map (r: bind [ "Super ${r.key}" ] [ r.action normal ]) normalRows;
+  normalBinds = map (r: bind [ "Super ${r.key}" ] [ r.action ]) normalRows;
 
   entryBinds = map (m: {
     shared_except = {
@@ -809,10 +559,14 @@ let
         l = "sheet";
       }
     ];
-  ribbonSuperGroup = map (r: {
-    k = r.ribbon.key or (builtins.head r.keys);
-    l = r.ribbon.label;
-  }) (lib.sort (a: b: a.ribbon.rank < b.ribbon.rank) (builtins.filter (r: r ? ribbon) superRows));
+  ribbonSuperGroup =
+    superRows
+    |> builtins.filter (r: r ? ribbon)
+    |> lib.sort (a: b: a.ribbon.rank < b.ribbon.rank)
+    |> map (r: {
+      k = r.ribbon.key or (builtins.head r.keys);
+      l = r.ribbon.label;
+    });
 in
 {
   _module.args.chords = {

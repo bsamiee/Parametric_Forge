@@ -9,7 +9,7 @@
   ...
 }:
 let
-  statusbar = pkgs.zellij-statusbar.override {
+  statusbar = pkgs.local.zellij-statusbar.override {
     data = pkgs.writeText "statusbar.json" zellijStatusbarData;
   };
   plugDir = "zellij/plugins";
@@ -45,28 +45,37 @@ let
   sessionAttach = pkgs.writeShellApplication {
     name = "zellij-session-attach";
     text = ''
-      started() {
-        local stamp
-        stamp=$(/bin/ps -o lstart= -p "$1") || return 1
-        read -r stamp <<<"$stamp"
-        LC_ALL=C /bin/date -j -f '%a %b %e %T %Y' "$stamp" +%s
+      shopt -s nullglob
+      age() {
+        local t=$1 d=0 h=0 m s
+        [[ $t == *-* ]] && { d=''${t%%-*}; t=''${t#*-}; }
+        s=''${t##*:}; t=''${t%:*}
+        m=''${t##*:}
+        [[ $t == *:* ]] && h=''${t%%:*}
+        REPLY=$((10#$d * 86400 + 10#$h * 3600 + 10#$m * 60 + 10#$s))
       }
-      login="" servers=()
-      while read -r uid pid args; do
+      login=""
+      declare -A servers=()
+      while read -r uid pid etime args; do
         ((uid == UID)) || continue
         case $args in
-          /System/Library/CoreServices/loginwindow.app/*) login=$pid ;;
-          */bin/zellij\ --server\ *) servers+=("$pid") ;;
+          /System/Library/CoreServices/loginwindow.app/*) login=$etime ;;
+          */bin/zellij\ --server\ *) servers[$pid]=$etime ;;
         esac
-      done < <(/bin/ps -axo uid=,pid=,args=)
-      if [[ -n $login ]] && boundary=$(started "$login"); then
-        for pid in "''${servers[@]}"; do
-          if since=$(started "$pid") && ((since < boundary)) && kill -TERM "$pid" 2>/dev/null; then
-            for _ in {1..50}; do
-              kill -0 "$pid" 2>/dev/null || break
-              /bin/sleep 0.1
-            done
-          fi
+      done < <(/bin/ps -axo uid=,pid=,etime=,args=)
+      if [[ -n $login && ''${#servers[@]} -gt 0 ]]; then
+        age "$login"; boundary=$REPLY
+        reaping=()
+        for pid in "''${!servers[@]}"; do
+          age "''${servers[$pid]}"
+          ((REPLY > boundary)) && kill -TERM "$pid" 2>/dev/null && reaping+=("$pid") || :
+        done
+        for _ in {1..50}; do
+          alive=()
+          for pid in "''${reaping[@]}"; do kill -0 "$pid" 2>/dev/null && alive+=("$pid") || :; done
+          reaping=("''${alive[@]}")
+          ((''${#reaping[@]})) || break
+          /bin/sleep 0.1
         done
       fi
       exec ${lib.getExe config.programs.zellij.package} attach --create --force-run-commands "$@"
@@ -81,38 +90,41 @@ let
       pkgs.jq
     ];
     text = ''
+      shopt -s nullglob
       harness=''${1:?usage: zellij-agent-resume claude|codex|agy}
-      input=$(cat)
       [[ $harness == agy ]] && printf '{}\n'
       [[ -n ''${ZELLIJ_PANE_ID-} && -z ''${CLAUDE_JOB_DIR-} ]] || exit 0
-      { read -r event; read -r id; read -r cwd; read -r step; } < <(jq -r '.hook_event_name // .hookEventName, .session_id // .conversationId, .cwd, .invocationNum // 0' <<<"$input")
-      ((step == 0)) || exit 0
-      read -r group foreground < <(/bin/ps -o pgid=,tpgid= -p "$PPID")
-      [[ $group == "$foreground" ]] || exit 0
-      read -ra argv < <(/bin/ps -o args= -p "$PPID")
-      for word in "''${argv[@]:1}"; do
+      mapfile -t meta < <(jq -r '.hook_event_name // .hookEventName, .session_id // .conversationId, .cwd, .invocationNum // 0')
+      event=''${meta[0]-} id=''${meta[1]-} cwd=''${meta[2]-}
+      ((''${meta[3]:-0} == 0)) || exit 0
+      read -ra proc < <(/bin/ps -o pgid=,tpgid=,args= -p "$PPID")
+      [[ ''${proc[0]-} == "''${proc[1]-}" ]] || exit 0
+      for word in "''${proc[@]:3}"; do
         case $harness/$word in
           claude/-p | claude/--print | codex/exec | agy/-p | agy/-p=* | agy/--print | agy/--print=* | agy/--prompt | agy/--prompt=*) exit 0 ;;
         esac
       done
-      case $harness in
-        claude) resume="claude --resume $id" ;;
-        codex) resume="codex resume --no-daemon $id" ;;
-        agy) resume="agy --remote-control --conversation=$id" ;;
-      esac
+      declare -A resumes=(
+        [claude]="claude --resume $id"
+        [codex]="codex resume --no-daemon $id"
+        [agy]="agy --remote-control --conversation=$id"
+      )
+      resume=''${resumes[$harness]:?usage: zellij-agent-resume claude|codex|agy}
       declare_pane() {
-        if [[ $event == SessionEnd ]]; then
-          [[ $(zellij action dump-layout) == *"$resume"* ]] || return 0
-          zellij action set-resurrect-command --clear
-        else
-          zellij action set-resurrect-command --cwd "$cwd" -- ${host.user.shell} -ic "$resume; exec ${host.user.shell}"
-        fi
+        case $event in
+          SessionEnd)
+            [[ ''${ zellij action dump-layout; } == *"$resume"* ]] || return 0
+            zellij action set-resurrect-command --clear
+            ;;
+          *)
+            zellij action set-resurrect-command --cwd "$cwd" -- ${host.user.shell} -ic "$resume; exec ${host.user.shell}"
+            ;;
+        esac
       }
-      if [[ $harness == agy ]]; then
-        declare_pane >/dev/null 2>&1 &
-      else
-        declare_pane
-      fi
+      case $harness in
+        agy) declare_pane >/dev/null 2>&1 & ;;
+        *) declare_pane ;;
+      esac
     '';
   };
 
@@ -120,12 +132,10 @@ let
   claudePane = pkgs.writeShellApplication {
     name = "zellij-claude";
     text = ''
-      ${lib.getExe' config.programs.zellij.package "zellij"} action rename-pane --pane-id "$ZELLIJ_PANE_ID" ""
-      if (($#)); then
-        run="claude $*"
-      else
-        run="claude --bg </dev/null | while read -r word _ id _; do [[ \$word == backgrounded ]] && session=\$id; done; claude attach \$session"
-      fi
+      shopt -s nullglob
+      ${lib.getExe config.programs.zellij.package} action rename-pane --pane-id "$ZELLIJ_PANE_ID" ""
+      run=''${*:+claude $*}
+      : "''${run:=claude --bg </dev/null | while read -r word _ id _; do [[ \$word == backgrounded ]] && session=\$id; done; claude attach \$session}"
       exec ${host.user.shell} -ic "$run; exec ${host.user.shell}"
     '';
   };
@@ -153,135 +163,47 @@ let
     color.g
     color.b
   ];
-  slots = [
-    "base"
-    "background"
-    "emphasis_0"
-    "emphasis_1"
-    "emphasis_2"
-    "emphasis_3"
-  ];
+  std = base: background: {
+    inherit base background;
+    emphasis_0 = "need";
+    emphasis_1 = "run";
+    emphasis_2 = "idle";
+    emphasis_3 = "accent2";
+  };
+  cell = base: background: e0: e1: {
+    inherit base background;
+    emphasis_0 = e0;
+    emphasis_1 = e1;
+    emphasis_2 = "idle";
+    emphasis_3 = "accent2";
+  };
+  exitCode = base: {
+    inherit base;
+    background = "bg";
+    emphasis_0 = "fg";
+    emphasis_1 = "focus";
+    emphasis_2 = "idle";
+    emphasis_3 = "subtle";
+  };
   components = {
-    text_unselected = [
-      "subtle"
-      "bg"
-      "need"
-      "run"
-      "idle"
-      "accent2"
-    ];
-    text_selected = [
-      "fg"
-      "selected"
-      "need"
-      "run"
-      "idle"
-      "accent2"
-    ];
-    ribbon_unselected = [
-      "fg"
-      "surface"
-      "need"
-      "run"
-      "idle"
-      "accent2"
-    ];
-    ribbon_selected = [
-      "inverse"
-      "focus"
-      "need"
-      "run"
-      "idle"
-      "accent2"
-    ];
-    ribbon_hover = [
-      "fg"
-      "selected"
-      "need"
-      "run"
-      "idle"
-      "accent2"
-    ];
-    table_title = [
-      "fg"
-      "bg"
-      "focus"
-      "run"
-      "idle"
-      "accent2"
-    ];
-    table_cell_unselected = [
-      "fg"
-      "bg"
-      "subtle"
-      "focus"
-      "idle"
-      "accent2"
-    ];
-    table_cell_selected = [
-      "fg"
-      "selected"
-      "focus"
-      "run"
-      "idle"
-      "accent2"
-    ];
-    list_unselected = [
-      "fg"
-      "bg"
-      "subtle"
-      "focus"
-      "idle"
-      "accent2"
-    ];
-    list_selected = [
-      "fg"
-      "selected"
-      "focus"
-      "run"
-      "idle"
-      "accent2"
-    ];
-    frame_unselected = [
-      "muted"
-      "bg"
-      "need"
-      "run"
-      "idle"
-      "accent2"
-    ];
-    frame_selected = [
-      "focus"
-      "bg"
-      "need"
-      "run"
-      "idle"
-      "accent2"
-    ];
-    frame_highlight = [
-      "accent2"
-      "bg"
-      "need"
-      "accent2"
-      "idle"
-      "run"
-    ];
-    exit_code_success = [
-      "done"
-      "bg"
-      "fg"
-      "focus"
-      "idle"
-      "subtle"
-    ];
-    exit_code_error = [
-      "fail"
-      "bg"
-      "fg"
-      "focus"
-      "idle"
-      "subtle"
-    ];
+    text_unselected = std "subtle" "bg";
+    text_selected = std "fg" "selected";
+    ribbon_unselected = std "fg" "surface";
+    ribbon_selected = std "inverse" "focus";
+    ribbon_hover = std "fg" "selected";
+    table_title = cell "fg" "bg" "focus" "run";
+    table_cell_unselected = cell "fg" "bg" "subtle" "focus";
+    table_cell_selected = cell "fg" "selected" "focus" "run";
+    list_unselected = cell "fg" "bg" "subtle" "focus";
+    list_selected = cell "fg" "selected" "focus" "run";
+    frame_unselected = std "muted" "bg";
+    frame_selected = std "focus" "bg";
+    frame_highlight = std "accent2" "bg" // {
+      emphasis_1 = "accent2";
+      emphasis_3 = "run";
+    };
+    exit_code_success = exitCode "done";
+    exit_code_error = exitCode "fail";
   };
   players = [
     palette.cyan
@@ -315,16 +237,14 @@ in
     };
     programs.zellij = {
       enable = true;
-      package = pkgs.zellij-current;
+      package = pkgs.local.zellij;
       themes.${theme.name}.themes.${theme.name} =
-        lib.mapAttrs (
-          _: shades:
-          lib.listToAttrs (lib.zipListsWith (slot: role: lib.nameValuePair slot (rgb c.${role})) slots shades)
-        ) components
+        lib.mapAttrs (_: lib.mapAttrs (_: role: rgb c.${role})) components
         // {
-          multiplayer_user_colors = lib.listToAttrs (
-            lib.imap1 (i: color: lib.nameValuePair "player_${toString i}" (rgb color)) players
-          );
+          multiplayer_user_colors =
+            players
+            |> lib.imap1 (i: color: lib.nameValuePair "player_${toString i}" (rgb color))
+            |> lib.listToAttrs;
         };
       layouts.default.layout._children = [
         {
@@ -343,45 +263,47 @@ in
 
     home.activation.zellijPluginGrants = lib.hm.dag.entryAfter [ "writeBoundary" ] (
       let
-        grantBlocks = pkgs.writeText "zellij-plugin-grants.kdl" (
-          lib.concatStrings (
-            lib.mapAttrsToList (_: row: ''
+        grantBlocks =
+          plugins
+          |> lib.mapAttrsToList (
+            _: row: ''
               "${row.file}" {
               ${lib.concatMapStrings (p: "    ${p}\n") row.permissions}}
-            '') plugins
+            ''
           )
-        );
-        pruneAwk = pkgs.writeText "zellij-grant-prune.awk" ''
-          /^"/ { drop = (index($0, q dir) == 1) }
-          !drop { print }
-          /^}/ { drop = 0 }
-        '';
-        grantsAwk = pkgs.writeText "zellij-grant-pairs.awk" ''
-          /^"/ { key = $0; sub(/ *\{ *$/, "", key); print key; next }
-          /^}/ { next }
-          NF { print key "\t" $1 }
-        '';
+          |> lib.concatStrings;
+        wantEntries =
+          plugins
+          |> lib.attrValues
+          |> lib.concatMap (row: [ ''"${row.file}"'' ] ++ map (p: ''"${row.file}"|${p}'') row.permissions)
+          |> lib.concatMapStringsSep "\n" (k: "  [${lib.escapeShellArg k}]=1");
         reconcile = pkgs.writeShellApplication {
           name = "zellij-plugin-grants";
-          runtimeInputs = [
-            pkgs.coreutils
-            pkgs.diffutils
-            pkgs.gawk
-          ];
+          runtimeInputs = [ pkgs.coreutils ];
           text = ''
-            permsFile="${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij/permissions.kdl"
-            desired() {
-              if [[ -f $permsFile ]]; then
-                awk -v dir="${config.xdg.configHome}/${plugDir}/" -v q='"' -f ${pruneAwk} "$permsFile"
-              fi
-              cat ${grantBlocks}
+            shopt -s nullglob
+            permsFile=${lib.escapeShellArg "${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij/permissions.kdl"}
+            dir=${lib.escapeShellArg "${config.xdg.configHome}/${plugDir}/"}
+            declare -A want=(
+            ${wantEntries}
+            )
+            declare -A have=()
+            kept=() managed=0 key=""
+            [[ -f $permsFile ]] && while IFS= read -r line || [[ -n $line ]]; do
+              case $line in
+                "\"$dir"*) managed=1; key=''${line%%\{*}; key=''${key%"''${key##*[![:space:]]}"}; have[$key]=1 ;;
+                \"*) managed=0; kept+=("$line") ;;
+                "}") ((managed)) || kept+=("$line"); managed=0 ;;
+                *) p=''${line//[[:space:]]/}; case $managed:$p in 1:?*) have["$key|$p"]=1 ;; 0:*) kept+=("$line") ;; esac ;;
+              esac
+            done <"$permsFile"
+            match() {
+              ((''${#have[@]} == ''${#want[@]})) || return
+              for k in "''${!want[@]}"; do [[ -n ''${have[$k]+x} ]] || return; done
             }
-            grants() { awk -f ${grantsAwk} | sort -u; }
-            if [[ -f $permsFile ]] && cmp -s <(desired | grants) <(grants <"$permsFile"); then
-              exit 0
-            fi
+            match && exit 0
             mkdir -p "''${permsFile%/*}"
-            desired >"$permsFile.tmp"
+            { ((''${#kept[@]})) && printf '%s\n' "''${kept[@]}"; printf '%s' ${lib.escapeShellArg grantBlocks}; } >"$permsFile.tmp"
             mv "$permsFile.tmp" "$permsFile"
           '';
         };

@@ -166,6 +166,7 @@ let
 
     front_end = "WebGpu";
     max_fps = 120;
+    status_update_interval = 2000;
 
     default_workspace = defaultWorkspace;
     quick_select_patterns = map (r: r.regex) quickSelectRows;
@@ -177,7 +178,7 @@ let
   rows = {
     paths = {
       zsh = host.user.shell;
-      zellij = "${profileBin}/zellij";
+      zellij = lib.getExe config.programs.zellij.package;
       zellij_attach = lib.getExe zellijAttach;
       code = "${applications.vscode.path}/Contents/Resources/app/bin/code";
     };
@@ -185,7 +186,6 @@ let
     commands = commandRows;
     keys = map (r: {
       inherit (r)
-        id
         key
         mods
         action
@@ -227,6 +227,5 @@ in
       "rows.lua" = rowsLua;
       "colors/${theme.name}.toml" = schemeToml;
     };
-    recursive = false;
   };
 }

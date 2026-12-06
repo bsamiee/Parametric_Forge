@@ -190,12 +190,26 @@ local function key_actions(launcher, quick_select)
     }
 end
 
+local function font_chain(weight, style)
+    local list = {}
+    for i, family in ipairs(rows.font.chain) do
+        list[i] = { family = family, weight = weight, style = style }
+    end
+    return wezterm.font_with_fallback(list)
+end
+
 -- --- [COMPOSITION] ---------------------------------------------------------------------
 
 local M = { palette = {} }
 
 function M.apply(config)
     config.font = wezterm.font_with_fallback(rows.font.chain)
+    config.font_rules = {
+        { intensity = "Bold", italic = false, font = font_chain("Bold", "Normal") },
+        { intensity = "Bold", italic = true, font = font_chain("Bold", "Italic") },
+        { intensity = "Half", italic = false, font = font_chain("Light", "Normal") },
+        { intensity = "Half", italic = true, font = font_chain("Light", "Italic") },
+    }
     config.font_size = rows.font.size
     config.line_height = rows.font.line_height
     config.window_frame = { font = config.font }

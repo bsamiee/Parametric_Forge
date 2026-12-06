@@ -33,48 +33,16 @@ let
       "GeistMono-Italic"
     ]
   );
-  statusAlphabet = [
-    [
-      "running"
-      "ea71"
-      "[>]"
-    ]
-    [
-      "idle"
-      "eabc"
-      "[ ]"
-    ]
-    [
-      "attention"
-      "eb32"
-      "[?]"
-    ]
-    [
-      "failure"
-      "ea87"
-      "[X]"
-    ]
-    [
-      "ok"
-      "eab2"
-      "[OK]"
-    ]
-    [
-      "bell"
-      "eaa2"
-      "[B]"
-    ]
-    [
-      "warning"
-      "ea6c"
-      "[!]"
-    ]
-    [
-      "sync"
-      "ea77"
-      "[~]"
-    ]
-  ];
+  statusAlphabet = {
+    running = {
+      codepoint = "ea71";
+      ascii = "[>]";
+    };
+    failure = {
+      codepoint = "ea87";
+      ascii = "[X]";
+    };
+  };
   catalog = {
     "Geist Mono" = {
       package = geist;
@@ -82,12 +50,12 @@ let
     };
     Geist.package = geist;
     "Symbols Nerd Font Mono" = {
-      package = selectPaths pkgs.nerd-fonts-symbols-only-current [
+      package = selectPaths pkgs.local.nerd-fonts-symbols-only [
         "share/fonts/truetype/NerdFonts/Symbols/SymbolsNerdFontMono-Regular.ttf"
       ];
       inherit statusAlphabet;
     };
-    "Scheherazade New".package = pkgs.scheherazade-new-current;
+    "Scheherazade New".package = pkgs.local.scheherazade-new;
     "Noto Naskh Arabic".package = notoArabic;
     "Noto Sans Arabic".package = notoArabic;
   };
@@ -97,11 +65,15 @@ let
     mono = "Geist Mono";
     sans = "Geist";
     symbols = "Symbols Nerd Font Mono";
-    scripts = [
-      "Scheherazade New"
-      "Noto Naskh Arabic"
-      "Noto Sans Arabic"
-    ];
+    scripts = {
+      naskh = [
+        "Scheherazade New"
+        "Noto Naskh Arabic"
+      ];
+      sans = [
+        "Noto Sans Arabic"
+      ];
+    };
     emoji = "Apple Color Emoji";
     # macOS fonts close arrow, math, technical, shape, braille, and dingbat blocks earlier families lack, and SF Pro closes SF Symbols private-use code points CoreText fallback skips.
     gaps = [
@@ -115,13 +87,21 @@ let
     roles.mono
     roles.symbols
   ]
-  ++ roles.scripts
+  ++ roles.scripts.naskh
   ++ [ roles.emoji ]
   ++ roles.gaps;
 
-  mkSurface = family: size: leading: { inherit family size leading; };
-  surfaces.quicklook = mkSurface "mono" 15.0 1.5;
-  surfaces.terminal = mkSurface "mono" 13.0 catalog.${roles.mono}.lineHeight;
+  surfaces = {
+    quicklook = {
+      family = "mono";
+      size = 15.0;
+    };
+    terminal = {
+      family = "mono";
+      size = 13.0;
+      leading = catalog.${roles.mono}.lineHeight;
+    };
+  };
 in
 {
   config = {
@@ -142,14 +122,15 @@ in
       };
     };
 
-    home.packages = lib.unique (lib.mapAttrsToList (_: row: row.package) catalog);
+    home.packages = catalog |> lib.mapAttrsToList (_: row: row.package) |> lib.unique;
 
     # --- [FONTCONFIG]
     fonts.fontconfig = {
       enable = true;
       defaultFonts = {
         monospace = chains.mono;
-        sansSerif = [ roles.sans ] ++ roles.scripts;
+        sansSerif = [ roles.sans ] ++ roles.scripts.sans;
+        serif = roles.scripts.naskh;
         emoji = [ roles.emoji ];
       };
     };

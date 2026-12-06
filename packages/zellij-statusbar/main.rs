@@ -592,10 +592,20 @@ impl Bar {
             if line.width() > 0 {
                 line.gap(2);
             }
-            let name = shorten(
-                &client.session.to_uppercase(),
-                if short { 3 } else { SESSION_COLS },
-            );
+            let shortened;
+            let name = if client.mode == InputMode::RenameSession {
+                if client.session.is_empty() {
+                    "_"
+                } else {
+                    client.session.as_str()
+                }
+            } else {
+                shortened = shorten(
+                    &client.session.to_uppercase(),
+                    if short { 3 } else { SESSION_COLS },
+                );
+                shortened.as_str()
+            };
             line.push(ink(p.session), '▐').hit(Hit::Session, |line| {
                 line.push(
                     underline_if(bold(on(ink(p.inverse), p.session)), hovered(Hit::Session)),

@@ -49,16 +49,16 @@ end
 local function sweep(window, session, found, seen, target)
     local now, newest = {}, nil
     for id, ask in pairs(found) do
-        local a, d = ask.attention, ask.attention.detail
+        local a, d = ask.attention, ask.attention.detail or {}
         if seen[id] or not a.seen then
             now[id] = true
         end
         if not seen[id] and not a.seen then
             local kind = rows.asks.kinds[d.kind] or (d.body and d.title) or rows.asks.sources[a.source] or rows.asks.other
-            local place = string.format("%s · tab %d", session, ask.pane.tab_position + 1)
+            local place = string.format("%s · tab %d", session, (ask.pane.tab_position or 0) + 1)
             local text = d.body or (a.text ~= "" and a.text)
-            window:toast_notification(string.format("%s · %s", kind, ask.pane.title), text and string.format("%s · %s", place, text) or place)
-            if not newest or a.since_ms > found[newest].attention.since_ms then
+            window:toast_notification(string.format("%s · %s", kind, ask.pane.title or ""), text and string.format("%s · %s", place, text) or place)
+            if not newest or (a.since_ms or 0) > (found[newest].attention.since_ms or 0) then
                 newest = id
             end
         end
