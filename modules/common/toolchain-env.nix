@@ -76,6 +76,11 @@
           NO_UPDATE_NOTIFIER = "1";
           POWERSHELL_UPDATECHECK = "Off";
           CODERABBIT_CLI_DISABLE_AUTO_UPDATE = "true";
+          CR_CLI_LOG_FILE = "${xdg.stateHome}/coderabbit/cli.log";
+          RIVE_ANALYTICS = "0";
+          REGCTL_CONFIG = "${xdg.configHome}/regctl/config.json";
+          NOTEBOOKLM_HOME = "${xdg.dataHome}/notebooklm";
+          COPILOT_HOME = "${xdg.dataHome}/copilot";
           PDFM_MCP_TELEMETRY_DISABLED = "true";
           TLRC_CONFIG = "${xdg.configHome}/tlrc/config.toml";
           RCLONE_ASK_PASSWORD = "false";
@@ -118,6 +123,7 @@
 
           # --- [TOOLCHAINS]
           CARGO_INSTALL_ROOT = localRoot;
+          MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
 
           # --- [DIAGNOSTICS]
           RUST_BACKTRACE = "1";

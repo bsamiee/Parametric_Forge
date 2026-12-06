@@ -16,6 +16,11 @@
     withWebkit = false;
   };
   headlessShellRevision = pkgs.playwright-driver.browsersJSON."chromium-headless-shell".revision;
+  launch.hyperframes.env = {
+    HYPERFRAMES_CONFIG_DIR = "${config.xdg.configHome}/hyperframes";
+    HYPERFRAMES_CACHE_DIR = "${config.xdg.cacheHome}/hyperframes";
+  };
+  launch.mcp-remote.env.MCP_REMOTE_CONFIG_DIR = "${config.xdg.stateHome}/mcp-auth";
   launch."@mermaid-js/mermaid-cli" = {
     env.PUPPETEER_EXECUTABLE_PATH = "${headlessShell}/chromium_headless_shell-${headlessShellRevision}/chrome-headless-shell-mac-arm64/chrome-headless-shell";
     args = [
