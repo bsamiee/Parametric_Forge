@@ -124,6 +124,7 @@ in
         activate_aggressive = true;
         trusted_config_paths = [ "/" ];
         shims.fallback_to_installed = true;
+        packslip.compinit = false;
         disable_hints = [ "*" ];
         disable_update_warning = true;
         use_versions_host_track = false;
