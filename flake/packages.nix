@@ -28,6 +28,7 @@ in
           pkgs.gh
           pkgs.git
           pkgs.jq
+          pkgs.local.oxfmt
           pkgs.nix-update
           pkgs.nvfetcher
         ];
@@ -67,7 +68,11 @@ in
 
           if ((run_nvfetcher)); then
             printf '==> nvfetcher\n'
-            nvfetcher --keep-old -c .config/nvfetcher.toml -o overlays || failed+=(nvfetcher)
+            {
+              nvfetcher --keep-old -c .config/nvfetcher.toml -o overlays &&
+                rm -f overlays/generated.nix &&
+                oxfmt overlays/generated.json
+            } || failed+=(nvfetcher)
           fi
 
           ((''${#failed[@]} == 0)) || {

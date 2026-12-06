@@ -3,10 +3,6 @@ _: {
     { pkgs, ... }:
     {
       treefmt = {
-        settings.excludes = [
-          "overlays/generated.nix"
-          "overlays/generated.json"
-        ];
         programs = {
           nixfmt.enable = true;
           deadnix.enable = true;

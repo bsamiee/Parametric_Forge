@@ -1,26 +1,26 @@
 _final: prev:
 let
   manifest = import ./manifest.nix;
-  generatedSources = import ./generated.nix {
-    inherit (prev)
-      fetchurl
-      fetchgit
-      fetchFromGitHub
-      dockerTools
-      ;
-  };
+  generatedPins = builtins.fromJSON (builtins.readFile ./generated.json);
   inherit (prev) lib;
   system = prev.stdenv.hostPlatform.system;
 
   srcOf =
     a:
-    if (a.fetch or "url") == "zip" then
+    let
+      src = generatedPins.${a.pin}.src;
+    in
+    if (a.fetch or (if src.type == "tarball" then "zip" else "url")) == "zip" then
       prev.fetchzip {
-        inherit (a) url hash;
+        url = a.url or src.url;
+        hash = a.hash or src.sha256;
         stripRoot = a.stripRoot or true;
       }
     else
-      generatedSources.${a.pin}.src;
+      prev.fetchurl {
+        url = a.url or src.url;
+        hash = a.hash or src.sha256;
+      };
 
   linkTree = src: dst: "lndir -silent ${src} ${dst}";
 
