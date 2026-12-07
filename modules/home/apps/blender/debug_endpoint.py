@@ -1,91 +1,65 @@
-"""Registers Blender debugpy and faulthandler signal hooks."""
+"""Startup module opening a debugpy endpoint on SIGUSR2 or a `BLENDER_DEBUGPY_PORT` launch, with stack dumps on SIGUSR1 and fatal signals."""
 
 import atexit
 import faulthandler
-import importlib
-import json
 import os
 from pathlib import Path
 import signal
 import sys
 import tempfile
-from typing import Protocol
+import threading
 
-import bpy  # ty: ignore[import-not-found]
+sys.path.insert(0, str(Path(__file__).parents[1] / "modules"))
+
+import debugpy  # ty: ignore[import-not-found]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-FOLDER = Path(tempfile.gettempdir()) / "blender-debug"
-RECORD = FOLDER / f"{os.getpid()}.json"
-STACKS = FOLDER / f"{os.getpid()}.stacks"
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
-class _Debugpy(Protocol):
-    """Minimal debugpy interface returned by listen."""
-
-    def wait_for_client(self) -> object:
-        """Blocks until a debugger client attaches."""
-        ...
-
+RECORD = Path(tempfile.gettempdir(), "blender-debug", str(os.getpid()))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def record(**fields: object) -> None:
-    """Writes process metadata and optional debugger fields to the session record."""
-    RECORD.write_text(
-        json.dumps({"pid": os.getpid(), "argv": sys.argv, "background": bpy.app.background, **fields}),
-        encoding="utf-8",
-    )
-
-
-def listen(port: int = 0) -> _Debugpy:
-    """Starts a local debugpy listener with a compiled pydevd tracer."""
-    sys.path[:0] = [path for path in bpy.utils.script_paths(subdir="modules") if path not in sys.path]
-    import debugpy  # ty: ignore[import-not-found]
-
-    importlib.import_module("debugpy._vendored.force_pydevd")
-    pydevd_sys_monitoring = importlib.import_module("_pydevd_sys_monitoring.pydevd_sys_monitoring")
-    if not pydevd_sys_monitoring.start_monitoring.__module__.endswith("_cython"):
-        raise ImportError(f"debugpy {debugpy.__version__} holds no compiled tracer for Python {sys.version_info.major}.{sys.version_info.minor}")
+def listen(port: int, /) -> None:
+    """Opens the endpoint on a loopback port under pydevd's compiled tracer and records the bound port."""
+    os.environ.setdefault("PYDEVD_USE_CYTHON", "YES")
     debugpy.configure(subProcess=False)
-    record(port=debugpy.listen(("127.0.0.1", port))[1])
-    return debugpy
+    RECORD.with_suffix(".port").write_text(str(debugpy.listen(port)[1]), encoding="utf-8")
 
 
-def _ignore_usr2(*_args: object) -> None:
-    pass
-
-
-def signalled(*_args: object) -> None:
-    """Starts debugpy on the first SIGUSR2 signal."""
-    if signal.signal(signal.SIGUSR2, _ignore_usr2) is signalled:
-        listen()
+def watch(reader: int, /) -> None:
+    """Opens the endpoint at the first SIGUSR2 dump, as an idle event loop runs no Python signal handler."""
+    os.read(reader, 1)
+    listen(0)
 
 
 def release() -> None:
-    """Removes the per-process debug record and stack log on exit."""
-    for path in (RECORD, STACKS):
-        path.unlink(missing_ok=True)
+    """Removes the files of a process that exits normally."""
+    for path in RECORD.parent.glob(f"{RECORD.name}.*"):
+        path.unlink()
 
 
-# --- [ENTRY] ----------------------------------------------------------------------------
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 def register() -> None:
-    """Installs Blender crash-stack and on-demand debugpy handlers."""
-    port = os.environ.pop("BLENDER_DEBUGPY_PORT", None)
-    FOLDER.mkdir(parents=True, exist_ok=True)
-    if signal.getsignal(signal.SIGUSR2) is signal.SIG_DFL:
-        stacks = STACKS.open("w", encoding="utf-8")
-        faulthandler.register(signal.SIGUSR1, file=stacks, all_threads=True, chain=False)
-        if not bpy.app.background:
-            faulthandler.enable(file=stacks, all_threads=True)
-        signal.signal(signal.SIGUSR2, _ignore_usr2 if port else signalled)
-        atexit.register(release)
-        record()
+    """Arms the dumps and the SIGUSR2 endpoint, then holds a `BLENDER_DEBUGPY_PORT` launch until a client attaches."""
+    RECORD.parent.mkdir(parents=True, exist_ok=True)
+    arming = RECORD.with_suffix(".arming")
+    stacks = arming.open("wb")
+    port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")
+    atexit.register(release)
+    faulthandler.enable(stacks)
+    if hasattr(faulthandler, "register") and hasattr(signal, "SIGUSR1") and hasattr(signal, "SIGUSR2"):
+        faulthandler.register(signal.SIGUSR1, stacks)
+        if port:
+            signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+        else:
+            reader, writer = os.pipe()
+            os.set_blocking(writer, False)
+            faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
+            threading.Thread(target=watch, args=(reader,), daemon=True).start()
+    arming.replace(RECORD.with_suffix(".stacks"))
     if port:
-        listen(int(port)).wait_for_client()
+        listen(int(port))
+        debugpy.wait_for_client()
