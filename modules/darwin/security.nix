@@ -1,12 +1,13 @@
 { config, ... }:
 let
-  inherit (config.local) org;
+  inherit (config.local) org tailnet;
 in
 {
   flake.modules.darwin.base =
     { config, lib, ... }:
     let
-      apps = config.home-manager.users.${config.local.user.username}.local.applications;
+      inherit (config.local) user;
+      apps = config.home-manager.users.${user.username}.local.applications;
       aeDir = dirOf apps.afterEffects.path;
     in
     {
@@ -43,6 +44,18 @@ in
               }
             ];
           };
+
+      # --- [REMOTE_LOGIN] ---------------------------------------------------------------
+      services.openssh.extraConfig = ''
+        AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") tailnet.cidrs}
+        PerSourcePenaltyExemptList ${lib.concatStringsSep "," tailnet.cidrs}
+      '';
+
+      # --- [SUDO] -----------------------------------------------------------------------
+      security.sudo.extraConfig = ''
+        Defaults always_set_home
+        ${user.username} ALL=(ALL) NOPASSWD: ALL
+      '';
 
       # --- [FIREWALL] -------------------------------------------------------------------
       networking.applicationFirewall.enable = false;

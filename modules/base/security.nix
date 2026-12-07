@@ -1,12 +1,8 @@
-{ config, ... }:
-let
-  inherit (config.local) tailnet;
-in
 {
   flake.modules.generic.base =
     { config, lib, ... }:
     let
-      inherit (config.local) host user;
+      inherit (config.local) host;
     in
     {
       # --- [KNOWN_HOSTS] ----------------------------------------------------------------
@@ -18,20 +14,12 @@ in
         enable = true;
         extraConfig = ''
           AcceptEnv NIX_CONFIG
-        ''
-        + lib.optionalString host.isDarwin ''
-          AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") tailnet.cidrs}
-          PerSourcePenaltyExemptList ${lib.concatStringsSep "," tailnet.cidrs}
         '';
       };
 
       # --- [SUDO] -----------------------------------------------------------------------
       security.sudo.extraConfig = ''
         Defaults env_keep += "NIX_CONFIG"
-      ''
-      + lib.optionalString host.isDarwin ''
-        Defaults always_set_home
-        ${user.username} ALL=(ALL) NOPASSWD: ALL
       '';
     };
 }
