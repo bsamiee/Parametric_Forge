@@ -29,7 +29,7 @@ in
       ];
       toolRows = lib.filterAttrs (
         name: _: host.isDarwin || lib.elem name headlessTools
-      ) manifest.extensions.uv-tools.rows;
+      ) manifest.extensions.uv-tools;
       requirement =
         package: row:
         let

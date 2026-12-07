@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  pin = config.local.manifest.extensions.unreal-modules.rows.debugpy;
+  pin = config.local.manifest.pins.unreal-debugpy;
 in
 {
   flake.modules.homeManager.media =

@@ -19,7 +19,7 @@ in
         let
           command = builtins.head row.commands;
           libexec = "$out/libexec/${command}";
-          nupkg = pkgs.fetchurl { inherit (row.asset) url hash; };
+          nupkg = pkgs.fetchurl { inherit (row) url hash; };
         in
         pkgs.runCommandLocal
           "${package |> builtins.replaceStrings [ "." ] [ "-" ] |> lib.toLower}-${row.version}"
@@ -43,7 +43,7 @@ in
     in
     {
       # --- [PACKAGES] -------------------------------------------------------------------
-      home.packages = lib.mapAttrsToList mkDotnetTool manifest.extensions.dotnet-tools.rows ++ [
+      home.packages = lib.mapAttrsToList mkDotnetTool manifest.extensions.dotnet-tools ++ [
         dotnetSdk
       ];
     };

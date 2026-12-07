@@ -295,7 +295,7 @@ in
           testExtensionCliUniqueness = expectEmpty (
             manifest.extensions
             |> lib.attrValues
-            |> lib.concatMap (g: lib.attrValues g.rows)
+            |> lib.concatMap lib.attrValues
             |> lib.concatMap (r: (r.commands or [ ]) ++ lib.attrNames (r.launchers or { }))
             |> duplicates
           );

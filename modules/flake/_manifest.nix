@@ -717,10 +717,6 @@ let
   };
 
   # --- [ROWS] ---------------------------------------------------------------------------
-  pinned = pin: {
-    inherit (pins.${pin}) version;
-    asset = { inherit (pins.${pin}) url hash; };
-  };
   pinOf = name: def: def.pin or name;
 in
 {
@@ -786,23 +782,7 @@ in
   ) packageDefs;
 
   extensions = {
-    zellij-plugins.rows.zellij_forgot = {
-      inherit (pins.zellij-forgot) url hash;
-      permissions = [
-        "ReadApplicationState"
-        "ChangeApplicationState"
-      ];
-    };
-    blender-modules.rows.debugpy = pins.debugpy;
-    unreal-modules.rows.debugpy = pins.unreal-debugpy;
-    duckdb-extensions.rows = lib.mapAttrs (name: assets: {
-      inherit assets;
-      load = lib.elem name [
-        "spatial"
-        "excel"
-      ];
-    }) pins.duckdb.extensions;
-    npm-tools.rows = lib.mapAttrs (
+    npm-tools = lib.mapAttrs (
       name: def:
       removeAttrs def [
         "pin"
@@ -811,12 +791,10 @@ in
       // {
         commands = def.commands or [ name ];
       }
-      // pinned (pinOf name def)
+      // pins.${pinOf name def}
     ) npmToolDefs;
-    dotnet-tools.rows = lib.mapAttrs (
-      _: def: removeAttrs def [ "pin" ] // pinned def.pin
-    ) dotnetToolDefs;
-    uv-tools.rows = lib.mapAttrs (
+    dotnet-tools = lib.mapAttrs (_: def: removeAttrs def [ "pin" ] // pins.${def.pin}) dotnetToolDefs;
+    uv-tools = lib.mapAttrs (
       name: def:
       removeAttrs def [
         "pin"

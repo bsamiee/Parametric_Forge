@@ -46,7 +46,7 @@ in
       ];
       toolRows = lib.filterAttrs (
         name: _: host.isDarwin || lib.elem name headlessTools
-      ) manifest.extensions.npm-tools.rows;
+      ) manifest.extensions.npm-tools;
 
       # --- [LAUNCH] ---------------------------------------------------------------------
       launch = {
@@ -73,7 +73,7 @@ in
         inherit (row) commands;
         label = "${package}@${row.version}";
         prefix = "${generation}/${builtins.replaceStrings [ "/" ] [ "+" ] package}@${row.version}";
-        tarball = pkgs.fetchurl { inherit (row.asset) url hash; };
+        tarball = pkgs.fetchurl { inherit (row) url hash; };
         env = row.env or { } // launch.${package}.env or { };
         args = launch.${package}.args or [ ];
       }) toolRows;

@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  pin = config.local.manifest.extensions.blender-modules.rows.debugpy;
+  pin = config.local.manifest.pins.debugpy;
 in
 {
   flake.modules.homeManager.media =
