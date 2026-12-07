@@ -1,7 +1,4 @@
 { config, ... }:
-let
-  inherit (config.local.lib) angrrPolicy;
-in
 {
   flake.modules.nixos.base = {
     # --- [DAEMON] -----------------------------------------------------------------------
@@ -15,24 +12,21 @@ in
       use-cgroups = true;
       auto-optimise-store = true;
     };
+    # Upstream nix-daemon.service ships an empty Delegate=, which use-cgroups needs set.
+    systemd.services.nix-daemon.serviceConfig.Delegate = true;
 
     # --- [GARBAGE_COLLECTION] -----------------------------------------------------------
     services.angrr = {
       enable = true;
-      settings = angrrPolicy;
+      settings = config.local.lib.angrrPolicy;
     };
     programs.nh.clean = {
       enable = true;
       dates = "03:15";
     };
-
-    systemd.services = {
-      # Upstream nix-daemon.service ships an empty Delegate=, which use-cgroups needs set.
-      nix-daemon.serviceConfig.Delegate = true;
-      angrr = {
-        wantedBy = [ "nh-clean.service" ];
-        before = [ "nh-clean.service" ];
-      };
+    systemd.services.angrr = {
+      wantedBy = [ "nh-clean.service" ];
+      before = [ "nh-clean.service" ];
     };
   };
 }

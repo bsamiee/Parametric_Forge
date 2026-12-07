@@ -3,7 +3,6 @@
     # --- [MEMORY_AND_LOGS] --------------------------------------------------------------
     services = {
       earlyoom.enable = true;
-      envfs.enable = true;
       journald.settings.Journal = {
         SystemMaxUse = "500M";
         RuntimeMaxUse = "100M";
@@ -11,16 +10,19 @@
       };
     };
     zramSwap.enable = true;
-    documentation.nixos.enable = false;
 
-    # --- [COMPAT_AND_SHELL] -------------------------------------------------------------
-    programs = {
-      nix-ld.enable = true;
-      zsh = {
-        enable = true;
-        enableLsColors = false;
-      };
+    # --- [FHS_COMPAT] -------------------------------------------------------------------
+    services.envfs.enable = true;
+    programs.nix-ld.enable = true;
+
+    # --- [SHELL] ------------------------------------------------------------------------
+    programs.zsh = {
+      enable = true;
+      enableLsColors = false;
     };
     environment.localBinInPath = true;
+
+    # --- [DOCUMENTATION] ----------------------------------------------------------------
+    documentation.nixos.enable = false;
   };
 }
