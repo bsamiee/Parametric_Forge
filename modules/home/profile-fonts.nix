@@ -184,7 +184,7 @@
         };
       };
 
-      config = {
+      config = lib.mkIf config.local.host.hasGui {
         home.packages = catalog |> lib.mapAttrsToList (_: row: row.package) |> lib.unique;
 
         # --- [FONTCONFIG]

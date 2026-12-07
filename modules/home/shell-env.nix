@@ -152,6 +152,7 @@
               exit 0
             fi
             if [[ -f "$cache_dir/env.sh" && -e "$cache_dir/profile" ]]; then
+              touch -h -- "$cache_dir/profile" "$cache_dir"/profile-*-link 2>/dev/null || true
               printf '%s\n' "$cache_dir/env.sh"
               exit 0
             fi
@@ -192,7 +193,7 @@
         zmodload -F zsh/stat b:zstat
         __nds_unload() {
           [[ -n ''${__NIX_DEVSHELL_UNDO-} ]] && eval "$__NIX_DEVSHELL_UNDO"
-          unset __NIX_DEVSHELL_DIR __NIX_DEVSHELL_STAMP __NIX_DEVSHELL_UNDO
+          unset __NIX_DEVSHELL_DIR __NIX_DEVSHELL_STAMP __NIX_DEVSHELL_UNDO __NIX_DEVSHELL_ENV_FILE
         }
         __nds_path() {
           __NIX_DEVSHELL_UNDO+="PATH=''${(q)PATH};"
@@ -238,7 +239,7 @@
           if [[ -n $env_file && -f $env_file ]]; then
             source "$env_file"
           fi
-          export __NIX_DEVSHELL_DIR=$found __NIX_DEVSHELL_STAMP=$stamp __NIX_DEVSHELL_UNDO
+          export __NIX_DEVSHELL_DIR=$found __NIX_DEVSHELL_STAMP=$stamp __NIX_DEVSHELL_UNDO __NIX_DEVSHELL_ENV_FILE=$env_file
         }
         EOF
       '';
@@ -311,7 +312,7 @@
         fi
         __nds_unload() {
           [[ -n ''${__NIX_DEVSHELL_UNDO-} ]] && eval "$__NIX_DEVSHELL_UNDO"
-          unset __NIX_DEVSHELL_DIR __NIX_DEVSHELL_STAMP __NIX_DEVSHELL_UNDO
+          unset __NIX_DEVSHELL_DIR __NIX_DEVSHELL_STAMP __NIX_DEVSHELL_UNDO __NIX_DEVSHELL_ENV_FILE
         }
         __nds_path() {
           local _q
@@ -341,12 +342,13 @@
         [[ $_c_flake == ${lib.escapeShellArg host.flakeRoot} ]] && _c_flake=""
         if [[ -z $_c_flake ]]; then
           [[ -n ''${__NIX_DEVSHELL_DIR-} ]] && __nds_unload
-        elif [[ ''${__NIX_DEVSHELL_DIR-} != "$_c_flake" ]]; then
+        elif [[ ''${__NIX_DEVSHELL_DIR-} != "$_c_flake" ]] \
+          || [[ -n ''${__NIX_DEVSHELL_ENV_FILE-} && ( "$_c_flake/flake.nix" -nt "$__NIX_DEVSHELL_ENV_FILE" || "$_c_flake/flake.lock" -nt "$__NIX_DEVSHELL_ENV_FILE" ) ]]; then
           [[ -n ''${__NIX_DEVSHELL_DIR-} ]] && __nds_unload
           _c_env=$(${nixDevshellEnvBin} "$_c_flake")
           __NIX_DEVSHELL_UNDO=""
           if [[ -n $_c_env && -f $_c_env ]]; then source "$_c_env"; fi
-          export __NIX_DEVSHELL_DIR="$_c_flake" __NIX_DEVSHELL_UNDO
+          export __NIX_DEVSHELL_DIR="$_c_flake" __NIX_DEVSHELL_UNDO __NIX_DEVSHELL_ENV_FILE="$_c_env"
         fi
         if [[ -z ''${__MISE_SESSION:-} && -n $_c_mise ]]; then eval "$(${miseBin} hook-env -s bash)"; fi
         unset _c_op _c_dir _c_flake _c_mise _c_f _c_env
