@@ -24,7 +24,8 @@ in
       power.text = lib.mkMerge [
         (lib.mkBefore ''
           _power_stamp=/var/db/nix-darwin-power.stamp
-          _power_sig="${powerSpecHash}:''${ { /usr/bin/stat -f '%N:%m:%i' /Library/Preferences/com.apple.PowerManagement*.plist 2>/dev/null || true; } | /usr/bin/shasum -a 256; }"
+          _power_stat=''${ /usr/bin/stat -f '%N:%m:%i' /Library/Preferences/com.apple.PowerManagement*.plist 2>/dev/null || true; }
+          _power_sig="${powerSpecHash}:''${_power_stat//$'\n'/|}"
           _power_prev=""
           if [[ -f $_power_stamp ]]; then
             IFS= read -r _power_prev <"$_power_stamp" || true
@@ -32,7 +33,8 @@ in
           if [[ $_power_prev != "$_power_sig" ]]; then
         '')
         (lib.mkOrder 2000 ''
-            printf '%s\n' "${powerSpecHash}:''${ { /usr/bin/stat -f '%N:%m:%i' /Library/Preferences/com.apple.PowerManagement*.plist 2>/dev/null || true; } | /usr/bin/shasum -a 256; }" >"$_power_stamp"
+            _power_stat=''${ /usr/bin/stat -f '%N:%m:%i' /Library/Preferences/com.apple.PowerManagement*.plist 2>/dev/null || true; }
+            printf '%s\n' "${powerSpecHash}:''${_power_stat//$'\n'/|}" >"$_power_stamp"
           fi
         '')
       ];

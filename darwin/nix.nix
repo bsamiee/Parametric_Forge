@@ -90,11 +90,15 @@ let
           /usr/bin/find /nix/var/nix/temproots -type f -mtime +10 -delete
         fi
         if [[ -d /nix/var/nix/gcroots/auto ]]; then
+          stale=()
           for link in /nix/var/nix/gcroots/auto/*; do
             if [[ -L $link && ! -e $link ]]; then
-              rm -f "$link"
+              stale+=("$link")
             fi
           done
+          if (( ''${#stale[@]} )); then
+            rm -f -- "''${stale[@]}"
+          fi
         fi
       fi
       TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T [nix-maintenance] done\n' -1
@@ -195,10 +199,12 @@ in
         if [[ -f $_checks_stamp ]]; then
           IFS= read -r _checks_prev <"$_checks_stamp" || true
         fi
-        if [[ ''${checkActivation:-0} -eq 1 || $_checks_prev != "$_checks_sig" ]] || (shopt -s nullglob; _g=('/Applications/Nix Apps'/*.app); (( ''${#_g[@]} > 0 ))); then
+        _checks_apps=('/Applications/Nix Apps'/*.app)
+        if [[ ''${checkActivation:-0} -eq 1 || $_checks_prev != "$_checks_sig" || -e ''${_checks_apps[0]:-} || -L ''${_checks_apps[0]:-} ]]; then
       '')
       (lib.mkOrder 1600 ''
-          if [[ ''${checkActivation:-0} -ne 1 ]] && (shopt -s nullglob; _g=('/Applications/Nix Apps'/*.app); (( ''${#_g[@]} == 0 ))); then
+          _checks_apps=('/Applications/Nix Apps'/*.app)
+          if [[ ''${checkActivation:-0} -ne 1 && ! -e ''${_checks_apps[0]:-} && ! -L ''${_checks_apps[0]:-} ]]; then
             printf '%s\n' "$_checks_sig" >"$_checks_stamp"
           fi
         fi
@@ -235,7 +241,8 @@ in
           _apps_stamp=/var/db/nix-darwin-applications.stamp
           _apps_dir='/Applications/Nix Apps'
           _apps_sig=""
-          if [[ -d $_apps_dir && ! -L $_apps_dir ]] && (shopt -s nullglob; _g=("$_apps_dir"/*); (( ''${#_g[@]} == 0 ))); then
+          _apps_entries=("$_apps_dir"/*)
+          if [[ -d $_apps_dir && ! -L $_apps_dir && ! -e ''${_apps_entries[0]:-} && ! -L ''${_apps_entries[0]:-} ]]; then
             _apps_sig="${config.system.build.applications}:''${ /usr/bin/stat -f '%m:%i' "$_apps_dir" 2>/dev/null || true; }"
           fi
           _apps_prev=""
@@ -245,7 +252,8 @@ in
           if [[ -z $_apps_sig || $_apps_prev != "$_apps_sig" ]]; then
         '')
         (lib.mkOrder 2000 ''
-            if [[ -d $_apps_dir && ! -L $_apps_dir ]] && (shopt -s nullglob; _g=("$_apps_dir"/*); (( ''${#_g[@]} == 0 ))); then
+            _apps_entries=("$_apps_dir"/*)
+            if [[ -d $_apps_dir && ! -L $_apps_dir && ! -e ''${_apps_entries[0]:-} && ! -L ''${_apps_entries[0]:-} ]]; then
               printf '%s\n' "${config.system.build.applications}:''${ /usr/bin/stat -f '%m:%i' "$_apps_dir" 2>/dev/null || true; }" >"$_apps_stamp"
             else
               rm -f "$_apps_stamp"
@@ -260,8 +268,10 @@ in
           mv /etc/nix/nix.custom.conf{,.before-nix-darwin}
         fi
         reload=0
-        if ! /usr/bin/cmp -s /etc/nix/nix.conf /run/current-system/etc/nix/nix.conf \
+        if { [[ ! /etc/nix/nix.conf -ef /run/current-system/etc/nix/nix.conf ]] \
+            && ! /usr/bin/cmp -s /etc/nix/nix.conf /run/current-system/etc/nix/nix.conf; } \
           || { [[ -e /etc/nix/machines || -e /run/current-system/etc/nix/machines ]] \
+            && [[ ! /etc/nix/machines -ef /run/current-system/etc/nix/machines ]] \
             && ! /usr/bin/cmp -s /etc/nix/machines /run/current-system/etc/nix/machines; } \
           || ! /usr/bin/cmp -s /Library/LaunchDaemons/org.nixos.nix-daemon.plist /run/current-system/Library/LaunchDaemons/org.nixos.nix-daemon.plist; then
           reload=1

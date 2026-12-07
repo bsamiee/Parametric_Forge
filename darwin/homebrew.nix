@@ -7,6 +7,7 @@
 let
   cfg = config.homebrew;
   brewfile = "homebrew/Brewfile";
+  brewfileHash = builtins.hashString "sha256" cfg.brewfile;
   user = config.system.primaryUser;
   tap = "local/casks";
   tapEtc = "homebrew/tap";
@@ -77,17 +78,14 @@ in
         ${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}
         ${lib.escapeShellArg "${config.local.env.sharedEnv.XDG_CONFIG_HOME}/homebrew/trust.json"}
       )
-      local _tap
+      local _tap _stat
       for _tap in ${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*; do
         if [[ -e $_tap || -L $_tap ]]; then
           _paths+=("$_tap")
         fi
       done
-      {
-        readlink -f /etc/${brewfile} 2>/dev/null || true
-        printf '%s\n' ${lib.escapeShellArg "${./Casks}"}
-        /usr/bin/stat -f '%N:%m:%i' "''${_paths[@]}" 2>/dev/null || true
-      } | /usr/bin/shasum -a 256
+      _stat=''${ /usr/bin/stat -f '%N:%m:%i' "''${_paths[@]}" 2>/dev/null || true; }
+      printf '%s\n' ${lib.escapeShellArg "${brewfileHash}:${./Casks}:"}"''${_stat//$'\n'/|}"
     }
 
     _brew_stamp=/var/db/nix-darwin-homebrew.stamp
