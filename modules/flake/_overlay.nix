@@ -45,14 +45,12 @@ let
         doCheck = false;
         doInstallCheck = false;
       }
-      // removeAttrs attrs [ "nixUpdate" ]
+      // attrs
       // {
         passthru =
           removeAttrs (old.passthru or { }) [ "updateScript" ]
-          // (attrs.passthru or { })
-          // {
-            nixUpdate = attrs.nixUpdate or [ ];
-          };
+          // lib.optionalAttrs (attrs ? src) { nixUpdate = [ ]; }
+          // attrs.passthru or { };
       }
     );
 
@@ -488,7 +486,7 @@ assert builtins.attrNames manifest.packages == builtins.attrNames recipes;
     self:
     lib.mapAttrs mkBinaryRelease recipes
     // lib.filesystem.packagesFromDirectoryRecursive {
-      callPackage = lib.callPackageWith (prev // self // { inherit mkPackageOverride; });
+      callPackage = self.newScope { inherit mkPackageOverride; };
       directory = ../../packages;
     }
   );

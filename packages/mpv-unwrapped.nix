@@ -13,7 +13,7 @@ mkPackageOverride pkgs.mpv-unwrapped (
       hash = "sha256-0bdGKHvhuzvy4soIAmK6pXWcLFmmU3slkHhhBDTpTe0=";
     };
     postPatch = old.postPatch + "\necho ${finalAttrs.version} > MPV_VERSION\n";
-    nixUpdate = [ "--version=unstable" ];
+    passthru.nixUpdate = [ "--version=unstable" ];
     passthru.ciWeight = 10;
   }
 )

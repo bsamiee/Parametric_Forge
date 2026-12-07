@@ -13,6 +13,6 @@ mkPackageOverride (pkgs.gallery-dl.override { inherit yt-dlp; }) (
       rev = finalAttrs.version;
       hash = "sha256-emzTsqBCoG0q3aE6FJh3d3P6Gt3E0JMV0J9FE44yQZw=";
     };
-    nixUpdate = [ "--version=branch" ];
+    passthru.nixUpdate = [ "--version=branch" ];
   }
 )

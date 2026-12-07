@@ -16,7 +16,7 @@ mkPackageOverride (pkgs.ffmpeg-full.override { inherit whisper-cpp; }) (
     };
     patches = lib.filter (patch: (patch.name or "") != "openapv-1.1-compat.patch") old.patches;
     configureFlags = lib.remove "--disable-opengl" old.configureFlags;
-    nixUpdate = [ "--version-regex=^n([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$" ];
+    passthru.nixUpdate = [ "--version-regex=^n([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$" ];
     passthru.ciWeight = 17;
   }
 )

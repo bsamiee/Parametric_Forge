@@ -10,7 +10,7 @@ mkPackageOverride pkgs.wireshark-cli (
       url = "https://www.wireshark.org/download/src/all-versions/wireshark-${finalAttrs.version}.tar.xz";
       hash = "sha256-WdiWvkBtdfHS5D1GH5gE/8umIYJCqKH9S7LP2j8eK4o=";
     };
-    nixUpdate = [ "--url=https://gitlab.com/wireshark/wireshark" ];
+    passthru.nixUpdate = [ "--url=https://gitlab.com/wireshark/wireshark" ];
     passthru.ciWeight = 13;
   }
 )

@@ -22,6 +22,6 @@ mkPackageOverride
         tag = "v${finalAttrs.version}";
         hash = "sha256-88Ep52k4qL2QoJaMVZyA+76LLcuw3HoFD9KIOmd/gP8=";
       };
-      nixUpdate = [ "--version=unstable" ];
+      passthru.nixUpdate = [ "--version=unstable" ];
     }
   )

@@ -16,6 +16,6 @@ mkPackageOverride (pkgs.yt-dlp.override { ffmpeg-headless = ffmpeg-full; }) (
     makeWrapperArgs = map (
       arg: arg |> lib.removePrefix "\"" |> lib.removeSuffix "\""
     ) old.makeWrapperArgs;
-    nixUpdate = [ "--use-github-releases" ];
+    passthru.nixUpdate = [ "--use-github-releases" ];
   }
 )
