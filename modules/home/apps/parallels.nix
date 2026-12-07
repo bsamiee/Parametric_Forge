@@ -1,51 +1,36 @@
 {
-  flake.modules.homeManager.dev =
-    {
-      config,
-      lib,
-      pkgs,
-      withStamp,
-      ...
-    }:
+  flake.modules.homeManager.darwin =
+    { lib, withStamp, ... }:
     let
-      inherit (config.local) applications;
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      home = config.home.homeDirectory;
-      jq = lib.getExe pkgs.jq;
-
-      # --- [SERVER_CONFIG] --------------------------------------------------------------
-      parallelsConfig = {
-        vmHome = "${home}/Parallels";
-        verboseLog = "on";
-        cep = "off";
-      };
-      parallelsHash = parallelsConfig |> builtins.toJSON |> builtins.hashString "sha256";
+      prlsrvctl = lib.escapeShellArg "/Applications/Parallels Desktop.app/Contents/MacOS/prlsrvctl";
+      server = ''
+        if info=''${ ${prlsrvctl} info --json 2>/dev/null; }; then
+          jq -e '.["Verbose log"] == "on"' <<<"$info" >/dev/null || run ${prlsrvctl} set --verbose-log on
+          jq -e '.["CEP mechanism"] == "off"' <<<"$info" >/dev/null || run ${prlsrvctl} set --cep off
+        else
+          _stamp_write=0
+        fi
+      '';
     in
-    lib.mkIf isDarwin {
+    {
+      # --- [PREFERENCES] ----------------------------------------------------------------
+      targets.darwin.defaults."com.parallels.Parallels Desktop" = {
+        "Application preferences.Check for updates" = 2;
+        "Application preferences.Download updates automatically" = 1;
+        "ProductPromo.ForcePromoOff" = 1;
+        "WelcomeScreenPromo.PromoOff" = 1;
+      };
+
       # --- [SERVER] ---------------------------------------------------------------------
       home.activation.setParallelsServer = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        (
-          prlsrvctl=${lib.escapeShellArg "${applications.parallels.path}/Contents/MacOS/prlsrvctl"}
-          if [[ -x $prlsrvctl ]] && /usr/bin/pgrep -qx prl_disp_service; then
-            ${withStamp {
-              name = "parallels-server";
-              hash = parallelsHash;
-              paths = [ "/Library/Preferences/Parallels/{dispatcher,vmdirectorylist}.desktop.xml" ];
-              body = ''
-                if server=''${ "$prlsrvctl" info --json 2>/dev/null; } && user=''${ "$prlsrvctl" user list --json 2>/dev/null; }; then
-                  vmHome=${lib.escapeShellArg parallelsConfig.vmHome}
-                  cur_raw=''${ ${jq} -rn --argjson u "$user" --argjson s "$server" '$u[0].DEF_VM_HOME // "", $s["Verbose log"] // "", $s["CEP mechanism"] // ""'; }
-                  mapfile -t cur <<<"$cur_raw"
-                  [[ ''${cur[0]:-} == "$vmHome" ]] || run "$prlsrvctl" user set --def-vm-home "$vmHome"
-                  [[ ''${cur[1]:-} == ${lib.escapeShellArg parallelsConfig.verboseLog} ]] || run "$prlsrvctl" set --verbose-log ${lib.escapeShellArg parallelsConfig.verboseLog}
-                  [[ ''${cur[2]:-} == ${lib.escapeShellArg parallelsConfig.cep} ]] || run "$prlsrvctl" set --cep ${lib.escapeShellArg parallelsConfig.cep}
-                else
-                  _stamp_write=0
-                fi
-              '';
-            }}
-          fi
-        )
+        if [[ -x ${prlsrvctl} ]] && /usr/bin/pgrep -qx prl_disp_service; then
+          ${withStamp {
+            name = "parallels-server";
+            hash = builtins.hashString "sha256" server;
+            paths = [ "/Library/Preferences/Parallels/dispatcher.desktop.xml" ];
+            body = server;
+          }}
+        fi
       '';
     };
 }

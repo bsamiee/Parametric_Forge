@@ -118,10 +118,6 @@
             id = "com.1password.1password";
             path = "/Applications/1Password.app";
           };
-          parallels = {
-            id = "com.parallels.desktop.console";
-            path = "/Applications/Parallels Desktop.app";
-          };
         };
 
         # The App Management probe resets every app's SystemPolicyAppBundles grant when one touch fails.

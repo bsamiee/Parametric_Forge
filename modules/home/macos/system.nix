@@ -133,13 +133,7 @@
                 };
               };
 
-            # --- [VIRTUALIZATION_AND_POWER] ---------------------------------------------
-            "com.parallels.Parallels Desktop" = {
-              "Application preferences.Check for updates" = 2;
-              "Application preferences.Download updates automatically" = 1;
-              "ProductPromo.ForcePromoOff" = 1;
-              "WelcomeScreenPromo.PromoOff" = 1;
-            };
+            # --- [POWER] ----------------------------------------------------------------
             "com.apphousekitchen.aldente-pro" = {
               completelyDisableSleep = 1;
               manualSleepReenableBatteryPercent = 20;
