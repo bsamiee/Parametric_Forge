@@ -11,7 +11,12 @@
       inherit (config.local.theme) roles;
       inherit (config.local.zellij) modes tone;
       inherit (chords) layers;
-      inherit (chords.zellij) next ribbon sheetKey;
+      inherit (chords.zellij)
+        hints
+        next
+        ribbon
+        sheetKey
+        ;
       permissions = [
         "ReadApplicationState"
         "ChangeApplicationState"
@@ -42,14 +47,14 @@
       };
       hyper = layer "hyper" roles.accent.secondary;
       super = layer "super" roles.accent.structural;
-      group = owner: joined: hints: {
+      group = owner: joined: entries: {
         layer = owner;
         inherit joined;
         hints = map (h: {
           key = h.k;
           word = h.l;
           keep = h.k == sheetKey;
-        }) hints;
+        }) entries;
       };
       fixedGroups = {
         normal = [
@@ -108,18 +113,7 @@
             fill = hex fill;
             label = hex (if fill == roles.surface.selected then roles.text.primary else roles.text.inverse);
             note = m.note or null;
-            groups =
-              fixedGroups.${name} or [
-                (
-                  m.rows
-                  |> lib.filter (r: r ? hint)
-                  |> map (r: {
-                    k = r.hint.k or (lib.head r.keys);
-                    inherit (r.hint) l;
-                  })
-                  |> group null false
-                )
-              ];
+            groups = fixedGroups.${name} or [ (group null false (hints m.rows)) ];
             done = m.done or true;
           }
         ) ribbonModes;

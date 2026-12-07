@@ -190,20 +190,20 @@ let
   superRows = [
     (row "n" [ { NewPane = { }; } ] {
       sheet.label = "new pane";
-      ribbon.label = "pane";
+      hint.l = "pane";
     })
     (row "f" [ { ToggleFloatingPanes = { }; } ] {
       sheet.label = "toggle floating panes";
-      ribbon.label = "float";
+      hint.l = "float";
     })
     (row "[" [ { GoToPreviousTab = { }; } ] {
       sheet = {
         label = "previous/next tab";
         keys = "[ / ]";
       };
-      ribbon = {
-        label = "tab ±";
-        key = "[ ]";
+      hint = {
+        l = "tab ±";
+        k = "[ ]";
       };
     })
     (row "]" [ { GoToNextTab = { }; } ] { })
@@ -371,6 +371,14 @@ let
       ]
     else
       [ "${prefix} ${k}" ];
+  hints =
+    rows:
+    rows
+    |> lib.filter (r: r ? hint)
+    |> map (r: {
+      k = r.hint.k or (builtins.head r.keys);
+      inherit (r.hint) l;
+    });
   bindsOf = prefix: map (r: bind (lib.concatMap (bindKeys prefix) r.keys) r.actions);
 in
 {
@@ -397,6 +405,7 @@ in
       inherit
         aliases
         bind
+        hints
         normal
         next
         sheetKey
@@ -440,13 +449,7 @@ in
               l = "sheet";
             }
           ];
-        superGroup =
-          superRows
-          |> lib.filter (r: r ? ribbon)
-          |> map (r: {
-            k = r.ribbon.key or (builtins.head r.keys);
-            l = r.ribbon.label;
-          });
+        superGroup = hints superRows;
       };
     };
   };
