@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local.lib) launchdJob;
+  inherit (config.local.lib) launchdJob mkStampGate;
 in
 {
   flake.modules.darwin.base =
@@ -19,6 +19,15 @@ in
       tapEtc = "homebrew/tap";
       tapDir = "${cfg.prefix}/Library/Taps/local/homebrew-casks";
       asUser = "/usr/bin/sudo -u ${lib.escapeShellArg user.username} -H";
+      brewStatPaths =
+        lib.escapeShellArgs [
+          "${cfg.prefix}/bin/brew"
+          "${cfg.prefix}/Caskroom"
+          "${cfg.prefix}/Cellar"
+          "${cfg.prefix}/Library/Taps"
+          "${xdg.configHome}/homebrew/trust.json"
+        ]
+        + " ${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*";
       greedy = name: {
         inherit name;
         greedy = true;
@@ -65,47 +74,20 @@ in
       };
 
       # --- [LOCAL_TAP_MOUNT_AND_BUNDLE]
-      system.activationScripts.homebrew.text = lib.mkForce ''
-        tapDir=${lib.escapeShellArg tapDir}
-        [[ -L $tapDir && ''${ /usr/bin/readlink "$tapDir"; } == /etc/${tapEtc} ]] || {
-          /bin/rm -rf "$tapDir"
-          ${asUser} /bin/mkdir -p "''${tapDir%/*}"
-          ${asUser} /bin/ln -s /etc/${tapEtc} "$tapDir"
-        }
-
-        _brew_sig() {
-          local -a _paths=(
-            ${lib.escapeShellArg "${cfg.prefix}/Caskroom"}
-            ${lib.escapeShellArg "${cfg.prefix}/Cellar"}
-            ${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}
-            ${lib.escapeShellArg "${xdg.configHome}/homebrew/trust.json"}
-          )
-          local _tap _stat
-          for _tap in ${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*; do
-            if [[ -e $_tap || -L $_tap ]]; then
-              _paths+=("$_tap")
-            fi
-          done
-          _stat=''${ /usr/bin/stat -f '%N:%m:%i' "''${_paths[@]}" 2>/dev/null || true; }
-          printf '%s\n' ${lib.escapeShellArg "${brewfileHash}:${./Casks}:"}"''${_stat//$'\n'/|}"
-        }
-
-        _brew_stamp=/var/db/nix-darwin-homebrew.stamp
-        if [[ -f ${lib.escapeShellArg "${cfg.prefix}/bin/brew"} ]]; then
-          _brew_cur=''${ _brew_sig; }
-          _brew_prev=""
-          if [[ -f $_brew_stamp ]]; then
-            IFS= read -r _brew_prev <"$_brew_stamp" || true
-          fi
-          if [[ $_brew_prev != "$_brew_cur" ]]; then
-            echo >&2 "Homebrew bundle..."
-            ${cfg.onActivation.brewBundleCmd { onlyCheck = false; }}
-            printf '%s\n' "''${ _brew_sig; }" >"$_brew_stamp"
-          fi
-        else
-          echo -e "\e[1;31merror: Homebrew is not installed, skipping...\e[0m" >&2
-        fi
-      '';
+      system.activationScripts.homebrew.text = lib.mkMerge [
+        (lib.mkOrder 400 ''
+          tapDir=${lib.escapeShellArg tapDir}
+          [[ -L $tapDir && ''${ /usr/bin/readlink "$tapDir"; } == /etc/${tapEtc} ]] || {
+            /bin/rm -rf "$tapDir"
+            ${asUser} /bin/mkdir -p "''${tapDir%/*}"
+            ${asUser} /bin/ln -s /etc/${tapEtc} "$tapDir"
+          }
+        '')
+        (mkStampGate {
+          name = "homebrew";
+          sigExpr = ''"${brewfileHash}:${./Casks}:''${ _s=''${ /usr/bin/stat -f '%N:%m:%i' ${brewStatPaths} 2>/dev/null || true; }; printf '%s' "''${_s//$'\n'/|}"; }"'';
+        })
+      ];
 
       homebrew = {
         enable = true;
