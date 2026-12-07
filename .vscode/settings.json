@@ -40,7 +40,7 @@
         ".gitignore": ".gitattributes",
         "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
         "CLAUDE.md": "AGENTS.md",
-        "flake.nix": ".editorconfig, .oxfmtrc.json, flake.lock",
+        "flake.nix": ".editorconfig, flake.lock",
         "README.md": "LICENSE"
     },
 
@@ -94,8 +94,6 @@
         "**/scratch/**",
         "**/target/**"
     ],
-    "bashIde.shellcheckArguments": "--enable=avoid-negated-conditions,avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,require-double-brackets,useless-use-of-cat",
-    "bashIde.shfmt.simplifyCode": true,
 
     // --- [TOML] ------------------------------------------------------------------------
     "[toml]": { "editor.defaultFormatter": "tombi-toml.tombi" }

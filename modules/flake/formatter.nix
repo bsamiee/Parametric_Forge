@@ -9,14 +9,9 @@
         # --- [SETTINGS] -----------------------------------------------------------------
         settings = {
           on-unmatched = "warn";
-          global.excludes = [
+          excludes = [
             ".editorconfig"
-            ".gitattributes"
-            ".gitignore"
             "*.jq"
-            "*.lock"
-            "*.patch"
-            "LICENSE"
             "modules/darwin/Casks/*.rb"
           ];
           formatter.ruff-format.options = [
@@ -47,31 +42,7 @@
             lineLength = 150;
           };
           tombi.enable = true;
-          shfmt = {
-            enable = true;
-            simplify = true;
-            indent_size = 2;
-          };
-          shellcheck = {
-            enable = true;
-            priority = 20;
-            extra-checks = [
-              "avoid-negated-conditions"
-              "avoid-nullary-conditions"
-              "check-unassigned-uppercase"
-              "deprecate-which"
-              "quote-safe-variables"
-              "require-double-brackets"
-              "useless-use-of-cat"
-            ];
-          };
-          stylua = {
-            enable = true;
-            settings = {
-              indent_type = "Spaces";
-              column_width = 150;
-            };
-          };
+          stylua.enable = true;
           oxfmt = {
             enable = true;
             package = pkgs.local.oxfmt;

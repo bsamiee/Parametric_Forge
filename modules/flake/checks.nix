@@ -211,11 +211,7 @@ let
 in
 {
   perSystem =
-    {
-      config,
-      pkgs,
-      ...
-    }:
+    { pkgs, ... }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
 
@@ -226,7 +222,15 @@ in
       hmCfg = hmEval.config;
       selfPrefix = toString self;
       isLocalDef = d: lib.hasPrefix selfPrefix (builtins.unsafeDiscardStringContext d.file);
-      shellcheckEnable = lib.concatStringsSep "," config.treefmt.programs.shellcheck.extra-checks;
+      shellcheckEnable = lib.concatStringsSep "," [
+        "avoid-negated-conditions"
+        "avoid-nullary-conditions"
+        "check-unassigned-uppercase"
+        "deprecate-which"
+        "quote-safe-variables"
+        "require-double-brackets"
+        "useless-use-of-cat"
+      ];
       mkCheck =
         name: nativeBuildInputs: cmd:
         pkgs.runCommandLocal name { inherit nativeBuildInputs; } ''
