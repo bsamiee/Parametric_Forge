@@ -233,7 +233,6 @@
           shopt -s nullglob
           ${withStamp {
             name = "adobe-developer-prefs";
-            hash = builtins.hashString "sha256" developerPrefs;
             paths = [
               aePrefsGlob
               pproPrefsGlob
@@ -246,7 +245,6 @@
           if [[ -f $acrobat_plist ]]; then
             ${withStamp {
               name = "acrobat-jsprefs";
-              hash = builtins.hashString "sha256" acrobatJsPrefs;
               paths = [ ''"$acrobat_plist"'' ];
               body = acrobatJsPrefs;
             }}

@@ -162,7 +162,6 @@
           lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ]
             (withStamp {
               name = "default-applications";
-              hash = "${defaultApplications}";
               paths = map (path: lib.escapeShellArg "${path}/Contents/Info.plist") copiedApps;
               body = "run ${lib.getExe defaultApplications}";
             });

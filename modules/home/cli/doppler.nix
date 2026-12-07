@@ -32,7 +32,6 @@ in
           if [[ -s ${dopplerConfig} ]]; then
             ${withStamp {
               name = "doppler/scopes";
-              hash = dopplerScopes |> builtins.toJSON |> builtins.hashString "sha256";
               paths = [ dopplerConfig ];
               body = lib.concatMapAttrsStringSep "\n" (scope: row: ''
                 run ${lib.getExe pkgs.doppler} configure set \

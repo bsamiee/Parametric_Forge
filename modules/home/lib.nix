@@ -20,7 +20,6 @@
         withStamp =
           {
             name,
-            hash ? "",
             paths,
             body,
           }:
@@ -28,7 +27,7 @@
             stampFile = "${config.xdg.stateHome}/${name}.stamp";
             stamp = lib.escapeShellArg stampFile;
             sig =
-              lib.escapeShellArg hash
+              lib.escapeShellArg (builtins.hashString "sha256" body)
               + ''"''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf '|%i:%Y:%s' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
           in
           ''

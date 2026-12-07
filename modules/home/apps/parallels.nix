@@ -26,7 +26,6 @@
         if [[ -x ${prlsrvctl} ]] && /usr/bin/pgrep -qx prl_disp_service; then
           ${withStamp {
             name = "parallels-server";
-            hash = builtins.hashString "sha256" server;
             paths = [ "/Library/Preferences/Parallels/dispatcher.desktop.xml" ];
             body = server;
           }}
