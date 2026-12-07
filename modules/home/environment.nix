@@ -13,7 +13,7 @@ in
         ...
       }:
       let
-        inherit (pkgs.stdenv.hostPlatform) isDarwin;
+        inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
         inherit (osConfig.local) env;
 
         # --- [DIRECTORY_ROWS] -----------------------------------------------------------
@@ -61,8 +61,20 @@ in
             fi
           '';
 
+        # --- [HOME_MANAGER] -------------------------------------------------------------
+        manual.manpages.enable = false;
+        news.display = "silent";
+
         # --- [XDG] ----------------------------------------------------------------------
         xdg.enable = true;
+
+        # --- [SYSTEMD_SESSION] ----------------------------------------------------------
+        systemd.user.sessionVariables = lib.mkIf isLinux (
+          env.sharedEnv
+          // lib.optionalAttrs (osConfig.local.host.sshAgentSocketRel != null) {
+            SSH_AUTH_SOCK = "${config.home.homeDirectory}/${osConfig.local.host.sshAgentSocketRel}";
+          }
+        );
 
         home = {
           preferXdgDirectories = true;

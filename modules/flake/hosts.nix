@@ -19,6 +19,7 @@ let
   localLib = config.local.lib;
   fqdnOf = name: "${name}.${tailnet.magicDnsSuffix}";
 
+  # --- [HOST_SCHEMA] --------------------------------------------------------------------
   hostSubmodule = types.submodule (
     { name, config, ... }:
     let
@@ -273,6 +274,21 @@ let
     }
   );
 
+  # --- [PROFILE_SCHEMA] -----------------------------------------------------------------
+  profileSubmodule = types.submodule {
+    options = {
+      os = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+      };
+      hm = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+      };
+    };
+  };
+
+  # --- [HOST_BUILDER] -------------------------------------------------------------------
   resolveOsModule = spec: lib.getAttrFromPath (lib.splitString "." spec) config.flake.modules;
 
   resolveHmModule = bucket: config.flake.modules.homeManager.${bucket} or { };
@@ -326,43 +342,25 @@ let
             useGlobalPkgs = true;
             useUserPackages = true;
             sharedModules = [
-              inputs.nix-index-database.homeModules.nix-index
               identityMod
               { _module.args.pkgFor = localLib.pkgFor pkgs; }
             ];
             users.${userObj.username} = {
               imports = hmModules ++ host.extraHmModules;
               home.stateVersion = host.stateVersion.home;
-              manual.manpages.enable = false;
-              news.display = "silent";
             };
           };
         };
-        commonOsModule =
-          { config, ... }:
-          {
-            _module.args.pkgFor = localLib.pkgFor pkgs;
-            nixpkgs.pkgs = pkgs;
-            networking.hostName = host.name;
-            system = {
-              configurationRevision = self.rev or self.dirtyRev or null;
-              stateVersion = host.stateVersion.system;
-            };
-            programs = {
-              zsh = {
-                enableCompletion = false;
-                promptInit = "";
-                histSize = 50000;
-                histFile = "${config.local.env.xdg.stateHome}/zsh/history";
-                shellInit = ''
-                  [[ -n ''${ZDOTDIR-} || ! -d ''${XDG_CONFIG_HOME:-$HOME/.config}/zsh ]] || export ZDOTDIR="''${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
-                '';
-              }
-              // lib.optionalAttrs host.isDarwin { enableBashCompletion = false; };
-              bash.interactiveShellInit = "HISTFILE=${config.local.env.xdg.stateHome}/bash/history";
-            };
-          }
-          // hmCommon;
+        commonOsModule = {
+          _module.args.pkgFor = localLib.pkgFor pkgs;
+          nixpkgs.pkgs = pkgs;
+          networking.hostName = host.name;
+          system = {
+            configurationRevision = self.rev or self.dirtyRev or null;
+            stateVersion = host.stateVersion.system;
+          };
+        }
+        // hmCommon;
         sharedModules = [
           identityMod
           commonOsModule
@@ -372,22 +370,7 @@ let
       in
       if host.isDarwin then
         inputs.nix-darwin.lib.darwinSystem {
-          modules = [
-            inputs.home-manager.darwinModules.home-manager
-            {
-              documentation.enable = false;
-              networking.computerName = host.label;
-              system = {
-                primaryUser = userObj.username;
-                tools = {
-                  darwin-uninstaller.enable = false;
-                  darwin-option.enable = false;
-                };
-              };
-              programs.info.enable = false;
-            }
-          ]
-          ++ sharedModules;
+          modules = [ inputs.home-manager.darwinModules.home-manager ] ++ sharedModules;
         }
       else
         inputs.nixpkgs.lib.nixosSystem {
@@ -396,6 +379,7 @@ let
         }
     );
 
+  # --- [DEPLOY_PROFILE] -----------------------------------------------------------------
   mkDeployProfile =
     pkgs: nixosCfg:
     let
@@ -440,9 +424,14 @@ in
 {
   imports = [ inputs.nix-darwin.flakeModules.default ];
 
+  # --- [OPTIONS] ------------------------------------------------------------------------
   options.local = {
     hosts = mkOption {
       type = types.attrsOf hostSubmodule;
+      default = { };
+    };
+    profiles = mkOption {
+      type = types.attrsOf profileSubmodule;
       default = { };
     };
     fleet = mkOption {
@@ -461,26 +450,47 @@ in
   };
 
   config = {
-    systems = [
-      "aarch64-darwin"
-      "aarch64-linux"
-      "x86_64-linux"
-    ];
-
     local = {
       lib.mkDeployProfile = mkDeployProfile;
 
-      hosts = lib.genAttrs [ "derby" "lucky" ] (_: {
-        kind = "external-linux";
-        system = "x86_64-linux";
-        rcloneSftp = true;
-        tailscale = {
-          tags = [ "tag:server" ];
-          sshServer = true;
+      # --- [PROFILES] -------------------------------------------------------------------
+      profiles = {
+        workstation = {
+          os = [
+            "generic.base"
+            "darwin.base"
+          ];
+          hm = [
+            "base"
+            "dev"
+            "terminal"
+            "media"
+            "darwin"
+          ];
         };
-      });
+        sandbox = {
+          os = [
+            "generic.base"
+            "nixos.base"
+          ];
+          hm = [
+            "base"
+            "dev"
+            "terminal"
+          ];
+        };
+        server = {
+          os = [
+            "generic.base"
+            "nixos.base"
+            "nixos.server"
+          ];
+          hm = [ "base" ];
+        };
+      };
     };
 
+    # --- [OUTPUTS] ----------------------------------------------------------------------
     flake = {
       darwinConfigurations = lib.mapAttrs (_: mkHost) fleet.darwinHosts;
       nixosConfigurations = lib.mapAttrs (_: mkHost) fleet.nixosHosts;

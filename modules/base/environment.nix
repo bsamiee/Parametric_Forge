@@ -13,6 +13,8 @@ in
     let
       inherit (config.local) host user;
       home = host.homeDir;
+
+      # --- [XDG_LAYOUT] -----------------------------------------------------------------
       xdg = {
         configHome = "${home}/.config";
         cacheHome = "${home}/.cache";
@@ -24,9 +26,13 @@ in
         pkgs.dotnetCorePackages.sdk_11_0-bin
         pkgs.dotnetCorePackages.sdk_10_0-bin
       ];
+
+      # --- [EDITOR] ---------------------------------------------------------------------
       editorPkg =
         if host.hasGui then pkgs.writeShellScriptBin "code-wait" ''exec code --wait "$@"'' else pkgs.nano;
       editorName = editorPkg.meta.mainProgram or editorPkg.name;
+
+      # --- [PORTABLE_ENV] ---------------------------------------------------------------
       sftpRemotes =
         lib.concatMapAttrs
           (
@@ -156,6 +162,8 @@ in
           RUST_BACKTRACE = "1";
           RUST_LIB_BACKTRACE = "0";
         };
+
+      # --- [SESSION_ENV] ----------------------------------------------------------------
       sessionEnv = {
         BAT_PAGER = "less -K";
         MANPAGER = "bat -plman";
@@ -165,6 +173,7 @@ in
       };
     in
     {
+      # --- [OPTIONS] --------------------------------------------------------------------
       options.local.env = {
         xdg = lib.mkOption {
           readOnly = true;
@@ -207,11 +216,26 @@ in
       };
 
       config = {
+        # --- [ENVIRONMENT] --------------------------------------------------------------
         local.env = {
           sharedEnv = portableEnv;
           inherit sessionEnv;
         };
         environment.variables = config.local.env.sharedEnv;
+
+        # --- [SHELL_INIT] ---------------------------------------------------------------
+        programs = {
+          zsh = {
+            enableCompletion = false;
+            promptInit = "";
+            histSize = 50000;
+            histFile = "${xdg.stateHome}/zsh/history";
+            shellInit = ''
+              [[ -n ''${ZDOTDIR-} || ! -d ''${XDG_CONFIG_HOME:-$HOME/.config}/zsh ]] || export ZDOTDIR="''${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
+            '';
+          };
+          bash.interactiveShellInit = "HISTFILE=${xdg.stateHome}/bash/history";
+        };
       };
     };
 }

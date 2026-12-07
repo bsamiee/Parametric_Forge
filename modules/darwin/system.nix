@@ -15,6 +15,8 @@ in
       inherit (config.local.env) xdg;
       userHome = config.home-manager.users.${user.username};
       powerSpecHash = config.power |> builtins.toJSON |> builtins.hashString "sha256";
+
+      # --- [PATH_ENTRIES] ---------------------------------------------------------------
       userPathEntries = [
         "${host.homeDir}/.local/bin"
         "${host.homeDir}/.cargo/bin"
@@ -36,7 +38,7 @@ in
       ) { inherit (pkgs.local) energyplus openstudio; };
     in
     {
-      # --- [DARWIN_ENVIRONMENT]
+      # --- [DARWIN_ENVIRONMENT] ---------------------------------------------------------
       local.env = {
         inherit pathEntries runtimeEnv;
         sharedEnv = runtimeEnv // {
@@ -48,7 +50,20 @@ in
         };
       };
 
+      # --- [SYSTEM_IDENTITY] ------------------------------------------------------------
+      networking.computerName = host.label;
+      documentation.enable = false;
+      programs = {
+        info.enable = false;
+        zsh.enableBashCompletion = false;
+      };
+
       system = {
+        primaryUser = user.username;
+        tools = {
+          darwin-uninstaller.enable = false;
+          darwin-option.enable = false;
+        };
         defaults.SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
 
         activationScripts = {
@@ -113,7 +128,7 @@ in
         };
       };
 
-      # --- [POWER]
+      # --- [POWER] ----------------------------------------------------------------------
       power = {
         sleep = {
           display = 30;
@@ -122,7 +137,7 @@ in
         restartAfterFreeze = true;
       };
 
-      # --- [SHELL_ENVIRONMENT]
+      # --- [SHELL_ENVIRONMENT] ----------------------------------------------------------
       environment = {
         profiles = lib.mkForce [
           "/etc/profiles/per-user/$USER"
@@ -140,7 +155,7 @@ in
         };
       };
 
-      # --- [MENU_RECORD]
+      # --- [MENU_RECORD] ----------------------------------------------------------------
       launchd.user.agents.menu-record = darwinJob {
         name = "menu-record";
         argv = [

@@ -34,6 +34,9 @@
       '';
     in
     {
+      # --- [NIX_INDEX_DATABASE] ---------------------------------------------------------
+      imports = [ inputs.nix-index-database.homeModules.nix-index ];
+
       programs = {
         # --- [NIX_INDEX] ----------------------------------------------------------------
         nix-index = {

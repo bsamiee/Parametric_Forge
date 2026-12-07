@@ -3,6 +3,7 @@ let
   inherit (lib) mkOption types;
   inherit (config.local) org;
 
+  # --- [USER_SCHEMA] --------------------------------------------------------------------
   userSubmodule = types.submodule (
     { name, config, ... }:
     {
@@ -52,6 +53,7 @@ let
     }
   );
 
+  # --- [CACHE_SCHEMA] -------------------------------------------------------------------
   cacheSubmodule =
     {
       includeLogin ? false,
@@ -75,6 +77,7 @@ let
       }
     );
 
+  # --- [SERVICES_SCHEMA] ----------------------------------------------------------------
   servicesSubmodule = types.submodule {
     options = {
       nixCache = mkOption { type = cacheSubmodule { includeLogin = true; }; };
@@ -96,21 +99,9 @@ let
       };
     };
   };
-
-  profileSubmodule = types.submodule {
-    options = {
-      os = mkOption {
-        type = types.listOf types.str;
-        default = [ ];
-      };
-      hm = mkOption {
-        type = types.listOf types.str;
-        default = [ ];
-      };
-    };
-  };
 in
 {
+  # --- [OPTIONS] ------------------------------------------------------------------------
   options.local = {
     org = mkOption {
       readOnly = true;
@@ -154,19 +145,9 @@ in
       type = types.attrsOf userSubmodule;
       default = { };
     };
-
-    profiles = mkOption {
-      type = types.attrsOf profileSubmodule;
-      default = { };
-    };
-
-    manifest = mkOption {
-      type = types.attrsOf types.anything;
-      readOnly = true;
-      default = import ./_manifest.nix;
-    };
   };
 
+  # --- [ORGANIZATION] -------------------------------------------------------------------
   config.local = {
     org = {
       name = "Parametric Forge";
@@ -214,39 +195,5 @@ in
       onePassword.sshKeyItem = "3mtwmcjq3ywwglpkrdqt25enhe";
     };
 
-    profiles = {
-      workstation = {
-        os = [
-          "generic.base"
-          "darwin.base"
-        ];
-        hm = [
-          "base"
-          "dev"
-          "terminal"
-          "media"
-          "darwin"
-        ];
-      };
-      sandbox = {
-        os = [
-          "generic.base"
-          "nixos.base"
-        ];
-        hm = [
-          "base"
-          "dev"
-          "terminal"
-        ];
-      };
-      server = {
-        os = [
-          "generic.base"
-          "nixos.base"
-          "nixos.server"
-        ];
-        hm = [ "base" ];
-      };
-    };
   };
 }
