@@ -18,6 +18,7 @@ let
     fleet
     ;
   localLib = config.local.lib;
+  fqdnOf = name: "${name}.${tailnet.magicDnsSuffix}";
 
   hostSubmodule = types.submodule (
     { name, config, ... }:
@@ -215,7 +216,7 @@ let
           };
           user = mkOption {
             type = types.str;
-            default = "root";
+            default = if isDarwin && config.user != null then config.user else "root";
           };
         };
         extraOsModules = mkOption {
@@ -256,7 +257,7 @@ let
         fqdn = mkOption {
           type = types.str;
           readOnly = true;
-          default = "${name}.${tailnet.magicDnsSuffix}";
+          default = fqdnOf name;
         };
         gitEmail = mkOption {
           type = types.str;
@@ -273,12 +274,7 @@ let
     }
   );
 
-  resolveOsModule =
-    spec:
-    let
-      parts = lib.splitString "." spec;
-    in
-    config.flake.modules.${builtins.elemAt parts 0}.${builtins.elemAt parts 1};
+  resolveOsModule = spec: lib.getAttrFromPath (lib.splitString "." spec) config.flake.modules;
 
   resolveHmModule = bucket: config.flake.modules.homeManager.${bucket} or { };
 
@@ -337,7 +333,11 @@ let
           servers = fleet.rcloneRemotes;
         };
       };
-      osModules = map resolveOsModule profile.os;
+      osModules =
+        map resolveOsModule profile.os
+        ++ lib.optional (host.kind == "nixos-vm") (
+          localLib.vmGuestModules.${host.vm.driver} or (throw "unknown VM guest driver: ${host.vm.driver}")
+        );
       hmModules = map resolveHmModule profile.hm;
       identityMod = mkIdentityModule host userObj;
     in
@@ -374,38 +374,41 @@ let
             };
           };
         };
+        commonOsModule = {
+          _module.args.pkgFor = localLib.pkgFor pkgs;
+          nixpkgs.pkgs = pkgs;
+          networking.hostName = host.name;
+          system = {
+            configurationRevision = self.rev or self.dirtyRev or null;
+            stateVersion = host.stateVersion.system;
+          };
+        }
+        // hmCommon;
+        sharedModules = [
+          identityMod
+          commonOsModule
+        ]
+        ++ osModules
+        ++ host.extraOsModules;
       in
       if host.isDarwin then
         inputs.nix-darwin.lib.darwinSystem {
           modules = [
             inputs.home-manager.darwinModules.home-manager
-            identityMod
             ../../darwin/homebrew.nix
             (
               { config, ... }:
               {
-                _module.args = {
-                  pkgFor = localLib.pkgFor pkgs;
-                  host = legacyHost;
-                };
-                nixpkgs.pkgs = pkgs;
+                _module.args.host = legacyHost;
                 documentation.enable = false;
-
-                networking = {
-                  hostName = host.name;
-                  computerName = host.label;
-                };
-
+                networking.computerName = host.label;
                 system = {
-                  configurationRevision = self.rev or self.dirtyRev or null;
-                  stateVersion = host.stateVersion.system;
                   primaryUser = userObj.username;
                   tools = {
                     darwin-uninstaller.enable = false;
                     darwin-option.enable = false;
                   };
                 };
-
                 programs = {
                   info.enable = false;
                   zsh = {
@@ -418,33 +421,14 @@ let
                   bash.interactiveShellInit = "HISTFILE=${config.local.env.sharedEnv.XDG_STATE_HOME}/bash/history";
                 };
               }
-              // hmCommon
             )
           ]
-          ++ osModules
-          ++ host.extraOsModules;
+          ++ sharedModules;
         }
       else
         inputs.nixpkgs.lib.nixosSystem {
           modules =
-            lib.optional (userObj != null) inputs.home-manager.nixosModules.home-manager
-            ++ [
-              identityMod
-              (
-                {
-                  _module.args.pkgFor = localLib.pkgFor pkgs;
-                  nixpkgs.pkgs = pkgs;
-                  networking.hostName = host.name;
-                  system = {
-                    configurationRevision = self.rev or self.dirtyRev or null;
-                    stateVersion = host.stateVersion.system;
-                  };
-                }
-                // hmCommon
-              )
-            ]
-            ++ osModules
-            ++ host.extraOsModules;
+            lib.optional (userObj != null) inputs.home-manager.nixosModules.home-manager ++ sharedModules;
         }
     );
 
@@ -489,8 +473,7 @@ in
       type = types.attrsOf types.anything;
       readOnly = true;
       default = {
-        inherit hosts;
-        fqdnOf = name: "${name}.${tailnet.magicDnsSuffix}";
+        inherit fqdnOf;
         sshPeersFor = selfName: lib.filterAttrs (n: h: n != selfName && h.ssh.inbound != null) hosts;
         rcloneRemotes = hosts |> lib.filterAttrs (_: h: h.rcloneSftp) |> builtins.attrNames;
         darwinHosts = lib.filterAttrs (_: h: h.kind == "darwin") hosts;
@@ -511,26 +494,15 @@ in
     local = {
       lib.mkDeployProfile = mkDeployProfile;
 
-      hosts = {
-        derby = {
-          kind = "external-linux";
-          system = "x86_64-linux";
-          rcloneSftp = true;
-          tailscale = {
-            tags = [ "tag:server" ];
-            sshServer = true;
-          };
+      hosts = lib.genAttrs [ "derby" "lucky" ] (_: {
+        kind = "external-linux";
+        system = "x86_64-linux";
+        rcloneSftp = true;
+        tailscale = {
+          tags = [ "tag:server" ];
+          sshServer = true;
         };
-        lucky = {
-          kind = "external-linux";
-          system = "x86_64-linux";
-          rcloneSftp = true;
-          tailscale = {
-            tags = [ "tag:server" ];
-            sshServer = true;
-          };
-        };
-      };
+      });
     };
 
     flake = {

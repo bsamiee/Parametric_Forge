@@ -52,6 +52,51 @@ let
     }
   );
 
+  cacheSubmodule =
+    {
+      includeLogin ? false,
+    }:
+    types.submodule (
+      { config, ... }:
+      {
+        options = {
+          host = mkOption { type = types.str; };
+          publicKey = mkOption { type = types.str; };
+          priority = mkOption { type = types.int; };
+          url = mkOption {
+            type = types.str;
+            readOnly = true;
+            default = "https://${config.host}?priority=${toString config.priority}";
+          };
+        }
+        // lib.optionalAttrs includeLogin {
+          login = mkOption { type = types.str; };
+        };
+      }
+    );
+
+  servicesSubmodule = types.submodule {
+    options = {
+      nixCache = mkOption { type = cacheSubmodule { includeLogin = true; }; };
+      llmCache = mkOption { type = cacheSubmodule { }; };
+      atuin = mkOption {
+        type = types.submodule (
+          { config, ... }:
+          {
+            options = {
+              host = mkOption { type = types.str; };
+              url = mkOption {
+                type = types.str;
+                readOnly = true;
+                default = "https://${config.host}";
+              };
+            };
+          }
+        );
+      };
+    };
+  };
+
   profileSubmodule = types.submodule {
     options = {
       os = mkOption {
@@ -102,26 +147,7 @@ in
 
     services = mkOption {
       readOnly = true;
-      type = types.submodule {
-        options = {
-          nixCache = {
-            host = mkOption { type = types.str; };
-            url = mkOption { type = types.str; };
-            publicKey = mkOption { type = types.str; };
-            login = mkOption { type = types.str; };
-            priority = mkOption { type = types.int; };
-          };
-          llmCache = {
-            url = mkOption { type = types.str; };
-            publicKey = mkOption { type = types.str; };
-            priority = mkOption { type = types.int; };
-          };
-          atuin = {
-            host = mkOption { type = types.str; };
-            url = mkOption { type = types.str; };
-          };
-        };
-      };
+      type = servicesSubmodule;
     };
 
     users = mkOption {
@@ -166,20 +192,16 @@ in
     services = {
       nixCache = {
         host = "nix-cache.${org.domain}";
-        url = "https://nix-cache.${org.domain}?priority=50";
         publicKey = "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
         login = "niks3";
         priority = 50;
       };
       llmCache = {
-        url = "https://cache.numtide.com?priority=45";
+        host = "cache.numtide.com";
         publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
         priority = 45;
       };
-      atuin = {
-        host = "atuin.${org.domain}";
-        url = "https://atuin.${org.domain}";
-      };
+      atuin.host = "atuin.${org.domain}";
     };
 
     users.bardiasamiee = {
@@ -189,10 +211,7 @@ in
       workEmail = "b.samiee@${org.workDomain}";
       sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ13xqqm/BVTzJNN/V0Cukvk4xAentt3qqE525URRqwS Bardia SSH Key";
       role = "owner";
-      onePassword = {
-        sshKeyItem = "3mtwmcjq3ywwglpkrdqt25enhe";
-        vault = "Personal";
-      };
+      onePassword.sshKeyItem = "3mtwmcjq3ywwglpkrdqt25enhe";
     };
 
     profiles = {
@@ -213,7 +232,6 @@ in
         os = [
           "generic.core"
           "nixos.base"
-          "nixos.vm-guest"
         ];
         hm = [
           "core"

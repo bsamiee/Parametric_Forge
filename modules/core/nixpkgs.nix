@@ -1,11 +1,12 @@
 {
+  config,
   inputs,
   self,
   ...
 }:
 let
   rawOverlay = import ../../overlays/releases.nix;
-  manifest = import ../../overlays/manifest.nix;
+  inherit (config.local) manifest;
 in
 {
   flake.overlays.default =

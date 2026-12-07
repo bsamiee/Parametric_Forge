@@ -9,58 +9,27 @@ let
   pkgDir = ../../packages;
 
   mkStampGate =
-    {
-      name,
-      sigExpr,
-      beforeOrder ? 500,
-      afterOrder ? 2000,
-      extraCheck ? null,
-      recomputeAfter ? true,
-    }:
+    { name, sigExpr }:
     let
       v = "_${lib.replaceStrings [ "-" ] [ "_" ] name}";
       stamp = "/var/db/nix-darwin-${name}.stamp";
-      cond =
-        if extraCheck == null then
-          ''[[ -z ''$${v}_sig || ''$${v}_prev != "''$${v}_sig" ]]''
-        else
-          ''[[ -z ''$${v}_sig || ''$${v}_prev != "''$${v}_sig" || ${extraCheck} ]]'';
-      afterSig = lib.optionalString recomputeAfter ''
-        ${v}_sig=${sigExpr}
-      '';
-      writeBody =
-        if extraCheck == null then
-          ''
-            if [[ -n ''$${v}_sig ]]; then
-              printf '%s\n' "''$${v}_sig" >"${stamp}"
-            else
-              rm -f "${stamp}"
-            fi
-          ''
-        else
-          ''
-            if [[ -n ''$${v}_sig ]]; then
-              if [[ ${extraCheck} ]]; then
-                rm -f "${stamp}"
-              else
-                printf '%s\n' "''$${v}_sig" >"${stamp}"
-              fi
-            else
-              rm -f "${stamp}"
-            fi
-          '';
     in
     lib.mkMerge [
-      (lib.mkOrder beforeOrder ''
+      (lib.mkBefore ''
         ${v}_sig=${sigExpr}
         ${v}_prev=""
         if [[ -f ${stamp} ]]; then
           IFS= read -r ${v}_prev <"${stamp}" || true
         fi
-        if ${cond}; then
+        if [[ -z ''$${v}_sig || ''$${v}_prev != "''$${v}_sig" ]]; then
       '')
-      (lib.mkOrder afterOrder ''
-          ${afterSig}${writeBody}
+      (lib.mkOrder 2000 ''
+          ${v}_sig=${sigExpr}
+          if [[ -n ''$${v}_sig ]]; then
+            printf '%s\n' "''$${v}_sig" >"${stamp}"
+          else
+            rm -f "${stamp}"
+          fi
         fi
       '')
     ];
@@ -147,8 +116,10 @@ let
         services.${name} = {
           Unit.Description = description;
           Service = {
-            Type = if isDaemon then "simple" else "oneshot";
             ExecStart = lib.escapeShellArgs argv;
+          }
+          // lib.optionalAttrs (!isDaemon) {
+            Type = "oneshot";
           }
           // lib.optionalAttrs isDaemon {
             Restart = "always";
@@ -242,7 +213,8 @@ let
         )
       ) packages;
       allDepsOf = localPkgDeps packages;
-      available = lib.filterAttrs (n: _: lib.all (d: rawAvailable ? ${d}) (allDepsOf n)) rawAvailable;
+      isAvail = lib.fix (check: n: (rawAvailable ? ${n}) && lib.all check (allDepsOf n));
+      available = lib.filterAttrs (n: _: isAvail n) rawAvailable;
       names = builtins.attrNames available;
       depsOf = localPkgDeps available;
       weightOf = n: available.${n}.passthru.ciWeight or 2;
@@ -284,16 +256,14 @@ let
       packed = builtins.foldl' (
         bins: comp:
         let
+          indexed = lib.imap0 (i: b: {
+            inherit i;
+            inherit (b) weight;
+          }) bins;
           bestIdx =
-            lib.imap0 (i: b: {
-              inherit i;
-              inherit (b) weight;
-            }) bins
-            |> builtins.foldl' (a: b: if b.weight < a.weight then b else a) {
-              i = 0;
-              weight = 999999;
-            }
-            |> (x: x.i);
+            (builtins.foldl' (a: b: if b.weight < a.weight then b else a) (builtins.head indexed) (
+              builtins.tail indexed
+            )).i;
         in
         lib.imap0 (
           i: b:
