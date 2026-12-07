@@ -36,8 +36,8 @@
         pkgs.libjpeg_turbo
         pkgs.librsvg
         (pkgFor "opencolorio")
-        pkgs.openexr.bin
-        (pkgFor "openimageio").bin
+        pkgs.openexr
+        (pkgFor "openimageio")
         pkgs.oxipng
         pkgs.potrace
         pkgs.resvg
