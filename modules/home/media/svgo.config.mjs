@@ -1,3 +1,4 @@
+// --- [SVGO] ----------------------------------------------------------------------------
 export default {
     multipass: true,
     js2svg: { finalNewline: true },

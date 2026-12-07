@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# --- [VIDEO_SHEETS] ---------------------------------------------------------------------
 shopt -s nullglob
 enable -f fltexpr fltexpr
 usage="usage: video-sheets <video> <dir> [threshold] [gap] [floor]"
