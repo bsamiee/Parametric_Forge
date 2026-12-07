@@ -61,7 +61,7 @@
               if [[ -z $REPLY ]]; then
                 if [[ -n ''${__MISE_SESSION-} ]]; then
                   _mise_hook "$@"
-                  unset __MISE_WATCH_STAMP __MISE_WATCH_ENV
+                  unset __MISE_SESSION __MISE_DIFF __MISE_WATCH_STAMP __MISE_WATCH_ENV
                 fi
                 return 0
               fi
