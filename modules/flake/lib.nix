@@ -50,7 +50,7 @@ let
       argv,
       logDir ? null,
       lowPriority ? false,
-      extra ? { },
+      extra,
     }:
     {
       Label = "${org.reverseDns}.${name}";
@@ -72,7 +72,7 @@ let
     {
       name,
       argv,
-      description ? name,
+      description,
       daily ? null,
       lowPriority ? false,
     }:
