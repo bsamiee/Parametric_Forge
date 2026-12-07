@@ -6,17 +6,17 @@ Agent conventions, tool contracts, and verification commands for `Parametric_For
 
 The repository has **exactly 2 non-dot root directories** (`modules/` and `packages/`). All Nix modules under `modules/` load automatically via `inputs.import-tree ./modules` (files prefixed with `_` are skipped):
 
-| [INDEX] | [DIRECTORY]             | [OWNERSHIP]                                                                                                                               |
-| :-----: | :---------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- |
-|  [01]   | `modules/core/`         | Flake-parts core (`identity`, `lib`, `hosts`, `nixpkgs`, `packages`, `formatting`, `checks`, `_manifest`, `_releases`, `_update-pins.py`) |
-|  [02]   | `modules/shared/`       | Cross-OS modules (`environment`, `nix`, `security`, `users`) exported under `flake.modules.generic.core`                                  |
-|  [03]   | `modules/darwin/`       | System-scope `nix-darwin` modules (`homebrew`, `nix`, `security`, `spotlight`, `system`) exported under `flake.modules.darwin.base`       |
-|  [04]   | `modules/darwin/Casks/` | Local Homebrew tap `local/casks` cask files (`blender@daily`, `f3d-app`, `mrv2`, `voicebox`)                                              |
-|  [05]   | `modules/nixos/`        | System-scope NixOS modules (`base`, `networking`, `server`, `vm-guest`)                                                                   |
-|  [06]   | `modules/home/`         | User-scope Home Manager modules (`apps-*`, `cli-*`, `darwin-*`, `dev-*`, `media`, `profile-*`, `shell-*`, `terminal-*`)                   |
-|  [07]   | `modules/hosts/`        | Host declarations (`macbook.nix`, `sandbox.nix`)                                                                                          |
-|  [08]   | `packages/`             | Source-built and patched derivations auto-imported into `pkgs.local` (incl. `zellij-statusbar/{src/,tests/}`)                             |
-|  [09]   | `.github/`              | `actions/setup-nix/action.yml`, `workflows/{build-cache,update-pins}.yml`, `{cache,format,pins}.jq` (zero `chains.json`)                  |
+| [INDEX] | [DIRECTORY]             | [OWNERSHIP]                                                                                                                                            |
+| :-----: | :---------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | `modules/core/`         | Flake-parts core (`identity`, `lib`, `hosts`, `nixpkgs`, `packages`, `formatting`, `checks`, `_manifest`, `_releases`, `_bench.py`, `_update-pins.py`) |
+|  [02]   | `modules/shared/`       | Cross-OS modules (`environment`, `nix`, `security`, `users`) exported under `flake.modules.generic.core`                                               |
+|  [03]   | `modules/darwin/`       | System-scope `nix-darwin` modules (`homebrew`, `nix`, `security`, `spotlight`, `system`) exported under `flake.modules.darwin.base`                    |
+|  [04]   | `modules/darwin/Casks/` | Local Homebrew tap `local/casks` cask files (`blender@daily`, `f3d-app`, `mrv2`, `voicebox`)                                                           |
+|  [05]   | `modules/nixos/`        | System-scope NixOS modules (`base`, `networking`, `server`, `vm-guest`)                                                                                |
+|  [06]   | `modules/home/`         | User-scope Home Manager modules (`apps-*`, `cli-*`, `darwin-*`, `dev-*`, `media`, `profile-*`, `shell-*`, `terminal-*`)                                |
+|  [07]   | `modules/hosts/`        | Host declarations (`macbook.nix`, `sandbox.nix`)                                                                                                       |
+|  [08]   | `packages/`             | Source-built and patched derivations auto-imported into `pkgs.local` (incl. `zellij-statusbar/{src/,tests/}`)                                          |
+|  [09]   | `.github/`              | `actions/setup-nix/action.yml`, `workflows/{build-cache,update-pins}.yml`, `{cache,format,pins}.jq` (zero `chains.json`)                               |
 
 Structural rules:
 
@@ -49,7 +49,7 @@ Binary releases and extension pins read `modules/core/pins.json` through `module
 
 ## [03]-[BINARY_CACHE_AND_SECRETS]
 
-Private binary cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`niks3` v1.19.0 + Cloudflare R2 on `Rasm` `lucky`, PostgreSQL 19.0 with `wal_compression=zstd`/`pg_stat_statements`/`pgxpool` `pool_max_conns=20`/`pool_min_conns=2`, Traefik HTTP/3, daily GC at `03:00 UTC`, queried after `cache.nixos.org` at priority `40` and `cache.numtide.com` at priority `45`) requires authentication for reads and writes (`401` unauthenticated):
+Private binary cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`niks3` + Cloudflare R2 on `Rasm` `lucky`, PostgreSQL 19.0 with `wal_compression=zstd`/`pg_stat_statements`/`pgxpool` `pool_max_conns=20`/`pool_min_conns=2`, Traefik HTTP/3, daily GC at `03:00 UTC`, queried after `cache.nixos.org` at priority `40` and `cache.numtide.com` at priority `45`) requires authentication for reads and writes (`401` unauthenticated):
 
 - Local Nix reads authenticate through `netrc-file = ~/.local/state/op/nix-netrc` (mode `0600`) and GitHub API through `!include ~/.local/state/op/nix-tokens.conf` (mode `0600`), both written out-of-store by `secrets-refresh`
 - Never write netrc credentials, API tokens, or signing keys into `/nix/store`, flake files, or git history; keep `NIX_CACHE_API_TOKEN` out of `session.sh`/GUI env
@@ -83,7 +83,7 @@ Run every check standalone from repository root (never chain builds/checks with 
 
 Flake checks enforced by `nix flake check`:
 
-- Cross-platform (8): `actions-lint` (`jactionlint --profile pedantic --strict-exit --no-online` + `zizmor --offline --min-severity medium` + `.github/*.jq` compile), `invariants` (incl. `testRepoStructure`, `testFleetInvariants`, `testPinBijectivity`, `testZellijTileParity`, `testLocalPackageHygiene`, `testCaskParity`), `luacheck`, `nix-lint` (`statix` + `deadnix -W`), `python-lint` (`ruff check` + `ty check` py315), `tombi`, `treefmt` (unified `pkgs.local.oxfmt` `0.81.0` + `ruff-format`, zero `keep-sorted`, zero unmatched warnings), and `zellij-statusbar`
+- Cross-platform (8): `actions-lint` (`jactionlint --profile pedantic --strict-exit --no-online` + `zizmor --offline --min-severity medium` + `.github/*.jq` compile), `invariants` (incl. `testRepoStructure`, `testFleetInvariants`, `testPinBijectivity`, `testZellijTileParity`, `testLocalPackageHygiene`, `testCaskParity`), `luacheck`, `nix-lint` (`statix` + `deadnix -W`), `python-lint` (`ruff check` + `ty check` py315), `tombi`, `treefmt` (unified `pkgs.local.oxfmt` + `ruff-format`, zero `keep-sorted`, zero unmatched warnings), and `zellij-statusbar`
 - Darwin-only (+2 = 10): `activation-scripts`, `darwin-eval`
 - Linux-only (+1 = 9): `nixos-eval`
 
@@ -91,12 +91,12 @@ Flake checks enforced by `nix flake check`:
 
 Verified CLI and evaluation contracts for agents operating in this repo:
 
-- **`nh 4.5.2`**: single-source-of-truth `programs.nh.flake = host.flakeRoot` (`NH_FLAKE`); embedded `rom` replaces `nom` and `nix-fast-build`; `--scope=` requires `=` (use `nh search options --scope=nix-darwin` / `--scope=home-manager`, aliased to `nsd`/`nsh`); never pass `-l` to `nh search prs`/`issues`; `nh darwin build --dry` is a no-op (`nh#764`); always pass `--dry` when previewing `nh clean`
-- **`dix 3.0.0`**: uses explicit subcommands (`dix diff <old> <new>`, `dix last --output=json`, `dix snapshot`) — legacy positional `dix <old> <new>` fails
+- **`nh 4.5+`**: single-source-of-truth `programs.nh.flake = host.flakeRoot` (`NH_FLAKE`); embedded `rom` replaces `nom` and `nix-fast-build`; `--scope=` requires `=` (use `nh search options --scope=nix-darwin` / `--scope=home-manager`, aliased to `nsd`/`nsh`); never pass `-l` to `nh search prs`/`issues`; `nh darwin build --dry` is a no-op (`nh#764`); always pass `--dry` when previewing `nh clean`
+- **`dix 3+`**: uses explicit subcommands (`dix diff <old> <new>`, `dix last --output=json`, `dix snapshot`) — legacy positional `dix <old> <new>` fails
 - **Offline option & function search (<20 ms)**: use `nix-search-tv print --offline --indexes <nixpkgs|home-manager|nixos|darwin|noogle> | rg ...` and `nix-search-tv preview --json --indexes <idx> <key>`
 - **Native devshells & Doppler scopes (zero `.envrc` / `direnv` / repo `mise.toml`)**: `nix-devshell-env` auto-activates any consumer repo's `flake.nix` `devShells.<system>.default` on `cd` (and via `claude-env-init` in Claude Code `SessionStart`) with cached GC roots under `~/.cache/nix-devshell/`; `configureDopplerScopes` binds native Doppler directory scopes (`Parametric_Forge` -> `parametric-forge/dev_machine`, `Rasm` -> `rasm/dev`); `mise` stays quarantined strictly to repos carrying a `mise*.toml` (`Rasm`, `zirbana`)
 - **Fast single-file lint & single-attr eval**: `deadnix`, `statix`, `nixf`, `nixfmt`, `ruff`, `ty`, `jactionlint`, `zizmor`, `luacheck`, `tombi`, `nixpkgs-hammer` (`nix run .#hammer`), `nix-tree`, `nurl`, `nix-init`, and `angrr` are directly on `PATH`; prefer single-attr `nix eval .#darwinConfigurations.macbook.config.<attr>` and `nix run .#drvs` over full rebuilds while iterating
-- **Non-interactive safety & shell/data hygiene**: `COMMA_PICKER` fails fast with candidates on stderr in non-TTY/agent harnesses; `nix-your-shell` keeps non-TTY/agent pipes clean (no `nom`); single-version `bash` and `zsh` sit on `PATH`; `programs.jq` applies theme-derived 24-bit SGR `JQ_COLORS`; DuckDB 2.0.1 enforces XDG hygiene (`DUCKDB_HISTORY` + `secret_directory`) with native Agent Mode; `modules/shared/nix.nix` keeps `lint-*-literals = "warn"` globally (CI enforces `fatal`, `abort-on-warn`, and `allow-import-from-derivation = false`)
+- **Non-interactive safety & shell/data hygiene**: `COMMA_PICKER` fails fast with candidates on stderr in non-TTY/agent harnesses; `nix-your-shell` keeps non-TTY/agent pipes clean (no `nom`); single-version `bash` and `zsh` sit on `PATH`; `programs.jq` applies theme-derived 24-bit SGR `JQ_COLORS`; DuckDB 2.x enforces XDG hygiene (`DUCKDB_HISTORY` + `secret_directory`) with native Agent Mode; `modules/shared/nix.nix` keeps `lint-*-literals = "warn"` globally (CI enforces `fatal`, `abort-on-warn`, and `allow-import-from-derivation = false`)
 - **Rollback & GC roots**: `redeploy rollback [gen]` wraps `darwin-rebuild` / `nh os rollback`; `nix-maintenance` runs error-isolated `angrr` (`/etc/angrr/config.toml` build-time validated `temporary-root-policies.{result,nix-devshell}` at `3d`/`14d`) before `nh clean all --keep 3 --keep-since 3d` (retaining >= 3 rollback points)
 
 Verification checklist after edits:
