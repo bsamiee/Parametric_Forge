@@ -14,6 +14,7 @@
       fgKeys = color: keys: lib.genAttrs keys (_: fg color);
     in
     {
+      # --- [CONFIG_DIR] -----------------------------------------------------------------
       home.sessionVariables = lib.optionalAttrs isDarwin {
         EZA_CONFIG_DIR = "${config.xdg.configHome}/eza";
       };
@@ -106,19 +107,7 @@
               git_clean = fg roles.git.clean.color;
               git_dirty = fg roles.state.danger;
             };
-            security_context = {
-              none = fg roles.text.muted;
-              selinux =
-                fgKeys roles.accent.secondary [
-                  "role"
-                  "range"
-                ]
-                // {
-                  colon = fg roles.text.muted;
-                  user = fg roles.text.primary;
-                  typ = fg palette.yellow;
-                };
-            };
+            security_context.none = fg roles.text.muted;
             file_type =
               fgKeys roles.state.attention [
                 "image"
