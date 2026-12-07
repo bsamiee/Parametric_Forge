@@ -43,7 +43,7 @@ in
     in
     {
       # --- [PACKAGES] -------------------------------------------------------------------
-      home.packages = lib.mapAttrsToList mkDotnetTool manifest.extensions.dotnet-tools ++ [
+      home.packages = lib.mapAttrsToList mkDotnetTool manifest.tools.dotnet ++ [
         dotnetSdk
       ];
     };

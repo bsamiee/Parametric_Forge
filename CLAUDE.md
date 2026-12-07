@@ -130,7 +130,7 @@ Run every command standalone from repository root, never chained with `&&`:
 - `activation-scripts`: `bash -n` over each Darwin activate script, `shellcheck` over local activation snippets and `nix-store-mount`
 - `eval`: toplevel `drvPath` of every Darwin and NixOS host and of probe hosts `vps` (with its deploy-rs profile), `parallels`, and `qemu`
 - `invariants` over files and packages: `testRepoStructure`, `testZellijTileParity`, `testLocalPackageHygiene`
-- `invariants` over pins and fleet: `testPinBijectivity`, `testExtensionCliUniqueness`, `testFleetInvariants`
+- `invariants` over pins and fleet: `testPinBijectivity`, `testToolCommandUniqueness`, `testFleetInvariants`
 - `invariants` over Home Manager data: `testChordsCollisions`, `testApplicationsUniqueness`, `testLaunchdLabelUniqueness`, `testThemeWcagContrast`
 - `luacheck` (`--std lua54`), `nix-lint` (`statix`, `deadnix -W`), `python-lint` (`ruff check`, `ty check`), and `tombi` (`tombi lint`)
 - `treefmt` (`modules/flake/formatter.nix`, no unmatched files) and `zellij-statusbar` (`clippy` and `wasmtime` tests)

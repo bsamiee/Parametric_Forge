@@ -781,8 +781,8 @@ in
     // def
   ) packageDefs;
 
-  extensions = {
-    npm-tools = lib.mapAttrs (
+  tools = {
+    npm = lib.mapAttrs (
       name: def:
       removeAttrs def [
         "pin"
@@ -793,8 +793,8 @@ in
       }
       // pins.${pinOf name def}
     ) npmToolDefs;
-    dotnet-tools = lib.mapAttrs (_: def: removeAttrs def [ "pin" ] // pins.${def.pin}) dotnetToolDefs;
-    uv-tools = lib.mapAttrs (
+    dotnet = lib.mapAttrs (_: def: removeAttrs def [ "pin" ] // pins.${def.pin}) dotnetToolDefs;
+    uv = lib.mapAttrs (
       name: def:
       removeAttrs def [
         "pin"

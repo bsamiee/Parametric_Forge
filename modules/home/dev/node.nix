@@ -45,7 +45,7 @@ in
       ];
       toolRows = lib.filterAttrs (
         name: _: host.isDarwin || lib.elem name headlessTools
-      ) manifest.extensions.npm-tools;
+      ) manifest.tools.npm;
 
       # --- [LAUNCH] ---------------------------------------------------------------------
       launch = {

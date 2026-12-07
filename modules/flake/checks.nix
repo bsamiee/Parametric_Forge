@@ -296,8 +296,8 @@ in
               |> map (h: toString h.vm.sshPort)
               |> duplicates;
           };
-          testExtensionCliUniqueness = expectEmpty (
-            manifest.extensions
+          testToolCommandUniqueness = expectEmpty (
+            manifest.tools
             |> lib.attrValues
             |> lib.concatMap lib.attrValues
             |> lib.concatMap (r: (r.commands or [ ]) ++ lib.attrNames (r.launchers or { }))
