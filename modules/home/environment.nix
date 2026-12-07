@@ -13,26 +13,25 @@ in
         ...
       }:
       let
-        inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
+        inherit (pkgs.stdenv.hostPlatform) isLinux;
         inherit (osConfig.local) env;
 
-        # --- [DIRECTORY_ROWS] -----------------------------------------------------------
-        dirRows = {
+        # --- [DIRECTORIES] --------------------------------------------------------------
+        sshSockets = lib.replaceStrings [ "~" ] [ config.home.homeDirectory ] (
+          dirOf config.programs.ssh.settings."*".data.ControlPath
+        );
+
+        directories = {
           "700" = [
-            "${config.home.homeDirectory}/.ssh"
-            "${config.home.homeDirectory}/.ssh/sockets"
-            "${config.xdg.configHome}/op"
-            "${config.xdg.stateHome}/op"
-          ]
-          ++ lib.optional isDarwin "${config.home.homeDirectory}/Library/LaunchAgents";
+            (dirOf sshSockets)
+            sshSockets
+          ];
           "755" = [
-            "${config.home.homeDirectory}/.local/bin"
-            "${config.xdg.cacheHome}/ab-av1"
-            "${config.xdg.cacheHome}/dylint/drivers"
+            env.sharedEnv.DYLINT_DRIVER_PATH
+            (dirOf env.sessionEnv.SQLITE_HISTORY)
             "${config.xdg.cacheHome}/parallel"
             "${config.xdg.cacheHome}/zsh"
             "${config.xdg.stateHome}/bash"
-            "${config.xdg.stateHome}/sqlite"
           ];
         };
       in
@@ -57,15 +56,11 @@ in
           };
 
           # --- [DIRECTORY_MODES] --------------------------------------------------------
-          activation.dirRows =
-            lib.hm.dag.entryBetween ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
-              [ "writeBoundary" ]
-              (
-                lib.concatMapAttrsStringSep "\n" (
-                  mode: dirs:
-                  "run mkdir -p ${lib.escapeShellArgs dirs}\nrun chmod ${mode} ${lib.escapeShellArgs dirs}"
-                ) dirRows
-              );
+          activation.directories = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] (
+            lib.concatMapAttrsStringSep "\n" (
+              mode: dirs: "run install -d -m ${mode} ${lib.escapeShellArgs dirs}"
+            ) directories
+          );
         };
       };
 
