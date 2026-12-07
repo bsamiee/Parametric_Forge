@@ -105,6 +105,7 @@
         is_dry "$@" || acquire_lock
         ${nhRun name}
       '';
+      dryFlag."-n, --dry" = "Dry run";
       dixCommands = {
         diff = "Diff two store paths";
         last = "Diff latest generations";
@@ -124,10 +125,7 @@
         switch = {
           description = "Build and activate host configuration";
           args = "${lib.optionalString isDarwin "[--upgrade] "}[nh args]";
-          flags = {
-            "-n, --dry" = "Dry run";
-          }
-          // lib.optionalAttrs isDarwin { "--upgrade" = "Also upgrade Homebrew apps"; };
+          flags = dryFlag // lib.optionalAttrs isDarwin { "--upgrade" = "Also upgrade Homebrew apps"; };
           body =
             if isDarwin then
               ''
@@ -250,11 +248,13 @@
         boot = {
           description = "Build and register next boot configuration";
           args = "[nh args]";
+          flags = dryFlag;
           body = nhLocked "boot";
         };
         test = {
           description = "Build and activate configuration without boot entry";
           args = "[nh args]";
+          flags = dryFlag;
           body = nhLocked "test";
         };
         dry-activate = {
