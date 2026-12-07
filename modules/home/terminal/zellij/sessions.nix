@@ -101,10 +101,9 @@
           for word in "''${proc[@]:3}"; do
             case $harness/$word in
               ${
-                harnesses
-                |> lib.mapAttrsToList (h: v: map (flag: "${h}/${flag}") v.oneShot)
-                |> lib.concatLists
-                |> lib.concatStringsSep " | "
+                lib.concatMapAttrsStringSep " | " (
+                  h: v: lib.concatMapStringsSep " | " (flag: "${h}/${flag}") v.oneShot
+                ) harnesses
               }) exit 0 ;;
             esac
           done
