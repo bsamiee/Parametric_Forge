@@ -45,7 +45,7 @@ let
     {
       name,
       argv,
-      logDir ? null,
+      logDir,
       lowPriority ? false,
       extra,
     }:
