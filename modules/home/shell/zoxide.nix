@@ -9,39 +9,40 @@
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
-
       # --- [ZOXIDE] ---------------------------------------------------------------------
-      zoxideBin = lib.getExe config.programs.zoxide.package;
       zoxideVars = {
         _ZO_DATA_DIR = "${config.xdg.dataHome}/zoxide";
         _ZO_RESOLVE_SYMLINKS = "1";
         _ZO_EXCLUDE_DIRS = lib.concatStringsSep ":" (
           [
             config.home.homeDirectory
-            "/tmp"
-            "/tmp/*"
-            "/var/tmp/*"
             "/usr/bin/*"
             "/usr/sbin/*"
             "/sbin/*"
             "/bin/*"
           ]
-          ++ lib.optionals isDarwin [
-            "/private/tmp"
-            "/private/tmp/*"
-            "/private/var/tmp/*"
-            "/private/var/folders/*"
-          ]
-          ++ lib.optionals (!isDarwin) [
-            "/run/*"
-            "/proc/*"
-            "/sys/*"
-          ]
+          ++ (
+            if pkgs.stdenv.hostPlatform.isDarwin then
+              [
+                "/private/tmp"
+                "/private/tmp/*"
+                "/private/var/tmp/*"
+                "/private/var/folders/*"
+              ]
+            else
+              [
+                "/tmp"
+                "/tmp/*"
+                "/var/tmp/*"
+                "/run/*"
+                "/proc/*"
+                "/sys/*"
+              ]
+          )
         );
       };
       zoxideInit = zshInit "zoxide-init" zoxideVars ''
-        ${zoxideBin} init zsh ${lib.escapeShellArgs config.programs.zoxide.options} > $out/init.zsh
+        ${lib.getExe config.programs.zoxide.package} init zsh ${lib.escapeShellArgs config.programs.zoxide.options} > $out/init.zsh
       '';
     in
     {
@@ -53,6 +54,7 @@
           options = [ "--cmd=cd" ];
         };
 
+        # --- [ZSH_INIT] -----------------------------------------------------------------
         zsh.initContent = lib.mkOrder zshOrder.zoxide ''
           source ${zoxideInit}/init.zsh
         '';
