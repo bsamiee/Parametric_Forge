@@ -64,16 +64,18 @@ function M.setup(config, data)
             wezterm.log_error("deck: float spawn failed: " .. tostring(spawned))
             return
         end
-        local gui = window:gui_window()
+        local gui = window and window:gui_window()
         if gui then
             gui:set_config_overrides({
                 window_background_opacity = float.opacity,
             })
             gui:perform_action(act.SetWindowLevel(float.level), pane)
         end
-        local registry = wezterm.GLOBAL.deck_floats or {}
-        registry[float_key(cmd)] = window:window_id()
-        wezterm.GLOBAL.deck_floats = registry
+        if window then
+            local registry = wezterm.GLOBAL.deck_floats or {}
+            registry[float_key(cmd)] = window:window_id()
+            wezterm.GLOBAL.deck_floats = registry
+        end
     end
 
     local function command_action(cmd)

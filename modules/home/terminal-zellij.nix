@@ -1,10 +1,13 @@
+{ config, ... }:
+let
+  inherit (config.local) manifest;
+in
 {
   flake.modules.homeManager.core =
     {
       chords,
       config,
       lib,
-      manifest,
       pkgs,
       ...
     }:

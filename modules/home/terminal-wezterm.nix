@@ -24,15 +24,16 @@
       # --- [FONT_ROW]
       fontRow = typography.projections.luaFont;
       fontWithFallback = list: mkLuaInline "wezterm.font_with_fallback(${toLua { } list})";
+      platformSans = if isDarwin then "SF Pro" else "DejaVu Sans";
       boldFamilies = [
         "Geist Mono"
         "Scheherazade New"
         "Noto Naskh Arabic"
-        "SF Pro"
+        platformSans
       ];
       styledFamilies = [
         "Geist Mono"
-        "SF Pro"
+        platformSans
       ];
       fontEntry =
         weight: style: family:

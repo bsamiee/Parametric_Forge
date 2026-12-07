@@ -727,7 +727,7 @@ in
           '';
         };
       in
-      lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+      {
         home.activation.ensureKarabinerConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           run ${lib.getExe stageConfig}
         '';
