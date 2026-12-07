@@ -133,30 +133,6 @@ in
             sandbox = "relaxed";
           };
 
-          # --- [LINUX_BUILDER_VZ]
-          # Bootstrap with `config = { }` first so prebuilt linux-builder-vz substitutes cleanly.
-          linux-builder = {
-            package = pkgs.darwin.linux-builder-vz;
-            systems = [
-              "aarch64-linux"
-              "x86_64-linux"
-            ];
-            speedFactor = 2;
-            supportedFeatures = [
-              "kvm"
-              "benchmark"
-              "big-parallel"
-              "nixos-test"
-            ];
-            config.virtualisation = {
-              cores = 6;
-              darwin-builder = {
-                memorySize = 8192;
-                diskSize = 40960;
-              };
-              vz.nestedVirtualization = true;
-            };
-          };
         };
 
         # --- [ANGRR_AND_CLI]
