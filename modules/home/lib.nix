@@ -8,7 +8,7 @@
     }:
     {
       _module.args = {
-        # --- [PACKAGE_SELECTION] ----------------------------------------------------------
+        # --- [PACKAGE_SELECTION] --------------------------------------------------------
         pkgFor =
           name:
           if pkgs.local ? ${name} && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.local.${name} then
@@ -16,7 +16,7 @@
           else
             pkgs.${name};
 
-        # --- [STAMPS] ---------------------------------------------------------------------
+        # --- [STAMPS] -------------------------------------------------------------------
         withStamp =
           {
             name,
