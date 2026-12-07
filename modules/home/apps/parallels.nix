@@ -27,20 +27,10 @@
         (
           prlsrvctl=${lib.escapeShellArg "${applications.parallels.path}/Contents/MacOS/prlsrvctl"}
           if [[ -x $prlsrvctl ]] && /usr/bin/pgrep -qx prl_disp_service; then
-            parallels_sig() {
-              local cfgs=() f s
-              for f in /Library/Preferences/Parallels/{dispatcher,vmdirectorylist}.desktop.xml; do
-                [[ ! -f $f ]] || cfgs+=("$f")
-              done
-              printf '%s' ${lib.escapeShellArg parallelsHash}
-              if (( ''${#cfgs[@]} )); then
-                s=''${ /usr/bin/stat -f '%m:%i' "''${cfgs[@]}"; }
-                printf ':%s' "''${s//$'\n'/:}"
-              fi
-            }
             ${withStamp {
               name = "parallels-server";
-              sig = "parallels_sig";
+              hash = parallelsHash;
+              paths = [ "/Library/Preferences/Parallels/{dispatcher,vmdirectorylist}.desktop.xml" ];
               body = ''
                 if server=''${ "$prlsrvctl" info --json 2>/dev/null; } && user=''${ "$prlsrvctl" user list --json 2>/dev/null; }; then
                   vmHome=${lib.escapeShellArg parallelsConfig.vmHome}

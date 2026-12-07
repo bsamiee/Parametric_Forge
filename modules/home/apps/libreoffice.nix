@@ -12,7 +12,6 @@
       home = config.home.homeDirectory;
       support = if isDarwin then "${home}/Library/Application Support" else config.xdg.configHome;
       sd = lib.getExe pkgs.sd;
-      statBin = lib.getExe' pkgs.coreutils "stat";
       cpBin = lib.getExe' pkgs.coreutils "cp";
       cmpBin = lib.getExe' pkgs.diffutils "cmp";
       pgrepBin = if isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
@@ -50,12 +49,10 @@
         (
           xcu=${lib.escapeShellArg libreOfficeXcu}
           if [[ -f $xcu ]]; then
-            libreoffice_sig() {
-              printf '%s|%s' ${lib.escapeShellArg libreOfficeHash} "''${ ${statBin} -c '%n:%Y:%i:%s' "$xcu"; }"
-            }
             ${withStamp {
               name = "libreoffice-prefs";
-              sig = "libreoffice_sig";
+              hash = libreOfficeHash;
+              paths = [ ''"$xcu"'' ];
               body = ''
                 if ${pgrepBin} -qx soffice; then
                   _stamp_write=0

@@ -306,26 +306,10 @@
           lib.mkForce (
             lib.hm.dag.entryAfter [ "writeBoundary" ] ''
               (
-                shopt -s nullglob
-                defaults_sig() {
-                  local -a existing=()
-                  local p s
-                  for p in ${lib.escapeShellArgs defaultsStatPaths}${
-                    lib.optionalString (currentHostStatGlobs != [ ]) (
-                      " " + lib.concatStringsSep " " currentHostStatGlobs
-                    )
-                  }; do
-                    if [[ -e $p ]]; then existing+=("$p"); fi
-                  done
-                  printf '%s' ${lib.escapeShellArg defaultsManifestHash}
-                  if (( ''${#existing[@]} )); then
-                    s=''${ /usr/bin/stat -f '%N:%m:%i:%z' "''${existing[@]}"; }
-                    printf '|%s' "''${s//$'\n'/|}"
-                  fi
-                }
                 ${withStamp {
                   name = "darwin-defaults";
-                  sig = "defaults_sig";
+                  hash = defaultsManifestHash;
+                  paths = map lib.escapeShellArg defaultsStatPaths ++ currentHostStatGlobs;
                   body = ''
                     verboseEcho "Configuring macOS user defaults"
                     _args=(${lib.escapeShellArg "${defaultsManifest}"})
@@ -344,7 +328,7 @@
           if [[ -f $approvals ]]; then
             ${withStamp {
               name = "screen-capture-hints";
-              sig = ''/usr/bin/stat -f '%m:%i' "$approvals"'';
+              paths = [ ''"$approvals"'' ];
               body = ''
                 hints_rc=0
                 _hints_args=("$approvals")

@@ -184,33 +184,16 @@
               lib.mkForce (
                 lib.hm.dag.entryAfter [ "installPackages" "linkGeneration" ] ''
                   (
-                    shopt -s nullglob
                     target_folder=${lib.escapeShellArg copyAppsDir}
-                    copy_apps_sig() {
-                      local -a src=() dst=()
-                      local p resolved s
-                      printf 'dir:%s' "$target_folder"
-                      if [[ -d ${lib.escapeShellArg "${copiedApps}/Applications"} ]]; then
-                        for p in ${lib.escapeShellArg "${copiedApps}/Applications"}/*.app; do
-                          resolved=''${ /bin/realpath "$p"; }
-                          src+=("''${p##*/}=$resolved")
-                        done
-                      fi
-                      (( ''${#src[@]} == 0 )) || printf '|src:%s' "''${src[@]}"
-                      if [[ -d $target_folder && ! -L $target_folder ]]; then
-                        dst+=("$target_folder")
-                        for p in "$target_folder"/*.app "$target_folder"/*.app/Contents "$target_folder"/*.app/Contents/Info.plist; do
-                          if [[ -e $p ]]; then dst+=("$p"); fi
-                        done
-                        s=''${ /usr/bin/stat -f '%N:%m:%i:%z' "''${dst[@]}"; }
-                        printf '|dst:%s' "''${s//$'\n'/|}"
-                      else
-                        printf '|dst:missing'
-                      fi
-                    }
                     ${withStamp {
                       name = "copy-apps";
-                      sig = "copy_apps_sig";
+                      paths = [
+                        "${lib.escapeShellArg "${copiedApps}/Applications"}/*.app"
+                        ''"$target_folder"''
+                        ''"$target_folder"/*.app''
+                        ''"$target_folder"/*.app/Contents''
+                        ''"$target_folder"/*.app/Contents/Info.plist''
+                      ];
                       body = ''
                         echo "setting up ~/${config.targets.darwin.copyApps.directory}..." >&2
                         run mkdir -p "$target_folder"

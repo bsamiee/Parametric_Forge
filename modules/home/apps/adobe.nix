@@ -109,21 +109,15 @@
       home.activation.setAdobeDeveloperPrefs = lib.hm.dag.entryAfter [ "setDarwinDefaults" ] ''
         (
           shopt -s nullglob
-          adobe_sig() {
-            local -a files=()
-            local f s
-            for f in ${aePrefsGlob} ${lib.concatStringsSep " " dvaDebugGlobs} ${pproPrefsGlob} ${aiPrefsGlob}; do
-              if [[ -f $f ]]; then files+=("$f"); fi
-            done
-            printf '%s' ${lib.escapeShellArg adobeRulesHash}
-            if (( ''${#files[@]} )); then
-              s=''${ /usr/bin/stat -f '%N:%m:%i:%z' "''${files[@]}"; }
-              printf '|%s' "''${s//$'\n'/|}"
-            fi
-          }
           ${withStamp {
             name = "adobe-developer-prefs";
-            sig = "adobe_sig";
+            hash = adobeRulesHash;
+            paths = [
+              aePrefsGlob
+              pproPrefsGlob
+              aiPrefsGlob
+            ]
+            ++ dvaDebugGlobs;
             body = ''
               if /usr/bin/pgrep -qf '\.app/Contents/MacOS/After Effects'; then
                 _stamp_write=0
@@ -180,7 +174,7 @@
           if [[ -f $acrobat_plist ]]; then
             ${withStamp {
               name = "acrobat-jsprefs";
-              sig = ''/usr/bin/stat -f '%m:%i' "$acrobat_plist"'';
+              paths = [ ''"$acrobat_plist"'' ];
               body = ''
                 if /usr/bin/pgrep -qx AdobeAcrobat; then
                   _stamp_write=0

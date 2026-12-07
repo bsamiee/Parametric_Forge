@@ -49,22 +49,29 @@ in
         _module.args.withStamp =
           {
             name,
-            sig,
+            hash ? "",
+            paths ? [ ],
             body,
           }:
           let
-            stamp = lib.escapeShellArg "${config.xdg.stateHome}/${name}.stamp";
+            stampFile = "${config.xdg.stateHome}/${name}.stamp";
+            stamp = lib.escapeShellArg stampFile;
+            sig =
+              lib.escapeShellArg hash
+              +
+                lib.optionalString (paths != [ ])
+                  ''"''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf '|%i:%Y:%s' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
           in
           ''
-            _sig=''${ ${sig}; }
+            _sig=${sig}
             _prev=""
             [[ ! -f ${stamp} ]] || IFS= read -r _prev <${stamp} || true
             if [[ $_prev != "$_sig" ]]; then
               _stamp_write=1
               ${body}
               if (( _stamp_write )) && [[ ! -v DRY_RUN ]]; then
-                mkdir -p ${lib.escapeShellArg config.xdg.stateHome}
-                printf '%s\n' "''${ ${sig}; }" >${stamp}
+                mkdir -p ${lib.escapeShellArg (dirOf stampFile)}
+                printf '%s\n' ${sig} >${stamp}
               fi
             fi
           '';
