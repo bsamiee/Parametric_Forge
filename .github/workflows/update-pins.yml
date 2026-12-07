@@ -1,12 +1,20 @@
 name: Update Pins
+run-name: >-
+    ${{ format('Update Pins (flake={0}, dry_run={1})', inputs.flake == null || inputs.flake, inputs.dry_run == true) }}
 
 on:
     schedule:
         - cron: "0 5 * * 1"
+          timezone: "America/Chicago"
     workflow_dispatch:
         inputs:
             flake:
                 description: "Also update flake.lock inputs"
+                required: false
+                type: boolean
+                default: true
+            dry_run:
+                description: "Preview pin updates without pushing branch or opening PR"
                 required: false
                 type: boolean
                 default: true
@@ -16,6 +24,13 @@ concurrency:
     cancel-in-progress: false
 
 permissions: {}
+
+defaults:
+    run:
+        shell: bash
+
+env:
+    NET_TIMEOUT_MINUTES: "5"
 
 jobs:
     update:
@@ -30,12 +45,14 @@ jobs:
         steps:
             - name: Checkout main
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   ref: main
                   persist-credentials: false
 
             - name: Install Nix
               uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
+              timeout-minutes: 10
               with:
                   extra-conf: |
                       extra-experimental-features = nix-command flakes pipe-operators
@@ -44,29 +61,50 @@ jobs:
                       fallback = true
 
             - name: Run update-pins
+              timeout-minutes: 30
               env:
                   GH_TOKEN: ${{ github.token }}
                   GITHUB_TOKEN: ${{ github.token }}
                   UPDATE_FLAKE: ${{ inputs.flake == null || inputs.flake }}
+                  DRY_RUN: ${{ inputs.dry_run == true }}
               run: |
                   set -euo pipefail
+                  args=()
                   if [[ $UPDATE_FLAKE == "true" ]]; then
-                    nix run .#update-pins -- --flake
+                    args+=(--flake)
+                  fi
+                  if [[ $DRY_RUN == "true" ]]; then
+                    args+=(--dry-run)
+                  fi
+                  if ((${#args[@]} > 0)); then
+                    nix run .#update-pins -- "${args[@]}"
                   else
                     nix run .#update-pins
                   fi
-                  nix fmt
+                  if [[ $DRY_RUN != "true" ]]; then
+                    nix fmt
+                  fi
 
             - name: Push update/pins branch and open PR
               id: publish
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               env:
                   GH_TOKEN: ${{ github.token }}
+                  DRY_RUN: ${{ inputs.dry_run == true }}
               run: |
                   set -euo pipefail
+
+                  if [[ $DRY_RUN == "true" ]]; then
+                    echo "Dry-run mode enabled; skipping commit, push, and PR creation."
+                    echo "changed=false" >>"$GITHUB_OUTPUT"
+                    printf '### Update Pins Summary\n\nDry-run mode completed without modifying branches or PRs.\n' >>"$GITHUB_STEP_SUMMARY"
+                    exit 0
+                  fi
 
                   if [[ -z "$(git status --porcelain)" ]]; then
                     echo "No pin changes detected."
                     echo "changed=false" >>"$GITHUB_OUTPUT"
+                    printf '### Update Pins Summary\n\nNo pin changes detected.\n' >>"$GITHUB_STEP_SUMMARY"
                     exit 0
                   fi
 
@@ -77,8 +115,11 @@ jobs:
                   git commit -m "chore(pins): weekly flake and package pin update"
 
                   auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-                  git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" \
-                    push --force origin update/pins
+                  printf '::add-mask::%s\n' "$auth_header"
+                  GIT_CONFIG_COUNT=1 \
+                    GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+                    GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth_header}" \
+                    git push --force origin update/pins
 
                   summary="$(git show --stat --format='' HEAD)"
                   fence='~~~'
@@ -96,6 +137,10 @@ jobs:
                   fi
 
                   echo "changed=true" >>"$GITHUB_OUTPUT"
+                  {
+                    printf '### Update Pins Summary\n\n'
+                    printf 'Pushed update/pins and updated pull request.\n\n%stext\n%s\n%s\n' "$fence" "$summary" "$fence"
+                  } >>"$GITHUB_STEP_SUMMARY"
 
     warm-cache:
         name: Pre-warm niks3 Cache

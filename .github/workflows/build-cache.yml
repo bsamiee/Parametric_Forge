@@ -1,4 +1,6 @@
 name: Build Nix Binary Cache
+run-name: >-
+    ${{ format('Build Nix Binary Cache ({0})', case(github.event_name == 'workflow_dispatch' && inputs.package != '', inputs.package, inputs.ref != '', inputs.ref, github.ref_name)) }}
 
 on:
     push:
@@ -10,6 +12,7 @@ on:
             - main
     schedule:
         - cron: "0 6 * * 1"
+          timezone: "America/Chicago"
     workflow_dispatch:
         inputs:
             package:
@@ -26,13 +29,19 @@ on:
                 default: ""
 
 concurrency:
-    group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}-${{ inputs.package || 'matrix' }}
-    cancel-in-progress: false
+    group: >-
+        ${{ format('build-cache-{0}', case(github.event_name == 'pull_request' && github.run_attempt == 1, github.event.pull_request.number, github.event_name == 'pull_request', github.sha, github.run_id)) }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
+defaults:
+    run:
+        shell: bash
+
 env:
     NIKS3_URL: https://nix-cache.parametric-arsenal.cloud
+    NET_TIMEOUT_MINUTES: "5"
 
 jobs:
     checks:
@@ -44,24 +53,31 @@ jobs:
             contents: read
             id-token: write
         outputs:
-            wave1: ${{ steps.plan.outputs.wave1 }}
-            wave2: ${{ steps.plan.outputs.wave2 }}
-            wave3: ${{ steps.plan.outputs.wave3 }}
+            matrix: ${{ steps.plan.outputs.matrix }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   ref: ${{ inputs.ref }}
                   persist-credentials: false
 
+            - name: Lint local Homebrew casks
+              id: brew-style
+              background: true
+              run: brew style darwin/Casks/*.rb
+
             - name: Install Nix
               uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
+              timeout-minutes: 10
               with:
                   extra-conf: |
                       extra-experimental-features = nix-command flakes pipe-operators
                       cores = 0
                       max-jobs = 1
                       fallback = true
+
+            - wait: brew-style
 
             - name: Run flake evaluation checks
               run: |
@@ -83,72 +99,55 @@ jobs:
                     --option lint-url-literals fatal \
                     --option lint-short-path-literals fatal
 
-            - name: Lint local Homebrew casks
-              run: brew style darwin/Casks/*.rb
-
             - name: Configure niks3 OIDC for planner
               id: niks3
               if: ${{ github.event_name != 'pull_request' }}
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
               with:
                   server-url: ${{ env.NIKS3_URL }}
                   skip-push: true
 
-            - name: Plan uncached DAG waves
+            - name: Plan uncached LPT package chains
               id: plan
               if: ${{ github.event_name != 'pull_request' }}
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               env:
                   AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
               run: |
                   set -euo pipefail
 
-                  # Complete 31-package topological DAG in LPT order (heavy independent roots start at t=0)
-                  dag_json='{
-                    "wave1": [
-                      {"name": "mise",             "packages": ["mise"],             "reclaim": true},
-                      {"name": "lldb",             "packages": ["lldb"],             "reclaim": true},
-                      {"name": "atuin",            "packages": ["atuin"],            "reclaim": true},
-                      {"name": "gdal",             "packages": ["gdal"],             "reclaim": true},
-                      {"name": "zellij",           "packages": ["zellij"],           "reclaim": true},
-                      {"name": "whisper-cpp",      "packages": ["whisper-cpp"],      "reclaim": false},
-                      {"name": "openexr",          "packages": ["openexr"],          "reclaim": false},
-                      {"name": "tesseract",        "packages": ["tesseract"],        "reclaim": false},
-                      {"name": "sqlean",           "packages": ["sqlean"],           "reclaim": false},
-                      {"name": "wireshark-cli",    "packages": ["wireshark-cli"],    "reclaim": false},
-                      {"name": "mpv",              "packages": ["mpv"],              "reclaim": false},
-                      {"name": "fontforge",        "packages": ["fontforge"],        "reclaim": false},
-                      {"name": "harfbuzz",         "packages": ["harfbuzz"],         "reclaim": false},
-                      {"name": "mupdf",            "packages": ["mupdf"],            "reclaim": false},
-                      {"name": "assimp",           "packages": ["assimp"],           "reclaim": false},
-                      {"name": "fontheight-cli",   "packages": ["fontheight-cli"],   "reclaim": false},
-                      {"name": "zellij-statusbar", "packages": ["zellij-statusbar"], "reclaim": false},
-                      {"name": "light-tools",      "packages": ["exiftool", "fonttools", "jdupes", "svgo", "zsh-you-should-use"], "reclaim": false}
-                    ],
-                    "wave2": [
-                      {"name": "ffmpeg-full",      "packages": ["ffmpeg-full"],      "reclaim": false},
-                      {"name": "opencolorio",      "packages": ["opencolorio"],      "reclaim": false},
-                      {"name": "vips",             "packages": ["vips"],             "reclaim": false},
-                      {"name": "ocrmypdf",         "packages": ["ocrmypdf"],         "reclaim": false},
-                      {"name": "sqlite-extended",  "packages": ["sqlite-extended"],  "reclaim": false}
-                    ],
-                    "wave3": [
-                      {"name": "openimageio",      "packages": ["openimageio"],      "reclaim": false},
-                      {"name": "manim",            "packages": ["manim"],            "reclaim": false},
-                      {"name": "dl-chain",         "packages": ["yt-dlp", "gallery-dl"], "reclaim": false}
-                    ]
-                  }'
+                  # Complete 31-package self-contained topological LPT chains (0 cross-chain deps, 0 wave barriers)
+                  dag_json='[
+                    {"name": "mise",            "packages": ["mise"],                                                                                                                           "reclaim": true,  "max_jobs": 1},
+                    {"name": "lldb",            "packages": ["lldb"],                                                                                                                           "reclaim": true,  "max_jobs": 1},
+                    {"name": "atuin-zellij",    "packages": ["atuin", "zellij"],                                                                                                                "reclaim": true,  "max_jobs": 1},
+                    {"name": "gdal-net",        "packages": ["gdal", "wireshark-cli", "mpv"],                                                                                                   "reclaim": true,  "max_jobs": 1},
+                    {"name": "media-chain",     "packages": ["whisper-cpp", "ffmpeg-full", "manim", "yt-dlp", "gallery-dl"],                                                                    "reclaim": false, "max_jobs": 2},
+                    {"name": "imaging-pdf-sql", "packages": ["openexr", "opencolorio", "vips", "openimageio", "tesseract", "ocrmypdf", "sqlean", "sqlite-extended"],                            "reclaim": false, "max_jobs": 2},
+                    {"name": "fonts-ui-light",  "packages": ["harfbuzz", "fontforge", "mupdf", "assimp", "fontheight-cli", "zellij-statusbar", "exiftool", "fonttools", "jdupes", "svgo", "zsh-you-should-use"], "reclaim": false, "max_jobs": 3}
+                  ]'
 
                   out_paths="$(nix eval --json .#packages.aarch64-darwin \
                     --apply 'builtins.mapAttrs (_: p: p.outPath)' \
                     --option substituters https://cache.nixos.org)"
 
-                  # Guard against DAG drift whenever packages/ adds or removes an attribute
+                  # Guard against DAG drift or duplicate assignments whenever packages/ changes
                   missing_from_dag="$(jq -rn --argjson dag "$dag_json" --argjson out "$out_paths" '
-                    ($dag | [.[][] | .packages[]]) as $listed |
+                    ($dag | [.[].packages[]]) as $listed |
                     ($out | keys) - $listed | join(" ")
                   ')"
-                  if [[ -n $missing_from_dag ]]; then
-                    printf '::error::Packages missing from build-cache.yml DAG: %s\n' "$missing_from_dag" >&2
+                  extra_in_dag="$(jq -rn --argjson dag "$dag_json" --argjson out "$out_paths" '
+                    ($dag | [.[].packages[]]) as $listed |
+                    $listed - ($out | keys) | join(" ")
+                  ')"
+                  dup_in_dag="$(jq -rn --argjson dag "$dag_json" '
+                    [$dag[].packages[]] | group_by(.) | map(select(length > 1) | .[0]) | join(" ")
+                  ')"
+                  if [[ -n $missing_from_dag || -n $extra_in_dag || -n $dup_in_dag ]]; then
+                    [[ -z $missing_from_dag ]] || printf '::error::Packages missing from build-cache.yml DAG: %s\n' "$missing_from_dag" >&2
+                    [[ -z $extra_in_dag ]] || printf '::error::Unknown packages in build-cache.yml DAG: %s\n' "$extra_in_dag" >&2
+                    [[ -z $dup_in_dag ]] || printf '::error::Duplicate packages in build-cache.yml DAG: %s\n' "$dup_in_dag" >&2
                     exit 1
                   fi
 
@@ -167,23 +166,38 @@ jobs:
                   total_count="$(jq -r 'length' <<<"$out_paths")"
                   printf 'Cache planner: %s/%s packages cached and touched.\n' "$hit_count" "$total_count"
 
-                  for wave in wave1 wave2 wave3; do
-                    matrix="$(jq -cn \
-                      --arg wave "$wave" \
-                      --argjson dag "$dag_json" \
-                      --argjson out "$out_paths" \
-                      --argjson exists "$exists_json" '
-                      ($exists.exists | map({(.): true}) | add // {}) as $cached |
-                      [
-                        $dag[$wave][] |
-                        (.packages | map(select(($out[.] | ltrimstr("/nix/store/") | split("-")[0] + ".narinfo") as $k | $cached[$k] | not))) as $uncached |
-                        select(($uncached | length) > 0) |
-                        {name, packages: ($uncached | join(" ")), reclaim}
-                      ]
-                    ')"
-                    printf '%s=%s\n' "$wave" "$matrix" >>"$GITHUB_OUTPUT"
-                    printf '%s matrix: %s\n' "$wave" "$matrix"
-                  done
+                  matrix="$(jq -cn \
+                    --argjson dag "$dag_json" \
+                    --argjson out "$out_paths" \
+                    --argjson exists "$exists_json" '
+                    ($exists.exists | map({(.): true}) | add // {}) as $cached |
+                    [
+                      $dag[] |
+                      (.packages | map(select(($out[.] | ltrimstr("/nix/store/") | split("-")[0] + ".narinfo") as $k | $cached[$k] | not))) as $uncached |
+                      select(($uncached | length) > 0) |
+                      {
+                        name,
+                        packages: ($uncached | join(" ")),
+                        out_paths: ($uncached | map($out[.]) | join(" ")),
+                        reclaim,
+                        max_jobs
+                      }
+                    ]
+                  ')"
+                  printf 'matrix=%s\n' "$matrix" >>"$GITHUB_OUTPUT"
+                  printf 'Planned matrix: %s\n' "$matrix"
+
+                  {
+                    printf '### Nix Binary Cache Plan\n\n'
+                    printf 'Cached and touched: **%s / %s** packages.\n\n' "$hit_count" "$total_count"
+                    if jq -e 'length > 0' <<<"$matrix" >/dev/null; then
+                      printf '| Chain | Uncached Packages | Reclaim | Max Jobs |\n'
+                      printf '| :--- | :--- | :---: | :---: |\n'
+                      jq -r '.[] | "| `\(.name)` | `\(.packages)` | \(.reclaim) | \(.max_jobs) |"' <<<"$matrix"
+                    else
+                      printf 'All packages are cached; no build matrix jobs scheduled.\n'
+                    fi
+                  } >>"$GITHUB_STEP_SUMMARY"
 
     single:
         name: Build (${{ inputs.package }})
@@ -196,6 +210,7 @@ jobs:
         steps:
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   persist-credentials: false
 
@@ -204,10 +219,11 @@ jobs:
               with:
                   packages: ${{ inputs.package }}
                   reclaim: "true"
+                  max-jobs: "1"
                   server-url: ${{ env.NIKS3_URL }}
 
-    wave-1:
-        name: Wave 1 (${{ matrix.name }})
+    build:
+        name: Build (${{ matrix.name }})
         needs: [checks]
         if: >-
             ${{
@@ -215,7 +231,8 @@ jobs:
               && github.event_name != 'pull_request'
               && (github.event_name != 'workflow_dispatch' || inputs.package == '')
               && needs.checks.result == 'success'
-              && needs.checks.outputs.wave1 != '[]'
+              && needs.checks.outputs.matrix != ''
+              && needs.checks.outputs.matrix != '[]'
             }}
         runs-on: macos-26
         timeout-minutes: 90
@@ -225,10 +242,11 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.checks.outputs.wave1) }}
+                include: ${{ fromJSON(needs.checks.outputs.matrix) }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   ref: ${{ inputs.ref }}
                   persist-credentials: false
@@ -237,75 +255,20 @@ jobs:
               uses: $/.github/actions/build-packages
               with:
                   packages: ${{ matrix.packages }}
+                  out-paths: ${{ matrix.out_paths }}
                   reclaim: ${{ matrix.reclaim }}
+                  max-jobs: ${{ matrix.max_jobs }}
                   server-url: ${{ env.NIKS3_URL }}
 
-    wave-2:
-        name: Wave 2 (${{ matrix.name }})
-        needs: [checks, wave-1]
-        if: >-
-            ${{
-              !cancelled()
-              && github.event_name != 'pull_request'
-              && (github.event_name != 'workflow_dispatch' || inputs.package == '')
-              && needs.checks.result == 'success'
-              && (needs.wave-1.result == 'success' || needs.wave-1.result == 'skipped')
-              && needs.checks.outputs.wave2 != '[]'
-            }}
-        runs-on: macos-26
-        timeout-minutes: 90
-        permissions:
-            contents: read
-            id-token: write
-        strategy:
-            fail-fast: false
-            matrix:
-                include: ${{ fromJSON(needs.checks.outputs.wave2) }}
+    gate:
+        name: CI Gate
+        needs: [checks, build, single]
+        if: ${{ !cancelled() }}
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
+        permissions: {}
         steps:
-            - name: Checkout repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  ref: ${{ inputs.ref }}
-                  persist-credentials: false
-
-            - name: Build and push packages
-              uses: $/.github/actions/build-packages
-              with:
-                  packages: ${{ matrix.packages }}
-                  reclaim: ${{ matrix.reclaim }}
-                  server-url: ${{ env.NIKS3_URL }}
-
-    wave-3:
-        name: Wave 3 (${{ matrix.name }})
-        needs: [checks, wave-2]
-        if: >-
-            ${{
-              !cancelled()
-              && github.event_name != 'pull_request'
-              && (github.event_name != 'workflow_dispatch' || inputs.package == '')
-              && needs.checks.result == 'success'
-              && (needs.wave-2.result == 'success' || needs.wave-2.result == 'skipped')
-              && needs.checks.outputs.wave3 != '[]'
-            }}
-        runs-on: macos-26
-        timeout-minutes: 90
-        permissions:
-            contents: read
-            id-token: write
-        strategy:
-            fail-fast: false
-            matrix:
-                include: ${{ fromJSON(needs.checks.outputs.wave3) }}
-        steps:
-            - name: Checkout repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  ref: ${{ inputs.ref }}
-                  persist-credentials: false
-
-            - name: Build and push packages
-              uses: $/.github/actions/build-packages
-              with:
-                  packages: ${{ matrix.packages }}
-                  reclaim: ${{ matrix.reclaim }}
-                  server-url: ${{ env.NIKS3_URL }}
+            - name: Verify all jobs succeeded or skipped
+              env:
+                  NEEDS: ${{ toJSON(needs) }}
+              run: jq --exit-status 'all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS"

@@ -1,14 +1,22 @@
 name: Build and Push Nix Packages
-description: Install Nix, configure niks3 OIDC with skip-push, perform cache-miss-gated Xcode reclaim on heavy builds, build packages, and push final outputs to niks3.
+description: Install Nix, configure niks3 OIDC with skip-push, perform cache-miss-gated Xcode reclaim on heavy builds, build packages, and push final outputs in one batch to niks3.
 
 inputs:
     packages:
         description: Space-separated list of packages.aarch64-darwin attribute names to build and push
         required: true
+    out-paths:
+        description: Optional space-separated list of pre-computed /nix/store output paths matching packages 1:1 (skips redundant eval and exists check)
+        required: false
+        default: ""
     reclaim:
         description: Whether to delete up to 2 inactive Xcode bundles in parallel on cache miss
         required: false
         default: "false"
+    max-jobs:
+        description: Maximum concurrent Nix build derivations (1, 2, or 3 with cores = 0)
+        required: false
+        default: "1"
     server-url:
         description: niks3 binary cache server URL
         required: true
@@ -39,59 +47,90 @@ runs:
           shell: bash
           env:
               PACKAGES: ${{ inputs.packages }}
+              OUT_PATHS: ${{ inputs.out-paths }}
               RECLAIM: ${{ inputs.reclaim }}
+              MAX_JOBS: ${{ inputs.max-jobs }}
               NIKS3_URL: ${{ inputs.server-url }}
               NIKS3_BIN: ${{ steps.niks3.outputs.binary-dir }}
               AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
           run: |
               set -euo pipefail
 
-              # Split space-separated package list (Bash 3.2 compatible)
-              read -r -a requested <<<"$PACKAGES"
+              if [[ ! $MAX_JOBS =~ ^[1-9][0-9]*$ ]]; then
+                printf '::error::Invalid max-jobs value: %s\n' "$MAX_JOBS" >&2
+                exit 1
+              fi
+
+              # Split space-separated inputs (macOS /bin/bash 3.2 compatible)
+              requested=()
+              if [[ -n $PACKAGES ]]; then
+                read -r -a requested <<<"$PACKAGES"
+              fi
               if ((${#requested[@]} == 0)); then
                 echo "No packages requested; nothing to build."
                 exit 0
               fi
 
-              # Evaluate store paths against cache.nixos.org only to avoid pre-netrc 401 warnings
-              out_paths="$(nix eval --json .#packages.aarch64-darwin \
-                --apply 'builtins.mapAttrs (_: p: p.outPath)' \
-                --option substituters https://cache.nixos.org)"
-
-              keys=()
-              for pkg in "${requested[@]}"; do
-                out_path="$(jq -er --arg p "$pkg" '.[$p]' <<<"$out_paths")"
-                hash="${out_path#/nix/store/}"
-                hash="${hash%%-*}"
-                keys+=("${hash}.narinfo")
-              done
-
-              # Batch check closures via POST /api/closures/exists (atomically refreshes updated_at on hits)
-              keys_json="$(printf '%s\n' "${keys[@]}" | jq -Rn '{keys: [inputs]}')"
-              token="$("$AUTH_TOKEN_SCRIPT" | jq -r .token)"
-              exists_json="$(curl -fsS -X POST \
-                -H "Authorization: Bearer ${token}" \
-                -H "Content-Type: application/json" \
-                -d "$keys_json" \
-                "${NIKS3_URL}/api/closures/exists")"
+              precomputed_paths=()
+              if [[ -n $OUT_PATHS ]]; then
+                read -r -a precomputed_paths <<<"$OUT_PATHS"
+              fi
 
               to_build=()
               to_build_paths=()
-              for i in "${!requested[@]}"; do
-                pkg="${requested[$i]}"
-                key="${keys[$i]}"
-                out_path="$(jq -er --arg p "$pkg" '.[$p]' <<<"$out_paths")"
-                if jq -e --arg k "$key" '.exists | index($k) != null' <<<"$exists_json" >/dev/null; then
-                  echo "Cache hit (touched): ${pkg} (${out_path})"
-                else
-                  to_build+=("$pkg")
-                  to_build_paths+=("$out_path")
+              if ((${#precomputed_paths[@]} > 0)); then
+                if ((${#precomputed_paths[@]} != ${#requested[@]})); then
+                  printf '::error::out-paths count (%d) does not match packages count (%d)\n' \
+                    "${#precomputed_paths[@]}" "${#requested[@]}" >&2
+                  exit 1
                 fi
-              done
+                to_build=("${requested[@]}")
+                to_build_paths=("${precomputed_paths[@]}")
+                printf 'Using %d pre-planned uncached package(s) from planner.\n' "${#to_build[@]}"
+              else
+                # Fallback path for workflow_dispatch single builds: live eval + /api/closures/exists
+                out_paths="$(nix eval --json .#packages.aarch64-darwin \
+                  --apply 'builtins.mapAttrs (_: p: p.outPath)' \
+                  --option substituters https://cache.nixos.org)"
 
-              if ((${#to_build[@]} == 0)); then
-                echo "All requested packages are already cached."
-                exit 0
+                keys=()
+                resolved_paths=()
+                for pkg in "${requested[@]}"; do
+                  out_path="$(jq -er --arg p "$pkg" '.[$p]' <<<"$out_paths")"
+                  resolved_paths+=("$out_path")
+                  hash="${out_path#/nix/store/}"
+                  hash="${hash%%-*}"
+                  keys+=("${hash}.narinfo")
+                done
+
+                keys_json="$(printf '%s\n' "${keys[@]}" | jq -Rn '{keys: [inputs]}')"
+                token="$("$AUTH_TOKEN_SCRIPT" | jq -r .token)"
+                exists_json="$(curl -fsS -X POST \
+                  -H "Authorization: Bearer ${token}" \
+                  -H "Content-Type: application/json" \
+                  -d "$keys_json" \
+                  "${NIKS3_URL}/api/closures/exists")"
+
+                for i in "${!requested[@]}"; do
+                  pkg="${requested[$i]}"
+                  key="${keys[$i]}"
+                  out_path="${resolved_paths[$i]}"
+                  if jq -e --arg k "$key" '.exists | index($k) != null' <<<"$exists_json" >/dev/null; then
+                    echo "Cache hit (touched): ${pkg} (${out_path})"
+                  else
+                    to_build+=("$pkg")
+                    to_build_paths+=("$out_path")
+                  fi
+                done
+
+                if ((${#to_build[@]} == 0)); then
+                  echo "All requested packages are already cached."
+                  {
+                    printf '### Build Summary\n\n'
+                    printf 'All requested packages (%s) were already cached and touched.\n' "${requested[*]}"
+                  } >>"$GITHUB_STEP_SUMMARY"
+                  exit 0
+                fi
               fi
 
               # Cache-miss-gated targeted Xcode reclaim (2 inactive bundles in parallel on heavy builds only)
@@ -117,29 +156,46 @@ runs:
                 df -h /
               fi
 
+              results_dir="${RUNNER_TEMP}/nix-results"
+              mkdir -p "$results_dir"
               netrc="${RUNNER_TEMP}/nix-cache-netrc"
-              trap 'rm -f "$netrc"' EXIT
+              trap 'rm -rf "$netrc" "$results_dir"' EXIT
               cache_host="${NIKS3_URL#https://}"
               cache_host="${cache_host%%/*}"
 
-              for i in "${!to_build[@]}"; do
-                pkg="${to_build[$i]}"
-                out_path="${to_build_paths[$i]}"
+              # Refresh short-lived OIDC token before build so cached upstream niks3 deps substitute cleanly
+              token="$("$AUTH_TOKEN_SCRIPT" | jq -r .token)"
+              (
+                umask 077
+                printf 'machine %s\nlogin oidc\npassword %s\n' "$cache_host" "$token" >"$netrc"
+              )
 
-                # Refresh short-lived OIDC token before each build so upstream niks3 deps substitute cleanly
-                token="$("$AUTH_TOKEN_SCRIPT" | jq -r .token)"
-                (
-                  umask 077
-                  printf 'machine %s\nlogin oidc\npassword %s\n' "$cache_host" "$token" >"$netrc"
-                )
-
-                echo "Building ${pkg} (${out_path})..."
-                nix build ".#packages.aarch64-darwin.${pkg}" --no-link --option netrc-file "$netrc"
-
-                echo "Pushing final runtime closure for ${pkg} (${out_path})..."
-                "${NIKS3_BIN}/niks3" push \
-                  --server-url "$NIKS3_URL" \
-                  --auth-token-script "$AUTH_TOKEN_SCRIPT" \
-                  --retry-timeout 2m \
-                  "$out_path"
+              targets=()
+              for pkg in "${to_build[@]}"; do
+                targets+=(".#packages.aarch64-darwin.${pkg}")
               done
+
+              build_start=$SECONDS
+              printf 'Building %d package(s) (max-jobs=%s): %s\n' "${#to_build[@]}" "$MAX_JOBS" "${to_build[*]}"
+              nix build "${targets[@]}" \
+                --out-link "${results_dir}/out" \
+                --option max-jobs "$MAX_JOBS" \
+                --option netrc-file "$netrc"
+              build_secs=$((SECONDS - build_start))
+
+              push_start=$SECONDS
+              printf 'Pushing %d final runtime closure(s) in one batch...\n' "${#to_build_paths[@]}"
+              "${NIKS3_BIN}/niks3" push \
+                --server-url "$NIKS3_URL" \
+                --auth-token-script "$AUTH_TOKEN_SCRIPT" \
+                --retry-timeout 2m \
+                "${to_build_paths[@]}"
+              push_secs=$((SECONDS - push_start))
+
+              {
+                printf '### Build & Push Summary\n\n'
+                printf '| Packages | Max Jobs | Reclaim | Build | Batch Push |\n'
+                printf '| :--- | :---: | :---: | ---: | ---: |\n'
+                printf '| %s | %s | %s | %ds | %ds |\n' \
+                  "${to_build[*]}" "$MAX_JOBS" "$RECLAIM" "$build_secs" "$push_secs"
+              } >>"$GITHUB_STEP_SUMMARY"
