@@ -8,14 +8,6 @@
     }:
     let
       inherit (config.local) theme;
-
-      # --- [CACHE] ----------------------------------------------------------------------
-      batCache = pkgs.runCommand "bat-cache" { nativeBuildInputs = [ pkgs.bat ]; } ''
-        mkdir -p source/themes "$out"
-        cp ${theme.projections.tmThemeFile} source/themes/${theme.name}.tmTheme
-        cd source
-        bat cache --build --source . --target "$out" > /dev/null
-      '';
     in
     {
       home.packages = [ pkgs.bat ];
@@ -33,13 +25,20 @@
           |> lib.concatLines;
 
         # --- [THEME_CACHE] --------------------------------------------------------------
-        cacheFile = lib.genAttrs' [ "metadata.yaml" "syntaxes.bin" "themes.bin" ] (
-          name:
-          lib.nameValuePair "bat/${name}" {
-            source = "${batCache}/${name}";
-            force = true;
-          }
-        );
+        # programs.bat would rebuild this cache in an activation step on every switch.
+        cacheFile.bat = {
+          source =
+            let
+              source = pkgs.linkFarm "bat-source" {
+                "themes/${theme.name}.tmTheme" = theme.projections.tmThemeFile;
+              };
+            in
+            pkgs.runCommand "bat-cache" { nativeBuildInputs = [ pkgs.bat ]; } ''
+              bat cache --build --source ${source} --target "$out" >/dev/null
+            '';
+          recursive = true;
+          force = true;
+        };
       };
     };
 }
