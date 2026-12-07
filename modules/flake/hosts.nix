@@ -119,11 +119,10 @@ let
   };
 
   # --- [HOST_BUILDER] -------------------------------------------------------------------
-  vmGuests = {
-    vz = nixos.vm-vz;
-    parallels = nixos.vm-parallels;
-    qemu = nixos.vm-qemu;
-  };
+  vmGuests =
+    nixos
+    |> lib.filterAttrs (name: _: lib.hasPrefix "vm-" name)
+    |> lib.mapAttrs' (name: lib.nameValuePair (lib.removePrefix "vm-" name));
   platforms = {
     darwin = {
       eval = inputs.nix-darwin.lib.darwinSystem;
