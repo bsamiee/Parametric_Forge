@@ -1,37 +1,32 @@
 use std::{collections::BTreeMap, time::Instant};
 
-use statusbar::{Bar, Data, Effect};
+use statusbar::{Effect, StatusBar};
 use zellij_tile::{
     prelude::{
         ClientId, Event, EventContext, PipeMessage, RenderResponse, Slot, SlotId,
-        ZellijSharedPlugin, register_shared_plugin,
+        ZellijSharedPlugin, actions::Action, register_shared_plugin,
     },
     shim::{
-        focus_terminal_pane, get_plugin_ids, highlight_and_unhighlight_panes, list_clients,
+        focus_pane_with_id, get_plugin_ids, highlight_and_unhighlight_panes, list_clients,
         rebind_keys, request_permission, run_action, set_selectable, set_timeout, subscribe,
         switch_tab_to,
     },
 };
 
-// --- [DATA] ----------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DATA: &str = include_str!(env!("STATUSBAR_DATA"));
+const CONFIG: &str = include_str!(env!("STATUSBAR_DATA"));
 
-#[derive(Debug, Default)]
-struct Shell(Option<Bar>);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-register_shared_plugin!(Shell);
-
-// --- [EFFECTS] -------------------------------------------------------------------------
-
-fn execute(bar: &Bar, effects: Vec<Effect>) {
+fn execute(bar: &StatusBar, effects: impl IntoIterator<Item = Effect>) {
     for effect in effects {
         match effect {
             Effect::RequestPermissions(permissions) => request_permission(&permissions),
             Effect::Subscribe(events) => subscribe(&events),
-            Effect::SetSelectable(selectable) => set_selectable(selectable),
+            Effect::Unselectable => set_selectable(false),
             Effect::RebindNextKeys => {
-                let rebinds = bar.data().next.rebinds(get_plugin_ids().plugin_id);
+                let rebinds = bar.config().next.rebinds(get_plugin_ids().plugin_id);
                 rebind_keys(Vec::new(), rebinds, false);
             }
             Effect::ListClients => list_clients(),
@@ -40,22 +35,26 @@ fn execute(bar: &Bar, effects: Vec<Effect>) {
                 unhighlight,
             } => highlight_and_unhighlight_panes(highlight, unhighlight),
             Effect::SwitchTab(index) => switch_tab_to(index),
-            Effect::RunAction(action) => run_action(*action, BTreeMap::new()),
-            Effect::FocusTerminalPane(id) => focus_terminal_pane(id.0, false, false),
+            Effect::ToggleSessionCard => run_action(Action::ToggleSessionCard, BTreeMap::new()),
+            Effect::FocusPane(id) => focus_pane_with_id(id, false, false),
             Effect::SetTimeout(wait) => set_timeout(wait.as_secs_f64()),
         }
     }
 }
 
-// --- [PLUGIN] --------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-impl ZellijSharedPlugin for Shell {
+#[derive(Debug, Default)]
+struct Plugin(Option<StatusBar>);
+
+register_shared_plugin!(Plugin);
+
+impl ZellijSharedPlugin for Plugin {
     fn load(&mut self, _configuration: BTreeMap<String, String>) {
-        match Data::decode(DATA) {
-            Ok(data) => {
-                let bar = Bar::new(data);
-                let effects = bar.init_effects();
-                execute(&bar, effects);
+        match serde_json::from_str(CONFIG) {
+            Ok(config) => {
+                let bar = StatusBar::new(config);
+                execute(&bar, bar.load());
                 self.0 = Some(bar);
             }
             Err(error) => eprintln!("statusbar: failed to decode embedded data: {error}"),
@@ -65,7 +64,7 @@ impl ZellijSharedPlugin for Shell {
     fn slot_added(&mut self, slot: Slot) {
         if let Some(bar) = &mut self.0 {
             match bar.slot_added(&slot) {
-                Ok(effects) => execute(bar, effects),
+                Ok(effect) => execute(bar, effect),
                 Err(error) => eprintln!("statusbar: {error}"),
             }
         }
@@ -79,8 +78,8 @@ impl ZellijSharedPlugin for Shell {
 
     fn client_disconnected(&mut self, client_id: ClientId) {
         if let Some(bar) = &mut self.0 {
-            let effects = bar.client_disconnected(client_id);
-            execute(bar, effects);
+            let effect = bar.client_disconnected(client_id);
+            execute(bar, effect);
         }
     }
 
@@ -104,8 +103,7 @@ impl ZellijSharedPlugin for Shell {
 
     fn render(&mut self, _rows: usize, cols: usize, slot_id: SlotId, client_id: ClientId) {
         if let Some(bar) = &mut self.0 {
-            let line = bar.render(cols, slot_id, client_id);
-            print!("{}", line.ansi());
+            print!("{}", bar.render(cols, slot_id, client_id).ansi());
         }
     }
 }

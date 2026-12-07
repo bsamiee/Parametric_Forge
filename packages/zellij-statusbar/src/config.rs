@@ -1,63 +1,18 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Deserializer, de};
-use strum::EnumString;
-use thiserror::Error;
 use zellij_tile::prelude::{
     AttentionSource, BlockedKind, InputMode, KeyWithModifier, PermissionType, actions::Action,
 };
 
-use crate::line::{Color24, Count};
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, Error)]
-pub enum DataError {
-    #[error(transparent)]
-    Decode(#[from] serde_json::Error),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum SlotError {
-    #[error("statusbar slot configuration is missing `role`")]
-    MissingRole,
-    #[error("statusbar slot `role` {found:?} must be \"top\" or \"bottom\"")]
-    InvalidRole { found: String },
-}
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
-#[strum(serialize_all = "lowercase")]
-pub enum Role {
-    Top,
-    Bottom,
-}
-
-impl Role {
-    /// Parses the bar role (`top` or `bottom`) from a Zellij slot configuration map.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SlotError::MissingRole`] when `"role"` is absent or
-    /// [`SlotError::InvalidRole`] when its value is neither `"top"` nor `"bottom"`.
-    pub fn from_slot_config(config: &BTreeMap<String, String>) -> Result<Self, SlotError> {
-        let raw = config.get("role").ok_or(SlotError::MissingRole)?;
-        raw.parse()
-            .map_err(|_| SlotError::InvalidRole { found: raw.clone() })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Face {
-    pub glyph: &'static str,
-    pub word: &'static str,
-    pub tone: Color24,
-}
+use crate::{
+    attention::{Ask, Count},
+    line::Color24,
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Palette {
     pub surface: Color24,
@@ -76,33 +31,17 @@ pub struct Palette {
 
 impl Palette {
     #[must_use]
-    pub const fn face(self, count: Count) -> Face {
+    pub const fn tone(&self, count: Count) -> Color24 {
         match count {
-            Count::Failed => Face {
-                glyph: "x",
-                word: "failed",
-                tone: self.fail,
-            },
-            Count::Working => Face {
-                glyph: "●",
-                word: "working",
-                tone: self.run,
-            },
-            Count::Idle => Face {
-                glyph: "○",
-                word: "idle",
-                tone: self.idle,
-            },
-            Count::Command => Face {
-                glyph: "›",
-                word: "command",
-                tone: self.subtle,
-            },
+            Count::Failed => self.fail,
+            Count::Working => self.run,
+            Count::Idle => self.idle,
+            Count::Command => self.subtle,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layer {
     pub mark: String,
@@ -110,7 +49,7 @@ pub struct Layer {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hint {
     pub key: String,
@@ -118,7 +57,7 @@ pub struct Hint {
     pub keep: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Group {
     pub layer: Option<Layer>,
@@ -126,7 +65,7 @@ pub struct Group {
     pub hints: Vec<Hint>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ribbon {
     pub chip: String,
@@ -137,62 +76,56 @@ pub struct Ribbon {
     pub done: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ribbons {
-    pub normal: Ribbon,
-    pub locked: Ribbon,
-    pub resize: Ribbon,
-    pub pane: Ribbon,
-    pub tab: Ribbon,
-    pub scroll: Ribbon,
-    pub entersearch: Ribbon,
-    pub search: Ribbon,
-    pub renametab: Ribbon,
-    pub renamepane: Ribbon,
-    pub session: Ribbon,
-    pub r#move: Ribbon,
-    pub prompt: Ribbon,
-    pub tmux: Ribbon,
-    pub renamesession: Ribbon,
-}
-
-impl Ribbons {
-    #[must_use]
-    pub const fn get(&self, mode: InputMode) -> &Ribbon {
-        match mode {
-            InputMode::Normal => &self.normal,
-            InputMode::Locked => &self.locked,
-            InputMode::Resize => &self.resize,
-            InputMode::Pane => &self.pane,
-            InputMode::Tab => &self.tab,
-            InputMode::Scroll => &self.scroll,
-            InputMode::EnterSearch => &self.entersearch,
-            InputMode::Search => &self.search,
-            InputMode::RenameTab => &self.renametab,
-            InputMode::RenamePane => &self.renamepane,
-            InputMode::Session => &self.session,
-            InputMode::Move => &self.r#move,
-            InputMode::Prompt => &self.prompt,
-            InputMode::Tmux => &self.tmux,
-            InputMode::RenameSession => &self.renamesession,
+macro_rules! ribbons {
+    ($($field:ident => $mode:ident),+ $(,)?) => {
+        #[derive(Debug, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct Ribbons {
+            $($field: Ribbon,)+
         }
-    }
+
+        impl Ribbons {
+            #[must_use]
+            pub const fn get(&self, mode: InputMode) -> &Ribbon {
+                match mode {
+                    $(InputMode::$mode => &self.$field,)+
+                }
+            }
+        }
+    };
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+ribbons! {
+    normal => Normal,
+    locked => Locked,
+    resize => Resize,
+    pane => Pane,
+    tab => Tab,
+    scroll => Scroll,
+    entersearch => EnterSearch,
+    search => Search,
+    renametab => RenameTab,
+    renamepane => RenamePane,
+    session => Session,
+    r#move => Move,
+    prompt => Prompt,
+    tmux => Tmux,
+    renamesession => RenameSession,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Next {
-    #[serde(deserialize_with = "deserialize_key")]
+pub struct NextAsk {
+    #[serde(deserialize_with = "key")]
     pub key: KeyWithModifier,
     pub pipe: String,
-    #[serde(deserialize_with = "deserialize_key")]
+    #[serde(deserialize_with = "key")]
     pub chord: KeyWithModifier,
     pub modes: Vec<InputMode>,
     pub layer: Layer,
 }
 
-impl Next {
+impl NextAsk {
     #[must_use]
     pub fn rebinds(&self, plugin_id: u32) -> Vec<(InputMode, KeyWithModifier, Vec<Action>)> {
         let pipe = Action::KeybindPipe {
@@ -209,69 +142,53 @@ impl Next {
             cwd: None,
             pane_title: None,
         };
+        let normal = Action::SwitchToMode {
+            input_mode: InputMode::Normal,
+        };
         self.modes
             .iter()
             .map(|mode| (*mode, self.chord.clone(), vec![pipe.clone()]))
             .chain([(
                 InputMode::Session,
                 self.key.clone(),
-                vec![
-                    pipe.clone(),
-                    Action::SwitchToMode {
-                        input_mode: InputMode::Normal,
-                    },
-                ],
+                vec![pipe.clone(), normal],
             )])
             .collect()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Asks {
+pub struct AskWords {
     pub kinds: HashMap<BlockedKind, String>,
     pub sources: HashMap<AttentionSource, String>,
     pub other: String,
 }
 
-impl Asks {
+impl AskWords {
     #[must_use]
-    pub fn word(&self, kind: Option<BlockedKind>, source: Option<AttentionSource>) -> &str {
-        kind.and_then(|kind| self.kinds.get(&kind))
-            .or_else(|| source.and_then(|source| self.sources.get(&source)))
-            .map_or(self.other.as_str(), String::as_str)
+    pub fn word(&self, ask: Ask) -> &str {
+        ask.kind
+            .and_then(|kind| self.kinds.get(&kind))
+            .or_else(|| ask.source.and_then(|source| self.sources.get(&source)))
+            .unwrap_or(&self.other)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Data {
+pub struct Config {
     pub palette: Palette,
     pub legend: Vec<Layer>,
-    pub next: Next,
+    pub next: NextAsk,
     pub ribbons: Ribbons,
-    pub asks: Asks,
+    pub asks: AskWords,
     pub permissions: Vec<PermissionType>,
-}
-
-impl Data {
-    /// Decodes the embedded JSON statusbar configuration.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DataError::Decode`] if the JSON is malformed, missing a required
-    /// field (including any of the 15 mode ribbons), or contains an out-of-range color
-    /// or invalid Zellij key specification.
-    pub fn decode(text: &str) -> Result<Self, DataError> {
-        Ok(serde_json::from_str(text)?)
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn deserialize_key<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<KeyWithModifier, D::Error> {
+fn key<'de, D: Deserializer<'de>>(deserializer: D) -> Result<KeyWithModifier, D::Error> {
     let text = String::deserialize(deserializer)?;
     text.parse()
         .map_err(|error| de::Error::custom(format!("{text:?} is no Zellij key: {error}")))

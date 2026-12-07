@@ -1,0 +1,390 @@
+use std::borrow::Cow;
+
+use anstyle::Effects;
+use strum::{EnumString, VariantArray as _};
+use thiserror::Error;
+use zellij_tile::prelude::{InputMode, Slot, TabInfo};
+
+use crate::{
+    attention::{Attention, Count, Item, Status},
+    config::Config,
+    line::{Hit, Line, shorten},
+};
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
+#[strum(serialize_all = "lowercase")]
+pub enum Bar {
+    Top,
+    Bottom,
+}
+
+impl TryFrom<&Slot> for Bar {
+    type Error = SlotError;
+
+    fn try_from(slot: &Slot) -> Result<Self, Self::Error> {
+        let role = slot
+            .configuration
+            .get("role")
+            .ok_or(SlotError::MissingRole)?;
+        role.parse().map_err(
+            |strum::ParseError::VariantNotFound| SlotError::InvalidRole {
+                found: role.clone(),
+            },
+        )
+    }
+}
+
+impl Bar {
+    #[must_use]
+    pub fn draw(
+        self,
+        config: &Config,
+        attention: &Attention,
+        client: ClientView<'_>,
+        cols: usize,
+    ) -> Line {
+        match self {
+            Self::Top => top(config, attention, client, cols),
+            Self::Bottom => bottom(config, attention, client, cols),
+        }
+    }
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+pub struct ClientView<'a> {
+    pub mode: InputMode,
+    pub session: &'a str,
+    pub tabs: &'a [TabInfo],
+    pub hover: Option<Hit>,
+}
+
+impl ClientView<'_> {
+    fn underline(self, hit: Hit) -> Effects {
+        Effects::new().set(Effects::DOTTED_UNDERLINE, self.hover == Some(hit))
+    }
+}
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum SlotError {
+    #[error("statusbar slot configuration is missing `role`")]
+    MissingRole,
+    #[error("statusbar slot `role` {found:?} must be \"top\" or \"bottom\"")]
+    InvalidRole { found: String },
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn top(config: &Config, attention: &Attention, client: ClientView<'_>, cols: usize) -> Line {
+    let anchor = (cols / 2).saturating_sub(6);
+    let mut strip = tabs(config, client, false);
+    let mut alert = notice(config, attention, client, true);
+    let mut chips = counts(config, attention, client, 12);
+    Line::compose(&strip, &alert, &chips, cols, anchor)
+        .or_else(|| {
+            alert = notice(config, attention, client, false);
+            Line::compose(&strip, &alert, &chips, cols, anchor)
+        })
+        .or_else(|| {
+            chips = counts(config, attention, client, 3);
+            Line::compose(&strip, &alert, &chips, cols, anchor)
+        })
+        .or_else(|| {
+            strip = tabs(config, client, true);
+            Line::compose(&strip, &alert, &chips, cols, anchor)
+        })
+        .unwrap_or_else(|| {
+            strip.gap(1).append(&alert).gap(1).append(&chips);
+            strip
+        })
+        .clip(cols)
+}
+
+fn bottom(config: &Config, attention: &Attention, client: ClientView<'_>, cols: usize) -> Line {
+    let palette = &config.palette;
+    let inner = cols.saturating_sub(2);
+    let empty = Line::default();
+    let fit = |left: &Line, layers: bool, next_word: bool| {
+        let room = inner.saturating_sub(left.width());
+        let right = legend(config, attention, client, room, layers, next_word);
+        Line::compose(left, &empty, &right, inner, 0)
+    };
+    let mut left = hints(config, client.mode, true);
+    let band = fit(&left, true, true)
+        .or_else(|| fit(&left, false, true))
+        .or_else(|| {
+            left = hints(config, client.mode, false);
+            fit(&left, false, true)
+        })
+        .or_else(|| fit(&left, false, false))
+        .or_else(|| Line::compose(&left, &empty, &empty, inner, 0))
+        .unwrap_or(left)
+        .clip(inner)
+        .background(palette.surface);
+    let mut line = Line::default();
+    line.push(config.ribbons.get(client.mode).fill.fg(), "▐")
+        .append(&band)
+        .push(palette.surface.fg(), "▌");
+    line.clip(cols)
+}
+
+fn tabs(config: &Config, client: ClientView<'_>, fold: bool) -> Line {
+    let palette = &config.palette;
+    let fill = palette.focus.bg_on(palette.inverse.fg());
+    let dim = palette.focus.bg_on(palette.selected.fg());
+    let mut line = Line::default();
+    line.push(palette.focus.fg(), "▐").push(fill.bold(), " TAB");
+    let mut folded = false;
+    for tab in client.tabs {
+        let mark = match (tab.attention.counts.needs_you, tab.attention.counts.failed) {
+            (1.., _) => Some(("!", Effects::BLINK)),
+            (0, 1..) => Some(("x", Effects::new())),
+            (0, 0) => None,
+        };
+        if fold && !tab.active && mark.is_none() {
+            if !folded {
+                line.push(dim, " …");
+                folded = true;
+            }
+            continue;
+        }
+        let hit = Hit::Tab(tab.position);
+        let hover = client.underline(hit);
+        let number = tab.position + 1;
+        line.push(fill, " ")
+            .hit(hit, |line| match (tab.active, mark) {
+                (true, _) if client.mode == InputMode::RenameTab => {
+                    let name = if tab.name.is_empty() { "_" } else { &tab.name };
+                    line.push(fill.bold() | hover, format_args!("[{number} "))
+                        .push(fill | hover, name)
+                        .push(fill.bold() | hover, "]");
+                }
+                (true, _) => {
+                    line.push(fill.bold() | hover, format_args!("[{number}]"));
+                }
+                (false, Some((glyph, effect))) => {
+                    line.push(fill.bold() | hover, format_args!(" {number}"))
+                        .push(fill.bold() | hover | effect, glyph);
+                }
+                (false, None) => {
+                    line.push(dim | hover, format_args!(" {number} "));
+                }
+            });
+    }
+    line.push(fill, " ").push(palette.focus.fg(), "▌");
+    line
+}
+
+fn notice(config: &Config, attention: &Attention, client: ClientView<'_>, word: bool) -> Line {
+    let mut line = Line::default();
+    if let Some((_, ask)) = attention.asks().next() {
+        let style = config.palette.need.fg().bold() | client.underline(Hit::Notice);
+        line.hit(Hit::Notice, |line| {
+            line.push(style.blink(), "!");
+            if word {
+                line.push(style, format_args!(" {}", config.asks.word(ask)));
+            }
+        });
+    }
+    line
+}
+
+fn counts(
+    config: &Config,
+    attention: &Attention,
+    client: ClientView<'_>,
+    session_cols: usize,
+) -> Line {
+    let palette = &config.palette;
+    let mut line = Line::default();
+    for &count in Count::VARIANTS {
+        let total = attention.counted(count).count();
+        if total == 0 {
+            continue;
+        }
+        let tone = palette.tone(count);
+        let style = tone.fg() | client.underline(Hit::Count(count));
+        let glyph = match count {
+            Count::Failed | Count::Command => style.bold(),
+            Count::Working | Count::Idle => style,
+        };
+        line.hit(Hit::Count(count), |line| {
+            line.push(glyph, count.glyph())
+                .push(tone.fg(), format_args!(" {total}"));
+        })
+        .gap(2);
+    }
+    if line.width() > 0 {
+        line.gap(2);
+    }
+    let name = match (client.mode, client.session) {
+        (InputMode::RenameSession, "") => Cow::Borrowed("_"),
+        (InputMode::RenameSession, session) => Cow::Borrowed(session),
+        (_, session) => Cow::Owned(shorten(&session.to_uppercase(), session_cols).into_owned()),
+    };
+    let chip = palette.session.bg_on(palette.inverse.fg()).bold() | client.underline(Hit::Session);
+    line.push(palette.session.fg(), "▐")
+        .hit(Hit::Session, |line| {
+            line.push(chip, format_args!(" {name} "));
+        })
+        .push(palette.session.fg(), "▌");
+    line
+}
+
+fn hints(config: &Config, mode: InputMode, labels: bool) -> Line {
+    let palette = &config.palette;
+    let ribbon = config.ribbons.get(mode);
+    let mut line = Line::default();
+    line.push(
+        ribbon.fill.bg_on(ribbon.label.fg()).bold(),
+        format_args!(" {} ", ribbon.chip),
+    )
+    .push(ribbon.fill.fg(), "▌")
+    .gap(2);
+    if let Some(note) = &ribbon.note {
+        line.push(palette.muted.fg(), note).gap(4);
+    }
+    for (index, group) in ribbon.groups.iter().enumerate() {
+        line.gap(if index == 0 { 0 } else { 4 });
+        if let Some(layer) = &group.layer {
+            line.push(layer.color.fg().bold(), &layer.mark)
+                .gap(if group.joined { 0 } else { 2 });
+        }
+        for (at, hint) in group.hints.iter().enumerate() {
+            line.gap(if at == 0 { 0 } else { 2 })
+                .push(palette.fg.fg().bold(), &hint.key);
+            if labels || hint.keep {
+                line.push(palette.muted.fg(), format_args!(" {}", hint.word));
+            }
+        }
+    }
+    line
+}
+
+fn legend(
+    config: &Config,
+    attention: &Attention,
+    client: ClientView<'_>,
+    room: usize,
+    layers: bool,
+    next_word: bool,
+) -> Line {
+    let palette = &config.palette;
+    let next = &config.next;
+    let mut line = Line::default();
+    if config.ribbons.get(client.mode).done {
+        line.push(palette.fg.fg().bold(), "⏎")
+            .push(palette.muted.fg(), " done");
+    }
+    if client.mode == InputMode::Normal && attention.asks().next().is_some() {
+        line.push(next.layer.color.fg().bold(), &next.layer.mark)
+            .push(palette.need.fg().bold(), format_args!(" {}", next.key));
+        if next_word {
+            line.push(palette.muted.fg(), " next");
+        }
+        line.gap(4);
+    }
+    match (client.hover, layers, client.mode) {
+        (Some(hit), true, InputMode::Normal) => {
+            let room = room.saturating_sub(line.width() + 2);
+            line.append(&readout(config, attention, client, hit).clip(room));
+        }
+        (_, true, InputMode::Normal | InputMode::Locked) => {
+            for (index, layer) in config.legend.iter().enumerate() {
+                if index > 0 {
+                    line.push(palette.muted.fg(), " · ");
+                }
+                line.push(layer.color.fg().bold(), &layer.mark)
+                    .push(palette.muted.fg(), format_args!(" {}", layer.name));
+            }
+        }
+        _ => {}
+    }
+    line.gap(1);
+    line
+}
+
+fn readout(config: &Config, attention: &Attention, client: ClientView<'_>, hit: Hit) -> Line {
+    let palette = &config.palette;
+    let mut line = Line::default();
+    match hit {
+        Hit::Notice => {
+            for (index, (item, ask)) in attention.asks().enumerate() {
+                line.gap(if index == 0 { 0 } else { 3 })
+                    .push(palette.need.fg().bold(), config.asks.word(ask))
+                    .push(palette.subtle.fg(), " ·")
+                    .push(
+                        palette.fg.fg().bold(),
+                        format_args!(" tab {}", item.tab + 1),
+                    );
+            }
+        }
+        Hit::Count(count) => {
+            line.push(palette.tone(count).fg().bold(), count);
+            let mut items = attention.counted(count).peekable();
+            if items.peek().is_none() {
+                line.push(palette.subtle.fg(), " · none");
+            }
+            for item in items {
+                line.push(palette.subtle.fg(), " ·");
+                if matches!(count, Count::Failed | Count::Command) {
+                    line.push(palette.subtle.fg(), format_args!(" {}", item.label));
+                }
+                line.push(
+                    palette.fg.fg().bold(),
+                    format_args!(" tab {}", item.tab + 1),
+                );
+            }
+        }
+        Hit::Tab(position) => {
+            line.push(palette.fg.fg().bold(), format_args!("tab {}", position + 1));
+            let named = client.tabs.get(position).filter(|tab| {
+                !tab.name.is_empty()
+                    && tab
+                        .name
+                        .strip_prefix("Tab #")
+                        .and_then(|number| number.parse::<usize>().ok())
+                        != Some(tab.tab_id + 1)
+            });
+            if let Some(tab) = named {
+                line.push(
+                    palette.subtle.fg(),
+                    format_args!(" · {}", shorten(&tab.name, Item::LABEL_COLS)),
+                );
+            }
+            for item in attention.items().iter().filter(|item| item.tab == position) {
+                match item.status {
+                    Status::Asking(ask) => {
+                        line.push(palette.subtle.fg(), " · ")
+                            .push(palette.need.fg().bold(), config.asks.word(ask));
+                    }
+                    Status::Counted(count @ Count::Failed) => {
+                        line.push(palette.subtle.fg(), " · ")
+                            .push(palette.tone(count).fg().bold(), count);
+                    }
+                    Status::Counted(Count::Working | Count::Idle | Count::Command) => {}
+                }
+            }
+        }
+        Hit::Session => {
+            line.push(
+                palette.fg.fg().bold(),
+                format_args!("session {}", client.session),
+            )
+            .push(
+                palette.subtle.fg(),
+                format_args!(
+                    " · {} tabs · {} panes",
+                    client.tabs.len(),
+                    attention.terminals().len()
+                ),
+            );
+        }
+    }
+    line
+}
