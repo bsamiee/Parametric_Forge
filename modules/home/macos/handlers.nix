@@ -16,20 +16,17 @@
       rows = lib.attrValues apps;
       copiedApps =
         rows |> lib.filter (r: lib.hasPrefix "${copyRoot}/" (toString r.path)) |> map (r: r.path);
-      handlerPlist =
-        name: pairs:
-        pairs
-        |> lib.listToAttrs
-        |> lib.generators.toPlist { escape = true; }
-        |> pkgs.writeText name;
+      plist = pkgs.formats.plist { };
       typeHandlers =
         rows
         |> lib.concatMap (r: map (ext: lib.nameValuePair "extension:${ext}" r.id) r.extensions)
-        |> handlerPlist "default-type-handlers.plist";
+        |> lib.listToAttrs
+        |> plist.generate "default-type-handlers.plist";
       urlHandlers =
         rows
         |> lib.concatMap (r: map (scheme: lib.nameValuePair scheme r.id) r.schemes)
-        |> handlerPlist "default-url-handlers.plist";
+        |> lib.listToAttrs
+        |> plist.generate "default-url-handlers.plist";
       defaultApplications = pkgs.writeShellApplication {
         name = "default-applications";
         runtimeInputs = [ (pkgFor "utiluti") ];
