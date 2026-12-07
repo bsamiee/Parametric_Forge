@@ -5,7 +5,6 @@ in
 {
   home.packages = [
     # --- [SHELL_TOOLING]
-    pkgs.bash
     pkgs.shellcheck
     pkgs.shfmt
 

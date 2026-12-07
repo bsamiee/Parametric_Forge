@@ -22,6 +22,7 @@ let
       exit 1
     '';
   };
+  # Omit --nom: it unconditionally wraps nix shell/develop even in non-TTY/agent shells; nom stays directly on PATH
   nixYourShellInit = zshInit "nix-your-shell-init" { } ''
     ${lib.getExe config.programs.nix-your-shell.package} --absolute ${lib.escapeShellArg host.user.shell} > $out/init.zsh
   '';
@@ -35,14 +36,22 @@ in
 
     nix-index-database.comma.enable = true;
 
-    nix-your-shell = {
+    nix-init = {
       enable = true;
-      nix-output-monitor.enable = false;
+      settings = {
+        nixpkgs = ''builtins.getFlake "nixpkgs"'';
+        access-tokens."github.com".command = [
+          (lib.getExe config.programs.gh.package)
+          "auth"
+          "token"
+        ];
+      };
     };
+
+    nix-your-shell.enable = true;
 
     nix-search-tv = {
       enable = true;
-      enableTelevisionIntegration = false;
       settings = {
         indexes = [
           "nixpkgs"
@@ -63,10 +72,12 @@ in
     sessionVariables.COMMA_PICKER = lib.getExe commaPicker;
 
     packages = [
+      pkgs.angrr
       pkgs.deadnix
       pkgs.dix
       pkgs.nix-diff
       pkgs.nix-fast-build
+      pkgs.nix-output-monitor
       pkgs.nix-tree
       pkgs.nix-update
       pkgs.nixd

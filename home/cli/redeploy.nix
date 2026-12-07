@@ -23,9 +23,9 @@ let
   redeploy = pkgs.writeShellApplication {
     name = "redeploy";
     runtimeInputs = [
+      config.programs.jq.package
+      osConfig.programs.nh.package
       pkgs.dix
-      pkgs.jq
-      pkgs.nh
     ];
     text = ''
       usage='usage: redeploy build [nh args] | switch [--upgrade] [nh args] | repl [nh args] | upgrade | clean | rollback [gen] | generations | diff [args]'

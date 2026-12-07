@@ -7,14 +7,30 @@
 }:
 let
   inherit (pkgs) local;
+  inherit (config.local.theme) palette roles;
+  sgr = c: "38;2;${toString c.r};${toString c.g};${toString c.b}";
   duckdbExtensionRows = manifest.extensions.duckdb-extensions.rows;
-  duckdbLoads = lib.attrNames (lib.filterAttrs (_: row: row.load or false) duckdbExtensionRows);
+  duckdbLoads = duckdbExtensionRows |> lib.filterAttrs (_: row: row.load or false) |> lib.attrNames;
 in
 {
   programs = {
     awscli = {
       enable = true;
       package = local.awscli2;
+    };
+
+    jq = {
+      enable = true;
+      colors = {
+        null = sgr roles.text.muted;
+        false = sgr roles.state.danger;
+        true = sgr roles.state.success;
+        numbers = sgr palette.purple;
+        strings = sgr palette.yellow;
+        arrays = sgr roles.text.subtle;
+        objects = sgr roles.text.subtle;
+        objectKeys = "1;${sgr roles.accent.primary}";
+      };
     };
 
     ripgrep = {
@@ -42,8 +58,7 @@ in
       local.hostinger
       pkgs.hyperfine
       local.ipsw
-      pkgs.jdupes
-      pkgs.jq
+      local.jdupes
       local.macmon
       local.mq
       local.single-file-cli
@@ -68,9 +83,9 @@ in
       ".duckdbrc".text = ''
         .startup_text none
         SET temp_directory = '${config.xdg.cacheHome}/duckdb';
+        SET secret_directory = '${config.xdg.dataHome}/duckdb/stored_secrets';
         SET max_temp_directory_size = '64GiB';
         SET memory_limit = '16GiB';
-        SET errors_as_json = true;
         ${
           lib.concatMapStrings (name: "INSTALL AND LOAD ${name};\n") duckdbLoads
         }${lib.optionalString (lib.elem "spatial" duckdbLoads) "SET geometry_always_xy = true;\n"}'';

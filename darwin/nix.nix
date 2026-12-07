@@ -66,29 +66,51 @@ let
     done
     [ -d /nix/store ]
   '';
+  angrrConfigRaw = (pkgs.formats.toml { }).generate "angrr-raw.toml" {
+    temporary-root-policies = {
+      result = {
+        path-regex = "/result[^/]*$";
+        period = "3d";
+      };
+      direnv = {
+        path-regex = "/\\.direnv/";
+        period = "14d";
+      };
+    };
+  };
+  angrrConfig = pkgs.runCommand "angrr-config.toml" { } ''
+    ${lib.getExe pkgs.angrr} validate --no-global-config --config ${lib.escapeShellArg angrrConfigRaw} > "$out"
+  '';
   nixMaintenance = pkgs.writeShellApplication {
     name = "nix-maintenance";
     runtimeInputs = [
       config.programs.nh.package
       config.nix.package
+      pkgs.angrr
       pkgs.coreutils
     ];
     text = ''
       shopt -s nullglob
+      status=0
       TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T [nix-maintenance] start\n' -1
       printf -v dow '%(%u)T' -1
+      angrr run --no-global-config --config ${lib.escapeShellArg angrrConfig} --no-prompt || {
+        status=$?
+        printf 'nix-maintenance: angrr exited with %d; continuing\n' "$status" >&2
+      }
       args=(--keep 3 --keep-since 3d)
       if (( dow == 7 )); then
         args+=(--optimise)
       fi
-      nh clean all "''${args[@]}"
+      nh clean all "''${args[@]}" || status=$?
       if [[ -d /var/root/.cache/nix/eval-cache-v6 ]]; then
-        /usr/bin/find /var/root/.cache/nix/eval-cache-v6 -type f -mtime +14 -delete
+        /usr/bin/find /var/root/.cache/nix/eval-cache-v6 -type f -mtime +14 -delete || status=$?
       fi
       if (( dow == 7 )); then
         if [[ -d /nix/var/nix/temproots ]]; then
-          /usr/bin/find /nix/var/nix/temproots -type f -mtime +10 -delete
+          /usr/bin/find /nix/var/nix/temproots -type f -mtime +10 -delete || status=$?
         fi
+        # angrr skips dangling auto-gcroot symlinks whose target no longer exists
         if [[ -d /nix/var/nix/gcroots/auto ]]; then
           stale=()
           for link in /nix/var/nix/gcroots/auto/*; do
@@ -97,11 +119,12 @@ let
             fi
           done
           if (( ''${#stale[@]} )); then
-            rm -f -- "''${stale[@]}"
+            rm -f -- "''${stale[@]}" || status=$?
           fi
         fi
       fi
-      TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T [nix-maintenance] done\n' -1
+      TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T [nix-maintenance] done (status=%d)\n' -1 "$status"
+      exit "$status"
     '';
   };
   usersSpecHash =
@@ -186,8 +209,14 @@ in
     };
   };
 
+  # --- [ANGRR]
+  environment.etc."angrr/config.toml".source = angrrConfig;
+
   # --- [NH]
-  programs.nh.enable = true;
+  programs.nh = {
+    enable = true;
+    flake = host.flakeRoot;
+  };
 
   # --- [ACTIVATION_CHECKS_AND_HARDENING]
   system = {

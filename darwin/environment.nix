@@ -1,4 +1,5 @@
 {
+  config,
   host,
   lib,
   pkgs,
@@ -62,7 +63,7 @@ let
       LESS = "-RFX";
 
       # --- [NIX]
-      NH_FLAKE = host.flakeRoot;
+      NH_FLAKE = config.programs.nh.flake;
       NH_ELEVATION_STRATEGY = "passwordless";
       NH_NO_CHECKS = "1";
 
@@ -168,6 +169,7 @@ let
       BAT_PAGER = "less -K";
       MANPAGER = "bat -plman";
       SQLITE_HISTORY = "${xdg.stateHome}/sqlite/history";
+      DUCKDB_HISTORY = "${xdg.stateHome}/duckdb_history";
       NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
       INFOPATH = "/opt/homebrew/share/info:";
     };
