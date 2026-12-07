@@ -58,18 +58,7 @@
           mkdir -p "''${target%/*}"
           tmp=''${ mktemp "$target.XXXXXX"; }
           trap 'rm -f "$tmp"' EXIT
-          jq --slurpfile live "$target" ${lib.escapeShellArg ''
-            $live[0] as $l
-            | (.profiles | map(.name)) as $names
-            | $l * .
-            | .profiles = (.profiles | map(
-                . as $p
-                | (first($l.profiles[]? | select(.name == $p.name)) // {}) as $m
-                | $m * $p
-                | (if $m | has("selected") then .selected = $m.selected else . end)
-              ))
-              + [$l.profiles[]? | select(.name as $n | $names | index($n) | not)]
-          ''} ${karabinerJson} >"$tmp" 2>/dev/null || cp ${karabinerJson} "$tmp"
+          jq --slurpfile live "$target" --from-file ${./karabiner.jq} ${karabinerJson} >"$tmp" 2>/dev/null || cp ${karabinerJson} "$tmp"
           cmp -s "$tmp" "$target" || mv "$tmp" "$target"
           chmod 600 "$target"
         '';
