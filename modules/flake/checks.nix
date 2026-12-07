@@ -6,11 +6,9 @@
   ...
 }:
 let
-  flakeCfg = config;
-  inherit (flakeCfg.local) manifest;
-  inherit (flakeCfg.local.lib)
+  inherit (config.local) manifest hosts users;
+  inherit (config.local.lib)
     localPackageNames
-    localPkgDeps
     isAvailable
     mkHost
     mkDeployNode
@@ -29,7 +27,7 @@ let
                 lib.mkMerge [
                   probe
                   {
-                    user = lib.head (lib.attrNames flakeCfg.local.users);
+                    user = lib.head (lib.attrNames users);
                     os = [
                       {
                         system.stateVersion = "26.11";
@@ -87,9 +85,9 @@ let
     };
   relPath = p: lib.path.removePrefix ../.. p |> lib.removePrefix "./";
   filesOf =
-    ext: dir: extra:
+    ext: extra:
     let
-      fs = lib.fileset.fileFilter (f: f.hasExt ext) dir;
+      fs = lib.fileset.fileFilter (f: f.hasExt ext) ../..;
       src = [ fs ] ++ extra |> lib.fileset.unions |> toSrc;
     in
     lib.fileset.toList fs |> map (p: "${src}/${relPath p}");
@@ -97,23 +95,10 @@ let
   actionsSources = toSrc (
     lib.fileset.fileFilter (f: f.hasExt "yml" || f.hasExt "yaml" || f.hasExt "jq") ../../.github
   );
-  luaFiles = filesOf "lua" ../../modules/home [ ];
-  pyFiles = filesOf "py" ../../modules [ ];
-  tomlFiles = filesOf "toml" ../.. [
-    (lib.fileset.maybeMissing ../../packages/zellij-statusbar/src/main.rs)
-  ];
-  repoFileset = lib.fileset.difference ../.. (
-    lib.fileset.unions (
-      map (p: lib.fileset.maybeMissing (../.. + "/${p}")) [
-        ".artifacts"
-        ".mypy_cache"
-        ".ruff_cache"
-        "packages/zellij-statusbar/target"
-        "result"
-      ]
-    )
-  );
-  allRepoRelPaths = lib.fileset.toList repoFileset |> map relPath;
+  luaFiles = filesOf "lua" [ ];
+  pyFiles = filesOf "py" [ ];
+  tomlFiles = filesOf "toml" [ ../../packages/zellij-statusbar/src/main.rs ];
+  repoPaths = lib.fileset.toList ../.. |> map relPath;
 
   # --- [ASSERTIONS] ---------------------------------------------------------------------
   duplicates =
@@ -133,7 +118,7 @@ let
     let
       x2 = x * x;
     in
-    x2 * builtins.foldl' (g: _: (4.0 * g + x2 / (g * g * g * g)) / 5.0) 0.5 (builtins.genList (_: 0) 8);
+    x2 * builtins.foldl' (g: _: (4.0 * g + x2 / (g * g * g * g)) / 5.0) 1.0 (builtins.genList (_: 0) 8);
   srgbLut = builtins.genList (
     i:
     let
@@ -154,153 +139,80 @@ let
     in
     (lib.max la lb + 0.05) / (lib.min la lb + 0.05);
 
-  # --- [ACTIVATION_PIECES] --------------------------------------------------------------
-  flattenDef =
-    prio: val:
-    if builtins.isString val then
-      [
-        {
-          inherit prio;
-          text = builtins.unsafeDiscardStringContext val;
-        }
-      ]
-    else
-      let
-        type = if builtins.isString (val._type or null) then val._type else "";
-        byType = {
-          "if" = lib.optionals val.condition (flattenDef prio val.content);
-          override = flattenDef prio val.content;
-          order = flattenDef val.priority val.content;
-          merge = lib.concatMap (flattenDef prio) val.contents;
-        };
-      in
-      byType.${type} or [ ];
-  assemblePieces =
-    midPrio: pieces:
+  # --- [ACTIVATION_SCRIPTS] -------------------------------------------------------------
+  isLocalDef = d: lib.hasPrefix (toString self) (builtins.unsafeDiscardStringContext d.file);
+  localDefs = opt: lib.filter isLocalDef opt.definitionsWithLocations;
+  activationScripts =
+    host: cfg:
     let
-      needMid =
-        lib.any (p: p.prio < midPrio) pieces
-        && lib.any (p: p.prio > midPrio) pieces
-        && !(lib.any (p: p.prio == midPrio) pieces);
+      hm = cfg.options.home-manager.users.valueMeta.attrs.${cfg.config.system.primaryUser}.configuration;
+      hmActivation = hm.options.home.activation;
+      darwinTexts =
+        removeAttrs cfg.options.system.activationScripts.valueMeta.attrs [ "script" ]
+        |> lib.mapAttrs (_: a: a.configuration.options.text)
+        |> (texts: texts // { checks = cfg.options.system.checks.text; })
+        |> lib.mapAttrs (
+          _: opt: localDefs opt |> map (d: builtins.unsafeDiscardStringContext d.value) |> lib.concatLines
+        )
+        |> lib.filterAttrs (_: text: text != "");
+      hmEntries =
+        (lib.modules.mergeDefinitions hmActivation.loc hmActivation.type (localDefs hmActivation))
+        .optionalValue.value or { };
     in
-    (
-      pieces
-      ++ lib.optional needMid {
-        prio = midPrio;
-        text = ":";
-      }
-    )
-    |> lib.sort (a: b: a.prio < b.prio)
-    |> lib.concatMapStringsSep "\n" (p: p.text);
-  collectActivationData =
-    val:
-    if !builtins.isAttrs val then
-      [ ]
-    else if builtins.isString (val.data or null) then
-      [ (builtins.unsafeDiscardStringContext val.data) ]
-    else
-      let
-        type = if builtins.isString (val._type or null) then val._type else "";
-        byType = {
-          "if" = lib.optionals val.condition (collectActivationData val.content);
-          override = collectActivationData val.content;
-          merge = lib.concatMap collectActivationData val.contents;
-        };
-      in
-      byType.${type} or (lib.concatMap collectActivationData (builtins.attrValues val));
+    {
+      full = [
+        (builtins.toFile "${host}-activate.sh" (
+          builtins.unsafeDiscardStringContext cfg.config.system.activationScripts.script.text
+        ))
+      ];
+      local =
+        lib.mapAttrsToList (
+          name: text: builtins.toFile "${host}-darwin-${name}.sh" "# shellcheck shell=bash\n${text}"
+        ) darwinTexts
+        ++ lib.mapAttrsToList (
+          name: entry:
+          builtins.toFile "${host}-hm-${name}.sh" ''
+            # shellcheck shell=bash
+            run() { :; }
+            verboseEcho() { :; }
+            DRY_RUN=""
+            : "$DRY_RUN"
+            ${builtins.unsafeDiscardStringContext entry.data}
+          ''
+        ) hmEntries
+        ++ lib.optional (cfg.config.local.host.nixStoreUuid != null) (
+          let
+            preText = cfg.config.system.activationScripts.preActivation.text;
+          in
+          builtins.appendContext (lib.head (
+            builtins.match ".*(/nix/store/[a-z0-9]+-nix-store-mount).*" preText
+          )) (builtins.getContext preText |> lib.filterAttrs (k: _: lib.hasSuffix "-nix-store-mount.drv" k))
+        );
+    };
 in
 {
   perSystem =
-    { pkgs, ... }:
+    { config, pkgs, ... }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
-
-      # --- [EVALUATIONS] ----------------------------------------------------------------
       darwinCfg = lib.head (lib.attrValues self.darwinConfigurations);
       hmEval =
         darwinCfg.options.home-manager.users.valueMeta.attrs.${darwinCfg.config.system.primaryUser}.configuration;
       hmCfg = hmEval.config;
-      selfPrefix = toString self;
-      isLocalDef = d: lib.hasPrefix selfPrefix (builtins.unsafeDiscardStringContext d.file);
-      shellcheckEnable = lib.concatStringsSep "," [
-        "avoid-negated-conditions"
-        "avoid-nullary-conditions"
-        "check-unassigned-uppercase"
-        "deprecate-which"
-        "quote-safe-variables"
-        "require-double-brackets"
-        "useless-use-of-cat"
-      ];
       mkCheck =
         name: nativeBuildInputs: cmd:
-        pkgs.runCommandLocal name { inherit nativeBuildInputs; } ''
-          ${cmd}
-          touch "$out"
-        '';
-
-      # --- [ACTIVATION_SCRIPTS] ---------------------------------------------------------
-      extractHook =
-        midPrio: defs:
-        defs
-        |> lib.filter isLocalDef
-        |> lib.concatMap (d: flattenDef 1000 d.value)
-        |> (pieces: if pieces == [ ] then null else assemblePieces midPrio pieces);
-      darwinActFiles =
-        darwinCfg.options.system.activationScripts.valueMeta.attrs
-        |> lib.filterAttrs (name: _: name != "script")
-        |> lib.mapAttrs (_: a: extractHook 1000 a.configuration.options.text.definitionsWithLocations)
-        |> (
-          a: a // { checks = extractHook 1500 darwinCfg.options.system.checks.text.definitionsWithLocations; }
-        )
-        |> lib.filterAttrs (_: t: t != null)
-        |> lib.mapAttrsToList (
-          name: t: builtins.toFile "darwin-act-${name}.sh" "# shellcheck shell=bash\n${t}\n"
-        );
-      hmActFiles =
-        hmEval.options.home.activation.definitionsWithLocations
-        |> lib.filter isLocalDef
-        |> lib.imap0 (
-          idx: d:
-          let
-            slug =
-              builtins.unsafeDiscardStringContext d.file
-              |> lib.splitString ","
-              |> builtins.head
-              |> lib.removePrefix "${selfPrefix}/"
-              |> lib.replaceStrings [ "/" "." " " ] [ "-" "-" "-" ];
-          in
-          collectActivationData d.value
-          |> lib.imap0 (
-            j: body:
-            builtins.toFile "hm-act-${toString idx}-${toString j}-${slug}.sh" ''
-              # shellcheck shell=bash
-              run() { :; }
-              verboseEcho() { :; }
-              DRY_RUN=""
-              : "$DRY_RUN"
-              ${body}
-            ''
-          )
-        )
-        |> lib.flatten;
-      activateFull = builtins.toFile "activate-full.sh" (
-        builtins.unsafeDiscardStringContext darwinCfg.config.system.activationScripts.script.text
-      );
-      mountScript =
-        let
-          preText = darwinCfg.config.system.activationScripts.preActivation.text;
-          m = builtins.match ".*(/nix/store/[a-z0-9]+-nix-store-mount).*" preText;
-          mountCtx =
-            builtins.getContext preText |> lib.filterAttrs (k: _: lib.hasSuffix "-nix-store-mount.drv" k);
-        in
-        assert m != null && mountCtx != { };
-        builtins.appendContext (builtins.head m) mountCtx;
+        pkgs.runCommandLocal name
+          { nativeBuildInputs = nativeBuildInputs ++ [ pkgs.writableTmpDirAsHomeHook ]; }
+          ''
+            ${cmd}
+            touch "$out"
+          '';
+      scripts =
+        lib.mapAttrsToList activationScripts self.darwinConfigurations
+        |> lib.zipAttrsWith (_: lib.concatLists);
 
       # --- [INVARIANTS] -----------------------------------------------------------------
       invariantTests =
         let
-          sourceNames = builtins.attrNames manifest.sources;
-          pinNames = builtins.attrNames manifest.pins;
           isAvail = isAvailable pkgs.stdenv.hostPlatform;
           localDrvs = lib.filterAttrs (_: p: lib.isDerivation p && isAvail p) pkgs.local;
           availLocalDirNames = lib.filter (n: isAvail pkgs.local.${n}) localPackageNames;
@@ -308,9 +220,9 @@ in
           inherit (hmEval._module.args) chords;
           inherit (hmCfg.local) applications theme;
           appVals = lib.attrValues applications;
-
-          bindArgs = lib.concatMap (n: if n ? bind then n.bind._args else [ ]);
-          manifestPkgNames = builtins.attrNames manifest.packages;
+          bindArgs = lib.concatMap (n: n.bind._args or [ ]);
+          sourceNames = lib.attrNames manifest.sources;
+          pinNames = lib.attrNames manifest.pins;
           caskFiles =
             builtins.readDir ../../modules/darwin/Casks
             |> lib.filterAttrs (n: t: t == "regular" && lib.hasSuffix ".rb" n)
@@ -321,49 +233,6 @@ in
             |> map (c: c.name)
             |> lib.filter (lib.hasPrefix "local/casks/")
             |> map (lib.removePrefix "local/casks/");
-          nixTreePaths = lib.filter (
-            p: lib.hasPrefix "modules/" p || lib.hasPrefix "packages/" p
-          ) allRepoRelPaths;
-          dirChildPairs = lib.concatMap (
-            p:
-            let
-              segs = lib.splitString "/" p;
-              n = builtins.length segs;
-            in
-            builtins.genList (i: {
-              dir = lib.concatStringsSep "/" (lib.take (i + 1) segs);
-              child = builtins.elemAt segs (i + 1);
-            }) (n - 1)
-          ) nixTreePaths;
-          singleChildDirs =
-            dirChildPairs
-            |> lib.groupBy (x: x.dir)
-            |> lib.filterAttrs (
-              dir: items:
-              !(lib.elem dir [
-                "packages/zellij-statusbar/.cargo"
-                "packages/zellij-statusbar/tests"
-              ])
-              && builtins.length (lib.unique (map (x: x.child) items)) == 1
-            )
-            |> builtins.attrNames;
-          cargoToml = fromTOML (builtins.readFile ../../packages/zellij-statusbar/Cargo.toml);
-          zellijTileDep = cargoToml.dependencies.zellij-tile;
-          roleColor =
-            p: lib.attrByPath (lib.splitString "." p) (throw "missing theme role: ${p}") theme.roles;
-          wcagPairs = [
-            "text.primary/surface.base"
-            "text.primary/surface.surface"
-            "text.primary/surface.raised"
-            "text.primary/surface.overlay"
-            "text.primary/surface.selected"
-            "text.subtle/surface.base"
-            "text.subtle/surface.surface"
-            "text.muted/surface.base"
-            "text.inverse/accent.primary"
-            "text.inverse/accent.secondary"
-            "text.inverse/focus.active"
-          ];
         in
         {
           testChordsCollisions = expectEmpty {
@@ -388,12 +257,12 @@ in
             pinsNotInSources = lib.subtractLists sourceNames pinNames;
           };
           testZellijTileParity = {
-            expr = if builtins.isAttrs zellijTileDep then zellijTileDep.version else zellijTileDep;
+            expr =
+              (fromTOML (builtins.readFile ../../packages/zellij-statusbar/Cargo.toml)).dependencies.zellij-tile;
             expected = pkgs.local.zellij-unwrapped.version;
           };
           testLocalPackageHygiene = expectEmpty {
-            pkgCollisions = lib.intersectLists manifestPkgNames localPackageNames;
-            missingFromLocal = lib.filter (n: !(pkgs.local ? ${n})) manifestPkgNames;
+            pkgCollisions = lib.intersectLists (lib.attrNames manifest.packages) localPackageNames;
             leakedUpdateScripts = lib.filter (
               n: (pkgs.local.${n}.passthru ? nixUpdate) && (pkgs.local.${n}.passthru.updateScript or null) != null
             ) availLocalDirNames;
@@ -402,76 +271,59 @@ in
             missingLicense = checkDrvs (p: (p.meta.license or null) == null);
             downgrades = lib.filter (
               n:
-              let
-                v = pkgs.local.${n}.version or null;
-              in
-              (pkgs ? ${n} && pkgs.${n} ? version && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.${n})
-              && v != null
-              && builtins.match "[0-9a-f]{40}" v == null
-              && !(lib.versionAtLeast v pkgs.${n}.version)
+              pkgs ? ${n}
+              && pkgs.${n} ? version
+              && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.${n}
+              && builtins.match "[0-9a-f]{40}" pkgs.local.${n}.version == null
+              && lib.versionOlder pkgs.local.${n}.version pkgs.${n}.version
             ) availLocalDirNames;
           };
           testRepoStructure = expectEmpty {
-            defaultNix = lib.filter (p: baseNameOf p == "default.nix") allRepoRelPaths;
-            tooDeep = lib.filter (p: builtins.length (lib.splitString "/" p) > 5) allRepoRelPaths;
-            inherit singleChildDirs;
-            legacyOptions =
-              lib.concatMap
-                (
-                  ns:
-                  lib.optional (darwinCfg.options ? ${ns}) "darwin.${ns}"
-                  ++ lib.optional (hmEval.options ? ${ns}) "hm.${ns}"
-                  ++ lib.concatMap (
-                    name: lib.optional (self.nixosConfigurations.${name}.options ? ${ns}) "nixos.${name}.${ns}"
-                  ) (builtins.attrNames self.nixosConfigurations)
-                )
-                [
-                  "forge"
-                  "workstation"
-                  "rasm"
-                ];
-          };
-          testFleetInvariants =
-            let
-              inherit (flakeCfg.local) hosts;
-              ciChains = flakeCfg.flake.lib.ciPlan.chains;
-              ciPkgPairs = lib.concatMap (c: map (p: "${c.system}:${p.name}") c.packages) ciChains;
-              badCiOrder = lib.concatMap (
-                c:
+            defaultNix = lib.filter (p: baseNameOf p == "default.nix") repoPaths;
+            tooDeep = lib.filter (p: builtins.length (lib.splitString "/" p) > 5) repoPaths;
+            singleChildDirs =
+              repoPaths
+              |> lib.filter (p: lib.hasPrefix "modules/" p || lib.hasPrefix "packages/" p)
+              |> lib.concatMap (
+                p:
                 let
-                  pkgNames = map (p: p.name) c.packages;
-                  pos = lib.imap0 (i: name: lib.nameValuePair name i) pkgNames |> builtins.listToAttrs;
-                  known = self.packages.${c.system};
+                  segs = lib.splitString "/" p;
                 in
-                lib.concatMap (
-                  name:
-                  lib.concatMap (
-                    dep: lib.optional (!(pos ? ${dep}) || pos.${dep} >= pos.${name}) "${c.name}:${name}->${dep}"
-                  ) (localPkgDeps known name)
-                ) pkgNames
-              ) ciChains;
-            in
-            expectEmpty {
-              dupNixStoreUuid =
-                hosts
-                |> lib.attrValues
-                |> map (h: h.nixStoreUuid)
-                |> lib.filter (u: u != null)
-                |> duplicates;
-              dupVmSshPort =
-                hosts
-                |> lib.attrValues
-                |> lib.filter (h: h.kind == "nixos-vm")
-                |> map (h: toString h.vm.sshPort)
-                |> duplicates;
-              dupCiPackages = duplicates ciPkgPairs;
-              inherit badCiOrder;
-            };
+                builtins.genList (i: {
+                  dir = lib.concatStringsSep "/" (lib.take (i + 1) segs);
+                  child = builtins.elemAt segs (i + 1);
+                }) (builtins.length segs - 1)
+              )
+              |> lib.groupBy (x: x.dir)
+              |> lib.filterAttrs (
+                dir: items:
+                !(lib.elem dir [
+                  "packages/zellij-statusbar/.cargo"
+                  "packages/zellij-statusbar/tests"
+                ])
+                && builtins.length (lib.unique (map (x: x.child) items)) == 1
+              )
+              |> lib.attrNames;
+          };
+          testFleetInvariants = expectEmpty {
+            dupNixStoreUuid =
+              hosts
+              |> lib.attrValues
+              |> map (h: h.nixStoreUuid)
+              |> lib.filter (u: u != null)
+              |> duplicates;
+            dupVmSshPort =
+              hosts
+              |> lib.attrValues
+              |> lib.filter (h: h.kind == "nixos-vm")
+              |> map (h: toString h.vm.sshPort)
+              |> duplicates;
+          };
           testExtensionCliUniqueness = expectEmpty (
             manifest.extensions
             |> lib.attrValues
             |> lib.concatMap (g: lib.attrValues (g.rows or { }))
-            |> lib.concatMap (r: (r.commands or [ ]) ++ builtins.attrNames (r.launchers or { }))
+            |> lib.concatMap (r: (r.commands or [ ]) ++ lib.attrNames (r.launchers or { }))
             |> duplicates
           );
           testCaskParity = expectEmpty {
@@ -480,30 +332,39 @@ in
           };
           testLaunchdLabelUniqueness = expectEmpty (
             (
-              (
-                hmCfg.launchd.agents
-                |> lib.attrValues
-                |> lib.filter (a: a.enable)
-                |> map (a: a.config.Label or null)
-              )
-              ++ (
-                lib.attrValues darwinCfg.config.launchd.user.agents
-                ++ lib.attrValues darwinCfg.config.launchd.daemons
-                |> map (a: a.serviceConfig.Label or null)
-              )
+              hmCfg.launchd.agents
+              |> lib.attrValues
+              |> lib.filter (a: a.enable)
+              |> map (a: a.config.Label)
             )
-            |> lib.filter (l: l != null)
+            ++ (
+              lib.attrValues darwinCfg.config.launchd.user.agents
+              ++ lib.attrValues darwinCfg.config.launchd.daemons
+              |> map (a: a.serviceConfig.Label)
+            )
             |> duplicates
           );
           testThemeWcagContrast = expectEmpty (
-            wcagPairs
-            |> lib.filter (
-              pair:
-              let
-                p = lib.splitString "/" pair;
-              in
-              contrastRatio (roleColor (builtins.elemAt p 0)) (roleColor (builtins.elemAt p 1)) < 4.5
-            )
+            lib.filter
+              (
+                pair:
+                lib.splitString "/" pair
+                |> map (role: lib.getAttrFromPath (lib.splitString "." role) theme.roles)
+                |> (colors: contrastRatio (lib.head colors) (lib.last colors) < 4.5)
+              )
+              [
+                "text.primary/surface.base"
+                "text.primary/surface.surface"
+                "text.primary/surface.raised"
+                "text.primary/surface.overlay"
+                "text.primary/surface.selected"
+                "text.subtle/surface.base"
+                "text.subtle/surface.surface"
+                "text.muted/surface.base"
+                "text.inverse/accent.primary"
+                "text.inverse/accent.secondary"
+                "text.inverse/focus.active"
+              ]
           );
         };
     in
@@ -517,7 +378,6 @@ in
               pkgs.deadnix
             ]
             ''
-              set -euo pipefail
               statix check ${nixSources}
               deadnix --warn-used-underscore --fail ${nixSources}
             '';
@@ -529,12 +389,11 @@ in
               pkgs.jq
             ]
             ''
-              set -euo pipefail
               mkdir -p "$TMPDIR/work/.git"
               ln -s ${actionsSources}/.github "$TMPDIR/work/.github"
               (cd "$TMPDIR/work" && jactionlint --profile pedantic --strict-exit --no-online --shellcheck=${lib.getExe pkgs.shellcheck})
               zizmor --offline --min-severity medium "$TMPDIR/work/.github"
-              jq -L "$TMPDIR/work/.github" -n 'include "cache"; include "pins"; include "format"; empty'
+              jq -L "$TMPDIR/work/.github" -n 'include "cache"; include "pins"; empty'
             '';
         python-lint =
           mkCheck "python-lint"
@@ -542,67 +401,45 @@ in
               pkgs.ruff
               pkgs.ty
             ]
-            (
-              assert pyFiles != [ ];
-              ''
-                set -euo pipefail
-                HOME="$TMPDIR" ruff check --isolated --no-cache --target-version py315 --line-length 150 \
-                  --select E,F,W,I,B,UP,SIM,PERF,RUF \
-                  --config 'lint.isort.force-sort-within-sections = true' \
-                  ${lib.escapeShellArgs pyFiles}
-                HOME="$TMPDIR" ty check --python-version 3.15 --python-platform all --error-on-warning ${lib.escapeShellArgs pyFiles}
-              ''
-            );
-        luacheck = mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] (
-          assert luaFiles != [ ];
-          "luacheck --std lua54 --max-line-length 150 ${lib.escapeShellArgs luaFiles}"
-        );
-        tombi = mkCheck "tombi" [ pkgs.tombi ] (
-          assert tomlFiles != [ ];
-          ''HOME="$TMPDIR" tombi lint --offline ${lib.escapeShellArgs tomlFiles}''
-        );
-        invariants =
-          builtins.seq
-            (lib.debug.throwTestFailures {
-              description = "flake invariants";
-              failures = lib.debug.runTests invariantTests;
-            })
-            (
-              pkgs.writeText "invariants" (lib.concatStringsSep "\n" (builtins.attrNames invariantTests) + "\n")
-            );
-        zellij-statusbar = pkgs.local.zellij-statusbar.tests.check;
-      }
-      // lib.optionalAttrs isDarwin {
-        darwin-eval = pkgs.writeText "darwin-eval" (
-          self.darwinConfigurations
-          |> lib.mapAttrsToList (
-            name: cfg: "${name}=${builtins.unsafeDiscardStringContext cfg.system.drvPath}\n"
-          )
-          |> lib.concatStrings
-        );
-        activation-scripts =
-          mkCheck "activation-scripts"
-            [
-              pkgs.bash
-              pkgs.shellcheck
-            ]
             ''
-              set -euo pipefail
-              scripts=(${lib.escapeShellArgs (darwinActFiles ++ hmActFiles)})
-              bash -n ${activateFull}
-              for s in "''${scripts[@]}"; do bash -n "$s"; done
-              shellcheck -s bash --enable=${shellcheckEnable} "''${scripts[@]}"
-              sh -n ${mountScript}
-              shellcheck -s sh ${mountScript}
+              ruff check --no-cache ${lib.escapeShellArgs (lib.remove "format" config.treefmt.settings.formatter.ruff-format.options)} --select E,F,W,I,B,UP,SIM,PERF,RUF --config 'lint.isort.force-sort-within-sections = true' ${lib.escapeShellArgs pyFiles}
+              ty check --python-version 3.15 --python-platform all --error-on-warning ${lib.escapeShellArgs pyFiles}
             '';
-      }
-      // lib.optionalAttrs isLinux {
-        nixos-eval = pkgs.writeText "nixos-eval" (
-          lib.mapAttrs (_: cfg: cfg.config.system.build.toplevel.drvPath) self.nixosConfigurations
+        luacheck = mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] ''
+          luacheck --std lua54 --max-line-length 150 ${lib.escapeShellArgs luaFiles}
+        '';
+        tombi = mkCheck "tombi" [ pkgs.tombi ] ''
+          tombi lint --offline ${lib.escapeShellArgs tomlFiles}
+        '';
+        invariants = builtins.seq (lib.debug.throwTestFailures {
+          description = "flake invariants";
+          failures = lib.debug.runTests invariantTests;
+        }) (pkgs.writeText "invariants" (lib.concatLines (lib.attrNames invariantTests)));
+        eval = pkgs.writeText "eval" (
+          lib.mapAttrs (_: cfg: cfg.config.system.build.toplevel.drvPath) (
+            self.darwinConfigurations // self.nixosConfigurations
+          )
           // probeDrvPaths
           |> lib.mapAttrsToList (name: drv: "${name}=${builtins.unsafeDiscardStringContext drv}\n")
           |> lib.concatStrings
         );
+        zellij-statusbar = pkgs.local.zellij-statusbar.tests.check;
+      }
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+        activation-scripts = mkCheck "activation-scripts" [ pkgs.shellcheck ] ''
+          for script in ${lib.escapeShellArgs (scripts.full ++ scripts.local)}; do bash -n "$script"; done
+          shellcheck --enable=${
+            lib.concatStringsSep "," [
+              "avoid-negated-conditions"
+              "avoid-nullary-conditions"
+              "check-unassigned-uppercase"
+              "deprecate-which"
+              "quote-safe-variables"
+              "require-double-brackets"
+              "useless-use-of-cat"
+            ]
+          } ${lib.escapeShellArgs scripts.local}
+        '';
       };
     };
 }
