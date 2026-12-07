@@ -167,6 +167,11 @@
     in
     {
       programs = {
+        zsh.shellAliases = {
+          ff = "fastfetch";
+          top = "btm";
+        };
+
         # --- [BOTTOM]
         bottom = {
           enable = true;

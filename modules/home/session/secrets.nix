@@ -9,6 +9,7 @@ in
       lib,
       osConfig,
       pkgs,
+      zshOrder,
       ...
     }:
     let
@@ -434,6 +435,26 @@ in
             '';
           };
         };
+
+        programs.zsh.initContent = lib.mkOrder zshOrder.sessionCacheRefresh ''
+          # --- [SESSION_CACHE_REFRESH]
+          zmodload -F zsh/stat b:zstat
+          typeset -g _session_cache_stamp=
+          () {
+            local -a st
+            if zstat -A st -- ${lib.escapeShellArg opCache} 2>/dev/null; then
+              _session_cache_stamp="''${st[10]}:''${st[2]}"
+            fi
+          }
+          _session-cache-refresh() {
+            local -a st
+            if zstat -A st -- ${lib.escapeShellArg opCache} 2>/dev/null && [[ "''${st[10]}:''${st[2]}" != $_session_cache_stamp ]]; then
+              _session_cache_stamp="''${st[10]}:''${st[2]}"
+              source ${lib.escapeShellArg opCache}
+            fi
+          }
+          add-zsh-hook precmd _session-cache-refresh
+        '';
 
         xdg.configFile."1Password/ssh/agent.toml" =
           lib.mkIf (host.has1PasswordApp && user.onePassword.sshKeyItem != null)

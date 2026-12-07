@@ -373,7 +373,9 @@ in
               env.editor
               workstationMaintenance
             ];
-            sessionVariables = env.sessionEnv;
+            sessionVariables = env.sessionEnv // {
+              TERMINFO_DIRS = "${config.home.profileDirectory}/share/terminfo:/run/current-system/sw/share/terminfo:/usr/share/terminfo";
+            };
             activation.dirRows =
               lib.hm.dag.entryBetween ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
                 [ "writeBoundary" ]

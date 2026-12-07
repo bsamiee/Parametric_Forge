@@ -50,6 +50,51 @@
           command = lib.getExe idmlText;
         };
       };
+
+      # --- [FORGIT] ---------------------------------------------------------------------
+      forgit = {
+        gaf = "add";
+        gdf = "diff";
+        glo = "log";
+        grl = "reflog";
+        gso = "show";
+        grh = "reset_head";
+        grsf = "restore";
+        gcf = "checkout_file";
+        gcff = "checkout_file_from_commit";
+        gcb = "checkout_branch";
+        gsw = "switch_branch";
+        gcof = "checkout_commit";
+        gct = "checkout_tag";
+        gbdf = "branch_delete";
+        grc = "revert_commit";
+        gclean = "clean";
+        gss = "stash_show";
+        gsp = "stash_push";
+        gcpf = "cherry_pick_from_branch";
+        grbf = "rebase";
+        gfu = "fixup";
+        gsq = "squash";
+        grw = "reword";
+        gbl = "blame";
+        gi = "ignore";
+        gat = "attributes";
+        gwd = "worktree_delete";
+      };
+      forgitFzfOpts =
+        lib.mapAttrs'
+          (name: label: lib.nameValuePair "FORGIT_${name}_FZF_OPTS" "--border-label='[${label}]'")
+          {
+            ADD = "GIT ADD";
+            DIFF = "GIT DIFF";
+            LOG = "GIT LOG";
+            RESET_HEAD = "GIT RESET";
+            CHECKOUT_FILE = "GIT CHECKOUT";
+            STASH = "GIT STASH";
+            CHERRY_PICK = "GIT CHERRY-PICK";
+            REBASE = "GIT REBASE";
+            FIXUP = "GIT FIXUP";
+          };
     in
     {
       programs = {
@@ -214,6 +259,30 @@
           };
         };
 
+        zsh = {
+          shellAliases = {
+            g = "git";
+            gcm = "git commit -m";
+          }
+          // lib.mapAttrs (_: cmd: "git forgit ${cmd}") forgit;
+
+          siteFunctions = {
+            gwt = ''
+              (( $# )) && { git forgit worktree "$@"; return }
+              local tree
+              tree=$(git forgit worktree) || return
+              [[ -d $tree ]] || return 0
+              builtin cd -- "$tree"
+            '';
+            gwa = ''
+              local tree
+              tree=$(git forgit worktree_add "$@") || return
+              [[ -d $tree ]] || return 0
+              builtin cd -- "$tree"
+            '';
+          };
+        };
+
         gh = {
           enable = true;
           settings = {
@@ -230,6 +299,15 @@
         pkgs.actionlint
         pkgs.jactionlint
         pkgs.zizmor
+        pkgs.zsh-forgit
       ];
+
+      home.sessionVariables = {
+        FORGIT_FZF_DEFAULT_OPTS = ''
+          --height=80%
+          --preview-window=right:60%:border-bold
+        '';
+      }
+      // forgitFzfOpts;
     };
 }

@@ -10,7 +10,7 @@
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) system;
+      inherit (pkgs.stdenv.hostPlatform) isDarwin system;
       inherit (config.local) host;
 
       commaPicker = pkgs.writeShellApplication {
@@ -68,9 +68,28 @@
           };
         };
 
-        zsh.initContent = lib.mkOrder zshOrder.nixYourShell ''
-          source ${nixYourShellInit}/init.zsh
-        '';
+        zsh = {
+          initContent = lib.mkOrder zshOrder.nixYourShell ''
+            source ${nixYourShellInit}/init.zsh
+          '';
+
+          shellAliases = {
+            ns = "nh search";
+            nso = "nh search options";
+            nsd = "nh search options --scope=nix-darwin";
+            nsh = "nh search options --scope=home-manager";
+            nsn = "nh search options --scope=nixos";
+            nsi = "nh search issues";
+            nspr = "nh search prs";
+            nrepl = if isDarwin then "nh darwin repl" else "nh os repl";
+            ndiff = "dix last";
+            nparse = "nix-instantiate --parse";
+          };
+
+          siteFunctions.nw = ''
+            nix-locate --at-root -w "/bin/''${1:?usage: nw <command>}" "''${@:2}"
+          '';
+        };
       };
 
       home = {

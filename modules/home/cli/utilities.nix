@@ -231,6 +231,8 @@
           extraOptions = [ "--group-directories-first" ];
           theme = ezaTheme;
         };
+
+        zsh.shellAliases.ls = "eza -la --header --no-user --time-style=relative";
       };
 
       home = {

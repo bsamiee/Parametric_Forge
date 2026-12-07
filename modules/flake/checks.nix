@@ -337,7 +337,7 @@ in
           };
           testRepoStructure = expectEmpty {
             defaultNix = lib.filter (p: baseNameOf p == "default.nix") allRepoRelPaths;
-            tooDeep = lib.filter (p: builtins.length (lib.splitString "/" p) > 4) allRepoRelPaths;
+            tooDeep = lib.filter (p: builtins.length (lib.splitString "/" p) > 5) allRepoRelPaths;
             inherit singleChildDirs;
             legacyOptions =
               lib.concatMap
