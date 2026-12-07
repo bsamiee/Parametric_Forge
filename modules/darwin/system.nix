@@ -1,13 +1,12 @@
 { config, ... }:
 let
-  inherit (config.local.lib) launchdJob mkStampGate;
+  inherit (config.local.lib) mkStampGate;
 in
 {
   flake.modules.darwin.base =
     { config, lib, ... }:
     let
       inherit (config.local) host user;
-      inherit (config.local.env) xdg;
       userHome = config.home-manager.users.${user.username};
       profile = userHome.home.profileDirectory;
 
@@ -165,27 +164,6 @@ in
           text = lib.concatLines config.local.env.pathEntries;
           knownSha256Hashes = [ "b69252d9ef27a2902707ee4a1217110cd2ab49d013a0a52cc9c39b81dd0298b5" ];
         };
-      };
-
-      # --- [MENU_RECORD] ----------------------------------------------------------------
-      launchd.user.agents.menu-record.serviceConfig = launchdJob {
-        name = "menu-record";
-        argv = [
-          host.shell
-          "-fc"
-          ''/bin/mkdir -p "$2" && { files=("$1"/*(N.)); (( ! $#files )) || /bin/cp -p -- "$files[@]" "$2"/; } && /bin/rm -f -- "$2"/*(N.m+365)''
-          "menu-record"
-          "${host.homeDir}/Library/Biome/streams/restricted/App.MenuItem/local"
-          "${xdg.stateHome}/menu-record"
-        ];
-        logDir = "${host.homeDir}/Library/Logs";
-        lowPriority = true;
-        extra.StartCalendarInterval = [
-          {
-            Hour = 13;
-            Minute = 10;
-          }
-        ];
       };
     };
 }

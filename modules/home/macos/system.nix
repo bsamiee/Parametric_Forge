@@ -1,3 +1,7 @@
+{ config, ... }:
+let
+  inherit (config.local.lib) mkUserService;
+in
 {
   flake.modules.homeManager.darwin =
     {
@@ -7,7 +11,12 @@
       ...
     }:
     let
-      inherit (config.local) applications theme typography;
+      inherit (config.local)
+        applications
+        host
+        theme
+        typography
+        ;
       inherit (config.targets.darwin) defaults currentHostDefaults;
       home = config.home.homeDirectory;
       quicklookMono = typography.roles.mono;
@@ -184,5 +193,26 @@
           run ${lib.getExe pkgs.python315} ${./screen-capture-hints.py}
         '';
       };
+
+      # --- [MENU_RECORD] ----------------------------------------------------------------
+      imports = [
+        (mkUserService {
+          name = "menu-record";
+          description = "Daily copy of the Biome menu-item stream into XDG state";
+          argv = [
+            host.shell
+            "-fc"
+            ''/bin/mkdir -p "$2" && { files=("$1"/*(N.)); (( ! $#files )) || /bin/cp -p -- "$files[@]" "$2"/; } && /bin/rm -f -- "$2"/*(N.m+365)''
+            "menu-record"
+            "${home}/Library/Biome/streams/restricted/App.MenuItem/local"
+            "${config.xdg.stateHome}/menu-record"
+          ];
+          daily = {
+            hour = 13;
+            minute = 10;
+          };
+          lowPriority = true;
+        })
+      ];
     };
 }
