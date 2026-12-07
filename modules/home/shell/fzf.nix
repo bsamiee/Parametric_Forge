@@ -8,6 +8,8 @@
       ...
     }:
     let
+      inherit (config.local.theme) roles;
+
       # --- [FZF] ------------------------------------------------------------------------
       fd = "fd --hidden --follow";
       fdFiles = "${fd} --type f";
@@ -18,7 +20,28 @@
       programs = {
         fzf = {
           enable = true;
-          colors = config.local.theme.projections.fzfColors;
+          colors = lib.mapAttrs (_: c: c.hex) {
+            fg = roles.text.primary;
+            "fg+" = roles.text.inverse;
+            bg = roles.surface.base;
+            "bg+" = roles.focus.active;
+            selected-fg = roles.text.inverse;
+            selected-bg = roles.focus.active;
+            hl = roles.state.success;
+            "hl+" = roles.accent.secondary;
+            info = roles.text.muted;
+            marker = roles.state.success;
+            prompt = roles.accent.secondary;
+            spinner = roles.state.success;
+            pointer = roles.accent.secondary;
+            header = roles.text.muted;
+            gutter = roles.surface.base;
+            border = roles.accent.primary;
+            separator = roles.accent.tertiary;
+            scrollbar = roles.accent.tertiary;
+            label = roles.accent.secondary;
+            query = roles.text.primary;
+          };
           defaultCommand = fdFiles;
           defaultOptions = [
             "--border=sharp"

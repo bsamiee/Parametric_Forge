@@ -10,7 +10,7 @@
     let
       inherit (config.local) host theme user;
       inherit (host) isDarwin;
-      inherit (theme) projections roles;
+      inherit (theme) roles;
       inherit (roles) git;
 
       # --- [TEXTCONV] -------------------------------------------------------------------
@@ -222,7 +222,12 @@
 
             commit-decoration-style = "bold box ul";
 
-            blame-palette = projections.blameRamp;
+            blame-palette = lib.concatMapStringsSep " " (role: roles.surface.${role}.hex) [
+              "base"
+              "raised"
+              "overlay"
+              "selected"
+            ];
             blame-separator-style = "dim";
             blame-timestamp-output-format = "%Y-%m-%d %H:%M";
 

@@ -266,28 +266,6 @@
                   fg = roles.accent.primary;
                 };
               };
-        fzfColors = hexOf {
-          fg = roles.text.primary;
-          "fg+" = roles.text.inverse;
-          bg = roles.surface.base;
-          "bg+" = roles.focus.active;
-          selected-fg = roles.text.inverse;
-          selected-bg = roles.focus.active;
-          hl = roles.state.success;
-          "hl+" = roles.accent.secondary;
-          info = roles.text.muted;
-          marker = roles.state.success;
-          prompt = roles.accent.secondary;
-          spinner = roles.state.success;
-          pointer = roles.accent.secondary;
-          header = roles.text.muted;
-          gutter = roles.surface.base;
-          border = roles.accent.primary;
-          separator = roles.accent.tertiary;
-          scrollbar = roles.accent.tertiary;
-          label = roles.accent.secondary;
-          query = roles.text.primary;
-        };
         jqColors = {
           null = sgr roles.text.muted;
           false = sgr roles.state.danger;
@@ -298,14 +276,6 @@
           objects = sgr roles.text.subtle;
           objectKeys = "1;${sgr roles.accent.primary}";
         };
-        blameRamp =
-          [
-            roles.surface.base
-            roles.surface.raised
-            roles.surface.overlay
-            roles.surface.selected
-          ]
-          |> lib.concatMapStringsSep " " (c: c.hex);
       };
     in
     {
