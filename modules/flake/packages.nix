@@ -13,7 +13,9 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
+
       # --- [PACKAGES] -------------------------------------------------------------------
+
       isAvailableHere = lib.meta.availableOn pkgs.stdenv.hostPlatform;
       localPackages = lib.getAttrs localPackageNames pkgs.local |> lib.filterAttrs (_: isAvailableHere);
       packages =
@@ -25,6 +27,7 @@ in
       };
 
       # --- [UPDATE_PINS] ----------------------------------------------------------------
+
       nixUpdatePackages = lib.filterAttrs (_: pkg: pkg.passthru ? nixUpdate) localPackages;
       nixUpdateDeps = lib.mapAttrs (name: _: localPkgDeps nixUpdatePackages name) nixUpdatePackages;
       waves = lib.partition (name: nixUpdateDeps.${name} == [ ]) (lib.attrNames nixUpdatePackages);
@@ -223,6 +226,7 @@ in
       };
 
       # --- [HAMMER] ---------------------------------------------------------------------
+
       hammerEntry = pkgs.writeText "nixpkgs-hammer.nix" ''
         { overlays ? [ ], ... }:
         import ${inputs.nixpkgs} {
@@ -311,6 +315,7 @@ in
       };
 
       # --- [DRVS] -----------------------------------------------------------------------
+
       drvsJson = builtins.toFile "flake-drvs.json" (
         builtins.toJSON (
           lib.mapAttrs (
@@ -330,6 +335,7 @@ in
       };
 
       # --- [BENCH] ----------------------------------------------------------------------
+
       benchHost = lib.findFirst (h: h.value.config.local.host.system == system) null (
         lib.concatMap lib.attrsToList (lib.attrValues configurations)
       );
@@ -384,7 +390,9 @@ in
       };
     in
     {
+
       # --- [OUTPUTS] --------------------------------------------------------------------
+
       inherit packages;
       legacyPackages = lib.optionalAttrs (benchHost != null) { bench-shell-bundle = benchShellBundle; };
       apps =

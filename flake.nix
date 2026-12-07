@@ -2,6 +2,7 @@
   description = "Multi-OS nix-darwin, NixOS, and Home Manager configuration";
 
   # --- [INPUTS] -------------------------------------------------------------------------
+
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
 
@@ -37,7 +38,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # nixpkgs does not follow, so every llm-agents package keeps its cache.numtide.com hit.
+    # nixpkgs does not follow, so every llm-agents package keeps its cache.numtide.com hit
     llm-agents = {
       url = "github:numtide/llm-agents.nix";
       inputs.flake-parts.follows = "flake-parts";
@@ -45,6 +46,7 @@
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
+
   outputs =
     inputs@{ flake-parts, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {

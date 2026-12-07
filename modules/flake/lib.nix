@@ -8,6 +8,7 @@ let
   inherit (config.local) org;
 
   # --- [STAMP_GATE] ---------------------------------------------------------------------
+
   mkStampGate =
     {
       name,
@@ -41,6 +42,7 @@ let
     ];
 
   # --- [LAUNCHD] ------------------------------------------------------------------------
+
   launchdJob =
     {
       name,
@@ -65,6 +67,7 @@ let
     // extra;
 
   # --- [USER_SERVICES] ------------------------------------------------------------------
+
   mkUserService =
     {
       name,
@@ -146,6 +149,7 @@ let
     };
 
   # --- [LOCAL_PACKAGES] -----------------------------------------------------------------
+
   localPkgDeps =
     known: name:
     known.${name}.override.__functionArgs or { }
@@ -153,6 +157,7 @@ let
     |> lib.filter (arg: arg != name && known ? ${arg});
 
   # --- [CI_PLAN] ------------------------------------------------------------------------
+
   ciRunners = {
     aarch64-darwin = {
       runner = "macos-26";

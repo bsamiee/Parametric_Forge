@@ -5,6 +5,7 @@ let
   manifest = import ./_manifest.nix { inherit lib; };
 
   # --- [OVERRIDES] ----------------------------------------------------------------------
+
   mkPackageOverride =
     pkg: fn:
     pkg.overrideAttrs (
@@ -26,6 +27,7 @@ let
     );
 
   # --- [RELEASES] -----------------------------------------------------------------------
+
   mkBinaryRelease =
     name: row:
     let
@@ -63,6 +65,7 @@ let
     );
 
   # --- [BUILDERS] -----------------------------------------------------------------------
+
   fetch =
     row: asset:
     (if row.source.unpack or false then prev.fetchzip else prev.fetchurl) (
@@ -128,6 +131,7 @@ let
     // lib.optionalAttrs isLinux { autoPatchelfIgnoreMissingDeps = [ "*" ]; };
 
   # --- [RECIPES] ------------------------------------------------------------------------
+
   recipes = {
     awscli2 = {
       nativeBuildInputs = [

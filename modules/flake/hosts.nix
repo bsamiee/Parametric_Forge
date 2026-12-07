@@ -34,6 +34,7 @@ let
   };
 
   # --- [HOST_SCHEMA] --------------------------------------------------------------------
+
   hostType = types.submodule (
     { name, config, ... }:
     let
@@ -110,6 +111,7 @@ let
   );
 
   # --- [PROFILE_SCHEMA] -----------------------------------------------------------------
+
   profileType = types.submodule {
     options = {
       os = moduleList;
@@ -118,6 +120,7 @@ let
   };
 
   # --- [HOST_BUILDER] -------------------------------------------------------------------
+
   vmGuests =
     nixos
     |> lib.filterAttrs (name: _: lib.hasPrefix "vm-" name)
@@ -179,6 +182,7 @@ let
     );
 
   # --- [DEPLOY_NODE] --------------------------------------------------------------------
+
   mkDeployNode =
     host: configuration:
     withSystem host.system (
@@ -208,28 +212,29 @@ in
   imports = [ inputs.nix-darwin.flakeModules.default ];
 
   # --- [OPTIONS] ------------------------------------------------------------------------
+
   options.local = {
     hosts = mkOption { type = types.attrsOf hostType; };
     profiles = mkOption { type = types.attrsOf profileType; };
   };
 
+  # --- [PROFILES] -----------------------------------------------------------------------
+
+  config.local.profiles = {
+    workstation.hm = [
+      homeManager.dev
+      homeManager.terminal
+      homeManager.media
+    ];
+    sandbox.hm = [ homeManager.dev ];
+    server.os = [ nixos.server ];
+  };
+
+  # --- [OUTPUTS] ------------------------------------------------------------------------
+
   config = {
-    local = {
-      lib = { inherit mkHost mkDeployNode; };
+    local.lib = { inherit mkHost mkDeployNode; };
 
-      # --- [PROFILES] -------------------------------------------------------------------
-      profiles = {
-        workstation.hm = [
-          homeManager.dev
-          homeManager.terminal
-          homeManager.media
-        ];
-        sandbox.hm = [ homeManager.dev ];
-        server.os = [ nixos.server ];
-      };
-    };
-
-    # --- [OUTPUTS] ----------------------------------------------------------------------
     flake = {
       darwinConfigurations = lib.mapAttrs (_: mkHost) (byKind [ "darwin" ]);
       nixosConfigurations = lib.mapAttrs (_: mkHost) (byKind [

@@ -3,6 +3,7 @@ let
   pins = lib.importJSON ./pins.json;
 
   # --- [TARGETS] ------------------------------------------------------------------------
+
   targets = rec {
     rust = {
       aarch64-darwin = "aarch64-apple-darwin";
@@ -21,6 +22,7 @@ let
   };
 
   # --- [RELEASES] -----------------------------------------------------------------------
+
   packageDefs = {
     awscli2 = {
       mainProgram = "aws";
@@ -46,7 +48,7 @@ let
       };
     };
     bottom = {
-      # Nightly tags start with a commit hash, which parseDrvName would split into the name.
+      # Nightly tags start with a commit hash, which parseDrvName otherwise splits into the name
       version = "0-nightly-${pins.bottom.version}";
       mainProgram = "btm";
       license = "mit";
@@ -526,6 +528,7 @@ let
   };
 
   # --- [POWERSHELL_MODULES] -------------------------------------------------------------
+
   psModules = {
     ExchangeOnlineManagement = "exchange-online-management";
     MicrosoftTeams = "microsoft-teams-module";
@@ -533,6 +536,7 @@ let
   };
 
   # --- [NPM_TOOLS] ----------------------------------------------------------------------
+
   npmToolDefs = {
     "@adobe/aio-cli" = {
       pin = "aio-cli";
@@ -602,11 +606,12 @@ let
       HYPERFRAMES_NO_TELEMETRY = "1";
       HYPERFRAMES_NO_UPDATE_CHECK = "1";
     };
-    # VS Code's oxfmt --lsp integration resolves the npm package, not the release binary.
+    # VS Code's oxfmt --lsp integration resolves the npm package, not the release binary
     oxfmt.pin = "oxfmt-npm";
   };
 
   # --- [DOTNET_TOOLS] -------------------------------------------------------------------
+
   dotnetToolDefs = {
     "Microsoft.AITools.BinlogMcp" = {
       pin = "binlog-mcp";
@@ -623,6 +628,7 @@ let
   };
 
   # --- [UV_TOOLS] -----------------------------------------------------------------------
+
   uvToolDefs = {
     afdko.commands = [
       "spot"
@@ -697,6 +703,7 @@ let
   };
 
   # --- [EXTENSION_SOURCES] --------------------------------------------------------------
+
   extensionSources = {
     zellij-forgot = {
       kind = "github";
@@ -717,6 +724,7 @@ let
   };
 
   # --- [ROWS] ---------------------------------------------------------------------------
+
   pinOf = name: def: def.pin or name;
 in
 {

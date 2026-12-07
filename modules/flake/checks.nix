@@ -14,6 +14,7 @@ let
     ;
 
   # --- [FLEET_PROBES] -------------------------------------------------------------------
+
   probeHosts =
     (lib.evalModules {
       modules = [
@@ -76,6 +77,7 @@ let
   ) probeHosts;
 
   # --- [SOURCES] ------------------------------------------------------------------------
+
   srcOf =
     filesets:
     lib.fileset.toSource {
@@ -93,6 +95,7 @@ let
     lib.fileset.toList ../.. |> map (p: lib.path.removePrefix ../.. p |> lib.removePrefix "./");
 
   # --- [ASSERTIONS] ---------------------------------------------------------------------
+
   duplicates =
     xs:
     xs
@@ -105,6 +108,7 @@ let
   };
 
   # --- [CONTRAST] -----------------------------------------------------------------------
+
   pow24 =
     x:
     let
@@ -132,6 +136,7 @@ let
     (lib.max la lb + 0.05) / (lib.min la lb + 0.05);
 
   # --- [ACTIVATION_SCRIPTS] -------------------------------------------------------------
+
   hmEvalOf =
     cfg: cfg.options.home-manager.users.valueMeta.attrs.${cfg.config.local.host.user}.configuration;
   isLocalDef = d: lib.hasPrefix (toString self) (builtins.unsafeDiscardStringContext d.file);
@@ -182,7 +187,9 @@ in
   perSystem =
     { pkgs, ... }:
     let
+
       # --- [EVALUATIONS] ----------------------------------------------------------------
+
       darwinCfg = lib.head (lib.attrValues self.darwinConfigurations);
       hmEval = hmEvalOf darwinCfg;
       hmCfg = hmEval.config;
@@ -199,6 +206,7 @@ in
         |> lib.zipAttrsWith (_: lib.concatLists);
 
       # --- [INVARIANTS] -----------------------------------------------------------------
+
       invariantTests =
         let
           isAvail = lib.meta.availableOn pkgs.stdenv.hostPlatform;
@@ -342,7 +350,9 @@ in
         };
     in
     {
+
       # --- [CHECKS] ---------------------------------------------------------------------
+
       checks = {
         nix-lint =
           mkCheck "nix-lint"

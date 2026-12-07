@@ -1,5 +1,7 @@
 {
+
   # --- [MACBOOK] ------------------------------------------------------------------------
+
   local.hosts.macbook = {
     kind = "darwin";
     profile = "workstation";

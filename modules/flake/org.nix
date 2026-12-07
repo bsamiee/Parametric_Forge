@@ -5,6 +5,7 @@ let
   domain = "parametric-arsenal.cloud";
 
   # --- [USER_SCHEMA] --------------------------------------------------------------------
+
   userType = types.submodule (
     { name, config, ... }:
     {
@@ -37,6 +38,7 @@ let
   );
 
   # --- [SERVICE_SCHEMA] -----------------------------------------------------------------
+
   cacheType = types.submodule (
     { config, ... }:
     {
@@ -58,7 +60,9 @@ let
   );
 in
 {
+
   # --- [OPTIONS] ------------------------------------------------------------------------
+
   options.local = {
     org = mkOption {
       readOnly = true;
@@ -103,8 +107,12 @@ in
     users = mkOption { type = types.attrsOf userType; };
   };
 
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
   config.local = {
-    # --- [ORGANIZATION] -----------------------------------------------------------------
+
+    # --- [ORGANIZATION]
+
     org = {
       reverseDns = "dev.bsamiee";
       repoName = "Parametric_Forge";
@@ -120,7 +128,8 @@ in
       };
     };
 
-    # --- [TAILNET] ----------------------------------------------------------------------
+    # --- [TAILNET]
+
     tailnet = {
       magicDnsSuffix = "tailec0014.ts.net";
       cidrs = [
@@ -129,7 +138,8 @@ in
       ];
     };
 
-    # --- [SERVICES] ---------------------------------------------------------------------
+    # --- [SERVICES]
+
     services = {
       caches = {
         numtide = {
@@ -147,7 +157,8 @@ in
       atuin.url = "https://atuin.${domain}";
     };
 
-    # --- [USERS] ------------------------------------------------------------------------
+    # --- [USERS]
+
     users.bardiasamiee = {
       fullName = "Bardia Samiee";
       personalEmail = "b.samiee93@gmail.com";
