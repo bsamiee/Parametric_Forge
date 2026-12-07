@@ -1,11 +1,6 @@
 {
   flake.modules.nixos.base =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+    { config, lib, ... }:
     let
       cfg = config.services.tailscale;
     in
@@ -21,14 +16,6 @@
         enable = true;
         openFirewall = true;
         extraSetFlags = [ "--ssh" ];
-      };
-
-      # Non-ephemeral nodes delete the key once joined; later boots skip autoconnect.
-      systemd.services.tailscaled-autoconnect = lib.mkIf (cfg.enable && cfg.authKeyFile != null) {
-        unitConfig.ConditionPathExists = cfg.authKeyFile;
-        serviceConfig.ExecStartPost = lib.mkIf (
-          cfg.authKeyParameters.ephemeral != true
-        ) "${lib.getExe' pkgs.coreutils "rm"} -f ${lib.escapeShellArg cfg.authKeyFile}";
       };
     };
 }
