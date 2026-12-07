@@ -5,6 +5,7 @@
       lib,
       pkgFor,
       pkgs,
+      withStamp,
       ...
     }:
     let
@@ -18,71 +19,31 @@
 
       # --- [DEFAULT_APPLICATIONS] -------------------------------------------------------
       rows = lib.attrValues apps;
-      copiedApps = rows |> lib.filter (r: lib.hasPrefix "${copyRoot}/" (toString r.path));
-      roster =
+      copiedApps =
+        rows |> lib.filter (r: lib.hasPrefix "${copyRoot}/" (toString r.path)) |> map (r: r.path);
+      handlerPlist =
+        name: pairs:
+        pairs
+        |> lib.listToAttrs
+        |> lib.generators.toPlist { escape = true; }
+        |> pkgs.writeText name;
+      typeHandlers =
         rows
-        |> lib.concatMap (
-          r:
-          map (ext: "extension\t${ext}\t${r.id}") r.extensions
-          ++ map (scheme: "scheme\t${scheme}\t${r.id}") r.schemes
-        )
-        |> lib.concatLines
-        |> pkgs.writeText "default-applications.tsv";
-      stampFile = "${config.xdg.stateHome}/default-applications.stamp";
-      computeStamp = ''
-        stamp=''${
-          _had_nullglob=0
-          if shopt -q nullglob; then _had_nullglob=1; else shopt -s nullglob; fi
-          printf '%s\n' ${lib.escapeShellArg "${roster}"}
-          ${lib.concatMapStrings (r: ''
-            /usr/bin/stat -f '%N:%i:%m:%z' ${lib.escapeShellArg r.path} ${lib.escapeShellArg "${r.path}/Contents/Info.plist"} ${lib.escapeShellArg "${r.path}/Contents/MacOS"}/* 2>/dev/null || printf '%s:missing\n' ${lib.escapeShellArg r.path}
-          '') copiedApps}
-          ((_had_nullglob)) || shopt -u nullglob
-        }
-      '';
-      defaultApplicationsCmd = pkgs.writeShellApplication {
+        |> lib.concatMap (r: map (ext: lib.nameValuePair "extension:${ext}" r.id) r.extensions)
+        |> handlerPlist "default-type-handlers.plist";
+      urlHandlers =
+        rows
+        |> lib.concatMap (r: map (scheme: lib.nameValuePair scheme r.id) r.schemes)
+        |> handlerPlist "default-url-handlers.plist";
+      defaultApplications = pkgs.writeShellApplication {
         name = "default-applications";
         runtimeInputs = [ (pkgFor "utiluti") ];
         text = ''
-          shopt -s nullglob
-          force=0
-          case "$#:''${1:-}" in
-            0:) ;;
-            1:-f | 1:--force) force=1 ;;
-            1:-h | 1:--help) printf 'usage: default-applications [--force]\n'; exit 0 ;;
-            *) printf 'usage: default-applications [--force]\n' >&2; exit 2 ;;
-          esac
-
-          stampFile=${lib.escapeShellArg stampFile}
-          ${computeStamp}
-          ((force)) || [[ ! -f $stampFile || $(<"$stampFile") != "$stamp" ]] || {
-            printf 'default-applications: up to date (use --force to re-verify)\n'
-            exit 0
-          }
-
-          ${lib.concatMapStrings (r: ''
-            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArg r.path}
+          ${lib.concatMapStrings (path: ''
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArg path}
           '') copiedApps}
-          while IFS=$'\t' read -r kind key id; do
-            case $kind in
-              extension) getter=(type get "$key" --extension --bundle-id); setter=(type set "$key" --extension "$id") ;;
-              scheme) getter=(url get "$key" --bundle-id); setter=(url set "$key" "$id") ;;
-            esac
-            [[ ''${ utiluti "''${getter[@]}"; } == "$id" ]] && continue
-            printf 'setting %s %s → %s\n' "$kind" "$key" "$id"
-            utiluti "''${setter[@]}"
-            current=''${ utiluti "''${getter[@]}"; }
-            [[ $current == "$id" ]] || {
-              printf 'default-applications: %s %s reads %s after setting %s\n' "$kind" "$key" "$current" "$id" >&2
-              exit 1
-            }
-          done <${roster}
-
-          /bin/mkdir -p "''${stampFile%/*}"
-          tmpStamp="''${stampFile}.tmp.$$"
-          trap '/bin/rm -f "$tmpStamp"' EXIT
-          printf '%s\n' "$stamp" >"$tmpStamp"
-          /bin/mv -f "$tmpStamp" "$stampFile"
+          report=''${ utiluti manage --type-file ${typeHandlers} --url-file ${urlHandlers}; }
+          [[ $report != *ERROR:* ]] || { printf '%s\n' "$report" >&2; exit 1; }
         '';
       };
     in
@@ -343,12 +304,15 @@
       };
 
       home = {
-        packages = [ defaultApplicationsCmd ];
-        activation.setDefaultApplications = lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ] ''
-          stampFile=${lib.escapeShellArg stampFile}
-          ${computeStamp}
-          [[ -f $stampFile && $(<"$stampFile") == "$stamp" ]] || run ${lib.getExe defaultApplicationsCmd} --force
-        '';
+        packages = [ defaultApplications ];
+        activation.setDefaultApplications =
+          lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ]
+            (withStamp {
+              name = "default-applications";
+              hash = "${defaultApplications}";
+              paths = map (path: lib.escapeShellArg "${path}/Contents/Info.plist") copiedApps;
+              body = "run ${lib.getExe defaultApplications}";
+            });
       };
     };
 }
