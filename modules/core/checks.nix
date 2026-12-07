@@ -500,7 +500,7 @@ in
                   --select E,F,W,I,B,UP,SIM,PERF,RUF \
                   --config 'lint.isort.force-sort-within-sections = true' \
                   ${lib.escapeShellArgs pyFiles}
-                HOME="$TMPDIR" ty check --python-version 3.15 ${lib.escapeShellArgs pyFiles}
+                HOME="$TMPDIR" ty check --python-version 3.15 --python-platform all --error-on-warning ${lib.escapeShellArgs pyFiles}
               ''
             );
         luacheck = mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] (
