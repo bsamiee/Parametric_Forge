@@ -7,7 +7,10 @@ cask "blender@daily" do
   desc "3D creation suite at the newest daily build of the main branch"
   homepage "https://builder.blender.org/download/daily/"
 
-  conflicts_with cask: ["blender", "blender@lts"]
+  conflicts_with cask: [
+    "blender",
+    "blender@lts",
+  ]
   depends_on arch: :arm64
   depends_on :macos
 
