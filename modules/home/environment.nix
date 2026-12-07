@@ -13,16 +13,13 @@ in
       }:
       let
         inherit (osConfig.local) env;
+        home = config.home.homeDirectory;
 
         # --- [DIRECTORIES] --------------------------------------------------------------
-        sshSockets = lib.replaceStrings [ "~" ] [ config.home.homeDirectory ] (
-          dirOf config.programs.ssh.settings."*".data.ControlPath
-        );
-
         directories = {
           "700" = [
-            (dirOf sshSockets)
-            sshSockets
+            "${home}/.ssh"
+            (lib.replaceStrings [ "~" ] [ home ] (dirOf config.programs.ssh.settings."*".data.ControlPath))
           ];
           "755" = [
             env.sharedEnv.DYLINT_DRIVER_PATH
@@ -45,7 +42,6 @@ in
           preferXdgDirectories = true;
 
           # --- [SESSION] ----------------------------------------------------------------
-          packages = [ env.editor ];
           sessionVariables = env.sessionEnv;
 
           # --- [DIRECTORY_MODES] --------------------------------------------------------
@@ -66,11 +62,12 @@ in
         ...
       }:
       let
+        inherit (osConfig.local) env;
         inherit (config.local) secrets;
         home = config.home.homeDirectory;
 
         # --- [GUI_ENV] ------------------------------------------------------------------
-        expandUser = builtins.replaceStrings [ "$USER" ] [ config.home.username ];
+        expandUser = lib.replaceStrings [ "$USER" ] [ config.home.username ];
         osEnv = lib.mapAttrs (_: expandUser) osConfig.environment.variables;
         rows =
           osEnv
@@ -82,7 +79,7 @@ in
             "AWS_SHARED_CREDENTIALS_FILE"
           ] config.home.sessionVariables
           // {
-            PATH = lib.concatStringsSep ":" osConfig.local.env.pathEntries;
+            PATH = lib.concatStringsSep ":" env.pathEntries;
             SSH_AUTH_SOCK = config.local.host.sshAgentSocket;
             NIX_PROFILES =
               osConfig.environment.profiles
@@ -138,7 +135,10 @@ in
       in
       {
         # --- [SESSION] ------------------------------------------------------------------
-        home.sessionVariables.TERMINFO_DIRS = osEnv.TERMINFO_DIRS;
+        home = {
+          packages = [ env.editor ];
+          sessionVariables.TERMINFO_DIRS = osEnv.TERMINFO_DIRS;
+        };
 
         # --- [GUI_ENV_AGENT] ------------------------------------------------------------
         launchd.agents.gui-env = {
