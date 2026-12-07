@@ -84,7 +84,11 @@ let
     };
   withExt = ext: lib.fileset.fileFilter (f: f.hasExt ext) ../..;
   nixSources = srcOf [ (withExt "nix") ];
-  pySources = srcOf [ (withExt "py") ];
+  pySources = srcOf [
+    (withExt "py")
+    ../../ruff.toml
+    ../../ty.toml
+  ];
   repoPaths =
     lib.fileset.toList ../.. |> map (p: lib.path.removePrefix ../.. p |> lib.removePrefix "./");
 
@@ -176,7 +180,7 @@ let
 in
 {
   perSystem =
-    { config, pkgs, ... }:
+    { pkgs, ... }:
     let
       # --- [EVALUATIONS] ----------------------------------------------------------------
       darwinCfg = lib.head (lib.attrValues self.darwinConfigurations);
@@ -371,8 +375,9 @@ in
               pkgs.ty
             ]
             ''
-              ruff check --no-cache ${lib.escapeShellArgs (lib.remove "format" config.treefmt.settings.formatter.ruff-format.options)} --select E,F,W,I,B,UP,SIM,PERF,RUF --config 'lint.isort.force-sort-within-sections = true' ${pySources}
-              ty check --python-version 3.15 --python-platform all --error-on-warning ${pySources}
+              cd ${pySources}
+              ruff check --no-cache
+              ty check
             '';
         luacheck = mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] ''
           luacheck --std lua54 --max-line-length 150 ${srcOf [ (withExt "lua") ]}

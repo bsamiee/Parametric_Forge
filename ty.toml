@@ -1,0 +1,10 @@
+# --- [ENVIRONMENT] ----------------------------------------------------------------------
+
+[environment]
+python-version = "3.15"
+python-platform = "all"
+
+# --- [TERMINAL] -------------------------------------------------------------------------
+
+[terminal]
+error-on-warning = true

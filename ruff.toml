@@ -1,0 +1,11 @@
+# --- [RUFF] -----------------------------------------------------------------------------
+
+line-length = 150
+target-version = "py315"
+per-file-target-version = { "**/blender/*.py" = "py313" }
+
+# --- [LINT] -----------------------------------------------------------------------------
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "PERF", "RUF"]
+isort.force-sort-within-sections = true

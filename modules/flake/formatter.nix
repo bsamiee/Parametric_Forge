@@ -14,11 +14,6 @@
             "*.jq"
             "modules/darwin/Casks/*.rb"
           ];
-          formatter.ruff-format.options = [
-            "--isolated"
-            "--target-version"
-            "py315"
-          ];
         };
 
         # --- [PROGRAMS] -----------------------------------------------------------------
@@ -37,10 +32,7 @@
           };
           nixfmt.enable = true;
           rustfmt.enable = true;
-          ruff-format = {
-            enable = true;
-            lineLength = 150;
-          };
+          ruff-format.enable = true;
           tombi.enable = true;
           shfmt.enable = true;
           shellcheck.enable = true;
