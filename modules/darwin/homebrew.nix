@@ -10,26 +10,25 @@ in
       ...
     }:
     let
-      inherit (config.local) host user;
+      inherit (config.local) host;
       inherit (config.local.env) xdg;
       cfg = config.homebrew;
       brewfile = "homebrew/Brewfile";
-      brewfileHash = builtins.hashString "sha256" cfg.brewfile;
       tap = "local/casks";
       tapEtc = "homebrew/tap";
-      tapDir = "${cfg.prefix}/Library/Taps/local/homebrew-casks";
-      asUser = "/usr/bin/sudo -u ${lib.escapeShellArg user.username} -H";
-      greedy = name: {
-        inherit name;
-        greedy = true;
-      };
-      greedyCasks =
-        cfg.casks
-        |> lib.filter (cask: cask.greedy == true)
-        |> map (cask: cask.name |> lib.splitString "/" |> lib.last);
+      tapDir = "${cfg.prefix}/Library/Taps/${builtins.replaceStrings [ "/" ] [ "/homebrew-" ] tap}";
+      asUser = "/usr/bin/sudo -u ${lib.escapeShellArg cfg.user} -H";
+      localCasks =
+        builtins.readDir ./Casks |> lib.attrNames |> map (file: "${tap}/${lib.removeSuffix ".rb" file}");
+      greedyCasks = [
+        "wezterm@nightly"
+        "blender@daily"
+        "orcaslicer@nightly"
+        "karabiner-elements"
+      ];
     in
     {
-      # --- [ENVIRONMENT]
+      # --- [ENVIRONMENT] ----------------------------------------------------------------
       environment.etc = {
         ${brewfile}.text = cfg.brewfile;
         "${tapEtc}/Casks".source = ./Casks;
@@ -51,7 +50,7 @@ in
         };
       };
 
-      # --- [CATALOG_UPDATE]
+      # --- [CATALOG_UPDATE] -------------------------------------------------------------
       launchd.user.agents.brew-update.serviceConfig = launchdJob {
         name = "brew-update";
         argv = [
@@ -64,11 +63,11 @@ in
         extra.StartInterval = 3600;
       };
 
-      # --- [LOCAL_TAP_MOUNT_AND_BUNDLE]
+      # --- [LOCAL_TAP_AND_BUNDLE] -------------------------------------------------------
       system.activationScripts.homebrew.text = lib.mkMerge [
         (lib.mkOrder 400 ''
           tapDir=${lib.escapeShellArg tapDir}
-          [[ -L $tapDir && ''${ /usr/bin/readlink "$tapDir"; } == /etc/${tapEtc} ]] || {
+          [[ ''${ /usr/bin/readlink "$tapDir"; } == /etc/${tapEtc} ]] || {
             /bin/rm -rf "$tapDir"
             ${asUser} /bin/mkdir -p "''${tapDir%/*}"
             ${asUser} /bin/ln -s /etc/${tapEtc} "$tapDir"
@@ -76,7 +75,7 @@ in
         '')
         (mkStampGate {
           name = "homebrew";
-          hash = "${brewfileHash}:${./Casks}";
+          hash = builtins.hashString "sha256" cfg.brewfile;
           paths =
             map lib.escapeShellArg [
               "${cfg.prefix}/bin/brew"
@@ -89,6 +88,7 @@ in
         })
       ];
 
+      # --- [PACKAGES] -------------------------------------------------------------------
       homebrew = {
         enable = true;
 
@@ -99,84 +99,89 @@ in
           }
         ];
 
-        casks = [
-          # --- [SYSTEM_CORE_TOOLS]
-          "1password@nightly"
-          "cleanshot"
-          (greedy "wezterm@nightly")
+        casks =
+          [
+            # --- [SYSTEM_CORE_TOOLS]
+            "1password@nightly"
+            "cleanshot"
+            "wezterm@nightly"
 
-          # --- [PRODUCTIVITY_WINDOW_MANAGEMENT]
-          "airbuddy"
-          "aldente"
-          "raycast"
+            # --- [PRODUCTIVITY_WINDOW_MANAGEMENT]
+            "airbuddy"
+            "aldente"
+            "raycast"
 
-          # --- [BROWSERS_INTERNET]
-          "arc"
-          "google-chrome"
-          "tor-browser"
+            # --- [BROWSERS_INTERNET]
+            "arc"
+            "google-chrome"
+            "tor-browser"
 
-          # --- [NETWORK]
-          "tailscale-app"
+            # --- [NETWORK]
+            "tailscale-app"
 
-          # --- [COMMUNICATION_SOCIAL]
-          "discord"
-          "microsoft-auto-update"
-          "microsoft-teams"
-          "superhuman"
-          "whatsapp"
+            # --- [COMMUNICATION_SOCIAL]
+            "discord"
+            "microsoft-auto-update"
+            "microsoft-teams"
+            "superhuman"
+            "whatsapp"
 
-          # --- [CLOUD_STORAGE]
-          "google-drive"
-          "megasync"
-          "megacmd-app"
-          "onedrive"
+            # --- [CLOUD_STORAGE]
+            "google-drive"
+            "megasync"
+            "megacmd-app"
+            "onedrive"
 
-          # --- [DEVELOPMENT]
-          "antigravity"
-          "chatgpt"
-          "claude"
-          "visual-studio-code"
+            # --- [DEVELOPMENT]
+            "antigravity"
+            "chatgpt"
+            "claude"
+            "visual-studio-code"
 
-          # --- [MEDIA_ENTERTAINMENT]
-          "local/casks/voicebox"
-          "spotify"
+            # --- [MEDIA_ENTERTAINMENT]
+            "spotify"
 
-          # --- [NOTES_READING]
-          "calibre"
-          "libreoffice"
+            # --- [NOTES_READING]
+            "calibre"
+            "libreoffice"
 
-          # --- [QUICKLOOK_PLUGINS]
-          "syntax-highlight"
-          "qlmarkdown"
-          "betterzip"
-          "suspicious-package"
+            # --- [QUICKLOOK_PLUGINS]
+            "syntax-highlight"
+            "qlmarkdown"
+            "betterzip"
+            "suspicious-package"
 
-          # --- [FONTS]
-          "font-sf-pro"
-          "font-sf-arabic"
+            # --- [FONTS]
+            "font-sf-pro"
+            "font-sf-arabic"
 
-          # --- [3D_CREATION]
-          (greedy "local/casks/blender@daily")
-          "epic-games"
-          "local/casks/f3d-app"
-          "inkscape"
+            # --- [3D_CREATION]
+            "epic-games"
+            "inkscape"
 
-          # --- [3D_PRINTING]
-          "bambu-studio@beta"
-          (greedy "orcaslicer@nightly")
+            # --- [3D_PRINTING]
+            "bambu-studio@beta"
+            "orcaslicer@nightly"
 
-          # --- [MOTION_AND_REVIEW]
-          "local/casks/mrv2"
+            # --- [VIRTUALIZATION]
+            "parallels"
 
-          # --- [VIRTUALIZATION]
-          "parallels"
+            # --- [UTILITIES_SYSTEM_ENHANCEMENT]
+            "karabiner-elements"
+            "linearmouse@beta"
+          ]
+          ++ localCasks
+          |> map (
+            name:
+            if lib.elem (baseNameOf name) greedyCasks then
+              {
+                inherit name;
+                greedy = true;
+              }
+            else
+              name
+          );
 
-          # --- [UTILITIES_SYSTEM_ENHANCEMENT]
-          (greedy "karabiner-elements")
-          "linearmouse@beta"
-        ];
-
-        # --- [ACTIVATION_BEHAVIOR]
         onActivation = {
           cleanup = "uninstall";
           extraFlags = [ "--quiet" ];
