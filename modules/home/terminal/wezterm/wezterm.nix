@@ -21,32 +21,24 @@
       profileBin = "${config.home.profileDirectory}/bin";
       homeDir = config.home.homeDirectory;
 
-      # --- [FONT_ROW] -------------------------------------------------------------------
-      fontRow = typography.projections.luaFont;
+      # --- [FONTS] ----------------------------------------------------------------------
+      inherit (typography.surfaces.terminal) size leading;
+      chain = typography.chains.mono;
       fontWithFallback = list: mkLuaInline "wezterm.font_with_fallback(${toLua { } list})";
-      platformSans = if isDarwin then "SF Pro" else "DejaVu Sans";
-      boldFamilies = [
-        "Geist Mono"
-        "Scheherazade New"
-        "Noto Naskh Arabic"
-        platformSans
+      inherit (typography.roles) mono system;
+      styled = [
+        mono
+        system
       ];
-      styledFamilies = [
-        "Geist Mono"
-        platformSans
-      ];
-      fontEntry =
-        weight: style: family:
-        let
-          w =
-            lib.optionalAttrs (lib.elem family (if weight == "Bold" then boldFamilies else styledFamilies))
-              {
-                inherit weight;
-              };
-          s = lib.optionalAttrs (style == "Italic" && lib.elem family styledFamilies) { inherit style; };
-        in
-        if w == { } && s == { } then family else { inherit family; } // w // s;
-      fontChain = weight: style: fontWithFallback (map (fontEntry weight style) fontRow.chain);
+      weighted = {
+        Bold = lib.genAttrs ([ mono ] ++ typography.roles.scripts.naskh ++ [ system ]) (_: {
+          weight = "Bold";
+        });
+        Half = lib.genAttrs styled (_: {
+          weight = "Light";
+        });
+        Normal = { };
+      };
 
       # --- [WORKSPACE_ROWS] -------------------------------------------------------------
       workspaceRows = [
@@ -173,7 +165,7 @@
             {
               "${prefix}_bg_color" = roles.surface.raised.hex;
               "${prefix}_fg_color" = roles.accent.primary.hex;
-              "${prefix}_font_size" = fontRow.size;
+              "${prefix}_font_size" = size;
             }
             // extra
           )
@@ -187,35 +179,35 @@
         color_schemes.${theme.name} = projections.weztermColorScheme;
         check_for_updates = false;
 
-        font = fontWithFallback fontRow.chain;
-        font_size = fontRow.size;
-        inherit (fontRow) line_height;
-        window_frame.font = fontWithFallback fontRow.chain;
+        font = fontWithFallback chain;
+        font_size = size;
+        line_height = leading;
+        window_frame.font = fontWithFallback chain;
         font_rules =
-          lib.concatMap
-            (
-              row:
-              map
-                (italic: {
-                  inherit (row) intensity;
-                  inherit italic;
-                  font = fontChain row.weight (if italic then "Italic" else "Normal");
-                })
-                [
-                  false
-                  true
-                ]
-            )
-            [
-              {
-                intensity = "Bold";
-                weight = "Bold";
-              }
-              {
-                intensity = "Half";
-                weight = "Light";
-              }
+          lib.cartesianProduct {
+            intensity = lib.attrNames weighted;
+            italic = [
+              false
+              true
             ];
+          }
+          |> lib.filter (r: r.intensity != "Normal" || r.italic)
+          |> map (
+            r:
+            r
+            // {
+              font = fontWithFallback (
+                map (
+                  family:
+                  {
+                    inherit family;
+                  }
+                  // weighted.${r.intensity}.${family} or { }
+                  // lib.optionalAttrs (r.italic && lib.elem family styled) { style = "Italic"; }
+                ) chain
+              );
+            }
+          );
 
         window_background_opacity = 0.85;
         window_decorations = "RESIZE";

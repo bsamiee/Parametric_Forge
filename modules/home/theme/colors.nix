@@ -1,36 +1,18 @@
 {
   flake.modules.homeManager.base =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+    { lib, pkgs, ... }:
     let
-      colorType = lib.types.submodule {
-        options = {
-          hex = lib.mkOption { type = lib.types.str; };
-          r = lib.mkOption { type = lib.types.int; };
-          g = lib.mkOption { type = lib.types.int; };
-          b = lib.mkOption { type = lib.types.int; };
-        };
+      name = "dracula";
+      color = hex: {
+        inherit hex;
+        r = lib.fromHexString (builtins.substring 1 2 hex);
+        g = lib.fromHexString (builtins.substring 3 2 hex);
+        b = lib.fromHexString (builtins.substring 5 2 hex);
       };
-      byte = s: i: builtins.substring i 2 s |> lib.fromHexString;
-      mkColor =
-        raw:
-        let
-          hex = lib.toUpper raw;
-        in
-        {
-          inherit hex;
-          r = byte hex 1;
-          g = byte hex 3;
-          b = byte hex 5;
-        };
-      colors = lib.mapAttrs (_: mkColor);
+      colors = lib.mapAttrs (_: color);
       sgr = c: "38;2;${toString c.r};${toString c.g};${toString c.b}";
 
-      # --- [PALETTE]
+      # --- [PALETTE] --------------------------------------------------------------------
       palette = colors {
         background = "#15131F";
         surface = "#1F1D2E";
@@ -62,7 +44,7 @@
         cyan = "#9FFFEE";
         white = "#FFFFFF";
       };
-      derived = colors {
+      tints = colors {
         overlay = "#37364D";
         diffAdd = "#122A18";
         diffAddEmph = "#213926";
@@ -72,13 +54,13 @@
         modeNormal = "#50FA7B";
       };
 
-      # --- [ROLES]
+      # --- [ROLES] ----------------------------------------------------------------------
       families = {
         surface = {
           base = palette.background;
           inherit (palette) surface;
           raised = palette.current_line;
-          inherit (derived) overlay;
+          inherit (tints) overlay;
           selected = palette.selection;
         };
         text = {
@@ -113,7 +95,7 @@
           new_output = palette.blue;
         };
         mode = {
-          normal = derived.modeNormal;
+          normal = tints.modeNormal;
           locked = palette.selection;
           tab = palette.magenta;
           pane = palette.purple;
@@ -130,50 +112,36 @@
           tmux = palette.selection;
         };
         diff = {
-          add = derived.diffAdd;
-          addEmph = derived.diffAddEmph;
-          del = derived.diffDel;
-          delEmph = derived.diffDelEmph;
+          add = tints.diffAdd;
+          addEmph = tints.diffAddEmph;
+          del = tints.diffDel;
+          delEmph = tints.diffDelEmph;
         };
         ui = {
           border = palette.subtle;
-          match = derived.searchCurrent;
+          match = tints.searchCurrent;
         };
       };
-      mkGit = color: ascii: { inherit color ascii; };
+      git = color: ascii: { inherit color ascii; };
       roles = families // {
         git = {
-          added = mkGit families.state.success "[+]";
-          staged = mkGit families.state.success "[*]";
-          modified = mkGit families.state.info "[~]";
-          deleted = mkGit families.state.danger "[-]";
-          untracked = mkGit families.state.success "[?]";
-          renamed = mkGit families.accent.structural "[>]";
-          typechange = mkGit families.state.info "[~]";
-          conflict = mkGit families.accent.secondary "[!]";
-          ahead = mkGit families.state.success "[^]";
-          behind = mkGit families.state.warning "[v]";
-          diverged = mkGit families.state.attention "[%]";
-          stashed = mkGit families.text.muted "[$]";
-          clean = mkGit families.state.success "[=]";
+          added = git families.state.success "[+]";
+          staged = git families.state.success "[*]";
+          modified = git families.state.info "[~]";
+          deleted = git families.state.danger "[-]";
+          untracked = git families.state.success "[?]";
+          renamed = git families.accent.structural "[>]";
+          typechange = git families.state.info "[~]";
+          conflict = git families.accent.secondary "[!]";
+          ahead = git families.state.success "[^]";
+          behind = git families.state.warning "[v]";
+          diverged = git families.state.attention "[%]";
+          stashed = git families.text.muted "[$]";
+          clean = git families.state.success "[=]";
         };
       };
 
-      ansi16 = {
-        inherit (palette)
-          red
-          green
-          yellow
-          blue
-          magenta
-          cyan
-          ;
-        black = palette.background;
-        white = palette.foreground;
-      }
-      // lib.mapAttrs' (n: v: lib.nameValuePair "bright${lib.strings.toSentenceCase n}" v) brights;
-
-      # --- [ICONS]
+      # --- [ICONS] ----------------------------------------------------------------------
       icons = {
         process = {
           python = "󰌠";
@@ -182,13 +150,13 @@
           nix = "󱄅";
           container = builtins.fromJSON ''"\uf4b7"'';
         };
-        alphabet = lib.mapAttrs (_: row: {
-          glyph = builtins.fromJSON ''"\u${row.codepoint}"'';
-          inherit (row) ascii;
-        }) config.local.typography.catalog."Symbols Nerd Font Mono".statusAlphabet;
+        alphabet = {
+          running.glyph = builtins.fromJSON ''"\uea71"'';
+          failure.glyph = builtins.fromJSON ''"\uea87"'';
+        };
       };
 
-      # --- [TMTHEME]
+      # --- [TMTHEME] --------------------------------------------------------------------
       scope = name: scope: color: extra: {
         inherit name scope;
         settings = {
@@ -197,7 +165,7 @@
         // extra;
       };
       tmTheme = lib.generators.toPlist { escape = true; } {
-        name = "Dracula";
+        name = lib.strings.toSentenceCase name;
         settings = [
           {
             settings = lib.mapAttrs (_: c: c.hex) {
@@ -243,24 +211,38 @@
         ];
       };
 
-      # --- [PROJECTIONS]
+      # --- [PROJECTIONS] ----------------------------------------------------------------
+      hexOf = lib.mapAttrs (_: c: c.hex);
+      lsColors =
+        [
+          "di=1;${sgr palette.cyan}"
+          "ln=${sgr palette.magenta}"
+          "or=${sgr palette.red}"
+          "mi=${sgr palette.red}"
+          "ex=${sgr palette.green}"
+        ]
+        ++ map (k: "${k}=${sgr palette.yellow}") [
+          "so"
+          "pi"
+          "bd"
+          "cd"
+        ]
+        ++ map (k: "${k}=${sgr palette.orange}") [
+          "su"
+          "sg"
+          "tw"
+          "ow"
+          "st"
+        ]
+        |> lib.concatStringsSep ":";
       projections = {
-        tmThemeFile = pkgs.writeText "dracula.tmTheme" tmTheme;
+        tmThemeFile = pkgs.writeText "${name}.tmTheme" tmTheme;
         gitHex = lib.mapAttrs (_: g: {
           color = g.color.hex;
           inherit (g) ascii;
         }) roles.git;
         weztermColorScheme =
-          let
-            labeled = lib.concatMapAttrs (
-              n: p: {
-                "${n}_bg".Color = p.bg.hex;
-                "${n}_fg".Color = p.fg.hex;
-              }
-            );
-            slots = map (k: ansi16.${k}.hex);
-          in
-          lib.mapAttrs (_: c: c.hex) {
+          hexOf {
             inherit (palette) foreground background;
             cursor_bg = palette.foreground;
             cursor_fg = palette.background;
@@ -269,7 +251,17 @@
             selection_bg = palette.selection;
           }
           // {
-            ansi = slots [
+            ansi = map (n: palette.${n}.hex) [
+              "background"
+              "red"
+              "green"
+              "yellow"
+              "blue"
+              "magenta"
+              "cyan"
+              "foreground"
+            ];
+            brights = map (n: brights.${n}.hex) [
               "black"
               "red"
               "green"
@@ -279,36 +271,32 @@
               "cyan"
               "white"
             ];
-            brights = slots [
-              "brightBlack"
-              "brightRed"
-              "brightGreen"
-              "brightYellow"
-              "brightBlue"
-              "brightMagenta"
-              "brightCyan"
-              "brightWhite"
-            ];
           }
-          // labeled {
-            quick_select_label = {
-              bg = roles.accent.structural;
-              fg = roles.text.inverse;
-            };
-            quick_select_match = {
-              bg = roles.surface.selected;
-              fg = roles.text.primary;
-            };
-            input_selector_label = {
-              bg = roles.surface.raised;
-              fg = roles.accent.primary;
-            };
-            launcher_label = {
-              bg = roles.surface.raised;
-              fg = roles.accent.primary;
-            };
-          };
-        fzfColors = lib.mapAttrs (_: c: c.hex) {
+          //
+            lib.concatMapAttrs
+              (n: p: {
+                "${n}_bg".Color = p.bg.hex;
+                "${n}_fg".Color = p.fg.hex;
+              })
+              {
+                quick_select_label = {
+                  bg = roles.accent.structural;
+                  fg = roles.text.inverse;
+                };
+                quick_select_match = {
+                  bg = roles.surface.selected;
+                  fg = roles.text.primary;
+                };
+                input_selector_label = {
+                  bg = roles.surface.raised;
+                  fg = roles.accent.primary;
+                };
+                launcher_label = {
+                  bg = roles.surface.raised;
+                  fg = roles.accent.primary;
+                };
+              };
+        fzfColors = hexOf {
           fg = roles.text.primary;
           "fg+" = roles.text.inverse;
           bg = roles.surface.base;
@@ -327,8 +315,6 @@
           border = roles.accent.primary;
           separator = roles.accent.tertiary;
           scrollbar = roles.accent.tertiary;
-          preview-fg = roles.text.primary;
-          preview-scrollbar = roles.accent.tertiary;
           label = roles.accent.secondary;
           query = roles.text.primary;
         };
@@ -342,28 +328,6 @@
           objects = sgr roles.text.subtle;
           objectKeys = "1;${sgr roles.accent.primary}";
         };
-        lsColors =
-          [
-            "di=1;${sgr palette.cyan}"
-            "ln=${sgr palette.magenta}"
-            "or=${sgr palette.red}"
-            "mi=${sgr palette.red}"
-            "ex=${sgr palette.green}"
-          ]
-          ++ map (k: "${k}=${sgr palette.yellow}") [
-            "so"
-            "pi"
-            "bd"
-            "cd"
-          ]
-          ++ map (k: "${k}=${sgr palette.orange}") [
-            "su"
-            "sg"
-            "tw"
-            "ow"
-            "st"
-          ]
-          |> lib.concatStringsSep ":";
         blameRamp =
           [
             roles.surface.base
@@ -375,32 +339,13 @@
       };
     in
     {
+      # --- [EXPORTS] --------------------------------------------------------------------
       options.local.theme = lib.mkOption {
         readOnly = true;
-        type = lib.types.submodule {
-          options = {
-            name = lib.mkOption { type = lib.types.str; };
-            palette = lib.mkOption { type = lib.types.attrsOf colorType; };
-            roles = lib.mkOption { type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything); };
-            icons = lib.mkOption { type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything); };
-            projections = lib.mkOption {
-              type = lib.types.submodule {
-                options = {
-                  tmThemeFile = lib.mkOption { type = lib.types.package; };
-                  gitHex = lib.mkOption { type = lib.types.attrsOf (lib.types.attrsOf lib.types.str); };
-                  weztermColorScheme = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
-                  fzfColors = lib.mkOption { type = lib.types.attrsOf lib.types.str; };
-                  jqColors = lib.mkOption { type = lib.types.attrsOf lib.types.str; };
-                  lsColors = lib.mkOption { type = lib.types.str; };
-                  blameRamp = lib.mkOption { type = lib.types.str; };
-                };
-              };
-            };
-          };
-        };
+        type = lib.types.raw;
         default = {
-          name = "dracula";
           inherit
+            name
             palette
             roles
             icons
@@ -409,6 +354,6 @@
         };
       };
 
-      config.home.sessionVariables.LS_COLORS = projections.lsColors;
+      config.home.sessionVariables.LS_COLORS = lsColors;
     };
 }
