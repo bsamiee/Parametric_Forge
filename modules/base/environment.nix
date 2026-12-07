@@ -1,6 +1,19 @@
 { config, lib, ... }:
 let
-  sftpRemoteNames = config.local.hosts |> lib.filterAttrs (_: host: host.rcloneSftp) |> lib.attrNames;
+  # --- [SFTP_REMOTES] -------------------------------------------------------------------
+  sftpRemotes =
+    config.local.hosts
+    |> lib.filterAttrs (_: host: host.rcloneSftp)
+    |> lib.concatMapAttrs (
+      name: _:
+      let
+        remote = "RCLONE_CONFIG_${lib.toUpper name}";
+      in
+      {
+        "${remote}_TYPE" = "sftp";
+        "${remote}_SSH" = "ssh ${name}";
+      }
+    );
 in
 {
   flake.modules.generic.base =
@@ -12,57 +25,57 @@ in
     }:
     let
       inherit (config.local) host user;
-      home = host.homeDir;
+      derived =
+        type: default:
+        lib.mkOption {
+          inherit type default;
+          readOnly = true;
+        };
+      withDotnet = host.kind != "nixos-vps";
 
       # --- [XDG_LAYOUT] -----------------------------------------------------------------
-      xdg = {
-        configHome = "${home}/.config";
-        cacheHome = "${home}/.cache";
-        dataHome = "${home}/.local/share";
-        stateHome = "${home}/.local/state";
+      xdg = lib.mapAttrs (_: path: "${host.homeDir}/${path}") {
+        configHome = ".config";
+        cacheHome = ".cache";
+        dataHome = ".local/share";
+        stateHome = ".local/state";
       };
-      localRoot = "${home}/.local";
+      gamDir = "${xdg.configHome}/gam";
+
+      # --- [DOTNET] ---------------------------------------------------------------------
       dotnetSdk = pkgs.dotnetCorePackages.combinePackages [
         pkgs.dotnetCorePackages.sdk_11_0-bin
         pkgs.dotnetCorePackages.sdk_10_0-bin
       ];
+      dotnetRoot = "${dotnetSdk}/share/dotnet";
+      dotnetArch =
+        pkgs.stdenv.hostPlatform.system
+        |> pkgs.dotnetCorePackages.systemToDotnetRid
+        |> lib.splitString "-"
+        |> lib.last;
 
       # --- [EDITOR] ---------------------------------------------------------------------
-      editorPkg =
+      editor =
         if host.isDarwin then pkgs.writeShellScriptBin "code-wait" ''exec code --wait "$@"'' else pkgs.nano;
-      editorName = editorPkg.meta.mainProgram or editorPkg.name;
 
-      # --- [PORTABLE_ENV] ---------------------------------------------------------------
-      sftpRemotes =
-        lib.concatMapAttrs
-          (
-            name: value:
-            lib.genAttrs' sftpRemoteNames (
-              remote: lib.nameValuePair "RCLONE_CONFIG_${lib.toUpper remote}_${name}" (value remote)
-            )
-          )
-          {
-            TYPE = _: "sftp";
-            SSH = remote: "ssh ${remote}";
-            KNOWN_HOSTS_FILE = _: "none";
-          };
-      portableEnv =
+      # --- [SHARED_ENV] -----------------------------------------------------------------
+      sharedEnv =
         sftpRemotes
-        // lib.optionalAttrs (host.kind != "nixos-vps") {
-          DOTNET_ROOT = config.local.env.dotnetRoot;
+        // lib.optionalAttrs withDotnet { DOTNET_ROOT = dotnetRoot; }
+        # NixOS exports LANG (i18n) and EDITOR=nano (programs.nano) itself.
+        // lib.optionalAttrs host.isDarwin {
+          LANG = "en_US.UTF-8";
+          EDITOR = editor.meta.mainProgram;
+          VISUAL = editor.meta.mainProgram;
         }
         // {
-          # --- [LOCALE_XDG]
-          LANG = "en_US.UTF-8";
+          # --- [XDG]
           XDG_CONFIG_HOME = xdg.configHome;
           XDG_CACHE_HOME = xdg.cacheHome;
           XDG_DATA_HOME = xdg.dataHome;
           XDG_STATE_HOME = xdg.stateHome;
 
-          # --- [EDITOR_PAGER]
-          EDITOR = editorName;
-          VISUAL = editorName;
-          PAGER = "less";
+          # --- [PAGER]
           LESS = "-RFX";
 
           # --- [NIX]
@@ -73,7 +86,7 @@ in
           GOG_ACCOUNT = "personal";
           GOG_KEYRING_BACKEND = "file";
           GOG_AUTO_JSON = "1";
-          GAMCFGDIR = "${xdg.configHome}/gam";
+          GAMCFGDIR = gamDir;
           AWS_REGION = "us-east-1";
           AWS_PAGER = "";
           AWS_CLI_SESSION_ID_DISABLED = "true";
@@ -105,6 +118,10 @@ in
           REGCTL_CONFIG = "${xdg.configHome}/regctl/config.json";
           NOTEBOOKLM_HOME = "${xdg.dataHome}/notebooklm";
           COPILOT_HOME = "${xdg.dataHome}/copilot";
+          TSCLI_OUTPUT = "json";
+          __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = host.fqdn;
+
+          # --- [RCLONE]
           RCLONE_ASK_PASSWORD = "false";
           RCLONE_CACHE_DIR = "${xdg.cacheHome}/rclone";
           RCLONE_USE_JSON_LOG = "true";
@@ -112,15 +129,14 @@ in
           RCLONE_SFTP_SHELL_TYPE = "unix";
           RCLONE_SFTP_MD5SUM_COMMAND = "md5sum";
           RCLONE_SFTP_SHA1SUM_COMMAND = "sha1sum";
+          RCLONE_SFTP_KNOWN_HOSTS_FILE = "none";
           RCLONE_CONFIG_B2_TYPE = "b2";
           RCLONE_CONFIG_R2_TYPE = "s3";
           RCLONE_CONFIG_R2_PROVIDER = "Cloudflare";
           RCLONE_CONFIG_R2_REGION = "auto";
           RCLONE_CONFIG_DRIVE_WORK_TYPE = "drive";
           RCLONE_CONFIG_DRIVE_WORK_IMPERSONATE = user.workEmail;
-          RCLONE_CONFIG_DRIVE_WORK_SERVICE_ACCOUNT_FILE = "${xdg.configHome}/gam/oauth2service.json";
-          TSCLI_OUTPUT = "json";
-          __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = host.fqdn;
+          RCLONE_CONFIG_DRIVE_WORK_SERVICE_ACCOUNT_FILE = "${gamDir}/oauth2service.json";
 
           # --- [VERSION_CONTROL]
           GIT_CONFIG_NOSYSTEM = "1";
@@ -139,7 +155,7 @@ in
           BLENDER_SYSTEM_SCRIPTS = "${xdg.dataHome}/blender/scripts";
 
           # --- [TOOLCHAINS]
-          CARGO_INSTALL_ROOT = localRoot;
+          CARGO_INSTALL_ROOT = "${host.homeDir}/.local";
           DYLINT_DRIVER_PATH = "${xdg.cacheHome}/dylint/drivers";
           MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
           DRJIT_CACHE_DIR = "${xdg.cacheHome}/drjit";
@@ -173,15 +189,12 @@ in
     {
       # --- [OPTIONS] --------------------------------------------------------------------
       options.local.env = {
-        xdg = lib.mkOption {
-          readOnly = true;
-          type = lib.types.attrsOf lib.types.str;
-          default = xdg;
-        };
-        editor = lib.mkOption {
-          type = lib.types.package;
-          default = editorPkg;
-        };
+        xdg = derived (lib.types.attrsOf lib.types.str) xdg;
+        editor = derived lib.types.package editor;
+        sessionEnv = derived (lib.types.attrsOf lib.types.str) sessionEnv;
+        dotnetSdk = derived lib.types.package dotnetSdk;
+        dotnetRoot = derived lib.types.str dotnetRoot;
+        sharedEnv = lib.mkOption { type = lib.types.attrsOf lib.types.str; };
         runtimeEnv = lib.mkOption {
           type = lib.types.attrsOf lib.types.str;
           default = { };
@@ -190,32 +203,15 @@ in
           type = lib.types.listOf lib.types.str;
           default = [ ];
         };
-        sharedEnv = lib.mkOption {
-          type = lib.types.attrsOf lib.types.str;
-          default = { };
-        };
-        sessionEnv = lib.mkOption {
-          type = lib.types.attrsOf lib.types.str;
-          default = { };
-        };
-        dotnetSdk = lib.mkOption {
-          readOnly = true;
-          type = lib.types.package;
-          default = dotnetSdk;
-        };
-        dotnetRoot = lib.mkOption {
-          type = lib.types.str;
-          default = "${dotnetSdk}/share/dotnet";
-        };
       };
 
       config = {
         # --- [ENVIRONMENT] --------------------------------------------------------------
-        local.env = {
-          sharedEnv = portableEnv;
-          inherit sessionEnv;
+        local.env = { inherit sharedEnv; };
+        environment = {
+          variables = config.local.env.sharedEnv;
+          etc."dotnet/install_location_${dotnetArch}" = lib.mkIf withDotnet { text = "${dotnetRoot}\n"; };
         };
-        environment.variables = config.local.env.sharedEnv;
 
         # --- [SHELL_INIT] ---------------------------------------------------------------
         programs = {

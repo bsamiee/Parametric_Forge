@@ -1,9 +1,6 @@
 {
   flake.modules.nixos.base =
-    { config, lib, ... }:
-    let
-      inherit (config.local) host;
-    in
+    { lib, ... }:
     {
       # --- [MEMORY_AND_LOGS] ------------------------------------------------------------
       services = {
@@ -32,11 +29,6 @@
         };
       };
 
-      environment = {
-        localBinInPath = true;
-        etc."dotnet/install_location" = lib.mkIf (host.kind != "nixos-vps") {
-          text = "${config.local.env.dotnetRoot}\n";
-        };
-      };
+      environment.localBinInPath = true;
     };
 }
