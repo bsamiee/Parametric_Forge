@@ -116,6 +116,7 @@ in
       };
     in
     {
+      # --- [EXPORTS] --------------------------------------------------------------------
       options.local.maintenance.package = lib.mkOption {
         type = lib.types.package;
         readOnly = true;
