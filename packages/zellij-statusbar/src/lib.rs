@@ -1,10 +1,14 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 mod census;
 mod config;
 mod line;
 mod render;
 mod state;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
 
 pub use crate::{
     census::{

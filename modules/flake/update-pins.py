@@ -22,12 +22,16 @@ lazy import base64
 lazy import subprocess
 lazy import time
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
 _USER_AGENT = "update-pins/2.0"
 _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 _MAX_ATTEMPTS = 3
 _MAX_WORKERS = 12
 _SEMVER_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)*)(?:-([A-Za-z0-9.]+))?")
 _PRERELEASE_RE = re.compile(r"^([A-Za-z]+)\.?([0-9]+)$")
+
+# --- [RESULTS] --------------------------------------------------------------------------
 
 
 class _Reason(enum.StrEnum):
@@ -87,6 +91,8 @@ class _Err:
 type _Outcome[T] = _Ok[T] | _Err
 type _SemverKey = tuple[tuple[int, ...], int, str, int]
 type _JsonMap = Mapping[object, object]
+
+# --- [RECORDS] --------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -216,6 +222,9 @@ class _Config:
     token: str
 
 
+# --- [COMBINATORS] ----------------------------------------------------------------------
+
+
 def _fail(reason: _Reason, subject: str, cause: str = "", /) -> _Err:
     """Constructs an error outcome carrying one fault."""
     return _Err((_Fault(reason=reason, subject=subject, cause=cause),))
@@ -243,6 +252,9 @@ def _semver_key(version: str, /) -> _SemverKey:
         return (numbers, 1, "", 0)
     pre_hit = _PRERELEASE_RE.match(prerelease)
     return (numbers, 0, prerelease, 0) if pre_hit is None else (numbers, 0, pre_hit.group(1), int(pre_hit.group(2)))
+
+
+# --- [DECODERS] -------------------------------------------------------------------------
 
 
 def _as_json_map(value: object, subject: str, /) -> _Outcome[Mapping[str, object]]:
@@ -352,6 +364,9 @@ def _decode_spec(name: str, raw: object, /) -> _Outcome[_SourceSpec]:
             return _fail(_Reason.INVALID, f"spec.{name}", "invalid or unknown source spec")
 
 
+# --- [TRANSPORT] ------------------------------------------------------------------------
+
+
 def _https_get(url: str, *, token: str = "", method: str = "GET") -> _Outcome[bytes]:
     """Performs an HTTPS GET/HEAD with exponential backoff on transient failures."""
     req = urllib.request.Request(url, method=method, headers={"User-Agent": _USER_AGENT})
@@ -413,6 +428,9 @@ def _resolve_release(cfg: _Config, version: str, urls: Mapping[str, str], old: _
     return _traverse_map(urls, lambda s, u: _resolve_asset(cfg, u, cached.get(s), unpack=unpack)).map(
         lambda assets: _Pin(version=version, assets=assets)
     )
+
+
+# --- [RESOLVERS] ------------------------------------------------------------------------
 
 
 def _github_releases(repo: str, token: str, *, per_page: int) -> _Outcome[tuple[_JsonMap, ...]]:
@@ -634,6 +652,9 @@ def _resolve(cfg: _Config, spec: _SourceSpec, old: _Pin | None, /) -> _Outcome[_
             return _resolve_git(spec)
         case _DuckdbSpec():
             return _resolve_duckdb(cfg, spec, old)
+
+
+# --- [ENTRY] ----------------------------------------------------------------------------
 
 
 def _read_json_map(path: Path, /) -> _Outcome[Mapping[str, object]]:
