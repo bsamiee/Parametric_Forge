@@ -155,7 +155,8 @@ jobs:
                   keys_json="$(jq -n --argjson out "$out_paths" '{
                     keys: [$out[] | ltrimstr("/nix/store/") | split("-")[0] + ".narinfo"]
                   }')"
-                  token="$("$AUTH_TOKEN_SCRIPT" | jq -r .token)"
+                  read -r -a auth_cmd <<<"$AUTH_TOKEN_SCRIPT"
+                  token="$("${auth_cmd[@]}" | jq -r .token)"
                   exists_json="$(curl -fsS -X POST \
                     -H "Authorization: Bearer ${token}" \
                     -H "Content-Type: application/json" \

@@ -75,6 +75,7 @@ runs:
               if [[ -n $OUT_PATHS ]]; then
                 read -r -a precomputed_paths <<<"$OUT_PATHS"
               fi
+              read -r -a auth_cmd <<<"$AUTH_TOKEN_SCRIPT"
 
               to_build=()
               to_build_paths=()
@@ -104,7 +105,7 @@ runs:
                 done
 
                 keys_json="$(printf '%s\n' "${keys[@]}" | jq -Rn '{keys: [inputs]}')"
-                token="$("$AUTH_TOKEN_SCRIPT" | jq -r .token)"
+                token="$("${auth_cmd[@]}" | jq -r .token)"
                 exists_json="$(curl -fsS -X POST \
                   -H "Authorization: Bearer ${token}" \
                   -H "Content-Type: application/json" \
@@ -164,7 +165,7 @@ runs:
               cache_host="${cache_host%%/*}"
 
               # Refresh short-lived OIDC token before build so cached upstream niks3 deps substitute cleanly
-              token="$("$AUTH_TOKEN_SCRIPT" | jq -r .token)"
+              token="$("${auth_cmd[@]}" | jq -r .token)"
               (
                 umask 077
                 printf 'machine %s\nlogin oidc\npassword %s\n' "$cache_host" "$token" >"$netrc"
