@@ -11,8 +11,10 @@
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) system;
-      inherit (osConfig.local.env) dotnetRoot;
       inherit (config.local) host secrets;
+      # mise installs lock-pinned SDKs into this root; left unset, mise falls back to the
+      # session DOTNET_ROOT, which names the read-only Nix SDK and refuses every install.
+      miseDotnetRoot = "${config.xdg.dataHome}/mise/dotnet-root";
       miseBin = lib.getExe config.programs.mise.package;
       globalMiseConfig = "${config.xdg.configHome}/mise/config.toml";
       devshellCacheRoot = "${config.xdg.cacheHome}/nix-devshell";
@@ -383,8 +385,15 @@
             disable_update_warning = true;
             use_versions_host_track = false;
             jobs = 16;
-            dotnet.dotnet_root = dotnetRoot;
+            dotnet.dotnet_root = miseDotnetRoot;
           };
+          # dotnet-install rewrites the root's host in place; a fresh inode keeps running hosts intact.
+          globalConfig.hooks.preinstall = ''
+            if [ -f "${miseDotnetRoot}/dotnet" ]; then
+              cp -p "${miseDotnetRoot}/dotnet" "${miseDotnetRoot}/dotnet.next"
+              mv -f "${miseDotnetRoot}/dotnet.next" "${miseDotnetRoot}/dotnet"
+            fi
+          '';
         };
 
         zsh = {
