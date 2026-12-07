@@ -27,7 +27,6 @@
             "--prompt='❯ '"
             "--marker='✓'"
             "--pointer='❯'"
-            "--scrollbar=│"
             "--info=right"
             "--highlight-line"
             "--height=80%"
@@ -54,26 +53,21 @@
         };
 
         # --- [ZSH_INIT] -----------------------------------------------------------------
-        zsh.initContent = lib.mkMerge [
-          (lib.mkOrder zshOrder.fzf ''
-            if [[ -o zle && -t 0 ]]; then
-              source ${fzfShare}/key-bindings.zsh
-              source ${fzfShare}/completion.zsh
-            fi
+        zsh.initContent = lib.mkOrder zshOrder.fzf ''
+          if [[ -o zle && -t 0 ]]; then
+            source ${fzfShare}/key-bindings.zsh
+            source ${fzfShare}/completion.zsh
+            bindkey -M emacs '^[f' fzf-file-widget
+          fi
 
-            _fzf_compgen_path() {
-              ${fd} . "$1"
-            }
+          _fzf_compgen_path() {
+            ${fd} . "$1"
+          }
 
-            _fzf_compgen_dir() {
-              ${fdDirs} . "$1"
-            }
-          '')
-
-          (lib.mkOrder zshOrder.fzfBindings ''
-            (( $+widgets[fzf-file-widget] )) && bindkey -M emacs '^[f' fzf-file-widget
-          '')
-        ];
+          _fzf_compgen_dir() {
+            ${fdDirs} . "$1"
+          }
+        '';
       };
     };
 }

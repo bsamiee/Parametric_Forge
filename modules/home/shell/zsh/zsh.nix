@@ -36,7 +36,6 @@
         zoxide = 851;
         fzf = 910;
         atuin = 1005;
-        fzfBindings = 1008;
         carapace = 1020;
         nixDevshell = 1025;
         mise = 1030;
