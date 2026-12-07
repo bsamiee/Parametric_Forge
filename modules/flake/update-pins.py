@@ -21,7 +21,7 @@ lazy import base64
 lazy import subprocess
 lazy import time
 
-_USER_AGENT = "ParametricForge-UpdatePins/2.0"
+_USER_AGENT = "update-pins/2.0"
 _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _MAX_ATTEMPTS = 3
