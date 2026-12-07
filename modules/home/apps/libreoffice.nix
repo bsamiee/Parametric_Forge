@@ -8,7 +8,6 @@
     }:
     let
       sd = lib.getExe pkgs.sd;
-      xcu = "${config.home.homeDirectory}/Library/Application Support/LibreOffice/4/user/registrymodifications.xcu";
 
       # --- [ROWS] -----------------------------------------------------------------------
       rows = {
@@ -34,7 +33,7 @@
       # --- [PREFERENCES] ----------------------------------------------------------------
       home.activation.setLibreOfficePrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         (
-          xcu=${lib.escapeShellArg xcu}
+          xcu=${lib.escapeShellArg "${config.home.homeDirectory}/Library/Application Support/LibreOffice/4/user/registrymodifications.xcu"}
           [[ -f $xcu ]] || exit 0
           content=$(<"$xcu")
           if ! [[ ${

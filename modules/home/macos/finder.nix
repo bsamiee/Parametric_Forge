@@ -1,9 +1,6 @@
 {
   flake.modules.homeManager.darwin =
     { config, ... }:
-    let
-      home = config.home.homeDirectory;
-    in
     {
       targets.darwin.defaults = {
         # --- [FINDER] -------------------------------------------------------------------
@@ -13,7 +10,7 @@
           FXPreferredViewStyle = "Nlsv";
           _FXSortFoldersFirst = true;
           NewWindowTarget = "PfLo";
-          NewWindowTargetPath = "file://${home}/Downloads/";
+          NewWindowTargetPath = "file://${config.home.homeDirectory}/Downloads/";
           ShowPathbar = true;
           FXEnableExtensionChangeWarning = false;
           FXRemoveOldTrashItems = true;

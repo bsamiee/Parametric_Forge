@@ -1,9 +1,6 @@
 {
   flake.modules.homeManager.darwin =
     { config, ... }:
-    let
-      apps = config.local.applications;
-    in
     {
       # --- [DOCK] -----------------------------------------------------------------------
       targets.darwin.defaults."com.apple.dock" = {
@@ -24,7 +21,7 @@
         persistent-apps = [
           { spacer = { }; }
         ]
-        ++ map (name: apps.${name}.path) [
+        ++ map (name: config.local.applications.${name}.path) [
           "drafts"
           "vscode"
           "arc"
