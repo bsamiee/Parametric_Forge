@@ -137,11 +137,11 @@
           node = "󰎙";
           ssh = "󰣀";
           nix = "󱄅";
-          container = builtins.fromJSON ''"\uf4b7"'';
+          container = "";
         };
         alphabet = {
-          running.glyph = builtins.fromJSON ''"\uea71"'';
-          failure.glyph = builtins.fromJSON ''"\uea87"'';
+          running.glyph = "";
+          failure.glyph = "";
         };
       };
 
