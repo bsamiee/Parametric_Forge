@@ -140,13 +140,14 @@ let
     (lib.max la lb + 0.05) / (lib.min la lb + 0.05);
 
   # --- [ACTIVATION_SCRIPTS] -------------------------------------------------------------
+  hmEvalOf =
+    cfg: cfg.options.home-manager.users.valueMeta.attrs.${cfg.config.local.host.user}.configuration;
   isLocalDef = d: lib.hasPrefix (toString self) (builtins.unsafeDiscardStringContext d.file);
   localDefs = opt: lib.filter isLocalDef opt.definitionsWithLocations;
   activationScripts =
     host: cfg:
     let
-      hm = cfg.options.home-manager.users.valueMeta.attrs.${cfg.config.system.primaryUser}.configuration;
-      hmActivation = hm.options.home.activation;
+      hmActivation = (hmEvalOf cfg).options.home.activation;
       darwinTexts =
         removeAttrs cfg.options.system.activationScripts.valueMeta.attrs [ "script" ]
         |> lib.mapAttrs (_: a: a.configuration.options.text)
@@ -194,9 +195,9 @@ in
   perSystem =
     { config, pkgs, ... }:
     let
+      # --- [EVALUATIONS] ----------------------------------------------------------------
       darwinCfg = lib.head (lib.attrValues self.darwinConfigurations);
-      hmEval =
-        darwinCfg.options.home-manager.users.valueMeta.attrs.${darwinCfg.config.system.primaryUser}.configuration;
+      hmEval = hmEvalOf darwinCfg;
       hmCfg = hmEval.config;
       mkCheck =
         name: nativeBuildInputs: cmd:
@@ -322,7 +323,7 @@ in
           testExtensionCliUniqueness = expectEmpty (
             manifest.extensions
             |> lib.attrValues
-            |> lib.concatMap (g: lib.attrValues (g.rows or { }))
+            |> lib.concatMap (g: lib.attrValues g.rows)
             |> lib.concatMap (r: (r.commands or [ ]) ++ lib.attrNames (r.launchers or { }))
             |> duplicates
           );
