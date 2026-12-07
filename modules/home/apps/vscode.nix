@@ -2,9 +2,8 @@
   flake.modules.homeManager.darwin =
     { config, lib, ... }:
     let
-      inherit (config.local.applications) vscode;
-      code = lib.escapeShellArg "${vscode.path}/Contents/Resources/app/bin/code";
-      installed = lib.escapeShellArg "${config.home.homeDirectory}/.vscode/extensions/extensions.json";
+      code = lib.escapeShellArg "${config.local.applications.vscode.path}/Contents/Resources/app/bin/code";
+      extendscriptDebug = "adobe.extendscript-debug";
     in
     {
       # --- [CATALOG] --------------------------------------------------------------------
@@ -68,11 +67,9 @@
       # --- [EXTENSIONS] -----------------------------------------------------------------
       # The ExtendScript debugger ships only on the Marketplace, so the app's own CLI installs it.
       home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        if [[ -x ${code} ]]; then
-          ${lib.concatMapStrings (id: ''
-            jq -e --arg id ${id} 'any(.[].identifier.id; ascii_downcase == $id)' ${installed} &>/dev/null \
-              || run ${code} --install-extension ${id}
-          '') [ "adobe.extendscript-debug" ]}
+        if [[ -x ${code} ]] && ! jq -e --arg id ${extendscriptDebug} 'any(.[].identifier.id; . == $id)' \
+          ${lib.escapeShellArg "${config.home.homeDirectory}/.vscode/extensions/extensions.json"} &>/dev/null; then
+          run ${code} --install-extension ${extendscriptDebug}
         fi
       '';
     };
