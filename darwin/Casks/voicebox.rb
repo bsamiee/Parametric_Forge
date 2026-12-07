@@ -1,6 +1,6 @@
 cask "voicebox" do
-  version "0.6.1"
-  sha256 "f07d628072c9772f6d686cefa9038a694b774f4ea29ca9b420d673d548314be6"
+  version "0.7.2"
+  sha256 "1576171b2fc038e90f44d1adc24802b26e2fe222c3597ff838456f361b9acd13"
 
   url "https://github.com/jamiepine/voicebox/releases/download/v#{version}/Voicebox_aarch64.app.tar.gz"
   name "Voicebox"

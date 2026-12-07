@@ -113,11 +113,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-KOKOcgxkoQZgYN2VhSqaS8NbtvyqbtBQT/jUnHRss3c=",
+            "sha256": "sha256-kW14158QmJB7UBFgRpbM4JglfJvCF4m0hLc8JntHMnw=",
             "type": "url",
-            "url": "https://registry.npmjs.org/bambu-printer-mcp/-/bambu-printer-mcp-1.1.108.tgz"
+            "url": "https://registry.npmjs.org/bambu-printer-mcp/-/bambu-printer-mcp-1.1.112.tgz"
         },
-        "version": "1.1.108"
+        "version": "1.1.112"
     },
     "binlog-mcp": {
         "cargoLock": null,
@@ -193,11 +193,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-VwkXcEEFviorsPPUNr8T93KhUd3rbWRHZ8q6kyWYoo8=",
+            "sha256": "sha256-JeHLmebnR0r6dolppBhfLMFuWkT4gj1+msBVmi+g04A=",
             "type": "url",
-            "url": "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.5/carapace-bin_1.8.5_darwin_arm64.tar.gz"
+            "url": "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.6/carapace-bin_1.8.6_darwin_arm64.tar.gz"
         },
-        "version": "1.8.5"
+        "version": "1.8.6"
     },
     "chrome-devtools-mcp": {
         "cargoLock": null,
@@ -267,11 +267,11 @@
         "passthru": null,
         "pinned": false,
         "src": {
-            "sha256": "sha256-4uxc+EQQWJ4aBHxBsed8Z1DQw9b/SVf/XzT7jIX/4uo=",
+            "sha256": "sha256-sSgeC07UwekyeNSfVpMbfEdeH/G/MbF6HYnf1R2prQE=",
             "type": "tarball",
-            "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.0/curl-impersonate-v2.4.0.arm64-macos.tar.gz"
+            "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.1/curl-impersonate-v2.4.1.arm64-macos.tar.gz"
         },
-        "version": "2.4.0"
+        "version": "2.4.1"
     },
     "debugpy": {
         "cargoLock": null,
@@ -370,11 +370,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-PopcjQsPJdyRB8s/TQg271lYsYiDxKTOikm3yY+YcKo=",
+            "sha256": "sha256-H52ZVDDMRk77fT8TGqwQhdWH3Z2oOlZntLPhd7Ya8W0=",
             "type": "url",
-            "url": "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/1.31.250/cli-1.31.250.jar"
+            "url": "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/1.31.253/cli-1.31.253.jar"
         },
-        "version": "1.31.250"
+        "version": "1.31.253"
     },
     "diffenator3-aarch64-darwin": {
         "cargoLock": null,
@@ -757,11 +757,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-jEH9dpjUAfE6OntPR7R5SLcDL5P7CQLBP5OW9NUqxXA=",
+            "sha256": "sha256-ND+34FOmF3ARXQK41dgEolGecTFuKaPeWHUqnbJ0t1s=",
             "type": "url",
-            "url": "https://registry.npmjs.org/hyperframes/-/hyperframes-0.10.15.tgz"
+            "url": "https://registry.npmjs.org/hyperframes/-/hyperframes-0.10.17.tgz"
         },
-        "version": "0.10.15"
+        "version": "0.10.17"
     },
     "hyperglot": {
         "cargoLock": null,
@@ -1307,11 +1307,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-fCeioza0cMv/kEI7jTrd+GkMwAibsxvWTZ6wBuXnvCY=",
+            "sha256": "sha256-U4UxFacj/fJzBl2GonKcrEc3vMVkufxDEvPBrICw5Sc=",
             "type": "url",
-            "url": "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.22.10/roslyncodelens.mcp.2.22.10.nupkg"
+            "url": "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.22.11/roslyncodelens.mcp.2.22.11.nupkg"
         },
-        "version": "2.22.10"
+        "version": "2.22.11"
     },
     "session-manager-plugin-aarch64-darwin": {
         "cargoLock": null,
