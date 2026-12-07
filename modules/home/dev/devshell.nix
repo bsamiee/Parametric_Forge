@@ -242,6 +242,7 @@
       };
     in
     {
+      # --- [PACKAGES] -------------------------------------------------------------------
       home.packages = [
         claudeEnvInit
         nixDevshellEnv
