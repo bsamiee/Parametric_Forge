@@ -13,10 +13,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-VEbAOTB5404V89fxXsJ0lntptNPBgiEX3pKLjydx87U=";
   };
   cargoHash = "sha256-T7IsSAnnCe6KvfoeYaqFkk+TsLEX2pUOjYi5Jdw50fw=";
-  cargoBuildFlags = [
-    "--package"
-    "fontheight-cli"
-  ];
+  buildAndTestSubdir = "cli";
   env.STATIC_LANG_WORD_LISTS_LOCAL = "1";
   doCheck = false;
   passthru.nixUpdate = [ "--version-regex=^fontheight-cli-v([0-9.]+)$" ];
@@ -25,6 +22,5 @@ rustPlatform.buildRustPackage (finalAttrs: {
     homepage = "https://github.com/googlefonts/fontheight";
     license = lib.licenses.asl20;
     mainProgram = "fontheight";
-    platforms = lib.platforms.unix;
   };
 })
