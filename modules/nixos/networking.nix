@@ -28,7 +28,7 @@
         unitConfig.ConditionPathExists = cfg.authKeyFile;
         serviceConfig.ExecStartPost = lib.mkIf (
           cfg.authKeyParameters.ephemeral != true
-        ) "+${lib.getExe' pkgs.coreutils "rm"} -f ${lib.escapeShellArg cfg.authKeyFile}";
+        ) "${lib.getExe' pkgs.coreutils "rm"} -f ${lib.escapeShellArg cfg.authKeyFile}";
       };
     };
 }
