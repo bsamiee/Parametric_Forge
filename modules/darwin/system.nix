@@ -70,7 +70,8 @@ in
           # --- [POWER_STAMP_GATE]
           power.text = mkStampGate {
             name = "power";
-            sigExpr = ''"${powerSpecHash}:''${ _s=''${ /usr/bin/stat -f '%N:%m:%i' /Library/Preferences/com.apple.PowerManagement*.plist 2>/dev/null || true; }; printf '%s' "''${_s//$'\n'/|}"; }"'';
+            hash = powerSpecHash;
+            paths = [ "/Library/Preferences/com.apple.PowerManagement*.plist" ];
           };
 
           # --- [APPLICATION_FIREWALL_GUARD]

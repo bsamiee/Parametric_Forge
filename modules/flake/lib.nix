@@ -11,7 +11,8 @@ let
   mkStampGate =
     {
       name,
-      sigExpr,
+      hash,
+      paths,
       bypass ? null,
       order ? {
         open = 500;
@@ -20,25 +21,21 @@ let
     }:
     let
       v = "_${lib.replaceStrings [ "-" ] [ "_" ] name}";
-      stamp = "/var/db/nix-darwin-${name}.stamp";
+      stamp = lib.escapeShellArg "/var/db/nix-darwin-${name}.stamp";
+      sig =
+        lib.escapeShellArg hash
+        + ''"''${ /usr/bin/stat -n -L -f '|%i:%m:%z' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
       forced = lib.optionalString (bypass != null) "${bypass} || ";
     in
     lib.mkMerge [
       (lib.mkOrder order.open ''
-        ${v}_sig=${sigExpr}
+        ${v}_sig=${sig}
         ${v}_prev=""
-        if [[ -f ${stamp} ]]; then
-          IFS= read -r ${v}_prev <"${stamp}" || true
-        fi
-        if ${forced}[[ -z ''$${v}_sig || ''$${v}_prev != "''$${v}_sig" ]]; then
+        [[ ! -f ${stamp} ]] || IFS= read -r ${v}_prev <${stamp} || true
+        if ${forced}[[ ''$${v}_prev != "''$${v}_sig" ]]; then
       '')
       (lib.mkOrder order.close ''
-          ${v}_sig=${sigExpr}
-          ${forced}if [[ -n ''$${v}_sig ]]; then
-            printf '%s\n' "''$${v}_sig" >"${stamp}"
-          else
-            rm -f "${stamp}"
-          fi
+          ${forced}printf '%s\n' ${sig} >${stamp}
         fi
       '')
     ];

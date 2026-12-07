@@ -163,29 +163,33 @@ in
           exit "$status"
         '';
       };
-      usersSpecHash =
-        {
-          inherit (config.users) knownUsers;
-          users =
-            config.users.users
-            |> lib.filterAttrs (_: u: lib.elem u.name config.users.knownUsers)
-            |> lib.mapAttrs (
-              _: u: {
-                inherit (u)
-                  name
-                  uid
-                  gid
-                  description
-                  home
-                  shell
-                  isHidden
-                  createHome
-                  ;
-              }
-            );
-        }
-        |> builtins.toJSON
-        |> builtins.hashString "sha256";
+      appsDir = "/Applications/Nix Apps";
+      usersStamp = {
+        hash =
+          {
+            inherit (config.users) knownUsers;
+            users =
+              config.users.users
+              |> lib.filterAttrs (_: u: lib.elem u.name config.users.knownUsers)
+              |> lib.mapAttrs (
+                _: u: {
+                  inherit (u)
+                    name
+                    uid
+                    gid
+                    description
+                    home
+                    shell
+                    isHidden
+                    createHome
+                    ;
+                }
+              );
+          }
+          |> builtins.toJSON
+          |> builtins.hashString "sha256";
+        paths = [ "/var/db/dslocal/nodes/Default/users" ];
+      };
     in
     {
       options.local.nix.maintenancePackage = lib.mkOption {
@@ -237,15 +241,17 @@ in
 
         # --- [ACTIVATION_CHECKS_AND_HARDENING]
         system = {
-          checks.text = mkStampGate {
-            name = "checks-users";
-            sigExpr = ''"${usersSpecHash}:''${ /usr/bin/stat -f '%m:%i' /var/db/dslocal/nodes/Default/users 2>/dev/null || true; }"'';
-            bypass = "{ [[ \${checkActivation:-0} -eq 1 ]] || compgen -G '/Applications/Nix Apps/*.app' >/dev/null; }";
-            order = {
-              open = 1400;
-              close = 1600;
-            };
-          };
+          checks.text = mkStampGate (
+            usersStamp
+            // {
+              name = "checks-users";
+              bypass = "{ [[ \${checkActivation:-0} -eq 1 ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*.app"} >/dev/null; }";
+              order = {
+                open = 1400;
+                close = 1600;
+              };
+            }
+          );
 
           activationScripts = {
             # --- [ROOT_VOLUME_MOUNT_HELPER]
@@ -255,23 +261,14 @@ in
             '';
 
             # --- [USERS_STAMP_GATE]
-            users.text = mkStampGate {
-              name = "users";
-              sigExpr = ''"${usersSpecHash}:''${ /usr/bin/stat -f '%m:%i' /var/db/dslocal/nodes/Default/users 2>/dev/null || true; }"'';
-            };
+            users.text = mkStampGate (usersStamp // { name = "users"; });
 
             # --- [APPLICATIONS_STAMP_GATE]
             applications.text = mkStampGate {
               name = "applications";
-              sigExpr = ''
-                ''${
-                  _apps_dir='/Applications/Nix Apps'
-                  _apps_entries=("$_apps_dir"/*)
-                  if [[ -d $_apps_dir && ! -L $_apps_dir && ! -e ''${_apps_entries[0]:-} && ! -L ''${_apps_entries[0]:-} ]]; then
-                    printf '%s:%s' ${lib.escapeShellArg "${config.system.build.applications}"} "''${ /usr/bin/stat -f '%m:%i' "$_apps_dir" 2>/dev/null || true; }"
-                  fi
-                }
-              '';
+              hash = "${config.system.build.applications}";
+              paths = [ (lib.escapeShellArg appsDir) ];
+              bypass = "{ [[ ! -d ${lib.escapeShellArg appsDir} || -L ${lib.escapeShellArg appsDir} ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*"} >/dev/null; }";
             };
 
             # --- [NIX_DAEMON_RELOAD]

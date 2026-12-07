@@ -19,15 +19,6 @@ in
       tapEtc = "homebrew/tap";
       tapDir = "${cfg.prefix}/Library/Taps/local/homebrew-casks";
       asUser = "/usr/bin/sudo -u ${lib.escapeShellArg user.username} -H";
-      brewStatPaths =
-        lib.escapeShellArgs [
-          "${cfg.prefix}/bin/brew"
-          "${cfg.prefix}/Caskroom"
-          "${cfg.prefix}/Cellar"
-          "${cfg.prefix}/Library/Taps"
-          "${xdg.configHome}/homebrew/trust.json"
-        ]
-        + " ${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*";
       greedy = name: {
         inherit name;
         greedy = true;
@@ -85,7 +76,16 @@ in
         '')
         (mkStampGate {
           name = "homebrew";
-          sigExpr = ''"${brewfileHash}:${./Casks}:''${ _s=''${ /usr/bin/stat -f '%N:%m:%i' ${brewStatPaths} 2>/dev/null || true; }; printf '%s' "''${_s//$'\n'/|}"; }"'';
+          hash = "${brewfileHash}:${./Casks}";
+          paths =
+            map lib.escapeShellArg [
+              "${cfg.prefix}/bin/brew"
+              "${cfg.prefix}/Caskroom"
+              "${cfg.prefix}/Cellar"
+              "${cfg.prefix}/Library/Taps"
+              "${xdg.configHome}/homebrew/trust.json"
+            ]
+            ++ [ "${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*" ];
         })
       ];
 
