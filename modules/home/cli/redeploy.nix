@@ -170,7 +170,6 @@
                     sudo ${nixMaintenance} --optimise
                     ${maintenance} --weekly
                     brew cleanup -s --prune=all
-                    brew autoremove --quiet
                   fi
                 ''
               else
