@@ -6,6 +6,7 @@
   sqlite-vec,
   stdenv,
   writeShellApplication,
+  writeText,
 }:
 let
   ext = stdenv.hostPlatform.extensions.sharedLibrary;
@@ -37,10 +38,21 @@ let
         |> lib.concatLists
         |> lib.unique;
     }
-    |> lib.mapAttrs (_: mods: base ++ mods);
+    |> lib.mapAttrs (
+      name: mods:
+      writeText "sqlite-extended-${name}.sql" (
+        lib.concatLines (
+          map (mod: ".load ${sqlean}/lib/${mod}${ext}") (base ++ mods)
+          ++ [
+            ".load ${sqlite-vec}/lib/vec0${ext}"
+            ".load ${libspatialite}/lib/mod_spatialite${ext}"
+          ]
+        )
+      )
+    );
   profileRows =
     profiles
-    |> lib.mapAttrsToList (k: v: "  [${k}]=${lib.escapeShellArg (toString v)}")
+    |> lib.mapAttrsToList (k: file: "  [${k}]=${lib.escapeShellArg "${file}"}")
     |> lib.concatStringsSep "\n";
 in
 writeShellApplication {
@@ -56,10 +68,6 @@ writeShellApplication {
         "$profile" "${toString (lib.attrNames profiles)}" >&2
       exit 2
     }
-    read -ra modules <<<"''${profiles[$profile]}"
-    exec ${lib.getExe' sqlite-interactive "sqlite3"} -init <(
-      printf '.load ${sqlean}/lib/%s${ext}\n' "''${modules[@]}"
-      printf '.load %s\n' '${sqlite-vec}/lib/vec0${ext}' '${libspatialite}/lib/mod_spatialite${ext}'
-    ) "$@"
+    exec ${lib.getExe' sqlite-interactive "sqlite3"} -init "''${profiles[$profile]}" "$@"
   '';
 }

@@ -1,10 +1,11 @@
 {
   fetchurl,
   lib,
+  mkPackageOverride,
   path,
   pkgs,
 }:
-(pkgs.mupdf.override { enableGL = false; }).overrideAttrs (
+mkPackageOverride (pkgs.mupdf.override { enableGL = false; }) (
   finalAttrs: old: {
     version = "1.28.7";
     src = fetchurl {
@@ -16,13 +17,9 @@
       (path + "/pkgs/by-name/mu/mupdf/fix-cpp-build.patch")
     ];
     postInstall = lib.replaceStrings [ old.version ] [ finalAttrs.version ] old.postInstall;
-    doCheck = false;
-    doInstallCheck = false;
-    passthru = removeAttrs (old.passthru or { }) [ "updateScript" ] // {
-      nixUpdate = [
-        "--url=https://github.com/ArtifexSoftware/mupdf"
-        "--version-regex=^([0-9]+\\.[0-9]+\\.[0-9]+)$"
-      ];
-    };
+    nixUpdate = [
+      "--url=https://github.com/ArtifexSoftware/mupdf"
+      "--version-regex=^([0-9]+\\.[0-9]+\\.[0-9]+)$"
+    ];
   }
 )

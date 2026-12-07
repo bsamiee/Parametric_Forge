@@ -1,14 +1,16 @@
 {
   fetchFromGitHub,
+  mkPackageOverride,
   openexr,
   pkgs,
 }:
-(pkgs.opencolorio.override {
-  pythonBindings = false;
-  inherit openexr;
-}).overrideAttrs
+mkPackageOverride
+  (pkgs.opencolorio.override {
+    pythonBindings = false;
+    inherit openexr;
+  })
   (
-    finalAttrs: old: {
+    finalAttrs: _old: {
       version = "2.6.0";
       src = fetchFromGitHub {
         owner = "AcademySoftwareFoundation";
@@ -17,10 +19,5 @@
         hash = "sha256-+EeQbu8739inUW6Az5TfDxajDzUZ1lmh7rgpBSHtp+U=";
       };
       postPatch = "";
-      doCheck = false;
-      doInstallCheck = false;
-      passthru = removeAttrs (old.passthru or { }) [ "updateScript" ] // {
-        nixUpdate = [ ];
-      };
     }
   )

@@ -2,6 +2,7 @@
   aws-lc,
   fetchFromGitHub,
   fetchpatch,
+  mkPackageOverride,
   pkgs,
 }:
 let
@@ -24,7 +25,7 @@ let
     }
   ];
 in
-pkgs.zellij-unwrapped.overrideAttrs (
+mkPackageOverride pkgs.zellij-unwrapped (
   finalAttrs: old: {
     version = "0.46.1";
     src = fetchFromGitHub {
@@ -59,10 +60,5 @@ pkgs.zellij-unwrapped.overrideAttrs (
         ./cli-config-on-demand.patch
         ./layout-metadata-contents-on-disk.patch
       ];
-    doCheck = false;
-    doInstallCheck = false;
-    passthru = removeAttrs (old.passthru or { }) [ "updateScript" ] // {
-      nixUpdate = [ ];
-    };
   }
 )

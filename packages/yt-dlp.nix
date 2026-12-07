@@ -2,9 +2,10 @@
   fetchzip,
   ffmpeg-full,
   lib,
+  mkPackageOverride,
   pkgs,
 }:
-(pkgs.yt-dlp.override { ffmpeg-headless = ffmpeg-full; }).overrideAttrs (
+mkPackageOverride (pkgs.yt-dlp.override { ffmpeg-headless = ffmpeg-full; }) (
   finalAttrs: old: {
     version = "2026.12.03.232933";
     src = fetchzip {
@@ -13,10 +14,6 @@
     };
     postPatch = old.postPatch + "rm -r README.txt yt-dlp.1 completions\n";
     makeWrapperArgs = map (arg: lib.removePrefix "\"" (lib.removeSuffix "\"" arg)) old.makeWrapperArgs;
-    doCheck = false;
-    doInstallCheck = false;
-    passthru = removeAttrs (old.passthru or { }) [ "updateScript" ] // {
-      nixUpdate = [ "--use-github-releases" ];
-    };
+    nixUpdate = [ "--use-github-releases" ];
   }
 )

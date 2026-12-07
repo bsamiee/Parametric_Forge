@@ -1,9 +1,10 @@
 {
   fetchFromGitHub,
+  mkPackageOverride,
   pkgs,
 }:
-pkgs.atuin.overrideAttrs (
-  finalAttrs: old: {
+mkPackageOverride pkgs.atuin (
+  finalAttrs: _old: {
     version = "18.26.0";
     src = fetchFromGitHub {
       owner = "atuinsh";
@@ -18,10 +19,5 @@ pkgs.atuin.overrideAttrs (
       ./pty-proxy-hangup.patch
       ./threads-tool-output.patch
     ];
-    doCheck = false;
-    doInstallCheck = false;
-    passthru = removeAttrs (old.passthru or { }) [ "updateScript" ] // {
-      nixUpdate = [ ];
-    };
   }
 )

@@ -1,10 +1,11 @@
 {
   fetchFromGitHub,
   lib,
+  mkPackageOverride,
   pkgs,
   whisper-cpp,
 }:
-(pkgs.ffmpeg-full.override { inherit whisper-cpp; }).overrideAttrs (
+mkPackageOverride (pkgs.ffmpeg-full.override { inherit whisper-cpp; }) (
   finalAttrs: old: {
     version = "9.1";
     src = fetchFromGitHub {
@@ -15,10 +16,6 @@
     };
     patches = lib.filter (patch: (patch.name or "") != "openapv-1.1-compat.patch") old.patches;
     configureFlags = lib.remove "--disable-opengl" old.configureFlags;
-    doCheck = false;
-    doInstallCheck = false;
-    passthru = removeAttrs (old.passthru or { }) [ "updateScript" ] // {
-      nixUpdate = [ "--version-regex=^n([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$" ];
-    };
+    nixUpdate = [ "--version-regex=^n([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$" ];
   }
 )

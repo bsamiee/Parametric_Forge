@@ -2,10 +2,11 @@
   darwin,
   fetchFromGitHub,
   lib,
+  mkPackageOverride,
   pkgs,
   stdenv,
 }:
-pkgs.mise.overrideAttrs (
+mkPackageOverride pkgs.mise (
   finalAttrs: old: {
     version = "2026.12.2";
     src = fetchFromGitHub {
@@ -36,10 +37,6 @@ pkgs.mise.overrideAttrs (
       ./trusted-path-no-record.patch
       ./shims-keep-path-order.patch
     ];
-    doCheck = false;
-    doInstallCheck = false;
-    passthru = removeAttrs (old.passthru or { }) [ "updateScript" ] // {
-      nixUpdate = [ "--version-regex=^v([0-9]+\\.[0-9]+\\.[0-9]+)$" ];
-    };
+    nixUpdate = [ "--version-regex=^v([0-9]+\\.[0-9]+\\.[0-9]+)$" ];
   }
 )

@@ -3,7 +3,7 @@
   python3Packages,
   tesseract,
 }:
-python3Packages.toPythonApplication (
+(python3Packages.toPythonApplication (
   (python3Packages.ocrmypdf.override { inherit tesseract; }).overridePythonAttrs (
     finalAttrs: old: {
       version = "17.14.2";
@@ -17,9 +17,10 @@ python3Packages.toPythonApplication (
       meta = old.meta // {
         changelog = "https://github.com/ocrmypdf/OCRmyPDF/blob/v${finalAttrs.version}/docs/releasenotes/version17.md";
       };
-      passthru = removeAttrs (old.passthru or { }) [ "updateScript" ] // {
-        nixUpdate = [ ];
-      };
+      passthru.nixUpdate = [ ];
     }
   )
-)
+)).overrideAttrs
+  (old: {
+    passthru = removeAttrs old.passthru [ "updateScript" ];
+  })

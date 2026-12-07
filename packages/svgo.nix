@@ -2,7 +2,7 @@
   fetchpatch,
   pkgs,
 }:
-pkgs.svgo.overrideAttrs (old: {
+(pkgs.svgo.override { nodejs = pkgs.nodejs_latest; }).overrideAttrs (old: {
   patches = (old.patches or [ ]) ++ [
     (fetchpatch {
       url = "https://github.com/svg/svgo/commit/7b0c68659bcd687de2387578eebe7ad6b834ab7c.patch";

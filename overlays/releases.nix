@@ -1,7 +1,7 @@
 _final: prev:
 let
   manifest = import ./manifest.nix;
-  generatedPins = builtins.fromJSON (builtins.readFile ./generated.json);
+  inherit (manifest) generatedPins;
   inherit (prev) lib;
   system = prev.stdenv.hostPlatform.system;
 
@@ -35,6 +35,7 @@ let
       row = manifest.packages.${name};
     in
     prev.stdenvNoCC.mkDerivation (
+      _finalAttrs:
       {
         pname = name;
         inherit (row) version;
@@ -51,52 +52,75 @@ let
       // recipe row
     );
 
+  mkPackageOverride =
+    pkg: fn:
+    pkg.overrideAttrs (
+      finalAttrs: old:
+      let
+        attrs = fn finalAttrs old;
+      in
+      {
+        doCheck = false;
+        doInstallCheck = false;
+      }
+      // removeAttrs attrs [ "nixUpdate" ]
+      // {
+        passthru =
+          removeAttrs (old.passthru or { }) [ "updateScript" ]
+          // (attrs.passthru or { })
+          // {
+            nixUpdate = attrs.nixUpdate or [ ];
+          };
+      }
+    );
+
   optRuntime =
     row:
     let
       root = "${placeholder "out"}/${row.runtime.root}";
-      installWrapper = name: target: ''
-        makeWrapper ${lib.escapeShellArg "${root}/${target}"} "$out/bin/${name}" ${
-          lib.concatStringsSep " " (
-            lib.mapAttrsToList (var: value: "--set ${var} ${lib.escapeShellArg value}") (runtimeEnvAt row root)
-          )
-        }
-      '';
+      excludes = row.runtime.exclude or [ ];
+      envFlags = lib.concatMapAttrsStringSep " " (
+        var: value: "--set ${var} ${lib.escapeShellArg value}"
+      ) (runtimeEnvAt row root);
+      wrappers = lib.concatMapAttrsStringSep "\n" (
+        name: target:
+        ''makeBinaryWrapper ${lib.escapeShellArg "${root}/${target}"} "$out/bin/${name}" ${envFlags}''
+      ) row.runtime.wrappers;
     in
     {
       nativeBuildInputs = [
         prev.bash
-        prev.lndir
-        prev.makeWrapper
+        prev.makeBinaryWrapper
       ];
       dontUnpack = true;
       installPhase = ''
         runHook preInstall
 
         mkdir -p "$out/bin" "$out/${row.runtime.root}"
-        ${linkTree ''"$src"'' ''"$out/${row.runtime.root}"''}
+        shopt -s dotglob nullglob
+        for entry in "$src"/*; do
+          ${lib.optionalString (excludes != [ ]) ''
+            case "''${entry##*/}" in
+              ${lib.concatStringsSep " | " (map lib.escapeShellArg excludes)}) continue ;;
+            esac
+          ''}
+          cp -a "$entry" "$out/${row.runtime.root}/"
+        done
+        chmod -R u+w "$out/${row.runtime.root}"
         ${lib.concatMapStringsSep "\n" (
           d:
           if d == "." then
             ''
-              find "$src" -maxdepth 1 -type f -print0 | while IFS= read -r -d "" file; do
+              find "$out/${row.runtime.root}" -maxdepth 1 -type f -print0 | while IFS= read -r -d "" file; do
                 [ "$(head -c 2 "$file")" = '#!' ] || continue
-                rm -f "$out/${row.runtime.root}/$(basename "$file")"
-                cp "$file" "$out/${row.runtime.root}/"
+                patchShebangs "$file"
               done
-              chmod -R u+w "$out/${row.runtime.root}"
-              patchShebangs "$out/${row.runtime.root}"
             ''
           else
-            ''
-              rm -r "$out/${row.runtime.root}/${d}"
-              cp -R "$src/${d}" "$out/${row.runtime.root}/${d}"
-              chmod -R u+w "$out/${row.runtime.root}/${d}"
-              patchShebangs "$out/${row.runtime.root}/${d}"
-            ''
+            ''patchShebangs "$out/${row.runtime.root}/${d}"''
         ) row.runtime.shebangDirs}
 
-        ${lib.concatStrings (lib.mapAttrsToList installWrapper row.runtime.wrappers)}
+        ${wrappers}
         runHook postInstall
       '';
       passthru.runtimeEnvAt = profile: runtimeEnvAt row "${profile}/${row.runtime.root}";
@@ -104,14 +128,23 @@ let
 
   cliRelease =
     {
-      binary,
+      binary ? null,
       completion ? null,
       completionFile ? null,
       man ? null,
       unpack ? true,
+      extraNativeBuildInputs ? [ ],
+      extraBinaries ? [ ],
     }:
     row:
     let
+      bin =
+        if binary != null then
+          binary
+        else if unpack then
+          row.mainProgram
+        else
+          ''"$src"'';
       complete =
         shell:
         lib.concatStringsSep " " (
@@ -123,10 +156,12 @@ let
         );
     in
     {
-      nativeBuildInputs = [ prev.installShellFiles ];
+      nativeBuildInputs =
+        lib.optional (completion != null || man != null) prev.installShellFiles ++ extraNativeBuildInputs;
       installPhase = ''
         runHook preInstall
-        install -Dm755 ${binary} "$out/bin/${row.mainProgram}"
+        install -Dm755 ${bin} "$out/bin/${row.mainProgram}"
+        ${lib.concatMapStringsSep "\n" (extra: ''install -Dm755 -t "$out/bin" ${extra}'') extraBinaries}
         ${lib.optionalString (man != null) "installManPage ${man}"}
         ${lib.optionalString (completion != null) ''
           export HOME="$TMPDIR"
@@ -140,386 +175,354 @@ let
     }
     // (if unpack then { sourceRoot = "."; } else { dontUnpack = true; });
 
-  binaryInstall = { binaries }: _row: {
-    dontUnpack = true;
-    installPhase = ''
-      runHook preInstall
-      ${lib.concatMapStrings (binary: ''
-        install -Dm755 "$src/${binary}" "$out/bin/${binary}"
-      '') binaries}
-      runHook postInstall
-    '';
-  };
+  binaryInstall =
+    {
+      binaries ? null,
+    }:
+    row:
+    let
+      bins = if binaries != null then binaries else [ row.mainProgram ];
+    in
+    {
+      dontUnpack = true;
+      installPhase = ''
+        runHook preInstall
+        ${lib.concatMapStrings (binary: ''
+          install -Dm755 "$src/${binary}" "$out/bin/${binary}"
+        '') bins}
+        runHook postInstall
+      '';
+    };
 
-  recipes = {
-    gogcli = cliRelease {
-      binary = "gog";
-      completion = "completion";
-    };
-    hostinger = cliRelease {
-      binary = "hostinger";
-      completion = "completion";
-      man = "manpages/*.1";
-    };
-    higgsfield = cliRelease {
-      binary = "hf";
-      completion = "completion";
-    };
-    ipsw = cliRelease {
-      binary = "ipsw";
-      completion = "completion";
-      man = "manpages/*.1.gz";
-    };
-    mq = cliRelease {
-      binary = ''"$src"'';
-      completion = "completion";
-      unpack = false;
-    };
-    single-file-cli = cliRelease {
-      binary = ''"$src"'';
-      unpack = false;
-    };
-    auto-editor = cliRelease {
-      binary = ''"$src"'';
-      unpack = false;
-    };
-    tscli = cliRelease { binary = "tscli"; };
-    doctl = cliRelease {
-      binary = "doctl";
-      completion = "completion";
-    };
-    rclone = cliRelease {
-      binary = ''"$src/rclone"'';
-      completion = "completion";
-      completionFile = "-";
-      man = ''"$src/rclone.1"'';
-      unpack = false;
-    };
-    awscli2 = _: {
-      dontUnpack = true;
-      dontFixup = true;
-      nativeBuildInputs = [
-        prev.xar
-        prev.cpio
-      ];
-      installPhase = ''
-        runHook preInstall
-        xar -xf "$src"
-        mkdir -p "$out/bin" "$out/lib"
-        gzip -dc aws-cli.pkg/Payload | cpio -idm --quiet -D "$out/lib"
-        ln -s "$out/lib/aws-cli/aws" "$out/bin/aws"
-        ln -s "$out/lib/aws-cli/aws_completer" "$out/bin/aws_completer"
-        runHook postInstall
-      '';
-    };
-    ssm-session-manager-plugin = _: {
-      dontUnpack = true;
-      dontStrip = true;
-      nativeBuildInputs = [
-        prev.xar
-        prev.cpio
-      ];
-      installPhase = ''
-        runHook preInstall
-        xar -xf "$src"
-        cpio -idm --quiet < Payload
-        install -Dm755 usr/local/sessionmanagerplugin/bin/session-manager-plugin "$out/bin/session-manager-plugin"
-        runHook postInstall
-      '';
-    };
-    pdfm-mcp = cliRelease { binary = "pdfm-mcp"; };
-    bambu = cliRelease {
-      binary = "bambu";
-    };
-    gemini-api = cliRelease {
-      binary = "gemini-api";
-      completion = "completion";
-    };
-    officecli = cliRelease {
-      binary = ''"$src"'';
-      unpack = false;
-    };
-    curl-impersonate = _: {
-      dontUnpack = true;
-      installPhase = ''
-        runHook preInstall
-        install -Dm755 -t "$out/bin" "$src"/curl*
-        runHook postInstall
-      '';
-    };
-    gam = _: {
-      dontUnpack = true;
-      dontFixup = true;
-      installPhase = ''
-        runHook preInstall
-        mkdir -p "$out/bin" "$out/lib"
-        cp -R "$src" "$out/lib/gam7"
-        ln -s "$out/lib/gam7/gam" "$out/bin/gam"
-        runHook postInstall
-      '';
-    };
-    google-cloud-sdk =
-      _row:
-      let
-        python = prev.python314.withPackages (p: [
-          p.cffi
-          p.cryptography
-          p.pyopenssl
-          p.crcmod
-          p.grpcio
-          p.numpy
-        ]);
-      in
-      {
-        nativeBuildInputs = [ prev.makeWrapper ];
-        dontFixup = true;
+  recipes =
+    lib.genAttrs [
+      "bambu"
+      "carapace"
+      "duckdb"
+      "fontc"
+      "pdfm-mcp"
+      "rive-cli"
+      "tscli"
+      "vtracer"
+    ] (_: cliRelease { })
+    // lib.genAttrs [ "auto-editor" "officecli" "single-file-cli" ] (_: cliRelease { unpack = false; })
+    // lib.genAttrs [ "doctl" "gemini-api" "gogcli" ] (_: cliRelease { completion = "completion"; })
+    // lib.genAttrs [ "macmon" "otel-desktop-viewer" "vl-convert" ] (_: binaryInstall { })
+    // lib.genAttrs [ "energyplus" "openstudio" ] (_: optRuntime)
+    // {
+      hostinger = cliRelease {
+        completion = "completion";
+        man = "manpages/*.1";
+      };
+      higgsfield = cliRelease {
+        binary = "hf";
+        completion = "completion";
+      };
+      ipsw = cliRelease {
+        completion = "completion";
+        man = "manpages/*.1.gz";
+      };
+      mq = cliRelease {
+        completion = "completion";
+        unpack = false;
+      };
+      rclone = cliRelease {
+        binary = ''"$src/rclone"'';
+        completion = "completion";
+        completionFile = "-";
+        man = ''"$src/rclone.1"'';
+        unpack = false;
+      };
+      yq-go = cliRelease {
+        binary = "yq_darwin_arm64";
+        completion = "completion";
+        man = "yq.1";
+      };
+      uv = cliRelease {
+        binary = "*/uv";
+        completion = "generate-shell-completion";
+        extraBinaries = [ "*/uvx" ];
+      };
+      oxfmt = cliRelease { binary = "oxfmt-aarch64-apple-darwin"; };
+      swift-section = cliRelease { extraNativeBuildInputs = [ prev.unzip ]; };
+      diffenator3 = binaryInstall {
+        binaries = [
+          "diffenator3"
+          "diff3proof"
+        ];
+      };
+      chrome-devtools-mcp = _: {
+        dontUnpack = true;
+        nativeBuildInputs = [ prev.makeBinaryWrapper ];
         installPhase = ''
           runHook preInstall
-          mkdir -p "$out/bin" "$out/lib"
-          cp -R . "$out/lib/google-cloud-sdk"
-          ${lib.concatMapStrings
-            (track: ''
-              tar -xzf ${srcOf { pin = "google-cloud-sdk-${track}"; }} -C "$out/lib/google-cloud-sdk"
-            '')
-            [
-              "alpha"
-              "beta"
-              "preview"
-            ]
-          }
-          for program in gcloud bq gsutil docker-credential-gcloud git-credential-gcloud.sh; do
-            makeWrapper "$out/lib/google-cloud-sdk/bin/$program" "$out/bin/$program" \
-              --set CLOUDSDK_PYTHON ${lib.getExe python} \
-              --set CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK true \
-              --run 'export PYTHONPYCACHEPREFIX="''${XDG_CACHE_HOME:-$HOME/.cache}/google-cloud-sdk"'
+          mkdir -p "$out/bin" "$out/libexec/chrome-devtools-mcp"
+          tar -xzf "$src" -C "$out/libexec/chrome-devtools-mcp" --strip-components=1
+          for cmd in chrome-devtools chrome-devtools-mcp; do
+            makeBinaryWrapper ${prev.nodejs_latest}/bin/node "$out/bin/$cmd" \
+              --set-default CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS 1 \
+              --add-flag "$out/libexec/chrome-devtools-mcp/out/Default/gen/src/bin/$cmd.js"
           done
           runHook postInstall
         '';
       };
-    yq-go = cliRelease {
-      binary = "yq_darwin_arm64";
-      completion = "completion";
-      man = "yq.1";
-    };
-    carapace = cliRelease { binary = "carapace"; };
-    uv =
-      row:
-      cliRelease {
-        binary = "*/uv";
-        completion = "generate-shell-completion";
-      } row
-      // {
-        postInstall = ''install -Dm755 -t "$out/bin" */uvx'';
+      awscli2 = _: {
+        dontUnpack = true;
+        dontFixup = true;
+        nativeBuildInputs = [
+          prev.xar
+          prev.cpio
+        ];
+        installPhase = ''
+          runHook preInstall
+          xar -xf "$src"
+          mkdir -p "$out/bin" "$out/lib"
+          gzip -dc aws-cli.pkg/Payload | cpio -idm --quiet -D "$out/lib"
+          ln -s "$out/lib/aws-cli/aws" "$out/bin/aws"
+          ln -s "$out/lib/aws-cli/aws_completer" "$out/bin/aws_completer"
+          runHook postInstall
+        '';
       };
-    oxfmt = cliRelease { binary = "oxfmt-aarch64-apple-darwin"; };
-    coderabbit = _: {
-      # Bun's Intl.Segmenter loads macOS host ICU data during completion generation.
-      __noChroot = true;
-      nativeBuildInputs = [
-        prev.installShellFiles
-        prev.unzip
-      ];
-      sourceRoot = ".";
-      dontStrip = true;
-      installPhase = ''
-        runHook preInstall
-        install -Dm755 coderabbit "$out/bin/coderabbit"
-        ln -s coderabbit "$out/bin/cr"
-        export HOME="$TMPDIR"
-        installShellCompletion --cmd coderabbit \
-          --bash <("$out/bin/coderabbit" completion bash) \
-          --fish <("$out/bin/coderabbit" completion fish) \
-          --zsh <("$out/bin/coderabbit" completion zsh | sed "1s/\$/ cr/; s/^compdef _coderabbit coderabbit\$/compdef _coderabbit coderabbit cr/")
-        runHook postInstall
-      '';
-    };
-    utiluti = _: {
-      dontUnpack = true;
-      nativeBuildInputs = [
-        prev.xar
-        prev.pbzx
-        prev.cpio
-      ];
-      installPhase = ''
-        runHook preInstall
-        xar -xf "$src"
-        mkdir extracted
-        pbzx -n utiluti.pkg/Payload | (cd extracted && cpio -idm)
-        install -Dm755 extracted/usr/local/bin/utiluti "$out/bin/utiluti"
-        install -Dm644 extracted/usr/local/share/man/man1/utiluti.1 "$out/share/man/man1/utiluti.1"
-        runHook postInstall
-      '';
-    };
-    _1password-cli = _: {
-      dontUnpack = true;
-      dontStrip = true;
-      nativeBuildInputs = [
-        prev.installShellFiles
-        prev.xar
-        prev.cpio
-      ];
-      installPhase = ''
-        runHook preInstall
-        xar -xf "$src"
-        gzip -dc op.pkg/Payload | cpio -i
-        install -Dm755 op "$out/bin/op"
-        export HOME="$TMPDIR"
-        installShellCompletion --cmd op \
-          --bash <("$out/bin/op" completion bash) \
-          --fish <("$out/bin/op" completion fish) \
-          --zsh <("$out/bin/op" completion zsh)
-        runHook postInstall
-      '';
-    };
-    pandoc = _: {
-      dontUnpack = true;
-      nativeBuildInputs = [ prev.lndir ];
-      installPhase = ''
-        runHook preInstall
-        mkdir -p "$out/bin" "$out/share"
-        ${linkTree ''"$src/bin"'' ''"$out/bin"''}
-        ${linkTree ''"$src/share"'' ''"$out/share"''}
-        ln -sfn "$src/bin/pandoc" "$out/bin/pandoc-lua"
-        ln -sfn "$src/bin/pandoc" "$out/bin/pandoc-server"
-        runHook postInstall
-      '';
-    };
-    verapdf = _: {
-      dontUnpack = true;
-      dontStrip = true;
-      nativeBuildInputs = [ prev.makeWrapper ];
-      installPhase = ''
-        runHook preInstall
-        install -Dm644 "$src" "$out/share/verapdf/verapdf.jar"
-        makeWrapper ${lib.getExe prev.temurin-jre-bin-27} "$out/bin/verapdf" \
-          --run 'home=''${XDG_CONFIG_HOME:-$HOME/.config}/verapdf; mkdir -p "$home"' \
-          --add-flags '-Dapp.home="$home" -jar '"$out/share/verapdf/verapdf.jar"
-        runHook postInstall
-      '';
-    };
-    powershell = row: {
-      dontUnpack = true;
-      dontStrip = true;
-      nativeBuildInputs = [
-        prev.makeWrapper
-        prev.unzip
-      ];
-      installPhase = ''
-        runHook preInstall
-        mkdir -p "$out/bin" "$out/share/powershell"
-        tar -xzf "$src" -C "$out/share/powershell"
-        chmod +x "$out/share/powershell/pwsh"
-        wrapProgram "$out/share/powershell/pwsh" \
-          --prefix DYLD_FALLBACK_LIBRARY_PATH : "${
-            lib.makeLibraryPath [
-              prev.curl
-              prev.icu
-              prev.libuuid
-              prev.libunwind
-              prev.openssl
-            ]
-          }" \
-          --set POWERSHELL_TELEMETRY_OPTOUT 1 \
-          --set DOTNET_CLI_TELEMETRY_OPTOUT 1
-        cp "$out/share/powershell/pwsh" "$out/bin/pwsh"
-        ${lib.concatStrings (
-          lib.mapAttrsToList (name: module: ''
-            mkdir -p "$out/share/powershell/Modules/${name}"
-            unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${lib.head (lib.splitString "-" module.version)}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
-          '') row.modules
-        )}
-        runHook postInstall
-      '';
-      passthru.shellPath = "/bin/pwsh";
-    };
-    nerd-fonts-symbols-only = _: {
-      sourceRoot = ".";
-      installPhase = ''
-        runHook preInstall
-        install -Dm644 *.ttf -t "$out/share/fonts/truetype/NerdFonts/Symbols"
-        runHook postInstall
-      '';
-    };
-    scheherazade-new = _: {
-      dontUnpack = true;
-      installPhase = ''
-        runHook preInstall
-        install -Dm644 "$src"/*.ttf -t "$out/share/fonts/truetype"
-        install -Dm644 "$src"/FONTLOG.txt "$src"/README.txt -t "$out/share/doc"
-        cp -R "$src/documentation" "$out/share/doc/"
-        runHook postInstall
-      '';
-    };
-    duckdb = _: {
-      sourceRoot = ".";
-      installPhase = ''
-        runHook preInstall
-        install -Dm755 duckdb "$out/bin/duckdb"
-        runHook postInstall
-      '';
-    };
-    sqlean = _: {
-      dontUnpack = true;
-      installPhase = ''
-        runHook preInstall
-        install -Dm644 -t "$out/lib" "$src"/*${prev.stdenv.hostPlatform.extensions.sharedLibrary}
-        runHook postInstall
-      '';
-    };
-    vl-convert = binaryInstall { binaries = [ "vl-convert" ]; };
-    diffenator3 = binaryInstall {
-      binaries = [
-        "diffenator3"
-        "diff3proof"
-      ];
-    };
-    bottom = _: {
-      nativeBuildInputs = [ prev.installShellFiles ];
-      sourceRoot = ".";
-      installPhase = ''
-        runHook preInstall
-        install -Dm755 btm "$out/bin/btm"
-        installShellCompletion --cmd btm \
-          --bash completion/btm.bash \
-          --fish completion/btm.fish \
-          --zsh completion/_btm
-        runHook postInstall
-      '';
-    };
-    macmon = binaryInstall { binaries = [ "macmon" ]; };
-    otel-desktop-viewer = binaryInstall { binaries = [ "otel-desktop-viewer" ]; };
-    vtracer = cliRelease { binary = "vtracer"; };
-    rive-cli = cliRelease { binary = "rive"; };
-    ifcconvert = row: {
-      dontUnpack = true;
-      installPhase = ''
-        runHook preInstall
-        mkdir -p "$out/bin" "$out/libexec"
-        cp -R "$src" "$out/libexec/ifcconvert"
-        ln -s "$out/libexec/ifcconvert/${row.mainProgram}" "$out/bin/${row.mainProgram}"
-        runHook postInstall
-      '';
-    };
-    swift-section =
-      row:
-      cliRelease { binary = "swift-section"; } row
-      // {
+      ssm-session-manager-plugin = _: {
+        dontUnpack = true;
+        dontStrip = true;
+        nativeBuildInputs = [
+          prev.xar
+          prev.cpio
+        ];
+        installPhase = ''
+          runHook preInstall
+          xar -xf "$src"
+          cpio -idm --quiet < Payload
+          install -Dm755 usr/local/sessionmanagerplugin/bin/session-manager-plugin "$out/bin/session-manager-plugin"
+          runHook postInstall
+        '';
+      };
+      curl-impersonate = _: {
+        dontUnpack = true;
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 -t "$out/bin" "$src"/curl*
+          runHook postInstall
+        '';
+      };
+      gam = _: {
+        dontUnpack = true;
+        dontFixup = true;
+        installPhase = ''
+          runHook preInstall
+          mkdir -p "$out/bin" "$out/lib"
+          cp -R "$src" "$out/lib/gam7"
+          ln -s "$out/lib/gam7/gam" "$out/bin/gam"
+          runHook postInstall
+        '';
+      };
+      google-cloud-sdk =
+        _row:
+        let
+          python = prev.python314.withPackages (p: [
+            p.cffi
+            p.cryptography
+            p.pyopenssl
+            p.crcmod
+            p.grpcio
+            p.numpy
+          ]);
+        in
+        {
+          nativeBuildInputs = [ prev.makeShellWrapper ];
+          dontFixup = true;
+          installPhase = ''
+            runHook preInstall
+            mkdir -p "$out/bin" "$out/lib"
+            cp -R . "$out/lib/google-cloud-sdk"
+            ${lib.concatMapStrings
+              (track: ''
+                tar -xzf ${srcOf { pin = "google-cloud-sdk-${track}"; }} -C "$out/lib/google-cloud-sdk"
+              '')
+              [
+                "alpha"
+                "beta"
+                "preview"
+              ]
+            }
+            for program in gcloud bq gsutil docker-credential-gcloud git-credential-gcloud.sh; do
+              makeWrapper "$out/lib/google-cloud-sdk/bin/$program" "$out/bin/$program" \
+                --set CLOUDSDK_PYTHON ${lib.getExe python} \
+                --set CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK true \
+                --run 'export PYTHONPYCACHEPREFIX="''${XDG_CACHE_HOME:-$HOME/.cache}/google-cloud-sdk"'
+            done
+            runHook postInstall
+          '';
+        };
+      coderabbit = _: {
+        # Bun's Intl.Segmenter loads macOS host ICU data during completion generation.
+        sandboxProfile = ''
+          (allow file-read* (subpath "/usr/share/icu"))
+        '';
         nativeBuildInputs = [
           prev.installShellFiles
           prev.unzip
         ];
+        sourceRoot = ".";
+        dontStrip = true;
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 coderabbit "$out/bin/coderabbit"
+          ln -s coderabbit "$out/bin/cr"
+          export HOME="$TMPDIR"
+          installShellCompletion --cmd coderabbit \
+            --bash <("$out/bin/coderabbit" completion bash) \
+            --fish <("$out/bin/coderabbit" completion fish) \
+            --zsh <("$out/bin/coderabbit" completion zsh | sed "1s/\$/ cr/; s/^compdef _coderabbit coderabbit\$/compdef _coderabbit coderabbit cr/")
+          runHook postInstall
+        '';
       };
-    fontc = cliRelease { binary = "fontc"; };
-    energyplus = optRuntime;
-    openstudio = optRuntime;
-  };
+      utiluti = _: {
+        dontUnpack = true;
+        nativeBuildInputs = [
+          prev.xar
+          prev.pbzx
+          prev.cpio
+        ];
+        installPhase = ''
+          runHook preInstall
+          xar -xf "$src"
+          mkdir extracted
+          pbzx -n utiluti.pkg/Payload | (cd extracted && cpio -idm)
+          install -Dm755 extracted/usr/local/bin/utiluti "$out/bin/utiluti"
+          install -Dm644 extracted/usr/local/share/man/man1/utiluti.1 "$out/share/man/man1/utiluti.1"
+          runHook postInstall
+        '';
+      };
+      _1password-cli = _: {
+        dontUnpack = true;
+        dontStrip = true;
+        nativeBuildInputs = [
+          prev.installShellFiles
+          prev.xar
+          prev.cpio
+        ];
+        installPhase = ''
+          runHook preInstall
+          xar -xf "$src"
+          gzip -dc op.pkg/Payload | cpio -i
+          install -Dm755 op "$out/bin/op"
+          export HOME="$TMPDIR"
+          installShellCompletion --cmd op \
+            --bash <("$out/bin/op" completion bash) \
+            --fish <("$out/bin/op" completion fish) \
+            --zsh <("$out/bin/op" completion zsh)
+          runHook postInstall
+        '';
+      };
+      pandoc = _: {
+        dontUnpack = true;
+        nativeBuildInputs = [ prev.lndir ];
+        installPhase = ''
+          runHook preInstall
+          mkdir -p "$out/bin" "$out/share"
+          ${linkTree ''"$src/bin"'' ''"$out/bin"''}
+          ${linkTree ''"$src/share"'' ''"$out/share"''}
+          ln -sfn "$src/bin/pandoc" "$out/bin/pandoc-lua"
+          ln -sfn "$src/bin/pandoc" "$out/bin/pandoc-server"
+          runHook postInstall
+        '';
+      };
+      verapdf = _: {
+        dontUnpack = true;
+        dontStrip = true;
+        nativeBuildInputs = [ prev.makeShellWrapper ];
+        installPhase = ''
+          runHook preInstall
+          install -Dm644 "$src" "$out/share/verapdf/verapdf.jar"
+          makeWrapper ${lib.getExe prev.temurin-jre-bin-27} "$out/bin/verapdf" \
+            --run 'home=''${XDG_CONFIG_HOME:-$HOME/.config}/verapdf; mkdir -p "$home"' \
+            --add-flags '-Dapp.home="$home" -jar '"$out/share/verapdf/verapdf.jar"
+          runHook postInstall
+        '';
+      };
+      powershell = row: {
+        dontUnpack = true;
+        dontStrip = true;
+        nativeBuildInputs = [
+          prev.makeBinaryWrapper
+          prev.unzip
+        ];
+        installPhase = ''
+          runHook preInstall
+          mkdir -p "$out/bin" "$out/share/powershell"
+          tar -xzf "$src" -C "$out/share/powershell"
+          chmod +x "$out/share/powershell/pwsh"
+          makeBinaryWrapper "$out/share/powershell/pwsh" "$out/bin/pwsh" \
+            --set POWERSHELL_TELEMETRY_OPTOUT 1 \
+            --set DOTNET_CLI_TELEMETRY_OPTOUT 1
+          ${lib.concatMapAttrsStringSep "\n" (name: module: ''
+            mkdir -p "$out/share/powershell/Modules/${name}"
+            unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${lib.head (lib.splitString "-" module.version)}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
+          '') row.modules}
+          runHook postInstall
+        '';
+        passthru.shellPath = "/bin/pwsh";
+      };
+      nerd-fonts-symbols-only = _: {
+        sourceRoot = ".";
+        installPhase = ''
+          runHook preInstall
+          install -Dm644 *.ttf -t "$out/share/fonts/truetype/NerdFonts/Symbols"
+          runHook postInstall
+        '';
+      };
+      scheherazade-new = _: {
+        dontUnpack = true;
+        installPhase = ''
+          runHook preInstall
+          install -Dm644 "$src"/*.ttf -t "$out/share/fonts/truetype"
+          install -Dm644 "$src"/FONTLOG.txt "$src"/README.txt -t "$out/share/doc"
+          cp -R "$src/documentation" "$out/share/doc/"
+          runHook postInstall
+        '';
+      };
+      sqlean = _: {
+        dontUnpack = true;
+        installPhase = ''
+          runHook preInstall
+          install -Dm644 -t "$out/lib" "$src"/*${prev.stdenv.hostPlatform.extensions.sharedLibrary}
+          runHook postInstall
+        '';
+      };
+      bottom = _: {
+        nativeBuildInputs = [ prev.installShellFiles ];
+        sourceRoot = ".";
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 btm "$out/bin/btm"
+          installShellCompletion --cmd btm \
+            --bash completion/btm.bash \
+            --fish completion/btm.fish \
+            --zsh completion/_btm
+          runHook postInstall
+        '';
+      };
+      ifcconvert = row: {
+        dontUnpack = true;
+        installPhase = ''
+          runHook preInstall
+          mkdir -p "$out/bin" "$out/libexec"
+          cp -R "$src" "$out/libexec/ifcconvert"
+          ln -s "$out/libexec/ifcconvert/${row.mainProgram}" "$out/bin/${row.mainProgram}"
+          runHook postInstall
+        '';
+      };
+    };
 in
+assert builtins.attrNames manifest.packages == builtins.attrNames recipes;
 {
   local = prev.lib.makeScope prev.newScope (
     self:
     lib.mapAttrs mkBinaryRelease recipes
     // lib.filesystem.packagesFromDirectoryRecursive {
-      inherit (self) callPackage;
+      callPackage = lib.callPackageWith (prev // self // { inherit mkPackageOverride; });
       directory = ../packages;
     }
   );
