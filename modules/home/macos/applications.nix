@@ -7,10 +7,6 @@
       ...
     }:
     let
-      adobeYear = "2027";
-      adobeBeta = true;
-      adobeLine = if adobeBeta then "(Beta)" else adobeYear;
-      adobeDatedLine = if adobeBeta then "${adobeYear} (Beta)" else adobeYear;
       apps = config.local.applications;
 
       # --- [BUNDLED_CLI] ----------------------------------------------------------------
@@ -54,14 +50,6 @@
               schemes = lib.mkOption {
                 type = lib.types.listOf lib.types.str;
                 default = [ ];
-              };
-              adobeLine = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-              adobeDatedLine = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
               };
             };
           }
@@ -114,11 +102,6 @@
             id = "com.spotify.client";
             path = "/Applications/Spotify.app";
           };
-          afterEffects = {
-            id = "com.adobe.AfterEffects${lib.optionalString adobeBeta "Beta"}.application";
-            path = "/Applications/Adobe After Effects ${adobeLine}/Adobe After Effects ${adobeLine}.app";
-            inherit adobeLine adobeDatedLine;
-          };
           bambuStudio = {
             id = "com.bambulab.bambu-studio";
             path = "/Applications/BambuStudio.app";
@@ -126,10 +109,6 @@
           orcaSlicer = {
             id = "com.orcaslicer.OrcaSlicer";
             path = "/Applications/OrcaSlicer.app";
-          };
-          pluginInstaller = {
-            id = "Adobe.UnifiedPluginInstallerAgent";
-            path = "/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app";
           };
           rasad = {
             id = "app.rasm.rasad";

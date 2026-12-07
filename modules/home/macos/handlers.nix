@@ -10,10 +10,6 @@
     }:
     let
       rhinoMajor = "9";
-      adobeYear = "2027";
-      adobeBeta = true;
-      adobeLine = if adobeBeta then "(Beta)" else adobeYear;
-      adobeDatedLine = if adobeBeta then "${adobeYear} (Beta)" else adobeYear;
       copyRoot = "${config.home.homeDirectory}/${config.targets.darwin.copyApps.directory}";
       apps = config.local.applications;
 
@@ -50,94 +46,6 @@
     {
       # --- [HANDLERS] -------------------------------------------------------------------
       local.applications = {
-        indesign = {
-          id = "com.adobe.InDesign";
-          path = "/Applications/Adobe InDesign ${adobeDatedLine}/Adobe InDesign ${adobeDatedLine}.app";
-          inherit adobeLine adobeDatedLine;
-          extensions = [
-            "indd"
-            "indt"
-            "indb"
-            "idml"
-            "idms"
-            "indl"
-            "icml"
-            "icma"
-            "idap"
-          ];
-        };
-        illustrator = {
-          id = "com.adobe.illustrator${lib.optionalString adobeBeta "Beta"}";
-          path = "/Applications/Adobe Illustrator ${adobeLine}/Adobe Illustrator.app";
-          inherit adobeLine adobeDatedLine;
-          extensions = [
-            "ai"
-            "ait"
-            "aia"
-            "svg"
-            "svgz"
-            "eps"
-            "ase"
-          ];
-        };
-        photoshop = {
-          id = "com.adobe.Photoshop";
-          path = "/Applications/Adobe Photoshop ${adobeLine}/Adobe Photoshop ${adobeLine}.app";
-          inherit adobeLine adobeDatedLine;
-          extensions = [
-            "psd"
-            "psb"
-            "psdt"
-            "psdc"
-            "tif"
-            "tiff"
-            "exr"
-            "hdr"
-            "3fr"
-            "arw"
-            "cr2"
-            "cr3"
-            "crw"
-            "dcr"
-            "dng"
-            "erf"
-            "fff"
-            "gpr"
-            "iiq"
-            "kdc"
-            "mef"
-            "mfw"
-            "mos"
-            "mrw"
-            "nef"
-            "nefx"
-            "nrw"
-            "orf"
-            "ori"
-            "pef"
-            "raf"
-            "rw2"
-            "rwl"
-            "srf"
-            "srw"
-            "x3f"
-          ];
-        };
-        acrobat = {
-          id = "com.adobe.Acrobat.Pro";
-          path = "/Applications/Adobe Acrobat DC/Adobe Acrobat.app";
-          extensions = [
-            "pdf"
-            "fdf"
-            "xfdf"
-            "pdx"
-            "sequ"
-          ];
-        };
-        distiller = {
-          id = "com.adobe.distiller";
-          extensions = [ "joboptions" ];
-        };
         typeface = {
           id = "com.criminalbird.typeface.beta";
           extensions = [
