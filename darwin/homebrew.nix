@@ -24,25 +24,23 @@ let
 in
 {
   # --- [ENVIRONMENT]
-  environment = {
-    etc = {
-      ${brewfile}.text = cfg.brewfile;
-      "${tapEtc}/Casks".source = ./Casks;
-      "homebrew/brew.env".text = lib.generators.toKeyValue { } {
-        HOMEBREW_BUNDLE_FILE = "/etc/${brewfile}";
-        HOMEBREW_XDG_CONFIG_HOME = config.local.env.sharedEnv.XDG_CONFIG_HOME;
-        HOMEBREW_BUNDLE_USER_CACHE = "${config.local.env.sharedEnv.XDG_CACHE_HOME}/homebrew/bundler";
-        HOMEBREW_NO_AUTO_UPDATE = 1;
-        HOMEBREW_UPDATE_TO_TAG = 1;
-        HOMEBREW_NO_ANALYTICS = 1;
-        HOMEBREW_NO_ENV_HINTS = 1;
-        HOMEBREW_NO_UPDATE_REPORT_NEW = 1;
-        HOMEBREW_NO_EMOJI = 1;
-        HOMEBREW_NO_ASK = 1;
-        HOMEBREW_CLEANUP_MAX_AGE_DAYS = 7;
-        HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS = 1;
-        HOMEBREW_UPGRADE_GREEDY_CASKS = lib.concatStringsSep " " greedyCasks;
-      };
+  environment.etc = {
+    ${brewfile}.text = cfg.brewfile;
+    "${tapEtc}/Casks".source = ./Casks;
+    "homebrew/brew.env".text = lib.generators.toKeyValue { } {
+      HOMEBREW_BUNDLE_FILE = "/etc/${brewfile}";
+      HOMEBREW_XDG_CONFIG_HOME = config.local.env.sharedEnv.XDG_CONFIG_HOME;
+      HOMEBREW_BUNDLE_USER_CACHE = "${config.local.env.sharedEnv.XDG_CACHE_HOME}/homebrew/bundler";
+      HOMEBREW_NO_AUTO_UPDATE = 1;
+      HOMEBREW_UPDATE_TO_TAG = 1;
+      HOMEBREW_NO_ANALYTICS = 1;
+      HOMEBREW_NO_ENV_HINTS = 1;
+      HOMEBREW_NO_UPDATE_REPORT_NEW = 1;
+      HOMEBREW_NO_EMOJI = 1;
+      HOMEBREW_NO_ASK = 1;
+      HOMEBREW_CLEANUP_MAX_AGE_DAYS = 7;
+      HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS = 1;
+      HOMEBREW_UPGRADE_GREEDY_CASKS = lib.concatStringsSep " " greedyCasks;
     };
   };
 

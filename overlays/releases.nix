@@ -9,18 +9,15 @@ let
     a:
     let
       src = generatedPins.${a.pin}.src;
+      fetchZip = (a.fetch or (if src.type == "tarball" then "zip" else "url")) == "zip";
     in
-    if (a.fetch or (if src.type == "tarball" then "zip" else "url")) == "zip" then
-      prev.fetchzip {
+    (if fetchZip then prev.fetchzip else prev.fetchurl) (
+      {
         url = a.url or src.url;
         hash = a.hash or src.sha256;
-        stripRoot = a.stripRoot or true;
       }
-    else
-      prev.fetchurl {
-        url = a.url or src.url;
-        hash = a.hash or src.sha256;
-      };
+      // lib.optionalAttrs fetchZip { stripRoot = a.stripRoot or true; }
+    );
 
   linkTree = src: dst: "lndir -silent ${src} ${dst}";
 
@@ -447,7 +444,9 @@ let
             --set DOTNET_CLI_TELEMETRY_OPTOUT 1
           ${lib.concatMapAttrsStringSep "\n" (name: module: ''
             mkdir -p "$out/share/powershell/Modules/${name}"
-            unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${lib.head (lib.splitString "-" module.version)}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
+            unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${
+              module.version |> lib.splitString "-" |> lib.head
+            }" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
           '') row.modules}
           runHook postInstall
         '';
@@ -526,7 +525,7 @@ let
 in
 assert builtins.attrNames manifest.packages == builtins.attrNames recipes;
 {
-  local = prev.lib.makeScope prev.newScope (
+  local = lib.makeScope prev.newScope (
     self:
     lib.mapAttrs mkBinaryRelease recipes
     // lib.filesystem.packagesFromDirectoryRecursive {

@@ -316,7 +316,8 @@ src.prefix = "v"
 fetch.url = "https://github.com/iOfficeAI/OfficeCLI/releases/download/v$ver/officecli-mac-arm64"
 
 [coderabbit-aarch64-darwin]
-src.cmd = "curl -fsSL https://cli.coderabbit.ai/releases/latest/VERSION"
+src.webpage = "https://cli.coderabbit.ai/releases/latest/VERSION"
+src.regex = "^\\s*([0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?)\\s*$"
 fetch.url = "https://cli.coderabbit.ai/releases/$ver/coderabbit-darwin-arm64.zip"
 
 [powershell-aarch64-darwin]
@@ -324,15 +325,18 @@ src.cmd = '''gh api 'repos/PowerShell/PowerShell/releases?per_page=50' --jq '[.[
 fetch.url = "https://github.com/PowerShell/PowerShell/releases/download/v$ver/powershell-$ver-osx-arm64.tar.gz"
 
 [exchange-online-management]
-src.cmd = '''curl -fsSL 'https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27ExchangeOnlineManagement%27%20and%20IsAbsoluteLatestVersion' | grep -o '<d:Version>[^<]*' | cut -d'>' -f2'''
+src.webpage = "https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27ExchangeOnlineManagement%27%20and%20IsAbsoluteLatestVersion"
+src.regex = "<d:Version>([^<\\s]+)</d:Version>"
 fetch.url = "https://www.powershellgallery.com/api/v2/package/ExchangeOnlineManagement/$ver"
 
 [microsoft-teams-module]
-src.cmd = '''curl -fsSL 'https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27MicrosoftTeams%27%20and%20IsAbsoluteLatestVersion' | grep -o '<d:Version>[^<]*' | cut -d'>' -f2'''
+src.webpage = "https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27MicrosoftTeams%27%20and%20IsAbsoluteLatestVersion"
+src.regex = "<d:Version>([^<\\s]+)</d:Version>"
 fetch.url = "https://www.powershellgallery.com/api/v2/package/MicrosoftTeams/$ver"
 
 [pnp-powershell]
-src.cmd = '''curl -fsSL 'https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27PnP.PowerShell%27%20and%20IsAbsoluteLatestVersion' | grep -o '<d:Version>[^<]*' | cut -d'>' -f2'''
+src.webpage = "https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27PnP.PowerShell%27%20and%20IsAbsoluteLatestVersion"
+src.regex = "<d:Version>([^<\\s]+)</d:Version>"
 fetch.url = "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/$ver"
 
 [m365-cli]
@@ -364,7 +368,7 @@ src.cmd = "curl -fsSL https://registry.npmjs.org/mcp-remote/latest | jq -r .vers
 fetch.url = "https://registry.npmjs.org/mcp-remote/-/mcp-remote-$ver.tgz"
 
 [mcp-inspector]
-src.cmd = "curl -fsSL https://registry.npmjs.org/@modelcontextprotocol%2finspector/latest | jq -r .version"
+src.cmd = "curl -fsSL https://registry.npmjs.org/@modelcontextprotocol/inspector/latest | jq -r .version"
 fetch.url = "https://registry.npmjs.org/@modelcontextprotocol/inspector/-/inspector-$ver.tgz"
 
 [binlog-mcp]

@@ -1,16 +1,20 @@
 let
-  generatedPins = builtins.fromJSON (builtins.readFile ./generated.json);
+  generatedPins = ./generated.json |> builtins.readFile |> builtins.fromJSON;
   pinAsset =
     pin:
+    let
+      inherit (generatedPins.${pin}) src;
+    in
     {
       inherit pin;
-      inherit (generatedPins.${pin}.src) url;
-      hash = generatedPins.${pin}.src.sha256;
+      inherit (src) url;
+      hash = src.sha256;
     }
-    // (if generatedPins.${pin}.src.type == "tarball" then { fetch = "zip"; } else { });
+    // (if src.type == "tarball" then { fetch = "zip"; } else { });
+  pinVersioned = pin: pinAsset pin // { inherit (generatedPins.${pin}) version; };
   v =
     builtins.mapAttrs
-      (_: pin: builtins.head (builtins.match "v([^/]+)/.*" generatedPins.${pin}.version))
+      (_: pin: generatedPins.${pin}.version |> builtins.match "v([^/]+)/.*" |> builtins.head)
       {
         openstudio = "openstudio-aarch64-darwin";
         energyplus = "energyplus-aarch64-darwin";
@@ -254,9 +258,10 @@ in
       homepage = "https://github.com/iOfficeAI/OfficeCLI";
     };
     gam = {
-      version = builtins.head (
-        builtins.match "[^/]+/gam-([^/]+)-macos[0-9.]+-arm64[.]tar[.]xz" generatedPins.gam-aarch64-darwin.version
-      );
+      version =
+        generatedPins.gam-aarch64-darwin.version
+        |> builtins.match "[^/]+/gam-([^/]+)-macos[0-9.]+-arm64[.]tar[.]xz"
+        |> builtins.head;
       license = "asl20";
       description = "Google Workspace administration command-line client";
       homepage = "https://github.com/GAM-team/GAM";
@@ -306,20 +311,17 @@ in
       license = "mit";
       description = "Cross-platform shell and scripting language based on .NET, bundled with M365 modules";
       homepage = "https://microsoft.com/PowerShell";
-      modules = {
-        ExchangeOnlineManagement = {
-          asset = pinAsset "exchange-online-management";
-          inherit (generatedPins.exchange-online-management) version;
-        };
-        MicrosoftTeams = {
-          asset = pinAsset "microsoft-teams-module";
-          inherit (generatedPins.microsoft-teams-module) version;
-        };
-        "PnP.PowerShell" = {
-          asset = pinAsset "pnp-powershell";
-          inherit (generatedPins.pnp-powershell) version;
-        };
-      };
+      modules =
+        builtins.mapAttrs
+          (_: pin: {
+            asset = pinAsset pin;
+            inherit (generatedPins.${pin}) version;
+          })
+          {
+            ExchangeOnlineManagement = "exchange-online-management";
+            MicrosoftTeams = "microsoft-teams-module";
+            "PnP.PowerShell" = "pnp-powershell";
+          };
     };
     duckdb = {
       license = "mit";
@@ -393,12 +395,8 @@ in
         "ChangeApplicationState"
       ];
     };
-    blender-modules.rows.debugpy = pinAsset "debugpy" // {
-      inherit (generatedPins.debugpy) version;
-    };
-    unreal-modules.rows.debugpy = pinAsset "unreal-debugpy" // {
-      inherit (generatedPins.unreal-debugpy) version;
-    };
+    blender-modules.rows.debugpy = pinVersioned "debugpy";
+    unreal-modules.rows.debugpy = pinVersioned "unreal-debugpy";
     duckdb-extensions.rows = {
       spatial = pinAsset "duckdb-spatial-aarch64-darwin" // {
         load = true;

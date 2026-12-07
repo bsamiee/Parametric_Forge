@@ -3,8 +3,10 @@
   python3Packages,
   tesseract,
 }:
-(python3Packages.toPythonApplication (
-  (python3Packages.ocrmypdf.override { inherit tesseract; }).overridePythonAttrs (
+python3Packages.ocrmypdf.override { inherit tesseract; }
+|> (
+  pkg:
+  pkg.overridePythonAttrs (
     finalAttrs: old: {
       version = "17.14.2";
       src = fetchurl {
@@ -20,7 +22,11 @@
       passthru.nixUpdate = [ ];
     }
   )
-)).overrideAttrs
-  (old: {
+)
+|> python3Packages.toPythonApplication
+|> (
+  pkg:
+  pkg.overrideAttrs (old: {
     passthru = removeAttrs old.passthru [ "updateScript" ];
   })
+)
