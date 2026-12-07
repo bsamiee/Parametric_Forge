@@ -1,3 +1,4 @@
+// --- [BINDINGS] ------------------------------------------------------------------------
 ObjC.import("Foundation");
 ObjC.import("CoreServices");
 ObjC.bindFunction("_MDSetExclusion", ["int", ["id", "int"]]);
@@ -7,6 +8,7 @@ ObjC.bindFunction("rmdir", ["int", ["string"]]);
 const read = (file) => ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, null));
 const write = (file, rows) => $(JSON.stringify(rows)).writeToFileAtomicallyEncodingError(file, true, $.NSUTF8StringEncoding, null);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
 function exclusion(path, excluded) {
     const missing = [];
     if (!excluded) {
@@ -24,6 +26,7 @@ function exclusion(path, excluded) {
     return status;
 }
 
+// --- [ENTRY] ---------------------------------------------------------------------------
 function run([input, state, prepared, configurationFile, volume]) {
     const paths = read(input)
         .split("\0")
