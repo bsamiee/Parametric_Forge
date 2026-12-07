@@ -182,6 +182,14 @@ in
               name
           );
 
+        masApps = {
+          Developer = 640199958;
+          Drafts = 1435957248;
+          "Microsoft Excel" = 462058435;
+          "Microsoft Word" = 462054704;
+          Xcode = 497799835;
+        };
+
         onActivation = {
           cleanup = "uninstall";
           extraFlags = [ "--quiet" ];
