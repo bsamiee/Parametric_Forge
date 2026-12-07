@@ -1,23 +1,19 @@
 { config, inputs, ... }:
 let
   inherit (config.local) services;
-
-  angrrPolicy = {
-    temporary-root-policies = {
-      result = {
-        path-regex = "/result[^/]*$";
-        period = "3d";
-      };
-      nix-devshell = {
-        path-regex = "/nix-devshell/";
-        period = "14d";
-      };
-    };
-  };
 in
 {
-  # Exposed once for both Darwin (/etc/angrr/config.toml) and NixOS (services.angrr.settings).
-  local.lib.angrrPolicy = angrrPolicy;
+  # --- [GC_ROOT_POLICY] -----------------------------------------------------------------
+  local.lib.angrrPolicy.temporary-root-policies = {
+    result = {
+      path-regex = "/result[^/]*$";
+      period = "3d";
+    };
+    nix-devshell = {
+      path-regex = "/nix-devshell/";
+      period = "14d";
+    };
+  };
 
   flake.modules.generic.base =
     {
@@ -27,17 +23,15 @@ in
       ...
     }:
     let
-      inherit (config.local) host;
       opState = "${config.local.env.xdg.stateHome}/op";
     in
     {
+      # --- [NIX] ------------------------------------------------------------------------
       nix = {
         package = pkgs.nixVersions.latest;
         channel.enable = false;
-        extraOptions = "!include ${opState}/nix-tokens.conf";
-
-        # --- [REGISTRY]
         registry = removeAttrs inputs [ "self" ] |> lib.mapAttrs (_: flake: { inherit flake; });
+        extraOptions = "!include ${opState}/nix-tokens.conf";
 
         settings = {
           experimental-features = [
@@ -45,14 +39,11 @@ in
             "flakes"
             "pipe-operators"
           ];
-          nix-path = [ "nixpkgs=flake:nixpkgs" ];
+          nix-path = config.nix.nixPath;
           flake-registry = "";
-
-          # --- [USER_DIRECTORIES]
           use-xdg-base-directories = true;
 
           # --- [PERFORMANCE_AND_SUBSTITUTION]
-          # download-buffer-size (1 MiB) and nar-buffer-size (32 MiB) stay at Nix 2.36 defaults.
           min-free = "10G";
           max-free = "30G";
           http3 = true;
@@ -64,7 +55,7 @@ in
           narinfo-cache-negative-ttl = 60;
           narinfo-cache-positive-ttl = 604800;
           fallback = true;
-          builders-use-substitutes = lib.mkDefault true;
+          builders-use-substitutes = true;
 
           # --- [BUILD_BEHAVIOR]
           keep-going = true;
@@ -77,17 +68,18 @@ in
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
 
-          # --- [CACHE_CONFIGURATION]
+          # --- [CACHES]
           substituters = lib.mapAttrsToList (_: cache: cache.url) services.caches;
           trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) services.caches;
           netrc-file = "${opState}/nix-netrc";
         };
       };
 
-      # --- [NH]
+      # --- [NH] -------------------------------------------------------------------------
       programs.nh = {
         enable = true;
-        flake = host.flakeRoot;
+        flake = config.local.host.flakeRoot;
+        clean.extraArgs = "--keep 3 --keep-since 3d --no-gcroots";
       };
     };
 }

@@ -16,23 +16,23 @@ in
       auto-optimise-store = true;
     };
 
-    # Upstream nix-daemon.service ships an empty Delegate=, which use-cgroups needs set.
-    systemd.services = {
-      nix-daemon.serviceConfig.Delegate = true;
-      nh-clean.after = [ "angrr.service" ];
-    };
-
     # --- [GARBAGE_COLLECTION] -----------------------------------------------------------
     services.angrr = {
       enable = true;
-      timer.enable = true;
       settings = angrrPolicy;
     };
-
     programs.nh.clean = {
       enable = true;
       dates = "03:15";
-      extraArgs = "--keep 3 --keep-since 3d --no-gcroots";
+    };
+
+    systemd.services = {
+      # Upstream nix-daemon.service ships an empty Delegate=, which use-cgroups needs set.
+      nix-daemon.serviceConfig.Delegate = true;
+      angrr = {
+        wantedBy = [ "nh-clean.service" ];
+        before = [ "nh-clean.service" ];
+      };
     };
   };
 }
