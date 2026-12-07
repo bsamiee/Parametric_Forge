@@ -179,9 +179,9 @@
           )
         );
 
-        # --- [SCREEN_CAPTURE_HINTS] -----------------------------------------------------
-        screenCaptureHints = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          run ${lib.getExe pkgs.python315} ${./screen-capture-hints.py}
+        # --- [SCREEN_CAPTURE_APPROVALS] -------------------------------------------------
+        screenCaptureApprovals = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          run ${lib.getExe pkgs.python315} ${./screen-capture-approvals.py}
         '';
       };
     };
