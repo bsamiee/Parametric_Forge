@@ -4,19 +4,18 @@
       config,
       lib,
       pkgs,
-      pkgFor,
+      withStamp,
       ...
     }:
     let
-      rhinoMajor = "9";
       adobeYear = "2027";
       adobeBeta = true;
       adobeLine = if adobeBeta then "(Beta)" else adobeYear;
       adobeDatedLine = if adobeBeta then "${adobeYear} (Beta)" else adobeYear;
-      copyRoot = "${config.home.homeDirectory}/${config.targets.darwin.copyApps.directory}";
+      home = config.home.homeDirectory;
       apps = config.local.applications;
 
-      # --- [BUNDLED_CLI]
+      # --- [BUNDLED_CLI] ----------------------------------------------------------------
       bundledCliBins = {
         tailscale = "${apps.tailscale.path}/Contents/MacOS/Tailscale";
         spotify_cli = "${apps.spotify.path}/Contents/MacOS/spotify_cli";
@@ -39,77 +38,15 @@
             ) bundledCliBins}
           '';
 
-      # --- [DEFAULT_APPLICATIONS]
-      rows = lib.attrValues apps;
-      copiedApps = rows |> lib.filter (r: lib.hasPrefix "${copyRoot}/" (toString r.path));
-      roster =
-        rows
-        |> lib.concatMap (
-          r:
-          map (ext: "extension\t${ext}\t${r.id}") r.extensions
-          ++ map (scheme: "scheme\t${scheme}\t${r.id}") r.schemes
-        )
-        |> lib.concatLines
-        |> pkgs.writeText "default-applications.tsv";
-      stampFile = "${config.xdg.stateHome}/default-applications.stamp";
-      computeStamp = ''
-        stamp=''${
-          _had_nullglob=0
-          if shopt -q nullglob; then _had_nullglob=1; else shopt -s nullglob; fi
-          printf '%s\n' ${lib.escapeShellArg "${roster}"}
-          ${lib.concatMapStrings (r: ''
-            /usr/bin/stat -f '%N:%i:%m:%z' ${lib.escapeShellArg r.path} ${lib.escapeShellArg "${r.path}/Contents/Info.plist"} ${lib.escapeShellArg "${r.path}/Contents/MacOS"}/* 2>/dev/null || printf '%s:missing\n' ${lib.escapeShellArg r.path}
-          '') copiedApps}
-          ((_had_nullglob)) || shopt -u nullglob
-        }
-      '';
-      defaultApplicationsCmd = pkgs.writeShellApplication {
-        name = "default-applications";
-        runtimeInputs = [ (pkgFor "utiluti") ];
-        text = ''
-          shopt -s nullglob
-          force=0
-          case "$#:''${1:-}" in
-            0:) ;;
-            1:-f | 1:--force) force=1 ;;
-            1:-h | 1:--help) printf 'usage: default-applications [--force]\n'; exit 0 ;;
-            *) printf 'usage: default-applications [--force]\n' >&2; exit 2 ;;
-          esac
-
-          stampFile=${lib.escapeShellArg stampFile}
-          ${computeStamp}
-          ((force)) || [[ ! -f $stampFile || $(<"$stampFile") != "$stamp" ]] || {
-            printf 'default-applications: up to date (use --force to re-verify)\n'
-            exit 0
-          }
-
-          ${lib.concatMapStrings (r: ''
-            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArg r.path}
-          '') copiedApps}
-          while IFS=$'\t' read -r kind key id; do
-            case $kind in
-              extension) getter=(type get "$key" --extension --bundle-id); setter=(type set "$key" --extension "$id") ;;
-              scheme) getter=(url get "$key" --bundle-id); setter=(url set "$key" "$id") ;;
-            esac
-            [[ ''${ utiluti "''${getter[@]}"; } == "$id" ]] && continue
-            printf 'setting %s %s → %s\n' "$kind" "$key" "$id"
-            utiluti "''${setter[@]}"
-            current=''${ utiluti "''${getter[@]}"; }
-            [[ $current == "$id" ]] || {
-              printf 'default-applications: %s %s reads %s after setting %s\n' "$kind" "$key" "$current" "$id" >&2
-              exit 1
-            }
-          done <${roster}
-
-          /bin/mkdir -p "''${stampFile%/*}"
-          tmpStamp="''${stampFile}.tmp.$$"
-          trap '/bin/rm -f "$tmpStamp"' EXIT
-          printf '%s\n' "$stamp" >"$tmpStamp"
-          /bin/mv -f "$tmpStamp" "$stampFile"
-        '';
+      # --- [COPY_APPS] ------------------------------------------------------------------
+      copiedApps = pkgs.buildEnv {
+        name = "home-manager-applications";
+        paths = config.home.packages;
+        pathsToLink = [ "/Applications" ];
       };
+      copyAppsDir = "${home}/${config.targets.darwin.copyApps.directory}";
 
-      # --- [MAC_APP_STORE]
+      # --- [MAC_APP_STORE] --------------------------------------------------------------
       masApps = {
         Developer = 640199958;
         Drafts = 1435957248;
@@ -126,6 +63,7 @@
       masTimeoutMinutes = 60;
     in
     {
+      # --- [CATALOG] --------------------------------------------------------------------
       options.local.applications = lib.mkOption {
         type = lib.types.attrsOf (
           lib.types.submodule {
@@ -188,6 +126,7 @@
             id = "company.thebrowser.Browser";
             path = "/Applications/Arc.app";
           };
+
           # --- [BUNDLED_CLI]
           tailscale = {
             id = "io.tailscale.ipn.macsys";
@@ -230,275 +169,68 @@
             id = "com.parallels.desktop.console";
             path = "/Applications/Parallels Desktop.app";
           };
-          # --- [HANDLERS]
-          indesign = {
-            id = "com.adobe.InDesign";
-            path = "/Applications/Adobe InDesign ${adobeDatedLine}/Adobe InDesign ${adobeDatedLine}.app";
-            inherit adobeLine adobeDatedLine;
-            extensions = [
-              "indd"
-              "indt"
-              "indb"
-              "idml"
-              "idms"
-              "indl"
-              "icml"
-              "icma"
-              "idap"
-            ];
-          };
-          illustrator = {
-            id = "com.adobe.illustrator${lib.optionalString adobeBeta "Beta"}";
-            path = "/Applications/Adobe Illustrator ${adobeLine}/Adobe Illustrator.app";
-            inherit adobeLine adobeDatedLine;
-            extensions = [
-              "ai"
-              "ait"
-              "aia"
-              "svg"
-              "svgz"
-              "eps"
-              "ase"
-            ];
-          };
-          photoshop = {
-            id = "com.adobe.Photoshop";
-            path = "/Applications/Adobe Photoshop ${adobeLine}/Adobe Photoshop ${adobeLine}.app";
-            inherit adobeLine adobeDatedLine;
-            extensions = [
-              "psd"
-              "psb"
-              "psdt"
-              "psdc"
-              "tif"
-              "tiff"
-              "exr"
-              "hdr"
-              "3fr"
-              "arw"
-              "cr2"
-              "cr3"
-              "crw"
-              "dcr"
-              "dng"
-              "erf"
-              "fff"
-              "gpr"
-              "iiq"
-              "kdc"
-              "mef"
-              "mfw"
-              "mos"
-              "mrw"
-              "nef"
-              "nefx"
-              "nrw"
-              "orf"
-              "ori"
-              "pef"
-              "raf"
-              "rw2"
-              "rwl"
-              "srf"
-              "srw"
-              "x3f"
-            ];
-          };
-          acrobat = {
-            id = "com.adobe.Acrobat.Pro";
-            path = "/Applications/Adobe Acrobat DC/Adobe Acrobat.app";
-            extensions = [
-              "pdf"
-              "fdf"
-              "xfdf"
-              "pdx"
-              "sequ"
-            ];
-          };
-          distiller = {
-            id = "com.adobe.distiller";
-            extensions = [ "joboptions" ];
-          };
-          typeface = {
-            id = "com.criminalbird.typeface.beta";
-            extensions = [
-              "otf"
-              "ttf"
-              "ttc"
-              "otc"
-              "woff"
-              "woff2"
-              "dfont"
-              "typeface-license"
-              "typeface-backup"
-            ];
-          };
-          colorsync = {
-            id = "com.apple.ColorSyncUtility";
-            extensions = [
-              "icc"
-              "icm"
-            ];
-          };
-          finder = {
-            id = "com.apple.finder";
-            schemes = [ "ftp" ];
-          };
-          vscode = {
-            id = "com.microsoft.VSCode";
-            path = "/Applications/Visual Studio Code.app";
-            extensions = [
-              "txt"
-              "md"
-              "mdx"
-              "yaml"
-              "yml"
-              "nix"
-              "lua"
-              "py"
-              "js"
-              "jsx"
-              "idjs"
-              "psjs"
-              "typ"
-              "rs"
-              "sh"
-              "zsh"
-              "bash"
-              "rb"
-              "php"
-              "pl"
-              "c"
-              "h"
-              "cpp"
-              "hpp"
-              "kt"
-              "css"
-              "jsonc"
-              "json5"
-              "conf"
-              "bib"
-              "env"
-              "sql"
-              "csv"
-              "tsv"
-              "log"
-              "sln"
-              "slnx"
-              "props"
-              "targets"
-              "resolved"
-            ];
-          };
-          preview = {
-            id = "com.apple.Preview";
-            extensions = [
-              "jpg"
-              "jpeg"
-              "png"
-              "gif"
-              "webp"
-              "heic"
-              "heif"
-              "avif"
-              "jxl"
-            ];
-          };
-          rhino = {
-            id = "com.mcneel.rhinoceros.${rhinoMajor}";
-            path = "/Applications/Rhino ${rhinoMajor}.app";
-            extensions = [
-              "stl"
-              "dwg"
-              "dxf"
-              "obj"
-              "fbx"
-              "ply"
-              "step"
-              "stp"
-              "iges"
-              "igs"
-              "skp"
-              "3ds"
-              "wrl"
-              "3mf"
-              "dgn"
-            ];
-          };
-          betterzip = {
-            id = "com.macitbetter.betterzip";
-            extensions = [
-              "war"
-              "gtar"
-              "cab"
-            ];
-          };
-          calibre = {
-            id = "net.kovidgoyal.calibre";
-            extensions = [ "epub" ];
-          };
-          mpv = {
-            id = "io.mpv";
-            path = "${copyRoot}/mpv.app";
-            extensions = [
-              "mp3"
-              "m4a"
-              "aac"
-              "wav"
-              "aiff"
-              "aif"
-              "caf"
-              "ogg"
-              "opus"
-              "mid"
-              "midi"
-              "mp4"
-              "m4v"
-              "mov"
-              "avi"
-              "wmv"
-              "mpg"
-              "mpeg"
-              "mts"
-              "m2ts"
-              "webm"
-            ];
-          };
-          wezterm = {
-            id = "com.github.wez.wezterm";
-            path = "/Applications/WezTerm.app";
-            extensions = [
-              "command"
-              "tool"
-            ];
-          };
-          chrome = {
-            id = "com.google.Chrome";
-            path = "/Applications/Google Chrome.app";
-            schemes = [ "http" ];
-          };
-          superhuman = {
-            id = "com.superhuman.electron";
-            path = "/Applications/Superhuman.app";
-            schemes = [ "mailto" ];
-          };
         };
+
+        targets.darwin.copyApps.enableChecks = false;
 
         home = {
           packages = [
             bundledCli
-            defaultApplicationsCmd
             pkgs.mas
-            (pkgFor "bambu")
-            (pkgFor "pdfm-mcp")
           ];
 
           activation = {
-            setDefaultApplications = lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ] ''
-              stampFile=${lib.escapeShellArg stampFile}
-              ${computeStamp}
-              [[ -f $stampFile && $(<"$stampFile") == "$stamp" ]] || run ${lib.getExe defaultApplicationsCmd} --force
-            '';
+            copyApps = lib.mkIf config.targets.darwin.copyApps.enable (
+              lib.mkForce (
+                lib.hm.dag.entryAfter [ "installPackages" "linkGeneration" ] ''
+                  (
+                    shopt -s nullglob
+                    target_folder=${lib.escapeShellArg copyAppsDir}
+                    copy_apps_sig() {
+                      local -a src=() dst=()
+                      local p resolved s
+                      printf 'dir:%s' "$target_folder"
+                      if [[ -d ${lib.escapeShellArg "${copiedApps}/Applications"} ]]; then
+                        for p in ${lib.escapeShellArg "${copiedApps}/Applications"}/*.app; do
+                          resolved=''${ /bin/realpath "$p"; }
+                          src+=("''${p##*/}=$resolved")
+                        done
+                      fi
+                      (( ''${#src[@]} == 0 )) || printf '|src:%s' "''${src[@]}"
+                      if [[ -d $target_folder && ! -L $target_folder ]]; then
+                        dst+=("$target_folder")
+                        for p in "$target_folder"/*.app "$target_folder"/*.app/Contents "$target_folder"/*.app/Contents/Info.plist; do
+                          if [[ -e $p ]]; then dst+=("$p"); fi
+                        done
+                        s=''${ /usr/bin/stat -f '%N:%m:%i:%z' "''${dst[@]}"; }
+                        printf '|dst:%s' "''${s//$'\n'/|}"
+                      else
+                        printf '|dst:missing'
+                      fi
+                    }
+                    ${withStamp {
+                      name = "copy-apps";
+                      sig = "copy_apps_sig";
+                      body = ''
+                        echo "setting up ~/${config.targets.darwin.copyApps.directory}..." >&2
+                        run mkdir -p "$target_folder"
+                        rsync_flags=(
+                          --recursive
+                          --checksum
+                          --perms
+                          --links
+                          --copy-unsafe-links
+                          --specials
+                          --delete
+                          --chmod=+w
+                        )
+                        run ${lib.getExe pkgs.rsync} "''${rsync_flags[@]}" ${copiedApps}/Applications/ "$target_folder"
+                      '';
+                    }}
+                  )
+                ''
+              )
+            );
 
             appStoreApps = lib.hm.dag.entryAfter [ "writeBoundary" ] (
               masApps

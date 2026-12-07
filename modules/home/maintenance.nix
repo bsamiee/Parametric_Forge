@@ -15,6 +15,8 @@ in
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
       inherit (osConfig.local) env;
       inherit (config.local) secrets;
+
+      # --- [CACHE_RULES] ----------------------------------------------------------------
       pgrepBin = if isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
       zellijCacheDir =
         if isDarwin then
@@ -35,25 +37,7 @@ in
         name: ''! -path "$cache_home/${name}" ! -path "$cache_home/${name}/*"''
       ) protectedCaches;
 
-      dirRows = {
-        "700" = [
-          "${config.home.homeDirectory}/.ssh"
-          "${config.home.homeDirectory}/.ssh/sockets"
-          "${config.xdg.configHome}/op"
-          "${config.xdg.stateHome}/op"
-        ]
-        ++ lib.optional isDarwin "${config.home.homeDirectory}/Library/LaunchAgents";
-        "755" = [
-          "${config.home.homeDirectory}/.local/bin"
-          "${config.xdg.cacheHome}/ab-av1"
-          "${config.xdg.cacheHome}/dylint/drivers"
-          "${config.xdg.cacheHome}/parallel"
-          "${config.xdg.cacheHome}/zsh"
-          "${config.xdg.stateHome}/bash"
-          "${config.xdg.stateHome}/sqlite"
-        ];
-      };
-
+      # --- [SCRIPT] ---------------------------------------------------------------------
       workstationMaintenance = pkgs.writeShellApplication {
         name = "workstation-maintenance";
         runtimeInputs = [
@@ -364,29 +348,9 @@ in
       };
 
       config = lib.mkMerge [
-        {
-          xdg.enable = true;
+        { home.packages = [ workstationMaintenance ]; }
 
-          home = {
-            preferXdgDirectories = true;
-            packages = [
-              env.editor
-              workstationMaintenance
-            ];
-            sessionVariables = env.sessionEnv // {
-              TERMINFO_DIRS = "${config.home.profileDirectory}/share/terminfo:/run/current-system/sw/share/terminfo:/usr/share/terminfo";
-            };
-            activation.dirRows =
-              lib.hm.dag.entryBetween ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
-                [ "writeBoundary" ]
-                (
-                  lib.concatMapAttrsStringSep "\n" (
-                    mode: dirs:
-                    "run mkdir -p ${lib.escapeShellArgs dirs}\nrun chmod ${mode} ${lib.escapeShellArgs dirs}"
-                  ) dirRows
-                );
-          };
-        }
+        # --- [DAILY_AGENT] --------------------------------------------------------------
         (mkUserService { inherit config pkgs; } {
           name = "workstation-maintenance";
           description = "Daily workstation cache and session maintenance";
