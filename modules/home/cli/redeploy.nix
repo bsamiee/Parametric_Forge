@@ -10,7 +10,6 @@
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      nhOs = if isDarwin then "darwin" else "os";
       maintenance = lib.getExe config.local.maintenance.package;
       darwinRebuild = lib.getExe osConfig.system.build.darwin-rebuild;
       nixMaintenance = lib.getExe osConfig.local.nix.maintenancePackage;
@@ -101,7 +100,7 @@
       '';
 
       # --- [COMMANDS] -------------------------------------------------------------------
-      nhRun = name: ''exec nh ${nhOs} ${name} "$@"'';
+      nhRun = name: ''exec nh ${if isDarwin then "darwin" else "os"} ${name} "$@"'';
       nhLocked = name: ''
         is_dry "$@" || acquire_lock
         ${nhRun name}

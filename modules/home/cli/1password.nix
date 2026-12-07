@@ -21,7 +21,6 @@ in
       opDir = "${config.xdg.stateHome}/op";
       opCache = "${opDir}/session.sh";
       opManifest = "${opCache}.manifest";
-      opAccount = "${opDir}/service-account";
       nixNetrc = osConfig.nix.settings.netrc-file;
       nixTokens = "${dirOf nixNetrc}/nix-tokens.conf";
 
@@ -154,7 +153,7 @@ in
           done
 
           cache_file=${lib.escapeShellArg opCache}
-          account_file=${lib.escapeShellArg opAccount}
+          account_file=${lib.escapeShellArg "${opDir}/service-account"}
           token_file=$account_file
           install -d -m 0700 ${
             lib.escapeShellArgs (
