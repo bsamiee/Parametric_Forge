@@ -32,9 +32,10 @@ in
         /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,nodev,owners -mountPoint /nix "$uuid"
         [ -d /nix/store ]
       '';
-      angrrConfigRaw = (pkgs.formats.toml { }).generate "angrr-raw.toml" angrrPolicy;
       angrrConfig = pkgs.runCommand "angrr-config.toml" { } ''
-        ${lib.getExe pkgs.angrr} validate --no-global-config --config ${lib.escapeShellArg angrrConfigRaw} > "$out"
+        ${lib.getExe pkgs.angrr} validate --no-global-config --config ${
+          (pkgs.formats.toml { }).generate "angrr-raw.toml" angrrPolicy
+        } > "$out"
       '';
       nixMaintenance = pkgs.writeShellApplication {
         name = "nix-maintenance";

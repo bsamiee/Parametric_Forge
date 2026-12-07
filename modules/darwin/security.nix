@@ -7,9 +7,7 @@ in
     { config, lib, ... }:
     let
       apps = config.home-manager.users.${config.local.user.username}.local.applications;
-      aiDir = dirOf apps.illustrator.path;
       aeDir = dirOf apps.afterEffects.path;
-      aeMarker = "/Library/Application Support/Adobe/${baseNameOf aeDir}/developer-mode";
     in
     {
       # --- [DEVELOPER_MODE] -------------------------------------------------------------
@@ -17,9 +15,9 @@ in
         [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
         uxp='/Library/Application Support/Adobe/UXP/Developer/settings.json'
         [[ -f $uxp && $(<"$uxp") == '{"developer": true}' ]] || { /bin/mkdir -p "''${uxp%/*}" && printf '%s\n' '{"developer": true}' >"$uxp"; }
-        ai=${lib.escapeShellArg "${aiDir}/AIFeatures.cfg"}
+        ai=${lib.escapeShellArg "${dirOf apps.illustrator.path}/AIFeatures.cfg"}
         [[ ! -d ''${ai%/*} || -f $ai ]] || printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<Features>' '<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>' '<Feature name="UXPPluginRuntimeGroupFor3P" enabled="1" configurableInRelease="1"/>' '</Features>' >"$ai"
-        ae=${lib.escapeShellArg aeMarker}
+        ae=${lib.escapeShellArg "/Library/Application Support/Adobe/${baseNameOf aeDir}/developer-mode"}
         [[ ! -d ${lib.escapeShellArg aeDir} || -f $ae ]] || { /bin/mkdir -p "''${ae%/*}" && : >"$ae"; }
       '';
 
