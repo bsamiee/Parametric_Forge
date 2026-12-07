@@ -42,12 +42,8 @@ in
             "" \
           --replace-fail \
             '    export ATUIN_SESSION=$(atuin uuid)' \
-            '    zmodload -F zsh/datetime p:EPOCHREALTIME
-            _atuin_t=''${EPOCHREALTIME}
-            _atuin_ms=$(( ''${_atuin_t%.*} * 1000 + 10#''${''${(r:3::0:)''${_atuin_t#*.}}:0:3} ))
-            printf -v ATUIN_SESSION "%012x7%03x%04x%03x%03x%03x%03x" $_atuin_ms $(( RANDOM & 0xfff )) $(( 0x8000 | (RANDOM & 0x3fff) )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff ))
-            export ATUIN_SESSION
-            unset _atuin_t _atuin_ms' \
+            '    printf -v ATUIN_SESSION "%012x7%03x%04x%03x%03x%03x%03x" $(( EPOCHREALTIME * 1000 )) $(( RANDOM & 0xfff )) $(( 0x8000 | (RANDOM & 0x3fff) )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff ))
+            export ATUIN_SESSION' \
           --replace-fail \
             'if [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then' \
             'if [[ -t 0 && -t 1 ]] && [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then'
@@ -62,13 +58,7 @@ in
         launcher.name = "atuin";
         config = {
           Label = "${org.reverseDns}.atuin-daemon";
-          ProgramArguments = lib.mkForce [
-            atuin
-            "daemon"
-            "start"
-            "--force"
-          ];
-          RunAtLoad = true;
+          ProgramArguments = lib.mkAfter [ "--force" ];
           ProcessType = lib.mkForce "Interactive";
         };
       };
@@ -81,9 +71,7 @@ in
           '';
 
           initContent = lib.mkOrder zshOrder.atuin ''
-            if [[ $options[zle] = on ]]; then
-              source ${atuinShellInit}/init.zsh
-            fi
+            [[ ! -o zle ]] || source ${atuinShellInit}/init.zsh
           '';
         };
 
@@ -111,7 +99,6 @@ in
               filter_mode = "workspace";
               resume.codex = "codex resume --no-daemon {id}";
             };
-            update_check = false;
             search_mode = "daemon-fuzzy";
             search_mode_shell_up_key_binding = "prefix";
             filter_mode = "workspace";
@@ -152,7 +139,6 @@ in
               ".*/target/release/.*"
             ];
             history_format = "{time} {directory} ❯ {command}";
-            keymap.emacs.down = "select-next";
             stats = {
               common_prefix = [
                 "sudo"
