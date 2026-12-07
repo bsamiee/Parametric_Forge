@@ -52,16 +52,6 @@ mkPackageOverride
       };
       cargoHash = "sha256-qkXg4Vt+x3r1zka5htPtlO28B6bh+oiKGsinCdBASFA=";
       buildInputs = old.buildInputs ++ [ aws-lc ];
-      cargoBuildFeatures =
-        old.cargoBuildFeatures ++ lib.optional stdenv.hostPlatform.isDarwin "isahc/static-curl";
-      env =
-        old.env
-        // {
-          AWS_LC_SYS_USE_SYSTEM = 1;
-        }
-        // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
-          NIX_LDFLAGS = "-dead_strip_dylibs";
-        };
       patches =
         map (
           patch:
@@ -80,5 +70,10 @@ mkPackageOverride
     }
     // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
       dontCargoUseSystemLibs = true;
+      cargoBuildFeatures = old.cargoBuildFeatures ++ [ "isahc/static-curl" ];
+      env = old.env // {
+        AWS_LC_SYS_USE_SYSTEM = 1;
+        NIX_LDFLAGS = "-dead_strip_dylibs";
+      };
     }
   )
