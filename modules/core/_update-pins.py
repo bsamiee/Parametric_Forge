@@ -5,18 +5,18 @@
 """Resolves multi-architecture release pins into modules/core/pins.json."""
 
 import argparse
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import enum
 import http.client
 import json
 import os
+from pathlib import Path
 import re
 import sys
-import urllib.parse
-from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Never
+import urllib.parse
 lazy import base64
 lazy import subprocess
 lazy import time

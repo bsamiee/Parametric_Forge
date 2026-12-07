@@ -93,14 +93,14 @@ Local packages live in scoped attribute set `pkgs.local` (`lib.makeScope prev.ne
 |  [09]   | `redeploy stats`            | Queries Nix store SQLite DB and `rom` build timing CSV via DuckDB                                           |
 |  [10]   | `redeploy repl [nh args]`   | Opens `nh darwin repl` / `nh os repl` against host configuration                                            |
 
-Warm switches stamp-gate `homebrew`, `users`, `power`, `system.checks`, `applications`, `setDarwinDefaults` (Python 3.15 `_apply-darwin-defaults.py`, Dock-normalized), `copyApps`, and `setCreativeDeveloperPrefs` with full drift healing (`<2s` warm switch).
+Warm switches stamp-gate `homebrew`, `users`, `power`, `system.checks`, `applications`, `setDarwinDefaults` (Python 3.15 `_apply-darwin-defaults.py`, Dock-normalized), `copyApps`, `setAdobeDeveloperPrefs`, `setLibreOfficePrefs`, and `setParallelsServer` (`modules/home/apps-desktop.nix`) with full drift healing (`<2s` warm switch).
 
 Homebrew, app bundles, and Spotlight reconciliation:
 
 - `modules/darwin/homebrew.nix` mounts tap `local/casks` at `/etc/homebrew/tap` (`modules/darwin/Casks/`: `blender@daily`, `f3d-app`, `mrv2`, `voicebox`)
 - Activation keeps `cleanup = "uninstall"` with stamp keyed on `Brewfile` + `${./Casks}` + Homebrew dirs; agent `dev.bsamiee.brew-update` runs hourly with `LowPriorityBackgroundIO`
 - Greedy upgrades cover `wezterm@nightly`, `orcaslicer@nightly`, `karabiner-elements`, and `local/casks/blender@daily`; `redeploy upgrade` compares running app `CDHash` values against disk bundles
-- `modules/home/darwin-apps.nix` declares `options.local.applications`, `bundled-cli` (1 derivation), stamp-gated `default-applications` (`pkgs.local.utiluti`), and Mac App Store installs (`mas`); `modules/home/darwin-engine.nix` owns `unreal-engine-cli`
+- `modules/home/darwin-apps.nix` declares `options.local.applications`, `bundled-cli` (1 derivation), stamp-gated `default-applications` (`pkgs.local.utiluti`), and Mac App Store installs (`mas`); `modules/home/darwin-engine.nix` owns `setDarwinDefaults`, `copyApps`, `screenCaptureHints`, `gui-env`, and `withStamp`; `modules/home/apps-3d.nix` owns `unreal-engine-cli`
 - `modules/darwin/spotlight.nix` reconciles Spotlight Privacy exclusions in background daemon `dev.bsamiee.spotlight-exclusions` every 6 hours using case-insensitive `fd --exclude` globs
 
 ## [05]-[ENVIRONMENT_SECRETS_AND_SSH]
@@ -113,7 +113,7 @@ System environment, typed `options.local.*`, secrets caching, SSH, and backgroun
 - Doppler reads `~/.doppler` symlinked to `~/.config/doppler`; `configureDopplerScopes` binds native Doppler directory scopes (`Parametric_Forge` -> `parametric-forge/dev_machine`, `Rasm` -> `rasm/dev`) with zero `.envrc` or `.config/mise.toml`
 - `modules/shared/security.nix` and `modules/darwin/security.nix` configure `programs.ssh.extraConfig` with `Match host * exec "test -z $SSH_TTY"` guarding 1Password `IdentityAgent` (preserving Tailscale SSH `-A` forwarding), disable empty `sudo_local`, and set `DevToolsSecurity`, Adobe developer markers, `GKAutoRearm = false`, and unified-log private-data profile
 - Background jobs use `dev.bsamiee.<name>` labels (except `org.nixos.darwin-store`), with `newsyslog` rotation auto-derived from both `StandardOutPath` and `StandardErrorPath`
-- Managed services (`mkUserService` across `launchd` and `systemd.user`): `menu-record`, `gui-env`, `atuin-daemon`, and `otel-desktop-viewer` (OTLP `:4317`/`:4318`, CLI `:4319`)
+- Cross-OS user services (`mkUserService` across `launchd` and `systemd.user`): `workstation-maintenance` and `otel-desktop-viewer` (OTLP `:4317`/`:4318`, CLI `:4319`); Darwin-specific `menu-record` (`darwinJob`) and `gui-env` (`launchd.agents.gui-env`); HM `atuin-daemon` (`programs.atuin.daemon`)
 
 ## [06]-[SHELL_AND_TERMINAL]
 
@@ -207,7 +207,7 @@ Verify `spctl --status` prints `assessments disabled`.
 | [INDEX] | [TARGET]                           | [GRANT]                                                                                       |
 | :-----: | :--------------------------------- | :-------------------------------------------------------------------------------------------- |
 |  [01]   | WezTerm                            | Full Disk Access, Accessibility, Input Monitoring, Screen Recording, DevTools, App Management |
-|  [02]   | `/bin/zsh`                         | Full Disk Access (`menu-record` reads Biome MenuItem streams)                                 |
+|  [02]   | `/run/current-system/sw/bin/zsh`   | Full Disk Access (`menu-record` runs `host.shell` and reads Biome MenuItem streams)           |
 |  [03]   | Remote Login                       | Sharing -> Remote Login -> Allow full disk access for remote users                            |
 |  [04]   | Tailscale                          | Sign in as tailnet owner, approve VPN configuration and system extension                      |
 |  [05]   | App Store                          | Sign in before switch installs `mas` apps                                                     |

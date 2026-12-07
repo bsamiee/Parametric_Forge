@@ -496,7 +496,10 @@ in
               assert pyFiles != [ ];
               ''
                 set -euo pipefail
-                HOME="$TMPDIR" ruff check --isolated --no-cache --target-version py315 --line-length 150 ${lib.escapeShellArgs pyFiles}
+                HOME="$TMPDIR" ruff check --isolated --no-cache --target-version py315 --line-length 150 \
+                  --select E,F,W,I,B,UP,SIM,PERF,RUF \
+                  --config 'lint.isort.force-sort-within-sections = true' \
+                  ${lib.escapeShellArgs pyFiles}
                 HOME="$TMPDIR" ty check --python-version 3.15 ${lib.escapeShellArgs pyFiles}
               ''
             );

@@ -6,7 +6,7 @@
   ...
 }:
 let
-  inherit (config.local) manifest;
+  inherit (config.local) manifest org;
   inherit (config.local.lib) localPackageNames localPkgDeps;
   findRoot = ''
     root=$PWD
@@ -74,9 +74,9 @@ in
 
           while (($#)); do
             case "$1" in
-              --pins | --nvfetcher) explicit_mode=1; run_pins=1 ;;
+              --pins) explicit_mode=1; run_pins=1 ;;
               --packages) explicit_mode=1; run_packages=1 ;;
-              --actions | --pinact) explicit_mode=1; run_actions=1 ;;
+              --actions) explicit_mode=1; run_actions=1 ;;
               --casks) explicit_mode=1; run_casks=1 ;;
               --flake) run_flake=1; run_actions=1 ;;
               --dry-run | -n) dry_run=1 ;;
@@ -85,7 +85,7 @@ in
               --filter=*) filter=''${1#--filter=} ;;
               -j | --jobs) shift; jobs=''${1:?--jobs requires an integer} ;;
               --jobs=*) jobs=''${1#--jobs=} ;;
-              -h | --help) printf 'usage: update-pins [--packages] [--pins] [--casks] [--flake] [--actions|--pinact] [--dry-run] [--filter REGEX] [--verify] [-j N] [pkg ...]\n'; exit 0 ;;
+              -h | --help) printf 'usage: update-pins [--packages] [--pins] [--casks] [--flake] [--actions] [--dry-run] [--filter REGEX] [--verify] [-j N] [pkg ...]\n'; exit 0 ;;
               -*) printf 'update-pins: unknown option: %s\n' "$1" >&2; exit 2 ;;
               *) explicit_mode=1; run_packages=1; selected+=("$1") ;;
             esac
@@ -395,7 +395,7 @@ in
         update-pins = updatePins;
       };
       devShells.default = pkgs.mkShellNoCC {
-        DOPPLER_PROJECT = "parametric-forge";
+        DOPPLER_PROJECT = org.slug;
         DOPPLER_CONFIG = "dev_machine";
         packages = [
           pkgs.deadnix

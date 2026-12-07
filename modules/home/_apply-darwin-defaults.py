@@ -5,14 +5,14 @@
 """Applies drifted macOS user defaults from a generated manifest and reloads affected readers."""
 
 import argparse
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import enum
 import json
+from pathlib import Path
 import plistlib
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from pathlib import Path
 lazy import urllib.parse
 
 
