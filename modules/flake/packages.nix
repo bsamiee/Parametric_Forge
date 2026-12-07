@@ -7,14 +7,14 @@
 }:
 let
   inherit (config.local) manifest;
-  inherit (config.local.lib) localPackageNames localPkgDeps isAvailable;
+  inherit (config.local.lib) localPackageNames localPkgDeps;
 in
 {
   perSystem =
     { pkgs, system, ... }:
     let
       # --- [PACKAGES] -------------------------------------------------------------------
-      isAvailableHere = isAvailable pkgs.stdenv.hostPlatform;
+      isAvailableHere = lib.meta.availableOn pkgs.stdenv.hostPlatform;
       localPackages = lib.getAttrs localPackageNames pkgs.local |> lib.filterAttrs (_: isAvailableHere);
       packages =
         localPackages
@@ -38,7 +38,6 @@ in
           pkgs.git
           pkgs.jactionlint
           pkgs.jq
-          pkgs.local.oxfmt
           pkgs.nix-update
           pkgs.python315
         ];
@@ -144,7 +143,7 @@ in
             pin_args=(--spec ${builtins.toFile "pins-spec.json" (builtins.toJSON manifest.sources)} --pins modules/flake/pins.json)
             [[ -z $filter ]] || pin_args+=(--filter "$filter")
             ((dry_run)) && pin_args+=(--dry-run)
-            if ! python3 ${./update-pins.py} "''${pin_args[@]}" || { ((!dry_run)) && ! oxfmt modules/flake/pins.json; }; then
+            if ! python3 ${./update-pins.py} "''${pin_args[@]}"; then
               failed+=(pins)
             fi
           fi
@@ -299,11 +298,8 @@ in
             jq -rs --arg root "$root" '
               add // {} | to_entries[] | .key as $pkg | .value[]
               | select(
-                  (.name != "attribute-typo" or (.msg | contains("`cargoBuildFlags`") | not))
-                  and (
-                    .name == "EvalError" or .name == "license-missing"
-                    or ((.locations | length > 0) and all(.locations[]; (.file // "") | startswith($root + "/")))
-                  )
+                  .name == "EvalError" or .name == "license-missing"
+                  or ((.locations | length > 0) and all(.locations[]; (.file // "") | startswith($root + "/")))
                 )
               | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($root + "/")):\(.line)") | join(", ")) — \(.msg | rtrim)"
             ' <<<"$raw_json"

@@ -151,10 +151,6 @@ let
     known.${name}.override.__functionArgs or { }
     |> lib.attrNames
     |> lib.filter (arg: arg != name && known ? ${arg});
-  isAvailable =
-    platform: pkg:
-    lib.meta.availableOn platform pkg
-    || lib.any (lib.flip lib.elem lib.platforms.wasi) (pkg.meta.platforms or [ ]);
 
   # --- [CI_PLAN] ------------------------------------------------------------------------
   ciRunners = {
@@ -179,7 +175,7 @@ let
       platform = lib.systems.elaborate system;
       inherit (platform) isDarwin;
       candidates = lib.filterAttrs (
-        _: p: (p.meta.hydraPlatforms or null) != [ ] && isAvailable platform p
+        _: p: (p.meta.hydraPlatforms or null) != [ ] && lib.meta.availableOn platform p
       ) packages;
       isBuildable = n: candidates ? ${n} && lib.all isBuildable (localPkgDeps packages n);
       available = lib.filterAttrs (n: _: isBuildable n) candidates;
@@ -272,7 +268,6 @@ in
         launchdJob
         mkUserService
         localPkgDeps
-        isAvailable
         ;
       localPackageNames = lib.attrNames (
         lib.filesystem.packagesFromDirectoryRecursive {

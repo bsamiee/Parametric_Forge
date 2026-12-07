@@ -9,7 +9,6 @@ let
   inherit (config.local) manifest hosts users;
   inherit (config.local.lib)
     localPackageNames
-    isAvailable
     mkHost
     mkDeployNode
     ;
@@ -203,7 +202,7 @@ in
       # --- [INVARIANTS] -----------------------------------------------------------------
       invariantTests =
         let
-          isAvail = isAvailable pkgs.stdenv.hostPlatform;
+          isAvail = lib.meta.availableOn pkgs.stdenv.hostPlatform;
           localDrvs = lib.filterAttrs (_: p: lib.isDerivation p && isAvail p) pkgs.local;
           availLocalDirNames = lib.filter (n: isAvail pkgs.local.${n}) localPackageNames;
           checkDrvs = pred: localDrvs |> lib.filterAttrs (_: pred) |> lib.attrNames;
@@ -213,16 +212,6 @@ in
           bindArgs = lib.concatMap (n: n.bind._args or [ ]);
           sourceNames = lib.attrNames manifest.sources;
           pinNames = lib.attrNames manifest.pins;
-          caskFiles =
-            builtins.readDir ../../modules/darwin/Casks
-            |> lib.filterAttrs (n: t: t == "regular" && lib.hasSuffix ".rb" n)
-            |> lib.attrNames
-            |> map (lib.removeSuffix ".rb");
-          declaredLocalCasks =
-            darwinCfg.config.homebrew.casks
-            |> map (c: c.name)
-            |> lib.filter (lib.hasPrefix "local/casks/")
-            |> map (lib.removePrefix "local/casks/");
         in
         {
           testChordsCollisions = expectEmpty {
@@ -264,7 +253,6 @@ in
               pkgs ? ${n}
               && pkgs.${n} ? version
               && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.${n}
-              && builtins.match "[0-9a-f]{40}" pkgs.local.${n}.version == null
               && lib.versionOlder pkgs.local.${n}.version pkgs.${n}.version
             ) availLocalDirNames;
           };
@@ -316,10 +304,6 @@ in
             |> lib.concatMap (r: (r.commands or [ ]) ++ lib.attrNames (r.launchers or { }))
             |> duplicates
           );
-          testCaskParity = expectEmpty {
-            undeclaredCasks = lib.subtractLists declaredLocalCasks caskFiles;
-            missingCaskFiles = lib.subtractLists caskFiles declaredLocalCasks;
-          };
           testLaunchdLabelUniqueness = expectEmpty (
             (
               hmCfg.launchd.agents

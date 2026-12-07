@@ -1,6 +1,3 @@
-# /// script
-# requires-python = ">=3.15"
-# ///
 """Resolves multi-architecture release pins into modules/flake/pins.json."""
 
 import argparse
