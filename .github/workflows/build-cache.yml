@@ -2,19 +2,31 @@ name: Build Nix Binary Cache
 
 on:
     push:
-        branches: [main]
+        branches:
+            - main
+            - "update/*"
+    pull_request:
+        branches:
+            - main
     schedule:
         - cron: "0 6 * * 1"
     workflow_dispatch:
         inputs:
             package:
-                description: "Single packages.aarch64-darwin attribute to build and cache (empty runs full 3-stage matrix)"
+                description: "Single packages.aarch64-darwin attribute to build and cache (empty runs full DAG)"
+                required: false
+                type: string
+                default: ""
+    workflow_call:
+        inputs:
+            ref:
+                description: "Git ref to check out and warm cache for"
                 required: false
                 type: string
                 default: ""
 
 concurrency:
-    group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.package || 'matrix' }}
+    group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}-${{ inputs.package || 'matrix' }}
     cancel-in-progress: false
 
 permissions: {}
@@ -27,36 +39,151 @@ jobs:
         name: Flake Checks
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.package == '' }}
         runs-on: macos-26
-        timeout-minutes: 20
+        timeout-minutes: 25
         permissions:
             contents: read
+            id-token: write
+        outputs:
+            wave1: ${{ steps.plan.outputs.wave1 }}
+            wave2: ${{ steps.plan.outputs.wave2 }}
+            wave3: ${{ steps.plan.outputs.wave3 }}
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v5
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ inputs.ref }}
                   persist-credentials: false
 
             - name: Install Nix
-              uses: NixOS/nix-installer-action@v1
+              uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
               with:
                   extra-conf: |
                       extra-experimental-features = nix-command flakes pipe-operators
-                      cores = 2
+                      cores = 0
                       max-jobs = 1
                       fallback = true
 
-            - name: Run flake checks
-              run: nix flake check --no-build
-
-            - name: Verify formatting and static checks
+            - name: Run flake evaluation checks
               run: |
-                  nix build \
-                    .#checks.aarch64-darwin.treefmt \
-                    .#checks.aarch64-darwin.darwin-eval \
-                    .#checks.aarch64-darwin.statix \
-                    .#checks.aarch64-darwin.nixf \
-                    .#checks.aarch64-darwin.actionlint \
-                    --no-link
+                  nix flake check --no-build \
+                    --option allow-import-from-derivation false \
+                    --option abort-on-warn true \
+                    --option lint-url-literals fatal \
+                    --option lint-short-path-literals fatal
+
+            - name: Build all flake checks
+              run: |
+                  nix run --inputs-from . --option substituters https://cache.nixos.org nixpkgs#nix-fast-build -- \
+                    --flake .#checks.aarch64-darwin \
+                    --eval-workers 2 \
+                    --no-nom \
+                    --no-link \
+                    --option allow-import-from-derivation false \
+                    --option abort-on-warn true \
+                    --option lint-url-literals fatal \
+                    --option lint-short-path-literals fatal
+
+            - name: Lint local Homebrew casks
+              run: brew style darwin/Casks/*.rb
+
+            - name: Configure niks3 OIDC for planner
+              id: niks3
+              if: ${{ github.event_name != 'pull_request' }}
+              uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
+              with:
+                  server-url: ${{ env.NIKS3_URL }}
+                  skip-push: true
+
+            - name: Plan uncached DAG waves
+              id: plan
+              if: ${{ github.event_name != 'pull_request' }}
+              env:
+                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
+              run: |
+                  set -euo pipefail
+
+                  # Complete 31-package topological DAG in LPT order (heavy independent roots start at t=0)
+                  dag_json='{
+                    "wave1": [
+                      {"name": "mise",             "packages": ["mise"],             "reclaim": true},
+                      {"name": "lldb",             "packages": ["lldb"],             "reclaim": true},
+                      {"name": "atuin",            "packages": ["atuin"],            "reclaim": true},
+                      {"name": "gdal",             "packages": ["gdal"],             "reclaim": true},
+                      {"name": "zellij",           "packages": ["zellij"],           "reclaim": true},
+                      {"name": "whisper-cpp",      "packages": ["whisper-cpp"],      "reclaim": false},
+                      {"name": "openexr",          "packages": ["openexr"],          "reclaim": false},
+                      {"name": "tesseract",        "packages": ["tesseract"],        "reclaim": false},
+                      {"name": "sqlean",           "packages": ["sqlean"],           "reclaim": false},
+                      {"name": "wireshark-cli",    "packages": ["wireshark-cli"],    "reclaim": false},
+                      {"name": "mpv",              "packages": ["mpv"],              "reclaim": false},
+                      {"name": "fontforge",        "packages": ["fontforge"],        "reclaim": false},
+                      {"name": "harfbuzz",         "packages": ["harfbuzz"],         "reclaim": false},
+                      {"name": "mupdf",            "packages": ["mupdf"],            "reclaim": false},
+                      {"name": "assimp",           "packages": ["assimp"],           "reclaim": false},
+                      {"name": "fontheight-cli",   "packages": ["fontheight-cli"],   "reclaim": false},
+                      {"name": "zellij-statusbar", "packages": ["zellij-statusbar"], "reclaim": false},
+                      {"name": "light-tools",      "packages": ["exiftool", "fonttools", "jdupes", "svgo", "zsh-you-should-use"], "reclaim": false}
+                    ],
+                    "wave2": [
+                      {"name": "ffmpeg-full",      "packages": ["ffmpeg-full"],      "reclaim": false},
+                      {"name": "opencolorio",      "packages": ["opencolorio"],      "reclaim": false},
+                      {"name": "vips",             "packages": ["vips"],             "reclaim": false},
+                      {"name": "ocrmypdf",         "packages": ["ocrmypdf"],         "reclaim": false},
+                      {"name": "sqlite-extended",  "packages": ["sqlite-extended"],  "reclaim": false}
+                    ],
+                    "wave3": [
+                      {"name": "openimageio",      "packages": ["openimageio"],      "reclaim": false},
+                      {"name": "manim",            "packages": ["manim"],            "reclaim": false},
+                      {"name": "dl-chain",         "packages": ["yt-dlp", "gallery-dl"], "reclaim": false}
+                    ]
+                  }'
+
+                  out_paths="$(nix eval --json .#packages.aarch64-darwin \
+                    --apply 'builtins.mapAttrs (_: p: p.outPath)' \
+                    --option substituters https://cache.nixos.org)"
+
+                  # Guard against DAG drift whenever packages/ adds or removes an attribute
+                  missing_from_dag="$(jq -rn --argjson dag "$dag_json" --argjson out "$out_paths" '
+                    ($dag | [.[][] | .packages[]]) as $listed |
+                    ($out | keys) - $listed | join(" ")
+                  ')"
+                  if [[ -n $missing_from_dag ]]; then
+                    printf '::error::Packages missing from build-cache.yml DAG: %s\n' "$missing_from_dag" >&2
+                    exit 1
+                  fi
+
+                  # Batch query /api/closures/exists (atomically executes TouchLiveClosures on hits)
+                  keys_json="$(jq -n --argjson out "$out_paths" '{
+                    keys: [$out[] | ltrimstr("/nix/store/") | split("-")[0] + ".narinfo"]
+                  }')"
+                  token="$("$AUTH_TOKEN_SCRIPT" | jq -r .token)"
+                  exists_json="$(curl -fsS -X POST \
+                    -H "Authorization: Bearer ${token}" \
+                    -H "Content-Type: application/json" \
+                    -d "$keys_json" \
+                    "${NIKS3_URL}/api/closures/exists")"
+
+                  hit_count="$(jq -r '.exists | length' <<<"$exists_json")"
+                  total_count="$(jq -r 'length' <<<"$out_paths")"
+                  printf 'Cache planner: %s/%s packages cached and touched.\n' "$hit_count" "$total_count"
+
+                  for wave in wave1 wave2 wave3; do
+                    matrix="$(jq -cn \
+                      --arg wave "$wave" \
+                      --argjson dag "$dag_json" \
+                      --argjson out "$out_paths" \
+                      --argjson exists "$exists_json" '
+                      ($exists.exists | map({(.): true}) | add // {}) as $cached |
+                      [
+                        $dag[$wave][] |
+                        (.packages | map(select(($out[.] | ltrimstr("/nix/store/") | split("-")[0] + ".narinfo") as $k | $cached[$k] | not))) as $uncached |
+                        select(($uncached | length) > 0) |
+                        {name, packages: ($uncached | join(" ")), reclaim}
+                      ]
+                    ')"
+                    printf '%s=%s\n' "$wave" "$matrix" >>"$GITHUB_OUTPUT"
+                    printf '%s matrix: %s\n' "$wave" "$matrix"
+                  done
 
     single:
         name: Build (${{ inputs.package }})
@@ -68,56 +195,28 @@ jobs:
             id-token: write
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v5
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
-
-            - name: Reclaim runner disk space
-              run: |
-                  sudo rm -rf /Applications/Xcode*.app /Users/runner/Library/Android /usr/local/share/dotnet || true
-                  df -h /
-
-            - name: Install Nix
-              uses: NixOS/nix-installer-action@v1
-              with:
-                  extra-conf: |
-                      extra-experimental-features = nix-command flakes pipe-operators
-                      cores = 2
-                      max-jobs = 1
-                      fallback = true
-                      narinfo-cache-negative-ttl = 60
-
-            - name: Configure niks3 cache
-              id: niks3
-              uses: Mic92/niks3-action@v1
-              with:
-                  server-url: ${{ env.NIKS3_URL }}
 
             - name: Build and push package
-              env:
-                  PACKAGES: ${{ inputs.package }}
-                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
-              run: |
-                  set -euo pipefail
-                  for pkg in $PACKAGES; do
-                    out_path="$(nix eval --raw ".#packages.aarch64-darwin.${pkg}.outPath")"
-                    hash="${out_path#/nix/store/}"
-                    hash="${hash%%-*}"
-                    token="$($AUTH_TOKEN_SCRIPT | jq -r .token)"
-                    if curl -fsI -H "Authorization: Bearer ${token}" "${NIKS3_URL}/${hash}.narinfo" >/dev/null; then
-                      echo "Cache hit: ${pkg} (${out_path})"
-                      continue
-                    fi
-                    umask 077
-                    printf 'machine nix-cache.parametric-arsenal.cloud\nlogin oidc\npassword %s\n' "$token" >"${RUNNER_TEMP}/netrc"
-                    echo "Building ${pkg} (${out_path})..."
-                    nix build ".#packages.aarch64-darwin.${pkg}" --no-link --option netrc-file "${RUNNER_TEMP}/netrc"
-                  done
+              uses: $/.github/actions/build-packages
+              with:
+                  packages: ${{ inputs.package }}
+                  reclaim: "true"
+                  server-url: ${{ env.NIKS3_URL }}
 
-    stage-1:
-        name: Stage 1 (${{ matrix.name }})
+    wave-1:
+        name: Wave 1 (${{ matrix.name }})
         needs: [checks]
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.package == '' }}
+        if: >-
+            ${{
+              !cancelled()
+              && github.event_name != 'pull_request'
+              && (github.event_name != 'workflow_dispatch' || inputs.package == '')
+              && needs.checks.result == 'success'
+              && needs.checks.outputs.wave1 != '[]'
+            }}
         runs-on: macos-26
         timeout-minutes: 90
         permissions:
@@ -126,72 +225,33 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                include:
-                    - name: whisper-cpp
-                      packages: whisper-cpp
-                      reclaim: false
-                    - name: openexr
-                      packages: openexr
-                      reclaim: false
-                    - name: tesseract
-                      packages: tesseract
-                      reclaim: false
-                    - name: sqlean
-                      packages: sqlean
-                      reclaim: false
+                include: ${{ fromJSON(needs.checks.outputs.wave1) }}
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v5
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ inputs.ref }}
                   persist-credentials: false
 
-            - name: Reclaim runner disk space
-              if: ${{ matrix.reclaim }}
-              run: |
-                  sudo rm -rf /Applications/Xcode*.app /Users/runner/Library/Android /usr/local/share/dotnet || true
-                  df -h /
-
-            - name: Install Nix
-              uses: NixOS/nix-installer-action@v1
+            - name: Build and push packages
+              uses: $/.github/actions/build-packages
               with:
-                  extra-conf: |
-                      extra-experimental-features = nix-command flakes pipe-operators
-                      cores = 2
-                      max-jobs = 1
-                      fallback = true
-                      narinfo-cache-negative-ttl = 60
-
-            - name: Configure niks3 cache
-              id: niks3
-              uses: Mic92/niks3-action@v1
-              with:
+                  packages: ${{ matrix.packages }}
+                  reclaim: ${{ matrix.reclaim }}
                   server-url: ${{ env.NIKS3_URL }}
 
-            - name: Build and push packages
-              env:
-                  PACKAGES: ${{ matrix.packages }}
-                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
-              run: |
-                  set -euo pipefail
-                  for pkg in $PACKAGES; do
-                    out_path="$(nix eval --raw ".#packages.aarch64-darwin.${pkg}.outPath")"
-                    hash="${out_path#/nix/store/}"
-                    hash="${hash%%-*}"
-                    token="$($AUTH_TOKEN_SCRIPT | jq -r .token)"
-                    if curl -fsI -H "Authorization: Bearer ${token}" "${NIKS3_URL}/${hash}.narinfo" >/dev/null; then
-                      echo "Cache hit: ${pkg} (${out_path})"
-                      continue
-                    fi
-                    umask 077
-                    printf 'machine nix-cache.parametric-arsenal.cloud\nlogin oidc\npassword %s\n' "$token" >"${RUNNER_TEMP}/netrc"
-                    echo "Building ${pkg} (${out_path})..."
-                    nix build ".#packages.aarch64-darwin.${pkg}" --no-link --option netrc-file "${RUNNER_TEMP}/netrc"
-                  done
-
-    stage-2:
-        name: Stage 2 (${{ matrix.name }})
-        needs: [stage-1]
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.package == '' }}
+    wave-2:
+        name: Wave 2 (${{ matrix.name }})
+        needs: [checks, wave-1]
+        if: >-
+            ${{
+              !cancelled()
+              && github.event_name != 'pull_request'
+              && (github.event_name != 'workflow_dispatch' || inputs.package == '')
+              && needs.checks.result == 'success'
+              && (needs.wave-1.result == 'success' || needs.wave-1.result == 'skipped')
+              && needs.checks.outputs.wave2 != '[]'
+            }}
         runs-on: macos-26
         timeout-minutes: 90
         permissions:
@@ -200,75 +260,33 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                include:
-                    - name: ffmpeg-full
-                      packages: ffmpeg-full
-                      reclaim: true
-                    - name: opencolorio
-                      packages: opencolorio
-                      reclaim: false
-                    - name: vips
-                      packages: vips
-                      reclaim: false
-                    - name: ocrmypdf
-                      packages: ocrmypdf
-                      reclaim: false
-                    - name: sqlite-extended
-                      packages: sqlite-extended
-                      reclaim: false
+                include: ${{ fromJSON(needs.checks.outputs.wave2) }}
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v5
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ inputs.ref }}
                   persist-credentials: false
 
-            - name: Reclaim runner disk space
-              if: ${{ matrix.reclaim }}
-              run: |
-                  sudo rm -rf /Applications/Xcode*.app /Users/runner/Library/Android /usr/local/share/dotnet || true
-                  df -h /
-
-            - name: Install Nix
-              uses: NixOS/nix-installer-action@v1
+            - name: Build and push packages
+              uses: $/.github/actions/build-packages
               with:
-                  extra-conf: |
-                      extra-experimental-features = nix-command flakes pipe-operators
-                      cores = 2
-                      max-jobs = 1
-                      fallback = true
-                      narinfo-cache-negative-ttl = 60
-
-            - name: Configure niks3 cache
-              id: niks3
-              uses: Mic92/niks3-action@v1
-              with:
+                  packages: ${{ matrix.packages }}
+                  reclaim: ${{ matrix.reclaim }}
                   server-url: ${{ env.NIKS3_URL }}
 
-            - name: Build and push packages
-              env:
-                  PACKAGES: ${{ matrix.packages }}
-                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
-              run: |
-                  set -euo pipefail
-                  for pkg in $PACKAGES; do
-                    out_path="$(nix eval --raw ".#packages.aarch64-darwin.${pkg}.outPath")"
-                    hash="${out_path#/nix/store/}"
-                    hash="${hash%%-*}"
-                    token="$($AUTH_TOKEN_SCRIPT | jq -r .token)"
-                    if curl -fsI -H "Authorization: Bearer ${token}" "${NIKS3_URL}/${hash}.narinfo" >/dev/null; then
-                      echo "Cache hit: ${pkg} (${out_path})"
-                      continue
-                    fi
-                    umask 077
-                    printf 'machine nix-cache.parametric-arsenal.cloud\nlogin oidc\npassword %s\n' "$token" >"${RUNNER_TEMP}/netrc"
-                    echo "Building ${pkg} (${out_path})..."
-                    nix build ".#packages.aarch64-darwin.${pkg}" --no-link --option netrc-file "${RUNNER_TEMP}/netrc"
-                  done
-
-    stage-3:
-        name: Stage 3 (${{ matrix.name }})
-        needs: [stage-2]
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.package == '' }}
+    wave-3:
+        name: Wave 3 (${{ matrix.name }})
+        needs: [checks, wave-2]
+        if: >-
+            ${{
+              !cancelled()
+              && github.event_name != 'pull_request'
+              && (github.event_name != 'workflow_dispatch' || inputs.package == '')
+              && needs.checks.result == 'success'
+              && (needs.wave-2.result == 'success' || needs.wave-2.result == 'skipped')
+              && needs.checks.outputs.wave3 != '[]'
+            }}
         runs-on: macos-26
         timeout-minutes: 90
         permissions:
@@ -277,103 +295,17 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                include:
-                    - name: openimageio
-                      packages: openimageio
-                      reclaim: false
-                    - name: dl-chain
-                      packages: yt-dlp gallery-dl
-                      reclaim: false
-                    - name: atuin
-                      packages: atuin
-                      reclaim: true
-                    - name: mise
-                      packages: mise
-                      reclaim: true
-                    - name: zellij
-                      packages: zellij
-                      reclaim: true
-                    - name: lldb
-                      packages: lldb
-                      reclaim: true
-                    - name: gdal
-                      packages: gdal
-                      reclaim: true
-                    - name: wireshark-cli
-                      packages: wireshark-cli
-                      reclaim: false
-                    - name: mpv
-                      packages: mpv
-                      reclaim: false
-                    - name: fontforge
-                      packages: fontforge
-                      reclaim: false
-                    - name: harfbuzz
-                      packages: harfbuzz
-                      reclaim: false
-                    - name: mupdf
-                      packages: mupdf
-                      reclaim: false
-                    - name: assimp
-                      packages: assimp
-                      reclaim: false
-                    - name: manim
-                      packages: manim
-                      reclaim: true
-                    - name: fontheight-cli
-                      packages: fontheight-cli
-                      reclaim: true
-                    - name: zellij-statusbar
-                      packages: zellij-statusbar
-                      reclaim: true
-                    - name: light-tools
-                      packages: exiftool fonttools jdupes svgo zsh-you-should-use
-                      reclaim: false
+                include: ${{ fromJSON(needs.checks.outputs.wave3) }}
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v5
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ inputs.ref }}
                   persist-credentials: false
 
-            - name: Reclaim runner disk space
-              if: ${{ matrix.reclaim }}
-              run: |
-                  sudo rm -rf /Applications/Xcode*.app /Users/runner/Library/Android /usr/local/share/dotnet || true
-                  df -h /
-
-            - name: Install Nix
-              uses: NixOS/nix-installer-action@v1
-              with:
-                  extra-conf: |
-                      extra-experimental-features = nix-command flakes pipe-operators
-                      cores = 2
-                      max-jobs = 1
-                      fallback = true
-                      narinfo-cache-negative-ttl = 60
-
-            - name: Configure niks3 cache
-              id: niks3
-              uses: Mic92/niks3-action@v1
-              with:
-                  server-url: ${{ env.NIKS3_URL }}
-
             - name: Build and push packages
-              env:
-                  PACKAGES: ${{ matrix.packages }}
-                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
-              run: |
-                  set -euo pipefail
-                  for pkg in $PACKAGES; do
-                    out_path="$(nix eval --raw ".#packages.aarch64-darwin.${pkg}.outPath")"
-                    hash="${out_path#/nix/store/}"
-                    hash="${hash%%-*}"
-                    token="$($AUTH_TOKEN_SCRIPT | jq -r .token)"
-                    if curl -fsI -H "Authorization: Bearer ${token}" "${NIKS3_URL}/${hash}.narinfo" >/dev/null; then
-                      echo "Cache hit: ${pkg} (${out_path})"
-                      continue
-                    fi
-                    umask 077
-                    printf 'machine nix-cache.parametric-arsenal.cloud\nlogin oidc\npassword %s\n' "$token" >"${RUNNER_TEMP}/netrc"
-                    echo "Building ${pkg} (${out_path})..."
-                    nix build ".#packages.aarch64-darwin.${pkg}" --no-link --option netrc-file "${RUNNER_TEMP}/netrc"
-                  done
+              uses: $/.github/actions/build-packages
+              with:
+                  packages: ${{ matrix.packages }}
+                  reclaim: ${{ matrix.reclaim }}
+                  server-url: ${{ env.NIKS3_URL }}

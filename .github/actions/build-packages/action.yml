@@ -1,0 +1,145 @@
+name: Build and Push Nix Packages
+description: Install Nix, configure niks3 OIDC with skip-push, perform cache-miss-gated Xcode reclaim on heavy builds, build packages, and push final outputs to niks3.
+
+inputs:
+    packages:
+        description: Space-separated list of packages.aarch64-darwin attribute names to build and push
+        required: true
+    reclaim:
+        description: Whether to delete up to 2 inactive Xcode bundles in parallel on cache miss
+        required: false
+        default: "false"
+    server-url:
+        description: niks3 binary cache server URL
+        required: true
+
+runs:
+    using: composite
+    steps:
+        - name: Install Nix
+          uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
+          with:
+              extra-conf: |
+                  extra-experimental-features = nix-command flakes pipe-operators
+                  cores = 0
+                  max-jobs = 1
+                  fallback = true
+                  narinfo-cache-negative-ttl = 60
+                  min-free = 2147483648
+                  max-free = 6442450944
+
+        - name: Configure niks3 cache
+          id: niks3
+          uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
+          with:
+              server-url: ${{ inputs.server-url }}
+              skip-push: true
+
+        - name: Build and push packages
+          shell: bash
+          env:
+              PACKAGES: ${{ inputs.packages }}
+              RECLAIM: ${{ inputs.reclaim }}
+              NIKS3_URL: ${{ inputs.server-url }}
+              NIKS3_BIN: ${{ steps.niks3.outputs.binary-dir }}
+              AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
+          run: |
+              set -euo pipefail
+
+              # Split space-separated package list (Bash 3.2 compatible)
+              read -r -a requested <<<"$PACKAGES"
+              if ((${#requested[@]} == 0)); then
+                echo "No packages requested; nothing to build."
+                exit 0
+              fi
+
+              # Evaluate store paths against cache.nixos.org only to avoid pre-netrc 401 warnings
+              out_paths="$(nix eval --json .#packages.aarch64-darwin \
+                --apply 'builtins.mapAttrs (_: p: p.outPath)' \
+                --option substituters https://cache.nixos.org)"
+
+              keys=()
+              for pkg in "${requested[@]}"; do
+                out_path="$(jq -er --arg p "$pkg" '.[$p]' <<<"$out_paths")"
+                hash="${out_path#/nix/store/}"
+                hash="${hash%%-*}"
+                keys+=("${hash}.narinfo")
+              done
+
+              # Batch check closures via POST /api/closures/exists (atomically refreshes updated_at on hits)
+              keys_json="$(printf '%s\n' "${keys[@]}" | jq -Rn '{keys: [inputs]}')"
+              token="$("$AUTH_TOKEN_SCRIPT" | jq -r .token)"
+              exists_json="$(curl -fsS -X POST \
+                -H "Authorization: Bearer ${token}" \
+                -H "Content-Type: application/json" \
+                -d "$keys_json" \
+                "${NIKS3_URL}/api/closures/exists")"
+
+              to_build=()
+              to_build_paths=()
+              for i in "${!requested[@]}"; do
+                pkg="${requested[$i]}"
+                key="${keys[$i]}"
+                out_path="$(jq -er --arg p "$pkg" '.[$p]' <<<"$out_paths")"
+                if jq -e --arg k "$key" '.exists | index($k) != null' <<<"$exists_json" >/dev/null; then
+                  echo "Cache hit (touched): ${pkg} (${out_path})"
+                else
+                  to_build+=("$pkg")
+                  to_build_paths+=("$out_path")
+                fi
+              done
+
+              if ((${#to_build[@]} == 0)); then
+                echo "All requested packages are already cached."
+                exit 0
+              fi
+
+              # Cache-miss-gated targeted Xcode reclaim (2 inactive bundles in parallel on heavy builds only)
+              if [[ $RECLAIM == "true" ]]; then
+                active_xcode="$(xcode-select -p 2>/dev/null || true)"
+                active_xcode="${active_xcode%/Contents/Developer}"
+                old_xcodes=()
+                for app in /Applications/Xcode*.app; do
+                  [[ -d $app && $app != "$active_xcode" ]] || continue
+                  old_xcodes+=("$app")
+                done
+                if ((${#old_xcodes[@]} > 0)); then
+                  printf 'Reclaiming disk from inactive Xcode bundles: %s\n' "${old_xcodes[*]:0:2}"
+                  pids=()
+                  for app in "${old_xcodes[@]:0:2}"; do
+                    sudo rm -rf "$app" &
+                    pids+=("$!")
+                  done
+                  for pid in "${pids[@]}"; do
+                    wait "$pid" || true
+                  done
+                fi
+                df -h /
+              fi
+
+              netrc="${RUNNER_TEMP}/nix-cache-netrc"
+              trap 'rm -f "$netrc"' EXIT
+              cache_host="${NIKS3_URL#https://}"
+              cache_host="${cache_host%%/*}"
+
+              for i in "${!to_build[@]}"; do
+                pkg="${to_build[$i]}"
+                out_path="${to_build_paths[$i]}"
+
+                # Refresh short-lived OIDC token before each build so upstream niks3 deps substitute cleanly
+                token="$("$AUTH_TOKEN_SCRIPT" | jq -r .token)"
+                (
+                  umask 077
+                  printf 'machine %s\nlogin oidc\npassword %s\n' "$cache_host" "$token" >"$netrc"
+                )
+
+                echo "Building ${pkg} (${out_path})..."
+                nix build ".#packages.aarch64-darwin.${pkg}" --no-link --option netrc-file "$netrc"
+
+                echo "Pushing final runtime closure for ${pkg} (${out_path})..."
+                "${NIKS3_BIN}/niks3" push \
+                  --server-url "$NIKS3_URL" \
+                  --auth-token-script "$AUTH_TOKEN_SCRIPT" \
+                  --retry-timeout 2m \
+                  "$out_path"
+              done

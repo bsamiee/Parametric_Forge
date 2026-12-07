@@ -1,0 +1,109 @@
+name: Update Pins
+
+on:
+    schedule:
+        - cron: "0 5 * * 1"
+    workflow_dispatch:
+        inputs:
+            flake:
+                description: "Also update flake.lock inputs"
+                required: false
+                type: boolean
+                default: true
+
+concurrency:
+    group: ${{ github.workflow }}
+    cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+    update:
+        name: Update Flake and Package Pins
+        runs-on: macos-26
+        timeout-minutes: 45
+        permissions:
+            contents: write
+            pull-requests: write
+        outputs:
+            changed: ${{ steps.publish.outputs.changed }}
+        steps:
+            - name: Checkout main
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: main
+                  persist-credentials: false
+
+            - name: Install Nix
+              uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
+              with:
+                  extra-conf: |
+                      extra-experimental-features = nix-command flakes pipe-operators
+                      cores = 0
+                      max-jobs = 1
+                      fallback = true
+
+            - name: Run update-pins
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GITHUB_TOKEN: ${{ github.token }}
+                  UPDATE_FLAKE: ${{ inputs.flake == null || inputs.flake }}
+              run: |
+                  set -euo pipefail
+                  if [[ $UPDATE_FLAKE == "true" ]]; then
+                    nix run .#update-pins -- --flake
+                  else
+                    nix run .#update-pins
+                  fi
+                  nix fmt
+
+            - name: Push update/pins branch and open PR
+              id: publish
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+
+                  if [[ -z "$(git status --porcelain)" ]]; then
+                    echo "No pin changes detected."
+                    echo "changed=false" >>"$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git checkout -B update/pins
+                  git add -A
+                  git commit -m "chore(pins): weekly flake and package pin update"
+
+                  auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+                  git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" \
+                    push --force origin update/pins
+
+                  summary="$(git show --stat --format='' HEAD)"
+                  fence='~~~'
+                  body="$(printf 'Automated weekly update of flake.lock, packages/, and overlays/generated.json.\n\n%stext\n%s\n%s\n' "$fence" "$summary" "$fence")"
+
+                  existing_pr="$(gh pr list --head update/pins --base main --state open --json number --jq '.[0].number // empty')"
+                  if [[ -n $existing_pr ]]; then
+                    gh pr edit "$existing_pr" --body "$body"
+                  else
+                    gh pr create \
+                      --base main \
+                      --head update/pins \
+                      --title "chore(pins): weekly flake and package pin update" \
+                      --body "$body"
+                  fi
+
+                  echo "changed=true" >>"$GITHUB_OUTPUT"
+
+    warm-cache:
+        name: Pre-warm niks3 Cache
+        needs: [update]
+        if: ${{ needs.update.outputs.changed == 'true' }}
+        permissions:
+            contents: read
+            id-token: write
+        uses: $/.github/workflows/build-cache.yml
+        with:
+            ref: update/pins
