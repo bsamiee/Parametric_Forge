@@ -20,7 +20,7 @@ in
       engineBins = {
         UnrealPak = "Binaries/Mac/UnrealPak";
         UnrealEditor-Cmd = "Binaries/Mac/UnrealEditor-Cmd";
-        "UnrealEditor-Mac-DebugGame-Cmd" = "Binaries/Mac/UnrealEditor-Mac-DebugGame-Cmd";
+        UnrealEditor-Mac-DebugGame-Cmd = "Binaries/Mac/UnrealEditor-Mac-DebugGame-Cmd";
         UnrealAtoS = "Binaries/Mac/UnrealAtoS";
         UnrealInsights = "Binaries/Mac/UnrealInsights.app/Contents/MacOS/UnrealInsights";
         UnrealTraceServer = "Binaries/Mac/UnrealTraceServer";
