@@ -13,12 +13,16 @@ use zellij_tile::{
     },
 };
 
+// --- [DATA] ----------------------------------------------------------------------------
+
 const DATA: &str = include_str!(env!("STATUSBAR_DATA"));
 
 #[derive(Debug, Default)]
 struct Shell(Option<Bar>);
 
 register_shared_plugin!(Shell);
+
+// --- [EFFECTS] -------------------------------------------------------------------------
 
 fn execute(bar: &Bar, effects: Vec<Effect>) {
     for effect in effects {
@@ -42,6 +46,8 @@ fn execute(bar: &Bar, effects: Vec<Effect>) {
         }
     }
 }
+
+// --- [PLUGIN] --------------------------------------------------------------------------
 
 impl ZellijSharedPlugin for Shell {
     fn load(&mut self, _configuration: BTreeMap<String, String>) {

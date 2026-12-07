@@ -36,6 +36,7 @@ let
     }
   ];
 in
+# --- [PACKAGE] --------------------------------------------------------------------------
 mkPackageOverride
   (pkgs.zellij-unwrapped.override {
     withTerminal = false;
