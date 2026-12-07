@@ -176,9 +176,10 @@ let
     system: packages:
     let
       inherit (ciRunners.${system}) runner maxBins;
-      isDarwin = lib.hasSuffix "-darwin" system;
+      platform = lib.systems.elaborate system;
+      inherit (platform) isDarwin;
       candidates = lib.filterAttrs (
-        _: p: (p.meta.hydraPlatforms or null) != [ ] && isAvailable (lib.systems.elaborate system) p
+        _: p: (p.meta.hydraPlatforms or null) != [ ] && isAvailable platform p
       ) packages;
       isBuildable = n: candidates ? ${n} && lib.all isBuildable (localPkgDeps packages n);
       available = lib.filterAttrs (n: _: isBuildable n) candidates;
@@ -197,11 +198,7 @@ let
         names
         |> lib.groupBy (n: componentOf n |> lib.sort lib.lessThan |> lib.head)
         |> lib.mapAttrsToList (
-          root: _:
-          let
-            members = componentOf root;
-          in
-          {
+          _: members: {
             topo = (lib.toposort (a: b: lib.elem a (depsOf b)) members).result;
             weight = lib.foldl' (sum: m: sum + weightOf m) 0 members;
           }
