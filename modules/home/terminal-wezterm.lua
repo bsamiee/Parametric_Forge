@@ -6,6 +6,10 @@ local act = wezterm.action
 local M = {}
 
 function M.setup(config, data)
+    local function workspace_cwd(name)
+        return data.workspace_cwds[name] or wezterm.home_dir
+    end
+
     local function session_args(name)
         local launch = [[unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*'; cd -- "$1" && shift && exec "$@"]]
         return {
@@ -13,7 +17,7 @@ function M.setup(config, data)
             "-lc",
             launch,
             "zsh",
-            data.workspace_cwds[name] or wezterm.home_dir,
+            workspace_cwd(name),
             data.paths.zellij_attach,
             name,
         }
@@ -32,11 +36,15 @@ function M.setup(config, data)
             return false
         end
         local ok, mux_window = pcall(wezterm.mux.get_window, window_id)
-        if not ok then
+        if not ok or not mux_window then
+            return false
+        end
+        local gui = mux_window:gui_window()
+        if not gui then
             return false
         end
         mux_window:set_workspace(wezterm.mux.get_active_workspace())
-        mux_window:gui_window():focus()
+        gui:focus()
         return true
     end
 
@@ -57,10 +65,12 @@ function M.setup(config, data)
             return
         end
         local gui = window:gui_window()
-        gui:set_config_overrides({
-            window_background_opacity = float.opacity,
-        })
-        gui:perform_action(act.SetWindowLevel(float.level), pane)
+        if gui then
+            gui:set_config_overrides({
+                window_background_opacity = float.opacity,
+            })
+            gui:perform_action(act.SetWindowLevel(float.level), pane)
+        end
         local registry = wezterm.GLOBAL.deck_floats or {}
         registry[float_key(cmd)] = window:window_id()
         wezterm.GLOBAL.deck_floats = registry
@@ -132,7 +142,7 @@ function M.setup(config, data)
     end
 
     local function switch_workspace(window, pane, name)
-        local spawn = { args = session_args(name), cwd = wezterm.home_dir }
+        local spawn = { args = session_args(name), cwd = workspace_cwd(name) }
         window:perform_action(act.SwitchToWorkspace({ name = name, spawn = spawn }), pane)
     end
 
@@ -163,6 +173,8 @@ function M.setup(config, data)
     -- --- [ATTENTION_POLLER] ------------------------------------------------------------
 
     local logged = {}
+    local backoff = {}
+    local last_workspace_count = nil
 
     local function report(message)
         if not logged[message] then
@@ -232,16 +244,29 @@ function M.setup(config, data)
         if not lead or lead:window_id() ~= window:window_id() then
             return
         end
+        local workspaces = wezterm.mux.get_workspace_names()
+        if last_workspace_count ~= #workspaces then
+            backoff = {}
+            last_workspace_count = #workspaces
+        end
         local pinged = wezterm.GLOBAL.attention_pinged or {}
         local landing = wezterm.GLOBAL.attention_landing or {}
         local kept, landed = {}, {}
-        for _, session in ipairs(wezterm.mux.get_workspace_names()) do
-            local found, err = asks(session)
-            if found then
-                kept[session], landed[session] = sweep(window, session, found, pinged[session] or {}, landing[session])
-            else
-                report(err)
+        for _, session in ipairs(workspaces) do
+            local skip = backoff[session] or 0
+            if skip > 0 then
+                backoff[session] = skip > 1 and (skip - 1) or nil
                 kept[session], landed[session] = pinged[session], landing[session]
+            else
+                local found, err = asks(session)
+                if found then
+                    backoff[session] = nil
+                    kept[session], landed[session] = sweep(window, session, found, pinged[session] or {}, landing[session])
+                else
+                    report(err)
+                    backoff[session] = 15
+                    kept[session], landed[session] = pinged[session], landing[session]
+                end
             end
         end
         wezterm.GLOBAL.attention_pinged = kept
@@ -256,7 +281,10 @@ function M.setup(config, data)
     local handlers = {
         ["gui-startup"] = function(cmd)
             local _, _, window = wezterm.mux.spawn_window(cmd or {})
-            window:gui_window():maximize()
+            local gui = window and window:gui_window()
+            if gui then
+                gui:maximize()
+            end
         end,
 
         ["format-window-title"] = function(tab, _, tabs)
@@ -282,6 +310,7 @@ function M.setup(config, data)
         end,
 
         ["window-focus-changed"] = function(window)
+            backoff = {}
             local session = window:active_workspace()
             local landing = wezterm.GLOBAL.attention_landing or {}
             local id = landing[session]
@@ -293,7 +322,7 @@ function M.setup(config, data)
 
         ["deck.spawn-window"] = function(window)
             local ws = window:active_workspace()
-            wezterm.mux.spawn_window({ workspace = ws, cwd = wezterm.home_dir, args = session_args(ws) })
+            wezterm.mux.spawn_window({ workspace = ws, cwd = workspace_cwd(ws), args = session_args(ws) })
         end,
 
         ["deck.workspace-switch"] = function(window, pane)

@@ -49,6 +49,39 @@ let
     bindH keys [ action normal ] h;
   hintRow = k: l: rank: { hint = { inherit k l rank; }; };
   mkExit = key: bind [ "${pH} ${key}" ] [ normal ];
+  dirs = {
+    h = "Left";
+    j = "Down";
+    k = "Up";
+    l = "Right";
+  };
+  mkDirBinds =
+    {
+      upper ? false,
+      back ? false,
+      prefix ? "",
+    }:
+    act: l: rank:
+    lib.imap0 (
+      i: k:
+      bind (
+        if upper then
+          [ (lib.toUpper k) ]
+        else
+          [
+            k
+            dirs.${k}
+          ]
+      ) ([ { ${act} = "${prefix}${dirs.${k}}"; } ] ++ lib.optional back normal)
+      // lib.optionalAttrs (i == 0) {
+        hint = hintOf [
+          (if upper then "HJKL" else "hjkl")
+          l
+          rank
+        ];
+      }
+    ) (builtins.attrNames dirs);
+  dirBinds = mkDirBinds { };
   launchRow =
     key: plugin: l: rank:
     bindNH [ key ]
@@ -130,10 +163,9 @@ let
       chip = "PANE";
       rows = [
         (mkExit modes.pane.key)
-        (bindH [ "h" "Left" ] [ { MoveFocus = "Left"; } ] [ "hjkl" "focus" 10 ])
-        (bind [ "l" "Right" ] [ { MoveFocus = "Right"; } ])
-        (bind [ "j" "Down" ] [ { MoveFocus = "Down"; } ])
-        (bind [ "k" "Up" ] [ { MoveFocus = "Up"; } ])
+      ]
+      ++ dirBinds "MoveFocus" "focus" 10
+      ++ [
         (bind [ "b" ] [ { BreakPane = { }; } ])
         (bind [ "]" ] [ { BreakPaneRight = { }; } ])
         (bind [ "[" ] [ { BreakPaneLeft = { }; } ])
@@ -209,24 +241,20 @@ let
         (mkExit modes.move.key)
         (bindH [ "m" "Tab" ] [ { MovePane = { }; } ] [ "next" 20 ])
         (bindH [ "p" ] [ { MovePaneBackwards = { }; } ] [ "prev" 30 ])
-        (bindH [ "h" "Left" ] [ { MovePane = "Left"; } ] [ "hjkl" "move" 10 ])
-        (bind [ "j" "Down" ] [ { MovePane = "Down"; } ])
-        (bind [ "k" "Up" ] [ { MovePane = "Up"; } ])
-        (bind [ "l" "Right" ] [ { MovePane = "Right"; } ])
-      ];
+      ]
+      ++ dirBinds "MovePane" "move" 10;
     };
     resize = {
       chip = "RESIZE";
       rows = [
         (mkExit modes.resize.key)
-        (bindH [ "h" "Left" ] [ { Resize = "Increase Left"; } ] [ "hjkl" "grow" 10 ])
-        (bind [ "j" "Down" ] [ { Resize = "Increase Down"; } ])
-        (bind [ "k" "Up" ] [ { Resize = "Increase Up"; } ])
-        (bind [ "l" "Right" ] [ { Resize = "Increase Right"; } ])
-        (bindH [ "H" ] [ { Resize = "Decrease Left"; } ] [ "HJKL" "shrink" 20 ])
-        (bind [ "J" ] [ { Resize = "Decrease Down"; } ])
-        (bind [ "K" ] [ { Resize = "Decrease Up"; } ])
-        (bind [ "L" ] [ { Resize = "Decrease Right"; } ])
+      ]
+      ++ mkDirBinds { prefix = "Increase "; } "Resize" "grow" 10
+      ++ mkDirBinds {
+        upper = true;
+        prefix = "Decrease ";
+      } "Resize" "shrink" 20
+      ++ [
         (bindH [ "=" "+" ] [ { Resize = "Increase"; } ] [ "= -" "all" 30 ])
         (bind [ "-" ] [ { Resize = "Decrease"; } ])
       ];
@@ -362,18 +390,9 @@ let
           "tab ±"
           40
         ])
-        (bindN [ "Left" ] { MoveFocus = "Left"; })
-        (bindN [ "Right" ] { MoveFocus = "Right"; })
-        (bindN [ "Down" ] { MoveFocus = "Down"; })
-        (bindN [ "Up" ] { MoveFocus = "Up"; })
-        (bindNH [ "h" ] { MoveFocus = "Left"; } [
-          "hjkl"
-          "focus"
-          50
-        ])
-        (bindN [ "l" ] { MoveFocus = "Right"; })
-        (bindN [ "j" ] { MoveFocus = "Down"; })
-        (bindN [ "k" ] { MoveFocus = "Up"; })
+      ]
+      ++ mkDirBinds { back = true; } "MoveFocus" "focus" 50
+      ++ [
         (bind [ "o" ] [ { FocusNextPane = { }; } ])
         (bindH [ "d" ] [ { Detach = { }; } ] [ "detach" 60 ])
         (bindN [ "x" ] { CloseFocus = { }; })
@@ -533,8 +552,9 @@ in
 
   settings = {
     theme = theme.name;
-    default_shell = host.user.shell;
-    post_command_discovery_hook = "set -- $RESURRECT_COMMAND; case $1:$2:$# in claude:attach:3|claude:--resume:3) echo zellij-claude $2 $3 ;; *) echo ${host.user.shell} ;; esac";
+    explicit_theme_hue = "dark";
+    default_shell = host.shell;
+    post_command_discovery_hook = "set -- $RESURRECT_COMMAND; case $1:$2:$# in claude:attach:3|claude:--resume:3) echo zellij-claude $2 $3 ;; *) echo ${host.shell} ;; esac";
     show_startup_tips = false;
     show_release_notes = false;
     show_setup_screen = false;
@@ -543,6 +563,7 @@ in
     visual_bell = false;
     mouse_hover_tips = false;
     pane_frame_style = "full";
+    ui.pane_frames.hide_session_name = true;
     stacked_pane_list = false;
     serialize_pane_viewport = true;
     scrollback_lines_to_serialize = 1000;
