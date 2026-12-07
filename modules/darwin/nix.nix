@@ -20,59 +20,20 @@ in
       nixStoreMount = pkgs.writeText "nix-store-mount" ''
         #!/bin/sh
         set -eu
-        uuid='${host.nixStoreUuid}'
-        log() {
-          printf '%s [nix-store-mount] %s\n' "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"
-        }
-
+        [ ! -d /nix/store ] || exit 0
+        uuid=${lib.escapeShellArg host.nixStoreUuid}
         if [ ! -d /nix ]; then
-          if ! /usr/bin/grep -qE '^nix([[:space:]]|$)' /etc/synthetic.conf 2>/dev/null; then
-            log "restoring nix entry in /etc/synthetic.conf"
-            printf 'nix\n' >>/etc/synthetic.conf
-            /bin/chmod 0644 /etc/synthetic.conf
-            /usr/sbin/chown root:wheel /etc/synthetic.conf
-          fi
+          /usr/bin/grep -qE '^nix([[:space:]]|$)' /etc/synthetic.conf 2>/dev/null || printf 'nix\n' >>/etc/synthetic.conf
           /System/Library/Filesystems/apfs.fs/Contents/Resources/apfs.util -t || true
         fi
-
-        fstab_line="UUID=''${uuid} /nix apfs rw,noatime,noauto,nobrowse,nosuid,nodev,owners # Nix Store"
-        if ! /usr/bin/grep -qxF "$fstab_line" /etc/fstab 2>/dev/null; then
-          log "updating /etc/fstab"
-          tmp_fstab="/etc/fstab.nix-store-mount.$$"
-          if [ -f /etc/fstab ]; then
-            /usr/bin/grep -viE "^UUID=''${uuid}[[:space:]]" /etc/fstab >"$tmp_fstab" || true
-          else
-            : >"$tmp_fstab"
-          fi
-          printf '%s\n' "$fstab_line" >>"$tmp_fstab"
-          /bin/chmod 0644 "$tmp_fstab"
-          /usr/sbin/chown root:wheel "$tmp_fstab"
-          /bin/mv -f "$tmp_fstab" /etc/fstab
+        if /sbin/mount | /usr/bin/grep -qF ' on /Volumes/Nix Store '; then
+          /usr/sbin/diskutil unmount force '/Volumes/Nix Store'
         fi
-
-        i=0
-        while [ ! -d /nix/store ] && [ "$i" -lt 30 ]; do
-          if [ -d '/Volumes/Nix Store' ] && /sbin/mount | /usr/bin/grep -q ' on /Volumes/Nix Store '; then
-            log "unmounting mis-mounted /Volumes/Nix Store"
-            /usr/sbin/diskutil unmount force '/Volumes/Nix Store' || true
-          fi
-          if /usr/sbin/diskutil info "$uuid" 2>/dev/null | /usr/bin/grep -q 'Locked:.*Yes'; then
-            pw=$(/usr/bin/security find-generic-password -s 'Nix Store' -a 'Nix Store' -w /Library/Keychains/System.keychain 2>/dev/null || true)
-            if [ -n "$pw" ]; then
-              log "unlocking APFS volume $uuid"
-              printf '%s\n' "$pw" | /usr/sbin/diskutil apfs unlockVolume "$uuid" -nomount -stdinpassphrase || true
-            else
-              log "keychain passphrase unavailable for $uuid"
-            fi
-          fi
-          /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,nodev,owners -mountPoint /nix "$uuid" || true
-          if [ -d /nix/store ]; then
-            log "mounted /nix/store"
-            exit 0
-          fi
-          i=$((i + 1))
-          /bin/sleep 1
-        done
+        if /usr/sbin/diskutil info "$uuid" | /usr/bin/grep -q 'Locked:.*Yes'; then
+          /usr/bin/security find-generic-password -s 'Nix Store' -a 'Nix Store' -w /Library/Keychains/System.keychain \
+            | /usr/sbin/diskutil apfs unlockVolume "$uuid" -nomount -stdinpassphrase
+        fi
+        /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,nodev,owners -mountPoint /nix "$uuid"
         [ -d /nix/store ]
       '';
       angrrConfigRaw = (pkgs.formats.toml { }).generate "angrr-raw.toml" angrrPolicy;
@@ -301,10 +262,7 @@ in
         launchd.daemons = {
           darwin-store = lib.mkIf hasNixStore {
             serviceConfig = {
-              Label = "org.nixos.darwin-store";
-              RunAtLoad = true;
               KeepAlive.SuccessfulExit = false;
-              ThrottleInterval = 10;
               ProgramArguments = [ "/usr/local/libexec/nix-store-mount" ];
               StandardOutPath = "/var/log/nix-store-mount.log";
               StandardErrorPath = "/var/log/nix-store-mount.log";
