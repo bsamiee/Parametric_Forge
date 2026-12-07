@@ -98,9 +98,12 @@
           };
         };
 
+        # --- [COPY_APPS] ----------------------------------------------------------------
         # The App Management probe resets every app's SystemPolicyAppBundles grant when one touch fails.
         targets.darwin.copyApps.enableChecks = false;
 
+        # --- [PACKAGES] -----------------------------------------------------------------
+        # `redeploy upgrade` runs brew bundle outside activation, where Homebrew would install its own mas.
         home.packages = [
           bundledCli
           pkgs.mas
