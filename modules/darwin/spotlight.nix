@@ -15,6 +15,7 @@ in
       inherit (config.local) host user;
       inherit (host) homeDir devRoot;
       volume = "/System/Volumes/Data";
+      stateFile = "/var/db/spotlight-exclusions/state.json";
       appSupport = "${homeDir}/Library/Application Support";
       exclusions =
         map (path: "${homeDir}/${path}") [
@@ -112,24 +113,14 @@ in
         ];
         text = ''
           shopt -s nullglob
-          stateDirectory=/var/db/spotlight-exclusions
-          mkdir -p "$stateDirectory"
-          state="$stateDirectory/state.json"
-          work=''${ mktemp -d "$stateDirectory/spotlight.XXXXXX"; }
-          finish() {
-            local exitCode=$?
-            (( exitCode != 0 )) || mv "$work/committed" "$state" || exitCode=$?
-            rm -rf "$work"
-            exit "$exitCode"
-          }
-          trap finish EXIT
-
+          desired=''${ mktemp; }
+          trap 'rm -f "$desired"' EXIT
           {
             for directory in ${lib.escapeShellArgs exclusions}; do
               [[ ! -d $directory ]] || printf '%s\0' "$directory"
             done
             for directory in ${lib.escapeShellArg homeDir}/.*/ ${lib.escapeShellArg devRoot}/*/{.*,node_modules}/; do
-              [[ -L ''${directory%/} ]] || printf '%s\0' "$directory"
+              [[ -L ''${directory%/} ]] || printf '%s\0' "''${directory%/}"
             done
             devDirs=(${lib.escapeShellArg devRoot}/*/)
             for repository in "''${devDirs[@]%/}"; do
@@ -142,9 +133,9 @@ in
                 "''${devDirs[@]}" \
                 | /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos}
             fi
-          } >"$work/desired"
-          /usr/bin/mdutil -P ${volume} >"$work/volume.plist"
-          /usr/bin/osascript -l JavaScript ${./spotlight.js} "$work/desired" "$state" "$work/committed" "$work/volume.plist" ${volume}
+          } >"$desired"
+          mkdir -p ${dirOf stateFile}
+          /usr/bin/osascript -l JavaScript ${./spotlight.js} "$desired" ${volume} ${stateFile}
         '';
       };
     in
