@@ -66,85 +66,70 @@ in
         ...
       }:
       let
-        inherit (osConfig.local) env;
         inherit (config.local) secrets;
         home = config.home.homeDirectory;
 
         # --- [GUI_ENV] ------------------------------------------------------------------
         expandUser = builtins.replaceStrings [ "$USER" ] [ config.home.username ];
-        formatOsEnv =
-          v: expandUser (if builtins.isList v then lib.concatStringsSep ":" (map toString v) else toString v);
-        osEnv = lib.mapAttrs (_: formatOsEnv) osConfig.environment.variables;
-        hmGuiVars = [
-          "RIPGREP_CONFIG_PATH"
-          "EZA_CONFIG_DIR"
-          "COMMA_PICKER"
-          "JQ_COLORS"
-          "AWS_CONFIG_FILE"
-          "AWS_SHARED_CREDENTIALS_FILE"
-        ];
-        hmGuiEnv =
-          hmGuiVars
-          |> lib.filter (name: config.home.sessionVariables ? ${name})
-          |> lib.flip lib.genAttrs (name: toString config.home.sessionVariables.${name});
-        nixProfiles =
-          osConfig.environment.profiles
-          |> lib.reverseList
-          |> map expandUser
-          |> lib.concatStringsSep " ";
-        guiEnvRows =
+        osEnv = lib.mapAttrs (_: expandUser) osConfig.environment.variables;
+        rows =
           osEnv
-          // hmGuiEnv
+          // lib.getAttrs [
+            "RIPGREP_CONFIG_PATH"
+            "COMMA_PICKER"
+            "JQ_COLORS"
+            "AWS_CONFIG_FILE"
+            "AWS_SHARED_CREDENTIALS_FILE"
+          ] config.home.sessionVariables
           // {
-            PATH = lib.concatStringsSep ":" env.pathEntries;
+            PATH = lib.concatStringsSep ":" osConfig.local.env.pathEntries;
             SSH_AUTH_SOCK = config.local.host.sshAgentSocket;
-          }
-          // lib.optionalAttrs (nixProfiles != "") { NIX_PROFILES = nixProfiles; };
+            NIX_PROFILES =
+              osConfig.environment.profiles
+              |> lib.reverseList
+              |> map expandUser
+              |> lib.concatStringsSep " ";
+          };
+        rowNames = pkgs.writeText "gui-env-names" (
+          lib.concatLines (lib.attrNames rows ++ secrets.cacheNames)
+        );
         guiEnv = pkgs.writeShellApplication {
           name = "gui-env";
           excludeShellChecks = [ "SC1091" ];
           text = ''
             shopt -s nullglob
             ledger=${lib.escapeShellArg "${config.xdg.stateHome}/gui-setenv/gui-env"}
+            pairs=(${
+              rows
+              |> lib.filterAttrs (_: value: value != "")
+              |> lib.concatMapAttrsStringSep " " (
+                name: value: "${lib.escapeShellArg name} ${lib.escapeShellArg value}"
+              )
+            })
+            cleared=(${
+              rows
+              |> lib.filterAttrs (_: value: value == "")
+              |> lib.attrNames
+              |> lib.escapeShellArgs
+            })
+
             unset ${lib.escapeShellArgs secrets.cacheNames}
             [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || . ${lib.escapeShellArg secrets.sessionCache}
-
-            declare -A desired=(${
-              guiEnvRows
-              |> lib.mapAttrsToList (name: value: "[${lib.escapeShellArg name}]=${lib.escapeShellArg value}")
-              |> lib.concatStringsSep " "
-            })
             for k in ${lib.escapeShellArgs secrets.cacheNames}; do
-              desired["$k"]="''${!k:-}"
+              if [[ -n ''${!k-} ]]; then pairs+=("$k" "''${!k}"); else cleared+=("$k"); fi
             done
+            mapfile -t -O "''${#cleared[@]}" cleared < <(/usr/bin/grep -vxF -f ${rowNames} "$ledger" 2>/dev/null)
 
-            pairs=()
-            cleared=()
-            for k in "''${!desired[@]}"; do
-              case "''${desired[$k]}" in
-                "") cleared+=("$k") ;;
-                *) pairs+=("$k" "''${desired[$k]}") ;;
-              esac
-            done
-            if [[ -f $ledger ]]; then
-              mapfile -t prev <"$ledger"
-              for k in "''${prev[@]}"; do
-                [[ -n $k ]] || continue
-                [[ -v desired[$k] ]] || cleared+=("$k")
-              done
-            fi
-            (( ''${#pairs[@]} == 0 )) || /bin/launchctl setenv "''${pairs[@]}"
+            /bin/launchctl setenv "''${pairs[@]}"
             (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
             /bin/mkdir -p "''${ledger%/*}"
-            printf '%s\n' "''${!desired[@]}" >"$ledger"
+            /bin/cp -f ${rowNames} "$ledger"
 
             for plist in ${lib.escapeShellArg "${home}/Library/LaunchAgents"}/*.plist; do
               label=''${ /usr/bin/plutil -extract Label raw "$plist"; } || continue
-              [[ $label != "''${XPC_SERVICE_NAME:-}" ]] || continue
-              job=''${ /bin/launchctl print "gui/$UID/$label" 2>/dev/null; } || continue
-              [[ $job =~ $'\n'[[:space:]]*pid\ =\ ([0-9]+) ]] || continue
+              [[ $label != "''${XPC_SERVICE_NAME-}" && ''${ /bin/launchctl print "gui/$UID/$label" 2>/dev/null; } =~ $'\n'[[:space:]]*pid\ =\ ([0-9]+) ]] || continue
               process=''${ /bin/ps -E -ww -o command= -p "''${BASH_REMATCH[1]}"; } || continue
-              [[ $process == *"="* && $process != *" XDG_CONFIG_HOME="* ]] || continue
+              [[ $process == *=* && $process != *" XDG_CONFIG_HOME="* ]] || continue
               echo "restarting $label: it started before the GUI environment" >&2
               /bin/launchctl kickstart -k "gui/$UID/$label" || echo "gui-env: kickstart of $label failed" >&2
             done
