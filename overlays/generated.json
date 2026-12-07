@@ -1149,6 +1149,21 @@
         },
         "version": "1.0.0"
     },
+    "oxfmt": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "oxfmt",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-PM2Ez8U8V2m+2ca/a/hSdtHQR1Ctc22otFKywSyJgUI=",
+            "type": "url",
+            "url": "https://registry.npmjs.org/oxfmt/-/oxfmt-0.81.0.tgz"
+        },
+        "version": "0.81.0"
+    },
     "oxfmt-aarch64-darwin": {
         "cargoLock": null,
         "date": null,

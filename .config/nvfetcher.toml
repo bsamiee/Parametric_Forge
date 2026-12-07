@@ -138,6 +138,11 @@ src.cmd = '''gh api repos/oxc-project/oxc/releases --jq '[.[] | select(.tag_name
 src.prefix = "oxfmt_v"
 fetch.url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v$ver/oxfmt-aarch64-apple-darwin.tar.gz"
 
+[oxfmt]
+src.cmd = '''gh api repos/oxc-project/oxc/releases --jq '[.[] | select(.tag_name | startswith("oxfmt_v"))][0].tag_name' '''
+src.prefix = "oxfmt_v"
+fetch.url = "https://registry.npmjs.org/oxfmt/-/oxfmt-$ver.tgz"
+
 [zellij-forgot]
 src.github = "karimould/zellij-forgot"
 src.prerelease = true

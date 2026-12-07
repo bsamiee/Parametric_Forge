@@ -638,6 +638,11 @@ in
               commands = [ "mcp-remote" ];
               license = "MIT";
             };
+            oxfmt = {
+              pin = "oxfmt";
+              commands = [ "oxfmt" ];
+              license = "MIT";
+            };
           };
     };
     dotnet-tools = {
