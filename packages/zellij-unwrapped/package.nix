@@ -8,7 +8,9 @@
   stdenv,
 }:
 let
+
   # --- [UPSTREAM_PATCHES] ---------------------------------------------------------------
+
   upstreamPatches = [
     {
       rev = "2d26ee5c630eec3f958493da466c2122d8f75584";
@@ -36,7 +38,9 @@ let
     }
   ];
 in
+
 # --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride
   (pkgs.zellij-unwrapped.override {
     withTerminal = false;
