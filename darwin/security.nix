@@ -9,7 +9,7 @@ let
 in
 {
   system.activationScripts.postActivation.text = ''
-    /usr/sbin/DevToolsSecurity -status 2>/dev/null | /usr/bin/grep -q 'enabled' || /usr/sbin/DevToolsSecurity -enable >/dev/null
+    [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
     uxp='/Library/Application Support/Adobe/UXP/Developer/settings.json'
     [[ -f $uxp && $(<"$uxp") == '{"developer": true}' ]] || { /bin/mkdir -p "''${uxp%/*}" && printf '%s\n' '{"developer": true}' >"$uxp"; }
     ai='/Applications/Adobe Illustrator (Beta)/AIFeatures.cfg'
@@ -44,28 +44,32 @@ in
     false;
 
   # --- [SSH_CLIENT]
-  programs.ssh.knownHosts."github.com".publicKey =
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
-  environment.etc."ssh/ssh_config.d/000-client.conf".text = ''
-    Host ${lib.concatStringsSep " " host.tailnet.servers}
-      User root
+  programs.ssh = {
+    knownHosts."github.com".publicKey =
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+    extraConfig = ''
+      Host ${lib.concatStringsSep " " host.tailnet.servers}
+        User root
 
-    Host github.com
-      User git
-      IdentitiesOnly yes
-      IdentityFile ~/.config/ssh/id_ed25519.pub
-      BatchMode yes
+      Host github.com
+        User git
+        IdentitiesOnly yes
+        IdentityFile ~/.config/ssh/id_ed25519.pub
+        BatchMode yes
 
-    Host *
-      IdentityAgent "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
-      StrictHostKeyChecking accept-new
-      ConnectTimeout 10
-      ControlMaster auto
-      ControlPath ~/.ssh/sockets/%C
-      ControlPersist 10m
-      ServerAliveInterval 60
-      HashKnownHosts yes
-  '';
+      Match host * exec "test -z $SSH_TTY"
+        IdentityAgent "~/${config.local.env.sshAgentSocketRel}"
+
+      Host *
+        StrictHostKeyChecking accept-new
+        ConnectTimeout 10
+        ControlMaster auto
+        ControlPath ~/.ssh/sockets/%C
+        ControlPersist 10m
+        ServerAliveInterval 60
+        HashKnownHosts yes
+    '';
+  };
 
   # --- [REMOTE_LOGIN]
   services.openssh = {
@@ -77,9 +81,12 @@ in
   };
   users.users.${primaryUser}.openssh.authorizedKeys.keys = [ host.ssh.publicKey ];
 
-  # --- [SUDOERS_CONFIGURATION]
-  security.sudo.extraConfig = ''
-    Defaults always_set_home
-    ${primaryUser} ALL=(ALL) NOPASSWD: ALL
-  '';
+  # --- [SUDO_AND_PAM]
+  security = {
+    pam.services.sudo_local.enable = false;
+    sudo.extraConfig = ''
+      Defaults always_set_home
+      ${primaryUser} ALL=(ALL) NOPASSWD: ALL
+    '';
+  };
 }

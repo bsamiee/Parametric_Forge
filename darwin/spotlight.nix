@@ -64,6 +64,19 @@ let
     "research"
     "target"
   ];
+  ciGlob =
+    name:
+    name
+    |> lib.stringToCharacters
+    |> map (
+      ch:
+      let
+        lo = lib.toLower ch;
+        hi = lib.toUpper ch;
+      in
+      if lo != hi then "[${lo}${hi}]" else ch
+    )
+    |> lib.concatStrings;
 
   # --- [OPERATIONS] ----------------------------------------------------------------------
   reconcile = pkgs.writeText "spotlight-exclusions.js" ''
@@ -147,15 +160,12 @@ let
       for directory in ${lib.escapeShellArg homeDirectory}/.*/ ${lib.escapeShellArg "${homeDirectory}/Developer"}/*/{.*,node_modules}/; do
         [[ -L ''${directory%/} ]] || printf '%s\0' "$directory" >>"$work/desired"
       done
-      for directory in ${lib.escapeShellArg "${homeDirectory}/Developer"}/*/; do
+      devDirs=(${lib.escapeShellArg "${homeDirectory}/Developer"}/*/)
+      if (( ''${#devDirs[@]} )); then
         fd --hidden --no-ignore --prune --glob .git --type directory --type file --print0 \
-          ${
-            generatedDirectories
-            |> map (name: "--exclude ${lib.escapeShellArg name}")
-            |> lib.concatStringsSep " "
-          } \
-          "$directory" >>"$work/repositories"
-      done
+          ${lib.cli.toCommandLineShellGNU { } { exclude = map ciGlob generatedDirectories; }} \
+          "''${devDirs[@]}" >"$work/repositories"
+      fi
       mapfile -d "" -t repositories <"$work/repositories"
       for repository in "''${repositories[@]}"; do
         repository=''${repository%/}

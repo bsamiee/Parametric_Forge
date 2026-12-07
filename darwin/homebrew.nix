@@ -2,7 +2,6 @@
   config,
   host,
   lib,
-  toolchainEnv,
   ...
 }:
 let
@@ -12,7 +11,6 @@ let
   tap = "local/casks";
   tapEtc = "homebrew/tap";
   tapDir = "${cfg.prefix}/Library/Taps/local/homebrew-casks";
-  legacyTapDir = "${cfg.prefix}/Library/Taps/bsamiee/homebrew-parametric-forge";
   asUser = "/usr/bin/sudo -u ${lib.escapeShellArg user} -H";
   greedy = name: {
     inherit name;
@@ -29,21 +27,21 @@ in
     etc = {
       ${brewfile}.text = cfg.brewfile;
       "${tapEtc}/Casks".source = ./Casks;
-      "homebrew/brew.env".text = ''
-        HOMEBREW_BUNDLE_FILE=/etc/${brewfile}
-        HOMEBREW_XDG_CONFIG_HOME=${toolchainEnv.sharedEnv.XDG_CONFIG_HOME}
-        HOMEBREW_BUNDLE_USER_CACHE=${toolchainEnv.sharedEnv.XDG_CACHE_HOME}/homebrew/bundler
-        HOMEBREW_NO_AUTO_UPDATE=1
-        HOMEBREW_UPDATE_TO_TAG=1
-        HOMEBREW_NO_ANALYTICS=1
-        HOMEBREW_NO_ENV_HINTS=1
-        HOMEBREW_NO_UPDATE_REPORT_NEW=1
-        HOMEBREW_NO_EMOJI=1
-        HOMEBREW_NO_ASK=1
-        HOMEBREW_CLEANUP_MAX_AGE_DAYS=7
-        HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS=1
-        HOMEBREW_UPGRADE_GREEDY_CASKS=${lib.concatStringsSep " " greedyCasks}
-      '';
+      "homebrew/brew.env".text = lib.generators.toKeyValue { } {
+        HOMEBREW_BUNDLE_FILE = "/etc/${brewfile}";
+        HOMEBREW_XDG_CONFIG_HOME = config.local.env.sharedEnv.XDG_CONFIG_HOME;
+        HOMEBREW_BUNDLE_USER_CACHE = "${config.local.env.sharedEnv.XDG_CACHE_HOME}/homebrew/bundler";
+        HOMEBREW_NO_AUTO_UPDATE = 1;
+        HOMEBREW_UPDATE_TO_TAG = 1;
+        HOMEBREW_NO_ANALYTICS = 1;
+        HOMEBREW_NO_ENV_HINTS = 1;
+        HOMEBREW_NO_UPDATE_REPORT_NEW = 1;
+        HOMEBREW_NO_EMOJI = 1;
+        HOMEBREW_NO_ASK = 1;
+        HOMEBREW_CLEANUP_MAX_AGE_DAYS = 7;
+        HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS = 1;
+        HOMEBREW_UPGRADE_GREEDY_CASKS = lib.concatStringsSep " " greedyCasks;
+      };
     };
   };
 
@@ -56,24 +54,57 @@ in
       "--quiet"
     ];
     StartInterval = 3600;
+    LowPriorityIO = true;
+    LowPriorityBackgroundIO = true;
     ProcessType = "Background";
     StandardOutPath = "${host.user.home}/Library/Logs/brew-update.log";
     StandardErrorPath = "${host.user.home}/Library/Logs/brew-update.log";
   };
 
-  # --- [LOCAL_TAP_MOUNT]
-  system.activationScripts.homebrew.text = lib.mkBefore ''
+  # --- [LOCAL_TAP_MOUNT_AND_BUNDLE]
+  system.activationScripts.homebrew.text = lib.mkForce ''
     tapDir=${lib.escapeShellArg tapDir}
     [[ -L $tapDir && ''${ /usr/bin/readlink "$tapDir"; } == /etc/${tapEtc} ]] || {
       /bin/rm -rf "$tapDir"
       ${asUser} /bin/mkdir -p "''${tapDir%/*}"
       ${asUser} /bin/ln -s /etc/${tapEtc} "$tapDir"
     }
-    legacyTapDir=${lib.escapeShellArg legacyTapDir}
-    [[ ! -L $legacyTapDir && ! -e $legacyTapDir ]] || {
-      /bin/rm -rf "$legacyTapDir"
-      /bin/rmdir "''${legacyTapDir%/*}" 2>/dev/null || true
+
+    _brew_sig() {
+      local -a _paths=(
+        ${lib.escapeShellArg "${cfg.prefix}/Caskroom"}
+        ${lib.escapeShellArg "${cfg.prefix}/Cellar"}
+        ${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}
+        ${lib.escapeShellArg "${config.local.env.sharedEnv.XDG_CONFIG_HOME}/homebrew/trust.json"}
+      )
+      local _tap
+      for _tap in ${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*; do
+        if [[ -e $_tap || -L $_tap ]]; then
+          _paths+=("$_tap")
+        fi
+      done
+      {
+        readlink -f /etc/${brewfile} 2>/dev/null || true
+        printf '%s\n' ${lib.escapeShellArg "${./Casks}"}
+        /usr/bin/stat -f '%N:%m:%i' "''${_paths[@]}" 2>/dev/null || true
+      } | /usr/bin/shasum -a 256
     }
+
+    _brew_stamp=/var/db/nix-darwin-homebrew.stamp
+    if [[ -f ${lib.escapeShellArg "${cfg.prefix}/bin/brew"} ]]; then
+      _brew_cur=''${ _brew_sig; }
+      _brew_prev=""
+      if [[ -f $_brew_stamp ]]; then
+        IFS= read -r _brew_prev <"$_brew_stamp" || true
+      fi
+      if [[ $_brew_prev != "$_brew_cur" ]]; then
+        echo >&2 "Homebrew bundle..."
+        ${cfg.onActivation.brewBundleCmd { onlyCheck = false; }}
+        printf '%s\n' "''${ _brew_sig; }" >"$_brew_stamp"
+      fi
+    else
+      echo -e "\e[1;31merror: Homebrew is not installed, skipping...\e[0m" >&2
+    fi
   '';
 
   homebrew = {
@@ -164,7 +195,6 @@ in
 
     # --- [ACTIVATION_BEHAVIOR]
     onActivation = {
-      upgrade = false;
       cleanup = "uninstall";
       extraFlags = [ "--quiet" ];
     };
