@@ -70,7 +70,7 @@ in
             printf 'nix-maintenance: angrr exited with %d; continuing\n' "$status" >&2
           }
 
-          nh_args=(--keep 3 --keep-since 3d --no-gcroots)
+          nh_args=(${config.programs.nh.clean.extraArgs})
           (( dow == 7 || optimise )) && nh_args+=(--optimise)
           (( dry )) && nh_args+=(--dry)
           nh clean all "''${nh_args[@]}" || status=$?
