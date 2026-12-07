@@ -22,7 +22,7 @@ in
         "${host.homeDir}/.cargo/bin"
         "/etc/profiles/per-user/${user.username}/bin"
         "/run/current-system/sw/bin"
-        "/opt/homebrew/bin"
+        "${config.homebrew.prefix}/bin"
       ];
       fallbackPathEntries = [
         "/usr/local/bin"
