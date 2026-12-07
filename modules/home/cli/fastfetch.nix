@@ -125,17 +125,14 @@
                 (row "kernel" "" { format = "{sysname} {release}"; })
                 (row "uptime" "" { })
                 (row "packages" "󰏖" (
-                  if isDarwin then
-                    {
-                      disabled = [
-                        "nix"
-                        "macports"
-                        "pkgsrc"
-                      ];
-                      format = "{brew} (brew), {brew-cask} (cask)";
-                    }
-                  else
-                    { disabled = [ "brew" ]; }
+                  lib.optionalAttrs isDarwin {
+                    disabled = [
+                      "nix"
+                      "macports"
+                      "pkgsrc"
+                    ];
+                    format = "{brew} (brew), {brew-cask} (cask)";
+                  }
                 ))
               ])
               (section "UI   " (
