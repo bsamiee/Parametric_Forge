@@ -1,12 +1,12 @@
 {
   flake.modules.homeManager.darwin = {
-    # --- [CATALOG] --------------------------------------------------------------------
+    # --- [CATALOG] ----------------------------------------------------------------------
     local.applications.claude = {
       id = "com.anthropic.claudefordesktop";
       path = "/Applications/Claude.app";
     };
 
-    # --- [DEVTOOLS] -------------------------------------------------------------------
+    # --- [DEVTOOLS] ---------------------------------------------------------------------
     home.file."Library/Application Support/Claude/developer_settings.json" = {
       text = builtins.toJSON { allowDevTools = true; };
       force = true;
