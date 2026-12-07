@@ -1,0 +1,64 @@
+name: Setup Nix and optional niks3
+description: Installs upstream Nix with CI defaults, optional niks3 substituter, and 0600 OIDC netrc.
+
+inputs:
+    extra-conf:
+        description: Additional nix.conf lines (defaults to strict CI eval lints)
+        default: |
+            allow-import-from-derivation = false
+            abort-on-warn = true
+            lint-url-literals = fatal
+            lint-short-path-literals = fatal
+    niks3-url:
+        description: niks3 binary cache URL; empty skips niks3 configuration
+        default: ""
+
+outputs:
+    binary-dir:
+        description: Directory containing the niks3 binary
+        value: ${{ steps.niks3.outputs.binary-dir }}
+    auth-token-script:
+        description: Command printing fresh OIDC JSON token
+        value: ${{ steps.niks3.outputs.auth-token-script }}
+
+runs:
+    using: composite
+    steps:
+        - name: Install Nix
+          uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
+          with:
+              extra-conf: |
+                  extra-experimental-features = pipe-operators
+                  cores = 0
+                  fallback = true
+                  narinfo-cache-negative-ttl = 60
+                  min-free = 2147483648
+                  max-free = 6442450944
+                  extra-substituters = https://cache.numtide.com
+                  extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
+                  netrc-file = ${{ runner.temp }}/netrc
+                  ${{ inputs.extra-conf }}
+
+        - name: Configure niks3 substituter
+          id: niks3
+          if: ${{ inputs.niks3-url != '' }}
+          uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
+          with:
+              server-url: ${{ inputs.niks3-url }}
+              skip-push: true
+
+        - name: Write initial 0600 niks3 netrc
+          if: ${{ inputs.niks3-url != '' && steps.niks3.outputs.auth-token-script != '' }}
+          shell: bash
+          env:
+              NIKS3_URL: ${{ inputs.niks3-url }}
+              AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
+          run: |
+              read -r -a token_cmd <<<"$AUTH_TOKEN_SCRIPT"
+              token="$("${token_cmd[@]}" | jq -er .token)"
+              host="${NIKS3_URL#https://}"
+              host="${host%%/*}"
+              (
+                umask 077
+                printf 'machine %s\nlogin oidc\npassword %s\n' "$host" "$token" >"$RUNNER_TEMP/netrc"
+              )

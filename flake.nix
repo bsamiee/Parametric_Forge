@@ -1,7 +1,13 @@
 {
   description = "Parametric Forge — multi-OS nix-darwin, NixOS, and Home Manager flake";
 
-  nixConfig.extra-experimental-features = [ "pipe-operators" ];
+  nixConfig = {
+    extra-experimental-features = [ "pipe-operators" ];
+    extra-substituters = [ "https://cache.numtide.com" ];
+    extra-trusted-public-keys = [
+      "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
+    ];
+  };
 
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
@@ -44,9 +50,6 @@
       imports = [
         flake-parts.flakeModules.modules
         (inputs.import-tree ./modules)
-        ./flake/checks.nix
-        ./flake/formatting.nix
-        ./flake/packages.nix
       ];
     };
 }

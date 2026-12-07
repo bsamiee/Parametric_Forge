@@ -5,18 +5,18 @@
 """Resolves multi-architecture release pins into modules/core/pins.json."""
 
 import argparse
-from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 import enum
 import http.client
 import json
 import os
-from pathlib import Path
 import re
 import sys
-from typing import Never
 import urllib.parse
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Never
 lazy import base64
 lazy import subprocess
 lazy import time
@@ -44,7 +44,9 @@ class _Reason(enum.StrEnum):
     FAILED = "{subject} failed. {cause}"
 
 
-_EXITS: frozendict[_Reason, int] = frozendict({_Reason.USAGE: 64, _Reason.ABSENT: 65, _Reason.INVALID: 65, _Reason.UNREADABLE: 66, _Reason.UNWRITABLE: 73, _Reason.FAILED: 69})
+_EXITS: frozendict[_Reason, int] = frozendict(
+    {_Reason.USAGE: 64, _Reason.ABSENT: 65, _Reason.INVALID: 65, _Reason.UNREADABLE: 66, _Reason.UNWRITABLE: 73, _Reason.FAILED: 69}
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -301,9 +303,13 @@ def _decode_asset_map(raw: object, /) -> frozendict[str, _Asset]:
     """Decodes a platform-to-asset mapping into a frozendict."""
     if not isinstance(raw, Mapping):
         return _EMPTY_ASSETS
-    return frozendict({
-        k: _Asset(url=u, hash=h) for k, v in raw.items() if isinstance(k, str) and isinstance(v, Mapping) and isinstance(u := v.get("url"), str) and isinstance(h := v.get("hash"), str)
-    })
+    return frozendict(
+        {
+            k: _Asset(url=u, hash=h)
+            for k, v in raw.items()
+            if isinstance(k, str) and isinstance(v, Mapping) and isinstance(u := v.get("url"), str) and isinstance(h := v.get("hash"), str)
+        }
+    )
 
 
 def _decode_pin(name: str, raw: object, /) -> _Outcome[_Pin]:
@@ -311,8 +317,18 @@ def _decode_pin(name: str, raw: object, /) -> _Outcome[_Pin]:
     match raw:
         case {"version": str(ver), **m}:
             raw_exts = m.get("extensions")
-            exts: dict[str, frozendict[str, _Asset]] = {k: _decode_asset_map(v) for k, v in raw_exts.items() if isinstance(k, str)} if isinstance(raw_exts, Mapping) else {}
-            return _Ok(_Pin(version=ver, url=_opt_str(m, "url"), hash=_opt_str(m, "hash"), assets=_decode_asset_map(m.get("assets")), extensions=frozendict(exts)))
+            exts: dict[str, frozendict[str, _Asset]] = (
+                {k: _decode_asset_map(v) for k, v in raw_exts.items() if isinstance(k, str)} if isinstance(raw_exts, Mapping) else {}
+            )
+            return _Ok(
+                _Pin(
+                    version=ver,
+                    url=_opt_str(m, "url"),
+                    hash=_opt_str(m, "hash"),
+                    assets=_decode_asset_map(m.get("assets")),
+                    extensions=frozendict(exts),
+                )
+            )
         case _:
             return _fail(_Reason.INVALID, f"pins.{name}", "expected object with string version")
 
@@ -348,7 +364,14 @@ def _decode_spec(name: str, raw: object, /) -> _Outcome[_SourceSpec]:
         case {"kind": "git", "url": str(url)}:
             return _Ok(_GitSpec(url=url))
         case {"kind": "duckdb", "repo": str(repo), **m}:
-            return _Ok(_DuckdbSpec(repo=repo, extensions=_str_tuple(m, "extensions"), cli_platforms=_str_map(m, "cliPlatforms"), ext_platforms=_str_map(m, "extPlatforms")))
+            return _Ok(
+                _DuckdbSpec(
+                    repo=repo,
+                    extensions=_str_tuple(m, "extensions"),
+                    cli_platforms=_str_map(m, "cliPlatforms"),
+                    ext_platforms=_str_map(m, "extPlatforms"),
+                )
+            )
         case _:
             return _fail(_Reason.INVALID, f"spec.{name}", "invalid or unknown source spec")
 
@@ -430,13 +453,17 @@ def _resolve_asset(cfg: _Config, url: str, old: _Asset | None, /, *, unpack: boo
 
 def _resolve_single(cfg: _Config, version: str, url: str, old: _Pin | None, /, *, unpack: bool = False) -> _Outcome[_Pin]:
     """Resolves a platform-independent pin asset."""
-    return _resolve_asset(cfg, url, old.single_asset if old is not None else None, unpack=unpack).map(lambda a: _Pin(version=version, url=a.url, hash=a.hash))
+    return _resolve_asset(cfg, url, old.single_asset if old is not None else None, unpack=unpack).map(
+        lambda a: _Pin(version=version, url=a.url, hash=a.hash)
+    )
 
 
 def _resolve_multi(cfg: _Config, version: str, urls: Mapping[str, str], old: _Pin | None, /, *, unpack: bool = False) -> _Outcome[_Pin]:
     """Resolves a multi-architecture pin asset map."""
     cached = old.assets if old is not None else _EMPTY_ASSETS
-    return _traverse_map(urls, lambda s, u: _resolve_asset(cfg, u, cached.get(s), unpack=unpack)).map(lambda assets: _Pin(version=version, assets=assets))
+    return _traverse_map(urls, lambda s, u: _resolve_asset(cfg, u, cached.get(s), unpack=unpack)).map(
+        lambda assets: _Pin(version=version, assets=assets)
+    )
 
 
 def _github_releases(repo: str, token: str, *, per_page: int) -> _Outcome[tuple[_JsonMap, ...]]:
@@ -456,7 +483,13 @@ def _release_assets(release: _JsonMap, /) -> frozendict[str, str]:
     raw = release.get("assets")
     if not isinstance(raw, list):
         return _EMPTY_STRS
-    return frozendict({name: dl for item in raw if isinstance(item, Mapping) and isinstance(name := item.get("name"), str) and isinstance(dl := item.get("browser_download_url"), str)})
+    return frozendict(
+        {
+            name: dl
+            for item in raw
+            if isinstance(item, Mapping) and isinstance(name := item.get("name"), str) and isinstance(dl := item.get("browser_download_url"), str)
+        }
+    )
 
 
 def _match_github_assets(spec: _GithubSpec, version: str, tag: str, by_name: Mapping[str, str], /) -> frozendict[str, str] | None:
@@ -605,6 +638,26 @@ def _resolve_git(spec: _GitSpec, /) -> _Outcome[_Pin]:
     return _Ok(_Pin(version=commit, url=spec.url)) if commit else _fail(_Reason.ABSENT, spec.url, "no tags found")
 
 
+def _resolve_duckdb_release(
+    cfg: _Config,
+    ver: str,
+    cli_urls: Mapping[str, str],
+    ext_urls: Mapping[str, Mapping[str, str]],
+    cached_assets: Mapping[str, _Asset],
+    cached_exts: Mapping[str, Mapping[str, _Asset]],
+    /,
+) -> _Outcome[_Pin]:
+    """Prefetches DuckDB CLI and extension assets for one matched release."""
+    match _traverse_map(cli_urls, lambda s, u: _resolve_asset(cfg, u, cached_assets.get(s))):
+        case _Err() as err:
+            return err
+        case _Ok(cli_assets):
+            pass
+    return _traverse_map(
+        ext_urls, lambda ext, by_s: _traverse_map(by_s, lambda s, u: _resolve_asset(cfg, u, cached_exts.get(ext, _EMPTY_ASSETS).get(s)))
+    ).map(lambda exts: _Pin(version=ver, assets=cli_assets, extensions=exts))
+
+
 def _resolve_duckdb(cfg: _Config, spec: _DuckdbSpec, old: _Pin | None, /) -> _Outcome[_Pin]:
     """Resolves DuckDB CLI and all extensions atomically across platforms."""
     match _github_releases(spec.repo, cfg.token, per_page=20):
@@ -622,19 +675,15 @@ def _resolve_duckdb(cfg: _Config, spec: _DuckdbSpec, old: _Pin | None, /) -> _Ou
         cli_urls = {s: dl for s, plat in spec.cli_platforms.items() if (dl := by_name.get(f"duckdb-cli-{plat}.tar.gz")) is not None}
         if len(cli_urls) != len(spec.cli_platforms):
             continue
-        ext_urls = {ext: {s: f"https://extensions.duckdb.org/v{ver}/{ep}/{ext}.duckdb_extension.gz" for s, ep in spec.ext_platforms.items()} for ext in spec.extensions}
+        ext_urls = {
+            ext: {s: f"https://extensions.duckdb.org/v{ver}/{ep}/{ext}.duckdb_extension.gz" for s, ep in spec.ext_platforms.items()}
+            for ext in spec.extensions
+        }
         probe_urls = [u for by_s in ext_urls.values() for u in by_s.values()]
         with ThreadPoolExecutor(max_workers=max(1, len(probe_urls))) as pool:
             if not all(pool.map(lambda u: isinstance(_https_get(u, method="HEAD"), _Ok), probe_urls)):
                 continue
-        match _traverse_map(cli_urls, lambda s, u: _resolve_asset(cfg, u, cached_assets.get(s))):
-            case _Err() as err:
-                return err
-            case _Ok(cli_assets):
-                pass
-        return _traverse_map(ext_urls, lambda ext, by_s: _traverse_map(by_s, lambda s, u: _resolve_asset(cfg, u, cached_exts.get(ext, _EMPTY_ASSETS).get(s)))).map(
-            lambda exts: _Pin(version=ver, assets=cli_assets, extensions=exts)
-        )
+        return _resolve_duckdb_release(cfg, ver, cli_urls, ext_urls, cached_assets, cached_exts)
     return _fail(_Reason.ABSENT, spec.repo, "no DuckDB release carries all extensions")
 
 

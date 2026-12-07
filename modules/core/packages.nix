@@ -1,16 +1,13 @@
 {
+  config,
   inputs,
   lib,
   self,
   ...
 }:
 let
-  localPackageNames =
-    lib.filesystem.packagesFromDirectoryRecursive {
-      callPackage = _: _: null;
-      directory = ../packages;
-    }
-    |> builtins.attrNames;
+  inherit (config.local) manifest;
+  inherit (config.local.lib) localPackageNames localPkgDeps;
   findRoot = ''
     root=$PWD
     while [[ $root != / && ! -f $root/flake.nix ]]; do
@@ -32,17 +29,7 @@ in
         lib.genAttrs localPackageNames (name: pkgs.local.${name}) |> lib.filterAttrs (_: isAvailable);
       nixUpdatePackages = lib.filterAttrs (_: pkg: pkg.passthru ? nixUpdate) localPackages;
       nixUpdateNames = lib.attrNames nixUpdatePackages;
-      pkgDeps = lib.genAttrs nixUpdateNames (
-        name:
-        let
-          file = ../packages + "/${name}.nix";
-        in
-        (if builtins.pathExists file then file else ../packages + "/${name}/package.nix")
-        |> import
-        |> builtins.functionArgs
-        |> builtins.attrNames
-        |> lib.filter (arg: arg != name && nixUpdatePackages ? ${arg})
-      );
+      pkgDeps = lib.genAttrs nixUpdateNames (localPkgDeps nixUpdatePackages);
       waves = lib.partition (name: pkgDeps.${name} == [ ]) nixUpdateNames;
       wave1Names = waves.right;
       wave2Names = waves.wrong |> lib.toposort (a: b: lib.elem a pkgDeps.${b}) |> (s: s.result);
@@ -53,9 +40,7 @@ in
           "  [${lib.escapeShellArg name}]=${lib.escapeShellArg (lib.concatStringsSep "\n" pkg.passthru.nixUpdate)}"
         )
         |> lib.concatStringsSep "\n";
-      pinsSpec = builtins.toFile "pins-spec.json" (
-        builtins.toJSON (import ../modules/core/_manifest.nix).sources
-      );
+      pinsSpec = builtins.toFile "pins-spec.json" (builtins.toJSON manifest.sources);
       updatePins = pkgs.writeShellApplication {
         name = "update-pins";
         meta.description = "Update flake packages via nix-update, actions via jactionlint, binary/runtime pins via _update-pins.py, and local Homebrew casks";
@@ -63,12 +48,14 @@ in
           pkgs.bash
           pkgs.coreutils
           pkgs.curl
+          pkgs.dix
           pkgs.gh
           pkgs.git
           pkgs.jactionlint
           pkgs.jq
           pkgs.local.oxfmt
           pkgs.nix-update
+          pkgs.nixfmt
           pkgs.python315
         ];
         text = ''
@@ -106,11 +93,13 @@ in
           done
           [[ $jobs =~ ^[1-9][0-9]*$ ]] || { printf 'update-pins: invalid --jobs value: %s\n' "$jobs" >&2; exit 2; }
           brew_bin=/opt/homebrew/bin/brew
+          tap_dir=/opt/homebrew/Library/Taps/local/homebrew-casks
           has_local_casks=0
-          [[ -x $brew_bin && -d /opt/homebrew/Library/Taps/local/homebrew-casks/Casks ]] && has_local_casks=1
+          [[ -x $brew_bin && -d modules/darwin/Casks ]] && has_local_casks=1
           if ((!explicit_mode)); then
             run_pins=1
             run_packages=1
+            [[ -d .github ]] && run_actions=1
             run_casks=$has_local_casks
           fi
 
@@ -185,6 +174,10 @@ in
           if ((run_casks)); then
             printf '==> local casks livecheck\n'
             if ((has_local_casks)); then
+              if [[ ! -d $tap_dir/Casks ]]; then
+                mkdir -p "$tap_dir"
+                ln -sfn "$root/modules/darwin/Casks" "$tap_dir/Casks"
+              fi
               declare -A cask_file=() cask_body=() cask_ver=() cask_sha=() cask_url=()
               cask_refs=()
               shopt -s nullglob
@@ -246,14 +239,14 @@ in
                       printf 'update-pins: failed to download %s\n' "$asset_url" >&2
                       failed+=("cask:$token")
                     fi
-                  done < <(jq -r '.[] | [.cask, (.version.latest // "")] | @tsv' <<<"$livecheck_json")
+                  done < <(jq -r '.[] | [.cask, ((.version.latest // "") | trim)] | @tsv' <<<"$livecheck_json")
                 else
                   printf 'update-pins: brew livecheck failed\n' >&2
                   failed+=(casks)
                 fi
               fi
             else
-              printf 'update-pins: --casks requires %s with local/casks tapped\n' "$brew_bin" >&2
+              printf 'update-pins: --casks requires %s and modules/darwin/Casks\n' "$brew_bin" >&2
               failed+=(casks)
             fi
           fi
@@ -363,7 +356,7 @@ in
                     or ((.locations | length > 0) and all(.locations[]; (.file // "") | startswith($root + "/")))
                   )
                 )
-              | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($root + "/")):\(.line)") | join(", ")) — \(.msg | rtrimstr("\n"))"
+              | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($root + "/")):\(.line)") | join(", ")) — \(.msg | rtrim)"
             ' <<<"$raw_json"
           }
 
@@ -377,9 +370,12 @@ in
       // localPackages;
       drvsJson = builtins.toFile "flake-drvs.json" (
         builtins.toJSON {
-          darwin = lib.mapAttrs (
-            _: cfg: builtins.unsafeDiscardStringContext cfg.system.drvPath
-          ) self.darwinConfigurations;
+          darwin = lib.mapAttrs (_: cfg: builtins.unsafeDiscardStringContext cfg.system.drvPath) (
+            self.darwinConfigurations or { }
+          );
+          nixos = lib.mapAttrs (
+            _: cfg: builtins.unsafeDiscardStringContext cfg.config.system.build.toplevel.drvPath
+          ) (self.nixosConfigurations or { });
           packages = lib.mapAttrs (_: pkg: builtins.unsafeDiscardStringContext pkg.drvPath) allPackages;
         }
       );
@@ -394,29 +390,34 @@ in
     in
     {
       packages = allPackages;
+      legacyPackages = {
+        inherit (pkgs) dix;
+        update-pins = updatePins;
+      };
       devShells.default = pkgs.mkShellNoCC {
         DOPPLER_PROJECT = "parametric-forge";
         DOPPLER_CONFIG = "dev_machine";
         packages = [
           pkgs.deadnix
           pkgs.jactionlint
-          pkgs.keep-sorted
           pkgs.local.oxfmt
           pkgs.luajitPackages.luacheck
           pkgs.nixf
           pkgs.nixfmt
           pkgs.nixpkgs-hammering
+          pkgs.ruff
           pkgs.shellcheck
           pkgs.shfmt
           pkgs.statix
           pkgs.stylua
           pkgs.tombi
+          pkgs.ty
           pkgs.zizmor
         ];
       };
       apps = {
         drvs = mkApp drvsApp // {
-          meta.description = "Emit JSON map of darwin and local package drvPaths for refactor invariance checks";
+          meta.description = "Emit JSON map of darwin, nixos, and local package drvPaths for refactor invariance checks";
         };
         hammer = mkApp hammerApp;
         sqlite-extended = mkApp pkgs.local.sqlite-extended;

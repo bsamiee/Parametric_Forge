@@ -5,14 +5,14 @@
 """Applies drifted macOS user defaults from a generated manifest and reloads affected readers."""
 
 import argparse
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 import enum
 import json
-from pathlib import Path
 import plistlib
 import subprocess
 import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 lazy import urllib.parse
 
 
@@ -172,7 +172,9 @@ def _defaults_cmd(domain: str, verb: str, target: str, /, *, current_host: bool)
 
 def _export_domain(domain: str, /, *, current_host: bool) -> frozendict[str, object]:
     """Exports a macOS defaults domain, returning an empty mapping when absent or invalid."""
-    proc = subprocess.run(_defaults_cmd(domain, "export", "-", current_host=current_host), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+    proc = subprocess.run(
+        _defaults_cmd(domain, "export", "-", current_host=current_host), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False
+    )
     if proc.returncode != 0 or not proc.stdout:
         return _EMPTY_PLIST
     try:

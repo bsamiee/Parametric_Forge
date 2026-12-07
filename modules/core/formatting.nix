@@ -6,12 +6,26 @@
     { pkgs, ... }:
     {
       treefmt = {
-        settings.on-unmatched = "warn";
+        settings = {
+          on-unmatched = "warn";
+          global.excludes = [
+            ".editorconfig"
+            ".gitattributes"
+            ".gitignore"
+            "*.jq"
+            "*.lock"
+            "*.patch"
+            "LICENSE"
+            "modules/darwin/Casks/*.rb"
+            "modules/home/_fastfetch-logo.txt"
+          ];
+          formatter.ruff-format.options = [
+            "--isolated"
+            "--target-version"
+            "py315"
+          ];
+        };
         programs = {
-          keep-sorted = {
-            enable = true;
-            priority = -20;
-          };
           deadnix = {
             enable = true;
             priority = -15;
@@ -26,6 +40,10 @@
           };
           nixfmt.enable = true;
           rustfmt.enable = true;
+          ruff-format = {
+            enable = true;
+            lineLength = 150;
+          };
           tombi.enable = true;
           shfmt = {
             enable = true;

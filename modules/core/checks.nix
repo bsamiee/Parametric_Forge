@@ -1,12 +1,21 @@
-{ lib, self, ... }:
+{
+  config,
+  lib,
+  self,
+  ...
+}:
 let
+  flakeCfg = config;
+  inherit (flakeCfg.local) manifest;
+  inherit (flakeCfg.local.lib) localPackageNames localPkgDeps;
+
   toSrc =
     fileset:
     lib.fileset.toSource {
-      root = ../.;
+      root = ../..;
       inherit fileset;
     };
-  relPath = p: lib.path.removePrefix ../. p |> lib.removePrefix "./";
+  relPath = p: lib.path.removePrefix ../.. p |> lib.removePrefix "./";
   filesOf =
     ext: dir: extra:
     let
@@ -14,10 +23,27 @@ let
       src = [ fs ] ++ extra |> lib.fileset.unions |> toSrc;
     in
     lib.fileset.toList fs |> map (p: "${src}/${relPath p}");
-  nixSources = toSrc (lib.fileset.fileFilter (f: f.hasExt "nix") ../.);
-  workflowSources = toSrc (lib.fileset.fileFilter (f: f.hasExt "yml" || f.hasExt "yaml") ../.github);
-  luaFiles = filesOf "lua" ../modules/home [ ];
-  tomlFiles = filesOf "toml" ../. [ (lib.fileset.maybeMissing ../packages/zellij-statusbar/src) ];
+  nixSources = toSrc (lib.fileset.fileFilter (f: f.hasExt "nix") ../..);
+  actionsSources = toSrc (
+    lib.fileset.fileFilter (f: f.hasExt "yml" || f.hasExt "yaml" || f.hasExt "jq") ../../.github
+  );
+  luaFiles = filesOf "lua" ../../modules/home [ ];
+  pyFiles = filesOf "py" ../../modules [ ];
+  tomlFiles = filesOf "toml" ../.. [
+    (lib.fileset.maybeMissing ../../packages/zellij-statusbar/src/main.rs)
+  ];
+  repoFileset = lib.fileset.difference ../.. (
+    lib.fileset.unions (
+      map (p: lib.fileset.maybeMissing (../.. + "/${p}")) [
+        ".artifacts"
+        ".mypy_cache"
+        ".ruff_cache"
+        "packages/zellij-statusbar/target"
+        "result"
+      ]
+    )
+  );
+  allRepoRelPaths = lib.fileset.toList repoFileset |> map relPath;
 
   duplicates =
     xs:
@@ -115,10 +141,10 @@ in
     {
       config,
       pkgs,
-      system,
       ...
     }:
     let
+      inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
       darwinCfg = self.darwinConfigurations.macbook;
       hmEval =
         darwinCfg.options.home-manager.users.valueMeta.attrs.${darwinCfg.config.system.primaryUser}.configuration;
@@ -162,7 +188,7 @@ in
               |> lib.splitString ","
               |> builtins.head
               |> lib.removePrefix "${selfPrefix}/"
-              |> lib.replaceStrings [ "/" "." ] [ "-" "-" ];
+              |> lib.replaceStrings [ "/" "." " " ] [ "-" "-" "-" ];
           in
           collectActivationData d.value
           |> lib.imap0 (
@@ -194,58 +220,23 @@ in
       # --- [INVARIANTS]
       invariantTests =
         let
-          manifest = import ../modules/core/_manifest.nix;
           sourceNames = builtins.attrNames manifest.sources;
           pinNames = builtins.attrNames manifest.pins;
-          localDirNames =
-            lib.filesystem.packagesFromDirectoryRecursive {
-              callPackage = _: _: null;
-              directory = ../packages;
-            }
-            |> builtins.attrNames;
           isAvail =
             p:
             lib.meta.availableOn pkgs.stdenv.hostPlatform p
             || lib.any (x: lib.elem x lib.platforms.wasi) (p.meta.platforms or [ ]);
           localDrvs = lib.filterAttrs (_: p: lib.isDerivation p && isAvail p) pkgs.local;
-          availLocalDirNames = lib.filter (n: isAvail pkgs.local.${n}) localDirNames;
+          availLocalDirNames = lib.filter (n: isAvail pkgs.local.${n}) localPackageNames;
           checkDrvs = pred: localDrvs |> lib.filterAttrs (_: pred) |> lib.attrNames;
-          allRepoRelPaths = lib.fileset.toList ../. |> map relPath;
           inherit (hmEval._module.args) chords;
           inherit (hmCfg.local) applications theme;
           appVals = lib.attrValues applications;
 
           bindArgs = lib.concatMap (n: if n ? bind then n.bind._args else [ ]);
           manifestPkgNames = builtins.attrNames manifest.packages;
-          flakePkgNames =
-            builtins.attrNames self.packages.${system} |> lib.filter (n: !(lib.hasPrefix "vm-" n));
-          ciDag = lib.importJSON ../.github/chains.json;
-          ciDagPackages = lib.concatMap (c: c.packages) ciDag;
-          ciChainPos =
-            ciDag
-            |> lib.concatMap (
-              c:
-              lib.imap0 (
-                idx: p:
-                lib.nameValuePair p {
-                  inherit (c) name;
-                  inherit idx;
-                }
-              ) c.packages
-            )
-            |> builtins.listToAttrs;
-          localPkgDeps =
-            name:
-            let
-              file = ../packages + "/${name}.nix";
-            in
-            (if builtins.pathExists file then file else ../packages + "/${name}/package.nix")
-            |> import
-            |> builtins.functionArgs
-            |> builtins.attrNames
-            |> lib.filter (a: a != name && self.packages.${system} ? ${a});
           caskFiles =
-            builtins.readDir ../modules/darwin/Casks
+            builtins.readDir ../../modules/darwin/Casks
             |> lib.filterAttrs (n: t: t == "regular" && lib.hasSuffix ".rb" n)
             |> lib.attrNames
             |> map (lib.removeSuffix ".rb");
@@ -254,6 +245,34 @@ in
             |> map (c: c.name)
             |> lib.filter (lib.hasPrefix "local/casks/")
             |> map (lib.removePrefix "local/casks/");
+          nixTreePaths = lib.filter (
+            p: lib.hasPrefix "modules/" p || lib.hasPrefix "packages/" p
+          ) allRepoRelPaths;
+          dirChildPairs = lib.concatMap (
+            p:
+            let
+              segs = lib.splitString "/" p;
+              n = builtins.length segs;
+            in
+            builtins.genList (i: {
+              dir = lib.concatStringsSep "/" (lib.take (i + 1) segs);
+              child = builtins.elemAt segs (i + 1);
+            }) (n - 1)
+          ) nixTreePaths;
+          singleChildDirs =
+            dirChildPairs
+            |> lib.groupBy (x: x.dir)
+            |> lib.filterAttrs (
+              dir: items:
+              !(lib.elem dir [
+                "packages/zellij-statusbar/.cargo"
+                "packages/zellij-statusbar/tests"
+              ])
+              && builtins.length (lib.unique (map (x: x.child) items)) == 1
+            )
+            |> builtins.attrNames;
+          cargoToml = fromTOML (builtins.readFile ../../packages/zellij-statusbar/Cargo.toml);
+          zellijTileDep = cargoToml.dependencies.zellij-tile;
           roleColor =
             p: lib.attrByPath (lib.splitString "." p) (throw "missing theme role: ${p}") theme.roles;
           wcagPairs = [
@@ -292,8 +311,12 @@ in
             sourcesNotInPins = lib.subtractLists pinNames sourceNames;
             pinsNotInSources = lib.subtractLists sourceNames pinNames;
           };
+          testZellijTileParity = {
+            expr = if builtins.isAttrs zellijTileDep then zellijTileDep.version else zellijTileDep;
+            expected = pkgs.local.zellij.version;
+          };
           testLocalPackageHygiene = expectEmpty {
-            pkgCollisions = lib.intersectLists manifestPkgNames localDirNames;
+            pkgCollisions = lib.intersectLists manifestPkgNames localPackageNames;
             missingFromLocal = lib.filter (n: !(pkgs.local ? ${n})) manifestPkgNames;
             leakedUpdateScripts = lib.filter (
               n: (pkgs.local.${n}.passthru ? nixUpdate) && (pkgs.local.${n}.passthru.updateScript or null) != null
@@ -314,15 +337,17 @@ in
           };
           testRepoStructure = expectEmpty {
             defaultNix = lib.filter (p: baseNameOf p == "default.nix") allRepoRelPaths;
-            tooDeep = lib.filter (
-              p: !(lib.hasPrefix ".github/" p) && builtins.length (lib.splitString "/" p) > 4
-            ) allRepoRelPaths;
+            tooDeep = lib.filter (p: builtins.length (lib.splitString "/" p) > 4) allRepoRelPaths;
+            inherit singleChildDirs;
             legacyOptions =
               lib.concatMap
                 (
                   ns:
                   lib.optional (darwinCfg.options ? ${ns}) "darwin.${ns}"
                   ++ lib.optional (hmEval.options ? ${ns}) "hm.${ns}"
+                  ++ lib.concatMap (
+                    name: lib.optional ((self.nixosConfigurations.${name}.options or { }) ? ${ns}) "nixos.${name}.${ns}"
+                  ) (builtins.attrNames (self.nixosConfigurations or { }))
                 )
                 [
                   "forge"
@@ -330,6 +355,69 @@ in
                   "rasm"
                 ];
           };
+          testFleetInvariants =
+            let
+              inherit (flakeCfg.local) hosts profiles users;
+              managedHosts = lib.filterAttrs (_: h: h.kind != "external-linux") hosts;
+              ciChains = flakeCfg.flake.lib.ciPlan.chains;
+              ciPkgPairs = lib.concatMap (c: map (p: "${c.system}:${p.name}") c.packages) ciChains;
+              badCiOrder = lib.concatMap (
+                c:
+                let
+                  pkgNames = map (p: p.name) c.packages;
+                  pos = lib.imap0 (i: name: lib.nameValuePair name i) pkgNames |> builtins.listToAttrs;
+                  known = lib.filterAttrs (n: p: !(lib.hasPrefix "vm-" n) && !(p.passthru.ciSkip or false)) (
+                    self.packages.${c.system} or { }
+                  );
+                in
+                lib.concatMap (
+                  name:
+                  lib.concatMap (
+                    dep: lib.optional (!(pos ? ${dep}) || pos.${dep} >= pos.${name}) "${c.name}:${name}->${dep}"
+                  ) (localPkgDeps known name)
+                ) pkgNames
+              ) ciChains;
+            in
+            expectEmpty {
+              missingProfile =
+                managedHosts
+                |> lib.filterAttrs (_: h: h.profile == null || !(profiles ? ${h.profile}))
+                |> builtins.attrNames;
+              missingUser =
+                managedHosts
+                |> lib.filterAttrs (_: h: h.user != null && !(users ? ${h.user}))
+                |> builtins.attrNames;
+              badHostArch =
+                managedHosts
+                |> lib.filterAttrs (
+                  _: h:
+                  if h.kind == "darwin" then
+                    !(lib.hasSuffix "-darwin" h.system)
+                  else
+                    !(lib.hasSuffix "-linux" h.system)
+                )
+                |> builtins.attrNames;
+              dupFqdn =
+                hosts
+                |> lib.attrValues
+                |> map (h: h.fqdn)
+                |> duplicates;
+              dupNixStoreUuid =
+                hosts
+                |> lib.attrValues
+                |> map (h: h.nixStoreUuid)
+                |> lib.filter (u: u != null)
+                |> duplicates;
+              dupVmSshPort =
+                hosts
+                |> lib.attrValues
+                |> lib.filter (h: h.kind == "nixos-vm")
+                |> map (h: toString h.vm.sshPort)
+                |> duplicates;
+              dupCiChains = duplicates (map (c: c.name) ciChains);
+              dupCiPackages = duplicates ciPkgPairs;
+              inherit badCiOrder;
+            };
           testExtensionCliUniqueness = expectEmpty (
             manifest.extensions
             |> lib.attrValues
@@ -337,20 +425,7 @@ in
             |> lib.concatMap (r: (r.commands or [ ]) ++ builtins.attrNames (r.launchers or { }))
             |> duplicates
           );
-          testCiMatrixAndCasksParity = expectEmpty {
-            missingFromCi = lib.subtractLists ciDagPackages flakePkgNames;
-            extraInCi = lib.subtractLists flakePkgNames ciDagPackages;
-            dupInCi = duplicates ciDagPackages;
-            dupCiChains = duplicates (map (c: c.name) ciDag);
-            badCiChainDeps = lib.concatMap (
-              p:
-              lib.concatMap (
-                d:
-                lib.optional (
-                  ciChainPos.${p}.name != ciChainPos.${d}.name || ciChainPos.${d}.idx >= ciChainPos.${p}.idx
-                ) "${p}->${d}"
-              ) (localPkgDeps p)
-            ) localDirNames;
+          testCaskParity = expectEmpty {
             undeclaredCasks = lib.subtractLists declaredLocalCasks caskFiles;
             missingCaskFiles = lib.subtractLists caskFiles declaredLocalCasks;
           };
@@ -385,17 +460,46 @@ in
     in
     {
       checks = {
-        darwin-eval = pkgs.writeText "darwin-eval" (
-          self.darwinConfigurations
-          |> lib.mapAttrsToList (
-            name: cfg: "${name}=${builtins.unsafeDiscardStringContext cfg.system.drvPath}\n"
-          )
-          |> lib.concatStrings
-        );
-        statix = mkCheck "statix" [ pkgs.statix ] "statix check ${nixSources}";
-        deadnix-underscore = mkCheck "deadnix-underscore" [
-          pkgs.deadnix
-        ] "deadnix --warn-used-underscore --fail ${nixSources}";
+        nix-lint =
+          mkCheck "nix-lint"
+            [
+              pkgs.statix
+              pkgs.deadnix
+            ]
+            ''
+              set -euo pipefail
+              statix check ${nixSources}
+              deadnix --warn-used-underscore --fail ${nixSources}
+            '';
+        actions-lint =
+          mkCheck "actions-lint"
+            [
+              pkgs.jactionlint
+              pkgs.zizmor
+              pkgs.jq
+            ]
+            ''
+              set -euo pipefail
+              mkdir -p "$TMPDIR/work/.git"
+              ln -s ${actionsSources}/.github "$TMPDIR/work/.github"
+              (cd "$TMPDIR/work" && jactionlint --profile pedantic --strict-exit --no-online --shellcheck=${lib.getExe pkgs.shellcheck})
+              zizmor --offline --min-severity medium "$TMPDIR/work/.github"
+              jq -L "$TMPDIR/work/.github" -n 'include "cache"; include "pins"; include "format"; empty'
+            '';
+        python-lint =
+          mkCheck "python-lint"
+            [
+              pkgs.ruff
+              pkgs.ty
+            ]
+            (
+              assert pyFiles != [ ];
+              ''
+                set -euo pipefail
+                HOME="$TMPDIR" ruff check --isolated --no-cache --target-version py315 --line-length 150 ${lib.escapeShellArgs pyFiles}
+                HOME="$TMPDIR" ty check --python-version 3.15 ${lib.escapeShellArgs pyFiles}
+              ''
+            );
         luacheck = mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] (
           assert luaFiles != [ ];
           "luacheck --std lua54 --max-line-length 150 ${lib.escapeShellArgs luaFiles}"
@@ -404,15 +508,6 @@ in
           assert tomlFiles != [ ];
           ''HOME="$TMPDIR" tombi lint --offline ${lib.escapeShellArgs tomlFiles}''
         );
-        activation-scripts = mkCheck "activation-scripts" [ pkgs.bash pkgs.shellcheck ] ''
-          set -euo pipefail
-          scripts=(${lib.escapeShellArgs (darwinActFiles ++ hmActFiles)})
-          bash -n ${activateFull}
-          for s in "''${scripts[@]}"; do bash -n "$s"; done
-          shellcheck -s bash --enable=${shellcheckEnable} "''${scripts[@]}"
-          sh -n ${mountScript}
-          shellcheck -s sh ${mountScript}
-        '';
         invariants =
           builtins.seq
             (lib.debug.throwTestFailures {
@@ -422,16 +517,41 @@ in
             (
               pkgs.writeText "invariants" (lib.concatStringsSep "\n" (builtins.attrNames invariantTests) + "\n")
             );
-        jactionlint = mkCheck "jactionlint" [ pkgs.jactionlint ] ''
-          mkdir -p "$TMPDIR/work/.git"
-          ln -s ${workflowSources}/.github "$TMPDIR/work/.github"
-          cd "$TMPDIR/work"
-          jactionlint --profile default --strict-exit --no-online --shellcheck=${lib.getExe pkgs.shellcheck}
-        '';
-        zizmor = mkCheck "zizmor" [
-          pkgs.zizmor
-        ] "zizmor --offline --min-severity medium ${workflowSources}/.github";
         zellij-statusbar = pkgs.local.zellij-statusbar.tests.check;
+      }
+      // lib.optionalAttrs isDarwin {
+        darwin-eval = pkgs.writeText "darwin-eval" (
+          self.darwinConfigurations
+          |> lib.mapAttrsToList (
+            name: cfg: "${name}=${builtins.unsafeDiscardStringContext cfg.system.drvPath}\n"
+          )
+          |> lib.concatStrings
+        );
+        activation-scripts =
+          mkCheck "activation-scripts"
+            [
+              pkgs.bash
+              pkgs.shellcheck
+            ]
+            ''
+              set -euo pipefail
+              scripts=(${lib.escapeShellArgs (darwinActFiles ++ hmActFiles)})
+              bash -n ${activateFull}
+              for s in "''${scripts[@]}"; do bash -n "$s"; done
+              shellcheck -s bash --enable=${shellcheckEnable} "''${scripts[@]}"
+              sh -n ${mountScript}
+              shellcheck -s sh ${mountScript}
+            '';
+      }
+      // lib.optionalAttrs isLinux {
+        nixos-eval = pkgs.writeText "nixos-eval" (
+          (self.nixosConfigurations or { })
+          |> lib.mapAttrsToList (
+            name: cfg:
+            "${name}=${builtins.unsafeDiscardStringContext cfg.config.system.build.toplevel.drvPath}\n"
+          )
+          |> lib.concatStrings
+        );
       };
     };
 }
