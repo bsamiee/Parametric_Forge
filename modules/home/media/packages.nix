@@ -12,15 +12,6 @@
         lib.optional (
           (pkgs.local ? ${name}) && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.local.${name}
         ) pkgs.local.${name};
-
-      # --- [WRAPPERS] -------------------------------------------------------------------
-      pangoView = pkgs.symlinkJoin {
-        inherit (pkgs.pango) pname version;
-        paths = [ pkgs.pango.bin ];
-        meta.mainProgram = "pango-view";
-        nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
-        postBuild = ''wrapProgram "$out/bin/pango-view" --set-default PANGOCAIRO_BACKEND fc'';
-      };
       qpdfCompletion = pkgs.runCommandLocal "qpdf-zsh-completion" { } ''
         mkdir -p "$out/share/zsh/site-functions"
         ${lib.getExe pkgs.qpdf} --completion-zsh > "$out/share/zsh/site-functions/_qpdf"
@@ -39,7 +30,15 @@
         pkgs.gftools
         (pkgFor "harfbuzz").dev
         pkgs.opentype-sanitizer
-        pangoView
+        (import ./_wrapper.nix pkgs {
+          package = pkgs.pango.bin;
+          bin = "pango-view";
+          args = [
+            "--set-default"
+            "PANGOCAIRO_BACKEND"
+            "fc"
+          ];
+        })
         pkgs.shaperglot-cli
         pkgs.ttfautohint
       ]
