@@ -1,8 +1,9 @@
 {
   fetchpatch2,
+  mkPackageOverride,
   pkgs,
 }:
-(pkgs.svgo.override { nodejs = pkgs.nodejs_latest; }).overrideAttrs (
+mkPackageOverride (pkgs.svgo.override { nodejs = pkgs.nodejs_latest; }) (
   _: old: {
     patches = (old.patches or [ ]) ++ [
       (fetchpatch2 {
