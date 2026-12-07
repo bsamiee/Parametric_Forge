@@ -9,8 +9,16 @@
 let
   nixStoreMount = pkgs.writeText "nix-store-mount" ''
     #!/bin/sh
-    [ -d /nix/store ] || /usr/bin/security find-generic-password -s 'Nix Store' -a 'Nix Store' -w /Library/Keychains/System.keychain \
-      | /usr/sbin/diskutil apfs unlockVolume 'DF3F5213-C3A9-46FB-8795-8F6AD98351A3' -mountpoint '/nix' -stdinpassphrase
+    i=0
+    while [ ! -d /nix/store ] && [ "$i" -lt 30 ]; do
+      /usr/bin/security find-generic-password -s 'Nix Store' -a 'Nix Store' -w /Library/Keychains/System.keychain \
+        | /usr/sbin/diskutil apfs unlockVolume 'DF3F5213-C3A9-46FB-8795-8F6AD98351A3' -nomount -stdinpassphrase || true
+      /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,owners -mountPoint /nix 'DF3F5213-C3A9-46FB-8795-8F6AD98351A3' || true
+      [ -d /nix/store ] && exit 0
+      i=$((i + 1))
+      /bin/sleep 1
+    done
+    [ -d /nix/store ]
   '';
   nixMaintenance = pkgs.writeShellApplication {
     name = "nix-maintenance";
