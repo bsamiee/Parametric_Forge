@@ -23,6 +23,7 @@ in
       opManifest = "${opCache}.manifest";
       nixNetrc = osConfig.nix.settings.netrc-file;
       nixTokens = "${dirOf nixNetrc}/nix-tokens.conf";
+      opRef = path: "op://Tokens/${path}";
 
       # --- [ROWS] -----------------------------------------------------------------------
       tokenRows = {
@@ -71,7 +72,11 @@ in
         NIX_CACHE_API_TOKEN = null;
       };
       fileRows =
-        lib.mapAttrs' (file: lib.nameValuePair "${osConfig.local.env.sharedEnv.GAMCFGDIR}/${file}")
+        lib.mapAttrs'
+          (
+            file: item:
+            lib.nameValuePair "${osConfig.local.env.sharedEnv.GAMCFGDIR}/${file}" (opRef "${item}/token")
+          )
           {
             "oauth2.txt" = "GOOGLE_WORKSPACE_GAM_OAUTH2";
             "client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
@@ -81,7 +86,7 @@ in
       stampName = "SESSION_CACHE_STAMP";
       tokenEnv =
         tokenRows // internalRows
-        |> lib.mapAttrsToList (name: ref: "${name}=op://Tokens/${lib.defaultTo "${name}/token" ref}")
+        |> lib.mapAttrsToList (name: ref: "${name}=${opRef (lib.defaultTo "${name}/token" ref)}")
         |> lib.concatLines
         |> pkgs.writeText "session-tokens.env";
       cacheHeader = ''
@@ -270,17 +275,17 @@ in
 
           declare -A secret_files=(${
             lib.concatMapAttrsStringSep " " (
-              file: item: "[${lib.escapeShellArg file}]=${lib.escapeShellArg item}"
+              file: ref: "[${lib.escapeShellArg file}]=${lib.escapeShellArg ref}"
             ) fileRows
           })
           for file in "''${!secret_files[@]}"; do
             [[ -s $file ]] && continue
             install -d -m 0700 "''${file%/*}"
             tmp=''${| mk_tmp "$file"; }
-            if op_sa read --force --out-file "$tmp" "op://Tokens/''${secret_files[$file]}/token" >/dev/null && [[ -s $tmp ]]; then
+            if op_sa read --force --out-file "$tmp" "''${secret_files[$file]}" >/dev/null && [[ -s $tmp ]]; then
               mv -f "$tmp" "$file"
             else
-              echo "WARNING: $file is absent and item ''${secret_files[$file]} did not restore it" >&2
+              echo "WARNING: $file is absent and ''${secret_files[$file]} did not restore it" >&2
             fi
           done
         '';
