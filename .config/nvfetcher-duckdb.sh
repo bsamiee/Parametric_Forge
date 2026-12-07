@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-shopt -s nullglob
 
 cache="${TMPDIR:-/tmp}/nvfetcher-duckdb-version"
 lock="${cache}.lock"
@@ -43,17 +42,19 @@ trap 'rmdir "$lock" 2>/dev/null || true' EXIT
 
 read_fresh && exit 0
 
-tag="$(
+tags="$(
   gh api repos/duckdb/duckdb/releases \
-    --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == "duckdb-cli-osx-arm64.tar.gz")) | .tag_name' |
-    while read -r t; do
-      for e in spatial excel httpfs sqlite_scanner fts; do
-        curl -fsI -o /dev/null "https://extensions.duckdb.org/$t/osx_arm64/$e.duckdb_extension.gz" || continue 2
-      done
-      printf '%s\n' "$t"
-      break
-    done
+    --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == "duckdb-cli-osx-arm64.tar.gz")) | .tag_name'
 )"
+tag=""
+while IFS= read -r t; do
+  [[ -n $t ]] || continue
+  for e in spatial excel httpfs sqlite_scanner fts; do
+    curl -fsI -o /dev/null "https://extensions.duckdb.org/$t/osx_arm64/$e.duckdb_extension.gz" || continue 2
+  done
+  tag="$t"
+  break
+done <<<"$tags"
 
 [[ -n $tag ]] || exit 1
 printf '%s\n' "$tag" >"${cache}.$$" && mv -f "${cache}.$$" "$cache"

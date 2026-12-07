@@ -35,12 +35,7 @@
   outputs =
     inputs@{ flake-parts, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {
-      imports = [
-        inputs.treefmt-nix.flakeModule
-        inputs.nix-darwin.flakeModules.default
-        (inputs.import-tree ./flake)
-      ];
-
-      flake.overlays.default = import ./overlays/releases.nix;
+      debug = builtins ? currentSystem;
+      imports = [ (inputs.import-tree ./flake) ];
     };
 }

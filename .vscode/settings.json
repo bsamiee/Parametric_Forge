@@ -54,26 +54,31 @@
 
     // --- [NIX] -------------------------------------------------------------------------
     "nix.enableLanguageServer": true,
+    "nix.serverPath": ["nixd", "--semantic-tokens=true", "--nixos-options-expr={}", "--nixpkgs-expr={}"],
     "nix.serverSettings": {
         "nixd": {
             "formatting": { "command": ["nixfmt"] },
-            "nixpkgs": { "expr": "(builtins.getFlake (builtins.toString ./.)).darwinConfigurations.macbook.pkgs" },
+            "nixpkgs": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations.macbook.pkgs" },
             "options": {
-                "nix-darwin": { "expr": "(builtins.getFlake (builtins.toString ./.)).darwinConfigurations.macbook.options" },
+                "nix-darwin": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations.macbook.options" },
                 "home-manager": {
-                    "expr": "(builtins.getFlake (builtins.toString ./.)).darwinConfigurations.macbook.options.home-manager.users.type.getSubOptions []"
-                }
+                    "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations.macbook.options.home-manager.users.type.getSubOptions []"
+                },
+                "flake-parts": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).debug.options" },
+                "flake-parts-per-system": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).currentSystem.options" }
             }
         }
     },
     "[nix]": { "editor.defaultFormatter": "jnoortheen.nix-ide" },
 
     // --- [OXC] -------------------------------------------------------------------------
+    "oxc.path.oxfmt": "oxfmt",
     "json.format.enable": false,
     "yaml.format.enable": false,
     "[json][jsonc][markdown][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
 
     // --- [RUST] ------------------------------------------------------------------------
+    "rust-analyzer.check.command": "clippy",
     "rust-analyzer.cargo.targetDir": "${workspaceFolder}/.artifacts/rust-analyzer",
     "rust-analyzer.linkedProjects": ["packages/zellij-statusbar/Cargo.toml"],
 
@@ -92,6 +97,9 @@
         "**/result-*/**",
         "**/scratch/**",
         "**/target/**"
+    ],
+    "bashIde.shellcheckArguments": [
+        "--enable=avoid-negated-conditions,avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,require-double-brackets,useless-use-of-cat"
     ],
     "bashIde.shfmt.simplifyCode": true,
 

@@ -214,11 +214,11 @@ fetch.url = "https://dl.google.com/dl/cloudsdk/channels/rapid/$ver"
 
 [psd-tools]
 src.pypi = "psd-tools"
-fetch.url = "https://files.pythonhosted.org/packages/cp313/p/psd-tools/psd_tools-$ver-cp313-abi3-macosx_11_0_arm64.whl"
+fetch.pypi = "psd-tools"
 
 [psd2svg]
 src.pypi = "psd2svg"
-fetch.url = "https://files.pythonhosted.org/packages/py3/p/psd2svg/psd2svg-$ver-py3-none-any.whl"
+fetch.pypi = "psd2svg"
 
 [debugpy]
 src.pypi = "debugpy"
@@ -246,11 +246,11 @@ fetch.url = "https://files.pythonhosted.org/packages/source/m/mcp-proxy-for-aws-
 
 [ifctester]
 src.pypi = "ifctester"
-fetch.url = "https://files.pythonhosted.org/packages/py3/i/ifctester/ifctester-$ver-py3-none-any.whl"
+fetch.pypi = "ifctester"
 
 [ifcquery]
 src.pypi = "ifcquery"
-fetch.url = "https://files.pythonhosted.org/packages/py3/i/ifcquery/ifcquery-$ver-py3-none-any.whl"
+fetch.pypi = "ifcquery"
 
 [trafilatura]
 src.pypi = "trafilatura"
@@ -366,10 +366,6 @@ fetch.url = "https://registry.npmjs.org/mcp-remote/-/mcp-remote-$ver.tgz"
 [mcp-inspector]
 src.cmd = "curl -fsSL https://registry.npmjs.org/@modelcontextprotocol%2finspector/latest | jq -r .version"
 fetch.url = "https://registry.npmjs.org/@modelcontextprotocol/inspector/-/inspector-$ver.tgz"
-
-[jsonc-parser]
-src.cmd = "curl -fsSL https://registry.npmjs.org/jsonc-parser/latest | jq -r .version"
-fetch.url = "https://registry.npmjs.org/jsonc-parser/-/jsonc-parser-$ver.tgz"
 
 [binlog-mcp]
 src.cmd = "curl -fsSL https://api.nuget.org/v3-flatcontainer/microsoft.aitools.binlogmcp/index.json | jq -r '.versions[-1]'"
