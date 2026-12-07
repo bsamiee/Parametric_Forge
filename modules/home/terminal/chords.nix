@@ -27,27 +27,28 @@ let
       glyph = "⇧";
     }
   ];
+  glyphOf = kc: (lib.findFirst (m: m.kc == kc) (throw "unknown modifier ${kc}") modVocab).glyph;
   layers =
     lib.mapAttrs
       (
-        _: l:
+        n: l:
         let
           mods = lib.filter (m: lib.elem m.kc ([ l.to.key_code ] ++ l.to.modifiers)) modVocab;
+          side = lib.removePrefix "right_" l.from;
           zellij = lib.concatMapStringsSep " " (m: m.word) mods;
         in
         l
         // {
-          inherit mods zellij;
+          inherit zellij;
+          name = lib.strings.toSentenceCase n;
+          physical = "Right ${lib.strings.toSentenceCase side}";
+          chip = "R${glyphOf "left_${side}"}";
           glyphs = lib.concatMapStrings (m: m.glyph) mods;
           display = l.display or zellij;
         }
       )
       {
         hyper = {
-          name = "Hyper";
-          physical = "Right Command";
-          chip = "R⌘";
-          rank = 30;
           from = "right_command";
           to = {
             key_code = "left_shift";
@@ -60,10 +61,6 @@ let
           display = "Hyper";
         };
         super = {
-          name = "Super";
-          physical = "Right Option";
-          chip = "R⌥";
-          rank = 20;
           from = "right_option";
           to = {
             key_code = "left_control";
@@ -74,10 +71,6 @@ let
           };
         };
         power = {
-          name = "Power";
-          physical = "Right Shift";
-          chip = "R⇧";
-          rank = 10;
           from = "right_shift";
           to = {
             key_code = "left_option";
@@ -89,7 +82,7 @@ let
         };
       };
 
-  mkKarabinerRule = r: {
+  karabinerRule = r: {
     inherit (r) description;
     manipulators = [
       (
@@ -105,75 +98,20 @@ let
       )
     ];
   };
-  capsRule = mkKarabinerRule {
-    description = "Caps Lock → ⌘⌥ super-modifier (hold) / Caps Lock (tap)";
-    from = "caps_lock";
-    to = {
-      key_code = "left_command";
-      modifiers = [ "left_option" ];
-    };
-    alone = {
-      hold_down_milliseconds = 100;
-      key_code = "caps_lock";
-    };
-  };
 
   # --- [MODE_TABLE] ---------------------------------------------------------------------
   modes = {
-    pane = {
-      key = "p";
-      ribbon = "pane";
-      rank = 30;
-    };
-    tab = {
-      key = "t";
-      ribbon = "tab";
-      rank = 40;
-    };
-    resize = {
-      key = "r";
-      ribbon = "resize";
-      rank = 50;
-    };
-    scroll = {
-      key = "s";
-      ribbon = "scroll";
-      rank = 60;
-    };
-    session = {
-      key = "o";
-      ribbon = "session";
-      rank = 70;
-    };
-    move = {
-      key = "m";
-      ribbon = "move";
-      rank = 80;
-    };
-    tmux = {
-      key = "b";
-      rank = 90;
-    };
-    locked = {
-      key = "g";
-      ribbon = "lock";
-      exitKey = "l";
-    };
+    pane = "p";
+    tab = "t";
+    resize = "r";
+    scroll = "s";
+    session = "o";
+    move = "m";
+    tmux = "b";
+    locked = "g";
   };
-  entryOrder =
-    modes
-    |> lib.attrNames
-    |> lib.filter (m: modes.${m} ? rank)
-    |> lib.sort (a: b: modes.${a}.rank < modes.${b}.rank);
-  ribbonOrder = [
-    "pane"
-    "tab"
-    "resize"
-    "move"
-    "scroll"
-    "session"
-    "locked"
-  ];
+  unlockKey = "l";
+  entryModes = lib.attrNames (removeAttrs modes [ "locked" ]);
 
   # --- [ZELLIJ_NODES] -------------------------------------------------------------------
   bind = keys: actions: {
@@ -182,43 +120,35 @@ let
       _children = actions;
     };
   };
-  normal = {
-    SwitchToMode = "Normal";
-  };
+  normal.SwitchToMode = "Normal";
   aliases = {
     forgot = "zellij-forgot";
     top = "statusbar-top";
     bottom = "statusbar-bottom";
   };
-  cheatsheetKey = "/";
-  next =
-    let
-      pipe = "next";
-    in
-    {
-      key = "n";
-      inherit pipe;
-      actions = [
-        {
-          MessagePlugin = {
-            _args = [ aliases.top ];
-            name = pipe;
-          };
-        }
-      ];
-    };
-  cheatsheet = {
-    LaunchOrFocusPlugin = {
-      _args = [ aliases.forgot ];
-      _children = map (r: { ${builtins.toJSON r.label} = r.display; }) forgotRows;
-      LOAD_ZELLIJ_BINDINGS = "false";
-      floating = true;
-      move_to_focused_tab = true;
-    };
+  sheetKey = "/";
+  next = {
+    key = "n";
+    pipe = "next";
+    actions = [
+      {
+        MessagePlugin = {
+          _args = [ aliases.top ];
+          name = next.pipe;
+        };
+      }
+    ];
+  };
+  cheatsheet.LaunchOrFocusPlugin = {
+    _args = [ aliases.forgot ];
+    _children = lib.mapAttrsToList (label: display: { ${builtins.toJSON label} = display; }) sheet;
+    LOAD_ZELLIJ_BINDINGS = "false";
+    floating = true;
+    move_to_focused_tab = true;
   };
 
   # --- [BIND_ROWS] ----------------------------------------------------------------------
-  mkBind =
+  row =
     keys: actions: extra:
     {
       keys = lib.toList keys;
@@ -226,262 +156,185 @@ let
     }
     // extra;
   hyperRows = [
-    (mkBind modes.locked.key [ { SwitchToMode = "Locked"; } ] {
-      forgot = {
-        label = "lock";
-        rank = 10;
-      };
-    })
-    (mkBind "i" [ { ToggleSessionCard = { }; } ] {
-      forgot = {
-        label = "attention inbox";
-        rank = 104;
-      };
-    })
-    (mkBind next.key next.actions {
-      forgot = {
-        label = "next pane that needs you";
-        rank = 106;
-      };
-    })
-    (mkBind "c"
-      [
-        {
-          Run = {
-            _args = [ "zellij-claude" ];
-            close_on_exit = true;
-          };
-        }
-        normal
-      ]
+    (row modes.locked [ { SwitchToMode = "Locked"; } ] { sheet.label = "lock"; })
+    (row "i" [ { ToggleSessionCard = { }; } ] { sheet.label = "attention inbox"; })
+    (row next.key next.actions { sheet.label = "next pane that needs you"; })
+    (row "c" [
       {
-        forgot = {
-          label = "claude pane kept by its supervisor";
-          rank = 107;
+        Run = {
+          _args = [ "zellij-claude" ];
+          close_on_exit = true;
         };
       }
-    )
-    (mkBind "a"
-      [
-        {
-          Run = {
-            _args = [
-              "atuin"
-              "resume"
-            ];
-            floating = true;
-            close_on_exit = true;
-          };
-        }
-        normal
-      ]
+      normal
+    ] { sheet.label = "claude pane kept by its supervisor"; })
+    (row "a" [
       {
-        forgot = {
-          label = "resume agent thread";
-          rank = 108;
+        Run = {
+          _args = [
+            "atuin"
+            "resume"
+          ];
+          floating = true;
+          close_on_exit = true;
         };
       }
-    )
-    (mkBind cheatsheetKey [ cheatsheet normal ] {
-      forgot = {
-        label = "cheatsheet";
-        rank = 120;
-      };
-    })
+      normal
+    ] { sheet.label = "resume agent thread"; })
+    (row sheetKey [ cheatsheet normal ] { sheet.label = "cheatsheet"; })
   ];
-
-  normalRows = [
-    {
-      key = "t";
-      action = {
-        NewTab = { };
-      };
-      forgot = {
-        label = "new tab";
-        rank = 130;
-      };
-    }
-    {
-      key = "w";
-      action = {
-        CloseFocus = { };
-      };
-      forgot = {
-        label = "close pane";
-        rank = 140;
-      };
-    }
-  ];
-
   superRows = [
-    (mkBind "[" [ { GoToPreviousTab = { }; } ] {
-      forgot = {
+    (row "n" [ { NewPane = { }; } ] {
+      sheet.label = "new pane";
+      ribbon.label = "pane";
+    })
+    (row "f" [ { ToggleFloatingPanes = { }; } ] {
+      sheet.label = "toggle floating panes";
+      ribbon.label = "float";
+    })
+    (row "[" [ { GoToPreviousTab = { }; } ] {
+      sheet = {
         label = "previous/next tab";
         keys = "[ / ]";
-        rank = 170;
       };
       ribbon = {
         label = "tab ±";
         key = "[ ]";
-        rank = 50;
       };
     })
-    (mkBind "]" [ { GoToNextTab = { }; } ] { })
-    (mkBind "f" [ { ToggleFloatingPanes = { }; } ] {
-      forgot = {
-        label = "toggle floating panes";
-        rank = 190;
-      };
-      ribbon = {
-        label = "float";
-        rank = 30;
-      };
-    })
-    (mkBind "n" [ { NewPane = { }; } ] {
-      forgot = {
-        label = "new pane";
-        rank = 180;
-      };
-      ribbon = {
-        label = "pane";
-        rank = 20;
-      };
-    })
-    (mkBind [ "h" "Left" ] [ { MoveFocusOrTab = "Left"; } ] {
-      forgot = {
+    (row "]" [ { GoToNextTab = { }; } ] { })
+    (row [ "h" "Left" ] [ { MoveFocusOrTab = "Left"; } ] {
+      sheet = {
         label = "move focus";
         keys = "h/j/k/l";
-        rank = 200;
       };
     })
-    (mkBind [ "l" "Right" ] [ { MoveFocusOrTab = "Right"; } ] { })
-    (mkBind [ "j" "Down" ] [ { MoveFocus = "Down"; } ] { })
-    (mkBind [ "k" "Up" ] [ { MoveFocus = "Up"; } ] { })
-    (mkBind [ "=" "+" ] [ { Resize = "Increase"; } ] {
-      forgot = {
+    (row [ "l" "Right" ] [ { MoveFocusOrTab = "Right"; } ] { })
+    (row [ "j" "Down" ] [ { MoveFocus = "Down"; } ] { })
+    (row [ "k" "Up" ] [ { MoveFocus = "Up"; } ] { })
+    (row [ "=" "+" ] [ { Resize = "Increase"; } ] {
+      sheet = {
         label = "resize";
         keys = "= / -";
-        rank = 210;
       };
     })
-    (mkBind "-" [ { Resize = "Decrease"; } ] { })
-    (mkBind "p" [ { TogglePaneInGroup = { }; } ] {
-      forgot = {
+    (row "-" [ { Resize = "Decrease"; } ] { })
+    (row "p" [ { TogglePaneInGroup = { }; } ] {
+      sheet = {
         label = "pane group toggle/mark";
         keys = "p / g";
-        rank = 220;
       };
     })
-    (mkBind "g" [ { ToggleGroupMarking = { }; } ] { })
+    (row "g" [ { ToggleGroupMarking = { }; } ] { })
   ];
-
-  bindRows = {
-    hyper = hyperRows;
-    super = superRows;
-  };
-
-  forgotExtras = [
-    {
-      rank = 230;
-      label = "editor";
-      display = "code <path> / code -g <file>:<line>";
-    }
-    {
-      rank = 290;
-      label = "deploy";
-      display = "redeploy build / switch";
-    }
-    {
-      rank = 300;
-      label = "http";
-      display = "GET/POST/PUT -> xh";
-    }
+  normalRows = [
+    (row "t" [ { NewTab = { }; } ] { sheet.label = "new tab"; })
+    (row "w" [ { CloseFocus = { }; } ] { sheet.label = "close pane"; })
   ];
 
   # --- [WEZTERM_OUTER_LAYER] ------------------------------------------------------------
-  weztermModGlyph = modVocab |> map (m: lib.nameValuePair m.wez m.glyph) |> lib.listToAttrs;
-  weztermDisplay =
+  weztermRows =
+    lib.mapAttrsToList
+      (key: action: {
+        inherit key action;
+        mods = "CMD";
+      })
+      {
+        c.CopyTo = "Clipboard";
+        v.PasteFrom = "Clipboard";
+        n.EmitEvent = "spawn-window";
+        q = "QuitApplication";
+        h = "HideApplication";
+        m = "Hide";
+        "=" = "IncreaseFontSize";
+        "-" = "DecreaseFontSize";
+        "0" = "ResetFontSize";
+        r = "ReloadConfiguration";
+      }
+    ++
+      lib.mapAttrsToList
+        (
+          key: r:
+          r
+          // {
+            inherit key;
+            mods = "CMD|SHIFT";
+          }
+        )
+        {
+          p = {
+            label = "wezterm palette";
+            action = "ActivateCommandPalette";
+          };
+          Space = {
+            label = "wezterm quick select";
+            action = "QuickSelect";
+          };
+          l = {
+            label = "wezterm launcher";
+            action.ShowLauncherArgs = {
+              flags = "FUZZY|COMMANDS|KEY_ASSIGNMENTS";
+              help_text = "Enter=run  Esc=cancel  /=filter";
+              fuzzy_help_text = "Launcher: ";
+            };
+          };
+          u = {
+            label = "wezterm unicode picker";
+            action.CharSelect = { };
+          };
+          d = {
+            label = "wezterm debug overlay";
+            action = "ShowDebugOverlay";
+          };
+          o = {
+            label = "wezterm workspace switch";
+            action.EmitEvent = "workspace-switch";
+          };
+          n = {
+            label = "wezterm workspace new";
+            action.EmitEvent = "workspace-new";
+          };
+        };
+  weztermGlyph = modVocab |> map (m: lib.nameValuePair m.wez m.glyph) |> lib.listToAttrs;
+  weztermChord =
     r:
-    let
-      glyphs =
-        r.mods
-        |> lib.splitString "|"
-        |> lib.reverseList
-        |> lib.concatMapStrings (m: weztermModGlyph.${m});
-      keyLabel = if lib.stringLength r.key == 1 then lib.toUpper r.key else r.key;
-    in
-    "${glyphs}${keyLabel}";
-  wez =
-    action: key: mods: label: extra:
+    (
+      r.mods
+      |> lib.splitString "|"
+      |> lib.reverseList
+      |> lib.concatMapStrings (m: weztermGlyph.${m})
+    )
+    + (if lib.stringLength r.key == 1 then lib.toUpper r.key else r.key);
+
+  # --- [CHEATSHEET] ---------------------------------------------------------------------
+  sheetOf =
+    prefix: rows:
+    rows
+    |> lib.filter (r: r ? sheet)
+    |> map (r: lib.nameValuePair r.sheet.label "${prefix} ${r.sheet.keys or (builtins.head r.keys)}")
+    |> lib.listToAttrs;
+  sheet = lib.mergeAttrsList [
+    { "unlock (locked)" = "${layers.hyper.display} ${unlockKey}"; }
+    (lib.genAttrs' entryModes (
+      m: lib.nameValuePair "${m} mode" "${layers.hyper.display} ${modes.${m}}"
+    ))
+    (sheetOf layers.hyper.display hyperRows)
+    (sheetOf layers.super.display superRows)
+    (sheetOf "Super" normalRows)
     {
-      inherit
-        action
-        key
-        mods
-        label
-        ;
+      editor = "code <path> / code -g <file>:<line>";
+      deploy = "redeploy build / switch";
+      http = "GET/POST/PUT -> xh";
     }
-    // extra;
-  weztermRows = [
-    (wez "copy" "c" "CMD" "copy" { })
-    (wez "paste" "v" "CMD" "paste" { })
-    (wez "spawn-window" "n" "CMD" "new window" { })
-    (wez "quit" "q" "CMD" "quit wezterm" { })
-    (wez "hide-app" "h" "CMD" "hide app" { })
-    (wez "minimize" "m" "CMD" "minimize" { })
-    (wez "font-inc" "=" "CMD" "font size +" { })
-    (wez "font-dec" "-" "CMD" "font size -" { })
-    (wez "font-reset" "0" "CMD" "font size reset" { })
-    (wez "reload" "r" "CMD" "reload config" { })
-    (wez "palette" "p" "CMD|SHIFT" "wezterm palette" { forgot.rank = 310; })
-    (wez "quick-select" "Space" "CMD|SHIFT" "wezterm quick select" { forgot.rank = 320; })
-    (wez "launcher" "l" "CMD|SHIFT" "wezterm launcher" { forgot.rank = 330; })
-    (wez "char-select" "u" "CMD|SHIFT" "wezterm unicode picker" { forgot.rank = 340; })
-    (wez "debug-overlay" "d" "CMD|SHIFT" "wezterm debug overlay" { forgot.rank = 350; })
-    (wez "workspace-switch" "o" "CMD|SHIFT" "wezterm workspace switch" { forgot.rank = 360; })
-    (wez "workspace-new" "n" "CMD|SHIFT" "wezterm workspace new" { forgot.rank = 365; })
+    (
+      weztermRows
+      |> lib.filter (r: r ? label)
+      |> map (r: lib.nameValuePair r.label (weztermChord r))
+      |> lib.listToAttrs
+    )
   ];
-  weztermForgot = lib.concatMap (
-    r:
-    lib.optional (r ? forgot) {
-      rank = r.forgot.rank;
-      label = r.forgot.label or r.label;
-      display = r.forgot.display or (weztermDisplay r);
-    }
-  ) weztermRows;
 
   # --- [PROJECTIONS] --------------------------------------------------------------------
-  forgotOf =
-    prefix:
-    lib.concatMap (
-      r:
-      lib.optional (r ? forgot) {
-        inherit (r.forgot) label rank;
-        display = "${prefix} ${r.forgot.keys or (builtins.head r.keys)}";
-      }
-    );
-
-  modeForgot = [
-    {
-      rank = 20;
-      label = "unlock (locked)";
-      display = "${layers.hyper.display} ${modes.locked.exitKey}";
-    }
-  ]
-  ++ map (m: {
-    inherit (modes.${m}) rank;
-    label = "${m} mode";
-    display = "${layers.hyper.display} ${modes.${m}.key}";
-  }) entryOrder;
-
-  forgotRows =
-    modeForgot
-    ++ (bindRows |> lib.mapAttrsToList (n: forgotOf layers.${n}.display) |> lib.concatLists)
-    ++ map (r: r.forgot // { display = "Super ${r.key}"; }) normalRows
-    ++ forgotExtras
-    ++ weztermForgot
-    |> lib.sort (a: b: a.rank < b.rank);
-
   shiftedGlyph = {
     "`" = "~";
     "1" = "!";
@@ -505,102 +358,101 @@ let
     "." = ">";
     "/" = "?";
   };
-  stripShift =
-    prefix:
-    prefix
-    |> lib.splitString " "
-    |> lib.filter (w: w != "Shift")
-    |> lib.concatStringsSep " ";
   bindKeys =
     prefix: k:
     if lib.hasInfix "Shift" prefix && shiftedGlyph ? ${k} then
       [
         "${prefix} ${shiftedGlyph.${k}}"
-        "${stripShift prefix} ${shiftedGlyph.${k}}"
+        "${lib.concatStringsSep " " (lib.remove "Shift" (lib.splitString " " prefix))} ${shiftedGlyph.${k}}"
       ]
     else
       [ "${prefix} ${k}" ];
-
-  layerBinds = lib.mapAttrs (
-    n: map (r: bind (lib.concatMap (bindKeys layers.${n}.zellij) r.keys) r.actions)
-  ) bindRows;
-
-  normalBinds = map (r: bind [ "Super ${r.key}" ] [ r.action ]) normalRows;
-
-  entryBinds = map (m: {
-    shared_except = {
-      _args = [
-        m
-        "locked"
-      ];
-      _children = [
-        (bind
-          [ "${layers.hyper.zellij} ${modes.${m}.key}" ]
-          [ { SwitchToMode = lib.strings.toSentenceCase m; } ]
-        )
-      ];
-    };
-  }) entryOrder;
-
-  ribbonHyperGroup =
-    map (m: {
-      k = modes.${m}.key;
-      l = modes.${m}.ribbon;
-    }) ribbonOrder
-    ++ [
-      {
-        k = cheatsheetKey;
-        l = "sheet";
-      }
-    ];
-  ribbonSuperGroup =
-    superRows
-    |> builtins.filter (r: r ? ribbon)
-    |> lib.sort (a: b: a.ribbon.rank < b.ribbon.rank)
-    |> map (r: {
-      k = r.ribbon.key or (builtins.head r.keys);
-      l = r.ribbon.label;
-    });
-
-  chords = {
-    inherit layers modes;
+  bindsOf = prefix: map (r: bind (lib.concatMap (bindKeys prefix) r.keys) r.actions);
+in
+{
+  # --- [EXPORTS] ------------------------------------------------------------------------
+  flake.modules.homeManager.base._module.args.chords = {
+    inherit layers modes unlockKey;
     wezterm.rows = weztermRows;
     karabiner.rules = [
-      capsRule
+      (karabinerRule {
+        description = "Caps Lock → ⌘⌥ super-modifier (hold) / Caps Lock (tap)";
+        from = "caps_lock";
+        to = {
+          key_code = "left_command";
+          modifiers = [ "left_option" ];
+        };
+        alone = {
+          hold_down_milliseconds = 100;
+          key_code = "caps_lock";
+        };
+      })
     ]
-    ++ (
-      layers
-      |> lib.attrValues
-      |> lib.sort (a: b: a.rank < b.rank)
-      |> map (
-        l:
-        mkKarabinerRule {
-          description = "${l.physical} → ${l.name} (${l.glyphs}) leader";
-          inherit (l) from to;
-        }
-      )
-    );
+    ++ lib.mapAttrsToList (
+      _: l:
+      karabinerRule {
+        description = "${l.physical} → ${l.name} (${l.glyphs}) leader";
+        inherit (l) from to;
+      }
+    ) layers;
     zellij = {
       inherit
         aliases
         bind
         normal
         next
-        normalBinds
-        entryBinds
+        sheetKey
         ;
-      sheetKey = cheatsheetKey;
-      hyperBinds = layerBinds.hyper;
-      superBinds = layerBinds.super;
-      prefix = lib.mapAttrs (_: l: l.zellij) layers;
+      hyperBinds = bindsOf layers.hyper.zellij hyperRows;
+      superBinds = bindsOf layers.super.zellij superRows;
+      normalBinds = bindsOf "Super" normalRows;
+      entryBinds = map (m: {
+        shared_except = {
+          _args = [
+            m
+            "locked"
+          ];
+          _children = [
+            (bind
+              [ "${layers.hyper.zellij} ${modes.${m}}" ]
+              [ { SwitchToMode = lib.strings.toSentenceCase m; } ]
+            )
+          ];
+        };
+      }) entryModes;
       ribbon = {
-        hyperGroup = ribbonHyperGroup;
-        superGroup = ribbonSuperGroup;
+        hyperGroup =
+          map
+            (m: {
+              k = modes.${m};
+              l = m;
+            })
+            [
+              "pane"
+              "tab"
+              "resize"
+              "move"
+              "scroll"
+              "session"
+            ]
+          ++ [
+            {
+              k = modes.locked;
+              l = "lock";
+            }
+            {
+              k = sheetKey;
+              l = "sheet";
+            }
+          ];
+        superGroup =
+          superRows
+          |> lib.filter (r: r ? ribbon)
+          |> map (r: {
+            k = r.ribbon.key or (builtins.head r.keys);
+            l = r.ribbon.label;
+          });
       };
     };
   };
-in
-{
-  # --- [EXPORTS] ------------------------------------------------------------------------
-  flake.modules.homeManager.base._module.args.chords = chords;
 }

@@ -322,12 +322,12 @@ function M.setup(config, data)
             end
         end,
 
-        ["deck.spawn-window"] = function(window)
+        ["spawn-window"] = function(window)
             local ws = window:active_workspace()
             wezterm.mux.spawn_window({ workspace = ws, cwd = workspace_cwd(ws), args = session_args(ws) })
         end,
 
-        ["deck.workspace-switch"] = function(window, pane)
+        ["workspace-switch"] = function(window, pane)
             window:perform_action(
                 act.InputSelector({
                     title = "deck workspaces",
@@ -339,7 +339,7 @@ function M.setup(config, data)
             )
         end,
 
-        ["deck.workspace-new"] = function(window, pane)
+        ["workspace-new"] = function(window, pane)
             window:perform_action(
                 act.PromptInputLine({
                     description = "New workspace name:",

@@ -17,7 +17,6 @@
         ;
       inherit (lib.generators) mkLuaInline toLua;
       inherit (theme) projections roles;
-      chordRows = chords.wezterm.rows;
       profileBin = "${config.home.profileDirectory}/bin";
       homeDir = config.home.homeDirectory;
 
@@ -131,32 +130,6 @@
         }
       ];
 
-      # --- [KEY_ACTIONS] ----------------------------------------------------------------
-      keyActions = {
-        copy.CopyTo = "Clipboard";
-        paste.PasteFrom = "Clipboard";
-        spawn-window.EmitEvent = "deck.spawn-window";
-        quit = "QuitApplication";
-        hide-app = "HideApplication";
-        minimize = "Hide";
-        font-inc = "IncreaseFontSize";
-        font-dec = "DecreaseFontSize";
-        font-reset = "ResetFontSize";
-        reload = "ReloadConfiguration";
-        palette = "ActivateCommandPalette";
-        char-select.CharSelect = { };
-        debug-overlay = "ShowDebugOverlay";
-        quick-select = "QuickSelect";
-        launcher.ShowLauncherArgs = {
-          flags = "FUZZY|COMMANDS|KEY_ASSIGNMENTS|WORKSPACES";
-          title = "deck launcher";
-          help_text = "Enter=run  Esc=cancel  /=filter";
-          fuzzy_help_text = "Launcher: ";
-        };
-        workspace-switch.EmitEvent = "deck.workspace-switch";
-        workspace-new.EmitEvent = "deck.workspace-new";
-      };
-
       # --- [SETTINGS] -------------------------------------------------------------------
       overlaySettings =
         lib.concatMapAttrs
@@ -234,10 +207,7 @@
         audible_bell = "Disabled";
 
         disable_default_key_bindings = true;
-        keys = map (r: {
-          inherit (r) key mods;
-          action = keyActions.${r.action};
-        }) chordRows;
+        keys = map (r: { inherit (r) key mods action; }) chords.wezterm.rows;
         mouse_bindings = [
           {
             event.Down = {

@@ -2,107 +2,82 @@
   flake.modules.homeManager.base =
     { chords, lib, ... }:
     let
-      pH = chords.zellij.prefix.hyper;
-      inherit (chords) modes layers;
+      inherit (chords) modes;
       inherit (chords.zellij) next normal;
+      pH = chords.layers.hyper.zellij;
 
-      # --- [MODE_TABLE] -----------------------------------------------------------------
+      # --- [ROWS] -----------------------------------------------------------------------
       bind = keys: actions: { inherit keys actions; };
-      bindN =
+      back =
         keys: action:
         bind keys [
           action
           normal
         ];
-      hintFields = {
-        "2" = [
-          "l"
-          "rank"
-        ];
-        "3" = [
-          "k"
-          "l"
-          "rank"
-        ];
-      };
-      hintOf =
-        h:
-        let
-          fields =
-            hintFields.${toString (builtins.length h)}
-            or (throw "zellij hint tuple wants [l rank] or [k l rank]: ${builtins.toJSON h}");
-        in
-        lib.zipListsWith lib.nameValuePair fields h |> lib.listToAttrs;
-      bindH = keys: actions: h: {
-        inherit keys actions;
-        hint = hintOf h;
-      };
-      bindNH =
-        keys: action: h:
-        bindH keys [ action normal ] h;
-      hintRow = k: l: rank: { hint = { inherit k l rank; }; };
-      mkExit = key: bind [ "${pH} ${key}" ] [ normal ];
-      dirs = {
-        h = "Left";
-        j = "Down";
-        k = "Up";
-        l = "Right";
-      };
-      mkDirBinds =
+      exit = key: bind [ "${pH} ${key}" ] [ normal ];
+      hint = l: r: r // { hint.l = l; };
+      hintAs =
+        k: l: r:
+        r // { hint = { inherit k l; }; };
+      hintFirst =
+        k: l: rows:
+        [ (hintAs k l (lib.head rows)) ] ++ lib.tail rows;
+      dirRows =
         {
           upper ? false,
-          back ? false,
           prefix ? "",
+          exits ? false,
         }:
-        act: l: rank:
-        lib.imap0 (
-          i: k:
-          bind (
-            if upper then
-              [ (lib.toUpper k) ]
-            else
-              [
-                k
-                dirs.${k}
-              ]
-          ) ([ { ${act} = "${prefix}${dirs.${k}}"; } ] ++ lib.optional back normal)
-          // lib.optionalAttrs (i == 0) {
-            hint = hintOf [
-              (if upper then "HJKL" else "hjkl")
-              l
-              rank
-            ];
-          }
-        ) (builtins.attrNames dirs);
-      dirBinds = mkDirBinds { };
-      launchRow =
-        key: plugin: l: rank:
-        bindNH [ key ]
-          {
+        action: l:
+        let
+          rows =
+            lib.mapAttrsToList
+              (
+                k: dir:
+                bind (
+                  if upper then
+                    [ (lib.toUpper k) ]
+                  else
+                    [
+                      k
+                      dir
+                    ]
+                ) ([ { ${action} = prefix + dir; } ] ++ lib.optional exits normal)
+              )
+              {
+                h = "Left";
+                j = "Down";
+                k = "Up";
+                l = "Right";
+              };
+        in
+        hintFirst (lib.concatMapStrings (r: lib.head r.keys) rows) l rows;
+      launch =
+        key: plugin: l:
+        hint l (
+          back [ key ] {
             LaunchOrFocusPlugin = {
               _args = [ plugin ];
               floating = true;
               move_to_focused_tab = true;
             };
           }
-          [
-            l
-            rank
-          ];
-      renameMode = chip: undo: back: {
-        inherit chip;
+        );
+      rename = mode: {
+        chip = "RENAME ${lib.toUpper mode}";
         note = "type name";
         done = false;
         rows = [
           (bind [ "Ctrl c" ] [ normal ])
-          (bindH [ "Esc" ]
-            [
-              { ${undo} = { }; }
-              { SwitchToMode = back; }
-            ]
-            [ "esc" "undo" 20 ]
-          )
-          (hintRow "⏎" "done" 10)
+          (hintAs "⏎" "done" { })
+          (hintAs "esc" "undo" (
+            bind
+              [ "Esc" ]
+              [
+                { "UndoRename${mode}" = { }; }
+                { SwitchToMode = mode; }
+              ]
+          ))
         ];
       };
       navRows = [
@@ -112,232 +87,166 @@
         (bind [ "h" "Left" ] [ { PageScrollUp = { }; } ])
         (bind [ "d" ] [ { HalfPageScrollDown = { }; } ])
         (bind [ "u" ] [ { HalfPageScrollUp = { }; } ])
-        (bindH [ "[" ] [ { ScrollToPreviousPrompt = { }; } ] [ "[ ]" "prompt" 70 ])
+        (hintAs "[ ]" "prompt" (bind [ "[" ] [ { ScrollToPreviousPrompt = { }; } ]))
         (bind [ "]" ] [ { ScrollToNextPrompt = { }; } ])
-        (bindH [ "m" ] [ { SelectCommandAtScrollPosition = { }; } ] [ "select" 80 ])
+        (hint "select" (bind [ "m" ] [ { SelectCommandAtScrollPosition = { }; } ]))
       ];
+
+      # --- [MODE_TABLE] -----------------------------------------------------------------
       modeTable = {
         locked = {
           chip = "LOCKED";
           done = false;
-          rows = [
-            (bindH [
-              "${pH} ${modes.locked.exitKey}"
-            ] [ normal ] [ "${layers.hyper.chip}${modes.locked.exitKey}" "unlock" 10 ])
-          ];
+          rows = [ (exit chords.unlockKey) ];
         };
         tab = {
           chip = "TAB";
           rows = [
-            (mkExit modes.tab.key)
-            (bindH [ "[" "Left" ] [ { GoToPreviousTab = { }; } ] [ "[ ]" "switch" 10 ])
+            (exit modes.tab)
+            (hintAs "[ ]" "switch" (bind [ "[" "Left" ] [ { GoToPreviousTab = { }; } ]))
             (bind [ "]" "Right" ] [ { GoToNextTab = { }; } ])
-            (bindH [ ";" ] [ { MoveTab = "Left"; } ] [ "; '" "move" 20 ])
+            (hintAs "; '" "move" (bind [ ";" ] [ { MoveTab = "Left"; } ]))
             (bind [ "'" ] [ { MoveTab = "Right"; } ])
-            (bindH [ "r" ]
-              [
-                { SwitchToMode = "RenameTab"; }
-                { TabNameInput = 0; }
-              ]
-              [ "rename" 50 ]
-            )
-            (bindH [ "n" ] [ { NewTab = { }; } ] [ "new" 30 ])
-            (bindH [ "x" ] [ { CloseTab = { }; } ] [ "close" 40 ])
-            (bindNH [ "u" ] { MuteTab = { }; } [
-              "mute"
-              80
-            ])
-            (bindH [ "1" ] [ { GoToTab = 1; } ] [ "1-9" "jump" 60 ])
+            (hint "new" (bind [ "n" ] [ { NewTab = { }; } ]))
+            (hint "close" (bind [ "x" ] [ { CloseTab = { }; } ]))
+            (hint "rename" (
+              bind
+                [ "r" ]
+                [
+                  { SwitchToMode = "RenameTab"; }
+                  { TabNameInput = 0; }
+                ]
+            ))
           ]
-          ++ map (i: bind [ (toString i) ] [ { GoToTab = i; } ]) (lib.range 2 9)
-          ++ [ (bindH [ "Tab" ] [ { ToggleTab = { }; } ] [ "⇥" "toggle" 70 ]) ];
+          ++ hintFirst "1-9" "jump" (map (i: bind [ (toString i) ] [ { GoToTab = i; } ]) (lib.range 1 9))
+          ++ [
+            (hintAs "⇥" "toggle" (bind [ "Tab" ] [ { ToggleTab = { }; } ]))
+            (hint "mute" (back [ "u" ] { MuteTab = { }; }))
+          ];
         };
         pane = {
           chip = "PANE";
           rows = [
-            (mkExit modes.pane.key)
+            (exit modes.pane)
           ]
-          ++ dirBinds "MoveFocus" "focus" 10
+          ++ dirRows { } "MoveFocus" "focus"
           ++ [
+            (hint "new" (back [ "n" ] { NewPane = { }; }))
+            (hint "down" (back [ "d" ] { NewPane = "Down"; }))
+            (hint "right" (back [ "r" ] { NewPane = "Right"; }))
+            (hint "stack" (back [ "s" ] { NewPane = "stacked"; }))
+            (hint "close" (back [ "x" ] { CloseFocus = { }; }))
+            (hint "full" (back [ "f" ] { ToggleFocusFullscreen = { }; }))
+            (hint "float" (back [ "e" ] { TogglePaneEmbedOrFloating = { }; }))
+            (hint "new float" (back [ "a" ] { NewFloatingPane = { }; }))
+            (hint "float all" (back [ "w" ] { ToggleFloatingPanes = { }; }))
+            (hint "rename" (
+              bind
+                [ "c" ]
+                [
+                  { SwitchToMode = "RenamePane"; }
+                  { PaneNameInput = 0; }
+                ]
+            ))
+            (hint "pin" (back [ "i" ] { TogglePanePinned = { }; }))
+            (hint "frames" (back [ "z" ] { TogglePaneFrames = { }; }))
+            (hint "watch" (back [ "v" ] { WatchPane = { }; }))
+            (hint "mute" (back [ "u" ] { MutePane = { }; }))
+            (back [ "g" ] { IgnorePaneOutput = { }; })
             (bind [ "b" ] [ { BreakPane = { }; } ])
             (bind [ "]" ] [ { BreakPaneRight = { }; } ])
             (bind [ "[" ] [ { BreakPaneLeft = { }; } ])
             (bind [ "p" ] [ { SwitchFocus = { }; } ])
-            (bindNH [ "n" ] { NewPane = { }; } [
-              "new"
-              20
-            ])
-            (bindNH [ "d" ] { NewPane = "Down"; } [
-              "down"
-              30
-            ])
-            (bindNH [ "r" ] { NewPane = "Right"; } [
-              "right"
-              40
-            ])
-            (bindNH [ "s" ] { NewPane = "stacked"; } [
-              "stack"
-              50
-            ])
-            (bindNH [ "x" ] { CloseFocus = { }; } [
-              "close"
-              60
-            ])
-            (bindNH [ "f" ] { ToggleFocusFullscreen = { }; } [
-              "full"
-              70
-            ])
-            (bindNH [ "z" ] { TogglePaneFrames = { }; } [
-              "frames"
-              120
-            ])
-            (bindNH [ "w" ] { ToggleFloatingPanes = { }; } [
-              "float all"
-              90
-            ])
-            (bindNH [ "e" ] { TogglePaneEmbedOrFloating = { }; } [
-              "float"
-              80
-            ])
-            (bindH [ "c" ]
-              [
-                { SwitchToMode = "RenamePane"; }
-                { PaneNameInput = 0; }
-              ]
-              [ "rename" 100 ]
-            )
-            (bindNH [ "i" ] { TogglePanePinned = { }; } [
-              "pin"
-              110
-            ])
-            (bindNH [ "v" ] { WatchPane = { }; } [
-              "watch"
-              130
-            ])
-            (bindNH [ "u" ] { MutePane = { }; } [
-              "mute"
-              140
-            ])
-            (bindN [ "g" ] { IgnorePaneOutput = { }; })
             (bind [ ";" ] [ { FocusLastPane = { }; } ])
-            (bindNH [ "a" ] { NewFloatingPane = { }; } [
-              "new float"
-              85
-            ])
-            (bindN [ "Shift f" ] { ToggleFocusNoUiFullscreen = { }; })
-            (bindN [ "Shift z" ] { ToggleBars = { }; })
+            (back [ "Shift f" ] { ToggleFocusNoUiFullscreen = { }; })
+            (back [ "Shift z" ] { ToggleBars = { }; })
           ];
         };
         move = {
           chip = "MOVE";
           rows = [
-            (mkExit modes.move.key)
-            (bindH [ "m" "Tab" ] [ { MovePane = { }; } ] [ "next" 20 ])
-            (bindH [ "p" ] [ { MovePaneBackwards = { }; } ] [ "prev" 30 ])
+            (exit modes.move)
           ]
-          ++ dirBinds "MovePane" "move" 10;
+          ++ dirRows { } "MovePane" "move"
+          ++ [
+            (hint "next" (bind [ "m" "Tab" ] [ { MovePane = { }; } ]))
+            (hint "prev" (bind [ "p" ] [ { MovePaneBackwards = { }; } ]))
+          ];
         };
         resize = {
           chip = "RESIZE";
           rows = [
-            (mkExit modes.resize.key)
+            (exit modes.resize)
           ]
-          ++ mkDirBinds { prefix = "Increase "; } "Resize" "grow" 10
-          ++ mkDirBinds {
+          ++ dirRows { prefix = "Increase "; } "Resize" "grow"
+          ++ dirRows {
             upper = true;
             prefix = "Decrease ";
-          } "Resize" "shrink" 20
+          } "Resize" "shrink"
           ++ [
-            (bindH [ "=" "+" ] [ { Resize = "Increase"; } ] [ "= -" "all" 30 ])
+            (hintAs "= -" "all" (bind [ "=" "+" ] [ { Resize = "Increase"; } ]))
             (bind [ "-" ] [ { Resize = "Decrease"; } ])
           ];
         };
         scroll = {
           chip = "SCROLL";
           rows = [
-            (mkExit modes.scroll.key)
-            (bindNH [ "e" ] { EditScrollback = { }; } [
-              "edit"
-              40
-            ])
-            (bindH [ "s" ]
-              [
-                { SwitchToMode = "EnterSearch"; }
-                { SearchInput = 0; }
-              ]
-              [ "search" 50 ]
-            )
-            (bindNH [ "Ctrl c" ] { ScrollToBottom = { }; } [
-              "⌃c"
-              "bottom"
-              60
-            ])
-            (bindNH [ "c" ] { CopyLastCommandOutput = { }; } [
-              "copy output"
-              65
-            ])
+            (exit modes.scroll)
+            (hintAs "jk" "line" { })
+            (hintAs "hl" "page" { })
+            (hintAs "du" "half" { })
+            (hint "edit" (back [ "e" ] { EditScrollback = { }; }))
+            (hint "search" (
+              bind
+                [ "s" ]
+                [
+                  { SwitchToMode = "EnterSearch"; }
+                  { SearchInput = 0; }
+                ]
+            ))
+            (hintAs "⌃c" "bottom" (back [ "Ctrl c" ] { ScrollToBottom = { }; }))
+            (hint "copy output" (back [ "c" ] { CopyLastCommandOutput = { }; }))
           ]
-          ++ navRows
-          ++ [
-            (hintRow "jk" "line" 10)
-            (hintRow "hl" "page" 20)
-            (hintRow "du" "half" 30)
-          ];
+          ++ navRows;
         };
         search = {
           chip = "SEARCH";
           rows = [
-            (mkExit modes.scroll.key)
-            (bindN [ "Ctrl c" ] { ScrollToBottom = { }; })
-            (bindH [ "c" ] [ { SearchToggleOption = "CaseSensitivity"; } ] [ "case" 20 ])
-            (bindH [ "w" ] [ { SearchToggleOption = "Wrap"; } ] [ "wrap" 30 ])
-            (bindH [ "o" ] [ { SearchToggleOption = "WholeWord"; } ] [ "word" 40 ])
-            (bindH [ "n" ] [ { Search = "down"; } ] [ "n p" "next prev" 10 ])
+            (exit modes.scroll)
+            (back [ "Ctrl c" ] { ScrollToBottom = { }; })
+            (hintAs "n p" "next prev" (bind [ "n" ] [ { Search = "down"; } ]))
             (bind [ "p" ] [ { Search = "up"; } ])
+            (hint "case" (bind [ "c" ] [ { SearchToggleOption = "CaseSensitivity"; } ]))
+            (hint "wrap" (bind [ "w" ] [ { SearchToggleOption = "Wrap"; } ]))
+            (hint "word" (bind [ "o" ] [ { SearchToggleOption = "WholeWord"; } ]))
+            (hintAs "jk" "scroll" { })
           ]
-          ++ navRows
-          ++ [ (hintRow "jk" "scroll" 50) ];
+          ++ navRows;
         };
         session = {
           chip = "SESSION";
           rows = [
-            (mkExit modes.session.key)
-            (bindH [ "d" ] [ { Detach = { }; } ] [ "detach" 20 ])
-            (bindNH [ "i" ] { ToggleSessionCard = { }; } [
-              "inbox"
-              3
-            ])
-            (bindH [ next.key ] (next.actions ++ [ normal ]) [
-              "next"
-              5
-            ])
-            (bindNH [ "u" ] { MuteSession = { }; } [
-              "mute"
-              7
-            ])
-            (bindNH [ "Tab" ] { ToggleSession = { }; } [
-              "⇥"
-              "last"
-              8
-            ])
-            (bindNH [ "Left" ] { GoToPreviousSession = { }; } [
-              "← →"
-              "history"
-              9
-            ])
-            (bindN [ "Right" ] { GoToNextSession = { }; })
-            (launchRow "s" "session-manager" "manager" 10)
-            (bindH [ "r" ]
-              [
-                { SwitchToMode = "RenameSession"; }
-                { SessionNameInput = 0; }
-              ]
-              [ "rename" 15 ]
-            )
-            (launchRow "l" "zellij:layout-manager" "layouts" 25)
-            (launchRow "c" "configuration" "config" 30)
-            (launchRow "p" "plugin-manager" "plugins" 40)
-            (launchRow "a" "about" "about" 50)
+            (exit modes.session)
+            (hint "inbox" (back [ "i" ] { ToggleSessionCard = { }; }))
+            (hint "next" (bind [ next.key ] (next.actions ++ [ normal ])))
+            (hint "mute" (back [ "u" ] { MuteSession = { }; }))
+            (hintAs "⇥" "last" (back [ "Tab" ] { ToggleSession = { }; }))
+            (hintAs "← →" "history" (back [ "Left" ] { GoToPreviousSession = { }; }))
+            (back [ "Right" ] { GoToNextSession = { }; })
+            (launch "s" "session-manager" "manager")
+            (hint "rename" (
+              bind
+                [ "r" ]
+                [
+                  { SwitchToMode = "RenameSession"; }
+                  { SessionNameInput = 0; }
+                ]
+            ))
+            (hint "detach" (bind [ "d" ] [ { Detach = { }; } ]))
+            (launch "l" "zellij:layout-manager" "layouts")
+            (launch "c" "configuration" "config")
+            (launch "p" "plugin-manager" "plugins")
+            (launch "a" "about" "about")
           ];
         };
         entersearch = {
@@ -345,13 +254,10 @@
           note = "type query";
           done = false;
           rows = [
-            (bindH [ "Ctrl c" "Esc" ] [ { SwitchToMode = "Scroll"; } ] [ "esc" "back" 20 ])
-            (bindH [ "Enter" ] [ { SwitchToMode = "Search"; } ] [ "⏎" "search" 10 ])
+            (hintAs "⏎" "search" (bind [ "Enter" ] [ { SwitchToMode = "Search"; } ]))
+            (hintAs "esc" "back" (bind [ "Ctrl c" "Esc" ] [ { SwitchToMode = "Scroll"; } ]))
           ];
         };
-        renametab = renameMode "RENAME TAB" "UndoRenameTab" "Tab";
-        renamepane = renameMode "RENAME PANE" "UndoRenamePane" "Pane";
-        renamesession = renameMode "RENAME SESSION" "UndoRenameSession" "Session";
         prompt = {
           chip = "PROMPT";
           done = false;
@@ -360,53 +266,34 @@
         tmux = {
           chip = "TMUX";
           rows = [
-            (bindN [ "${pH} ${modes.tmux.key}" ] { Write = 2; })
+            (back [ "${pH} ${modes.tmux}" ] { Write = 2; })
             (bind [ "[" ] [ { SwitchToMode = "Scroll"; } ])
-            (bindNH [ "\"" ] { NewPane = "Down"; } [
-              "\" %"
-              "split"
-              10
-            ])
-            (bindN [ "%" ] { NewPane = "Right"; })
-            (bindNH [ "z" ] { ToggleFocusFullscreen = { }; } [
-              "zoom"
-              30
-            ])
-            (bindNH [ "c" ] { NewTab = { }; } [
-              "tab"
-              20
-            ])
+            (hintAs "\" %" "split" (back [ "\"" ] { NewPane = "Down"; }))
+            (back [ "%" ] { NewPane = "Right"; })
+            (hint "tab" (back [ "c" ] { NewTab = { }; }))
+            (hint "zoom" (back [ "z" ] { ToggleFocusFullscreen = { }; }))
             (bind [ "," ] [ { SwitchToMode = "RenameTab"; } ])
-            (bindN [ "p" ] { GoToPreviousTab = { }; })
-            (bindNH [ "n" ] { GoToNextTab = { }; } [
-              "n p"
-              "tab ±"
-              40
-            ])
+            (hintAs "n p" "tab ±" (back [ "n" ] { GoToNextTab = { }; }))
+            (back [ "p" ] { GoToPreviousTab = { }; })
           ]
-          ++ mkDirBinds { back = true; } "MoveFocus" "focus" 50
+          ++ dirRows { exits = true; } "MoveFocus" "focus"
           ++ [
             (bind [ "o" ] [ { FocusNextPane = { }; } ])
-            (bindH [ "d" ] [ { Detach = { }; } ] [ "detach" 60 ])
-            (bindN [ "x" ] { CloseFocus = { }; })
+            (hint "detach" (bind [ "d" ] [ { Detach = { }; } ]))
+            (back [ "x" ] { CloseFocus = { }; })
           ];
         };
-      };
+      }
+      // lib.genAttrs' [ "Tab" "Pane" "Session" ] (
+        mode: lib.nameValuePair "rename${lib.toLower mode}" (rename mode)
+      );
+    in
+    {
+      # --- [EXPORTS] --------------------------------------------------------------------
+      local.zellij.modes = modeTable;
 
       # --- [KEYBINDINGS] ----------------------------------------------------------------
-      modeBinds =
-        modeTable
-        |> lib.mapAttrsToList (
-          name: m:
-          let
-            binds = lib.filter (r: r ? keys) m.rows;
-          in
-          lib.optional (binds != [ ]) {
-            ${name}._children = map (r: chords.zellij.bind r.keys r.actions) binds;
-          }
-        )
-        |> lib.concatLists;
-      keybinds = {
+      programs.zellij.settings.keybinds = {
         _props.clear-defaults = true;
         _children = [
           { normal._children = chords.zellij.normalBinds; }
@@ -427,21 +314,17 @@
           }
         ]
         ++ chords.zellij.entryBinds
-        ++ modeBinds;
+        ++ lib.concatLists (
+          lib.mapAttrsToList (
+            name: m:
+            let
+              binds = lib.filter (r: r ? keys) m.rows;
+            in
+            lib.optional (binds != [ ]) {
+              ${name}._children = map (r: chords.zellij.bind r.keys r.actions) binds;
+            }
+          ) modeTable
+        );
       };
-    in
-    {
-      # --- [EXPORTS] --------------------------------------------------------------------
-      options.local.zellij = lib.mkOption {
-        type = lib.types.submodule {
-          options.modes = lib.mkOption {
-            readOnly = true;
-            type = lib.types.attrsOf lib.types.anything;
-            default = modeTable;
-          };
-        };
-      };
-
-      config.programs.zellij.settings = { inherit keybinds; };
     };
 }
