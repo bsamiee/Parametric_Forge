@@ -25,7 +25,7 @@ def closure_diff:
     def is_noise: test("(\\.patch(\\?|$)|\\.diff$|\\.tar\\.|\\.tgz$|\\.zip$|-go-modules$|-cabal$|Cargo\\.lock$)");
     def vers($k): ([.versions[]? | select(.kind == $k) | .version.name // empty] | unique | join(", ")) | if . == "" then "None" else "`\(.)`" end;
     $dix[0] as $d
-    | if $d == null or ($d.paths.added == 0 and $d.paths.removed == 0 and ($d.diffs | length) == 0) then ""
+    | if $d.paths.added == 0 and $d.paths.removed == 0 and ($d.diffs | length) == 0 then ""
       else
         [$d.diffs[]
           | select(.kind == "version" and (.name | is_noise | not) and all(.versions[]?.version.name // ""; is_noise | not))

@@ -1,7 +1,7 @@
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 def table($align):
-    (.[0] // error("table: no rows") | keys_unsorted) as $keys
+    (.[0] | keys_unsorted) as $keys
     | [["[INDEX]", ($keys[] | "[\(ascii_upcase)]")], [":-:", ($keys[] | $align[.] // ":-")]]
         + [to_entries[] | ["[\(.key + 1 | if . < 10 then "0\(.)" end)]", .value[$keys[]]]]
     | [transpose[]
@@ -28,5 +28,4 @@ def duration:
     round
     | if . < 60 then "\(.)s"
       elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad)s"
-      elif . < 86400 then "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad)m"
-      else "\(. / 86400 | floor)d \(. % 86400 / 3600 | floor | pad)h" end;
+      else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad)m" end;
