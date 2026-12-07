@@ -9,29 +9,37 @@
     }:
     let
       inherit (config.local) host theme;
-      inherit (theme)
-        roles
-        palette
-        icons
-        ;
+      inherit (theme) roles palette;
 
       # --- [SYMBOLS] --------------------------------------------------------------------
-      glyph = lib.mapAttrs (_: c: builtins.fromJSON ''"\u${c}"'') {
-        ellipsis = "EA7C";
-        github = "EA84";
-        dotnet = "E77F";
-        rust = "E7A8";
+      pointer = {
+        insert = "❯";
+        normal = "❮";
       };
-      m = lib.mapAttrs (
+      colors = lib.mapAttrs (_: c: c.hex) {
+        primary = roles.text.primary;
+        subtle = roles.text.subtle;
+        muted = roles.text.muted;
+        accent = roles.accent.primary;
+        accent2 = roles.accent.secondary;
+        structural = roles.accent.structural;
+        success = roles.state.success;
+        warning = roles.state.warning;
+        attention = roles.state.attention;
+        danger = roles.state.danger;
+        info = roles.state.info;
+        syntax = palette.yellow;
+      };
+      marks = lib.mapAttrs (
         _: r:
         r.ascii
         |> lib.removeSuffix "]"
         |> lib.removePrefix "["
         |> lib.escape [ "$" ]
       ) roles.git;
-      devRel = lib.removePrefix "${config.home.homeDirectory}/" host.devRoot;
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
+      termGuard = "[[ $TERM != (dumb|linux) ]]";
       starship = lib.getExe config.programs.starship.package;
       starshipInit =
         zshInit "starship-init"
@@ -54,36 +62,28 @@
         # --- [ZSH_INIT] -----------------------------------------------------------------
         zsh.initContent = lib.mkMerge [
           (lib.mkOrder zshOrder.starship ''
-            if [[ "$TERM" != "dumb" && "$TERM" != "linux" ]]; then
+            if ${termGuard}; then
               source ${starshipInit}/init.zsh
+              RPROMPT=
             fi
           '')
 
           (lib.mkOrder zshOrder.transientPrompt ''
             # --- [TRANSIENT_PROMPT]
-            if [[ $PROMPT == *starship* ]]; then
-              autoload -Uz add-zsh-hook add-zle-hook-widget
-              typeset -gi _transient_prompt_status=0
+            if ${termGuard}; then
               TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }
-              _transient-prompt-save() {
-                _transient_prompt_status=''${STARSHIP_CMD_STATUS:-0}
-              }
               _transient-prompt-apply() {
-                if zle; then
-                  local pointer=❯ pointer_color
-                  if [[ $KEYMAP == vicmd ]]; then
-                    pointer=❮
-                    pointer_color="${roles.state.success.hex}"
-                  elif (( _transient_prompt_status == 0 )); then
-                    pointer_color="${roles.state.success.hex}"
-                  else
-                    pointer_color="${roles.state.danger.hex}"
-                  fi
-                  local PROMPT="%F{${roles.text.muted.hex}}%D{%H:%M}%f %B%F{''${pointer_color}}''${pointer}%f%b "
-                  zle .reset-prompt
+                zle || return 0
+                local pointer=${pointer.insert} color='${colors.success}'
+                if [[ $KEYMAP == vicmd ]]; then
+                  pointer=${pointer.normal}
+                elif (( ''${STARSHIP_CMD_STATUS:-0} )); then
+                  color='${colors.danger}'
                 fi
+                local PROMPT="%F{${colors.muted}}%D{%H:%M}%f %B%F{$color}$pointer%f%b "
+                zle .reset-prompt
               }
-              add-zsh-hook precmd _transient-prompt-save
+              autoload -Uz add-zle-hook-widget
               add-zle-hook-widget zle-line-finish _transient-prompt-apply
             fi
           '')
@@ -96,7 +96,7 @@
 
           settings = {
             palette = theme.name;
-            continuation_prompt = "[❯](muted) ";
+            continuation_prompt = "[${pointer.insert}](muted) ";
             format = lib.concatStrings [
               "$username"
               "$hostname"
@@ -116,30 +116,17 @@
               "$character"
             ];
 
-            palettes.${theme.name} = lib.mapAttrs (_: c: c.hex) {
-              primary = roles.text.primary;
-              subtle = roles.text.subtle;
-              muted = roles.text.muted;
-              accent = roles.accent.primary;
-              accent2 = roles.accent.secondary;
-              structural = roles.accent.structural;
-              success = roles.state.success;
-              warning = roles.state.warning;
-              attention = roles.state.attention;
-              danger = roles.state.danger;
-              info = roles.state.info;
-              syntax = palette.yellow;
-            };
+            palettes.${theme.name} = colors;
 
             fill.symbol = " ";
 
             character = {
-              success_symbol = "[❯](bold success)";
-              error_symbol = "[❯](bold danger)";
-              vimcmd_symbol = "[❮](bold success)";
-              vimcmd_visual_symbol = "[❮](bold syntax)";
-              vimcmd_replace_symbol = "[❮](bold accent2)";
-              vimcmd_replace_one_symbol = "[❮](bold accent2)";
+              success_symbol = "[${pointer.insert}](bold success)";
+              error_symbol = "[${pointer.insert}](bold danger)";
+              vimcmd_symbol = "[${pointer.normal}](bold success)";
+              vimcmd_visual_symbol = "[${pointer.normal}](bold syntax)";
+              vimcmd_replace_symbol = "[${pointer.normal}](bold accent2)";
+              vimcmd_replace_one_symbol = "[${pointer.normal}](bold accent2)";
             };
 
             username = {
@@ -149,31 +136,28 @@
             };
 
             hostname = {
-              ssh_symbol = "${icons.process.ssh} ";
+              ssh_symbol = "󰣀 ";
               style = "bold warning";
               format = "[$ssh_symbol$hostname]($style) ";
             };
 
             container = {
-              symbol = "${icons.process.container} ";
+              symbol = " ";
               style = "bold structural";
               format = "[$symbol$name]($style) ";
             };
 
             directory = {
-              truncation_symbol = "${glyph.ellipsis}/";
+              truncation_symbol = "/";
               read_only = " 󰌾";
               read_only_style = "danger";
               style = "accent";
               before_repo_root_style = "muted";
               repo_root_style = "bold accent";
-              substitutions."~/${devRel}" = "${glyph.github} ";
+              substitutions."~/${lib.removePrefix "${config.home.homeDirectory}/" host.devRoot}" = " ";
             };
 
-            vcs = {
-              order = [ "git" ];
-              git_modules = "$git_branch$git_commit$git_state$git_status";
-            };
+            vcs.order = [ "git" ];
 
             git_branch = {
               style = "bold accent2";
@@ -196,34 +180,34 @@
               ignore_submodules = true;
               use_git_executable = true;
               format = "([\\[ ](muted)$all_status$ahead_behind[\\]](muted) )";
-              conflicted = "[${m.conflict}$count ](bold accent2)";
-              stashed = "[${m.stashed}$count ](muted)";
-              deleted = "[${m.deleted}$count ](danger)";
-              renamed = "[${m.renamed}$count ](structural)";
-              modified = "[${m.modified}$count ](info)";
-              typechanged = "[${m.typechange}$count ](info)";
-              staged = "[${m.staged}$count ](success)";
-              untracked = "[${m.untracked}$count ](success)";
-              ahead = "[${m.ahead}$count ](accent)";
-              behind = "[${m.behind}$count ](accent)";
-              diverged = "[${m.ahead}$ahead_count ${m.behind}$behind_count ](accent)";
+              conflicted = "[${marks.conflict}$count ](bold accent2)";
+              stashed = "[${marks.stashed}$count ](muted)";
+              deleted = "[${marks.deleted}$count ](danger)";
+              renamed = "[${marks.renamed}$count ](structural)";
+              modified = "[${marks.modified}$count ](info)";
+              typechanged = "[${marks.typechange}$count ](info)";
+              staged = "[${marks.staged}$count ](success)";
+              untracked = "[${marks.untracked}$count ](success)";
+              ahead = "[${marks.ahead}$count ](accent)";
+              behind = "[${marks.behind}$count ](accent)";
+              diverged = "[${marks.ahead}$ahead_count ${marks.behind}$behind_count ](accent)";
             };
 
             nix_shell = {
-              symbol = "${icons.process.nix} ";
+              symbol = "󱄅 ";
               style = "structural";
               format = "[$symbol$state( $name)]($style) ";
             };
 
             rust = {
-              symbol = "${glyph.rust} ";
+              symbol = " ";
               style = "attention";
               version_format = "v\${major}.\${minor}";
               format = "[$symbol]($style)[($version)](subtle) ";
             };
 
             python = {
-              symbol = "${icons.process.python} ";
+              symbol = "󰌠 ";
               style = "syntax";
               version_format = "v\${major}.\${minor}";
               format = "[$symbol]($style)[($version)](subtle)[( \\($virtualenv\\))](subtle) ";
@@ -242,7 +226,7 @@
             };
 
             nodejs = {
-              symbol = "${icons.process.node} ";
+              symbol = "󰎙 ";
               style = "success";
               not_capable_style = "danger";
               version_format = "v\${major}";
@@ -250,14 +234,14 @@
             };
 
             dotnet = {
-              symbol = "${glyph.dotnet} ";
+              symbol = " ";
               style = "structural";
               version_format = "v\${major}";
               format = "[$symbol]($style)[($version)](subtle) ";
             };
 
             jobs = {
-              symbol = "${icons.alphabet.running.glyph} ";
+              symbol = " ";
               style = "accent";
               number_threshold = 1;
             };
@@ -269,7 +253,7 @@
 
             status = {
               disabled = false;
-              symbol = "${icons.alphabet.failure.glyph} ";
+              symbol = " ";
               style = "bold danger";
               pipestatus = true;
               pipestatus_format = "[\\[$symbol$pipestatus\\]]($style) ";

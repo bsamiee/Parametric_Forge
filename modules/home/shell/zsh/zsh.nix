@@ -167,7 +167,6 @@
           add-zsh-hook precmd _terminal-marks-precmd
           add-zsh-hook preexec _terminal-marks-preexec
           PROMPT=$'%{\e]133;A;k=i\a%}'$PROMPT$'%{\e]133;B\a%}'
-          RPROMPT=
         '';
       };
     };
