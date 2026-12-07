@@ -207,9 +207,13 @@ let
         names
         |> lib.groupBy (n: componentOf n |> lib.sort lib.lessThan |> lib.head)
         |> lib.mapAttrsToList (
-          root: _: {
-            topo = (lib.toposort (a: b: lib.elem a (depsOf b)) (componentOf root)).result;
-            weight = lib.foldl' (sum: m: sum + weightOf m) 0 (componentOf root);
+          root: _:
+          let
+            members = componentOf root;
+          in
+          {
+            topo = (lib.toposort (a: b: lib.elem a (depsOf b)) members).result;
+            weight = lib.foldl' (sum: m: sum + weightOf m) 0 members;
           }
         )
         |> lib.sort (
@@ -270,23 +274,21 @@ let
         }) bin.packages;
       }
     );
-
-  helpers = {
-    inherit
-      mkStampGate
-      launchdJob
-      mkUserService
-      localPkgDeps
-      isAvailable
-      ;
-    localPackageNames = lib.attrNames localPackageFiles;
-  };
 in
 {
   options.local.lib = lib.mkOption { type = lib.types.attrsOf lib.types.raw; };
 
   config = {
-    local.lib = helpers;
+    local.lib = {
+      inherit
+        mkStampGate
+        launchdJob
+        mkUserService
+        localPkgDeps
+        isAvailable
+        ;
+      localPackageNames = lib.attrNames localPackageFiles;
+    };
 
     flake.lib.ciPlan.chains = lib.concatMap (
       system: mkCiChains system self.packages.${system}
