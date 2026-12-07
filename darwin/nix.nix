@@ -195,10 +195,10 @@ in
         if [[ -f $_checks_stamp ]]; then
           IFS= read -r _checks_prev <"$_checks_stamp" || true
         fi
-        if [[ ''${checkActivation:-0} -eq 1 || $_checks_prev != "$_checks_sig" ]] || compgen -G '/Applications/Nix Apps/*.app' >/dev/null; then
+        if [[ ''${checkActivation:-0} -eq 1 || $_checks_prev != "$_checks_sig" ]] || (shopt -s nullglob; _g=('/Applications/Nix Apps'/*.app); (( ''${#_g[@]} > 0 ))); then
       '')
       (lib.mkOrder 1600 ''
-          if [[ ''${checkActivation:-0} -ne 1 ]] && ! compgen -G '/Applications/Nix Apps/*.app' >/dev/null; then
+          if [[ ''${checkActivation:-0} -ne 1 ]] && (shopt -s nullglob; _g=('/Applications/Nix Apps'/*.app); (( ''${#_g[@]} == 0 ))); then
             printf '%s\n' "$_checks_sig" >"$_checks_stamp"
           fi
         fi
@@ -235,7 +235,7 @@ in
           _apps_stamp=/var/db/nix-darwin-applications.stamp
           _apps_dir='/Applications/Nix Apps'
           _apps_sig=""
-          if [[ -d $_apps_dir && ! -L $_apps_dir ]] && ! compgen -G "$_apps_dir/*" >/dev/null; then
+          if [[ -d $_apps_dir && ! -L $_apps_dir ]] && (shopt -s nullglob; _g=("$_apps_dir"/*); (( ''${#_g[@]} == 0 ))); then
             _apps_sig="${config.system.build.applications}:''${ /usr/bin/stat -f '%m:%i' "$_apps_dir" 2>/dev/null || true; }"
           fi
           _apps_prev=""
@@ -245,7 +245,7 @@ in
           if [[ -z $_apps_sig || $_apps_prev != "$_apps_sig" ]]; then
         '')
         (lib.mkOrder 2000 ''
-            if [[ -d $_apps_dir && ! -L $_apps_dir ]] && ! compgen -G "$_apps_dir/*" >/dev/null; then
+            if [[ -d $_apps_dir && ! -L $_apps_dir ]] && (shopt -s nullglob; _g=("$_apps_dir"/*); (( ''${#_g[@]} == 0 ))); then
               printf '%s\n' "${config.system.build.applications}:''${ /usr/bin/stat -f '%m:%i' "$_apps_dir" 2>/dev/null || true; }" >"$_apps_stamp"
             else
               rm -f "$_apps_stamp"

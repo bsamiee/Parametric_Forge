@@ -187,7 +187,7 @@ in
         (( $(ulimit -n) >= 65536 )) || ulimit -n 65536 2>/dev/null || ulimit -n 10240 2>/dev/null || true
 
         typeset -U PATH path
-        typeset -TU TERMINFO_DIRS terminfo_dirs
+        [[ -z ''${TERMINFO_DIRS-} ]] || { typeset -aU _td=(''${(s.:.)TERMINFO_DIRS}); export TERMINFO_DIRS=''${(j.:.)_td}; unset _td; }
         if [[ ''${IN_NIX_SHELL-} != pure ]]; then
           _session_path=(${lib.escapeShellArgs env.pathEntries})
           _session_missing=(''${_session_path:|path})
