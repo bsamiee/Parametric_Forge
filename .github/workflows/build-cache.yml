@@ -1,6 +1,6 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
-# Runs multi-OS flake checks and builds packages niks3 lacks, pushing to niks3 from main and update/* alone
+# Runs flake checks and builds packages niks3 lacks, the niks3 push daemon uploading builds from main and update/* alone
 name: Build Nix binary cache
 run-name: ${{ case(inputs.package != '', format('Build {0}', inputs.package), '') }}
 
@@ -21,8 +21,6 @@ on:
                 description: packages.<system> attribute to build alone in place of flake checks and every uncached package
                 type: string
 
-cache-mode: none
-
 # Pull request runs cancel older runs of their pull request, reruns and pushes take a group of their own
 concurrency:
     group: >-
@@ -37,7 +35,6 @@ defaults:
 
 env:
     NIKS3_URL: https://nix-cache.parametric-arsenal.cloud
-    NET_TIMEOUT_MINUTES: "5"
 
 # --- [JOBS] -----------------------------------------------------------------------------
 
@@ -64,34 +61,35 @@ jobs:
                   printf '::error title=Unplanned branch::niks3 accepts builds from main and update/* alone, so %s cannot build %s\n' "$GITHUB_REF_NAME" "$PACKAGE"
                   exit 1
 
-            - name: Check out repository
+            - &checkout
+              name: Check out repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              timeout-minutes: &net 5
               with:
                   persist-credentials: false
 
             - name: Setup Nix
               uses: $/.github/actions/setup-nix
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              timeout-minutes: *net
 
             - name: Plan uncached chains
               id: plan
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              timeout-minutes: *net
               env:
                   PACKAGE: ${{ inputs.package }}
               run: |
                   plan_in="$(nix eval --json .#lib.ciPlan)"
                   token="$(curl -fsS --retry 3 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$NIKS3_URL" | jq -er .value)"
-                  hits="$(jq -c '{keys: [.chains[].packages[].outputs[] | .[11:43] + ".narinfo"]}' <<<"$plan_in" | curl -fsS --retry 3 --json @- --oauth2-bearer "$token" "$NIKS3_URL/api/closures/exists")"
+                  hits="$(jq -L .github -c 'include "cache"; exists_query' <<<"$plan_in" | curl -fsS --retry 3 --json @- --oauth2-bearer "$token" "$NIKS3_URL/api/closures/exists")"
                   plan="$(jq -L .github -c --argjson hits "$hits" --arg package "$PACKAGE" 'include "cache"; plan($hits; $package)' <<<"$plan_in")"
                   jq -r '"matrix=\(.rows | tojson)"' <<<"$plan" >>"$GITHUB_OUTPUT"
                   jq -L .github -r 'include "cache"; plan_summary' <<<"$plan" | tee -a "$GITHUB_STEP_SUMMARY"
 
-    # --- [LINT]
+    # --- [CHECKS]
 
-    # Runs cross-platform lint, invariant, and WASM checks on ubuntu-26.04-arm
-    lint:
-        name: Run lint and WASM checks
+    # Evaluates every system and builds the aarch64-linux flake checks
+    checks:
+        name: Run flake checks
         if: ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
         runs-on: ubuntu-26.04-arm
         timeout-minutes: 15
@@ -99,102 +97,47 @@ jobs:
             contents: read
             id-token: write # exchanges for the niks3 OIDC token
         steps:
-            - name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
-              with:
-                  persist-credentials: false
+            - *checkout
 
             - name: Setup Nix and niks3
-              id: nix
               uses: $/.github/actions/setup-nix
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              timeout-minutes: *net
               with:
                   niks3-url: ${{ case(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository), env.NIKS3_URL, '') }}
 
-            - name: Evaluate flake outputs across all systems
-              run: nix flake check --all-systems --no-build
+            - name: Run flake checks
+              run: nix flake check --all-systems --keep-going --print-build-logs
 
-            - name: Build cross-platform checks
-              run: |
-                  nix build --keep-going --no-link --print-build-logs --json \
-                    .#checks.aarch64-linux.treefmt \
-                    .#checks.aarch64-linux.nix-lint \
-                    .#checks.aarch64-linux.actions-lint \
-                    .#checks.aarch64-linux.python-lint \
-                    .#checks.aarch64-linux.luacheck \
-                    .#checks.aarch64-linux.tombi \
-                    .#checks.aarch64-linux.invariants \
-                    .#checks.aarch64-linux.zellij-statusbar >"$RUNNER_TEMP/checks.json"
+    # --- [DARWIN]
 
-            - name: Push zellij-statusbar check to niks3
-              if: ${{ steps.nix.outputs.auth-token-script != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/')) }}
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
-              env:
-                  AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
-                  NIKS3: ${{ steps.nix.outputs.binary-dir }}/niks3
-              run: |
-                  jq -r '.[] | select(.drvPath | test("zellij-statusbar")) | .outputs.out' "$RUNNER_TEMP/checks.json" \
-                    | xargs -r "$NIKS3" push --server-url "$NIKS3_URL" --auth-token-script "$AUTH_TOKEN_SCRIPT" --retry-timeout 2m
-
-    # --- [OS_CHECKS]
-
-    # Runs OS-specific evaluation, activation, and Homebrew cask checks
-    os-checks:
-        name: Run OS checks (${{ matrix.name }})
+    # Lints local Homebrew casks and builds the Darwin activation-scripts check
+    darwin:
+        name: Run Darwin checks
         if: ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
-        runs-on: ${{ matrix.runner }}
+        runs-on: macos-26
         timeout-minutes: 14
         permissions:
             contents: read
-        strategy:
-            fail-fast: false
-            matrix:
-                include:
-                    - name: darwin
-                      system: aarch64-darwin
-                      runner: macos-26
-                      brew_style: true
-                      checks: darwin-eval activation-scripts
-                    - name: linux
-                      system: x86_64-linux
-                      runner: ubuntu-26.04
-                      brew_style: false
-                      checks: nixos-eval
         steps:
-            - name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
-              with:
-                  persist-credentials: false
+            - *checkout
 
             - name: Lint local Homebrew casks
               id: brew-style
-              if: ${{ matrix.brew_style }}
               background: true
               run: brew style modules/darwin/Casks/*.rb
 
             - name: Setup Nix
               uses: $/.github/actions/setup-nix
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              timeout-minutes: *net
 
             - wait: brew-style
 
-            - name: Build OS-specific checks
-              env:
-                  SYSTEM: ${{ matrix.system }}
-                  CHECKS: ${{ matrix.checks }}
-              run: |
-                  read -r -a names <<<"$CHECKS"
-                  targets=()
-                  for name in "${names[@]}"; do
-                    targets+=(".#checks.$SYSTEM.$name")
-                  done
-                  nix build --keep-going --no-link --print-build-logs "${targets[@]}"
+            - name: Build activation-scripts check
+              run: nix build --no-link --print-build-logs .#checks.aarch64-darwin.activation-scripts
 
     # --- [BUILD]
 
-    # Builds one derived chain of packages in topological order and pushes built closures
+    # Builds one derived chain of packages in topological order while the niks3 push daemon uploads each build
     build:
         name: Build (${{ matrix.name }})
         needs: plan
@@ -213,11 +156,7 @@ jobs:
             SYSTEM: ${{ matrix.system }}
             MAX_JOBS: ${{ matrix.max_jobs }}
         steps:
-            - name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
-              with:
-                  persist-credentials: false
+            - *checkout
 
             - name: Reclaim inactive Xcode bundles
               id: reclaim
@@ -232,69 +171,37 @@ jobs:
                   done
 
             - name: Setup Nix and niks3
-              id: nix
               uses: $/.github/actions/setup-nix
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              timeout-minutes: *net
               with:
                   niks3-url: ${{ env.NIKS3_URL }}
 
             - wait: reclaim
 
-            - name: Refresh niks3 netrc
-              id: netrc-refresh
-              background: true
-              env:
-                  AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
-              run: |
-                  read -r -a token_cmd <<<"$AUTH_TOKEN_SCRIPT"
-                  host="${NIKS3_URL#https://}"
-                  host="${host%%/*}"
-                  while sleep 180; do
-                    if token="$("${token_cmd[@]}" | jq -er .token 2>/dev/null)"; then
-                      (
-                        umask 077
-                        tmp="$(mktemp "$RUNNER_TEMP/netrc.XXXXXX")"
-                        printf 'machine %s\nlogin oidc\npassword %s\n' "$host" "$token" >"$tmp"
-                        mv -f "$tmp" "$RUNNER_TEMP/netrc"
-                      )
-                    fi
-                  done
-
             - name: Build packages
               id: build
               run: |
-                  start=$SECONDS
-                  rc=0
+                  trap 'printf "secs=%d\n" "$SECONDS" >>"$GITHUB_OUTPUT"' EXIT
                   jq -r --arg s "$SYSTEM" '.[] | ".#packages.\($s).\(.name)"' <<<"$PACKAGES" \
-                    | nix build --stdin --keep-going --quiet --print-build-logs --no-link --max-jobs "$MAX_JOBS" || rc=$?
-                  printf 'secs=%d\n' "$((SECONDS - start))" >>"$GITHUB_OUTPUT"
-                  exit "$rc"
+                    | nix build --stdin --keep-going --quiet --print-build-logs --no-link --max-jobs "$MAX_JOBS"
 
-            - cancel: netrc-refresh
-
-            - name: Push built closures to niks3
+            - name: Summarize built closures
               if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               env:
-                  AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
-                  NIKS3: ${{ steps.nix.outputs.binary-dir }}/niks3
                   BUILD_SECS: ${{ steps.build.outputs.secs }}
               run: |
-                  start=$SECONDS
-                  info="$(jq -r '.[].outputs[]' <<<"$PACKAGES" | nix path-info --stdin --offline --json --json-format 2 --closure-size)"
-                  jq -r '.info | to_entries[] | select(.value) | "/nix/store/\(.key)"' <<<"$info" \
-                    | xargs -r "$NIKS3" push --server-url "$NIKS3_URL" --auth-token-script "$AUTH_TOKEN_SCRIPT" --retry-timeout 2m
-                  push_secs=$((SECONDS - start))
                   free="$(df -k /nix | awk 'END {print $4 * 1024}')"
-                  jq -L .github -r --argjson packages "$PACKAGES" --argjson free "$free" --argjson build_secs "${BUILD_SECS:-0}" --argjson push_secs "$push_secs" \
-                    'include "cache"; push_summary($packages; $free; $build_secs; $push_secs)' <<<"$info" | tee -a "$GITHUB_STEP_SUMMARY"
+                  jq -r '.[].outputs[]' <<<"$PACKAGES" \
+                    | nix path-info --stdin --offline --json --json-format 2 --closure-size \
+                    | jq -L .github -r --argjson packages "$PACKAGES" --argjson free "$free" --argjson build_secs "$BUILD_SECS" \
+                      'include "cache"; build_summary($packages; $free; $build_secs)' | tee -a "$GITHUB_STEP_SUMMARY"
 
     # --- [GATE]
 
     # Fails the CI summary check when any job neither passed nor skipped, skipping update/* PRs covered by their push run
     gate:
         name: CI
-        needs: [plan, lint, os-checks, build]
+        needs: [plan, checks, darwin, build]
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
         runs-on: ubuntu-slim
         timeout-minutes: 5

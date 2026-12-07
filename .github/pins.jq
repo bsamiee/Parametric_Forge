@@ -24,14 +24,14 @@ def pins:
 def closure_diff:
     def is_noise: test("(\\.patch(\\?|$)|\\.diff$|\\.tar\\.|\\.tgz$|\\.zip$|-go-modules$|-cabal$|Cargo\\.lock$)");
     def vers($k): ([.versions[]? | select(.kind == $k) | .version.name // empty] | unique | join(", ")) | if . == "" then "None" else "`\(.)`" end;
-    ($dix[0] // null) as $d
+    $dix[0] as $d
     | if $d == null or ($d.paths.added == 0 and $d.paths.removed == 0 and ($d.diffs | length) == 0) then ""
       else
         [$d.diffs[]
           | select(.kind == "version" and (.name | is_noise | not) and all(.versions[]?.version.name // ""; is_noise | not))
           | {package: "`\(.name)`", status: .status, from: vers("removed"), to: vers("added")}] as $all
         | ($all[:40]) as $shown
-        | "\n\n<details>\n<summary>macbook closure derivations: \($d.paths.old) -> \($d.paths.new) (+\($d.paths.added) / -\($d.paths.removed))</summary>\n\n"
+        | "\n\n<details>\n<summary>Darwin closure derivations: \($d.paths.old) -> \($d.paths.new) (+\($d.paths.added) / -\($d.paths.removed))</summary>\n\n"
             + if $shown == [] then "No non-build-artifact version changes."
               else ($shown | table({})) + (if ($all | length) > 40 then "\n\n_Showing first 40 of \($all | length) package derivation changes._" else "" end) end
             + "\n\n</details>"
