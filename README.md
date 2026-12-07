@@ -17,7 +17,7 @@ Parametric_Forge/
 │   ├── Casks/                     # Vendor GUI casks for Homebrew tap local/casks
 │   ├── environment.nix            # options.local.env (sole PATH and shared env owner)
 │   ├── homebrew.nix               # Stamp-gated Brewfile, local tap mount, brew-update agent
-│   ├── nix.nix                    # Upstream Nix 2.36.0, cache policy, APFS boot mount, maintenance
+│   ├── nix.nix                    # Upstream Nix 2.36.0, cache policy, APFS boot mount, angrr, nh, maintenance
 │   ├── security.nix               # programs.ssh.extraConfig, sudoers, developer mode, Gatekeeper
 │   ├── spotlight.nix              # Case-insensitive Spotlight Privacy exclusion daemon
 │   └── system.nix                 # Stamp-gated power/firewall, newsyslog (stdout+stderr), menu-record
@@ -29,7 +29,7 @@ Parametric_Forge/
 │   └── packages.nix               # Exported packages, sqlite-extended, drvs oracle, hammer, update-pins
 ├── home/                          # User-scope Home Manager modules
 │   ├── apps/                      # Blender, Unreal Engine (engineCli dispatcher), VS Code (argv.json)
-│   ├── cli/                       # CLI tools (awscli, ripgrep, fastfetch-unwrapped), 1Password, SSH, redeploy
+│   ├── cli/                       # CLI tools (awscli, programs.jq, ripgrep, DuckDB 2.0.1, fastfetch-unwrapped), 1Password, SSH, redeploy
 │   ├── dev/                       # uv-tools symlink farm, pnpm npm-tools, pure .nupkg dotnet, git, gh, nix
 │   ├── macos/                     # App Store installs, options.local.applications, stamp-gated defaults/copyApps
 │   ├── media/                     # Media, font, 3D, and speech model packages and makeBinaryWrapper tools
@@ -72,7 +72,7 @@ Boot mount, private binary cache, and scheduled maintenance:
 - `.github/workflows/build-cache.yml` runs on `macos-26` (`push` to `main` and `update/*`, `pull_request` checks-only, Monday 06:00 `America/Chicago`, dispatch, and `workflow_call`)
 - CI runs `brew style darwin/Casks/*.rb` asynchronously (`background: true`) while installing Nix, enforces strict eval checks (`jactionlint --profile default --strict-exit`, `zizmor --min-severity medium`, `invariants` incl. `testRepoStructure` and `badCiChainDeps`), executes a single-shot `POST /api/closures/exists` planner (refreshing `TouchLiveClosures` and filtering to cache misses), builds uncached packages across 7 self-contained topological LPT chains (0 cross-chain deps, 0 wave barriers) through `.github/actions/build-packages/action.yml` (`skip-push: true` + batched final-output `niks3 push`), and finalizes via an `ubuntu-slim` `gate` job
 - `.github/workflows/update-pins.yml` runs weekly (Monday 05:00 `America/Chicago`) to open/update `update/pins` PRs (using `jactionlint update --apply --freeze` in place of `pinact`) and pre-warm `niks3` via OIDC (`refs/heads/update/*`) before merge
-- Root daemon `dev.bsamiee.nix-maintenance` runs daily at 03:15 (`nh clean all --keep 3 --keep-since 3d`, adding `--optimise` on Sundays) plus root eval-cache, temproot, and broken-gcroot pruning
+- Root daemon `dev.bsamiee.nix-maintenance` runs daily at 03:15: executes error-isolated `angrr` (`/etc/angrr/config.toml` build-time validated via `angrr validate` for `temporary-root-policies.{result,direnv}` at `3d`/`14d`) before `nh clean all --keep 3 --keep-since 3d` (adding `--optimise` on Sundays), plus root eval-cache, temproot, and broken-gcroot pruning
 - User agent `dev.bsamiee.workstation-maintenance` runs daily at 04:30: daily sweep repacks `tarball-cache-v2` multi-pack-index, prunes `eval-cache-v6`/`fetcher-locks`/`uv`/`npm`/`pnpm` stores and `~/.cache` broken symlinks/empty orphan dirs (excluding `fontconfig`/`aube`/`huggingface`/`nix`), warms `nix-search-tv`, and runs `secrets-refresh`; weekly Sunday sweep adds `mise cache clear`, `jdupes -r --dedupe` on `conda-clang*`, `cargo +<nightly> -Zgc clean gc --max-src-age="7 days"`, `dotnet nuget locals http-cache --clear`, transient Xcode `DerivedData` (`>7d` when Xcode is closed, preserving `Rasm-*`/`CompilationCache.noindex`), `brew cleanup -s --prune=7`, and `~/Library/{Logs,Caches}` (`>14d`) pruning
 
 ## [03]-[PACKAGES_AND_OVERLAYS]
@@ -83,13 +83,13 @@ Local packages live in scoped attribute set `pkgs.local` (`lib.makeScope prev.ne
 - `packages/zellij-statusbar/` is a standalone Rust 2024 crate (`src/` + `tests/`, empty `[workspace]`, `wasm-opt -Oz`, `clippy -D warnings`, and `wasmtime` integration tests via `checks.zellij-statusbar`)
 - Patched/trimmed overrides cover `atuin`, `ffmpeg-full`, `gdal`, `lldb`, `manim` (deduped `pyglet` on local `ffmpeg-full`), `mise`, `ocrmypdf`, `sqlite-extended` (pre-generated `.sql` init files), `svgo` (`nodejs_latest`), `tesseract` (`eng`/`fas`/`ara`/`osd`), `zellij`, `zsh-you-should-use`, and media/font libraries
 - `overlays/releases.nix` uses `makeBinaryWrapper` on all static binary wrappers (`optRuntime` selective runtime copy, `powershell`, `chrome-devtools-mcp`) and narrows `coderabbit` to `sandboxProfile` (zero `__noChroot` derivations)
-- `overlays/generated.json` stores `nvfetcher 0.8.1` pins updated via `nix run .#update-pins -- --nvfetcher` (mode-`0600` GitHub `-k` keyfile) and formatted with `oxfmt`
+- `overlays/generated.json` stores `nvfetcher 0.8.1` pins (using native `src.webpage` + `src.regex` for PowerShell Gallery modules and `coderabbit`) updated via `nix run .#update-pins -- --nvfetcher` (mode-`0600` GitHub `-k` keyfile) and formatted with `oxfmt`
 - `overlays/manifest.nix` pins extensions (`uv-tools`, `npm-tools`, `dotnet-tools`, `duckdb-extensions`, `zellij-plugins`, `unreal-modules`) injected once via `extraSpecialArgs.manifest`
 - `home/dev/python.nix` exposes `uv-tools` via one `~/.local/bin` symlink farm (auto-running `uv cache prune --ci` on install/prune); `home/dev/node.nix` installs `npm-tools` with `pnpm` and wraps them in one `makeBinaryWrapper` derivation (auto-running `pnpm store prune` on install/prune); `home/dev/dotnet.nix` packages `.NET` MCP servers as pure `stdenvNoCC` `.nupkg` derivations
 
 ## [04]-[DEPLOY_AND_HOMEBREW]
 
-`redeploy` (`home/cli/redeploy.nix`) wraps `nh 4.5.2` (`nh darwin`) with passwordless sudo elevation (`NH_ELEVATION_STRATEGY = "passwordless"`, `NH_NO_CHECKS = "1"`) and `/usr/bin/lockf` serialization on mutating commands:
+`redeploy` (`home/cli/redeploy.nix`) wraps `nh 4.5.2` (`nh darwin`, with `programs.nh.flake = host.flakeRoot` as single-source-of-truth propagated to `NH_FLAKE`) with passwordless sudo elevation (`NH_ELEVATION_STRATEGY = "passwordless"`, `NH_NO_CHECKS = "1"`) and `/usr/bin/lockf` serialization on mutating commands:
 
 | [INDEX] | [COMMAND]                   | [ACTION]                                                                                                            |
 | :-----: | :-------------------------- | :------------------------------------------------------------------------------------------------------------------ |
@@ -118,7 +118,7 @@ Homebrew, app bundles, and Spotlight reconciliation:
 
 System environment, typed `options.local.*`, secrets caching, SSH, and background services:
 
-- `darwin/environment.nix` declares `options.local.env` as sole owner of `PATH`, shared environment variables, and the 1Password SSH socket path (consumed by Darwin modules and HM via `osConfig.local.env`)
+- `darwin/environment.nix` declares `options.local.env` as sole owner of `PATH`, shared environment variables (consuming `config.programs.nh.flake` for `NH_FLAKE` and XDG history paths incl. `DUCKDB_HISTORY`), and the 1Password SSH socket path (consumed by Darwin modules and HM via `osConfig.local.env`)
 - `home/cli/1password.nix` declares `options.local.secrets` and writes mode-`0600` `session.sh`, `nix-netrc`, and `nix-tokens.conf` under `~/.local/state/op/` via `secrets-refresh` (`cmp -s` guarded, 3-attempt wake backoff, `--reauth`)
 - `NIX_CACHE_API_TOKEN` stays strictly in `nix-netrc` (never exported to shell/GUI env); `seen-names` retires removed variables with plain `unset`
 - Doppler reads `~/.doppler` symlinked to `~/.config/doppler`; `.config/mise.toml` binds `parametric-forge/dev_machine`
@@ -130,11 +130,12 @@ System environment, typed `options.local.*`, secrets caching, SSH, and backgroun
 
 Shell, toolchain delegation, visual tokens, and terminal multiplexer:
 
-- Login shell is `/run/current-system/sw/bin/zsh` (`pkgs.zsh`, `histSize = 50000`) with centralized `home.shell.enableShellIntegration = false`, `ulimit -n 65536`, static `TERMINFO_DIRS`, and build-time `.zwc` wordcode compilation (`zshCompiled` / `zshInit` + explicit `zshOrder` phase constants)
-- Interactive shell combines `fzf-tab`, `carapace`, `starship`, `zoxide`, `nix-your-shell`, and `atuin` (`pty-proxy`, sync to `atuin.parametric-arsenal.cloud`)
+- Login shell is single-version `/run/current-system/sw/bin/zsh` (`pkgs.zsh` 5.9.2, `histSize = 50000`) paired with single-version `/run/current-system/sw/bin/bash` (`pkgs.bashInteractive` 5.3p20), with centralized `home.shell.enableShellIntegration = false`, `ulimit -n 65536`, static `TERMINFO_DIRS`, and build-time `.zwc` wordcode compilation (`zshCompiled` / `zshInit` + explicit `zshOrder` phase constants)
+- Interactive shell combines `fzf-tab`, `carapace`, `starship`, `zoxide`, `nix-your-shell` (`--nom` intentionally off to keep non-TTY/agent pipes clean), and `atuin` (`pty-proxy`, sync to `atuin.parametric-arsenal.cloud`)
 - Global `mise` (`activate_aggressive = true`) holds settings only while preserving leading `/nix/store/*/(bin|sbin)` segments across `nix shell`/`nix develop` and emitting non-fatal warnings in `.zshenv`
-- Nix tooling on `PATH`: `nix-index-with-small-db` (`symlinkToCacheHome = false`, `<20ms`), TTY-aware fail-fast `COMMA_PICKER`, `nix-search-tv` (`nixpkgs`/`home-manager`/`darwin`/`noogle`), `deadnix`, `statix`, `nixf`, `nixd`, `nixfmt`, `dix`, `nix-diff`, `nix-fast-build`, `nix-tree`, `nix-update`, `nixpkgs-hammering` (`nixpkgs-hammer`), `nurl`
-- `home/profile/theme.nix` (`options.local.theme`) owns the `dracula` palette and build-time `bat` cache; `home/profile/fonts.nix` (`options.local.typography`) owns font stacks
+- Nix tooling on `PATH`: `nix-index-with-small-db` (`symlinkToCacheHome = false`, `<20ms`), TTY-aware fail-fast `COMMA_PICKER`, `nix-search-tv` (`nixpkgs`/`home-manager`/`darwin`/`noogle`), `angrr` (CLI + validated `/etc/angrr/config.toml`), `nix-init` (`programs.nix-init` with `builtins.getFlake "nixpkgs"` + `gh auth token` runtime command), `nix-output-monitor` (`nom` directly on `PATH`), `deadnix`, `statix`, `nixf`, `nixd`, `nixfmt`, `dix`, `nix-diff`, `nix-fast-build`, `nix-tree`, `nix-update`, `nixpkgs-hammering` (`nixpkgs-hammer`), `nurl`
+- `home/profile/theme.nix` (`options.local.theme`) owns the `dracula` palette, build-time `bat` cache, and theme-derived 24-bit SGR `JQ_COLORS` (`programs.jq`); `home/profile/fonts.nix` (`options.local.typography`) owns font stacks
+- DuckDB 2.0.1 (`pkgs.local.duckdb`) enforces XDG hygiene (`DUCKDB_HISTORY` under `$XDG_STATE_HOME`, `temp_directory` under `$XDG_CACHE_HOME`, `secret_directory` under `$XDG_DATA_HOME/duckdb/stored_secrets`) and uses native Agent Mode
 - `home/terminal/chords.nix` projects non-colliding modifier layers into Karabiner-Elements, WezTerm (`home/terminal/wezterm/{wezterm.nix,runtime.lua}` — 2 deployed files, `luac -p` verified), and Zellij (`home/terminal/zellij/{zellij.nix,_config.nix}`, `options.local.zellij`)
 - Zellij runs Rust 2024 `zellij-statusbar` (`wasm32-wasip1`) and `zellij-agent-resume` for Claude Code, Codex `--no-daemon`, and Antigravity; private `tmux -L <name>` clears `ZELLIJ*` variables
 
