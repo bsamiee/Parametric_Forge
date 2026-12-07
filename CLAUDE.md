@@ -21,7 +21,6 @@ Agent conventions, tool contracts, and verification commands for `Parametric_For
 |  [11]   | `.github/`              | `actions/setup-nix/`, `workflows/{build-cache,update-pins}.yml`, jq modules `{cache,format,pins}.jq`     |
 
 Structural rules:
-
 - Each file exports one module class and may declare the `options.local.*` schema of its own subject
 - Flake-level options, data, and outputs go in `modules/flake/`, and host declarations in `modules/hosts/`
 - Classes `generic`, `darwin`, `nixos`, and `homeManager` go in `modules/base/`, `modules/darwin/`, `modules/nixos/`, and `modules/home/<group>/`
@@ -56,7 +55,6 @@ Structural rules:
 ## [02]-[LOCAL_PACKAGES]
 
 `modules/flake/_overlay.nix` builds `pkgs.local` with `lib.makeScope prev.newScope`:
-
 - `mkBinaryRelease` builds each release row of `_manifest.nix` through the `cli` or `bundle` builder or a named recipe
 - `lib.filesystem.packagesFromDirectoryRecursive` imports `packages/` through `self.newScope { inherit mkPackageOverride; }`
 - `mkPackageOverride` disables `doCheck` and `doInstallCheck`, strips `updateScript`, and sets `passthru.nixUpdate = [ ]` on a new `src`
@@ -83,7 +81,6 @@ Input `llm-agents` keeps its own nixpkgs, and its `coderabbit-cli`, `mcp-remote`
 ## [03]-[BINARY_CACHE_AND_SECRETS]
 
 Private cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`niks3` on external host `lucky`) answers `401` to unauthenticated reads and writes. Nix queries it after `cache.nixos.org` (priority `40`) and `cache.numtide.com` (priority `45`):
-
 - Local Nix reads authenticate through `netrc-file = ~/.local/state/op/nix-netrc`
 - GitHub API calls authenticate through `!include ~/.local/state/op/nix-tokens.conf`
 - `secrets-refresh` writes both files out of store with mode `0600`
@@ -125,7 +122,6 @@ Run every command standalone from repository root, never chained with `&&`:
 |  [20]   | Refresh 1Password cache and netrc  | `secrets-refresh [--reauth] [--files-only]`                                                    |
 
 `nix flake check` builds the same 10 checks on every system:
-
 - `actions-lint`: `jactionlint --profile pedantic --strict-exit --no-online`, `zizmor --offline --min-severity medium`, `.github/*.jq` compile
 - `activation-scripts`: `bash -n` over each Darwin activate script, `shellcheck` over local activation snippets and `nix-store-mount`
 - `eval`: toplevel `drvPath` of every Darwin and NixOS host and of probe hosts `vps` (with its deploy-rs profile), `parallels`, and `qemu`
@@ -136,7 +132,6 @@ Run every command standalone from repository root, never chained with `&&`:
 - `treefmt` (`modules/flake/formatter.nix`, no unmatched files) and `zellij-statusbar` (`clippy` and `wasmtime` tests)
 
 Verification after edits:
-
 - Run `nix fmt -- --ci` and `nix flake check` after every change
 - Run `brew style modules/darwin/Casks/*.rb` after editing `modules/darwin/Casks/`
 - Run `redeploy build` (`redeploy switch` when applying locally) to build the full Darwin system closure
@@ -144,7 +139,6 @@ Verification after edits:
 ## [05]-[AGENT_TOOL_CONTRACTS]
 
 Verified CLI and evaluation contracts for agents in this repository:
-
 - `nh`: `programs.nh.flake = host.flakeRoot` sets `NH_FLAKE`, and builds run through embedded `rom` (`--no-rom` disables it)
 - `nh search options` takes `--scope=nix-darwin` or `--scope=home-manager` with `=` (aliases `nsd`, `nsh`)
 - `nh search prs` and `nh search issues` reject `-l`, and `--dry` has no effect on `nh darwin build`

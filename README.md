@@ -39,7 +39,6 @@ Parametric_Forge/
 |  [03]   | `derby`, `lucky` | `external-linux` | None          | SSH host entries and rclone SFTP remotes                            |
 
 Host composition:
-
 - Profile `workstation` adds Home Manager classes `dev`, `terminal`, and `media`, `sandbox` adds `dev`, and `server` adds `nixos.server`
 - Darwin hosts add `homeManager.darwin`, and `nixos-vm` hosts add guest driver `vm-<driver>` (`vz` by default, `parallels`, `qemu`)
 - `nixos-vm` hosts forward guest SSH to host port `vm.sshPort` (`2222` by default), and `ssh <name>` reaches them on `127.0.0.1`
@@ -71,7 +70,6 @@ Nix settings from `modules/{base,darwin,nixos}/nix.nix` and host files:
 |  [15]   | `auto-allocate-uids` / `use-cgroups` / `auto-optimise-store` | `true` on NixOS, with daemon `Delegate=true`        |
 
 Boot mount and binary caches:
-
 - Boot daemon `org.nixos.darwin-store` runs `/usr/local/libexec/nix-store-mount` (`system.build.nixStoreMount`) until it exits 0
 - `nix-store-mount` restores the `/etc/synthetic.conf` entry, unlocks volume `host.nixStoreUuid` from the System keychain, and mounts it at `/nix`
 - Substituters: `cache.nixos.org` (priority `40`), `https://cache.numtide.com?priority=45` for `llm-agents`, and the private cache at priority `50`
@@ -80,7 +78,6 @@ Boot mount and binary caches:
 - `secrets-refresh` writes both files out of store with mode `0600`
 
 `.github/workflows/build-cache.yml` runs on pushes to `main` and `update/*`, pull requests, Mondays 06:00 `America/Chicago`, and dispatch of one package:
-
 - `plan` (`ubuntu-26.04-arm`, pushes to `main` or `update/*` and dispatch alone) evaluates `flake.lib.ciPlan` and asks niks3 which outputs it lacks
 - `checks` (`ubuntu-26.04-arm`) runs `nix flake check --all-systems --keep-going` and builds the `aarch64-linux` checks
 - `darwin` (`macos-26`) runs `brew style modules/darwin/Casks/*.rb`
@@ -90,14 +87,12 @@ Boot mount and binary caches:
 - `checks`, `darwin`, and `gate` skip `update/*` pull requests their push run covers, `checks` and `darwin` skip package dispatch
 
 `.github/workflows/update-pins.yml` runs Mondays 05:00 `America/Chicago` and on dispatch, queueing overlapping runs:
-
 - `update` (`macos-26`, `github.token` alone) runs `nix run .#update-pins` with `--packages`, `--pins`, and `--casks`, then `nix fmt`
 - `update` adds `--flake` on schedule or dispatch input `flake`, otherwise `--actions`
 - `update` writes pin moves and filtered `dix` derivation deltas through `.github/pins.jq` and uploads the patch as artifact `pins`
 - `publish` (`ubuntu-slim`, environment `pins`) applies the patch and pushes `update/pins` as the `bsamiee-pins` App
 
 Scheduled maintenance:
-
 - Darwin root daemon `dev.bsamiee.nix-maintenance` runs daily at 03:15: `angrr run`, then `nh clean all` with `programs.nh.clean.extraArgs`
 - `nix-maintenance` adds `--optimise` on Sundays, deletes root eval-cache and fetcher-lock entries older than 14 days, and repacks `tarball-cache-v2`
 - `/etc/angrr/config.toml` holds `local.lib.angrrPolicy`, validated at build time: `result` roots expire after `3d`, `nix-devshell` roots after `14d`
@@ -113,7 +108,6 @@ Scheduled maintenance:
 ## [03]-[PACKAGES_AND_OVERLAYS]
 
 Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `modules/flake/_overlay.nix`) under upstream names, keeping nixpkgs closures substitutable from `cache.nixos.org`:
-
 - `mkBinaryRelease` builds each release row of `modules/flake/_manifest.nix` through the `cli` or `bundle` builder or a named recipe
 - Named recipes replace the builder install for installers and runtimes (`awscli2`, `chrome-devtools-mcp`, `powershell`, `utiluti`, `verapdf`)
 - Native release assets get `autoPatchelfHook` on Linux, and `bundle` rows wrap their binaries with `makeBinaryWrapper`
@@ -151,7 +145,6 @@ Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `mod
 Warm switches skip unchanged steps. `local.lib.mkStampGate` gates nix-darwin steps `checks`, `users`, `applications`, `power`, and `homebrew`, and `withStamp` (`modules/home/lib.nix`) gates Home Manager steps `setAdobeDeveloperPrefs`, `setParallelsServer`, `setDefaultApplications`, and `configureDopplerScopes` on a hash of their body.
 
 Homebrew, app bundles, and Spotlight reconciliation:
-
 - `modules/darwin/homebrew.nix` links tap `local/casks` to `/etc/homebrew/tap` and adds every file in `modules/darwin/Casks/` as a cask
 - Mac App Store apps install through `homebrew.masApps`, and activation keeps `cleanup = "uninstall"` behind a stamp on the bundle command
 - `/etc/homebrew/brew.env` sets `HOMEBREW_*` defaults, and agent `dev.bsamiee.brew-update` runs `brew update` hourly at low I/O priority
@@ -164,7 +157,6 @@ Homebrew, app bundles, and Spotlight reconciliation:
 ## [05]-[ENVIRONMENT_SECRETS_AND_SSH]
 
 System environment, typed `options.local.*`, secrets caching, SSH, and background services:
-
 - `modules/base/environment.nix` declares `local.env`: `sharedEnv`, history paths (`sessionEnv`), XDG layout, editor, and .NET SDK root
 - `sharedEnv` reaches every shell, `gui-env`, and launchd, and holds Darwin-only config-path, locale, editor, and telemetry rows
 - NixOS passes `sharedEnv` to the systemd user manager through Home Manager `systemd.user.sessionVariables`, since `pam_env` rejects a bare `@`
@@ -188,7 +180,6 @@ System environment, typed `options.local.*`, secrets caching, SSH, and backgroun
 ## [06]-[SHELL_AND_TERMINAL]
 
 Shell, native devshells, visual tokens, and terminal multiplexer:
-
 - Login shell `/run/current-system/sw/bin/zsh` and system `bash` come in one version each, with `home.shell.enableShellIntegration = false`
 - `.zshenv` raises `ulimit -Sn` to `65536`, de-duplicates `TERMINFO_DIRS`, and orders `PATH` from `local.env.pathEntries`
 - Startup files and plugin scripts compile to `.zwc` wordcode at build time (`zshCompiled`, `zshInit`), in `zshOrder` phases
@@ -212,7 +203,7 @@ Shell, native devshells, visual tokens, and terminal multiplexer:
 
 ## [07]-[QUALITY_AND_MAINTENANCE]
 
-`treefmt-nix` (`modules/flake/formatter.nix`, `on-unmatched = "warn"`) runs `deadnix`, `statix`, and `nixf-diagnose` first, then `nixfmt`, `rustfmt`, `ruff-format`, `tombi`, `shfmt`, `shellcheck`, `stylua`, and `pkgs.local.oxfmt`. `.editorconfig` sets indent widths, and `ruff.toml` sets the Python target and line length. Commands run standalone from repository root:
+`treefmt-nix` (`modules/flake/formatter.nix`, `on-unmatched = "warn"`) runs `deadnix`, `statix`, and `nixf-diagnose` first, then `nixfmt`, `rustfmt`, `ruff-format`, `tombi`, `shfmt`, `shellcheck`, `stylua`, and `pkgs.local.oxfmt`, and leaves Markdown to the `writing:prose` checker. `.editorconfig` sets indent widths, and `ruff.toml` sets the Python target and line length. Commands run standalone from repository root:
 
 | [INDEX] | [TASK]          | [COMMAND]                              | [SCOPE]                                                                       |
 | :-----: | :-------------- | :------------------------------------- | :---------------------------------------------------------------------------- |
@@ -232,7 +223,6 @@ Shell, native devshells, visual tokens, and terminal multiplexer:
 ## [08]-[FRESH_MACHINE_BOOTSTRAP]
 
 Manual steps on a fresh Apple Silicon Mac before `redeploy switch` takes over:
-
 1. Install upstream Nix on an encrypted APFS volume, which the installer creates only with `--encrypt true` on `macos`:
 
 ```bash

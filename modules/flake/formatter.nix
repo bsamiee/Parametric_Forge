@@ -12,6 +12,7 @@
           excludes = [
             ".editorconfig"
             "*.jq"
+            "*.md"
             "modules/darwin/Casks/*.rb"
           ];
         };
