@@ -6,12 +6,7 @@
       home.packages = [
         (pkgs.writeShellApplication {
           name = "video-sheets";
-          runtimeInputs = [
-            (pkgFor "ffmpeg-full")
-            pkgs.coreutils
-            pkgs.imagemagickBig
-            pkgs.ripgrep
-          ];
+          runtimeInputs = [ (pkgFor "ffmpeg-full") ];
           text = builtins.readFile ./video-sheets.sh;
         })
       ];
