@@ -1,0 +1,29 @@
+{
+    // --- [RECOMMENDATIONS] -------------------------------------------------------------
+    "recommendations": [
+        "editorconfig.editorconfig",
+        "hverlin.mise-vscode",
+        "jnoortheen.nix-ide",
+        "mads-hartmann.bash-ide-vscode",
+        "oxc.oxc-vscode",
+        "pkief.material-icon-theme",
+        "redhat.vscode-yaml",
+        "rust-lang.rust-analyzer",
+        "sumneko.lua",
+        "tombi-toml.tombi"
+    ],
+
+    // --- [UNWANTED_RECOMMENDATIONS] ----------------------------------------------------
+    "unwantedRecommendations": [
+        "arrterian.nix-env-selector",
+        "barsikus007.nix-injection",
+        "bbenoist.nix",
+        "coopermaruyama.nix-embedded-languages",
+        "davidanson.vscode-markdownlint",
+        "github.vscode-github-actions",
+        "jeff-hykin.better-nix-syntax",
+        "mkhl.direnv",
+        "tamasfe.even-better-toml",
+        "timonwong.shellcheck"
+    ]
+}

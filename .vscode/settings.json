@@ -1,31 +1,56 @@
 {
-    // --- [EXPLORER_VISIBILITY] ---------------------------------------------------------
-    "explorer.compactFolders": false,
+    // --- [WORKBENCH] -------------------------------------------------------------------
+    "git.autoRepositoryDetection": false,
+
+    // --- [FILES] -----------------------------------------------------------------------
+    "files.associations": {
+        "flake.lock": "json"
+    },
     "files.exclude": {
         "**/.artifacts": true,
         "**/.cache": true,
         "**/__pycache__": true,
-        "result": true,
-        "result-*": true
+        "**/result": true,
+        "**/result-*": true,
+        "**/target": true
     },
-
-    // --- [FILE_WATCHING_AND_SEARCH] ----------------------------------------------------
     "files.watcherExclude": {
+        "**/.archive/**": true,
         "**/.artifacts/**": true,
         "**/.cache/**": true,
+        "**/.scratch/**": true,
+        "**/.tmp/**": true,
         "**/__pycache__/**": true,
+        "**/_archive/**": true,
+        "**/_tmp/**": true,
         "**/result/**": true,
-        "**/result-*/**": true
+        "**/result-*/**": true,
+        "**/scratch/**": true,
+        "**/target/**": true
     },
+
+    // --- [SEARCH] ----------------------------------------------------------------------
+    "search.experimental.useIgnoreFilesInFindFiles": true,
     "search.followSymlinks": false,
 
-    // --- [FILE_NESTING] ----------------------------------------------------------------
+    // --- [EXPLORER] --------------------------------------------------------------------
+    "explorer.compactFolders": false,
     "explorer.fileNesting.enabled": true,
     "explorer.fileNesting.patterns": {
         ".gitignore": ".gitattributes",
-        "flake.nix": "flake.lock",
+        "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
+        "CLAUDE.md": "AGENTS.md",
+        "flake.nix": ".editorconfig, .oxfmtrc.json, flake.lock",
+        "mise.toml": "mise.*.toml",
         "README.md": "LICENSE"
     },
+
+    // --- [LUA] -------------------------------------------------------------------------
+    "Lua.format.enable": false,
+
+    // --- [MISE] ------------------------------------------------------------------------
+    "mise.enableCodeLens": false,
+    "mise.enableConfigDiagnostics": false,
 
     // --- [NIX] -------------------------------------------------------------------------
     "nix.enableLanguageServer": true,
@@ -43,10 +68,32 @@
     },
     "[nix]": { "editor.defaultFormatter": "jnoortheen.nix-ide" },
 
-    // --- [JSON] ------------------------------------------------------------------------
+    // --- [OXC] -------------------------------------------------------------------------
     "json.format.enable": false,
-    "[json]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
-    "[jsonc]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+    "yaml.format.enable": false,
+    "[json][jsonc][markdown][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+
+    // --- [RUST] ------------------------------------------------------------------------
+    "rust-analyzer.cargo.targetDir": "${workspaceFolder}/.artifacts/rust-analyzer",
+    "rust-analyzer.linkedProjects": ["packages/zellij-statusbar/Cargo.toml"],
+
+    // --- [SHELL] -----------------------------------------------------------------------
+    "bashIde.backgroundAnalysisIgnore": [
+        "**/.archive/**",
+        "**/.artifacts/**",
+        "**/.cache/**",
+        "**/.git/**",
+        "**/.scratch/**",
+        "**/.tmp/**",
+        "**/__pycache__/**",
+        "**/_archive/**",
+        "**/_tmp/**",
+        "**/result/**",
+        "**/result-*/**",
+        "**/scratch/**",
+        "**/target/**"
+    ],
+    "bashIde.shfmt.simplifyCode": true,
 
     // --- [TOML] ------------------------------------------------------------------------
     "[toml]": { "editor.defaultFormatter": "tombi-toml.tombi" }
