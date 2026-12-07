@@ -385,7 +385,7 @@ in
           };
           testZellijTileParity = {
             expr = if builtins.isAttrs zellijTileDep then zellijTileDep.version else zellijTileDep;
-            expected = pkgs.local.zellij.version;
+            expected = pkgs.local.zellij-unwrapped.version;
           };
           testLocalPackageHygiene = expectEmpty {
             pkgCollisions = lib.intersectLists manifestPkgNames localPackageNames;

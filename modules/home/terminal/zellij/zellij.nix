@@ -136,7 +136,7 @@ in
         programs.zellij = {
           # --- [PROGRAM] ----------------------------------------------------------------
           enable = true;
-          package = pkgs.local.zellij;
+          package = pkgs.local.zellij-unwrapped;
 
           # --- [SETTINGS] ---------------------------------------------------------------
           settings = {
