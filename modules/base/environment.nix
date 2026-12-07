@@ -62,11 +62,23 @@ in
       sharedEnv =
         sftpRemotes
         // lib.optionalAttrs withDotnet { DOTNET_ROOT = dotnetRoot; }
-        # NixOS exports LANG (i18n) and EDITOR=nano (programs.nano) itself.
         // lib.optionalAttrs host.isDarwin {
+          # --- [LOCALE_AND_EDITOR]
+          # NixOS exports LANG (i18n) and EDITOR=nano (programs.nano) itself.
           LANG = "en_US.UTF-8";
           EDITOR = editor.meta.mainProgram;
           VISUAL = editor.meta.mainProgram;
+
+          # --- [MACOS_CONFIG_PATHS]
+          # These tools default to ~/Library/Application Support or /usr on macOS, never XDG.
+          FONTCONFIG_FILE = "${xdg.configHome}/fontconfig/fonts.conf";
+          EZA_CONFIG_DIR = "${xdg.configHome}/eza";
+          TLRC_CONFIG = "${xdg.configHome}/tlrc/config.toml";
+
+          # --- [MACOS_SERVICE_CLIENTS]
+          ASC_TELEMETRY_DISABLED = "1";
+          PDFM_MCP_TELEMETRY_DISABLED = "true";
+          PYMOBILEDEVICE3_NATIVE = "1";
         }
         // {
           # --- [XDG]
@@ -194,11 +206,7 @@ in
         sessionEnv = derived (lib.types.attrsOf lib.types.str) sessionEnv;
         dotnetSdk = derived lib.types.package dotnetSdk;
         dotnetRoot = derived lib.types.str dotnetRoot;
-        sharedEnv = lib.mkOption { type = lib.types.attrsOf lib.types.str; };
-        runtimeEnv = lib.mkOption {
-          type = lib.types.attrsOf lib.types.str;
-          default = { };
-        };
+        sharedEnv = derived (lib.types.attrsOf lib.types.str) sharedEnv;
         pathEntries = lib.mkOption {
           type = lib.types.listOf lib.types.str;
           default = [ ];
@@ -207,7 +215,6 @@ in
 
       config = {
         # --- [ENVIRONMENT] --------------------------------------------------------------
-        local.env = { inherit sharedEnv; };
         environment = {
           variables = config.local.env.sharedEnv;
           etc."dotnet/install_location_${dotnetArch}" = lib.mkIf withDotnet { text = "${dotnetRoot}\n"; };

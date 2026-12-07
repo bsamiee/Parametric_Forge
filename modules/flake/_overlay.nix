@@ -125,7 +125,6 @@ let
           }''
         ) (binsOf row)}
       '';
-      passthru.runtimeEnvAt = profile: lib.genAttrs env (_: "${profile}/opt/${name}");
     }
     // lib.optionalAttrs isLinux { autoPatchelfIgnoreMissingDeps = [ "*" ]; };
 

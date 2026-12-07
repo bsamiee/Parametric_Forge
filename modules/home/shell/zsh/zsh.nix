@@ -47,9 +47,7 @@
       };
 
       # --- [SESSION_ENV] ----------------------------------------------------------------
-      sessionRows = removeAttrs (config.home.sessionVariables // env.sharedEnv) (
-        builtins.attrNames env.runtimeEnv
-      );
+      sessionRows = config.home.sessionVariables // env.sharedEnv;
       sessionNames = builtins.attrNames sessionRows;
       envStamp =
         sessionRows
@@ -107,7 +105,6 @@
             ''}
           '')
           ''
-            ${config.lib.shell.exportAll env.runtimeEnv}
             if [[ ''${SESSION_ENV_STAMP-} != ${envStamp} ]]; then
               () {
                 local -a _keep=(${lib.escapeShellArgs sessionNames})

@@ -9,6 +9,7 @@ in
         config,
         lib,
         osConfig,
+        pkgs,
         ...
       }:
       let
@@ -37,6 +38,10 @@ in
 
         # --- [XDG] ----------------------------------------------------------------------
         xdg.enable = true;
+
+        # --- [SYSTEMD_SESSION] ----------------------------------------------------------
+        # pam_env rejects values holding a bare '@', so the user manager takes sharedEnv from here.
+        systemd.user.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isLinux env.sharedEnv;
 
         home = {
           preferXdgDirectories = true;

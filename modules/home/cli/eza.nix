@@ -1,24 +1,13 @@
 {
   flake.modules.homeManager.base =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+    { config, lib, ... }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local.theme) palette roles;
       fg = color: { foreground = color.hex; };
       fgBold = color: fg color // { is_bold = true; };
       fgKeys = color: keys: lib.genAttrs keys (_: fg color);
     in
     {
-      # --- [CONFIG_DIR] -----------------------------------------------------------------
-      home.sessionVariables = lib.optionalAttrs isDarwin {
-        EZA_CONFIG_DIR = "${config.xdg.configHome}/eza";
-      };
-
       programs = {
         # --- [EZA] ----------------------------------------------------------------------
         eza = {

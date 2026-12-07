@@ -4,12 +4,7 @@ let
 in
 {
   flake.modules.darwin.base =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+    { config, lib, ... }:
     let
       inherit (config.local) host user;
       inherit (config.local.env) xdg;
@@ -30,9 +25,6 @@ in
         "/usr/sbin"
         "/sbin"
       ];
-      runtimeEnv = lib.concatMapAttrs (_: package: package.runtimeEnvAt profile) {
-        inherit (pkgs.local) energyplus openstudio;
-      };
 
       # --- [STAMPS] ---------------------------------------------------------------------
       appsDir = "/Applications/Nix Apps";
@@ -65,16 +57,7 @@ in
     in
     {
       # --- [DARWIN_ENVIRONMENT] ---------------------------------------------------------
-      local.env = {
-        inherit pathEntries runtimeEnv;
-        sharedEnv = runtimeEnv // {
-          FONTCONFIG_FILE = "${xdg.configHome}/fontconfig/fonts.conf";
-          TLRC_CONFIG = "${xdg.configHome}/tlrc/config.toml";
-          PDFM_MCP_TELEMETRY_DISABLED = "true";
-          PYMOBILEDEVICE3_NATIVE = "1";
-          ASC_TELEMETRY_DISABLED = "1";
-        };
-      };
+      local.env = { inherit pathEntries; };
 
       # --- [SYSTEM] ---------------------------------------------------------------------
       networking.computerName = host.label;
@@ -176,15 +159,11 @@ in
           "/etc/profiles/per-user/$USER"
           "/run/current-system/sw"
         ];
-        pathsToLink = [ "/opt" ];
         shells = [ host.shell ];
         systemPath = lib.mkForce config.local.env.pathEntries;
-        etc = {
-          paths = {
-            text = lib.concatLines config.local.env.pathEntries;
-            knownSha256Hashes = [ "b69252d9ef27a2902707ee4a1217110cd2ab49d013a0a52cc9c39b81dd0298b5" ];
-          };
-          "dotnet/install_location_arm64".text = "${config.local.env.dotnetRoot}\n";
+        etc.paths = {
+          text = lib.concatLines config.local.env.pathEntries;
+          knownSha256Hashes = [ "b69252d9ef27a2902707ee4a1217110cd2ab49d013a0a52cc9c39b81dd0298b5" ];
         };
       };
 
