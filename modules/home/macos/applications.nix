@@ -12,12 +12,12 @@
       # --- [BUNDLED_CLI] ----------------------------------------------------------------
       bundledCliBins = {
         tailscale = "${apps.tailscale.path}/Contents/MacOS/Tailscale";
-        spotify_cli = "${apps.spotify.path}/Contents/MacOS/spotify_cli";
-        save-to-spotify = "${apps.spotify.path}/Contents/MacOS/save-to-spotify";
+        spotify_cli = "/Applications/Spotify.app/Contents/MacOS/spotify_cli";
+        save-to-spotify = "/Applications/Spotify.app/Contents/MacOS/save-to-spotify";
         aerender = "${dirOf apps.afterEffects.path}/aerender";
         UnifiedPluginInstallerAgent = "${apps.pluginInstaller.path}/Contents/MacOS/UnifiedPluginInstallerAgent";
-        bambu-studio = "${apps.bambuStudio.path}/Contents/MacOS/BambuStudio";
-        orca-slicer = "${apps.orcaSlicer.path}/Contents/MacOS/OrcaSlicer";
+        bambu-studio = "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio";
+        orca-slicer = "/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer";
         rasad = "${apps.rasad.path}/Contents/Helpers/server";
         rhino-mcp-router = "${config.home.homeDirectory}/Library/Application Support/McNeel/Rhinoceros/ai/bin/rhino-mcp-router";
       };
@@ -59,60 +59,42 @@
 
       config = {
         local.applications = {
-          # --- [DOCK_ONLY]
-          drafts = {
-            id = "com.agiletortoise.Drafts-OSX";
-            path = "/Applications/Drafts.app";
-          };
-          chatgpt = {
-            id = "com.openai.codex";
-            path = "/Applications/ChatGPT.app";
-          };
           antigravity = {
             id = "com.google.antigravity";
             path = "/Applications/Antigravity.app";
-          };
-          messages = {
-            id = "com.apple.MobileSMS";
-            path = "/System/Applications/Messages.app";
-          };
-          epic = {
-            id = "com.epicgames.EpicGamesLauncher";
-            path = "/Applications/Epic Games Launcher.app";
           };
           arc = {
             id = "company.thebrowser.Browser";
             path = "/Applications/Arc.app";
           };
-
-          # --- [BUNDLED_CLI]
-          tailscale = {
-            id = "io.tailscale.ipn.macsys";
-            path = "/Applications/Tailscale.app";
+          chatgpt = {
+            id = "com.openai.codex";
+            path = "/Applications/ChatGPT.app";
           };
-          suspiciousPackage = {
-            id = "com.mothersruin.SuspiciousPackageApp";
-            path = "/Applications/Suspicious Package.app";
+          drafts = {
+            id = "com.agiletortoise.Drafts-OSX";
+            path = "/Applications/Drafts.app";
           };
-          spotify = {
-            id = "com.spotify.client";
-            path = "/Applications/Spotify.app";
+          epic = {
+            id = "com.epicgames.EpicGamesLauncher";
+            path = "/Applications/Epic Games Launcher.app";
           };
-          bambuStudio = {
-            id = "com.bambulab.bambu-studio";
-            path = "/Applications/BambuStudio.app";
+          messages = {
+            id = "com.apple.MobileSMS";
+            path = "/System/Applications/Messages.app";
           };
-          orcaSlicer = {
-            id = "com.orcaslicer.OrcaSlicer";
-            path = "/Applications/OrcaSlicer.app";
+          onePassword = {
+            id = "com.1password.1password";
+            path = "/Applications/1Password.app";
           };
           rasad = {
             id = "app.rasm.rasad";
             path = "/Applications/Rasad.app";
           };
-          onePassword = {
-            id = "com.1password.1password";
-            path = "/Applications/1Password.app";
+          suspiciousPackage.id = "com.mothersruin.SuspiciousPackageApp";
+          tailscale = {
+            id = "io.tailscale.ipn.macsys";
+            path = "/Applications/Tailscale.app";
           };
         };
 

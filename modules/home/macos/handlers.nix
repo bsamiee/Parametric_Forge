@@ -9,7 +9,6 @@
       ...
     }:
     let
-      rhinoMajor = "9";
       copyRoot = "${config.home.homeDirectory}/${config.targets.darwin.copyApps.directory}";
       apps = config.local.applications;
 
@@ -86,8 +85,7 @@
           ];
         };
         rhino = {
-          id = "com.mcneel.rhinoceros.${rhinoMajor}";
-          path = "/Applications/Rhino ${rhinoMajor}.app";
+          id = "com.mcneel.rhinoceros.9";
           extensions = [
             "stl"
             "dwg"
