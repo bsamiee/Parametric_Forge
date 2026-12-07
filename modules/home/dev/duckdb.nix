@@ -15,6 +15,7 @@ in
       inherit (pkgs.stdenv.hostPlatform) system;
 
       # --- [EXTENSIONS] -----------------------------------------------------------------
+
       extensions = lib.mapAttrs (
         _: assets:
         let
@@ -33,6 +34,7 @@ in
       );
 
       # --- [LIMITS] ---------------------------------------------------------------------
+
       limits =
         if config.local.host.isDarwin then
           {
@@ -46,30 +48,32 @@ in
           };
     in
     {
+
       # --- [SQLITE_SCANNER] -------------------------------------------------------------
+
       options.local.duckdb.sqliteScanner = lib.mkOption {
         readOnly = true;
         type = lib.types.str;
         default = "${duckdbExtensions}/${extensions.sqlite_scanner.path}";
       };
 
-      config.home = {
-        # --- [PACKAGES] -----------------------------------------------------------------
-        packages = [ (pkgFor "duckdb") ];
+      # --- [PACKAGES] -------------------------------------------------------------------
 
-        # --- [DUCKDBRC] -----------------------------------------------------------------
-        # Writable XDG dir at [0] for ad-hoc INSTALL; read-only Nix store at [1] for offline LOAD.
-        file.".duckdbrc".text = ''
-          .startup_text none
-          SET temp_directory = '${config.xdg.cacheHome}/duckdb';
-          SET secret_directory = '${config.xdg.dataHome}/duckdb/stored_secrets';
-          SET extension_directories = ['${config.xdg.dataHome}/duckdb/extensions', '${duckdbExtensions}'];
-          SET max_temp_directory_size = '${limits.temp}';
-          SET memory_limit = '${limits.memory}';
-          LOAD excel;
-          LOAD spatial;
-          SET geometry_always_xy = true;
-        '';
-      };
+      config.home.packages = [ (pkgFor "duckdb") ];
+
+      # --- [DUCKDBRC] -------------------------------------------------------------------
+
+      # Writable XDG dir at [0] for ad-hoc INSTALL; read-only Nix store at [1] for offline LOAD
+      config.home.file.".duckdbrc".text = ''
+        .startup_text none
+        SET temp_directory = '${config.xdg.cacheHome}/duckdb';
+        SET secret_directory = '${config.xdg.dataHome}/duckdb/stored_secrets';
+        SET extension_directories = ['${config.xdg.dataHome}/duckdb/extensions', '${duckdbExtensions}'];
+        SET max_temp_directory_size = '${limits.temp}';
+        SET memory_limit = '${limits.memory}';
+        LOAD excel;
+        LOAD spatial;
+        SET geometry_always_xy = true;
+      '';
     };
 }

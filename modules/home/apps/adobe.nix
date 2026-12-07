@@ -18,6 +18,7 @@
       sd = lib.getExe pkgs.sd;
 
       # --- [PREFERENCE_REWRITES] --------------------------------------------------------
+
       replaceInFiles = glob: pairs: ''
         for f in ${glob}; do
           _content=$(<"$f")
@@ -32,6 +33,7 @@
       aiPrefsGlob = ''${lib.escapeShellArg preferences}/Adobe\ Illustrator\ */*/Adobe\ Illustrator\ Prefs'';
 
       # --- [DVA_DEBUG_ROWS] -------------------------------------------------------------
+
       dvaFlag = "1\t";
       dvaBool = "true\tfalse";
       dvaDebugRows = {
@@ -55,6 +57,7 @@
       dvaDebugGlob = app: ''${lib.escapeShellArg "${preferences}/Adobe/${app}"}/*/Debug\ Database.txt'';
 
       # --- [DEVELOPER_PREFERENCES] ------------------------------------------------------
+
       developerPrefs = ''
         if /usr/bin/pgrep -qf '\.app/Contents/MacOS/After Effects'; then
           _stamp_write=0
@@ -99,6 +102,7 @@
       '';
 
       # --- [ACROBAT_JS] -----------------------------------------------------------------
+
       acrobatJsPrefs = ''
         if /usr/bin/pgrep -qx AdobeAcrobat; then
           _stamp_write=0
@@ -122,7 +126,9 @@
       '';
     in
     {
+
       # --- [CATALOG] --------------------------------------------------------------------
+
       local.applications = {
         afterEffects = {
           id = "com.adobe.AfterEffects${betaSuffix}.application";
@@ -220,12 +226,14 @@
       };
 
       # --- [PHOTOSHOP] ------------------------------------------------------------------
+
       home.file."Library/Preferences/Adobe Photoshop ${line} Settings/PSUserConfig.txt" = {
         text = "WarnRunningScripts 0\nWarnDeepLinkPluginContact 0\n";
         force = true;
       };
 
       # --- [ACTIVATION] -----------------------------------------------------------------
+
       home.activation.setAdobeDeveloperPrefs = lib.hm.dag.entryAfter [ "setDarwinDefaults" ] ''
         (
           shopt -s nullglob

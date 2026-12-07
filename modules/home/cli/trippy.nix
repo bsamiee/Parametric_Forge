@@ -11,7 +11,9 @@
       colorKeys = color: keys: lib.genAttrs keys (_: colorHex color);
     in
     {
+
       # --- [TRIPPY] ---------------------------------------------------------------------
+
       programs.trippy = {
         enable = true;
         forceUserConfig = false;
@@ -20,6 +22,7 @@
           strategy.addr-family = "system";
 
           # --- [THEME]
+
           theme-colors =
             colorKeys roles.surface.base [
               "bg-color"

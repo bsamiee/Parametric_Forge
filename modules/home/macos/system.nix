@@ -20,7 +20,9 @@
       targets.darwin = {
         defaults = lib.mkMerge [
           {
+
             # --- [SCREENSHOTS_AND_CLOCK] ------------------------------------------------
+
             "com.apple.screencapture" = {
               location = "${home}/Downloads";
               disable-shadow = true;
@@ -32,6 +34,7 @@
             };
 
             # --- [GLOBAL_DOMAIN] --------------------------------------------------------
+
             NSGlobalDomain = {
               AppleShowAllExtensions = true;
               AppleInterfaceStyle = "Dark";
@@ -57,6 +60,7 @@
             };
 
             # --- [SEARCH_AND_SAFARI] ----------------------------------------------------
+
             "com.apple.Spotlight".EnabledPreferenceRules = [ "Custom.relatedContents" ];
             "com.apple.assistant.support"."Search Queries Data Sharing Status" = 2;
             "com.apple.suggestions".SiriCanLearnFromAppBlacklist = [
@@ -72,6 +76,7 @@
             };
 
             # --- [DEVELOPER_AND_SYSTEM_APPS] --------------------------------------------
+
             "com.apple.dt.Xcode" = {
               DVTTextEditorTrimTrailingWhitespace = true;
               ShowBuildOperationDuration = true;
@@ -95,6 +100,7 @@
             "com.apple.LaunchServices".LSQuarantine = false;
 
             # --- [ARCHIVES_AND_QUICK_LOOK] ----------------------------------------------
+
             ${applications.betterzip.id} = sparkleAutoUpdate // {
               MIBDirectExtractByDefault = true;
               MIBShowFinderButton = true;
@@ -134,6 +140,7 @@
               };
 
             # --- [POWER] ----------------------------------------------------------------
+
             "com.apphousekitchen.aldente-pro" = {
               completelyDisableSleep = 1;
               manualSleepReenableBatteryPercent = 20;
@@ -145,6 +152,7 @@
           }
 
           # --- [APP_SLEEP] --------------------------------------------------------------
+
           (lib.genAttrs
             (map (name: applications.${name}.id) [
               "wezterm"
@@ -160,12 +168,15 @@
         ];
 
         # --- [AIRPLAY_RECEIVER] ---------------------------------------------------------
+
         currentHostDefaults."com.apple.controlcenter".AirplayReceiverEnabled = false;
       };
 
       home.activation = {
+
         # --- [DEFAULTS_READERS] ---------------------------------------------------------
-        # Each reader restarts only when its domain's settings differ from the previous generation's.
+
+        # Each reader restarts only when its domain's settings differ from the previous generation's
         restartDefaultsReaders = lib.hm.dag.entryAfter [ "setDarwinDefaults" ] (
           {
             Dock = defaults."com.apple.dock";
@@ -180,6 +191,7 @@
         );
 
         # --- [SCREEN_CAPTURE_APPROVALS] -------------------------------------------------
+
         screenCaptureApprovals = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           run ${lib.getExe pkgs.python315} ${./screen-capture-approvals.py}
         '';

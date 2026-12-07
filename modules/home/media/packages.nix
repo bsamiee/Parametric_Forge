@@ -2,9 +2,13 @@
   flake.modules.homeManager.media =
     { pkgFor, pkgs, ... }:
     {
+
       # --- [PACKAGES] -------------------------------------------------------------------
+
       home.packages = [
+
         # --- [FONTS]
+
         pkgs.local.diffenator3
         (pkgFor "fontc")
         pkgs.fontconfig
@@ -28,6 +32,7 @@
         pkgs.ttfautohint
 
         # --- [IMAGE]
+
         pkgs.chafa
         pkgs.czkawka
         pkgs.gifski
@@ -47,6 +52,7 @@
         (pkgFor "vtracer")
 
         # --- [VIDEO]
+
         pkgs.ab-av1
         pkgs.asciinema
         pkgs.asciinema-agg
@@ -60,6 +66,7 @@
         pkgs.vhs
 
         # --- [DOCUMENTS]
+
         pkgs.graphviz
         (pkgFor "mupdf")
         (pkgFor "ocrmypdf")
@@ -70,6 +77,7 @@
         (pkgFor "verapdf")
 
         # --- [3D_FILES]
+
         pkgs.assimp
       ];
     };

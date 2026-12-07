@@ -12,6 +12,7 @@
       inherit (config.local.theme) roles;
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
+
       carapaceInit =
         zshInit "carapace-init"
           {
@@ -43,12 +44,18 @@
           '';
     in
     {
+
+      # --- [CARAPACE] -------------------------------------------------------------------
+
+      programs.carapace.enable = true;
+
       home.sessionVariables = {
         CARAPACE_MATCH = "1";
         CARAPACE_LENIENT = "1";
       };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
+
       xdg.configFile = {
         "carapace/styles.json".source = (pkgs.formats.json { }).generate "carapace-styles.json" {
           carapace =
@@ -100,13 +107,10 @@
         )
       );
 
-      programs = {
-        carapace.enable = true;
+      # --- [ZSH_INIT] -------------------------------------------------------------------
 
-        # --- [ZSH_INIT] -----------------------------------------------------------------
-        zsh.initContent = lib.mkOrder zshOrder.carapace ''
-          source ${carapaceInit}/init.zsh
-        '';
-      };
+      programs.zsh.initContent = lib.mkOrder zshOrder.carapace ''
+        source ${carapaceInit}/init.zsh
+      '';
     };
 }

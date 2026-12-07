@@ -9,7 +9,9 @@
     in
     {
       programs = {
+
         # --- [EZA] ----------------------------------------------------------------------
+
         eza = {
           enable = true;
           git = true;
@@ -133,6 +135,7 @@
         };
 
         # --- [ALIASES] ------------------------------------------------------------------
+
         zsh.shellAliases.ls = "eza -la --header --no-user --time-style=relative";
       };
     };

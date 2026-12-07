@@ -3,7 +3,9 @@
     { config, ... }:
     {
       targets.darwin.defaults = {
+
         # --- [FINDER] -------------------------------------------------------------------
+
         "com.apple.finder" = {
           ShowMountedServersOnDesktop = true;
           FXDefaultSearchScope = "SCcf";
@@ -22,9 +24,11 @@
         };
 
         # --- [DESKTOP_SERVICES] ---------------------------------------------------------
+
         "com.apple.desktopservices".DSDontWriteNetworkStores = true;
 
         # --- [WINDOW_MANAGEMENT] --------------------------------------------------------
+
         "com.apple.WindowManager" = {
           EnableStandardClickToShowDesktop = false;
           EnableTilingByEdgeDrag = false;

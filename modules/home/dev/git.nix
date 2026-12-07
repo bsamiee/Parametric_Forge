@@ -14,6 +14,7 @@
       inherit (roles) git;
 
       # --- [TEXTCONV] -------------------------------------------------------------------
+
       idmlText = pkgs.writeShellApplication {
         name = "idml-text";
         runtimeInputs = [
@@ -45,6 +46,7 @@
       };
 
       # --- [FORGIT] ---------------------------------------------------------------------
+
       forgit = {
         gaf = "add";
         gdf = "diff";
@@ -91,7 +93,9 @@
     in
     {
       programs = {
+
         # --- [GIT] ----------------------------------------------------------------------
+
         git = {
           enable = true;
 
@@ -127,7 +131,7 @@
 
             init = {
               defaultBranch = "main";
-              # Mandatory under feature.experimental = true, which otherwise selects reftable.
+              # Mandatory under feature.experimental = true, which otherwise selects reftable
               defaultRefFormat = "files";
             };
 
@@ -194,6 +198,7 @@
         };
 
         # --- [DELTA] --------------------------------------------------------------------
+
         delta = {
           enable = true;
           enableGitIntegration = true;
@@ -254,6 +259,7 @@
         };
 
         # --- [ALIASES] ------------------------------------------------------------------
+
         zsh = {
           shellAliases = {
             g = "git";
@@ -280,6 +286,7 @@
       };
 
       # --- [FORGIT_ENV] -----------------------------------------------------------------
+
       home = {
         packages = [ pkgs.zsh-forgit ];
         sessionVariables = forgitFzfOpts;

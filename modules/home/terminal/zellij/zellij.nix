@@ -23,6 +23,7 @@ in
           "${config.xdg.cacheHome}/zellij";
 
       # --- [PLUGINS] --------------------------------------------------------------------
+
       pluginDir = "zellij/plugins";
       plugins =
         lib.mapAttrs (name: p: p // { file = "${config.xdg.configHome}/${pluginDir}/${name}.wasm"; })
@@ -60,6 +61,7 @@ in
       };
 
       # --- [THEME] ----------------------------------------------------------------------
+
       tone = {
         bg = roles.surface.base;
         inherit (roles.surface) surface selected;
@@ -87,6 +89,7 @@ in
       ];
 
       # --- [LAYOUT] ---------------------------------------------------------------------
+
       bar = location: {
         pane = {
           _props = {
@@ -98,18 +101,19 @@ in
       };
     in
     {
-      # --- [EXPORTS] --------------------------------------------------------------------
-      options.local.zellij = lib.mkOption { type = lib.types.lazyAttrsOf lib.types.raw; };
-
       config = {
-        local.zellij = { inherit cacheDir tone; };
+
+        # --- [ZELLIJ] -------------------------------------------------------------------
 
         programs.zellij = {
-          # --- [PROGRAM] ----------------------------------------------------------------
+
+          # --- [PROGRAM]
+
           enable = true;
           package = pkgs.local.zellij-unwrapped;
 
-          # --- [SETTINGS] ---------------------------------------------------------------
+          # --- [SETTINGS]
+
           settings = {
             theme = theme.name;
             explicit_theme_hue = "dark";
@@ -150,7 +154,8 @@ in
             );
           };
 
-          # --- [THEME] ------------------------------------------------------------------
+          # --- [THEME]
+
           themes.${theme.name}.themes.${theme.name} =
             lib.mapAttrs (_: lib.mapAttrs (_: t: rgb tone.${t})) {
               text_unselected = cell "subtle" "bg" "need" "run";
@@ -193,7 +198,8 @@ in
                 |> lib.listToAttrs;
             };
 
-          # --- [LAYOUT] -----------------------------------------------------------------
+          # --- [LAYOUT]
+
           layouts.default.layout.default_tab_template._children = [
             (bar aliases.top)
             { children = { }; }
@@ -202,6 +208,7 @@ in
         };
 
         # --- [PLUGIN_INSTALLATION] ------------------------------------------------------
+
         xdg.configFile = lib.mapAttrs' (
           name: p: lib.nameValuePair "${pluginDir}/${name}.wasm" { inherit (p) source; }
         ) plugins;
@@ -209,5 +216,11 @@ in
           run ${lib.getExe grants}
         '';
       };
+
+      # --- [EXPORTS] --------------------------------------------------------------------
+
+      options.local.zellij = lib.mkOption { type = lib.types.lazyAttrsOf lib.types.raw; };
+
+      config.local.zellij = { inherit cacheDir tone; };
     };
 }

@@ -12,6 +12,7 @@
       cacheDir = "${config.xdg.cacheHome}/zsh";
 
       # --- [ZSTYLES] --------------------------------------------------------------------
+
       zstyles =
         lib.concatMapAttrsStringSep "\n"
           (context: lib.concatMapAttrsStringSep "\n" (key: value: "zstyle '${context}' ${key} ${value}"))
@@ -42,15 +43,21 @@
           };
     in
     {
+
       # --- [CACHE_DIR] ------------------------------------------------------------------
+
       xdg.cacheFile."zsh/.keep".text = "";
 
+      # --- [ZSH] ------------------------------------------------------------------------
+
       programs.zsh = {
-        # --- [COMPLETION_INIT] ----------------------------------------------------------
+
+        # --- [COMPLETION_INIT]
+
         setOptions = [ "COMPLETE_IN_WORD" ];
         localVariables.ZSH_COMPDUMP =
           [ pkgs.zsh-completions ] ++ config.home.packages ++ osConfig.environment.systemPackages
-          # nixos-version embeds the configuration revision, so it changes on every commit with no completions.
+          # nixos-version holds no completions and embeds the configuration revision, which changes every commit
           |> lib.filter (package: lib.getName package != "nixos-version")
           |> map toString
           |> builtins.toJSON
@@ -70,7 +77,8 @@
           fi
         '';
 
-        # --- [FPATH_AND_ZSTYLES] --------------------------------------------------------
+        # --- [FPATH_AND_ZSTYLES]
+
         initContent = lib.mkMerge [
           (lib.mkOrder zshOrder.fpathPreinit ''
             # --- [FPATH_PREINIT]

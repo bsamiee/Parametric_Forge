@@ -12,6 +12,7 @@
       inherit (config.local.theme) palette roles;
 
       # --- [PLATFORM_FILTERS] -----------------------------------------------------------
+
       platform =
         if isDarwin then
           {
@@ -53,7 +54,9 @@
     in
     {
       programs = {
+
         # --- [BOTTOM] -------------------------------------------------------------------
+
         bottom = {
           enable = true;
           package = pkgFor "bottom";
@@ -158,6 +161,7 @@
         };
 
         # --- [ALIASES] ------------------------------------------------------------------
+
         zsh.shellAliases.top = "btm";
       };
     };

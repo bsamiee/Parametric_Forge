@@ -11,6 +11,7 @@
       copyRoot = "${config.home.homeDirectory}/${config.targets.darwin.copyApps.directory}";
 
       # --- [DEFAULT_APPLICATIONS] -------------------------------------------------------
+
       rows = lib.attrValues config.local.applications;
       copiedApps =
         rows |> lib.filter (r: lib.hasPrefix "${copyRoot}/" (toString r.path)) |> map (r: r.path);
@@ -36,7 +37,9 @@
       };
     in
     {
+
       # --- [HANDLERS] -------------------------------------------------------------------
+
       local.applications = {
         typeface = {
           id = "com.criminalbird.typeface.beta";

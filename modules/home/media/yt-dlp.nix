@@ -2,7 +2,9 @@
   flake.modules.homeManager.media =
     { pkgFor, ... }:
     {
+
       # --- [YT_DLP] ---------------------------------------------------------------------
+
       programs.yt-dlp = {
         enable = true;
         package = pkgFor "yt-dlp";

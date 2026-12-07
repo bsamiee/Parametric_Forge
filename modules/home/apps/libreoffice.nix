@@ -10,6 +10,7 @@
       sd = lib.getExe pkgs.sd;
 
       # --- [ROWS] -----------------------------------------------------------------------
+
       rows = {
         "Security/Scripting".MacroSecurityLevel = "0";
         Misc = {
@@ -30,7 +31,9 @@
       stale = ''<item oor:path="/org.openoffice.Office.Common/(?:${lib.concatStringsSep "|" (lib.attrNames rows)})"><prop oor:name="(?:${lib.concatStringsSep "|" (lib.concatMap lib.attrNames (lib.attrValues rows))})"[^\n]*\n'';
     in
     {
+
       # --- [PREFERENCES] ----------------------------------------------------------------
+
       home.activation.setLibreOfficePrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         (
           xcu=${lib.escapeShellArg "${config.home.homeDirectory}/Library/Application Support/LibreOffice/4/user/registrymodifications.xcu"}

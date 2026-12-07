@@ -9,11 +9,14 @@
       inherit (config.local.theme) palette;
     in
     {
+
       # --- [PACKAGES] -------------------------------------------------------------------
+
       home.packages = [ pkgs.tlrc ];
 
       # --- [CONFIG] ---------------------------------------------------------------------
-      # A style table resets unset bold/italic to false, not to tlrc's own default.
+
+      # Style tables reset unset bold/italic to false, not to tlrc's own default
       xdg.configFile."tlrc/config.toml".source = (pkgs.formats.toml { }).generate "tlrc-config.toml" {
         cache = {
           dir = "${config.xdg.cacheHome}/tlrc";

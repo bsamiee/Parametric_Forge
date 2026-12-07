@@ -14,6 +14,7 @@ in
       inherit (config.local) host;
 
       # --- [RUNTIME] --------------------------------------------------------------------
+
       node = pkgs.nodejs_latest;
       jsonFormat = pkgs.formats.json { };
       root = "${config.xdg.dataHome}/npm-tools";
@@ -32,7 +33,8 @@ in
       }";
 
       # --- [TOOL_ROWS] ------------------------------------------------------------------
-      # oxfmt stays in npm-tools (providing --lsp for oxc.oxc-vscode); never put pkgs.local.oxfmt on PATH.
+
+      # oxfmt on PATH comes from npm-tools for oxc.oxc-vscode's --lsp, in place of pkgs.local.oxfmt
       headlessTools = [
         "@modelcontextprotocol/inspector"
         "@n8n/cli"
@@ -48,6 +50,7 @@ in
       ) manifest.tools.npm;
 
       # --- [LAUNCH] ---------------------------------------------------------------------
+
       launch = {
         hyperframes.env = {
           HYPERFRAMES_CONFIG_DIR = "${config.xdg.configHome}/hyperframes";
@@ -68,6 +71,7 @@ in
       };
 
       # --- [TOOLS] ----------------------------------------------------------------------
+
       tools = lib.mapAttrsToList (package: row: {
         inherit (row) commands;
         label = "${package}@${row.version}";
@@ -108,6 +112,7 @@ in
           '';
 
       # --- [INSTALLER] ------------------------------------------------------------------
+
       npmToolInstall = pkgs.writeShellApplication {
         name = "npm-tool-install";
         runtimeInputs = [
@@ -142,7 +147,9 @@ in
     in
     {
       home = {
+
         # --- [PACKAGES] -----------------------------------------------------------------
+
         packages = [
           node
           pkgs.pnpm
@@ -151,6 +158,7 @@ in
         ];
 
         # --- [ACTIVATION] ---------------------------------------------------------------
+
         activation.npmTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
           run xargs -d '\n' -n 4 -P 6 ${lib.getExe npmToolInstall} <${toolsTable}
           (
@@ -168,6 +176,7 @@ in
       };
 
       # --- [TOOL_CONFIGS] ---------------------------------------------------------------
+
       xdg.configFile = {
         "pnpm/auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}\n";
 

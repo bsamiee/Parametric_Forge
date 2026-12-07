@@ -13,7 +13,9 @@
       '';
     in
     {
+
       # --- [PREFERENCES] ----------------------------------------------------------------
+
       targets.darwin.defaults."com.parallels.Parallels Desktop" = {
         "Application preferences.Check for updates" = 2;
         "Application preferences.Download updates automatically" = 1;
@@ -22,6 +24,7 @@
       };
 
       # --- [SERVER] ---------------------------------------------------------------------
+
       home.activation.setParallelsServer = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         if [[ -x ${prlsrvctl} ]] && /usr/bin/pgrep -qx prl_disp_service; then
           ${withStamp {

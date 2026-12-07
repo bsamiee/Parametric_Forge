@@ -17,6 +17,7 @@ in
         home = config.home.homeDirectory;
 
         # --- [DIRECTORIES] --------------------------------------------------------------
+
         directories = {
           "700" = [
             "${home}/.ssh"
@@ -30,24 +31,32 @@ in
         };
       in
       {
+
         # --- [HOME_MANAGER] -------------------------------------------------------------
+
         manual.manpages.enable = false;
         news.display = "silent";
 
         # --- [XDG] ----------------------------------------------------------------------
+
         xdg.enable = true;
+        home.preferXdgDirectories = true;
 
         # --- [SYSTEMD_SESSION] ----------------------------------------------------------
-        # pam_env rejects values holding a bare '@', so the user manager takes sharedEnv from here.
+
+        # pam_env rejects values holding a bare '@', so the user manager takes sharedEnv from here
         systemd.user.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isLinux env.sharedEnv;
 
-        home = {
-          preferXdgDirectories = true;
+        # --- [HOME] ---------------------------------------------------------------------
 
-          # --- [SESSION] ----------------------------------------------------------------
+        home = {
+
+          # --- [SESSION]
+
           sessionVariables = env.sessionEnv;
 
-          # --- [DIRECTORY_MODES] --------------------------------------------------------
+          # --- [DIRECTORY_MODES]
+
           activation.directories = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] (
             lib.concatMapAttrsStringSep "\n" (
               mode: dirs: "run install -d -m ${mode} ${lib.escapeShellArgs dirs}"
@@ -70,6 +79,7 @@ in
         home = config.home.homeDirectory;
 
         # --- [GUI_ENV] ------------------------------------------------------------------
+
         expandUser = lib.replaceStrings [ "$USER" ] [ config.home.username ];
         osEnv = lib.mapAttrs (_: expandUser) osConfig.environment.variables;
         rows =
@@ -137,13 +147,16 @@ in
         };
       in
       {
+
         # --- [SESSION] ------------------------------------------------------------------
+
         home = {
           packages = [ env.editor ];
           sessionVariables.TERMINFO_DIRS = osEnv.TERMINFO_DIRS;
         };
 
         # --- [GUI_ENV_AGENT] ------------------------------------------------------------
+
         launchd.agents.gui-env = {
           enable = true;
           config = launchdJob {

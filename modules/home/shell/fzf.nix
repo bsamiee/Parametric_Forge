@@ -11,6 +11,7 @@
       inherit (config.local.theme) roles;
 
       # --- [FZF] ------------------------------------------------------------------------
+
       fd = "fd --hidden --follow";
       fdFiles = "${fd} --type f";
       fdDirs = "${fd} --type d";
@@ -74,6 +75,7 @@
         };
 
         # --- [ZSH_INIT] -----------------------------------------------------------------
+
         zsh.initContent = lib.mkOrder zshOrder.fzf ''
           if [[ -o zle && -t 0 ]]; then
             source ${fzfShare}/key-bindings.zsh

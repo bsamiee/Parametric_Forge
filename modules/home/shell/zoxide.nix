@@ -9,7 +9,9 @@
       ...
     }:
     let
+
       # --- [ZOXIDE] ---------------------------------------------------------------------
+
       zoxideVars = {
         _ZO_DATA_DIR = "${config.xdg.dataHome}/zoxide";
         _ZO_RESOLVE_SYMLINKS = "1";
@@ -55,6 +57,7 @@
         };
 
         # --- [ZSH_INIT] -----------------------------------------------------------------
+
         zsh.initContent = lib.mkOrder zshOrder.zoxide ''
           source ${zoxideInit}/init.zsh
         '';

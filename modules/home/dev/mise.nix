@@ -9,13 +9,15 @@
       ...
     }:
     let
+
       # --- [PATHS] ----------------------------------------------------------------------
-      # mise installs lock-pinned SDKs into this root; left unset, mise falls back to the
-      # session DOTNET_ROOT, which names the read-only Nix SDK and refuses every install.
+
+      # mise installs lock-pinned SDKs here in place of the session DOTNET_ROOT, a read-only Nix SDK that refuses every install
       miseDotnetRoot = "${config.xdg.dataHome}/mise/dotnet-root";
       miseBin = lib.getExe config.programs.mise.package;
 
       # --- [QUARANTINE_GUARD] -----------------------------------------------------------
+
       miseGuard = zshCompiled (
         pkgs.writeTextFile {
           name = "mise-guard";
@@ -71,7 +73,9 @@
     in
     {
       programs = {
+
         # --- [MISE] ---------------------------------------------------------------------
+
         mise = {
           enable = true;
           package = pkgs.local.mise;
@@ -86,7 +90,7 @@
             jobs = 16;
             dotnet.dotnet_root = miseDotnetRoot;
           };
-          # dotnet-install rewrites the root's host in place; a fresh inode keeps running hosts intact.
+          # dotnet-install rewrites the root's host in place; a fresh inode keeps running hosts intact
           globalConfig.hooks.preinstall = ''
             if [ -f "${miseDotnetRoot}/dotnet" ]; then
               cp -p "${miseDotnetRoot}/dotnet" "${miseDotnetRoot}/dotnet.next"
@@ -96,6 +100,7 @@
         };
 
         # --- [ZSH_HOOKS] ----------------------------------------------------------------
+
         zsh = {
           envExtra = lib.mkOrder 1100 ''
             source ${miseGuard}/init.zsh

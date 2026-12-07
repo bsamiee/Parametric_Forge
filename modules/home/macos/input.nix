@@ -10,7 +10,9 @@
     in
     {
       targets.darwin.defaults = {
+
         # --- [TRACKPAD_AND_MOUSE] -------------------------------------------------------
+
         "com.apple.AppleMultitouchTrackpad" = trackpad;
         "com.apple.driver.AppleBluetoothMultitouch.trackpad" = trackpad // {
           TrackpadThreeFingerTapGesture = 0;
@@ -19,9 +21,11 @@
         "com.apple.driver.AppleBluetoothMultitouch.mouse" = magicmouse;
 
         # --- [KEYBOARD] -----------------------------------------------------------------
+
         "com.apple.HIToolbox".AppleFnUsageType = 1;
 
         # --- [GLOBAL_INPUT] -------------------------------------------------------------
+
         NSGlobalDomain = {
           InitialKeyRepeat = 15;
           KeyRepeat = 2;

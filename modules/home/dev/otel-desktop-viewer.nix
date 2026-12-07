@@ -11,7 +11,9 @@ in
       ...
     }:
     let
+
       # --- [WRAPPER] --------------------------------------------------------------------
+
       otelPort = 4319;
       otelUnwrapped = lib.getExe (pkgFor "otel-desktop-viewer");
       otelWrapped = pkgs.writeShellApplication {
@@ -27,7 +29,9 @@ in
       };
     in
     {
+
       # --- [SERVICE] --------------------------------------------------------------------
+
       imports = [
         (mkUserService {
           name = "otel-desktop-viewer";

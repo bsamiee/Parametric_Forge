@@ -12,6 +12,7 @@
       inherit (config.local.theme) roles;
 
       # --- [MODULES] --------------------------------------------------------------------
+
       row =
         type: icon: extra:
         { inherit type icon; } // extra;
@@ -27,7 +28,9 @@
     in
     {
       programs = {
+
         # --- [FASTFETCH] ----------------------------------------------------------------
+
         fastfetch = {
           enable = true;
           package = pkgs.fastfetch-unwrapped;
@@ -187,6 +190,7 @@
         };
 
         # --- [ALIASES] ------------------------------------------------------------------
+
         zsh.shellAliases.ff = "fastfetch";
       };
     };

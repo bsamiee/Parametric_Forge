@@ -3,6 +3,7 @@ let
   inherit (lib.strings) toSentenceCase;
 
   # --- [PHYSICAL_LAYERS] ----------------------------------------------------------------
+
   modVocab = [
     {
       kc = "left_command";
@@ -103,6 +104,7 @@ let
       };
 
   # --- [MODE_TABLE] ---------------------------------------------------------------------
+
   modes = {
     pane = "p";
     tab = "t";
@@ -117,6 +119,7 @@ let
   entryModes = lib.attrNames (removeAttrs modes [ "locked" ]);
 
   # --- [ZELLIJ_NODES] -------------------------------------------------------------------
+
   bind = keys: actions: {
     bind = {
       _args = keys;
@@ -152,6 +155,7 @@ let
   };
 
   # --- [BIND_ROWS] ----------------------------------------------------------------------
+
   row =
     keys: actions: extra:
     {
@@ -237,6 +241,7 @@ let
   ];
 
   # --- [WEZTERM_OUTER_LAYER] ------------------------------------------------------------
+
   weztermRows =
     lib.mapAttrsToList
       (key: action: {
@@ -311,6 +316,7 @@ let
     + (if lib.stringLength r.key == 1 then lib.toUpper r.key else r.key);
 
   # --- [CHEATSHEET] ---------------------------------------------------------------------
+
   sheetOf =
     prefix: rows:
     rows
@@ -339,6 +345,7 @@ let
   ];
 
   # --- [PROJECTIONS] --------------------------------------------------------------------
+
   shiftedGlyph = {
     "`" = "~";
     "1" = "!";
@@ -382,7 +389,9 @@ let
   bindsOf = prefix: map (r: bind (lib.concatMap (bindKeys prefix) r.keys) r.actions);
 in
 {
+
   # --- [EXPORTS] ------------------------------------------------------------------------
+
   flake.modules.homeManager.base._module.args.chords = {
     inherit layers modes unlockKey;
     wezterm.rows = weztermRows;

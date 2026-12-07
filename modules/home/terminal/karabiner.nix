@@ -8,7 +8,9 @@
       ...
     }:
     let
+
       # --- [CONFIG_JSON] ----------------------------------------------------------------
+
       karabinerJson = (pkgs.formats.json { }).generate "karabiner.json" {
         global = {
           check_for_updates = false;
@@ -51,6 +53,7 @@
       };
 
       # --- [STAGING] --------------------------------------------------------------------
+
       stage = pkgs.writeShellApplication {
         name = "stage-karabiner-config";
         runtimeInputs = [ pkgs.jq ];
@@ -66,7 +69,9 @@
       };
     in
     {
+
       # --- [ACTIVATION] -----------------------------------------------------------------
+
       home.activation.ensureKarabinerConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         run ${lib.getExe stage}
       '';

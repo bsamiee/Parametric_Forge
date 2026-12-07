@@ -17,6 +17,7 @@ in
       autoUpdateKey = "ue:[^:]+:UE_[0-9]+\\.[0-9]+_AutoUpdate";
 
       # --- [ENGINE_CLI] -----------------------------------------------------------------
+
       engineBins = {
         UnrealPak = "Binaries/Mac/UnrealPak";
         UnrealEditor-Cmd = "Binaries/Mac/UnrealEditor-Cmd";
@@ -81,6 +82,7 @@ in
         ];
 
         # --- [CONFIG] -------------------------------------------------------------------
+
         file = {
           "Library/Application Support/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml".source =
             (pkgs.formats.xml { }).generate "BuildConfiguration.xml"
@@ -98,7 +100,7 @@ in
               {
                 "/Script/PythonScriptPlugin.PythonScriptPluginSettings" = {
                   bRemoteExecution = true;
-                  # The wheel's compiled pydevd tracer cannot load from a zip, so the package is unpacked.
+                  # pydevd's compiled tracer cannot load from a zip, so the wheel is unpacked
                   "+AdditionalPaths" = ''(Path="${
                     pkgs.runCommand "unreal-debugpy-${pin.version}" { nativeBuildInputs = [ pkgs.unzip ]; } ''
                       unzip -q ${pkgs.fetchurl { inherit (pin) url hash; }} 'debugpy/*' -d "$out"
@@ -129,6 +131,7 @@ in
         };
 
         # --- [LAUNCHER_AUTO_UPDATE] -----------------------------------------------------
+
         activation.setUnrealEngineAutoUpdate = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           if [[ -f ${launcher} ]] && grep -Eq ${lib.escapeShellArg "^(${autoUpdateKey})=False[[:space:]]*$"} ${launcher} \
             && ! /usr/bin/pgrep -qf 'Epic Games Launcher\.app/Contents/MacOS/'; then

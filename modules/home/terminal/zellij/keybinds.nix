@@ -7,6 +7,7 @@
       pH = chords.layers.hyper.zellij;
 
       # --- [ROWS] -----------------------------------------------------------------------
+
       row = keys: actions: { inherit keys actions; };
       back =
         keys: action:
@@ -93,6 +94,7 @@
       ];
 
       # --- [MODE_TABLE] -----------------------------------------------------------------
+
       modeTable = {
         locked = {
           chip = "LOCKED";
@@ -289,10 +291,13 @@
       );
     in
     {
+
       # --- [EXPORTS] --------------------------------------------------------------------
+
       local.zellij.modes = modeTable;
 
       # --- [KEYBINDINGS] ----------------------------------------------------------------
+
       programs.zellij.settings.keybinds = {
         _props.clear-defaults = true;
         _children = [

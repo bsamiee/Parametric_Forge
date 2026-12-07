@@ -6,10 +6,13 @@
       separator = col "Separator" { style = "White|BrightBlack"; };
     in
     {
+
       # --- [PACKAGES] -------------------------------------------------------------------
+
       home.packages = [ pkgs.procs ];
 
       # --- [CONFIG] ---------------------------------------------------------------------
+
       xdg.configFile."procs/config.toml".source = (pkgs.formats.toml { }).generate "procs-config" {
         columns = [
           (col "Pid" {
@@ -62,7 +65,7 @@
         style = {
           unit = "Blue|Black";
           tree = "Cyan|Black";
-          # by_percentage and by_state have no per-key defaults: each table lists every key.
+          # by_percentage and by_state have no per-key defaults: each table lists every key
           by_percentage = {
             color_000 = "BrightGreen|Green";
             color_025 = "Green|Green";

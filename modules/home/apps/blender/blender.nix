@@ -6,7 +6,9 @@ in
   flake.modules.homeManager.media =
     { lib, pkgs, ... }:
     {
+
       # --- [SCRIPTS] --------------------------------------------------------------------
+
       xdg.dataFile = {
         "blender/scripts/modules/debugpy".source = "${
           pkgs.runCommand "blender-debugpy-${pin.version}" { nativeBuildInputs = [ pkgs.unzip ]; } ''

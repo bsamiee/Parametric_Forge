@@ -6,7 +6,9 @@
       extendscriptDebug = "adobe.extendscript-debug";
     in
     {
+
       # --- [CATALOG] --------------------------------------------------------------------
+
       local.applications.vscode = {
         id = "com.microsoft.VSCode";
         path = "/Applications/Visual Studio Code.app";
@@ -55,6 +57,7 @@
       };
 
       # --- [ARGV] -----------------------------------------------------------------------
+
       programs.vscode = {
         enable = true;
         package = null;
@@ -65,7 +68,8 @@
       };
 
       # --- [EXTENSIONS] -----------------------------------------------------------------
-      # The ExtendScript debugger ships only on the Marketplace, so the app's own CLI installs it.
+
+      # ExtendScript Debugger is published on the Marketplace alone, so VS Code's own CLI installs it
       home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         if [[ -x ${code} ]] && ! jq -e --arg id ${extendscriptDebug} 'any(.[].identifier.id; . == $id)' \
           ${lib.escapeShellArg "${config.home.homeDirectory}/.vscode/extensions/extensions.json"} &>/dev/null; then

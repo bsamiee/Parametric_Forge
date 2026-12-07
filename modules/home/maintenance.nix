@@ -19,6 +19,7 @@ in
       brew = lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew";
 
       # --- [SCRIPT] ---------------------------------------------------------------------
+
       workstationMaintenance = pkgs.writeShellApplication {
         name = "workstation-maintenance";
         runtimeInputs = [
@@ -107,7 +108,9 @@ in
       };
     in
     {
+
       # --- [EXPORTS] --------------------------------------------------------------------
+
       options.local.maintenance.package = lib.mkOption {
         type = lib.types.package;
         readOnly = true;
@@ -115,6 +118,7 @@ in
       };
 
       # --- [DAILY_AGENT] ----------------------------------------------------------------
+
       imports = [
         (mkUserService {
           name = "workstation-maintenance";
@@ -128,17 +132,18 @@ in
         })
       ];
 
-      config = {
-        home.packages = [ workstationMaintenance ];
+      # --- [PACKAGES] -------------------------------------------------------------------
 
-        # --- [COMPLETION] ---------------------------------------------------------------
-        xdg.configFile."carapace/specs/workstation-maintenance.yaml".source =
-          (pkgs.formats.yaml { }).generate "carapace-workstation-maintenance.yaml"
-            {
-              name = "workstation-maintenance";
-              description = "Run daily and weekly workstation cache and session hygiene";
-              flags."--weekly" = "Force weekly maintenance sweeps";
-            };
-      };
+      config.home.packages = [ workstationMaintenance ];
+
+      # --- [COMPLETION] -----------------------------------------------------------------
+
+      config.xdg.configFile."carapace/specs/workstation-maintenance.yaml".source =
+        (pkgs.formats.yaml { }).generate "carapace-workstation-maintenance.yaml"
+          {
+            name = "workstation-maintenance";
+            description = "Run daily and weekly workstation cache and session hygiene";
+            flags."--weekly" = "Force weekly maintenance sweeps";
+          };
     };
 }

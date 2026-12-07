@@ -15,7 +15,8 @@
       flakeRoot = lib.escapeShellArg host.flakeRoot;
 
       # --- [ENV_FILTER] -----------------------------------------------------------------
-      # Builder variables from `nix print-dev-env --json` that must never clobber a live shell.
+
+      # `nix print-dev-env --json` sets each name for its builder, where a live shell needs its own value
       skipVars = [
         "HOME"
         "OLDPWD"
@@ -97,6 +98,7 @@
       '';
 
       # --- [NIX_DEVSHELL_ENV] -----------------------------------------------------------
+
       nixDevshellEnv = pkgs.writeShellApplication {
         name = "nix-devshell-env";
         runtimeInputs = [
@@ -148,6 +150,7 @@
       nixDevshellEnvBin = lib.getExe nixDevshellEnv;
 
       # --- [UNDO_FUNCTIONS] -------------------------------------------------------------
+
       undoFunctions = deref: ''
         __nds_unload() {
           [[ -n ''${__NIX_DEVSHELL_UNDO-} ]] && eval "$__NIX_DEVSHELL_UNDO"
@@ -172,6 +175,7 @@
       '';
 
       # --- [ZSH_GUARD] ------------------------------------------------------------------
+
       nixDevshellGuard = zshCompiled (
         pkgs.writeTextFile {
           name = "nix-devshell-guard";
@@ -205,6 +209,7 @@
       );
 
       # --- [CLAUDE_ENV_INIT] ------------------------------------------------------------
+
       claudeEnvSnippet = pkgs.writeText "claude-env-snippet.sh" ''
         # __claude_env_init_loaded
         [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || source ${lib.escapeShellArg secrets.sessionCache}
@@ -242,13 +247,16 @@
       };
     in
     {
+
       # --- [PACKAGES] -------------------------------------------------------------------
+
       home.packages = [
         claudeEnvInit
         nixDevshellEnv
       ];
 
       # --- [ZSH_HOOKS] ------------------------------------------------------------------
+
       programs.zsh = {
         envExtra = lib.mkOrder 1050 ''
           source ${nixDevshellGuard}/init.zsh

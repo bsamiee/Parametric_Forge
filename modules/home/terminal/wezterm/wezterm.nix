@@ -15,6 +15,7 @@
       redeploy = "${config.home.profileDirectory}/bin/redeploy";
 
       # --- [FONTS] ----------------------------------------------------------------------
+
       inherit (typography.surfaces.terminal) size leading;
       inherit (typography.roles) mono system scripts;
       chain = typography.chains.mono;
@@ -34,6 +35,7 @@
       };
 
       # --- [QUICK_SELECT_ROWS] ----------------------------------------------------------
+
       quickSelectRows = [
         {
           id = "nix-store-path";
@@ -60,6 +62,7 @@
       ];
 
       # --- [COMMAND_ROWS] ---------------------------------------------------------------
+
       floats = {
         utility = {
           width = 120;
@@ -111,6 +114,7 @@
       ];
 
       # --- [SETTINGS] -------------------------------------------------------------------
+
       settings = {
         color_scheme = theme.name;
         color_schemes.${theme.name} = theme.projections.weztermColorScheme;
@@ -227,6 +231,7 @@
       );
 
       # --- [ENTRY_POINT] ----------------------------------------------------------------
+
       eventOptions = {
         paths = {
           zsh = host.shell;
@@ -252,7 +257,9 @@
       };
     in
     lib.mkIf isDarwin {
+
       # --- [CONFIG_FILES] ---------------------------------------------------------------
+
       xdg.configFile.wezterm.source = pkgs.linkFarm "wezterm-config" {
         "wezterm.lua" = weztermLua;
         "events.lua" = ./events.lua;

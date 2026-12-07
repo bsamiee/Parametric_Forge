@@ -7,7 +7,9 @@
       ...
     }:
     let
+
       # --- [MODELS] ---------------------------------------------------------------------
+
       models = lib.mapAttrs (_: pkgs.fetchurl) {
         m = {
           url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin";
@@ -20,7 +22,9 @@
       };
     in
     {
+
       # --- [WHISPER] --------------------------------------------------------------------
+
       home.packages = [
         (import ./_wrapper.nix pkgs {
           package = pkgFor "whisper-cpp";

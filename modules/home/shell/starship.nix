@@ -12,6 +12,7 @@
       inherit (theme) roles palette;
 
       # --- [SYMBOLS] --------------------------------------------------------------------
+
       pointer = {
         insert = "❯";
         normal = "❮";
@@ -39,6 +40,7 @@
       ) roles.git;
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
+
       termGuard = "[[ $TERM != (dumb|linux) ]]";
       starship = lib.getExe config.programs.starship.package;
       starshipInit =
@@ -59,7 +61,9 @@
       home.sessionVariables.STARSHIP_LOG = "error";
 
       programs = {
+
         # --- [ZSH_INIT] -----------------------------------------------------------------
+
         zsh.initContent = lib.mkMerge [
           (lib.mkOrder zshOrder.starship ''
             if ${termGuard}; then
@@ -90,6 +94,7 @@
         ];
 
         # --- [STARSHIP] -----------------------------------------------------------------
+
         starship = {
           enable = true;
           validateFiles.config = true;

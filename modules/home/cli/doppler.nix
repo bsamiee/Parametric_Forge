@@ -20,14 +20,18 @@ in
     in
     {
       home = {
+
         # --- [PACKAGES] -----------------------------------------------------------------
+
         packages = [ pkgs.doppler ];
 
         # --- [CONFIG_DIR] ---------------------------------------------------------------
-        # DOPPLER_CONFIG_DIR prints a stderr banner on every call; the default ~/.doppler links to XDG.
+
+        # DOPPLER_CONFIG_DIR prints a stderr banner on every call; the default ~/.doppler links to XDG
         file.".doppler".source = config.lib.file.mkOutOfStoreSymlink dopplerDir;
 
         # --- [SCOPES] -------------------------------------------------------------------
+
         activation.configureDopplerScopes = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
           if [[ -s ${dopplerConfig} ]]; then
             ${withStamp {

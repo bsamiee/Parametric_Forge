@@ -6,7 +6,9 @@ in
   flake.modules.homeManager.darwin =
     { config, ... }:
     {
+
       # --- [MENU_RECORD] ----------------------------------------------------------------
+
       imports = [
         (mkUserService {
           name = "menu-record";

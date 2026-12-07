@@ -5,7 +5,9 @@
       inherit (config.local.theme) roles;
     in
     {
+
       # --- [CONFIG] ---------------------------------------------------------------------
+
       home.file."Library/Application Support/f3d/config.json".source =
         (pkgs.formats.json { }).generate "f3d-config.json"
           [

@@ -2,7 +2,9 @@
   flake.modules.homeManager.media =
     { pkgFor, ... }:
     {
+
       # --- [GALLERY_DL] -----------------------------------------------------------------
+
       programs.gallery-dl = {
         enable = true;
         package = pkgFor "gallery-dl";

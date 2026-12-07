@@ -2,7 +2,9 @@
   flake.modules.homeManager.darwin =
     { config, ... }:
     {
+
       # --- [DOCK] -----------------------------------------------------------------------
+
       targets.darwin.defaults."com.apple.dock" = {
         tilesize = 28;
         show-recents = false;

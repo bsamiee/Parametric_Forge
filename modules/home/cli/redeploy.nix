@@ -16,6 +16,7 @@
       romCsv = "${config.xdg.stateHome}/rom/build-reports-v1.csv";
 
       # --- [UPGRADE] --------------------------------------------------------------------
+
       darwinHelpers = ''
         brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
 
@@ -100,6 +101,7 @@
       '';
 
       # --- [COMMANDS] -------------------------------------------------------------------
+
       nhRun = name: ''exec nh ${if isDarwin then "darwin" else "os"} ${name} "$@"'';
       nhLocked = name: ''
         is_dry "$@" || acquire_lock
@@ -265,6 +267,7 @@
       synopsis = name: command: name + lib.optionalString (command ? args) " ${command.args}";
 
       # --- [REDEPLOY] -------------------------------------------------------------------
+
       redeploy = pkgs.writeShellApplication {
         name = "redeploy";
         runtimeInputs = [
@@ -322,10 +325,13 @@
       };
     in
     {
+
       # --- [PACKAGES] -------------------------------------------------------------------
+
       home.packages = [ redeploy ];
 
       # --- [COMPLETION] -----------------------------------------------------------------
+
       xdg.configFile."carapace/specs/redeploy.yaml".source =
         (pkgs.formats.yaml { }).generate "carapace-redeploy.yaml"
           {

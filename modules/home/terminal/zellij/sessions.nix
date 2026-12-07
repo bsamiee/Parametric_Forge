@@ -12,6 +12,7 @@
       zellij = lib.getExe config.programs.zellij.package;
 
       # --- [SESSION_ATTACH] -------------------------------------------------------------
+
       sessionAttach = pkgs.writeShellApplication {
         name = "zellij-session-attach";
         text = ''
@@ -50,6 +51,7 @@
       };
 
       # --- [AGENT_RESUME] ---------------------------------------------------------------
+
       harnesses = {
         claude = {
           resume = "claude --resume {id}";
@@ -127,6 +129,7 @@
       };
 
       # --- [CLAUDE_PANE] ----------------------------------------------------------------
+
       claudePane = pkgs.writeShellApplication {
         name = "zellij-claude";
         text = ''
@@ -142,10 +145,13 @@
       };
     in
     {
+
       # --- [EXPORTS] --------------------------------------------------------------------
+
       local.zellij.attachPackage = sessionAttach;
 
       # --- [PANE_COMMANDS] --------------------------------------------------------------
+
       home.packages = [
         agentResume
         claudePane

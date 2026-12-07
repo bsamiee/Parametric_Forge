@@ -14,6 +14,7 @@ in
       inherit (config.local) host;
 
       # --- [RUNTIME] --------------------------------------------------------------------
+
       pythonPin = "3.13";
       toolEnv = {
         UV_TOOL_DIR = "${config.xdg.dataHome}/uv-tools/tools";
@@ -22,6 +23,7 @@ in
       };
 
       # --- [TOOL_ROWS] ------------------------------------------------------------------
+
       headlessTools = [
         "mcp-proxy-for-aws-cli"
         "trafilatura"
@@ -48,6 +50,7 @@ in
         |> lib.toLower;
 
       # --- [LAUNCHERS] ------------------------------------------------------------------
+
       launchers = lib.concatMapAttrs (
         package: row:
         lib.mapAttrs (
@@ -87,6 +90,7 @@ in
           '';
 
       # --- [INSTALLER] ------------------------------------------------------------------
+
       uvToolInstall = pkgs.writeShellApplication {
         name = "uv-tool-install";
         runtimeInputs = [
@@ -129,13 +133,19 @@ in
         |> pkgs.writeText "uv-tools.table";
     in
     {
+
       # --- [UV] -------------------------------------------------------------------------
+
       programs.uv.enable = true;
 
       xdg.configFile."uv/.python-version".text = "${pythonPin}\n";
 
+      # --- [HOME] -----------------------------------------------------------------------
+
       home = {
-        # --- [PACKAGES] -----------------------------------------------------------------
+
+        # --- [PACKAGES]
+
         packages = [
           pkgs.python315
           pkgs.ruff
@@ -143,7 +153,8 @@ in
         ]
         ++ lib.optional (launchers != { }) uvToolLaunchers;
 
-        # --- [COMMANDS] -----------------------------------------------------------------
+        # --- [COMMANDS]
+
         file = lib.genAttrs' (lib.concatMap (row: row.commands) (lib.attrValues toolRows)) (
           command:
           lib.nameValuePair ".local/bin/${command}" {
@@ -151,7 +162,8 @@ in
           }
         );
 
-        # --- [ACTIVATION] ---------------------------------------------------------------
+        # --- [ACTIVATION]
+
         activation.uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
           run xargs -d '\n' -n 5 -P 6 ${lib.getExe uvToolInstall} <${toolsTable}
           (

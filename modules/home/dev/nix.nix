@@ -10,7 +10,9 @@
       ...
     }:
     let
+
       # --- [COMMA] ----------------------------------------------------------------------
+
       commaPicker = pkgs.writeShellApplication {
         name = "comma-picker";
         text = ''
@@ -23,16 +25,23 @@
       };
 
       # --- [SHELL_INIT] -----------------------------------------------------------------
+
       nixYourShellInit = zshInit "nix-your-shell-init" { } ''
         ${lib.getExe config.programs.nix-your-shell.package} --absolute ${lib.escapeShellArg config.local.host.shell} > $out/init.zsh
       '';
     in
     {
+
       # --- [NIX_INDEX_DATABASE] ---------------------------------------------------------
+
       imports = [ inputs.nix-index-database.homeModules.nix-index ];
 
+      # --- [PROGRAMS] -------------------------------------------------------------------
+
       programs = {
-        # --- [NIX_INDEX] ----------------------------------------------------------------
+
+        # --- [NIX_INDEX]
+
         nix-index = {
           package = (import inputs.nix-index-database { inherit pkgs; }).nix-index-with-small-db;
           symlinkToCacheHome = false;
@@ -40,7 +49,8 @@
 
         nix-index-database.comma.enable = true;
 
-        # --- [NIX_INIT] -----------------------------------------------------------------
+        # --- [NIX_INIT]
+
         nix-init = {
           enable = true;
           settings.access-tokens."github.com".command = [
@@ -50,10 +60,12 @@
           ];
         };
 
-        # --- [NIX_YOUR_SHELL] -----------------------------------------------------------
+        # --- [NIX_YOUR_SHELL]
+
         nix-your-shell.enable = true;
 
-        # --- [NIX_SEARCH_TV] ------------------------------------------------------------
+        # --- [NIX_SEARCH_TV]
+
         nix-search-tv = {
           enable = true;
           settings = {
@@ -68,7 +80,8 @@
           };
         };
 
-        # --- [ALIASES] ------------------------------------------------------------------
+        # --- [ALIASES]
+
         zsh = {
           initContent = lib.mkOrder zshOrder.nixYourShell ''
             source ${nixYourShellInit}/init.zsh
@@ -94,6 +107,7 @@
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------
+
       home = {
         sessionVariables.COMMA_PICKER = lib.getExe commaPicker;
 

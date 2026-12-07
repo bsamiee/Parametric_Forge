@@ -10,6 +10,7 @@
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
 
       # --- [ROLES] ----------------------------------------------------------------------
+
       roles = {
         mono = "Geist Mono";
         sans = "Geist";
@@ -23,7 +24,7 @@
           sans = [ "Noto Sans Arabic" ];
         };
         emoji = "Apple Color Emoji";
-        # System families covering the arrow, math, technical, shape, braille and dingbat blocks the families above lack.
+        # System families cover the arrow, math, technical, shape, braille, and dingbat blocks the families above lack
         gaps = [
           "Apple Symbols"
           "STIX Two Math"
@@ -47,6 +48,7 @@
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------
+
       selectPaths =
         package: paths:
         (pkgs.linkFarm "${package.pname}-${package.version}" (
@@ -61,7 +63,9 @@
           });
     in
     {
+
       # --- [EXPORTS] --------------------------------------------------------------------
+
       options.local.typography = lib.mkOption {
         readOnly = true;
         type = lib.types.raw;
@@ -70,7 +74,12 @@
         };
       };
 
+      # --- [FONTS] ----------------------------------------------------------------------
+
       config = lib.mkIf isDarwin {
+
+        # --- [PACKAGES]
+
         home.packages = [
           (selectPaths pkgs.geist-font (
             map (name: "share/fonts/truetype/${name}[wght].ttf") [
@@ -110,7 +119,8 @@
           ])
         ];
 
-        # --- [FONTCONFIG] ---------------------------------------------------------------
+        # --- [FONTCONFIG]
+
         fonts.fontconfig = {
           enable = true;
           defaultFonts = {

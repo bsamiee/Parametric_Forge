@@ -13,6 +13,7 @@
       sgr = c: "38;2;${toString c.r};${toString c.g};${toString c.b}";
 
       # --- [PALETTE] --------------------------------------------------------------------
+
       palette = colors {
         background = "#15131F";
         surface = "#1F1D2E";
@@ -46,6 +47,7 @@
       };
 
       # --- [ROLES] ----------------------------------------------------------------------
+
       git = color: ascii: { inherit color ascii; };
       roles = {
         surface = {
@@ -131,6 +133,7 @@
       };
 
       # --- [TMTHEME] --------------------------------------------------------------------
+
       scope = name: scope: color: extra: {
         inherit name scope;
         settings = {
@@ -186,6 +189,7 @@
       };
 
       # --- [PROJECTIONS] ----------------------------------------------------------------
+
       hexOf = lib.mapAttrs (_: c: c.hex);
       lsColors =
         [
@@ -279,7 +283,9 @@
       };
     in
     {
+
       # --- [EXPORTS] --------------------------------------------------------------------
+
       options.local.theme = lib.mkOption {
         readOnly = true;
         type = lib.types.raw;

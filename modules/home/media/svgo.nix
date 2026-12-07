@@ -2,7 +2,9 @@
   flake.modules.homeManager.media =
     { pkgFor, pkgs, ... }:
     {
+
       # --- [SVGO] -----------------------------------------------------------------------
+
       home.packages = [
         (import ./_wrapper.nix pkgs {
           package = pkgFor "svgo";

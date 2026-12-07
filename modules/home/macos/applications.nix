@@ -10,6 +10,7 @@
       apps = config.local.applications;
 
       # --- [BUNDLED_CLI] ----------------------------------------------------------------
+
       bundledCliBins = {
         tailscale = "${apps.tailscale.path}/Contents/MacOS/Tailscale";
         spotify_cli = "/Applications/Spotify.app/Contents/MacOS/spotify_cli";
@@ -33,7 +34,24 @@
           '';
     in
     {
+      config = {
+
+        # --- [COPY_APPS] ----------------------------------------------------------------
+
+        # copyApps' App Management probe resets every app's SystemPolicyAppBundles grant when one touch fails
+        targets.darwin.copyApps.enableChecks = false;
+
+        # --- [PACKAGES] -----------------------------------------------------------------
+
+        # `redeploy upgrade` runs brew bundle outside activation, where Homebrew otherwise installs its own mas
+        home.packages = [
+          bundledCli
+          pkgs.mas
+        ];
+      };
+
       # --- [CATALOG] --------------------------------------------------------------------
+
       options.local.applications = lib.mkOption {
         type = lib.types.attrsOf (
           lib.types.submodule {
@@ -56,57 +74,44 @@
         );
       };
 
-      config = {
-        local.applications = {
-          antigravity = {
-            id = "com.google.antigravity";
-            path = "/Applications/Antigravity.app";
-          };
-          arc = {
-            id = "company.thebrowser.Browser";
-            path = "/Applications/Arc.app";
-          };
-          chatgpt = {
-            id = "com.openai.codex";
-            path = "/Applications/ChatGPT.app";
-          };
-          drafts = {
-            id = "com.agiletortoise.Drafts-OSX";
-            path = "/Applications/Drafts.app";
-          };
-          epic = {
-            id = "com.epicgames.EpicGamesLauncher";
-            path = "/Applications/Epic Games Launcher.app";
-          };
-          messages = {
-            id = "com.apple.MobileSMS";
-            path = "/System/Applications/Messages.app";
-          };
-          onePassword = {
-            id = "com.1password.1password";
-            path = "/Applications/1Password.app";
-          };
-          rasad = {
-            id = "app.rasm.rasad";
-            path = "/Applications/Rasad.app";
-          };
-          suspiciousPackage.id = "com.mothersruin.SuspiciousPackageApp";
-          tailscale = {
-            id = "io.tailscale.ipn.macsys";
-            path = "/Applications/Tailscale.app";
-          };
+      config.local.applications = {
+        antigravity = {
+          id = "com.google.antigravity";
+          path = "/Applications/Antigravity.app";
         };
-
-        # --- [COPY_APPS] ----------------------------------------------------------------
-        # The App Management probe resets every app's SystemPolicyAppBundles grant when one touch fails.
-        targets.darwin.copyApps.enableChecks = false;
-
-        # --- [PACKAGES] -----------------------------------------------------------------
-        # `redeploy upgrade` runs brew bundle outside activation, where Homebrew would install its own mas.
-        home.packages = [
-          bundledCli
-          pkgs.mas
-        ];
+        arc = {
+          id = "company.thebrowser.Browser";
+          path = "/Applications/Arc.app";
+        };
+        chatgpt = {
+          id = "com.openai.codex";
+          path = "/Applications/ChatGPT.app";
+        };
+        drafts = {
+          id = "com.agiletortoise.Drafts-OSX";
+          path = "/Applications/Drafts.app";
+        };
+        epic = {
+          id = "com.epicgames.EpicGamesLauncher";
+          path = "/Applications/Epic Games Launcher.app";
+        };
+        messages = {
+          id = "com.apple.MobileSMS";
+          path = "/System/Applications/Messages.app";
+        };
+        onePassword = {
+          id = "com.1password.1password";
+          path = "/Applications/1Password.app";
+        };
+        rasad = {
+          id = "app.rasm.rasad";
+          path = "/Applications/Rasad.app";
+        };
+        suspiciousPackage.id = "com.mothersruin.SuspiciousPackageApp";
+        tailscale = {
+          id = "io.tailscale.ipn.macsys";
+          path = "/Applications/Tailscale.app";
+        };
       };
     };
 }

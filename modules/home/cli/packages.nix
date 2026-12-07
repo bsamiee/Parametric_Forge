@@ -8,9 +8,13 @@
         ...
       }:
       {
+
         # --- [PACKAGES] -----------------------------------------------------------------
+
         home.packages = [
+
           # --- [FILES_AND_ARCHIVES]
+
           pkgs._7zz-rar
           pkgs.dua
           pkgs.file
@@ -20,12 +24,14 @@
           pkgs.xdg-ninja
 
           # --- [TEXT_AND_DATA]
+
           pkgs.gawk
           pkgs.local.mq
           pkgs.sd
           pkgs.yq-go
 
           # --- [NETWORK]
+
           (pkgFor "curl-impersonate")
           pkgs.grpcurl
           pkgs.oha
@@ -35,6 +41,7 @@
           (pkgFor "wireshark-cli")
 
           # --- [CLOUD]
+
           (pkgFor "doctl")
           (pkgFor "gam")
           pkgs.local.gemini-api
@@ -49,6 +56,7 @@
           (pkgFor "tscli")
 
           # --- [CONTAINERS]
+
           pkgs.dive
           pkgs.regclient.regctl
         ];
@@ -57,15 +65,21 @@
     darwin =
       { pkgFor, pkgs, ... }:
       {
+
         # --- [DARWIN_PACKAGES] ----------------------------------------------------------
+
         home.packages = [
+
           # --- [DEVICES]
+
           pkgs.local.bambu
 
           # --- [SYSTEM_MONITORS]
+
           (pkgFor "macmon")
 
           # --- [VIRTUALIZATION]
+
           pkgs.local.pdfm-mcp
         ];
       };

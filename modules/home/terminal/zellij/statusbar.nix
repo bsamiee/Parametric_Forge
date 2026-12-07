@@ -39,6 +39,7 @@
       };
 
       # --- [STATUSBAR_SETTINGS] ---------------------------------------------------------
+
       hex = color: lib.fromHexString (lib.removePrefix "#" color.hex);
       layer = name: color: {
         inherit name;
@@ -121,7 +122,9 @@
       };
     in
     {
+
       # --- [EXPORTS] --------------------------------------------------------------------
+
       local.zellij = {
         inherit asks;
         statusbar = {

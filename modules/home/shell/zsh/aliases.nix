@@ -6,7 +6,9 @@
     in
     {
       programs.zsh = {
+
         # --- [ALIASES] ------------------------------------------------------------------
+
         shellAliases = {
           mkdir = "mkdir -pv";
           cl = "clear";
@@ -28,6 +30,7 @@
         );
 
         # --- [FUNCTIONS] ----------------------------------------------------------------
+
         siteFunctions.agy = ''
           (( $# )) || set -- --remote-control
           command agy "$@"

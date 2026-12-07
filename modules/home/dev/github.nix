@@ -2,7 +2,9 @@
   flake.modules.homeManager.base =
     { pkgs, ... }:
     {
+
       # --- [GH] -------------------------------------------------------------------------
+
       programs.gh = {
         enable = true;
         settings = {
@@ -15,6 +17,7 @@
       };
 
       # --- [ACTIONS_LINTERS] ------------------------------------------------------------
+
       home.packages = [
         pkgs.actionlint
         pkgs.jactionlint

@@ -13,6 +13,7 @@
       inherit (config.lib.zsh) dotDirRel;
 
       # --- [WORDCODE] -------------------------------------------------------------------
+
       zshBin = lib.getExe config.programs.zsh.package;
       zshCompiled =
         src:
@@ -47,6 +48,7 @@
       };
 
       # --- [SESSION_ENV] ----------------------------------------------------------------
+
       sessionRows = config.home.sessionVariables // env.sharedEnv;
       sessionNames = builtins.attrNames sessionRows;
       envStamp =
@@ -56,12 +58,15 @@
         |> builtins.substring 0 16;
     in
     {
+
       # --- [EXPORTS] --------------------------------------------------------------------
+
       _module.args = {
         inherit zshCompiled zshInit zshOrder;
       };
 
       # --- [STARTUP_FILES] --------------------------------------------------------------
+
       home = {
         shell.enableShellIntegration = false;
 
@@ -80,10 +85,16 @@
         );
       };
 
+      # --- [ZSH] ------------------------------------------------------------------------
+
       programs.zsh = {
+
+        # --- [PROGRAM]
+
         enable = true;
 
-        # --- [ENV_EXTRA] ----------------------------------------------------------------
+        # --- [ENV_EXTRA]
+
         envExtra = lib.mkMerge [
           (lib.mkOrder 500 ''
             setopt no_equals no_nomatch
@@ -119,7 +130,8 @@
           ''
         ];
 
-        # --- [TERMINAL_MARKS] -----------------------------------------------------------
+        # --- [TERMINAL_MARKS]
+
         initContent = lib.mkOrder zshOrder.terminalMarks ''
           # --- [TERMINAL_MARKS]
           autoload -Uz add-zsh-hook

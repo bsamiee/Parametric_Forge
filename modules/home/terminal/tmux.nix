@@ -5,7 +5,9 @@
       tmux = lib.getExe pkgs.tmux;
     in
     {
+
       # --- [TMUX] -----------------------------------------------------------------------
+
       home.packages = [ pkgs.tmux ];
       xdg.configFile."tmux/tmux.conf".text = ''
         set -s escape-time 0

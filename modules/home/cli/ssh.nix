@@ -15,10 +15,13 @@ in
       publicKey = "ssh/id_ed25519.pub";
     in
     {
+
       # --- [PUBLIC_KEY] -----------------------------------------------------------------
+
       xdg.configFile.${publicKey}.text = "${user.sshPublicKey}\n";
 
       # --- [CLIENT] ---------------------------------------------------------------------
+
       programs.ssh = {
         enable = true;
         enableDefaultConfig = false;

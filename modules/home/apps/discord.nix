@@ -5,8 +5,10 @@
       key = "DANGEROUS_ENABLE_DEVTOOLS_ONLY_ENABLE_IF_YOU_KNOW_WHAT_YOURE_DOING";
     in
     {
+
       # --- [DEVTOOLS] -------------------------------------------------------------------
-      # Discord rewrites settings.json with its window state, so the key is merged into its file.
+
+      # Discord rewrites settings.json with its window state, so the key is merged into its file
       home.activation.enableDiscordDevTools = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         (
           settings=${lib.escapeShellArg "${config.home.homeDirectory}/Library/Application Support/discord/settings.json"}

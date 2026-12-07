@@ -2,7 +2,9 @@
   flake.modules.homeManager.media =
     { pkgs, ... }:
     {
+
       # --- [EXIFTOOL] -------------------------------------------------------------------
+
       home.packages = [ pkgs.exiftool ];
       xdg.configFile."exiftool/.ExifTool_config".text = ''
         %Image::ExifTool::UserDefined::Shortcuts = (
