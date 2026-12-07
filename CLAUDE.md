@@ -63,25 +63,25 @@ Private binary cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`
 
 Run every check standalone from repository root (never chain builds/checks with `&&`):
 
-| [INDEX] | [TASK]                             | [COMMAND]                                                                                             |
-| :-----: | :--------------------------------- | :---------------------------------------------------------------------------------------------------- |
-|  [01]   | Format and lint repository         | `nix fmt -- --ci`                                                                                     |
-|  [02]   | Run flake checks                   | `nix flake check` (10 checks on Darwin, 9 on Linux; `--all-systems --no-build` for cross-OS eval)     |
-|  [03]   | Lint local Homebrew casks          | `brew style modules/darwin/Casks/*.rb`                                                                |
-|  [04]   | Inspect derived CI cache plan      | `nix eval --option allow-import-from-derivation false --json .#lib.ciPlan`                            |
-|  [05]   | Refactor invariance oracle         | `nix run .#drvs`                                                                                      |
-|  [06]   | Canonical shell/eval/repo bench    | `nix run .#bench -- [--suite all\|shell\|eval\|repo] [--json] [--save TAG] [--compare latest]`        |
-|  [07]   | Local package quality audit        | `nix run .#hammer` (`pkgs.nixpkgs-hammering`)                                                         |
+| [INDEX] | [TASK]                             | [COMMAND]                                                                                            |
+| :-----: | :--------------------------------- | :--------------------------------------------------------------------------------------------------- |
+|  [01]   | Format and lint repository         | `nix fmt -- --ci`                                                                                    |
+|  [02]   | Run flake checks                   | `nix flake check` (10 checks on Darwin, 9 on Linux; `--all-systems --no-build` for cross-OS eval)    |
+|  [03]   | Lint local Homebrew casks          | `brew style modules/darwin/Casks/*.rb`                                                               |
+|  [04]   | Inspect derived CI cache plan      | `nix eval --option allow-import-from-derivation false --json .#lib.ciPlan`                           |
+|  [05]   | Refactor invariance oracle         | `nix run .#drvs`                                                                                     |
+|  [06]   | Canonical shell/eval/repo bench    | `nix run .#bench -- [--suite all\|shell\|eval\|repo] [--json] [--save TAG] [--compare latest]`       |
+|  [07]   | Local package quality audit        | `nix run .#hammer` (`pkgs.nixpkgs-hammering`)                                                        |
 |  [08]   | Update all source and binary pins  | `nix run .#update-pins` (`nix-update` + `jactionlint update --apply` + `update-pins.py` + `--casks`) |
-|  [09]   | Update pins with flags             | `nix run .#update-pins -- --dry-run\|--filter\|--flake\|--actions\|--pins\|--casks\|--verify`         |
-|  [10]   | Build host configuration           | `redeploy build`                                                                                      |
-|  [11]   | Activate host configuration        | `redeploy switch`                                                                                     |
-|  [12]   | Activate and upgrade Homebrew apps | `redeploy switch --upgrade`                                                                           |
-|  [13]   | Upgrade Homebrew apps only         | `redeploy upgrade`                                                                                    |
-|  [14]   | Clean Nix, caches, and Homebrew    | `redeploy clean`                                                                                      |
-|  [15]   | Roll back, diff, or store stats    | `redeploy rollback [gen]` / `redeploy generations` / `redeploy diff` / `redeploy stats`               |
-|  [16]   | Inspect configuration in REPL      | `redeploy repl`                                                                                       |
-|  [17]   | Refresh 1Password cache and netrc  | `secrets-refresh`                                                                                     |
+|  [09]   | Update pins with flags             | `nix run .#update-pins -- --dry-run\|--filter\|--flake\|--actions\|--pins\|--casks\|--verify`        |
+|  [10]   | Build host configuration           | `redeploy build`                                                                                     |
+|  [11]   | Activate host configuration        | `redeploy switch`                                                                                    |
+|  [12]   | Activate and upgrade Homebrew apps | `redeploy switch --upgrade`                                                                          |
+|  [13]   | Upgrade Homebrew apps only         | `redeploy upgrade`                                                                                   |
+|  [14]   | Clean Nix, caches, and Homebrew    | `redeploy clean`                                                                                     |
+|  [15]   | Roll back, diff, or store stats    | `redeploy rollback [gen]` / `redeploy generations` / `redeploy diff` / `redeploy stats`              |
+|  [16]   | Inspect configuration in REPL      | `redeploy repl`                                                                                      |
+|  [17]   | Refresh 1Password cache and netrc  | `secrets-refresh`                                                                                    |
 
 Flake checks enforced by `nix flake check`:
 
