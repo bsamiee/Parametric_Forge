@@ -10,44 +10,235 @@
       ...
     }:
     let
+      inherit (pkgs.stdenv.hostPlatform) system;
       inherit (osConfig.local.env) dotnetRoot;
       inherit (config.local) host secrets;
-      direnvBin = lib.getExe config.programs.direnv.package;
       miseBin = lib.getExe config.programs.mise.package;
       globalMiseConfig = "${config.xdg.configHome}/mise/config.toml";
+      devshellCacheRoot = "${config.xdg.cacheHome}/nix-devshell";
+      miseConfigRelPaths = [
+        "mise.toml"
+        "mise.local.toml"
+        ".mise.toml"
+        ".mise.local.toml"
+        ".config/mise.toml"
+        ".config/mise.local.toml"
+        ".config/mise/config.toml"
+        ".config/mise/config.local.toml"
+      ];
+      # Sandbox/builder variables from `nix print-dev-env --json` that must never clobber a live shell.
+      devshellSkipVars = [
+        "HOME"
+        "PWD"
+        "OLDPWD"
+        "SHELL"
+        "CONFIG_SHELL"
+        "shell"
+        "SHLVL"
+        "TERM"
+        "TERM_PROGRAM"
+        "COLORTERM"
+        "TMP"
+        "TMPDIR"
+        "TEMP"
+        "TEMPDIR"
+        "NIX_BUILD_TOP"
+        "NIX_BUILD_CORES"
+        "NIX_LOG_FD"
+        "NIX_ENFORCE_PURITY"
+        "NIX_STORE"
+        "USER"
+        "LOGNAME"
+        "UID"
+        "EUID"
+        "PPID"
+        "IFS"
+        "PS1"
+        "PS2"
+        "PS4"
+        "ZDOTDIR"
+        "PATH"
+        "HOST_PATH"
+        "program_PATH"
+        "PATH_LOCALE"
+        "XDG_CONFIG_HOME"
+        "XDG_CACHE_HOME"
+        "XDG_DATA_HOME"
+        "XDG_STATE_HOME"
+        "XDG_RUNTIME_DIR"
+        "XDG_DATA_DIRS"
+        "XDG_CONFIG_DIRS"
+        "LANG"
+        "LC_ALL"
+        "TZ"
+        "SOURCE_DATE_EPOCH"
+        "SSH_AUTH_SOCK"
+        "SSH_TTY"
+        "DISPLAY"
+        "WAYLAND_DISPLAY"
+        "HISTFILE"
+        "HISTSIZE"
+        "SAVEHIST"
+        "out"
+        "outputs"
+        "builder"
+        "buildPhase"
+        "phases"
+        "patches"
+        "stdenv"
+        "strictDeps"
+        "system"
+        "allowSubstitutes"
+        "preferLocalBuild"
+        "dontAddDisableDepTrack"
+        "doCheck"
+        "doInstallCheck"
+        "buildInputs"
+        "nativeBuildInputs"
+        "propagatedBuildInputs"
+        "propagatedNativeBuildInputs"
+        "configureFlags"
+        "cmakeFlags"
+        "mesonFlags"
+        "shellHook"
+      ];
+      devshellJqFilter = pkgs.writeText "nix-devshell-env.jq" ''
+        def skip:
+          IN(${lib.concatMapStringsSep ", " builtins.toJSON devshellSkipVars})
+          or startswith("__")
+          or startswith("deps");
+        .variables
+        | (if (.PATH.type? == "exported") and ((.PATH.value // "") != "") then
+            ["__nds_path \(.PATH.value | @sh)"]
+          else [] end)
+        + (to_entries
+          | map(
+              select(
+                .value.type == "exported"
+                and (.key | test("^[A-Za-z_][A-Za-z0-9_]*$"))
+                and (.key | skip | not)
+              )
+              | "__nds_var \(.key) \(.value.value | @sh)"
+            ))
+        + (if (.IN_NIX_SHELL.type? == "exported") then [] else ["__nds_var IN_NIX_SHELL 'impure'"] end)
+        | .[]
+      '';
 
-      # --- [DIRENV_GUARD]
-      direnvGuard = zshInit "direnv-guard" { } ''
+      # --- [NIX_DEVSHELL_ENV]
+      nixDevshellEnv = pkgs.writeShellApplication {
+        name = "nix-devshell-env";
+        runtimeInputs = [
+          osConfig.nix.package
+          pkgs.coreutils
+          pkgs.jq
+        ];
+        text = ''
+          shopt -s nullglob
+          dir=''${1:?usage: nix-devshell-env <flake-dir>}
+          dir=''${ realpath "$dir" 2>/dev/null || printf '%s' "$dir"; }
+          [[ -f "$dir/flake.nix" ]] || exit 0
+          [[ $dir != ${lib.escapeShellArg host.flakeRoot} ]] || exit 0
+
+          watched=("$dir/flake.nix")
+          [[ -f "$dir/flake.lock" ]] && watched+=("$dir/flake.lock")
+          stamp=''${ stat -c '%Y:%s' -- "''${watched[@]}"; }
+          stamp=''${stamp//$'\n'/|}
+
+          path_hash=''${ printf '%s' "$dir" | sha256sum; }
+          cache_dir=${lib.escapeShellArg devshellCacheRoot}"/''${path_hash:0:16}"
+
+          if [[ -f "$cache_dir/stamp" && $(<"$cache_dir/stamp") == "$stamp" ]]; then
+            if [[ -f "$cache_dir/none" ]]; then
+              exit 0
+            fi
+            if [[ -f "$cache_dir/env.sh" && -e "$cache_dir/profile" ]]; then
+              printf '%s\n' "$cache_dir/env.sh"
+              exit 0
+            fi
+          fi
+
+          mkdir -p "$cache_dir"
+          tmp_json=''${ mktemp "$cache_dir/env.json.XXXXXX"; }
+          tmp_env=''${ mktemp "$cache_dir/env.sh.XXXXXX"; }
+          tmp_err=''${ mktemp "$cache_dir/err.XXXXXX"; }
+          trap 'rm -f -- "$tmp_json" "$tmp_env" "$tmp_err"' EXIT
+
+          if nix print-dev-env --json --profile "$cache_dir/profile" -- "$dir#devShells.${system}.default" >"$tmp_json" 2>"$tmp_err"; then
+            jq -r -f ${devshellJqFilter} "$tmp_json" >"$tmp_env"
+            mv -f "$tmp_env" "$cache_dir/env.sh"
+            rm -f -- "$cache_dir/none"
+            printf '%s\n' "$stamp" >"$cache_dir/stamp"
+            keep=''${ readlink "$cache_dir/profile" 2>/dev/null || true; }
+            for old in "$cache_dir"/profile-*-link; do
+              [[ ''${old##*/} == "$keep" ]] || rm -f -- "$old"
+            done
+            printf '%s\n' "$cache_dir/env.sh"
+          else
+            err=$(<"$tmp_err")
+            if [[ $err == *"does not provide attribute"* ]]; then
+              rm -f -- "$cache_dir/env.sh" "$cache_dir/profile" "$cache_dir"/profile-*-link
+              : >"$cache_dir/none"
+              printf '%s\n' "$stamp" >"$cache_dir/stamp"
+            elif [[ -n $err ]]; then
+              printf 'nix-devshell-env: %s\n' "$err" >&2
+            fi
+          fi
+        '';
+      };
+      nixDevshellEnvBin = lib.getExe nixDevshellEnv;
+
+      nixDevshellGuard = zshInit "nix-devshell-guard" { } ''
         cat <<'EOF' > $out/init.zsh
         zmodload -F zsh/stat b:zstat
-        _direnv_guarded_hook() {
-          local dir=''${PWD:P} found="" f
-          local -a watched=() st=() ino=()
+        __nds_unload() {
+          [[ -n ''${__NIX_DEVSHELL_UNDO-} ]] && eval "$__NIX_DEVSHELL_UNDO"
+          unset __NIX_DEVSHELL_DIR __NIX_DEVSHELL_STAMP __NIX_DEVSHELL_UNDO
+        }
+        __nds_path() {
+          __NIX_DEVSHELL_UNDO+="PATH=''${(q)PATH};"
+          export PATH="$1:$PATH"
+        }
+        __nds_var() {
+          if (( $+parameters[$1] )); then
+            local _cur=''${(P)1}
+            __NIX_DEVSHELL_UNDO+="export $1=''${(q)_cur};"
+          else
+            __NIX_DEVSHELL_UNDO+="unset $1;"
+          fi
+          export "$1=$2"
+        }
+        _nix_devshell_hook() {
+          local dir=''${PWD:P} found="" f env_file
+          local -a watched=() st=() sz=()
           while [[ -n $dir ]]; do
-            if [[ -f "$dir/.envrc" ]]; then
+            if [[ -f "$dir/flake.nix" ]]; then
               found=$dir
               break
             fi
             [[ $dir == / || $dir == $HOME ]] && break
             dir=''${dir:h}
           done
+          [[ $found == ${lib.escapeShellArg host.flakeRoot} ]] && found=""
           if [[ -z $found ]]; then
-            if [[ -n ''${DIRENV_DIR-} ]]; then
-              eval "$(${direnvBin} export zsh)"
-              unset __DIRENV_WATCH_STAMP
-            fi
+            [[ -n ''${__NIX_DEVSHELL_DIR-} ]] && __nds_unload
             return 0
           fi
-          for f in "$found/.envrc" "$found/flake.nix" "$found/flake.lock"; do
-            [[ -e $f ]] && watched+=("$f")
+          for f in "$found/flake.nix" "$found/flake.lock"; do
+            [[ -f $f ]] && watched+=("$f")
           done
           zstat -A st +mtime -- $watched 2>/dev/null
-          zstat -A ino +inode -- $watched 2>/dev/null
-          local stamp="$found|''${(j:,:)watched}|''${(j:,:)st}|''${(j:,:)ino}"
-          if [[ ''${DIRENV_DIR-} != "-$found" || $stamp != ''${__DIRENV_WATCH_STAMP-} ]]; then
-            eval "$(${direnvBin} export zsh)"
-            export __DIRENV_WATCH_STAMP=$stamp
+          zstat -A sz +size -- $watched 2>/dev/null
+          local stamp="$found|''${(j:,:)watched}|''${(j:,:)st}|''${(j:,:)sz}"
+          if [[ ''${__NIX_DEVSHELL_DIR-} == "$found" && ''${__NIX_DEVSHELL_STAMP-} == "$stamp" ]]; then
+            return 0
           fi
+          [[ -n ''${__NIX_DEVSHELL_DIR-} ]] && __nds_unload
+          env_file=$(${nixDevshellEnvBin} "$found")
+          __NIX_DEVSHELL_UNDO=""
+          if [[ -n $env_file && -f $env_file ]]; then
+            source "$env_file"
+          fi
+          export __NIX_DEVSHELL_DIR=$found __NIX_DEVSHELL_STAMP=$stamp __NIX_DEVSHELL_UNDO
         }
         EOF
       '';
@@ -73,9 +264,7 @@
           local dir=''${PWD:P} f
           local -a found=() watched=() st=() ino=()
           while [[ $dir != / && $dir != $HOME && -n $dir ]]; do
-            for f in "$dir"/mise.toml "$dir"/mise.local.toml "$dir"/.mise.toml "$dir"/.mise.local.toml \
-              "$dir"/.config/mise.toml "$dir"/.config/mise.local.toml \
-              "$dir"/.config/mise/config.toml "$dir"/.config/mise/config.local.toml; do
+            for f in ${lib.concatMapStringsSep " " (p: ''"$dir/${p}"'') miseConfigRelPaths}; do
               [[ -e $f ]] && found+=("$f")
             done
             [[ -e "$dir/.git/HEAD" ]] && watched+=("$dir/.git/HEAD")
@@ -120,16 +309,47 @@
           [[ $_c_l2 == "export SESSION_CACHE_STAMP=\"''${SESSION_CACHE_STAMP:-}\"" ]] || source "$_c_op"
           unset _c_l2
         fi
-        _c_dir=$PWD _c_envrc="" _c_mise=""
+        __nds_unload() {
+          [[ -n ''${__NIX_DEVSHELL_UNDO-} ]] && eval "$__NIX_DEVSHELL_UNDO"
+          unset __NIX_DEVSHELL_DIR __NIX_DEVSHELL_STAMP __NIX_DEVSHELL_UNDO
+        }
+        __nds_path() {
+          local _q
+          printf -v _q '%q' "$PATH"
+          __NIX_DEVSHELL_UNDO+="PATH=$_q;"
+          export PATH="$1:$PATH"
+        }
+        __nds_var() {
+          local _q
+          if [[ -v $1 ]]; then
+            printf -v _q '%q' "''${!1}"
+            __NIX_DEVSHELL_UNDO+="export $1=$_q;"
+          else
+            __NIX_DEVSHELL_UNDO+="unset $1;"
+          fi
+          export "$1=$2"
+        }
+        _c_dir=$PWD _c_flake="" _c_mise=""
         while [[ -n $_c_dir ]]; do
-          [[ -z $_c_envrc && -f $_c_dir/.envrc ]] && _c_envrc=$_c_dir
-          [[ -z $_c_mise && $_c_dir != / && $_c_dir != "$HOME" ]] && for _c_f in "$_c_dir/mise.toml" "$_c_dir/.mise.toml" "$_c_dir/.config/mise.toml" "$_c_dir/.config/mise/config.toml"; do [[ -e $_c_f ]] && { _c_mise=$_c_dir; break; }; done
+          [[ -z $_c_flake && -f $_c_dir/flake.nix ]] && _c_flake=$_c_dir
+          [[ -z $_c_mise && $_c_dir != / && $_c_dir != "$HOME" ]] && for _c_f in ${
+            lib.concatMapStringsSep " " (p: ''"$_c_dir/${p}"'') miseConfigRelPaths
+          }; do [[ -e $_c_f ]] && { _c_mise=$_c_dir; break; }; done
           [[ $_c_dir == / || $_c_dir == "$HOME" ]] && break
           _c_dir=''${_c_dir%/*}; _c_dir=''${_c_dir:-/}
         done
-        if [[ -n $_c_envrc && ''${DIRENV_DIR:-} != "-$_c_envrc" ]] || [[ -z $_c_envrc && -n ''${DIRENV_DIR:-} ]]; then eval "$(${direnvBin} export bash)"; fi
+        [[ $_c_flake == ${lib.escapeShellArg host.flakeRoot} ]] && _c_flake=""
+        if [[ -z $_c_flake ]]; then
+          [[ -n ''${__NIX_DEVSHELL_DIR-} ]] && __nds_unload
+        elif [[ ''${__NIX_DEVSHELL_DIR-} != "$_c_flake" ]]; then
+          [[ -n ''${__NIX_DEVSHELL_DIR-} ]] && __nds_unload
+          _c_env=$(${nixDevshellEnvBin} "$_c_flake")
+          __NIX_DEVSHELL_UNDO=""
+          if [[ -n $_c_env && -f $_c_env ]]; then source "$_c_env"; fi
+          export __NIX_DEVSHELL_DIR="$_c_flake" __NIX_DEVSHELL_UNDO
+        fi
         if [[ -z ''${__MISE_SESSION:-} && -n $_c_mise ]]; then eval "$(${miseBin} hook-env -s bash)"; fi
-        unset _c_op _c_dir _c_envrc _c_mise _c_f
+        unset _c_op _c_dir _c_flake _c_mise _c_f _c_env
       '';
       claudeEnvFile = pkgs.writeText "claude-env-snippet.sh" claudeEnvSnippet;
       claudeEnvInit = pkgs.writeShellApplication {
@@ -143,22 +363,12 @@
       };
     in
     {
-      home.packages = [ claudeEnvInit ];
+      home.packages = [
+        claudeEnvInit
+        nixDevshellEnv
+      ];
 
       programs = {
-        direnv = {
-          enable = true;
-          silent = true;
-          enableGitIntegration = true;
-          config = {
-            global = {
-              hide_env_diff = true;
-              warn_timeout = "30s";
-            };
-            whitelist.prefix = [ host.devRoot ];
-          };
-        };
-
         mise = {
           enable = true;
           package = pkgs.local.mise;
@@ -179,8 +389,8 @@
           envExtra = lib.mkMerge [
             (lib.mkOrder 1050 ''
               if [[ ! -o interactive ]]; then
-                source ${direnvGuard}/init.zsh
-                _direnv_guarded_hook
+                source ${nixDevshellGuard}/init.zsh
+                _nix_devshell_hook
               fi
             '')
             (lib.mkOrder 1100 ''
@@ -192,12 +402,12 @@
           ];
 
           initContent = lib.mkMerge [
-            (lib.mkOrder zshOrder.direnv ''
+            (lib.mkOrder zshOrder.nixDevshell ''
               autoload -Uz add-zsh-hook
-              source ${direnvGuard}/init.zsh
-              add-zsh-hook chpwd _direnv_guarded_hook
-              add-zsh-hook precmd _direnv_guarded_hook
-              _direnv_guarded_hook
+              source ${nixDevshellGuard}/init.zsh
+              add-zsh-hook chpwd _nix_devshell_hook
+              add-zsh-hook precmd _nix_devshell_hook
+              _nix_devshell_hook
             '')
 
             (lib.mkOrder zshOrder.mise ''

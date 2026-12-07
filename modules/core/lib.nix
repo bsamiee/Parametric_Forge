@@ -84,8 +84,8 @@ let
         arg: lib.replaceStrings [ "%" "$" ] [ "%%" "$$" ] (builtins.toJSON (toString arg))
       );
     in
-    lib.optionalAttrs isDarwin {
-      launchd.agents.${name} = {
+    {
+      launchd.agents.${name} = lib.mkIf isDarwin {
         enable = true;
         waitForNixStore = false;
         config = {
@@ -113,41 +113,42 @@ let
         }
         // darwin;
       };
-    }
-    // lib.optionalAttrs isLinux {
-      systemd.user = {
-        services.${name} = {
-          Unit.Description = description;
-          Service = {
-            ExecStart = escapeSystemdExecArgs argv;
-          }
-          // lib.optionalAttrs (!isDaemon) {
-            Type = "oneshot";
+
+      systemd.user = lib.mkIf isLinux (
+        {
+          services.${name} = {
+            Unit.Description = description;
+            Service = {
+              ExecStart = escapeSystemdExecArgs argv;
+            }
+            // lib.optionalAttrs (!isDaemon) {
+              Type = "oneshot";
+            }
+            // lib.optionalAttrs isDaemon {
+              Restart = "always";
+              RestartSec = 5;
+            }
+            // lib.optionalAttrs lowPriority {
+              Nice = 10;
+              IOSchedulingClass = "idle";
+            }
+            // systemd;
           }
           // lib.optionalAttrs isDaemon {
-            Restart = "always";
-            RestartSec = 5;
-          }
-          // lib.optionalAttrs lowPriority {
-            Nice = 10;
-            IOSchedulingClass = "idle";
-          }
-          // systemd;
-        }
-        // lib.optionalAttrs isDaemon {
-          Install.WantedBy = [ "default.target" ];
-        };
-      }
-      // lib.optionalAttrs (!isDaemon) {
-        timers.${name} = {
-          Unit.Description = "${description} timer";
-          Timer = {
-            OnCalendar = "*-*-* ${pad2 daily.hour}:${pad2 daily.minute}:00";
-            Persistent = true;
+            Install.WantedBy = [ "default.target" ];
           };
-          Install.WantedBy = [ "timers.target" ];
-        };
-      };
+        }
+        // lib.optionalAttrs (!isDaemon) {
+          timers.${name} = {
+            Unit.Description = "${description} timer";
+            Timer = {
+              OnCalendar = "*-*-* ${pad2 daily.hour}:${pad2 daily.minute}:00";
+              Persistent = true;
+            };
+            Install.WantedBy = [ "timers.target" ];
+          };
+        }
+      );
     };
 
   pkgFor =

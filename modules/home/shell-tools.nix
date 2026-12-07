@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local) services;
+  inherit (config.local) org services;
 in
 {
   flake.modules.homeManager.core =
@@ -76,7 +76,7 @@ in
             {
               name = "clean";
               description = "Run nix-maintenance, workstation-maintenance, and cache cleanup";
-              flags."--dry" = "Preview cleanup without deleting";
+              flags."-n, --dry" = "Preview cleanup without deleting";
             }
             {
               name = "rollback";
@@ -293,7 +293,7 @@ in
         waitForNixStore = false;
         launcher.name = "atuin";
         config = {
-          Label = "dev.bsamiee.atuin-daemon";
+          Label = "${org.reverseDns}.atuin-daemon";
           ProgramArguments = lib.mkForce [
             atuin
             "daemon"
@@ -506,7 +506,6 @@ in
               "$directory"
               "$vcs"
               "$fill"
-              "$direnv"
               "$nix_shell"
               "$rust"
               "$python"
@@ -610,12 +609,6 @@ in
               ahead = "[${m.ahead}$count ](accent)";
               behind = "[${m.behind}$count ](accent)";
               diverged = "[${m.ahead}$ahead_count ${m.behind}$behind_count ](accent)";
-            };
-
-            direnv = {
-              disabled = false;
-              style = "structural";
-              format = "[$symbol$loaded/$allowed]($style) ";
             };
 
             nix_shell = {

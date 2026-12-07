@@ -8,8 +8,8 @@ let
         path-regex = "/result[^/]*$";
         period = "3d";
       };
-      direnv = {
-        path-regex = "/\\.direnv/";
+      nix-devshell = {
+        path-regex = "/nix-devshell/";
         period = "14d";
       };
     };

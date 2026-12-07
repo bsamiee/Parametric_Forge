@@ -13,7 +13,6 @@ let
     tailnet
     users
     profiles
-    manifest
     hosts
     fleet
     ;
@@ -326,17 +325,10 @@ let
           home-manager = {
             useGlobalPkgs = true;
             useUserPackages = true;
-            extraSpecialArgs = {
-              inherit inputs manifest;
-              pkgFor = localLib.pkgFor pkgs;
-              mkUserService = localLib.mkUserService {
-                inherit pkgs;
-                config.home.homeDirectory = host.homeDir;
-              };
-            };
             sharedModules = [
               inputs.nix-index-database.homeModules.nix-index
               identityMod
+              { _module.args.pkgFor = localLib.pkgFor pkgs; }
             ];
             users.${userObj.username} = {
               imports = hmModules ++ host.extraHmModules;

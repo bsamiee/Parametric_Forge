@@ -1,9 +1,12 @@
+{ config, ... }:
+let
+  inherit (config.local.lib) mkUserService;
+in
 {
   flake.modules.homeManager.core =
     {
       config,
       lib,
-      mkUserService,
       osConfig,
       pkgs,
       ...
@@ -18,6 +21,19 @@
           "${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij"
         else
           "${config.xdg.cacheHome}/zellij";
+      protectedCaches = [
+        "fontconfig"
+        "aube"
+        "huggingface"
+        "nix"
+        "nix-devshell"
+        "codex-runtimes"
+        "vcpkg"
+      ];
+      pruneExpr = lib.concatMapStringsSep " -o " (name: ''-path "$cache_home/${name}"'') protectedCaches;
+      excludeExpr = lib.concatMapStringsSep " \\\n              " (
+        name: ''! -path "$cache_home/${name}" ! -path "$cache_home/${name}/*"''
+      ) protectedCaches;
 
       dirRows = {
         "700" = [
@@ -245,15 +261,10 @@
           if [[ -d $cache_home ]]; then
             # Prune broken symlinks and empty orphan dirs under ~/.cache (excluding protected caches)
             find "$cache_home" -mindepth 1 \
-              \( -path "$cache_home/fontconfig" -o -path "$cache_home/aube" -o -path "$cache_home/huggingface" -o -path "$cache_home/nix" -o -path "$cache_home/codex-runtimes" -o -path "$cache_home/vcpkg" \) -prune -o \
+              \( ${pruneExpr} \) -prune -o \
               -type l ! -exec test -e {} \; -delete || status=$?
             find "$cache_home" -depth -mindepth 1 \
-              ! -path "$cache_home/fontconfig" ! -path "$cache_home/fontconfig/*" \
-              ! -path "$cache_home/aube" ! -path "$cache_home/aube/*" \
-              ! -path "$cache_home/huggingface" ! -path "$cache_home/huggingface/*" \
-              ! -path "$cache_home/nix" ! -path "$cache_home/nix/*" \
-              ! -path "$cache_home/codex-runtimes" ! -path "$cache_home/codex-runtimes/*" \
-              ! -path "$cache_home/vcpkg" ! -path "$cache_home/vcpkg/*" \
+              ${excludeExpr} \
               -type d -empty -delete || status=$?
           fi
 
@@ -374,7 +385,7 @@
                 );
           };
         }
-        (mkUserService {
+        (mkUserService { inherit config pkgs; } {
           name = "workstation-maintenance";
           description = "Daily workstation cache and session maintenance";
           argv = [ (lib.getExe workstationMaintenance) ];

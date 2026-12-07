@@ -40,7 +40,7 @@
         atuin = 1005;
         fzfBindings = 1008;
         carapace = 1020;
-        direnv = 1025;
+        nixDevshell = 1025;
         mise = 1030;
         nixYourShell = 1040;
         starship = 1050;
