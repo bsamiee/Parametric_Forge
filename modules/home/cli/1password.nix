@@ -158,14 +158,10 @@ in
           token_file=$account_file
           install -d -m 0700 ${
             lib.escapeShellArgs (
-              lib.unique (
-                map dirOf [
-                  opCache
-                  opAccount
-                  nixNetrc
-                  nixTokens
-                ]
-              )
+              lib.unique [
+                opDir
+                (dirOf nixNetrc)
+              ]
             )
           }
           ${
@@ -267,9 +263,7 @@ in
             stamp=''${ sha256sum <<<"$raw"; }
             rendered=''${raw//@stamp@/''${stamp:0:16}}
 
-            if write_if_changed "$cache_file" "''${rendered%$'\n'}"; then ${
-              if isDarwin then "replay_gui_env" else ":"
-            }; fi
+            write_if_changed "$cache_file" "''${rendered%$'\n'}"${lib.optionalString isDarwin " && replay_gui_env"} || true
             commit_if_changed "$netrc_tmp" ${lib.escapeShellArg nixNetrc} || true
             commit_if_changed "$tokens_tmp" ${lib.escapeShellArg nixTokens} || true
             write_if_changed ${lib.escapeShellArg opManifest} ${lib.escapeShellArg manifestHash} || true
