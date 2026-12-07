@@ -58,7 +58,8 @@ let
       if [[ -f $ledger ]]; then
         mapfile -t prev <"$ledger"
         for k in "''${prev[@]}"; do
-          [[ -n ''${desired[$k]+x} ]] || cleared+=("$k")
+          [[ -n $k ]] || continue
+          [[ -v desired[$k] ]] || cleared+=("$k")
         done
       fi
       (( ''${#pairs[@]} == 0 )) || /bin/launchctl setenv "''${pairs[@]}"
@@ -110,14 +111,12 @@ let
 
       npm_cache=${lib.escapeShellArg "${config.xdg.cacheHome}/npm"}
       if [[ -d $npm_cache ]]; then
-        /usr/bin/find "$npm_cache" -type f -mtime +14 -delete || status=$?
-        /usr/bin/find "$npm_cache" -mindepth 1 -type d -empty -delete || status=$?
+        /usr/bin/find "$npm_cache" -mindepth 1 \( \( -type f -mtime +14 \) -o \( -type d -empty \) \) -delete || status=$?
       fi
 
-      export PATH="$PATH:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}"
-      if command -v nix-search-tv >/dev/null 2>&1; then
-        nix-search-tv print >/dev/null 2>&1 || status=$?
-      fi
+      ${lib.optionalString config.programs.nix-search-tv.enable ''
+        ${lib.getExe config.programs.nix-search-tv.package} print >/dev/null 2>&1 || status=$?
+      ''}
 
       ${lib.getExe secrets.refreshPackage} || status=$?
 

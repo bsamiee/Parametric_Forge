@@ -12,16 +12,13 @@ let
   nixIndexPackages = import osConfig.nix.registry.nix-index-database.flake { inherit pkgs; };
   commaPicker = pkgs.writeShellApplication {
     name = "comma-picker";
-    runtimeInputs = [
-      config.programs.fzf.package
-      pkgs.coreutils
-    ];
     text = ''
       if [[ -t 2 && -n ''${TERM-} && $TERM != dumb && -z ''${CI-} && -z ''${CLAUDECODE-} ]]; then
-        exec fzf "$@"
+        exec ${lib.getExe config.programs.fzf.package} "$@"
       fi
-      printf 'comma: multiple packages match (non-interactive):\n' >&2
-      cat >&2
+      candidates=""
+      IFS= read -r -d "" candidates || true
+      printf 'comma: multiple packages match (non-interactive):\n%s' "$candidates" >&2
       exit 1
     '';
   };
@@ -74,6 +71,7 @@ in
       pkgs.nixd
       pkgs.nixf
       pkgs.nixfmt
+      pkgs.nixpkgs-hammering
       pkgs.statix
     ];
   };

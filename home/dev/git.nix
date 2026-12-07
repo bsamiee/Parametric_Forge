@@ -22,11 +22,14 @@ let
   idmlText = pkgs.writeShellApplication {
     name = "idml-text";
     runtimeInputs = [
+      pkgs.coreutils
       pkgs.unzip
       pkgs.local.yq-go
     ];
     text = ''
-      mapfile -t members < <(unzip -Z1 "$1" | LC_ALL=C sort)
+      list=''${ unzip -Z1 "$1" | LC_ALL=C sort; }
+      [[ -n $list ]] || exit 0
+      mapfile -t members <<<"$list"
       for member in "''${members[@]}"; do
         printf '== %s\n' "$member"
         [[ $member != *.xml ]] || unzip -p "$1" "$member" | yq -p xml -o xml

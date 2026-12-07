@@ -55,7 +55,10 @@ let
     |> builtins.toJSON
     |> builtins.hashString "sha256"
     |> builtins.substring 0 16;
-  mise = lib.getExe config.programs.mise.package;
+  sessionExports =
+    sessionRows
+    |> lib.mapAttrsToList (k: v: "${k}=${lib.escapeShellArg (toString v)}")
+    |> lib.concatStringsSep " ";
 in
 {
   # --- [WORDCODE]
@@ -123,7 +126,8 @@ in
         (( $# )) && { git forgit worktree "$@"; return }
         local tree
         tree=$(git forgit worktree) || return
-        [[ -d $tree ]] && builtin cd -- "$tree"
+        [[ -d $tree ]] || return 0
+        builtin cd -- "$tree"
       '';
       gwa = ''
         local tree
@@ -184,57 +188,32 @@ in
         setopt no_equals
         setopt no_nomatch
         disable log
-        (( $(ulimit -n) >= 65536 )) || ulimit -n 65536 2>/dev/null || ulimit -n 10240 2>/dev/null || true
+        ulimit -Sn 65536 2>/dev/null || ulimit -Sn 10240 2>/dev/null || true
 
         typeset -U PATH path
-        [[ -z ''${TERMINFO_DIRS-} ]] || { typeset -aU _td=(''${(s.:.)TERMINFO_DIRS}); export TERMINFO_DIRS=''${(j.:.)_td}; unset _td; }
+        [[ -z ''${TERMINFO_DIRS-} ]] || export TERMINFO_DIRS=''${(j.:.)''${(us.:.)TERMINFO_DIRS}}
         if [[ ''${IN_NIX_SHELL-} != pure ]]; then
-          _session_path=(${lib.escapeShellArgs env.pathEntries})
-          _session_missing=(''${_session_path:|path})
-          path=($_session_missing $path)
-          unset _session_path _session_missing
+          () {
+            local -a _p=(${lib.escapeShellArgs env.pathEntries})
+            path=(''${_p:|path} $path)
+          }
         fi
       '')
       ''
         ${config.lib.shell.exportAll env.runtimeEnv}
         if [[ ''${SESSION_ENV_STAMP-} != ${envStamp} ]]; then
-          typeset -A _session_defaults=(${
-            sessionRows
-            |> lib.mapAttrsToList (
-              name: value: [
-                name
-                value
-              ]
-            )
-            |> lib.concatLists
-            |> lib.escapeShellArgs
-          })
-          for _session_name in ''${=SESSION_ENV_NAMES-}; do
-            (( ''${+_session_defaults[$_session_name]} )) || unset "$_session_name"
-          done
-          for _session_name _session_default in "''${(@kv)_session_defaults}"; do
-            export "$_session_name=$_session_default"
-          done
-          export SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString (builtins.attrNames sessionRows))}
-          unset _session_defaults _session_name _session_default
+          if [[ -n ''${SESSION_ENV_NAMES-} ]]; then
+            () {
+              local -a _keep=(${lib.escapeShellArgs (builtins.attrNames sessionRows)}) _stale
+              _stale=(''${''${=SESSION_ENV_NAMES}:|_keep})
+              if (( $#_stale )); then
+                unset -- $_stale
+              fi
+            }
+          fi
+          export ${sessionExports} SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString (builtins.attrNames sessionRows))}
         fi
         [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || source ${lib.escapeShellArg secrets.sessionCache}
-
-        if [[ ! -o interactive ]]; then
-          _nix_store_path=()
-          for _p in $path; do
-            [[ $_p == /nix/store/*/bin || $_p == /nix/store/*/sbin ]] && _nix_store_path+=("$_p") || break
-          done
-          if _mise_env=$(${mise} hook-env -s zsh); then
-            eval "$_mise_env" || print -u2 "zsh: mise hook-env eval failed ($?)"
-          else
-            print -u2 "zsh: mise hook-env failed ($?)"
-          fi
-          if (( $#_nix_store_path )); then
-            path=($_nix_store_path $path)
-          fi
-          unset _mise_env _nix_store_path _p
-        fi
       ''
     ];
 
@@ -262,8 +241,8 @@ in
         if [[ $PROMPT == *starship* ]]; then
           autoload -Uz add-zsh-hook add-zle-hook-widget
           typeset -gi _transient_prompt_status=0
+          TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }
           _transient-prompt-save() {
-            TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }
             _transient_prompt_status=''${STARSHIP_CMD_STATUS:-0}
           }
           _transient-prompt-apply() {
@@ -271,13 +250,13 @@ in
               local pointer=❯ pointer_color
               if [[ $KEYMAP == vicmd ]]; then
                 pointer=❮
-                pointer_color="${theme.roles.state.success.hex}"
+                pointer_color="${roles.state.success.hex}"
               elif (( _transient_prompt_status == 0 )); then
-                pointer_color="${theme.roles.state.success.hex}"
+                pointer_color="${roles.state.success.hex}"
               else
-                pointer_color="${theme.roles.state.danger.hex}"
+                pointer_color="${roles.state.danger.hex}"
               fi
-              local PROMPT="%F{${theme.roles.text.muted.hex}}%D{%H:%M}%f %B%F{''${pointer_color}}''${pointer}%f%b "
+              local PROMPT="%F{${roles.text.muted.hex}}%D{%H:%M}%f %B%F{''${pointer_color}}''${pointer}%f%b "
               zle .reset-prompt
             fi
           }
@@ -292,15 +271,12 @@ in
         typeset -U precmd_functions preexec_functions
         typeset -gi _terminal_command=0
         _terminal-encode() {
-          local LC_ALL=C char
-          if [[ $1 != *[^[:alnum:]/._~-]* ]]; then
-            REPLY=$1
-            return
-          fi
-          REPLY=
-          for char in ''${(s::)1}; do
-            [[ $char == [[:alnum:]/._~-] ]] && REPLY+=$char || REPLY+=%''${(l:2::0:)$(( [##16] #char ))}
-          done
+          local LC_ALL=C
+          [[ $1 != *[^[:alnum:]/._~-]* ]] && { REPLY=$1; return }
+          emulate -L zsh
+          setopt extended_glob
+          local MATCH MBEGIN MEND
+          REPLY=''${1//(#m)[^[:alnum:]\/._~-]/%''${(l:2::0:)$(( [##16] #MATCH ))}}
         }
         _terminal-marks-precmd() {
           local code=$?
@@ -323,11 +299,13 @@ in
       (lib.mkOrder zshOrder.sessionCacheRefresh ''
         # --- [SESSION_CACHE_REFRESH]
         zmodload -F zsh/stat b:zstat
-        typeset -ga _session_cache_stat
         typeset -g _session_cache_stamp=
-        if zstat -A _session_cache_stat -- ${lib.escapeShellArg secrets.sessionCache} 2>/dev/null; then
-          _session_cache_stamp="''${_session_cache_stat[10]}:''${_session_cache_stat[2]}"
-        fi
+        () {
+          local -a st
+          if zstat -A st -- ${lib.escapeShellArg secrets.sessionCache} 2>/dev/null; then
+            _session_cache_stamp="''${st[10]}:''${st[2]}"
+          fi
+        }
         _session-cache-refresh() {
           local -a st
           if zstat -A st -- ${lib.escapeShellArg secrets.sessionCache} 2>/dev/null && [[ "''${st[10]}:''${st[2]}" != $_session_cache_stamp ]]; then
@@ -335,7 +313,6 @@ in
             source ${lib.escapeShellArg secrets.sessionCache}
           fi
         }
-        autoload -Uz add-zsh-hook
         add-zsh-hook precmd _session-cache-refresh
       '')
     ];

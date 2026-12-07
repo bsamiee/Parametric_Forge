@@ -105,11 +105,16 @@ let
     ];
     text = ''
       harness=''${1:?usage: zellij-agent-resume claude|codex|agy}
+      case $harness in
+        claude | codex | agy) ;;
+        *) printf 'usage: zellij-agent-resume claude|codex|agy\n' >&2; exit 2 ;;
+      esac
       [[ $harness == agy ]] && printf '{}\n'
       [[ -n ''${ZELLIJ_PANE_ID-} && -z ''${CLAUDE_JOB_DIR-} ]] || exit 0
-      mapfile -t meta < <(jq -r '.hook_event_name // .hookEventName, .session_id // .conversationId, .cwd, .invocationNum // 0')
+      jq_out=''${ jq -r '(.hook_event_name // .hookEventName // ""), (.session_id // .conversationId // ""), (.cwd // ""), (.invocationNum // 0)'; } || exit 0
+      mapfile -t meta <<<"$jq_out"
       event=''${meta[0]-} id=''${meta[1]-} cwd=''${meta[2]-}
-      ((''${meta[3]:-0} == 0)) || exit 0
+      ((''${meta[3]:-0} == 0)) && [[ -n $id && ($event == SessionEnd || -n $cwd) ]] || exit 0
       read -ra proc < <(/bin/ps -o pgid=,tpgid=,args= -p "$PPID") || exit 0
       [[ ''${proc[0]-} == "''${proc[1]-}" ]] || exit 0
       for word in "''${proc[@]:3}"; do
@@ -122,7 +127,7 @@ let
         [codex]="codex resume --no-daemon $id"
         [agy]="agy --remote-control --conversation=$id"
       )
-      resume=''${resumes[$harness]:?usage: zellij-agent-resume claude|codex|agy}
+      resume=''${resumes[$harness]}
       declare_pane() {
         case $event in
           SessionEnd)

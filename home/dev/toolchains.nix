@@ -40,10 +40,8 @@ in
   ];
 
   # --- [ANTIGRAVITY_REMOTE_CONTROL]
-  programs.zsh.initContent = ''
-    agy() {
-      (($#)) || set -- --remote-control
-      command agy "$@"
-    }
+  programs.zsh.siteFunctions.agy = ''
+    (( $# )) || set -- --remote-control
+    command agy "$@"
   '';
 }

@@ -48,7 +48,7 @@ let
     ":completion:*" = {
       matcher-list = "'m:{[:lower:][:upper:]}={[:upper:][:lower:]}'";
       use-cache = "true";
-      cache-path = "\"$XDG_CACHE_HOME/zsh/zcompcache\"";
+      cache-path = lib.escapeShellArg "${cacheDir}/zcompcache";
       menu = "no";
       group-name = "''";
       accept-exact-dirs = "true";
@@ -68,7 +68,7 @@ let
       "'[[ -d $realpath ]] && eza -la --color=always --icons=always $realpath || bat --color=always --style=numbers --line-range=:200 $realpath 2>/dev/null'";
     ":fzf-tab:complete:kill:*".fzf-preview = "'ps -p $word -o pid,ppid,stat,command 2>/dev/null'";
     ":fzf-tab:complete:(-parameter-|-brace-parameter-|export|unset|expand):*".fzf-preview =
-      "'echo \${(P)word}'";
+      "'print -r -- \${(P)word}'";
   };
 
   zstyleLines =
@@ -82,13 +82,15 @@ in
 {
   programs.zsh = {
     completionInit = ''
-      autoload -U compinit
+      autoload -Uz compinit
+      [[ -d ${lib.escapeShellArg cacheDir} ]] || mkdir -p -- ${lib.escapeShellArg cacheDir}
       compinit -C -d "$ZSH_COMPDUMP"
       if [[ ! -f $ZSH_COMPDUMP.zwc || $ZSH_COMPDUMP -nt $ZSH_COMPDUMP.zwc ]]; then
         {
           setopt extended_glob
-          zcompile "$ZSH_COMPDUMP"
-          rm -f -- ${cacheDir}/zcompdump-*~$ZSH_COMPDUMP*(N)
+          zcompile -- "$ZSH_COMPDUMP"
+          old=(${lib.escapeShellArg cacheDir}/zcompdump-*~"$ZSH_COMPDUMP"*(N))
+          (( $#old )) && rm -f -- $old
         } &!
       fi
     '';
@@ -97,7 +99,7 @@ in
       (lib.mkOrder zshOrder.fpathPreinit ''
         # --- [FPATH_PREINIT]
         typeset -g ZSH_COMPDUMP="${cacheDir}/zcompdump-''${ZSH_VERSION}-${fingerprint}"
-        fpath=(${lib.concatMapStringsSep " " (d: "\"${d}\"") siteFunctions} $fpath)
+        fpath=(${lib.escapeShellArgs siteFunctions} $fpath)
       '')
 
       (lib.mkOrder zshOrder.zstyle ''

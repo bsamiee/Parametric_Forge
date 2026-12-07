@@ -23,13 +23,16 @@ let
     rasad = "${apps.rasad.path}/Contents/Helpers/server";
     rhino-mcp-router = "${config.home.homeDirectory}/Library/Application Support/McNeel/Rhinoceros/ai/bin/rhino-mcp-router";
   };
-  bundledCli = pkgs.runCommandLocal "bundled-cli" { } (
-    "mkdir -p \"$out/bin\"\n"
-    + lib.concatMapAttrsStringSep "\n" (name: path: ''
-      printf '#!/bin/sh\nexec %s "$@"\n' ${lib.escapeShellArg (lib.escapeShellArg path)} > "$out/bin/${name}"
-      chmod +x "$out/bin/${name}"
-    '') bundledCliBins
-  );
+  bundledCli =
+    pkgs.runCommandLocal "bundled-cli" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
+      ''
+        mkdir -p "$out/bin"
+        # Wrapped CLIs live inside out-of-store macOS app bundles.
+        assertExecutable() { :; }
+        ${lib.concatMapAttrsStringSep "\n" (
+          name: path: ''makeBinaryWrapper ${lib.escapeShellArg path} "$out/bin/${name}"''
+        ) bundledCliBins}
+      '';
   rows = lib.attrValues apps;
   copiedApps = rows |> lib.filter (r: lib.hasPrefix "${copyRoot}/" (toString r.path));
   roster =
@@ -454,7 +457,7 @@ in
       activation.setDefaultApplications = lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ] ''
         stampFile=${lib.escapeShellArg stampFile}
         ${computeStamp}
-        [[ -f $stampFile && $(<"$stampFile") == "$stamp" ]] || run ${command}/bin/default-applications --force
+        [[ -f $stampFile && $(<"$stampFile") == "$stamp" ]] || run ${lib.getExe command} --force
       '';
     };
   };

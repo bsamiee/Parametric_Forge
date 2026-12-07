@@ -34,7 +34,7 @@ let
       }}"
     ];
   };
-  tools = lib.mapAttrs (package: row: {
+  tools = lib.mapAttrsToList (package: row: {
     inherit (row) commands;
     label = "${package}@${row.version}";
     prefix = "${generation}/${builtins.replaceStrings [ "/" ] [ "+" ] package}@${row.version}";
@@ -48,7 +48,6 @@ let
         mkdir -p "$out/bin"
         ${
           tools
-          |> lib.attrValues
           |> lib.concatMap (
             tool:
             map (
@@ -69,7 +68,6 @@ let
       '';
   toolsTable =
     tools
-    |> lib.attrValues
     |> map (
       tool:
       lib.concatStringsSep "|" [
@@ -100,23 +98,26 @@ in
           for c in "''${cs[@]}"; do [[ -x "$prefix/node_modules/.bin/$c" ]] || return 1; done
         }
         install_tool() {
-          local label=$1 prefix=$2 tarball=$3 cmds=$4
-          if ! {
-            run rm -rf "$prefix" \
-              && run mkdir -p "$prefix" \
-              && run pnpm add --dir "$prefix" \
-                --ignore-workspace \
-                --config.prefer-symlinked-executables=true \
-                --config.manage-package-manager-versions=false \
-                --config.dangerously-allow-all-builds=true \
-                --config.store-dir=${lib.escapeShellArg pnpmStore} \
-                --reporter=silent \
-                "$tarball" \
-              && { [[ -v DRY_RUN ]] || cmds_ok "$prefix" "$cmds"; }
+          local label=$1 prefix=$2 tarball=$3 cmds=$4 error cause
+          if ! error=''${
+            {
+              run rm -rf "$prefix" \
+                && run mkdir -p "$prefix" \
+                && run pnpm add --dir "$prefix" \
+                  --ignore-workspace \
+                  --config.prefer-symlinked-executables=true \
+                  --config.manage-package-manager-versions=false \
+                  --config.dangerously-allow-all-builds=true \
+                  --config.store-dir=${lib.escapeShellArg pnpmStore} \
+                  --reporter=silent \
+                  "$tarball"
+            } 2>&1
           }; then
-            echo "npm-tools failed: $label | pnpm add" >&2
+            cause="''${error##*$'\n'}"
+            echo "npm-tools failed: $label | ''${cause#"''${cause%%[! ]*}"}" >&2
             return 1
           fi
+          [[ -v DRY_RUN ]] || cmds_ok "$prefix" "$cmds" || { echo "npm-tools failed: $label | entrypoint missing" >&2; return 1; }
         }
         running=0 failed=0
         while IFS='|' read -r label prefix tarball cmds; do
@@ -136,14 +137,11 @@ in
     npmToolsPrune = lib.hm.dag.entryAfter [ "linkGeneration" "npmTools" ] ''
       (
         shopt -s nullglob
-        declare -A keep=(${
-          tools
-          |> lib.attrValues
-          |> map (tool: "[${lib.escapeShellArg tool.prefix}]=1")
-          |> lib.concatStringsSep " "
+        declare -A keep=([${lib.escapeShellArg generation}]=1 ${
+          tools |> map (tool: "[${lib.escapeShellArg tool.prefix}]=1") |> lib.concatStringsSep " "
         })
         for dir in ${lib.escapeShellArg root}/* ${lib.escapeShellArg generation}/*; do
-          [[ $dir == ${lib.escapeShellArg generation} || -n ''${keep[$dir]-} ]] || run rm -rf "$dir" || echo "npm-tools failed: $dir | remove" >&2
+          [[ -n ''${keep[$dir]-} ]] || run rm -rf "$dir" || echo "npm-tools failed: $dir | remove" >&2
         done
       )
     '';

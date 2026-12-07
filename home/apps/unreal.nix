@@ -7,9 +7,9 @@
 }:
 let
   launcherSettings = "${config.home.homeDirectory}/Library/Application Support/Epic/EpicGamesLauncher/Saved/Config/MacEditor/GameUserSettings.ini";
-  autoUpdate = "^(ue:[^:]+:UE_[0-9]+\\.[0-9]+_AutoUpdate)=False$";
+  autoUpdateKey = "ue:[^:]+:UE_[0-9]+\\.[0-9]+_AutoUpdate";
   engines = "${config.home.homeDirectory}/Library/Application Support/Epic/UnrealEngineLauncher/LauncherInstalled.dat";
-  newestEngine = ''[.InstallationList[] | select(.AppName | test("^UE_[0-9]+[.][0-9]+$"))] | max_by(.AppName[3:] | split(".") | map(tonumber)) // error("${engines} lists no UE_<major>.<minor> engine") | .InstallLocation'';
+  newestEngine = ''[.InstallationList[] | select(.AppName | test("^UE_[0-9]+[.][0-9]+$"))] | max_by(.AppName[3:] | split(".") | map(tonumber)) // error("\($e) lists no UE_<major>.<minor> engine") | .InstallLocation'';
   pin = manifest.extensions.unreal-modules.rows.debugpy;
   debugpy = pkgs.runCommand "unreal-debugpy-${pin.version}" { nativeBuildInputs = [ pkgs.unzip ]; } ''
     unzip -q ${pkgs.fetchurl { inherit (pin) url hash; }} 'debugpy/*' -d "$out"
@@ -66,16 +66,13 @@ let
           // error("\($cmd): \($p) names engine \($a), which \($e) lists no install of")
         ' "$project" ${lib.escapeShellArg engines}; }
       else
-        engine=''${ jq -r ${lib.escapeShellArg newestEngine} ${lib.escapeShellArg engines}; }
+        engine=''${ jq -r --arg e ${lib.escapeShellArg engines} ${lib.escapeShellArg newestEngine} ${lib.escapeShellArg engines}; }
       fi
       exec "$engine/Engine/$rel" "$@"
     '';
   };
-  engineCli = pkgs.runCommandLocal "unreal-engine-cli-bins" { } (
-    "mkdir -p \"$out/bin\"\n"
-    + lib.concatMapAttrsStringSep "\n" (
-      name: _: ''ln -s ${lib.escapeShellArg (lib.getExe engineDispatcher)} "$out/bin/${name}"''
-    ) engineBins
+  engineCli = pkgs.linkFarm "unreal-engine-cli-bins" (
+    lib.mapAttrs' (name: _: lib.nameValuePair "bin/${name}" (lib.getExe engineDispatcher)) engineBins
   );
 in
 {
@@ -127,12 +124,10 @@ in
     };
     activation.setUnrealEngineAutoUpdate = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       launcher=${lib.escapeShellArg launcherSettings}
-      _nl=$'\n'
-      _cr=$'\r'
-      _re="''${_nl}"'(ue:[^:]+:UE_[0-9]+\.[0-9]+_AutoUpdate)=False'"''${_cr}?''${_nl}"
-      if [[ -f $launcher && "$_nl$(<"$launcher")$_nl" =~ $_re ]] && ! /usr/bin/pgrep -qf 'Epic Games Launcher\.app/Contents/MacOS/'; then
+      _re=$'\n'"(${autoUpdateKey})=False"$'\r?\n'
+      if [[ -f $launcher && $'\n'"$(<"$launcher")"$'\n' =~ $_re ]] && ! /usr/bin/pgrep -qf 'Epic Games Launcher\.app/Contents/MacOS/'; then
         # shellcheck disable=SC2016
-        run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?m)${autoUpdate}"} '$1=True' "$launcher"
+        run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?Rm)^(${autoUpdateKey})=False$"} '$1=True' "$launcher"
       fi
     '';
   };

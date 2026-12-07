@@ -26,22 +26,23 @@ let
       cd "$out"
       ffmpeg -nostdin -v error -i "$video" -an -vf "fps=1,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=scores.txt" \
         -fps_mode passthrough -start_number 0 -q:v 2 all/%05d.jpg
-      mapfile -t seconds < <(
+      raw_seconds=''${
         awk -v T="$threshold" -v G="$gap" -v F="$floor" -F= '
           /^frame:/ { n++ }
           /scene_score/ { score[n - 1] = $2 }
           END { last = -1e9; for (i = 0; i < n; i++) if ((score[i + 1] > T && i - last >= G) || i - last >= F || i == n - 1) { print i; last = i } }
         ' scores.txt
-      )
+      }
+      [[ -n $raw_seconds ]] || { echo "video-sheets: no frames extracted from $video" >&2; exit 1; }
+      mapfile -t seconds <<<"$raw_seconds"
       for second in "''${seconds[@]}"; do
         printf -v name '%02d_%02d_%02d' $((second / 3600)) $((second % 3600 / 60)) $((second % 60))
         printf -v frame '%05d' "$second"
-        cp "all/$frame.jpg" "keep/$name.jpg"
+        ln "all/$frame.jpg" "keep/$name.jpg"
       done
       magick montage -label '%t' -pointsize 22 keep/*.jpg -tile 2x2 -geometry 960x+4+4 sheets/sheet_%03d.jpg
-      keep=(keep/*.jpg)
       sheets=(sheets/*.jpg)
-      printf '%d frames kept, %d sheets\n' "''${#keep[@]}" "''${#sheets[@]}"
+      printf '%d frames kept, %d sheets\n' "''${#seconds[@]}" "''${#sheets[@]}"
     '';
   };
 in

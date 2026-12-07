@@ -235,13 +235,20 @@ let
         fi
       fi
     '';
-  parallelsHash = builtins.hashString "sha256" (
-    builtins.toJSON {
-      vmHome = "${home}/Parallels";
-      verboseLog = "on";
-      cep = "off";
-    }
-  );
+  parallelsConfig = {
+    vmHome = "${home}/Parallels";
+    verboseLog = "on";
+    cep = "off";
+  };
+  parallelsHash = builtins.hashString "sha256" (builtins.toJSON parallelsConfig);
+  acrobatJsKeys = [
+    "EnableDebugger"
+    "ConsoleInput"
+    "EnableMenuItems"
+  ];
+  acrobatJsCheck = "[${
+    lib.concatMapStringsSep ", " (k: ".${k}") acrobatJsKeys
+  }] | all(. == [0, true])";
   jsonKeyCheck =
     file: keys:
     let
@@ -283,7 +290,6 @@ let
             _needle=${lib.escapeShellArg from}
             if [[ $_content == *"$_needle"* ]]; then
               run ${sd} -F ${lib.escapeShellArg from} ${lib.escapeShellArg to} "$f"
-              _content=$(<"$f")
             fi
           ''
         )
@@ -537,7 +543,6 @@ in
                             if [[ $_content != *$'\n'"$_row"$'\n'* ]]; then
                               run ${sd} -A ${lib.escapeShellArg "(?m)^${lib.escapeRegex key}\\t[^\\n]*\\n?"} "" "$f"
                               [[ -v DRY_RUN ]] || printf '%s\n' "$_row" >>"$f"
-                              _content=$'\n'$(<"$f")$'\n'
                             fi
                           ''
                         )
@@ -592,15 +597,14 @@ in
                 (
                   acrobat=''${ mktemp; }
                   trap 'rm -f "$acrobat"' EXIT
-                  /usr/bin/defaults export ${applications.acrobat.id} "$acrobat"
-                  keys="EnableDebugger ConsoleInput EnableMenuItems"
+                  /usr/bin/defaults export ${lib.escapeShellArg applications.acrobat.id} "$acrobat"
                   if /usr/bin/plutil -type DC "$acrobat" >/dev/null 2>&1 \
-                    && ! /usr/bin/plutil -extract DC.JSPrefs json -o - "$acrobat" 2>/dev/null | ${jq} -e --arg keys "$keys" '[.[$keys | splits(" ")]] | all(. == [0, true])' >/dev/null; then
+                    && ! /usr/bin/plutil -extract DC.JSPrefs json -o - "$acrobat" 2>/dev/null | ${jq} -e ${lib.escapeShellArg acrobatJsCheck} >/dev/null; then
                     /usr/bin/plutil -type DC.JSPrefs "$acrobat" >/dev/null 2>&1 || /usr/bin/plutil -insert DC.JSPrefs -dictionary "$acrobat"
-                    for key in $keys; do
+                    for key in ${lib.escapeShellArgs acrobatJsKeys}; do
                       /usr/bin/plutil -replace "DC.JSPrefs.$key" -json '[0,true]' "$acrobat"
                     done
-                    run /usr/bin/defaults import ${applications.acrobat.id} "$acrobat"
+                    run /usr/bin/defaults import ${lib.escapeShellArg applications.acrobat.id} "$acrobat"
                   fi
                 )
               fi
@@ -611,38 +615,38 @@ in
     '';
 
     setParallelsServer = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      prlsrvctl=${lib.escapeShellArg "${applications.parallels.path}/Contents/MacOS/prlsrvctl"}
-      if [[ -x $prlsrvctl ]] && /usr/bin/pgrep -qx prl_disp_service; then
-        parallels_sig() {
-          local cfgs=() f s
-          for f in /Library/Preferences/Parallels/{dispatcher,vmdirectorylist}.desktop.xml; do
-            [[ ! -f $f ]] || cfgs+=("$f")
-          done
-          printf '%s' ${lib.escapeShellArg parallelsHash}
-          if (( ''${#cfgs[@]} )); then
-            s=''${ /usr/bin/stat -f '%m:%i' "''${cfgs[@]}"; }
-            printf ':%s' "''${s//$'\n'/:}"
-          fi
-        }
-        ${withStamp {
-          name = "parallels-server";
-          sig = "parallels_sig";
-          body = ''
-            if server=''${ "$prlsrvctl" info --json 2>/dev/null; } && user=''${ "$prlsrvctl" user list --json 2>/dev/null; }; then
-              vmHome=${lib.escapeShellArg "${home}/Parallels"}
-              IFS=$'\t' read -r cur_home cur_verbose cur_cep < <(
-                ${jq} -rn --argjson u "$user" --argjson s "$server" \
-                  '[$u[0].DEF_VM_HOME // "", $s["Verbose log"] // "", $s["CEP mechanism"] // ""] | @tsv'
-              )
-              [[ $cur_home == "$vmHome" ]] || run "$prlsrvctl" user set --def-vm-home "$vmHome"
-              [[ $cur_verbose == on ]] || run "$prlsrvctl" set --verbose-log on
-              [[ $cur_cep == off ]] || run "$prlsrvctl" set --cep off
-            else
-              _stamp_write=0
+      (
+        prlsrvctl=${lib.escapeShellArg "${applications.parallels.path}/Contents/MacOS/prlsrvctl"}
+        if [[ -x $prlsrvctl ]] && /usr/bin/pgrep -qx prl_disp_service; then
+          parallels_sig() {
+            local cfgs=() f s
+            for f in /Library/Preferences/Parallels/{dispatcher,vmdirectorylist}.desktop.xml; do
+              [[ ! -f $f ]] || cfgs+=("$f")
+            done
+            printf '%s' ${lib.escapeShellArg parallelsHash}
+            if (( ''${#cfgs[@]} )); then
+              s=''${ /usr/bin/stat -f '%m:%i' "''${cfgs[@]}"; }
+              printf ':%s' "''${s//$'\n'/:}"
             fi
-          '';
-        }}
-      fi
+          }
+          ${withStamp {
+            name = "parallels-server";
+            sig = "parallels_sig";
+            body = ''
+              if server=''${ "$prlsrvctl" info --json 2>/dev/null; } && user=''${ "$prlsrvctl" user list --json 2>/dev/null; }; then
+                vmHome=${lib.escapeShellArg parallelsConfig.vmHome}
+                cur_raw=''${ ${jq} -rn --argjson u "$user" --argjson s "$server" '$u[0].DEF_VM_HOME // "", $s["Verbose log"] // "", $s["CEP mechanism"] // ""'; }
+                mapfile -t cur <<<"$cur_raw"
+                [[ ''${cur[0]:-} == "$vmHome" ]] || run "$prlsrvctl" user set --def-vm-home "$vmHome"
+                [[ ''${cur[1]:-} == ${lib.escapeShellArg parallelsConfig.verboseLog} ]] || run "$prlsrvctl" set --verbose-log ${lib.escapeShellArg parallelsConfig.verboseLog}
+                [[ ''${cur[2]:-} == ${lib.escapeShellArg parallelsConfig.cep} ]] || run "$prlsrvctl" set --cep ${lib.escapeShellArg parallelsConfig.cep}
+              else
+                _stamp_write=0
+              fi
+            '';
+          }}
+        fi
+      )
     '';
   };
   targets.darwin.defaults = {

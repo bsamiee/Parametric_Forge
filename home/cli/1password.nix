@@ -83,7 +83,6 @@ let
     [ "''${${stampName}:-}" = "@stamp@" ] || unset @unset_names@
     export ${stampName}="@stamp@"
   '';
-  cacheHeader = pkgs.writeText "session-cache-header.sh" cacheHeaderText;
   cacheRows = pkgs.writeShellApplication {
     name = "session-cache-rows";
     text = ''
@@ -134,14 +133,8 @@ let
       while (($#)); do
         case "$1" in
           --reauth) reauth=1 ;;
-          -h | --help)
-            printf 'usage: secrets-refresh [--reauth]\n'
-            exit 0
-            ;;
-          *)
-            printf 'usage: secrets-refresh [--reauth]\n' >&2
-            exit 2
-            ;;
+          -h | --help) printf 'usage: secrets-refresh [--reauth]\n'; exit 0 ;;
+          *) printf 'usage: secrets-refresh [--reauth]\n' >&2; exit 2 ;;
         esac
         shift
       done
@@ -153,143 +146,95 @@ let
       tokens_file=${lib.escapeShellArg nixTokensConf}
       account_file=${lib.escapeShellArg opServiceAccount.file}
       darwin_tmp=''${ /usr/bin/getconf DARWIN_USER_TEMP_DIR; }
+      install -d -m 0700 "''${cache_file%/*}" "''${netrc_file%/*}" "''${tokens_file%/*}" "''${account_file%/*}"
 
-      install -d -m 0700 \
-        "''${cache_file%/*}" \
-        "''${netrc_file%/*}" \
-        "''${tokens_file%/*}" \
-        "''${account_file%/*}"
+      tmp_files=()
+      trap 'rm -f -- "''${tmp_files[@]}"' EXIT
+      mk_tmp() {
+        REPLY=''${ mktemp "$1.XXXXXX"; } || return 1
+        tmp_files+=("$REPLY")
+      }
+      commit_if_changed() {
+        ! /usr/bin/cmp -s "$1" "$2" 2>/dev/null || return 1
+        chmod 600 "$1" && mv -f "$1" "$2"
+      }
+      write_if_changed() {
+        [[ -f $1 && $(<"$1") == "$2" ]] && return 1
+        mk_tmp "$1" && printf '%s\n' "$2" >"$REPLY" && chmod 600 "$REPLY" && mv -f "$REPLY" "$1"
+      }
 
-      tmp_file=''${ mktemp "$cache_file.XXXXXX"; }
-      netrc_tmp=''${ mktemp "$netrc_file.XXXXXX"; }
-      tokens_tmp=''${ mktemp "$tokens_file.XXXXXX"; }
-      seen_tmp=""
-      manifest_tmp=""
-      account_tmp=""
-      err_file=""
-      trap 'rm -f "$tmp_file" "$netrc_tmp" "$tokens_tmp" "$seen_tmp" "$manifest_tmp" "$account_tmp" "$err_file"' EXIT
+      mk_tmp "$netrc_file"; netrc_tmp=$REPLY
+      mk_tmp "$tokens_file"; tokens_tmp=$REPLY
 
       bootstrap_account() {
-        account_tmp=''${ mktemp "$account_file.XXXXXX"; }
-        /usr/bin/env -i \
-          HOME="$HOME" \
-          XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} \
-          TMPDIR="$darwin_tmp" \
-          ${opBin} read --force --out-file "$account_tmp" ${lib.escapeShellArg opServiceAccount.reference} >/dev/null
-        [[ -s $account_tmp ]] || return 1
-        chmod 600 "$account_tmp"
-        mv -f "$account_tmp" "$account_file"
-        account_tmp=""
+        local account_tmp
+        mk_tmp "$account_file" || return 1
+        account_tmp=$REPLY
+        /usr/bin/env -i HOME="$HOME" XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} TMPDIR="$darwin_tmp" \
+          ${opBin} read --force --out-file "$account_tmp" ${lib.escapeShellArg opServiceAccount.reference} >/dev/null \
+          && [[ -s $account_tmp ]] && chmod 600 "$account_tmp" && mv -f "$account_tmp" "$account_file"
       }
 
       body=""
       run_op_batch() {
-        local attempt=1 delay rc err
-        err_file=''${ mktemp "$cache_file.err.XXXXXX"; }
+        local attempt=1 delay rc err err_file
+        mk_tmp "$cache_file.err" || return 1
+        err_file=$REPLY
         for delay in 0 3 9; do
           ((delay == 0)) || sleep "$delay"
           : >"$netrc_tmp"
           : >"$tokens_tmp"
           rc=0
-          body=''${ /usr/bin/env -i \
-            HOME="$HOME" \
-            TMPDIR="$darwin_tmp" \
-            NETRC_TMP="$netrc_tmp" \
-            TOKENS_TMP="$tokens_tmp" \
+          body=''${ /usr/bin/env -i HOME="$HOME" TMPDIR="$darwin_tmp" NETRC_TMP="$netrc_tmp" TOKENS_TMP="$tokens_tmp" \
             OP_SERVICE_ACCOUNT_TOKEN="$(<"$account_file")" \
             ${opBin} run --no-masking --env-file ${tokenEnv} -- ${lib.getExe cacheRows} 2>"$err_file"; } || rc=$?
           if ((rc == 0)) && [[ -n $body && -s $netrc_tmp && -s $tokens_tmp ]]; then
-            rm -f "$err_file"
-            err_file=""
+            rm -f -- "$err_file"
             return 0
           fi
           err=$(<"$err_file")
           [[ -z $err ]] || printf '%s\n' "$err" >&2
-          shopt -s nocasematch
-          if [[ $err =~ (401|unauthorized|invalid[[:space:]]+.*token|rate[[:space:]_-]*limit|429|too[[:space:]]+many[[:space:]]+requests) ]]; then
-            shopt -u nocasematch
-            return 1
-          fi
-          shopt -u nocasematch
-          if ((attempt < 3)); then
-            printf 'secrets-refresh: op run attempt %d/3 failed; retrying...\n' "$attempt" >&2
-          fi
+          [[ ''${err,,} =~ (401|unauthorized|invalid[[:space:]]+.*token|rate[[:space:]_-]*limit|429|too[[:space:]]+many[[:space:]]+requests) ]] && return 1
+          ((attempt == 3)) || printf 'secrets-refresh: op run attempt %d/3 failed; retrying...\n' "$attempt" >&2
           ((attempt += 1))
         done
         return 1
       }
 
       if ((reauth)) || [[ ! -s $account_file ]]; then
-        if ! bootstrap_account; then
-          echo "WARNING: interactive op read failed; $cache_file keeps its previous tokens." >&2
-          exit 1
-        fi
+        bootstrap_account || { echo "WARNING: interactive op read failed; $cache_file keeps its previous tokens." >&2; exit 1; }
       fi
+      run_op_batch || { echo "WARNING: op run failed; $cache_file keeps its previous tokens. After rotating the service-account token, run secrets-refresh --reauth." >&2; exit 1; }
 
-      if run_op_batch; then
-        declare -A seen_map=()
-        for name in ${lib.escapeShellArgs tokenNames}; do
-          seen_map["$name"]=1
-        done
-        if [[ -f $seen_file ]]; then
-          while IFS= read -r name; do
-            if [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-              seen_map["$name"]=1
-            fi
-          done <"$seen_file"
-        fi
-        if [[ -f $cache_file ]]; then
-          while IFS= read -r line; do
-            if [[ $line =~ (^|[[:space:]])export[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)= ]]; then
-              name="''${BASH_REMATCH[2]}"
-              [[ $name == ${lib.escapeShellArg stampName} ]] || seen_map["$name"]=1
-            fi
-          done <"$cache_file"
-        fi
-        mapfile -t unset_list < <(printf '%s\n' "''${!seen_map[@]}" | LC_ALL=C sort)
-        unset_line="''${unset_list[*]}"
-
-        seen_tmp=''${ mktemp "$seen_file.XXXXXX"; }
-        printf '%s\n' "''${unset_list[@]}" >"$seen_tmp"
-        chmod 600 "$seen_tmp"
-
-        header=$(<${cacheHeader})
-        header="''${header//@unset_names@/$unset_line}"
-        raw="$header"$'\n'"$body"$'\n'
-        stamp=''${ sha256sum <<<"$raw"; }
-        printf '%s' "''${raw//@stamp@/''${stamp:0:16}}" >"$tmp_file"
-        chmod 600 "$tmp_file"
-        chmod 600 "$netrc_tmp" "$tokens_tmp"
-
-        cache_changed=0
-        if ! /usr/bin/cmp -s "$tmp_file" "$cache_file" 2>/dev/null; then
-          mv -f "$tmp_file" "$cache_file"
-          tmp_file=""
-          cache_changed=1
-        fi
-        if ! /usr/bin/cmp -s "$netrc_tmp" "$netrc_file" 2>/dev/null; then
-          mv -f "$netrc_tmp" "$netrc_file"
-          netrc_tmp=""
-        fi
-        if ! /usr/bin/cmp -s "$tokens_tmp" "$tokens_file" 2>/dev/null; then
-          mv -f "$tokens_tmp" "$tokens_file"
-          tokens_tmp=""
-        fi
-        if ! /usr/bin/cmp -s "$seen_tmp" "$seen_file" 2>/dev/null; then
-          mv -f "$seen_tmp" "$seen_file"
-          seen_tmp=""
-        fi
-        manifest_tmp=''${ mktemp "$manifest_file.XXXXXX"; }
-        printf '%s\n' ${lib.escapeShellArg manifestHash} >"$manifest_tmp"
-        chmod 600 "$manifest_tmp"
-        if ! /usr/bin/cmp -s "$manifest_tmp" "$manifest_file" 2>/dev/null; then
-          mv -f "$manifest_tmp" "$manifest_file"
-          manifest_tmp=""
-        fi
-      else
-        echo "WARNING: op run failed; $cache_file keeps its previous tokens. After rotating the service-account token, run secrets-refresh --reauth." >&2
-        exit 1
+      declare -A seen_map=(${lib.concatMapStringsSep " " (n: "[${lib.escapeShellArg n}]=1") tokenNames})
+      if [[ -f $seen_file ]]; then
+        while IFS= read -r name; do
+          if [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then seen_map["$name"]=1; fi
+        done <"$seen_file"
       fi
+      if [[ -f $cache_file ]]; then
+        while IFS= read -r line; do
+          if [[ $line =~ (^|[[:space:]])export[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+            [[ ''${BASH_REMATCH[2]} == ${lib.escapeShellArg stampName} ]] || seen_map["''${BASH_REMATCH[2]}"]=1
+          fi
+        done <"$cache_file"
+      fi
+      sorted=''${ printf '%s\n' "''${!seen_map[@]}" | LC_ALL=C sort; }
+      mapfile -t unset_list <<<"$sorted"
+      printf -v seen_body '%s\n' "''${unset_list[@]}"
+
+      # shellcheck disable=SC2016
+      header=${lib.escapeShellArg (lib.removeSuffix "\n" cacheHeaderText)}
+      raw="''${header//@unset_names@/''${unset_list[*]}}"$'\n'"$body"$'\n'
+      stamp=''${ sha256sum <<<"$raw"; }
+      rendered="''${raw//@stamp@/''${stamp:0:16}}"
+
+      cache_changed=0
+      if write_if_changed "$cache_file" "''${rendered%$'\n'}"; then cache_changed=1; fi
+      commit_if_changed "$netrc_tmp" "$netrc_file" || true
+      commit_if_changed "$tokens_tmp" "$tokens_file" || true
+      write_if_changed "$seen_file" "''${seen_body%$'\n'}" || true
+      write_if_changed "$manifest_file" ${lib.escapeShellArg manifestHash} || true
 
       if ((cache_changed)); then
         replay_label=${lib.escapeShellArg config.launchd.agents.gui-env.config.Label}
@@ -300,11 +245,6 @@ let
       fi
     '';
   };
-  secretFilesTable =
-    fileRows
-    |> lib.mapAttrsToList (file: item: "${file}|${item}")
-    |> lib.concatLines
-    |> pkgs.writeText "op-secret-files.table";
 in
 {
   options.local.secrets = lib.mkOption {
@@ -339,10 +279,8 @@ in
           manifest_file=${lib.escapeShellArg opManifest}
           netrc_file=${lib.escapeShellArg nixNetrc}
           tokens_file=${lib.escapeShellArg nixTokensConf}
-          current_hash=""
-          [[ -f $manifest_file ]] && IFS= read -r current_hash <"$manifest_file" || true
 
-          if [[ -s $cache_file && -s $netrc_file && -s $tokens_file && $current_hash == ${lib.escapeShellArg manifestHash} ]]; then
+          if [[ -s $cache_file && -s $netrc_file && -s $tokens_file && -f $manifest_file && $(<"$manifest_file") == ${lib.escapeShellArg manifestHash} ]]; then
             verboseEcho "1Password token cache matches manifest; skipping op run"
           elif [[ -v DRY_RUN ]]; then
             echo "secrets-refresh > $cache_file"
@@ -354,35 +292,47 @@ in
 
         # --- [SECRET_FILES]
         restoreSecretFiles = lib.hm.dag.entryAfter [ "injectSecretsFromVault" ] ''
-          account_file=${lib.escapeShellArg opServiceAccount.file}
-          darwin_tmp=''${ /usr/bin/getconf DARWIN_USER_TEMP_DIR; }
-          while IFS='|' read -r file item; do
-            [[ ! -s $file ]] || continue
+          declare -A _secret_files=(${
+            fileRows
+            |> lib.mapAttrsToList (file: item: "[${lib.escapeShellArg file}]=${lib.escapeShellArg item}")
+            |> lib.concatStringsSep " "
+          })
+          _missing=()
+          for _f in "''${!_secret_files[@]}"; do
+            [[ -s $_f ]] || _missing+=("$_f")
+          done
+          if (( ''${#_missing[@]} )); then
+            account_file=${lib.escapeShellArg opServiceAccount.file}
             if [[ -v DRY_RUN ]]; then
-              echo "op read op://Tokens/$item/token > $file"
-            elif [[ ! -s $account_file ]]; then
-              echo "WARNING: $file is absent and $account_file is missing; run secrets-refresh first" >&2
-            else
+              for _f in "''${_missing[@]}"; do
+                echo "op read op://Tokens/''${_secret_files[$_f]}/token > $_f"
+              done
+            elif [[ -s $account_file ]]; then
               (
                 umask 077
-                /usr/bin/install -d -m 0700 "''${file%/*}"
-                tmp=''${ mktemp "$file.XXXXXX"; }
-                trap 'rm -f "$tmp"' EXIT
-                if /usr/bin/env -i \
-                  HOME="$HOME" \
-                  TMPDIR="$darwin_tmp" \
-                  OP_SERVICE_ACCOUNT_TOKEN="$(<"$account_file")" \
-                  ${opBin} read --force --out-file "$tmp" "op://Tokens/$item/token" >/dev/null \
-                  && [[ -s $tmp ]]; then
-                  chmod 600 "$tmp"
-                  mv -f "$tmp" "$file"
-                  verboseEcho "Restored $file"
-                else
-                  echo "WARNING: $file is absent and item $item did not restore it" >&2
-                fi
+                darwin_tmp=''${ /usr/bin/getconf DARWIN_USER_TEMP_DIR; }
+                sa_token=$(<"$account_file")
+                _tmps=()
+                trap 'rm -f -- "''${_tmps[@]}"' EXIT
+                for _f in "''${_missing[@]}"; do
+                  _item=''${_secret_files[$_f]}
+                  /usr/bin/install -d -m 0700 "''${_f%/*}"
+                  _tmp=''${ mktemp "$_f.XXXXXX"; }
+                  _tmps+=("$_tmp")
+                  if /usr/bin/env -i HOME="$HOME" TMPDIR="$darwin_tmp" OP_SERVICE_ACCOUNT_TOKEN="$sa_token" \
+                    ${opBin} read --force --out-file "$_tmp" "op://Tokens/$_item/token" >/dev/null \
+                    && [[ -s $_tmp ]]; then
+                    chmod 600 "$_tmp" && mv -f "$_tmp" "$_f"
+                    verboseEcho "Restored $_f"
+                  else
+                    echo "WARNING: $_f is absent and item $_item did not restore it" >&2
+                  fi
+                done
               )
+            else
+              echo "WARNING: ''${#_missing[@]} secret file(s) absent and $account_file is missing; run secrets-refresh first" >&2
             fi
-          done <${secretFilesTable}
+          fi
         '';
       };
     };

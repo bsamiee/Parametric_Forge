@@ -16,7 +16,7 @@ let
       local -a _nix_store_path=()
       local _p _mise_env
       for _p in $path; do
-        [[ $_p == /nix/store/*/bin || $_p == /nix/store/*/sbin ]] && _nix_store_path+=("$_p") || break
+        [[ $_p == /nix/store/*/(bin|sbin) ]] && _nix_store_path+=("$_p") || break
       done
       if _mise_env=$(${mise} hook-env --shell-pid $$ -s zsh "$@"); then
         eval "$_mise_env" || print -u2 "mise: hook-env eval failed ($?)"
@@ -52,6 +52,11 @@ let
         REPLY=
       fi
     }
+    _mise_watch_refresh() {
+      local REPLY
+      _mise_watch_stamp
+      typeset -g __MISE_WATCH_STAMP=$REPLY __MISE_WATCH_ENV=''${MISE_ENV-}
+    }
     _mise_hook_precmd() {
       if [[ ''${__MISE_ZSH_CHPWD_RAN:-0} == 1 ]]; then
         __MISE_ZSH_CHPWD_RAN=0
@@ -68,10 +73,7 @@ let
     _mise_hook_chpwd() {
       __MISE_ZSH_CHPWD_RAN=1
       _mise_hook --reason chpwd
-      local REPLY
-      _mise_watch_stamp
-      __MISE_WATCH_STAMP=$REPLY
-      __MISE_WATCH_ENV=''${MISE_ENV-}
+      _mise_watch_refresh
     }
     add-zsh-hook precmd _mise_hook_precmd
     add-zsh-hook chpwd _mise_hook_chpwd
@@ -81,32 +83,35 @@ let
     else
       _mise_hook --force
     fi
-    _mise_watch_stamp
-    typeset -g __MISE_WATCH_STAMP=$REPLY __MISE_WATCH_ENV=''${MISE_ENV-}
-    unset REPLY
+    _mise_watch_refresh
   '';
   miseInit = zshInit "mise-init" { } ''
     HOME=$TMPDIR ${mise} activate zsh > raw.zsh
     awk '!/^export (__MISE_ORIG_PATH|PATH)=/' raw.zsh > $out/init.zsh
     ! grep -qF "$TMPDIR" $out/init.zsh
 
-    substituteInPlace $out/init.zsh --replace-fail \
-      '  command ${mise} "$command" "$@"' \
-      '  local _mise_rc
+    substituteInPlace $out/init.zsh \
+      --replace-fail \
+        '  command ${mise} "$command" "$@"' \
+        '  local _mise_rc
       command ${mise} "$command" "$@"
       _mise_rc=$?
       case "$command" in
       use|install|i|uninstall|un|upgrade|up|set|unset|trust|prune|reshim|link|settings|config|cfg|edit|sync|plugins|plugin)
         if [[ -n ''${MISE_SHELL-} && " $@ " != *" --help "* && " $@ " != *" -h "* ]]; then
           _mise_hook --force
-          local REPLY
-          _mise_watch_stamp
-          __MISE_WATCH_STAMP=$REPLY
-          __MISE_WATCH_ENV=''${MISE_ENV-}
+          _mise_watch_refresh
         fi
         ;;
       esac
-      return $_mise_rc'
+      return $_mise_rc' \
+      --replace-fail \
+        '    [ -n "$(declare -f command_not_found_handler)" ] && eval "''${$(declare -f command_not_found_handler)/command_not_found_handler/_command_not_found_handler}"' \
+        '    zmodload -F zsh/parameter p:functions
+        (( $+functions[command_not_found_handler] )) && functions[_command_not_found_handler]=$functions[command_not_found_handler]' \
+      --replace-fail \
+        '        elif [ -n "$(declare -f _command_not_found_handler)" ]; then' \
+        '        elif (( $+functions[_command_not_found_handler] )); then'
 
     awk -v replFile=${lib.escapeShellArg miseHooksFile} '
       /^_mise_hook\(\)/ {
@@ -150,7 +155,28 @@ in
   };
 
   # --- [ZSH_INIT]
-  programs.zsh.initContent = lib.mkOrder zshOrder.mise ''
-    source ${miseInit}/init.zsh
-  '';
+  programs.zsh = {
+    envExtra = lib.mkOrder 1100 ''
+      if [[ ! -o interactive ]]; then
+        () {
+          local -a _nix_store_path=()
+          local _p _mise_env
+          for _p in $path; do
+            [[ $_p == /nix/store/*/(bin|sbin) ]] && _nix_store_path+=("$_p") || break
+          done
+          if _mise_env=$(${mise} hook-env -s zsh); then
+            eval "$_mise_env" || print -u2 "zsh: mise hook-env eval failed ($?)"
+          else
+            print -u2 "zsh: mise hook-env failed ($?)"
+          fi
+          if (( $#_nix_store_path )); then
+            path=($_nix_store_path $path)
+          fi
+        }
+      fi
+    '';
+    initContent = lib.mkOrder zshOrder.mise ''
+      source ${miseInit}/init.zsh
+    '';
+  };
 }

@@ -26,8 +26,6 @@ let
       pkgs.nh
     ];
     text = ''
-      shopt -s nullglob
-
       usage='usage: redeploy build [nh args] | switch [--upgrade] [nh args] | repl [nh args] | upgrade | rollback [gen] | generations | diff [args]'
 
       acquire_lock() {
@@ -38,12 +36,10 @@ let
       }
 
       cdhash() {
-        local out line
+        local out re=$'(^|\n)(CDHash=[^\n]+)'
         out=''${ /usr/bin/codesign -dvvv "$1" 2>&1; } || return 1
-        while IFS= read -r line; do
-          [[ $line == CDHash=* ]] && { REPLY=$line; return 0; }
-        done <<<"$out"
-        return 1
+        [[ $out =~ $re ]] || return 1
+        REPLY=''${BASH_REMATCH[2]}
       }
 
       declare -A ppid_of=() comm_pids=() comm_multi=() protected_pids=()
@@ -56,12 +52,12 @@ let
       }
 
       run_upgrade() {
-        local brew_installed kind val pid ppid comm args exe app app_name running disk
+        local kind val pid ppid comm args exe app app_name running disk
         local -a brew_prune=() stale_candidates=()
+        local -A running_apps=()
 
         ${lib.escapeShellArg brew} update --quiet
         ${lib.escapeShellArg brew} bundle install --upgrade --file=${lib.escapeShellArg brewfile}
-        brew_installed=''${ ${lib.escapeShellArg brew} info --json=v2 --installed; }
 
         while IFS=$'\t' read -r kind val; do
           case $kind in
@@ -69,7 +65,7 @@ let
             app) stale_candidates+=("$val") ;;
           esac
         done < <(
-          jq -r --argjson greedy ${lib.escapeShellArg (builtins.toJSON greedyCasks)} '
+          ${lib.escapeShellArg brew} info --json=v2 --installed | jq -r --argjson greedy ${lib.escapeShellArg (builtins.toJSON greedyCasks)} '
             ([(.formulae[] | [(.tap // empty), .name]),
               (.casks[] | select(.version != "latest") | [(.tap // empty), .token])]
               | map(join("/")) | unique[] | ["prune", .]),
@@ -78,8 +74,9 @@ let
                   or (.full_token | IN($greedy[])))
               | .artifacts[] | select(has("app")) | ["app", .target])
             | @tsv
-          ' <<<"$brew_installed"
+          '
         )
+        wait "$!"
         ((''${#brew_prune[@]} == 0)) || ${lib.escapeShellArg brew} cleanup --prune=all "''${brew_prune[@]}"
 
         ppid_of=() comm_pids=() comm_multi=() protected_pids=()
@@ -87,6 +84,9 @@ let
           [[ -n $pid && -n $comm ]] || continue
           ppid_of[$pid]=$ppid
           [[ -v comm_pids[$comm] ]] && comm_multi[$comm]=1 || comm_pids[$comm]=$pid
+          if [[ $comm == */Contents/MacOS/* ]]; then
+            running_apps[''${comm%%/Contents/MacOS/*}]=1
+          fi
         done < <(/bin/ps -axo pid=,ppid=,comm=)
 
         mark_ancestors "$$"
@@ -97,6 +97,7 @@ let
         done < <(/bin/ps -axo pid=,ppid=,args=)
 
         for app in "''${stale_candidates[@]}"; do
+          [[ -n $app && -v running_apps[$app] ]] || continue
           exe=''${ /usr/bin/plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist" 2>/dev/null; } || continue
           comm="$app/Contents/MacOS/$exe"
           [[ -v comm_pids[$comm] ]] || continue

@@ -15,7 +15,7 @@ let
     let
       developer = lib.escapeShellArg "${app}/Contents/Developer";
     in
-    "[[ \${ /usr/bin/xcode-select --print-path; } == ${developer} ]] || run --quiet /usr/bin/sudo -n /usr/bin/xcode-select --switch ${developer}";
+    "[[ \${ /usr/bin/xcode-select --print-path 2>/dev/null; } == ${developer} ]] || run --quiet /usr/bin/sudo -n /usr/bin/xcode-select --switch ${developer}";
   minutes = 60;
 in
 {
@@ -33,7 +33,11 @@ in
       in
       if rootSetup ? ${name} then
         ''
-          { ${install} || { ${report}; false; }; } && { ${rootSetup.${name} app}; }
+          if ${install}; then
+            ${rootSetup.${name} app}
+          else
+            ${report}
+          fi
         ''
       else
         ''
