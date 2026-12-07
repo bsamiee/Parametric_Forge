@@ -1,0 +1,49 @@
+{
+  flake.modules.homeManager.base =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    {
+      _module.args = {
+        # --- [PACKAGE_SELECTION] ----------------------------------------------------------
+        pkgFor =
+          name:
+          if pkgs.local ? ${name} && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.local.${name} then
+            pkgs.local.${name}
+          else
+            pkgs.${name};
+
+        # --- [STAMPS] ---------------------------------------------------------------------
+        withStamp =
+          {
+            name,
+            hash ? "",
+            paths,
+            body,
+          }:
+          let
+            stampFile = "${config.xdg.stateHome}/${name}.stamp";
+            stamp = lib.escapeShellArg stampFile;
+            sig =
+              lib.escapeShellArg hash
+              + ''"''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf '|%i:%Y:%s' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
+          in
+          ''
+            _sig=${sig}
+            _prev=""
+            [[ ! -f ${stamp} ]] || IFS= read -r _prev <${stamp} || true
+            if [[ $_prev != "$_sig" ]]; then
+              _stamp_write=1
+              ${body}
+              if (( _stamp_write )) && [[ ! -v DRY_RUN ]]; then
+                mkdir -p ${lib.escapeShellArg (dirOf stampFile)}
+                printf '%s\n' ${sig} >${stamp}
+              fi
+            fi
+          '';
+      };
+    };
+}
