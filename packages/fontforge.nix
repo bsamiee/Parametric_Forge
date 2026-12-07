@@ -4,7 +4,6 @@
 }:
 pkgs.fontforge.overrideAttrs (
   _finalAttrs: old: {
-    strictDeps = true;
     patches = (old.patches or [ ]) ++ [
       (fetchpatch2 {
         url = "https://github.com/fontforge/fontforge/commit/fbc4114e1af657b0889f78d24f70c4d56937d189.patch";

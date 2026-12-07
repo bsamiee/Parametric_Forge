@@ -13,7 +13,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-VEbAOTB5404V89fxXsJ0lntptNPBgiEX3pKLjydx87U=";
   };
   cargoHash = "sha256-T7IsSAnnCe6KvfoeYaqFkk+TsLEX2pUOjYi5Jdw50fw=";
-  strictDeps = true;
   cargoBuildFlags = [
     "--package"
     "fontheight-cli"

@@ -57,7 +57,6 @@ let
 in
 writeShellApplication {
   name = "sqlite-extended";
-  derivationArgs.strictDeps = true;
   meta = {
     description = "SQLite interactive shell preloaded with SQLean, sqlite-vec, and SpatiaLite";
     license = lib.licenses.mit;

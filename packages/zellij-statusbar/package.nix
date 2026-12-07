@@ -45,7 +45,6 @@ pkgsCross.wasm32-wasip1.callPackage (
     inherit (manifest.package) version;
     src = buildSrc;
     cargoLock.lockFile = ./Cargo.lock;
-    strictDeps = true;
     nativeBuildInputs = [
       binaryen
       lld
@@ -63,7 +62,6 @@ pkgsCross.wasm32-wasip1.callPackage (
       inherit (finalAttrs) version;
       src = checkSrc;
       cargoLock.lockFile = ./Cargo.lock;
-      strictDeps = true;
       nativeBuildInputs = [
         clippy
         lld
