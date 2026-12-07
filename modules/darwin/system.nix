@@ -76,13 +76,10 @@ in
         };
       };
 
-      # --- [SYSTEM_IDENTITY] ------------------------------------------------------------
+      # --- [SYSTEM] ---------------------------------------------------------------------
       networking.computerName = host.label;
       documentation.enable = false;
-      programs = {
-        info.enable = false;
-        zsh.enableBashCompletion = false;
-      };
+      programs.info.enable = false;
 
       system = {
         primaryUser = user.username;
@@ -173,6 +170,7 @@ in
       };
 
       # --- [SHELL_ENVIRONMENT] ----------------------------------------------------------
+      programs.zsh.enableBashCompletion = false;
       environment = {
         profiles = lib.mkForce [
           "/etc/profiles/per-user/$USER"
