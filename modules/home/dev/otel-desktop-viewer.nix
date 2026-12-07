@@ -17,19 +17,12 @@ in
       otelWrapped = pkgs.writeShellApplication {
         name = "otel-desktop-viewer";
         text = ''
-          case "''${1:-}" in
+          case ''${1-} in
             services | traces | trace | span | logs | log | metrics | metric | attributes | query | export | import | settings)
-              for arg in "''${@:2}"; do
-                case "$arg" in
-                  --endpoint | --endpoint=* | -h | --help) exec ${lib.escapeShellArg otelUnwrapped} "$@" ;;
-                esac
-              done
-              subcmd="$1"
-              shift
-              exec ${lib.escapeShellArg otelUnwrapped} "$subcmd" --endpoint http://localhost:${toString otelPort} "$@"
+              exec ${lib.escapeShellArg otelUnwrapped} "$1" --endpoint http://localhost:${toString otelPort} "''${@:2}"
               ;;
-            *) exec ${lib.escapeShellArg otelUnwrapped} "$@" ;;
           esac
+          exec ${lib.escapeShellArg otelUnwrapped} "$@"
         '';
       };
     in
