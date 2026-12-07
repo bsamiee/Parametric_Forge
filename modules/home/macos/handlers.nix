@@ -31,9 +31,7 @@
         name = "default-applications";
         runtimeInputs = [ (pkgFor "utiluti") ];
         text = ''
-          ${lib.concatMapStrings (path: ''
-            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArg path}
-          '') copiedApps}
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArgs copiedApps}
           report=''${ utiluti manage --type-file ${typeHandlers} --url-file ${urlHandlers}; }
           [[ $report != *ERROR:* ]] || { printf '%s\n' "$report" >&2; exit 1; }
         '';
