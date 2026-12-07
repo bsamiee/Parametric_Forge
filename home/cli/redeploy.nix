@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   osConfig,
   pkgs,
@@ -8,6 +9,7 @@ let
   brew = "${osConfig.homebrew.prefix}/bin/brew";
   brewfile = "/etc/homebrew/Brewfile";
   darwinRebuild = "/run/current-system/sw/bin/darwin-rebuild";
+  workstationMaintenance = "${config.home.profileDirectory}/bin/workstation-maintenance";
   greedyCasks =
     osConfig.homebrew.casks |> lib.filter (cask: cask.greedy == true) |> map (cask: cask.name);
   relaunchApp = pkgs.writeShellApplication {
@@ -26,7 +28,7 @@ let
       pkgs.nh
     ];
     text = ''
-      usage='usage: redeploy build [nh args] | switch [--upgrade] [nh args] | repl [nh args] | upgrade | rollback [gen] | generations | diff [args]'
+      usage='usage: redeploy build [nh args] | switch [--upgrade] [nh args] | repl [nh args] | upgrade | clean | rollback [gen] | generations | diff [args]'
 
       acquire_lock() {
         [[ ''${REDEPLOY_LOCKED:-0} == 1 ]] && return 0
@@ -121,6 +123,8 @@ let
           printf 'restarting %s: its running code no longer matches its bundle\n' "$app" >&2
           /usr/bin/nohup ${lib.getExe relaunchApp} "$app" "$pid" >/dev/null 2>&1 &
         done
+
+        ${lib.escapeShellArg brew} cleanup -s --prune=7
       }
 
       run_as_root() {
@@ -163,6 +167,15 @@ let
           (($# == 1)) || { printf 'usage: redeploy upgrade\n' >&2; exit 2; }
           acquire_lock "$@"
           run_upgrade
+          ;;
+        clean)
+          (($# == 1)) || { printf 'usage: redeploy clean\n' >&2; exit 2; }
+          acquire_lock "$@"
+          nh clean all --keep 3 --keep-since 3d --optimise
+          ${lib.escapeShellArg workstationMaintenance}
+          if [[ -x ${lib.escapeShellArg brew} ]]; then
+            ${lib.escapeShellArg brew} cleanup -s --prune=7
+          fi
           ;;
         rollback)
           shift

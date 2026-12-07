@@ -119,18 +119,23 @@ in
           fi
           [[ -v DRY_RUN ]] || cmds_ok "$prefix" "$cmds" || { echo "npm-tools failed: $label | entrypoint missing" >&2; return 1; }
         }
-        running=0 failed=0
+        running=0 failed=0 changed=0
         while IFS='|' read -r label prefix tarball cmds; do
           if ! cmds_ok "$prefix" "$cmds"; then
             (( running < 6 )) || { wait -n || failed=1; (( --running || 1 )); }
             install_tool "$label" "$prefix" "$tarball" "$cmds" &
             (( ++running ))
+            changed=1
           fi
         done <${toolsTable}
         while (( running > 0 )); do
           wait -n || failed=1
           (( --running || 1 ))
         done
+        if (( changed && failed == 0 )); then
+          run pnpm store prune --config.store-dir=${lib.escapeShellArg pnpmStore} --reporter=silent \
+            || echo "npm-tools: pnpm store prune failed" >&2
+        fi
         (( failed == 0 ))
       )
     '';
@@ -140,9 +145,17 @@ in
         declare -A keep=([${lib.escapeShellArg generation}]=1 ${
           tools |> map (tool: "[${lib.escapeShellArg tool.prefix}]=1") |> lib.concatStringsSep " "
         })
+        pruned=0
         for dir in ${lib.escapeShellArg root}/* ${lib.escapeShellArg generation}/*; do
-          [[ -n ''${keep[$dir]-} ]] || run rm -rf "$dir" || echo "npm-tools failed: $dir | remove" >&2
+          if [[ -z ''${keep[$dir]-} ]]; then
+            run rm -rf "$dir" && pruned=1 || echo "npm-tools failed: $dir | remove" >&2
+          fi
         done
+        if (( pruned )); then
+          PATH=${node}/bin:${pkgs.pnpm}/bin:$PATH \
+            run pnpm store prune --config.store-dir=${lib.escapeShellArg pnpmStore} --reporter=silent \
+            || echo "npm-tools: pnpm store prune failed" >&2
+        fi
       )
     '';
   };

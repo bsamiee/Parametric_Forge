@@ -52,18 +52,22 @@ in
           "  [${lib.escapeShellArg name}]=${lib.escapeShellArg (lib.concatStringsSep "\n" pkg.passthru.nixUpdate)}"
         )
         |> lib.concatStringsSep "\n";
-      nvfetcher081 = pkgs.haskell.lib.compose.overrideSrc {
-        version = "0.8.1";
-        src = pkgs.fetchFromGitHub {
-          owner = "berberman";
-          repo = "nvfetcher";
-          tag = "0.8.1";
-          hash = "sha256-Q5MNCUrxmos6bHeXvRk+J186zqjsVQNZ7EvdncMryII=";
-        };
-      } pkgs.nvfetcher;
+      nvfetcher081 =
+        if lib.versionAtLeast pkgs.nvfetcher.version "0.8.1" then
+          pkgs.nvfetcher
+        else
+          pkgs.haskell.lib.compose.overrideSrc {
+            version = "0.8.1";
+            src = pkgs.fetchFromGitHub {
+              owner = "berberman";
+              repo = "nvfetcher";
+              tag = "0.8.1";
+              hash = "sha256-Q5MNCUrxmos6bHeXvRk+J186zqjsVQNZ7EvdncMryII=";
+            };
+          } pkgs.nvfetcher;
       updatePins = pkgs.writeShellApplication {
         name = "update-pins";
-        meta.description = "Update flake packages via nix-update, actions via jactionlint, and binary/runtime pins via nvfetcher";
+        meta.description = "Update flake packages via nix-update, actions via jactionlint, binary/runtime pins via nvfetcher, and local Homebrew casks";
         runtimeInputs = [
           pkgs.bash
           pkgs.coreutils
@@ -86,7 +90,7 @@ in
           wave1=(${lib.escapeShellArgs wave1Names})
           wave2=(${lib.escapeShellArgs wave2Names})
 
-          run_nvfetcher=0 run_packages=0 run_flake=0 run_actions=0 run_verify=0 dry_run=0 explicit_mode=0
+          run_nvfetcher=0 run_packages=0 run_flake=0 run_actions=0 run_casks=0 run_verify=0 dry_run=0 explicit_mode=0
           jobs=4 filter=""
           selected=() failed=()
 
@@ -95,6 +99,7 @@ in
               --nvfetcher) explicit_mode=1; run_nvfetcher=1 ;;
               --packages) explicit_mode=1; run_packages=1 ;;
               --actions | --pinact) explicit_mode=1; run_actions=1 ;;
+              --casks) explicit_mode=1; run_casks=1 ;;
               --flake) run_flake=1; run_actions=1 ;;
               --dry-run | -n) dry_run=1 ;;
               --verify) run_verify=1 ;;
@@ -102,14 +107,20 @@ in
               --filter=*) filter=''${1#--filter=} ;;
               -j | --jobs) shift; jobs=''${1:?--jobs requires an integer} ;;
               --jobs=*) jobs=''${1#--jobs=} ;;
-              -h | --help) printf 'usage: update-pins [--packages] [--nvfetcher] [--flake] [--actions|--pinact] [--dry-run] [--filter REGEX] [--verify] [-j N] [pkg ...]\n'; exit 0 ;;
+              -h | --help) printf 'usage: update-pins [--packages] [--nvfetcher] [--casks] [--flake] [--actions|--pinact] [--dry-run] [--filter REGEX] [--verify] [-j N] [pkg ...]\n'; exit 0 ;;
               -*) printf 'update-pins: unknown option: %s\n' "$1" >&2; exit 2 ;;
               *) explicit_mode=1; run_packages=1; selected+=("$1") ;;
             esac
             shift
           done
           [[ $jobs =~ ^[1-9][0-9]*$ ]] || { printf 'update-pins: invalid --jobs value: %s\n' "$jobs" >&2; exit 2; }
-          if ((!explicit_mode)); then run_nvfetcher=1; run_packages=1; fi
+          if ((!explicit_mode)); then
+            run_nvfetcher=1
+            run_packages=1
+            if [[ -x /opt/homebrew/bin/brew && -d /opt/homebrew/Library/Taps/local/homebrew-casks/Casks ]]; then
+              run_casks=1
+            fi
+          fi
 
           gh_token=''${GITHUB_TOKEN:-''${GH_TOKEN:-''${ gh auth token 2>/dev/null || true; }}}
           [[ -z $gh_token ]] || export GITHUB_TOKEN="$gh_token"
@@ -180,6 +191,80 @@ in
             fi
             if ! run_cmd nvfetcher env LANG=C.UTF-8 nvfetcher "''${nv_args[@]}" || { ((!dry_run)) && ! { rm -f overlays/generated.nix && oxfmt overlays/generated.json; }; }; then
               failed+=(nvfetcher)
+            fi
+          fi
+
+          if ((run_casks)); then
+            printf '==> local casks livecheck\n'
+            if [[ -x /opt/homebrew/bin/brew && -d /opt/homebrew/Library/Taps/local/homebrew-casks/Casks ]]; then
+              declare -A cask_file=() cask_ver=() cask_sha=() cask_url=()
+              cask_refs=()
+              shopt -s nullglob
+              for rb in darwin/Casks/*.rb; do
+                token=''${rb##*/}
+                token=''${token%.rb}
+                [[ -z $filter || $token =~ $filter ]] || continue
+                body=$(<"$rb")
+                ver="" sha="" url_tpl=""
+                [[ $body =~ $'\n'[[:space:]]*version[[:space:]]+\"([^\"]+)\" ]] && ver=''${BASH_REMATCH[1]}
+                [[ $body =~ $'\n'[[:space:]]*sha256[[:space:]]+\"([0-9a-f]{64})\" ]] && sha=''${BASH_REMATCH[1]}
+                [[ $body =~ $'\n'[[:space:]]*url[[:space:]]+\"([^\"]+)\" ]] && url_tpl=''${BASH_REMATCH[1]}
+                if [[ -n $ver && -n $sha && -n $url_tpl ]]; then
+                  cask_file[$token]=$rb
+                  cask_ver[$token]=$ver
+                  cask_sha[$token]=$sha
+                  cask_url[$token]=$url_tpl
+                  cask_refs+=("local/casks/$token")
+                fi
+              done
+              shopt -u nullglob
+              if ((''${#cask_refs[@]} > 0)); then
+                if livecheck_json=''${ /opt/homebrew/bin/brew livecheck --json --cask "''${cask_refs[@]}" 2>/dev/null; }; then
+                  while IFS=$'\t' read -r token latest; do
+                    [[ -n $token && -v cask_file[$token] ]] || continue
+                    cur=''${cask_ver[$token]}
+                    if [[ -z $latest || $latest == "$cur" ]]; then
+                      printf 'cask %s: up to date (%s)\n' "$token" "$cur"
+                      continue
+                    fi
+                    old_sha=''${cask_sha[$token]}
+                    url_tpl=''${cask_url[$token]}
+                    rb=''${cask_file[$token]}
+                    placeholder='#{version}'
+                    asset_url=''${url_tpl//"$placeholder"/$latest}
+                    if ((dry_run)); then
+                      printf '[dry-run] cask %s: %s -> %s (%s)\n' "$token" "$cur" "$latest" "$asset_url"
+                      continue
+                    fi
+                    printf '==> cask %s: %s -> %s\n' "$token" "$cur" "$latest"
+                    if new_sha=''${ curl -fsSL "$asset_url" | sha256sum; }; then
+                      new_sha=''${new_sha%% *}
+                      if [[ $new_sha =~ ^[0-9a-f]{64}$ ]]; then
+                        content=$(<"$rb")
+                        content=''${content/version \"$cur\"/version \"$latest\"}
+                        content=''${content/sha256 \"$old_sha\"/sha256 \"$new_sha\"}
+                        tmp=''${ mktemp "$rb.XXXXXX"; }
+                        printf '%s\n' "$content" >"$tmp"
+                        chmod 0644 "$tmp"
+                        mv -f "$tmp" "$rb"
+                        printf 'updated %s (%s -> %s, sha256 %s)\n' "$rb" "$cur" "$latest" "$new_sha"
+                      else
+                        printf 'update-pins: invalid sha256 for cask %s: %s\n' "$token" "$new_sha" >&2
+                        failed+=("cask:$token")
+                      fi
+                    else
+                      printf 'update-pins: failed to download %s\n' "$asset_url" >&2
+                      failed+=("cask:$token")
+                    fi
+                  done < <(jq -r '.[] | [.cask, (.version.latest // "")] | @tsv' <<<"$livecheck_json")
+                else
+                  printf 'update-pins: brew livecheck failed\n' >&2
+                  failed+=(casks)
+                fi
+              fi
+            else
+              printf 'update-pins: --casks requires /opt/homebrew/bin/brew with local/casks tapped\n' >&2
+              failed+=(casks)
             fi
           fi
 

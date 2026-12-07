@@ -107,7 +107,7 @@ in
       uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
         (
           ${toolEnv}
-          running=0 failed=0
+          running=0 failed=0 changed=0
           entries_ok() {
             local e
             local -a es=()
@@ -140,12 +140,16 @@ in
               (( running < 6 )) || { wait -n || failed=1; (( --running || 1 )); }
               install_tool "$stamp" "$hash" "$req" "$py" "$deps" "$entries" &
               (( ++running ))
+              changed=1
             fi
           done <${toolsTable}
           while (( running > 0 )); do
             wait -n || failed=1
             (( --running || 1 ))
           done
+          if (( changed && failed == 0 )); then
+            run ${uv} cache prune --ci || echo "uv-tools: cache prune failed" >&2
+          fi
           (( failed == 0 ))
         )
       '';
@@ -156,11 +160,17 @@ in
           declare -A keep=(${
             toolNames |> map (name: "[${lib.escapeShellArg name}]=1") |> lib.concatStringsSep " "
           })
+          pruned=0
           for environment in "$UV_TOOL_DIR"/*/; do
             name=''${environment%/}
             name=''${name##*/}
-            [[ -n ''${keep[$name]-} ]] || run ${uv} tool uninstall -q "$name" || echo "uv-tools failed: $name | uninstall" >&2
+            if [[ -z ''${keep[$name]-} ]]; then
+              run ${uv} tool uninstall -q "$name" && pruned=1 || echo "uv-tools failed: $name | uninstall" >&2
+            fi
           done
+          if (( pruned )); then
+            run ${uv} cache prune --ci || echo "uv-tools: cache prune failed" >&2
+          fi
         )
       '';
     };

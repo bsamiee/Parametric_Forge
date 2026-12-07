@@ -83,23 +83,35 @@ let
     name = "workstation-maintenance";
     runtimeInputs = [
       pkgs.git
+      pkgs.local.jdupes
+      pkgs.local.mise
       pkgs.local.uv
+      pkgs.pnpm
     ];
     text = ''
+      shopt -s nullglob
       printf '[%(%Y-%m-%dT%H:%M:%S%z)T] workstation-maintenance: start\n' -1
       status=0
+      force_weekly=0
+      [[ ''${1:-} == --weekly || ''${1:-} == --all ]] && force_weekly=1
 
-      eval_cache=${lib.escapeShellArg "${config.xdg.cacheHome}/nix/eval-cache-v6"}
+      home_dir=${lib.escapeShellArg config.home.homeDirectory}
+      cache_home=${lib.escapeShellArg config.xdg.cacheHome}
+      data_home=${lib.escapeShellArg config.xdg.dataHome}
+      brew_bin=${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"}
+
+      # --- [DAILY_SWEEP]
+      eval_cache="$cache_home/nix/eval-cache-v6"
       if [[ -d $eval_cache ]]; then
         /usr/bin/find "$eval_cache" -name '*.sqlite*' -mtime +14 -delete || status=$?
       fi
 
-      fetcher_locks=${lib.escapeShellArg "${config.xdg.cacheHome}/nix/fetcher-locks"}
+      fetcher_locks="$cache_home/nix/fetcher-locks"
       if [[ -d $fetcher_locks ]]; then
         /usr/bin/find "$fetcher_locks" -type f -mtime +14 -delete || status=$?
       fi
 
-      tarball_cache=${lib.escapeShellArg "${config.xdg.cacheHome}/nix/tarball-cache-v2"}
+      tarball_cache="$cache_home/nix/tarball-cache-v2"
       if [[ -d "$tarball_cache/objects/pack" ]]; then
         git -C "$tarball_cache" multi-pack-index write \
           && git -C "$tarball_cache" multi-pack-index repack \
@@ -109,9 +121,99 @@ let
 
       uv cache prune --ci || status=$?
 
-      npm_cache=${lib.escapeShellArg "${config.xdg.cacheHome}/npm"}
+      npm_cache="$cache_home/npm"
       if [[ -d $npm_cache ]]; then
         /usr/bin/find "$npm_cache" -mindepth 1 \( \( -type f -mtime +14 \) -o \( -type d -empty \) \) -delete || status=$?
+      fi
+
+      pnpm_store="$data_home/pnpm/store"
+      if [[ -d $pnpm_store ]]; then
+        pnpm store prune --config.store-dir="$pnpm_store" --reporter=silent || status=$?
+      fi
+      for pnpm_dir in "$cache_home/pnpm/v12" "$cache_home/pnpm/dlx"; do
+        if [[ -d $pnpm_dir ]]; then
+          /usr/bin/find "$pnpm_dir" -mindepth 1 -type f -mtime +14 -delete || status=$?
+          /usr/bin/find "$pnpm_dir" -depth -mindepth 1 -type d -empty -delete || status=$?
+        fi
+      done
+
+      if [[ -d $cache_home ]]; then
+        # Prune broken symlinks and empty orphan dirs under ~/.cache (excluding protected caches)
+        /usr/bin/find "$cache_home" -mindepth 1 \
+          \( -path "$cache_home/fontconfig" -o -path "$cache_home/aube" -o -path "$cache_home/huggingface" -o -path "$cache_home/nix" \) -prune -o \
+          -type l ! -exec /bin/test -e {} \; -delete || status=$?
+        /usr/bin/find "$cache_home" -depth -mindepth 1 \
+          ! -path "$cache_home/fontconfig" ! -path "$cache_home/fontconfig/*" \
+          ! -path "$cache_home/aube" ! -path "$cache_home/aube/*" \
+          ! -path "$cache_home/huggingface" ! -path "$cache_home/huggingface/*" \
+          ! -path "$cache_home/nix" ! -path "$cache_home/nix/*" \
+          -type d -empty -delete || status=$?
+      fi
+
+      # --- [WEEKLY_SUNDAY_SWEEP]
+      printf -v dow '%(%u)T' -1
+      if (( dow == 7 || force_weekly )); then
+        mise cache clear || status=$?
+
+        conda_clang_dirs=("$data_home"/mise/installs/conda-clang*)
+        if ((''${#conda_clang_dirs[@]} > 0)); then
+          jdupes -r -q --dedupe "''${conda_clang_dirs[@]}" || status=$?
+        fi
+
+        cargo_bin="$home_dir/.cargo/bin/cargo"
+        rustup_bin="$home_dir/.cargo/bin/rustup"
+        if [[ -x $cargo_bin && -x $rustup_bin ]]; then
+          nightly_tc=""
+          while IFS= read -r tc_line; do
+            tc=''${tc_line%% *}
+            if [[ $tc == nightly* ]]; then
+              nightly_tc=$tc
+              break
+            fi
+          done < <(RUSTUP_AUTO_INSTALL=0 "$rustup_bin" toolchain list 2>/dev/null || true)
+          if [[ -n $nightly_tc ]]; then
+            RUSTUP_AUTO_INSTALL=0 "$cargo_bin" "+$nightly_tc" -Zgc clean gc --max-src-age="7 days" || status=$?
+          fi
+        fi
+
+        dotnet_bin="$data_home/mise/shims/dotnet"
+        if [[ -x $dotnet_bin ]]; then
+          "$dotnet_bin" nuget locals http-cache --clear >/dev/null || status=$?
+        fi
+
+        derived_data="$home_dir/Library/Developer/Xcode/DerivedData"
+        if [[ -d $derived_data ]] && ! /usr/bin/pgrep -qx Xcode; then
+          for sub in \
+            "$derived_data/ModuleCache.noindex" \
+            "$derived_data/SDKExplicitPrecompiledModules" \
+            "$derived_data"/CMAKE_TRY_COMPILE-* \
+            "$derived_data"/CompilerIdCXX-*; do
+            if [[ -d $sub ]]; then
+              /usr/bin/find "$sub" -type f -mtime +7 -delete || status=$?
+              /usr/bin/find "$sub" -depth -type d -empty -delete || status=$?
+            fi
+          done
+        fi
+
+        if [[ -x $brew_bin ]]; then
+          "$brew_bin" cleanup -s --prune=7 || status=$?
+        fi
+
+        for log_name in CreativeCloud Adobe OneDrive com.openai.codex NGL DiagnosticReports; do
+          log_dir="$home_dir/Library/Logs/$log_name"
+          if [[ -d $log_dir ]]; then
+            /usr/bin/find "$log_dir" -mindepth 1 -type f -mtime +14 -delete || status=$?
+            /usr/bin/find "$log_dir" -depth -mindepth 1 -type d -empty -delete || status=$?
+          fi
+        done
+
+        for app_cache in Sparkle_generate_appcast superhuman-updater; do
+          app_cache_dir="$home_dir/Library/Caches/$app_cache"
+          if [[ -d $app_cache_dir ]]; then
+            /usr/bin/find "$app_cache_dir" -mindepth 1 -type f -mtime +14 -delete || status=$?
+            /usr/bin/find "$app_cache_dir" -depth -mindepth 1 -type d -empty -delete || status=$?
+          fi
+        done
       fi
 
       ${lib.optionalString config.programs.nix-search-tv.enable ''

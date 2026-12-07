@@ -67,11 +67,13 @@ in
       pkgs.dix
       pkgs.nix-diff
       pkgs.nix-fast-build
+      pkgs.nix-tree
       pkgs.nix-update
       pkgs.nixd
       pkgs.nixf
       pkgs.nixfmt
       pkgs.nixpkgs-hammering
+      pkgs.nurl
       pkgs.statix
     ];
   };
