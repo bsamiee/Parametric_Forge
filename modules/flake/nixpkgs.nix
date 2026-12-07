@@ -9,7 +9,7 @@
   options.local.manifest = lib.mkOption {
     type = lib.types.raw;
     readOnly = true;
-    default = import ./_manifest.nix;
+    default = import ./_manifest.nix { inherit lib; };
   };
 
   config = {

@@ -52,7 +52,6 @@
         "version": "2.2.1"
     },
     "blender-mcp": {
-        "url": "https://projects.blender.org/lab/blender_mcp.git",
         "version": "2cea8d566dde07fbac28a61d698909d69724e853"
     },
     "bottom": {
@@ -480,14 +479,6 @@
             "aarch64-darwin": {
                 "hash": "sha256-sJ5taPGagEibJxkgrMZWD0k3RJl74V63hwUV9kc1orw=",
                 "url": "https://github.com/NatLabRockies/OpenStudio/releases/download/v4.0.0-alpha/OpenStudio-4.0.0-alpha%2Bdf819fb918-Darwin-arm64.tar.gz"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-e8s8ftLvvGI0B6kYqEiNnfU/RrfcfFNH5r7Y6KfzWEQ=",
-                "url": "https://github.com/NatLabRockies/OpenStudio/releases/download/v4.0.0-alpha/OpenStudio-4.0.0-alpha%2Bdf819fb918-Ubuntu-24.04-arm64.tar.gz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-nl+9h8YoHiRwEe6EediTObfDl/n4jAZDCnaFAxrVcT0=",
-                "url": "https://github.com/NatLabRockies/OpenStudio/releases/download/v4.0.0-alpha/OpenStudio-4.0.0-alpha%2Bdf819fb918-Ubuntu-24.04-x86_64.tar.gz"
             }
         },
         "version": "4.0.0-alpha"

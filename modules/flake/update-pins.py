@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.15"
 # ///
@@ -16,37 +15,29 @@ from pathlib import Path
 import re
 import sys
 from typing import Never
+import urllib.error
 import urllib.parse
+import urllib.request
 lazy import base64
 lazy import subprocess
 lazy import time
 
 _USER_AGENT = "update-pins/2.0"
 _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
-_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _MAX_ATTEMPTS = 3
-_MAX_REDIRECTS = 5
-_HTTP_OK_MIN = 200
-_HTTP_OK_MAX = 300
 _MAX_WORKERS = 12
 _SEMVER_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)*)(?:-([A-Za-z0-9.]+))?")
 _PRERELEASE_RE = re.compile(r"^([A-Za-z]+)\.?([0-9]+)$")
 
 
 class _Reason(enum.StrEnum):
-    """Failure categories mapped to sysexits codes."""
+    """Failure message templates."""
 
-    USAGE = "{subject}: {cause}"
     ABSENT = "{subject} holds no matching release. {cause}"
     INVALID = "{subject} is invalid. {cause}"
     UNREADABLE = "{subject} is unreadable. {cause}"
     UNWRITABLE = "{subject} is unwritable. {cause}"
     FAILED = "{subject} failed. {cause}"
-
-
-_EXITS: frozendict[_Reason, int] = frozendict(
-    {_Reason.USAGE: 64, _Reason.ABSENT: 65, _Reason.INVALID: 65, _Reason.UNREADABLE: 66, _Reason.UNWRITABLE: 73, _Reason.FAILED: 69}
-)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -111,6 +102,7 @@ class _Asset:
 
 
 _EMPTY_STRS: frozendict[str, str] = frozendict({})
+_SINGLE: frozendict[str, str] = frozendict({"": ""})
 _EMPTY_ASSETS: frozendict[str, _Asset] = frozendict({})
 _EMPTY_EXTS: frozendict[str, frozendict[str, _Asset]] = frozendict({})
 _EMPTY_PINS: frozendict[str, _Pin] = frozendict({})
@@ -139,9 +131,9 @@ class _Pin:
         if self.hash is not None:
             data["hash"] = self.hash
         if self.assets:
-            data["assets"] = {s: a.to_json() for s, a in sorted(self.assets.items())}
+            data["assets"] = {s: a.to_json() for s, a in self.assets.items()}
         if self.extensions:
-            data["extensions"] = {ext: {s: a.to_json() for s, a in sorted(by_s.items())} for ext, by_s in sorted(self.extensions.items())}
+            data["extensions"] = {ext: {s: a.to_json() for s, a in by_s.items()} for ext, by_s in self.extensions.items()}
         return data
 
 
@@ -152,12 +144,10 @@ class _GithubSpec:
     repo: str
     prerelease: bool
     tag_prefix: str
-    prefix: str
     tag_regex: str | None
     semver_sort: bool
-    asset_regex: bool
     unpack: bool
-    url: str | None
+    asset: str | None
     platforms: frozendict[str, str]
 
 
@@ -248,24 +238,16 @@ def _semver_key(version: str, /) -> _SemverKey:
     hit = _SEMVER_RE.match(version)
     if hit is None:
         return ((0,), 0, version, 0)
-    numbers = tuple(int(part) for part in str(hit.group(1)).split("."))
-    if (raw_pre := hit.group(2)) is None:
+    numbers = tuple(int(part) for part in hit.group(1).split("."))
+    if (prerelease := hit.group(2)) is None:
         return (numbers, 1, "", 0)
-    prerelease = str(raw_pre)
     pre_hit = _PRERELEASE_RE.match(prerelease)
-    return (numbers, 0, prerelease, 0) if pre_hit is None else (numbers, 0, str(pre_hit.group(1)), int(str(pre_hit.group(2))))
+    return (numbers, 0, prerelease, 0) if pre_hit is None else (numbers, 0, pre_hit.group(1), int(pre_hit.group(2)))
 
 
-def _as_str_key_map(value: object, subject: str, /) -> _Outcome[Mapping[str, object]]:
-    """Narrows a decoded JSON value to a string-keyed mapping in one pass."""
-    if not isinstance(value, Mapping):
-        return _fail(_Reason.INVALID, subject, "expected JSON object")
-    out: dict[str, object] = {}
-    for k, v in value.items():
-        if not isinstance(k, str):
-            return _fail(_Reason.INVALID, subject, "expected string keys")
-        out[k] = v
-    return _Ok(out)
+def _as_json_map(value: object, subject: str, /) -> _Outcome[Mapping[str, object]]:
+    """Narrows a decoded JSON value to a JSON object."""
+    return _Ok(value) if isinstance(value, dict) else _fail(_Reason.INVALID, subject, "expected JSON object")
 
 
 def _opt_str(mapping: _JsonMap, key: str, /) -> str | None:
@@ -287,7 +269,7 @@ def _str_tuple(mapping: _JsonMap, key: str, default: tuple[str, ...] = (), /) ->
 def _str_map(mapping: _JsonMap, key: str, /) -> frozendict[str, str]:
     """Reads a string-to-string mapping field into a frozendict."""
     raw = mapping.get(key)
-    return frozendict({k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}) if isinstance(raw, Mapping) else _EMPTY_STRS
+    return frozendict({k: v for k, v in raw.items() if isinstance(v, str)}) if isinstance(raw, dict) else _EMPTY_STRS
 
 
 def _parse_json(raw: bytes | str, subject: str, /) -> _Outcome[object]:
@@ -301,13 +283,13 @@ def _parse_json(raw: bytes | str, subject: str, /) -> _Outcome[object]:
 
 def _decode_asset_map(raw: object, /) -> frozendict[str, _Asset]:
     """Decodes a platform-to-asset mapping into a frozendict."""
-    if not isinstance(raw, Mapping):
+    if not isinstance(raw, dict):
         return _EMPTY_ASSETS
     return frozendict(
         {
             k: _Asset(url=u, hash=h)
             for k, v in raw.items()
-            if isinstance(k, str) and isinstance(v, Mapping) and isinstance(u := v.get("url"), str) and isinstance(h := v.get("hash"), str)
+            if isinstance(v, dict) and isinstance(u := v.get("url"), str) and isinstance(h := v.get("hash"), str)
         }
     )
 
@@ -317,9 +299,7 @@ def _decode_pin(name: str, raw: object, /) -> _Outcome[_Pin]:
     match raw:
         case {"version": str(ver), **m}:
             raw_exts = m.get("extensions")
-            exts: dict[str, frozendict[str, _Asset]] = (
-                {k: _decode_asset_map(v) for k, v in raw_exts.items() if isinstance(k, str)} if isinstance(raw_exts, Mapping) else {}
-            )
+            exts = {k: _decode_asset_map(v) for k, v in raw_exts.items()} if isinstance(raw_exts, dict) else {}
             return _Ok(
                 _Pin(
                     version=ver,
@@ -337,19 +317,15 @@ def _decode_spec(name: str, raw: object, /) -> _Outcome[_SourceSpec]:
     """Decodes a single manifest source entry into the closed _SourceSpec union."""
     match raw:
         case {"kind": "github", "repo": str(repo), **m}:
-            tag_prefix = _opt_str(m, "tagPrefix") or ""
-            prefix = p if (p := _opt_str(m, "prefix")) is not None else tag_prefix
             return _Ok(
                 _GithubSpec(
                     repo=repo,
-                    prerelease=_opt_bool(m, "prerelease"),
-                    tag_prefix=tag_prefix,
-                    prefix=prefix,
+                    prerelease=m.get("prerelease") is not False,
+                    tag_prefix=prefix if (prefix := _opt_str(m, "tagPrefix")) is not None else "v",
                     tag_regex=_opt_str(m, "tagRegex"),
                     semver_sort=_opt_bool(m, "semverSort"),
-                    asset_regex=_opt_bool(m, "assetRegex"),
                     unpack=_opt_bool(m, "unpack"),
-                    url=_opt_str(m, "url"),
+                    asset=_opt_str(m, "asset"),
                     platforms=_str_map(m, "platforms"),
                 )
             )
@@ -376,54 +352,30 @@ def _decode_spec(name: str, raw: object, /) -> _Outcome[_SourceSpec]:
             return _fail(_Reason.INVALID, f"spec.{name}", "invalid or unknown source spec")
 
 
-def _https_once(url: str, *, headers: Mapping[str, str], method: str) -> tuple[int, str | None, bytes]:
-    """Executes one HTTPS request and returns status, redirect location, and body."""
-    parts = urllib.parse.urlsplit(url)
-    host = parts.hostname or ""
-    if parts.scheme != "https" or not host:
-        raise http.client.InvalidURL(f"expected https URL, got {url!r}")
-    target = f"{parts.path or '/'}?{parts.query}" if parts.query else (parts.path or "/")
-    conn = http.client.HTTPSConnection(host, parts.port, timeout=30)
-    try:
-        conn.request(method, target, headers=dict(headers))
-        resp = conn.getresponse()
-        return resp.status, resp.getheader("Location"), b"" if method == "HEAD" else resp.read()
-    finally:
-        conn.close()
+def _https_get(url: str, *, token: str = "", method: str = "GET") -> _Outcome[bytes]:
+    """Performs an HTTPS GET/HEAD with exponential backoff on transient failures."""
+    req = urllib.request.Request(url, method=method, headers={"User-Agent": _USER_AGENT})
+    if urllib.parse.urlsplit(url).hostname == "api.github.com":
+        req.add_header("Accept", "application/vnd.github+json")
+        if token:
+            req.add_unredirected_header("Authorization", f"Bearer {token}")
+    for attempt in range(_MAX_ATTEMPTS):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return _Ok(resp.read())
+        except urllib.error.HTTPError as error:
+            if error.code not in _RETRY_STATUSES or attempt == _MAX_ATTEMPTS - 1:
+                return _fail(_Reason.FAILED, url, f"HTTP {error.code}")
+        except (OSError, http.client.HTTPException) as error:
+            if attempt == _MAX_ATTEMPTS - 1:
+                return _fail(_Reason.FAILED, url, str(error))
+        time.sleep(2**attempt)
+    return _fail(_Reason.FAILED, url, "retries exhausted")
 
 
-def _https_get(url: str, *, token: str = "", github: bool = False, method: str = "GET") -> _Outcome[bytes]:
-    """Performs an HTTPS GET/HEAD with redirect handling and exponential backoff."""
-    current = url
-    for _ in range(_MAX_REDIRECTS + 1):
-        headers = {"User-Agent": _USER_AGENT}
-        if github and urllib.parse.urlsplit(current).hostname == "api.github.com":
-            headers["Accept"] = "application/vnd.github+json"
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
-        status, location, body = 0, None, b""
-        for attempt in range(_MAX_ATTEMPTS):
-            try:
-                status, location, body = _https_once(current, headers=headers, method=method)
-            except (OSError, http.client.HTTPException) as error:
-                if attempt == _MAX_ATTEMPTS - 1:
-                    return _fail(_Reason.FAILED, current, str(error))
-                time.sleep(2**attempt)
-                continue
-            if status in _RETRY_STATUSES and attempt < _MAX_ATTEMPTS - 1:
-                time.sleep(2**attempt)
-                continue
-            break
-        if status in _REDIRECT_STATUSES and location is not None:
-            current = urllib.parse.urljoin(current, location)
-            continue
-        return _Ok(body) if _HTTP_OK_MIN <= status < _HTTP_OK_MAX else _fail(_Reason.FAILED, current, f"HTTP {status}")
-    return _fail(_Reason.FAILED, url, "too many redirects")
-
-
-def _https_json(url: str, *, token: str = "", github: bool = False) -> _Outcome[object]:
+def _https_json(url: str, *, token: str = "") -> _Outcome[object]:
     """Fetches and decodes a JSON payload over HTTPS."""
-    return _https_get(url, token=token, github=github).bind(lambda body: _parse_json(body, url))
+    return _https_get(url, token=token).bind(lambda body: _parse_json(body, url))
 
 
 def _prefetch(url: str, *, unpack: bool) -> _Outcome[str]:
@@ -451,15 +403,12 @@ def _resolve_asset(cfg: _Config, url: str, old: _Asset | None, /, *, unpack: boo
     return _prefetch(url, unpack=unpack).map(lambda sri: _Asset(url=url, hash=sri))
 
 
-def _resolve_single(cfg: _Config, version: str, url: str, old: _Pin | None, /, *, unpack: bool = False) -> _Outcome[_Pin]:
-    """Resolves a platform-independent pin asset."""
-    return _resolve_asset(cfg, url, old.single_asset if old is not None else None, unpack=unpack).map(
-        lambda a: _Pin(version=version, url=a.url, hash=a.hash)
-    )
-
-
-def _resolve_multi(cfg: _Config, version: str, urls: Mapping[str, str], old: _Pin | None, /, *, unpack: bool = False) -> _Outcome[_Pin]:
-    """Resolves a multi-architecture pin asset map."""
+def _resolve_release(cfg: _Config, version: str, urls: Mapping[str, str], old: _Pin | None, /, *, unpack: bool = False) -> _Outcome[_Pin]:
+    """Resolves one platform-independent asset (the empty platform key) or a per-platform asset map."""
+    if (url := urls.get("")) is not None:
+        return _resolve_asset(cfg, url, old.single_asset if old is not None else None, unpack=unpack).map(
+            lambda a: _Pin(version=version, url=a.url, hash=a.hash)
+        )
     cached = old.assets if old is not None else _EMPTY_ASSETS
     return _traverse_map(urls, lambda s, u: _resolve_asset(cfg, u, cached.get(s), unpack=unpack)).map(
         lambda assets: _Pin(version=version, assets=assets)
@@ -469,7 +418,7 @@ def _resolve_multi(cfg: _Config, version: str, urls: Mapping[str, str], old: _Pi
 def _github_releases(repo: str, token: str, *, per_page: int) -> _Outcome[tuple[_JsonMap, ...]]:
     """Fetches GitHub release objects for a repository."""
     url = f"https://api.github.com/repos/{repo}/releases?per_page={per_page}"
-    match _https_json(url, token=token, github=True):
+    match _https_json(url, token=token):
         case _Err() as err:
             return err
         case _Ok(list(entries)):
@@ -492,25 +441,18 @@ def _release_assets(release: _JsonMap, /) -> frozendict[str, str]:
     )
 
 
-def _match_github_assets(spec: _GithubSpec, version: str, tag: str, by_name: Mapping[str, str], /) -> frozendict[str, str] | None:
-    """Matches all required platform assets for a single GitHub release."""
+def _match_github_assets(spec: _GithubSpec, version: str, by_name: Mapping[str, str], /) -> frozendict[str, str] | None:
+    """Maps each platform to its release asset URL by name template, or by the newest regex match without one."""
     urls: dict[str, str] = {}
-    for sys_name, pattern in spec.platforms.items():
-        if spec.asset_regex:
-            compiled = re.compile(pattern)
-            hits = [(hit, dl) for asset_name, dl in by_name.items() if (hit := compiled.search(asset_name)) is not None]
-            if not hits:
-                return None
-            if hits[0][0].groups():
-                hits.sort(key=lambda pair: tuple(int(part) for part in str(pair[0].group(1)).split(".")), reverse=True)
-            urls[sys_name] = hits[0][1]
+    for sys_name, plat in (spec.platforms or _SINGLE).items():
+        if spec.asset is not None:
+            dl = by_name.get(spec.asset.format(ver=version, plat=plat))
         else:
-            if spec.url is None:
-                return None
-            asset_url = spec.url.format(ver=version, plat=pattern, tag=tag)
-            if Path(urllib.parse.urlsplit(asset_url).path).name not in by_name:
-                return None
-            urls[sys_name] = asset_url
+            hits = [(hit, dl) for name, dl in by_name.items() if (hit := re.search(plat, name)) is not None]
+            dl = max(hits, key=lambda pair: _semver_key(pair[0][1] if pair[0].re.groups else ""))[1] if hits else None
+        if dl is None:
+            return None
+        urls[sys_name] = dl
     return frozendict(urls)
 
 
@@ -521,30 +463,20 @@ def _resolve_github(cfg: _Config, spec: _GithubSpec, old: _Pin | None, /) -> _Ou
             return err
         case _Ok(releases):
             pass
-    tag_re = re.compile(spec.tag_regex) if spec.tag_regex is not None else None
     candidates = [
-        (tag, rel)
+        (tag.removeprefix(spec.tag_prefix), rel)
         for rel in releases
         if not _opt_bool(rel, "draft")
         and (spec.prerelease or not _opt_bool(rel, "prerelease"))
         and isinstance(tag := rel.get("tag_name"), str)
         and tag.startswith(spec.tag_prefix)
-        and (tag_re is None or tag_re.match(tag) is not None)
+        and (spec.tag_regex is None or re.match(spec.tag_regex, tag) is not None)
     ]
     if spec.semver_sort:
-        candidates.sort(key=lambda pair: _semver_key(pair[0].removeprefix(spec.prefix)), reverse=True)
-    for tag, rel in candidates:
-        version = tag.removeprefix(spec.prefix)
-        by_name = _release_assets(rel)
-        if not spec.platforms:
-            if spec.url is None:
-                return _fail(_Reason.INVALID, spec.repo, "missing url template")
-            asset_url = spec.url.format(ver=version, tag=tag)
-            if Path(urllib.parse.urlsplit(asset_url).path).name not in by_name:
-                continue
-            return _resolve_single(cfg, version, asset_url, old, unpack=spec.unpack)
-        if (urls := _match_github_assets(spec, version, tag, by_name)) is not None:
-            return _resolve_multi(cfg, version, urls, old, unpack=spec.unpack)
+        candidates.sort(key=lambda pair: _semver_key(pair[0]), reverse=True)
+    for version, rel in candidates:
+        if (urls := _match_github_assets(spec, version, _release_assets(rel))) is not None:
+            return _resolve_release(cfg, version, urls, old, unpack=spec.unpack)
     return _fail(_Reason.ABSENT, spec.repo, "no release carries every required asset")
 
 
@@ -599,7 +531,7 @@ def _resolve_nuget(cfg: _Config, spec: _NugetSpec, old: _Pin | None, /) -> _Outc
         case _Err() as err:
             return err
         case _Ok({"versions": [*_, str(ver)]}):
-            return _resolve_single(cfg, ver, f"https://api.nuget.org/v3-flatcontainer/{spec.pkg_id}/{ver}/{spec.pkg_id}.{ver}.nupkg", old)
+            return _resolve_release(cfg, ver, {"": f"https://api.nuget.org/v3-flatcontainer/{spec.pkg_id}/{ver}/{spec.pkg_id}.{ver}.nupkg"}, old)
         case _Ok():
             return _fail(_Reason.ABSENT, spec.pkg_id, "versions list is empty")
 
@@ -613,11 +545,9 @@ def _resolve_webpage(cfg: _Config, spec: _WebpageSpec, old: _Pin | None, /) -> _
             hit = re.search(spec.regex, body.decode("utf-8", errors="replace"))
     if hit is None:
         return _fail(_Reason.ABSENT, spec.url, f"pattern {spec.regex!r} did not match")
-    ver = str(hit.group(1))
-    if not spec.platforms:
-        return _resolve_single(cfg, ver, spec.asset_url.format(ver=ver), old, unpack=spec.unpack)
-    urls = {sys_name: spec.asset_url.format(ver=ver, plat=plat) for sys_name, plat in spec.platforms.items()}
-    return _resolve_multi(cfg, ver, urls, old, unpack=spec.unpack)
+    ver = hit.group(1)
+    urls = {sys_name: spec.asset_url.format(ver=ver, plat=plat) for sys_name, plat in (spec.platforms or _SINGLE).items()}
+    return _resolve_release(cfg, ver, urls, old, unpack=spec.unpack)
 
 
 def _resolve_git(spec: _GitSpec, /) -> _Outcome[_Pin]:
@@ -635,7 +565,7 @@ def _resolve_git(spec: _GitSpec, /) -> _Outcome[_Pin]:
         top_tag = top_tag or tag
         if tag == top_tag and (not commit or ref.endswith("^{}")):
             commit = sha
-    return _Ok(_Pin(version=commit, url=spec.url)) if commit else _fail(_Reason.ABSENT, spec.url, "no tags found")
+    return _Ok(_Pin(version=commit)) if commit else _fail(_Reason.ABSENT, spec.url, "no tags found")
 
 
 def _resolve_duckdb_release(
@@ -712,12 +642,12 @@ def _read_json_map(path: Path, /) -> _Outcome[Mapping[str, object]]:
         raw = path.read_bytes()
     except OSError as error:
         return _fail(_Reason.UNREADABLE, str(path), str(error))
-    return _parse_json(raw, str(path)).bind(lambda decoded: _as_str_key_map(decoded, str(path)))
+    return _parse_json(raw, str(path)).bind(lambda decoded: _as_json_map(decoded, str(path)))
 
 
 def _write_pins(path: Path, pins: Mapping[str, _Pin], /) -> _Outcome[None]:
     """Atomically writes sorted pins.json to disk."""
-    payload = json.dumps({name: pin.to_json() for name, pin in sorted(pins.items())}, indent=2, sort_keys=True) + "\n"
+    payload = json.dumps({name: pin.to_json() for name, pin in pins.items()}, indent=4, sort_keys=True) + "\n"
     tmp = path.with_suffix(f"{path.suffix}.tmp")
     try:
         tmp.write_text(payload, encoding="utf-8")
@@ -727,18 +657,15 @@ def _write_pins(path: Path, pins: Mapping[str, _Pin], /) -> _Outcome[None]:
     return _Ok(None)
 
 
-def _parse_config(argv: Sequence[str] | None, token: str, /) -> _Outcome[_Config]:
-    """Parses CLI flags into a validated _Config record."""
+def _parse_config(argv: Sequence[str] | None, token: str, /) -> _Config:
+    """Parses CLI flags into a _Config record."""
     parser = argparse.ArgumentParser(description="Update multi-arch release pins in modules/flake/pins.json.")
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--pins", type=Path, required=True)
     parser.add_argument("--filter", default="")
     parser.add_argument("--dry-run", action="store_true")
-    match vars(parser.parse_args(argv)):
-        case {"spec": Path() as spec_path, "pins": Path() as pins_path, "filter": str(filter_expr), "dry_run": bool(dry_run)}:
-            return _Ok(_Config(spec_path=spec_path, pins_path=pins_path, filter_expr=filter_expr, dry_run=dry_run, token=token))
-        case _:
-            return _fail(_Reason.USAGE, "cli", "invalid arguments")
+    args = parser.parse_args(argv)
+    return _Config(spec_path=args.spec, pins_path=args.pins, filter_expr=args.filter, dry_run=args.dry_run, token=token)
 
 
 def _run(cfg: _Config, /) -> _Outcome[None]:
@@ -790,15 +717,14 @@ def main(argv: Sequence[str] | None = None, /) -> int:
         argv: Optional CLI arguments; defaults to process arguments when omitted.
 
     Returns:
-        Exit status code (0 on success, sysexits code on failure).
+        Exit status code (0 on success, 1 on failure).
     """
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
-    match _parse_config(argv, token).bind(_run):
+    match _run(_parse_config(argv, os.environ.get("GITHUB_TOKEN", ""))):
         case _Ok():
             return 0
         case _Err(faults):
             sys.stderr.writelines(f"{fault.message}\n" for fault in faults)
-            return _EXITS[faults[0].reason]
+            return 1
 
 
 if __name__ == "__main__":
