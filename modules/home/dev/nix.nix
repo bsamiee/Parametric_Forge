@@ -10,27 +10,21 @@
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin system;
-      inherit (config.local) host;
-
       # --- [COMMA] ----------------------------------------------------------------------
       commaPicker = pkgs.writeShellApplication {
         name = "comma-picker";
         text = ''
-          if [[ -t 2 && -n ''${TERM-} && $TERM != dumb && -z ''${CI-} && -z ''${CLAUDECODE-} ]]; then
+          if [[ -t 2 && ''${TERM:-dumb} != dumb && -z ''${CI-} && -z ''${CLAUDECODE-} ]]; then
             exec ${lib.getExe config.programs.fzf.package} "$@"
           fi
-          candidates=""
-          IFS= read -r -d "" candidates || true
-          printf 'comma: multiple packages match (non-interactive):\n%s' "$candidates" >&2
+          printf 'comma: multiple packages match (non-interactive):\n%s\n' "$(</dev/stdin)" >&2
           exit 1
         '';
       };
 
       # --- [SHELL_INIT] -----------------------------------------------------------------
-      # Omit --nom: nh 4.5 embeds rom for TTY/pipe auto-retirement and keeps non-TTY pipes clean.
       nixYourShellInit = zshInit "nix-your-shell-init" { } ''
-        ${lib.getExe config.programs.nix-your-shell.package} --absolute ${lib.escapeShellArg host.shell} > $out/init.zsh
+        ${lib.getExe config.programs.nix-your-shell.package} --absolute ${lib.escapeShellArg config.local.host.shell} > $out/init.zsh
       '';
     in
     {
@@ -40,7 +34,7 @@
       programs = {
         # --- [NIX_INDEX] ----------------------------------------------------------------
         nix-index = {
-          package = inputs.nix-index-database.packages.${system}.nix-index-with-small-db;
+          package = (import inputs.nix-index-database { inherit pkgs; }).nix-index-with-small-db;
           symlinkToCacheHome = false;
         };
 
@@ -49,14 +43,11 @@
         # --- [NIX_INIT] -----------------------------------------------------------------
         nix-init = {
           enable = true;
-          settings = {
-            nixpkgs = ''builtins.getFlake "nixpkgs"'';
-            access-tokens."github.com".command = [
-              (lib.getExe config.programs.gh.package)
-              "auth"
-              "token"
-            ];
-          };
+          settings.access-tokens."github.com".command = [
+            (lib.getExe config.programs.gh.package)
+            "auth"
+            "token"
+          ];
         };
 
         # --- [NIX_YOUR_SHELL] -----------------------------------------------------------
@@ -88,10 +79,10 @@
             nso = "nh search options";
             nsd = "nh search options --scope=nix-darwin";
             nsh = "nh search options --scope=home-manager";
-            nsn = "nh search options --scope=nixos";
+            nsn = "nh search options --scope=nixpkgs";
             nsi = "nh search issues";
             nspr = "nh search prs";
-            nrepl = if isDarwin then "nh darwin repl" else "nh os repl";
+            nrepl = "redeploy repl";
             ndiff = "dix last";
             nparse = "nix-instantiate --parse";
           };
