@@ -68,8 +68,8 @@ def reuse_or_prefetch(
 def resolve_github(spec: dict, old: dict | None, dry_run: bool) -> dict:
     releases = http_json(f"https://api.github.com/repos/{spec['repo']}/releases?per_page=50", github=True)
     prerelease = spec.get("prerelease", False)
-    prefix = spec.get("prefix", "")
     tag_prefix = spec.get("tagPrefix", "")
+    prefix = spec.get("prefix", tag_prefix)
     tag_re = re.compile(spec["tagRegex"]) if spec.get("tagRegex") else None
     asset_regex = spec.get("assetRegex", False)
     unpack = spec.get("unpack", False)

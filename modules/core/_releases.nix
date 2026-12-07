@@ -233,13 +233,7 @@ let
         unpack = false;
       };
       oxfmt = cliRelease {
-        binary =
-          {
-            aarch64-darwin = "oxfmt-aarch64-apple-darwin";
-            x86_64-linux = "oxfmt-x86_64-unknown-linux-musl";
-            aarch64-linux = "oxfmt-aarch64-unknown-linux-musl";
-          }
-          .${system} or "oxfmt";
+        binary = "oxfmt-${manifest.sources.oxfmt.platforms.${system} or system}";
       };
       swift-section = cliRelease {
         autoPatchelf = false;
@@ -336,11 +330,11 @@ let
         dontUnpack = true;
         installPhase = ''
           runHook preInstall
-          mkdir -p "$out/bin" "$out/share"
-          ${linkTree ''"$src/bin"'' ''"$out/bin"''}
+          install -Dm755 "$src/bin/pandoc" "$out/bin/pandoc"
+          ln -s pandoc "$out/bin/pandoc-lua"
+          ln -s pandoc "$out/bin/pandoc-server"
+          mkdir -p "$out/share"
           ${linkTree ''"$src/share"'' ''"$out/share"''}
-          ln -sfn "$src/bin/pandoc" "$out/bin/pandoc-lua"
-          ln -sfn "$src/bin/pandoc" "$out/bin/pandoc-server"
           runHook postInstall
         '';
       };
@@ -468,7 +462,9 @@ let
           license = lib.licenses.${row.license};
           platforms =
             if row.platformIndependent or false then lib.platforms.unix else builtins.attrNames row.assets;
-          sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
+        }
+        // lib.optionalAttrs (row ? sourceProvenance || !(row.platformIndependent or false)) {
+          sourceProvenance = map (t: lib.sourceTypes.${t}) (row.sourceProvenance or [ "binaryNativeCode" ]);
         }
         // lib.optionalAttrs (row ? mainProgram) { inherit (row) mainProgram; };
       }

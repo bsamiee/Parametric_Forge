@@ -71,7 +71,6 @@ let
         repo = "ClementTsang/bottom";
         prerelease = true;
         tagPrefix = "nightly-";
-        prefix = "nightly-";
         url = "https://github.com/ClementTsang/bottom/releases/download/nightly-{ver}/bottom_{plat}.tar.gz";
         platforms = {
           aarch64-darwin = "aarch64-apple-darwin";
@@ -82,6 +81,7 @@ let
     };
     chrome-devtools-mcp = {
       platformIndependent = true;
+      sourceProvenance = [ "fromSource" ];
       mainProgram = "chrome-devtools";
       license = "asl20";
       description = "MCP server and CLI for Chrome DevTools";
@@ -220,7 +220,6 @@ let
         repo = "googlefonts/fontc";
         prerelease = true;
         tagPrefix = "fontc-v";
-        prefix = "fontc-v";
         url = "https://github.com/googlefonts/fontc/releases/download/fontc-v{ver}/fontc-{plat}.tar.gz";
         platforms = {
           aarch64-darwin = "aarch64-apple-darwin";
@@ -308,7 +307,6 @@ let
         repo = "IfcOpenShell/IfcOpenShell";
         prerelease = true;
         tagPrefix = "ifcconvert-";
-        prefix = "ifcconvert-";
         unpack = true;
         url = "https://github.com/IfcOpenShell/IfcOpenShell/releases/download/ifcconvert-{ver}/ifcconvert-{ver}-{plat}.zip";
         platforms = {
@@ -428,7 +426,6 @@ let
         repo = "oxc-project/oxc";
         prerelease = true;
         tagPrefix = "oxfmt_v";
-        prefix = "oxfmt_v";
         url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v{ver}/oxfmt-{plat}.tar.gz";
         platforms = {
           aarch64-darwin = "aarch64-apple-darwin";
@@ -621,6 +618,7 @@ let
     };
     verapdf = {
       platformIndependent = true;
+      sourceProvenance = [ "binaryBytecode" ];
       license = "mpl20";
       description = "Current veraPDF conformance inspection on the current Temurin Java runtime";
       homepage = "https://verapdf.org/";
@@ -940,8 +938,6 @@ let
       if withPins != [ ] then { withPackages = map (p: "${p}==${pins.${p}.version}") withPins; } else { }
     );
 
-  toAttrSet = list: builtins.listToAttrs list;
-
   sources =
     builtins.mapAttrs (_: d: d.source) packageDefs
     // (
@@ -950,7 +946,7 @@ let
         name = m.pin;
         value = m.source;
       })
-      |> toAttrSet
+      |> builtins.listToAttrs
     )
     // extraExtensionSources
     // (
@@ -969,7 +965,7 @@ let
           // (if d ? tags then { inherit (d) tags; } else { });
         }
       )
-      |> toAttrSet
+      |> builtins.listToAttrs
     )
     // (
       builtins.attrValues dotnetToolDefs
@@ -980,7 +976,7 @@ let
           inherit (d) id;
         };
       })
-      |> toAttrSet
+      |> builtins.listToAttrs
     )
     // (
       builtins.attrNames uvToolDefs
@@ -1004,7 +1000,7 @@ let
               };
         }
       )
-      |> toAttrSet
+      |> builtins.listToAttrs
     )
     // (
       builtins.attrValues uvToolDefs
@@ -1016,7 +1012,7 @@ let
           inherit pkg;
         };
       })
-      |> toAttrSet
+      |> builtins.listToAttrs
     );
 in
 {
@@ -1038,19 +1034,10 @@ in
     unreal-modules.rows.debugpy = {
       inherit (pins.unreal-debugpy) version url hash;
     };
-    duckdb-extensions.rows = {
-      spatial = {
-        load = true;
-        assets = pins.duckdb.extensions.spatial;
-      };
-      excel = {
-        load = true;
-        assets = pins.duckdb.extensions.excel;
-      };
-      httpfs.assets = pins.duckdb.extensions.httpfs;
-      sqlite_scanner.assets = pins.duckdb.extensions.sqlite_scanner;
-      fts.assets = pins.duckdb.extensions.fts;
-    };
+    duckdb-extensions.rows = builtins.mapAttrs (
+      name: assets:
+      { inherit assets; } // (if name == "spatial" || name == "excel" then { load = true; } else { })
+    ) pins.duckdb.extensions;
     npm-tools.rows = builtins.mapAttrs mkNpmTool npmToolDefs;
     dotnet-tools.rows = builtins.mapAttrs mkDotnetTool dotnetToolDefs;
     uv-tools.rows = builtins.mapAttrs mkUvTool uvToolDefs;

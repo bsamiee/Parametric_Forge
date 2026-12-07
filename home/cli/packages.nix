@@ -15,13 +15,7 @@ let
   sgr = c: "38;2;${toString c.r};${toString c.g};${toString c.b}";
   duckdbExtensionRows = manifest.extensions.duckdb-extensions.rows;
   duckdbLoads = duckdbExtensionRows |> lib.filterAttrs (_: row: row.load or false) |> lib.attrNames;
-  duckdbPlatform =
-    {
-      aarch64-darwin = "osx_arm64";
-      x86_64-linux = "linux_amd64";
-      aarch64-linux = "linux_arm64";
-    }
-    .${system};
+  duckdbPlatform = manifest.sources.duckdb.extPlatforms.${system};
 in
 {
   programs = {
