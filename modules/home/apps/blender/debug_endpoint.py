@@ -13,9 +13,14 @@ from typing import Protocol
 
 import bpy  # ty: ignore[import-not-found]
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
 FOLDER = Path(tempfile.gettempdir()) / "blender-debug"
 RECORD = FOLDER / f"{os.getpid()}.json"
 STACKS = FOLDER / f"{os.getpid()}.stacks"
+
+
+# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class _Debugpy(Protocol):
@@ -24,6 +29,9 @@ class _Debugpy(Protocol):
     def wait_for_client(self) -> object:
         """Blocks until a debugger client attaches."""
         ...
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def record(**fields: object) -> None:
@@ -62,6 +70,9 @@ def release() -> None:
     """Removes the per-process debug record and stack log on exit."""
     for path in (RECORD, STACKS):
         path.unlink(missing_ok=True)
+
+
+# --- [ENTRY] ----------------------------------------------------------------------------
 
 
 def register() -> None:

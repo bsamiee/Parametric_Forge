@@ -2,6 +2,8 @@
 
 import bpy  # ty: ignore[import-not-found]
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
 _EXPERIMENTAL_FLAGS = (
     "use_new_curves_tools",
     "use_3d_texture_paint",
@@ -13,6 +15,9 @@ _EXPERIMENTAL_FLAGS = (
     "use_eevee_debug",
     "use_viewport_debug",
 )
+
+
+# --- [ENTRY] ----------------------------------------------------------------------------
 
 
 def register() -> None:

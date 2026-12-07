@@ -5,9 +5,13 @@ from pathlib import Path
 import plistlib
 import subprocess
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
 FAR = datetime.datetime(4000, 1, 1, tzinfo=datetime.UTC)
 KEYS = ("kScreenCapturePrivacyHintDate", "kScreenCaptureApprovalLastAlerted")
 PATH = Path.home() / "Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
+
+# --- [ENTRY] ----------------------------------------------------------------------------
 
 if PATH.is_file():
     raw = PATH.read_bytes()
