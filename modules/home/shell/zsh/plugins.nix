@@ -11,54 +11,6 @@
     let
       inherit (config.local.theme) roles palette;
       fg = c: "fg=${c.hex}";
-
-      # --- [SYNTAX_STYLES] --------------------------------------------------------------
-      syntaxStyles =
-        [
-          (lib.genAttrs [
-            "alias"
-            "arg0"
-            "builtin"
-            "command"
-            "function"
-            "global-alias"
-            "hashed-command"
-            "suffix-alias"
-          ] (_: fg roles.state.success))
-          (lib.genAttrs [
-            "back-quoted-argument-delimiter"
-            "command-substitution-delimiter"
-            "commandseparator"
-            "double-hyphen-option"
-            "process-substitution-delimiter"
-            "redirection"
-            "single-hyphen-option"
-          ] (_: fg roles.text.subtle))
-          (lib.genAttrs [
-            "assign"
-            "back-dollar-quoted-argument"
-            "back-double-quoted-argument"
-            "dollar-double-quoted-argument"
-          ] (_: fg roles.state.info))
-          (lib.genAttrs [
-            "dollar-quoted-argument"
-            "double-quoted-argument"
-            "single-quoted-argument"
-          ] (_: fg palette.yellow))
-          (lib.genAttrs [
-            "globbing"
-            "history-expansion"
-          ] (_: fg roles.accent.structural))
-          {
-            unknown-token = "${fg roles.state.danger},bold";
-            reserved-word = fg roles.accent.tertiary;
-            precommand = "${fg roles.state.success},underline";
-            autodirectory = "${fg roles.accent.primary},underline";
-            path = "${fg roles.text.primary},underline";
-            comment = fg roles.text.muted;
-          }
-        ]
-        |> lib.mergeAttrsList;
     in
     {
       programs.zsh = {
@@ -66,19 +18,64 @@
         syntaxHighlighting = {
           enable = true;
           package = zshCompiled pkgs.zsh-syntax-highlighting;
-          styles = syntaxStyles;
+          styles =
+            [
+              (lib.genAttrs [
+                "alias"
+                "arg0"
+                "builtin"
+                "command"
+                "function"
+                "global-alias"
+                "hashed-command"
+                "suffix-alias"
+              ] (_: fg roles.state.success))
+              (lib.genAttrs [
+                "back-quoted-argument-delimiter"
+                "command-substitution-delimiter"
+                "commandseparator"
+                "double-hyphen-option"
+                "process-substitution-delimiter"
+                "redirection"
+                "single-hyphen-option"
+              ] (_: fg roles.text.subtle))
+              (lib.genAttrs [
+                "assign"
+                "back-dollar-quoted-argument"
+                "back-double-quoted-argument"
+                "dollar-double-quoted-argument"
+              ] (_: fg roles.state.info))
+              (lib.genAttrs [
+                "dollar-quoted-argument"
+                "double-quoted-argument"
+                "single-quoted-argument"
+              ] (_: fg palette.yellow))
+              (lib.genAttrs [
+                "globbing"
+                "history-expansion"
+              ] (_: fg roles.accent.structural))
+              {
+                unknown-token = "${fg roles.state.danger},bold";
+                reserved-word = fg roles.accent.tertiary;
+                precommand = "${fg roles.state.success},underline";
+                autodirectory = "${fg roles.accent.primary},underline";
+                path = "${fg roles.text.primary},underline";
+                comment = fg roles.text.muted;
+              }
+            ]
+            |> lib.mergeAttrsList;
         };
 
         # --- [AUTOSUGGESTIONS] ----------------------------------------------------------
         localVariables = {
           ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE = 20;
+          ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE = fg roles.text.muted;
           ZSH_AUTOSUGGEST_MANUAL_REBIND = 1;
         };
 
         initContent = lib.mkMerge [
           (lib.mkOrder zshOrder.autosuggestions ''
             source ${zshCompiled pkgs.zsh-autosuggestions}/share/zsh-autosuggestions/zsh-autosuggestions.zsh
-            ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="${fg roles.text.muted}"
             unset ZSH_AUTOSUGGEST_USE_ASYNC
           '')
 
