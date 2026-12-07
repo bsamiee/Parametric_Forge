@@ -3,7 +3,7 @@ let
   pins = lib.importJSON ./pins.json;
 
   # --- [TARGETS] ------------------------------------------------------------------------
-  targets = {
+  targets = rec {
     rust = {
       aarch64-darwin = "aarch64-apple-darwin";
       x86_64-linux = "x86_64-unknown-linux-musl";
@@ -14,15 +14,9 @@ let
       x86_64-linux = "linux_amd64";
       aarch64-linux = "linux_arm64";
     };
-    goDash = {
-      aarch64-darwin = "darwin-arm64";
-      x86_64-linux = "linux-amd64";
-      aarch64-linux = "linux-arm64";
-    };
-    osx = {
+    goDash = lib.mapAttrs (_: lib.replaceStrings [ "_" ] [ "-" ]) go;
+    osx = goDash // {
       aarch64-darwin = "osx-arm64";
-      x86_64-linux = "linux-amd64";
-      aarch64-linux = "linux-arm64";
     };
   };
 
