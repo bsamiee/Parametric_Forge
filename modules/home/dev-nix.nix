@@ -1,8 +1,8 @@
+{ inputs, ... }:
 {
   flake.modules.homeManager.core =
     {
       config,
-      inputs,
       lib,
       pkgs,
       zshInit,

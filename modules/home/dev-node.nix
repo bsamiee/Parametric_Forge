@@ -1,9 +1,12 @@
+{ config, ... }:
+let
+  inherit (config.local) manifest;
+in
 {
   flake.modules.homeManager.dev =
     {
       config,
       lib,
-      manifest,
       pkgFor,
       pkgs,
       ...

@@ -1,10 +1,13 @@
+{ config, inputs, ... }:
+let
+  inherit (config.local) manifest;
+  inherit (config.local.lib) mkUserService;
+in
 {
   flake.modules.homeManager.dev =
     {
-      inputs,
+      config,
       lib,
-      manifest,
-      mkUserService,
       osConfig,
       pkgFor,
       pkgs,
@@ -118,7 +121,7 @@
           ];
       }
 
-      (mkUserService {
+      (mkUserService { inherit config pkgs; } {
         name = "otel-desktop-viewer";
         description = "OpenTelemetry desktop viewer and OTLP receiver";
         argv = [

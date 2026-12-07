@@ -1,10 +1,13 @@
+{ config, ... }:
+let
+  inherit (config.local) manifest;
+in
 {
   flake.modules.homeManager = {
     core =
       {
         config,
         lib,
-        manifest,
         pkgFor,
         pkgs,
         ...
@@ -31,18 +34,10 @@
         maxTempSize = if host.hasGui then "64GiB" else "8GiB";
       in
       {
-        options.local.duckdb = lib.mkOption {
+        options.local.duckdb.sqliteScanner = lib.mkOption {
           readOnly = true;
-          type = lib.types.submodule {
-            options = {
-              extensionsDir = lib.mkOption { type = lib.types.str; };
-              sqliteScanner = lib.mkOption { type = lib.types.str; };
-            };
-          };
-          default = {
-            extensionsDir = "${duckdbExtensions}";
-            sqliteScanner = "${duckdbExtensions}/${extSubdir}/sqlite_scanner.duckdb_extension";
-          };
+          type = lib.types.str;
+          default = "${duckdbExtensions}/${extSubdir}/sqlite_scanner.duckdb_extension";
         };
 
         config = {

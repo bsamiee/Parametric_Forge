@@ -151,36 +151,6 @@
               acquire_lock "$@"
               run_upgrade
               ;;
-            clean)
-              shift
-              dry=0
-              case "$#:''${1:-}" in
-                0:) ;;
-                1:-n | 1:--dry) dry=1 ;;
-                *) printf 'usage: redeploy clean [--dry]\n' >&2; exit 2 ;;
-              esac
-              ((dry)) || acquire_lock clean "$@"
-              if ((dry)); then
-                run_as_root ${lib.escapeShellArg nixMaintenance} --dry
-              else
-                run_as_root ${lib.escapeShellArg nixMaintenance} --optimise
-                ${lib.escapeShellArg workstationMaintenance} --weekly
-                if [[ -x ${lib.escapeShellArg brew} ]]; then
-                  ${lib.escapeShellArg brew} cleanup -s --prune=all && ${lib.escapeShellArg brew} autoremove --quiet
-                fi
-              fi
-              ;;
-            rollback)
-              shift
-              (($# <= 1)) || { printf 'usage: redeploy rollback [generation]\n' >&2; exit 2; }
-              acquire_lock rollback "$@"
-              if (($# == 0)); then
-                run_as_root ${darwinRebuild} --rollback
-              else
-                [[ $1 =~ ^[0-9]+$ ]] || { printf 'redeploy rollback: invalid generation %q\n' "$1" >&2; exit 2; }
-                run_as_root ${darwinRebuild} --switch-generation "$1"
-              fi
-              ;;
             generations)
               shift
               exec ${darwinRebuild} --list-generations "$@"
@@ -206,40 +176,54 @@
               ((dry)) || acquire_lock "$cmd" "$@"
               exec nh os "$cmd" "$@"
               ;;
-            clean)
-              shift
-              dry=0
-              case "$#:''${1:-}" in
-                0:) ;;
-                1:-n | 1:--dry) dry=1 ;;
-                *) printf 'usage: redeploy clean [--dry]\n' >&2; exit 2 ;;
-              esac
-              ((dry)) || acquire_lock clean "$@"
-              if ((dry)); then
-                run_as_root angrr run --no-prompt --dry-run || true
-                run_as_root nh clean all --keep 3 --keep-since 3d --no-gcroots --dry
-              else
-                run_as_root systemctl start angrr.service || true
-                run_as_root nh clean all --keep 3 --keep-since 3d --no-gcroots --optimise
-                ${lib.escapeShellArg workstationMaintenance} --weekly
-                run_as_root journalctl --vacuum-time=14d
-              fi
-              ;;
-            rollback)
-              shift
-              (($# <= 1)) || { printf 'usage: redeploy rollback [generation]\n' >&2; exit 2; }
-              acquire_lock rollback "$@"
-              if (($# == 0)); then
-                exec nh os rollback
-              else
-                [[ $1 =~ ^[0-9]+$ ]] || { printf 'redeploy rollback: invalid generation %q\n' "$1" >&2; exit 2; }
-                exec nh os rollback --to "$1"
-              fi
-              ;;
             generations)
               shift
               exec nh os info "$@"
               ;;
+          '';
+
+      cleanBody =
+        if isDarwin then
+          ''
+            if ((dry)); then
+              run_as_root ${lib.escapeShellArg nixMaintenance} --dry
+            else
+              run_as_root ${lib.escapeShellArg nixMaintenance} --optimise
+              ${lib.escapeShellArg workstationMaintenance} --weekly
+              if [[ -x ${lib.escapeShellArg brew} ]]; then
+                ${lib.escapeShellArg brew} cleanup -s --prune=all && ${lib.escapeShellArg brew} autoremove --quiet
+              fi
+            fi
+          ''
+        else
+          ''
+            if ((dry)); then
+              run_as_root angrr run --no-prompt --dry-run || true
+              run_as_root nh clean all --keep 3 --keep-since 3d --no-gcroots --dry
+            else
+              run_as_root systemctl start angrr.service || true
+              run_as_root nh clean all --keep 3 --keep-since 3d --no-gcroots --optimise
+              ${lib.escapeShellArg workstationMaintenance} --weekly
+              run_as_root journalctl --vacuum-time=14d
+            fi
+          '';
+
+      rollbackBody =
+        if isDarwin then
+          ''
+            if (($# == 0)); then
+              run_as_root ${darwinRebuild} --rollback
+            else
+              run_as_root ${darwinRebuild} --switch-generation "$1"
+            fi
+          ''
+        else
+          ''
+            if (($# == 0)); then
+              exec nh os rollback
+            else
+              exec nh os rollback --to "$1"
+            fi
           '';
 
       redeploy = pkgs.writeShellApplication {
@@ -290,6 +274,24 @@
 
           case "''${1:-}" in
             ${osCommands}
+            clean)
+              shift
+              dry=0
+              case "$#:''${1:-}" in
+                0:) ;;
+                1:-n | 1:--dry) dry=1 ;;
+                *) printf 'usage: redeploy clean [--dry]\n' >&2; exit 2 ;;
+              esac
+              ((dry)) || acquire_lock clean "$@"
+              ${cleanBody}
+              ;;
+            rollback)
+              shift
+              (($# <= 1)) || { printf 'usage: redeploy rollback [generation]\n' >&2; exit 2; }
+              (($# == 0)) || [[ $1 =~ ^[0-9]+$ ]] || { printf 'redeploy rollback: invalid generation %q\n' "$1" >&2; exit 2; }
+              acquire_lock rollback "$@"
+              ${rollbackBody}
+              ;;
             diff)
               shift
               if (($# == 0)); then

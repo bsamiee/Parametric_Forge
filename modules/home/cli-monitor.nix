@@ -177,7 +177,9 @@
               table_gap = "none";
               show_table_scroll_position = true;
               retention = "5m";
-              battery = hasBattery;
+            }
+            // lib.optionalAttrs hasBattery {
+              battery = true;
             };
             styles = {
               widgets = {
