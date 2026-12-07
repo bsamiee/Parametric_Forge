@@ -9,8 +9,7 @@
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      inherit (config.local) theme;
-      inherit (theme) palette roles;
+      inherit (config.local.theme) palette roles;
     in
     {
       programs = {

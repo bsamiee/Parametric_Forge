@@ -7,9 +7,13 @@
     }:
     let
       inherit (config.local.theme) palette;
+    in
+    {
+      home.packages = [ pkgs.tlrc ];
 
       # --- [CONFIG] ---------------------------------------------------------------------
-      tlrcConfig = (pkgs.formats.toml { }).generate "tlrc-config.toml" {
+      # A style table resets unset bold/italic to false, not to tlrc's own default.
+      xdg.configFile."tlrc/config.toml".source = (pkgs.formats.toml { }).generate "tlrc-config.toml" {
         cache = {
           dir = "${config.xdg.cacheHome}/tlrc";
           auto_update = false;
@@ -40,9 +44,5 @@
           };
         };
       };
-    in
-    {
-      home.packages = [ pkgs.tlrc ];
-      xdg.configFile."tlrc/config.toml".source = tlrcConfig;
     };
 }

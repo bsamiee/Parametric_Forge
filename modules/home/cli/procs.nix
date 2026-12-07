@@ -2,12 +2,14 @@
   flake.modules.homeManager.base =
     { pkgs, ... }:
     let
-      tomlFormat = pkgs.formats.toml { };
-
-      # --- [CONFIG] ---------------------------------------------------------------------
       col = kind: extra: { inherit kind; } // extra;
       separator = col "Separator" { style = "White|BrightBlack"; };
-      procsConfig = {
+    in
+    {
+      home.packages = [ pkgs.procs ];
+
+      # --- [CONFIG] ---------------------------------------------------------------------
+      xdg.configFile."procs/config.toml".source = (pkgs.formats.toml { }).generate "procs-config" {
         columns = [
           (col "Pid" {
             style = "BrightYellow|Yellow";
@@ -59,7 +61,7 @@
         style = {
           unit = "Blue|Black";
           tree = "Cyan|Black";
-          # procs strictly requires every by_percentage and by_state key via Serde.
+          # by_percentage and by_state have no per-key defaults: each table lists every key.
           by_percentage = {
             color_000 = "BrightGreen|Green";
             color_025 = "Green|Green";
@@ -86,9 +88,5 @@
         };
         pager.detect_width = true;
       };
-    in
-    {
-      home.packages = [ pkgs.procs ];
-      xdg.configFile."procs/config.toml".source = tomlFormat.generate "procs-config" procsConfig;
     };
 }
