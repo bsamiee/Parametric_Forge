@@ -401,16 +401,6 @@ let
             "liblttng-ust.so.1"
           ];
         };
-      scheherazade-new = _: {
-        dontUnpack = true;
-        installPhase = ''
-          runHook preInstall
-          install -Dm644 "$src"/*.ttf -t "$out/share/fonts/truetype"
-          install -Dm644 "$src"/FONTLOG.txt "$src"/README.txt -t "$out/share/doc"
-          cp -R "$src/documentation" "$out/share/doc/"
-          runHook postInstall
-        '';
-      };
       sqlean = _: {
         nativeBuildInputs = lib.optional isLinux prev.autoPatchelfHook;
         buildInputs = lib.optional isLinux prev.stdenv.cc.cc.lib;

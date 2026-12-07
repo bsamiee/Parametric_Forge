@@ -638,11 +638,6 @@
         "url": "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.22.11/roslyncodelens.mcp.2.22.11.nupkg",
         "version": "2.22.11"
     },
-    "scheherazade-new": {
-        "hash": "sha256-UFBywGKFMpboDAIloRDhJihf/KMGh+O+4sIEfpGx0MU=",
-        "url": "https://github.com/silnrsi/font-scheherazade/releases/download/v4.500/ScheherazadeNew-4.500.zip",
-        "version": "4.500"
-    },
     "single-file-cli": {
         "assets": {
             "aarch64-darwin": {

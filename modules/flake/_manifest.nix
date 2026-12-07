@@ -523,21 +523,6 @@ let
         };
       };
     };
-    scheherazade-new = {
-      platformIndependent = true;
-      mainProgram = null;
-      license = "ofl";
-      description = "Font designed in a similar style to traditional Naskh typefaces";
-      homepage = "https://software.sil.org/scheherazade/";
-      source = {
-        kind = "github";
-        repo = "silnrsi/font-scheherazade";
-        prerelease = true;
-        prefix = "v";
-        unpack = true;
-        url = "https://github.com/silnrsi/font-scheherazade/releases/download/v{ver}/ScheherazadeNew-{ver}.zip";
-      };
-    };
     single-file-cli = {
       mainProgram = "single-file";
       license = "agpl3Plus";
