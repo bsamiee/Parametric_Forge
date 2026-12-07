@@ -2,10 +2,13 @@
 {
   flake.modules.homeManager = {
     base =
-      { pkgs, ... }:
+      { pkgFor, pkgs, ... }:
       {
         # --- [BASE_PACKAGES] ------------------------------------------------------------
         home.packages = [
+          # --- [DATABASES]
+          (pkgFor "sqlite-extended")
+
           # --- [LINTERS]
           pkgs.editorconfig-checker
           pkgs.luajitPackages.luacheck
@@ -58,11 +61,20 @@
 
           # --- [BINARY_INSPECTION]
           pkgs.fq
+
+          # --- [GIS]
+          (pkgFor "gdal")
+          pkgs.pdal
         ]
         ++ lib.optionals isDarwin [
           # --- [BINARY_INSPECTION_DARWIN]
           pkgs.ipsw
           (pkgFor "swift-section")
+
+          # --- [BIM_AND_ENERGY_DARWIN]
+          (pkgFor "energyplus")
+          (pkgFor "openstudio")
+          (pkgFor "ifcconvert")
         ]
         # Darwin uses the native ~/.local/bin/{claude,agy} and ChatGPT.app's bundled codex instead.
         ++ lib.optionals isLinux [
