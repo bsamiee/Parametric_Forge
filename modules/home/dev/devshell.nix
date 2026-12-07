@@ -229,7 +229,7 @@
           [[ -f $_c_env ]] && source "$_c_env"
           export __NIX_DEVSHELL_DIR="$_c_flake" __NIX_DEVSHELL_UNDO __NIX_DEVSHELL_ENV_FILE="$_c_env"
         fi
-        [[ -n ''${__MISE_SESSION:-} || -z $_c_mise ]] || eval "$(${lib.getExe config.programs.mise.package} hook-env -s bash)"
+        [[ -z $_c_mise && -z ''${__MISE_SESSION-} ]] || eval "$(${lib.getExe config.programs.mise.package} hook-env -s bash)"
         unset _c_dir _c_flake _c_mise _c_f _c_env
       '';
       claudeEnvInit = pkgs.writeShellApplication {
