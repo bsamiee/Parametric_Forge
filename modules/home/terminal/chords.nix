@@ -1,5 +1,7 @@
 { lib, ... }:
 let
+  inherit (lib.strings) toSentenceCase;
+
   # --- [PHYSICAL_LAYERS] ----------------------------------------------------------------
   modVocab = [
     {
@@ -28,6 +30,22 @@ let
     }
   ];
   glyphOf = kc: (lib.findFirst (m: m.kc == kc) (throw "unknown modifier ${kc}") modVocab).glyph;
+  karabinerRule = r: {
+    inherit (r) description;
+    manipulators = [
+      (
+        {
+          type = "basic";
+          from = {
+            key_code = r.from;
+            modifiers.optional = [ "any" ];
+          };
+          to = [ r.to ];
+        }
+        // lib.optionalAttrs (r ? alone) { to_if_alone = [ r.alone ]; }
+      )
+    ];
+  };
   layers =
     lib.mapAttrs
       (
@@ -37,14 +55,16 @@ let
           side = lib.removePrefix "right_" l.from;
           zellij = lib.concatMapStringsSep " " (m: m.word) mods;
         in
-        l
-        // {
+        {
           inherit zellij;
-          name = lib.strings.toSentenceCase n;
-          physical = "Right ${lib.strings.toSentenceCase side}";
           chip = "R${glyphOf "left_${side}"}";
-          glyphs = lib.concatMapStrings (m: m.glyph) mods;
           display = l.display or zellij;
+          rule = karabinerRule {
+            description = "Right ${toSentenceCase side} → ${toSentenceCase n} (${
+              lib.concatMapStrings (m: m.glyph) mods
+            }) leader";
+            inherit (l) from to;
+          };
         }
       )
       {
@@ -82,23 +102,6 @@ let
         };
       };
 
-  karabinerRule = r: {
-    inherit (r) description;
-    manipulators = [
-      (
-        {
-          type = "basic";
-          from = {
-            key_code = r.from;
-            modifiers.optional = [ "any" ];
-          };
-          to = [ r.to ];
-        }
-        // lib.optionalAttrs (r ? alone) { to_if_alone = [ r.alone ]; }
-      )
-    ];
-  };
-
   # --- [MODE_TABLE] ---------------------------------------------------------------------
   modes = {
     pane = "p";
@@ -130,6 +133,7 @@ let
   next = {
     key = "n";
     pipe = "next";
+    chord = "${layers.hyper.zellij} ${next.key}";
     actions = [
       {
         MessagePlugin = {
@@ -388,13 +392,7 @@ in
         };
       })
     ]
-    ++ lib.mapAttrsToList (
-      _: l:
-      karabinerRule {
-        description = "${l.physical} → ${l.name} (${l.glyphs}) leader";
-        inherit (l) from to;
-      }
-    ) layers;
+    ++ lib.mapAttrsToList (_: l: l.rule) layers;
     zellij = {
       inherit
         aliases
@@ -413,10 +411,7 @@ in
             "locked"
           ];
           _children = [
-            (bind
-              [ "${layers.hyper.zellij} ${modes.${m}}" ]
-              [ { SwitchToMode = lib.strings.toSentenceCase m; } ]
-            )
+            (bind [ "${layers.hyper.zellij} ${modes.${m}}" ] [ { SwitchToMode = toSentenceCase m; } ])
           ];
         };
       }) entryModes;

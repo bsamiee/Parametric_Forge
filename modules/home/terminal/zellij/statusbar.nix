@@ -42,8 +42,9 @@
       };
       hyper = layer "hyper" roles.accent.secondary;
       super = layer "super" roles.accent.structural;
-      group = layer: joined: hints: {
-        inherit layer joined;
+      group = owner: joined: hints: {
+        layer = owner;
+        inherit joined;
         hints = map (h: {
           key = h.k;
           word = h.l;
@@ -93,8 +94,7 @@
           super
         ];
         next = {
-          inherit (next) key pipe;
-          chord = "${layers.hyper.zellij} ${next.key}";
+          inherit (next) key pipe chord;
           modes = ribbonModes |> lib.attrNames |> lib.remove "locked";
           layer = hyper;
         };
