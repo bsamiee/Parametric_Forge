@@ -274,13 +274,6 @@ in
             fi
           done
         '';
-        passthru.carapaceSpec = {
-          name = "secrets-refresh";
-          description = "Refresh 1Password session cache, netrc, and secret files";
-          flags = refreshFlags // {
-            "-h, --help" = "Show usage";
-          };
-        };
       };
     in
     {
@@ -332,6 +325,17 @@ in
           _session-cache-refresh init
           add-zsh-hook precmd _session-cache-refresh
         '';
+
+        # --- [COMPLETION] ---------------------------------------------------------------
+        xdg.configFile."carapace/specs/secrets-refresh.yaml".source =
+          (pkgs.formats.yaml { }).generate "carapace-secrets-refresh.yaml"
+            {
+              name = "secrets-refresh";
+              description = "Refresh 1Password session cache, netrc, and secret files";
+              flags = refreshFlags // {
+                "-h, --help" = "Show usage";
+              };
+            };
 
         # --- [SSH_AGENT] ----------------------------------------------------------------
         xdg.configFile."1Password/ssh/agent.toml" = lib.mkIf isDarwin {

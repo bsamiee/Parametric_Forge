@@ -319,25 +319,29 @@
             *) bad_usage ;;
           esac
         '';
-        passthru.carapaceSpec = {
-          name = "redeploy";
-          description = "Build, activate, clean, and inspect host configuration";
-          flags."-h, --help" = "Show usage";
-          commands = lib.mapAttrsToList (
-            name: command:
-            {
-              inherit name;
-            }
-            // removeAttrs command [
-              "args"
-              "body"
-            ]
-          ) commands;
-        };
       };
     in
     {
       # --- [PACKAGES] -------------------------------------------------------------------
       home.packages = [ redeploy ];
+
+      # --- [COMPLETION] -----------------------------------------------------------------
+      xdg.configFile."carapace/specs/redeploy.yaml".source =
+        (pkgs.formats.yaml { }).generate "carapace-redeploy.yaml"
+          {
+            name = "redeploy";
+            description = "Build, activate, clean, and inspect host configuration";
+            flags."-h, --help" = "Show usage";
+            commands = lib.mapAttrsToList (
+              name: command:
+              {
+                inherit name;
+              }
+              // removeAttrs command [
+                "args"
+                "body"
+              ]
+            ) commands;
+          };
     };
 }

@@ -98,23 +98,6 @@
         |> lib.mapAttrs' (
           name: variant: lib.nameValuePair "carapace/choices/${name}" { text = "${name}/${variant}@bridge"; }
         )
-      )
-      // (
-        map (p: p.carapaceSpec) (lib.filter (p: p ? carapaceSpec) config.home.packages)
-        ++ [
-          {
-            name = "workstation-maintenance";
-            description = "Run daily and weekly workstation cache and session hygiene";
-            flags."--weekly" = "Force weekly maintenance sweeps";
-          }
-        ]
-        |> map (
-          spec:
-          lib.nameValuePair "carapace/specs/${spec.name}.yaml" {
-            source = (pkgs.formats.yaml { }).generate "carapace-${spec.name}.yaml" spec;
-          }
-        )
-        |> lib.listToAttrs
       );
 
       programs = {

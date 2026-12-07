@@ -130,6 +130,17 @@ in
         })
       ];
 
-      config.home.packages = [ workstationMaintenance ];
+      config = {
+        home.packages = [ workstationMaintenance ];
+
+        # --- [COMPLETION] ---------------------------------------------------------------
+        xdg.configFile."carapace/specs/workstation-maintenance.yaml".source =
+          (pkgs.formats.yaml { }).generate "carapace-workstation-maintenance.yaml"
+            {
+              name = "workstation-maintenance";
+              description = "Run daily and weekly workstation cache and session hygiene";
+              flags."--weekly" = "Force weekly maintenance sweeps";
+            };
+      };
     };
 }
