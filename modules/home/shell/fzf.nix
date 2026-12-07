@@ -58,15 +58,9 @@
             source ${fzfShare}/key-bindings.zsh
             source ${fzfShare}/completion.zsh
             bindkey -M emacs '^[f' fzf-file-widget
+            _fzf_compgen_path() { ${fd} . "$1" }
+            _fzf_compgen_dir() { ${fdDirs} . "$1" }
           fi
-
-          _fzf_compgen_path() {
-            ${fd} . "$1"
-          }
-
-          _fzf_compgen_dir() {
-            ${fdDirs} . "$1"
-          }
         '';
       };
     };
