@@ -344,7 +344,7 @@
             cp "$textPath" "$out"
           '';
     in
-    {
+    lib.mkIf host.hasGui {
       home.packages = lib.optionals isLinux [ pkgs.wezterm ];
       xdg.configFile."wezterm".source = pkgs.linkFarm "wezterm-config" {
         "wezterm.lua" = weztermLua;
