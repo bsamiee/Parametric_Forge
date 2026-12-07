@@ -1,4 +1,6 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
 {
+  lib,
   mkPackageOverride,
   pkgs,
   stdenv,
@@ -13,4 +15,4 @@ if stdenv.hostPlatform.isDarwin then
     }
   )
 else
-  pkgs.llvmPackages_23.lldb
+  lib.addMetaAttrs { hydraPlatforms = [ ]; } pkgs.llvmPackages_23.lldb
