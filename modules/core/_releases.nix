@@ -149,11 +149,8 @@ let
     in
     {
       nativeBuildInputs =
-        lib.optionals (completion != null) [
-          prev.installShellFiles
-          prev.writableTmpDirAsHomeHook
-        ]
-        ++ lib.optional (completion == null && man != null) prev.installShellFiles
+        lib.optional (completion != null || man != null) prev.installShellFiles
+        ++ lib.optional (completion != null) prev.writableTmpDirAsHomeHook
         ++ lib.optional (isLinux && autoPatchelf) prev.autoPatchelfHook
         ++ extraNativeBuildInputs;
       buildInputs = lib.optional (isLinux && autoPatchelf) prev.stdenv.cc.cc.lib;
