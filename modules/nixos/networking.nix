@@ -24,9 +24,8 @@
         {
           enable = true;
           openFirewall = true;
-          extraUpFlags =
-            lib.optional ts.sshServer "--ssh"
-            ++ lib.optional (ts.tags != [ ]) "--advertise-tags=${lib.concatStringsSep "," ts.tags}";
+          extraSetFlags = lib.optional ts.sshServer "--ssh";
+          extraUpFlags = lib.optional (ts.tags != [ ]) "--advertise-tags=${lib.concatStringsSep "," ts.tags}";
         }
         // lib.optionalAttrs (ts.authKeyFile != null) { inherit (ts) authKeyFile; }
         // lib.optionalAttrs ts.ephemeral { authKeyParameters.ephemeral = true; }

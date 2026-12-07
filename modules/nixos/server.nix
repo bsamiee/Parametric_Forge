@@ -13,10 +13,7 @@
         };
       };
 
-      documentation = {
-        nixos.enable = false;
-        man.enable = lib.mkDefault false;
-      };
+      documentation.man.enable = lib.mkDefault false;
 
       fonts.fontconfig.enable = lib.mkDefault false;
 

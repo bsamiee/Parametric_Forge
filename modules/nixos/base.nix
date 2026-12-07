@@ -23,7 +23,10 @@ in
         };
 
         # Upstream NixOS/nix nix-daemon.service ships Delegate= empty; required for use-cgroups.
-        systemd.services.nix-daemon.serviceConfig.Delegate = true;
+        systemd.services = {
+          nix-daemon.serviceConfig.Delegate = true;
+          nh-clean.after = [ "angrr.service" ];
+        };
 
         # --- [GC_AND_MEMORY]
         services = {
@@ -39,14 +42,27 @@ in
             RuntimeMaxUse = "100M";
             MaxRetentionSec = "1month";
           };
+          openssh.settings = {
+            PasswordAuthentication = lib.mkDefault false;
+            KbdInteractiveAuthentication = lib.mkDefault false;
+          };
         };
 
         zramSwap.enable = true;
+        documentation.nixos.enable = lib.mkDefault false;
 
         # --- [COMPAT_AND_SHELL]
         programs = {
+          nh.clean = {
+            enable = true;
+            dates = "03:15";
+            extraArgs = "--keep 3 --keep-since 3d --no-gcroots";
+          };
           nix-ld.enable = true;
-          zsh.enable = true;
+          zsh = {
+            enable = true;
+            enableLsColors = false;
+          };
         };
 
         environment = {

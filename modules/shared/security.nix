@@ -68,6 +68,7 @@ in
           header =
             if peer.ssh.inbound == "vsock-openssh" then "Host ${peerName}" else "Host ${peerName} ${peer.fqdn}";
           User = peer.ssh.user;
+          SendEnv = "NIX_CONFIG";
         }
         // lib.optionalAttrs (peer.ssh.hostName != null) { HostName = peer.ssh.hostName; }
         // lib.optionalAttrs (peer.ssh.port != null) { Port = peer.ssh.port; }

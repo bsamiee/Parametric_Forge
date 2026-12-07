@@ -45,6 +45,7 @@ in
           // lib.optionalAttrs (user != null) {
             ${user.username} = mkLinuxUser user operatorKeys // {
               inherit (user) home;
+              linger = true;
             };
           }
           // lib.mapAttrs (_: u: mkLinuxUser u [ u.sshPublicKey ]) extraAdmins
