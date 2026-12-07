@@ -14,7 +14,27 @@ in
       inherit (config.local) host user;
       inherit (config.local.env) xdg;
       userHome = config.home-manager.users.${user.username};
-      powerSpecHash = config.power |> builtins.toJSON |> builtins.hashString "sha256";
+      profile = userHome.home.profileDirectory;
+
+      # --- [PATH_ENTRIES] ---------------------------------------------------------------
+      pathEntries = [
+        "${host.homeDir}/.local/bin"
+        "${host.homeDir}/.cargo/bin"
+        "${profile}/bin"
+        "/run/current-system/sw/bin"
+        "${config.homebrew.prefix}/bin"
+        "/usr/local/bin"
+        "/System/Cryptexes/App/usr/bin"
+        "/usr/bin"
+        "/bin"
+        "/usr/sbin"
+        "/sbin"
+      ];
+      runtimeEnv = lib.concatMapAttrs (_: package: package.runtimeEnvAt profile) {
+        inherit (pkgs.local) energyplus openstudio;
+      };
+
+      # --- [STAMPS] ---------------------------------------------------------------------
       appsDir = "/Applications/Nix Apps";
       usersStamp = {
         hash =
@@ -42,27 +62,6 @@ in
           |> builtins.hashString "sha256";
         paths = [ "/var/db/dslocal/nodes/Default/users" ];
       };
-
-      # --- [PATH_ENTRIES] ---------------------------------------------------------------
-      userPathEntries = [
-        "${host.homeDir}/.local/bin"
-        "${host.homeDir}/.cargo/bin"
-        "/etc/profiles/per-user/${user.username}/bin"
-        "/run/current-system/sw/bin"
-        "${config.homebrew.prefix}/bin"
-      ];
-      fallbackPathEntries = [
-        "/usr/local/bin"
-        "/System/Cryptexes/App/usr/bin"
-        "/usr/bin"
-        "/bin"
-        "/usr/sbin"
-        "/sbin"
-      ];
-      pathEntries = userPathEntries ++ fallbackPathEntries;
-      runtimeEnv = lib.concatMapAttrs (
-        _: package: package.runtimeEnvAt "/etc/profiles/per-user/${user.username}"
-      ) { inherit (pkgs.local) energyplus openstudio; };
     in
     {
       # --- [DARWIN_ENVIRONMENT] ---------------------------------------------------------
@@ -93,6 +92,7 @@ in
         };
         defaults.SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
 
+        # --- [ACTIVATION_GATES]
         checks.text = mkStampGate (
           usersStamp
           // {
@@ -104,36 +104,26 @@ in
             };
           }
         );
-
         activationScripts = {
-          # --- [USERS_STAMP_GATE]
           users.text = mkStampGate (usersStamp // { name = "users"; });
-
-          # --- [APPLICATIONS_STAMP_GATE]
           applications.text = mkStampGate {
             name = "applications";
             hash = "${config.system.build.applications}";
             paths = [ (lib.escapeShellArg appsDir) ];
             bypass = "{ [[ ! -d ${lib.escapeShellArg appsDir} || -L ${lib.escapeShellArg appsDir} ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*"} >/dev/null; }";
           };
-
-          # --- [POWER_STAMP_GATE]
           power.text = mkStampGate {
             name = "power";
-            hash = powerSpecHash;
+            hash = config.power |> builtins.toJSON |> builtins.hashString "sha256";
             paths = [ "/Library/Preferences/com.apple.PowerManagement*.plist" ];
           };
 
-          # --- [LAUNCHD_USER_PATH_SHELL_AND_TAILSPIN]
+          # --- [USER_SESSION]
           postActivation.text = ''
             /bin/launchctl config user path ${lib.escapeShellArg config.environment.systemPath} >/dev/null
-            user_shell=''${ /usr/bin/dscl . -read /Users/${user.username} UserShell; }
-            [[ ''${user_shell#UserShell: } == ${lib.escapeShellArg host.shell} ]] \
+            [[ ''${ /usr/bin/dscl . -read /Users/${user.username} UserShell; } == "UserShell: "${lib.escapeShellArg host.shell} ]] \
               || /usr/bin/dscl . -create /Users/${user.username} UserShell ${lib.escapeShellArg host.shell}
-            tailspin_info=''${ /usr/bin/tailspin info 2>&1 || true; }
-            if [[ $tailspin_info == *$'\ntailspin has been disabled'* || $tailspin_info == 'tailspin has been disabled'* ]]; then
-              /usr/bin/tailspin enable >/dev/null
-            fi
+            [[ ''${ /usr/bin/tailspin info 2>&1; } != *'tailspin has been disabled'* ]] || /usr/bin/tailspin enable >/dev/null
           '';
         };
 
