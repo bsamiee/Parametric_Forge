@@ -1,6 +1,8 @@
 {
   flake.modules.nixos.server = {
+
     # --- [HEADLESS] ---------------------------------------------------------------------
+
     documentation.man.enable = false;
     fonts.fontconfig.enable = false;
     xdg = {
@@ -11,6 +13,7 @@
     };
 
     # --- [BOOT] -------------------------------------------------------------------------
+
     services.userborn.enable = true;
     boot = {
       tmp.cleanOnBoot = true;
@@ -21,6 +24,7 @@
     };
 
     # --- [RECOVERY] ---------------------------------------------------------------------
+
     systemd = {
       enableEmergencyMode = false;
       settings.Manager = {

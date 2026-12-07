@@ -28,7 +28,9 @@ in
       ];
     in
     {
+
       # --- [ENVIRONMENT] ----------------------------------------------------------------
+
       environment.etc = {
         ${brewfile}.text = cfg.brewfile;
         "${tapEtc}/Casks".source = ./Casks;
@@ -51,6 +53,7 @@ in
       };
 
       # --- [CATALOG_UPDATE] -------------------------------------------------------------
+
       launchd.user.agents.brew-update.serviceConfig = launchdJob {
         name = "brew-update";
         argv = [
@@ -64,6 +67,7 @@ in
       };
 
       # --- [LOCAL_TAP_AND_BUNDLE] -------------------------------------------------------
+
       system.activationScripts.homebrew.text = lib.mkMerge [
         (lib.mkOrder 400 ''
           tapDir=${lib.escapeShellArg tapDir}
@@ -89,6 +93,7 @@ in
       ];
 
       # --- [PACKAGES] -------------------------------------------------------------------
+
       homebrew = {
         enable = true;
 
@@ -101,25 +106,31 @@ in
 
         casks =
           [
+
             # --- [SYSTEM_CORE_TOOLS]
+
             "1password@nightly"
             "cleanshot"
             "wezterm@nightly"
 
             # --- [PRODUCTIVITY_WINDOW_MANAGEMENT]
+
             "airbuddy"
             "aldente"
             "raycast"
 
             # --- [BROWSERS_INTERNET]
+
             "arc"
             "google-chrome"
             "tor-browser"
 
             # --- [NETWORK]
+
             "tailscale-app"
 
             # --- [COMMUNICATION_SOCIAL]
+
             "discord"
             "microsoft-auto-update"
             "microsoft-teams"
@@ -127,46 +138,56 @@ in
             "whatsapp"
 
             # --- [CLOUD_STORAGE]
+
             "google-drive"
             "megasync"
             "megacmd-app"
             "onedrive"
 
             # --- [DEVELOPMENT]
+
             "antigravity"
             "chatgpt"
             "claude"
             "visual-studio-code"
 
             # --- [MEDIA_ENTERTAINMENT]
+
             "spotify"
 
             # --- [NOTES_READING]
+
             "calibre"
             "libreoffice"
 
             # --- [QUICKLOOK_PLUGINS]
+
             "syntax-highlight"
             "qlmarkdown"
             "betterzip"
             "suspicious-package"
 
             # --- [FONTS]
+
             "font-sf-pro"
             "font-sf-arabic"
 
             # --- [3D_CREATION]
+
             "epic-games"
             "inkscape"
 
             # --- [3D_PRINTING]
+
             "bambu-studio@beta"
             "orcaslicer@nightly"
 
             # --- [VIRTUALIZATION]
+
             "parallels"
 
             # --- [UTILITIES_SYSTEM_ENHANCEMENT]
+
             "karabiner-elements"
             "linearmouse@beta"
           ]

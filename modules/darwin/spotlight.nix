@@ -11,7 +11,9 @@ in
       ...
     }:
     let
+
       # --- [SCOPE] ----------------------------------------------------------------------
+
       inherit (config.local) host user;
       inherit (host) homeDir devRoot;
       volume = "/System/Volumes/Data";
@@ -93,6 +95,7 @@ in
       };
 
       # --- [OPERATIONS] -----------------------------------------------------------------
+
       scanRepos = pkgs.writeShellApplication {
         name = "spotlight-scan-repos";
         runtimeInputs = [ pkgs.git ];
@@ -146,7 +149,9 @@ in
       };
     in
     {
+
       # --- [COMPOSITION] ----------------------------------------------------------------
+
       environment.systemPackages = [ command ];
 
       launchd.daemons.spotlight-exclusions.serviceConfig = launchdJob {

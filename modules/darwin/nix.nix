@@ -95,7 +95,9 @@ in
       };
 
       config = {
+
         # --- [DAEMON] -------------------------------------------------------------------
+
         nix = {
           daemonProcessType = "Interactive";
           settings = {
@@ -105,10 +107,10 @@ in
         };
 
         # --- [FILES] --------------------------------------------------------------------
+
         environment = {
           etc = {
-            # Upstream's nix-daemon activation sends HUP whenever `diff /etc/nix/machines` fails,
-            # which it does on every switch while neither generation has the file.
+            # Upstream activation sends nix-daemon HUP whenever `diff /etc/nix/machines` fails, as it does while no generation has the file
             "nix/machines".text = lib.mkDefault "";
             "angrr/config.toml".source = angrrConfig;
           };
@@ -116,6 +118,7 @@ in
         };
 
         # --- [STORE_VOLUME] -------------------------------------------------------------
+
         system = lib.mkIf hasNixStore {
           build = { inherit nixStoreMount; };
           activationScripts.preActivation.text = ''
@@ -125,6 +128,7 @@ in
         };
 
         # --- [JOBS] ---------------------------------------------------------------------
+
         launchd.daemons = {
           darwin-store = lib.mkIf hasNixStore {
             serviceConfig = {

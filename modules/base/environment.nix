@@ -1,6 +1,8 @@
 { config, lib, ... }:
 let
+
   # --- [SFTP_REMOTES] -------------------------------------------------------------------
+
   sftpRemotes =
     config.local.hosts
     |> lib.filterAttrs (_: host: host.rcloneSftp)
@@ -34,6 +36,7 @@ in
       withDotnet = host.kind != "nixos-vps";
 
       # --- [XDG_LAYOUT] -----------------------------------------------------------------
+
       xdg = lib.mapAttrs (_: path: "${host.homeDir}/${path}") {
         configHome = ".config";
         cacheHome = ".cache";
@@ -43,6 +46,7 @@ in
       gamDir = "${xdg.configHome}/gam";
 
       # --- [DOTNET] ---------------------------------------------------------------------
+
       dotnetSdk = pkgs.dotnetCorePackages.combinePackages [
         pkgs.dotnetCorePackages.sdk_11_0-bin
         pkgs.dotnetCorePackages.sdk_10_0-bin
@@ -55,46 +59,57 @@ in
         |> lib.last;
 
       # --- [EDITOR] ---------------------------------------------------------------------
+
       editor =
         if host.isDarwin then pkgs.writeShellScriptBin "code-wait" ''exec code --wait "$@"'' else pkgs.nano;
 
       # --- [SHARED_ENV] -----------------------------------------------------------------
+
       sharedEnv =
         sftpRemotes
         // lib.optionalAttrs withDotnet { DOTNET_ROOT = dotnetRoot; }
         // lib.optionalAttrs host.isDarwin {
+
           # --- [LOCALE_AND_EDITOR]
-          # NixOS exports LANG (i18n) and EDITOR=nano (programs.nano) itself.
+
+          # NixOS exports LANG (i18n) and EDITOR=nano (programs.nano) itself
           LANG = "en_US.UTF-8";
           EDITOR = editor.meta.mainProgram;
           VISUAL = editor.meta.mainProgram;
 
           # --- [MACOS_CONFIG_PATHS]
-          # These tools default to ~/Library/Application Support or /usr on macOS, never XDG.
+
+          # On macOS each tool defaults to ~/Library/Application Support or /usr, never XDG
           FONTCONFIG_FILE = "${xdg.configHome}/fontconfig/fonts.conf";
           EZA_CONFIG_DIR = "${xdg.configHome}/eza";
           TLRC_CONFIG = "${xdg.configHome}/tlrc/config.toml";
 
           # --- [MACOS_SERVICE_CLIENTS]
+
           ASC_TELEMETRY_DISABLED = "1";
           PDFM_MCP_TELEMETRY_DISABLED = "true";
           PYMOBILEDEVICE3_NATIVE = "1";
         }
         // {
+
           # --- [XDG]
+
           XDG_CONFIG_HOME = xdg.configHome;
           XDG_CACHE_HOME = xdg.cacheHome;
           XDG_DATA_HOME = xdg.dataHome;
           XDG_STATE_HOME = xdg.stateHome;
 
           # --- [PAGER]
+
           LESS = "-RFX";
 
           # --- [NIX]
+
           NH_ELEVATION_STRATEGY = "passwordless";
           NH_NO_CHECKS = "1";
 
           # --- [SERVICE_CLIENTS]
+
           GOG_ACCOUNT = "personal";
           GOG_KEYRING_BACKEND = "file";
           GOG_AUTO_JSON = "1";
@@ -134,6 +149,7 @@ in
           __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = host.fqdn;
 
           # --- [RCLONE]
+
           RCLONE_ASK_PASSWORD = "false";
           RCLONE_CACHE_DIR = "${xdg.cacheHome}/rclone";
           RCLONE_USE_JSON_LOG = "true";
@@ -151,10 +167,12 @@ in
           RCLONE_CONFIG_DRIVE_WORK_SERVICE_ACCOUNT_FILE = "${gamDir}/oauth2service.json";
 
           # --- [VERSION_CONTROL]
+
           GIT_CONFIG_NOSYSTEM = "1";
           GIT_LFS_SET_LOCKABLE_READONLY = "0";
 
           # --- [MEDIA_FONTS_DATA]
+
           TYPST_PACKAGE_PATH = "${xdg.dataHome}/typst/packages";
           TYPST_PACKAGE_CACHE_PATH = "${xdg.cacheHome}/typst/packages";
           VLC_MISSING_FONTS = "error";
@@ -167,6 +185,7 @@ in
           BLENDER_SYSTEM_SCRIPTS = "${xdg.dataHome}/blender/scripts";
 
           # --- [TOOLCHAINS]
+
           CARGO_INSTALL_ROOT = "${host.homeDir}/.local";
           DYLINT_DRIVER_PATH = "${xdg.cacheHome}/dylint/drivers";
           MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
@@ -185,11 +204,13 @@ in
           VCPKG_DISABLE_METRICS = "1";
 
           # --- [DIAGNOSTICS]
+
           RUST_BACKTRACE = "1";
           RUST_LIB_BACKTRACE = "0";
         };
 
       # --- [SESSION_ENV] ----------------------------------------------------------------
+
       sessionEnv = {
         BAT_PAGER = "less -K";
         MANPAGER = "bat -plman";
@@ -199,7 +220,9 @@ in
       };
     in
     {
+
       # --- [OPTIONS] --------------------------------------------------------------------
+
       options.local.env = {
         xdg = derived (lib.types.attrsOf lib.types.str) xdg;
         editor = derived lib.types.package editor;
@@ -213,24 +236,24 @@ in
         };
       };
 
-      config = {
-        # --- [ENVIRONMENT] --------------------------------------------------------------
-        environment = {
-          variables = config.local.env.sharedEnv;
-          etc."dotnet/install_location_${dotnetArch}" = lib.mkIf withDotnet { text = "${dotnetRoot}\n"; };
-        };
+      # --- [ENVIRONMENT] ----------------------------------------------------------------
 
-        # --- [SHELL_INIT] ---------------------------------------------------------------
-        programs = {
-          zsh = {
-            enableCompletion = false;
-            promptInit = "";
-            shellInit = ''
-              [[ -n ''${ZDOTDIR-} || ! -d ''${XDG_CONFIG_HOME:-$HOME/.config}/zsh ]] || export ZDOTDIR="''${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
-            '';
-          };
-          bash.interactiveShellInit = "HISTFILE=${xdg.stateHome}/bash/history";
+      config.environment = {
+        variables = config.local.env.sharedEnv;
+        etc."dotnet/install_location_${dotnetArch}" = lib.mkIf withDotnet { text = "${dotnetRoot}\n"; };
+      };
+
+      # --- [SHELL_INIT] -----------------------------------------------------------------
+
+      config.programs = {
+        zsh = {
+          enableCompletion = false;
+          promptInit = "";
+          shellInit = ''
+            [[ -n ''${ZDOTDIR-} || ! -d ''${XDG_CONFIG_HOME:-$HOME/.config}/zsh ]] || export ZDOTDIR="''${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
+          '';
         };
+        bash.interactiveShellInit = "HISTFILE=${xdg.stateHome}/bash/history";
       };
     };
 }

@@ -5,7 +5,9 @@
       inherit (config.local) user;
     in
     {
+
       # --- [ACCOUNTS] -------------------------------------------------------------------
+
       users.users = {
         ${user.username} = {
           isNormalUser = true;
@@ -18,6 +20,7 @@
       };
 
       # --- [SUDO] -----------------------------------------------------------------------
+
       security.sudo.wheelNeedsPassword = false;
     };
 }

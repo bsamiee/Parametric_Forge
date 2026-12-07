@@ -3,18 +3,6 @@ let
   inherit (config.local) services;
 in
 {
-  # --- [GC_ROOT_POLICY] -----------------------------------------------------------------
-  local.lib.angrrPolicy.temporary-root-policies = {
-    result = {
-      path-regex = "/result[^/]*$";
-      period = "3d";
-    };
-    nix-devshell = {
-      path-regex = "/nix-devshell/";
-      period = "14d";
-    };
-  };
-
   flake.modules.generic.base =
     {
       config,
@@ -26,7 +14,9 @@ in
       opState = "${config.local.env.xdg.stateHome}/op";
     in
     {
+
       # --- [NIX] ------------------------------------------------------------------------
+
       nix = {
         package = pkgs.nixVersions.latest;
         channel.enable = false;
@@ -44,6 +34,7 @@ in
           use-xdg-base-directories = true;
 
           # --- [PERFORMANCE_AND_SUBSTITUTION]
+
           min-free = "10G";
           max-free = "30G";
           http3 = true;
@@ -58,6 +49,7 @@ in
           builders-use-substitutes = true;
 
           # --- [BUILD_BEHAVIOR]
+
           keep-going = true;
           warn-dirty = false;
           accept-flake-config = true;
@@ -69,6 +61,7 @@ in
           lint-short-path-literals = "warn";
 
           # --- [CACHES]
+
           substituters = lib.mapAttrsToList (_: cache: cache.url) services.caches;
           trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) services.caches;
           netrc-file = "${opState}/nix-netrc";
@@ -76,10 +69,24 @@ in
       };
 
       # --- [NH] -------------------------------------------------------------------------
+
       programs.nh = {
         enable = true;
         flake = config.local.host.flakeRoot;
         clean.extraArgs = "--keep 3 --keep-since 3d --no-gcroots";
       };
     };
+
+  # --- [GC_ROOT_POLICY] -----------------------------------------------------------------
+
+  local.lib.angrrPolicy.temporary-root-policies = {
+    result = {
+      path-regex = "/result[^/]*$";
+      period = "3d";
+    };
+    nix-devshell = {
+      path-regex = "/nix-devshell/";
+      period = "14d";
+    };
+  };
 }

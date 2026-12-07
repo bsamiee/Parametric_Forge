@@ -11,7 +11,9 @@ in
       aeDir = dirOf apps.afterEffects.path;
     in
     {
+
       # --- [DEVELOPER_TOOLS] ------------------------------------------------------------
+
       system.activationScripts.postActivation.text = ''
         [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
         xcode=/Applications/Xcode.app/Contents/Developer
@@ -25,6 +27,7 @@ in
       '';
 
       # --- [UNIFIED_LOG_PRIVATE_DATA] ---------------------------------------------------
+
       environment.etc."mobileconfig/unified-log-private-data.mobileconfig".text =
         lib.generators.toPlist { escape = true; }
           {
@@ -46,25 +49,30 @@ in
           };
 
       # --- [REMOTE_LOGIN] ---------------------------------------------------------------
+
       services.openssh.extraConfig = ''
         AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") tailnet.cidrs}
         PerSourcePenaltyExemptList ${lib.concatStringsSep "," tailnet.cidrs}
       '';
 
       # --- [SUDO] -----------------------------------------------------------------------
+
       security.sudo.extraConfig = ''
         Defaults always_set_home
         ${user.username} ALL=(ALL) NOPASSWD: ALL
       '';
 
       # --- [FIREWALL] -------------------------------------------------------------------
+
       networking.applicationFirewall.enable = false;
 
       # --- [GATEKEEPER] -----------------------------------------------------------------
+
       system.defaults.CustomSystemPreferences."/Library/Preferences/com.apple.security".GKAutoRearm =
         false;
 
       # --- [PAM] ------------------------------------------------------------------------
+
       security.pam.services.sudo_local.enable = false;
     };
 }

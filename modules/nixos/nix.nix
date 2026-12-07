@@ -1,7 +1,9 @@
 { config, ... }:
 {
   flake.modules.nixos.base = {
+
     # --- [DAEMON] -----------------------------------------------------------------------
+
     nix.settings = {
       experimental-features = [
         "auto-allocate-uids"
@@ -12,10 +14,11 @@
       use-cgroups = true;
       auto-optimise-store = true;
     };
-    # Upstream nix-daemon.service ships an empty Delegate=, which use-cgroups needs set.
+    # Upstream nix-daemon.service sets an empty Delegate=, and use-cgroups needs it true
     systemd.services.nix-daemon.serviceConfig.Delegate = true;
 
     # --- [GARBAGE_COLLECTION] -----------------------------------------------------------
+
     services.angrr = {
       enable = true;
       settings = config.local.lib.angrrPolicy;

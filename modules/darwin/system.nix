@@ -11,6 +11,7 @@ in
       profile = userHome.home.profileDirectory;
 
       # --- [PATH_ENTRIES] ---------------------------------------------------------------
+
       pathEntries = [
         "${host.homeDir}/.local/bin"
         "${host.homeDir}/.cargo/bin"
@@ -26,6 +27,7 @@ in
       ];
 
       # --- [STAMPS] ---------------------------------------------------------------------
+
       appsDir = "/Applications/Nix Apps";
       usersStamp = {
         hash =
@@ -55,10 +57,13 @@ in
       };
     in
     {
+
       # --- [DARWIN_ENVIRONMENT] ---------------------------------------------------------
+
       local.env = { inherit pathEntries; };
 
       # --- [SYSTEM] ---------------------------------------------------------------------
+
       networking.computerName = host.label;
       documentation.enable = false;
       programs.info.enable = false;
@@ -72,6 +77,7 @@ in
         defaults.SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
 
         # --- [ACTIVATION_GATES]
+
         checks.text = mkStampGate (
           usersStamp
           // {
@@ -98,6 +104,7 @@ in
           };
 
           # --- [USER_SESSION]
+
           postActivation.text = ''
             /bin/launchctl config user path ${lib.escapeShellArg config.environment.systemPath} >/dev/null
             [[ ''${ /usr/bin/dscl . -read /Users/${user.username} UserShell; } == "UserShell: "${lib.escapeShellArg host.shell} ]] \
@@ -107,6 +114,7 @@ in
         };
 
         # --- [LOG_ROTATION]
+
         newsyslog = {
           enable = true;
           files.launchd =
@@ -143,6 +151,7 @@ in
       };
 
       # --- [POWER] ----------------------------------------------------------------------
+
       power = {
         sleep = {
           display = 30;
@@ -152,6 +161,7 @@ in
       };
 
       # --- [SHELL_ENVIRONMENT] ----------------------------------------------------------
+
       programs.zsh.enableBashCompletion = false;
       environment = {
         profiles = lib.mkForce [
