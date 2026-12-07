@@ -48,7 +48,7 @@ Package conventions:
 |  [04]   | Keeping nixpkgs `passthru.updateScript` on overrides    | Strip `updateScript` and declare `passthru.nixUpdate = [ ... ]`         |
 |  [05]   | `__noChroot = true` or hand-maintained CI chain files   | Zero `__noChroot`; annotate heavy packages with `passthru.ciWeight`     |
 
-Binary releases and extension pins read `modules/flake/pins.json` through `modules/flake/_manifest.nix` (exposed as `config.local.manifest`). `llm-agents.nix` tools (`coderabbit-cli`, `mcp-remote`, `officecli`, plus Linux-only `antigravity-cli`, `claude-code`, `codex`) substitute from `https://cache.numtide.com` (`priority=45`, also declared in `flake.nix` `nixConfig`). `packages/zellij-statusbar` builds as a standalone Rust 2024 crate (empty `[workspace]`) with `wasm-opt -Oz`, `clippy -D warnings`, `zellij-tile == pkgs.local.zellij.version` parity, and `wasmtime` integration tests (`checks.zellij-statusbar`).
+Binary releases and extension pins read `modules/flake/pins.json` through `modules/flake/_manifest.nix` (exposed as `config.local.manifest`). `llm-agents.nix` tools (`coderabbit-cli`, `mcp-remote`, `officecli`, plus Linux-only `antigravity-cli`, `claude-code`, `codex`) substitute from `https://cache.numtide.com` (`priority=45`, declared in `local.services.caches`). `packages/zellij-statusbar` builds as a standalone Rust 2024 crate (empty `[workspace]`) with `wasm-opt -Oz`, `clippy -D warnings`, `zellij-tile == pkgs.local.zellij.version` parity, and `wasmtime` integration tests (`checks.zellij-statusbar`).
 
 ## [03]-[BINARY_CACHE_AND_SECRETS]
 

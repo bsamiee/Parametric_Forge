@@ -149,18 +149,11 @@ let
     };
 
   # --- [LOCAL_PACKAGES] -----------------------------------------------------------------
-  localPackageFiles = lib.filesystem.packagesFromDirectoryRecursive {
-    callPackage = lib.const;
-    directory = ../../packages;
-  };
   localPkgDeps =
     known: name:
-    lib.optionals (localPackageFiles ? ${name}) (
-      import localPackageFiles.${name}
-      |> builtins.functionArgs
-      |> lib.attrNames
-      |> lib.filter (arg: arg != name && known ? ${arg})
-    );
+    known.${name}.override.__functionArgs or { }
+    |> lib.attrNames
+    |> lib.filter (arg: arg != name && known ? ${arg});
   isAvailable =
     platform: pkg:
     lib.meta.availableOn platform pkg
@@ -287,7 +280,12 @@ in
         localPkgDeps
         isAvailable
         ;
-      localPackageNames = lib.attrNames localPackageFiles;
+      localPackageNames = lib.attrNames (
+        lib.filesystem.packagesFromDirectoryRecursive {
+          callPackage = lib.const;
+          directory = ../../packages;
+        }
+      );
     };
 
     flake.lib.ciPlan.chains = lib.concatMap (
