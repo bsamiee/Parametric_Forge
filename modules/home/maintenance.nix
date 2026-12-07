@@ -73,7 +73,7 @@ in
             while IFS= read -r file; do
               pid=''${file##*/}
               kill -0 "''${pid%.*}" 2>/dev/null || rm -f -- "$file" || status=$?
-            done < <(find "''${tmp%/}/blender-debug" -maxdepth 1 -type f -mtime +1 -regex '.*/[0-9]+\.\(json\|stacks\)' 2>/dev/null)
+            done < <(find "''${tmp%/}/blender-debug" -maxdepth 1 -type f -mtime +1 -regex '.*/[0-9]+\.[a-z]+' 2>/dev/null)
           ''}
 
           # --- [WEEKLY]
