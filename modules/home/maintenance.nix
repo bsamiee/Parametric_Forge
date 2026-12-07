@@ -92,10 +92,8 @@ in
               /usr/bin/pgrep -qx Blender || prune 60 "$cache"/cycles
               xcode="$home/Library/Developer/Xcode/DerivedData"
               /usr/bin/pgrep -qx Xcode || prune 7 "$xcode"/{ModuleCache.noindex,SDKExplicitPrecompiledModules} "$xcode"/CMAKE_TRY_COMPILE-* "$xcode"/CompilerIdCXX-*
-              ${lib.optionalString osConfig.homebrew.enable ''
-                ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} cleanup -s --prune=7 || status=$?
-                ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} autoremove --quiet || status=$?
-              ''}
+              ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} cleanup -s --prune=7 || status=$?
+              ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} autoremove --quiet || status=$?
               logs="$home/Library/Logs"
               find "$logs" -mindepth 1 \( -type f \( -mtime +14 -o -size +50M -mtime +7 \) -o -type d -empty -path "$logs/*/*" \) -delete || status=$?
             ''}
