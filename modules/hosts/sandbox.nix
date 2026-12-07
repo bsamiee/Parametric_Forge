@@ -1,4 +1,4 @@
-{ self, ... }:
+{ lib, self, ... }:
 {
   # --- [SANDBOX] ------------------------------------------------------------------------
   local.hosts.sandbox = {
@@ -10,5 +10,7 @@
   };
 
   # --- [VM_RUNNER] ----------------------------------------------------------------------
-  flake.packages.aarch64-darwin.vm-sandbox = self.nixosConfigurations.sandbox.config.system.build.vm;
+  flake.packages.aarch64-darwin.vm-sandbox = lib.addMetaAttrs {
+    hydraPlatforms = [ ];
+  } self.nixosConfigurations.sandbox.config.system.build.vm;
 }

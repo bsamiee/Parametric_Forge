@@ -11,6 +11,7 @@ let
   inherit (flakeCfg.local.lib)
     localPackageNames
     localPkgDeps
+    isAvailable
     mkHost
     mkDeployNode
     ;
@@ -293,10 +294,7 @@ in
         let
           sourceNames = builtins.attrNames manifest.sources;
           pinNames = builtins.attrNames manifest.pins;
-          isAvail =
-            p:
-            lib.meta.availableOn pkgs.stdenv.hostPlatform p
-            || lib.any (x: lib.elem x lib.platforms.wasi) (p.meta.platforms or [ ]);
+          isAvail = isAvailable pkgs.stdenv.hostPlatform;
           localDrvs = lib.filterAttrs (_: p: lib.isDerivation p && isAvail p) pkgs.local;
           availLocalDirNames = lib.filter (n: isAvail pkgs.local.${n}) localPackageNames;
           checkDrvs = pred: localDrvs |> lib.filterAttrs (_: pred) |> lib.attrNames;
@@ -436,9 +434,7 @@ in
                 let
                   pkgNames = map (p: p.name) c.packages;
                   pos = lib.imap0 (i: name: lib.nameValuePair name i) pkgNames |> builtins.listToAttrs;
-                  known = lib.filterAttrs (n: p: !(lib.hasPrefix "vm-" n) && !(p.passthru.ciSkip or false)) (
-                    self.packages.${c.system} or { }
-                  );
+                  known = self.packages.${c.system};
                 in
                 lib.concatMap (
                   name:

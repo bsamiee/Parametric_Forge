@@ -7,7 +7,7 @@
 }:
 let
   inherit (config.local) manifest org;
-  inherit (config.local.lib) localPackageNames localPkgDeps;
+  inherit (config.local.lib) localPackageNames localPkgDeps isAvailable;
   findRoot = ''
     root=$PWD
     while [[ $root != / && ! -f $root/flake.nix ]]; do
@@ -21,12 +21,9 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
-      isAvailable =
-        p:
-        lib.meta.availableOn pkgs.stdenv.hostPlatform p
-        || lib.any (x: lib.elem x lib.platforms.wasi) (p.meta.platforms or [ ]);
+      isAvailableHere = isAvailable pkgs.stdenv.hostPlatform;
       localPackages =
-        lib.genAttrs localPackageNames (name: pkgs.local.${name}) |> lib.filterAttrs (_: isAvailable);
+        lib.genAttrs localPackageNames (name: pkgs.local.${name}) |> lib.filterAttrs (_: isAvailableHere);
       nixUpdatePackages = lib.filterAttrs (_: pkg: pkg.passthru ? nixUpdate) localPackages;
       nixUpdateNames = lib.attrNames nixUpdatePackages;
       pkgDeps = lib.genAttrs nixUpdateNames (localPkgDeps nixUpdatePackages);
@@ -262,7 +259,7 @@ in
       };
       allLocalAttrs =
         pkgs.local
-        |> lib.filterAttrs (_: p: lib.isDerivation p && isAvailable p)
+        |> lib.filterAttrs (_: p: lib.isDerivation p && isAvailableHere p)
         |> builtins.attrNames
         |> map (n: "local.${n}");
       hammerEntry = pkgs.writeText "nixpkgs-hammer.nix" ''

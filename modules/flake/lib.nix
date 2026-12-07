@@ -6,7 +6,6 @@
 }:
 let
   inherit (config.local) org;
-  pkgDir = ../../packages;
 
   mkStampGate =
     { name, sigExpr }:
@@ -151,36 +150,26 @@ let
       );
     };
 
-  localPackageNames =
-    lib.filesystem.packagesFromDirectoryRecursive {
-      callPackage = _: _: null;
-      directory = pkgDir;
-    }
-    |> builtins.attrNames;
-
+  # --- [LOCAL_PACKAGES] -----------------------------------------------------------------
+  localPackageFiles = lib.filesystem.packagesFromDirectoryRecursive {
+    callPackage = lib.const;
+    directory = ../../packages;
+  };
   localPkgDeps =
-    knownSet: name:
-    let
-      file = pkgDir + "/${name}.nix";
-      pkgFile = pkgDir + "/${name}/package.nix";
-      target =
-        if builtins.pathExists file then
-          file
-        else if builtins.pathExists pkgFile then
-          pkgFile
-        else
-          null;
-    in
-    if target == null then
-      [ ]
-    else
-      target
-      |> import
+    known: name:
+    lib.optionals (localPackageFiles ? ${name}) (
+      import localPackageFiles.${name}
       |> builtins.functionArgs
-      |> builtins.attrNames
-      |> lib.filter (arg: arg != name && knownSet ? ${arg});
+      |> lib.attrNames
+      |> lib.filter (arg: arg != name && known ? ${arg})
+    );
+  isAvailable =
+    platform: pkg:
+    lib.meta.availableOn platform pkg
+    || lib.any (lib.flip lib.elem lib.platforms.wasi) (pkg.meta.platforms or [ ]);
 
-  ciRunnerFor = {
+  # --- [CI_PLAN] ------------------------------------------------------------------------
+  ciRunners = {
     aarch64-darwin = {
       runner = "macos-26";
       maxBins = 7;
@@ -198,98 +187,76 @@ let
   mkCiChains =
     system: packages:
     let
-      cfg = ciRunnerFor.${system} or (throw "mkCiChains: unsupported system ${system}");
+      inherit (ciRunners.${system}) runner maxBins;
       isDarwin = lib.hasSuffix "-darwin" system;
-      plat = lib.systems.elaborate system;
-      rawAvailable = lib.filterAttrs (
-        n: p:
-        !(lib.hasPrefix "vm-" n)
-        && !(p.passthru.ciSkip or false)
-        && (
-          lib.meta.availableOn plat p || lib.any (x: lib.elem x lib.platforms.wasi) (p.meta.platforms or [ ])
-        )
+      candidates = lib.filterAttrs (
+        _: p: (p.meta.hydraPlatforms or null) != [ ] && isAvailable (lib.systems.elaborate system) p
       ) packages;
-      allDepsOf = localPkgDeps packages;
-      isAvail = lib.fix (check: n: (rawAvailable ? ${n}) && lib.all check (allDepsOf n));
-      available = lib.filterAttrs (n: _: isAvail n) rawAvailable;
-      names = builtins.attrNames available;
+      isBuildable = n: candidates ? ${n} && lib.all isBuildable (localPkgDeps packages n);
+      available = lib.filterAttrs (n: _: isBuildable n) candidates;
       depsOf = localPkgDeps available;
       weightOf = n: available.${n}.passthru.ciWeight or 2;
-      neighbors = lib.genAttrs names (
-        n: lib.unique (depsOf n ++ lib.filter (m: lib.elem n (depsOf m)) names)
-      );
-      bfs =
-        visited: queue:
-        if queue == [ ] then
-          visited
-        else
-          let
-            h = builtins.head queue;
-            t = builtins.tail queue;
-            next = lib.filter (x: !(lib.elem x visited) && !(lib.elem x t)) neighbors.${h};
-          in
-          bfs (visited ++ [ h ]) (t ++ next);
+      names = lib.attrNames available;
+      neighbors = lib.genAttrs names (n: depsOf n ++ lib.filter (m: lib.elem n (depsOf m)) names);
+      componentOf =
+        n:
+        builtins.genericClosure {
+          startSet = [ { key = n; } ];
+          operator = { key }: map (key: { inherit key; }) neighbors.${key};
+        }
+        |> map (c: c.key);
       components =
-        builtins.foldl' (
-          acc: n:
-          if lib.any (c: lib.elem n c.topo) acc then
-            acc
-          else
-            let
-              members = bfs [ ] [ n ];
-              topo = (lib.toposort (a: b: lib.elem a (depsOf b)) members).result;
-              weight = builtins.foldl' (s: m: s + weightOf m) 0 topo;
-            in
-            acc ++ [ { inherit topo weight; } ]
-        ) [ ] names
+        names
+        |> lib.groupBy (n: componentOf n |> lib.sort lib.lessThan |> lib.head)
+        |> lib.mapAttrsToList (
+          root: _: {
+            topo = (lib.toposort (a: b: lib.elem a (depsOf b)) (componentOf root)).result;
+            weight = lib.foldl' (sum: m: sum + weightOf m) 0 (componentOf root);
+          }
+        )
         |> lib.sort (
-          a: b: a.weight > b.weight || (a.weight == b.weight && builtins.head a.topo < builtins.head b.topo)
+          a: b: a.weight > b.weight || (a.weight == b.weight && lib.head a.topo < lib.head b.topo)
         );
-      nBins = lib.min cfg.maxBins (builtins.length components);
-      initBins = builtins.genList (_: {
-        packages = [ ];
-        weight = 0;
-      }) nBins;
-      packed = builtins.foldl' (
-        bins: comp:
-        let
-          indexed = lib.imap0 (i: b: {
-            inherit i;
-            inherit (b) weight;
-          }) bins;
-          bestIdx =
-            (builtins.foldl' (a: b: if b.weight < a.weight then b else a) (builtins.head indexed) (
-              builtins.tail indexed
-            )).i;
-        in
-        lib.imap0 (
-          i: b:
-          if i == bestIdx then
-            {
-              packages = b.packages ++ comp.topo;
-              weight = b.weight + comp.weight;
-            }
-          else
-            b
-        ) bins
-      ) initBins components;
+      bins =
+        lib.foldl'
+          (
+            bins: comp:
+            let
+              lightest = lib.foldl' (
+                best: i: if (lib.elemAt bins i).weight < (lib.elemAt bins best).weight then i else best
+              ) 0 (lib.range 0 (lib.length bins - 1));
+            in
+            lib.imap0 (
+              i: bin:
+              if i == lightest then
+                {
+                  packages = bin.packages ++ comp.topo;
+                  weight = bin.weight + comp.weight;
+                }
+              else
+                bin
+            ) bins
+          )
+          (lib.replicate (lib.min maxBins (lib.length components)) {
+            packages = [ ];
+            weight = 0;
+          })
+          components;
     in
-    packed
-    |> lib.filter (b: b.packages != [ ])
+    bins
+    |> lib.filter (bin: bin.packages != [ ])
     |> map (
-      b:
+      bin:
       let
-        headPkg = builtins.head b.packages;
-        count = builtins.length b.packages;
-        maxWeight = builtins.foldl' lib.max 0 (map weightOf b.packages);
+        count = lib.length bin.packages;
+        maxWeight = lib.foldl' lib.max 0 (map weightOf bin.packages);
       in
       {
-        name = "${if isDarwin then "darwin" else system}/${headPkg}${
+        name = "${if isDarwin then "darwin" else system}/${lib.head bin.packages}${
           lib.optionalString (count > 1) "+${toString (count - 1)}"
         }";
-        inherit system;
-        inherit (cfg) runner;
-        inherit (b) weight;
+        inherit system runner;
+        inherit (bin) weight;
         max_jobs =
           if count == 1 || maxWeight >= 20 then
             1
@@ -298,13 +265,11 @@ let
           else
             3;
         reclaim = isDarwin && maxWeight >= 20;
-        timeout = lib.max 25 (lib.min 90 (b.weight + 25));
+        timeout = lib.min 90 (bin.weight + 25);
         packages = map (p: {
           name = p;
-          outputs = map (o: (builtins.getAttr o available.${p}).outPath) (
-            available.${p}.meta.outputsToInstall or [ "out" ]
-          );
-        }) b.packages;
+          outputs = map (o: available.${p}.${o}.outPath) (available.${p}.meta.outputsToInstall or [ "out" ]);
+        }) bin.packages;
       }
     );
 
@@ -313,9 +278,10 @@ let
       mkStampGate
       darwinJob
       mkUserService
-      localPackageNames
       localPkgDeps
+      isAvailable
       ;
+    localPackageNames = lib.attrNames localPackageFiles;
   };
 in
 {
@@ -325,7 +291,7 @@ in
     local.lib = helpers;
 
     flake.lib.ciPlan.chains = lib.concatMap (
-      s: mkCiChains s (self.packages.${s} or { })
+      system: mkCiChains system self.packages.${system}
     ) config.systems;
   };
 }
