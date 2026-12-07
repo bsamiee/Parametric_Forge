@@ -42,6 +42,8 @@
             lineLength = 150;
           };
           tombi.enable = true;
+          shfmt.enable = true;
+          shellcheck.enable = true;
           stylua.enable = true;
           oxfmt = {
             enable = true;

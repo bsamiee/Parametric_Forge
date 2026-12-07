@@ -17,3 +17,6 @@ max_line_length = 100
 
 [*.rb]
 indent_size = 2
+
+[*.sh]
+indent_size = 2

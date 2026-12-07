@@ -131,7 +131,7 @@ Shell, native devshells, visual tokens, and terminal multiplexer:
 
 ## [07]-[QUALITY_AND_MAINTENANCE]
 
-Prioritized `treefmt-nix` (`modules/flake/formatter.nix`, `on-unmatched = "warn"`, zero unmatched warnings) runs `deadnix`, `statix`, `nixf-diagnose`, `nixfmt`, `rustfmt`, `ruff-format` (`py315`, 150 cols), `tombi`, `stylua`, and unified `pkgs.local.oxfmt`. Verification and update commands run standalone from repository root:
+Prioritized `treefmt-nix` (`modules/flake/formatter.nix`, `on-unmatched = "warn"`, zero unmatched warnings) runs `deadnix`, `statix`, `nixf-diagnose`, `nixfmt`, `rustfmt`, `ruff-format` (`py315`, 150 cols), `tombi`, `shfmt`, `shellcheck`, `stylua`, and unified `pkgs.local.oxfmt` (`.editorconfig` owns indent widths). Verification and update commands run standalone from repository root:
 
 | [INDEX] | [TASK]          | [COMMAND]                              | [SCOPE]                                                                                                                                                                                                                                 |
 | :-----: | :-------------- | :------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
