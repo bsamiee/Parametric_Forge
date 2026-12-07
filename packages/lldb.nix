@@ -9,6 +9,9 @@ if stdenv.hostPlatform.isDarwin then
         substituteInPlace tools/driver/CMakeLists.txt --replace-fail 'set(LLVM_CODESIGNING_IDENTITY "-")' ""
       '';
       doInstallCheck = false;
+      passthru = (old.passthru or { }) // {
+        ciWeight = 40;
+      };
     }
   )
 else

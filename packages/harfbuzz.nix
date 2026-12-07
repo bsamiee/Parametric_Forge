@@ -17,5 +17,6 @@ mkPackageOverride
         url = "https://github.com/harfbuzz/harfbuzz/releases/download/${finalAttrs.version}/harfbuzz-${finalAttrs.version}.tar.xz";
         hash = "sha256-4uxJCQdEODzb59+AjBztqvugape+jcQhH+VGulhfEss=";
       };
+      passthru.ciWeight = 8;
     }
   )

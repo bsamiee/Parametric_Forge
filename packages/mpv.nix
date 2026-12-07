@@ -14,5 +14,6 @@ mkPackageOverride pkgs.mpv-unwrapped (
     };
     postPatch = old.postPatch + "\necho ${finalAttrs.version} > MPV_VERSION\n";
     nixUpdate = [ "--version=unstable" ];
+    passthru.ciWeight = 10;
   }
 )

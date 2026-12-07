@@ -76,6 +76,7 @@ mkPackageOverride
           ./cli-config-on-demand.patch
           ./layout-metadata-contents-on-disk.patch
         ];
+      passthru.ciWeight = 21;
     }
     // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
       dontCargoUseSystemLibs = true;

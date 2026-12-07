@@ -14,5 +14,8 @@ pkgs.fontforge.overrideAttrs (
         hash = "sha256-s655PNlqeuRgs2MG5O2A6NbOPIGW3E5KAN/R+B9vij0=";
       })
     ];
+    passthru = (old.passthru or { }) // {
+      ciWeight = 8;
+    };
   }
 )

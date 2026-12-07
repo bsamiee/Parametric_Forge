@@ -19,5 +19,6 @@ mkPackageOverride pkgs.atuin (
       ./pty-proxy-hangup.patch
       ./threads-tool-output.patch
     ];
+    passthru.ciWeight = 26;
   }
 )

@@ -8,5 +8,8 @@ pkgs.gdal.overrideAttrs (
     buildInputs = old.buildInputs ++ [ muparser ];
     cmakeFlags = old.cmakeFlags ++ [ "-DGDAL_USE_MUPARSER=ON" ];
     doInstallCheck = false;
+    passthru = (old.passthru or { }) // {
+      ciWeight = 26;
+    };
   }
 )

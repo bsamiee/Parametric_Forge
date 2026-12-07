@@ -18,5 +18,6 @@ mkPackageOverride
         tag = "v${finalAttrs.version}";
         hash = "sha256-iUEr6w8RqMpVI2PXqTcJ+1ALRP6fUJlo6DI+b24vG9o=";
       };
+      passthru.ciWeight = 10;
     }
   )
