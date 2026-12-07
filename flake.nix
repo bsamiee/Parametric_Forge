@@ -1,14 +1,7 @@
 {
-  description = "Parametric Forge — multi-OS nix-darwin, NixOS, and Home Manager flake";
+  description = "Multi-OS nix-darwin, NixOS, and Home Manager configuration";
 
-  nixConfig = {
-    extra-experimental-features = [ "pipe-operators" ];
-    extra-substituters = [ "https://cache.numtide.com" ];
-    extra-trusted-public-keys = [
-      "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
-    ];
-  };
-
+  # --- [INPUTS] -------------------------------------------------------------------------
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
 
@@ -39,10 +32,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # Intentionally NO nixpkgs.follows: preserves 100% cache.numtide.com binary cache hits.
-    llm-agents.url = "github:numtide/llm-agents.nix";
+    # nixpkgs does not follow, so every llm-agents package keeps its cache.numtide.com hit.
+    llm-agents = {
+      url = "github:numtide/llm-agents.nix";
+      inputs.flake-parts.follows = "flake-parts";
+    };
   };
 
+  # --- [OUTPUTS] ------------------------------------------------------------------------
   outputs =
     inputs@{ flake-parts, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {
