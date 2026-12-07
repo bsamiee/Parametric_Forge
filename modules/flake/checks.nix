@@ -378,12 +378,7 @@ in
           luacheck --std lua54 --max-line-length 150 ${srcOf [ (withExt "lua") ]}
         '';
         tombi = mkCheck "tombi" [ pkgs.tombi ] ''
-          tombi lint --offline ${
-            srcOf [
-              (withExt "toml")
-              ../../packages/zellij-statusbar/src/main.rs
-            ]
-          }
+          tombi lint --offline ${srcOf [ (withExt "toml") ]}
         '';
         invariants = builtins.seq (lib.debug.throwTestFailures {
           description = "flake invariants";
