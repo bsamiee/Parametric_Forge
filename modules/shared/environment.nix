@@ -20,6 +20,10 @@ in
         stateHome = "${home}/.local/state";
       };
       localRoot = "${home}/.local";
+      dotnetSdk = pkgs.dotnetCorePackages.combinePackages [
+        pkgs.dotnetCorePackages.sdk_11_0-bin
+        pkgs.dotnetCorePackages.sdk_10_0-bin
+      ];
       editorPkg =
         if host.hasGui then pkgs.writeShellScriptBin "code-wait" ''exec code --wait "$@"'' else pkgs.nano;
       editorName = editorPkg.meta.mainProgram or editorPkg.name;
@@ -40,6 +44,9 @@ in
         sftpRemotes
         // lib.optionalAttrs (user != null) {
           RCLONE_CONFIG_DRIVE_WORK_IMPERSONATE = user.workEmail;
+        }
+        // lib.optionalAttrs (host.kind != "nixos-vps") {
+          DOTNET_ROOT = config.local.env.dotnetRoot;
         }
         // {
           # --- [LOCALE_XDG]
@@ -188,9 +195,14 @@ in
           type = lib.types.nullOr lib.types.str;
           default = host.sshAgentSocketRel;
         };
+        dotnetSdk = lib.mkOption {
+          readOnly = true;
+          type = lib.types.package;
+          default = dotnetSdk;
+        };
         dotnetRoot = lib.mkOption {
           type = lib.types.str;
-          default = "${xdg.dataHome}/mise/dotnet-root";
+          default = "${dotnetSdk}/share/dotnet";
         };
       };
 
