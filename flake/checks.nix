@@ -252,7 +252,8 @@ in
 
           bindArgs = lib.concatMap (n: if n ? bind then n.bind._args else [ ]);
           manifestPkgNames = builtins.attrNames manifest.packages;
-          flakePkgNames = builtins.attrNames self.packages.${system};
+          flakePkgNames =
+            builtins.attrNames self.packages.${system} |> lib.filter (n: !(lib.hasPrefix "vm-" n));
           ciDag = lib.importJSON ../.github/chains.json;
           ciDagPackages = lib.concatMap (c: c.packages) ciDag;
           ciChainPos =

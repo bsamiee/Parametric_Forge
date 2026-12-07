@@ -1,5 +1,7 @@
 {
-  description = "nix-darwin + Home Manager for the Mac";
+  description = "Parametric Forge — multi-OS nix-darwin, NixOS, and Home Manager flake";
+
+  nixConfig.extra-experimental-features = [ "pipe-operators" ];
 
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
@@ -30,12 +32,21 @@
       url = "github:nix-community/nix-index-database";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Intentionally NO nixpkgs.follows: preserves 100% cache.numtide.com binary cache hits.
+    llm-agents.url = "github:numtide/llm-agents.nix";
   };
 
   outputs =
     inputs@{ flake-parts, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {
       debug = builtins ? currentSystem;
-      imports = [ (inputs.import-tree ./flake) ];
+      imports = [
+        flake-parts.flakeModules.modules
+        (inputs.import-tree ./modules)
+        ./flake/checks.nix
+        ./flake/formatting.nix
+        ./flake/packages.nix
+      ];
     };
 }
