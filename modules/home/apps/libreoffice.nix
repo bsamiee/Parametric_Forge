@@ -37,15 +37,13 @@
           xcu=${lib.escapeShellArg xcu}
           [[ -f $xcu ]] || exit 0
           content=$(<"$xcu")
-          if ${
-            lib.concatMapStringsSep " || " (item: "[[ $content != *${lib.escapeShellArg item}* ]]") items
-          }; then
-            if ! /usr/bin/pgrep -qx soffice; then
-              run ${sd} -A ${lib.escapeShellArg stale} "" "$xcu"
-              run ${sd} -F '</oor:items>' ${
-                lib.escapeShellArg (lib.concatLines items + "</oor:items>")
-              } "$xcu"
-            fi
+          if ! [[ ${
+            lib.concatMapStringsSep " && " (item: "$content == *${lib.escapeShellArg item}*") items
+          } ]] && ! /usr/bin/pgrep -qx soffice; then
+            run ${sd} -A ${lib.escapeShellArg stale} "" "$xcu"
+            run ${sd} -F '</oor:items>' ${
+              lib.escapeShellArg (lib.concatLines items + "</oor:items>")
+            } "$xcu"
           fi
         )
       '';
