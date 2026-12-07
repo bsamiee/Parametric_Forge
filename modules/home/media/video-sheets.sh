@@ -21,20 +21,15 @@ n=${#scores[@]}
   echo "video-sheets: no frames extracted from $video" >&2
   exit 1
 }
-seconds=()
 last=$((-floor))
 for ((i = 0; i < n; i++)); do
-  next=${scores[i + 1]:-0}
-  if { fltexpr "$next > $threshold" && ((i - last >= gap)); } || ((i - last >= floor || i == n - 1)); then
-    seconds+=("$i")
+  if { fltexpr "${scores[i + 1]:-0} > $threshold" && ((i - last >= gap)); } || ((i - last >= floor || i == n - 1)); then
+    printf -v frame 'all/%05d.jpg' "$i"
+    printf -v name 'keep/%02d_%02d_%02d.jpg' $((i / 3600)) $((i % 3600 / 60)) $((i % 60))
+    ln "$frame" "$name"
     last=$i
   fi
 done
-for second in "${seconds[@]}"; do
-  printf -v name '%02d_%02d_%02d' $((second / 3600)) $((second % 3600 / 60)) $((second % 60))
-  printf -v frame '%05d' "$second"
-  ln "all/$frame.jpg" "keep/$name.jpg"
-done
 magick montage -label '%t' -pointsize 22 keep/*.jpg -tile 2x2 -geometry 960x+4+4 sheets/sheet_%03d.jpg
-sheets=(sheets/*.jpg)
-printf '%d frames kept, %d sheets\n' "${#seconds[@]}" "${#sheets[@]}"
+kept=(keep/*.jpg) sheets=(sheets/*.jpg)
+printf '%d frames kept, %d sheets\n' "${#kept[@]}" "${#sheets[@]}"
