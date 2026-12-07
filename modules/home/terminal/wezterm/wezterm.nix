@@ -16,7 +16,7 @@
 
       # --- [FONTS] ----------------------------------------------------------------------
       inherit (typography.surfaces.terminal) size leading;
-      inherit (typography.roles) mono system;
+      inherit (typography.roles) mono system scripts;
       chain = typography.chains.mono;
       fontWithFallback = list: mkLuaInline "wezterm.font_with_fallback(${toLua { } list})";
       styled = [
@@ -24,7 +24,7 @@
         system
       ];
       weighted = {
-        Bold = lib.genAttrs ([ mono ] ++ typography.roles.scripts.naskh ++ [ system ]) (_: {
+        Bold = lib.genAttrs ([ mono ] ++ scripts.naskh ++ [ system ]) (_: {
           weight = "Bold";
         });
         Half = lib.genAttrs styled (_: {
@@ -211,22 +211,20 @@
         quick_select_patterns = map (r: r.regex) quickSelectRows;
         quick_select_remove_styling = true;
         mux_enable_ssh_agent = false;
+        command_palette_rows = 10;
       }
-      //
-        lib.concatMapAttrs
-          (
-            prefix: extra:
-            {
-              "${prefix}_bg_color" = roles.surface.raised.hex;
-              "${prefix}_fg_color" = roles.accent.primary.hex;
-              "${prefix}_font_size" = size;
-            }
-            // extra
-          )
-          {
-            command_palette.command_palette_rows = 10;
-            char_select = { };
-          };
+      // lib.mergeAttrsList (
+        map
+          (prefix: {
+            "${prefix}_bg_color" = roles.surface.raised.hex;
+            "${prefix}_fg_color" = roles.accent.primary.hex;
+            "${prefix}_font_size" = size;
+          })
+          [
+            "command_palette"
+            "char_select"
+          ]
+      );
 
       # --- [ENTRY_POINT] ----------------------------------------------------------------
       runtimeData = {
