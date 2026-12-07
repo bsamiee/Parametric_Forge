@@ -11,140 +11,82 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local.theme) roles;
-      yaml = pkgs.formats.yaml { };
-      json = pkgs.formats.json { };
 
       # --- [SPECS] ----------------------------------------------------------------------
-      bridgeSpecs =
-        (lib.genAttrs [
-          "tscli"
-          "hostinger"
-          "yq"
-          "doppler"
-          "regctl"
-          "pdfcpu"
-          "ipsw"
-        ] (_: "Cobra"))
-        // {
-          cf = "Yargs";
-        }
-        |> lib.mapAttrs (
-          name: bridge:
-          yaml.generate "carapace-${name}.yaml" {
-            inherit name;
-            parsing = "disabled";
-            completion.positionalany = [ "$carapace.bridge.${bridge}([${name}])" ];
-          }
-        );
-      customSpecs = lib.mapAttrs (name: spec: yaml.generate "carapace-${name}.yaml" spec) {
+      commandList = lib.mapAttrsToList (name: command: { inherit name; } // command);
+      dry."-n, --dry" = "Dry run";
+      help."-h, --help" = "Show usage";
+      specs = {
         redeploy = {
-          name = "redeploy";
           description = "Build, activate, clean, and inspect host configuration";
-          flags = {
-            "-h, --help" = "Show usage";
-          };
-          commands = [
+          flags = help;
+          commands = commandList (
             {
-              name = "build";
-              description = "Build host configuration";
-            }
-            {
-              name = "switch";
-              description = "Build and activate host configuration";
-              flags = {
-                "--upgrade" = "Also upgrade Homebrew apps";
-                "-n, --dry" = "Dry run";
+              build.description = "Build host configuration";
+              switch = {
+                description = "Build and activate host configuration";
+                flags = dry // lib.optionalAttrs isDarwin { "--upgrade" = "Also upgrade Homebrew apps"; };
               };
+              repl.description = "Inspect configuration in nix repl";
+              clean = {
+                description = "Run nix-maintenance, workstation-maintenance, and cache cleanup";
+                flags."-n, --dry" = "Preview cleanup without deleting";
+              };
+              rollback.description = "Roll back to previous or specified generation";
+              generations.description = "List system generations";
+              diff = {
+                description = "Inspect closure diff via dix";
+                commands = commandList {
+                  last.description = "Diff latest generations";
+                  diff.description = "Diff two store paths";
+                };
+              };
+              stats.description = "Show Nix store and rom build statistics";
             }
-            {
-              name = "repl";
-              description = "Inspect configuration in nix repl";
+            // lib.optionalAttrs isDarwin {
+              upgrade.description = "Upgrade Homebrew packages and relaunch updated apps";
             }
-            {
-              name = "clean";
-              description = "Run nix-maintenance, workstation-maintenance, and cache cleanup";
-              flags."-n, --dry" = "Preview cleanup without deleting";
+            // lib.optionalAttrs (!isDarwin) {
+              boot = {
+                description = "Build and register next boot configuration";
+                flags = dry;
+              };
+              test = {
+                description = "Build and activate configuration without boot entry";
+                flags = dry;
+              };
+              dry-activate.description = "Dry-run configuration activation";
             }
-            {
-              name = "rollback";
-              description = "Roll back to previous or specified generation";
-            }
-            {
-              name = "generations";
-              description = "List system generations";
-            }
-            {
-              name = "diff";
-              description = "Inspect closure diff via dix";
-              commands = [
-                {
-                  name = "last";
-                  description = "Diff latest generations";
-                }
-                {
-                  name = "diff";
-                  description = "Diff two store paths";
-                }
-              ];
-            }
-            {
-              name = "stats";
-              description = "Show Nix store and rom build statistics";
-            }
-          ]
-          ++ lib.optionals isDarwin [
-            {
-              name = "upgrade";
-              description = "Upgrade Homebrew packages and relaunch updated apps";
-            }
-          ]
-          ++ lib.optionals (!isDarwin) [
-            {
-              name = "boot";
-              description = "Build and register next boot configuration";
-            }
-            {
-              name = "test";
-              description = "Build and activate configuration without boot entry";
-            }
-            {
-              name = "dry-activate";
-              description = "Dry-run configuration activation";
-            }
-          ];
+          );
         };
         secrets-refresh = {
-          name = "secrets-refresh";
           description = "Refresh 1Password session cache, netrc, and secret files";
-          flags = {
+          flags = help // {
             "--reauth" = "Re-authenticate 1Password service account token";
-            "-h, --help" = "Show usage";
+            "--files-only" = "Restore secret files without refreshing tokens";
           };
         };
         workstation-maintenance = {
-          name = "workstation-maintenance";
           description = "Run daily and weekly workstation cache and session hygiene";
-          flags = {
-            "--weekly" = "Force weekly maintenance sweeps";
-            "--all" = "Run daily and weekly maintenance sweeps";
-          };
+          flags."--weekly" = "Force weekly maintenance sweeps";
         };
       };
-      allSpecs = bridgeSpecs // customSpecs;
-      specsDir = pkgs.linkFarm "carapace-specs" (
-        lib.mapAttrs' (name: path: lib.nameValuePair "carapace/specs/${name}.yaml" path) allSpecs
-      );
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
-      carapace = lib.getExe config.programs.carapace.finalPackage;
       carapaceInit =
         zshInit "carapace-init"
           {
             CARAPACE_ENV = "0";
-            XDG_CONFIG_HOME = "${specsDir}";
+            XDG_CONFIG_HOME =
+              config.xdg.configFile
+              |> lib.filterAttrs (
+                name: file: file.enable && builtins.match "carapace/(choices|specs)/.+" name != null
+              )
+              |> lib.mapAttrs (_: file: file.source)
+              |> pkgs.linkFarm "carapace-config";
           }
           ''
-            ${carapace} _carapace zsh | awk '
+            ${lib.getExe config.programs.carapace.finalPackage} _carapace zsh | awk '
               /^export PATH=/ { next }
               /^compdef _carapace_completer / {
                 found = 1
@@ -160,51 +102,70 @@
               'local command="$(basename $words[1])"' \
               'local command="''${words[1]:t}"'
           '';
-
-      # --- [STYLES] ---------------------------------------------------------------------
-      carapaceStyles = {
-        carapace = {
-          Value = roles.text.primary.hex;
-          Description = roles.text.muted.hex;
-          Error = "bold ${roles.state.danger.hex}";
-          Usage = roles.text.subtle.hex;
-          FlagArg = roles.accent.primary.hex;
-          FlagMultiArg = roles.accent.secondary.hex;
-          FlagNoArg = roles.accent.structural.hex;
-          FlagOptArg = roles.state.warning.hex;
-          KeywordAmbiguous = roles.state.warning.hex;
-          KeywordNegative = roles.state.danger.hex;
-          KeywordPositive = roles.state.success.hex;
-          KeywordUnknown = roles.text.muted.hex;
-          LogLevelCritical = "bold ${roles.state.danger.hex}";
-          LogLevelDebug = roles.text.muted.hex;
-          LogLevelError = roles.state.danger.hex;
-          LogLevelFatal = "bold ${roles.accent.secondary.hex}";
-          LogLevelInfo = roles.state.info.hex;
-          LogLevelTrace = roles.text.subtle.hex;
-          LogLevelWarning = roles.state.warning.hex;
-          Highlight1 = roles.accent.primary.hex;
-          Highlight2 = roles.state.warning.hex;
-          Highlight3 = roles.accent.secondary.hex;
-          Highlight4 = roles.accent.structural.hex;
-          Highlight5 = roles.state.success.hex;
-        };
-      };
     in
     {
       home.sessionVariables = {
         CARAPACE_MATCH = "1";
-        CARAPACE_ENV = "0";
         CARAPACE_LENIENT = "1";
       };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
       xdg.configFile = {
-        "carapace/styles.json".source = json.generate "carapace-styles.json" carapaceStyles;
+        "carapace/styles.json".source = (pkgs.formats.json { }).generate "carapace-styles.json" {
+          carapace =
+            lib.mapAttrs (_: c: c.hex) {
+              Value = roles.text.primary;
+              Description = roles.text.muted;
+              Usage = roles.text.subtle;
+              FlagArg = roles.accent.primary;
+              FlagMultiArg = roles.accent.secondary;
+              FlagNoArg = roles.accent.structural;
+              FlagOptArg = roles.state.warning;
+              KeywordAmbiguous = roles.state.warning;
+              KeywordNegative = roles.state.danger;
+              KeywordPositive = roles.state.success;
+              KeywordUnknown = roles.text.muted;
+              LogLevelDebug = roles.text.muted;
+              LogLevelError = roles.state.danger;
+              LogLevelInfo = roles.state.info;
+              LogLevelTrace = roles.text.subtle;
+              LogLevelWarning = roles.state.warning;
+              Highlight1 = roles.accent.primary;
+              Highlight2 = roles.state.warning;
+              Highlight3 = roles.accent.secondary;
+              Highlight4 = roles.accent.structural;
+              Highlight5 = roles.state.success;
+            }
+            // lib.mapAttrs (_: c: "bold ${c.hex}") {
+              Error = roles.state.danger;
+              LogLevelCritical = roles.state.danger;
+              LogLevelFatal = roles.accent.secondary;
+            };
+        };
       }
+      // (
+        lib.genAttrs [
+          "doppler"
+          "hostinger"
+          "ipsw"
+          "pdfcpu"
+          "regctl"
+          "tscli"
+          "yq"
+        ] (_: "cobra")
+        // {
+          cf = "yargs";
+        }
+        |> lib.mapAttrs' (
+          name: variant: lib.nameValuePair "carapace/choices/${name}" { text = "${name}/${variant}@bridge"; }
+        )
+      )
       // lib.mapAttrs' (
-        name: source: lib.nameValuePair "carapace/specs/${name}.yaml" { inherit source; }
-      ) allSpecs;
+        name: spec:
+        lib.nameValuePair "carapace/specs/${name}.yaml" {
+          source = (pkgs.formats.yaml { }).generate "carapace-${name}.yaml" ({ inherit name; } // spec);
+        }
+      ) specs;
 
       programs = {
         carapace.enable = true;
