@@ -34,7 +34,6 @@
     "search.followSymlinks": false,
 
     // --- [EXPLORER] --------------------------------------------------------------------
-    "explorer.compactFolders": false,
     "explorer.fileNesting.enabled": true,
     "explorer.fileNesting.patterns": {
         ".gitignore": ".gitattributes",
@@ -52,13 +51,16 @@
     "nix.serverPath": ["nixd", "--semantic-tokens=true", "--nixos-options-expr={}", "--nixpkgs-expr={}"],
     "nix.serverSettings": {
         "nixd": {
-            "formatting": { "command": ["nixfmt"] },
-            "nixpkgs": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations.macbook.pkgs" },
+            "nixpkgs": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).currentSystem.allModuleArgs.pkgs" },
             "options": {
-                "nix-darwin": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations.macbook.options" },
-                "nixos": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).nixosConfigurations.sandbox.options" },
+                "nix-darwin": {
+                    "expr": "(builtins.head (builtins.attrValues (builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations)).options"
+                },
+                "nixos": {
+                    "expr": "(builtins.head (builtins.attrValues (builtins.getFlake (\"git+file://\" + builtins.toString ./.)).nixosConfigurations)).options"
+                },
                 "home-manager": {
-                    "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations.macbook.options.home-manager.users.type.getSubOptions []"
+                    "expr": "(builtins.head (builtins.attrValues (builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations)).options.home-manager.users.type.getSubOptions []"
                 },
                 "flake-parts": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).debug.options" },
                 "flake-parts-per-system": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).currentSystem.options" }
@@ -68,7 +70,6 @@
     "[nix]": { "editor.defaultFormatter": "jnoortheen.nix-ide" },
 
     // --- [OXC] -------------------------------------------------------------------------
-    "oxc.path.oxfmt": "oxfmt",
     "json.format.enable": false,
     "yaml.format.enable": false,
     "[json][jsonc][markdown][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
