@@ -17,13 +17,6 @@ in
       inherit (config.local) secrets;
       home = config.home.homeDirectory;
 
-      # --- [PATHS] ----------------------------------------------------------------------
-      zellijCache =
-        if isDarwin then
-          "${home}/Library/Caches/org.Zellij-Contributors.Zellij"
-        else
-          "${config.xdg.cacheHome}/zellij";
-
       # --- [SCRIPT] ---------------------------------------------------------------------
       workstationMaintenance = pkgs.writeShellApplication {
         name = "workstation-maintenance";
@@ -70,7 +63,7 @@ in
           fi
           uv cache prune || status=$?
           [[ ! -d $data/pnpm/store ]] || pnpm store prune --config.store-dir="$data/pnpm/store" --reporter=silent || status=$?
-          for dir in ${lib.escapeShellArg zellijCache}/*; do
+          for dir in ${lib.escapeShellArg config.local.zellij.cacheDir}/*; do
             [[ ''${dir##*/} =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ && -d $dir && ! -L $dir && -z ''${ find "$dir" -mtime -14 -print -quit; } ]] || continue
             rm -rf -- "$dir" || status=$?
           done
