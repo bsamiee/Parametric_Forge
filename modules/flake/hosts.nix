@@ -48,8 +48,7 @@ let
           // lib.optionalAttrs isExternal { default = null; }
         );
       kindSystems = lib.filter (lib.hasSuffix (if isDarwin then "-darwin" else "-linux")) flakeSystems;
-      homeDir =
-        if config.user == null then "/root" else "${if isDarwin then "/Users" else "/home"}/${config.user}";
+      homeDir = "${if isDarwin then "/Users" else "/home"}/${config.user}";
       devRoot = "${homeDir}/${if isDarwin then "Developer" else "dev"}";
     in
     {
@@ -149,8 +148,8 @@ let
       profile = profiles.${host.profile};
       identity = {
         options.local = {
-          host = derived (types.attrsOf types.anything) host;
-          user = derived (types.attrsOf types.anything) users.${host.user};
+          host = derived types.raw host;
+          user = derived types.raw users.${host.user};
         };
       };
     in
@@ -189,15 +188,14 @@ let
         profiles.system = {
           user = "root";
           path =
-            (pkgs.extend (
-              lib.composeExtensions inputs.deploy-rs.overlays.default (
-                _: prev: {
-                  deploy-rs = prev.deploy-rs // {
-                    inherit (pkgs) deploy-rs;
-                  };
-                }
-              )
-            )).deploy-rs.lib.activate.nixos
+            (pkgs.appendOverlays [
+              inputs.deploy-rs.overlays.default
+              (_: prev: {
+                deploy-rs = prev.deploy-rs // {
+                  inherit (pkgs) deploy-rs;
+                };
+              })
+            ]).deploy-rs.lib.activate.nixos
               configuration;
         };
       }
