@@ -41,16 +41,11 @@
         "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
         "CLAUDE.md": "AGENTS.md",
         "flake.nix": ".editorconfig, .oxfmtrc.json, flake.lock",
-        "mise.toml": "mise.*.toml",
         "README.md": "LICENSE"
     },
 
     // --- [LUA] -------------------------------------------------------------------------
     "Lua.format.enable": false,
-
-    // --- [MISE] ------------------------------------------------------------------------
-    "mise.enableCodeLens": false,
-    "mise.enableConfigDiagnostics": false,
 
     // --- [NIX] -------------------------------------------------------------------------
     "nix.enableLanguageServer": true,
@@ -61,6 +56,7 @@
             "nixpkgs": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations.macbook.pkgs" },
             "options": {
                 "nix-darwin": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations.macbook.options" },
+                "nixos": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).nixosConfigurations.sandbox.options" },
                 "home-manager": {
                     "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations.macbook.options.home-manager.users.type.getSubOptions []"
                 },

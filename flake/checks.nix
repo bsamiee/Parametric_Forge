@@ -16,7 +16,7 @@ let
     lib.fileset.toList fs |> map (p: "${src}/${relPath p}");
   nixSources = toSrc (lib.fileset.fileFilter (f: f.hasExt "nix") ../.);
   workflowSources = toSrc (lib.fileset.fileFilter (f: f.hasExt "yml" || f.hasExt "yaml") ../.github);
-  luaFiles = filesOf "lua" ../home [ ];
+  luaFiles = filesOf "lua" ../modules/home [ ];
   tomlFiles = filesOf "toml" ../. [ (lib.fileset.maybeMissing ../packages/zellij-statusbar/src) ];
 
   duplicates =
@@ -159,6 +159,8 @@ in
           let
             slug =
               builtins.unsafeDiscardStringContext d.file
+              |> lib.splitString ","
+              |> builtins.head
               |> lib.removePrefix "${selfPrefix}/"
               |> lib.replaceStrings [ "/" "." ] [ "-" "-" ];
           in

@@ -30,8 +30,7 @@ in
         "/usr/sbin"
         "/sbin"
       ];
-      # Retained until Wave 3 replaces remaining mise-managed CLIs with Nix packages.
-      pathEntries = userPathEntries ++ [ "${xdg.dataHome}/mise/shims" ] ++ fallbackPathEntries;
+      pathEntries = userPathEntries ++ fallbackPathEntries;
       runtimeEnv = lib.concatMapAttrs (
         _: package: package.runtimeEnvAt "/etc/profiles/per-user/${user.username}"
       ) { inherit (pkgs.local) energyplus openstudio; };

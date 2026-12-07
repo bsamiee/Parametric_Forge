@@ -2,7 +2,6 @@
     // --- [RECOMMENDATIONS] -------------------------------------------------------------
     "recommendations": [
         "editorconfig.editorconfig",
-        "hverlin.mise-vscode",
         "jnoortheen.nix-ide",
         "mads-hartmann.bash-ide-vscode",
         "oxc.oxc-vscode",

@@ -311,28 +311,6 @@ let
             inherit (host) shell;
             email = host.gitEmail;
           };
-      # Temporary Wave 1-3 bridge for unmigrated home/* modules
-      legacyHost = {
-        inherit (host)
-          name
-          label
-          system
-          stateVersion
-          flakeRoot
-          nixStoreUuid
-          ;
-        user = {
-          name = userObj.username;
-          home = host.homeDir;
-          inherit (host) shell;
-        };
-        ssh.publicKey = userObj.sshPublicKey;
-        tailnet = {
-          node = host.fqdn;
-          range = tailnet.cidrs;
-          servers = fleet.rcloneRemotes;
-        };
-      };
       osModules =
         map resolveOsModule profile.os
         ++ lib.optional (host.kind == "nixos-vm") (
@@ -348,26 +326,20 @@ let
           home-manager = {
             useGlobalPkgs = true;
             useUserPackages = true;
+            extraSpecialArgs = {
+              inherit inputs manifest;
+              pkgFor = localLib.pkgFor pkgs;
+              mkUserService = localLib.mkUserService {
+                inherit pkgs;
+                config.home.homeDirectory = host.homeDir;
+              };
+            };
             sharedModules = [
               inputs.nix-index-database.homeModules.nix-index
               identityMod
-              (
-                { config, pkgs, ... }:
-                {
-                  _module.args = {
-                    inherit inputs manifest;
-                    pkgFor = localLib.pkgFor pkgs;
-                    mkUserService = localLib.mkUserService { inherit config pkgs; };
-                  }
-                  // lib.optionalAttrs host.isDarwin {
-                    host = legacyHost;
-                  };
-                }
-              )
             ];
             users.${userObj.username} = {
-              imports =
-                hmModules ++ lib.optional host.isDarwin (inputs.import-tree ../../home) ++ host.extraHmModules;
+              imports = hmModules ++ host.extraHmModules;
               home.stateVersion = host.stateVersion.home;
               manual.manpages.enable = false;
               news.display = "silent";
@@ -390,6 +362,9 @@ let
                 promptInit = "";
                 histSize = 50000;
                 histFile = "${config.local.env.xdg.stateHome}/zsh/history";
+                shellInit = ''
+                  [[ -n ''${ZDOTDIR-} || ! -d ''${XDG_CONFIG_HOME:-$HOME/.config}/zsh ]] || export ZDOTDIR="''${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
+                '';
               }
               // lib.optionalAttrs host.isDarwin { enableBashCompletion = false; };
               bash.interactiveShellInit = "HISTFILE=${config.local.env.xdg.stateHome}/bash/history";

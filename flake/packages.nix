@@ -394,6 +394,26 @@ in
     in
     {
       packages = allPackages;
+      devShells.default = pkgs.mkShellNoCC {
+        DOPPLER_PROJECT = "parametric-forge";
+        DOPPLER_CONFIG = "dev_machine";
+        packages = [
+          pkgs.deadnix
+          pkgs.jactionlint
+          pkgs.keep-sorted
+          pkgs.local.oxfmt
+          pkgs.luajitPackages.luacheck
+          pkgs.nixf
+          pkgs.nixfmt
+          pkgs.nixpkgs-hammering
+          pkgs.shellcheck
+          pkgs.shfmt
+          pkgs.statix
+          pkgs.stylua
+          pkgs.tombi
+          pkgs.zizmor
+        ];
+      };
       apps = {
         drvs = mkApp drvsApp // {
           meta.description = "Emit JSON map of darwin and local package drvPaths for refactor invariance checks";
