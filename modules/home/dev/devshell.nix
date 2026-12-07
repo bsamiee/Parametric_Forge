@@ -255,15 +255,12 @@
       # --- [ZSH_HOOKS] ------------------------------------------------------------------
       programs.zsh = {
         envExtra = lib.mkOrder 1050 ''
-          if [[ ! -o interactive ]]; then
-            source ${nixDevshellGuard}/init.zsh
-            _nix_devshell_hook
-          fi
+          source ${nixDevshellGuard}/init.zsh
+          [[ -o interactive ]] || _nix_devshell_hook
         '';
 
         initContent = lib.mkOrder zshOrder.nixDevshell ''
           autoload -Uz add-zsh-hook
-          source ${nixDevshellGuard}/init.zsh
           add-zsh-hook chpwd _nix_devshell_hook
           add-zsh-hook precmd _nix_devshell_hook
           _nix_devshell_hook

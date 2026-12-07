@@ -103,15 +103,12 @@
         # --- [ZSH_HOOKS] ----------------------------------------------------------------
         zsh = {
           envExtra = lib.mkOrder 1100 ''
-            if [[ ! -o interactive ]]; then
-              source ${miseGuard}/init.zsh
-              _mise_guarded_hook
-            fi
+            source ${miseGuard}/init.zsh
+            [[ -o interactive ]] || _mise_guarded_hook
           '';
 
           initContent = lib.mkOrder zshOrder.mise ''
             autoload -Uz add-zsh-hook
-            source ${miseGuard}/init.zsh
             export MISE_SHELL=zsh
             _mise_hook_chpwd() { _mise_guarded_hook --reason chpwd; }
             _mise_hook_precmd() { _mise_guarded_hook --reason precmd; }
