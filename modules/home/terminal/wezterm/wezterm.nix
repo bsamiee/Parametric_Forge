@@ -21,7 +21,7 @@
       profileBin = "${config.home.profileDirectory}/bin";
       homeDir = config.home.homeDirectory;
 
-      # --- [FONT_ROW]
+      # --- [FONT_ROW] -------------------------------------------------------------------
       fontRow = typography.projections.luaFont;
       fontWithFallback = list: mkLuaInline "wezterm.font_with_fallback(${toLua { } list})";
       platformSans = if isDarwin then "SF Pro" else "DejaVu Sans";
@@ -48,7 +48,7 @@
         if w == { } && s == { } then family else { inherit family; } // w // s;
       fontChain = weight: style: fontWithFallback (map (fontEntry weight style) fontRow.chain);
 
-      # --- [WORKSPACE_ROWS]
+      # --- [WORKSPACE_ROWS] -------------------------------------------------------------
       workspaceRows = [
         {
           name = "main";
@@ -58,7 +58,7 @@
       ];
       defaultWorkspace = (builtins.head workspaceRows).name;
 
-      # --- [QUICK_SELECT_ROWS]
+      # --- [QUICK_SELECT_ROWS] ----------------------------------------------------------
       quickSelectRows = [
         {
           id = "nix-store-path";
@@ -84,7 +84,7 @@
         }
       ];
 
-      # --- [FLOAT_ROWS]
+      # --- [FLOAT_ROWS] -----------------------------------------------------------------
       floatRows = {
         utility = {
           width = 120;
@@ -100,7 +100,7 @@
         };
       };
 
-      # --- [COMMAND_DECK_ROWS]
+      # --- [COMMAND_DECK_ROWS] ----------------------------------------------------------
       commandRows = [
         {
           id = "redeploy-build";
@@ -139,7 +139,7 @@
         }
       ];
 
-      # --- [KEY_ACTIONS]
+      # --- [KEY_ACTIONS] ----------------------------------------------------------------
       keyActions = {
         copy.CopyTo = "Clipboard";
         paste.PasteFrom = "Clipboard";
@@ -165,7 +165,7 @@
         workspace-new.EmitEvent = "deck.workspace-new";
       };
 
-      # --- [SETTINGS]
+      # --- [SETTINGS] -------------------------------------------------------------------
       overlaySettings =
         lib.concatMapAttrs
           (
@@ -298,7 +298,7 @@
         wayland_window_background_blur = true;
       };
 
-      # --- [RUNTIME_DATA]
+      # --- [RUNTIME_DATA] ---------------------------------------------------------------
       runtimeData = {
         paths = {
           zsh = host.shell;
@@ -323,6 +323,7 @@
         };
       };
 
+      # --- [ENTRY_POINT] ----------------------------------------------------------------
       configAssignments =
         settings |> lib.mapAttrs' (k: v: lib.nameValuePair "config.${k}" v) |> toLua { asBindings = true; };
 
@@ -345,10 +346,11 @@
           '';
     in
     lib.mkIf host.hasGui {
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
       home.packages = lib.optionals isLinux [ pkgs.wezterm ];
       xdg.configFile."wezterm".source = pkgs.linkFarm "wezterm-config" {
         "wezterm.lua" = weztermLua;
-        "runtime.lua" = ./wezterm.lua;
+        "runtime.lua" = ./runtime.lua;
       };
     };
 }
