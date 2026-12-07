@@ -13,30 +13,32 @@ in
     let
       # --- [SCOPE] ----------------------------------------------------------------------
       inherit (config.local) host user;
-      homeDirectory = host.homeDir;
-      inherit (host) devRoot;
+      inherit (host) homeDir devRoot;
       volume = "/System/Volumes/Data";
-      exclusions = map (path: "${homeDirectory}/${path}") [
-        "Library/Caches"
-        "Library/Logs"
-        "Library/Developer/Xcode/DerivedData"
-        "Library/Application Support/Adobe/CEP/extensions"
-        "Library/Application Support/Adobe/UXP"
-        "Library/Application Support/Arc/User Data"
-        "Library/Application Support/Blender"
-        "Library/Application Support/Code"
-        "Library/Application Support/Epic"
-        "Library/Application Support/FileProvider"
-        "Library/Application Support/Google"
-        "Library/Application Support/McNeel"
-        "Library/Application Support/Rasm"
-        "Library/Application Support/dotnet"
-        "Library/Application Support/Spotify/PersistentCache"
-        "Library/Application Support/Superhuman/Cache"
-        "Library/Application Support/Superhuman/Code Cache"
-        "Library/Application Support/Superhuman/Service Worker"
-        "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite"
-      ];
+      appSupport = "${homeDir}/Library/Application Support";
+      exclusions =
+        map (path: "${homeDir}/${path}") [
+          "Library/Caches"
+          "Library/Logs"
+          "Library/Developer/Xcode/DerivedData"
+          "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite"
+        ]
+        ++ map (path: "${appSupport}/${path}") [
+          "Adobe/CEP/extensions"
+          "Adobe/UXP"
+          "Arc/User Data"
+          "Blender"
+          "Code"
+          "Epic"
+          "FileProvider"
+          "Google"
+          "McNeel"
+          "dotnet"
+          "Spotify/PersistentCache"
+          "Superhuman/Cache"
+          "Superhuman/Code Cache"
+          "Superhuman/Service Worker"
+        ];
       generatedDirectories = [
         ".artifacts"
         ".build"
@@ -180,10 +182,14 @@ in
             for directory in ${lib.escapeShellArgs exclusions}; do
               [[ ! -d $directory ]] || printf '%s\0' "$directory"
             done
-            for directory in ${lib.escapeShellArg homeDirectory}/.*/ ${lib.escapeShellArg devRoot}/*/{.*,node_modules}/; do
+            for directory in ${lib.escapeShellArg homeDir}/.*/ ${lib.escapeShellArg devRoot}/*/{.*,node_modules}/; do
               [[ -L ''${directory%/} ]] || printf '%s\0' "$directory"
             done
             devDirs=(${lib.escapeShellArg devRoot}/*/)
+            for repository in "''${devDirs[@]%/}"; do
+              directory=${lib.escapeShellArg appSupport}/''${repository##*/}
+              [[ ! -d $directory ]] || printf '%s\0' "$directory"
+            done
             if (( ''${#devDirs[@]} )); then
               fd --hidden --no-ignore --prune --glob .git --type directory --type file --print0 \
                 ${lib.cli.toCommandLineShellGNU { } { exclude = map ciGlob generatedDirectories; }} \
