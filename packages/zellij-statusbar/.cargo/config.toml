@@ -1,0 +1,10 @@
+# --- [BUILD] ----------------------------------------------------------------------------
+
+[build]
+target = "wasm32-wasip1"
+
+# --- [ENV] ------------------------------------------------------------------------------
+
+# Nix passes the generated statusbar.json; cargo and rust-analyzer only need a readable path
+[env]
+STATUSBAR_DATA = "/dev/null"
