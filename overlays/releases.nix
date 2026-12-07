@@ -29,28 +29,11 @@ let
     lib.genAttrs row.runtime.env.roots (_: root)
     // lib.mapAttrs (_: sub: "${root}/${sub}") row.runtime.env.paths;
 
-  mkBinaryRelease =
-    name: recipe:
-    let
-      row = manifest.packages.${name};
-    in
-    prev.stdenvNoCC.mkDerivation (
-      _finalAttrs:
-      {
-        pname = name;
-        inherit (row) version;
-        src = srcOf row.assets.${system};
-        dontConfigure = true;
-        dontBuild = true;
-        meta = {
-          inherit (row) description homepage;
-          license = lib.licenses.${row.license};
-          platforms = builtins.attrNames row.assets;
-        }
-        // lib.optionalAttrs (row ? mainProgram) { inherit (row) mainProgram; };
-      }
-      // recipe row
-    );
+  releaseHeader = name: row: {
+    pname = name;
+    inherit (row) version;
+    src = srcOf row.assets.${system};
+  };
 
   mkPackageOverride =
     pkg: fn:
@@ -98,23 +81,26 @@ let
 
         mkdir -p "$out/bin" "$out/${row.runtime.root}"
         shopt -s dotglob nullglob
+        entries=()
         for entry in "$src"/*; do
           ${lib.optionalString (excludes != [ ]) ''
             case "''${entry##*/}" in
               ${lib.concatStringsSep " | " (map lib.escapeShellArg excludes)}) continue ;;
             esac
           ''}
-          cp -a "$entry" "$out/${row.runtime.root}/"
+          entries+=("$entry")
         done
+        ((''${#entries[@]})) && cp -a -t "$out/${row.runtime.root}" "''${entries[@]}"
         chmod -R u+w "$out/${row.runtime.root}"
         ${lib.concatMapStringsSep "\n" (
           d:
           if d == "." then
             ''
-              find "$out/${row.runtime.root}" -maxdepth 1 -type f -print0 | while IFS= read -r -d "" file; do
-                [ "$(head -c 2 "$file")" = '#!' ] || continue
-                patchShebangs "$file"
+              topFiles=()
+              for file in "$out/${row.runtime.root}"/*; do
+                [[ -f $file && ! -L $file && -x $file ]] && topFiles+=("$file")
               done
+              ((''${#topFiles[@]})) && patchShebangs -- "''${topFiles[@]}"
             ''
           else
             ''patchShebangs "$out/${row.runtime.root}/${d}"''
@@ -158,6 +144,9 @@ let
     {
       nativeBuildInputs =
         lib.optional (completion != null || man != null) prev.installShellFiles ++ extraNativeBuildInputs;
+    }
+    // (if unpack then { sourceRoot = "."; } else { dontUnpack = true; })
+    // {
       installPhase = ''
         runHook preInstall
         install -Dm755 ${bin} "$out/bin/${row.mainProgram}"
@@ -172,8 +161,7 @@ let
         ''}
         runHook postInstall
       '';
-    }
-    // (if unpack then { sourceRoot = "."; } else { dontUnpack = true; });
+    };
 
   binaryInstall =
     {
@@ -252,8 +240,8 @@ let
         ];
       };
       chrome-devtools-mcp = _: {
-        dontUnpack = true;
         nativeBuildInputs = [ prev.makeBinaryWrapper ];
+        dontUnpack = true;
         installPhase = ''
           runHook preInstall
           mkdir -p "$out/bin" "$out/libexec/chrome-devtools-mcp"
@@ -267,12 +255,12 @@ let
         '';
       };
       awscli2 = _: {
-        dontUnpack = true;
-        dontFixup = true;
         nativeBuildInputs = [
           prev.xar
           prev.cpio
         ];
+        dontUnpack = true;
+        dontFixup = true;
         installPhase = ''
           runHook preInstall
           xar -xf "$src"
@@ -284,12 +272,12 @@ let
         '';
       };
       ssm-session-manager-plugin = _: {
-        dontUnpack = true;
-        dontStrip = true;
         nativeBuildInputs = [
           prev.xar
           prev.cpio
         ];
+        dontUnpack = true;
+        dontStrip = true;
         installPhase = ''
           runHook preInstall
           xar -xf "$src"
@@ -379,34 +367,34 @@ let
         '';
       };
       utiluti = _: {
-        dontUnpack = true;
         nativeBuildInputs = [
           prev.xar
           prev.pbzx
           prev.cpio
         ];
+        dontUnpack = true;
         installPhase = ''
           runHook preInstall
           xar -xf "$src"
           mkdir extracted
-          pbzx -n utiluti.pkg/Payload | (cd extracted && cpio -idm)
+          pbzx -n utiluti.pkg/Payload | cpio -idm --quiet -D extracted
           install -Dm755 extracted/usr/local/bin/utiluti "$out/bin/utiluti"
           install -Dm644 extracted/usr/local/share/man/man1/utiluti.1 "$out/share/man/man1/utiluti.1"
           runHook postInstall
         '';
       };
       _1password-cli = _: {
-        dontUnpack = true;
-        dontStrip = true;
         nativeBuildInputs = [
           prev.installShellFiles
           prev.xar
           prev.cpio
         ];
+        dontUnpack = true;
+        dontStrip = true;
         installPhase = ''
           runHook preInstall
           xar -xf "$src"
-          gzip -dc op.pkg/Payload | cpio -i
+          gzip -dc op.pkg/Payload | cpio -i --quiet
           install -Dm755 op "$out/bin/op"
           export HOME="$TMPDIR"
           installShellCompletion --cmd op \
@@ -417,8 +405,8 @@ let
         '';
       };
       pandoc = _: {
-        dontUnpack = true;
         nativeBuildInputs = [ prev.lndir ];
+        dontUnpack = true;
         installPhase = ''
           runHook preInstall
           mkdir -p "$out/bin" "$out/share"
@@ -430,9 +418,9 @@ let
         '';
       };
       verapdf = _: {
+        nativeBuildInputs = [ prev.makeShellWrapper ];
         dontUnpack = true;
         dontStrip = true;
-        nativeBuildInputs = [ prev.makeShellWrapper ];
         installPhase = ''
           runHook preInstall
           install -Dm644 "$src" "$out/share/verapdf/verapdf.jar"
@@ -443,12 +431,12 @@ let
         '';
       };
       powershell = row: {
-        dontUnpack = true;
-        dontStrip = true;
         nativeBuildInputs = [
           prev.makeBinaryWrapper
           prev.unzip
         ];
+        dontUnpack = true;
+        dontStrip = true;
         installPhase = ''
           runHook preInstall
           mkdir -p "$out/bin" "$out/share/powershell"
@@ -515,6 +503,26 @@ let
         '';
       };
     };
+
+  mkBinaryRelease =
+    name: recipe:
+    let
+      row = manifest.packages.${name};
+    in
+    prev.stdenvNoCC.mkDerivation (
+      _finalAttrs:
+      releaseHeader name row
+      // lib.genAttrs [ "dontConfigure" "dontBuild" ] (_: true)
+      // recipe row
+      // {
+        meta = {
+          inherit (row) description homepage;
+          license = lib.licenses.${row.license};
+          platforms = builtins.attrNames row.assets;
+        }
+        // lib.optionalAttrs (row ? mainProgram) { inherit (row) mainProgram; };
+      }
+    );
 in
 assert builtins.attrNames manifest.packages == builtins.attrNames recipes;
 {

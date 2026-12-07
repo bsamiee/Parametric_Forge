@@ -57,7 +57,10 @@ let
 in
 writeShellApplication {
   name = "sqlite-extended";
-  meta.description = "SQLite interactive shell preloaded with SQLean, sqlite-vec, and SpatiaLite";
+  meta = {
+    description = "SQLite interactive shell preloaded with SQLean, sqlite-vec, and SpatiaLite";
+    license = lib.licenses.mit;
+  };
   text = ''
     declare -A profiles=(
     ${profileRows}
