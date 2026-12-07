@@ -1,34 +1,14 @@
 {
   flake.modules.generic.base =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+    { config, lib, ... }:
     let
       inherit (config.local) host user;
-      keys = [ user.sshPublicKey ];
     in
     {
-      # --- [ACCOUNTS] -------------------------------------------------------------------
-      users.users = {
-        ${user.username} = {
-          openssh.authorizedKeys.keys = keys;
-        }
-        // (
-          if host.isDarwin then
-            { home = host.homeDir; }
-          else
-            {
-              isNormalUser = true;
-              description = user.fullName;
-              shell = pkgs.zsh;
-              extraGroups = [ "wheel" ];
-              linger = true;
-            }
-        );
-      }
-      // lib.optionalAttrs (!host.isDarwin) { root.openssh.authorizedKeys.keys = keys; };
+      # --- [ACCOUNT] --------------------------------------------------------------------
+      users.users.${user.username} = {
+        home = lib.mkIf host.isDarwin host.homeDir;
+        openssh.authorizedKeys.keys = [ user.sshPublicKey ];
+      };
     };
 }
