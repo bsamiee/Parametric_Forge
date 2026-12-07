@@ -46,11 +46,9 @@ in
           config.programs.nh.package
           config.nix.package
           pkgs.angrr
-          pkgs.coreutils
           pkgs.git
         ];
         text = ''
-          shopt -s nullglob
           dry=0
           optimise=0
           for arg in "$@"; do
@@ -68,29 +66,12 @@ in
           TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T [nix-maintenance] start\n' -1
           printf -v dow '%(%u)T' -1
 
-          angrr_args=(run --no-global-config --config ${lib.escapeShellArg angrrConfig} --no-prompt)
+          angrr_args=(run --no-prompt)
           (( dry )) && angrr_args+=(--dry-run)
           angrr "''${angrr_args[@]}" || {
             status=$?
             printf 'nix-maintenance: angrr exited with %d; continuing\n' "$status" >&2
           }
-
-          # angrr skips dangling auto-gcroot symlinks whose target no longer exists.
-          if [[ -d /nix/var/nix/gcroots/auto ]]; then
-            stale=()
-            for link in /nix/var/nix/gcroots/auto/*; do
-              if [[ -L $link && ! -e $link ]]; then
-                stale+=("$link")
-              fi
-            done
-            if (( ''${#stale[@]} )); then
-              if (( dry )); then
-                printf 'would remove dangling gcroot: %s\n' "''${stale[@]}"
-              else
-                rm -f -- "''${stale[@]}" || status=$?
-              fi
-            fi
-          fi
 
           nh_args=(--keep 3 --keep-since 3d --no-gcroots)
           (( dow == 7 || optimise )) && nh_args+=(--optimise)
@@ -99,25 +80,9 @@ in
 
           if (( ! dry )); then
             root_cache=/var/root/.cache/nix
-            if [[ -d $root_cache/eval-cache-v6 ]]; then
-              /usr/bin/find "$root_cache/eval-cache-v6" -name '*.sqlite*' -mtime +14 -delete || status=$?
-            fi
-            if [[ -d $root_cache/fetcher-locks ]]; then
-              /usr/bin/find "$root_cache/fetcher-locks" -type f -mtime +14 -delete || status=$?
-            fi
-            if [[ -d $root_cache/tarball-cache-v2/objects/pack ]]; then
-              git -C "$root_cache/tarball-cache-v2" multi-pack-index write \
-                && git -C "$root_cache/tarball-cache-v2" multi-pack-index repack \
-                && git -C "$root_cache/tarball-cache-v2" multi-pack-index expire \
-                || status=$?
-            fi
-            detsys=("$root_cache"/binary-cache-detsys-*)
-            if (( ''${#detsys[@]} )); then
-              rm -f -- "''${detsys[@]}" || status=$?
-            fi
-            if (( dow == 7 )) && [[ -d /nix/var/nix/temproots ]]; then
-              /usr/bin/find /nix/var/nix/temproots -type f -mtime +10 -delete || status=$?
-            fi
+            [[ ! -d $root_cache/eval-cache-v6 ]] || /usr/bin/find "$root_cache/eval-cache-v6" -name '*.sqlite*' -mtime +14 -delete || status=$?
+            [[ ! -d $root_cache/fetcher-locks ]] || /usr/bin/find "$root_cache/fetcher-locks" -type f -mtime +14 -delete || status=$?
+            [[ ! -d $root_cache/tarball-cache-v2 ]] || git -C "$root_cache/tarball-cache-v2" maintenance run --task=incremental-repack --quiet || status=$?
           fi
 
           TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T [nix-maintenance] done (status=%d)\n' -1 "$status"
