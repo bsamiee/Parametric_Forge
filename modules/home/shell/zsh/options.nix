@@ -9,7 +9,6 @@
           "AUTO_PUSHD"
           "PUSHD_IGNORE_DUPS"
           "CDABLE_VARS"
-          "COMPLETE_IN_WORD"
         ];
 
         # --- [ZLE_VARIABLES] ------------------------------------------------------------

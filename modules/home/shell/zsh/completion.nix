@@ -44,6 +44,7 @@
     {
       programs.zsh = {
         # --- [COMPLETION_INIT] ----------------------------------------------------------
+        setOptions = [ "COMPLETE_IN_WORD" ];
         localVariables.ZSH_COMPDUMP =
           [ pkgs.zsh-completions ] ++ config.home.packages ++ osConfig.environment.systemPackages
           |> map toString
