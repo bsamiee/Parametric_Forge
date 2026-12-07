@@ -240,25 +240,15 @@ in
 
         # --- [ACTIVATION_CHECKS_AND_HARDENING]
         system = {
-          checks.text = lib.mkMerge [
-            (lib.mkOrder 1400 ''
-              _checks_stamp=/var/db/nix-darwin-checks-users.stamp
-              _checks_sig="${usersSpecHash}:''${ /usr/bin/stat -f '%m:%i' /var/db/dslocal/nodes/Default/users 2>/dev/null || true; }"
-              _checks_prev=""
-              if [[ -f $_checks_stamp ]]; then
-                IFS= read -r _checks_prev <"$_checks_stamp" || true
-              fi
-              _checks_apps=('/Applications/Nix Apps'/*.app)
-              if [[ ''${checkActivation:-0} -eq 1 || $_checks_prev != "$_checks_sig" || -e ''${_checks_apps[0]:-} || -L ''${_checks_apps[0]:-} ]]; then
-            '')
-            (lib.mkOrder 1600 ''
-                _checks_apps=('/Applications/Nix Apps'/*.app)
-                if [[ ''${checkActivation:-0} -ne 1 && ! -e ''${_checks_apps[0]:-} && ! -L ''${_checks_apps[0]:-} ]]; then
-                  printf '%s\n' "$_checks_sig" >"$_checks_stamp"
-                fi
-              fi
-            '')
-          ];
+          checks.text = mkStampGate {
+            name = "checks-users";
+            sigExpr = ''"${usersSpecHash}:''${ /usr/bin/stat -f '%m:%i' /var/db/dslocal/nodes/Default/users 2>/dev/null || true; }"'';
+            bypass = "{ [[ \${checkActivation:-0} -eq 1 ]] || compgen -G '/Applications/Nix Apps/*.app' >/dev/null; }";
+            order = {
+              open = 1400;
+              close = 1600;
+            };
+          };
 
           activationScripts = {
             # --- [ROOT_VOLUME_MOUNT_HELPER]

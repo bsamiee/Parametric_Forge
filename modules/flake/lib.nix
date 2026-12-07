@@ -7,24 +7,34 @@
 let
   inherit (config.local) org;
 
+  # --- [STAMP_GATE] ---------------------------------------------------------------------
   mkStampGate =
-    { name, sigExpr }:
+    {
+      name,
+      sigExpr,
+      bypass ? null,
+      order ? {
+        open = 500;
+        close = 2000;
+      },
+    }:
     let
       v = "_${lib.replaceStrings [ "-" ] [ "_" ] name}";
       stamp = "/var/db/nix-darwin-${name}.stamp";
+      forced = lib.optionalString (bypass != null) "${bypass} || ";
     in
     lib.mkMerge [
-      (lib.mkBefore ''
+      (lib.mkOrder order.open ''
         ${v}_sig=${sigExpr}
         ${v}_prev=""
         if [[ -f ${stamp} ]]; then
           IFS= read -r ${v}_prev <"${stamp}" || true
         fi
-        if [[ -z ''$${v}_sig || ''$${v}_prev != "''$${v}_sig" ]]; then
+        if ${forced}[[ -z ''$${v}_sig || ''$${v}_prev != "''$${v}_sig" ]]; then
       '')
-      (lib.mkOrder 2000 ''
+      (lib.mkOrder order.close ''
           ${v}_sig=${sigExpr}
-          if [[ -n ''$${v}_sig ]]; then
+          ${forced}if [[ -n ''$${v}_sig ]]; then
             printf '%s\n' "''$${v}_sig" >"${stamp}"
           else
             rm -f "${stamp}"
