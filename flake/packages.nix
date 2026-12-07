@@ -24,7 +24,12 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
-      localPackages = lib.genAttrs localPackageNames (name: pkgs.local.${name});
+      isAvailable =
+        p:
+        lib.meta.availableOn pkgs.stdenv.hostPlatform p
+        || lib.any (x: lib.elem x lib.platforms.wasi) (p.meta.platforms or [ ]);
+      localPackages =
+        lib.genAttrs localPackageNames (name: pkgs.local.${name}) |> lib.filterAttrs (_: isAvailable);
       nixUpdatePackages = lib.filterAttrs (_: pkg: pkg.passthru ? nixUpdate) localPackages;
       nixUpdateNames = lib.attrNames nixUpdatePackages;
       pkgDeps = lib.genAttrs nixUpdateNames (
@@ -48,22 +53,12 @@ in
           "  [${lib.escapeShellArg name}]=${lib.escapeShellArg (lib.concatStringsSep "\n" pkg.passthru.nixUpdate)}"
         )
         |> lib.concatStringsSep "\n";
-      nvfetcher081 =
-        if lib.versionAtLeast pkgs.nvfetcher.version "0.8.1" then
-          pkgs.nvfetcher
-        else
-          pkgs.haskell.lib.compose.overrideSrc {
-            version = "0.8.1";
-            src = pkgs.fetchFromGitHub {
-              owner = "berberman";
-              repo = "nvfetcher";
-              tag = "0.8.1";
-              hash = "sha256-Q5MNCUrxmos6bHeXvRk+J186zqjsVQNZ7EvdncMryII=";
-            };
-          } pkgs.nvfetcher;
+      pinsSpec = builtins.toFile "pins-spec.json" (
+        builtins.toJSON (import ../modules/core/_manifest.nix).sources
+      );
       updatePins = pkgs.writeShellApplication {
         name = "update-pins";
-        meta.description = "Update flake packages via nix-update, actions via jactionlint, binary/runtime pins via nvfetcher, and local Homebrew casks";
+        meta.description = "Update flake packages via nix-update, actions via jactionlint, binary/runtime pins via _update-pins.py, and local Homebrew casks";
         runtimeInputs = [
           pkgs.bash
           pkgs.coreutils
@@ -74,7 +69,7 @@ in
           pkgs.jq
           pkgs.local.oxfmt
           pkgs.nix-update
-          nvfetcher081
+          pkgs.python3
         ];
         text = ''
           ${findRoot}
@@ -86,13 +81,13 @@ in
           wave1=(${lib.escapeShellArgs wave1Names})
           wave2=(${lib.escapeShellArgs wave2Names})
 
-          run_nvfetcher=0 run_packages=0 run_flake=0 run_actions=0 run_casks=0 run_verify=0 dry_run=0 explicit_mode=0
+          run_pins=0 run_packages=0 run_flake=0 run_actions=0 run_casks=0 run_verify=0 dry_run=0 explicit_mode=0
           jobs=4 filter=""
           selected=() failed=()
 
           while (($#)); do
             case "$1" in
-              --nvfetcher) explicit_mode=1; run_nvfetcher=1 ;;
+              --pins | --nvfetcher) explicit_mode=1; run_pins=1 ;;
               --packages) explicit_mode=1; run_packages=1 ;;
               --actions | --pinact) explicit_mode=1; run_actions=1 ;;
               --casks) explicit_mode=1; run_casks=1 ;;
@@ -103,7 +98,7 @@ in
               --filter=*) filter=''${1#--filter=} ;;
               -j | --jobs) shift; jobs=''${1:?--jobs requires an integer} ;;
               --jobs=*) jobs=''${1#--jobs=} ;;
-              -h | --help) printf 'usage: update-pins [--packages] [--nvfetcher] [--casks] [--flake] [--actions|--pinact] [--dry-run] [--filter REGEX] [--verify] [-j N] [pkg ...]\n'; exit 0 ;;
+              -h | --help) printf 'usage: update-pins [--packages] [--pins] [--casks] [--flake] [--actions|--pinact] [--dry-run] [--filter REGEX] [--verify] [-j N] [pkg ...]\n'; exit 0 ;;
               -*) printf 'update-pins: unknown option: %s\n' "$1" >&2; exit 2 ;;
               *) explicit_mode=1; run_packages=1; selected+=("$1") ;;
             esac
@@ -114,7 +109,7 @@ in
           has_local_casks=0
           [[ -x $brew_bin && -d /opt/homebrew/Library/Taps/local/homebrew-casks/Casks ]] && has_local_casks=1
           if ((!explicit_mode)); then
-            run_nvfetcher=1
+            run_pins=1
             run_packages=1
             run_casks=$has_local_casks
           fi
@@ -177,18 +172,13 @@ in
             done
           fi
 
-          if ((run_nvfetcher)); then
-            nv_args=(--keep-going --keep-old -c .config/nvfetcher.toml -o overlays)
-            [[ -z $filter ]] || nv_args+=(-f "$filter")
-            if ((!dry_run)) && [[ -n $gh_token ]]; then
-              keyfile=''${ mktemp "''${TMPDIR:-/tmp}/nvfetcher-keys.XXXXXX.toml"; }
-              cleanup_files+=("$keyfile")
-              esc=''${gh_token//\\/\\\\}
-              printf '[keys]\ngithub = "%s"\n' "''${esc//\"/\\\"}" >"$keyfile"
-              nv_args+=(-k "$keyfile")
-            fi
-            if ! run_cmd nvfetcher env LANG=C.UTF-8 nvfetcher "''${nv_args[@]}" || { ((!dry_run)) && ! { rm -f overlays/generated.nix && oxfmt overlays/generated.json; }; }; then
-              failed+=(nvfetcher)
+          if ((run_pins)); then
+            printf '==> update-pins (_update-pins.py)\n'
+            pin_args=(--spec ${pinsSpec} --pins modules/core/pins.json)
+            [[ -z $filter ]] || pin_args+=(--filter "$filter")
+            ((dry_run)) && pin_args+=(--dry-run)
+            if ! python3 modules/core/_update-pins.py "''${pin_args[@]}" || { ((!dry_run)) && ! oxfmt modules/core/pins.json; }; then
+              failed+=(pins)
             fi
           fi
 
@@ -198,7 +188,7 @@ in
               declare -A cask_file=() cask_body=() cask_ver=() cask_sha=() cask_url=()
               cask_refs=()
               shopt -s nullglob
-              for rb in darwin/Casks/*.rb; do
+              for rb in modules/darwin/Casks/*.rb; do
                 token=''${rb##*/}
                 token=''${token%.rb}
                 [[ -z $filter || $token =~ $filter ]] || continue
@@ -236,7 +226,7 @@ in
                       continue
                     fi
                     printf '==> cask %s: %s -> %s\n' "$token" "$cur" "$latest"
-                    if new_sha=''${ curl -fsSL "$asset_url" | sha256sum; }; then
+                    if new_sha=''${ curl -fsSL --retry 3 --retry-delay 2 "$asset_url" | sha256sum; }; then
                       new_sha=''${new_sha%% *}
                       if [[ $new_sha =~ ^[0-9a-f]{64}$ ]]; then
                         content=''${cask_body[$token]}
@@ -279,14 +269,18 @@ in
       };
       allLocalAttrs =
         pkgs.local
-        |> lib.filterAttrs (_: lib.isDerivation)
+        |> lib.filterAttrs (_: p: lib.isDerivation p && isAvailable p)
         |> builtins.attrNames
         |> map (n: "local.${n}");
       hammerEntry = pkgs.writeText "nixpkgs-hammer.nix" ''
         { overlays ? [ ], ... }:
         import ${inputs.nixpkgs} {
           system = "${system}";
-          config.allowUnfree = true;
+          config = {
+            allowUnfree = true;
+            allowBroken = true;
+            allowUnsupportedSystem = true;
+          };
           overlays = overlays ++ [
             (final: prev: {
               stdenvNoCC = prev.stdenvNoCC // {
@@ -302,7 +296,7 @@ in
                   };
               };
             })
-            (import (builtins.getEnv "HAMMER_ROOT" + "/overlays/releases.nix"))
+            (import (builtins.getEnv "HAMMER_ROOT" + "/modules/core/_releases.nix"))
           ];
         }
       '';

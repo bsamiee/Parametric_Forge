@@ -25,7 +25,7 @@ in
 {
   programs.carapace = {
     enable = true;
-    package = pkgs.local.carapace;
+    package = pkgs.carapace;
     environment.CARAPACE_MATCH = true;
   };
 

@@ -163,7 +163,7 @@ in
     manifest = mkOption {
       type = types.attrsOf types.anything;
       readOnly = true;
-      default = import ../../overlays/manifest.nix;
+      default = import ./_manifest.nix;
     };
   };
 

@@ -1,22 +1,33 @@
 {
   config,
+  inputs,
   lib,
   manifest,
+  pkgFor,
   pkgs,
   ...
 }:
 let
   inherit (pkgs) local;
+  inherit (pkgs.stdenv.hostPlatform) isDarwin system;
+  llmAgents = inputs.llm-agents.packages.${system};
   inherit (config.local.theme) palette roles;
   sgr = c: "38;2;${toString c.r};${toString c.g};${toString c.b}";
   duckdbExtensionRows = manifest.extensions.duckdb-extensions.rows;
   duckdbLoads = duckdbExtensionRows |> lib.filterAttrs (_: row: row.load or false) |> lib.attrNames;
+  duckdbPlatform =
+    {
+      aarch64-darwin = "osx_arm64";
+      x86_64-linux = "linux_amd64";
+      aarch64-linux = "linux_arm64";
+    }
+    .${system};
 in
 {
   programs = {
     awscli = {
       enable = true;
-      package = local.awscli2;
+      package = pkgFor "awscli2";
     };
 
     jq = {
@@ -48,7 +59,7 @@ in
     packages = [
       pkgs._7zz-rar
       pkgs.ast-grep
-      local.coderabbit
+      llmAgents.coderabbit-cli
       local.curl-impersonate
       local.doctl
       pkgs.dua
@@ -57,9 +68,8 @@ in
       pkgs.gawk
       local.hostinger
       pkgs.hyperfine
-      local.ipsw
-      local.jdupes
-      local.macmon
+      pkgs.ipsw
+      pkgs.jdupes
       local.mq
       local.single-file-cli
       pkgs.oha
@@ -70,12 +80,15 @@ in
       local.rclone
       pkgs.rsync
       pkgs.sd
-      local.ssm-session-manager-plugin
-      local.swift-section
+      pkgs.ssm-session-manager-plugin
       local.tscli
-      local.uv
+      pkgs.uv
       pkgs.xdg-ninja
-      local.yq-go
+      pkgs.yq-go
+    ]
+    ++ lib.optionals isDarwin [
+      local.macmon
+      local.swift-section
     ];
 
     # --- [DUCKDB]
@@ -92,12 +105,14 @@ in
     }
     // lib.mapAttrs' (
       name: row:
-      lib.nameValuePair ".duckdb/extensions/v${local.duckdb.version}/osx_arm64/${name}.duckdb_extension" {
-        source = pkgs.runCommand "${name}.duckdb_extension" {
-          src = pkgs.fetchurl { inherit (row) url hash; };
-        } ''gzip -dc "$src" > "$out"'';
-        force = true;
-      }
+      lib.nameValuePair
+        ".duckdb/extensions/v${local.duckdb.version}/${duckdbPlatform}/${name}.duckdb_extension"
+        {
+          source = pkgs.runCommand "${name}.duckdb_extension" {
+            src = pkgs.fetchurl { inherit (row.assets.${system}) url hash; };
+          } ''gzip -dc "$src" > "$out"'';
+          force = true;
+        }
     ) duckdbExtensionRows;
   };
 

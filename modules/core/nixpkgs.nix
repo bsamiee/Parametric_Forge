@@ -1,41 +1,10 @@
 {
-  config,
   inputs,
   self,
   ...
 }:
-let
-  rawOverlay = import ../../overlays/releases.nix;
-  inherit (config.local) manifest;
-in
 {
-  flake.overlays.default =
-    final: prev:
-    if prev.stdenv.hostPlatform.isDarwin then
-      rawOverlay final prev
-    else
-      let
-        inherit (prev) lib;
-        system = prev.stdenv.hostPlatform.system;
-        raw = rawOverlay final prev;
-        unavailable =
-          name: row:
-          prev.runCommandLocal "${name}-unavailable" {
-            meta = {
-              inherit (row) description homepage;
-              license = lib.licenses.${row.license};
-              platforms = builtins.attrNames row.assets;
-            }
-            // lib.optionalAttrs (row ? mainProgram) { inherit (row) mainProgram; };
-          } "exit 1";
-        missing =
-          manifest.packages
-          |> lib.filterAttrs (_: row: !(row.assets ? ${system}))
-          |> lib.mapAttrs unavailable;
-      in
-      {
-        local = raw.local.overrideScope (_: _: missing);
-      };
+  flake.overlays.default = import ./_releases.nix;
 
   perSystem =
     { system, ... }:

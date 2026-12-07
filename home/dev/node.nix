@@ -1,11 +1,13 @@
 {
   config,
+  inputs,
   lib,
   manifest,
   pkgs,
   ...
 }:
 let
+  inherit (pkgs.stdenv.hostPlatform) system;
   node = pkgs.nodejs_latest;
   jsonFormat = pkgs.formats.json { };
   root = "${config.xdg.dataHome}/npm-tools";
@@ -19,13 +21,19 @@ let
     withWebkit = false;
   };
   headlessShellRevision = pkgs.playwright-driver.browsersJSON."chromium-headless-shell".revision;
+  headlessShellDir =
+    {
+      aarch64-darwin = "chrome-headless-shell-mac-arm64";
+      x86_64-linux = "chrome-headless-shell-linux64";
+      aarch64-linux = "chrome-headless-shell-linux-arm64";
+    }
+    .${system};
   launch.hyperframes.env = {
     HYPERFRAMES_CONFIG_DIR = "${config.xdg.configHome}/hyperframes";
     HYPERFRAMES_CACHE_DIR = "${config.xdg.cacheHome}/hyperframes";
   };
-  launch.mcp-remote.env.MCP_REMOTE_CONFIG_DIR = "${config.xdg.stateHome}/mcp-auth";
   launch."@mermaid-js/mermaid-cli" = {
-    env.PUPPETEER_EXECUTABLE_PATH = "${headlessShell}/chromium_headless_shell-${headlessShellRevision}/chrome-headless-shell-mac-arm64/chrome-headless-shell";
+    env.PUPPETEER_EXECUTABLE_PATH = "${headlessShell}/chromium_headless_shell-${headlessShellRevision}/${headlessShellDir}/chrome-headless-shell";
     args = [
       "--configFile"
       "${jsonFormat.generate "mermaid.json" {
@@ -83,6 +91,7 @@ in
 {
   home.packages = [
     pkgs.local.chrome-devtools-mcp
+    inputs.llm-agents.packages.${system}.mcp-remote
     npmToolBins
   ];
 

@@ -8,7 +8,7 @@
 let
   toolRows = manifest.extensions.uv-tools.rows;
   toolRoot = "${config.xdg.dataHome}/uv-tools";
-  uv = lib.getExe pkgs.local.uv;
+  uv = lib.getExe pkgs.uv;
   requirement =
     package: row:
     let

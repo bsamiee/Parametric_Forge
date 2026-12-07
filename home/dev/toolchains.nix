@@ -1,6 +1,13 @@
-{ pkgs, ... }:
+{
+  inputs,
+  lib,
+  pkgs,
+  ...
+}:
 let
   inherit (pkgs) local;
+  inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux system;
+  llmAgents = inputs.llm-agents.packages.${system};
 in
 {
   home.packages = [
@@ -12,14 +19,20 @@ in
     local.sqlite-extended
 
     # --- [GOOGLE]
-    local.gogcli
+    pkgs.gogcli
     local.gemini-api
     local.gam
-    local.google-cloud-sdk
+    (pkgs.google-cloud-sdk.withExtraComponents (
+      with pkgs.google-cloud-sdk.components;
+      [
+        alpha
+        beta
+        preview
+      ]
+    ))
 
     # --- [DEVICES_AND_VMS]
     local.bambu
-    local.pdfm-mcp
 
     # --- [CONTAINER_IMAGES]
     pkgs.dive
@@ -36,6 +49,12 @@ in
 
     # --- [DEBUGGERS]
     local.lldb
+  ]
+  ++ lib.optional isDarwin local.pdfm-mcp
+  ++ lib.optionals isLinux [
+    llmAgents.claude-code
+    llmAgents.codex
+    llmAgents.antigravity-cli
   ];
 
   # --- [ANTIGRAVITY_REMOTE_CONTROL]

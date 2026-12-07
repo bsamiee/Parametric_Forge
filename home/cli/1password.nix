@@ -17,7 +17,7 @@ let
     file = "${config.xdg.stateHome}/op/service-account";
     reference = "op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token";
   };
-  opBin = lib.getExe pkgs.local._1password-cli;
+  opBin = lib.getExe pkgs._1password-cli;
   tokenRows = {
     GEMINI_API_KEY = null;
     GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY = null;
@@ -267,7 +267,7 @@ in
   config = {
     home = {
       packages = [
-        pkgs.local._1password-cli
+        pkgs._1password-cli
         pkgs.doppler
         secretsRefresh
       ];

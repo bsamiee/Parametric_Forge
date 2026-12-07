@@ -1,20 +1,17 @@
 _final: prev:
 let
-  manifest = import ./manifest.nix;
-  inherit (manifest) generatedPins;
+  manifest = import ./_manifest.nix;
   inherit (prev) lib;
-  system = prev.stdenv.hostPlatform.system;
+  inherit (prev.stdenv.hostPlatform) isLinux system;
 
   srcOf =
     a:
     let
-      src = generatedPins.${a.pin}.src;
-      fetchZip = (a.fetch or (if src.type == "tarball" then "zip" else "url")) == "zip";
+      fetchZip = (a.fetch or "url") == "zip";
     in
     (if fetchZip then prev.fetchzip else prev.fetchurl) (
       {
-        url = a.url or src.url;
-        hash = a.hash or src.sha256;
+        inherit (a) url hash;
       }
       // lib.optionalAttrs fetchZip { stripRoot = a.stripRoot or true; }
     );
@@ -26,11 +23,16 @@ let
     lib.genAttrs row.runtime.env.roots (_: root)
     // lib.mapAttrs (_: sub: "${root}/${sub}") row.runtime.env.paths;
 
-  releaseHeader = name: row: {
-    pname = name;
-    inherit (row) version;
-    src = srcOf row.assets.${system};
-  };
+  releaseHeader =
+    name: row:
+    let
+      asset = if row.platformIndependent or false then row.asset else row.assets.${system} or null;
+    in
+    {
+      pname = name;
+      inherit (row) version;
+      src = if asset != null then srcOf asset else null;
+    };
 
   mkPackageOverride =
     pkg: fn:
@@ -71,6 +73,11 @@ let
       nativeBuildInputs = [
         prev.bash
         prev.makeBinaryWrapper
+      ]
+      ++ lib.optional isLinux prev.autoPatchelfHook;
+      buildInputs = lib.optionals isLinux [
+        prev.stdenv.cc.cc.lib
+        prev.zlib
       ];
       dontUnpack = true;
       installPhase = ''
@@ -107,7 +114,8 @@ let
         runHook postInstall
       '';
       passthru.runtimeEnvAt = profile: runtimeEnvAt row "${profile}/${row.runtime.root}";
-    };
+    }
+    // lib.optionalAttrs isLinux { autoPatchelfIgnoreMissingDeps = [ "*" ]; };
 
   cliRelease =
     {
@@ -116,6 +124,7 @@ let
       completionFile ? null,
       man ? null,
       unpack ? true,
+      autoPatchelf ? true,
       extraNativeBuildInputs ? [ ],
       extraBinaries ? [ ],
     }:
@@ -140,7 +149,10 @@ let
     in
     {
       nativeBuildInputs =
-        lib.optional (completion != null || man != null) prev.installShellFiles ++ extraNativeBuildInputs;
+        lib.optional (completion != null || man != null) prev.installShellFiles
+        ++ lib.optional (isLinux && autoPatchelf) prev.autoPatchelfHook
+        ++ extraNativeBuildInputs;
+      buildInputs = lib.optional (isLinux && autoPatchelf) prev.stdenv.cc.cc.lib;
     }
     // (if unpack then { sourceRoot = "."; } else { dontUnpack = true; })
     // {
@@ -163,12 +175,15 @@ let
   binaryInstall =
     {
       binaries ? null,
+      autoPatchelf ? true,
     }:
     row:
     let
       bins = if binaries != null then binaries else [ row.mainProgram ];
     in
     {
+      nativeBuildInputs = lib.optional (isLinux && autoPatchelf) prev.autoPatchelfHook;
+      buildInputs = lib.optional (isLinux && autoPatchelf) prev.stdenv.cc.cc.lib;
       dontUnpack = true;
       installPhase = ''
         runHook preInstall
@@ -182,7 +197,6 @@ let
   recipes =
     lib.genAttrs [
       "bambu"
-      "carapace"
       "duckdb"
       "fontc"
       "pdfm-mcp"
@@ -190,8 +204,8 @@ let
       "tscli"
       "vtracer"
     ] (_: cliRelease { })
-    // lib.genAttrs [ "auto-editor" "officecli" "single-file-cli" ] (_: cliRelease { unpack = false; })
-    // lib.genAttrs [ "doctl" "gemini-api" "gogcli" ] (_: cliRelease { completion = "completion"; })
+    // lib.genAttrs [ "single-file-cli" ] (_: cliRelease { unpack = false; })
+    // lib.genAttrs [ "doctl" "gemini-api" ] (_: cliRelease { completion = "completion"; })
     // lib.genAttrs [ "macmon" "otel-desktop-viewer" "vl-convert" ] (_: binaryInstall { })
     // lib.genAttrs [ "energyplus" "openstudio" ] (_: optRuntime)
     // {
@@ -203,9 +217,9 @@ let
         binary = "hf";
         completion = "completion";
       };
-      ipsw = cliRelease {
-        completion = "completion";
-        man = "manpages/*.1.gz";
+      mise = cliRelease {
+        binary = "mise/bin/mise";
+        man = "mise/man/man1/mise.1";
       };
       mq = cliRelease {
         completion = "completion";
@@ -218,18 +232,19 @@ let
         man = ''"$src/rclone.1"'';
         unpack = false;
       };
-      yq-go = cliRelease {
-        binary = "yq_darwin_arm64";
-        completion = "completion";
-        man = "yq.1";
+      oxfmt = cliRelease {
+        binary =
+          {
+            aarch64-darwin = "oxfmt-aarch64-apple-darwin";
+            x86_64-linux = "oxfmt-x86_64-unknown-linux-musl";
+            aarch64-linux = "oxfmt-aarch64-unknown-linux-musl";
+          }
+          .${system} or "oxfmt";
       };
-      uv = cliRelease {
-        binary = "*/uv";
-        completion = "generate-shell-completion";
-        extraBinaries = [ "*/uvx" ];
+      swift-section = cliRelease {
+        autoPatchelf = false;
+        extraNativeBuildInputs = [ prev.unzip ];
       };
-      oxfmt = cliRelease { binary = "oxfmt-aarch64-apple-darwin"; };
-      swift-section = cliRelease { extraNativeBuildInputs = [ prev.unzip ]; };
       diffenator3 = binaryInstall {
         binaries = [
           "diffenator3"
@@ -268,22 +283,9 @@ let
           runHook postInstall
         '';
       };
-      ssm-session-manager-plugin = _: {
-        nativeBuildInputs = [
-          prev.xar
-          prev.cpio
-        ];
-        dontUnpack = true;
-        dontStrip = true;
-        installPhase = ''
-          runHook preInstall
-          xar -xf "$src"
-          cpio -idm --quiet < Payload
-          install -Dm755 usr/local/sessionmanagerplugin/bin/session-manager-plugin "$out/bin/session-manager-plugin"
-          runHook postInstall
-        '';
-      };
       curl-impersonate = _: {
+        nativeBuildInputs = lib.optional isLinux prev.autoPatchelfHook;
+        buildInputs = lib.optional isLinux prev.stdenv.cc.cc.lib;
         dontUnpack = true;
         installPhase = ''
           runHook preInstall
@@ -291,78 +293,26 @@ let
           runHook postInstall
         '';
       };
-      gam = _: {
-        dontUnpack = true;
-        dontFixup = true;
-        installPhase = ''
-          runHook preInstall
-          mkdir -p "$out/bin" "$out/lib"
-          cp -R "$src" "$out/lib/gam7"
-          ln -s "$out/lib/gam7/gam" "$out/bin/gam"
-          runHook postInstall
-        '';
-      };
-      google-cloud-sdk =
-        _row:
-        let
-          python = prev.python314.withPackages (p: [
-            p.cffi
-            p.cryptography
-            p.pyopenssl
-            p.crcmod
-            p.grpcio
-            p.numpy
-          ]);
-        in
+      gam =
+        _:
         {
-          nativeBuildInputs = [ prev.makeShellWrapper ];
-          dontFixup = true;
+          nativeBuildInputs = lib.optional isLinux prev.autoPatchelfHook;
+          buildInputs = lib.optionals isLinux [
+            prev.stdenv.cc.cc.lib
+            prev.zlib
+          ];
+          dontUnpack = true;
+          dontFixup = !isLinux;
           installPhase = ''
             runHook preInstall
             mkdir -p "$out/bin" "$out/lib"
-            cp -R . "$out/lib/google-cloud-sdk"
-            ${lib.concatMapStrings
-              (track: ''
-                tar -xzf ${srcOf { pin = "google-cloud-sdk-${track}"; }} -C "$out/lib/google-cloud-sdk"
-              '')
-              [
-                "alpha"
-                "beta"
-                "preview"
-              ]
-            }
-            for program in gcloud bq gsutil docker-credential-gcloud git-credential-gcloud.sh; do
-              makeWrapper "$out/lib/google-cloud-sdk/bin/$program" "$out/bin/$program" \
-                --set CLOUDSDK_PYTHON ${lib.getExe python} \
-                --set CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK true \
-                --run 'export PYTHONPYCACHEPREFIX="''${XDG_CACHE_HOME:-$HOME/.cache}/google-cloud-sdk"'
-            done
+            cp -R "$src" "$out/lib/gam7"
+            chmod -R u+w "$out/lib/gam7"
+            ln -s "$out/lib/gam7/gam" "$out/bin/gam"
             runHook postInstall
           '';
-        };
-      coderabbit = _: {
-        # Bun's Intl.Segmenter loads macOS host ICU data during completion generation.
-        sandboxProfile = ''
-          (allow file-read* (subpath "/usr/share/icu"))
-        '';
-        nativeBuildInputs = [
-          prev.installShellFiles
-          prev.unzip
-        ];
-        sourceRoot = ".";
-        dontStrip = true;
-        installPhase = ''
-          runHook preInstall
-          install -Dm755 coderabbit "$out/bin/coderabbit"
-          ln -s coderabbit "$out/bin/cr"
-          export HOME="$TMPDIR"
-          installShellCompletion --cmd coderabbit \
-            --bash <("$out/bin/coderabbit" completion bash) \
-            --fish <("$out/bin/coderabbit" completion fish) \
-            --zsh <("$out/bin/coderabbit" completion zsh | sed "1s/\$/ cr/; s/^compdef _coderabbit coderabbit\$/compdef _coderabbit coderabbit cr/")
-          runHook postInstall
-        '';
-      };
+        }
+        // lib.optionalAttrs isLinux { autoPatchelfIgnoreMissingDeps = [ "*" ]; };
       utiluti = _: {
         nativeBuildInputs = [
           prev.xar
@@ -380,29 +330,9 @@ let
           runHook postInstall
         '';
       };
-      _1password-cli = _: {
-        nativeBuildInputs = [
-          prev.installShellFiles
-          prev.xar
-          prev.cpio
-        ];
-        dontUnpack = true;
-        dontStrip = true;
-        installPhase = ''
-          runHook preInstall
-          xar -xf "$src"
-          gzip -dc op.pkg/Payload | cpio -i --quiet
-          install -Dm755 op "$out/bin/op"
-          export HOME="$TMPDIR"
-          installShellCompletion --cmd op \
-            --bash <("$out/bin/op" completion bash) \
-            --fish <("$out/bin/op" completion fish) \
-            --zsh <("$out/bin/op" completion zsh)
-          runHook postInstall
-        '';
-      };
       pandoc = _: {
-        nativeBuildInputs = [ prev.lndir ];
+        nativeBuildInputs = [ prev.lndir ] ++ lib.optional isLinux prev.autoPatchelfHook;
+        buildInputs = lib.optional isLinux prev.stdenv.cc.cc.lib;
         dontUnpack = true;
         installPhase = ''
           runHook preInstall
@@ -427,39 +357,46 @@ let
           runHook postInstall
         '';
       };
-      powershell = row: {
-        nativeBuildInputs = [
-          prev.makeBinaryWrapper
-          prev.unzip
-        ];
-        dontUnpack = true;
-        dontStrip = true;
-        installPhase = ''
-          runHook preInstall
-          mkdir -p "$out/bin" "$out/share/powershell"
-          tar -xzf "$src" -C "$out/share/powershell"
-          chmod +x "$out/share/powershell/pwsh"
-          makeBinaryWrapper "$out/share/powershell/pwsh" "$out/bin/pwsh" \
-            --set POWERSHELL_TELEMETRY_OPTOUT 1 \
-            --set DOTNET_CLI_TELEMETRY_OPTOUT 1
-          ${lib.concatMapAttrsStringSep "\n" (name: module: ''
-            mkdir -p "$out/share/powershell/Modules/${name}"
-            unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${
-              module.version |> lib.splitString "-" |> lib.head
-            }" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
-          '') row.modules}
-          runHook postInstall
-        '';
-        passthru.shellPath = "/bin/pwsh";
-      };
-      nerd-fonts-symbols-only = _: {
-        sourceRoot = ".";
-        installPhase = ''
-          runHook preInstall
-          install -Dm644 *.ttf -t "$out/share/fonts/truetype/NerdFonts/Symbols"
-          runHook postInstall
-        '';
-      };
+      powershell =
+        row:
+        {
+          nativeBuildInputs = [
+            prev.makeBinaryWrapper
+            prev.unzip
+          ]
+          ++ lib.optional isLinux prev.autoPatchelfHook;
+          buildInputs = lib.optionals isLinux [
+            prev.stdenv.cc.cc.lib
+            prev.icu
+            prev.openssl
+            prev.zlib
+          ];
+          dontUnpack = true;
+          dontStrip = true;
+          installPhase = ''
+            runHook preInstall
+            mkdir -p "$out/bin" "$out/share/powershell"
+            tar -xzf "$src" -C "$out/share/powershell"
+            chmod +x "$out/share/powershell/pwsh"
+            makeBinaryWrapper "$out/share/powershell/pwsh" "$out/bin/pwsh" \
+              --set POWERSHELL_TELEMETRY_OPTOUT 1 \
+              --set DOTNET_CLI_TELEMETRY_OPTOUT 1
+            ${lib.concatMapAttrsStringSep "\n" (name: module: ''
+              mkdir -p "$out/share/powershell/Modules/${name}"
+              unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${
+                module.version |> lib.splitString "-" |> lib.head
+              }" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
+            '') row.modules}
+            runHook postInstall
+          '';
+          passthru.shellPath = "/bin/pwsh";
+        }
+        // lib.optionalAttrs isLinux {
+          autoPatchelfIgnoreMissingDeps = [
+            "liblttng-ust.so.0"
+            "liblttng-ust.so.1"
+          ];
+        };
       scheherazade-new = _: {
         dontUnpack = true;
         installPhase = ''
@@ -471,6 +408,8 @@ let
         '';
       };
       sqlean = _: {
+        nativeBuildInputs = lib.optional isLinux prev.autoPatchelfHook;
+        buildInputs = lib.optional isLinux prev.stdenv.cc.cc.lib;
         dontUnpack = true;
         installPhase = ''
           runHook preInstall
@@ -479,7 +418,8 @@ let
         '';
       };
       bottom = _: {
-        nativeBuildInputs = [ prev.installShellFiles ];
+        nativeBuildInputs = [ prev.installShellFiles ] ++ lib.optional isLinux prev.autoPatchelfHook;
+        buildInputs = lib.optional isLinux prev.stdenv.cc.cc.lib;
         sourceRoot = ".";
         installPhase = ''
           runHook preInstall
@@ -491,16 +431,25 @@ let
           runHook postInstall
         '';
       };
-      ifcconvert = row: {
-        dontUnpack = true;
-        installPhase = ''
-          runHook preInstall
-          mkdir -p "$out/bin" "$out/libexec"
-          cp -R "$src" "$out/libexec/ifcconvert"
-          ln -s "$out/libexec/ifcconvert/${row.mainProgram}" "$out/bin/${row.mainProgram}"
-          runHook postInstall
-        '';
-      };
+      ifcconvert =
+        row:
+        {
+          nativeBuildInputs = lib.optional isLinux prev.autoPatchelfHook;
+          buildInputs = lib.optionals isLinux [
+            prev.stdenv.cc.cc.lib
+            prev.zlib
+          ];
+          dontUnpack = true;
+          installPhase = ''
+            runHook preInstall
+            mkdir -p "$out/bin" "$out/libexec"
+            cp -R "$src" "$out/libexec/ifcconvert"
+            chmod -R u+w "$out/libexec/ifcconvert"
+            ln -s "$out/libexec/ifcconvert/${row.mainProgram}" "$out/bin/${row.mainProgram}"
+            runHook postInstall
+          '';
+        }
+        // lib.optionalAttrs isLinux { autoPatchelfIgnoreMissingDeps = [ "*" ]; };
     };
 
   mkBinaryRelease =
@@ -511,13 +460,15 @@ let
     prev.stdenvNoCC.mkDerivation (
       _finalAttrs:
       releaseHeader name row
-      // lib.genAttrs [ "dontConfigure" "dontBuild" ] (_: true)
+      // lib.genAttrs [ "dontConfigure" "dontBuild" "strictDeps" ] (_: true)
       // recipe row
       // {
         meta = {
           inherit (row) description homepage;
           license = lib.licenses.${row.license};
-          platforms = builtins.attrNames row.assets;
+          platforms =
+            if row.platformIndependent or false then lib.platforms.unix else builtins.attrNames row.assets;
+          sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
         }
         // lib.optionalAttrs (row ? mainProgram) { inherit (row) mainProgram; };
       }
@@ -530,7 +481,7 @@ assert builtins.attrNames manifest.packages == builtins.attrNames recipes;
     lib.mapAttrs mkBinaryRelease recipes
     // lib.filesystem.packagesFromDirectoryRecursive {
       callPackage = lib.callPackageWith (prev // self // { inherit mkPackageOverride; });
-      directory = ../packages;
+      directory = ../../packages;
     }
   );
 }

@@ -1,10 +1,12 @@
 {
   config,
+  inputs,
   pkgs,
   ...
 }:
 let
   inherit (pkgs) local;
+  inherit (pkgs.stdenv.hostPlatform) system;
   videoSheets = pkgs.writeShellApplication {
     name = "video-sheets";
     runtimeInputs = [
@@ -66,14 +68,14 @@ in
     pkgs.chafa
     videoSheets
     pkgs.czkawka
-    local.exiftool
+    pkgs.exiftool
     local.ffmpeg-full
     pkgs.gifski
     pkgs.graphviz
     pkgs.imagemagickBig
     pkgs.jpegli
     local.ocrmypdf
-    local.officecli
+    inputs.llm-agents.packages.${system}.officecli
     pkgs.oxipng
     pkgs.pdfcpu
     pkgs.ssimulacra2
@@ -86,19 +88,19 @@ in
     # --- [MOTION_AND_DELIVERY]
     pkgs.asciinema
     pkgs.asciinema-agg
-    local.auto-editor
+    pkgs.auto-editor
     pkgs.charm-freeze
     pkgs.gifsicle
     local.higgsfield
     local.manim
     local.opencolorio
-    local.openexr.bin
+    pkgs.openexr.bin
     local.openimageio.bin
     local.rive-cli
     pkgs.vhs
 
     # --- [3D_FILES]
-    local.assimp
+    pkgs.assimp
     local.ifcconvert
   ];
 

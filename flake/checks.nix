@@ -25,17 +25,6 @@ let
     |> lib.groupBy lib.id
     |> lib.filterAttrs (_: g: builtins.length g > 1)
     |> lib.attrNames;
-  walk =
-    f: x:
-    f x
-    ++ lib.concatMap (walk f) (
-      if builtins.isAttrs x then
-        builtins.attrValues x
-      else if builtins.isList x then
-        x
-      else
-        [ ]
-    );
   expectEmpty = expr: {
     inherit expr;
     expected = if builtins.isAttrs expr then lib.mapAttrs (_: _: [ ]) expr else [ ];
@@ -203,52 +192,26 @@ in
       # --- [INVARIANTS]
       invariantTests =
         let
-          manifest = import ../overlays/manifest.nix;
-          inherit (manifest) generatedPins;
-          tomlPinNames = builtins.readFile ../.config/nvfetcher.toml |> fromTOML |> builtins.attrNames;
-          genPinNames = builtins.attrNames generatedPins;
+          manifest = import ../modules/core/_manifest.nix;
+          sourceNames = builtins.attrNames manifest.sources;
+          pinNames = builtins.attrNames manifest.pins;
           localDirNames =
             lib.filesystem.packagesFromDirectoryRecursive {
               callPackage = _: _: null;
               directory = ../packages;
             }
             |> builtins.attrNames;
-          localDrvs = lib.filterAttrs (_: lib.isDerivation) pkgs.local;
+          isAvail =
+            p:
+            lib.meta.availableOn pkgs.stdenv.hostPlatform p
+            || lib.any (x: lib.elem x lib.platforms.wasi) (p.meta.platforms or [ ]);
+          localDrvs = lib.filterAttrs (_: p: lib.isDerivation p && isAvail p) pkgs.local;
+          availLocalDirNames = lib.filter (n: isAvail pkgs.local.${n}) localDirNames;
           checkDrvs = pred: localDrvs |> lib.filterAttrs (_: pred) |> lib.attrNames;
           allRepoRelPaths = lib.fileset.toList ../. |> map relPath;
           inherit (hmEval._module.args) chords;
           inherit (hmCfg.local) applications theme;
           appVals = lib.attrValues applications;
-
-          releasesRaw = builtins.readFile ../overlays/releases.nix;
-          urlToPin = lib.mapAttrs' (k: v: lib.nameValuePair v.src.url k) generatedPins;
-          usedPins =
-            (
-              walk (
-                x:
-                if builtins.isAttrs x && builtins.isString (x.pin or null) then
-                  [ x.pin ]
-                else if builtins.isString x then
-                  let
-                    m = builtins.match "([A-Za-z0-9_-]+)==.*" x;
-                  in
-                  lib.optional (urlToPin ? ${x}) urlToPin.${x} ++ lib.optional (m != null) (builtins.head m)
-                else
-                  [ ]
-              ) { inherit (manifest) packages extensions; }
-              ++ (
-                builtins.readFile ../overlays/manifest.nix + "\n" + releasesRaw
-                |> builtins.split "generatedPins\\.(\"[^\"]+\"|[A-Za-z0-9_-]+)"
-                |> lib.filter builtins.isList
-                |> map (m: builtins.head m |> lib.removePrefix "\"" |> lib.removeSuffix "\"")
-              )
-              ++ lib.optionals (lib.hasInfix "google-cloud-sdk-\${track}" releasesRaw) [
-                "google-cloud-sdk-alpha"
-                "google-cloud-sdk-beta"
-                "google-cloud-sdk-preview"
-              ]
-            )
-            |> lib.unique;
 
           bindArgs = lib.concatMap (n: if n ? bind then n.bind._args else [ ]);
           manifestPkgNames = builtins.attrNames manifest.packages;
@@ -280,7 +243,7 @@ in
             |> builtins.attrNames
             |> lib.filter (a: a != name && self.packages.${system} ? ${a});
           caskFiles =
-            builtins.readDir ../darwin/Casks
+            builtins.readDir ../modules/darwin/Casks
             |> lib.filterAttrs (n: t: t == "regular" && lib.hasSuffix ".rb" n)
             |> lib.attrNames
             |> map (lib.removeSuffix ".rb");
@@ -324,17 +287,15 @@ in
             schemes = appVals |> lib.concatMap (a: a.schemes) |> duplicates;
           };
           testPinBijectivity = expectEmpty {
-            tomlNotInGen = lib.subtractLists genPinNames tomlPinNames;
-            genNotInToml = lib.subtractLists tomlPinNames genPinNames;
-            orphansInGen = lib.subtractLists usedPins genPinNames;
-            missingFromGen = lib.subtractLists genPinNames usedPins;
+            sourcesNotInPins = lib.subtractLists pinNames sourceNames;
+            pinsNotInSources = lib.subtractLists sourceNames pinNames;
           };
           testLocalPackageHygiene = expectEmpty {
             pkgCollisions = lib.intersectLists manifestPkgNames localDirNames;
             missingFromLocal = lib.filter (n: !(pkgs.local ? ${n})) manifestPkgNames;
             leakedUpdateScripts = lib.filter (
               n: (pkgs.local.${n}.passthru ? nixUpdate) && (pkgs.local.${n}.passthru.updateScript or null) != null
-            ) localDirNames;
+            ) availLocalDirNames;
             noChroot = checkDrvs (p: p.__noChroot or false);
             missingDescription = checkDrvs (p: (p.meta.description or "") == "");
             missingLicense = checkDrvs (p: (p.meta.license or null) == null);
@@ -343,15 +304,14 @@ in
               let
                 v = pkgs.local.${n}.version or null;
               in
-              (pkgs ? ${n} && pkgs.${n} ? version)
+              (pkgs ? ${n} && pkgs.${n} ? version && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.${n})
               && v != null
               && builtins.match "[0-9a-f]{40}" v == null
               && !(lib.versionAtLeast v pkgs.${n}.version)
-            ) localDirNames;
+            ) availLocalDirNames;
           };
           testRepoStructure = expectEmpty {
             defaultNix = lib.filter (p: baseNameOf p == "default.nix") allRepoRelPaths;
-            generatedNix = lib.optional (builtins.elem "overlays/generated.nix" allRepoRelPaths) "overlays/generated.nix";
             tooDeep = lib.filter (
               p: !(lib.hasPrefix ".github/" p) && builtins.length (lib.splitString "/" p) > 4
             ) allRepoRelPaths;
