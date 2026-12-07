@@ -2,17 +2,13 @@
   flake.modules.homeManager.media =
     {
       config,
-      lib,
       pkgFor,
       pkgs,
       ...
     }:
-    let
-      inherit (config.local) host;
-    in
     {
       # --- [MPV] ------------------------------------------------------------------------
-      programs.mpv = lib.mkIf host.isDarwin {
+      programs.mpv = {
         enable = true;
         package = pkgs.mpv.override {
           mpv-unwrapped = pkgFor "mpv-unwrapped";

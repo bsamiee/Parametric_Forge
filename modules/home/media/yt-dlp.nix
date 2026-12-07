@@ -1,14 +1,6 @@
 {
   flake.modules.homeManager.media =
-    {
-      config,
-      lib,
-      pkgFor,
-      ...
-    }:
-    let
-      inherit (config.local) host;
-    in
+    { pkgFor, ... }:
     {
       # --- [YT_DLP] ---------------------------------------------------------------------
       programs.yt-dlp = {
@@ -29,12 +21,10 @@
             "'youtube:max_comments=500,all,100,10;comment_sort=top'"
           ];
           remote-components = "ejs:github";
+          cookies-from-browser = "chrome";
           concurrent-fragments = 4;
           newline = true;
           progress-delta = 10;
-        }
-        // lib.optionalAttrs host.isDarwin {
-          cookies-from-browser = "chrome";
         };
       };
     };
