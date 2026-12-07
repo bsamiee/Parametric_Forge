@@ -6,23 +6,23 @@ Agent conventions, tool contracts, and verification commands for `Parametric_For
 
 Each top-level directory owns one evaluation scope (`flake/`, `darwin/`, and `home/` load automatically via `import-tree`):
 
-| [INDEX] | [DIRECTORY]              | [OWNERSHIP]                                                                                                   |
-| :-----: | :----------------------- | :------------------------------------------------------------------------------------------------------------ |
-|  [01]   | `flake/`                 | Flake-parts modules (`hosts`, `nixpkgs`, `packages`, `checks`, `formatting`)                                  |
-|  [02]   | `darwin/`                | System-scope `nix-darwin` modules (`nix`, `homebrew`, `environment`, `security`, `spotlight`, `system`)       |
-|  [03]   | `darwin/Casks/`          | Local Homebrew tap `local/casks` cask files                                                                   |
-|  [04]   | `home/`                  | User-scope Home Manager modules (`apps`, `cli`, `dev`, `macos`, `media`, `profile`, `shell`, `terminal`)      |
-|  [05]   | `home/terminal/wezterm/` | Self-contained WezTerm module (`wezterm.nix`, `runtime.lua`; `luac -p` checked, 2 deployed files)             |
-|  [06]   | `home/terminal/zellij/`  | Self-contained Zellij module (`zellij.nix`, `_config.nix` skipped by `import-tree`)                           |
-|  [07]   | `packages/`              | Source-built and patched derivations auto-imported into `pkgs.local` (incl. `zellij-statusbar/{src/,tests/}`) |
-|  [08]   | `overlays/`              | Binary releases (`releases.nix`), normalized metadata (`manifest.nix`), pins (`generated.json`)               |
-|  [09]   | `.config/`               | Repo `mise.toml` (Doppler env) and `nvfetcher.toml`                                                           |
-|  [10]   | `.github/`               | `macos-26` DAG CI (`build-cache.yml`), weekly `update-pins.yml`, and `actions/build-packages/action.yml`      |
+| [INDEX] | [DIRECTORY]              | [OWNERSHIP]                                                                                                                         |
+| :-----: | :----------------------- | :---------------------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | `flake/`                 | Flake-parts modules (`hosts`, `nixpkgs`, `packages`, `checks`, `formatting`)                                                        |
+|  [02]   | `darwin/`                | System-scope `nix-darwin` modules (`nix`, `homebrew`, `environment`, `security`, `spotlight`, `system`)                             |
+|  [03]   | `darwin/Casks/`          | Local Homebrew tap `local/casks` cask files                                                                                         |
+|  [04]   | `home/`                  | User-scope Home Manager modules (`apps`, `cli`, `dev`, `macos`, `media`, `profile`, `shell`, `terminal`)                            |
+|  [05]   | `home/terminal/wezterm/` | Self-contained WezTerm module (`wezterm.nix`, `runtime.lua`; `luac -p` checked, 2 deployed files)                                   |
+|  [06]   | `home/terminal/zellij/`  | Self-contained Zellij module (`zellij.nix`, `_config.nix` skipped by `import-tree`)                                                 |
+|  [07]   | `packages/`              | Source-built and patched derivations auto-imported into `pkgs.local` (incl. `zellij-statusbar/{src/,tests/}`)                       |
+|  [08]   | `overlays/`              | Binary releases (`releases.nix`), normalized metadata (`manifest.nix`), pins (`generated.json`)                                     |
+|  [09]   | `.config/`               | Repo `mise.toml` (Doppler env) and `nvfetcher.toml`                                                                                 |
+|  [10]   | `.github/`               | `macos-26` 7-chain LPT CI + `ubuntu-slim` `gate` (`build-cache.yml`), weekly `update-pins.yml`, `actions/build-packages/action.yml` |
 
 Structural rules:
 
 - Keep system-scope declarations in `darwin/` and user-scope declarations in `home/`; never mix scopes in one module
-- Zero `default.nix` barrels, zero single-child directories (outside `.github/`), max directory depth 3
+- Zero `default.nix` barrels, zero single-child directories (outside `.github/`), max directory depth 3 (enforced by `testRepoStructure` in `checks.invariants`)
 - Stage new/deleted files with `git add` before evaluating, formatting, or building (Nix flakes ignore untracked files)
 - Typed cross-module state lives under `options.local.*` (`env`, `applications`, `secrets`, `zellij`, `typography`, `theme`), never `options.{forge,workstation,rasm}`; keep `_module.args` strictly for pure helpers (`pkgs`, `chords`, `launchdAgent`, `zshCompiled`, `zshInit`, `zshOrder`)
 - Keep `darwin/environment.nix` (`options.local.env`) as sole owner of `PATH`, shared env vars, and 1Password SSH socket path
@@ -50,11 +50,11 @@ Binary releases and extension pins read `overlays/generated.json` through `overl
 
 ## [03]-[BINARY_CACHE_AND_SECRETS]
 
-Private binary cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`niks3` v1.19.0 backed by Cloudflare R2, daily GC at `03:00 UTC`, queried after Fastly `cache.nixos.org` at priority `40`) requires authentication for reads and writes (`401` unauthenticated):
+Private binary cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`niks3` v1.19.0 backed by Cloudflare R2 on `Rasm` `lucky` with tuned Postgres `shared_buffers=256MB`/`effective_cache_size=4GB`/`work_mem=16MB`/`max_connections=100` and pgxpool `pool_max_conns=20`, daily GC at `03:00 UTC`, queried after Fastly `cache.nixos.org` at priority `40`) requires authentication for reads and writes (`401` unauthenticated):
 
 - Local Nix reads authenticate through `netrc-file = ~/.local/state/op/nix-netrc` (mode `0600`) and GitHub API through `!include ~/.local/state/op/nix-tokens.conf` (mode `0600`), both written out-of-store by `secrets-refresh`
 - Never write netrc credentials, API tokens, or signing keys into `/nix/store`, flake files, or git history; keep `NIX_CACHE_API_TOKEN` out of `session.sh`/GUI env
-- GitHub Actions (`macos-26` in `.github/workflows/build-cache.yml` and `.github/actions/build-packages/action.yml`) authenticates via OIDC (`id-token: write`, SHA-pinned `Mic92/niks3-action` with `skip-push: true` + explicit final-output `niks3 push`)
+- GitHub Actions (`macos-26` in `.github/workflows/build-cache.yml` and `.github/actions/build-packages/action.yml`) runs `brew style darwin/Casks/*.rb` with `background: true`, schedules 7 self-contained LPT chains (0 cross-chain deps, enforced by `badCiChainDeps`), authenticates via OIDC (`id-token: write`, SHA-pinned `Mic92/niks3-action` with `skip-push: true` + batched final-output `niks3 push`), and finalizes via an `ubuntu-slim` `gate` job
 - `niks3` OIDC policy restricts push access to `bsamiee/Parametric_Forge` on `refs/heads/main` and `refs/heads/update/*` (pre-warming weekly `update-pins.yml` PRs); keep workflow `permissions` least-privilege
 - `redeploy switch` builds locally and never pushes to the binary cache; CI populates `nix-cache.parametric-arsenal.cloud`
 
@@ -62,23 +62,24 @@ Private binary cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`
 
 Run every check standalone from repository root (never chain builds/checks with `&&`):
 
-| [INDEX] | [TASK]                             | [COMMAND]                                                                   |
-| :-----: | :--------------------------------- | :-------------------------------------------------------------------------- |
-|  [01]   | Format and lint repository         | `nix fmt -- --ci`                                                           |
-|  [02]   | Run all 11 flake checks            | `nix flake check`                                                           |
-|  [03]   | Lint local Homebrew casks          | `brew style darwin/Casks/*.rb`                                              |
-|  [04]   | Refactor invariance oracle         | `nix run .#drvs`                                                            |
-|  [05]   | Update all source and binary pins  | `nix run .#update-pins`                                                     |
-|  [06]   | Update pins with flags             | `nix run .#update-pins -- --dry-run\|--filter\|--flake\|--pinact\|--verify` |
-|  [07]   | Build host configuration           | `redeploy build`                                                            |
-|  [08]   | Activate host configuration        | `redeploy switch`                                                           |
-|  [09]   | Activate and upgrade Homebrew apps | `redeploy switch --upgrade`                                                 |
-|  [10]   | Upgrade Homebrew apps only         | `redeploy upgrade`                                                          |
-|  [11]   | Roll back or list generations      | `redeploy rollback [gen]` / `redeploy generations` / `redeploy diff`        |
-|  [12]   | Inspect configuration in REPL      | `redeploy repl`                                                             |
-|  [13]   | Refresh 1Password cache and netrc  | `secrets-refresh`                                                           |
+| [INDEX] | [TASK]                             | [COMMAND]                                                                           |
+| :-----: | :--------------------------------- | :---------------------------------------------------------------------------------- |
+|  [01]   | Format and lint repository         | `nix fmt -- --ci`                                                                   |
+|  [02]   | Run all 11 flake checks            | `nix flake check`                                                                   |
+|  [03]   | Lint local Homebrew casks          | `brew style darwin/Casks/*.rb`                                                      |
+|  [04]   | Refactor invariance oracle         | `nix run .#drvs`                                                                    |
+|  [05]   | Local package quality audit        | `nix run .#hammer` (`pkgs.nixpkgs-hammering`)                                       |
+|  [06]   | Update all source and binary pins  | `nix run .#update-pins` (`nix-update` + `jactionlint update --apply` + `nvfetcher`) |
+|  [07]   | Update pins with flags             | `nix run .#update-pins -- --dry-run\|--filter\|--flake\|--actions\|--verify`        |
+|  [08]   | Build host configuration           | `redeploy build`                                                                    |
+|  [09]   | Activate host configuration        | `redeploy switch`                                                                   |
+|  [10]   | Activate and upgrade Homebrew apps | `redeploy switch --upgrade`                                                         |
+|  [11]   | Upgrade Homebrew apps only         | `redeploy upgrade`                                                                  |
+|  [12]   | Roll back or list generations      | `redeploy rollback [gen]` / `redeploy generations` / `redeploy diff`                |
+|  [13]   | Inspect configuration in REPL      | `redeploy repl`                                                                     |
+|  [14]   | Refresh 1Password cache and netrc  | `secrets-refresh`                                                                   |
 
-All 11 checks enforced by `nix flake check`: `activation-scripts`, `darwin-eval`, `deadnix-underscore`, `invariants`, `jactionlint`, `luacheck`, `statix`, `tombi`, `treefmt`, `zellij-statusbar`, and `zizmor`.
+All 11 checks enforced by `nix flake check`: `activation-scripts`, `darwin-eval`, `deadnix-underscore`, `invariants` (incl. `testRepoStructure` and `badCiChainDeps`), `jactionlint` (`--profile default --strict-exit`), `luacheck`, `statix`, `tombi`, `treefmt`, `zellij-statusbar`, and `zizmor` (`--min-severity medium`).
 
 ## [05]-[AGENT_TOOL_CONTRACTS]
 
@@ -87,7 +88,7 @@ Verified CLI and evaluation contracts for agents operating in this repo:
 - **`nh 4.5.2`**: `--scope=` requires `=` (use `nh search options --scope=nix-darwin` / `--scope=home-manager`, aliased to `nsd`/`nsh`); never pass `-l` to `nh search prs`/`issues`; `nh darwin build --dry` is a no-op (`nh#764`); always pass `--dry` when previewing `nh clean`
 - **`dix 3.0.0`**: uses explicit subcommands (`dix diff <old> <new>`, `dix last --output=json`, `dix snapshot`) — legacy positional `dix <old> <new>` fails
 - **Offline option & function search (<20 ms)**: use `nix-search-tv print --offline --indexes <nixpkgs|home-manager|darwin|noogle> | rg ...` and `nix-search-tv preview --json --indexes <idx> <key>`; for commit-exact schemas, inspect `nix-darwin` `optionsJSON` or HM `docs-json`
-- **Fast single-file lint & single-attr eval**: `deadnix`, `statix`, `nixf` (`nixf-tidy`), and `nixfmt` are directly on `PATH`; prefer single-attr `nix eval .#darwinConfigurations.macbook.config.<attr>` and `nix run .#drvs` over full rebuilds while iterating
+- **Fast single-file lint & single-attr eval**: `deadnix`, `statix`, `nixf` (`nixf-tidy`), `nixfmt`, and `nixpkgs-hammer` (`pkgs.nixpkgs-hammering`, wrapped by `nix run .#hammer`) are directly on `PATH`; prefer single-attr `nix eval .#darwinConfigurations.macbook.config.<attr>` and `nix run .#drvs` over full rebuilds while iterating; use `jactionlint update --apply` (replacing `pinact`, `--pinact` kept as alias in `update-pins`) to freeze/update workflow SHAs
 - **Non-interactive safety**: `COMMA_PICKER` fails fast with candidates on stderr in non-TTY/agent harnesses instead of hanging; `darwin/nix.nix` keeps `lint-*-literals = "warn"` globally (CI enforces `fatal`, `abort-on-warn`, and `allow-import-from-derivation = false`)
 - **Rollback**: `redeploy rollback [gen]` wraps `darwin-rebuild --rollback` / `--switch-generation`; `nh clean all --keep 3 --keep-since 3d` retains >= 3 rollback points
 
