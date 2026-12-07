@@ -40,7 +40,7 @@ in
           "Superhuman/Code Cache"
           "Superhuman/Service Worker"
         ];
-      generatedDirectories = [
+      hiddenDirectories = [
         ".artifacts"
         ".build"
         ".cache"
@@ -58,6 +58,8 @@ in
         ".terraform"
         ".tmp"
         ".venv"
+      ];
+      generatedDirectories = [
         "__pycache__"
         "bin"
         "binaries"
@@ -85,6 +87,10 @@ in
           in
           if lo != hi then "[${lo}${hi}]" else ch
         );
+
+      pruneFlags = lib.cli.toCommandLineShellGNU { } {
+        exclude = map ciGlob (hiddenDirectories ++ generatedDirectories);
+      };
 
       # --- [OPERATIONS] -----------------------------------------------------------------
       scanRepos = pkgs.writeShellApplication {
@@ -119,7 +125,7 @@ in
             for directory in ${lib.escapeShellArgs exclusions}; do
               [[ ! -d $directory ]] || printf '%s\0' "$directory"
             done
-            for directory in ${lib.escapeShellArg homeDir}/.*/ ${lib.escapeShellArg devRoot}/*/{.*,node_modules}/; do
+            for directory in ${lib.escapeShellArg devRoot}/*/node_modules/; do
               [[ -L ''${directory%/} ]] || printf '%s\0' "''${directory%/}"
             done
             devDirs=(${lib.escapeShellArg devRoot}/*/)
@@ -129,7 +135,7 @@ in
             done
             if (( ''${#devDirs[@]} )); then
               fd --hidden --no-ignore --prune --glob .git --type directory --type file --print0 \
-                ${lib.cli.toCommandLineShellGNU { } { exclude = map ciGlob generatedDirectories; }} \
+                ${pruneFlags} \
                 "''${devDirs[@]}" \
                 | /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos}
             fi
