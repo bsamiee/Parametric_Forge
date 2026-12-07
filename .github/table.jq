@@ -1,0 +1,23 @@
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+def table($align):
+    (.[0] // error("table: no rows") | keys_unsorted) as $keys
+    | [["[INDEX]", ($keys[] | "[\(ascii_upcase)]")], [":-:", ($keys[] | $align[.] // ":-")]]
+        + [to_entries[] | ["[\(.key + 1 | if . < 10 then "0\(.)" end)]", .value[$keys[]]]]
+    | [transpose[]
+            | map(tostring | split("|") | join("\\|"))
+            | (map(length) | max) as $width
+            | .[1] as $rule
+            | {":-": 0, ":-:": 0.5, "-:": 1}[$rule] as $shift
+            | .[1] = ($rule | split("-") | join("-" * ($width - ($rule | length) + 1)))
+            | map(($width - length) as $gap | ($gap * $shift | floor) as $left | " " * $left + . + " " * ($gap - $left))]
+    | transpose
+    | map("| \(join(" | ")) |")
+    | join("\n");
+def iec:
+    if . < 1024 then "\(.) B"
+    else . as $n
+        | last(1, 2, 3 | select($n * 10 / pow(1024; . - 1) | round >= 10240)) as $e
+        | ($n * 10 / pow(1024; $e) | round) as $t
+        | "\($t / 10 | floor).\($t % 10) \(["B", "KiB", "MiB", "GiB"][$e])"
+    end;

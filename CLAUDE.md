@@ -6,18 +6,18 @@ Agent conventions, tool contracts, and verification commands for `Parametric_For
 
 Each top-level directory owns one evaluation scope (`flake/`, `darwin/`, and `home/` load automatically via `import-tree`):
 
-| [INDEX] | [DIRECTORY]              | [OWNERSHIP]                                                                                                                         |
-| :-----: | :----------------------- | :---------------------------------------------------------------------------------------------------------------------------------- |
-|  [01]   | `flake/`                 | Flake-parts modules (`hosts`, `nixpkgs`, `packages`, `checks`, `formatting`)                                                        |
-|  [02]   | `darwin/`                | System-scope `nix-darwin` modules (`nix`, `homebrew`, `environment`, `security`, `spotlight`, `system`)                             |
-|  [03]   | `darwin/Casks/`          | Local Homebrew tap `local/casks` cask files                                                                                         |
-|  [04]   | `home/`                  | User-scope Home Manager modules (`apps`, `cli`, `dev`, `macos`, `media`, `profile`, `shell`, `terminal`)                            |
-|  [05]   | `home/terminal/wezterm/` | Self-contained WezTerm module (`wezterm.nix`, `runtime.lua`; `luac -p` checked, 2 deployed files)                                   |
-|  [06]   | `home/terminal/zellij/`  | Self-contained Zellij module (`zellij.nix`, `_config.nix` skipped by `import-tree`)                                                 |
-|  [07]   | `packages/`              | Source-built and patched derivations auto-imported into `pkgs.local` (incl. `zellij-statusbar/{src/,tests/}`)                       |
-|  [08]   | `overlays/`              | Binary releases (`releases.nix`), normalized metadata (`manifest.nix`), pins (`generated.json`)                                     |
-|  [09]   | `.config/`               | Repo `mise.toml` (Doppler env) and `nvfetcher.toml`                                                                                 |
-|  [10]   | `.github/`               | `macos-26` 7-chain LPT CI + `ubuntu-slim` `gate` (`build-cache.yml`), weekly `update-pins.yml`, `actions/build-packages/action.yml` |
+| [INDEX] | [DIRECTORY]              | [OWNERSHIP]                                                                                                   |
+| :-----: | :----------------------- | :------------------------------------------------------------------------------------------------------------ |
+|  [01]   | `flake/`                 | Flake-parts modules (`hosts`, `nixpkgs`, `packages`, `checks`, `formatting`)                                  |
+|  [02]   | `darwin/`                | System-scope `nix-darwin` modules (`nix`, `homebrew`, `environment`, `security`, `spotlight`, `system`)       |
+|  [03]   | `darwin/Casks/`          | Local Homebrew tap `local/casks` cask files                                                                   |
+|  [04]   | `home/`                  | User-scope Home Manager modules (`apps`, `cli`, `dev`, `macos`, `media`, `profile`, `shell`, `terminal`)      |
+|  [05]   | `home/terminal/wezterm/` | Self-contained WezTerm module (`wezterm.nix`, `runtime.lua`; `luac -p` checked, 2 deployed files)             |
+|  [06]   | `home/terminal/zellij/`  | Self-contained Zellij module (`zellij.nix`, `_config.nix` skipped by `import-tree`)                           |
+|  [07]   | `packages/`              | Source-built and patched derivations auto-imported into `pkgs.local` (incl. `zellij-statusbar/{src/,tests/}`) |
+|  [08]   | `overlays/`              | Binary releases (`releases.nix`), normalized metadata (`manifest.nix`), pins (`generated.json`)               |
+|  [09]   | `.config/`               | Repo `mise.toml` (Doppler env) and `nvfetcher.toml`                                                           |
+|  [10]   | `.github/`               | `build-cache.yml` (planner, checks, 7 LPT chains), `update-pins.yml`, `chains.json`, `pins.jq`, `table.jq`    |
 
 Structural rules:
 
@@ -54,8 +54,8 @@ Private binary cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`
 
 - Local Nix reads authenticate through `netrc-file = ~/.local/state/op/nix-netrc` (mode `0600`) and GitHub API through `!include ~/.local/state/op/nix-tokens.conf` (mode `0600`), both written out-of-store by `secrets-refresh`
 - Never write netrc credentials, API tokens, or signing keys into `/nix/store`, flake files, or git history; keep `NIX_CACHE_API_TOKEN` out of `session.sh`/GUI env
-- GitHub Actions (`macos-26` in `.github/workflows/build-cache.yml` and `.github/actions/build-packages/action.yml`) runs `brew style darwin/Casks/*.rb` with `background: true`, schedules 7 self-contained LPT chains (0 cross-chain deps, enforced by `badCiChainDeps`), authenticates via OIDC (`id-token: write`, SHA-pinned `Mic92/niks3-action` with `skip-push: true` + batched final-output `niks3 push`), and finalizes via an `ubuntu-slim` `gate` job
-- `niks3` OIDC policy restricts push access to `bsamiee/Parametric_Forge` on `refs/heads/main` and `refs/heads/update/*` (pre-warming weekly `update-pins.yml` PRs); keep workflow `permissions` least-privilege
+- GitHub Actions `build-cache.yml` runs flake checks on `macos-26` (`brew style darwin/Casks/*.rb` with `background: true`, check outputs substituted from and pushed to `niks3` on `main` and `update/*`), plans misses on `ubuntu-24.04-arm` with one OIDC `POST /api/closures/exists`, builds them in up to 7 self-contained LPT chains of `.github/chains.json` (0 cross-chain deps, enforced by `badCiChainDeps`) through SHA-pinned `Mic92/niks3-action` (`skip-push: true`, `nix build --keep-going`, one final `niks3 push`), and finalizes via an `ubuntu-slim` `CI` job
+- `niks3` OIDC policy restricts push access to `bsamiee/Parametric_Forge` on `refs/heads/main` and `refs/heads/update/*` (the `bsamiee-pins` App push of `update/pins` from `update-pins.yml`, synced as `PINS_APP_CLIENT_ID`/`PINS_APP_PRIVATE_KEY` from Doppler `parametric-forge` `ci` into environment `pins`; a `GITHUB_TOKEN` push starts no run); keep workflow `permissions` least-privilege
 - `redeploy switch` builds locally and never pushes to the binary cache; CI populates `nix-cache.parametric-arsenal.cloud`
 
 ## [04]-[COMMANDS_AND_VERIFICATION]

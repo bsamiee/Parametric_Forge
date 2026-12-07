@@ -1,6 +1,8 @@
-name: Update Pins
-run-name: >-
-    ${{ format('Update Pins (flake={0}, dry_run={1})', inputs.flake == null || inputs.flake, inputs.dry_run == true) }}
+# --- [WORKFLOW] -------------------------------------------------------------------------
+
+# Moves flake inputs and action, package, nvfetcher, and cask pins weekly into one update/pins pull request
+name: Update pins
+run-name: ${{ format('Update pins{0}{1}', case(github.event_name != 'schedule' && !inputs.flake, ' without flake inputs', ''), case(inputs.dry-run || github.ref_name != github.event.repository.default_branch, ' (dry run)', '')) }}
 
 on:
     schedule:
@@ -9,19 +11,16 @@ on:
     workflow_dispatch:
         inputs:
             flake:
-                description: "Also update flake.lock inputs"
-                required: false
+                description: Updates flake.lock inputs ahead of action, package, nvfetcher, and cask pins
                 type: boolean
                 default: true
-            dry_run:
-                description: "Preview pin updates without pushing branch or opening PR"
-                required: false
+            dry-run:
+                description: Uploads pin changes as an artifact, pushing no branch and opening no pull request
                 type: boolean
                 default: true
 
 concurrency:
-    group: ${{ github.workflow }}
-    cancel-in-progress: false
+    group: ${{ github.workflow }}-${{ github.ref_name }}
 
 permissions: {}
 
@@ -32,123 +31,134 @@ defaults:
 env:
     NET_TIMEOUT_MINUTES: "5"
 
+# --- [JOBS] -----------------------------------------------------------------------------
+
 jobs:
     update:
-        name: Update Flake and Package Pins
+        name: Update pins
         runs-on: macos-26
         timeout-minutes: 45
+        environment: ${{ case(!inputs.dry-run && github.ref_name == github.event.repository.default_branch, 'pins', '') }}
         permissions:
-            contents: write
-            pull-requests: write
-        outputs:
-            changed: ${{ steps.publish.outputs.changed }}
+            contents: read
+        env:
+            GITHUB_TOKEN: ${{ github.token }}
+            PACKAGE_VERSIONS: "builtins.mapAttrs (_: p: p.version or null)"
         steps:
-            - name: Checkout main
+            # --- [UPDATE]
+
+            # Records package versions, then runs each pin update
+            - name: Check out repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  ref: main
                   persist-credentials: false
 
             - name: Install Nix
               uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
-              timeout-minutes: 10
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  extra-conf: |
-                      extra-experimental-features = nix-command flakes pipe-operators
-                      cores = 0
-                      max-jobs = 1
-                      fallback = true
+                  extra-conf: extra-experimental-features = pipe-operators
 
-            - name: Run update-pins
-              timeout-minutes: 30
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  GITHUB_TOKEN: ${{ github.token }}
-                  UPDATE_FLAKE: ${{ inputs.flake == null || inputs.flake }}
-                  DRY_RUN: ${{ inputs.dry_run == true }}
+            - name: Record package versions
+              id: versions
+              run: nix eval --json .#packages.aarch64-darwin --apply "$PACKAGE_VERSIONS" >>"$RUNNER_TEMP/versions.json"
+
+            - name: Update flake inputs
+              if: ${{ github.event_name == 'schedule' || inputs.flake }}
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              run: nix flake update
+
+            - name: Update action pins
+              if: &phase ${{ !cancelled() && steps.versions.outcome == 'success' }}
+              run: nix run .#update-pins -- --actions
+
+            - name: Update package sources
+              if: *phase
               run: |
-                  set -euo pipefail
-                  args=()
-                  if [[ $UPDATE_FLAKE == "true" ]]; then
-                    args+=(--flake)
-                  fi
-                  if [[ $DRY_RUN == "true" ]]; then
-                    args+=(--dry-run)
-                  fi
-                  if ((${#args[@]} > 0)); then
-                    nix run .#update-pins -- "${args[@]}"
-                  else
-                    nix run .#update-pins
-                  fi
-                  if [[ $DRY_RUN != "true" ]]; then
-                    nix fmt
-                  fi
+                  nix run .#update-pins -- --packages
+                  nix fmt -- packages
 
-            - name: Push update/pins branch and open PR
-              id: publish
+            - name: Update nvfetcher pins
+              if: *phase
+              run: nix run .#update-pins -- --nvfetcher
+
+            - name: Update local casks
+              if: *phase
+              env:
+                  HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+              run: |
+                  mkdir -p /opt/homebrew/Library/Taps/local/homebrew-casks
+                  ln -s "$GITHUB_WORKSPACE/darwin/Casks" /opt/homebrew/Library/Taps/local/homebrew-casks/Casks
+                  nix run .#update-pins -- --casks
+
+            # --- [PUBLISH]
+
+            # Uploads moved pins on dry runs, or pushes update/pins as bsamiee-pins and opens its pull request
+            - name: Summarize pin changes
+              id: pins
+              run: |
+                  pins="$RUNNER_TEMP/pins"
+                  at="[\`${GITHUB_SHA:0:7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) on \`$GITHUB_REF_NAME\`"
+                  mkdir -p "$pins"
+                  git add --all
+                  git diff --cached --binary >"$pins/pins.patch"
+                  if [[ ! -s $pins/pins.patch ]]; then
+                    printf '### [UPDATE_PINS]\n\nNo pins moved from %s.\n' "$at" | tee -a "$GITHUB_STEP_SUMMARY"
+                    exit 0
+                  fi
+                  nix eval --json .#packages.aarch64-darwin --apply "$PACKAGE_VERSIONS" >>"$RUNNER_TEMP/versions.json"
+                  jq -L .github -rn --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --arg at "$at" \
+                    --slurpfile lock <(git show HEAD:flake.lock; cat flake.lock) \
+                    --slurpfile gen <(git show HEAD:overlays/generated.json; cat overlays/generated.json) \
+                    --slurpfile pkg "$RUNNER_TEMP/versions.json" \
+                    --rawfile casks <(git grep -F 'version "' HEAD -- darwin/Casks; git grep --cached -F 'version "' -- darwin/Casks) \
+                    --rawfile actions <(git grep -F 'uses: ' HEAD -- .github; git grep --cached -F 'uses: ' -- .github) \
+                    --rawfile files <(git diff --cached --name-only) \
+                    'include "pins"; body($run; $at)' >"$pins/body.md"
+                  printf 'changed=true\n' >>"$GITHUB_OUTPUT"
+                  printf '### [UPDATE_PINS]\n\n%s\n' "$(<"$pins/body.md")" | tee -a "$GITHUB_STEP_SUMMARY"
+
+            - name: Upload pin changes
+              if: ${{ steps.pins.outputs.changed == 'true' && (inputs.dry-run || github.ref_name != github.event.repository.default_branch) }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: pins
+                  path: ${{ runner.temp }}/pins
+                  if-no-files-found: error
+                  retention-days: 7
+
+            - name: Create bsamiee-pins token
+              id: app
+              if: &publish ${{ steps.pins.outputs.changed == 'true' && !inputs.dry-run && github.ref_name == github.event.repository.default_branch }}
+              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              with:
+                  client-id: ${{ secrets.PINS_APP_CLIENT_ID }}
+                  private-key: ${{ secrets.PINS_APP_PRIVATE_KEY }}
+                  permission-contents: write
+                  permission-pull-requests: write
+                  permission-workflows: write
+
+            - name: Push update/pins and open or edit its pull request
+              if: *publish
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               env:
-                  GH_TOKEN: ${{ github.token }}
-                  DRY_RUN: ${{ inputs.dry_run == true }}
+                  GH_TOKEN: ${{ steps.app.outputs.token }}
+                  BOT: ${{ steps.app.outputs.app-slug }}[bot]
+                  BASE: ${{ github.event.repository.default_branch }}
+                  TITLE: "chore(pins): update flake inputs and pins"
               run: |
-                  set -euo pipefail
-
-                  if [[ $DRY_RUN == "true" ]]; then
-                    echo "Dry-run mode enabled; skipping commit, push, and PR creation."
-                    echo "changed=false" >>"$GITHUB_OUTPUT"
-                    printf '### Update Pins Summary\n\nDry-run mode completed without modifying branches or PRs.\n' >>"$GITHUB_STEP_SUMMARY"
-                    exit 0
-                  fi
-
-                  if [[ -z "$(git status --porcelain)" ]]; then
-                    echo "No pin changes detected."
-                    echo "changed=false" >>"$GITHUB_OUTPUT"
-                    printf '### Update Pins Summary\n\nNo pin changes detected.\n' >>"$GITHUB_STEP_SUMMARY"
-                    exit 0
-                  fi
-
-                  git config user.name "github-actions[bot]"
-                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-                  git checkout -B update/pins
-                  git add -A
-                  git commit -m "chore(pins): weekly flake and package pin update"
-
-                  auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-                  printf '::add-mask::%s\n' "$auth_header"
-                  GIT_CONFIG_COUNT=1 \
-                    GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
-                    GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth_header}" \
-                    git push --force origin update/pins
-
-                  summary="$(git show --stat --format='' HEAD)"
-                  fence='~~~'
-                  body="$(printf 'Automated weekly update of flake.lock, packages/, and overlays/generated.json.\n\n%stext\n%s\n%s\n' "$fence" "$summary" "$fence")"
-
-                  existing_pr="$(gh pr list --head update/pins --base main --state open --json number --jq '.[0].number // empty')"
-                  if [[ -n $existing_pr ]]; then
-                    gh pr edit "$existing_pr" --body "$body"
+                  id="$(gh api "users/$BOT" --jq .id)"
+                  gh auth setup-git
+                  git -c user.name="$BOT" -c user.email="$id+$BOT@users.noreply.github.com" commit --quiet --message "$TITLE"
+                  git push --force origin HEAD:refs/heads/update/pins
+                  url="$(gh pr list --head update/pins --json url --jq '.[0].url // empty')"
+                  if [[ -n $url ]]; then
+                    gh pr edit "$url" --body-file "$RUNNER_TEMP/pins/body.md" >/dev/null
+                    state=Updated
                   else
-                    gh pr create \
-                      --base main \
-                      --head update/pins \
-                      --title "chore(pins): weekly flake and package pin update" \
-                      --body "$body"
+                    url="$(gh pr create --base "$BASE" --head update/pins --title "$TITLE" --body-file "$RUNNER_TEMP/pins/body.md")"
+                    state=Opened
                   fi
-
-                  echo "changed=true" >>"$GITHUB_OUTPUT"
-                  {
-                    printf '### Update Pins Summary\n\n'
-                    printf 'Pushed update/pins and updated pull request.\n\n%stext\n%s\n%s\n' "$fence" "$summary" "$fence"
-                  } >>"$GITHUB_STEP_SUMMARY"
-
-    warm-cache:
-        name: Pre-warm niks3 Cache
-        needs: [update]
-        if: ${{ needs.update.outputs.changed == 'true' }}
-        permissions:
-            contents: read
-            id-token: write
-        uses: $/.github/workflows/build-cache.yml
-        with:
-            ref: update/pins
+                  printf '### [PULL_REQUEST]\n\n%s [#%s](%s) at %s.\n' "$state" "${url##*/}" "$url" "\`$(git rev-parse --short HEAD)\`" | tee -a "$GITHUB_STEP_SUMMARY"

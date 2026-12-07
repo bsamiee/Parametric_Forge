@@ -1,0 +1,29 @@
+[
+    { "name": "mise", "packages": ["mise"], "max_jobs": 1 },
+    { "name": "lldb", "packages": ["lldb"], "max_jobs": 1 },
+    { "name": "atuin-zellij", "packages": ["atuin", "zellij"], "max_jobs": 1 },
+    { "name": "gdal-net", "packages": ["gdal", "wireshark-cli", "mpv"], "max_jobs": 1 },
+    { "name": "media-chain", "packages": ["whisper-cpp", "ffmpeg-full", "manim", "yt-dlp", "gallery-dl"], "max_jobs": 2 },
+    {
+        "name": "imaging-pdf-sql",
+        "packages": ["openexr", "opencolorio", "vips", "openimageio", "tesseract", "ocrmypdf", "sqlean", "sqlite-extended"],
+        "max_jobs": 2
+    },
+    {
+        "name": "fonts-ui-light",
+        "packages": [
+            "harfbuzz",
+            "fontforge",
+            "mupdf",
+            "assimp",
+            "fontheight-cli",
+            "zellij-statusbar",
+            "exiftool",
+            "fonttools",
+            "jdupes",
+            "svgo",
+            "zsh-you-should-use"
+        ],
+        "max_jobs": 3
+    }
+]

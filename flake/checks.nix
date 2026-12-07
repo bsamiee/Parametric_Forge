@@ -253,15 +253,7 @@ in
           bindArgs = lib.concatMap (n: if n ? bind then n.bind._args else [ ]);
           manifestPkgNames = builtins.attrNames manifest.packages;
           flakePkgNames = builtins.attrNames self.packages.${system};
-          ciDag =
-            let
-              matches =
-                builtins.readFile ../.github/workflows/build-cache.yml
-                |> builtins.split "dag_json='(\\[[^']*])'"
-                |> lib.filter builtins.isList;
-            in
-            assert builtins.length matches == 1;
-            builtins.head matches |> builtins.head |> builtins.fromJSON;
+          ciDag = lib.importJSON ../.github/chains.json;
           ciDagPackages = lib.concatMap (c: c.packages) ciDag;
           ciChainPos =
             ciDag

@@ -1,6 +1,8 @@
-name: Build Nix Binary Cache
-run-name: >-
-    ${{ format('Build Nix Binary Cache ({0})', case(github.event_name == 'workflow_dispatch' && inputs.package != '', inputs.package, inputs.ref != '', inputs.ref, github.ref_name)) }}
+# --- [WORKFLOW] -------------------------------------------------------------------------
+
+# Runs flake checks and builds packages niks3 lacks, pushing to niks3 from main and update/* alone
+name: Build Nix binary cache
+run-name: ${{ case(inputs.package != '', format('Build {0}', inputs.package), '') }}
 
 on:
     push:
@@ -16,18 +18,10 @@ on:
     workflow_dispatch:
         inputs:
             package:
-                description: "Single packages.aarch64-darwin attribute to build and cache (empty runs full DAG)"
-                required: false
+                description: packages.aarch64-darwin attribute built alone with flake checks skipped, empty for every uncached package
                 type: string
-                default: ""
-    workflow_call:
-        inputs:
-            ref:
-                description: "Git ref to check out and warm cache for"
-                required: false
-                type: string
-                default: ""
 
+# Pull request runs cancel older runs of their pull request, reruns and pushes take a group of their own
 concurrency:
     group: >-
         ${{ format('build-cache-{0}', case(github.event_name == 'pull_request' && github.run_attempt == 1, github.event.pull_request.number, github.event_name == 'pull_request', github.sha, github.run_id)) }}
@@ -43,233 +37,196 @@ env:
     NIKS3_URL: https://nix-cache.parametric-arsenal.cloud
     NET_TIMEOUT_MINUTES: "5"
 
+# --- [JOBS] -----------------------------------------------------------------------------
+
 jobs:
-    checks:
-        name: Flake Checks
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.package == '' }}
-        runs-on: macos-26
-        timeout-minutes: 25
+    # --- [PLAN]
+
+    # Asks niks3 which package outputs it lacks and plans chain jobs for them
+    plan:
+        name: Plan cache misses
+        if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || inputs.package }}
+        runs-on: ubuntu-24.04-arm
+        timeout-minutes: 10
         permissions:
             contents: read
-            id-token: write
+            id-token: write # exchanges for the niks3 OIDC token
         outputs:
             matrix: ${{ steps.plan.outputs.matrix }}
         steps:
-            - name: Checkout repository
+            - name: Reject dispatch outside niks3 branches
+              if: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/update/') }}
+              env:
+                  PACKAGE: ${{ inputs.package }}
+              run: |
+                  printf '::error title=Unplanned branch::niks3 accepts builds from main and update/* alone, so %s cannot build %s\n' "$GITHUB_REF_NAME" "$PACKAGE"
+                  exit 1
+
+            - &checkout
+              name: Check out repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  ref: ${{ inputs.ref }}
                   persist-credentials: false
+
+            - &install-nix
+              name: Install Nix
+              uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              with:
+                  extra-conf: |
+                      extra-experimental-features = pipe-operators
+                      fallback = true
+                      netrc-file = ${{ runner.temp }}/netrc
+                      allow-import-from-derivation = false
+                      abort-on-warn = true
+                      lint-url-literals = fatal
+                      lint-short-path-literals = fatal
+
+            - name: Plan uncached chains
+              id: plan
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              env:
+                  PACKAGE: ${{ inputs.package }}
+              run: |
+                  out="$(nix eval --json .#packages.aarch64-darwin --apply 'builtins.mapAttrs (_: p: map (o: (builtins.getAttr o p).outPath) p.meta.outputsToInstall)')"
+                  token="$(curl -fsS --retry 3 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$NIKS3_URL" | jq -er .value)"
+                  hits="$(jq -c '{keys: [.[][] | .[11:43] + ".narinfo"]}' <<<"$out" | curl -fsS --retry 3 --json @- --oauth2-bearer "$token" "$NIKS3_URL/api/closures/exists")"
+                  plan="$(jq -c --argjson out "$out" --argjson hits "$hits" --arg package "$PACKAGE" '
+                    if $package != "" and all(.[].packages[]; . != $package) then "::error title=Unknown package::\($package) is in no chain of .github/chains.json\n" | halt_error(1) end
+                    | ($hits.exists | INDEX(.)) as $cached
+                    | ($out | map_values(select(any(.[]; $cached[.[11:43] + ".narinfo"] == null)))) as $todo
+                    | {cached: (($out | length) - ($todo | length)), total: ($out | length), rows: map(
+                        .packages |= ([.[] | select(($package == "" or . == $package) and $todo[.] != null) | {key: ., value: $todo[.]}] | from_entries)
+                        | select(.packages != {}))}
+                  ' .github/chains.json)"
+                  jq -r '"matrix=\(.rows | tojson)"' <<<"$plan" >>"$GITHUB_OUTPUT"
+                  jq -L .github -r 'include "table"; "### [CACHE_PLAN]\n\nniks3 held \(.cached) of \(.total) packages and renewed their retention, " + if .rows == [] then "and no chain job runs." else
+                    "and chain jobs build the rest:\n\n\([.rows[] | .name as $chain | .packages | keys_unsorted[] | {chain: "`\($chain)`", package: "`\(.)`"}] | table({}))" end' <<<"$plan" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    # --- [CHECKS]
+
+    # Builds flake checks and lints casks, skipping update/* pull requests their push run covers
+    checks:
+        name: Run flake checks
+        if: ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
+        runs-on: macos-26
+        timeout-minutes: 14
+        permissions:
+            contents: read
+            id-token: write # exchanges for the niks3 OIDC token
+        steps:
+            - *checkout
 
             - name: Lint local Homebrew casks
               id: brew-style
               background: true
               run: brew style darwin/Casks/*.rb
 
-            - name: Install Nix
-              uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
-              timeout-minutes: 10
-              with:
-                  extra-conf: |
-                      extra-experimental-features = nix-command flakes pipe-operators
-                      cores = 0
-                      max-jobs = 1
-                      fallback = true
+            - *install-nix
 
-            - wait: brew-style
-
-            - name: Run flake evaluation checks
-              run: |
-                  nix flake check --no-build \
-                    --option allow-import-from-derivation false \
-                    --option abort-on-warn true \
-                    --option lint-url-literals fatal \
-                    --option lint-short-path-literals fatal
-
-            - name: Build all flake checks
-              run: |
-                  nix run --inputs-from . --option substituters https://cache.nixos.org nixpkgs#nix-fast-build -- \
-                    --flake .#checks.aarch64-darwin \
-                    --eval-workers 2 \
-                    --no-nom \
-                    --no-link \
-                    --option allow-import-from-derivation false \
-                    --option abort-on-warn true \
-                    --option lint-url-literals fatal \
-                    --option lint-short-path-literals fatal
-
-            - name: Configure niks3 OIDC for planner
+            - &niks3
+              name: Configure niks3 substituter
               id: niks3
-              if: ${{ github.event_name != 'pull_request' }}
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') }}
               uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ env.NIKS3_URL }}
                   skip-push: true
 
-            - name: Plan uncached LPT package chains
-              id: plan
-              if: ${{ github.event_name != 'pull_request' }}
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+            - &netrc
+              name: Write niks3 netrc
+              if: ${{ steps.niks3.outcome == 'success' }}
               env:
                   AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
               run: |
-                  set -euo pipefail
+                  read -r -a token_script <<<"$AUTH_TOKEN_SCRIPT"
+                  token="$("${token_script[@]}" | jq -er .token)"
+                  printf 'machine %s\nlogin oidc\npassword %s\n' "${NIKS3_URL#https://}" "$token" >"$RUNNER_TEMP/netrc"
 
-                  # Complete 31-package self-contained topological LPT chains (0 cross-chain deps, 0 wave barriers)
-                  dag_json='[
-                    {"name": "mise",            "packages": ["mise"],                                                                                                                           "reclaim": true,  "max_jobs": 1},
-                    {"name": "lldb",            "packages": ["lldb"],                                                                                                                           "reclaim": true,  "max_jobs": 1},
-                    {"name": "atuin-zellij",    "packages": ["atuin", "zellij"],                                                                                                                "reclaim": true,  "max_jobs": 1},
-                    {"name": "gdal-net",        "packages": ["gdal", "wireshark-cli", "mpv"],                                                                                                   "reclaim": true,  "max_jobs": 1},
-                    {"name": "media-chain",     "packages": ["whisper-cpp", "ffmpeg-full", "manim", "yt-dlp", "gallery-dl"],                                                                    "reclaim": false, "max_jobs": 2},
-                    {"name": "imaging-pdf-sql", "packages": ["openexr", "opencolorio", "vips", "openimageio", "tesseract", "ocrmypdf", "sqlean", "sqlite-extended"],                            "reclaim": false, "max_jobs": 2},
-                    {"name": "fonts-ui-light",  "packages": ["harfbuzz", "fontforge", "mupdf", "assimp", "fontheight-cli", "zellij-statusbar", "exiftool", "fonttools", "jdupes", "svgo", "zsh-you-should-use"], "reclaim": false, "max_jobs": 3}
-                  ]'
+            - wait: brew-style
 
-                  out_paths="$(nix eval --json .#packages.aarch64-darwin \
-                    --apply 'builtins.mapAttrs (_: p: p.outPath)' \
-                    --option substituters https://cache.nixos.org)"
+            - name: Evaluate flake outputs
+              run: nix flake check --no-build
 
-                  # Guard against DAG drift or duplicate assignments whenever packages/ changes
-                  missing_from_dag="$(jq -rn --argjson dag "$dag_json" --argjson out "$out_paths" '
-                    ($dag | [.[].packages[]]) as $listed |
-                    ($out | keys) - $listed | join(" ")
-                  ')"
-                  extra_in_dag="$(jq -rn --argjson dag "$dag_json" --argjson out "$out_paths" '
-                    ($dag | [.[].packages[]]) as $listed |
-                    $listed - ($out | keys) | join(" ")
-                  ')"
-                  dup_in_dag="$(jq -rn --argjson dag "$dag_json" '
-                    [$dag[].packages[]] | group_by(.) | map(select(length > 1) | .[0]) | join(" ")
-                  ')"
-                  if [[ -n $missing_from_dag || -n $extra_in_dag || -n $dup_in_dag ]]; then
-                    [[ -z $missing_from_dag ]] || printf '::error::Packages missing from build-cache.yml DAG: %s\n' "$missing_from_dag" >&2
-                    [[ -z $extra_in_dag ]] || printf '::error::Unknown packages in build-cache.yml DAG: %s\n' "$extra_in_dag" >&2
-                    [[ -z $dup_in_dag ]] || printf '::error::Duplicate packages in build-cache.yml DAG: %s\n' "$dup_in_dag" >&2
-                    exit 1
-                  fi
+            - name: Build flake checks
+              run: nix run --inputs-from . nixpkgs#nix-fast-build -- --flake .#checks.aarch64-darwin --eval-workers 2
 
-                  # Batch query /api/closures/exists (atomically executes TouchLiveClosures on hits)
-                  keys_json="$(jq -n --argjson out "$out_paths" '{
-                    keys: [$out[] | ltrimstr("/nix/store/") | split("-")[0] + ".narinfo"]
-                  }')"
-                  read -r -a auth_cmd <<<"$AUTH_TOKEN_SCRIPT"
-                  token="$("${auth_cmd[@]}" | jq -r .token)"
-                  exists_json="$(curl -fsS -X POST \
-                    -H "Authorization: Bearer ${token}" \
-                    -H "Content-Type: application/json" \
-                    -d "$keys_json" \
-                    "${NIKS3_URL}/api/closures/exists")"
-
-                  hit_count="$(jq -r '.exists | length' <<<"$exists_json")"
-                  total_count="$(jq -r 'length' <<<"$out_paths")"
-                  printf 'Cache planner: %s/%s packages cached and touched.\n' "$hit_count" "$total_count"
-
-                  matrix="$(jq -cn \
-                    --argjson dag "$dag_json" \
-                    --argjson out "$out_paths" \
-                    --argjson exists "$exists_json" '
-                    ($exists.exists | map({(.): true}) | add // {}) as $cached |
-                    [
-                      $dag[] |
-                      (.packages | map(select(($out[.] | ltrimstr("/nix/store/") | split("-")[0] + ".narinfo") as $k | $cached[$k] | not))) as $uncached |
-                      select(($uncached | length) > 0) |
-                      {
-                        name,
-                        packages: ($uncached | join(" ")),
-                        out_paths: ($uncached | map($out[.]) | join(" ")),
-                        reclaim,
-                        max_jobs
-                      }
-                    ]
-                  ')"
-                  printf 'matrix=%s\n' "$matrix" >>"$GITHUB_OUTPUT"
-                  printf 'Planned matrix: %s\n' "$matrix"
-
-                  {
-                    printf '### Nix Binary Cache Plan\n\n'
-                    printf 'Cached and touched: **%s / %s** packages.\n\n' "$hit_count" "$total_count"
-                    if jq -e 'length > 0' <<<"$matrix" >/dev/null; then
-                      printf '| Chain | Uncached Packages | Reclaim | Max Jobs |\n'
-                      printf '| :--- | :--- | :---: | :---: |\n'
-                      jq -r '.[] | "| `\(.name)` | `\(.packages)` | \(.reclaim) | \(.max_jobs) |"' <<<"$matrix"
-                    else
-                      printf 'All packages are cached; no build matrix jobs scheduled.\n'
-                    fi
-                  } >>"$GITHUB_STEP_SUMMARY"
-
-    single:
-        name: Build (${{ inputs.package }})
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package != '' }}
-        runs-on: macos-26
-        timeout-minutes: 90
-        permissions:
-            contents: read
-            id-token: write
-        steps:
-            - name: Checkout repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Push check outputs to niks3
+              if: ${{ steps.niks3.outcome == 'success' }}
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
-              with:
-                  persist-credentials: false
+              env:
+                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
+                  NIKS3: ${{ steps.niks3.outputs.binary-dir }}/niks3
+              run: |
+                  nix eval --json .#checks.aarch64-darwin --apply 'builtins.mapAttrs (_: c: c.outPath)' | jq -r '.[]' \
+                    | xargs "$NIKS3" push --server-url "$NIKS3_URL" --auth-token-script "$AUTH_TOKEN_SCRIPT" --retry-timeout 2m
 
-            - name: Build and push package
-              uses: $/.github/actions/build-packages
-              with:
-                  packages: ${{ inputs.package }}
-                  reclaim: "true"
-                  max-jobs: "1"
-                  server-url: ${{ env.NIKS3_URL }}
+    # --- [BUILD]
 
+    # Builds one chain of packages and pushes the closures it built
     build:
         name: Build (${{ matrix.name }})
-        needs: [checks]
-        if: >-
-            ${{
-              !cancelled()
-              && github.event_name != 'pull_request'
-              && (github.event_name != 'workflow_dispatch' || inputs.package == '')
-              && needs.checks.result == 'success'
-              && needs.checks.outputs.matrix != ''
-              && needs.checks.outputs.matrix != '[]'
-            }}
+        needs: plan
+        if: ${{ needs.plan.outputs.matrix != '[]' }}
         runs-on: macos-26
         timeout-minutes: 90
         permissions:
             contents: read
-            id-token: write
+            id-token: write # exchanges for the niks3 OIDC token
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.checks.outputs.matrix) }}
+                include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+        env:
+            PACKAGES: ${{ toJSON(matrix.packages) }}
+            MAX_JOBS: ${{ matrix.max_jobs }}
         steps:
-            - name: Checkout repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - *checkout
+
+            - *install-nix
+
+            - *niks3
+
+            - *netrc
+
+            - name: Build packages
+              id: build
+              timeout-minutes: 80
+              run: jq -r 'keys_unsorted[] | ".#\(.)"' <<<"$PACKAGES" | nix build --stdin --keep-going --quiet --print-build-logs --no-link --max-jobs "$MAX_JOBS"
+
+            - name: Push built closures to niks3
+              if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
-              with:
-                  ref: ${{ inputs.ref }}
-                  persist-credentials: false
+              env:
+                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
+                  NIKS3: ${{ steps.niks3.outputs.binary-dir }}/niks3
+              run: |
+                  info="$(jq -r '.[][]' <<<"$PACKAGES" | nix path-info --stdin --offline --json --json-format 2 --closure-size)"
+                  read -r -a built <<<"$(jq -r '[.info | to_entries[] | select(.value) | "/nix/store/\(.key)"] | join(" ")' <<<"$info")"
+                  ((${#built[@]} == 0)) || "$NIKS3" push --server-url "$NIKS3_URL" --auth-token-script "$AUTH_TOKEN_SCRIPT" --retry-timeout 2m "${built[@]}"
+                  jq -L .github -r --argjson packages "$PACKAGES" --argjson free "$(df -k /nix | awk 'END {print $4 * 1024}')" 'include "table";
+                    .info as $info
+                    | [$packages | to_entries[] | select(any(.value[]; $info[ltrimstr("/nix/store/")] == null)).key] as $missing
+                    | [$packages | to_entries[] | .key as $package | .value[] | ltrimstr("/nix/store/") as $base
+                       | {package: "`\($package)`", output: "`\($base[33:])`", pushed: (if $info[$base] then "Yes" else "No" end), closure_size: (if $info[$base] then $info[$base].closureSize | iec else "None" end)}] as $rows
+                    | ($missing[] | "::error title=Missing build::Nix did not build \(.)\n" | stderr | empty),
+                      "### [BUILD_PUSH]\n\n`niks3 push` uploaded the closures of \($rows | map(select(.pushed == "Yes")) | length) of \($rows | length) planned outputs, leaving `/nix` with \($free | iec) free:\n\n\($rows | table({closure_size: "-:"}))"' <<<"$info" | tee -a "$GITHUB_STEP_SUMMARY"
 
-            - name: Build and push packages
-              uses: $/.github/actions/build-packages
-              with:
-                  packages: ${{ matrix.packages }}
-                  out-paths: ${{ matrix.out_paths }}
-                  reclaim: ${{ matrix.reclaim }}
-                  max-jobs: ${{ matrix.max_jobs }}
-                  server-url: ${{ env.NIKS3_URL }}
+    # --- [GATE]
 
+    # Fails the required `CI` status check when any job neither passed nor skipped
     gate:
-        name: CI Gate
-        needs: [checks, build, single]
+        name: CI
+        needs: [plan, checks, build]
         if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 5
         permissions: {}
         steps:
-            - name: Verify all jobs succeeded or skipped
+            - name: Require every job to pass or skip
               env:
                   NEEDS: ${{ toJSON(needs) }}
-              run: jq --exit-status 'all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS"
+              run: |
+                  jq 'to_entries | map(select(.value.result | IN("success", "skipped") | not) | "::error title=Job did not pass::\(.key): \(.value.result)\n") | add // empty | halt_error(1)' <<<"$NEEDS"
