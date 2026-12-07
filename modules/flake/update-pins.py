@@ -24,7 +24,7 @@ lazy import time
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_USER_AGENT = "update-pins/2.0"
+_USER_AGENT = "update-pins"
 _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 _MAX_ATTEMPTS = 3
 _MAX_WORKERS = 12
