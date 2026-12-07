@@ -62,22 +62,23 @@ Private binary cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`
 
 Run every check standalone from repository root (never chain builds/checks with `&&`):
 
-| [INDEX] | [TASK]                             | [COMMAND]                                                                           |
-| :-----: | :--------------------------------- | :---------------------------------------------------------------------------------- |
-|  [01]   | Format and lint repository         | `nix fmt -- --ci`                                                                   |
-|  [02]   | Run all 11 flake checks            | `nix flake check`                                                                   |
-|  [03]   | Lint local Homebrew casks          | `brew style darwin/Casks/*.rb`                                                      |
-|  [04]   | Refactor invariance oracle         | `nix run .#drvs`                                                                    |
-|  [05]   | Local package quality audit        | `nix run .#hammer` (`pkgs.nixpkgs-hammering`)                                       |
-|  [06]   | Update all source and binary pins  | `nix run .#update-pins` (`nix-update` + `jactionlint update --apply` + `nvfetcher`) |
-|  [07]   | Update pins with flags             | `nix run .#update-pins -- --dry-run\|--filter\|--flake\|--actions\|--verify`        |
-|  [08]   | Build host configuration           | `redeploy build`                                                                    |
-|  [09]   | Activate host configuration        | `redeploy switch`                                                                   |
-|  [10]   | Activate and upgrade Homebrew apps | `redeploy switch --upgrade`                                                         |
-|  [11]   | Upgrade Homebrew apps only         | `redeploy upgrade`                                                                  |
-|  [12]   | Roll back or list generations      | `redeploy rollback [gen]` / `redeploy generations` / `redeploy diff`                |
-|  [13]   | Inspect configuration in REPL      | `redeploy repl`                                                                     |
-|  [14]   | Refresh 1Password cache and netrc  | `secrets-refresh`                                                                   |
+| [INDEX] | [TASK]                             | [COMMAND]                                                                                       |
+| :-----: | :--------------------------------- | :---------------------------------------------------------------------------------------------- |
+|  [01]   | Format and lint repository         | `nix fmt -- --ci`                                                                               |
+|  [02]   | Run all 11 flake checks            | `nix flake check`                                                                               |
+|  [03]   | Lint local Homebrew casks          | `brew style darwin/Casks/*.rb`                                                                  |
+|  [04]   | Refactor invariance oracle         | `nix run .#drvs`                                                                                |
+|  [05]   | Local package quality audit        | `nix run .#hammer` (`pkgs.nixpkgs-hammering`)                                                   |
+|  [06]   | Update all source and binary pins  | `nix run .#update-pins` (`nix-update` + `jactionlint update --apply` + `nvfetcher` + `--casks`) |
+|  [07]   | Update pins with flags             | `nix run .#update-pins -- --dry-run\|--filter\|--flake\|--actions\|--casks\|--verify`           |
+|  [08]   | Build host configuration           | `redeploy build`                                                                                |
+|  [09]   | Activate host configuration        | `redeploy switch`                                                                               |
+|  [10]   | Activate and upgrade Homebrew apps | `redeploy switch --upgrade`                                                                     |
+|  [11]   | Upgrade Homebrew apps only         | `redeploy upgrade`                                                                              |
+|  [12]   | Clean Nix, caches, and Homebrew    | `redeploy clean`                                                                                |
+|  [13]   | Roll back or list generations      | `redeploy rollback [gen]` / `redeploy generations` / `redeploy diff`                            |
+|  [14]   | Inspect configuration in REPL      | `redeploy repl`                                                                                 |
+|  [15]   | Refresh 1Password cache and netrc  | `secrets-refresh`                                                                               |
 
 All 11 checks enforced by `nix flake check`: `activation-scripts`, `darwin-eval`, `deadnix-underscore`, `invariants` (incl. `testRepoStructure` and `badCiChainDeps`), `jactionlint` (`--profile default --strict-exit`), `luacheck`, `statix`, `tombi`, `treefmt`, `zellij-statusbar`, and `zizmor` (`--min-severity medium`).
 
@@ -88,7 +89,7 @@ Verified CLI and evaluation contracts for agents operating in this repo:
 - **`nh 4.5.2`**: `--scope=` requires `=` (use `nh search options --scope=nix-darwin` / `--scope=home-manager`, aliased to `nsd`/`nsh`); never pass `-l` to `nh search prs`/`issues`; `nh darwin build --dry` is a no-op (`nh#764`); always pass `--dry` when previewing `nh clean`
 - **`dix 3.0.0`**: uses explicit subcommands (`dix diff <old> <new>`, `dix last --output=json`, `dix snapshot`) — legacy positional `dix <old> <new>` fails
 - **Offline option & function search (<20 ms)**: use `nix-search-tv print --offline --indexes <nixpkgs|home-manager|darwin|noogle> | rg ...` and `nix-search-tv preview --json --indexes <idx> <key>`; for commit-exact schemas, inspect `nix-darwin` `optionsJSON` or HM `docs-json`
-- **Fast single-file lint & single-attr eval**: `deadnix`, `statix`, `nixf` (`nixf-tidy`), `nixfmt`, and `nixpkgs-hammer` (`pkgs.nixpkgs-hammering`, wrapped by `nix run .#hammer`) are directly on `PATH`; prefer single-attr `nix eval .#darwinConfigurations.macbook.config.<attr>` and `nix run .#drvs` over full rebuilds while iterating; use `jactionlint update --apply` (replacing `pinact`, `--pinact` kept as alias in `update-pins`) to freeze/update workflow SHAs
+- **Fast single-file lint & single-attr eval**: `deadnix`, `statix`, `nixf` (`nixf-tidy`), `nixfmt`, `nixpkgs-hammer` (`pkgs.nixpkgs-hammering`, wrapped by `nix run .#hammer`), `nix-tree` (closure dependency explorer), and `nurl` (fetcher expression generator) are directly on `PATH`; prefer single-attr `nix eval .#darwinConfigurations.macbook.config.<attr>` and `nix run .#drvs` over full rebuilds while iterating; use `jactionlint update --apply` (replacing `pinact`, `--pinact` kept as alias in `update-pins`) to freeze/update workflow SHAs and `nix run .#update-pins -- --casks` for `darwin/Casks/` livecheck updates
 - **Non-interactive safety**: `COMMA_PICKER` fails fast with candidates on stderr in non-TTY/agent harnesses instead of hanging; `darwin/nix.nix` keeps `lint-*-literals = "warn"` globally (CI enforces `fatal`, `abort-on-warn`, and `allow-import-from-derivation = false`)
 - **Rollback**: `redeploy rollback [gen]` wraps `darwin-rebuild --rollback` / `--switch-generation`; `nh clean all --keep 3 --keep-since 3d` retains >= 3 rollback points
 

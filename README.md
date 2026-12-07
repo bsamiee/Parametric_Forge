@@ -73,7 +73,7 @@ Boot mount, private binary cache, and scheduled maintenance:
 - CI runs `brew style darwin/Casks/*.rb` asynchronously (`background: true`) while installing Nix, enforces strict eval checks (`jactionlint --profile default --strict-exit`, `zizmor --min-severity medium`, `invariants` incl. `testRepoStructure` and `badCiChainDeps`), executes a single-shot `POST /api/closures/exists` planner (refreshing `TouchLiveClosures` and filtering to cache misses), builds uncached packages across 7 self-contained topological LPT chains (0 cross-chain deps, 0 wave barriers) through `.github/actions/build-packages/action.yml` (`skip-push: true` + batched final-output `niks3 push`), and finalizes via an `ubuntu-slim` `gate` job
 - `.github/workflows/update-pins.yml` runs weekly (Monday 05:00 `America/Chicago`) to open/update `update/pins` PRs (using `jactionlint update --apply --freeze` in place of `pinact`) and pre-warm `niks3` via OIDC (`refs/heads/update/*`) before merge
 - Root daemon `dev.bsamiee.nix-maintenance` runs daily at 03:15 (`nh clean all --keep 3 --keep-since 3d`, adding `--optimise` on Sundays) plus root eval-cache, temproot, and broken-gcroot pruning
-- User agent `dev.bsamiee.workstation-maintenance` runs daily at 04:30 (`secrets-refresh`, tarball-cache multi-pack-index repack, eval-cache/fetcher-locks/`uv`/`npm` cache pruning, and `nix-search-tv` index warming)
+- User agent `dev.bsamiee.workstation-maintenance` runs daily at 04:30: daily sweep repacks `tarball-cache-v2` multi-pack-index, prunes `eval-cache-v6`/`fetcher-locks`/`uv`/`npm`/`pnpm` stores and `~/.cache` broken symlinks/empty orphan dirs (excluding `fontconfig`/`aube`/`huggingface`/`nix`), warms `nix-search-tv`, and runs `secrets-refresh`; weekly Sunday sweep adds `mise cache clear`, `jdupes -r --dedupe` on `conda-clang*`, `cargo +<nightly> -Zgc clean gc --max-src-age="7 days"`, `dotnet nuget locals http-cache --clear`, transient Xcode `DerivedData` (`>7d` when Xcode is closed, preserving `Rasm-*`/`CompilationCache.noindex`), `brew cleanup -s --prune=7`, and `~/Library/{Logs,Caches}` (`>14d`) pruning
 
 ## [03]-[PACKAGES_AND_OVERLAYS]
 
@@ -85,22 +85,23 @@ Local packages live in scoped attribute set `pkgs.local` (`lib.makeScope prev.ne
 - `overlays/releases.nix` uses `makeBinaryWrapper` on all static binary wrappers (`optRuntime` selective runtime copy, `powershell`, `chrome-devtools-mcp`) and narrows `coderabbit` to `sandboxProfile` (zero `__noChroot` derivations)
 - `overlays/generated.json` stores `nvfetcher 0.8.1` pins updated via `nix run .#update-pins -- --nvfetcher` (mode-`0600` GitHub `-k` keyfile) and formatted with `oxfmt`
 - `overlays/manifest.nix` pins extensions (`uv-tools`, `npm-tools`, `dotnet-tools`, `duckdb-extensions`, `zellij-plugins`, `unreal-modules`) injected once via `extraSpecialArgs.manifest`
-- `home/dev/python.nix` exposes `uv-tools` via one `~/.local/bin` symlink farm; `home/dev/node.nix` installs `npm-tools` with `pnpm` and wraps them in one `makeBinaryWrapper` derivation; `home/dev/dotnet.nix` packages `.NET` MCP servers as pure `stdenvNoCC` `.nupkg` derivations
+- `home/dev/python.nix` exposes `uv-tools` via one `~/.local/bin` symlink farm (auto-running `uv cache prune --ci` on install/prune); `home/dev/node.nix` installs `npm-tools` with `pnpm` and wraps them in one `makeBinaryWrapper` derivation (auto-running `pnpm store prune` on install/prune); `home/dev/dotnet.nix` packages `.NET` MCP servers as pure `stdenvNoCC` `.nupkg` derivations
 
 ## [04]-[DEPLOY_AND_HOMEBREW]
 
 `redeploy` (`home/cli/redeploy.nix`) wraps `nh 4.5.2` (`nh darwin`) with passwordless sudo elevation (`NH_ELEVATION_STRATEGY = "passwordless"`, `NH_NO_CHECKS = "1"`) and `/usr/bin/lockf` serialization on mutating commands:
 
-| [INDEX] | [COMMAND]                   | [ACTION]                                                                  |
-| :-----: | :-------------------------- | :------------------------------------------------------------------------ |
-|  [01]   | `redeploy build [nh args]`  | Builds host toplevel and prints `dix` diff against active generation      |
-|  [02]   | `redeploy switch [nh args]` | Builds and activates host configuration without running Homebrew upgrades |
-|  [03]   | `redeploy switch --upgrade` | Activates host configuration, then runs `redeploy upgrade` (skipped `-n`) |
-|  [04]   | `redeploy upgrade`          | Updates Homebrew, upgrades Brewfile casks, prunes caches, restarts apps   |
-|  [05]   | `redeploy rollback [gen]`   | Rolls back or switches to a specific `nix-darwin` generation              |
-|  [06]   | `redeploy generations`      | Lists `nix-darwin` generations                                            |
-|  [07]   | `redeploy diff`             | Prints `dix last` (or `dix diff` with explicit paths)                     |
-|  [08]   | `redeploy repl [nh args]`   | Opens `nh darwin repl` against host configuration                         |
+| [INDEX] | [COMMAND]                   | [ACTION]                                                                                                            |
+| :-----: | :-------------------------- | :------------------------------------------------------------------------------------------------------------------ |
+|  [01]   | `redeploy build [nh args]`  | Builds host toplevel and prints `dix` diff against active generation                                                |
+|  [02]   | `redeploy switch [nh args]` | Builds and activates host configuration without running Homebrew upgrades                                           |
+|  [03]   | `redeploy switch --upgrade` | Activates host configuration, then runs `redeploy upgrade` (skipped `-n`)                                           |
+|  [04]   | `redeploy upgrade`          | Updates Homebrew, upgrades Brewfile casks, runs `brew cleanup -s --prune=7`, restarts apps                          |
+|  [05]   | `redeploy clean`            | Runs `nh clean all --keep 3 --keep-since 3d --optimise`, `workstation-maintenance`, and `brew cleanup -s --prune=7` |
+|  [06]   | `redeploy rollback [gen]`   | Rolls back or switches to a specific `nix-darwin` generation                                                        |
+|  [07]   | `redeploy generations`      | Lists `nix-darwin` generations                                                                                      |
+|  [08]   | `redeploy diff`             | Prints `dix last` (or `dix diff` with explicit paths)                                                               |
+|  [09]   | `redeploy repl [nh args]`   | Opens `nh darwin repl` against host configuration                                                                   |
 
 Warm switches stamp-gate `homebrew`, `users`, `power`, `system.checks`, `applications`, `setDarwinDefaults` (Dock-normalized), `copyApps`, and `setCreativeDeveloperPrefs` with full drift healing, avoiding false `nix-daemon` SIGHUP reloads and `killall Dock` restarts (`<2s` warm switch).
 
@@ -132,7 +133,7 @@ Shell, toolchain delegation, visual tokens, and terminal multiplexer:
 - Login shell is `/run/current-system/sw/bin/zsh` (`pkgs.zsh`, `histSize = 50000`) with centralized `home.shell.enableShellIntegration = false`, `ulimit -n 65536`, static `TERMINFO_DIRS`, and build-time `.zwc` wordcode compilation (`zshCompiled` / `zshInit` + explicit `zshOrder` phase constants)
 - Interactive shell combines `fzf-tab`, `carapace`, `starship`, `zoxide`, `nix-your-shell`, and `atuin` (`pty-proxy`, sync to `atuin.parametric-arsenal.cloud`)
 - Global `mise` (`activate_aggressive = true`) holds settings only while preserving leading `/nix/store/*/(bin|sbin)` segments across `nix shell`/`nix develop` and emitting non-fatal warnings in `.zshenv`
-- Nix tooling on `PATH`: `nix-index-with-small-db` (`symlinkToCacheHome = false`, `<20ms`), TTY-aware fail-fast `COMMA_PICKER`, `nix-search-tv` (`nixpkgs`/`home-manager`/`darwin`/`noogle`), `deadnix`, `statix`, `nixf`, `nixd`, `nixfmt`, `dix`, `nix-diff`, `nix-fast-build`, `nix-update`, `nixpkgs-hammering` (`nixpkgs-hammer`)
+- Nix tooling on `PATH`: `nix-index-with-small-db` (`symlinkToCacheHome = false`, `<20ms`), TTY-aware fail-fast `COMMA_PICKER`, `nix-search-tv` (`nixpkgs`/`home-manager`/`darwin`/`noogle`), `deadnix`, `statix`, `nixf`, `nixd`, `nixfmt`, `dix`, `nix-diff`, `nix-fast-build`, `nix-tree`, `nix-update`, `nixpkgs-hammering` (`nixpkgs-hammer`), `nurl`
 - `home/profile/theme.nix` (`options.local.theme`) owns the `dracula` palette and build-time `bat` cache; `home/profile/fonts.nix` (`options.local.typography`) owns font stacks
 - `home/terminal/chords.nix` projects non-colliding modifier layers into Karabiner-Elements, WezTerm (`home/terminal/wezterm/{wezterm.nix,runtime.lua}` — 2 deployed files, `luac -p` verified), and Zellij (`home/terminal/zellij/{zellij.nix,_config.nix}`, `options.local.zellij`)
 - Zellij runs Rust 2024 `zellij-statusbar` (`wasm32-wasip1`) and `zellij-agent-resume` for Claude Code, Codex `--no-daemon`, and Antigravity; private `tmux -L <name>` clears `ZELLIJ*` variables
@@ -148,7 +149,7 @@ Prioritized `treefmt-nix` (`flake/formatting.nix`, `on-unmatched = "warn"`) runs
 |  [03]   | Local casks     | `brew style darwin/Casks/*.rb` | RuboCop style check on tap `local/casks` (runs in CI with `background: true`)                                                                                                                                                                                                   |
 |  [04]   | Refactor oracle | `nix run .#drvs`               | Emits JSON of host toplevel and all 31 local package `drvPath`s                                                                                                                                                                                                                 |
 |  [05]   | Package audit   | `nix run .#hammer`             | Runs `nixpkgs-hammering` across all `pkgs.local` derivations, failing on real local findings                                                                                                                                                                                    |
-|  [06]   | Update pins     | `nix run .#update-pins`        | Wave-parallel `nix-update`, `jactionlint update --apply` (replacing `pinact`), and `nvfetcher 0.8.1` (`--dry-run`, `--filter`, `--flake`, `--actions`, `--verify`)                                                                                                              |
+|  [06]   | Update pins     | `nix run .#update-pins`        | Wave-parallel `nix-update`, `jactionlint update --apply` (replacing `pinact`), `nvfetcher 0.8.1`, and `darwin/Casks/` livecheck (`--dry-run`, `--filter`, `--flake`, `--actions`, `--casks`, `--verify`)                                                                        |
 |  [07]   | Update inputs   | `nix flake update`             | Updates `flake.lock` inputs (`nixpkgs`, `nix-darwin`, `home-manager`, `flake-parts`, etc.)                                                                                                                                                                                      |
 |  [08]   | Deploy machine  | `redeploy switch --upgrade`    | Rebuilds and activates configuration, then upgrades Brewfile casks                                                                                                                                                                                                              |
 
