@@ -4,8 +4,9 @@ use std::{
 };
 
 use zellij_tile::prelude::{
-    ClientId, Event, EventContext, EventType, InputMode, Mouse, PaneId, PermissionStatus,
-    PermissionType, PipeMessage, RenderResponse, Slot, SlotId, SlotKind, TabInfo, actions::Action,
+    ClientId, Event, EventContext, EventType, InputMode, Mouse, PaneId, PaneManifest,
+    PermissionStatus, PermissionType, PipeMessage, RenderResponse, Slot, SlotId, SlotKind, TabInfo,
+    actions::Action,
 };
 
 use crate::{
@@ -198,12 +199,15 @@ impl Bar {
             Event::Timer(_) => self.timer(now),
             Event::ModeUpdate(info) => {
                 let mut render = RenderResponse::Nothing;
+                let session = info.session_name.as_deref().unwrap_or("");
                 for client_id in targets {
                     let client = self.clients.entry(client_id).or_default();
-                    let session = info.session_name.clone().unwrap_or_default();
                     if client.mode != info.mode || client.session != session {
                         client.mode = info.mode;
-                        client.session = session;
+                        if client.session != session {
+                            client.session.clear();
+                            client.session.push_str(session);
+                        }
                         render = render.merge(RenderResponse::Client(client_id));
                     }
                 }
@@ -316,7 +320,7 @@ impl Bar {
         }
     }
 
-    fn panes(&mut self, manifest: &zellij_tile::prelude::PaneManifest) -> Outcome {
+    fn panes(&mut self, manifest: &PaneManifest) -> Outcome {
         let next = Census::from(manifest);
         let diff = self.census.diff(&next);
         let synced = matches!(self.highlights, HighlightState::Synced(_));

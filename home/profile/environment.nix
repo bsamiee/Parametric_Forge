@@ -83,9 +83,9 @@ let
     name = "workstation-maintenance";
     runtimeInputs = [
       pkgs.git
-      pkgs.local.jdupes
+      pkgs.jdupes
       pkgs.local.mise
-      pkgs.local.uv
+      pkgs.uv
       pkgs.pnpm
     ];
     text = ''

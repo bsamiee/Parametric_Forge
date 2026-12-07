@@ -2,13 +2,12 @@
   fetchFromGitHub,
   mkPackageOverride,
   opencolorio,
-  openexr,
   pkgs,
 }:
 mkPackageOverride
   (pkgs.openimageio.override {
     enablePython = false;
-    inherit openexr opencolorio;
+    inherit opencolorio;
   })
   (
     finalAttrs: _old: {

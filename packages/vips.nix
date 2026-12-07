@@ -1,10 +1,9 @@
 {
   fetchFromGitHub,
   mkPackageOverride,
-  openexr,
   pkgs,
 }:
-mkPackageOverride (pkgs.vips.override { inherit openexr; }) (
+mkPackageOverride pkgs.vips (
   finalAttrs: _old: {
     version = "8.19.0";
     src = fetchFromGitHub {

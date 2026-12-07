@@ -1,64 +1,83 @@
 {
   aws-lc,
   fetchFromGitHub,
-  fetchpatch,
+  fetchpatch2,
+  lib,
   mkPackageOverride,
   pkgs,
+  stdenv,
 }:
 let
   upstreamPatches = [
     {
       rev = "2d26ee5c630eec3f958493da466c2122d8f75584";
-      hash = "sha256-S+H0wEirFrTLRUkqH2kDVzzLXm0pEmRhQNatU8Ra1X4=";
+      hash = "sha256-J+etRhM2DCAc9vbaH/WjIDLi70Ubs40Yw1/nv4f4B0E=";
     }
     {
       rev = "c340372545d0533fee95b49e181ba75cec086565";
-      hash = "sha256-aywZmbGjd+gm62h6GAuX8tngZiB52b3pNEq0jcFfGNo=";
+      hash = "sha256-UL6qm7CO/N5wqE9feK24tr8LVsp4nzdNwp+fAQGemZY=";
     }
     {
       rev = "bc4a09876518590663317c0d76bf0eb92440bd9a";
-      hash = "sha256-3ipG5LTUss0MgGiltlaJJyX3jQWt9FHLRqeYpqrRWh8=";
+      hash = "sha256-PEi77YB3w3Ij/CRAtemliGCQSBf4V79m792vyfzk4QU=";
     }
     {
       rev = "b161064bb7f824c31ce5c6480b297b8b800c326c";
-      hash = "sha256-wlSW7XAEXvp4EVWYlrp2GpZyWJkoXSWDjuCiTf4YXFE=";
+      hash = "sha256-JoeQvHNncGNJlL0AAC4gavakpQ2xB7lagg2JvwA1yPc=";
+    }
+    {
+      rev = "2b5d697e8bd6976711b2e79767b8fcc99c70f89d";
+      hash = "sha256-iB3g2wmindz9pbfoOyhiziABLe6WLLqq63n/GozfhR0=";
+    }
+    {
+      rev = "fd815c493dfb8bc480aa49fddbca99618bfe9d54";
+      hash = "sha256-WdqpEtSQwPe54Q+GKWkWbkSBCAhaqWb4IUlkK4EGAyQ=";
     }
   ];
 in
-mkPackageOverride pkgs.zellij-unwrapped (
-  finalAttrs: old: {
-    version = "0.46.1";
-    src = fetchFromGitHub {
-      owner = "zellij-org";
-      repo = "zellij";
-      tag = "v${finalAttrs.version}";
-      hash = "sha256-sLH3ox4DY6JkrQAaI8IxnA7or1458gF4nEKBuPuQPI8=";
-    };
-    cargoHash = "sha256-qkXg4Vt+x3r1zka5htPtlO28B6bh+oiKGsinCdBASFA=";
-    buildInputs = old.buildInputs ++ [ aws-lc ];
-    cargoBuildNoDefaultFeatures = true;
-    cargoBuildFeatures = [
-      "plugins_from_target"
-      "isahc/static-curl"
-    ];
-    dontCargoUseSystemLibs = true;
-    env = old.env // {
-      AWS_LC_SYS_USE_SYSTEM = 1;
-      NIX_LDFLAGS = "-dead_strip_dylibs";
-    };
-    patches =
-      map (
-        patch:
-        fetchpatch {
-          url = "https://github.com/zellij-org/zellij/commit/${patch.rev}.patch";
-          excludes = [ "CHANGELOG.md" ];
-          inherit (patch) hash;
+mkPackageOverride
+  (pkgs.zellij-unwrapped.override {
+    withTerminal = false;
+    withWebServer = false;
+  })
+  (
+    finalAttrs: old:
+    {
+      version = "0.46.1";
+      src = fetchFromGitHub {
+        owner = "zellij-org";
+        repo = "zellij";
+        tag = "v${finalAttrs.version}";
+        hash = "sha256-sLH3ox4DY6JkrQAaI8IxnA7or1458gF4nEKBuPuQPI8=";
+      };
+      cargoHash = "sha256-qkXg4Vt+x3r1zka5htPtlO28B6bh+oiKGsinCdBASFA=";
+      buildInputs = old.buildInputs ++ [ aws-lc ];
+      cargoBuildFeatures =
+        old.cargoBuildFeatures ++ lib.optional stdenv.hostPlatform.isDarwin "isahc/static-curl";
+      env =
+        old.env
+        // {
+          AWS_LC_SYS_USE_SYSTEM = 1;
         }
-      ) upstreamPatches
-      ++ [
-        ./synchronized-update-idle-cap.patch
-        ./cli-config-on-demand.patch
-        ./layout-metadata-contents-on-disk.patch
-      ];
-  }
-)
+        // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
+          NIX_LDFLAGS = "-dead_strip_dylibs";
+        };
+      patches =
+        map (
+          patch:
+          fetchpatch2 {
+            url = "https://github.com/zellij-org/zellij/commit/${patch.rev}.patch";
+            excludes = [ "CHANGELOG.md" ];
+            inherit (patch) hash;
+          }
+        ) upstreamPatches
+        ++ [
+          ./synchronized-update-idle-cap.patch
+          ./cli-config-on-demand.patch
+          ./layout-metadata-contents-on-disk.patch
+        ];
+    }
+    // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
+      dontCargoUseSystemLibs = true;
+    }
+  )

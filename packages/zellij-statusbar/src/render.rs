@@ -144,7 +144,12 @@ pub fn readout(
         Hit::Tab(position) => {
             line.push_fmt(bold(p.fg.fg()), format_args!("tab {}", position + 1));
             if let Some(tab) = client.tabs.get(position).filter(|tab| {
-                !tab.name.is_empty() && tab.name != format!("Tab #{}", tab.tab_id + 1)
+                !tab.name.is_empty()
+                    && tab
+                        .name
+                        .strip_prefix("Tab #")
+                        .and_then(|rest| rest.parse::<usize>().ok())
+                        != Some(tab.tab_id + 1)
             }) {
                 line.push_fmt(
                     p.subtle.fg(),
@@ -189,23 +194,40 @@ pub fn top(
     cols: usize,
 ) -> Line {
     let anchor = (cols / 2).saturating_sub(NOTICE_LEAD);
+    let mut tabs_full: Option<Line> = None;
+    let mut tabs_fold: Option<Line> = None;
+    let mut notice_full: Option<Line> = None;
+    let mut notice_short: Option<Line> = None;
+    let mut counts_full: Option<Line> = None;
+    let mut counts_short: Option<Line> = None;
     TOP_FITS
         .into_iter()
         .find_map(|fit| {
-            compose(
-                &render_tabs(data, client, fit.fold_tabs),
-                &render_notice(data, census, asks, client.hover, fit.notice_word),
-                &render_counts(data, census, client, fit.short_session),
-                cols,
-                anchor,
-            )
+            let tabs = if fit.fold_tabs {
+                tabs_fold.get_or_insert_with(|| render_tabs(data, client, true))
+            } else {
+                tabs_full.get_or_insert_with(|| render_tabs(data, client, false))
+            };
+            let notice = if fit.notice_word {
+                notice_full
+                    .get_or_insert_with(|| render_notice(data, census, asks, client.hover, true))
+            } else {
+                notice_short
+                    .get_or_insert_with(|| render_notice(data, census, asks, client.hover, false))
+            };
+            let counts = if fit.short_session {
+                counts_short.get_or_insert_with(|| render_counts(data, census, client, true))
+            } else {
+                counts_full.get_or_insert_with(|| render_counts(data, census, client, false))
+            };
+            compose(tabs, notice, counts, cols, anchor)
         })
         .unwrap_or_else(|| {
-            let mut line = render_tabs(data, client, true);
-            line.gap(1)
-                .append(&render_notice(data, census, asks, client.hover, false))
-                .gap(1)
-                .append(&render_counts(data, census, client, true));
+            let mut line = tabs_fold.unwrap_or_else(|| render_tabs(data, client, true));
+            let notice = notice_short
+                .unwrap_or_else(|| render_notice(data, census, asks, client.hover, false));
+            let counts = counts_short.unwrap_or_else(|| render_counts(data, census, client, true));
+            line.gap(1).append(&notice).gap(1).append(&counts);
             line
         })
         .clip(cols)
@@ -222,10 +244,17 @@ pub fn bottom(
     let p = data.palette;
     let current = data.ribbons.get(client.mode);
     let inner = cols.saturating_sub(2);
+    let empty = Line::default();
+    let mut left_labeled: Option<Line> = None;
+    let mut left_bare: Option<Line> = None;
     let band = BOTTOM_FITS
         .into_iter()
         .find_map(|fit| {
-            let left = render_bottom_left(data, client.mode, fit.labels);
+            let left = if fit.labels {
+                left_labeled.get_or_insert_with(|| render_bottom_left(data, client.mode, true))
+            } else {
+                left_bare.get_or_insert_with(|| render_bottom_left(data, client.mode, false))
+            };
             let right = render_bottom_right(
                 data,
                 census,
@@ -236,13 +265,16 @@ pub fn bottom(
                 fit.legend,
                 fit.next_word,
             );
-            compose(&left, &Line::default(), &right, inner, 0)
+            compose(left, &empty, &right, inner, 0)
         })
         .or_else(|| {
-            let left = render_bottom_left(data, client.mode, false);
-            compose(&left, &Line::default(), &Line::default(), inner, 0)
+            let left =
+                left_bare.get_or_insert_with(|| render_bottom_left(data, client.mode, false));
+            compose(left, &empty, &empty, inner, 0)
         })
-        .unwrap_or_else(|| render_bottom_left(data, client.mode, false))
+        .unwrap_or_else(|| {
+            left_bare.unwrap_or_else(|| render_bottom_left(data, client.mode, false))
+        })
         .clip(inner)
         .ground(p.surface);
     let mut line = Line::default();

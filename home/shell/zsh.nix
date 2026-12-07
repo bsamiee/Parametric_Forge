@@ -10,7 +10,6 @@ let
   inherit (config.local) secrets theme;
   inherit (theme) roles palette;
   fg = c: "fg=${c.hex}";
-  sgr = c: "\\e[38;2;${toString c.r};${toString c.g};${toString c.b}m";
 
   dotDir = lib.removePrefix "${config.home.homeDirectory}/" config.programs.zsh.dotDir;
   zshBin = lib.getExe config.programs.zsh.package;
@@ -35,7 +34,6 @@ let
     autosuggestions = 700;
     zoxide = 851;
     fzf = 910;
-    youShouldUse = 960;
     atuin = 1005;
     autosuggestSync = 1010;
     carapace = 1020;
@@ -117,7 +115,6 @@ in
       KEYTIMEOUT = 10;
       ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE = 20;
       ZSH_AUTOSUGGEST_MANUAL_REBIND = 1;
-      YSU_MESSAGE_FORMAT = "${sgr roles.state.warning}Found existing %alias_type for ${sgr roles.accent.primary}\"%command\"${sgr roles.state.warning}. You should use: ${sgr roles.accent.primary}\"%alias\"\\e[0m";
     };
 
     # --- [FUNCTIONS]
@@ -222,13 +219,6 @@ in
       (lib.mkOrder zshOrder.autosuggestions ''
         source ${zshCompiled pkgs.zsh-autosuggestions}/share/zsh-autosuggestions/zsh-autosuggestions.zsh
         ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="${fg roles.text.muted}"
-      '')
-
-      (lib.mkOrder zshOrder.youShouldUse ''
-        source ${zshCompiled pkgs.local.zsh-you-should-use}/share/zsh/plugins/you-should-use/you-should-use.plugin.zsh
-        add-zsh-hook -d preexec _check_global_aliases
-        add-zsh-hook -d preexec _check_git_aliases
-        add-zsh-hook -d precmd _flush_ysu_buffer
       '')
 
       (lib.mkOrder zshOrder.autosuggestSync ''

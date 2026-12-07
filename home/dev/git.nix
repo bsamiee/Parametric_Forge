@@ -24,7 +24,7 @@ let
     runtimeInputs = [
       pkgs.coreutils
       pkgs.unzip
-      pkgs.local.yq-go
+      pkgs.yq-go
     ];
     text = ''
       list=''${ unzip -Z1 "$1" | LC_ALL=C sort; }
@@ -43,7 +43,7 @@ let
     };
     exif = {
       glob = "*.psd";
-      command = lib.getExe pkgs.local.exiftool;
+      command = lib.getExe pkgs.exiftool;
     };
     idml = {
       glob = "*.idml";

@@ -110,11 +110,6 @@ impl Census {
         &self.terminals
     }
 
-    #[must_use]
-    pub fn focused(&self) -> &[TerminalPaneId] {
-        &self.focused
-    }
-
     pub fn of(&self, count: Count) -> impl Iterator<Item = &Row> {
         self.rows
             .iter()

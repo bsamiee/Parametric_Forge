@@ -40,11 +40,12 @@ pkgsCross.wasm32-wasip1.callPackage (
       STATUSBAR_DATA = "${data}";
     };
   in
-  rustPlatform.buildRustPackage {
+  rustPlatform.buildRustPackage (finalAttrs: {
     pname = manifest.package.name;
     inherit (manifest.package) version;
     src = buildSrc;
     cargoLock.lockFile = ./Cargo.lock;
+    strictDeps = true;
     nativeBuildInputs = [
       binaryen
       lld
@@ -57,11 +58,12 @@ pkgsCross.wasm32-wasip1.callPackage (
       wasm-opt -Oz "$out/bin/statusbar.wasm" -o "$out/bin/statusbar.wasm.opt"
       mv "$out/bin/statusbar.wasm.opt" "$out/bin/statusbar.wasm"
     '';
-    passthru.tests.check = rustPlatform.buildRustPackage {
-      pname = "${manifest.package.name}-check";
-      inherit (manifest.package) version;
+    passthru.tests.check = rustPlatform.buildRustPackage (_checkAttrs: {
+      pname = "${finalAttrs.pname}-check";
+      inherit (finalAttrs) version;
       src = checkSrc;
       cargoLock.lockFile = ./Cargo.lock;
+      strictDeps = true;
       nativeBuildInputs = [
         clippy
         lld
@@ -84,11 +86,11 @@ pkgsCross.wasm32-wasip1.callPackage (
         touch "$out"
         runHook postInstall
       '';
-    };
+    });
     meta = {
       description = "Zellij status bars: tabs, needs-you notice, agent and command counts, session, and mode hints";
       license = lib.licenses.mit;
       platforms = lib.platforms.wasi;
     };
-  }
+  })
 ) { }
