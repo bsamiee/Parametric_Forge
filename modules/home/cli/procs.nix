@@ -6,6 +6,7 @@
       separator = col "Separator" { style = "White|BrightBlack"; };
     in
     {
+      # --- [PACKAGES] -------------------------------------------------------------------
       home.packages = [ pkgs.procs ];
 
       # --- [CONFIG] ---------------------------------------------------------------------

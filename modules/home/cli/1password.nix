@@ -299,6 +299,7 @@ in
       };
     in
     {
+      # --- [SECRETS] --------------------------------------------------------------------
       options.local.secrets = lib.mkOption {
         type = lib.types.raw;
         readOnly = true;
@@ -311,6 +312,7 @@ in
 
       config = {
         home = {
+          # --- [PACKAGES] ---------------------------------------------------------------
           packages = [
             pkgs._1password-cli
             secretsRefresh

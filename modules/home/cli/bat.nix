@@ -10,6 +10,7 @@
       inherit (config.local) theme;
     in
     {
+      # --- [PACKAGES] -------------------------------------------------------------------
       home.packages = [ pkgs.bat ];
 
       xdg = {
