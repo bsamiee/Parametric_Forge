@@ -19,6 +19,10 @@ in
         [[ ! -d ''${ai%/*} || -f $ai ]] || printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<Features>' '<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>' '<Feature name="UXPPluginRuntimeGroupFor3P" enabled="1" configurableInRelease="1"/>' '</Features>' >"$ai"
         ae=${lib.escapeShellArg "/Library/Application Support/Adobe/${baseNameOf aeDir}/developer-mode"}
         [[ ! -d ${lib.escapeShellArg aeDir} || -f $ae ]] || { /bin/mkdir -p "''${ae%/*}" && : >"$ae"; }
+      ''
+      + lib.optionalString (config.homebrew.masApps ? Xcode) ''
+        xcode=/Applications/Xcode.app/Contents/Developer
+        [[ ! -d $xcode || ''${ /usr/bin/xcode-select --print-path 2>/dev/null; } == "$xcode" ]] || /usr/bin/xcode-select --switch "$xcode"
       '';
 
       # --- [UNIFIED_LOG_PRIVATE_DATA] ---------------------------------------------------
