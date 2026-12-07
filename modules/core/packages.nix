@@ -380,6 +380,70 @@ in
         }
       );
       drvsApp = pkgs.writeShellScriptBin "flake-drvs" "exec ${pkgs.coreutils}/bin/cat ${drvsJson}";
+      evalTargetsJson = builtins.toFile "bench-eval-targets.json" (
+        builtins.toJSON (
+          lib.mapAttrs' (
+            name: _: lib.nameValuePair "darwin.${name}" ".#darwinConfigurations.${name}.system.drvPath"
+          ) (self.darwinConfigurations or { })
+          // lib.mapAttrs' (
+            name: _:
+            lib.nameValuePair "nixos.${name}" ".#nixosConfigurations.${name}.config.system.build.toplevel.drvPath"
+          ) (self.nixosConfigurations or { })
+        )
+      );
+      matchingHosts =
+        config.local.hosts
+        |> lib.filterAttrs (_: h: h.kind != "external-linux" && h.system == system && h.user != null)
+        |> builtins.attrNames;
+      candidateShellBundle =
+        if matchingHosts == [ ] then
+          null
+        else
+          let
+            hostName = builtins.head matchingHosts;
+            h = config.local.hosts.${hostName};
+            sysCfg =
+              if h.kind == "darwin" then
+                self.darwinConfigurations.${hostName}.config
+              else
+                self.nixosConfigurations.${hostName}.config;
+            hmFiles = sysCfg.home-manager.users.${h.user}.home.file;
+            entries =
+              hmFiles
+              |> lib.filterAttrs (
+                k: v: (v.enable or true) && (lib.hasPrefix ".config/zsh/" k || lib.hasSuffix "/starship.toml" k)
+              )
+              |> lib.mapAttrsToList (
+                k: v: {
+                  name = if lib.hasPrefix ".config/zsh/" k then lib.removePrefix ".config/" k else "starship.toml";
+                  path = v.source;
+                }
+              );
+          in
+          pkgs.linkFarm "forge-bench-shell-${hostName}" entries;
+      shellDrvRef =
+        if candidateShellBundle != null then ".#legacyPackages.${system}.bench-shell-bundle" else "";
+      benchApp = pkgs.writeShellApplication {
+        name = "forge-bench";
+        meta.description = "Run canonical shell, Nix eval, and repo complexity benchmarks with JSON/ledger support";
+        runtimeInputs = [
+          pkgs.git
+          pkgs.hyperfine
+          pkgs.python315
+          pkgs.starship
+          pkgs.tokei
+          pkgs.zsh
+        ];
+        text = ''
+          ${findRoot}
+          exec python3 ${./_bench.py} \
+            --root "$root" \
+            --org-slug ${lib.escapeShellArg org.slug} \
+            --targets-json ${evalTargetsJson} \
+            --shell-drv ${lib.escapeShellArg shellDrvRef} \
+            "$@"
+        '';
+      };
       mkApp =
         pkg:
         {
@@ -393,6 +457,9 @@ in
       legacyPackages = {
         inherit (pkgs) dix;
         update-pins = updatePins;
+      }
+      // lib.optionalAttrs (candidateShellBundle != null) {
+        bench-shell-bundle = candidateShellBundle;
       };
       devShells.default = pkgs.mkShellNoCC {
         DOPPLER_PROJECT = org.slug;
@@ -416,6 +483,7 @@ in
         ];
       };
       apps = {
+        bench = mkApp benchApp;
         drvs = mkApp drvsApp // {
           meta.description = "Emit JSON map of darwin, nixos, and local package drvPaths for refactor invariance checks";
         };
