@@ -15,7 +15,7 @@ let
     in
     lib.fileset.toList fs |> map (p: "${src}/${relPath p}");
   nixSources = toSrc (lib.fileset.fileFilter (f: f.hasExt "nix") ../.);
-  workflowSources = toSrc ../.github;
+  workflowSources = toSrc (lib.fileset.fileFilter (f: f.hasExt "yml" || f.hasExt "yaml") ../.github);
   luaFiles = filesOf "lua" ../home [ ];
   tomlFiles = filesOf "toml" ../. [ (lib.fileset.maybeMissing ../packages/zellij-statusbar/src) ];
 

@@ -15,7 +15,7 @@ on:
                 type: boolean
                 default: true
             dry-run:
-                description: Uploads pin changes as an artifact, pushing no branch and opening no pull request
+                description: Uploads pin changes as an artifact in place of pushing update/pins and opening its pull request
                 type: boolean
                 default: true
 

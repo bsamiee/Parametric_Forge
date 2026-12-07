@@ -21,3 +21,10 @@ def iec:
         | ($n * 10 / pow(1024; $e) | round) as $t
         | "\($t / 10 | floor).\($t % 10) \(["B", "KiB", "MiB", "GiB"][$e])"
     end;
+def duration:
+    def pad: if . < 10 then "0\(.)" end;
+    round
+    | if . < 60 then "\(.)s"
+      elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad)s"
+      elif . < 86400 then "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad)m"
+      else "\(. / 86400 | floor)d \(. % 86400 / 3600 | floor | pad)h" end;

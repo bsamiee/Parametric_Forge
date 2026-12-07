@@ -18,13 +18,13 @@ on:
     workflow_dispatch:
         inputs:
             package:
-                description: packages.aarch64-darwin attribute built alone with flake checks skipped, empty for every uncached package
+                description: packages.aarch64-darwin attribute to build alone in place of flake checks and every uncached package
                 type: string
 
 # Pull request runs cancel older runs of their pull request, reruns and pushes take a group of their own
 concurrency:
     group: >-
-        ${{ format('build-cache-{0}', case(github.event_name == 'pull_request' && github.run_attempt == 1, github.event.pull_request.number, github.event_name == 'pull_request', github.sha, github.run_id)) }}
+        ${{ format('build-cache-{0}', case(github.event_name != 'pull_request', github.run_id, github.run_attempt == 1, github.event.pull_request.number, github.sha)) }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -92,17 +92,9 @@ jobs:
                   out="$(nix eval --json .#packages.aarch64-darwin --apply 'builtins.mapAttrs (_: p: map (o: (builtins.getAttr o p).outPath) p.meta.outputsToInstall)')"
                   token="$(curl -fsS --retry 3 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$NIKS3_URL" | jq -er .value)"
                   hits="$(jq -c '{keys: [.[][] | .[11:43] + ".narinfo"]}' <<<"$out" | curl -fsS --retry 3 --json @- --oauth2-bearer "$token" "$NIKS3_URL/api/closures/exists")"
-                  plan="$(jq -c --argjson out "$out" --argjson hits "$hits" --arg package "$PACKAGE" '
-                    if $package != "" and all(.[].packages[]; . != $package) then "::error title=Unknown package::\($package) is in no chain of .github/chains.json\n" | halt_error(1) end
-                    | ($hits.exists | INDEX(.)) as $cached
-                    | ($out | map_values(select(any(.[]; $cached[.[11:43] + ".narinfo"] == null)))) as $todo
-                    | {cached: (($out | length) - ($todo | length)), total: ($out | length), rows: map(
-                        .packages |= ([.[] | select(($package == "" or . == $package) and $todo[.] != null) | {key: ., value: $todo[.]}] | from_entries)
-                        | select(.packages != {}))}
-                  ' .github/chains.json)"
+                  plan="$(jq -L .github -c --argjson out "$out" --argjson hits "$hits" --arg package "$PACKAGE" 'include "cache"; plan($out; $hits; $package)' .github/chains.json)"
                   jq -r '"matrix=\(.rows | tojson)"' <<<"$plan" >>"$GITHUB_OUTPUT"
-                  jq -L .github -r 'include "table"; "### [CACHE_PLAN]\n\nniks3 held \(.cached) of \(.total) packages and renewed their retention, " + if .rows == [] then "and no chain job runs." else
-                    "and chain jobs build the rest:\n\n\([.rows[] | .name as $chain | .packages | keys_unsorted[] | {chain: "`\($chain)`", package: "`\(.)`"}] | table({}))" end' <<<"$plan" | tee -a "$GITHUB_STEP_SUMMARY"
+                  jq -L .github -r 'include "cache"; plan_summary' <<<"$plan" | tee -a "$GITHUB_STEP_SUMMARY"
 
     # --- [CHECKS]
 
@@ -156,7 +148,7 @@ jobs:
             - name: Push check outputs to niks3
               if: ${{ steps.niks3.outcome == 'success' }}
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
-              env:
+              env: &niks3-push
                   AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
                   NIKS3: ${{ steps.niks3.outputs.binary-dir }}/niks3
               run: |
@@ -199,20 +191,12 @@ jobs:
             - name: Push built closures to niks3
               if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
-              env:
-                  AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
-                  NIKS3: ${{ steps.niks3.outputs.binary-dir }}/niks3
+              env: *niks3-push
               run: |
                   info="$(jq -r '.[][]' <<<"$PACKAGES" | nix path-info --stdin --offline --json --json-format 2 --closure-size)"
-                  read -r -a built <<<"$(jq -r '[.info | to_entries[] | select(.value) | "/nix/store/\(.key)"] | join(" ")' <<<"$info")"
-                  ((${#built[@]} == 0)) || "$NIKS3" push --server-url "$NIKS3_URL" --auth-token-script "$AUTH_TOKEN_SCRIPT" --retry-timeout 2m "${built[@]}"
-                  jq -L .github -r --argjson packages "$PACKAGES" --argjson free "$(df -k /nix | awk 'END {print $4 * 1024}')" 'include "table";
-                    .info as $info
-                    | [$packages | to_entries[] | select(any(.value[]; $info[ltrimstr("/nix/store/")] == null)).key] as $missing
-                    | [$packages | to_entries[] | .key as $package | .value[] | ltrimstr("/nix/store/") as $base
-                       | {package: "`\($package)`", output: "`\($base[33:])`", pushed: (if $info[$base] then "Yes" else "No" end), closure_size: (if $info[$base] then $info[$base].closureSize | iec else "None" end)}] as $rows
-                    | ($missing[] | "::error title=Missing build::Nix did not build \(.)\n" | stderr | empty),
-                      "### [BUILD_PUSH]\n\n`niks3 push` uploaded the closures of \($rows | map(select(.pushed == "Yes")) | length) of \($rows | length) planned outputs, leaving `/nix` with \($free | iec) free:\n\n\($rows | table({closure_size: "-:"}))"' <<<"$info" | tee -a "$GITHUB_STEP_SUMMARY"
+                  jq -r '.info | to_entries[] | select(.value) | "/nix/store/\(.key)"' <<<"$info" \
+                    | xargs -r "$NIKS3" push --server-url "$NIKS3_URL" --auth-token-script "$AUTH_TOKEN_SCRIPT" --retry-timeout 2m
+                  jq -L .github -r --argjson packages "$PACKAGES" --argjson free "$(df -k /nix | awk 'END {print $4 * 1024}')" 'include "cache"; push_summary($packages; $free)' <<<"$info" | tee -a "$GITHUB_STEP_SUMMARY"
 
     # --- [GATE]
 

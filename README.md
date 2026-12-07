@@ -11,9 +11,10 @@ Parametric_Forge/
 ├── .config/                       # Repo mise Doppler env and nvfetcher configuration
 ├── .github/
 │   ├── workflows/                 # Flake checks, LPT chain cache builds, and weekly update-pins PRs
+│   ├── cache.jq                   # jq module planning cache misses and rendering plan and push summaries
 │   ├── chains.json                # LPT package chains read by the cache planner and invariants check
 │   ├── pins.jq                    # jq module rendering pin move tables for update-pins
-│   └── table.jq                   # jq module rendering [INDEX] step-summary tables and IEC sizes
+│   └── table.jq                   # jq module rendering [INDEX] step-summary tables, IEC sizes, and durations
 ├── .vscode/                       # Editor formatting and git+file:// nixd LSP settings
 ├── darwin/                        # System-scope nix-darwin modules
 │   ├── Casks/                     # Vendor GUI casks for Homebrew tap local/casks
@@ -51,20 +52,20 @@ System runs official upstream Nix (`pkgs.nixVersions.latest`, currently `2.36.0`
 
 Core Nix settings declared in `darwin/nix.nix`:
 
-| [INDEX] | [SETTING]                                        | [VALUE]                                                    |
-| :-----: | :----------------------------------------------- | :--------------------------------------------------------- |
-|  [01]   | `experimental-features`                          | `nix-command`, `flakes`, `pipe-operators`                  |
-|  [02]   | `sandbox`                                        | `"relaxed"` (`sandbox-fallback = false`)                   |
-|  [03]   | `max-jobs` / `cores`                             | `4` / `12`                                                 |
-|  [04]   | `min-free` / `max-free`                          | `"10G"` / `"30G"`                                          |
-|  [05]   | `max-silent-time` / `flake-registry`             | `1800` / `""`                                              |
-|  [06]   | `http3` / `http-connections`                     | `true` / `50`                                              |
-|  [07]   | `fallback` / `narinfo-cache-negative-ttl`        | `true` / `60`                                              |
-|  [08]   | `keep-going` / `keep-derivations`                | `true` / `true` (`keep-outputs` left at default `false`)   |
-|  [09]   | `show-trace` / `log-lines`                       | `true` / `100`                                             |
-|  [10]   | `use-xdg-base-directories`                       | `true`                                                     |
-|  [11]   | `trace-import-from-derivation` / large-path warn | `true` / `"64M"`                                           |
-|  [12]   | `lint-url-literals` / `lint-short-path-literals` | `"warn"` locally (`"fatal"` enforced in CI `Flake Checks`) |
+| [INDEX] | [SETTING]                                        | [VALUE]                                                  |
+| :-----: | :----------------------------------------------- | :------------------------------------------------------- |
+|  [01]   | `experimental-features`                          | `nix-command`, `flakes`, `pipe-operators`                |
+|  [02]   | `sandbox`                                        | `"relaxed"` (`sandbox-fallback = false`)                 |
+|  [03]   | `max-jobs` / `cores`                             | `4` / `12`                                               |
+|  [04]   | `min-free` / `max-free`                          | `"10G"` / `"30G"`                                        |
+|  [05]   | `max-silent-time` / `flake-registry`             | `1800` / `""`                                            |
+|  [06]   | `http3` / `http-connections`                     | `true` / `50`                                            |
+|  [07]   | `fallback` / `narinfo-cache-negative-ttl`        | `true` / `60`                                            |
+|  [08]   | `keep-going` / `keep-derivations`                | `true` / `true` (`keep-outputs` left at default `false`) |
+|  [09]   | `show-trace` / `log-lines`                       | `true` / `100`                                           |
+|  [10]   | `use-xdg-base-directories`                       | `true`                                                   |
+|  [11]   | `trace-import-from-derivation` / large-path warn | `true` / `"64M"`                                         |
+|  [12]   | `lint-url-literals` / `lint-short-path-literals` | `"warn"` locally (`"fatal"` in CI `nix.conf`)            |
 
 Boot mount, private binary cache, and scheduled maintenance:
 
@@ -73,8 +74,8 @@ Boot mount, private binary cache, and scheduled maintenance:
 - Local cache reads authenticate via `netrc-file = ~/.local/state/op/nix-netrc` (mode `0600`) and GitHub API rate limits via `!include ~/.local/state/op/nix-tokens.conf` (mode `0600`), both written out-of-store by `secrets-refresh`
 - `.github/workflows/build-cache.yml` runs on `push` to `main` and `update/*`, `pull_request`, Monday 06:00 `America/Chicago`, and dispatch of one package or every uncached package
 - `macos-26` `Run flake checks` runs `brew style darwin/Casks/*.rb` with `background: true` while installing Nix, then `nix flake check --no-build` and the 11 checks through `nix-fast-build` under strict `nix.conf` settings (`allow-import-from-derivation = false`, `abort-on-warn`, fatal `lint-*-literals`), substituting from and pushing check outputs to `niks3` on `main` and `update/*`
-- An `ubuntu-24.04-arm` `plan` job beside it evaluates each package's `outputsToInstall` paths and sends one OIDC `POST /api/closures/exists` (touching hits to renew retention); `build` runs the misses of `.github/chains.json` across up to 7 self-contained LPT chains (`nix build --keep-going`, then 1 `niks3 push` of every built path), and an `ubuntu-slim` `CI` job annotates each failed job
-- `.github/workflows/update-pins.yml` runs weekly (Monday 05:00 `America/Chicago`) on `macos-26`, updating flake inputs, action pins (`jactionlint update --apply --freeze`), package sources, `nvfetcher` pins, and local casks in separate steps, then pushes `update/pins` with the `bsamiee-pins` App token and opens or edits its PR, whose body tables each moved pin; that push pre-warms `niks3` through `build-cache.yml`'s `update/*` trigger under OIDC before merge
+- `plan` on `ubuntu-24.04-arm` evaluates each package's `outputsToInstall` paths and sends one OIDC `POST /api/closures/exists` (touching hits to renew retention); `build` runs the misses of `.github/chains.json` across up to 7 self-contained LPT chains (`nix build --keep-going`, then 1 `niks3 push` of every built path), and an `ubuntu-slim` `CI` job annotates each failed job
+- `.github/workflows/update-pins.yml` runs weekly (Monday 05:00 `America/Chicago`) on `macos-26`, updating flake inputs, action pins (`jactionlint update --apply --freeze`), package sources, `nvfetcher` pins, and local casks in separate steps, then pushes `update/pins` with the `bsamiee-pins` App token and opens or edits its PR with a table of each moved pin; that push pre-warms `niks3` through `build-cache.yml`'s `update/*` trigger under OIDC before merge
 - Root daemon `dev.bsamiee.nix-maintenance` runs daily at 03:15: executes error-isolated `angrr` (`/etc/angrr/config.toml` build-time validated via `angrr validate` for `temporary-root-policies.{result,direnv}` at `3d`/`14d`) before `nh clean all --keep 3 --keep-since 3d` (adding `--optimise` on Sundays), plus root eval-cache, temproot, and broken-gcroot pruning
 - User agent `dev.bsamiee.workstation-maintenance` runs daily at 04:30: daily sweep repacks `tarball-cache-v2` multi-pack-index, prunes `eval-cache-v6`/`fetcher-locks`/`uv`/`npm`/`pnpm` stores and `~/.cache` broken symlinks/empty orphan dirs (excluding `fontconfig`/`aube`/`huggingface`/`nix`), warms `nix-search-tv`, and runs `secrets-refresh`; weekly Sunday sweep adds `mise cache clear`, `jdupes -r --dedupe` on `conda-clang*`, `cargo +<nightly> -Zgc clean gc --max-src-age="7 days"`, `dotnet nuget locals http-cache --clear`, transient Xcode `DerivedData` (`>7d` when Xcode is closed, preserving `Rasm-*`/`CompilationCache.noindex`), `brew cleanup -s --prune=7`, and `~/Library/{Logs,Caches}` (`>14d`) pruning
 
