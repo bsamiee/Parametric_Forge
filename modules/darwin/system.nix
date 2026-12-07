@@ -130,7 +130,7 @@ in
         # --- [LOG_ROTATION]
         newsyslog = {
           enable = true;
-          files.launchd-agents =
+          files.launchd =
             let
               rotate =
                 owner: group: jobs:
@@ -139,7 +139,7 @@ in
                   (job.StandardOutPath or null)
                   (job.StandardErrorPath or null)
                 ])
-                |> lib.filter (path: path != null)
+                |> lib.remove null
                 |> lib.unique
                 |> map (logfilename: {
                   inherit logfilename owner group;
