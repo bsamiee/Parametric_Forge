@@ -82,7 +82,7 @@ in
             "client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
             "oauth2service.json" = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
           };
-      tokenNames = lib.attrNames tokenRows;
+      tokenNames = lib.attrNames tokenRows ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
       stampName = "SESSION_CACHE_STAMP";
       tokenEnv =
         tokenRows // internalRows
@@ -172,7 +172,7 @@ in
             if isDarwin then
               ''
                 op_tmp=''${ /usr/bin/getconf DARWIN_USER_TEMP_DIR; }
-                bootstrap_account() {
+                reauth_account() {
                   local tmp
                   tmp=''${| mk_tmp "$account_file"; } || return 1
                   env -i HOME="$HOME" XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} TMPDIR="$op_tmp" \
@@ -193,8 +193,8 @@ in
                 if ((!reauth)) && [[ ! -s $token_file && -r /run/secrets/op-service-account ]]; then
                   token_file=/run/secrets/op-service-account
                 fi
-                bootstrap_account() {
-                  echo "WARNING: $account_file is missing on a host without the 1Password app; provision $account_file or /run/secrets/op-service-account." >&2
+                reauth_account() {
+                  printf 'secrets-refresh: provision %s or /run/secrets/op-service-account\n' "$account_file" >&2
                   return 1
                 }
               ''
@@ -210,22 +210,7 @@ in
           }
 
           if ((reauth)); then
-            ${
-              if host.has1PasswordApp then
-                ''
-                  account_tmp=''${| mk_tmp "$account_file"; }
-                  env -i HOME="$HOME" XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} TMPDIR="$op_tmp" \
-                    ${opBin} read --force --out-file "$account_tmp" ${lib.escapeShellArg opServiceAccount.reference} >/dev/null
-                  [[ -s $account_tmp ]]
-                  chmod 600 "$account_tmp"
-                  mv -f "$account_tmp" "$account_file"
-                ''
-              else
-                ''
-                  printf 'secrets-refresh: provision %s or /run/secrets/op-service-account\n' "$account_file" >&2
-                  exit 1
-                ''
-            }
+            reauth_account || exit 1
           elif [[ ! -s $token_file ]]; then
             printf 'secrets-refresh: service account token is missing at %s\n' "$token_file" >&2
             exit 1
