@@ -30,12 +30,12 @@ in
         runtimeInputs = [
           pkgs.coreutils
           pkgs.findutils
-          pkgs.git
+          config.programs.git.package
           pkgs.jdupes
-          pkgs.local.mise
+          config.programs.mise.package
           pkgs.pnpm
           pkgs.tlrc
-          pkgs.uv
+          config.programs.uv.package
         ];
         text = ''
           shopt -s nullglob
