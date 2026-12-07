@@ -177,7 +177,7 @@ in
           "/run/current-system/sw"
         ];
         pathsToLink = [ "/opt" ];
-        shells = [ pkgs.zsh ];
+        shells = [ host.shell ];
         systemPath = lib.mkForce config.local.env.pathEntries;
         etc = {
           paths = {
