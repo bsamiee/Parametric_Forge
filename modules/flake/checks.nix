@@ -247,7 +247,7 @@ in
               n:
               pkgs ? ${n}
               && pkgs.${n} ? version
-              && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.${n}
+              && isAvail pkgs.${n}
               && lib.versionOlder pkgs.local.${n}.version pkgs.${n}.version
             ) availLocalDirNames;
           };
