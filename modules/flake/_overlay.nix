@@ -28,12 +28,9 @@ let
   # --- [BUILDERS] -----------------------------------------------------------------------
   fetch =
     row: asset:
-    if row.source.unpack or false then
-      prev.fetchzip (
-        { inherit (asset) url hash; } // lib.optionalAttrs (row ? stripRoot) { inherit (row) stripRoot; }
-      )
-    else
-      prev.fetchurl { inherit (asset) url hash; };
+    (if row.source.unpack or false then prev.fetchzip else prev.fetchurl) (
+      { inherit (asset) url hash; } // lib.optionalAttrs (row ? stripRoot) { inherit (row) stripRoot; }
+    );
 
   binsOf = row: row.bin or { ${row.mainProgram} = row.mainProgram; };
 
