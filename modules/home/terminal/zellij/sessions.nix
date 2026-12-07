@@ -84,7 +84,9 @@
         text = ''
           harness=''${1:?${usage}}
           case $harness in
-            ${lib.concatStringsSep " | " (lib.attrNames harnesses)}) ;;
+            ${lib.concatMapAttrsStringSep "\n  " (
+              h: v: "${h}) resume=${lib.escapeShellArg v.resume} ;;"
+            ) harnesses}
             *) printf '%s\n' ${lib.escapeShellArg usage} >&2; exit 2 ;;
           esac
           [[ $harness == agy ]] && printf '{}\n'
@@ -106,10 +108,7 @@
               }) exit 0 ;;
             esac
           done
-          declare -A resumes=(${
-            lib.concatMapAttrsStringSep " " (h: v: "[${h}]=${lib.escapeShellArg v.resume}") harnesses
-          })
-          resume=''${resumes[$harness]//"{id}"/"$id"}
+          resume=''${resume//"{id}"/"$id"}
           declare_pane() {
             case $event in
               SessionEnd)

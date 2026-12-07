@@ -7,14 +7,14 @@
       pH = chords.layers.hyper.zellij;
 
       # --- [ROWS] -----------------------------------------------------------------------
-      bind = keys: actions: { inherit keys actions; };
+      row = keys: actions: { inherit keys actions; };
       back =
         keys: action:
-        bind keys [
+        row keys [
           action
           normal
         ];
-      exit = key: bind [ "${pH} ${key}" ] [ normal ];
+      exit = key: row [ "${pH} ${key}" ] [ normal ];
       hint = l: r: r // { hint.l = l; };
       hintAs =
         k: l: r:
@@ -34,7 +34,7 @@
             lib.mapAttrsToList
               (
                 k: dir:
-                bind (
+                row (
                   if upper then
                     [ (lib.toUpper k) ]
                   else
@@ -68,10 +68,10 @@
         note = "type name";
         done = false;
         rows = [
-          (bind [ "Ctrl c" ] [ normal ])
+          (row [ "Ctrl c" ] [ normal ])
           (hintAs "⏎" "done" { })
           (hintAs "esc" "undo" (
-            bind
+            row
               [ "Esc" ]
               [
                 { "UndoRename${mode}" = { }; }
@@ -81,15 +81,15 @@
         ];
       };
       navRows = [
-        (bind [ "j" "Down" ] [ { ScrollDown = { }; } ])
-        (bind [ "k" "Up" ] [ { ScrollUp = { }; } ])
-        (bind [ "l" "Right" ] [ { PageScrollDown = { }; } ])
-        (bind [ "h" "Left" ] [ { PageScrollUp = { }; } ])
-        (bind [ "d" ] [ { HalfPageScrollDown = { }; } ])
-        (bind [ "u" ] [ { HalfPageScrollUp = { }; } ])
-        (hintAs "[ ]" "prompt" (bind [ "[" ] [ { ScrollToPreviousPrompt = { }; } ]))
-        (bind [ "]" ] [ { ScrollToNextPrompt = { }; } ])
-        (hint "select" (bind [ "m" ] [ { SelectCommandAtScrollPosition = { }; } ]))
+        (row [ "j" "Down" ] [ { ScrollDown = { }; } ])
+        (row [ "k" "Up" ] [ { ScrollUp = { }; } ])
+        (row [ "l" "Right" ] [ { PageScrollDown = { }; } ])
+        (row [ "h" "Left" ] [ { PageScrollUp = { }; } ])
+        (row [ "d" ] [ { HalfPageScrollDown = { }; } ])
+        (row [ "u" ] [ { HalfPageScrollUp = { }; } ])
+        (hintAs "[ ]" "prompt" (row [ "[" ] [ { ScrollToPreviousPrompt = { }; } ]))
+        (row [ "]" ] [ { ScrollToNextPrompt = { }; } ])
+        (hint "select" (row [ "m" ] [ { SelectCommandAtScrollPosition = { }; } ]))
       ];
 
       # --- [MODE_TABLE] -----------------------------------------------------------------
@@ -103,14 +103,14 @@
           chip = "TAB";
           rows = [
             (exit modes.tab)
-            (hintAs "[ ]" "switch" (bind [ "[" "Left" ] [ { GoToPreviousTab = { }; } ]))
-            (bind [ "]" "Right" ] [ { GoToNextTab = { }; } ])
-            (hintAs "; '" "move" (bind [ ";" ] [ { MoveTab = "Left"; } ]))
-            (bind [ "'" ] [ { MoveTab = "Right"; } ])
-            (hint "new" (bind [ "n" ] [ { NewTab = { }; } ]))
-            (hint "close" (bind [ "x" ] [ { CloseTab = { }; } ]))
+            (hintAs "[ ]" "switch" (row [ "[" "Left" ] [ { GoToPreviousTab = { }; } ]))
+            (row [ "]" "Right" ] [ { GoToNextTab = { }; } ])
+            (hintAs "; '" "move" (row [ ";" ] [ { MoveTab = "Left"; } ]))
+            (row [ "'" ] [ { MoveTab = "Right"; } ])
+            (hint "new" (row [ "n" ] [ { NewTab = { }; } ]))
+            (hint "close" (row [ "x" ] [ { CloseTab = { }; } ]))
             (hint "rename" (
-              bind
+              row
                 [ "r" ]
                 [
                   { SwitchToMode = "RenameTab"; }
@@ -118,9 +118,9 @@
                 ]
             ))
           ]
-          ++ hintFirst "1-9" "jump" (map (i: bind [ (toString i) ] [ { GoToTab = i; } ]) (lib.range 1 9))
+          ++ hintFirst "1-9" "jump" (map (i: row [ (toString i) ] [ { GoToTab = i; } ]) (lib.range 1 9))
           ++ [
-            (hintAs "⇥" "toggle" (bind [ "Tab" ] [ { ToggleTab = { }; } ]))
+            (hintAs "⇥" "toggle" (row [ "Tab" ] [ { ToggleTab = { }; } ]))
             (hint "mute" (back [ "u" ] { MuteTab = { }; }))
           ];
         };
@@ -141,7 +141,7 @@
             (hint "new float" (back [ "a" ] { NewFloatingPane = { }; }))
             (hint "float all" (back [ "w" ] { ToggleFloatingPanes = { }; }))
             (hint "rename" (
-              bind
+              row
                 [ "c" ]
                 [
                   { SwitchToMode = "RenamePane"; }
@@ -153,11 +153,11 @@
             (hint "watch" (back [ "v" ] { WatchPane = { }; }))
             (hint "mute" (back [ "u" ] { MutePane = { }; }))
             (back [ "g" ] { IgnorePaneOutput = { }; })
-            (bind [ "b" ] [ { BreakPane = { }; } ])
-            (bind [ "]" ] [ { BreakPaneRight = { }; } ])
-            (bind [ "[" ] [ { BreakPaneLeft = { }; } ])
-            (bind [ "p" ] [ { SwitchFocus = { }; } ])
-            (bind [ ";" ] [ { FocusLastPane = { }; } ])
+            (row [ "b" ] [ { BreakPane = { }; } ])
+            (row [ "]" ] [ { BreakPaneRight = { }; } ])
+            (row [ "[" ] [ { BreakPaneLeft = { }; } ])
+            (row [ "p" ] [ { SwitchFocus = { }; } ])
+            (row [ ";" ] [ { FocusLastPane = { }; } ])
             (back [ "Shift f" ] { ToggleFocusNoUiFullscreen = { }; })
             (back [ "Shift z" ] { ToggleBars = { }; })
           ];
@@ -169,8 +169,8 @@
           ]
           ++ dirRows { } "MovePane" "move"
           ++ [
-            (hint "next" (bind [ "m" "Tab" ] [ { MovePane = { }; } ]))
-            (hint "prev" (bind [ "p" ] [ { MovePaneBackwards = { }; } ]))
+            (hint "next" (row [ "m" "Tab" ] [ { MovePane = { }; } ]))
+            (hint "prev" (row [ "p" ] [ { MovePaneBackwards = { }; } ]))
           ];
         };
         resize = {
@@ -184,8 +184,8 @@
             prefix = "Decrease ";
           } "Resize" "shrink"
           ++ [
-            (hintAs "= -" "all" (bind [ "=" "+" ] [ { Resize = "Increase"; } ]))
-            (bind [ "-" ] [ { Resize = "Decrease"; } ])
+            (hintAs "= -" "all" (row [ "=" "+" ] [ { Resize = "Increase"; } ]))
+            (row [ "-" ] [ { Resize = "Decrease"; } ])
           ];
         };
         scroll = {
@@ -197,7 +197,7 @@
             (hintAs "du" "half" { })
             (hint "edit" (back [ "e" ] { EditScrollback = { }; }))
             (hint "search" (
-              bind
+              row
                 [ "s" ]
                 [
                   { SwitchToMode = "EnterSearch"; }
@@ -214,11 +214,11 @@
           rows = [
             (exit modes.scroll)
             (back [ "Ctrl c" ] { ScrollToBottom = { }; })
-            (hintAs "n p" "next prev" (bind [ "n" ] [ { Search = "down"; } ]))
-            (bind [ "p" ] [ { Search = "up"; } ])
-            (hint "case" (bind [ "c" ] [ { SearchToggleOption = "CaseSensitivity"; } ]))
-            (hint "wrap" (bind [ "w" ] [ { SearchToggleOption = "Wrap"; } ]))
-            (hint "word" (bind [ "o" ] [ { SearchToggleOption = "WholeWord"; } ]))
+            (hintAs "n p" "next prev" (row [ "n" ] [ { Search = "down"; } ]))
+            (row [ "p" ] [ { Search = "up"; } ])
+            (hint "case" (row [ "c" ] [ { SearchToggleOption = "CaseSensitivity"; } ]))
+            (hint "wrap" (row [ "w" ] [ { SearchToggleOption = "Wrap"; } ]))
+            (hint "word" (row [ "o" ] [ { SearchToggleOption = "WholeWord"; } ]))
             (hintAs "jk" "scroll" { })
           ]
           ++ navRows;
@@ -228,21 +228,21 @@
           rows = [
             (exit modes.session)
             (hint "inbox" (back [ "i" ] { ToggleSessionCard = { }; }))
-            (hint "next" (bind [ next.key ] (next.actions ++ [ normal ])))
+            (hint "next" (row [ next.key ] (next.actions ++ [ normal ])))
             (hint "mute" (back [ "u" ] { MuteSession = { }; }))
             (hintAs "⇥" "last" (back [ "Tab" ] { ToggleSession = { }; }))
             (hintAs "← →" "history" (back [ "Left" ] { GoToPreviousSession = { }; }))
             (back [ "Right" ] { GoToNextSession = { }; })
             (launch "s" "session-manager" "manager")
             (hint "rename" (
-              bind
+              row
                 [ "r" ]
                 [
                   { SwitchToMode = "RenameSession"; }
                   { SessionNameInput = 0; }
                 ]
             ))
-            (hint "detach" (bind [ "d" ] [ { Detach = { }; } ]))
+            (hint "detach" (row [ "d" ] [ { Detach = { }; } ]))
             (launch "l" "zellij:layout-manager" "layouts")
             (launch "c" "configuration" "config")
             (launch "p" "plugin-manager" "plugins")
@@ -254,8 +254,8 @@
           note = "type query";
           done = false;
           rows = [
-            (hintAs "⏎" "search" (bind [ "Enter" ] [ { SwitchToMode = "Search"; } ]))
-            (hintAs "esc" "back" (bind [ "Ctrl c" "Esc" ] [ { SwitchToMode = "Scroll"; } ]))
+            (hintAs "⏎" "search" (row [ "Enter" ] [ { SwitchToMode = "Search"; } ]))
+            (hintAs "esc" "back" (row [ "Ctrl c" "Esc" ] [ { SwitchToMode = "Scroll"; } ]))
           ];
         };
         prompt = {
@@ -267,19 +267,19 @@
           chip = "TMUX";
           rows = [
             (back [ "${pH} ${modes.tmux}" ] { Write = 2; })
-            (bind [ "[" ] [ { SwitchToMode = "Scroll"; } ])
+            (row [ "[" ] [ { SwitchToMode = "Scroll"; } ])
             (hintAs "\" %" "split" (back [ "\"" ] { NewPane = "Down"; }))
             (back [ "%" ] { NewPane = "Right"; })
             (hint "tab" (back [ "c" ] { NewTab = { }; }))
             (hint "zoom" (back [ "z" ] { ToggleFocusFullscreen = { }; }))
-            (bind [ "," ] [ { SwitchToMode = "RenameTab"; } ])
+            (row [ "," ] [ { SwitchToMode = "RenameTab"; } ])
             (hintAs "n p" "tab ±" (back [ "n" ] { GoToNextTab = { }; }))
             (back [ "p" ] { GoToPreviousTab = { }; })
           ]
           ++ dirRows { exits = true; } "MoveFocus" "focus"
           ++ [
-            (bind [ "o" ] [ { FocusNextPane = { }; } ])
-            (hint "detach" (bind [ "d" ] [ { Detach = { }; } ]))
+            (row [ "o" ] [ { FocusNextPane = { }; } ])
+            (hint "detach" (row [ "d" ] [ { Detach = { }; } ]))
             (back [ "x" ] { CloseFocus = { }; })
           ];
         };
