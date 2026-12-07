@@ -22,7 +22,7 @@ in
       programs.ssh = {
         enable = true;
         enableDefaultConfig = false;
-        package = pkgs.openssh;
+        package = lib.mkIf host.isDarwin pkgs.openssh;
         settings = {
           "github.com" = {
             User = "git";
