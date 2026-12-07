@@ -1,10 +1,10 @@
 {
+  config,
   pkgs,
-  theme,
-  typography,
   ...
 }:
 let
+  inherit (config.local) theme typography;
   inherit (theme) roles;
   logoFile = pkgs.writeText "fastfetch-logo.txt" ''
     ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡙⠿⠛⠻⠟⢩⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿
@@ -60,6 +60,7 @@ in
 {
   programs.fastfetch = {
     enable = true;
+    package = pkgs.fastfetch-unwrapped;
 
     settings = {
       "$schema" = "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json";

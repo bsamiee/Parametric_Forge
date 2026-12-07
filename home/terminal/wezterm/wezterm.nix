@@ -1,24 +1,34 @@
 {
+  chords,
   config,
+  host,
   lib,
   pkgs,
-  theme,
-  typography,
-  applications,
-  chords,
-  zellijAttach,
-  zellijAsks,
-  host,
   ...
 }:
 let
-  inherit (theme) roles projections;
+  inherit (config.local)
+    applications
+    theme
+    typography
+    zellij
+    ;
+  inherit (lib.generators) mkLuaInline toLua;
+  inherit (theme) projections roles;
   chordRows = chords.wezterm.rows;
   profileBin = "${config.home.profileDirectory}/bin";
   homeDir = config.home.homeDirectory;
 
   # --- [FONT_ROW]
   fontRow = typography.projections.luaFont;
+  fontWithFallback = list: mkLuaInline "wezterm.font_with_fallback(${toLua { } list})";
+  fontChain =
+    weight: style:
+    fontWithFallback (
+      map (family: {
+        inherit family weight style;
+      }) fontRow.chain
+    );
 
   # --- [WORKSPACE_ROWS]
   workspaceRows = [
@@ -55,6 +65,7 @@ let
       select = "open";
     }
   ];
+
   # --- [FLOAT_ROWS]
   floatRows = {
     utility = {
@@ -110,10 +121,64 @@ let
     }
   ];
 
+  # --- [KEY_ACTIONS]
+  keyActions = {
+    copy.CopyTo = "Clipboard";
+    paste.PasteFrom = "Clipboard";
+    spawn-window.EmitEvent = "deck.spawn-window";
+    quit = "QuitApplication";
+    hide-app = "HideApplication";
+    minimize = "Hide";
+    font-inc = "IncreaseFontSize";
+    font-dec = "DecreaseFontSize";
+    font-reset = "ResetFontSize";
+    reload = "ReloadConfiguration";
+    palette = "ActivateCommandPalette";
+    char-select.CharSelect = { };
+    debug-overlay = "ShowDebugOverlay";
+    quick-select = "QuickSelect";
+    launcher.ShowLauncherArgs = {
+      flags = "FUZZY|COMMANDS|KEY_ASSIGNMENTS|WORKSPACES";
+      title = "deck launcher";
+      help_text = "Enter=run  Esc=cancel  /=filter";
+      fuzzy_help_text = "Launcher: ";
+    };
+    workspace-switch.EmitEvent = "deck.workspace-switch";
+    workspace-new.EmitEvent = "deck.workspace-new";
+  };
+
   # --- [SETTINGS]
   settings = {
     color_scheme = theme.name;
+    color_schemes.${theme.name} = projections.weztermColorScheme;
     check_for_updates = false;
+
+    font = fontWithFallback fontRow.chain;
+    font_size = fontRow.size;
+    inherit (fontRow) line_height;
+    window_frame.font = fontWithFallback fontRow.chain;
+    font_rules = [
+      {
+        intensity = "Bold";
+        italic = false;
+        font = fontChain "Bold" "Normal";
+      }
+      {
+        intensity = "Bold";
+        italic = true;
+        font = fontChain "Bold" "Italic";
+      }
+      {
+        intensity = "Half";
+        italic = false;
+        font = fontChain "Light" "Normal";
+      }
+      {
+        intensity = "Half";
+        italic = true;
+        font = fontChain "Light" "Italic";
+      }
+    ];
 
     window_background_opacity = 0.85;
     macos_window_background_blur = 20;
@@ -142,6 +207,30 @@ let
     audible_bell = "Disabled";
 
     disable_default_key_bindings = true;
+    keys = map (r: {
+      inherit (r) key mods;
+      action = keyActions.${r.action};
+    }) chordRows;
+    mouse_bindings = [
+      {
+        event.Down = {
+          streak = 1;
+          button = "Left";
+        };
+        mods = "SUPER";
+        mouse_reporting = true;
+        action = "Nop";
+      }
+      {
+        event.Up = {
+          streak = 1;
+          button = "Left";
+        };
+        mods = "SUPER";
+        mouse_reporting = true;
+        action = "OpenLinkAtMouseCursor";
+      }
+    ];
 
     enable_tab_bar = false;
     window_content_alignment = {
@@ -174,58 +263,49 @@ let
     mux_enable_ssh_agent = false;
   };
 
-  # --- [LUA_FILES]
-  rows = {
+  # --- [RUNTIME_DATA]
+  runtimeData = {
     paths = {
       zsh = host.user.shell;
       zellij = lib.getExe config.programs.zellij.package;
-      zellij_attach = lib.getExe zellijAttach;
+      zellij_attach = lib.getExe zellij.attachPackage;
       code = "${applications.vscode.path}/Contents/Resources/app/bin/code";
     };
-    font = fontRow;
-    commands = commandRows;
-    keys = map (r: {
-      inherit (r)
-        key
-        mods
-        action
-        ;
-    }) chordRows;
-    floats = floatRows;
+    commands = map (c: c // { float = floatRows.${c.float}; }) commandRows;
     workspaces = workspaceRows;
+    workspace_cwds = workspaceRows |> map (w: lib.nameValuePair w.name w.cwd) |> lib.listToAttrs;
     quick_select = quickSelectRows;
-    asks = zellijAsks;
+    inherit (zellij) asks;
     palette_icons = {
       command = "md_dock_window";
       quick_select = "md_select_search";
     };
   };
-  rowsLua = pkgs.writeText "wezterm-rows.lua" ''
-    return ${lib.generators.toLua { } rows}
-  '';
-  weztermLua = pkgs.writeText "wezterm-entry.lua" ''
-    local config = require("wezterm").config_builder()
-    config:set_strict_mode(true)
-    for key, value in pairs(${lib.generators.toLua { } settings}) do
-      config[key] = value
-    end
-    require("deck").apply(config)
-    require("events").apply()
-    return config
-  '';
-  schemeToml = (pkgs.formats.toml { }).generate "${theme.name}.toml" {
-    colors = projections.weztermColorScheme;
-    metadata.name = theme.name;
-  };
+
+  configAssignments =
+    settings |> lib.mapAttrs' (k: v: lib.nameValuePair "config.${k}" v) |> toLua { asBindings = true; };
+
+  weztermLua =
+    pkgs.runCommandLocal "wezterm.lua"
+      {
+        text = ''
+          local wezterm = require("wezterm")
+          local config = wezterm.config_builder()
+          config:set_strict_mode(true)
+          ${configAssignments}
+          require("runtime").setup(config, ${toLua { } runtimeData})
+          return config
+        '';
+        passAsFile = [ "text" ];
+      }
+      ''
+        ${lib.getExe' pkgs.lua5_4 "luac"} -p "$textPath"
+        cp "$textPath" "$out"
+      '';
 in
 {
-  xdg.configFile."wezterm" = {
-    source = pkgs.linkFarm "wezterm-config" {
-      "deck.lua" = ./wezterm-deck.lua;
-      "events.lua" = ./wezterm-events.lua;
-      "wezterm.lua" = weztermLua;
-      "rows.lua" = rowsLua;
-      "colors/${theme.name}.toml" = schemeToml;
-    };
+  xdg.configFile."wezterm".source = pkgs.linkFarm "wezterm-config" {
+    "wezterm.lua" = weztermLua;
+    "runtime.lua" = ./runtime.lua;
   };
 }

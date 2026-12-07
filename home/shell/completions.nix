@@ -1,13 +1,14 @@
 {
   config,
   lib,
+  osConfig,
   pkgs,
-  theme,
   zshCompiled,
+  zshOrder,
   ...
 }:
 let
-  inherit (theme) palette;
+  inherit (config.local.theme) palette;
 
   completionPackages = [
     pkgs.zsh-completions
@@ -16,11 +17,12 @@ let
     "/opt/homebrew/share/zsh/site-functions"
   ];
 
-  fingerprint = builtins.substring 0 12 (
-    builtins.hashString "sha256" (
-      builtins.toJSON (map toString (completionPackages ++ config.home.packages))
-    )
-  );
+  fingerprint =
+    completionPackages ++ config.home.packages ++ osConfig.environment.systemPackages
+    |> map toString
+    |> builtins.toJSON
+    |> builtins.hashString "sha256"
+    |> builtins.substring 0 12;
 
   cacheDir = "${config.xdg.cacheHome}/zsh";
 
@@ -92,18 +94,18 @@ in
     '';
 
     initContent = lib.mkMerge [
-      (lib.mkOrder 400 ''
+      (lib.mkOrder zshOrder.fpathPreinit ''
         # --- [FPATH_PREINIT]
         typeset -g ZSH_COMPDUMP="${cacheDir}/zcompdump-''${ZSH_VERSION}-${fingerprint}"
         fpath=(${lib.concatMapStringsSep " " (d: "\"${d}\"") siteFunctions} $fpath)
       '')
 
-      (lib.mkOrder 550 ''
+      (lib.mkOrder zshOrder.zstyle ''
         # --- [ZSTYLE_ROWS]
         ${zstyleLines}
       '')
 
-      (lib.mkOrder 580 ''
+      (lib.mkOrder zshOrder.fzfTab ''
         # --- [FZF_TAB_SOURCE]
         source ${zshCompiled pkgs.zsh-fzf-tab}/share/fzf-tab/fzf-tab.plugin.zsh
       '')

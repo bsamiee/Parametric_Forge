@@ -1,14 +1,16 @@
 {
   config,
   lib,
+  manifest,
   pkgs,
-  toolchainEnv,
   ...
 }:
 let
   node = pkgs.nodejs_latest;
+  jsonFormat = pkgs.formats.json { };
   root = "${config.xdg.dataHome}/npm-tools";
   generation = "${root}/node-${lib.versions.major node.version}";
+  pnpmStore = "${config.xdg.dataHome}/pnpm/store";
   headlessShell = pkgs.playwright-driver.browsers.override {
     withChromium = false;
     withChromiumHeadlessShell = true;
@@ -26,7 +28,7 @@ let
     env.PUPPETEER_EXECUTABLE_PATH = "${headlessShell}/chromium_headless_shell-${headlessShellRevision}/chrome-headless-shell-mac-arm64/chrome-headless-shell";
     args = [
       "--configFile"
-      "${(pkgs.formats.json { }).generate "mermaid.json" {
+      "${jsonFormat.generate "mermaid.json" {
         htmlLabels = false;
         flowchart.htmlLabels = false;
       }}"
@@ -39,25 +41,33 @@ let
     tarball = pkgs.fetchurl { inherit (row.asset) url hash; };
     env = row.env or { } // launch.${package}.env or { };
     args = launch.${package}.args or [ ];
-  }) (import ../../overlays/manifest.nix).extensions.npm-tools.rows;
-  commands = lib.concatMapAttrs (
-    _: tool:
-    lib.genAttrs tool.commands (
-      command:
-      pkgs.writeShellScriptBin command ''
-        ${
-          lib.concatStrings (
-            lib.mapAttrsToList (name: value: ''
-              export ${name}="''${${name}-${value}}"
-            '') tool.env
-          )
-        }exec ${node}/bin/node ${lib.escapeShellArg "${tool.prefix}/node_modules/.bin/${command}"} ${
-          lib.concatMapStrings (arg: "${lib.escapeShellArg arg} ") tool.args
-        }"$@"
+  }) manifest.extensions.npm-tools.rows;
+  npmToolBins =
+    pkgs.runCommandLocal "npm-tool-bins" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
       ''
-    )
-  ) tools;
-  manifest =
+        mkdir -p "$out/bin"
+        ${
+          tools
+          |> lib.attrValues
+          |> lib.concatMap (
+            tool:
+            map (
+              command:
+              let
+                envFlags = lib.concatMapAttrsStringSep " " (
+                  name: value: "--set-default ${lib.escapeShellArg name} ${lib.escapeShellArg value}"
+                ) tool.env;
+                argFlags = lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") (
+                  [ "${tool.prefix}/node_modules/.bin/${command}" ] ++ tool.args
+                );
+              in
+              ''makeBinaryWrapper ${node}/bin/node "$out/bin/${command}" ${envFlags} ${argFlags}''
+            ) tool.commands
+          )
+          |> lib.concatLines
+        }
+      '';
+  toolsTable =
     tools
     |> lib.attrValues
     |> map (
@@ -73,45 +83,53 @@ let
     |> pkgs.writeText "npm-tools.table";
 in
 {
-  home.packages = lib.attrValues commands;
+  home.packages = [
+    pkgs.local.chrome-devtools-mcp
+    npmToolBins
+  ];
 
   # --- [NPM_TOOLS]
   home.activation = {
-    npmTools = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] ''
+    npmTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
       (
-        shopt -s nullglob
-        export PATH=${node}/bin:$PATH PUPPETEER_SKIP_DOWNLOAD=1 ${
-          {
-            inherit (toolchainEnv.sharedEnv) npm_config_cache npm_config_update_notifier;
-          }
-          |> lib.mapAttrsToList (name: value: "${name}=${lib.escapeShellArg value}")
-          |> lib.concatStringsSep " "
-        }
+        export PATH=${node}/bin:${pkgs.pnpm}/bin:$PATH PUPPETEER_SKIP_DOWNLOAD=1
         cmds_ok() {
           local prefix=$1 c
           local -a cs=()
           IFS=: read -ra cs <<<"$2"
           for c in "''${cs[@]}"; do [[ -x "$prefix/node_modules/.bin/$c" ]] || return 1; done
         }
-        install_npm() {
+        install_tool() {
           local label=$1 prefix=$2 tarball=$3 cmds=$4
           if ! {
             run rm -rf "$prefix" \
-              && run npm install --prefix "$prefix" --no-audit --no-fund --loglevel=error "$tarball" >/dev/null \
+              && run mkdir -p "$prefix" \
+              && run pnpm add --dir "$prefix" \
+                --ignore-workspace \
+                --config.prefer-symlinked-executables=true \
+                --config.manage-package-manager-versions=false \
+                --config.dangerously-allow-all-builds=true \
+                --config.store-dir=${lib.escapeShellArg pnpmStore} \
+                --reporter=silent \
+                "$tarball" \
               && { [[ -v DRY_RUN ]] || cmds_ok "$prefix" "$cmds"; }
           }; then
-            echo "npm-tools failed: $label | npm install" >&2
+            echo "npm-tools failed: $label | pnpm add" >&2
             return 1
           fi
         }
-        pids=() failed=0
+        running=0 failed=0
         while IFS='|' read -r label prefix tarball cmds; do
           if ! cmds_ok "$prefix" "$cmds"; then
-            install_npm "$label" "$prefix" "$tarball" "$cmds" &
-            pids+=($!)
+            (( running < 6 )) || { wait -n || failed=1; (( --running || 1 )); }
+            install_tool "$label" "$prefix" "$tarball" "$cmds" &
+            (( ++running ))
           fi
-        done <${manifest}
-        for pid in "''${pids[@]}"; do wait "$pid" || failed=1; done
+        done <${toolsTable}
+        while (( running > 0 )); do
+          wait -n || failed=1
+          (( --running || 1 ))
+        done
         (( failed == 0 ))
       )
     '';
@@ -132,15 +150,17 @@ in
   };
 
   # --- [M365_CLI]
-  xdg.configFile."configstore/cli-m365-config.json".text = builtins.toJSON {
-    disableTelemetry = true;
-    printErrorsAsPlainText = false;
-    prompt = false;
-    showHelpOnFailure = false;
-  };
+  xdg.configFile."configstore/cli-m365-config.json".source =
+    jsonFormat.generate "cli-m365-config.json"
+      {
+        disableTelemetry = true;
+        printErrorsAsPlainText = false;
+        prompt = false;
+        showHelpOnFailure = false;
+      };
 
   # --- [CHROME_DEVTOOLS_MCP]
-  xdg.configFile."cd4a/config.json".text = builtins.toJSON {
+  xdg.configFile."cd4a/config.json".source = jsonFormat.generate "cd4a-config.json" {
     usageStatistics = false;
     performanceCrux = false;
   };

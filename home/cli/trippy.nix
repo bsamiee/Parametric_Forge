@@ -1,10 +1,10 @@
 {
+  config,
   lib,
-  theme,
   ...
 }:
 let
-  inherit (theme) roles palette;
+  inherit (config.local.theme) roles palette;
 
   trippyConfig = {
     # --- [TRIPPY]

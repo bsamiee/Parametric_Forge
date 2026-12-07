@@ -1,5 +1,4 @@
 {
-  host,
   lib,
   osConfig,
   pkgs,
@@ -8,25 +7,35 @@
 let
   brew = "${osConfig.homebrew.prefix}/bin/brew";
   brewfile = "/etc/homebrew/Brewfile";
+  darwinRebuild = "/run/current-system/sw/bin/darwin-rebuild";
   greedyCasks =
     osConfig.homebrew.casks |> lib.filter (cask: cask.greedy == true) |> map (cask: cask.name);
-  relaunchApp = pkgs.writeShellScript "redeploy-relaunch-app" ''
-    /usr/bin/osascript -e 'on run argv' -e 'quit application (item 1 of argv)' -e 'end run' "$1" \
-      && /usr/bin/caffeinate -w "$2" \
-      && /usr/bin/open "$1"
-  '';
+  relaunchApp = pkgs.writeShellApplication {
+    name = "redeploy-relaunch-app";
+    text = ''
+      /usr/bin/osascript -e 'on run argv' -e 'quit application (item 1 of argv)' -e 'end run' "$1" \
+        && /usr/bin/caffeinate -w "$2" \
+        && /usr/bin/open "$1"
+    '';
+  };
   redeploy = pkgs.writeShellApplication {
     name = "redeploy";
     runtimeInputs = [
+      pkgs.dix
       pkgs.jq
       pkgs.nh
     ];
     text = ''
       shopt -s nullglob
 
-      default_flake=${lib.escapeShellArg host.flakeRoot}
-      export NH_FLAKE="''${NH_FLAKE:-$default_flake}"
-      export NH_ELEVATION_STRATEGY="''${NH_ELEVATION_STRATEGY:-passwordless}"
+      usage='usage: redeploy build [nh args] | switch [--upgrade] [nh args] | repl [nh args] | upgrade | rollback [gen] | generations | diff [args]'
+
+      acquire_lock() {
+        [[ ''${REDEPLOY_LOCKED:-0} == 1 ]] && return 0
+        local lock_file="''${XDG_STATE_HOME:-$HOME/.local/state}/redeploy.lock"
+        /bin/mkdir -p "''${lock_file%/*}"
+        exec /usr/bin/env REDEPLOY_LOCKED=1 /usr/bin/lockf -k "$lock_file" "$0" "$@"
+      }
 
       cdhash() {
         local out line
@@ -109,40 +118,83 @@ let
             continue
           fi
           printf 'restarting %s: its running code no longer matches its bundle\n' "$app" >&2
-          /usr/bin/nohup ${relaunchApp} "$app" "$pid" >/dev/null 2>&1 &
+          /usr/bin/nohup ${lib.getExe relaunchApp} "$app" "$pid" >/dev/null 2>&1 &
         done
+      }
+
+      run_as_root() {
+        if ((EUID == 0)); then
+          "$@"
+        else
+          /usr/bin/sudo "$@"
+        fi
       }
 
       case "''${1:-}" in
         build | repl)
           cmd=$1
           shift
-          exec nh darwin "$cmd" -H ${lib.escapeShellArg host.name} "$@"
+          exec nh darwin "$cmd" "$@"
           ;;
         switch)
           shift
-          upgrade=0 passthrough=0 nh_args=()
+          dry=0 upgrade=0 passthrough=0 nh_args=()
           for arg in "$@"; do
             case "$passthrough:$arg" in
               0:--) passthrough=1; nh_args+=("$arg") ;;
               0:--upgrade) upgrade=1 ;;
+              0:-n | 0:--dry) dry=1; nh_args+=("$arg") ;;
               *) nh_args+=("$arg") ;;
             esac
           done
-          ((upgrade)) || exec nh darwin switch -H ${lib.escapeShellArg host.name} "''${nh_args[@]}"
-          nh darwin switch -H ${lib.escapeShellArg host.name} "''${nh_args[@]}"
+          ((dry)) || acquire_lock switch "$@"
+          if ((dry && upgrade)); then
+            nh darwin switch "''${nh_args[@]}"
+            printf 'dry-run: skipping redeploy upgrade\n' >&2
+            exit 0
+          fi
+          ((upgrade)) || exec nh darwin switch "''${nh_args[@]}"
+          nh darwin switch "''${nh_args[@]}"
           [[ -x $0 ]] && exec "$0" upgrade
           run_upgrade
           ;;
         upgrade)
           (($# == 1)) || { printf 'usage: redeploy upgrade\n' >&2; exit 2; }
+          acquire_lock "$@"
           run_upgrade
           ;;
+        rollback)
+          shift
+          (($# <= 1)) || { printf 'usage: redeploy rollback [generation]\n' >&2; exit 2; }
+          acquire_lock rollback "$@"
+          if (($# == 0)); then
+            run_as_root ${darwinRebuild} --rollback
+          else
+            [[ $1 =~ ^[0-9]+$ ]] || { printf 'redeploy rollback: invalid generation %q\n' "$1" >&2; exit 2; }
+            run_as_root ${darwinRebuild} --switch-generation "$1"
+          fi
+          ;;
+        generations)
+          shift
+          exec ${darwinRebuild} --list-generations "$@"
+          ;;
+        diff)
+          shift
+          if (($# == 0)); then
+            exec dix last
+          elif [[ $1 == diff || $1 == last ]]; then
+            exec dix "$@"
+          elif [[ $1 == -* ]] || { (($# == 1)) && [[ $1 =~ ^[0-9]+$ ]]; }; then
+            exec dix last "$@"
+          else
+            exec dix diff "$@"
+          fi
+          ;;
         -h | --help)
-          printf 'usage: redeploy build [nh args] | switch [--upgrade] [nh args] | repl [nh args] | upgrade\n'
+          printf '%s\n' "$usage"
           ;;
         *)
-          printf 'usage: redeploy build [nh args] | switch [--upgrade] [nh args] | repl [nh args] | upgrade\n' >&2
+          printf '%s\n' "$usage" >&2
           exit 2
           ;;
       esac

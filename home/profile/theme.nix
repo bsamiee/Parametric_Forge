@@ -1,10 +1,18 @@
 {
+  config,
   lib,
   pkgs,
-  typography,
   ...
 }:
 let
+  colorType = lib.types.submodule {
+    options = {
+      hex = lib.mkOption { type = lib.types.str; };
+      r = lib.mkOption { type = lib.types.int; };
+      g = lib.mkOption { type = lib.types.int; };
+      b = lib.mkOption { type = lib.types.int; };
+    };
+  };
   byte = s: i: lib.fromHexString (builtins.substring i 2 s);
   mkColor =
     raw:
@@ -160,10 +168,7 @@ let
     black = palette.background;
     white = palette.foreground;
   }
-  // lib.mapAttrs' (
-    n: v:
-    lib.nameValuePair "bright${lib.toUpper (builtins.substring 0 1 n)}${builtins.substring 1 99 n}" v
-  ) brights;
+  // lib.mapAttrs' (n: v: lib.nameValuePair "bright${lib.strings.toSentenceCase n}" v) brights;
 
   # --- [ICONS]
   icons = {
@@ -177,7 +182,7 @@ let
     alphabet = lib.mapAttrs (_: row: {
       glyph = builtins.fromJSON ''"\u${row.codepoint}"'';
       inherit (row) ascii;
-    }) typography.catalog."Symbols Nerd Font Mono".statusAlphabet;
+    }) config.local.typography.catalog."Symbols Nerd Font Mono".statusAlphabet;
   };
 
   # --- [TMTHEME]
@@ -300,13 +305,48 @@ let
           fg = roles.accent.primary;
         };
       };
-    fzfColorRows = [
-      "--color=fg:${roles.text.primary.hex},fg+:${roles.text.inverse.hex},bg:${roles.surface.base.hex},bg+:${roles.focus.active.hex},selected-fg:${roles.text.inverse.hex},selected-bg:${roles.focus.active.hex}"
-      "--color=hl:${roles.state.success.hex},hl+:${roles.accent.secondary.hex},info:${roles.text.muted.hex},marker:${roles.state.success.hex}"
-      "--color=prompt:${roles.accent.secondary.hex},spinner:${roles.state.success.hex},pointer:${roles.accent.secondary.hex},header:${roles.text.muted.hex}"
-      "--color=gutter:${roles.surface.base.hex},border:${roles.accent.primary.hex},separator:${roles.accent.tertiary.hex},scrollbar:${roles.accent.tertiary.hex}"
-      "--color=preview-fg:${roles.text.primary.hex},preview-scrollbar:${roles.accent.tertiary.hex},label:${roles.accent.secondary.hex},query:${roles.text.primary.hex}"
-    ];
+    fzfColorRows =
+      [
+        {
+          fg = roles.text.primary;
+          "fg+" = roles.text.inverse;
+          bg = roles.surface.base;
+          "bg+" = roles.focus.active;
+          selected-fg = roles.text.inverse;
+          selected-bg = roles.focus.active;
+        }
+        {
+          hl = roles.state.success;
+          "hl+" = roles.accent.secondary;
+          info = roles.text.muted;
+          marker = roles.state.success;
+        }
+        {
+          prompt = roles.accent.secondary;
+          spinner = roles.state.success;
+          pointer = roles.accent.secondary;
+          header = roles.text.muted;
+        }
+        {
+          gutter = roles.surface.base;
+          border = roles.accent.primary;
+          separator = roles.accent.tertiary;
+          scrollbar = roles.accent.tertiary;
+        }
+        {
+          preview-fg = roles.text.primary;
+          preview-scrollbar = roles.accent.tertiary;
+          label = roles.accent.secondary;
+          query = roles.text.primary;
+        }
+      ]
+      |> map (
+        group:
+        group
+        |> lib.mapAttrsToList (slot: color: "${slot}:${color.hex}")
+        |> lib.concatStringsSep ","
+        |> (spec: "--color=${spec}")
+      );
     blameRamp =
       [
         roles.surface.base
@@ -318,13 +358,35 @@ let
   };
 in
 {
-  _module.args.theme = {
-    name = "dracula";
-    inherit
-      palette
-      roles
-      icons
-      projections
-      ;
+  options.local.theme = lib.mkOption {
+    readOnly = true;
+    type = lib.types.submodule {
+      options = {
+        name = lib.mkOption { type = lib.types.str; };
+        palette = lib.mkOption { type = lib.types.attrsOf colorType; };
+        roles = lib.mkOption { type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything); };
+        icons = lib.mkOption { type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything); };
+        projections = lib.mkOption {
+          type = lib.types.submodule {
+            options = {
+              tmThemeFile = lib.mkOption { type = lib.types.package; };
+              gitHex = lib.mkOption { type = lib.types.attrsOf (lib.types.attrsOf lib.types.str); };
+              weztermColorScheme = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
+              fzfColorRows = lib.mkOption { type = lib.types.listOf lib.types.str; };
+              blameRamp = lib.mkOption { type = lib.types.str; };
+            };
+          };
+        };
+      };
+    };
+    default = {
+      name = "dracula";
+      inherit
+        palette
+        roles
+        icons
+        projections
+        ;
+    };
   };
 }

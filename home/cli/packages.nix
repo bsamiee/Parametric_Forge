@@ -1,20 +1,37 @@
 {
   config,
   lib,
+  manifest,
   pkgs,
   ...
 }:
 let
   inherit (pkgs) local;
-  duckdbExtensionRows = (import ../../overlays/manifest.nix).extensions.duckdb-extensions.rows;
+  duckdbExtensionRows = manifest.extensions.duckdb-extensions.rows;
   duckdbLoads = lib.attrNames (lib.filterAttrs (_: row: row.load or false) duckdbExtensionRows);
 in
 {
+  programs = {
+    awscli = {
+      enable = true;
+      package = local.awscli2;
+    };
+
+    ripgrep = {
+      enable = true;
+      arguments = [
+        "--hidden"
+        "--glob=!.git"
+        "--max-columns=500"
+        "--max-columns-preview"
+      ];
+    };
+  };
+
   home = {
     packages = [
       pkgs._7zz-rar
       pkgs.ast-grep
-      local.awscli2
       local.coderabbit
       local.curl-impersonate
       local.doctl
@@ -25,7 +42,7 @@ in
       local.hostinger
       pkgs.hyperfine
       local.ipsw
-      local.jdupes
+      pkgs.jdupes
       pkgs.jq
       local.macmon
       local.mq
@@ -36,7 +53,6 @@ in
       pkgs.parallel
       local.powershell
       local.rclone
-      pkgs.ripgrep
       pkgs.rsync
       pkgs.sd
       local.ssm-session-manager-plugin
@@ -70,16 +86,6 @@ in
     ) duckdbExtensionRows;
   };
 
-  xdg.configFile = {
-    # --- [RIPGREP]
-    "ripgrep/config".text = ''
-      --hidden
-      --glob=!.git
-      --max-columns=500
-      --max-columns-preview
-    '';
-
-    # --- [GNU_PARALLEL]
-    "parallel/will-cite".text = "";
-  };
+  # --- [GNU_PARALLEL]
+  xdg.configFile."parallel/will-cite".text = "";
 }

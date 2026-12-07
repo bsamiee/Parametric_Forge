@@ -1,10 +1,11 @@
 {
+  config,
   lib,
   pkgs,
-  theme,
   ...
 }:
 let
+  inherit (config.local) theme;
   cache = pkgs.runCommand "bat-cache" { nativeBuildInputs = [ pkgs.bat ]; } ''
     mkdir -p source/themes "$out"
     cp ${theme.projections.tmThemeFile} source/themes/${theme.name}.tmTheme

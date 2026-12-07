@@ -1,10 +1,9 @@
 {
   config,
-  theme,
   ...
 }:
 let
-  inherit (theme) roles palette;
+  inherit (config.local.theme) roles palette;
 
   ezaTheme = {
     filekinds = {
@@ -286,7 +285,6 @@ in
 {
   programs.eza = {
     enable = true;
-    enableZshIntegration = false;
     git = true;
     icons = "auto";
     extraOptions = [

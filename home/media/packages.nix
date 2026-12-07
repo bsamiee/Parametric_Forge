@@ -9,6 +9,7 @@ let
     name = "video-sheets";
     runtimeInputs = [
       local.ffmpeg-full
+      pkgs.coreutils
       pkgs.gawk
       pkgs.imagemagickBig
     ];
@@ -20,6 +21,7 @@ let
       threshold="''${3:-0.01}" gap="''${4:-3}" floor="''${5:-15}"
       [[ $threshold =~ ^(0([.][0-9]*)?|[.][0-9]+|1([.]0*)?)$ && $gap =~ ^[1-9][0-9]*$ && $floor =~ ^[1-9][0-9]*$ ]] \
         || { echo "$usage: threshold in [0, 1], gap and floor positive integers" >&2; exit 2; }
+      rm -rf "$out"/{all,keep,sheets}
       mkdir -p "$out"/{all,keep,sheets}
       cd "$out"
       ffmpeg -nostdin -v error -i "$video" -an -vf "fps=1,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=scores.txt" \

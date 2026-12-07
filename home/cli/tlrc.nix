@@ -1,11 +1,10 @@
 {
   config,
   pkgs,
-  theme,
   ...
 }:
 let
-  inherit (theme) palette;
+  inherit (config.local.theme) palette;
   toml = pkgs.formats.toml { };
   configToml = toml.generate "tlrc-config.toml" {
     cache = {

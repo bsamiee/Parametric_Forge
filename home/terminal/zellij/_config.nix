@@ -1,10 +1,10 @@
 {
-  lib,
-  theme,
   chords,
   host,
-  zellijPlugins,
-  ...
+  lib,
+  pluginFiles,
+  statusbarPermissions,
+  theme,
 }:
 let
   inherit (theme) roles;
@@ -525,16 +525,13 @@ let
     };
     ribbons = lib.mapAttrs ribbon ribbonModes;
     inherit asks;
-    inherit (zellijPlugins.statusbar) permissions;
+    permissions = statusbarPermissions;
   };
 in
 {
-  _module.args = {
-    zellijAsks = asks;
-    zellijStatusbarData = statusbarData;
-  };
+  inherit asks statusbarData;
 
-  programs.zellij.settings = {
+  settings = {
     theme = theme.name;
     default_shell = host.user.shell;
     post_command_discovery_hook = "set -- $RESURRECT_COMMAND; case $1:$2:$# in claude:attach:3|claude:--resume:3) echo zellij-claude $2 $3 ;; *) echo ${host.user.shell} ;; esac";
@@ -562,12 +559,12 @@ in
       tray_badge_colors = lib.mapAttrs (_: c: c.hex) roles.inbox;
     };
     plugins = {
-      ${aliases.forgot}._props.location = "file:${zellijPlugins.zellij_forgot.file}";
+      ${aliases.forgot}._props.location = "file:${pluginFiles.zellij_forgot}";
     }
     // lib.genAttrs' [ "top" "bottom" ] (
       role:
       lib.nameValuePair aliases.${role} {
-        _props.location = "file:${zellijPlugins.statusbar.file}";
+        _props.location = "file:${pluginFiles.statusbar}";
         inherit role;
       }
     );

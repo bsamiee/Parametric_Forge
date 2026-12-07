@@ -1,18 +1,20 @@
 {
   config,
   lib,
-  pkgs,
-  zshCompiled,
+  zshInit,
+  zshOrder,
   ...
 }:
 let
   zoxide = lib.getExe config.programs.zoxide.package;
   zoxideEnv = lib.filterAttrs (name: _: lib.hasPrefix "_ZO_" name) config.home.sessionVariables;
+  zoxideInit = zshInit "zoxide-init" zoxideEnv ''
+    ${zoxide} init zsh ${lib.escapeShellArgs config.programs.zoxide.options} > $out/init.zsh
+  '';
 in
 {
   programs.zoxide = {
     enable = true;
-    enableZshIntegration = false;
 
     options = [
       "--cmd=cd"
@@ -26,12 +28,7 @@ in
   };
 
   # --- [ZSH_INIT]
-  programs.zsh.initContent = lib.mkOrder 851 ''
-    source ${
-      zshCompiled (
-        pkgs.runCommand "zoxide-init" zoxideEnv
-          "mkdir $out && ${zoxide} init zsh ${lib.escapeShellArgs config.programs.zoxide.options} > $out/init.zsh"
-      )
-    }/init.zsh
+  programs.zsh.initContent = lib.mkOrder zshOrder.zoxide ''
+    source ${zoxideInit}/init.zsh
   '';
 }

@@ -3,11 +3,12 @@
   lib,
   pkgs,
   chords,
-  applications,
   ...
 }:
 let
+  inherit (config.local) applications;
   cfgDir = "${config.xdg.configHome}/karabiner";
+  jsonFormat = pkgs.formats.json { };
 
   chordRules = chords.karabiner.rules ++ [
     {
@@ -31,25 +32,23 @@ let
     }
   ];
 
-  karabinerJson = pkgs.writeText "karabiner.json" (
-    builtins.toJSON {
-      global = {
-        check_for_updates = false;
-        accessibility_monitoring = {
-          focused_ui_element = false;
-          focused_window = false;
-        };
+  karabinerJson = jsonFormat.generate "karabiner.json" {
+    global = {
+      check_for_updates = false;
+      accessibility_monitoring = {
+        focused_ui_element = false;
+        focused_window = false;
       };
-      profiles = [
-        {
-          name = "Default profile";
-          selected = true;
-          complex_modifications.rules = chordRules;
-          virtual_hid_keyboard.keyboard_type_v2 = "ansi";
-        }
-      ];
-    }
-  );
+    };
+    profiles = [
+      {
+        name = "Default profile";
+        selected = true;
+        complex_modifications.rules = chordRules;
+        virtual_hid_keyboard.keyboard_type_v2 = "ansi";
+      }
+    ];
+  };
 
   mergeProgram = ''
     ($live[0] | if type == "object" and ((.profiles // []) | type == "array") and all(.profiles[]?; type == "object") then . else null end) as $l
@@ -76,7 +75,6 @@ let
       pkgs.jq
     ];
     text = ''
-      shopt -s nullglob
       src=${karabinerJson}
       target=${lib.escapeShellArg target}
       stamp=${lib.escapeShellArg stamp}

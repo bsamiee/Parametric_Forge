@@ -3,40 +3,55 @@
   config,
   host,
   lib,
+  manifest,
   pkgs,
-  theme,
-  zellijStatusbarData,
   ...
 }:
 let
-  statusbar = pkgs.local.zellij-statusbar.override {
-    data = pkgs.writeText "statusbar.json" zellijStatusbarData;
-  };
+  theme = config.local.theme;
   plugDir = "zellij/plugins";
+  statusbarPermissions = [
+    "ReadApplicationState"
+    "ChangeApplicationState"
+    "RunActionsAsUser"
+    "ReadPaneContents"
+    "Reconfigure"
+  ];
+  pluginFile = name: "${config.xdg.configHome}/${plugDir}/${name}.wasm";
+  zellijCfg = import ./_config.nix {
+    inherit
+      chords
+      host
+      lib
+      statusbarPermissions
+      theme
+      ;
+    pluginFiles = {
+      statusbar = pluginFile "statusbar";
+      zellij_forgot = pluginFile "zellij_forgot";
+    };
+  };
+  statusbar = pkgs.local.zellij-statusbar.override {
+    data = pkgs.writeText "statusbar.json" zellijCfg.statusbarData;
+  };
   plugins =
     lib.mapAttrs
       (
         name: row:
         row
-        // rec {
+        // {
           path = "${plugDir}/${name}.wasm";
-          file = "${config.xdg.configHome}/${path}";
+          file = pluginFile name;
         }
       )
       (
         lib.mapAttrs (
           _: row: row // { source = pkgs.fetchurl { inherit (row) url hash; }; }
-        ) (import ../../overlays/manifest.nix).extensions.zellij-plugins.rows
+        ) manifest.extensions.zellij-plugins.rows
         // {
           statusbar = {
             source = "${statusbar}/bin/statusbar.wasm";
-            permissions = [
-              "ReadApplicationState"
-              "ChangeApplicationState"
-              "RunActionsAsUser"
-              "ReadPaneContents"
-              "Reconfigure"
-            ];
+            permissions = statusbarPermissions;
           };
         }
       );
@@ -45,7 +60,6 @@ let
   sessionAttach = pkgs.writeShellApplication {
     name = "zellij-session-attach";
     text = ''
-      shopt -s nullglob
       age() {
         local t=$1 d=0 h=0 m s
         [[ $t == *-* ]] && { d=''${t%%-*}; t=''${t#*-}; }
@@ -90,14 +104,13 @@ let
       pkgs.jq
     ];
     text = ''
-      shopt -s nullglob
       harness=''${1:?usage: zellij-agent-resume claude|codex|agy}
       [[ $harness == agy ]] && printf '{}\n'
       [[ -n ''${ZELLIJ_PANE_ID-} && -z ''${CLAUDE_JOB_DIR-} ]] || exit 0
       mapfile -t meta < <(jq -r '.hook_event_name // .hookEventName, .session_id // .conversationId, .cwd, .invocationNum // 0')
       event=''${meta[0]-} id=''${meta[1]-} cwd=''${meta[2]-}
       ((''${meta[3]:-0} == 0)) || exit 0
-      read -ra proc < <(/bin/ps -o pgid=,tpgid=,args= -p "$PPID")
+      read -ra proc < <(/bin/ps -o pgid=,tpgid=,args= -p "$PPID") || exit 0
       [[ ''${proc[0]-} == "''${proc[1]-}" ]] || exit 0
       for word in "''${proc[@]:3}"; do
         case $harness/$word in
@@ -132,10 +145,13 @@ let
   claudePane = pkgs.writeShellApplication {
     name = "zellij-claude";
     text = ''
-      shopt -s nullglob
-      ${lib.getExe config.programs.zellij.package} action rename-pane --pane-id "$ZELLIJ_PANE_ID" ""
-      run=''${*:+claude $*}
-      : "''${run:=claude --bg </dev/null | while read -r word _ id _; do [[ \$word == backgrounded ]] && session=\$id; done; claude attach \$session}"
+      ${lib.getExe config.programs.zellij.package} action rename-pane --pane-id "''${ZELLIJ_PANE_ID:?must run inside zellij}" ""
+      if (($#)); then
+        run="claude ''${*@Q}"
+      else
+        # shellcheck disable=SC2016
+        run='claude --bg </dev/null | while read -r word _ id _; do [[ $word == backgrounded ]] && session=$id; done; claude attach $session'
+      fi
       exec ${host.user.shell} -ic "$run; exec ${host.user.shell}"
     '';
   };
@@ -230,14 +246,25 @@ let
   };
 in
 {
-  config = {
-    _module.args = {
-      zellijAttach = sessionAttach;
-      zellijPlugins = lib.mapAttrs (_: row: { inherit (row) file permissions; }) plugins;
+  options.local.zellij = lib.mkOption {
+    readOnly = true;
+    type = lib.types.submodule {
+      options = {
+        attachPackage = lib.mkOption { type = lib.types.package; };
+        asks = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
+      };
     };
+    default = {
+      attachPackage = sessionAttach;
+      inherit (zellijCfg) asks;
+    };
+  };
+
+  config = {
     programs.zellij = {
       enable = true;
       package = pkgs.local.zellij;
+      inherit (zellijCfg) settings;
       themes.${theme.name}.themes.${theme.name} =
         lib.mapAttrs (_: lib.mapAttrs (_: role: rgb c.${role})) components
         // {
@@ -256,6 +283,7 @@ in
         }
       ];
     };
+
     home.packages = [
       agentResume
       claudePane
@@ -281,7 +309,6 @@ in
           name = "zellij-plugin-grants";
           runtimeInputs = [ pkgs.coreutils ];
           text = ''
-            shopt -s nullglob
             permsFile=${lib.escapeShellArg "${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij/permissions.kdl"}
             dir=${lib.escapeShellArg "${config.xdg.configHome}/${plugDir}/"}
             declare -A want=(

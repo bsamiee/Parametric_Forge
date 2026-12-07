@@ -1,15 +1,32 @@
 {
   config,
   lib,
+  osConfig,
   pkgs,
-  zshCompiled,
+  zshInit,
+  zshOrder,
   ...
 }:
 let
-  dotnetRoot = "${config.xdg.dataHome}/mise/dotnet-root";
+  inherit (osConfig.local.env) dotnetRoot;
   mise = lib.getExe config.programs.mise.package;
   globalConfigFile = "${config.xdg.configHome}/mise/config.toml";
   miseHooksFile = pkgs.writeText "mise-hooks.zsh" ''
+    _mise_hook() {
+      local -a _nix_store_path=()
+      local _p _mise_env
+      for _p in $path; do
+        [[ $_p == /nix/store/*/bin || $_p == /nix/store/*/sbin ]] && _nix_store_path+=("$_p") || break
+      done
+      if _mise_env=$(${mise} hook-env --shell-pid $$ -s zsh "$@"); then
+        eval "$_mise_env" || print -u2 "mise: hook-env eval failed ($?)"
+      else
+        print -u2 "mise: hook-env failed ($?)"
+      fi
+      if (( $#_nix_store_path )); then
+        path=($_nix_store_path $path)
+      fi
+    }
     zmodload -F zsh/stat b:zstat
     _mise_watch_stamp() {
       local -a existing st ino
@@ -68,55 +85,47 @@ let
     typeset -g __MISE_WATCH_STAMP=$REPLY __MISE_WATCH_ENV=''${MISE_ENV-}
     unset REPLY
   '';
-  miseInit = zshCompiled (
-    pkgs.runCommand "mise-init" { } ''
-      mkdir $out
-      HOME=$TMPDIR ${mise} activate zsh > raw.zsh
-      awk '
-        /^export __MISE_ORIG_PATH=/ { next }
-        /^export PATH=/ { next }
-        { print }
-      ' raw.zsh > $out/init.zsh
-      ! grep -qF "$TMPDIR" $out/init.zsh
+  miseInit = zshInit "mise-init" { } ''
+    HOME=$TMPDIR ${mise} activate zsh > raw.zsh
+    awk '!/^export (__MISE_ORIG_PATH|PATH)=/' raw.zsh > $out/init.zsh
+    ! grep -qF "$TMPDIR" $out/init.zsh
 
-      substituteInPlace $out/init.zsh --replace-fail \
-        '  command ${mise} "$command" "$@"' \
-        '  local _mise_rc
-        command ${mise} "$command" "$@"
-        _mise_rc=$?
-        case "$command" in
-        use|install|i|uninstall|un|upgrade|up|set|unset|trust|prune|reshim|link|settings|config|cfg|edit|sync|plugins|plugin)
-          if [[ -n ''${MISE_SHELL-} && " $@ " != *" --help "* && " $@ " != *" -h "* ]]; then
-            _mise_hook --force
-            local REPLY
-            _mise_watch_stamp
-            __MISE_WATCH_STAMP=$REPLY
-            __MISE_WATCH_ENV=''${MISE_ENV-}
-          fi
-          ;;
-        esac
-        return $_mise_rc'
+    substituteInPlace $out/init.zsh --replace-fail \
+      '  command ${mise} "$command" "$@"' \
+      '  local _mise_rc
+      command ${mise} "$command" "$@"
+      _mise_rc=$?
+      case "$command" in
+      use|install|i|uninstall|un|upgrade|up|set|unset|trust|prune|reshim|link|settings|config|cfg|edit|sync|plugins|plugin)
+        if [[ -n ''${MISE_SHELL-} && " $@ " != *" --help "* && " $@ " != *" -h "* ]]; then
+          _mise_hook --force
+          local REPLY
+          _mise_watch_stamp
+          __MISE_WATCH_STAMP=$REPLY
+          __MISE_WATCH_ENV=''${MISE_ENV-}
+        fi
+        ;;
+      esac
+      return $_mise_rc'
 
-      awk -v replFile=${lib.escapeShellArg miseHooksFile} '
-        /^_mise_hook_env_state\(\)/ {
-          skipping = 1
-          found = 1
-          while ((getline line < replFile) > 0) print line
-          close(replFile)
-          next
-        }
-        skipping && /^export __MISE_ZSH_ACTIVATE_ENV=/ { skipping = 0; next }
-        !skipping { print }
-        END { if (!found || skipping) exit 1 }
-      ' $out/init.zsh > $out/init.zsh.next
-      mv $out/init.zsh.next $out/init.zsh
-    ''
-  );
+    awk -v replFile=${lib.escapeShellArg miseHooksFile} '
+      /^_mise_hook\(\)/ {
+        skipping = 1
+        found = 1
+        while ((getline line < replFile) > 0) print line
+        close(replFile)
+        next
+      }
+      skipping && /^export __MISE_ZSH_ACTIVATE_ENV=/ { skipping = 0; next }
+      !skipping { print }
+      END { if (!found || skipping) exit 1 }
+    ' $out/init.zsh > $out/init.zsh.next
+    mv $out/init.zsh.next $out/init.zsh
+  '';
 in
 {
   programs.mise = {
     enable = true;
-    enableZshIntegration = false;
     package = pkgs.local.mise;
     globalConfig = {
       settings = {
@@ -141,7 +150,7 @@ in
   };
 
   # --- [ZSH_INIT]
-  programs.zsh.initContent = ''
+  programs.zsh.initContent = lib.mkOrder zshOrder.mise ''
     source ${miseInit}/init.zsh
   '';
 }

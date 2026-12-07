@@ -1,12 +1,12 @@
 {
   config,
   lib,
-  theme,
   zshCompiled,
+  zshOrder,
   ...
 }:
 let
-  inherit (theme) projections;
+  inherit (config.local.theme) projections;
   fd = "fd --hidden --follow";
   fdFiles = "${fd} --type f";
   fdDirs = "${fd} --type d";
@@ -14,7 +14,7 @@ let
 in
 {
   # --- [ZSH_WIDGETS]
-  programs.zsh.initContent = lib.mkOrder 910 ''
+  programs.zsh.initContent = lib.mkOrder zshOrder.fzf ''
     if [[ -o zle && -t 0 ]]; then
       source ${share}/key-bindings.zsh
       source ${share}/completion.zsh
@@ -31,7 +31,6 @@ in
 
   programs.fzf = {
     enable = true;
-    enableZshIntegration = false;
 
     # --- [DEFAULT_CONFIGURATION]
     defaultCommand = fdFiles;

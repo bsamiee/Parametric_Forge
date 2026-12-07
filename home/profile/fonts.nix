@@ -104,8 +104,33 @@ let
   };
 in
 {
-  config = {
-    _module.args.typography = {
+  options.local.typography = lib.mkOption {
+    readOnly = true;
+    type = lib.types.submodule {
+      options = {
+        catalog = lib.mkOption { type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything); };
+        roles = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
+        chains = lib.mkOption { type = lib.types.attrsOf (lib.types.listOf lib.types.str); };
+        surfaces = lib.mkOption { type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything); };
+        projections = lib.mkOption {
+          type = lib.types.submodule {
+            options = {
+              luaFont = lib.mkOption {
+                type = lib.types.submodule {
+                  options = {
+                    chain = lib.mkOption { type = lib.types.listOf lib.types.str; };
+                    size = lib.mkOption { type = lib.types.number; };
+                    line_height = lib.mkOption { type = lib.types.number; };
+                  };
+                };
+              };
+              fastfetchLabel = lib.mkOption { type = lib.types.str; };
+            };
+          };
+        };
+      };
+    };
+    default = {
       inherit
         catalog
         roles
@@ -121,7 +146,9 @@ in
         fastfetchLabel = "${roles.mono} ${toString (builtins.floor surfaces.terminal.size)}pt";
       };
     };
+  };
 
+  config = {
     home.packages = catalog |> lib.mapAttrsToList (_: row: row.package) |> lib.unique;
 
     # --- [FONTCONFIG]

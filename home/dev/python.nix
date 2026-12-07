@@ -1,11 +1,12 @@
 {
   config,
   lib,
+  manifest,
   pkgs,
   ...
 }:
 let
-  toolRows = (import ../../overlays/manifest.nix).extensions.uv-tools.rows;
+  toolRows = manifest.extensions.uv-tools.rows;
   toolRoot = "${config.xdg.dataHome}/uv-tools";
   uv = lib.getExe pkgs.local.uv;
   requirement =
@@ -25,15 +26,15 @@ let
     |> lib.filter builtins.isString
     |> lib.concatStringsSep "-"
     |> lib.toLower;
-  commands = lib.concatMapAttrs (
-    _: row:
-    lib.genAttrs row.commands (
-      command:
-      pkgs.writeShellScriptBin command ''
-        exec ${lib.escapeShellArg "${toolRoot}/bin/${command}"} "$@"
-      ''
-    )
-  ) toolRows;
+  commandList = toolRows |> lib.attrValues |> lib.concatMap (row: row.commands);
+  uvToolBins = pkgs.runCommandLocal "uv-tool-bins" { } ''
+    mkdir -p "$out"
+    ${
+      commandList
+      |> map (cmd: ''ln -s ${lib.escapeShellArg "${toolRoot}/bin/${cmd}"} "$out/${cmd}"'')
+      |> lib.concatLines
+    }
+  '';
   launchers = lib.concatMapAttrs (
     package: row:
     lib.mapAttrs (
@@ -49,21 +50,28 @@ let
       }
     ) (row.launchers or { })
   ) toolRows;
-  launcherCommands = lib.mapAttrs (
-    name: launcher:
-    pkgs.writeShellScriptBin name ''
-      VIRTUAL_ENV=${lib.escapeShellArg launcher.environment} exec ${lib.escapeShellArg launcher.entry} ${lib.escapeShellArgs launcher.args} "$@"
-    ''
-  ) launchers;
+  uvToolLaunchers =
+    pkgs.runCommandLocal "uv-tool-launchers" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
+      ''
+        mkdir -p "$out/bin"
+        # Wrapped uv tool binaries live out-of-store under $XDG_DATA_HOME/uv-tools.
+        assertExecutable() { :; }
+        ${lib.concatMapAttrsStringSep "\n" (
+          name: launcher:
+          let
+            argFlags = lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") launcher.args;
+          in
+          ''makeBinaryWrapper ${lib.escapeShellArg launcher.entry} "$out/bin/${name}" --set VIRTUAL_ENV ${lib.escapeShellArg launcher.environment} ${argFlags}''
+        ) launchers}
+      '';
   specHash =
     package: row:
     builtins.hashString "sha256" (
       builtins.toJSON {
         inherit package row;
-        uvVersion = pkgs.local.uv.version;
       }
     );
-  manifest =
+  toolsTable =
     toolRows
     |> lib.mapAttrsToList (
       package: row:
@@ -90,10 +98,13 @@ in
   xdg.configFile."uv/.python-version".text = "3.13\n";
 
   home = {
-    packages = lib.attrValues commands ++ lib.attrValues launcherCommands;
+    packages = [ uvToolLaunchers ];
+    file = lib.genAttrs' commandList (
+      cmd: lib.nameValuePair ".local/bin/${cmd}" { source = "${uvToolBins}/${cmd}"; }
+    );
     extraActivationPath = [ config.programs.git.package ];
     activation = {
-      uvTools = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] ''
+      uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
         (
           ${toolEnv}
           running=0 failed=0
@@ -130,7 +141,7 @@ in
               install_tool "$stamp" "$hash" "$req" "$py" "$deps" "$entries" &
               (( ++running ))
             fi
-          done <${manifest}
+          done <${toolsTable}
           while (( running > 0 )); do
             wait -n || failed=1
             (( --running || 1 ))

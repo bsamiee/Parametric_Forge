@@ -4,6 +4,18 @@
   ...
 }:
 let
+  modelRows = {
+    "ggml-large-v3-turbo-q5_0.bin" = {
+      base = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
+      hash = "sha256-OUIhcJzVrR9AxG5gMcphvOiJMebgiMGIKUxtWlX/p+I=";
+      flag = "-m";
+    };
+    "ggml-silero-v6.2.0.bin" = {
+      base = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b";
+      hash = "sha256-KqJpt4XutTqCmDogUB3ffB2cSOM6tjpBORrGyff7aYc=";
+      flag = "-vm";
+    };
+  };
   models = lib.mapAttrs (
     name: row:
     row
@@ -13,22 +25,24 @@ let
         inherit (row) hash;
       };
     }
-  ) (import ../../overlays/manifest.nix).extensions.models.rows;
+  ) modelRows;
+  whisperFlags =
+    models
+    |> lib.attrValues
+    |> lib.filter (row: row ? flag)
+    |> lib.concatMap (row: [
+      "--add-flag"
+      row.flag
+      "--add-flag"
+      "${row.file}"
+    ])
+    |> lib.escapeShellArgs;
   whisperCpp = pkgs.symlinkJoin {
     inherit (pkgs.local.whisper-cpp) pname version meta;
     paths = [ pkgs.local.whisper-cpp ];
-    nativeBuildInputs = [ pkgs.makeWrapper ];
+    nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
     postBuild = ''
-      wrapProgram "$out/bin/whisper-cli" --add-flags ${
-        lib.escapeShellArg (
-          lib.escapeShellArgs (
-            lib.concatMap (row: [
-              row.flag
-              row.file
-            ]) (lib.filter (row: row ? flag) (lib.attrValues models))
-          )
-        )
-      }
+      wrapProgram "$out/bin/whisper-cli" ${whisperFlags}
     '';
   };
 in

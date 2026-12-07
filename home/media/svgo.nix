@@ -26,9 +26,9 @@ let
   svgo = pkgs.symlinkJoin {
     inherit (pkgs.local.svgo) pname version meta;
     paths = [ pkgs.local.svgo ];
-    nativeBuildInputs = [ pkgs.makeWrapper ];
+    nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
     postBuild = ''
-      wrapProgram "$out/bin/svgo" --add-flags "--config ${svgoConfig}"
+      wrapProgram "$out/bin/svgo" --add-flag --config --add-flag ${svgoConfig}
     '';
   };
 in

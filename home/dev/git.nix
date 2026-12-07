@@ -1,18 +1,22 @@
 {
-  applications,
+  config,
   host,
   lib,
   pkgs,
-  theme,
   ...
 }:
 let
+  inherit (config.local) applications theme;
   inherit (theme) roles projections;
   git = projections.gitHex;
   identity = {
     name = "Bardia Samiee";
     email = "b.samiee93@gmail.com";
-    publicKey = lib.concatStringsSep " " (lib.take 2 (lib.splitString " " host.ssh.publicKey));
+    publicKey =
+      host.ssh.publicKey
+      |> lib.splitString " "
+      |> lib.take 2
+      |> lib.concatStringsSep " ";
   };
   trustedPrincipals = [ identity.email ];
   idmlText = pkgs.writeShellApplication {

@@ -1,13 +1,13 @@
 {
   config,
   lib,
-  opSessionCache,
+  osConfig,
   pkgs,
-  theme,
-  toolchainEnv,
   ...
 }:
 let
+  inherit (osConfig.local) env;
+  inherit (config.local) secrets theme;
   inherit (theme) roles palette;
   fg = c: "fg=${c.hex}";
   sgr = c: "\\e[38;2;${toString c.r};${toString c.g};${toString c.b}m";
@@ -16,23 +16,55 @@ let
   zshBin = lib.getExe config.programs.zsh.package;
   zshCompiled =
     src:
-    pkgs.runCommandLocal "zsh-compiled" { } ''
+    pkgs.runCommandLocal "${src.name or (baseNameOf (toString src))}-zwc" { } ''
       cp -RL ${src} $out
       chmod -R u+w $out
       ${zshBin} -f -c 'for f in $1/**/*.zsh(N.); zcompile -- $f' _ $out
     '';
+  zshInit =
+    name: env: cmd:
+    pkgs.runCommandLocal "${name}-zwc" env ''
+      mkdir $out
+      ${cmd}
+      ${zshBin} -f -c 'zcompile -- $1' _ $out/init.zsh
+    '';
+  zshOrder = {
+    fpathPreinit = 400;
+    zstyle = 550;
+    fzfTab = 580;
+    autosuggestions = 700;
+    zoxide = 851;
+    fzf = 910;
+    youShouldUse = 960;
+    atuin = 1005;
+    autosuggestSync = 1010;
+    carapace = 1020;
+    mise = 1030;
+    nixYourShell = 1040;
+    starship = 1050;
+    transientPrompt = 1500;
+    terminalMarks = 1900;
+    sessionCacheRefresh = 1950;
+  };
 
-  sessionRows = removeAttrs (config.home.sessionVariables // toolchainEnv.sharedEnv) (
-    builtins.attrNames toolchainEnv.runtimeEnv ++ [ "TERMINFO_DIRS" ]
+  sessionRows = removeAttrs (config.home.sessionVariables // env.sharedEnv) (
+    builtins.attrNames env.runtimeEnv
   );
-  envStamp = builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON sessionRows));
+  envStamp =
+    sessionRows
+    |> builtins.toJSON
+    |> builtins.hashString "sha256"
+    |> builtins.substring 0 16;
   mise = lib.getExe config.programs.mise.package;
 in
 {
   # --- [WORDCODE]
-  _module.args.zshCompiled = zshCompiled;
+  _module.args = {
+    inherit zshCompiled zshInit zshOrder;
+  };
 
   home = {
+    shell.enableShellIntegration = false;
     packages = [ pkgs.zsh-forgit ];
 
     file = lib.genAttrs' [ ".zshenv" ".zshrc" ".zprofile" ] (
@@ -46,8 +78,9 @@ in
       }
     );
 
-    # --- [FORGIT]
+    # --- [TERMINFO_FORGIT]
     sessionVariables = {
+      TERMINFO_DIRS = "${config.home.profileDirectory}/share/terminfo:/run/current-system/sw/share/terminfo:/usr/share/terminfo";
       FORGIT_ADD_FZF_OPTS = "--border-label='[GIT ADD]'";
       FORGIT_DIFF_FZF_OPTS = "--border-label='[GIT DIFF]'";
       FORGIT_LOG_FZF_OPTS = "--border-label='[GIT LOG]'";
@@ -151,25 +184,30 @@ in
         setopt no_equals
         setopt no_nomatch
         disable log
+        (( $(ulimit -n) >= 65536 )) || ulimit -n 65536 2>/dev/null || ulimit -n 10240 2>/dev/null || true
 
         typeset -U PATH path
-        _session_path=(${lib.concatMapStringsSep " " lib.escapeShellArg toolchainEnv.pathEntries})
-        _session_missing=(''${_session_path:|path})
-        path=($_session_missing $path)
-        unset _session_path _session_missing
+        typeset -TU TERMINFO_DIRS terminfo_dirs
+        if [[ ''${IN_NIX_SHELL-} != pure ]]; then
+          _session_path=(${lib.escapeShellArgs env.pathEntries})
+          _session_missing=(''${_session_path:|path})
+          path=($_session_missing $path)
+          unset _session_path _session_missing
+        fi
       '')
       ''
-        ${config.lib.shell.exportAll toolchainEnv.runtimeEnv}
+        ${config.lib.shell.exportAll env.runtimeEnv}
         if [[ ''${SESSION_ENV_STAMP-} != ${envStamp} ]]; then
           typeset -A _session_defaults=(${
-            lib.escapeShellArgs (
-              lib.concatLists (
-                lib.mapAttrsToList (name: value: [
-                  name
-                  value
-                ]) sessionRows
-              )
+            sessionRows
+            |> lib.mapAttrsToList (
+              name: value: [
+                name
+                value
+              ]
             )
+            |> lib.concatLists
+            |> lib.escapeShellArgs
           })
           for _session_name in ''${=SESSION_ENV_NAMES-}; do
             (( ''${+_session_defaults[$_session_name]} )) || unset "$_session_name"
@@ -180,36 +218,46 @@ in
           export SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString (builtins.attrNames sessionRows))}
           unset _session_defaults _session_name _session_default
         fi
-        [[ ! -f ${lib.escapeShellArg opSessionCache} ]] || source ${lib.escapeShellArg opSessionCache}
+        [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || source ${lib.escapeShellArg secrets.sessionCache}
 
         if [[ ! -o interactive ]]; then
-          _mise_env=$(${mise} hook-env -s zsh) || exit $?
-          eval "$_mise_env" || exit $?
-          unset _mise_env
+          _nix_store_path=()
+          for _p in $path; do
+            [[ $_p == /nix/store/*/bin || $_p == /nix/store/*/sbin ]] && _nix_store_path+=("$_p") || break
+          done
+          if _mise_env=$(${mise} hook-env -s zsh); then
+            eval "$_mise_env" || print -u2 "zsh: mise hook-env eval failed ($?)"
+          else
+            print -u2 "zsh: mise hook-env failed ($?)"
+          fi
+          if (( $#_nix_store_path )); then
+            path=($_nix_store_path $path)
+          fi
+          unset _mise_env _nix_store_path _p
         fi
       ''
     ];
 
     # --- [INIT_CONTENT]
     initContent = lib.mkMerge [
-      (lib.mkOrder 700 ''
+      (lib.mkOrder zshOrder.autosuggestions ''
         source ${zshCompiled pkgs.zsh-autosuggestions}/share/zsh-autosuggestions/zsh-autosuggestions.zsh
         ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="${fg roles.text.muted}"
       '')
 
-      (lib.mkOrder 950 ''
+      (lib.mkOrder zshOrder.youShouldUse ''
         source ${zshCompiled pkgs.local.zsh-you-should-use}/share/zsh/plugins/you-should-use/you-should-use.plugin.zsh
         add-zsh-hook -d preexec _check_global_aliases
         add-zsh-hook -d preexec _check_git_aliases
         add-zsh-hook -d precmd _flush_ysu_buffer
       '')
 
-      (lib.mkOrder 1010 ''
+      (lib.mkOrder zshOrder.autosuggestSync ''
         # --- [SUGGESTION_SOURCE]
         unset ZSH_AUTOSUGGEST_USE_ASYNC
       '')
 
-      (lib.mkOrder 1500 ''
+      (lib.mkOrder zshOrder.transientPrompt ''
         # --- [TRANSIENT_PROMPT]
         if [[ $PROMPT == *starship* ]]; then
           autoload -Uz add-zsh-hook add-zle-hook-widget
@@ -238,7 +286,7 @@ in
         fi
       '')
 
-      (lib.mkOrder 1900 ''
+      (lib.mkOrder zshOrder.terminalMarks ''
         # --- [TERMINAL_MARKS]
         autoload -Uz add-zsh-hook
         typeset -U precmd_functions preexec_functions
@@ -272,19 +320,19 @@ in
         RPROMPT=
       '')
 
-      (lib.mkOrder 1950 ''
+      (lib.mkOrder zshOrder.sessionCacheRefresh ''
         # --- [SESSION_CACHE_REFRESH]
         zmodload -F zsh/stat b:zstat
         typeset -ga _session_cache_stat
         typeset -g _session_cache_stamp=
-        if zstat -A _session_cache_stat -- ${lib.escapeShellArg opSessionCache} 2>/dev/null; then
+        if zstat -A _session_cache_stat -- ${lib.escapeShellArg secrets.sessionCache} 2>/dev/null; then
           _session_cache_stamp="''${_session_cache_stat[10]}:''${_session_cache_stat[2]}"
         fi
         _session-cache-refresh() {
           local -a st
-          if zstat -A st -- ${lib.escapeShellArg opSessionCache} 2>/dev/null && [[ "''${st[10]}:''${st[2]}" != $_session_cache_stamp ]]; then
+          if zstat -A st -- ${lib.escapeShellArg secrets.sessionCache} 2>/dev/null && [[ "''${st[10]}:''${st[2]}" != $_session_cache_stamp ]]; then
             _session_cache_stamp="''${st[10]}:''${st[2]}"
-            source ${lib.escapeShellArg opSessionCache}
+            source ${lib.escapeShellArg secrets.sessionCache}
           fi
         }
         autoload -Uz add-zsh-hook

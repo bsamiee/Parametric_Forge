@@ -1,8 +1,10 @@
 {
-  applications,
   config,
   ...
 }:
+let
+  inherit (config.local) applications;
+in
 {
   targets.darwin.defaults = {
     # --- [DOCK_CONFIGURATION]
@@ -89,9 +91,6 @@
       NSTableViewDefaultSizeMode = 1;
       AppleWindowTabbingMode = "manual";
       NSNavPanelExpandedStateForSaveMode = true;
-      NSNavPanelExpandedStateForSaveMode2 = true;
-      PMPrintingExpandedStateForPrint = true;
-      PMPrintingExpandedStateForPrint2 = true;
       NSDocumentSaveNewDocumentsToCloud = false;
       NSWindowResizeTime = 0.001;
       NSWindowShouldDragOnGesture = false;

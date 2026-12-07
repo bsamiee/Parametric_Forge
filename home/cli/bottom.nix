@@ -1,10 +1,10 @@
 {
+  config,
   pkgs,
-  theme,
   ...
 }:
 let
-  inherit (theme) roles palette;
+  inherit (config.local.theme) roles palette;
 in
 {
   programs.bottom = {

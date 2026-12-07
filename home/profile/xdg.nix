@@ -31,12 +31,10 @@ in
     activation.dirRows =
       lib.hm.dag.entryBetween [ "linkGeneration" "setupLaunchAgents" ] [ "writeBoundary" ]
         (
-          lib.concatStringsSep "\n" (
-            lib.mapAttrsToList (
-              mode: dirs:
-              "run mkdir -p ${lib.escapeShellArgs dirs}\nrun chmod ${mode} ${lib.escapeShellArgs dirs}"
-            ) dirRows
-          )
+          lib.concatMapAttrsStringSep "\n" (
+            mode: dirs:
+            "run mkdir -p ${lib.escapeShellArgs dirs}\nrun chmod ${mode} ${lib.escapeShellArgs dirs}"
+          ) dirRows
         );
   };
 

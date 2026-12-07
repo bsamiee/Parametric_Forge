@@ -13,7 +13,7 @@ let
     inherit (pkgs.pango) pname version;
     paths = [ pkgs.pango.bin ];
     meta.mainProgram = "pango-view";
-    nativeBuildInputs = [ pkgs.makeWrapper ];
+    nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
     postBuild = ''wrapProgram "$out/bin/pango-view" --set-default PANGOCAIRO_BACKEND fc'';
   };
 

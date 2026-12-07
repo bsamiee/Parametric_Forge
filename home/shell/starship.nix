@@ -1,12 +1,12 @@
 {
   config,
   lib,
-  pkgs,
-  theme,
-  zshCompiled,
+  zshInit,
+  zshOrder,
   ...
 }:
 let
+  inherit (config.local) theme;
   inherit (theme)
     roles
     palette
@@ -19,39 +19,39 @@ let
     dotnet = "E77F";
   };
   m = lib.mapAttrs (
-    _: r: lib.escape [ "$" ] (lib.removePrefix "[" (lib.removeSuffix "]" r.ascii))
+    _: r:
+    r.ascii
+    |> lib.removeSuffix "]"
+    |> lib.removePrefix "["
+    |> lib.escape [ "$" ]
   ) roles.git;
   starship = lib.getExe config.programs.starship.package;
+  starshipInit =
+    zshInit "starship-init"
+      {
+        STARSHIP_CONFIG = config.home.file.${config.programs.starship.configPath}.source;
+        STARSHIP_SHELL = "zsh";
+      }
+      ''
+        export STARSHIP_CACHE=$TMPDIR
+        ${starship} init zsh > $out/init.zsh
+        substituteInPlace $out/init.zsh --replace-fail \
+          'PROMPT2="$(${starship} prompt --continuation)"' \
+          "PROMPT2=$(printf %q "$(${starship} prompt --continuation)")"
+      '';
 in
 {
   home.sessionVariables.STARSHIP_LOG = "error";
 
   # --- [ZSH_INIT]
-  programs.zsh.initContent = ''
+  programs.zsh.initContent = lib.mkOrder zshOrder.starship ''
     if [[ "$TERM" != "dumb" && "$TERM" != "linux" ]]; then
-      source ${
-        zshCompiled (
-          pkgs.runCommand "starship-init"
-            {
-              STARSHIP_CONFIG = config.home.file.${config.programs.starship.configPath}.source;
-              STARSHIP_SHELL = "zsh";
-            }
-            ''
-              mkdir $out
-              export STARSHIP_CACHE=$TMPDIR
-              ${starship} init zsh > $out/init.zsh
-              substituteInPlace $out/init.zsh --replace-fail \
-                'PROMPT2="$(${starship} prompt --continuation)"' \
-                "PROMPT2=$(printf %q "$(${starship} prompt --continuation)")"
-            ''
-        )
-      }/init.zsh
+      source ${starshipInit}/init.zsh
     fi
   '';
 
   programs.starship = {
     enable = true;
-    enableZshIntegration = false;
     validateFiles.config = true;
 
     settings = {

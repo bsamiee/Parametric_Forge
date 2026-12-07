@@ -10,7 +10,7 @@ let
     name = "otel-desktop-viewer";
     text = ''
       case "''${1:-}" in
-        services | traces | trace | span | logs | log | metrics | metric | attributes | query | export | import)
+        services | traces | trace | span | logs | log | metrics | metric | attributes | query | export | import | settings)
           for arg in "''${@:2}"; do
             case "$arg" in
               --endpoint | --endpoint=* | -h | --help) exec ${lib.escapeShellArg unwrapped} "$@" ;;
