@@ -19,7 +19,6 @@ import time
 _STARSHIP_TIMING_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s+-\s+(<?\d+(?:\.\d+)?)ms\b")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _ENV_STRIP = ("SESSION_ENV_STAMP", "SESSION_ENV_NAMES", "SESSION_PATH_MANAGED")
-_REPO_LANGUAGES = ("Nix", "Python", "Lua", "Rust", "YAML", "Shell", "Markdown")
 _HYPERFINE_METRICS = {
     "time_wall_clock": "wall_ms",
     "time_cpu": "cpu_ms",
@@ -202,7 +201,7 @@ def _bench_repo(cfg: _BenchConfig) -> dict[str, object]:
         "non_dot_root_dir_count": len(root_dirs),
         "tracked_files": len(tracked),
         "max_path_segments": max(len(p.split("/")) for p in tracked),
-        "loc_code": {lang.lower(): tokei[lang]["code"] for lang in _REPO_LANGUAGES if lang in tokei},
+        "loc_code": {lang.lower(): stats["code"] for lang, stats in tokei.items() if lang != "Total"},
         "loc_total_code": tokei["Total"]["code"],
     }
     if cfg.include_check:
