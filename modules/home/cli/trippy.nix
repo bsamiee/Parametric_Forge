@@ -45,7 +45,6 @@
           "hops-table-row-active-text-color"
           "frequency-chart-text-color"
           "help-dialog-text-color"
-          "settings-dialog-text-color"
           "settings-table-row-text-color"
           "map-world-color"
           "map-info-panel-text-color"
