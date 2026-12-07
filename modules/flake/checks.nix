@@ -77,28 +77,17 @@ let
   ) probeHosts;
 
   # --- [SOURCES] ------------------------------------------------------------------------
-  toSrc =
-    fileset:
+  srcOf =
+    filesets:
     lib.fileset.toSource {
       root = ../..;
-      inherit fileset;
+      fileset = lib.fileset.unions filesets;
     };
-  relPath = p: lib.path.removePrefix ../.. p |> lib.removePrefix "./";
-  filesOf =
-    ext: extra:
-    let
-      fs = lib.fileset.fileFilter (f: f.hasExt ext) ../..;
-      src = [ fs ] ++ extra |> lib.fileset.unions |> toSrc;
-    in
-    lib.fileset.toList fs |> map (p: "${src}/${relPath p}");
-  nixSources = toSrc (lib.fileset.fileFilter (f: f.hasExt "nix") ../..);
-  actionsSources = toSrc (
-    lib.fileset.fileFilter (f: f.hasExt "yml" || f.hasExt "yaml" || f.hasExt "jq") ../../.github
-  );
-  luaFiles = filesOf "lua" [ ];
-  pyFiles = filesOf "py" [ ];
-  tomlFiles = filesOf "toml" [ ../../packages/zellij-statusbar/src/main.rs ];
-  repoPaths = lib.fileset.toList ../.. |> map relPath;
+  withExt = ext: lib.fileset.fileFilter (f: f.hasExt ext) ../..;
+  nixSources = srcOf [ (withExt "nix") ];
+  pySources = srcOf [ (withExt "py") ];
+  repoPaths =
+    lib.fileset.toList ../.. |> map (p: lib.path.removePrefix ../.. p |> lib.removePrefix "./");
 
   # --- [ASSERTIONS] ---------------------------------------------------------------------
   duplicates =
@@ -391,7 +380,7 @@ in
             ]
             ''
               mkdir -p "$TMPDIR/work/.git"
-              ln -s ${actionsSources}/.github "$TMPDIR/work/.github"
+              ln -s ${srcOf [ ../../.github ]}/.github "$TMPDIR/work/.github"
               (cd "$TMPDIR/work" && jactionlint --profile pedantic --strict-exit --no-online --shellcheck=${lib.getExe pkgs.shellcheck})
               zizmor --offline --min-severity medium "$TMPDIR/work/.github"
               jq -L "$TMPDIR/work/.github" -n 'include "cache"; include "pins"; empty'
@@ -403,14 +392,19 @@ in
               pkgs.ty
             ]
             ''
-              ruff check --no-cache ${lib.escapeShellArgs (lib.remove "format" config.treefmt.settings.formatter.ruff-format.options)} --select E,F,W,I,B,UP,SIM,PERF,RUF --config 'lint.isort.force-sort-within-sections = true' ${lib.escapeShellArgs pyFiles}
-              ty check --python-version 3.15 --python-platform all --error-on-warning ${lib.escapeShellArgs pyFiles}
+              ruff check --no-cache ${lib.escapeShellArgs (lib.remove "format" config.treefmt.settings.formatter.ruff-format.options)} --select E,F,W,I,B,UP,SIM,PERF,RUF --config 'lint.isort.force-sort-within-sections = true' ${pySources}
+              ty check --python-version 3.15 --python-platform all --error-on-warning ${pySources}
             '';
         luacheck = mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] ''
-          luacheck --std lua54 --max-line-length 150 ${lib.escapeShellArgs luaFiles}
+          luacheck --std lua54 --max-line-length 150 ${srcOf [ (withExt "lua") ]}
         '';
         tombi = mkCheck "tombi" [ pkgs.tombi ] ''
-          tombi lint --offline ${lib.escapeShellArgs tomlFiles}
+          tombi lint --offline ${
+            srcOf [
+              (withExt "toml")
+              ../../packages/zellij-statusbar/src/main.rs
+            ]
+          }
         '';
         invariants = builtins.seq (lib.debug.throwTestFailures {
           description = "flake invariants";
