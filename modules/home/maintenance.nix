@@ -31,7 +31,6 @@ in
           pkgs.coreutils
           pkgs.findutils
           config.programs.git.package
-          pkgs.jdupes
           config.programs.mise.package
           pkgs.pnpm
           pkgs.tlrc
@@ -86,8 +85,6 @@ in
           # --- [WEEKLY]
           if ((weekly)); then
             mise cache clear || status=$?
-            clang=("$data"/mise/installs/conda-clang*)
-            ((''${#clang[@]} == 0)) || jdupes -r -q --dedupe "''${clang[@]}" || status=$?
             if [[ -x $home/.cargo/bin/cargo && ''${ RUSTUP_AUTO_INSTALL=0 "$home/.cargo/bin/rustup" toolchain list 2>/dev/null || :; } =~ (^|$'\n')(nightly[^[:space:]]*) ]]; then
               RUSTUP_AUTO_INSTALL=0 "$home/.cargo/bin/cargo" "+''${BASH_REMATCH[2]}" -Zgc clean gc --max-src-age="7 days" || status=$?
             fi
@@ -95,11 +92,12 @@ in
               ${lib.escapeShellArg "${env.sharedEnv.DOTNET_ROOT}/dotnet"} nuget locals http-cache --clear >/dev/null || status=$?
             ''}
             tldr --update >/dev/null 2>&1 || status=$?
-            prune 14 "$cache"/{gh,github-actions,pycache} "$cache"/swc-native-*
+            prune 14 "$cache"/{gh,github-actions,swc-native-*}
             ${lib.optionalString isDarwin ''
+              [[ ! -d $data/mise/installs ]] || ${lib.getExe pkgs.jdupes} -r -q --dedupe "$data/mise/installs" || status=$?
               /usr/bin/pgrep -qx Blender || prune 60 "$cache"/cycles
               xcode="$home/Library/Developer/Xcode/DerivedData"
-              /usr/bin/pgrep -qx Xcode || prune 7 "$xcode"/{ModuleCache.noindex,SDKExplicitPrecompiledModules} "$xcode"/CMAKE_TRY_COMPILE-* "$xcode"/CompilerIdCXX-*
+              /usr/bin/pgrep -qx Xcode || prune 7 "$xcode"/{ModuleCache.noindex,SDKExplicitPrecompiledModules,CMAKE_TRY_COMPILE-*,CompilerIdCXX-*}
               ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} cleanup -s --prune=7 || status=$?
               ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} autoremove --quiet || status=$?
               logs="$home/Library/Logs"
