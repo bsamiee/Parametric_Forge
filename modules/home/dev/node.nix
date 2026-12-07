@@ -7,7 +7,6 @@ in
     {
       config,
       lib,
-      pkgFor,
       pkgs,
       ...
     }:
@@ -147,7 +146,7 @@ in
         packages = [
           node
           pkgs.pnpm
-          (pkgFor "chrome-devtools-mcp")
+          pkgs.local.chrome-devtools-mcp
           npmToolBins
         ];
 

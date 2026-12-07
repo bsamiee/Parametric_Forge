@@ -21,7 +21,7 @@
 
           # --- [TEXT_AND_DATA]
           pkgs.gawk
-          (pkgFor "mq")
+          pkgs.local.mq
           pkgs.sd
           pkgs.yq-go
 
@@ -37,12 +37,12 @@
           # --- [CLOUD]
           (pkgFor "doctl")
           (pkgFor "gam")
-          (pkgFor "gemini-api")
+          pkgs.local.gemini-api
           (pkgs.google-cloud-sdk.withExtraComponents (
             lib.attrVals [ "alpha" "beta" "preview" ] pkgs.google-cloud-sdk.components
           ))
           pkgs.gogcli
-          (pkgFor "hostinger")
+          pkgs.local.hostinger
           (pkgFor "powershell")
           (pkgFor "rclone")
           pkgs.ssm-session-manager-plugin
@@ -55,18 +55,18 @@
       };
 
     darwin =
-      { pkgFor, ... }:
+      { pkgFor, pkgs, ... }:
       {
         # --- [DARWIN_PACKAGES] ----------------------------------------------------------
         home.packages = [
           # --- [DEVICES]
-          (pkgFor "bambu")
+          pkgs.local.bambu
 
           # --- [SYSTEM_MONITORS]
           (pkgFor "macmon")
 
           # --- [VIRTUALIZATION]
-          (pkgFor "pdfm-mcp")
+          pkgs.local.pdfm-mcp
         ];
       };
   };

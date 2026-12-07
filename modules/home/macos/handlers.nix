@@ -3,7 +3,6 @@
     {
       config,
       lib,
-      pkgFor,
       pkgs,
       withStamp,
       ...
@@ -28,7 +27,7 @@
         |> plist.generate "default-url-handlers.plist";
       defaultApplications = pkgs.writeShellApplication {
         name = "default-applications";
-        runtimeInputs = [ (pkgFor "utiluti") ];
+        runtimeInputs = [ pkgs.local.utiluti ];
         text = ''
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArgs copiedApps}
           report=''${ utiluti manage --type-file ${typeHandlers} --url-file ${urlHandlers}; }
