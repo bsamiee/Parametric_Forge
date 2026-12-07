@@ -196,7 +196,10 @@ in
 
         # --- [ANGRR_AND_CLI]
         environment = {
-          etc."angrr/config.toml".source = angrrConfig;
+          etc = {
+            "nix/machines".text = lib.mkDefault "";
+            "angrr/config.toml".source = angrrConfig;
+          };
           systemPackages = [ nixMaintenance ];
         };
 
@@ -232,29 +235,6 @@ in
               bypass = "{ [[ ! -d ${lib.escapeShellArg appsDir} || -L ${lib.escapeShellArg appsDir} ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*"} >/dev/null; }";
             };
 
-            # --- [NIX_DAEMON_RELOAD]
-            nix-daemon.text = lib.mkForce ''
-              if [[ -e /etc/nix/nix.custom.conf ]]; then
-                mv /etc/nix/nix.custom.conf{,.before-nix-darwin}
-              fi
-              reload=0
-              if { [[ ! /etc/nix/nix.conf -ef /run/current-system/etc/nix/nix.conf ]] \
-                  && ! /usr/bin/cmp -s /etc/nix/nix.conf /run/current-system/etc/nix/nix.conf; } \
-                || { [[ -e /etc/nix/machines || -e /run/current-system/etc/nix/machines ]] \
-                  && [[ ! /etc/nix/machines -ef /run/current-system/etc/nix/machines ]] \
-                  && ! /usr/bin/cmp -s /etc/nix/machines /run/current-system/etc/nix/machines; } \
-                || ! /usr/bin/cmp -s /Library/LaunchDaemons/org.nixos.nix-daemon.plist /run/current-system/Library/LaunchDaemons/org.nixos.nix-daemon.plist; then
-                reload=1
-                echo "reloading nix-daemon..." >&2
-                /bin/launchctl kill HUP system/org.nixos.nix-daemon || true
-              fi
-              if (( reload )) || [[ ! -S /nix/var/nix/daemon-socket/socket ]]; then
-                while ! nix-store --store daemon -q --hash ${pkgs.stdenv.shell} &>/dev/null; do
-                  echo "waiting for nix-daemon" >&2
-                  /bin/launchctl kickstart system/org.nixos.nix-daemon
-                done
-              fi
-            '';
           };
         };
 
