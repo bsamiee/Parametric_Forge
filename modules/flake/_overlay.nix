@@ -50,7 +50,6 @@ let
           ${recipe.install}
           runHook postInstall
         '';
-        passthru = recipe.passthru or { };
         meta = {
           inherit (row) description homepage;
           license = lib.licenses.${row.license};
