@@ -2,6 +2,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local) org;
+  domain = "parametric-arsenal.cloud";
 
   # --- [USER_SCHEMA] --------------------------------------------------------------------
   userType = types.submodule (
@@ -55,19 +56,6 @@ let
       };
     }
   );
-  atuinType = types.submodule (
-    { config, ... }:
-    {
-      options = {
-        host = mkOption { type = types.str; };
-        url = mkOption {
-          type = types.str;
-          readOnly = true;
-          default = "https://${config.host}";
-        };
-      };
-    }
-  );
 in
 {
   # --- [OPTIONS] ------------------------------------------------------------------------
@@ -76,7 +64,6 @@ in
       readOnly = true;
       type = types.submodule {
         options = {
-          domain = mkOption { type = types.str; };
           reverseDns = mkOption { type = types.str; };
           repoName = mkOption { type = types.str; };
           dopplerScopes = mkOption {
@@ -108,7 +95,7 @@ in
       type = types.submodule {
         options = {
           caches = mkOption { type = types.attrsOf cacheType; };
-          atuin = mkOption { type = atuinType; };
+          atuin.url = mkOption { type = types.str; };
         };
       };
     };
@@ -119,7 +106,6 @@ in
   config.local = {
     # --- [ORGANIZATION] -----------------------------------------------------------------
     org = {
-      domain = "parametric-arsenal.cloud";
       reverseDns = "dev.bsamiee";
       repoName = "Parametric_Forge";
       dopplerScopes = {
@@ -152,13 +138,13 @@ in
           priority = 45;
         };
         private = {
-          host = "nix-cache.${org.domain}";
+          host = "nix-cache.${domain}";
           publicKey = "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
           login = "niks3";
           priority = 50;
         };
       };
-      atuin.host = "atuin.${org.domain}";
+      atuin.url = "https://atuin.${domain}";
     };
 
     # --- [USERS] ------------------------------------------------------------------------
