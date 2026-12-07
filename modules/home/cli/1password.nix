@@ -20,10 +20,10 @@ in
       opCache = "${config.xdg.stateHome}/op/session.sh";
       opManifest = "${opCache}.manifest";
       seenNamesFile = "${config.xdg.stateHome}/op/seen-names";
-      nixNetrc = osConfig.nix.settings.netrc-file or "${config.xdg.stateHome}/op/nix-netrc";
+      nixNetrc = osConfig.nix.settings.netrc-file;
       nixNetrcHost = services.caches.private.host;
       nixNetrcLogin = services.caches.private.login;
-      nixTokensConf = "${config.xdg.stateHome}/op/nix-tokens.conf";
+      nixTokensConf = "${dirOf nixNetrc}/nix-tokens.conf";
       opServiceAccount = {
         file = "${config.xdg.stateHome}/op/service-account";
         reference = user.onePassword.serviceAccountRef;

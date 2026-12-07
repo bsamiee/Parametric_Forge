@@ -16,7 +16,6 @@ in
     }:
     let
       inherit (config.local) host;
-      xdgState = config.local.env.xdg.stateHome;
       hasNixStore = host.nixStoreUuid != null;
       nixStoreMount = pkgs.writeText "nix-store-mount" ''
         #!/bin/sh
@@ -198,12 +197,10 @@ in
       config = {
         nix = {
           daemonProcessType = "Interactive";
-          extraOptions = "!include ${xdgState}/op/nix-tokens.conf";
 
           settings = {
             trusted-users = [ "@admin" ];
             sandbox = "relaxed";
-            netrc-file = "${xdgState}/op/nix-netrc";
           };
 
           # --- [LINUX_BUILDER_VZ]

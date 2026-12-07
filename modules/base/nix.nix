@@ -28,11 +28,13 @@ in
     }:
     let
       inherit (config.local) host;
+      opState = "${config.local.env.xdg.stateHome}/op";
     in
     {
       nix = {
         package = pkgs.nixVersions.latest;
         channel.enable = false;
+        extraOptions = "!include ${opState}/nix-tokens.conf";
 
         # --- [REGISTRY]
         registry = removeAttrs inputs [ "self" ] |> lib.mapAttrs (_: flake: { inherit flake; });
@@ -78,6 +80,7 @@ in
           # --- [CACHE_CONFIGURATION]
           substituters = lib.mapAttrsToList (_: cache: cache.url) services.caches;
           trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) services.caches;
+          netrc-file = "${opState}/nix-netrc";
         };
       };
 
