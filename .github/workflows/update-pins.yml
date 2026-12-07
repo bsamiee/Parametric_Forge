@@ -139,7 +139,7 @@ jobs:
                   "$DIX" diff --output=json "$(<"$RUNNER_TEMP/old.drv")" "$new_drv" >"$RUNNER_TEMP/dix.json"
                   jq -L .github -rn --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --arg at "$at" \
                     --slurpfile lock <(git show HEAD:flake.lock; cat flake.lock) \
-                    --slurpfile gen <(git show HEAD:modules/core/pins.json; cat modules/core/pins.json) \
+                    --slurpfile gen <(git show HEAD:modules/flake/pins.json; cat modules/flake/pins.json) \
                     --slurpfile pkg "$RUNNER_TEMP/versions.json" \
                     --slurpfile dix "$RUNNER_TEMP/dix.json" \
                     --rawfile casks <(git grep -F 'version "' HEAD -- modules/darwin/Casks || true; git grep --cached -F 'version "' -- modules/darwin/Casks || true) \
