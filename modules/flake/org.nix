@@ -4,7 +4,7 @@ let
   inherit (config.local) org;
 
   # --- [USER_SCHEMA] --------------------------------------------------------------------
-  userSubmodule = types.submodule (
+  userType = types.submodule (
     { name, config, ... }:
     {
       options = {
@@ -14,31 +14,13 @@ let
           readOnly = true;
         };
         fullName = mkOption { type = types.str; };
-        github = mkOption { type = types.str; };
         personalEmail = mkOption { type = types.str; };
         workEmail = mkOption { type = types.str; };
         sshPublicKey = mkOption { type = types.str; };
-        role = mkOption {
-          type = types.enum [
-            "owner"
-            "admin"
-            "member"
-          ];
-          default = "member";
-        };
         onePassword = {
-          sshKeyItem = mkOption {
-            type = types.nullOr types.str;
-            default = null;
-          };
-          vault = mkOption {
-            type = types.str;
-            default = "Personal";
-          };
-          serviceAccountRef = mkOption {
-            type = types.str;
-            default = "op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token";
-          };
+          sshKeyItem = mkOption { type = types.str; };
+          vault = mkOption { type = types.str; };
+          serviceAccountRef = mkOption { type = types.str; };
         };
         signingKey = mkOption {
           type = types.str;
@@ -53,52 +35,39 @@ let
     }
   );
 
-  # --- [CACHE_SCHEMA] -------------------------------------------------------------------
-  cacheSubmodule =
+  # --- [SERVICE_SCHEMA] -----------------------------------------------------------------
+  cacheType = types.submodule (
+    { config, ... }:
     {
-      includeLogin ? false,
-    }:
-    types.submodule (
-      { config, ... }:
-      {
-        options = {
-          host = mkOption { type = types.str; };
-          publicKey = mkOption { type = types.str; };
-          priority = mkOption { type = types.int; };
-          url = mkOption {
-            type = types.str;
-            readOnly = true;
-            default = "https://${config.host}?priority=${toString config.priority}";
-          };
-        }
-        // lib.optionalAttrs includeLogin {
-          login = mkOption { type = types.str; };
+      options = {
+        host = mkOption { type = types.str; };
+        publicKey = mkOption { type = types.str; };
+        priority = mkOption { type = types.int; };
+        login = mkOption {
+          type = types.nullOr types.str;
+          default = null;
         };
-      }
-    );
-
-  # --- [SERVICES_SCHEMA] ----------------------------------------------------------------
-  servicesSubmodule = types.submodule {
-    options = {
-      nixCache = mkOption { type = cacheSubmodule { includeLogin = true; }; };
-      llmCache = mkOption { type = cacheSubmodule { }; };
-      atuin = mkOption {
-        type = types.submodule (
-          { config, ... }:
-          {
-            options = {
-              host = mkOption { type = types.str; };
-              url = mkOption {
-                type = types.str;
-                readOnly = true;
-                default = "https://${config.host}";
-              };
-            };
-          }
-        );
+        url = mkOption {
+          type = types.str;
+          readOnly = true;
+          default = "https://${config.host}?priority=${toString config.priority}";
+        };
       };
-    };
-  };
+    }
+  );
+  atuinType = types.submodule (
+    { config, ... }:
+    {
+      options = {
+        host = mkOption { type = types.str; };
+        url = mkOption {
+          type = types.str;
+          readOnly = true;
+          default = "https://${config.host}";
+        };
+      };
+    }
+  );
 in
 {
   # --- [OPTIONS] ------------------------------------------------------------------------
@@ -107,17 +76,16 @@ in
       readOnly = true;
       type = types.submodule {
         options = {
-          name = mkOption { type = types.str; };
-          slug = mkOption { type = types.str; };
           domain = mkOption { type = types.str; };
-          workDomain = mkOption { type = types.str; };
           reverseDns = mkOption { type = types.str; };
-          githubOrg = mkOption { type = types.str; };
           repoName = mkOption { type = types.str; };
-          knownHosts = mkOption {
+          dopplerScopes = mkOption {
             type = types.attrsOf (
               types.submodule {
-                options.publicKey = mkOption { type = types.str; };
+                options = {
+                  project = mkOption { type = types.str; };
+                  config = mkOption { type = types.str; };
+                };
               }
             );
           };
@@ -129,7 +97,6 @@ in
       readOnly = true;
       type = types.submodule {
         options = {
-          id = mkOption { type = types.str; };
           magicDnsSuffix = mkOption { type = types.str; };
           cidrs = mkOption { type = types.listOf types.str; };
         };
@@ -138,31 +105,37 @@ in
 
     services = mkOption {
       readOnly = true;
-      type = servicesSubmodule;
+      type = types.submodule {
+        options = {
+          caches = mkOption { type = types.attrsOf cacheType; };
+          atuin = mkOption { type = atuinType; };
+        };
+      };
     };
 
-    users = mkOption {
-      type = types.attrsOf userSubmodule;
-      default = { };
-    };
+    users = mkOption { type = types.attrsOf userType; };
   };
 
-  # --- [ORGANIZATION] -------------------------------------------------------------------
   config.local = {
+    # --- [ORGANIZATION] -----------------------------------------------------------------
     org = {
-      name = "Parametric Forge";
-      slug = "parametric-forge";
       domain = "parametric-arsenal.cloud";
-      workDomain = "mzn-group.com";
       reverseDns = "dev.bsamiee";
-      githubOrg = "bsamiee";
       repoName = "Parametric_Forge";
-      knownHosts."github.com".publicKey =
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+      dopplerScopes = {
+        ${org.repoName} = {
+          project = "parametric-forge";
+          config = "dev_machine";
+        };
+        Rasm = {
+          project = "rasm";
+          config = "dev";
+        };
+      };
     };
 
+    # --- [TAILNET] ----------------------------------------------------------------------
     tailnet = {
-      id = "TAqg7DGFte11CNTRL";
       magicDnsSuffix = "tailec0014.ts.net";
       cidrs = [
         "100.64.0.0/10"
@@ -170,30 +143,35 @@ in
       ];
     };
 
+    # --- [SERVICES] ---------------------------------------------------------------------
     services = {
-      nixCache = {
-        host = "nix-cache.${org.domain}";
-        publicKey = "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
-        login = "niks3";
-        priority = 50;
-      };
-      llmCache = {
-        host = "cache.numtide.com";
-        publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
-        priority = 45;
+      caches = {
+        numtide = {
+          host = "cache.numtide.com";
+          publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
+          priority = 45;
+        };
+        private = {
+          host = "nix-cache.${org.domain}";
+          publicKey = "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
+          login = "niks3";
+          priority = 50;
+        };
       };
       atuin.host = "atuin.${org.domain}";
     };
 
+    # --- [USERS] ------------------------------------------------------------------------
     users.bardiasamiee = {
       fullName = "Bardia Samiee";
-      github = "bsamiee";
       personalEmail = "b.samiee93@gmail.com";
-      workEmail = "b.samiee@${org.workDomain}";
+      workEmail = "b.samiee@mzn-group.com";
       sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ13xqqm/BVTzJNN/V0Cukvk4xAentt3qqE525URRqwS Bardia SSH Key";
-      role = "owner";
-      onePassword.sshKeyItem = "3mtwmcjq3ywwglpkrdqt25enhe";
+      onePassword = {
+        sshKeyItem = "3mtwmcjq3ywwglpkrdqt25enhe";
+        vault = "Personal";
+        serviceAccountRef = "op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token";
+      };
     };
-
   };
 }

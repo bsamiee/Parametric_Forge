@@ -77,14 +77,8 @@ in
           lint-short-path-literals = "warn";
 
           # --- [CACHE_CONFIGURATION]
-          substituters = [
-            services.llmCache.url
-            services.nixCache.url
-          ];
-          trusted-public-keys = [
-            services.llmCache.publicKey
-            services.nixCache.publicKey
-          ];
+          substituters = lib.mapAttrsToList (_: cache: cache.url) services.caches;
+          trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) services.caches;
         }
         // lib.optionalAttrs (host.build.cores != 0) {
           inherit (host.build) cores;

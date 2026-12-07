@@ -313,7 +313,7 @@ in
                 "$brew_bin" autoremove --quiet || status=$?
               fi
 
-              for log_name in CreativeCloud Adobe OneDrive com.openai.codex NGL DiagnosticReports com.adobe.crashreporter AdobeVulcan CoreSimulator com.raycast.macos app.rasm.rasad mcp-muxer; do
+              for log_name in CreativeCloud Adobe OneDrive com.openai.codex NGL DiagnosticReports com.adobe.crashreporter AdobeVulcan CoreSimulator com.raycast.macos ${config.local.applications.rasad.id} mcp-muxer; do
                 prune_dir "$home_dir/Library/Logs/$log_name" 14
               done
               for big_log in CreativeCloud Adobe OneDrive; do

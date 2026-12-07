@@ -21,8 +21,8 @@ in
       opManifest = "${opCache}.manifest";
       seenNamesFile = "${config.xdg.stateHome}/op/seen-names";
       nixNetrc = osConfig.nix.settings.netrc-file or "${config.xdg.stateHome}/op/nix-netrc";
-      nixNetrcHost = services.nixCache.host;
-      nixNetrcLogin = services.nixCache.login;
+      nixNetrcHost = services.caches.private.host;
+      nixNetrcLogin = services.caches.private.login;
       nixTokensConf = "${config.xdg.stateHome}/op/nix-tokens.conf";
       opServiceAccount = {
         file = "${config.xdg.stateHome}/op/service-account";
@@ -419,18 +419,16 @@ in
         '';
 
         # --- [SSH_AGENT] ----------------------------------------------------------------
-        xdg.configFile."1Password/ssh/agent.toml" =
-          lib.mkIf (host.has1PasswordApp && user.onePassword.sshKeyItem != null)
-            {
-              source = (pkgs.formats.toml { }).generate "1password-ssh-agent.toml" {
-                ssh-keys = [
-                  {
-                    item = user.onePassword.sshKeyItem;
-                    vault = user.onePassword.vault;
-                  }
-                ];
-              };
-            };
+        xdg.configFile."1Password/ssh/agent.toml" = lib.mkIf host.has1PasswordApp {
+          source = (pkgs.formats.toml { }).generate "1password-ssh-agent.toml" {
+            ssh-keys = [
+              {
+                item = user.onePassword.sshKeyItem;
+                vault = user.onePassword.vault;
+              }
+            ];
+          };
+        };
       };
     };
 }

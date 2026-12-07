@@ -17,16 +17,7 @@ in
       dopplerDir = "${config.xdg.configHome}/doppler";
       dopplerConfig = "${dopplerDir}/.doppler.yaml";
       dopplerScopeStamp = "${config.xdg.stateHome}/doppler/scopes.stamp";
-      dopplerScopes = {
-        ${host.flakeRoot} = {
-          project = org.slug;
-          config = "dev_machine";
-        };
-        "${host.devRoot}/Rasm" = {
-          project = "rasm";
-          config = "dev";
-        };
-      };
+      dopplerScopes = lib.mapAttrs' (dir: lib.nameValuePair "${host.devRoot}/${dir}") org.dopplerScopes;
       dopplerScopeHash = dopplerScopes |> builtins.toJSON |> builtins.hashString "sha256";
     in
     {

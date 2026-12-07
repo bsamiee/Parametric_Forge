@@ -438,7 +438,6 @@ in
           ${findRoot}
           exec python3 ${./bench.py} \
             --root "$root" \
-            --org-slug ${lib.escapeShellArg org.slug} \
             --targets-json ${evalTargetsJson} \
             --shell-drv ${lib.escapeShellArg shellDrvRef} \
             "$@"
@@ -462,8 +461,8 @@ in
         bench-shell-bundle = candidateShellBundle;
       };
       devShells.default = pkgs.mkShellNoCC {
-        DOPPLER_PROJECT = org.slug;
-        DOPPLER_CONFIG = "dev_machine";
+        DOPPLER_PROJECT = org.dopplerScopes.${org.repoName}.project;
+        DOPPLER_CONFIG = org.dopplerScopes.${org.repoName}.config;
         packages = [
           pkgs.deadnix
           pkgs.jactionlint

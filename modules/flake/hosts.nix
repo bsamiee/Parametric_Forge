@@ -444,7 +444,6 @@ in
         darwinHosts = lib.filterAttrs (_: h: h.kind == "darwin") hosts;
         nixosHosts = lib.filterAttrs (_: h: lib.hasPrefix "nixos-" h.kind) hosts;
         nixosDeployHosts = lib.filterAttrs (_: h: h.kind == "nixos-vps") hosts;
-        adminUsers = lib.filterAttrs (_: u: u.role == "owner" || u.role == "admin") users;
       };
     };
   };

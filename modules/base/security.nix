@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local) org tailnet;
+  inherit (config.local) tailnet;
 in
 {
   flake.modules.generic.base =
@@ -23,7 +23,8 @@ in
       ];
 
       # --- [KNOWN_HOSTS] ----------------------------------------------------------------
-      programs.ssh.knownHosts = org.knownHosts;
+      programs.ssh.knownHosts."github.com".publicKey =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
 
       # --- [REMOTE_LOGIN] ---------------------------------------------------------------
       services.openssh = {
