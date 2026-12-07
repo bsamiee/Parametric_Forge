@@ -1,31 +1,16 @@
 {
   flake.modules.homeManager.media =
-    {
-      lib,
-      pkgFor,
-      pkgs,
-      ...
-    }:
-    let
-      optLocal =
-        name:
-        lib.optional (
-          (pkgs.local ? ${name}) && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.local.${name}
-        ) pkgs.local.${name};
-      qpdfCompletion = pkgs.runCommandLocal "qpdf-zsh-completion" { } ''
-        mkdir -p "$out/share/zsh/site-functions"
-        ${lib.getExe pkgs.qpdf} --completion-zsh > "$out/share/zsh/site-functions/_qpdf"
-      '';
-    in
+    { pkgFor, pkgs, ... }:
     {
       # --- [PACKAGES] -------------------------------------------------------------------
       home.packages = [
         # --- [FONTS]
+        pkgs.local.diffenator3
         (pkgFor "fontc")
-        (pkgFor "fontforge")
-        (pkgFor "fontheight-cli")
-        (pkgFor "fonttools")
         pkgs.fontconfig
+        (pkgFor "fontforge")
+        pkgs.local.fontheight-cli
+        (pkgFor "fonttools")
         pkgs.fribidi
         pkgs.gftools
         (pkgFor "harfbuzz").dev
@@ -41,9 +26,7 @@
         })
         pkgs.shaperglot-cli
         pkgs.ttfautohint
-      ]
-      ++ optLocal "diffenator3"
-      ++ [
+
         # --- [IMAGE]
         pkgs.chafa
         pkgs.czkawka
@@ -60,7 +43,7 @@
         pkgs.resvg
         pkgs.ssimulacra2
         (pkgFor "vips")
-        (pkgFor "vl-convert")
+        pkgs.local.vl-convert
         (pkgFor "vtracer")
 
         # --- [VIDEO]
@@ -71,19 +54,17 @@
         pkgs.charm-freeze
         (pkgFor "ffmpeg-full")
         pkgs.gifsicle
-        (pkgFor "higgsfield")
+        pkgs.local.higgsfield
         (pkgFor "manim")
+        pkgs.local.rive-cli
         pkgs.vhs
-      ]
-      ++ optLocal "rive-cli"
-      ++ [
+
         # --- [DOCUMENTS]
         pkgs.graphviz
         (pkgFor "mupdf")
         (pkgFor "ocrmypdf")
         pkgs.pdfcpu
         pkgs.qpdf
-        qpdfCompletion
         (pkgFor "tesseract")
         pkgs.typst
         (pkgFor "verapdf")
