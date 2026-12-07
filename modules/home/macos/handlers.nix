@@ -71,52 +71,6 @@
           id = "com.apple.finder";
           schemes = [ "ftp" ];
         };
-        vscode = {
-          id = "com.microsoft.VSCode";
-          path = "/Applications/Visual Studio Code.app";
-          extensions = [
-            "txt"
-            "md"
-            "mdx"
-            "yaml"
-            "yml"
-            "nix"
-            "lua"
-            "py"
-            "js"
-            "jsx"
-            "idjs"
-            "psjs"
-            "typ"
-            "rs"
-            "sh"
-            "zsh"
-            "bash"
-            "rb"
-            "php"
-            "pl"
-            "c"
-            "h"
-            "cpp"
-            "hpp"
-            "kt"
-            "css"
-            "jsonc"
-            "json5"
-            "conf"
-            "bib"
-            "env"
-            "sql"
-            "csv"
-            "tsv"
-            "log"
-            "sln"
-            "slnx"
-            "props"
-            "targets"
-            "resolved"
-          ];
-        };
         preview = {
           id = "com.apple.Preview";
           extensions = [

@@ -1,60 +1,79 @@
 {
-  flake.modules.homeManager.dev =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+  flake.modules.homeManager.darwin =
+    { config, lib, ... }:
     let
-      inherit (config.local) applications;
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      home = config.home.homeDirectory;
-      jq = lib.getExe pkgs.jq;
+      inherit (config.local.applications) vscode;
+      code = lib.escapeShellArg "${vscode.path}/Contents/Resources/app/bin/code";
+      installed = lib.escapeShellArg "${config.home.homeDirectory}/.vscode/extensions/extensions.json";
+    in
+    {
+      # --- [CATALOG] --------------------------------------------------------------------
+      local.applications.vscode = {
+        id = "com.microsoft.VSCode";
+        path = "/Applications/Visual Studio Code.app";
+        extensions = [
+          "txt"
+          "md"
+          "mdx"
+          "yaml"
+          "yml"
+          "nix"
+          "lua"
+          "py"
+          "js"
+          "jsx"
+          "idjs"
+          "psjs"
+          "typ"
+          "rs"
+          "sh"
+          "zsh"
+          "bash"
+          "rb"
+          "php"
+          "pl"
+          "c"
+          "h"
+          "cpp"
+          "hpp"
+          "kt"
+          "css"
+          "jsonc"
+          "json5"
+          "conf"
+          "bib"
+          "env"
+          "sql"
+          "csv"
+          "tsv"
+          "log"
+          "sln"
+          "slnx"
+          "props"
+          "targets"
+          "resolved"
+        ];
+      };
+
+      # --- [ARGV] -----------------------------------------------------------------------
+      programs.vscode = {
+        enable = true;
+        package = null;
+        argvSettings = {
+          "enable-crash-reporter" = false;
+          "remote-debugging-port" = "9223";
+        };
+      };
 
       # --- [EXTENSIONS] -----------------------------------------------------------------
-      vscodeExtensions = [ "adobe.extendscript-debug" ];
-      vscodeInstallArgs = lib.concatMap (ext: [
-        "--install-extension"
-        ext
-      ]) vscodeExtensions;
-      vscodeBin = lib.escapeShellArg "${applications.vscode.path}/Contents/Resources/app/bin/code";
-      vscodeExtensionsJson = lib.escapeShellArg "${home}/.vscode/extensions/extensions.json";
-    in
-    lib.mkIf isDarwin (
-      lib.mkMerge [
-        {
-          # --- [VSCODE] -----------------------------------------------------------------
-          programs.vscode = {
-            enable = true;
-            package = if isDarwin then null else pkgs.vscode;
-            argvSettings = {
-              "enable-crash-reporter" = false;
-              "remote-debugging-port" = "9223";
-            };
-          };
-        }
-
-        # --- [EXTENSIONS_DARWIN] --------------------------------------------------------
-        (lib.mkIf isDarwin {
-          home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            if [[ -x ${vscodeBin} ]]; then
-              if [[ -f ${vscodeExtensionsJson} ]]; then
-                mapfile -t args < <(${jq} -r --argjson want ${lib.escapeShellArg (builtins.toJSON vscodeExtensions)} '
-                  ([ .[].identifier.id? | strings | ascii_downcase ]) as $have
-                  | $want[]
-                  | select((ascii_downcase | IN($have[])) | not)
-                  | "--install-extension", .
-                ' ${vscodeExtensionsJson} 2>/dev/null || printf '%s\n' ${lib.escapeShellArgs vscodeInstallArgs})
-              else
-                args=(${lib.escapeShellArgs vscodeInstallArgs})
-              fi
-              if (( ''${#args[@]} )); then
-                run ${vscodeBin} "''${args[@]}"
-              fi
-            fi
-          '';
-        })
-      ]
-    );
+      # The ExtendScript debugger ships only on the Marketplace, so the app's own CLI installs it.
+      home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        if [[ -x ${code} ]]; then
+          ${lib.concatMapStrings (id: ''
+            jq -e --arg id ${id} 'any(.[].identifier.id; ascii_downcase == $id)' ${installed} &>/dev/null \
+              || run ${code} --install-extension ${id}
+          '') [ "adobe.extendscript-debug" ]}
+        fi
+      '';
+    };
 }
