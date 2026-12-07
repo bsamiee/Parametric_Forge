@@ -323,6 +323,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     cfg = _parse_args(sys.argv[1:] if argv is None else argv)
     state_dir = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "bench"
     prev_path = _resolve_compare_path(cfg.compare_ref, state_dir) if cfg.compare_ref else None
+    if prev_path is not None and not prev_path.is_file():
+        raise SystemExit(f"bench: compare file not found: {prev_path}")
 
     report: dict[str, object] = {
         "timestamp": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
