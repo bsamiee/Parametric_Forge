@@ -116,10 +116,13 @@ in
         };
 
         # --- [STORE_VOLUME] -------------------------------------------------------------
-        system.activationScripts.preActivation.text = lib.mkIf hasNixStore ''
-          /usr/bin/cmp -s ${nixStoreMount} /usr/local/libexec/nix-store-mount 2>/dev/null \
-            || { /usr/bin/install -d -m 0755 -o root -g wheel /usr/local/libexec && /usr/bin/install -m 0755 -o root -g wheel ${nixStoreMount} /usr/local/libexec/nix-store-mount; }
-        '';
+        system = lib.mkIf hasNixStore {
+          build = { inherit nixStoreMount; };
+          activationScripts.preActivation.text = ''
+            /usr/bin/cmp -s ${nixStoreMount} /usr/local/libexec/nix-store-mount 2>/dev/null \
+              || { /usr/bin/install -d -m 0755 -o root -g wheel /usr/local/libexec && /usr/bin/install -m 0755 -o root -g wheel ${nixStoreMount} /usr/local/libexec/nix-store-mount; }
+          '';
+        };
 
         # --- [JOBS] ---------------------------------------------------------------------
         launchd.daemons = {

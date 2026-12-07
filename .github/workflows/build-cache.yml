@@ -110,9 +110,9 @@ jobs:
 
     # --- [DARWIN]
 
-    # Lints local Homebrew casks and builds the Darwin activation-scripts check
+    # Lints the local Homebrew cask files with brew style
     darwin:
-        name: Run Darwin checks
+        name: Lint local Homebrew casks
         if: ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
         runs-on: macos-26
         timeout-minutes: 14
@@ -122,18 +122,7 @@ jobs:
             - *checkout
 
             - name: Lint local Homebrew casks
-              id: brew-style
-              background: true
               run: brew style modules/darwin/Casks/*.rb
-
-            - name: Setup Nix
-              uses: $/.github/actions/setup-nix
-              timeout-minutes: *net
-
-            - wait: brew-style
-
-            - name: Build activation-scripts check
-              run: nix build --no-link --print-build-logs .#checks.aarch64-darwin.activation-scripts
 
     # --- [BUILD]
 

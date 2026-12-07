@@ -169,13 +169,8 @@ let
             ${builtins.unsafeDiscardStringContext entry.data}
           ''
         ) hmEntries
-        ++ lib.optional (cfg.config.local.host.nixStoreUuid != null) (
-          let
-            preText = cfg.config.system.activationScripts.preActivation.text;
-          in
-          builtins.appendContext (lib.head (
-            builtins.match ".*(/nix/store/[a-z0-9]+-nix-store-mount).*" preText
-          )) (builtins.getContext preText |> lib.filterAttrs (k: _: lib.hasSuffix "-nix-store-mount.drv" k))
+        ++ lib.optional (cfg.config.system.build ? nixStoreMount) (
+          builtins.toFile "${host}-nix-store-mount.sh" cfg.config.system.build.nixStoreMount.text
         );
     };
 in
@@ -403,8 +398,6 @@ in
           |> lib.concatStrings
         );
         zellij-statusbar = pkgs.local.zellij-statusbar.tests.check;
-      }
-      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
         activation-scripts = mkCheck "activation-scripts" [ pkgs.shellcheck ] ''
           for script in ${lib.escapeShellArgs (scripts.full ++ scripts.local)}; do bash -n "$script"; done
           shellcheck --enable=${
