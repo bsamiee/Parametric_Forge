@@ -14,11 +14,6 @@
       # session DOTNET_ROOT, which names the read-only Nix SDK and refuses every install.
       miseDotnetRoot = "${config.xdg.dataHome}/mise/dotnet-root";
       miseBin = lib.getExe config.programs.mise.package;
-      miseConfigGlobs = [
-        "{,.}mise{,.*}.toml"
-        ".config/mise{,.*}.toml"
-        ".config/mise/config{,.*}.toml"
-      ];
 
       # --- [QUARANTINE_GUARD] -----------------------------------------------------------
       miseGuard = zshCompiled (
@@ -41,8 +36,8 @@
             _mise_watch_stamp() {
               local dir=''${PWD:P}
               local -a found=() watched=() st=() ino=()
-              while [[ $dir != / && $dir != $HOME && -n $dir ]]; do
-                found+=(${lib.concatMapStringsSep " " (glob: "$dir/${glob}(N)") miseConfigGlobs})
+              while [[ $dir != / && $dir != $HOME ]]; do
+                found+=(${lib.concatMapStringsSep " " (glob: "$dir/${glob}(N)") (import ./_mise-configs.nix)})
                 watched+=($dir/.git/HEAD(N))
                 dir=''${dir:h}
               done
