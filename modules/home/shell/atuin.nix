@@ -14,7 +14,6 @@ in
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) theme;
       inherit (theme) roles;
 
@@ -53,7 +52,7 @@ in
       home.sessionVariables.ATUIN_LOG = "error";
 
       # --- [DAEMON_DARWIN] --------------------------------------------------------------
-      launchd.agents.atuin-daemon = lib.mkIf isDarwin {
+      launchd.agents.atuin-daemon = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         waitForNixStore = false;
         launcher.name = "atuin";
         config = {

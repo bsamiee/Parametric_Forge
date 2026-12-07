@@ -8,8 +8,6 @@
       ...
     }:
     let
-      inherit (config.local.theme) projections;
-
       # --- [FZF] ------------------------------------------------------------------------
       fd = "fd --hidden --follow";
       fdFiles = "${fd} --type f";
@@ -20,7 +18,7 @@
       programs = {
         fzf = {
           enable = true;
-          colors = projections.fzfColors;
+          colors = config.local.theme.projections.fzfColors;
           defaultCommand = fdFiles;
           defaultOptions = [
             "--border=sharp"
