@@ -56,7 +56,6 @@
           lib.genAttrs paths (path: "${package}/${path}")
         )).overrideAttrs
           (old: {
-            inherit (package) meta;
             buildCommand = old.buildCommand + ''
               for path in ${lib.escapeShellArgs paths}; do
                 [[ -e "$out/$path" ]] || { echo "${package.pname}: selected font path missing: $path" >&2; exit 1; }
