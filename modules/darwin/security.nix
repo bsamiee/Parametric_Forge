@@ -12,6 +12,7 @@ in
       aeMarker = "/Library/Application Support/Adobe/${baseNameOf aeDir}/developer-mode";
     in
     {
+      # --- [DEVELOPER_MODE] -------------------------------------------------------------
       system.activationScripts.postActivation.text = ''
         [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
         uxp='/Library/Application Support/Adobe/UXP/Developer/settings.json'
@@ -22,7 +23,7 @@ in
         [[ ! -d ${lib.escapeShellArg aeDir} || -f $ae ]] || { /bin/mkdir -p "''${ae%/*}" && : >"$ae"; }
       '';
 
-      # --- [UNIFIED_LOG_PRIVATE_DATA]
+      # --- [UNIFIED_LOG_PRIVATE_DATA] ---------------------------------------------------
       environment.etc."mobileconfig/unified-log-private-data.mobileconfig".text =
         lib.generators.toPlist { escape = true; }
           {
@@ -43,14 +44,14 @@ in
             ];
           };
 
-      # --- [FIREWALL]
+      # --- [FIREWALL] -------------------------------------------------------------------
       networking.applicationFirewall.enable = false;
 
-      # --- [GATEKEEPER]
+      # --- [GATEKEEPER] -----------------------------------------------------------------
       system.defaults.CustomSystemPreferences."/Library/Preferences/com.apple.security".GKAutoRearm =
         false;
 
-      # --- [PAM]
+      # --- [PAM] ------------------------------------------------------------------------
       security.pam.services.sudo_local.enable = false;
     };
 }
