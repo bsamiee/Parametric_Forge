@@ -1,7 +1,4 @@
-{ config, ... }:
-let
-  inherit (config.local.lib) mkUserService;
-in
+{ mkUserService, ... }:
 {
   flake.modules.homeManager.base =
     {

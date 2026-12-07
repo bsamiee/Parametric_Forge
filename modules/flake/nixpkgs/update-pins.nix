@@ -1,0 +1,224 @@
+{
+  config,
+  lib,
+  localPkgDeps,
+  ...
+}:
+let
+  inherit (config.local) manifest;
+in
+{
+  perSystem =
+    { localPackages, pkgs, ... }:
+    let
+
+      # --- [UPDATE_PINS] ----------------------------------------------------------------
+
+      nixUpdatePackages = lib.filterAttrs (_: pkg: pkg.passthru ? nixUpdate) localPackages;
+      nixUpdateDeps = lib.mapAttrs (name: _: localPkgDeps nixUpdatePackages name) nixUpdatePackages;
+      waves = lib.partition (name: nixUpdateDeps.${name} == [ ]) (lib.attrNames nixUpdatePackages);
+      updatePins = pkgs.writeShellApplication {
+        name = "update-pins";
+        meta.description = "Update flake packages via nix-update, actions via jactionlint, binary/runtime pins via update-pins.py, and local Homebrew casks";
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.curl
+          pkgs.gh
+          pkgs.git
+          pkgs.jactionlint
+          pkgs.jq
+          pkgs.nix-update
+          pkgs.python315
+        ];
+        text = ''
+          root=''${ git rev-parse --show-toplevel; }
+          cd "$root"
+
+          ${lib.toShellVars {
+            pkg_flags = lib.mapAttrs (
+              _: pkg: lib.concatStringsSep "\n" pkg.passthru.nixUpdate
+            ) nixUpdatePackages;
+            wave1 = waves.right;
+            wave2 = (lib.toposort (a: b: lib.elem a nixUpdateDeps.${b}) waves.wrong).result;
+          }}
+
+          run_pins=0 run_packages=0 run_flake=0 run_actions=0 run_casks=0 run_verify=0 dry_run=0 explicit_mode=0
+          jobs=4 filter=""
+          selected=() failed=()
+
+          while (($#)); do
+            case "$1" in
+              --pins) explicit_mode=1; run_pins=1 ;;
+              --packages) explicit_mode=1; run_packages=1 ;;
+              --actions) explicit_mode=1; run_actions=1 ;;
+              --casks) explicit_mode=1; run_casks=1 ;;
+              --flake) run_flake=1; run_actions=1 ;;
+              --dry-run | -n) dry_run=1 ;;
+              --verify) run_verify=1 ;;
+              --filter) shift; filter=''${1:?--filter requires a regex} ;;
+              --filter=*) filter=''${1#--filter=} ;;
+              -j | --jobs) shift; jobs=''${1:?--jobs requires an integer} ;;
+              --jobs=*) jobs=''${1#--jobs=} ;;
+              -h | --help) printf 'usage: update-pins [--packages] [--pins] [--casks] [--flake] [--actions] [--dry-run] [--filter REGEX] [--verify] [-j N] [pkg ...]\n'; exit 0 ;;
+              -*) printf 'update-pins: unknown option: %s\n' "$1" >&2; exit 2 ;;
+              *) explicit_mode=1; run_packages=1; selected+=("$1") ;;
+            esac
+            shift
+          done
+          [[ $jobs =~ ^[1-9][0-9]*$ ]] || { printf 'update-pins: invalid --jobs value: %s\n' "$jobs" >&2; exit 2; }
+          if ((!explicit_mode)); then
+            run_pins=1 run_packages=1 run_actions=1
+            if command -v brew >/dev/null; then run_casks=1; fi
+          fi
+
+          gh_token=''${GITHUB_TOKEN:-''${GH_TOKEN:-''${ gh auth token 2>/dev/null || true; }}}
+          [[ -z $gh_token ]] || export GITHUB_TOKEN="$gh_token"
+
+          run_cmd() {
+            local label=$1; shift
+            printf '==> %s\n' "$label"
+            if ((dry_run)); then printf '[dry-run] %s\n' "''${*@Q}"; return 0; fi
+            "$@"
+          }
+
+          run_one_pkg() {
+            local -a flags=()
+            [[ -z ''${pkg_flags[$1]} ]] || mapfile -t flags <<<"''${pkg_flags[$1]}"
+            run_cmd "nix-update $1" nix-update --flake "''${flags[@]}" "$1"
+          }
+
+          if ((run_flake)); then run_cmd "nix flake update" nix flake update || failed+=(flake); fi
+
+          if ((run_actions)); then
+            printf '==> jactionlint update\n'
+            action_flags=(--apply --check)
+            jactionlint update "''${action_flags[dry_run]}" --freeze || failed+=(actions)
+          fi
+
+          if ((run_packages)); then
+            if ((!dry_run)) && [[ -n ''${ git status --porcelain -- packages/; } ]]; then
+              printf 'update-pins: uncommitted changes in packages/; commit or stash before nix-update\n' >&2; exit 1
+            fi
+            declare -A want=()
+            if ((''${#selected[@]})); then
+              for pkg in "''${selected[@]}"; do
+                if [[ -v pkg_flags[$pkg] ]]; then want[$pkg]=1; else
+                  printf 'update-pins: unknown nix-update package: %s\n' "$pkg" >&2; failed+=("$pkg")
+                fi
+              done
+            else
+              for pkg in "''${!pkg_flags[@]}"; do [[ -n $filter && ! $pkg =~ $filter ]] || want[$pkg]=1; done
+            fi
+            declare -A pid_pkg=()
+            for pkg in "''${wave1[@]}"; do
+              [[ -v want[$pkg] ]] || continue
+              run_one_pkg "$pkg" &
+              pid_pkg[$!]=$pkg
+              if ((''${#pid_pkg[@]} >= jobs)); then
+                done_pid=""
+                wait -n -p done_pid || failed+=("''${pid_pkg[$done_pid]:-wave1}")
+                [[ -z $done_pid ]] || unset "pid_pkg[$done_pid]"
+              fi
+            done
+            for pid in "''${!pid_pkg[@]}"; do wait "$pid" || failed+=("''${pid_pkg[$pid]}"); done
+            for pkg in "''${wave2[@]}"; do
+              [[ -v want[$pkg] ]] || continue
+              run_one_pkg "$pkg" || failed+=("$pkg")
+            done
+          fi
+
+          if ((run_pins)); then
+            printf '==> update-pins (update-pins.py)\n'
+            pin_args=(--spec ${builtins.toFile "pins-spec.json" (builtins.toJSON manifest.sources)} --pins modules/flake/nixpkgs/pins.json)
+            [[ -z $filter ]] || pin_args+=(--filter "$filter")
+            ((dry_run)) && pin_args+=(--dry-run)
+            if ! python3 ${./update-pins.py} "''${pin_args[@]}"; then
+              failed+=(pins)
+            fi
+          fi
+
+          if ((run_casks)); then
+            printf '==> local casks livecheck\n'
+            if tap_dir=''${ brew --repository local/casks; }; then
+              if [[ ! -d $tap_dir/Casks ]]; then
+                mkdir -p "$tap_dir"
+                ln -sfn "$root/modules/darwin/Casks" "$tap_dir/Casks"
+              fi
+              declare -A cask_ver=() cask_sha=() cask_url=()
+              cask_refs=()
+              for rb in modules/darwin/Casks/*.rb; do
+                token=''${rb##*/}
+                token=''${token%.rb}
+                [[ -z $filter || $token =~ $filter ]] || continue
+                body=$(<"$rb")
+                ver="" sha="" url_tpl=""
+                [[ $body =~ $'\n'[[:space:]]*version[[:space:]]+\"([^\"]+)\" ]] && ver=''${BASH_REMATCH[1]}
+                [[ $body =~ $'\n'[[:space:]]*sha256[[:space:]]+\"([0-9a-f]{64})\" ]] && sha=''${BASH_REMATCH[1]}
+                [[ $body =~ $'\n'[[:space:]]*url[[:space:]]+\"([^\"]+)\" ]] && url_tpl=''${BASH_REMATCH[1]}
+                if [[ -n $ver && -n $sha && -n $url_tpl ]]; then
+                  cask_ver[$token]=$ver
+                  cask_sha[$token]=$sha
+                  cask_url[$token]=$url_tpl
+                  cask_refs+=("local/casks/$token")
+                fi
+              done
+              if ((''${#cask_refs[@]} > 0)); then
+                if livecheck_json=''${ brew livecheck --json --cask "''${cask_refs[@]}" 2>/dev/null; }; then
+                  while IFS=$'\t' read -r token latest; do
+                    [[ -n $token && -v cask_ver[$token] ]] || continue
+                    cur=''${cask_ver[$token]}
+                    if [[ -z $latest || $latest == "$cur" ]]; then
+                      printf 'cask %s: up to date (%s)\n' "$token" "$cur"
+                      continue
+                    fi
+                    rb=modules/darwin/Casks/$token.rb
+                    placeholder='#{version}'
+                    asset_url=''${cask_url[$token]//"$placeholder"/$latest}
+                    if ((dry_run)); then
+                      printf '[dry-run] cask %s: %s -> %s (%s)\n' "$token" "$cur" "$latest" "$asset_url"
+                      continue
+                    fi
+                    printf '==> cask %s: %s -> %s\n' "$token" "$cur" "$latest"
+                    if new_sha=''${ curl -fsSL --retry 3 --retry-delay 2 "$asset_url" | sha256sum; }; then
+                      new_sha=''${new_sha%% *}
+                      content=$(<"$rb")
+                      content=''${content/version \"$cur\"/version \"$latest\"}
+                      printf '%s\n' "''${content/sha256 \"''${cask_sha[$token]}\"/sha256 \"$new_sha\"}" >"$rb"
+                      printf 'updated %s (%s -> %s, sha256 %s)\n' "$rb" "$cur" "$latest" "$new_sha"
+                    else
+                      printf 'update-pins: failed to download %s\n' "$asset_url" >&2
+                      failed+=("cask:$token")
+                    fi
+                  done < <(jq -r '.[] | [.cask, ((.version.latest // "") | trim)] | @tsv' <<<"$livecheck_json")
+                else
+                  printf 'update-pins: brew livecheck failed\n' >&2
+                  failed+=(casks)
+                fi
+              fi
+            else
+              printf 'update-pins: --casks requires brew\n' >&2
+              failed+=(casks)
+            fi
+          fi
+
+          if ((run_verify && !dry_run && ''${#failed[@]} == 0)); then
+            printf '==> verify\n'
+            nix fmt -- --ci || failed+=(fmt)
+            nix flake check || failed+=(check)
+          fi
+
+          ((''${#failed[@]} == 0)) || { printf 'update-pins failed for: %s\n' "''${failed[*]}" >&2; exit 1; }
+        '';
+      };
+
+    in
+    {
+
+      # --- [OUTPUTS] --------------------------------------------------------------------
+
+      apps.update-pins = {
+        program = updatePins;
+        meta = { inherit (updatePins.meta) description; };
+      };
+    };
+}

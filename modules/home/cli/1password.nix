@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local.services.caches) private;
+  inherit (config.local.network.caches) private;
 in
 {
   flake.modules.homeManager.base =

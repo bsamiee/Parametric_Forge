@@ -1,17 +1,15 @@
 {
   config,
   lib,
+  localPackageNames,
+  mkDeployNode,
+  mkHost,
   options,
   self,
   ...
 }:
 let
   inherit (config.local) manifest hosts users;
-  inherit (config.local.lib)
-    localPackageNames
-    mkHost
-    mkDeployNode
-    ;
 
   # --- [FLEET_PROBES] -------------------------------------------------------------------
 

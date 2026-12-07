@@ -249,7 +249,7 @@ in
     lib.mapAttrs mkBinaryRelease manifest.packages
     // lib.filesystem.packagesFromDirectoryRecursive {
       callPackage = self.newScope { inherit mkPackageOverride; };
-      directory = ../../packages;
+      directory = ../../../packages;
     }
   );
 }

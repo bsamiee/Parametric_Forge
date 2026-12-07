@@ -1,12 +1,10 @@
-{ config, ... }:
-let
-  inherit (config.local.lib) launchdJob mkStampGate;
-in
+{ launchdJob, ... }:
 {
   flake.modules.darwin.base =
     {
       config,
       lib,
+      mkStampGate,
       ...
     }:
     let

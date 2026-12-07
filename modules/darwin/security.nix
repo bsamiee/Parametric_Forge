@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local) org tailnet;
+  inherit (config.local) network;
 in
 {
   flake.modules.darwin.base =
@@ -33,7 +33,7 @@ in
           {
             PayloadType = "Configuration";
             PayloadVersion = 1;
-            PayloadIdentifier = "${org.reverseDns}.logging.private-data";
+            PayloadIdentifier = "${network.reverseDns}.logging.private-data";
             PayloadUUID = "6F0D3C1E-5B7A-4E2C-9A41-3D8E2F7B9C10";
             PayloadDisplayName = "Unified log private data";
             PayloadScope = "System";
@@ -41,7 +41,7 @@ in
               {
                 PayloadType = "com.apple.system.logging";
                 PayloadVersion = 1;
-                PayloadIdentifier = "${org.reverseDns}.logging.private-data.system";
+                PayloadIdentifier = "${network.reverseDns}.logging.private-data.system";
                 PayloadUUID = "A2B4C6D8-1E3F-4A5B-8C7D-9E0F1A2B3C4D";
                 System."Enable-Private-Data" = true;
               }
@@ -51,8 +51,8 @@ in
       # --- [REMOTE_LOGIN] ---------------------------------------------------------------
 
       services.openssh.extraConfig = ''
-        AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") tailnet.cidrs}
-        PerSourcePenaltyExemptList ${lib.concatStringsSep "," tailnet.cidrs}
+        AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") network.tailnet.cidrs}
+        PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
       '';
 
       # --- [SUDO] -----------------------------------------------------------------------

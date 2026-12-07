@@ -6,19 +6,19 @@ Agent conventions, tool contracts, and verification commands for `Parametric_For
 
 `modules/` and `packages/` are the only non-dot root directories. `inputs.import-tree ./modules` loads every `.nix` file under `modules/` as a flake-parts module and skips `_`-prefixed files:
 
-| [INDEX] | [DIRECTORY]             | [OWNERSHIP]                                                                                              |
-| :-----: | :---------------------- | :------------------------------------------------------------------------------------------------------- |
-|  [01]   | `modules/flake/`        | Schemas, data, and outputs (`org`, `hosts`, `lib`, `nixpkgs`, `packages`, `formatter`, `checks`)         |
-|  [02]   | `modules/flake/`        | Non-module files `_manifest.nix`, `_overlay.nix`, `pins.json`, `bench.py`, `update-pins.py`              |
-|  [03]   | `modules/hosts/`        | Host declarations `macbook.nix`, `sandbox.nix`, and tailnet peers `derby` and `lucky` (`external.nix`)   |
-|  [04]   | `modules/base/`         | `flake.modules.generic.base` cross-OS system modules (`environment`, `nix`, `security`, `users`)         |
-|  [05]   | `modules/darwin/`       | `flake.modules.darwin.base` (`homebrew`, `nix`, `security`, `spotlight` with `spotlight.js`, `system`)   |
-|  [06]   | `modules/darwin/Casks/` | Tap `local/casks` cask files (`blender@daily`, `f3d-app`, `mrv2`, `voicebox`)                            |
-|  [07]   | `modules/nixos/`        | `flake.modules.nixos.{base,server}` and guest drivers `vm-{vz,parallels,qemu}` (`vm-guest.nix`)          |
-|  [08]   | `modules/home/`         | Home Manager groups `apps`, `cli`, `dev`, `macos`, `media`, `shell`, `terminal`, `theme`                 |
-|  [09]   | `modules/home/`         | Root files `environment.nix`, `lib.nix` (`_module.args` helpers), `maintenance.nix`, `redeploy.nix`      |
-|  [10]   | `packages/`             | Recipes `packagesFromDirectoryRecursive` adds to `pkgs.local`, with folders for patched or Rust packages |
-|  [11]   | `.github/`              | `actions/setup-nix/`, `workflows/{build-cache,update-pins}.yml`, jq modules `{cache,format,pins}.jq`     |
+| [INDEX] | [DIRECTORY]              | [OWNERSHIP]                                                                                                |
+| :-----: | :----------------------- | :--------------------------------------------------------------------------------------------------------- |
+|  [01]   | `modules/flake/`         | Flake modules `users`, `network`, `hosts`, `services`, `packages`, `ci`, `apps`, `checks`, `formatter`     |
+|  [02]   | `modules/flake/nixpkgs/` | `nixpkgs.nix`, `update-pins.nix`, and files `_manifest.nix`, `_overlay.nix`, `pins.json`, `update-pins.py` |
+|  [03]   | `modules/hosts/`         | Host declarations `macbook.nix`, `sandbox.nix`, and tailnet peers `derby` and `lucky` (`external.nix`)     |
+|  [04]   | `modules/base/`          | `flake.modules.generic.base` cross-OS system modules (`environment`, `nix`, `security`, `users`)           |
+|  [05]   | `modules/darwin/`        | `flake.modules.darwin.base` (`homebrew`, `nix`, `security`, `spotlight` with `spotlight.js`, `system`)     |
+|  [06]   | `modules/darwin/Casks/`  | Tap `local/casks` cask files (`blender@daily`, `f3d-app`, `mrv2`, `voicebox`)                              |
+|  [07]   | `modules/nixos/`         | `flake.modules.nixos.{base,server}` and guest drivers `vm-{vz,parallels,qemu}` (`vm-guest.nix`)            |
+|  [08]   | `modules/home/`          | Home Manager groups `apps`, `cli`, `dev`, `macos`, `media`, `shell`, `terminal`, `theme`                   |
+|  [09]   | `modules/home/`          | Root files `environment.nix`, `lib.nix` (`_module.args` helpers), `maintenance.nix`, `redeploy.nix`        |
+|  [10]   | `packages/`              | Recipes `packagesFromDirectoryRecursive` adds to `pkgs.local`, with folders for patched or Rust packages   |
+|  [11]   | `.github/`               | `actions/setup-nix/`, `workflows/{build-cache,update-pins}.yml`, jq modules `{cache,format,pins}.jq`       |
 
 Structural rules:
 - Each file exports one module class and may declare the `options.local.*` schema of its own subject
@@ -36,18 +36,19 @@ Structural rules:
 - Sections open with a divider padded with dashes to column 90 (`# --- [INPUTS] ---`), subsections with an indented `# --- [GROUP]`
 - Dividers start with the file's comment marker (`//` in JavaScript, JSONC, and Rust, `--` in Lua), and comments state a non-obvious why alone
 - Run `git add` on new or deleted files before evaluating, formatting, or building, since flakes ignore untracked files
-- Typed flake-level state lives under `local.org`, `tailnet`, `services`, `users`, `hosts`, `profiles`, `lib`, and `manifest`
-- Typed configuration state lives under `local.host` and `local.user` (identity), `local.env` (`generic`), and `local.nix` (`darwin`)
+- Typed flake-level state lives under `local.network`, `users`, `hosts`, `profiles`, and `manifest`
+- Typed configuration state lives under `local.host` and `local.user` (identity), `local.env` (`generic`), and `local.nix` (`generic` and `darwin`)
 - Typed Home Manager state lives under `local.applications`, `secrets`, `maintenance`, `duckdb`, `mise`, `zellij`, `typography`, and `theme`
-- `_module.args` holds pure helpers alone: `pkgs`, `pkgFor`, `withStamp`, `chords`, `zshCompiled`, `zshInit`, `zshOrder`
-- `local.lib` holds `mkHost`, `mkDeployNode`, `mkStampGate`, `launchdJob`, `mkUserService`, `localPkgDeps`, `localPackageNames`, `angrrPolicy`
+- Flake `_module.args` holds `mkHost`, `mkDeployNode`, `launchdJob`, `mkUserService`, `localPackageNames`, and `localPkgDeps`
+- `perSystem` `_module.args` holds `pkgs` and `localPackages`, and darwin `_module.args` holds `mkStampGate`
+- Home Manager `_module.args` holds `pkgFor`, `withStamp`, `wrapPackage`, `chords`, `zshCompiled`, `zshInit`, and `zshOrder`
 - `local.hosts.<name>` sets `kind`, `profile`, `user`, and host `os` and `hm` modules; `hosts.nix` derives paths, `fqdn`, and `sshAgentSocket`
 - Fleet scaffolding (`nixos-vps`, `external-linux`, `nixos.server`, deploy-rs, Tailscale, VM drivers) stays, and `eval` probe hosts keep it evaluated
 - `modules/base/environment.nix` (`local.env`) owns shared environment variables (`sharedEnv`), XDG layout, history paths, and .NET SDK root
 - `modules/home/theme/colors.nix` (`local.theme`) owns palette tokens and shared projections (tmTheme, WezTerm scheme, `JQ_COLORS`)
 - `modules/home/terminal/chords.nix` owns key chords for Karabiner-Elements, WezTerm, and Zellij
 - User-domain macOS defaults go in Home Manager `targets.darwin.defaults`, root-domain rows in nix-darwin `system.defaults`
-- `modules/flake/pins.json` is the only release and extension pin lockfile, written by `update-pins.py` with sorted keys and 4-space indent
+- `modules/flake/nixpkgs/pins.json` is the only release and extension pin lockfile, written by `update-pins.py` with sorted keys and 4-space indent
 - Root `ruff.toml` and `ty.toml` configure every reader of Python files (editors, `python-lint`, `ruff-format`)
 - Keep `|>` out of `flake.nix`
 - Use `makeBinaryWrapper` for static wrappers (`makeShellWrapper` for `--run` alone) and `writeShellApplication` for scripts with runtime inputs
@@ -55,7 +56,7 @@ Structural rules:
 
 ## [02]-[LOCAL_PACKAGES]
 
-`modules/flake/_overlay.nix` builds `pkgs.local` with `lib.makeScope prev.newScope`:
+`modules/flake/nixpkgs/_overlay.nix` builds `pkgs.local` with `lib.makeScope prev.newScope`:
 - `mkBinaryRelease` builds each release row of `_manifest.nix` through the `cli` or `bundle` builder or a named recipe
 - `lib.filesystem.packagesFromDirectoryRecursive` imports `packages/` through `self.newScope { inherit mkPackageOverride; }`
 - `mkPackageOverride` disables `doCheck` and `doInstallCheck`, strips `updateScript`, and sets `passthru.nixUpdate = [ ]` on a new `src`
@@ -87,7 +88,7 @@ Private cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`niks3` 
 - `secrets-refresh` writes both files out of store with mode `0600`
 - Keep netrc credentials, API tokens, and signing keys out of `/nix/store`, flake files, and git history
 - Keep `NIX_CACHE_API_TOKEN` out of `session.sh` and the GUI environment
-- `flake.lib.ciPlan` (`modules/flake/lib.nix`) derives CI chains in pure Nix: `builtins.genericClosure` components, `lib.toposort`, greedy LPT bins
+- `flake.lib.ciPlan` (`modules/flake/ci.nix`) derives CI chains in pure Nix: `builtins.genericClosure` components, `lib.toposort`, greedy LPT bins
 - Each chain is one connected component in topological order, and no chain depends on another
 - `niks3` OIDC policy grants `bsamiee/Parametric_Forge` read and write on `refs/heads/main` and `refs/heads/update/*`, read alone on `pull_request`
 - `.github/actions/setup-nix` runs `Mic92/niks3-action`, which uploads builds outside pull requests, and refreshes a `0600` OIDC netrc every 180s
@@ -149,7 +150,7 @@ Verified CLI and evaluation contracts for agents in this repository:
 - Offline detail: `nix-search-tv preview --json --indexes <idx> <key>`
 - Devshells: `nix-devshell-env` loads `devShells.<system>.default` of any other repository's `flake.nix` on `cd`, with no `.envrc` or `direnv`
 - `claude-env-init` loads the same devshell in Claude Code `SessionStart`, with GC-rooted profiles under `~/.cache/nix-devshell/`
-- `configureDopplerScopes` sets Doppler directory scopes from `local.org.dopplerScopes`
+- `configureDopplerScopes` (`modules/home/cli/doppler.nix`) sets Doppler scopes for the flake root and `Rasm`
 - `mise` activates only below a directory holding a config that `local.mise.configGlobs` matches
 - Single-file tools on `PATH`: `deadnix`, `statix`, `nixf`, `nixfmt`, `ruff`, `ty`, `jactionlint`, `zizmor`, `luacheck`, `tombi`, `nix-tree`, `nurl`
 - Iterate with `nix eval .#darwinConfigurations.macbook.config.<attr>` and `nix run .#drvs` in place of full rebuilds
@@ -157,7 +158,7 @@ Verified CLI and evaluation contracts for agents in this repository:
 - `nix-your-shell` runs without `nom`, and `bash` and `zsh` come in one version each on `PATH`
 - `modules/base/nix.nix` sets `lint-url-literals` and `lint-short-path-literals` to `warn`
 - CI sets both lints to `fatal` with `abort-on-warn` and `allow-import-from-derivation = false`
-- Darwin `nix-maintenance` runs `angrr` with `/etc/angrr/config.toml`, validated at build time from `local.lib.angrrPolicy`
+- Darwin `nix-maintenance` runs `angrr` with `/etc/angrr/config.toml`, validated at build time from `local.nix.angrrPolicy`
 - `angrrPolicy` expires `result` roots after `3d` and `nix-devshell` roots after `14d`, before `nh clean all` with `programs.nh.clean.extraArgs`
 - `programs.nh.clean.extraArgs` (`--keep 3 --keep-since 3d --no-gcroots`) keeps at least 3 rollback points
 - NixOS runs `services.angrr` before `programs.nh.clean`

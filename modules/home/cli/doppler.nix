@@ -1,7 +1,3 @@
-{ config, ... }:
-let
-  inherit (config.local) org;
-in
 {
   flake.modules.homeManager.base =
     {
@@ -14,9 +10,16 @@ in
     let
       dopplerDir = "${config.xdg.configHome}/doppler";
       dopplerConfig = lib.escapeShellArg "${dopplerDir}/.doppler.yaml";
-      dopplerScopes = lib.mapAttrs' (
-        dir: lib.nameValuePair "${config.local.host.devRoot}/${dir}"
-      ) org.dopplerScopes;
+      dopplerScopes = {
+        ${config.local.host.flakeRoot} = {
+          project = "parametric-forge";
+          config = "dev_machine";
+        };
+        "${config.local.host.devRoot}/Rasm" = {
+          project = "rasm";
+          config = "dev";
+        };
+      };
     in
     {
       home = {

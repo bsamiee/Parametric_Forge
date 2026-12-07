@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local) org services;
+  inherit (config.local) network;
 in
 {
   flake.modules.homeManager.base =
@@ -57,7 +57,7 @@ in
         waitForNixStore = false;
         launcher.name = "atuin";
         config = {
-          Label = "${org.reverseDns}.atuin-daemon";
+          Label = "${network.reverseDns}.atuin-daemon";
           ProgramArguments = lib.mkAfter [ "--force" ];
           ProcessType = lib.mkForce "Interactive";
         };
@@ -88,7 +88,7 @@ in
         };
 
         settings = {
-          sync_address = services.atuin.url;
+          sync_address = network.atuin.url;
           output = {
             enabled = true;
             max_disk_usage = "10GiB";

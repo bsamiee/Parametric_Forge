@@ -1,7 +1,4 @@
-{ config, ... }:
-let
-  inherit (config.local.lib) launchdJob;
-in
+{ launchdJob, ... }:
 {
   flake.modules.homeManager = {
     base =

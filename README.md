@@ -16,7 +16,8 @@ Parametric_Forge/
 │   └── pins.jq                    # Pin move tables and filtered dix derivation deltas
 ├── .vscode/                       # Workspace settings (nixd reading this flake over git+file://) and extension recommendations
 ├── modules/
-│   ├── flake/                     # Schemas, shared data, outputs, release manifest and pins, bench.py, update-pins.py
+│   ├── flake/                     # Schemas, shared data, helpers, outputs, CI plan, apps with bench.py
+│   │   └── nixpkgs/               # Package set, overlay, release manifest, pins.json, and update-pins
 │   ├── hosts/                     # macbook.nix, sandbox.nix, and external tailnet peers (external.nix)
 │   ├── base/                      # generic.base cross-OS system modules (environment, nix, security, users)
 │   ├── darwin/                    # nix-darwin modules (homebrew, nix, security, spotlight with spotlight.js, system) and Casks/
@@ -95,7 +96,7 @@ Boot mount and binary caches:
 Scheduled maintenance:
 - Darwin root daemon `dev.bsamiee.nix-maintenance` runs daily at 03:15: `angrr run`, then `nh clean all` with `programs.nh.clean.extraArgs`
 - `nix-maintenance` adds `--optimise` on Sundays, deletes root eval-cache and fetcher-lock entries older than 14 days, and repacks `tarball-cache-v2`
-- `/etc/angrr/config.toml` holds `local.lib.angrrPolicy`, validated at build time: `result` roots expire after `3d`, `nix-devshell` roots after `14d`
+- `/etc/angrr/config.toml` holds `local.nix.angrrPolicy`, validated at build time: `result` roots expire after `3d`, `nix-devshell` roots after `14d`
 - NixOS runs `services.angrr` with the same policy before `programs.nh.clean` at 03:15
 - User service `dev.bsamiee.workstation-maintenance` (`modules/home/maintenance.nix`) runs daily at 04:30:
     - Deletes 14-day-old Nix eval cache, fetcher locks, `pnpm` and `npm` caches, and `atuin` logs
@@ -107,8 +108,8 @@ Scheduled maintenance:
 
 ## [03]-[PACKAGES_AND_OVERLAYS]
 
-Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `modules/flake/_overlay.nix`) under upstream names, keeping nixpkgs closures substitutable from `cache.nixos.org`:
-- `mkBinaryRelease` builds each release row of `modules/flake/_manifest.nix` through the `cli` or `bundle` builder or a named recipe
+Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `modules/flake/nixpkgs/_overlay.nix`) under upstream names, keeping nixpkgs closures substitutable from `cache.nixos.org`:
+- `mkBinaryRelease` builds each release row of `modules/flake/nixpkgs/_manifest.nix` through the `cli` or `bundle` builder or a named recipe
 - Named recipes replace the builder install for installers and runtimes (`awscli2`, `chrome-devtools-mcp`, `powershell`, `utiluti`, `verapdf`)
 - Native release assets get `autoPatchelfHook` on Linux, and `bundle` rows wrap their binaries with `makeBinaryWrapper`
 - `packages/` recipes load through `lib.filesystem.packagesFromDirectoryRecursive` with `mkPackageOverride` injected
@@ -117,7 +118,7 @@ Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `mod
 - Recipes update, patch, or trim upstream packages (`atuin`, `ffmpeg-full`, `lldb`, `zellij-unwrapped`, media and font libraries)
 - `sqlite-extended` wraps `sqlite3` with `makeBinaryWrapper` and an init file loading SQLean, sqlite-vec, and SpatiaLite
 - `packages/zellij-statusbar/` is a standalone Rust 2024 crate for `wasm32-wasip1`, tested with `clippy` and `wasmtime` in `checks.zellij-statusbar`
-- `modules/flake/pins.json` holds release and extension pins, and `nix run .#update-pins -- --pins` rewrites it through `update-pins.py`
+- `modules/flake/nixpkgs/pins.json` holds release and extension pins, and `nix run .#update-pins -- --pins` rewrites it through `update-pins.py`
 - `config.local.manifest` exposes `pins`, update `sources`, release `packages`, and `extensions.{uv-tools,npm-tools,dotnet-tools}`
 - `modules/home/dev/python.nix` installs `uv-tools` and links their commands into `~/.local/bin`
 - `modules/home/dev/node.nix` installs `npm-tools` with `pnpm` and wraps their commands in one `makeBinaryWrapper` derivation
@@ -142,7 +143,7 @@ Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `mod
 |  [11]   | `redeploy repl [nh args]`           | Opens `nh darwin repl` or `nh os repl` against host configuration                         |
 |  [12]   | `redeploy boot\|test\|dry-activate` | NixOS: registers next boot generation, activates without one, or previews activation      |
 
-Warm switches skip unchanged steps. `local.lib.mkStampGate` gates nix-darwin steps `checks`, `users`, `applications`, `power`, and `homebrew`, and `withStamp` (`modules/home/lib.nix`) gates Home Manager steps `setAdobeDeveloperPrefs`, `setParallelsServer`, `setDefaultApplications`, and `configureDopplerScopes` on a hash of their body.
+Warm switches skip unchanged steps. `mkStampGate` (`modules/darwin/system.nix`) gates nix-darwin steps `checks`, `users`, `applications`, `power`, and `homebrew`, and `withStamp` (`modules/home/lib.nix`) gates Home Manager steps `setAdobeDeveloperPrefs`, `setParallelsServer`, `setDefaultApplications`, and `configureDopplerScopes` on a hash of their body.
 
 Homebrew, app bundles, and Spotlight reconciliation:
 - `modules/darwin/homebrew.nix` links tap `local/casks` to `/etc/homebrew/tap` and adds every file in `modules/darwin/Casks/` as a cask
@@ -164,14 +165,14 @@ System environment, typed `options.local.*`, secrets caching, SSH, and backgroun
 - `modules/home/cli/1password.nix` declares `local.secrets`, and `secrets-refresh` writes `session.sh`, `nix-netrc`, and `nix-tokens.conf`
 - `secrets-refresh` writes under `~/.local/state/op/` with mode `0600`, replaces only changed files, and re-authenticates only with `--reauth`
 - `NIX_CACHE_API_TOKEN` stays in `nix-netrc`, out of shell and GUI environments
-- Doppler reads `~/.doppler`, a link to `~/.config/doppler`, and `configureDopplerScopes` sets scopes from `local.org.dopplerScopes`
+- Doppler reads `~/.doppler`, a link to `~/.config/doppler`, and `configureDopplerScopes` sets scopes for the flake root and `Rasm`
 - `modules/home/cli/ssh.nix` sets 1Password's `IdentityAgent` outside SSH sessions alone (`Match host * exec "test -z $SSH_TTY"`)
 - `modules/darwin/security.nix` limits sshd to tailnet users, grants passwordless `sudo`, and disables `sudo_local` and the application firewall
 - `modules/darwin/security.nix` enables `DevToolsSecurity`, selects `/Applications/Xcode.app` once installed, and writes Adobe developer markers
 - `modules/darwin/security.nix` sets `GKAutoRearm = false` and writes the unified-log private-data profile
 - Background jobs use labels `dev.bsamiee.<name>` except `org.nixos.darwin-store`
 - `/etc/newsyslog.d/launchd.conf` rotates the `StandardOutPath` and `StandardErrorPath` of every job
-- `local.lib.mkUserService` runs `workstation-maintenance` and `otel-desktop-viewer` on launchd or `systemd.user`
+- `mkUserService` (`modules/flake/services.nix`) runs `workstation-maintenance` and `otel-desktop-viewer` on launchd or `systemd.user`
 - `otel-desktop-viewer` receives OTLP on its default ports and serves its browser and CLI endpoint on `:4319`
 - Darwin adds `menu-record` (`modules/home/macos/menu-record.nix`) and `gui-env` (`modules/home/environment.nix`)
 - `gui-env` replays shared environment and cached 1Password session variables into `launchd`
@@ -184,7 +185,7 @@ Shell, native devshells, visual tokens, and terminal multiplexer:
 - `.zshenv` raises `ulimit -Sn` to `65536`, de-duplicates `TERMINFO_DIRS`, and orders `PATH` from `local.env.pathEntries`
 - Startup files and plugin scripts compile to `.zwc` wordcode at build time (`zshCompiled`, `zshInit`), in `zshOrder` phases
 - Interactive zsh loads `fzf-tab`, `carapace` (specs beside their commands), `starship`, `zoxide`, and `nix-your-shell`
-- `atuin` runs `pty-proxy` and syncs to `local.services.atuin.url`
+- `atuin` runs `pty-proxy` and syncs to `local.network.atuin.url`
 - `nix-devshell-env` (`modules/home/dev/devshell.nix`) loads `devShells.<system>.default` of another repository's `flake.nix` on `cd`
 - `nix-devshell-env` keeps GC-rooted profiles under `~/.cache/nix-devshell/`, and `claude-env-init` loads them in Claude Code `SessionStart`
 - `mise` activates only below a directory holding a config `local.mise.configGlobs` matches, keeping leading `/nix/store` entries first

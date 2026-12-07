@@ -9,8 +9,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local)
-    org
-    tailnet
+    network
     users
     profiles
     hosts
@@ -97,9 +96,9 @@ let
         isDarwin = derived types.bool isDarwin;
         homeDir = derived types.str homeDir;
         devRoot = derived types.str devRoot;
-        flakeRoot = derived types.str "${devRoot}/${org.repoName}";
+        flakeRoot = derived types.str "${devRoot}/Parametric_Forge";
         shell = derived types.str "/run/current-system/sw/bin/zsh";
-        fqdn = derived types.str "${name}.${tailnet.magicDnsSuffix}";
+        fqdn = derived types.str "${name}.${network.tailnet.magicDnsSuffix}";
         sshAgentSocket = derived (types.nullOr types.str) (
           if isDarwin then
             "${homeDir}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
@@ -233,7 +232,7 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config = {
-    local.lib = { inherit mkHost mkDeployNode; };
+    _module.args = { inherit mkHost mkDeployNode; };
 
     flake = {
       darwinConfigurations = lib.mapAttrs (_: mkHost) (byKind [ "darwin" ]);

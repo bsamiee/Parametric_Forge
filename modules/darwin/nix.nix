@@ -1,7 +1,4 @@
-{ config, ... }:
-let
-  inherit (config.local.lib) angrrPolicy launchdJob;
-in
+{ launchdJob, ... }:
 {
   flake.modules.darwin.base =
     {
@@ -34,7 +31,7 @@ in
       '';
       angrrConfig = pkgs.runCommand "angrr-config.toml" { } ''
         ${lib.getExe pkgs.angrr} validate --no-global-config --config ${
-          (pkgs.formats.toml { }).generate "angrr-raw.toml" angrrPolicy
+          (pkgs.formats.toml { }).generate "angrr-raw.toml" config.local.nix.angrrPolicy
         } > "$out"
       '';
       nixMaintenance = pkgs.writeShellApplication {

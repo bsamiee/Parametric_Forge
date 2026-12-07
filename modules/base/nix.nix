@@ -1,6 +1,6 @@
 { config, inputs, ... }:
 let
-  inherit (config.local) services;
+  inherit (config.local) network;
 in
 {
   flake.modules.generic.base =
@@ -15,9 +15,26 @@ in
     in
     {
 
+      # --- [GC_ROOT_POLICY] -------------------------------------------------------------
+
+      options.local.nix.angrrPolicy = lib.mkOption {
+        readOnly = true;
+        inherit (pkgs.formats.toml { }) type;
+        default.temporary-root-policies = {
+          result = {
+            path-regex = "/result[^/]*$";
+            period = "3d";
+          };
+          nix-devshell = {
+            path-regex = "/nix-devshell/";
+            period = "14d";
+          };
+        };
+      };
+
       # --- [NIX] ------------------------------------------------------------------------
 
-      nix = {
+      config.nix = {
         package = pkgs.nixVersions.latest;
         channel.enable = false;
         registry = removeAttrs inputs [ "self" ] |> lib.mapAttrs (_: flake: { inherit flake; });
@@ -62,31 +79,18 @@ in
 
           # --- [CACHES]
 
-          substituters = lib.mapAttrsToList (_: cache: cache.url) services.caches;
-          trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) services.caches;
+          substituters = lib.mapAttrsToList (_: cache: cache.url) network.caches;
+          trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) network.caches;
           netrc-file = "${opState}/nix-netrc";
         };
       };
 
       # --- [NH] -------------------------------------------------------------------------
 
-      programs.nh = {
+      config.programs.nh = {
         enable = true;
         flake = config.local.host.flakeRoot;
         clean.extraArgs = "--keep 3 --keep-since 3d --no-gcroots";
       };
     };
-
-  # --- [GC_ROOT_POLICY] -----------------------------------------------------------------
-
-  local.lib.angrrPolicy.temporary-root-policies = {
-    result = {
-      path-regex = "/result[^/]*$";
-      period = "3d";
-    };
-    nix-devshell = {
-      path-regex = "/nix-devshell/";
-      period = "14d";
-    };
-  };
 }

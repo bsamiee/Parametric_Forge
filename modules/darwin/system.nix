@@ -1,7 +1,3 @@
-{ config, ... }:
-let
-  inherit (config.local.lib) mkStampGate;
-in
 {
   flake.modules.darwin.base =
     { config, lib, ... }:
@@ -25,6 +21,40 @@ in
         "/usr/sbin"
         "/sbin"
       ];
+
+      # --- [STAMP_GATE] -----------------------------------------------------------------
+
+      mkStampGate =
+        {
+          name,
+          hash,
+          paths,
+          bypass ? null,
+          order ? {
+            open = 500;
+            close = 2000;
+          },
+        }:
+        let
+          v = "_${lib.replaceStrings [ "-" ] [ "_" ] name}";
+          stamp = lib.escapeShellArg "/var/db/nix-darwin-${name}.stamp";
+          sig =
+            lib.escapeShellArg hash
+            + ''"''${ /usr/bin/stat -n -L -f '|%i:%m:%z' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
+          forced = lib.optionalString (bypass != null) "${bypass} || ";
+        in
+        lib.mkMerge [
+          (lib.mkOrder order.open ''
+            ${v}_sig=${sig}
+            ${v}_prev=""
+            [[ ! -f ${stamp} ]] || IFS= read -r ${v}_prev <${stamp} || true
+            if ${forced}[[ ''$${v}_prev != "''$${v}_sig" ]]; then
+          '')
+          (lib.mkOrder order.close ''
+              ${forced}printf '%s\n' ${sig} >${stamp}
+            fi
+          '')
+        ];
 
       # --- [STAMPS] ---------------------------------------------------------------------
 
@@ -57,6 +87,10 @@ in
       };
     in
     {
+
+      # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
+
+      _module.args = { inherit mkStampGate; };
 
       # --- [DARWIN_ENVIRONMENT] ---------------------------------------------------------
 
