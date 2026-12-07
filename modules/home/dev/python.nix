@@ -15,7 +15,12 @@ in
 
       # --- [RUNTIME] --------------------------------------------------------------------
       pythonPin = "3.13";
-      toolEnv.UV_TOOL_DIR = "${config.xdg.dataHome}/uv-tools/tools";
+      toolEnv = {
+        UV_TOOL_DIR = "${config.xdg.dataHome}/uv-tools/tools";
+        # uv writes every entrypoint of a package (blender-asset-tracer's `bat` among them);
+        # only the declared commands are linked into ~/.local/bin.
+        UV_TOOL_BIN_DIR = "${config.xdg.dataHome}/uv-tools/bin";
+      };
 
       # --- [TOOL_ROWS] ------------------------------------------------------------------
       headlessTools = [
@@ -117,7 +122,7 @@ in
             ${requirement package row}
             ${lib.concatStringsSep "," (row.withPackages or [ ])}
             ${lib.concatStringsSep ":" (
-              map (command: "${config.xdg.binHome}/${command}") row.commands
+              map (command: "${toolEnv.UV_TOOL_BIN_DIR}/${command}") row.commands
               ++ lib.mapAttrsToList (name: _: launchers.${name}.entry) (row.launchers or { })
             )}
           ''
@@ -138,6 +143,14 @@ in
           pkgs.ty
         ]
         ++ lib.optional (launchers != { }) uvToolLaunchers;
+
+        # --- [COMMANDS] -----------------------------------------------------------------
+        file = lib.genAttrs' (lib.concatMap (row: row.commands) (lib.attrValues toolRows)) (
+          command:
+          lib.nameValuePair ".local/bin/${command}" {
+            source = config.lib.file.mkOutOfStoreSymlink "${toolEnv.UV_TOOL_BIN_DIR}/${command}";
+          }
+        );
 
         # --- [ACTIVATION] ---------------------------------------------------------------
         activation.uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
