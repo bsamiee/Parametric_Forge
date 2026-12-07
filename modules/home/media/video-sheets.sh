@@ -6,11 +6,10 @@ usage="usage: video-sheets <video> <dir> [threshold] [gap] [floor]"
 video=${ realpath "${1:?$usage}";}
 out="${2:?$usage}"
 threshold="${3:-0.01}" gap="${4:-3}" floor="${5:-15}"
-[[ $threshold =~ ^(0([.][0-9]*)?|[.][0-9]+|1([.]0*)?)$ && $gap =~ ^[1-9][0-9]*$ && $floor =~ ^[1-9][0-9]*$ ]] ||
-  {
-    echo "$usage: threshold in [0, 1], gap and floor positive integers" >&2
-    exit 2
-  }
+[[ $threshold =~ ^(0([.][0-9]*)?|[.][0-9]+|1([.]0*)?)$ && $gap =~ ^[1-9][0-9]*$ && $floor =~ ^[1-9][0-9]*$ ]] || {
+  echo "$usage: threshold in [0, 1], gap and floor positive integers" >&2
+  exit 2
+}
 rm -rf "$out"/{all,keep,sheets}
 mkdir -p "$out"/{all,keep,sheets}
 cd "$out" || exit
