@@ -14,12 +14,15 @@ in
     let
       inherit (pkgs.stdenv.hostPlatform) system;
       inherit (config.local) host;
+
+      # --- [RUNTIME] --------------------------------------------------------------------
       node = pkgs.nodejs_latest;
       jsonFormat = pkgs.formats.json { };
       root = "${config.xdg.dataHome}/npm-tools";
       generation = "${root}/node-${lib.versions.major node.version}";
       pnpmStore = "${config.xdg.dataHome}/pnpm/store";
 
+      # --- [TOOL_ROWS] ------------------------------------------------------------------
       # oxfmt stays in npm-tools (providing --lsp for oxc.oxc-vscode); never put pkgs.local.oxfmt on PATH.
       headlessTools = [
         "@modelcontextprotocol/inspector"
@@ -37,6 +40,7 @@ in
         else
           lib.filterAttrs (name: _: lib.elem name headlessTools) manifest.extensions.npm-tools.rows;
 
+      # --- [HEADLESS_SHELL] -------------------------------------------------------------
       headlessShell = pkgs.playwright-driver.browsers.override {
         withChromium = false;
         withChromiumHeadlessShell = true;
@@ -53,6 +57,7 @@ in
         }
         .${system};
 
+      # --- [LAUNCH] ---------------------------------------------------------------------
       launch = {
         hyperframes.env = {
           HYPERFRAMES_CONFIG_DIR = "${config.xdg.configHome}/hyperframes";
@@ -72,6 +77,7 @@ in
         };
       };
 
+      # --- [TOOLS] ----------------------------------------------------------------------
       tools = lib.mapAttrsToList (package: row: {
         inherit (row) commands;
         label = "${package}@${row.version}";
@@ -81,6 +87,7 @@ in
         args = launch.${package}.args or [ ];
       }) toolRows;
 
+      # --- [BIN_WRAPPERS] ---------------------------------------------------------------
       npmToolBins =
         pkgs.runCommandLocal "npm-tool-bins" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
           ''
@@ -106,6 +113,7 @@ in
             }
           '';
 
+      # --- [TOOLS_TABLE] ----------------------------------------------------------------
       toolsTable =
         tools
         |> map (
@@ -122,6 +130,7 @@ in
     in
     {
       home = {
+        # --- [PACKAGES] -----------------------------------------------------------------
         packages = [
           node
           pkgs.pnpm
@@ -129,6 +138,7 @@ in
           npmToolBins
         ];
 
+        # --- [ACTIVATION] ---------------------------------------------------------------
         activation = {
           npmTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
             (
@@ -204,6 +214,7 @@ in
         };
       };
 
+      # --- [TOOL_CONFIGS] ---------------------------------------------------------------
       xdg.configFile = {
         "pnpm/auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}\n";
 

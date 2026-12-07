@@ -12,12 +12,9 @@
     let
       inherit (pkgs.stdenv.hostPlatform) system;
       inherit (config.local) host secrets;
-      # mise installs lock-pinned SDKs into this root; left unset, mise falls back to the
-      # session DOTNET_ROOT, which names the read-only Nix SDK and refuses every install.
-      miseDotnetRoot = "${config.xdg.dataHome}/mise/dotnet-root";
+
+      # --- [MISE_DETECTION] -
       miseBin = lib.getExe config.programs.mise.package;
-      globalMiseConfig = "${config.xdg.configHome}/mise/config.toml";
-      devshellCacheRoot = "${config.xdg.cacheHome}/nix-devshell";
       miseConfigRelPaths = [
         "mise.toml"
         "mise.local.toml"
@@ -28,6 +25,9 @@
         ".config/mise/config.toml"
         ".config/mise/config.local.toml"
       ];
+
+      # --- [ENV_FILTER] -
+      devshellCacheRoot = "${config.xdg.cacheHome}/nix-devshell";
       # Sandbox/builder variables from `nix print-dev-env --json` that must never clobber a live shell.
       devshellSkipVars = [
         "HOME"
@@ -126,7 +126,7 @@
         | .[]
       '';
 
-      # --- [NIX_DEVSHELL_ENV]
+      # --- [NIX_DEVSHELL_ENV] -
       nixDevshellEnv = pkgs.writeShellApplication {
         name = "nix-devshell-env";
         runtimeInputs = [
@@ -190,6 +190,7 @@
       };
       nixDevshellEnvBin = lib.getExe nixDevshellEnv;
 
+      # --- [ZSH_GUARD] -
       nixDevshellGuard = zshInit "nix-devshell-guard" { } ''
         cat <<'EOF' > $out/init.zsh
         zmodload -F zsh/stat b:zstat
@@ -246,64 +247,7 @@
         EOF
       '';
 
-      # --- [MISE_QUARANTINE]
-      miseGuard = zshInit "mise-guard" { } ''
-        cat <<'EOF' > $out/init.zsh
-        zmodload -F zsh/stat b:zstat
-        _mise_hook() {
-          local -a _nix_store_path=()
-          local _p _mise_env
-          for _p in $path; do
-            [[ $_p == /nix/store/*/(bin|sbin) ]] && _nix_store_path+=("$_p") || break
-          done
-          if _mise_env=$(${miseBin} hook-env --shell-pid $$ -s zsh "$@"); then
-            eval "$_mise_env" || print -u2 "mise: hook-env eval failed ($?)"
-          else
-            print -u2 "mise: hook-env failed ($?)"
-          fi
-          (( $#_nix_store_path )) && path=($_nix_store_path $path)
-        }
-        _mise_watch_stamp() {
-          local dir=''${PWD:P} f
-          local -a found=() watched=() st=() ino=()
-          while [[ $dir != / && $dir != $HOME && -n $dir ]]; do
-            for f in ${lib.concatMapStringsSep " " (p: ''"$dir/${p}"'') miseConfigRelPaths}; do
-              [[ -e $f ]] && found+=("$f")
-            done
-            [[ -e "$dir/.git/HEAD" ]] && watched+=("$dir/.git/HEAD")
-            dir=''${dir:h}
-          done
-          if (( ! $#found )); then
-            REPLY=
-            return 0
-          fi
-          watched=($found $watched)
-          for f in ${lib.escapeShellArg globalMiseConfig} "$PWD/.python-version" "$PWD/global.json"; do
-            [[ -e $f ]] && watched+=("$f")
-          done
-          zstat -A st +mtime -- $watched 2>/dev/null
-          zstat -A ino +inode -- $watched 2>/dev/null
-          REPLY="$PWD|''${(j:,:)watched}|''${(j:,:)st}|''${(j:,:)ino}"
-        }
-        _mise_guarded_hook() {
-          local REPLY
-          _mise_watch_stamp
-          if [[ -z $REPLY ]]; then
-            if [[ -n ''${__MISE_SESSION-} ]]; then
-              _mise_hook "$@"
-              unset __MISE_WATCH_STAMP __MISE_WATCH_ENV
-            fi
-            return 0
-          fi
-          if [[ $REPLY != ''${__MISE_WATCH_STAMP-} || ''${MISE_ENV-} != ''${__MISE_WATCH_ENV-} || -z ''${__MISE_SESSION-} ]]; then
-            _mise_hook "$@"
-            export __MISE_WATCH_STAMP=$REPLY __MISE_WATCH_ENV=''${MISE_ENV-}
-          fi
-        }
-        EOF
-      '';
-
-      # --- [CLAUDE_ENV_INIT]
+      # --- [CLAUDE_ENV_INIT] -
       claudeEnvSnippet = ''
         # __claude_env_init_loaded
         _c_op=${lib.escapeShellArg secrets.sessionCache}
@@ -372,81 +316,22 @@
         nixDevshellEnv
       ];
 
-      programs = {
-        mise = {
-          enable = true;
-          package = pkgs.local.mise;
-          globalConfig.settings = {
-            experimental = true;
-            activate_aggressive = true;
-            trusted_config_paths = [ "/" ];
-            packslip.compinit = false;
-            disable_hints = [ "*" ];
-            disable_update_warning = true;
-            use_versions_host_track = false;
-            jobs = 16;
-            dotnet.dotnet_root = miseDotnetRoot;
-          };
-          # dotnet-install rewrites the root's host in place; a fresh inode keeps running hosts intact.
-          globalConfig.hooks.preinstall = ''
-            if [ -f "${miseDotnetRoot}/dotnet" ]; then
-              cp -p "${miseDotnetRoot}/dotnet" "${miseDotnetRoot}/dotnet.next"
-              mv -f "${miseDotnetRoot}/dotnet.next" "${miseDotnetRoot}/dotnet"
-            fi
-          '';
-        };
+      # --- [ZSH_HOOKS] -
+      programs.zsh = {
+        envExtra = lib.mkOrder 1050 ''
+          if [[ ! -o interactive ]]; then
+            source ${nixDevshellGuard}/init.zsh
+            _nix_devshell_hook
+          fi
+        '';
 
-        zsh = {
-          envExtra = lib.mkMerge [
-            (lib.mkOrder 1050 ''
-              if [[ ! -o interactive ]]; then
-                source ${nixDevshellGuard}/init.zsh
-                _nix_devshell_hook
-              fi
-            '')
-            (lib.mkOrder 1100 ''
-              if [[ ! -o interactive ]]; then
-                source ${miseGuard}/init.zsh
-                _mise_guarded_hook
-              fi
-            '')
-          ];
-
-          initContent = lib.mkMerge [
-            (lib.mkOrder zshOrder.nixDevshell ''
-              autoload -Uz add-zsh-hook
-              source ${nixDevshellGuard}/init.zsh
-              add-zsh-hook chpwd _nix_devshell_hook
-              add-zsh-hook precmd _nix_devshell_hook
-              _nix_devshell_hook
-            '')
-
-            (lib.mkOrder zshOrder.mise ''
-              autoload -Uz add-zsh-hook
-              source ${miseGuard}/init.zsh
-              export MISE_SHELL=zsh
-              _mise_hook_chpwd() { _mise_guarded_hook --reason chpwd; }
-              _mise_hook_precmd() { _mise_guarded_hook --reason precmd; }
-              mise() {
-                local cmd=''${1-} rc
-                command ${miseBin} "$@"
-                rc=$?
-                case "$cmd" in
-                  use|install|i|uninstall|un|upgrade|up|set|unset|trust|prune|reshim|link|settings|config|cfg|edit|sync|plugins|plugin)
-                    if [[ " $* " != *" --help "* && " $* " != *" -h "* ]]; then
-                      unset __MISE_WATCH_STAMP
-                      _mise_guarded_hook --force
-                    fi
-                    ;;
-                esac
-                return $rc
-              }
-              add-zsh-hook chpwd _mise_hook_chpwd
-              add-zsh-hook precmd _mise_hook_precmd
-              _mise_guarded_hook
-            '')
-          ];
-        };
+        initContent = lib.mkOrder zshOrder.nixDevshell ''
+          autoload -Uz add-zsh-hook
+          source ${nixDevshellGuard}/init.zsh
+          add-zsh-hook chpwd _nix_devshell_hook
+          add-zsh-hook precmd _nix_devshell_hook
+          _nix_devshell_hook
+        '';
       };
     };
 }

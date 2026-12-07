@@ -12,6 +12,8 @@ in
     }:
     let
       inherit (config.local) host;
+
+      # --- [TOOL_ROWS] ------------------------------------------------------------------
       headlessTools = [
         "mcp-proxy-for-aws-cli"
         "trafilatura"
@@ -40,6 +42,8 @@ in
         |> lib.filter builtins.isString
         |> lib.concatStringsSep "-"
         |> lib.toLower;
+
+      # --- [BIN_LINKS] ------------------------------------------------------------------
       commandList = toolRows |> lib.attrValues |> lib.concatMap (row: row.commands);
       uvToolBins = pkgs.runCommandLocal "uv-tool-bins" { } ''
         mkdir -p "$out"
@@ -49,6 +53,8 @@ in
           |> lib.concatLines
         }
       '';
+
+      # --- [LAUNCHERS] ------------------------------------------------------------------
       launchers = lib.concatMapAttrs (
         package: row:
         lib.mapAttrs (
@@ -78,6 +84,8 @@ in
               ''makeBinaryWrapper ${lib.escapeShellArg launcher.entry} "$out/bin/${name}" --set VIRTUAL_ENV ${lib.escapeShellArg launcher.environment} ${argFlags}''
             ) launchers}
           '';
+
+      # --- [TOOLS_TABLE] ----------------------------------------------------------------
       specHash =
         package: row: { inherit package row; } |> builtins.toJSON |> builtins.hashString "sha256";
       toolsTable =
@@ -104,6 +112,7 @@ in
       toolEnv = "export UV_TOOL_DIR=${lib.escapeShellArg "${toolRoot}/tools"} UV_TOOL_BIN_DIR=${lib.escapeShellArg "${toolRoot}/bin"} UV_LINK_MODE=clone";
     in
     {
+      # --- [UV] -------------------------------------------------------------------------
       # Omit uv default prerelease = "if-necessary-or-explicit"; repos opt into "allow" per pyproject.toml.
       programs.uv = {
         enable = true;
@@ -113,10 +122,18 @@ in
       xdg.configFile."uv/.python-version".text = "3.13\n";
 
       home = {
-        packages = [ pkgs.python315 ] ++ lib.optional (launchers != { }) uvToolLaunchers;
+        # --- [PACKAGES_AND_BINS] --------------------------------------------------------
+        packages = [
+          pkgs.python315
+          pkgs.ruff
+          pkgs.ty
+        ]
+        ++ lib.optional (launchers != { }) uvToolLaunchers;
         file = lib.genAttrs' commandList (
           cmd: lib.nameValuePair ".local/bin/${cmd}" { source = "${uvToolBins}/${cmd}"; }
         );
+
+        # --- [ACTIVATION] ---------------------------------------------------------------
         extraActivationPath = [ config.programs.git.package ];
         activation = {
           uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''

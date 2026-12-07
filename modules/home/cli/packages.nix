@@ -45,7 +45,7 @@
         pkgs.websocat
         (pkgFor "wireshark-cli")
 
-        # --- [CLOUD_AND_ACCOUNTS]
+        # --- [CLOUD]
         (pkgFor "doctl")
         (pkgFor "gam")
         (pkgFor "gemini-api")

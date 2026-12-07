@@ -15,6 +15,8 @@ in
       let
         inherit (pkgs.stdenv.hostPlatform) system;
         inherit (config.local) host;
+
+        # --- [EXTENSIONS] ---------------------------------------------------------------
         duckdb = pkgFor "duckdb";
         duckdbPlatform = manifest.sources.duckdb.extPlatforms.${system};
         duckdbExtensionRows = manifest.extensions.duckdb-extensions.rows;
@@ -30,10 +32,13 @@ in
             ''gzip -dc ${gz} > "$out/${extSubdir}/${name}.duckdb_extension"''
           ) duckdbExtensionRows}
         '';
+
+        # --- [LIMITS] -------------------------------------------------------------------
         memoryLimit = if host.hasGui then "16GiB" else "2GiB";
         maxTempSize = if host.hasGui then "64GiB" else "8GiB";
       in
       {
+        # --- [SQLITE_SCANNER] -----------------------------------------------------------
         options.local.duckdb.sqliteScanner = lib.mkOption {
           readOnly = true;
           type = lib.types.str;
@@ -42,11 +47,13 @@ in
 
         config = {
           home = {
+            # --- [PACKAGES] -------------------------------------------------------------
             packages = [
               duckdb
               (pkgFor "sqlite-extended")
             ];
 
+            # --- [DUCKDBRC] -------------------------------------------------------------
             # Writable XDG dir at [0] for ad-hoc INSTALL; read-only Nix store at [1] for offline LOAD.
             file.".duckdbrc".text = ''
               .startup_text none
@@ -74,6 +81,7 @@ in
         inherit (config.local) host;
       in
       {
+        # --- [GIS_AND_ENERGY] -----------------------------------------------------------
         home.packages = [
           (pkgFor "gdal")
           pkgs.pdal

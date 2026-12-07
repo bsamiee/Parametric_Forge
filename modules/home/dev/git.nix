@@ -12,12 +12,15 @@
       inherit (config.local) host theme user;
       inherit (theme) projections roles;
       git = projections.gitHex;
+
+      # --- [SIGNING] --------------------------------------------------------------------
       trustedPrincipals = lib.unique [
         user.email
         user.personalEmail
         user.workEmail
       ];
 
+      # --- [TEXTCONV] -------------------------------------------------------------------
       idmlText = pkgs.writeShellApplication {
         name = "idml-text";
         runtimeInputs = [
@@ -98,6 +101,7 @@
     in
     {
       programs = {
+        # --- [GIT] ----------------------------------------------------------------------
         git = {
           enable = true;
 
@@ -205,6 +209,7 @@
           };
         };
 
+        # --- [DELTA] --------------------------------------------------------------------
         delta = {
           enable = true;
           enableGitIntegration = true;
@@ -259,6 +264,7 @@
           };
         };
 
+        # --- [ALIASES] ------------------------------------------------------------------
         zsh = {
           shellAliases = {
             g = "git";
@@ -282,32 +288,18 @@
             '';
           };
         };
-
-        gh = {
-          enable = true;
-          settings = {
-            git_protocol = "ssh";
-            pager = "cat";
-            telemetry = "disabled";
-            prompt = "disabled";
-            spinner = "disabled";
-          };
-        };
       };
 
-      home.packages = [
-        pkgs.actionlint
-        pkgs.jactionlint
-        pkgs.zizmor
-        pkgs.zsh-forgit
-      ];
-
-      home.sessionVariables = {
-        FORGIT_FZF_DEFAULT_OPTS = ''
-          --height=80%
-          --preview-window=right:60%:border-bold
-        '';
-      }
-      // forgitFzfOpts;
+      # --- [FORGIT_ENV] -----------------------------------------------------------------
+      home = {
+        packages = [ pkgs.zsh-forgit ];
+        sessionVariables = {
+          FORGIT_FZF_DEFAULT_OPTS = ''
+            --height=80%
+            --preview-window=right:60%:border-bold
+          '';
+        }
+        // forgitFzfOpts;
+      };
     };
 }

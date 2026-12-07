@@ -13,6 +13,7 @@
       inherit (pkgs.stdenv.hostPlatform) isDarwin system;
       inherit (config.local) host;
 
+      # --- [COMMA] ----------------------------------------------------------------------
       commaPicker = pkgs.writeShellApplication {
         name = "comma-picker";
         text = ''
@@ -26,6 +27,7 @@
         '';
       };
 
+      # --- [SHELL_INIT] -----------------------------------------------------------------
       # Omit --nom: nh 4.5 embeds rom for TTY/pipe auto-retirement and keeps non-TTY pipes clean.
       nixYourShellInit = zshInit "nix-your-shell-init" { } ''
         ${lib.getExe config.programs.nix-your-shell.package} --absolute ${lib.escapeShellArg host.shell} > $out/init.zsh
@@ -33,6 +35,7 @@
     in
     {
       programs = {
+        # --- [NIX_INDEX] ----------------------------------------------------------------
         nix-index = {
           package = inputs.nix-index-database.packages.${system}.nix-index-with-small-db;
           symlinkToCacheHome = false;
@@ -40,6 +43,7 @@
 
         nix-index-database.comma.enable = true;
 
+        # --- [NIX_INIT] -----------------------------------------------------------------
         nix-init = {
           enable = true;
           settings = {
@@ -52,8 +56,10 @@
           };
         };
 
+        # --- [NIX_YOUR_SHELL] -----------------------------------------------------------
         nix-your-shell.enable = true;
 
+        # --- [NIX_SEARCH_TV] ------------------------------------------------------------
         nix-search-tv = {
           enable = true;
           settings = {
@@ -68,6 +74,7 @@
           };
         };
 
+        # --- [ALIASES] ------------------------------------------------------------------
         zsh = {
           initContent = lib.mkOrder zshOrder.nixYourShell ''
             source ${nixYourShellInit}/init.zsh
@@ -92,6 +99,7 @@
         };
       };
 
+      # --- [PACKAGES] -------------------------------------------------------------------
       home = {
         sessionVariables.COMMA_PICKER = lib.getExe commaPicker;
 
@@ -99,8 +107,6 @@
           pkgs.angrr
           pkgs.deadnix
           pkgs.dix
-          pkgs.editorconfig-checker
-          pkgs.luajitPackages.luacheck
           pkgs.nix-diff
           pkgs.nix-tree
           pkgs.nix-update
@@ -110,7 +116,6 @@
           pkgs.nixpkgs-hammering
           pkgs.nurl
           pkgs.statix
-          pkgs.tombi
         ];
       };
     };
