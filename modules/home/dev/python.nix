@@ -15,12 +15,7 @@ in
 
       # --- [RUNTIME] --------------------------------------------------------------------
       pythonPin = "3.13";
-      toolRoot = "${config.xdg.dataHome}/uv-tools";
-      toolEnv = {
-        UV_TOOL_DIR = "${toolRoot}/tools";
-        UV_TOOL_BIN_DIR = "${toolRoot}/bin";
-      };
-      uv = lib.getExe config.programs.uv.package;
+      toolEnv.UV_TOOL_DIR = "${config.xdg.dataHome}/uv-tools/tools";
 
       # --- [TOOL_ROWS] ------------------------------------------------------------------
       headlessTools = [
@@ -47,17 +42,6 @@ in
         |> lib.filter builtins.isString
         |> lib.concatStringsSep "-"
         |> lib.toLower;
-
-      # --- [BIN_LINKS] ------------------------------------------------------------------
-      commandList = toolRows |> lib.attrValues |> lib.concatMap (row: row.commands);
-      uvToolBins = pkgs.runCommandLocal "uv-tool-bins" { } ''
-        mkdir -p "$out"
-        ${
-          commandList
-          |> map (cmd: ''ln -s ${lib.escapeShellArg "${toolEnv.UV_TOOL_BIN_DIR}/${cmd}"} "$out/${cmd}"'')
-          |> lib.concatLines
-        }
-      '';
 
       # --- [LAUNCHERS] ------------------------------------------------------------------
       launchers = lib.concatMapAttrs (
@@ -133,7 +117,7 @@ in
             ${requirement package row}
             ${lib.concatStringsSep "," (row.withPackages or [ ])}
             ${lib.concatStringsSep ":" (
-              map (command: "${toolEnv.UV_TOOL_BIN_DIR}/${command}") row.commands
+              map (command: "${config.xdg.binHome}/${command}") row.commands
               ++ lib.mapAttrsToList (name: _: launchers.${name}.entry) (row.launchers or { })
             )}
           ''
@@ -141,6 +125,7 @@ in
         |> pkgs.writeText "uv-tools.table";
     in
     {
+      # --- [UV] -------------------------------------------------------------------------
       programs.uv.enable = true;
 
       xdg.configFile."uv/.python-version".text = "${pythonPin}\n";
@@ -153,16 +138,13 @@ in
           pkgs.ty
         ]
         ++ lib.optional (launchers != { }) uvToolLaunchers;
-        file = lib.genAttrs' commandList (
-          cmd: lib.nameValuePair ".local/bin/${cmd}" { source = "${uvToolBins}/${cmd}"; }
-        );
 
         # --- [ACTIVATION] ---------------------------------------------------------------
         activation.uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
           run xargs -d '\n' -n 5 -P 6 ${lib.getExe uvToolInstall} <${toolsTable}
           (
             shopt -s nullglob
-            export UV_TOOL_DIR=${lib.escapeShellArg toolEnv.UV_TOOL_DIR} UV_TOOL_BIN_DIR=${lib.escapeShellArg toolEnv.UV_TOOL_BIN_DIR}
+            ${config.lib.shell.exportAll toolEnv}
             declare -A keep=(${
               toolRows
               |> lib.attrNames
@@ -172,7 +154,7 @@ in
             for environment in "$UV_TOOL_DIR"/*/; do
               name=''${environment%/}
               name=''${name##*/}
-              [[ -n ''${keep[$name]-} ]] || run ${uv} tool uninstall -q "$name" || echo "uv-tools failed: $name | uninstall" >&2
+              [[ -n ''${keep[$name]-} ]] || run ${lib.getExe config.programs.uv.package} tool uninstall -q "$name" || echo "uv-tools failed: $name | uninstall" >&2
             done
           )
         '';
