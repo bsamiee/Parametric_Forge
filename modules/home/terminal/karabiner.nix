@@ -59,7 +59,7 @@
           mkdir -p "''${target%/*}"
           tmp=''${ mktemp "$target.XXXXXX"; }
           trap 'rm -f "$tmp"' EXIT
-          jq --slurpfile live "$target" --from-file ${./karabiner.jq} ${karabinerJson} >"$tmp" 2>/dev/null || cp ${karabinerJson} "$tmp"
+          jq --slurpfile saved "$target" --from-file ${./karabiner.jq} ${karabinerJson} >"$tmp" 2>/dev/null || cp ${karabinerJson} "$tmp"
           cmp -s "$tmp" "$target" || mv "$tmp" "$target"
           chmod 600 "$target"
         '';
