@@ -44,23 +44,15 @@
         cyan = "#9FFFEE";
         white = "#FFFFFF";
       };
-      tints = colors {
-        overlay = "#37364D";
-        diffAdd = "#122A18";
-        diffAddEmph = "#213926";
-        diffDel = "#3B1818";
-        diffDelEmph = "#4C2726";
-        searchCurrent = "#5A4E1E";
-        modeNormal = "#50FA7B";
-      };
 
       # --- [ROLES] ----------------------------------------------------------------------
-      families = {
+      git = color: ascii: { inherit color ascii; };
+      roles = {
         surface = {
           base = palette.background;
           inherit (palette) surface;
           raised = palette.current_line;
-          inherit (tints) overlay;
+          overlay = color "#37364D";
           selected = palette.selection;
         };
         text = {
@@ -95,7 +87,7 @@
           new_output = palette.blue;
         };
         mode = {
-          normal = tints.modeNormal;
+          normal = color "#50FA7B";
           locked = palette.selection;
           tab = palette.magenta;
           pane = palette.purple;
@@ -111,33 +103,30 @@
           prompt = palette.foreground;
           tmux = palette.selection;
         };
-        diff = {
-          add = tints.diffAdd;
-          addEmph = tints.diffAddEmph;
-          del = tints.diffDel;
-          delEmph = tints.diffDelEmph;
+        diff = colors {
+          add = "#122A18";
+          addEmph = "#213926";
+          del = "#3B1818";
+          delEmph = "#4C2726";
         };
         ui = {
           border = palette.subtle;
-          match = tints.searchCurrent;
+          match = color "#5A4E1E";
         };
-      };
-      git = color: ascii: { inherit color ascii; };
-      roles = families // {
         git = {
-          added = git families.state.success "[+]";
-          staged = git families.state.success "[*]";
-          modified = git families.state.info "[~]";
-          deleted = git families.state.danger "[-]";
-          untracked = git families.state.success "[?]";
-          renamed = git families.accent.structural "[>]";
-          typechange = git families.state.info "[~]";
-          conflict = git families.accent.secondary "[!]";
-          ahead = git families.state.success "[^]";
-          behind = git families.state.warning "[v]";
-          diverged = git families.state.attention "[%]";
-          stashed = git families.text.muted "[$]";
-          clean = git families.state.success "[=]";
+          added = git roles.state.success "[+]";
+          staged = git roles.state.success "[*]";
+          modified = git roles.state.info "[~]";
+          deleted = git roles.state.danger "[-]";
+          untracked = git roles.state.success "[?]";
+          renamed = git roles.accent.structural "[>]";
+          typechange = git roles.state.info "[~]";
+          conflict = git roles.accent.secondary "[!]";
+          ahead = git roles.state.success "[^]";
+          behind = git roles.state.warning "[v]";
+          diverged = git roles.state.attention "[%]";
+          stashed = git roles.text.muted "[$]";
+          clean = git roles.state.success "[=]";
         };
       };
 
