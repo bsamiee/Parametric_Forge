@@ -72,10 +72,6 @@
             id = "com.google.antigravity";
             path = "/Applications/Antigravity.app";
           };
-          claude = {
-            id = "com.anthropic.claudefordesktop";
-            path = "/Applications/Claude.app";
-          };
           messages = {
             id = "com.apple.MobileSMS";
             path = "/System/Applications/Messages.app";
