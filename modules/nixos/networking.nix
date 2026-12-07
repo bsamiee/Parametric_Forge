@@ -23,7 +23,7 @@
         extraSetFlags = [ "--ssh" ];
       };
 
-      # Autoconnect waits for the key to be provisioned; a non-ephemeral node never needs it again after joining.
+      # Non-ephemeral nodes delete the key once joined; later boots skip autoconnect.
       systemd.services.tailscaled-autoconnect = lib.mkIf (cfg.enable && cfg.authKeyFile != null) {
         unitConfig.ConditionPathExists = cfg.authKeyFile;
         serviceConfig.ExecStartPost = lib.mkIf (
