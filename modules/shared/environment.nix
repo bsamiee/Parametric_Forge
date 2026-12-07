@@ -109,7 +109,7 @@ in
           RCLONE_CONFIG_DRIVE_WORK_TYPE = "drive";
           RCLONE_CONFIG_DRIVE_WORK_SERVICE_ACCOUNT_FILE = "${xdg.configHome}/gam/oauth2service.json";
           TSCLI_OUTPUT = "json";
-          __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = fleet.fqdnOf host.name;
+          __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = host.fqdn;
 
           # --- [VERSION_CONTROL]
           GIT_CONFIG_NOSYSTEM = "1";

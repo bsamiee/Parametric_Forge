@@ -10,7 +10,6 @@
       inherit (config.local) host;
       ts = host.tailscale;
       useTailscale = ts.mode == "daemon";
-      useTailscaleSsh = useTailscale && ts.sshServer;
       hasAuthKey = useTailscale && ts.authKeyFile != null;
     in
     {
@@ -21,21 +20,17 @@
       };
 
       # --- [TAILSCALE]
-      services = {
-        tailscale = lib.mkIf useTailscale (
-          {
-            enable = true;
-            openFirewall = true;
-            extraUpFlags =
-              lib.optional ts.sshServer "--ssh"
-              ++ lib.optional (ts.tags != [ ]) "--advertise-tags=${lib.concatStringsSep "," ts.tags}";
-          }
-          // lib.optionalAttrs (ts.authKeyFile != null) { inherit (ts) authKeyFile; }
-          // lib.optionalAttrs ts.ephemeral { authKeyParameters.ephemeral = true; }
-        );
-
-        openssh.enable = !useTailscaleSsh;
-      };
+      services.tailscale = lib.mkIf useTailscale (
+        {
+          enable = true;
+          openFirewall = true;
+          extraUpFlags =
+            lib.optional ts.sshServer "--ssh"
+            ++ lib.optional (ts.tags != [ ]) "--advertise-tags=${lib.concatStringsSep "," ts.tags}";
+        }
+        // lib.optionalAttrs (ts.authKeyFile != null) { inherit (ts) authKeyFile; }
+        // lib.optionalAttrs ts.ephemeral { authKeyParameters.ephemeral = true; }
+      );
 
       # Guard autoconnect on key presence and scrub one-time enrolment keys after first join.
       systemd.services.tailscaled-autoconnect = lib.mkIf hasAuthKey {

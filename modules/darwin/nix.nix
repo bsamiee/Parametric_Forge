@@ -224,8 +224,10 @@ in
             ];
             config.virtualisation = {
               cores = 6;
-              memorySize = 8192;
-              diskSize = 40960;
+              darwin-builder = {
+                memorySize = 8192;
+                diskSize = 40960;
+              };
               vz.nestedVirtualization = true;
             };
           };

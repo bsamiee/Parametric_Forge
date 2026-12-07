@@ -26,7 +26,11 @@ in
 
       # --- [REMOTE_LOGIN]
       services.openssh = {
-        enable = lib.mkDefault (host.ssh.inbound != "tailscale-ssh");
+        enable = lib.mkDefault (
+          host.ssh.inbound != null
+          && host.ssh.inbound != "tailscale-ssh"
+          && !(host.tailscale.mode == "daemon" && host.tailscale.sshServer)
+        );
         extraConfig = lib.concatStringsSep "\n" (
           [ "AcceptEnv NIX_CONFIG" ]
           ++ lib.optionals (tailnetInbound && allowedUsers != [ ]) [
@@ -62,11 +66,8 @@ in
         peerName: peer:
         {
           header =
-            if peer.ssh.inbound == "vsock-openssh" then
-              "Host ${peerName}"
-            else
-              "Host ${peerName} ${fleet.fqdnOf peerName}";
-          User = if peer.kind == "darwin" && peer.user != null then peer.user else peer.ssh.user;
+            if peer.ssh.inbound == "vsock-openssh" then "Host ${peerName}" else "Host ${peerName} ${peer.fqdn}";
+          User = peer.ssh.user;
         }
         // lib.optionalAttrs (peer.ssh.hostName != null) { HostName = peer.ssh.hostName; }
         // lib.optionalAttrs (peer.ssh.port != null) { Port = peer.ssh.port; }

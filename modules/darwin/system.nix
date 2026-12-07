@@ -13,8 +13,7 @@ in
     let
       inherit (config.local) host user;
       inherit (config.local.env) xdg;
-      inherit (config.system) primaryUser;
-      userHome = config.home-manager.users.${primaryUser};
+      userHome = config.home-manager.users.${user.username};
       powerSpecHash = config.power |> builtins.toJSON |> builtins.hashString "sha256";
       userPathEntries = [
         "${host.homeDir}/.local/bin"
@@ -69,9 +68,9 @@ in
           # --- [LAUNCHD_USER_PATH_SHELL_AND_TAILSPIN]
           postActivation.text = ''
             /bin/launchctl config user path ${lib.escapeShellArg config.environment.systemPath} >/dev/null
-            user_shell=''${ /usr/bin/dscl . -read /Users/${primaryUser} UserShell; }
+            user_shell=''${ /usr/bin/dscl . -read /Users/${user.username} UserShell; }
             [[ ''${user_shell#UserShell: } == ${lib.escapeShellArg host.shell} ]] \
-              || /usr/bin/dscl . -create /Users/${primaryUser} UserShell ${lib.escapeShellArg host.shell}
+              || /usr/bin/dscl . -create /Users/${user.username} UserShell ${lib.escapeShellArg host.shell}
             tailspin_info=''${ /usr/bin/tailspin info 2>&1 || true; }
             if [[ $tailspin_info == *$'\ntailspin has been disabled'* || $tailspin_info == 'tailspin has been disabled'* ]]; then
               /usr/bin/tailspin enable >/dev/null
@@ -100,7 +99,7 @@ in
                   flags = [ "N" ];
                 });
             in
-            rotate primaryUser "staff" (
+            rotate user.username "staff" (
               (
                 userHome.launchd.agents
                 |> lib.attrValues

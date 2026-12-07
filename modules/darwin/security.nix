@@ -6,7 +6,7 @@ in
   flake.modules.darwin.base =
     { config, lib, ... }:
     let
-      apps = config.home-manager.users.${config.system.primaryUser}.local.applications;
+      apps = config.home-manager.users.${config.local.user.username}.local.applications;
       aiDir = dirOf apps.illustrator.path;
       aeDir = dirOf apps.afterEffects.path;
       aeMarker = "/Library/Application Support/Adobe/${baseNameOf aeDir}/developer-mode";

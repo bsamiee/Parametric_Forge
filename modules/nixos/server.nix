@@ -34,10 +34,7 @@
           RebootWatchdogSec = "10min";
           KExecWatchdogSec = "5min";
         };
-        services = {
-          nix-daemon.serviceConfig.OOMScoreAdjust = 250;
-          sshd.stopIfChanged = false;
-        };
+        services.nix-daemon.serviceConfig.OOMScoreAdjust = 250;
       };
     };
 }
