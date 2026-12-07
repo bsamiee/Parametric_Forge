@@ -9,68 +9,7 @@
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local.theme) roles;
-
-      # --- [SPECS] ----------------------------------------------------------------------
-      commandList = lib.mapAttrsToList (name: command: { inherit name; } // command);
-      dry."-n, --dry" = "Dry run";
-      help."-h, --help" = "Show usage";
-      specs = {
-        redeploy = {
-          description = "Build, activate, clean, and inspect host configuration";
-          flags = help;
-          commands = commandList (
-            {
-              build.description = "Build host configuration";
-              switch = {
-                description = "Build and activate host configuration";
-                flags = dry // lib.optionalAttrs isDarwin { "--upgrade" = "Also upgrade Homebrew apps"; };
-              };
-              repl.description = "Inspect configuration in nix repl";
-              clean = {
-                description = "Run nix-maintenance, workstation-maintenance, and cache cleanup";
-                flags."-n, --dry" = "Preview cleanup without deleting";
-              };
-              rollback.description = "Roll back to previous or specified generation";
-              generations.description = "List system generations";
-              diff = {
-                description = "Inspect closure diff via dix";
-                commands = commandList {
-                  last.description = "Diff latest generations";
-                  diff.description = "Diff two store paths";
-                };
-              };
-              stats.description = "Show Nix store and rom build statistics";
-            }
-            // lib.optionalAttrs isDarwin {
-              upgrade.description = "Upgrade Homebrew packages and relaunch updated apps";
-            }
-            // lib.optionalAttrs (!isDarwin) {
-              boot = {
-                description = "Build and register next boot configuration";
-                flags = dry;
-              };
-              test = {
-                description = "Build and activate configuration without boot entry";
-                flags = dry;
-              };
-              dry-activate.description = "Dry-run configuration activation";
-            }
-          );
-        };
-        secrets-refresh = {
-          description = "Refresh 1Password session cache, netrc, and secret files";
-          flags = help // {
-            "--reauth" = "Re-authenticate 1Password service account token";
-            "--files-only" = "Restore secret files without refreshing tokens";
-          };
-        };
-        workstation-maintenance = {
-          description = "Run daily and weekly workstation cache and session hygiene";
-          flags."--weekly" = "Force weekly maintenance sweeps";
-        };
-      };
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
       carapaceInit =
@@ -160,12 +99,23 @@
           name: variant: lib.nameValuePair "carapace/choices/${name}" { text = "${name}/${variant}@bridge"; }
         )
       )
-      // lib.mapAttrs' (
-        name: spec:
-        lib.nameValuePair "carapace/specs/${name}.yaml" {
-          source = (pkgs.formats.yaml { }).generate "carapace-${name}.yaml" ({ inherit name; } // spec);
-        }
-      ) specs;
+      // (
+        map (p: p.carapaceSpec) (lib.filter (p: p ? carapaceSpec) config.home.packages)
+        ++ [
+          {
+            name = "workstation-maintenance";
+            description = "Run daily and weekly workstation cache and session hygiene";
+            flags."--weekly" = "Force weekly maintenance sweeps";
+          }
+        ]
+        |> map (
+          spec:
+          lib.nameValuePair "carapace/specs/${spec.name}.yaml" {
+            source = (pkgs.formats.yaml { }).generate "carapace-${spec.name}.yaml" spec;
+          }
+        )
+        |> lib.listToAttrs
+      );
 
       programs = {
         carapace.enable = true;
