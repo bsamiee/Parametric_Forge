@@ -15,6 +15,33 @@ in
       inherit (config.local.env) xdg;
       userHome = config.home-manager.users.${user.username};
       powerSpecHash = config.power |> builtins.toJSON |> builtins.hashString "sha256";
+      appsDir = "/Applications/Nix Apps";
+      usersStamp = {
+        hash =
+          {
+            inherit (config.users) knownUsers;
+            users =
+              config.users.users
+              |> lib.filterAttrs (_: u: lib.elem u.name config.users.knownUsers)
+              |> lib.mapAttrs (
+                _: u: {
+                  inherit (u)
+                    name
+                    uid
+                    gid
+                    description
+                    home
+                    shell
+                    isHidden
+                    createHome
+                    ;
+                }
+              );
+          }
+          |> builtins.toJSON
+          |> builtins.hashString "sha256";
+        paths = [ "/var/db/dslocal/nodes/Default/users" ];
+      };
 
       # --- [PATH_ENTRIES] ---------------------------------------------------------------
       userPathEntries = [
@@ -66,7 +93,30 @@ in
         };
         defaults.SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
 
+        checks.text = mkStampGate (
+          usersStamp
+          // {
+            name = "checks-users";
+            bypass = "{ [[ \${checkActivation:-0} -eq 1 ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*.app"} >/dev/null; }";
+            order = {
+              open = 1400;
+              close = 1600;
+            };
+          }
+        );
+
         activationScripts = {
+          # --- [USERS_STAMP_GATE]
+          users.text = mkStampGate (usersStamp // { name = "users"; });
+
+          # --- [APPLICATIONS_STAMP_GATE]
+          applications.text = mkStampGate {
+            name = "applications";
+            hash = "${config.system.build.applications}";
+            paths = [ (lib.escapeShellArg appsDir) ];
+            bypass = "{ [[ ! -d ${lib.escapeShellArg appsDir} || -L ${lib.escapeShellArg appsDir} ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*"} >/dev/null; }";
+          };
+
           # --- [POWER_STAMP_GATE]
           power.text = mkStampGate {
             name = "power";

@@ -1,10 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local.lib)
-    angrrPolicy
-    launchdJob
-    mkStampGate
-    ;
+  inherit (config.local.lib) angrrPolicy launchdJob;
 in
 {
   flake.modules.darwin.base =
@@ -89,33 +85,6 @@ in
           exit "$status"
         '';
       };
-      appsDir = "/Applications/Nix Apps";
-      usersStamp = {
-        hash =
-          {
-            inherit (config.users) knownUsers;
-            users =
-              config.users.users
-              |> lib.filterAttrs (_: u: lib.elem u.name config.users.knownUsers)
-              |> lib.mapAttrs (
-                _: u: {
-                  inherit (u)
-                    name
-                    uid
-                    gid
-                    description
-                    home
-                    shell
-                    isHidden
-                    createHome
-                    ;
-                }
-              );
-          }
-          |> builtins.toJSON
-          |> builtins.hashString "sha256";
-        paths = [ "/var/db/dslocal/nodes/Default/users" ];
-      };
     in
     {
       options.local.nix.maintenancePackage = lib.mkOption {
@@ -125,17 +94,16 @@ in
       };
 
       config = {
+        # --- [DAEMON] -------------------------------------------------------------------
         nix = {
           daemonProcessType = "Interactive";
-
           settings = {
             trusted-users = [ "@admin" ];
             sandbox = "relaxed";
           };
-
         };
 
-        # --- [ANGRR_AND_CLI]
+        # --- [FILES] --------------------------------------------------------------------
         environment = {
           etc = {
             "nix/machines".text = lib.mkDefault "";
@@ -144,42 +112,13 @@ in
           systemPackages = [ nixMaintenance ];
         };
 
-        # --- [ACTIVATION_CHECKS_AND_HARDENING]
-        system = {
-          checks.text = mkStampGate (
-            usersStamp
-            // {
-              name = "checks-users";
-              bypass = "{ [[ \${checkActivation:-0} -eq 1 ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*.app"} >/dev/null; }";
-              order = {
-                open = 1400;
-                close = 1600;
-              };
-            }
-          );
+        # --- [STORE_VOLUME] -------------------------------------------------------------
+        system.activationScripts.preActivation.text = lib.mkIf hasNixStore ''
+          /usr/bin/cmp -s ${nixStoreMount} /usr/local/libexec/nix-store-mount 2>/dev/null \
+            || { /usr/bin/install -d -m 0755 -o root -g wheel /usr/local/libexec && /usr/bin/install -m 0755 -o root -g wheel ${nixStoreMount} /usr/local/libexec/nix-store-mount; }
+        '';
 
-          activationScripts = {
-            # --- [ROOT_VOLUME_MOUNT_HELPER]
-            preActivation.text = lib.mkIf hasNixStore ''
-              /usr/bin/cmp -s ${nixStoreMount} /usr/local/libexec/nix-store-mount 2>/dev/null \
-                || { /usr/bin/install -d -m 0755 -o root -g wheel /usr/local/libexec && /usr/bin/install -m 0755 -o root -g wheel ${nixStoreMount} /usr/local/libexec/nix-store-mount; }
-            '';
-
-            # --- [USERS_STAMP_GATE]
-            users.text = mkStampGate (usersStamp // { name = "users"; });
-
-            # --- [APPLICATIONS_STAMP_GATE]
-            applications.text = mkStampGate {
-              name = "applications";
-              hash = "${config.system.build.applications}";
-              paths = [ (lib.escapeShellArg appsDir) ];
-              bypass = "{ [[ ! -d ${lib.escapeShellArg appsDir} || -L ${lib.escapeShellArg appsDir} ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*"} >/dev/null; }";
-            };
-
-          };
-        };
-
-        # --- [DAEMONS]
+        # --- [JOBS] ---------------------------------------------------------------------
         launchd.daemons = {
           darwin-store = lib.mkIf hasNixStore {
             serviceConfig = {
