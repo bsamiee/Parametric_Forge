@@ -21,7 +21,7 @@ let
         onePassword = {
           sshKeyItem = mkOption { type = types.str; };
           vault = mkOption { type = types.str; };
-          serviceAccountRef = mkOption { type = types.str; };
+          tokenVault = mkOption { type = types.str; };
         };
         signingKey = mkOption {
           type = types.str;
@@ -156,7 +156,7 @@ in
       onePassword = {
         sshKeyItem = "3mtwmcjq3ywwglpkrdqt25enhe";
         vault = "Personal";
-        serviceAccountRef = "op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token";
+        tokenVault = "Tokens";
       };
     };
   };

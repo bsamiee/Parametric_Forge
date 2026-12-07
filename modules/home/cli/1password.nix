@@ -23,7 +23,8 @@ in
       opManifest = "${opCache}.manifest";
       nixNetrc = osConfig.nix.settings.netrc-file;
       nixTokens = "${dirOf nixNetrc}/nix-tokens.conf";
-      opRef = path: "op://Tokens/${path}";
+      opRef = path: "op://${user.onePassword.tokenVault}/${path}";
+      serviceAccountRef = opRef "OP_SERVICE_ACCOUNT_TOKEN/token";
 
       # --- [ROWS] -----------------------------------------------------------------------
       tokenRows = {
@@ -104,7 +105,7 @@ in
             cacheHeader
             ;
           inherit (private) host login;
-          reference = user.onePassword.serviceAccountRef;
+          reference = serviceAccountRef;
         }
         |> builtins.toJSON
         |> builtins.hashString "sha256";
@@ -176,7 +177,7 @@ in
                   local tmp
                   tmp=''${| mk_tmp "$account_file"; } || return 1
                   env -i HOME="$HOME" XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} TMPDIR="$op_tmp" \
-                    ${opBin} read --force --out-file "$tmp" ${lib.escapeShellArg user.onePassword.serviceAccountRef} >/dev/null \
+                    ${opBin} read --force --out-file "$tmp" ${lib.escapeShellArg serviceAccountRef} >/dev/null \
                     && [[ -s $tmp ]] && mv -f "$tmp" "$account_file"
                 }
                 replay_gui_env() {
