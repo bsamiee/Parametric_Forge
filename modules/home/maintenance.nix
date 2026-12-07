@@ -16,6 +16,7 @@ in
       inherit (osConfig.local) env;
       inherit (config.local) secrets;
       home = config.home.homeDirectory;
+      brew = lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew";
 
       # --- [SCRIPT] ---------------------------------------------------------------------
       workstationMaintenance = pkgs.writeShellApplication {
@@ -89,18 +90,15 @@ in
             ${lib.optionalString isDarwin ''
               [[ ! -d $data/mise/installs ]] || ${lib.getExe pkgs.jdupes} -r -q --dedupe "$data/mise/installs" || status=$?
               /usr/bin/pgrep -qx Blender || prune 60 "$cache"/cycles
-              xcode="$home/Library/Developer/Xcode/DerivedData"
-              /usr/bin/pgrep -qx Xcode || prune 7 "$xcode"/{ModuleCache.noindex,SDKExplicitPrecompiledModules,CMAKE_TRY_COMPILE-*,CompilerIdCXX-*}
-              ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} cleanup -s --prune=7 || status=$?
-              ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} autoremove --quiet || status=$?
+              /usr/bin/pgrep -qx Xcode || prune 7 "$home"/Library/Developer/Xcode/DerivedData/{ModuleCache.noindex,SDKExplicitPrecompiledModules,CMAKE_TRY_COMPILE-*,CompilerIdCXX-*}
+              ${brew} cleanup -s --prune=7 || status=$?
+              ${brew} autoremove --quiet || status=$?
               logs="$home/Library/Logs"
               find "$logs" -mindepth 1 \( -type f \( -mtime +14 -o -size +50M -mtime +7 \) -o -type d -empty -path "$logs/*/*" \) -delete || status=$?
             ''}
           fi
 
-          ${lib.optionalString config.programs.nix-search-tv.enable ''
-            ${lib.getExe config.programs.nix-search-tv.package} print >/dev/null 2>&1 || status=$?
-          ''}
+          ${lib.getExe config.programs.nix-search-tv.package} print >/dev/null 2>&1 || status=$?
           ${lib.getExe secrets.refreshPackage} || status=$?
 
           printf '[%(%Y-%m-%dT%H:%M:%S%z)T] workstation-maintenance: done (status=%d)\n' -1 "$status"
