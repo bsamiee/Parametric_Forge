@@ -12,7 +12,6 @@
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      # The session DOTNET_ROOT is the read-only Nix SDK, where every mise install fails
       miseDotnetRoot = "${config.xdg.dataHome}/mise/dotnet-root";
       miseBin = lib.getExe config.programs.mise.package;
 
@@ -85,62 +84,60 @@
         ];
       };
 
-      config.programs = {
+      # --- [MISE] -----------------------------------------------------------------------
 
-        # --- [MISE] ---------------------------------------------------------------------
+      config.programs.mise = {
+        enable = true;
+        package = pkgs.local.mise;
+        globalConfig.settings = {
+          experimental = true;
+          activate_aggressive = true;
+          trusted_config_paths = [ "/" ];
+          packslip.compinit = false;
+          disable_hints = [ "*" ];
+          disable_update_warning = true;
+          use_versions_host_track = false;
+          jobs = 16;
+          # Without it mise installs into DOTNET_ROOT, the read-only Nix SDK
+          dotnet.dotnet_root = miseDotnetRoot;
+        };
+        # Running dotnet hosts keep the old inode when dotnet-install rewrites the file in place
+        globalConfig.hooks.preinstall = ''
+          if [ -f "${miseDotnetRoot}/dotnet" ]; then
+            cp -p "${miseDotnetRoot}/dotnet" "${miseDotnetRoot}/dotnet.next"
+            mv -f "${miseDotnetRoot}/dotnet.next" "${miseDotnetRoot}/dotnet"
+          fi
+        '';
+      };
 
-        mise = {
-          enable = true;
-          package = pkgs.local.mise;
-          globalConfig.settings = {
-            experimental = true;
-            activate_aggressive = true;
-            trusted_config_paths = [ "/" ];
-            packslip.compinit = false;
-            disable_hints = [ "*" ];
-            disable_update_warning = true;
-            use_versions_host_track = false;
-            jobs = 16;
-            dotnet.dotnet_root = miseDotnetRoot;
-          };
-          # Copying to a fresh inode keeps running dotnet hosts intact while dotnet-install rewrites the file
-          globalConfig.hooks.preinstall = ''
-            if [ -f "${miseDotnetRoot}/dotnet" ]; then
-              cp -p "${miseDotnetRoot}/dotnet" "${miseDotnetRoot}/dotnet.next"
-              mv -f "${miseDotnetRoot}/dotnet.next" "${miseDotnetRoot}/dotnet"
+      # --- [ZSH_HOOKS] ------------------------------------------------------------------
+
+      config.programs.zsh = {
+        envExtra = lib.mkOrder 1100 ''
+          source ${miseGuard}/init.zsh
+          [[ -o interactive ]] || _mise_guarded_hook
+        '';
+
+        initContent = lib.mkOrder zshOrder.mise ''
+          autoload -Uz add-zsh-hook
+          export MISE_SHELL=zsh
+          _mise_hook_chpwd() { _mise_guarded_hook --reason chpwd; }
+          _mise_hook_precmd() { _mise_guarded_hook --reason precmd; }
+          mise() {
+            if [[ ''${1-} == (shell|sh) && " $* " != *" -h "* && " $* " != *" --help "* ]]; then
+              eval "$(command ${miseBin} "$@")"
+            else
+              command ${miseBin} "$@"
             fi
-          '';
-        };
-
-        # --- [ZSH_HOOKS] ----------------------------------------------------------------
-
-        zsh = {
-          envExtra = lib.mkOrder 1100 ''
-            source ${miseGuard}/init.zsh
-            [[ -o interactive ]] || _mise_guarded_hook
-          '';
-
-          initContent = lib.mkOrder zshOrder.mise ''
-            autoload -Uz add-zsh-hook
-            export MISE_SHELL=zsh
-            _mise_hook_chpwd() { _mise_guarded_hook --reason chpwd; }
-            _mise_hook_precmd() { _mise_guarded_hook --reason precmd; }
-            mise() {
-              if [[ ''${1-} == (shell|sh) && " $* " != *" -h "* && " $* " != *" --help "* ]]; then
-                eval "$(command ${miseBin} "$@")"
-              else
-                command ${miseBin} "$@"
-              fi
-              local rc=$?
-              unset __MISE_WATCH_STAMP
-              _mise_guarded_hook --force
-              return $rc
-            }
-            add-zsh-hook chpwd _mise_hook_chpwd
-            add-zsh-hook precmd _mise_hook_precmd
-            _mise_guarded_hook
-          '';
-        };
+            local rc=$?
+            unset __MISE_WATCH_STAMP
+            _mise_guarded_hook --force
+            return $rc
+          }
+          add-zsh-hook chpwd _mise_hook_chpwd
+          add-zsh-hook precmd _mise_hook_precmd
+          _mise_guarded_hook
+        '';
       };
     };
 }
