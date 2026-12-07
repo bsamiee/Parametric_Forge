@@ -1,6 +1,11 @@
 {
   flake.modules.homeManager.media =
-    { pkgFor, pkgs, ... }:
+    {
+      pkgFor,
+      pkgs,
+      wrapPackage,
+      ...
+    }:
     {
 
       # --- [PACKAGES] -------------------------------------------------------------------
@@ -19,7 +24,7 @@
         pkgs.gftools
         (pkgFor "harfbuzz").dev
         pkgs.opentype-sanitizer
-        (import ./_wrapper.nix pkgs {
+        (wrapPackage {
           package = pkgs.pango.bin;
           bin = "pango-view";
           args = [

@@ -4,6 +4,7 @@
       lib,
       pkgFor,
       pkgs,
+      wrapPackage,
       ...
     }:
     let
@@ -26,7 +27,7 @@
       # --- [WHISPER] --------------------------------------------------------------------
 
       home.packages = [
-        (import ./_wrapper.nix pkgs {
+        (wrapPackage {
           package = pkgFor "whisper-cpp";
           args = [
             "--add-flags"

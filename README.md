@@ -125,7 +125,7 @@ Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `mod
 
 ## [04]-[DEPLOY_AND_HOMEBREW]
 
-`redeploy` (`modules/home/cli/redeploy.nix`) wraps `nh darwin` or `nh os` with passwordless elevation (`NH_ELEVATION_STRATEGY = "passwordless"`, `NH_NO_CHECKS = "1"`) and serializes runs with `/usr/bin/lockf` (`flock` on Linux):
+`redeploy` (`modules/home/redeploy.nix`) wraps `nh darwin` or `nh os` with passwordless elevation (`NH_ELEVATION_STRATEGY = "passwordless"`, `NH_NO_CHECKS = "1"`) and serializes runs with `/usr/bin/lockf` (`flock` on Linux):
 
 | [INDEX] | [COMMAND]                           | [ACTION]                                                                                  |
 | :-----: | :---------------------------------- | :---------------------------------------------------------------------------------------- |
@@ -187,7 +187,7 @@ Shell, native devshells, visual tokens, and terminal multiplexer:
 - `atuin` runs `pty-proxy` and syncs to `local.services.atuin.url`
 - `nix-devshell-env` (`modules/home/dev/devshell.nix`) loads `devShells.<system>.default` of another repository's `flake.nix` on `cd`
 - `nix-devshell-env` keeps GC-rooted profiles under `~/.cache/nix-devshell/`, and `claude-env-init` loads them in Claude Code `SessionStart`
-- `mise` activates only below a directory holding a config `modules/home/dev/_mise-configs.nix` matches, keeping leading `/nix/store` entries first
+- `mise` activates only below a directory holding a config `local.mise.configGlobs` matches, keeping leading `/nix/store` entries first
 - Nix tooling on `PATH`:
     - Search: `nix-index` with `comma` (`COMMA_PICKER` fails fast without a TTY) and `nix-search-tv`
     - Lint and format: `deadnix`, `statix`, `nixf`, `nixd`, `nixfmt`, `jactionlint`, `zizmor`, `luacheck`, `tombi`, `ruff`, `ty`
@@ -197,7 +197,7 @@ Shell, native devshells, visual tokens, and terminal multiplexer:
 - `modules/home/theme/fonts.nix` (`local.typography`) owns font stacks on Darwin
 - DuckDB (`pkgs.local.duckdb`) keeps history, temp files, and secrets under XDG paths and loads pinned extensions from the store
 - `modules/home/terminal/chords.nix` projects collision-free modifier layers into Karabiner-Elements, WezTerm, and Zellij
-- Chord projections live in `modules/home/terminal/karabiner.{nix,jq}`, `wezterm/{wezterm.nix,events.lua}` (Darwin), and `zellij/`
+- Chord projections live in `modules/home/terminal/karabiner.nix`, `wezterm/{wezterm.nix,events.lua}` (Darwin), and `zellij/`
 - Zellij runs `zellij-statusbar` and `zellij-agent-resume`, which resumes Claude Code, Codex, and Antigravity panes
 - `tmux` clears inherited `ZELLIJ*` variables from its global environment
 

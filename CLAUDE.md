@@ -16,7 +16,7 @@ Agent conventions, tool contracts, and verification commands for `Parametric_For
 |  [06]   | `modules/darwin/Casks/` | Tap `local/casks` cask files (`blender@daily`, `f3d-app`, `mrv2`, `voicebox`)                            |
 |  [07]   | `modules/nixos/`        | `flake.modules.nixos.{base,server}` and guest drivers `vm-{vz,parallels,qemu}` (`vm-guest.nix`)          |
 |  [08]   | `modules/home/`         | Home Manager groups `apps`, `cli`, `dev`, `macos`, `media`, `shell`, `terminal`, `theme`                 |
-|  [09]   | `modules/home/`         | Root files `environment.nix`, `lib.nix` (`pkgFor`, `withStamp`), `maintenance.nix`                       |
+|  [09]   | `modules/home/`         | Root files `environment.nix`, `lib.nix` (`_module.args` helpers), `maintenance.nix`, `redeploy.nix`      |
 |  [10]   | `packages/`             | Recipes `packagesFromDirectoryRecursive` adds to `pkgs.local`, with folders for patched or Rust packages |
 |  [11]   | `.github/`              | `actions/setup-nix/`, `workflows/{build-cache,update-pins}.yml`, jq modules `{cache,format,pins}.jq`     |
 
@@ -29,15 +29,16 @@ Structural rules:
 - Subjects keep one file name across classes (`base/nix.nix`, `darwin/nix.nix`, `nixos/nix.nix`)
 - Home Manager tools with configuration get a file named for the tool, and package-only tools go in their folder's `packages.nix`
 - Tools spanning files get a folder: `apps/blender/`, `shell/zsh/`, `terminal/wezterm/`, and `terminal/zellij/` sit at the 5-segment limit
-- `_` marks non-module `.nix` files a sibling imports (`_manifest.nix`, `_overlay.nix`, `_mise-configs.nix`, `_wrapper.nix`)
-- Non-Nix files sit beside their consumer without a prefix (`spotlight.js`, `karabiner.jq`, `events.lua`, `video-sheets.sh`)
+- `_` marks non-module `.nix` files a sibling imports (`_manifest.nix`, `_overlay.nix`)
+- Shell scripts, jq filters, and tool settings stay inline in their consumer, values shared across modules go in a typed option
+- Programs with their own linter or formatter sit beside their consumer without a prefix (`spotlight.js`, `events.lua`)
 - `testRepoStructure` rejects `default.nix`, paths over 5 segments, and single-child directories except `packages/zellij-statusbar/{.cargo,tests}`
 - Sections open with a divider padded with dashes to column 90 (`# --- [INPUTS] ---`), subsections with an indented `# --- [GROUP]`
 - Dividers start with the file's comment marker (`//` in JavaScript, JSONC, and Rust, `--` in Lua), and comments state a non-obvious why alone
 - Run `git add` on new or deleted files before evaluating, formatting, or building, since flakes ignore untracked files
 - Typed flake-level state lives under `local.org`, `tailnet`, `services`, `users`, `hosts`, `profiles`, `lib`, and `manifest`
 - Typed configuration state lives under `local.host` and `local.user` (identity), `local.env` (`generic`), and `local.nix` (`darwin`)
-- Typed Home Manager state lives under `local.applications`, `secrets`, `maintenance`, `duckdb`, `zellij`, `typography`, and `theme`
+- Typed Home Manager state lives under `local.applications`, `secrets`, `maintenance`, `duckdb`, `mise`, `zellij`, `typography`, and `theme`
 - `_module.args` holds pure helpers alone: `pkgs`, `pkgFor`, `withStamp`, `chords`, `zshCompiled`, `zshInit`, `zshOrder`
 - `local.lib` holds `mkHost`, `mkDeployNode`, `mkStampGate`, `launchdJob`, `mkUserService`, `localPkgDeps`, `localPackageNames`, `angrrPolicy`
 - `local.hosts.<name>` sets `kind`, `profile`, `user`, and host `os` and `hm` modules; `hosts.nix` derives paths, `fqdn`, and `sshAgentSocket`
@@ -149,7 +150,7 @@ Verified CLI and evaluation contracts for agents in this repository:
 - Devshells: `nix-devshell-env` loads `devShells.<system>.default` of any other repository's `flake.nix` on `cd`, with no `.envrc` or `direnv`
 - `claude-env-init` loads the same devshell in Claude Code `SessionStart`, with GC-rooted profiles under `~/.cache/nix-devshell/`
 - `configureDopplerScopes` sets Doppler directory scopes from `local.org.dopplerScopes`
-- `mise` activates only below a directory holding a config that `modules/home/dev/_mise-configs.nix` matches
+- `mise` activates only below a directory holding a config that `local.mise.configGlobs` matches
 - Single-file tools on `PATH`: `deadnix`, `statix`, `nixf`, `nixfmt`, `ruff`, `ty`, `jactionlint`, `zizmor`, `luacheck`, `tombi`, `nix-tree`, `nurl`
 - Iterate with `nix eval .#darwinConfigurations.macbook.config.<attr>` and `nix run .#drvs` in place of full rebuilds
 - `COMMA_PICKER` exits with candidates on stderr when stderr is no TTY, `TERM` is `dumb`, or `CI` or `CLAUDECODE` is set

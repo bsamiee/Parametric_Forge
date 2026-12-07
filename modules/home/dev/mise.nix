@@ -12,7 +12,7 @@
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      # mise installs lock-pinned SDKs here in place of the session DOTNET_ROOT, a read-only Nix SDK that refuses every install
+      # The session DOTNET_ROOT is the read-only Nix SDK, where every mise install fails
       miseDotnetRoot = "${config.xdg.dataHome}/mise/dotnet-root";
       miseBin = lib.getExe config.programs.mise.package;
 
@@ -39,7 +39,7 @@
               local dir=''${PWD:P}
               local -a found=() watched=() st=() ino=()
               while [[ $dir != / && $dir != $HOME ]]; do
-                found+=(${lib.concatMapStringsSep " " (glob: "$dir/${glob}(N)") (import ./_mise-configs.nix)})
+                found+=(${lib.concatMapStringsSep " " (glob: "$dir/${glob}(N)") config.local.mise.configGlobs})
                 watched+=($dir/.git/HEAD(N))
                 dir=''${dir:h}
               done
@@ -72,7 +72,20 @@
       );
     in
     {
-      programs = {
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      options.local.mise.configGlobs = lib.mkOption {
+        readOnly = true;
+        type = lib.types.listOf lib.types.str;
+        default = [
+          "{,.}mise{,.*}.toml"
+          ".config/mise{,.*}.toml"
+          ".config/mise/config{,.*}.toml"
+        ];
+      };
+
+      config.programs = {
 
         # --- [MISE] ---------------------------------------------------------------------
 
@@ -90,7 +103,7 @@
             jobs = 16;
             dotnet.dotnet_root = miseDotnetRoot;
           };
-          # dotnet-install rewrites the root's host in place; a fresh inode keeps running hosts intact
+          # Copying to a fresh inode keeps running dotnet hosts intact while dotnet-install rewrites the file
           globalConfig.hooks.preinstall = ''
             if [ -f "${miseDotnetRoot}/dotnet" ]; then
               cp -p "${miseDotnetRoot}/dotnet" "${miseDotnetRoot}/dotnet.next"

@@ -218,7 +218,7 @@
         while :; do
           [[ -z $_c_flake && -f $_c_dir/flake.nix ]] && _c_flake=$_c_dir
           [[ -z $_c_mise && $_c_dir != / && $_c_dir != "$HOME" ]] && for _c_f in ${
-            lib.concatMapStringsSep " " (glob: ''"$_c_dir"/${glob}'') (import ./_mise-configs.nix)
+            lib.concatMapStringsSep " " (glob: ''"$_c_dir"/${glob}'') config.local.mise.configGlobs
           }; do [[ -e $_c_f ]] && { _c_mise=$_c_dir; break; }; done
           [[ $_c_dir == / || $_c_dir == "$HOME" ]] && break
           _c_dir=''${_c_dir%/*}; _c_dir=''${_c_dir:-/}

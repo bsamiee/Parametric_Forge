@@ -54,6 +54,15 @@
 
       # --- [STAGING] --------------------------------------------------------------------
 
+      savedMerge = ''
+        $saved[0] as $saved
+        | $saved * .
+        | .profiles |= (
+            map(.name) as $names
+            | map(.name as $name | (first($saved.profiles[]? | select(.name == $name)) // {}) * del(.selected))
+            + [$saved.profiles[]? | select(IN(.name; $names[]) | not)]
+          )
+      '';
       stage = pkgs.writeShellApplication {
         name = "stage-karabiner-config";
         runtimeInputs = [ pkgs.jq ];
@@ -62,7 +71,7 @@
           mkdir -p "''${target%/*}"
           tmp=''${ mktemp "$target.XXXXXX"; }
           trap 'rm -f "$tmp"' EXIT
-          jq --slurpfile saved "$target" --from-file ${./karabiner.jq} ${karabinerJson} >"$tmp" 2>/dev/null || cp ${karabinerJson} "$tmp"
+          jq --slurpfile saved "$target" ${lib.escapeShellArg savedMerge} ${karabinerJson} >"$tmp" 2>/dev/null || cp ${karabinerJson} "$tmp"
           cmp -s "$tmp" "$target" || mv "$tmp" "$target"
           chmod 600 "$target"
         '';
