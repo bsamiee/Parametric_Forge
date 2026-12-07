@@ -124,12 +124,6 @@ in
             paths = [ "/Library/Preferences/com.apple.PowerManagement*.plist" ];
           };
 
-          # --- [APPLICATION_FIREWALL_GUARD]
-          networking.text = lib.mkAfter ''
-            [[ ''${ /usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate 2>/dev/null || true; } == *'State = 0'* ]] \
-              || /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate off >/dev/null
-          '';
-
           # --- [LAUNCHD_USER_PATH_SHELL_AND_TAILSPIN]
           postActivation.text = ''
             /bin/launchctl config user path ${lib.escapeShellArg config.environment.systemPath} >/dev/null

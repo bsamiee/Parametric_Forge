@@ -43,6 +43,9 @@ in
             ];
           };
 
+      # --- [FIREWALL]
+      networking.applicationFirewall.enable = false;
+
       # --- [GATEKEEPER]
       system.defaults.CustomSystemPreferences."/Library/Preferences/com.apple.security".GKAutoRearm =
         false;
