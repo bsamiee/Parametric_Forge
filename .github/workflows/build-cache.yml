@@ -39,10 +39,10 @@ env:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
-    # --- [PLAN]
+    # --- [MISSES]
 
     # Evaluates pure-Nix flake.lib.ciPlan, asks niks3 which outputs it lacks, and plans chain jobs
-    plan:
+    misses:
         name: Plan cache misses
         if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || inputs.package }}
         runs-on: ubuntu-26.04-arm
@@ -51,7 +51,7 @@ jobs:
             contents: read
             id-token: write # exchanges for the niks3 OIDC token
         outputs:
-            matrix: ${{ steps.plan.outputs.matrix }}
+            matrix: ${{ steps.misses.outputs.matrix }}
         steps:
             - name: Reject dispatch outside niks3 branches
               if: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/update/') }}
@@ -60,37 +60,34 @@ jobs:
               run: |
                   printf '::error title=Unplanned branch::niks3 accepts builds from main and update/* alone, so %s cannot build %s\n' "$GITHUB_REF_NAME" "$PACKAGE"
                   exit 1
-
             - &checkout
               name: Check out repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               timeout-minutes: &net 5
               with:
                   persist-credentials: false
-
             - name: Setup Nix
               uses: $/.github/actions/setup-nix
               timeout-minutes: *net
-
-            - name: Plan uncached chains
-              id: plan
+            - id: misses
+              name: Plan uncached chains
               timeout-minutes: *net
               env:
                   PACKAGE: ${{ inputs.package }}
               run: |
-                  plan_in="$(nix eval --json .#lib.ciPlan)"
-                  token="$(curl -fsS --retry 3 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$NIKS3_URL" | jq -er .value)"
-                  hits="$(jq -L .github -c 'include "cache"; exists_query' <<<"$plan_in" | curl -fsS --retry 3 --json @- --oauth2-bearer "$token" "$NIKS3_URL/api/closures/exists")"
-                  plan="$(jq -L .github -c --argjson hits "$hits" --arg package "$PACKAGE" 'include "cache"; plan($hits; $package)' <<<"$plan_in")"
-                  jq -r '"matrix=\(.rows | tojson)"' <<<"$plan" >>"$GITHUB_OUTPUT"
-                  jq -L .github -r 'include "cache"; plan_summary' <<<"$plan" | tee -a "$GITHUB_STEP_SUMMARY"
+                  ci_plan="$(nix eval --json .#lib.ciPlan)"
+                  oidc_token="$(curl -fsS --retry 3 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" --url-query "audience=$NIKS3_URL" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)"
+                  response="$(jq -L .github -c 'include "cache"; exists_request' <<<"$ci_plan" | curl -fsS --retry 3 --json @- --oauth2-bearer "$oidc_token" "$NIKS3_URL/api/closures/exists")"
+                  misses="$(jq -L .github -c --argjson response "$response" --arg package "$PACKAGE" 'include "cache"; misses($response; $package)' <<<"$ci_plan")"
+                  jq -r '"matrix=\(.chains | tojson)"' <<<"$misses" >>"$GITHUB_OUTPUT"
+                  jq -L .github -r 'include "cache"; misses_summary' <<<"$misses" | tee -a "$GITHUB_STEP_SUMMARY"
 
-    # --- [CHECKS]
+    # --- [FLAKE_CHECK]
 
     # Evaluates every system and builds the aarch64-linux flake checks
-    checks:
+    flake-check:
         name: Run flake checks
-        if: ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
+        if: &full-run ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
         runs-on: ubuntu-26.04-arm
         timeout-minutes: 15
         permissions:
@@ -98,29 +95,26 @@ jobs:
             id-token: write # exchanges for the niks3 OIDC token
         steps:
             - *checkout
-
             - name: Setup Nix and niks3
               uses: $/.github/actions/setup-nix
               timeout-minutes: *net
               with:
                   niks3-url: ${{ case(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository), env.NIKS3_URL, '') }}
-
             - name: Run flake checks
               run: nix flake check --all-systems --keep-going --print-build-logs
 
-    # --- [DARWIN]
+    # --- [CASKS]
 
     # Lints the local Homebrew cask files with brew style
-    darwin:
+    casks:
         name: Lint local Homebrew casks
-        if: ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
+        if: *full-run
         runs-on: macos-26
         timeout-minutes: 14
         permissions:
             contents: read
         steps:
             - *checkout
-
             - name: Lint local Homebrew casks
               run: brew style modules/darwin/Casks/*.rb
 
@@ -129,8 +123,8 @@ jobs:
     # Builds one derived chain of packages in topological order while the niks3 push daemon uploads each build
     build:
         name: Build (${{ matrix.name }})
-        needs: plan
-        if: ${{ needs.plan.outputs.matrix != '[]' }}
+        needs: misses
+        if: ${{ needs.misses.outputs.matrix != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         permissions:
@@ -139,58 +133,51 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+                include: ${{ fromJSON(needs.misses.outputs.matrix) }}
         env:
             PACKAGES: ${{ toJSON(matrix.packages) }}
             SYSTEM: ${{ matrix.system }}
             MAX_JOBS: ${{ matrix.max_jobs }}
         steps:
             - *checkout
-
-            - name: Reclaim inactive Xcode bundles
-              id: reclaim
+            - id: reclaim
+              name: Reclaim inactive Xcode bundles
               if: ${{ matrix.reclaim }}
               background: true
               run: |
-                  active="$(xcode-select -p 2>/dev/null || true)"
-                  active="${active%%/Contents/Developer}"
+                  active_xcode="$(xcode-select -p)"
                   for app in /Applications/Xcode_*.app; do
-                    [[ -d $app && $app != "$active" ]] || continue
-                    sudo rm -rf "$app"
-                  done
-
+                    [[ $active_xcode == "$app"/* ]] || printf '%s\0' "$app"
+                  done | sudo xargs -0 -n 1 -P 0 rm -rf
             - name: Setup Nix and niks3
               uses: $/.github/actions/setup-nix
               timeout-minutes: *net
               with:
                   niks3-url: ${{ env.NIKS3_URL }}
-
             - wait: reclaim
-
-            - name: Build packages
-              id: build
+            - id: build
+              name: Build packages
               run: |
-                  trap 'printf "secs=%d\n" "$SECONDS" >>"$GITHUB_OUTPUT"' EXIT
-                  jq -r --arg s "$SYSTEM" '.[] | ".#packages.\($s).\(.name)"' <<<"$PACKAGES" \
+                  trap 'printf "seconds=%d\n" "$SECONDS" >>"$GITHUB_OUTPUT"' EXIT
+                  jq -r --arg system "$SYSTEM" '.[] | ".#packages.\($system).\(.name)"' <<<"$PACKAGES" \
                     | nix build --stdin --keep-going --quiet --print-build-logs --no-link --max-jobs "$MAX_JOBS"
-
             - name: Summarize built closures
               if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
               env:
-                  BUILD_SECS: ${{ steps.build.outputs.secs }}
+                  BUILD_SECONDS: ${{ steps.build.outputs.seconds }}
               run: |
-                  free="$(df -k /nix | awk 'END {print $4 * 1024}')"
+                  free_bytes="$(python3 -c 'import shutil; print(shutil.disk_usage("/nix").free)')"
                   jq -r '.[].outputs[]' <<<"$PACKAGES" \
                     | nix path-info --stdin --offline --json --json-format 2 --closure-size \
-                    | jq -L .github -r --argjson packages "$PACKAGES" --argjson free "$free" --argjson build_secs "$BUILD_SECS" \
-                      'include "cache"; build_summary($packages; $free; $build_secs)' | tee -a "$GITHUB_STEP_SUMMARY"
+                    | jq -L .github -r --argjson packages "$PACKAGES" --argjson free "$free_bytes" --argjson seconds "$BUILD_SECONDS" \
+                      'include "cache"; build_summary($packages; $free; $seconds)' | tee -a "$GITHUB_STEP_SUMMARY"
 
     # --- [GATE]
 
     # Fails the CI summary check when any job neither passed nor skipped, skipping update/* PRs covered by their push run
     gate:
         name: CI
-        needs: [plan, checks, darwin, build]
+        needs: [misses, flake-check, casks, build]
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
         runs-on: ubuntu-slim
         timeout-minutes: 5

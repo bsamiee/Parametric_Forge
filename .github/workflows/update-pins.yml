@@ -42,7 +42,7 @@ jobs:
         permissions:
             contents: read
         outputs:
-            changed: ${{ steps.pins.outputs.changed }}
+            changed: ${{ steps.changes.outputs.changed }}
         env:
             GITHUB_TOKEN: ${{ github.token }}
             PACKAGE_VERSIONS: "builtins.mapAttrs (_: p: p.version or null)"
@@ -54,64 +54,59 @@ jobs:
               timeout-minutes: &net 5
               with:
                   persist-credentials: false
-
             - name: Setup Nix
               uses: $/.github/actions/setup-nix
               timeout-minutes: *net
               with:
                   extra-conf: ""
-
-            - name: Build dix and snapshot baseline
-              id: prep
+            - id: baseline
+              name: Snapshot package versions and the Darwin derivation
               timeout-minutes: 10
               run: |
-                  nix build --out-link "$RUNNER_TEMP/dix" --inputs-from . nixpkgs#dix
                   nix eval --json .#packages.aarch64-darwin --apply "$PACKAGE_VERSIONS" >"$RUNNER_TEMP/versions.json"
-                  nix eval --raw .#darwinConfigurations --apply "$DARWIN_DRV" >"$RUNNER_TEMP/old.drv"
-
+                  nix eval --raw .#darwinConfigurations --apply "$DARWIN_DRV" >"$RUNNER_TEMP/darwin.drv"
             - name: Update flake inputs and action, package, release, and cask pins
               timeout-minutes: 35
               env:
-                  MODE: ${{ case(github.event_name == 'schedule' || inputs.flake, '--flake', '--actions') }}
+                  UPDATE_MODE: ${{ case(github.event_name == 'schedule' || inputs.flake, '--flake', '--actions') }}
                   HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
-              run: nix run .#update-pins -- "$MODE" --packages --pins --casks
-
+              run: nix run .#update-pins -- "$UPDATE_MODE" --packages --pins --casks
             - name: Format repository
-              if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+              if: &snapshotted ${{ !cancelled() && steps.baseline.outcome == 'success' }}
               timeout-minutes: 10
               run: nix fmt
-
-            - name: Summarize pin changes
-              id: pins
-              if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+            - id: changes
+              name: Summarize pin changes
+              if: *snapshotted
+              timeout-minutes: 10
               run: |
                   pins="$RUNNER_TEMP/pins"
-                  at="[\`${GITHUB_SHA:0:7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) on \`$GITHUB_REF_NAME\`"
+                  commit="[\`${GITHUB_SHA:0:7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) on \`$GITHUB_REF_NAME\`"
                   mkdir -p "$pins"
                   git add --all
                   git diff --cached --binary >"$pins/pins.patch"
                   if [[ ! -s $pins/pins.patch ]]; then
-                    printf '### [UPDATE_PINS]\n\nNo pins moved from %s.\n' "$at" | tee -a "$GITHUB_STEP_SUMMARY"
+                    printf '### [UPDATE_PINS]\n\nNo pins moved from %s.\n' "$commit" | tee -a "$GITHUB_STEP_SUMMARY"
                     exit 0
                   fi
                   nix eval --json .#packages.aarch64-darwin --apply "$PACKAGE_VERSIONS" >>"$RUNNER_TEMP/versions.json"
-                  new_drv="$(nix eval --raw .#darwinConfigurations --apply "$DARWIN_DRV")"
-                  "$RUNNER_TEMP/dix/bin/dix" diff --output=json "$(<"$RUNNER_TEMP/old.drv")" "$new_drv" >"$RUNNER_TEMP/dix.json"
-                  jq -L .github -rn --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --arg at "$at" \
-                    --slurpfile lock <(git show HEAD:flake.lock; cat flake.lock) \
-                    --slurpfile gen <(git show HEAD:modules/flake/pins.json; cat modules/flake/pins.json) \
-                    --slurpfile pkg "$RUNNER_TEMP/versions.json" \
-                    --slurpfile dix "$RUNNER_TEMP/dix.json" \
-                    --rawfile casks <(git grep -F 'version "' HEAD -- modules/darwin/Casks || true; git grep --cached -F 'version "' -- modules/darwin/Casks) \
-                    --rawfile actions <(git grep -F 'uses: ' HEAD -- .github/workflows .github/actions || true; git grep --cached -F 'uses: ' -- .github/workflows .github/actions) \
-                    --rawfile files <(git diff --cached --name-only) \
-                    'include "pins"; body($run; $at)' >"$pins/body.md"
+                  darwin_drv="$(nix eval --raw .#darwinConfigurations --apply "$DARWIN_DRV")"
+                  tree="$(git write-tree)"
+                  nix run --inputs-from . nixpkgs#dix -- diff --output=json "$(<"$RUNNER_TEMP/darwin.drv")" "$darwin_drv" \
+                    | jq -L .github -r --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --arg commit "$commit" \
+                      --slurpfile lock <(git show HEAD:flake.lock :flake.lock) \
+                      --slurpfile releases <(git show HEAD:modules/flake/pins.json :modules/flake/pins.json) \
+                      --slurpfile packages "$RUNNER_TEMP/versions.json" \
+                      --rawfile casks <(git grep -F 'version "' HEAD "$tree" -- modules/darwin/Casks) \
+                      --rawfile actions <(git grep -F 'uses: ' HEAD "$tree" -- .github/workflows .github/actions) \
+                      --rawfile files <(git diff --cached --name-only) \
+                      'include "pins"; {dix: .} + $ARGS.named | pull_request_body' >"$pins/body.md"
                   printf 'changed=true\n' >>"$GITHUB_OUTPUT"
                   printf '### [UPDATE_PINS]\n\n%s\n' "$(<"$pins/body.md")" | tee -a "$GITHUB_STEP_SUMMARY"
-
             - name: Upload pin changes
-              if: ${{ steps.pins.outputs.changed == 'true' }}
+              if: ${{ steps.changes.outputs.changed == 'true' }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              timeout-minutes: *net
               with:
                   name: pins
                   path: ${{ runner.temp }}/pins
@@ -134,16 +129,14 @@ jobs:
             deployment: false
         steps:
             - *checkout
-
             - name: Download pin changes
               uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               timeout-minutes: *net
               with:
                   name: pins
                   path: ${{ runner.temp }}/pins
-
-            - name: Create bsamiee-pins token
-              id: app
+            - id: app-token
+              name: Create bsamiee-pins token
               uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
               timeout-minutes: *net
               with:
@@ -152,26 +145,25 @@ jobs:
                   permission-contents: write
                   permission-pull-requests: write
                   permission-workflows: write
-
             - name: Apply patch, push update/pins, and open or edit its pull request
               timeout-minutes: *net
               env:
-                  GH_TOKEN: ${{ steps.app.outputs.token }}
-                  BOT: ${{ steps.app.outputs.app-slug }}[bot]
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
+                  BOT: ${{ steps.app-token.outputs.app-slug }}[bot]
                   BASE: ${{ github.event.repository.default_branch }}
                   TITLE: "chore(pins): update flake inputs and pins"
               run: |
                   git apply --index --binary "$RUNNER_TEMP/pins/pins.patch"
-                  id="$(gh api "users/$BOT" --jq .id)"
-                  git -c user.name="$BOT" -c user.email="$id+$BOT@users.noreply.github.com" commit --quiet --message "$TITLE"
+                  bot_id="$(gh api "users/$BOT" --jq .id)"
+                  git -c user.name="$BOT" -c user.email="$bot_id+$BOT@users.noreply.github.com" commit --quiet --message "$TITLE"
                   gh auth setup-git
                   git push --force origin HEAD:refs/heads/update/pins
-                  url="$(gh pr list --base "$BASE" --head update/pins --json url --jq '.[0].url // empty')"
-                  if [[ -n $url ]]; then
-                    gh pr edit "$url" --body-file "$RUNNER_TEMP/pins/body.md" >/dev/null
+                  pr_url="$(gh pr list --base "$BASE" --head update/pins --json url --jq '.[0].url // empty')"
+                  if [[ -n $pr_url ]]; then
+                    gh pr edit "$pr_url" --body-file "$RUNNER_TEMP/pins/body.md" >/dev/null
                     state=Updated
                   else
-                    url="$(gh pr create --base "$BASE" --head update/pins --title "$TITLE" --body-file "$RUNNER_TEMP/pins/body.md")"
+                    pr_url="$(gh pr create --base "$BASE" --head update/pins --title "$TITLE" --body-file "$RUNNER_TEMP/pins/body.md")"
                     state=Opened
                   fi
-                  printf '### [PULL_REQUEST]\n\n%s [#%s](%s) at %s.\n' "$state" "${url##*/}" "$url" "\`$(git rev-parse --short HEAD)\`" | tee -a "$GITHUB_STEP_SUMMARY"
+                  printf '### [PULL_REQUEST]\n\n%s [#%s](%s) at %s.\n' "$state" "${pr_url##*/}" "$pr_url" "\`$(git rev-parse --short HEAD)\`" | tee -a "$GITHUB_STEP_SUMMARY"

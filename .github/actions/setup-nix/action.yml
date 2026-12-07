@@ -35,15 +35,13 @@ runs:
                   extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
                   netrc-file = ${{ runner.temp }}/netrc
                   ${{ inputs.extra-conf }}
-
-        - name: Configure niks3 substituter and push daemon
-          id: niks3
+        - id: niks3
+          name: Configure niks3 substituter and push daemon
           if: ${{ inputs.niks3-url != '' }}
           uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
           with:
               server-url: ${{ inputs.niks3-url }}
               skip-push: ${{ github.event_name == 'pull_request' }}
-
         - name: Write and refresh 0600 niks3 netrc
           if: ${{ steps.niks3.outputs.auth-token-script != '' }}
           shell: bash
@@ -51,15 +49,13 @@ runs:
               NIKS3_URL: ${{ inputs.niks3-url }}
               AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
           run: |
-              read -r -a token_cmd <<<"$AUTH_TOKEN_SCRIPT"
-              host="${NIKS3_URL#https://}"
-              host="${host%%/*}"
-              write() {
-                local token tmp
-                token="$("${token_cmd[@]}" | jq -er .token)" || return
-                tmp="$(mktemp "$RUNNER_TEMP/netrc.XXXXXX")"
-                printf 'machine %s\nlogin oidc\npassword %s\n' "$host" "$token" >"$tmp"
-                mv -f "$tmp" "$RUNNER_TEMP/netrc"
+              read -r -a token_script <<<"$AUTH_TOKEN_SCRIPT"
+              write_netrc() {
+                local token netrc
+                token="$("${token_script[@]}" | jq -er .token)" || return
+                netrc="$(mktemp "$RUNNER_TEMP/netrc.XXXXXX")"
+                printf 'machine %s\nlogin oidc\npassword %s\n' "${NIKS3_URL#https://}" "$token" >"$netrc"
+                mv "$netrc" "$RUNNER_TEMP/netrc"
               }
-              write
-              (while sleep 180; do write || :; done) </dev/null &>/dev/null &
+              write_netrc
+              while sleep 180; do write_netrc || :; done </dev/null &>/dev/null &

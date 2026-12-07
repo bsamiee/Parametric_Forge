@@ -17,15 +17,15 @@ def table($align):
 
 def iec:
     if . < 1024 then "\(.) B"
-    else . as $n
-        | last(1, 2, 3 | select($n * 10 / pow(1024; . - 1) | round >= 10240)) as $e
-        | ($n * 10 / pow(1024; $e) | round) as $t
-        | "\($t / 10 | floor).\($t % 10) \(["B", "KiB", "MiB", "GiB"][$e])"
+    else . as $bytes
+        | last(1, 2, 3 | select($bytes * 10 / pow(1024; . - 1) | round >= 10240)) as $exponent
+        | ($bytes * 10 / pow(1024; $exponent) | round) as $tenths
+        | "\($tenths / 10 | floor).\($tenths % 10) \(["B", "KiB", "MiB", "GiB"][$exponent])"
     end;
 
 def duration:
-    def pad: if . < 10 then "0\(.)" end;
+    def zero_pad: if . < 10 then "0\(.)" end;
     round
     | if . < 60 then "\(.)s"
-      elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad)s"
-      else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad)m" end;
+      elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | zero_pad)s"
+      else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | zero_pad)m" end;
