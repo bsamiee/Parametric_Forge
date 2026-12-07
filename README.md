@@ -13,8 +13,8 @@ Parametric_Forge/
 │   ├── workflows/                 # Flake checks, LPT chain cache builds, and weekly update-pins PRs
 │   ├── cache.jq                   # jq module planning cache misses and rendering plan and push summaries
 │   ├── chains.json                # LPT package chains read by the cache planner and invariants check
-│   ├── pins.jq                    # jq module rendering pin move tables for update-pins
-│   └── table.jq                   # jq module rendering [INDEX] step-summary tables, IEC sizes, and durations
+│   ├── format.jq                  # jq module formatting step-summary tables, IEC sizes, durations, and timestamps
+│   └── pins.jq                    # jq module rendering pin move tables for update-pins
 ├── .vscode/                       # Editor formatting and git+file:// nixd LSP settings
 ├── darwin/                        # System-scope nix-darwin modules
 │   ├── Casks/                     # Vendor GUI casks for Homebrew tap local/casks

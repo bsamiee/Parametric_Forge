@@ -17,7 +17,7 @@ Each top-level directory owns one evaluation scope (`flake/`, `darwin/`, and `ho
 |  [07]   | `packages/`              | Source-built and patched derivations auto-imported into `pkgs.local` (incl. `zellij-statusbar/{src/,tests/}`) |
 |  [08]   | `overlays/`              | Binary releases (`releases.nix`), normalized metadata (`manifest.nix`), pins (`generated.json`)               |
 |  [09]   | `.config/`               | Repo `mise.toml` (Doppler env) and `nvfetcher.toml`                                                           |
-|  [10]   | `.github/`               | `build-cache.yml` (planner, checks, 7 LPT chains), `update-pins.yml`, `chains.json`, `{cache,pins,table}.jq`  |
+|  [10]   | `.github/`               | `build-cache.yml` (planner, checks, 7 LPT chains), `update-pins.yml`, `chains.json`, `{cache,format,pins}.jq` |
 
 Structural rules:
 

@@ -1,4 +1,4 @@
-include "table";
+include "format";
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -11,10 +11,12 @@ def plan($out; $hits; $package):
         total: ($out | length),
         rows: map(.packages |= ([.[] | select(($package == "" or . == $package) and $todo[.] != null) | {key: ., value: $todo[.]}] | from_entries) | select(.packages != {}))
     };
+
 def plan_summary:
     "### [CACHE_PLAN]\n\nniks3 held \(.cached) of \(.total) packages and renewed their retention, "
         + if .rows == [] then "and no chain job runs."
             else "and chain jobs build these packages:\n\n\([.rows[] | .name as $chain | .packages | keys_unsorted[] | {chain: "`\($chain)`", package: "`\(.)`"}] | table({}))" end;
+
 def push_summary($packages; $free):
     .info as $info
     | [$packages | to_entries[] | .key as $package | .value[] | ltrimstr("/nix/store/") as $base

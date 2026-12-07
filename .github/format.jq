@@ -14,6 +14,7 @@ def table($align):
     | transpose
     | map("| \(join(" | ")) |")
     | join("\n");
+
 def iec:
     if . < 1024 then "\(.) B"
     else . as $n
@@ -21,6 +22,9 @@ def iec:
         | ($n * 10 / pow(1024; $e) | round) as $t
         | "\($t / 10 | floor).\($t % 10) \(["B", "KiB", "MiB", "GiB"][$e])"
     end;
+
+def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdate;
+
 def duration:
     def pad: if . < 10 then "0\(.)" end;
     round
