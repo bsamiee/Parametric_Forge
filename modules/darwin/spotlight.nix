@@ -11,7 +11,7 @@ in
       ...
     }:
     let
-      # --- [SCOPE] ---------------------------------------------------------------------------
+      # --- [SCOPE] ----------------------------------------------------------------------
       inherit (config.local) host user;
       homeDirectory = host.homeDir;
       inherit (host) devRoot;
@@ -84,7 +84,7 @@ in
         )
         |> lib.concatStrings;
 
-      # --- [OPERATIONS] ----------------------------------------------------------------------
+      # --- [OPERATIONS] -----------------------------------------------------------------
       reconcile = pkgs.writeText "spotlight-exclusions.js" ''
         ObjC.import('Foundation');
         ObjC.import('CoreServices');
@@ -197,7 +197,7 @@ in
       };
     in
     {
-      # --- [COMPOSITION] ---------------------------------------------------------------------
+      # --- [COMPOSITION] ----------------------------------------------------------------
       environment.systemPackages = [ command ];
 
       launchd.daemons.spotlight-exclusions = darwinJob {

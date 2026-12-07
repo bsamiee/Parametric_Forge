@@ -9,7 +9,7 @@
       ...
     }:
     let
-      # --- [PATHS] -
+      # --- [PATHS] ----------------------------------------------------------------------
       # mise installs lock-pinned SDKs into this root; left unset, mise falls back to the
       # session DOTNET_ROOT, which names the read-only Nix SDK and refuses every install.
       miseDotnetRoot = "${config.xdg.dataHome}/mise/dotnet-root";
@@ -26,7 +26,7 @@
         ".config/mise/config.local.toml"
       ];
 
-      # --- [QUARANTINE_GUARD] -
+      # --- [QUARANTINE_GUARD] -----------------------------------------------------------
       miseGuard = zshInit "mise-guard" { } ''
         cat <<'EOF' > $out/init.zsh
         zmodload -F zsh/stat b:zstat
@@ -85,7 +85,7 @@
     in
     {
       programs = {
-        # --- [MISE] -
+        # --- [MISE] ---------------------------------------------------------------------
         mise = {
           enable = true;
           package = pkgs.local.mise;
@@ -109,7 +109,7 @@
           '';
         };
 
-        # --- [ZSH_HOOKS] -
+        # --- [ZSH_HOOKS] ----------------------------------------------------------------
         zsh = {
           envExtra = lib.mkOrder 1100 ''
             if [[ ! -o interactive ]]; then

@@ -13,7 +13,7 @@
       inherit (pkgs.stdenv.hostPlatform) system;
       inherit (config.local) host secrets;
 
-      # --- [MISE_DETECTION] -
+      # --- [MISE_DETECTION] -------------------------------------------------------------
       miseBin = lib.getExe config.programs.mise.package;
       miseConfigRelPaths = [
         "mise.toml"
@@ -26,7 +26,7 @@
         ".config/mise/config.local.toml"
       ];
 
-      # --- [ENV_FILTER] -
+      # --- [ENV_FILTER] -----------------------------------------------------------------
       devshellCacheRoot = "${config.xdg.cacheHome}/nix-devshell";
       # Sandbox/builder variables from `nix print-dev-env --json` that must never clobber a live shell.
       devshellSkipVars = [
@@ -126,7 +126,7 @@
         | .[]
       '';
 
-      # --- [NIX_DEVSHELL_ENV] -
+      # --- [NIX_DEVSHELL_ENV] -----------------------------------------------------------
       nixDevshellEnv = pkgs.writeShellApplication {
         name = "nix-devshell-env";
         runtimeInputs = [
@@ -190,7 +190,7 @@
       };
       nixDevshellEnvBin = lib.getExe nixDevshellEnv;
 
-      # --- [ZSH_GUARD] -
+      # --- [ZSH_GUARD] ------------------------------------------------------------------
       nixDevshellGuard = zshInit "nix-devshell-guard" { } ''
         cat <<'EOF' > $out/init.zsh
         zmodload -F zsh/stat b:zstat
@@ -247,7 +247,7 @@
         EOF
       '';
 
-      # --- [CLAUDE_ENV_INIT] -
+      # --- [CLAUDE_ENV_INIT] ------------------------------------------------------------
       claudeEnvSnippet = ''
         # __claude_env_init_loaded
         _c_op=${lib.escapeShellArg secrets.sessionCache}
@@ -316,7 +316,7 @@
         nixDevshellEnv
       ];
 
-      # --- [ZSH_HOOKS] -
+      # --- [ZSH_HOOKS] ------------------------------------------------------------------
       programs.zsh = {
         envExtra = lib.mkOrder 1050 ''
           if [[ ! -o interactive ]]; then

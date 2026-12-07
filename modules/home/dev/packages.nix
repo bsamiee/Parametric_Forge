@@ -4,7 +4,7 @@
     base =
       { pkgs, ... }:
       {
-        # --- [BASE_PACKAGES] -
+        # --- [BASE_PACKAGES] ------------------------------------------------------------
         home.packages = [
           # --- [LINTERS]
           pkgs.editorconfig-checker
@@ -25,7 +25,7 @@
         llmAgents = inputs.llm-agents.packages.${system};
       in
       {
-        # --- [DEV_PACKAGES] -
+        # --- [DEV_PACKAGES] -------------------------------------------------------------
         home.packages = [
           # --- [AGENTS]
           llmAgents.coderabbit-cli

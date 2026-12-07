@@ -6,6 +6,7 @@
     { pkgs, ... }:
     {
       treefmt = {
+        # --- [SETTINGS] -----------------------------------------------------------------
         settings = {
           on-unmatched = "warn";
           global.excludes = [
@@ -24,6 +25,8 @@
             "py315"
           ];
         };
+
+        # --- [PROGRAMS] -----------------------------------------------------------------
         programs = {
           deadnix = {
             enable = true;

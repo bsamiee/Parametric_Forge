@@ -9,6 +9,7 @@ let
   inherit (flakeCfg.local) manifest;
   inherit (flakeCfg.local.lib) localPackageNames localPkgDeps;
 
+  # --- [SOURCES] ------------------------------------------------------------------------
   toSrc =
     fileset:
     lib.fileset.toSource {
@@ -45,6 +46,7 @@ let
   );
   allRepoRelPaths = lib.fileset.toList repoFileset |> map relPath;
 
+  # --- [ASSERTIONS] ---------------------------------------------------------------------
   duplicates =
     xs:
     xs
@@ -56,6 +58,7 @@ let
     expected = if builtins.isAttrs expr then lib.mapAttrs (_: _: [ ]) expr else [ ];
   };
 
+  # --- [CONTRAST] -----------------------------------------------------------------------
   pow24 =
     x:
     let
@@ -82,6 +85,7 @@ let
     in
     (lib.max la lb + 0.05) / (lib.min la lb + 0.05);
 
+  # --- [ACTIVATION_PIECES] --------------------------------------------------------------
   flattenDef =
     prio: val:
     if builtins.isString val then
@@ -145,6 +149,8 @@ in
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
+
+      # --- [EVALUATIONS] ----------------------------------------------------------------
       darwinCfg = self.darwinConfigurations.macbook;
       hmEval =
         darwinCfg.options.home-manager.users.valueMeta.attrs.${darwinCfg.config.system.primaryUser}.configuration;
@@ -159,7 +165,7 @@ in
           touch "$out"
         '';
 
-      # --- [ACTIVATION_SCRIPTS]
+      # --- [ACTIVATION_SCRIPTS] ---------------------------------------------------------
       extractHook =
         midPrio: defs:
         defs
@@ -217,7 +223,7 @@ in
         assert m != null && mountCtx != { };
         builtins.appendContext (builtins.head m) mountCtx;
 
-      # --- [INVARIANTS]
+      # --- [INVARIANTS] -----------------------------------------------------------------
       invariantTests =
         let
           sourceNames = builtins.attrNames manifest.sources;
@@ -459,6 +465,7 @@ in
         };
     in
     {
+      # --- [CHECKS] ---------------------------------------------------------------------
       checks = {
         nix-lint =
           mkCheck "nix-lint"

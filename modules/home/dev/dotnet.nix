@@ -13,7 +13,7 @@ in
     let
       inherit (osConfig.local.env) dotnetRoot dotnetSdk;
 
-      # --- [MCP_TOOLS] -
+      # --- [MCP_TOOLS] ------------------------------------------------------------------
       mkDotnetTool =
         package: row:
         let
@@ -49,7 +49,7 @@ in
       dotnetTools = manifest.extensions.dotnet-tools.rows |> lib.mapAttrsToList mkDotnetTool;
     in
     {
-      # --- [PACKAGES] -
+      # --- [PACKAGES] -------------------------------------------------------------------
       home.packages = dotnetTools ++ [ dotnetSdk ];
     };
 }

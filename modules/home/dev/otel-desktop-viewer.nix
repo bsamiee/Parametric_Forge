@@ -12,7 +12,7 @@ in
       ...
     }:
     let
-      # --- [WRAPPER] -
+      # --- [WRAPPER] --------------------------------------------------------------------
       otelPort = 4319;
       otelUnwrapped = lib.getExe (pkgFor "otel-desktop-viewer");
       otelWrapped = pkgs.writeShellApplication {
@@ -37,7 +37,7 @@ in
     lib.mkMerge [
       { home.packages = [ otelWrapped ]; }
 
-      # --- [SERVICE] -
+      # --- [SERVICE] --------------------------------------------------------------------
       (mkUserService { inherit config pkgs; } {
         name = "otel-desktop-viewer";
         description = "OpenTelemetry desktop viewer and OTLP receiver";
