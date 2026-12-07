@@ -8,23 +8,17 @@
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
-      inherit (config.local)
-        host
-        theme
-        typography
-        zellij
-        ;
+      inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      inherit (config.local) host theme typography;
       inherit (lib.generators) mkLuaInline toLua;
-      inherit (theme) projections roles;
-      profileBin = "${config.home.profileDirectory}/bin";
-      homeDir = config.home.homeDirectory;
+      inherit (theme) roles;
+      redeploy = "${config.home.profileDirectory}/bin/redeploy";
 
       # --- [FONTS] ----------------------------------------------------------------------
       inherit (typography.surfaces.terminal) size leading;
+      inherit (typography.roles) mono system;
       chain = typography.chains.mono;
       fontWithFallback = list: mkLuaInline "wezterm.font_with_fallback(${toLua { } list})";
-      inherit (typography.roles) mono system;
       styled = [
         mono
         system
@@ -38,16 +32,6 @@
         });
         Normal = { };
       };
-
-      # --- [WORKSPACE_ROWS] -------------------------------------------------------------
-      workspaceRows = [
-        {
-          name = "main";
-          label = "[MAIN]";
-          cwd = homeDir;
-        }
-      ];
-      defaultWorkspace = (builtins.head workspaceRows).name;
 
       # --- [QUICK_SELECT_ROWS] ----------------------------------------------------------
       quickSelectRows = [
@@ -75,53 +59,49 @@
         }
       ];
 
-      # --- [FLOAT_ROWS] -----------------------------------------------------------------
-      floatRows = {
+      # --- [COMMAND_ROWS] ---------------------------------------------------------------
+      floats = {
         utility = {
           width = 120;
           height = 32;
-          level = "AlwaysOnTop";
           opacity = 0.92;
         };
         log = {
           width = 150;
           height = 24;
-          level = "AlwaysOnTop";
           opacity = 0.88;
         };
       };
-
-      # --- [COMMAND_DECK_ROWS] ----------------------------------------------------------
       commandRows = [
         {
           id = "redeploy-build";
           label = "deploy: redeploy build";
-          float = "log";
+          float = floats.log;
           args = [
-            "${profileBin}/redeploy"
+            redeploy
             "build"
           ];
         }
         {
           id = "redeploy-switch";
           label = "deploy: redeploy SWITCH";
-          float = "log";
+          float = floats.log;
           destructive = true;
           args = [
-            "${profileBin}/redeploy"
+            redeploy
             "switch"
           ];
         }
         {
           id = "telemetry";
-          label = "deck: system telemetry";
-          float = "log";
+          label = "system telemetry";
+          float = floats.log;
           args = [ (lib.getExe config.programs.bottom.package) ];
         }
         {
           id = "scratch";
-          label = "deck: scratch shell";
-          float = "utility";
+          label = "scratch shell";
+          float = floats.utility;
           scope = "workspace";
           args = [
             host.shell
@@ -131,25 +111,9 @@
       ];
 
       # --- [SETTINGS] -------------------------------------------------------------------
-      overlaySettings =
-        lib.concatMapAttrs
-          (
-            prefix: extra:
-            {
-              "${prefix}_bg_color" = roles.surface.raised.hex;
-              "${prefix}_fg_color" = roles.accent.primary.hex;
-              "${prefix}_font_size" = size;
-            }
-            // extra
-          )
-          {
-            command_palette.command_palette_rows = 10;
-            char_select = { };
-          };
-
       settings = {
         color_scheme = theme.name;
-        color_schemes.${theme.name} = projections.weztermColorScheme;
+        color_schemes.${theme.name} = theme.projections.weztermColorScheme;
         check_for_updates = false;
 
         font = fontWithFallback chain;
@@ -183,6 +147,8 @@
           );
 
         window_background_opacity = 0.85;
+        macos_window_background_blur = 20;
+        native_macos_fullscreen_mode = true;
         window_decorations = "RESIZE";
         window_padding = {
           left = "5pt";
@@ -208,26 +174,21 @@
 
         disable_default_key_bindings = true;
         keys = map (r: { inherit (r) key mods action; }) chords.wezterm.rows;
-        mouse_bindings = [
-          {
-            event.Down = {
-              streak = 1;
-              button = "Left";
+        mouse_bindings =
+          lib.mapAttrsToList
+            (edge: action: {
+              event.${edge} = {
+                streak = 1;
+                button = "Left";
+              };
+              mods = "SUPER";
+              mouse_reporting = true;
+              inherit action;
+            })
+            {
+              Down = "Nop";
+              Up = "OpenLinkAtMouseCursor";
             };
-            mods = "SUPER";
-            mouse_reporting = true;
-            action = "Nop";
-          }
-          {
-            event.Up = {
-              streak = 1;
-              button = "Left";
-            };
-            mods = "SUPER";
-            mouse_reporting = true;
-            action = "OpenLinkAtMouseCursor";
-          }
-        ];
 
         enable_tab_bar = false;
         window_content_alignment = {
@@ -246,71 +207,55 @@
         max_fps = 120;
         status_update_interval = 2000;
 
-        default_workspace = defaultWorkspace;
+        default_workspace = "main";
         quick_select_patterns = map (r: r.regex) quickSelectRows;
         quick_select_remove_styling = true;
         mux_enable_ssh_agent = false;
       }
-      // overlaySettings
-      // lib.optionalAttrs isDarwin {
-        macos_window_background_blur = 20;
-        native_macos_fullscreen_mode = true;
-      }
-      // lib.optionalAttrs isLinux {
-        wayland_window_background_blur = true;
-      };
+      //
+        lib.concatMapAttrs
+          (
+            prefix: extra:
+            {
+              "${prefix}_bg_color" = roles.surface.raised.hex;
+              "${prefix}_fg_color" = roles.accent.primary.hex;
+              "${prefix}_font_size" = size;
+            }
+            // extra
+          )
+          {
+            command_palette.command_palette_rows = 10;
+            char_select = { };
+          };
 
-      # --- [RUNTIME_DATA] ---------------------------------------------------------------
+      # --- [ENTRY_POINT] ----------------------------------------------------------------
       runtimeData = {
         paths = {
           zsh = host.shell;
           zellij = lib.getExe config.programs.zellij.package;
-          zellij_attach = lib.getExe zellij.attachPackage;
-          code =
-            if isDarwin then
-              "${config.local.applications.vscode.path}/Contents/Resources/app/bin/code"
-            else if config.programs.vscode.enable && config.programs.vscode.package != null then
-              lib.getExe config.programs.vscode.package
-            else
-              "code";
+          zellij_attach = lib.getExe config.local.zellij.attachPackage;
+          code = "${config.local.applications.vscode.path}/Contents/Resources/app/bin/code";
         };
-        commands = map (c: c // { float = floatRows.${c.float}; }) commandRows;
-        workspaces = workspaceRows;
-        workspace_cwds = workspaceRows |> map (w: lib.nameValuePair w.name w.cwd) |> lib.listToAttrs;
+        commands = commandRows;
         quick_select = quickSelectRows;
-        inherit (zellij) asks;
-        palette_icons = {
-          command = "md_dock_window";
-          quick_select = "md_select_search";
-        };
+        inherit (config.local.zellij) asks;
       };
-
-      # --- [ENTRY_POINT] ----------------------------------------------------------------
-      configAssignments =
-        settings |> lib.mapAttrs' (k: v: lib.nameValuePair "config.${k}" v) |> toLua { asBindings = true; };
-
-      weztermLua =
-        pkgs.runCommandLocal "wezterm.lua"
-          {
-            text = ''
-              local wezterm = require("wezterm")
-              local config = wezterm.config_builder()
-              config:set_strict_mode(true)
-              ${configAssignments}
-              require("runtime").setup(config, ${toLua { } runtimeData})
-              return config
-            '';
-            passAsFile = [ "text" ];
-          }
-          ''
-            ${lib.getExe' pkgs.lua5_4 "luac"} -p "$textPath"
-            cp "$textPath" "$out"
-          '';
+      weztermLua = pkgs.writeTextFile {
+        name = "wezterm.lua";
+        text = ''
+          local wezterm = require("wezterm")
+          local config = wezterm.config_builder()
+          config:set_strict_mode(true)
+          ${settings |> lib.mapAttrs' (k: lib.nameValuePair "config.${k}") |> toLua { asBindings = true; }}
+          require("runtime").setup(config, ${toLua { } runtimeData})
+          return config
+        '';
+        checkPhase = ''${lib.getExe' pkgs.lua5_4 "luac"} -p "$target"'';
+      };
     in
     lib.mkIf isDarwin {
       # --- [CONFIG_FILES] ---------------------------------------------------------------
-      home.packages = lib.optionals isLinux [ pkgs.wezterm ];
-      xdg.configFile."wezterm".source = pkgs.linkFarm "wezterm-config" {
+      xdg.configFile.wezterm.source = pkgs.linkFarm "wezterm-config" {
         "wezterm.lua" = weztermLua;
         "runtime.lua" = ./runtime.lua;
       };

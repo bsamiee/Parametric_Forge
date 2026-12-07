@@ -6,21 +6,11 @@ local act = wezterm.action
 local M = {}
 
 function M.setup(config, data)
-    local function workspace_cwd(name)
-        return data.workspace_cwds[name] or wezterm.home_dir
-    end
+    wezterm.GLOBAL.floats = wezterm.GLOBAL.floats or {}
 
     local function session_args(name)
-        local launch = [[unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*'; cd -- "$1" && shift && exec "$@"]]
-        return {
-            data.paths.zsh,
-            "-lc",
-            launch,
-            "zsh",
-            workspace_cwd(name),
-            data.paths.zellij_attach,
-            name,
-        }
+        local launch = [[unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*'; cd && exec "$@"]]
+        return { data.paths.zsh, "-lc", launch, "zsh", data.paths.zellij_attach, name }
     end
 
     local function float_key(cmd)
@@ -31,7 +21,7 @@ function M.setup(config, data)
     end
 
     local function focus_float(cmd)
-        local window_id = (wezterm.GLOBAL.deck_floats or {})[float_key(cmd)]
+        local window_id = wezterm.GLOBAL.floats[float_key(cmd)]
         if not window_id then
             return false
         end
@@ -52,16 +42,14 @@ function M.setup(config, data)
         if focus_float(cmd) then
             return
         end
-        local cwd = cmd.scope == "workspace" and data.workspace_cwds[wezterm.mux.get_active_workspace()] or nil
         local float = cmd.float
         local ok, spawned, pane, window = pcall(wezterm.mux.spawn_window, {
             args = cmd.args,
-            cwd = cwd,
             width = float.width,
             height = float.height,
         })
         if not ok then
-            wezterm.log_error("deck: float spawn failed: " .. tostring(spawned))
+            wezterm.log_error("float spawn failed: " .. tostring(spawned))
             return
         end
         local gui = window and window:gui_window()
@@ -69,12 +57,10 @@ function M.setup(config, data)
             gui:set_config_overrides({
                 window_background_opacity = float.opacity,
             })
-            gui:perform_action(act.SetWindowLevel(float.level), pane)
+            gui:perform_action(act.SetWindowLevel("AlwaysOnTop"), pane)
         end
         if window then
-            local registry = wezterm.GLOBAL.deck_floats or {}
-            registry[float_key(cmd)] = window:window_id()
-            wezterm.GLOBAL.deck_floats = registry
+            wezterm.GLOBAL.floats[float_key(cmd)] = window:window_id()
         end
     end
 
@@ -83,7 +69,7 @@ function M.setup(config, data)
             spawn_float(cmd)
         end)
         if cmd.destructive then
-            return act.Confirmation({ message = "Run destructive deck command: " .. cmd.label .. "?", action = action })
+            return act.Confirmation({ message = "Run " .. cmd.label .. "?", action = action })
         end
         return action
     end
@@ -97,21 +83,21 @@ function M.setup(config, data)
         end
         local cwd = pane:get_current_working_dir()
         if not cwd then
-            wezterm.log_error("deck: focused pane reported no working directory")
+            wezterm.log_error("focused pane reported no working directory")
             return nil
         end
         return cwd.file_path .. "/" .. target
     end
 
     local select_kinds = {
-        ["edit"] = function(_, pane, sel)
+        edit = function(pane, sel)
             local file, position = sel:match("^([^:]+)(:%d.*)$")
             local path = file and resolve(pane, file)
             if path then
                 wezterm.background_child_process({ data.paths.code, "--goto", path .. position })
             end
         end,
-        ["open"] = function(_, pane, sel)
+        open = function(pane, sel)
             local target = resolve(pane, sel)
             if target then
                 wezterm.open_with(target)
@@ -125,26 +111,22 @@ function M.setup(config, data)
             return nil
         end
         return wezterm.action_callback(function(window, pane)
-            kind(window, pane, window:get_selection_text_for_pane(pane))
+            kind(pane, window:get_selection_text_for_pane(pane))
         end)
     end
 
     local function workspace_choices()
-        local choices, seen = {}, {}
-        for _, w in ipairs(data.workspaces) do
-            choices[#choices + 1] = { id = w.name, label = w.label .. "  " .. w.name }
-            seen[w.name] = true
-        end
+        local choices = { { id = config.default_workspace, label = config.default_workspace } }
         for _, name in ipairs(wezterm.mux.get_workspace_names()) do
-            if not seen[name] then
-                choices[#choices + 1] = { id = name, label = "[LIVE]  " .. name }
+            if name ~= config.default_workspace then
+                choices[#choices + 1] = { id = name, label = name }
             end
         end
         return choices
     end
 
     local function switch_workspace(window, pane, name)
-        local spawn = { args = session_args(name), cwd = workspace_cwd(name) }
+        local spawn = { args = session_args(name), cwd = wezterm.home_dir }
         window:perform_action(act.SwitchToWorkspace({ name = name, spawn = spawn }), pane)
     end
 
@@ -156,13 +138,13 @@ function M.setup(config, data)
 
     local palette = {}
     for _, cmd in ipairs(data.commands) do
-        palette[#palette + 1] = { brief = cmd.label, icon = data.palette_icons.command, action = command_action(cmd) }
+        palette[#palette + 1] = { brief = cmd.label, icon = "md_dock_window", action = command_action(cmd) }
     end
     for _, pattern in ipairs(data.quick_select) do
         local action = select_action(pattern)
         palette[#palette + 1] = {
             brief = "quick select: " .. pattern.id,
-            icon = data.palette_icons.quick_select,
+            icon = "md_select_search",
             action = act.QuickSelectArgs({
                 label = pattern.id,
                 patterns = { pattern.regex },
@@ -314,23 +296,22 @@ function M.setup(config, data)
         ["window-focus-changed"] = function(window)
             backoff = {}
             local session = window:active_workspace()
-            local landing = wezterm.GLOBAL.attention_landing or {}
-            local id = landing[session]
+            local landing = wezterm.GLOBAL.attention_landing
+            local id = landing and landing[session]
             if window:is_focused() and id and zellij(session, "focus-pane-id", "terminal_" .. id) then
                 landing[session] = nil
-                wezterm.GLOBAL.attention_landing = landing
             end
         end,
 
         ["spawn-window"] = function(window)
             local ws = window:active_workspace()
-            wezterm.mux.spawn_window({ workspace = ws, cwd = workspace_cwd(ws), args = session_args(ws) })
+            wezterm.mux.spawn_window({ workspace = ws, args = session_args(ws) })
         end,
 
         ["workspace-switch"] = function(window, pane)
             window:perform_action(
                 act.InputSelector({
-                    title = "deck workspaces",
+                    title = "workspaces",
                     fuzzy = true,
                     choices = workspace_choices(),
                     action = pick_workspace,
