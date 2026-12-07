@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local) org;
+  inherit (config.local.lib) launchdJob;
 in
 {
   flake.modules.homeManager = {
@@ -199,13 +199,11 @@ in
         # --- [GUI_ENV_AGENT] ------------------------------------------------------------
         launchd.agents.gui-env = {
           enable = true;
-          config = {
-            Label = "${org.reverseDns}.gui-env";
-            ProgramArguments = [ (lib.getExe guiEnv) ];
-            ProcessType = "Background";
-            RunAtLoad = true;
-            StandardOutPath = "${home}/Library/Logs/gui-env.log";
-            StandardErrorPath = "${home}/Library/Logs/gui-env.log";
+          config = launchdJob {
+            name = "gui-env";
+            argv = [ (lib.getExe guiEnv) ];
+            logDir = "${home}/Library/Logs";
+            extra.RunAtLoad = true;
           };
         };
       };

@@ -5,7 +5,6 @@ in
 {
   flake.modules.homeManager.dev =
     {
-      config,
       lib,
       pkgFor,
       pkgs,
@@ -34,19 +33,21 @@ in
         '';
       };
     in
-    lib.mkMerge [
-      { home.packages = [ otelWrapped ]; }
-
+    {
       # --- [SERVICE] --------------------------------------------------------------------
-      (mkUserService { inherit config pkgs; } {
-        name = "otel-desktop-viewer";
-        description = "OpenTelemetry desktop viewer and OTLP receiver";
-        argv = [
-          otelUnwrapped
-          "--open-browser=false"
-          "--browser-port"
-          (toString otelPort)
-        ];
-      })
-    ];
+      imports = [
+        (mkUserService {
+          name = "otel-desktop-viewer";
+          description = "OpenTelemetry desktop viewer and OTLP receiver";
+          argv = [
+            otelUnwrapped
+            "--open-browser=false"
+            "--browser-port"
+            (toString otelPort)
+          ];
+        })
+      ];
+
+      home.packages = [ otelWrapped ];
+    };
 }

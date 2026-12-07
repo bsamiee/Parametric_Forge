@@ -347,11 +347,9 @@ in
         default = workstationMaintenance;
       };
 
-      config = lib.mkMerge [
-        { home.packages = [ workstationMaintenance ]; }
-
-        # --- [DAILY_AGENT] --------------------------------------------------------------
-        (mkUserService { inherit config pkgs; } {
+      # --- [DAILY_AGENT] ----------------------------------------------------------------
+      imports = [
+        (mkUserService {
           name = "workstation-maintenance";
           description = "Daily workstation cache and session maintenance";
           argv = [ (lib.getExe workstationMaintenance) ];
@@ -362,5 +360,7 @@ in
           lowPriority = true;
         })
       ];
+
+      config.home.packages = [ workstationMaintenance ];
     };
 }

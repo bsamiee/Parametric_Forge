@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local.lib) darwinJob;
+  inherit (config.local.lib) launchdJob;
 in
 {
   flake.modules.darwin.base =
@@ -52,7 +52,7 @@ in
       };
 
       # --- [CATALOG_UPDATE]
-      launchd.user.agents.brew-update = darwinJob {
+      launchd.user.agents.brew-update.serviceConfig = launchdJob {
         name = "brew-update";
         argv = [
           "${cfg.prefix}/bin/brew"
@@ -60,6 +60,7 @@ in
           "--quiet"
         ];
         logDir = "${host.homeDir}/Library/Logs";
+        lowPriority = true;
         extra.StartInterval = 3600;
       };
 

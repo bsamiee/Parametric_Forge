@@ -33,84 +33,73 @@ let
       '')
     ];
 
-  darwinJob =
+  # --- [LAUNCHD] ------------------------------------------------------------------------
+  launchdJob =
     {
       name,
       argv,
-      logDir ? "/var/log",
-      reverseDns ? org.reverseDns,
-      lowPriority ? true,
+      logDir ? null,
+      lowPriority ? false,
       extra ? { },
     }:
-    let
-      logPath = "${logDir}/${name}.log";
-    in
     {
-      serviceConfig = {
-        Label = "${reverseDns}.${name}";
-        ProgramArguments = argv;
-        ProcessType = "Background";
-        StandardOutPath = logPath;
-        StandardErrorPath = logPath;
-      }
-      // lib.optionalAttrs lowPriority {
-        LowPriorityIO = true;
-        LowPriorityBackgroundIO = true;
-      }
-      // extra;
-    };
+      Label = "${org.reverseDns}.${name}";
+      ProgramArguments = argv;
+      ProcessType = "Background";
+    }
+    // lib.optionalAttrs (logDir != null) {
+      StandardOutPath = "${logDir}/${name}.log";
+      StandardErrorPath = "${logDir}/${name}.log";
+    }
+    // lib.optionalAttrs lowPriority {
+      LowPriorityIO = true;
+      LowPriorityBackgroundIO = true;
+    }
+    // extra;
 
+  # --- [USER_SERVICES] ------------------------------------------------------------------
   mkUserService =
-    {
-      config,
-      pkgs,
-      reverseDns ? org.reverseDns,
-    }:
     {
       name,
       argv,
       description ? name,
       daily ? null,
       lowPriority ? false,
-      darwin ? { },
-      systemd ? { },
+    }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
       isDaemon = daily == null;
       pad2 = lib.fixedWidthNumber 2;
-      escapeSystemdExecArgs = lib.concatMapStringsSep " " (
-        arg: lib.replaceStrings [ "%" "$" ] [ "%%" "$$" ] (builtins.toJSON (toString arg))
-      );
     in
     {
       launchd.agents.${name} = lib.mkIf isDarwin {
         enable = true;
         waitForNixStore = false;
-        config = {
-          Label = "${reverseDns}.${name}";
-          ProgramArguments = argv;
-          ProcessType = "Background";
-        }
-        // lib.optionalAttrs isDaemon {
-          RunAtLoad = true;
-          KeepAlive = true;
-        }
-        // lib.optionalAttrs (!isDaemon) {
-          StartCalendarInterval = [
-            {
-              Hour = daily.hour;
-              Minute = daily.minute;
-            }
-          ];
-          StandardOutPath = "${config.home.homeDirectory}/Library/Logs/${name}.log";
-          StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/${name}.log";
-        }
-        // lib.optionalAttrs lowPriority {
-          LowPriorityIO = true;
-          LowPriorityBackgroundIO = true;
-        }
-        // darwin;
+        config = launchdJob {
+          inherit name argv lowPriority;
+          logDir = if isDaemon then null else "${config.home.homeDirectory}/Library/Logs";
+          extra =
+            if isDaemon then
+              {
+                RunAtLoad = true;
+                KeepAlive = true;
+              }
+            else
+              {
+                StartCalendarInterval = [
+                  {
+                    Hour = daily.hour;
+                    Minute = daily.minute;
+                  }
+                ];
+              };
+        };
       };
 
       systemd.user = lib.mkIf isLinux (
@@ -118,24 +107,23 @@ let
           services.${name} = {
             Unit.Description = description;
             Service = {
-              ExecStart = escapeSystemdExecArgs argv;
+              ExecStart = lib.hm.strings.escapeSystemdExecArgs argv;
             }
-            // lib.optionalAttrs (!isDaemon) {
-              Type = "oneshot";
-            }
-            // lib.optionalAttrs isDaemon {
-              Restart = "always";
-              RestartSec = 5;
-            }
+            // (
+              if isDaemon then
+                {
+                  Restart = "always";
+                  RestartSec = 5;
+                }
+              else
+                { Type = "oneshot"; }
+            )
             // lib.optionalAttrs lowPriority {
               Nice = 10;
               IOSchedulingClass = "idle";
-            }
-            // systemd;
+            };
           }
-          // lib.optionalAttrs isDaemon {
-            Install.WantedBy = [ "default.target" ];
-          };
+          // lib.optionalAttrs isDaemon { Install.WantedBy = [ "default.target" ]; };
         }
         // lib.optionalAttrs (!isDaemon) {
           timers.${name} = {
@@ -276,7 +264,7 @@ let
   helpers = {
     inherit
       mkStampGate
-      darwinJob
+      launchdJob
       mkUserService
       localPkgDeps
       isAvailable

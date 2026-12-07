@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local.lib) darwinJob mkStampGate;
+  inherit (config.local.lib) launchdJob mkStampGate;
 in
 {
   flake.modules.darwin.base =
@@ -156,7 +156,7 @@ in
       };
 
       # --- [MENU_RECORD] ----------------------------------------------------------------
-      launchd.user.agents.menu-record = darwinJob {
+      launchd.user.agents.menu-record.serviceConfig = launchdJob {
         name = "menu-record";
         argv = [
           host.shell
@@ -167,6 +167,7 @@ in
           "${xdg.stateHome}/menu-record"
         ];
         logDir = "${host.homeDir}/Library/Logs";
+        lowPriority = true;
         extra.StartCalendarInterval = [
           {
             Hour = 13;

@@ -2,7 +2,7 @@
 let
   inherit (config.local.lib)
     angrrPolicy
-    darwinJob
+    launchdJob
     mkStampGate
     ;
 in
@@ -327,9 +327,11 @@ in
             };
           };
 
-          nix-maintenance = darwinJob {
+          nix-maintenance.serviceConfig = launchdJob {
             name = "nix-maintenance";
             argv = [ (lib.getExe nixMaintenance) ];
+            logDir = "/var/log";
+            lowPriority = true;
             extra = {
               WorkingDirectory = "/var/root";
               StartCalendarInterval = [

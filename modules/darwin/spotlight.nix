@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local.lib) darwinJob;
+  inherit (config.local.lib) launchdJob;
 in
 {
   flake.modules.darwin.base =
@@ -200,9 +200,11 @@ in
       # --- [COMPOSITION] ----------------------------------------------------------------
       environment.systemPackages = [ command ];
 
-      launchd.daemons.spotlight-exclusions = darwinJob {
+      launchd.daemons.spotlight-exclusions.serviceConfig = launchdJob {
         name = "spotlight-exclusions";
         argv = [ (lib.getExe command) ];
+        logDir = "/var/log";
+        lowPriority = true;
         extra.StartInterval = 21600;
       };
     };
