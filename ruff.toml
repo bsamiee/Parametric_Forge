@@ -1,11 +1,45 @@
 # --- [RUFF] -----------------------------------------------------------------------------
 
 line-length = 150
+preview = true
 target-version = "py315"
 per-file-target-version = { "**/blender/*.py" = "py313" }
 
 # --- [LINT] -----------------------------------------------------------------------------
 
 [lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "PERF", "RUF"]
-isort.force-sort-within-sections = true
+select = ["ALL"]
+ignore = [
+  "missing-trailing-comma",
+  "complex-structure",
+  "too-many-arguments",
+  "too-many-branches",
+  "too-many-locals",
+  "too-many-positional-arguments",
+  "too-many-public-methods",
+  "too-many-return-statements",
+  "too-many-statements",
+  "too-many-statements-in-try-clause",
+  "f-string-in-exception",
+  "lambda-assignment",
+  "magic-value-comparison",
+  "raise-vanilla-args",
+  "raw-string-in-exception",
+  "typing-only-first-party-import",
+  "typing-only-standard-library-import",
+  "typing-only-third-party-import",
+  "start-process-with-partial-path",
+  "subprocess-without-shell-equals-true",
+  "suspicious-subprocess-import",
+  "any-type",
+  "missing-copyright-notice",
+  "implicit-namespace-package",
+]
+per-file-ignores = { "**/blender/debug_endpoint.py" = ["debugger"] }
+task-tags = ["---", "TODO", "FIXME", "XXX"]
+isort = { combine-as-imports = true, force-sort-within-sections = true, order-by-type = false, split-on-trailing-comma = false }
+pydocstyle.convention = "google"
+pydoclint.ignore-one-line-docstrings = true
+flake8-bandit.check-typed-exception = true
+flake8-import-conventions = { extend-aliases = { datetime = "datetime" }, banned-from = ["builtins"] }
+flake8-tidy-imports = { ban-lazy = ["abc", "os", "sys"], ban-relative-imports = "all" }
