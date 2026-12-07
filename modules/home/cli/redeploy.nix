@@ -14,12 +14,11 @@
       maintenance = lib.getExe config.local.maintenance.package;
       darwinRebuild = lib.getExe osConfig.system.build.darwin-rebuild;
       nixMaintenance = lib.getExe osConfig.local.nix.maintenancePackage;
-      brewBin = lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew";
       romCsv = "${config.xdg.stateHome}/rom/build-reports-v1.csv";
 
       # --- [UPGRADE] --------------------------------------------------------------------
       darwinHelpers = ''
-        brew() { ${brewBin} "$@"; }
+        brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
 
         cdhash() {
           local out re=$'(^|\n)(CDHash=[^\n]+)'
@@ -37,28 +36,19 @@
         }
 
         run_upgrade() {
-          local kind val pid ppid comm args exe app app_name running disk
-          local -a brew_prune=() stale_candidates=()
+          local info pid ppid comm args exe app app_name running disk
+          local -a brew_prune stale_candidates
           local -A ppid_of=() comm_pids=() comm_multi=() protected_pids=() running_apps=()
 
           brew update --quiet
           brew bundle
 
-          while IFS=$'\t' read -r kind val; do
-            case $kind in
-              prune) brew_prune+=("$val") ;;
-              app) stale_candidates+=("$val") ;;
-            esac
-          done < <(
-            brew info --json=v2 --installed | jq -r '
-              ([(.formulae[] | [(.tap // empty), .name]),
-                (.casks[] | select(.version != "latest") | [(.tap // empty), .token])]
-                | map(join("/")) | unique[] | ["prune", .]),
-              (.casks[] | .artifacts[] | select(has("app")) | ["app", .target])
-              | @tsv
-            '
-          )
-          wait "$!"
+          info=''${ brew info --json=v2 --installed; }
+          mapfile -t brew_prune < <(jq -r '
+            [(.formulae[] | [.tap // empty, .name]), (.casks[] | select(.version != "latest") | [.tap // empty, .token])]
+            | map(join("/")) | unique[]
+          ' <<<"$info")
+          mapfile -t stale_candidates < <(jq -r '.casks[].artifacts[] | select(has("app")).target' <<<"$info")
           ((''${#brew_prune[@]} == 0)) || brew cleanup --prune=all "''${brew_prune[@]}"
 
           while read -r pid ppid comm; do
@@ -114,7 +104,7 @@
       nhRun = name: ''exec nh ${nhOs} ${name} "$@"'';
       nhLocked = name: ''
         is_dry "$@" || acquire_lock
-        exec nh os ${name} "$@"
+        ${nhRun name}
       '';
       dixCommands = {
         diff = "Diff two store paths";
@@ -182,9 +172,8 @@
                   else
                     sudo ${nixMaintenance} --optimise
                     ${maintenance} --weekly
-                    if [[ -x ${brewBin} ]]; then
-                      brew cleanup -s --prune=all && brew autoremove --quiet
-                    fi
+                    brew cleanup -s --prune=all
+                    brew autoremove --quiet
                   fi
                 ''
               else
