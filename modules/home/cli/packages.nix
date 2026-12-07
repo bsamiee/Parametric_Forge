@@ -7,20 +7,8 @@
         pkgs,
         ...
       }:
-      let
-        inherit (pkgs.stdenv.hostPlatform) isDarwin;
-        gcloud =
-          let
-            c = pkgs.google-cloud-sdk.components;
-          in
-          pkgs.google-cloud-sdk.withExtraComponents [
-            c.alpha
-            c.beta
-            c.preview
-          ];
-      in
       {
-        # --- [PACKAGES] -----------------------------------------------------------------
+        # --- [PACKAGES] -------------------------------------------------------------------
         home.packages = [
           # --- [FILES_AND_ARCHIVES]
           pkgs._7zz-rar
@@ -50,7 +38,9 @@
           (pkgFor "doctl")
           (pkgFor "gam")
           (pkgFor "gemini-api")
-          gcloud
+          (pkgs.google-cloud-sdk.withExtraComponents (
+            lib.attrVals [ "alpha" "beta" "preview" ] pkgs.google-cloud-sdk.components
+          ))
           pkgs.gogcli
           (pkgFor "hostinger")
           (pkgFor "powershell")
@@ -61,20 +51,19 @@
           # --- [CONTAINERS]
           pkgs.dive
           pkgs.regclient.regctl
-        ]
-        ++ lib.optionals isDarwin [
-          # --- [SYSTEM_MONITORS]
-          (pkgFor "macmon")
         ];
       };
 
     darwin =
       { pkgFor, ... }:
       {
-        # --- [DARWIN_PACKAGES] ----------------------------------------------------------
+        # --- [DARWIN_PACKAGES] ------------------------------------------------------------
         home.packages = [
           # --- [DEVICES]
           (pkgFor "bambu")
+
+          # --- [SYSTEM_MONITORS]
+          (pkgFor "macmon")
 
           # --- [VIRTUALIZATION]
           (pkgFor "pdfm-mcp")
