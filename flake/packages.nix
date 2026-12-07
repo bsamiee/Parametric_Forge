@@ -69,7 +69,7 @@ in
           pkgs.jq
           pkgs.local.oxfmt
           pkgs.nix-update
-          pkgs.python3
+          pkgs.python315
         ];
         text = ''
           ${findRoot}

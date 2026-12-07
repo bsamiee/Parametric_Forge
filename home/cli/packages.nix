@@ -94,7 +94,7 @@ in
         SET max_temp_directory_size = '64GiB';
         SET memory_limit = '16GiB';
         ${
-          lib.concatMapStrings (name: "INSTALL AND LOAD ${name};\n") duckdbLoads
+          lib.concatMapStrings (name: "LOAD ${name};\n") duckdbLoads
         }${lib.optionalString (lib.elem "spatial" duckdbLoads) "SET geometry_always_xy = true;\n"}'';
     }
     // lib.mapAttrs' (

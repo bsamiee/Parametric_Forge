@@ -149,7 +149,11 @@ let
     in
     {
       nativeBuildInputs =
-        lib.optional (completion != null || man != null) prev.installShellFiles
+        lib.optionals (completion != null) [
+          prev.installShellFiles
+          prev.writableTmpDirAsHomeHook
+        ]
+        ++ lib.optional (completion == null && man != null) prev.installShellFiles
         ++ lib.optional (isLinux && autoPatchelf) prev.autoPatchelfHook
         ++ extraNativeBuildInputs;
       buildInputs = lib.optional (isLinux && autoPatchelf) prev.stdenv.cc.cc.lib;
@@ -161,16 +165,20 @@ let
         install -Dm755 ${bin} "$out/bin/${row.mainProgram}"
         ${lib.concatMapStringsSep "\n" (extra: ''install -Dm755 -t "$out/bin" ${extra}'') extraBinaries}
         ${lib.optionalString (man != null) "installManPage ${man}"}
-        ${lib.optionalString (completion != null) ''
-          export HOME="$TMPDIR"
-          installShellCompletion --cmd ${row.mainProgram} \
-            --bash <("$out/bin/${row.mainProgram}" ${complete "bash"}) \
-            --fish <("$out/bin/${row.mainProgram}" ${complete "fish"}) \
-            --zsh <("$out/bin/${row.mainProgram}" ${complete "zsh"})
-        ''}
         runHook postInstall
       '';
-    };
+    }
+    //
+      lib.optionalAttrs
+        (completion != null && prev.stdenv.buildPlatform.canExecute prev.stdenv.hostPlatform)
+        {
+          postFixup = ''
+            installShellCompletion --cmd ${row.mainProgram} \
+              --bash <("$out/bin/${row.mainProgram}" ${complete "bash"}) \
+              --fish <("$out/bin/${row.mainProgram}" ${complete "fish"}) \
+              --zsh <("$out/bin/${row.mainProgram}" ${complete "zsh"})
+          '';
+        };
 
   binaryInstall =
     {
@@ -353,18 +361,25 @@ let
       };
       powershell =
         row:
+        let
+          pwshLinuxLibs = [
+            prev.stdenv.cc.cc.lib
+            prev.icu
+            prev.openssl
+            prev.zlib
+            prev.curl
+            prev.libuuid
+            prev.libunwind
+            prev.pam
+          ];
+        in
         {
           nativeBuildInputs = [
             prev.makeBinaryWrapper
             prev.unzip
           ]
           ++ lib.optional isLinux prev.autoPatchelfHook;
-          buildInputs = lib.optionals isLinux [
-            prev.stdenv.cc.cc.lib
-            prev.icu
-            prev.openssl
-            prev.zlib
-          ];
+          buildInputs = lib.optionals isLinux pwshLinuxLibs;
           dontUnpack = true;
           dontStrip = true;
           installPhase = ''
@@ -374,7 +389,7 @@ let
             chmod +x "$out/share/powershell/pwsh"
             makeBinaryWrapper "$out/share/powershell/pwsh" "$out/bin/pwsh" \
               --set POWERSHELL_TELEMETRY_OPTOUT 1 \
-              --set DOTNET_CLI_TELEMETRY_OPTOUT 1
+              --set DOTNET_CLI_TELEMETRY_OPTOUT 1${lib.optionalString isLinux " \\\n              --prefix LD_LIBRARY_PATH : ${lib.escapeShellArg (lib.makeLibraryPath pwshLinuxLibs)}"}
             ${lib.concatMapAttrsStringSep "\n" (name: module: ''
               mkdir -p "$out/share/powershell/Modules/${name}"
               unzip -q ${srcOf module.asset} -d "$out/share/powershell/Modules/${name}/${

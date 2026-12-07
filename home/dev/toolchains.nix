@@ -22,14 +22,16 @@ in
     pkgs.gogcli
     local.gemini-api
     local.gam
-    (pkgs.google-cloud-sdk.withExtraComponents (
-      with pkgs.google-cloud-sdk.components;
-      [
-        alpha
-        beta
-        preview
+    (
+      let
+        c = pkgs.google-cloud-sdk.components;
+      in
+      pkgs.google-cloud-sdk.withExtraComponents [
+        c.alpha
+        c.beta
+        c.preview
       ]
-    ))
+    )
 
     # --- [DEVICES_AND_VMS]
     local.bambu
