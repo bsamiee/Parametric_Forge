@@ -75,7 +75,7 @@ in
         '')
         (mkStampGate {
           name = "homebrew";
-          hash = builtins.hashString "sha256" cfg.brewfile;
+          hash = builtins.hashString "sha256" (cfg.onActivation.brewBundleCmd { onlyCheck = false; });
           paths =
             map lib.escapeShellArg [
               "${cfg.prefix}/bin/brew"
