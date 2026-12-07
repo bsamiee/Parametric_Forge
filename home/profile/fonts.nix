@@ -33,46 +33,27 @@ let
       "GeistMono-Italic"
     ]
   );
-  googleArabic = pkgs.stdenvNoCC.mkDerivation {
-    pname = "google-arabic-fonts";
-    version = "0-unstable-2026-12-07";
-    dontUnpack = true;
-    installPhase =
-      let
-        base = "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl";
-        ttf =
-          name: path: hash:
-          pkgs.fetchurl {
-            inherit name hash;
-            url = "${base}/${path}";
-          };
-        files = {
-          "MarkaziText[wght].ttf" =
-            ttf "MarkaziText-wght.ttf" "markazitext/MarkaziText%5Bwght%5D.ttf"
-              "sha256-QktzMWgRYP8qSyCb/DVuqVZNQpp9rqQ+5Nwo3o/0+f4=";
-          "ReemKufi[wght].ttf" =
-            ttf "ReemKufi-wght.ttf" "reemkufi/ReemKufi%5Bwght%5D.ttf"
-              "sha256-M+rRmGzUjBOMTZBsnlpjQYdyaEYfl2I0CaIBTeHNSqQ=";
-          "Qahiri-Regular.ttf" =
-            ttf "Qahiri-Regular.ttf" "qahiri/Qahiri-Regular.ttf"
-              "sha256-nE2M+6e2Y9rX7u61KmJXSfPh9exHKgpjM+FoSi9D298=";
+  googleArabic =
+    let
+      base = "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl";
+      ttf =
+        name: path: hash:
+        pkgs.fetchurl {
+          inherit name hash;
+          url = "${base}/${path}";
         };
-      in
-      ''
-        runHook preInstall
-        ${lib.concatStrings (
-          lib.mapAttrsToList (
-            file: src: "install -Dm644 ${src} \"$out/share/fonts/truetype/${file}\"\n"
-          ) files
-        )}
-        runHook postInstall
-      '';
-    meta = {
-      description = "Pinned Arabic Google Fonts (Markazi Text, Reem Kufi, Qahiri)";
-      license = lib.licenses.ofl;
-      platforms = lib.platforms.all;
+    in
+    pkgs.linkFarm "google-arabic-fonts" {
+      "share/fonts/truetype/MarkaziText[wght].ttf" =
+        ttf "MarkaziText-wght.ttf" "markazitext/MarkaziText%5Bwght%5D.ttf"
+          "sha256-QktzMWgRYP8qSyCb/DVuqVZNQpp9rqQ+5Nwo3o/0+f4=";
+      "share/fonts/truetype/ReemKufi[wght].ttf" =
+        ttf "ReemKufi-wght.ttf" "reemkufi/ReemKufi%5Bwght%5D.ttf"
+          "sha256-M+rRmGzUjBOMTZBsnlpjQYdyaEYfl2I0CaIBTeHNSqQ=";
+      "share/fonts/truetype/Qahiri-Regular.ttf" =
+        ttf "Qahiri-Regular.ttf" "qahiri/Qahiri-Regular.ttf"
+          "sha256-nE2M+6e2Y9rX7u61KmJXSfPh9exHKgpjM+FoSi9D298=";
     };
-  };
   statusAlphabet = {
     running = {
       codepoint = "ea71";

@@ -10,15 +10,15 @@ in
       ...
     }:
     let
-      inherit (config.local) host;
+      inherit (config.local) host user;
+      inherit (config.local.env) xdg;
       cfg = config.homebrew;
       brewfile = "homebrew/Brewfile";
       brewfileHash = builtins.hashString "sha256" cfg.brewfile;
-      user = config.system.primaryUser;
       tap = "local/casks";
       tapEtc = "homebrew/tap";
       tapDir = "${cfg.prefix}/Library/Taps/local/homebrew-casks";
-      asUser = "/usr/bin/sudo -u ${lib.escapeShellArg user} -H";
+      asUser = "/usr/bin/sudo -u ${lib.escapeShellArg user.username} -H";
       greedy = name: {
         inherit name;
         greedy = true;
@@ -35,8 +35,8 @@ in
         "${tapEtc}/Casks".source = ./Casks;
         "homebrew/brew.env".text = lib.generators.toKeyValue { } {
           HOMEBREW_BUNDLE_FILE = "/etc/${brewfile}";
-          HOMEBREW_XDG_CONFIG_HOME = config.local.env.sharedEnv.XDG_CONFIG_HOME;
-          HOMEBREW_BUNDLE_USER_CACHE = "${config.local.env.sharedEnv.XDG_CACHE_HOME}/homebrew/bundler";
+          HOMEBREW_XDG_CONFIG_HOME = xdg.configHome;
+          HOMEBREW_BUNDLE_USER_CACHE = "${xdg.cacheHome}/homebrew/bundler";
           HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY = 1;
           HOMEBREW_BAT = 1;
           HOMEBREW_NO_AUTO_UPDATE = 1;
@@ -77,7 +77,7 @@ in
             ${lib.escapeShellArg "${cfg.prefix}/Caskroom"}
             ${lib.escapeShellArg "${cfg.prefix}/Cellar"}
             ${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}
-            ${lib.escapeShellArg "${config.local.env.sharedEnv.XDG_CONFIG_HOME}/homebrew/trust.json"}
+            ${lib.escapeShellArg "${xdg.configHome}/homebrew/trust.json"}
           )
           local _tap _stat
           for _tap in ${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*; do
