@@ -102,7 +102,7 @@
           id = "scratch";
           label = "scratch shell";
           float = floats.utility;
-          scope = "workspace";
+          per_workspace = true;
           args = [
             host.shell
             "-l"
@@ -227,7 +227,7 @@
       );
 
       # --- [ENTRY_POINT] ----------------------------------------------------------------
-      runtimeData = {
+      runtimeOptions = {
         paths = {
           zsh = host.shell;
           zellij = lib.getExe config.programs.zellij.package;
@@ -245,7 +245,7 @@
           local config = wezterm.config_builder()
           config:set_strict_mode(true)
           ${settings |> lib.mapAttrs' (k: lib.nameValuePair "config.${k}") |> toLua { asBindings = true; }}
-          require("runtime").setup(config, ${toLua { } runtimeData})
+          require("runtime").apply_to_config(config, ${toLua { } runtimeOptions})
           return config
         '';
         checkPhase = ''${lib.getExe' pkgs.lua5_4 "luac"} -p "$target"'';
