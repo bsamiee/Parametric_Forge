@@ -33,8 +33,7 @@
               fzf-pad = "4";
               switch-group = "'<' '>'";
             };
-            ":fzf-tab:complete:(cd|cdi|__zoxide_z|__zoxide_zi):*".fzf-preview =
-              "'eza -1 --color=always --icons=always $realpath'";
+            ":fzf-tab:complete:(cd|cdi):*".fzf-preview = "'eza -1 --color=always --icons=always $realpath'";
             ":fzf-tab:complete:(ls|eza|bat|cat|vim|code):*".fzf-preview =
               "'[[ -d $realpath ]] && eza -la --color=always --icons=always $realpath || bat --color=always --style=numbers --line-range=:200 $realpath 2>/dev/null'";
             ":fzf-tab:complete:kill:*".fzf-preview = "'ps -p $word -o pid,ppid,stat,command 2>/dev/null'";
