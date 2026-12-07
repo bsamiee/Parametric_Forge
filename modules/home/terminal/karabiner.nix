@@ -53,6 +53,7 @@
       # --- [STAGING] --------------------------------------------------------------------
       stage = pkgs.writeShellApplication {
         name = "stage-karabiner-config";
+        runtimeInputs = [ pkgs.jq ];
         text = ''
           target=${lib.escapeShellArg "${config.xdg.configHome}/karabiner/karabiner.json"}
           mkdir -p "''${target%/*}"
