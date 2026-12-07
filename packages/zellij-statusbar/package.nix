@@ -6,7 +6,7 @@
   wasmtime,
   writableTmpDirAsHomeHook,
   writeText,
-  data ? writeText "statusbar.json" "{}",
+  settings ? writeText "statusbar.json" "{}",
 }:
 pkgsCross.wasm32-wasip1.callPackage (
   {
@@ -43,7 +43,7 @@ pkgsCross.wasm32-wasip1.callPackage (
     ];
     env = {
       RUSTFLAGS = "-C linker=wasm-ld";
-      STATUSBAR_DATA = "${data}";
+      STATUSBAR_CONFIG = "${settings}";
     };
     preBuild = ''
       export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$NIX_BUILD_TOP=/build"

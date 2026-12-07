@@ -38,7 +38,7 @@
         other = "input";
       };
 
-      # --- [STATUSBAR_DATA] -------------------------------------------------------------
+      # --- [STATUSBAR_SETTINGS] ---------------------------------------------------------
       hex = color: lib.fromHexString (lib.removePrefix "#" color.hex);
       layer = name: color: {
         inherit name;
@@ -76,7 +76,7 @@
           done = false;
         };
       };
-      data = {
+      settings = {
         palette =
           tone
           |> lib.getAttrs [
@@ -127,7 +127,7 @@
         statusbar = {
           source = "${
             pkgs.local.zellij-statusbar.override {
-              data = pkgs.writeText "statusbar.json" (builtins.toJSON data);
+              settings = pkgs.writeText "statusbar.json" (builtins.toJSON settings);
             }
           }/bin/statusbar.wasm";
           inherit permissions;

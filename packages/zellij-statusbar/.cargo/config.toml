@@ -7,4 +7,4 @@ target = "wasm32-wasip1"
 
 # Nix passes the generated statusbar.json; cargo and rust-analyzer only need a readable path
 [env]
-STATUSBAR_DATA = "/dev/null"
+STATUSBAR_CONFIG = "/dev/null"

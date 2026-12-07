@@ -15,7 +15,7 @@ use zellij_tile::{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CONFIG: &str = include_str!(env!("STATUSBAR_DATA"));
+const CONFIG: &str = include_str!(env!("STATUSBAR_CONFIG"));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ impl ZellijSharedPlugin for Plugin {
                 execute(&bar, bar.load());
                 self.0 = Some(bar);
             }
-            Err(error) => eprintln!("statusbar: failed to decode embedded data: {error}"),
+            Err(error) => eprintln!("statusbar: failed to decode embedded config: {error}"),
         }
     }
 
