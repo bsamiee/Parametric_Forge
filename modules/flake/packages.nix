@@ -350,7 +350,7 @@ in
         |> pkgs.linkFarm "bench-shell-${benchHost.name}";
       benchApp = pkgs.writeShellApplication {
         name = "bench";
-        meta.description = "Run canonical shell, Nix eval, and repo complexity benchmarks with JSON/ledger support";
+        meta.description = "Benchmark shell startup, cold Nix evaluation, and repository size, then save and compare reports";
         runtimeInputs = [
           pkgs.git
           pkgs.hyperfine
@@ -360,27 +360,26 @@ in
           pkgs.zsh
         ];
         text = ''
-          exec python3 ${./bench.py} \
-            --root "''${ git rev-parse --show-toplevel; }" \
-            --targets-json ${
-              builtins.toFile "bench-eval-targets.json" (
-                builtins.toJSON (
-                  lib.concatMapAttrs (
-                    kind:
-                    lib.mapAttrs' (
-                      name: _:
-                      lib.nameValuePair "${kind}.${name}" ".#${kind}Configurations.${name}.config.system.build.toplevel.drvPath"
-                    )
-                  ) configurations
-                )
+          exec python3 ${./bench.py} --targets ${
+            builtins.toFile "bench-eval-targets.json" (
+              builtins.toJSON (
+                lib.concatMapAttrs (
+                  kind:
+                  lib.mapAttrs' (
+                    name: _:
+                    lib.nameValuePair "${kind}.${name}" ".#${kind}Configurations.${name}.config.system.build.toplevel.drvPath"
+                  )
+                ) configurations
               )
-            } \
-            --shell-bundle ${
-              lib.escapeShellArg (
-                lib.optionalString (benchHost != null) ".#legacyPackages.${system}.bench-shell-bundle"
-              )
-            } \
-            "$@"
+            )
+          } ${
+            lib.escapeShellArgs (
+              lib.optionals (benchHost != null) [
+                "--shell-bundle"
+                ".#legacyPackages.${system}.bench-shell-bundle"
+              ]
+            )
+          } "$@"
         '';
       };
     in
