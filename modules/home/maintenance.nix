@@ -13,6 +13,7 @@ in
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      inherit (osConfig.local) env;
       inherit (config.local) secrets;
       home = config.home.homeDirectory;
 
@@ -57,7 +58,12 @@ in
           }
 
           # --- [DAILY]
-          prune 14 "$cache"/{nix/eval-cache-v6,nix/fetcher-locks,npm,pnpm/v12,pnpm/dlx} ${lib.escapeShellArg config.xdg.stateHome}/atuin/logs
+          prune 14 "$cache"/{nix/eval-cache-v6,nix/fetcher-locks,pnpm} ${
+            lib.escapeShellArgs [
+              env.sharedEnv.npm_config_cache
+              "${config.xdg.stateHome}/atuin/logs"
+            ]
+          }
           if [[ -d $cache/nix/tarball-cache-v2/objects/pack ]]; then
             for step in write repack expire; do
               git -C "$cache/nix/tarball-cache-v2" multi-pack-index "$step" || { status=$?; break; }
@@ -85,7 +91,9 @@ in
             if [[ -x $home/.cargo/bin/cargo && ''${ RUSTUP_AUTO_INSTALL=0 "$home/.cargo/bin/rustup" toolchain list 2>/dev/null || :; } =~ (^|$'\n')(nightly[^[:space:]]*) ]]; then
               RUSTUP_AUTO_INSTALL=0 "$home/.cargo/bin/cargo" "+''${BASH_REMATCH[2]}" -Zgc clean gc --max-src-age="7 days" || status=$?
             fi
-            ${lib.escapeShellArg "${osConfig.local.env.dotnetRoot}/dotnet"} nuget locals http-cache --clear >/dev/null || status=$?
+            ${lib.optionalString (env.sharedEnv ? DOTNET_ROOT) ''
+              ${lib.escapeShellArg "${env.sharedEnv.DOTNET_ROOT}/dotnet"} nuget locals http-cache --clear >/dev/null || status=$?
+            ''}
             tldr --update >/dev/null 2>&1 || status=$?
             prune 14 "$cache"/{gh,github-actions,pycache} "$cache"/swc-native-*
             ${lib.optionalString isDarwin ''
