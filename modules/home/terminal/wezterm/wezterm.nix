@@ -227,7 +227,7 @@
       );
 
       # --- [ENTRY_POINT] ----------------------------------------------------------------
-      runtimeOptions = {
+      eventOptions = {
         paths = {
           zsh = host.shell;
           zellij = lib.getExe config.programs.zellij.package;
@@ -245,7 +245,7 @@
           local config = wezterm.config_builder()
           config:set_strict_mode(true)
           ${settings |> lib.mapAttrs' (k: lib.nameValuePair "config.${k}") |> toLua { asBindings = true; }}
-          require("runtime").apply_to_config(config, ${toLua { } runtimeOptions})
+          require("events").apply_to_config(config, ${toLua { } eventOptions})
           return config
         '';
         checkPhase = ''${lib.getExe' pkgs.lua5_4 "luac"} -p "$target"'';
@@ -255,7 +255,7 @@
       # --- [CONFIG_FILES] ---------------------------------------------------------------
       xdg.configFile.wezterm.source = pkgs.linkFarm "wezterm-config" {
         "wezterm.lua" = weztermLua;
-        "runtime.lua" = ./runtime.lua;
+        "events.lua" = ./events.lua;
       };
     };
 }

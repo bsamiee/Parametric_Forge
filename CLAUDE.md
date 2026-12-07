@@ -31,7 +31,7 @@ Structural rules:
 - Home Manager tools with configuration get a file named for the tool, and package-only tools go in their folder's `packages.nix`
 - Tools spanning files get a folder: `apps/blender/`, `shell/zsh/`, `terminal/wezterm/`, and `terminal/zellij/` sit at the 5-segment limit
 - `_` marks non-module `.nix` files a sibling imports (`_manifest.nix`, `_overlay.nix`, `_mise-configs.nix`, `_wrapper.nix`)
-- Non-Nix files sit beside their consumer without a prefix (`spotlight.js`, `karabiner.jq`, `runtime.lua`, `video-sheets.sh`)
+- Non-Nix files sit beside their consumer without a prefix (`spotlight.js`, `karabiner.jq`, `events.lua`, `video-sheets.sh`)
 - `testRepoStructure` rejects `default.nix`, paths over 5 segments, and single-child directories except `packages/zellij-statusbar/{.cargo,tests}`
 - Sections open with a divider padded with dashes to column 90 (`# --- [INPUTS] ---`), subsections with an indented `# --- [GROUP]`
 - Dividers start with the file's comment marker (`//` in JavaScript, JSONC, and Rust, `--` in Lua), and comments state a non-obvious why alone

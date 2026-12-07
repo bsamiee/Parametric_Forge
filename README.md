@@ -206,7 +206,7 @@ Shell, native devshells, visual tokens, and terminal multiplexer:
 - `modules/home/theme/fonts.nix` (`local.typography`) owns font stacks on Darwin
 - DuckDB (`pkgs.local.duckdb`) keeps history, temp files, and secrets under XDG paths and loads pinned extensions from the store
 - `modules/home/terminal/chords.nix` projects collision-free modifier layers into Karabiner-Elements, WezTerm, and Zellij
-- Chord projections live in `modules/home/terminal/karabiner.{nix,jq}`, `wezterm/{wezterm.nix,runtime.lua}` (Darwin), and `zellij/`
+- Chord projections live in `modules/home/terminal/karabiner.{nix,jq}`, `wezterm/{wezterm.nix,events.lua}` (Darwin), and `zellij/`
 - Zellij runs `zellij-statusbar` and `zellij-agent-resume`, which resumes Claude Code, Codex, and Antigravity panes
 - `tmux` clears inherited `ZELLIJ*` variables from its global environment
 
