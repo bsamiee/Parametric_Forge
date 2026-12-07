@@ -13,18 +13,23 @@ in
     let
       inherit (config.local) host;
 
+      # --- [RUNTIME] --------------------------------------------------------------------
+      pythonPin = "3.13";
+      toolRoot = "${config.xdg.dataHome}/uv-tools";
+      toolEnv = {
+        UV_TOOL_DIR = "${toolRoot}/tools";
+        UV_TOOL_BIN_DIR = "${toolRoot}/bin";
+      };
+      uv = lib.getExe config.programs.uv.package;
+
       # --- [TOOL_ROWS] ------------------------------------------------------------------
       headlessTools = [
         "mcp-proxy-for-aws-cli"
         "trafilatura"
       ];
-      toolRows =
-        if host.isDarwin then
-          manifest.extensions.uv-tools.rows
-        else
-          lib.filterAttrs (name: _: lib.elem name headlessTools) manifest.extensions.uv-tools.rows;
-      toolRoot = "${config.xdg.dataHome}/uv-tools";
-      uv = lib.getExe config.programs.uv.package;
+      toolRows = lib.filterAttrs (
+        name: _: host.isDarwin || lib.elem name headlessTools
+      ) manifest.extensions.uv-tools.rows;
       requirement =
         package: row:
         let
@@ -49,7 +54,7 @@ in
         mkdir -p "$out"
         ${
           commandList
-          |> map (cmd: ''ln -s ${lib.escapeShellArg "${toolRoot}/bin/${cmd}"} "$out/${cmd}"'')
+          |> map (cmd: ''ln -s ${lib.escapeShellArg "${toolEnv.UV_TOOL_BIN_DIR}/${cmd}"} "$out/${cmd}"'')
           |> lib.concatLines
         }
       '';
@@ -61,7 +66,7 @@ in
           _: line:
           let
             words = lib.splitString " " line;
-            environment = "${toolRoot}/tools/${normalize package}";
+            environment = "${toolEnv.UV_TOOL_DIR}/${normalize package}";
           in
           {
             inherit environment;
@@ -76,53 +81,72 @@ in
             mkdir -p "$out/bin"
             # Wrapped uv tool binaries live out-of-store under $XDG_DATA_HOME/uv-tools.
             assertExecutable() { :; }
-            ${lib.concatMapAttrsStringSep "\n" (
-              name: launcher:
-              let
-                argFlags = lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") launcher.args;
-              in
-              ''makeBinaryWrapper ${lib.escapeShellArg launcher.entry} "$out/bin/${name}" --set VIRTUAL_ENV ${lib.escapeShellArg launcher.environment} ${argFlags}''
-            ) launchers}
+            ${lib.concatMapAttrsStringSep "\n" (name: launcher: ''
+              makeBinaryWrapper ${lib.escapeShellArg launcher.entry} "$out/bin/${name}" ${
+                lib.escapeShellArgs (
+                  [
+                    "--set"
+                    "VIRTUAL_ENV"
+                    launcher.environment
+                  ]
+                  ++ lib.concatMap (arg: [
+                    "--add-flag"
+                    arg
+                  ]) launcher.args
+                )
+              }
+            '') launchers}
           '';
 
-      # --- [TOOLS_TABLE] ----------------------------------------------------------------
-      specHash =
-        package: row: { inherit package row; } |> builtins.toJSON |> builtins.hashString "sha256";
+      # --- [INSTALLER] ------------------------------------------------------------------
+      uvToolInstall = pkgs.writeShellApplication {
+        name = "uv-tool-install";
+        runtimeInputs = [
+          config.programs.uv.package
+          config.programs.git.package
+        ];
+        runtimeEnv = toolEnv;
+        text = ''
+          name=$1 hash=$2 requirement=$3
+          IFS=, read -ra deps <<<"$4"
+          IFS=: read -ra entries <<<"$5"
+          stamp=$UV_TOOL_DIR/$name/.spec-hash
+          installed() {
+            for entry in "''${entries[@]}"; do [[ -x $entry ]] || return 1; done
+          }
+          [[ -f $stamp && $(<"$stamp") == "$hash" ]] && installed && exit 0
+          if ! error=''${ uv tool install -q --force "''${deps[@]/#/--with=}" "$requirement" 2>&1; }; then
+            cause=''${error##*$'\n'}
+            echo "uv-tools failed: $requirement | ''${cause#"''${cause%%[! ]*}"}" >&2
+            exit 1
+          fi
+          installed || { echo "uv-tools failed: $requirement | entrypoint missing" >&2; exit 1; }
+          printf '%s\n' "$hash" >"$stamp"
+        '';
+      };
       toolsTable =
         toolRows
-        |> lib.mapAttrsToList (
-          package: row:
-          let
-            entries =
-              map (command: "${toolRoot}/bin/${command}") row.commands
-              ++ lib.mapAttrsToList (name: _: launchers.${name}.entry) (row.launchers or { });
-          in
-          lib.concatStringsSep "|" [
-            (normalize package)
-            (specHash package row)
-            (requirement package row)
-            (row.python or "")
-            (lib.concatStringsSep "," (row.withPackages or [ ]))
-            (lib.concatStringsSep ":" entries)
-          ]
+        |> lib.concatMapAttrsStringSep "" (
+          package: row: ''
+            ${normalize package}
+            ${builtins.hashString "sha256" (builtins.toJSON { inherit package row pythonPin; })}
+            ${requirement package row}
+            ${lib.concatStringsSep "," (row.withPackages or [ ])}
+            ${lib.concatStringsSep ":" (
+              map (command: "${toolEnv.UV_TOOL_BIN_DIR}/${command}") row.commands
+              ++ lib.mapAttrsToList (name: _: launchers.${name}.entry) (row.launchers or { })
+            )}
+          ''
         )
-        |> lib.concatLines
         |> pkgs.writeText "uv-tools.table";
-      toolNames = toolRows |> lib.attrNames |> map normalize;
-      toolEnv = "export UV_TOOL_DIR=${lib.escapeShellArg "${toolRoot}/tools"} UV_TOOL_BIN_DIR=${lib.escapeShellArg "${toolRoot}/bin"} UV_LINK_MODE=clone";
     in
     {
-      # --- [UV] -------------------------------------------------------------------------
-      # Omit uv default prerelease = "if-necessary-or-explicit"; repos opt into "allow" per pyproject.toml.
-      programs.uv = {
-        enable = true;
-        settings.link-mode = "clone";
-      };
+      programs.uv.enable = true;
 
-      xdg.configFile."uv/.python-version".text = "3.13\n";
+      xdg.configFile."uv/.python-version".text = "${pythonPin}\n";
 
       home = {
-        # --- [PACKAGES_AND_BINS] --------------------------------------------------------
+        # --- [PACKAGES] -----------------------------------------------------------------
         packages = [
           pkgs.python315
           pkgs.ruff
@@ -134,78 +158,24 @@ in
         );
 
         # --- [ACTIVATION] ---------------------------------------------------------------
-        extraActivationPath = [ config.programs.git.package ];
-        activation = {
-          uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-            (
-              ${toolEnv}
-              running=0 failed=0 changed=0
-              entries_ok() {
-                local e
-                local -a es=()
-                IFS=: read -ra es <<<"$1"
-                for e in "''${es[@]}"; do [[ -x $e ]] || return 1; done
-              }
-              install_tool() {
-                local stamp=$1 hash=$2 req=$3 py=$4 deps=$5 entries=$6 dep error cause
-                local -a args=() dep_list=()
-                [[ -z $py ]] || args+=(--python "$py")
-                if [[ -n $deps ]]; then
-                  IFS=, read -ra dep_list <<<"$deps"
-                  for dep in "''${dep_list[@]}"; do args+=(--with "$dep"); done
-                fi
-                if ! error=''${ run ${uv} tool install -q "''${args[@]}" "$req" 2>&1; }; then
-                  cause="''${error##*$'\n'}"
-                  echo "uv-tools failed: $req | ''${cause#"''${cause%%[! ]*}"}" >&2
-                  return 1
-                fi
-                if [[ ! -v DRY_RUN ]]; then
-                  entries_ok "$entries" || { echo "uv-tools failed: $req | entrypoint missing" >&2; return 1; }
-                  printf '%s\n' "$hash" >"$stamp"
-                fi
-              }
-              while IFS='|' read -r norm hash req py deps entries; do
-                stamp="$UV_TOOL_DIR/$norm/.spec-hash"
-                cur=""
-                [[ ! -f $stamp ]] || IFS= read -r cur <"$stamp" || true
-                if [[ $cur != "$hash" ]] || ! entries_ok "$entries"; then
-                  (( running < 6 )) || { wait -n || failed=1; (( --running || 1 )); }
-                  install_tool "$stamp" "$hash" "$req" "$py" "$deps" "$entries" &
-                  (( ++running ))
-                  changed=1
-                fi
-              done <${toolsTable}
-              while (( running > 0 )); do
-                wait -n || failed=1
-                (( --running || 1 ))
-              done
-              if (( changed && failed == 0 )); then
-                run ${uv} cache prune --ci || echo "uv-tools: cache prune failed" >&2
-              fi
-              (( failed == 0 ))
-            )
-          '';
-          uvToolsPrune = lib.hm.dag.entryAfter [ "linkGeneration" "uvTools" ] ''
-            (
-              shopt -s nullglob
-              ${toolEnv}
-              declare -A keep=(${
-                toolNames |> map (name: "[${lib.escapeShellArg name}]=1") |> lib.concatStringsSep " "
-              })
-              pruned=0
-              for environment in "$UV_TOOL_DIR"/*/; do
-                name=''${environment%/}
-                name=''${name##*/}
-                if [[ -z ''${keep[$name]-} ]]; then
-                  run ${uv} tool uninstall -q "$name" && pruned=1 || echo "uv-tools failed: $name | uninstall" >&2
-                fi
-              done
-              if (( pruned )); then
-                run ${uv} cache prune --ci || echo "uv-tools: cache prune failed" >&2
-              fi
-            )
-          '';
-        };
+        activation.uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+          run xargs -d '\n' -n 5 -P 6 ${lib.getExe uvToolInstall} <${toolsTable}
+          (
+            shopt -s nullglob
+            export UV_TOOL_DIR=${lib.escapeShellArg toolEnv.UV_TOOL_DIR} UV_TOOL_BIN_DIR=${lib.escapeShellArg toolEnv.UV_TOOL_BIN_DIR}
+            declare -A keep=(${
+              toolRows
+              |> lib.attrNames
+              |> map (name: "[${normalize name}]=1")
+              |> lib.concatStringsSep " "
+            })
+            for environment in "$UV_TOOL_DIR"/*/; do
+              name=''${environment%/}
+              name=''${name##*/}
+              [[ -n ''${keep[$name]-} ]] || run ${uv} tool uninstall -q "$name" || echo "uv-tools failed: $name | uninstall" >&2
+            done
+          )
+        '';
       };
     };
 }
