@@ -10,7 +10,7 @@
       inherit (config.local) applications theme typography;
       inherit (config.targets.darwin) defaults currentHostDefaults;
       home = config.home.homeDirectory;
-      quicklookMono = typography.roles.${typography.surfaces.quicklook.family};
+      quicklookMono = typography.roles.mono;
       sparkleAutoUpdate = {
         SUEnableAutomaticChecks = true;
         SUAutomaticallyUpdate = true;

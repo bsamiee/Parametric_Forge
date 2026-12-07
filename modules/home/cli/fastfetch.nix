@@ -144,7 +144,11 @@
                   (row "shell" "" { format = "{pretty-name} {version}"; })
                   (row "terminal" "󰕰" { format = "{pretty-name}"; })
                 ]
-                ++ lib.optional isDarwin (row "custom" "" { format = typography.projections.fastfetchLabel; })
+                ++ lib.optional isDarwin (
+                  row "custom" "" {
+                    format = "${typography.roles.mono} ${toString (builtins.floor typography.surfaces.terminal.size)}pt";
+                  }
+                )
               ))
               (section "HW   " (
                 [

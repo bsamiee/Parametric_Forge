@@ -39,10 +39,7 @@
       ++ [ roles.emoji ]
       ++ roles.gaps;
       surfaces = {
-        quicklook = {
-          family = "mono";
-          size = 15.0;
-        };
+        quicklook.size = 15.0;
         terminal = {
           size = 13.0;
           leading = 0.95;
@@ -70,7 +67,6 @@
         type = lib.types.raw;
         default = {
           inherit roles chains surfaces;
-          projections.fastfetchLabel = "${roles.mono} ${toString (builtins.floor surfaces.terminal.size)}pt";
         };
       };
 

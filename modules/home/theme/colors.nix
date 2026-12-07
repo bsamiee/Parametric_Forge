@@ -130,21 +130,6 @@
         };
       };
 
-      # --- [ICONS] ----------------------------------------------------------------------
-      icons = {
-        process = {
-          python = "󰌠";
-          node = "󰎙";
-          ssh = "󰣀";
-          nix = "󱄅";
-          container = "";
-        };
-        alphabet = {
-          running.glyph = "";
-          failure.glyph = "";
-        };
-      };
-
       # --- [TMTHEME] --------------------------------------------------------------------
       scope = name: scope: color: extra: {
         inherit name scope;
@@ -226,10 +211,6 @@
         |> lib.concatStringsSep ":";
       projections = {
         tmThemeFile = pkgs.writeText "${name}.tmTheme" tmTheme;
-        gitHex = lib.mapAttrs (_: g: {
-          color = g.color.hex;
-          inherit (g) ascii;
-        }) roles.git;
         weztermColorScheme =
           hexOf {
             inherit (palette) foreground background;
@@ -337,7 +318,6 @@
             name
             palette
             roles
-            icons
             projections
             ;
         };
