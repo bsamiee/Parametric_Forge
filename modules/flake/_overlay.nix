@@ -25,6 +25,44 @@ let
       }
     );
 
+  # --- [RELEASES] -----------------------------------------------------------------------
+  mkBinaryRelease =
+    name: row:
+    let
+      native = row ? assets;
+      recipe = recipes.${name} or (if row ? bundle then bundle name row else cli row);
+    in
+    prev.stdenvNoCC.mkDerivation (
+      removeAttrs recipe [ "install" ]
+      // {
+        pname = name;
+        inherit (row) version;
+        src = lib.mapNullable (fetch row) (if native then row.assets.${system} or null else row);
+        nativeBuildInputs =
+          lib.optional (isLinux && native) prev.autoPatchelfHook ++ recipe.nativeBuildInputs or [ ];
+        buildInputs = lib.optional (isLinux && native) prev.stdenv.cc.cc.lib ++ recipe.buildInputs or [ ];
+        dontUnpack = recipe.dontUnpack or true;
+        dontConfigure = true;
+        dontBuild = true;
+        strictDeps = true;
+        installPhase = ''
+          runHook preInstall
+          ${recipe.install}
+          runHook postInstall
+        '';
+        passthru = recipe.passthru or { };
+        meta = {
+          inherit (row) description homepage;
+          license = lib.licenses.${row.license};
+          platforms = if native then lib.attrNames row.assets else lib.platforms.unix;
+          sourceProvenance = map (type: lib.sourceTypes.${type}) (
+            row.sourceProvenance or (lib.optional native "binaryNativeCode")
+          );
+        }
+        // lib.optionalAttrs (row.mainProgram != null) { inherit (row) mainProgram; };
+      }
+    );
+
   # --- [BUILDERS] -----------------------------------------------------------------------
   fetch =
     row: asset:
@@ -40,33 +78,30 @@ let
       unpacked = row.source.unpack or false;
       raw = row.raw or false;
       dir = if unpacked then ''"$src"'' else ".";
+      complete =
+        shell:
+        ''--${shell} <("$out/bin/${row.mainProgram}" ${
+          lib.replaceStrings [ "{shell}" ] [ shell ] row.completion
+        })'';
     in
     {
       nativeBuildInputs =
         lib.optional (row ? completion || row ? man) prev.installShellFiles
         ++ lib.optional (row ? completion) prev.writableTmpDirAsHomeHook
         ++ lib.optional (!unpacked && lib.hasSuffix ".zip" row.source.asset or "") prev.unzip;
-      install =
-        lib.concatMapAttrsStringSep "\n" (
+      install = lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (
           bin: path: ''install -Dm755 ${if raw then ''"$src"'' else "${dir}/${path}"} "$out/bin/${bin}"''
         ) (binsOf row)
-        + lib.concatMapStrings (page: "\ninstallManPage ${dir}/${page}") row.man or [ ];
+        ++ map (page: "installManPage ${dir}/${page}") row.man or [ ]
+        ++
+          lib.optional (row ? completion)
+            "installShellCompletion --cmd ${row.mainProgram} ${complete "bash"} ${complete "fish"} ${complete "zsh"}"
+      );
     }
     // lib.optionalAttrs (!unpacked && !raw) {
       dontUnpack = false;
       sourceRoot = ".";
-    }
-    // lib.optionalAttrs (row ? completion) {
-      postFixup =
-        let
-          generate =
-            shell:
-            ''<("$out/bin/${row.mainProgram}" ${lib.replaceStrings [ "{shell}" ] [ shell ] row.completion})'';
-        in
-        ''
-          installShellCompletion --cmd ${row.mainProgram} \
-            --bash ${generate "bash"} --fish ${generate "fish"} --zsh ${generate "zsh"}
-        '';
     };
 
   bundle =
@@ -205,44 +240,6 @@ let
     };
   };
 
-  # --- [RELEASES] -----------------------------------------------------------------------
-  mkBinaryRelease =
-    name: row:
-    let
-      native = row ? assets;
-      recipe = recipes.${name} or (if row ? bundle then bundle name row else cli row);
-    in
-    prev.stdenvNoCC.mkDerivation (
-      {
-        pname = name;
-        inherit (row) version;
-        src = lib.mapNullable (fetch row) (if native then row.assets.${system} or null else row);
-        dontUnpack = true;
-        dontConfigure = true;
-        dontBuild = true;
-        strictDeps = true;
-        meta = {
-          inherit (row) description homepage;
-          license = lib.licenses.${row.license};
-          platforms = if native then lib.attrNames row.assets else lib.platforms.unix;
-          sourceProvenance = map (type: lib.sourceTypes.${type}) (
-            row.sourceProvenance or (lib.optional native "binaryNativeCode")
-          );
-        }
-        // lib.optionalAttrs (row.mainProgram != null) { inherit (row) mainProgram; };
-      }
-      // removeAttrs recipe [ "install" ]
-      // {
-        nativeBuildInputs =
-          lib.optional (isLinux && native) prev.autoPatchelfHook ++ recipe.nativeBuildInputs or [ ];
-        buildInputs = lib.optional (isLinux && native) prev.stdenv.cc.cc.lib ++ recipe.buildInputs or [ ];
-        installPhase = ''
-          runHook preInstall
-          ${recipe.install}
-          runHook postInstall
-        '';
-      }
-    );
 in
 {
   local = lib.makeScope prev.newScope (
