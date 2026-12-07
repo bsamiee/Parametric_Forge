@@ -1,0 +1,18 @@
+{
+  flake.modules.homeManager.media =
+    { pkgs, ... }:
+    {
+      # --- [EXIFTOOL] -------------------------------------------------------------------
+      home.packages = [ pkgs.exiftool ];
+      xdg.configFile."exiftool/.ExifTool_config".text = ''
+        %Image::ExifTool::UserDefined::Shortcuts = (
+            Provenance => [qw(XMP-dc:Creator XMP-dc:Source XMP-dc:Rights XMP-xmpRights:WebStatement XMP-xmpRights:UsageTerms
+                              XMP-iptcExt:ArtworkTitle XMP-iptcExt:ArtworkCreator XMP-iptcExt:ArtworkDateCreated XMP-iptcExt:ArtworkSource
+                              XMP-iptcExt:ArtworkSourceInventoryNo XMP-iptcExt:ArtworkSourceInvURL)],
+            Inventory  => [qw(File:FileType File:MIMEType Composite:ImageSize EXIF:Orientation ICC_Profile:ProfileDescription
+                              File:BitsPerSample File:YCbCrSubSampling XMP-dc:Creator XMP-dc:Source XMP-dc:Rights)],
+        );
+        1;
+      '';
+    };
+}
