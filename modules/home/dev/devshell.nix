@@ -212,11 +212,7 @@
       # --- [CLAUDE_ENV_INIT] ------------------------------------------------------------
       claudeEnvSnippet = pkgs.writeText "claude-env-snippet.sh" ''
         # __claude_env_init_loaded
-        _c_op=${lib.escapeShellArg secrets.sessionCache}
-        if [[ -f $_c_op ]]; then
-          { IFS= read -r; IFS= read -r _c_l2; } <"$_c_op"
-          [[ $_c_l2 == "export SESSION_CACHE_STAMP=\"''${SESSION_CACHE_STAMP:-}\"" ]] || source "$_c_op"
-        fi
+        [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || source ${lib.escapeShellArg secrets.sessionCache}
         ${undoFunctions "\${!1}"}
         _c_dir=$PWD _c_flake= _c_mise=
         while :; do
@@ -239,7 +235,7 @@
           export __NIX_DEVSHELL_DIR="$_c_flake" __NIX_DEVSHELL_UNDO __NIX_DEVSHELL_ENV_FILE="$_c_env"
         fi
         [[ -n ''${__MISE_SESSION:-} || -z $_c_mise ]] || eval "$(${lib.getExe config.programs.mise.package} hook-env -s bash)"
-        unset _c_op _c_l2 _c_dir _c_flake _c_mise _c_f _c_env
+        unset _c_dir _c_flake _c_mise _c_f _c_env
       '';
       claudeEnvInit = pkgs.writeShellApplication {
         name = "claude-env-init";
