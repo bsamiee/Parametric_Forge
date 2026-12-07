@@ -193,15 +193,10 @@ in
                     printf '==> cask %s: %s -> %s\n' "$token" "$cur" "$latest"
                     if new_sha=''${ curl -fsSL --retry 3 --retry-delay 2 "$asset_url" | sha256sum; }; then
                       new_sha=''${new_sha%% *}
-                      if [[ $new_sha =~ ^[0-9a-f]{64}$ ]]; then
-                        content=$(<"$rb")
-                        content=''${content/version \"$cur\"/version \"$latest\"}
-                        printf '%s\n' "''${content/sha256 \"''${cask_sha[$token]}\"/sha256 \"$new_sha\"}" >"$rb"
-                        printf 'updated %s (%s -> %s, sha256 %s)\n' "$rb" "$cur" "$latest" "$new_sha"
-                      else
-                        printf 'update-pins: invalid sha256 for cask %s: %s\n' "$token" "$new_sha" >&2
-                        failed+=("cask:$token")
-                      fi
+                      content=$(<"$rb")
+                      content=''${content/version \"$cur\"/version \"$latest\"}
+                      printf '%s\n' "''${content/sha256 \"''${cask_sha[$token]}\"/sha256 \"$new_sha\"}" >"$rb"
+                      printf 'updated %s (%s -> %s, sha256 %s)\n' "$rb" "$cur" "$latest" "$new_sha"
                     else
                       printf 'update-pins: failed to download %s\n' "$asset_url" >&2
                       failed+=("cask:$token")
