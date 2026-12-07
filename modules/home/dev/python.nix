@@ -17,8 +17,7 @@ in
       pythonPin = "3.13";
       toolEnv = {
         UV_TOOL_DIR = "${config.xdg.dataHome}/uv-tools/tools";
-        # uv writes every entrypoint of a package (blender-asset-tracer's `bat` among them);
-        # only the declared commands are linked into ~/.local/bin.
+        # All uv entrypoints go here (blender-asset-tracer's `bat`), only declared ones reach PATH
         UV_TOOL_BIN_DIR = "${config.xdg.dataHome}/uv-tools/bin";
       };
 
