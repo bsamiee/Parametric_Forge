@@ -80,6 +80,9 @@ let
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
       isDaemon = daily == null;
       pad2 = lib.fixedWidthNumber 2;
+      escapeSystemdExecArgs = lib.concatMapStringsSep " " (
+        arg: lib.replaceStrings [ "%" "$" ] [ "%%" "$$" ] (builtins.toJSON (toString arg))
+      );
     in
     lib.optionalAttrs isDarwin {
       launchd.agents.${name} = {
@@ -116,7 +119,7 @@ let
         services.${name} = {
           Unit.Description = description;
           Service = {
-            ExecStart = lib.escapeShellArgs argv;
+            ExecStart = escapeSystemdExecArgs argv;
           }
           // lib.optionalAttrs (!isDaemon) {
             Type = "oneshot";

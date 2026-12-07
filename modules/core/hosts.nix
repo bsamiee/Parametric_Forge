@@ -216,7 +216,7 @@ let
           };
           user = mkOption {
             type = types.str;
-            default = if isDarwin && config.user != null then config.user else "root";
+            default = if config.user != null && config.kind != "nixos-vps" then config.user else "root";
           };
         };
         extraOsModules = mkOption {
@@ -374,16 +374,28 @@ let
             };
           };
         };
-        commonOsModule = {
-          _module.args.pkgFor = localLib.pkgFor pkgs;
-          nixpkgs.pkgs = pkgs;
-          networking.hostName = host.name;
-          system = {
-            configurationRevision = self.rev or self.dirtyRev or null;
-            stateVersion = host.stateVersion.system;
-          };
-        }
-        // hmCommon;
+        commonOsModule =
+          { config, ... }:
+          {
+            _module.args.pkgFor = localLib.pkgFor pkgs;
+            nixpkgs.pkgs = pkgs;
+            networking.hostName = host.name;
+            system = {
+              configurationRevision = self.rev or self.dirtyRev or null;
+              stateVersion = host.stateVersion.system;
+            };
+            programs = {
+              zsh = {
+                enableCompletion = false;
+                promptInit = "";
+                histSize = 50000;
+                histFile = "${config.local.env.xdg.stateHome}/zsh/history";
+              }
+              // lib.optionalAttrs host.isDarwin { enableBashCompletion = false; };
+              bash.interactiveShellInit = "HISTFILE=${config.local.env.xdg.stateHome}/bash/history";
+            };
+          }
+          // hmCommon;
         sharedModules = [
           identityMod
           commonOsModule
@@ -396,32 +408,19 @@ let
           modules = [
             inputs.home-manager.darwinModules.home-manager
             ../../darwin/homebrew.nix
-            (
-              { config, ... }:
-              {
-                _module.args.host = legacyHost;
-                documentation.enable = false;
-                networking.computerName = host.label;
-                system = {
-                  primaryUser = userObj.username;
-                  tools = {
-                    darwin-uninstaller.enable = false;
-                    darwin-option.enable = false;
-                  };
+            {
+              _module.args.host = legacyHost;
+              documentation.enable = false;
+              networking.computerName = host.label;
+              system = {
+                primaryUser = userObj.username;
+                tools = {
+                  darwin-uninstaller.enable = false;
+                  darwin-option.enable = false;
                 };
-                programs = {
-                  info.enable = false;
-                  zsh = {
-                    enableCompletion = false;
-                    enableBashCompletion = false;
-                    promptInit = "";
-                    histSize = 50000;
-                    histFile = "${config.local.env.sharedEnv.XDG_STATE_HOME}/zsh/history";
-                  };
-                  bash.interactiveShellInit = "HISTFILE=${config.local.env.sharedEnv.XDG_STATE_HOME}/bash/history";
-                };
-              }
-            )
+              };
+              programs.info.enable = false;
+            }
           ]
           ++ sharedModules;
         }
@@ -436,6 +435,8 @@ let
     pkgs: nixosCfg:
     let
       inherit (nixosCfg.config.system.build) toplevel;
+      inherit (nixosCfg.config.boot.loader) systemd-boot efi;
+      loaderConf = lib.escapeShellArg "${efi.efiSysMountPoint}/loader/loader.conf";
       activateScript = pkgs.writeShellScript "deploy-rs-activate" ''
         set -euo pipefail
         cd /tmp
@@ -443,7 +444,17 @@ let
         [[ ''${DRY_ACTIVATE:-} == 1 ]] && mode=dry-activate
         [[ ''${BOOT:-} == 1 ]] && mode=boot
         [[ ''${TEST:-} == 1 ]] && mode=test
-        exec "$PROFILE/bin/switch-to-configuration" "$mode"
+        ${
+          if systemd-boot.enable then
+            ''
+              "$PROFILE/bin/switch-to-configuration" "$mode"
+              if [[ $mode == switch && -f ${loaderConf} ]]; then
+                ${pkgs.gnused}/bin/sed -i '/^default /d' ${loaderConf}
+              fi
+            ''
+          else
+            ''exec "$PROFILE/bin/switch-to-configuration" "$mode"''
+        }
       '';
       activate = pkgs.runCommand "${toplevel.name}-activate" { } ''
         install -Dm755 ${activateScript} "$out/deploy-rs-activate"
