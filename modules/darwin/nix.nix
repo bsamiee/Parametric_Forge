@@ -208,8 +208,7 @@ in
 
           # --- [LINUX_BUILDER_VZ]
           # Bootstrap with `config = { }` first so prebuilt linux-builder-vz substitutes cleanly.
-          linux-builder = lib.mkIf host.linuxBuilder.enable {
-            enable = true;
+          linux-builder = {
             package = pkgs.darwin.linux-builder-vz;
             systems = [
               "aarch64-linux"

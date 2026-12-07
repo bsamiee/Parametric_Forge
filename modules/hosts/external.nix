@@ -5,9 +5,5 @@
     kind = "external-linux";
     system = "x86_64-linux";
     rcloneSftp = true;
-    tailscale = {
-      tags = [ "tag:server" ];
-      sshServer = true;
-    };
   });
 }

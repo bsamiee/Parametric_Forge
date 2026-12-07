@@ -8,7 +8,6 @@
       ...
     }:
     let
-      inherit (config.local) host;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       home = config.home.homeDirectory;
       support = if isDarwin then "${home}/Library/Application Support" else config.xdg.configHome;
@@ -45,7 +44,7 @@
           "${config.xdg.configHome}/libreoffice/4/user/registrymodifications.xcu";
       libreOfficeHash = libreOfficeRows |> builtins.toJSON |> builtins.hashString "sha256";
     in
-    lib.mkIf host.hasGui {
+    lib.mkIf isDarwin {
       # --- [PREFERENCES] ----------------------------------------------------------------
       home.activation.setLibreOfficePrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         (

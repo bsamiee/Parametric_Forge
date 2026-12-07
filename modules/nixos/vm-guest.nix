@@ -1,21 +1,22 @@
+{ withSystem, ... }:
 {
-  local.lib.vmGuestModules = {
-    # vz.rosetta.enable (true) and vz.console ("stdio") stay at vz-vm.nix defaults.
-    vz =
+  flake.modules.nixos = {
+    # --- [VZ] ---------------------------------------------------------------------------
+    vm-vz =
       { config, modulesPath, ... }:
-      let
-        inherit (config.local.host) vm;
-      in
       {
         imports = [ (modulesPath + "/virtualisation/vz-vm.nix") ];
 
         virtualisation = {
-          inherit (vm) cores memorySize diskSize;
+          host.pkgs = withSystem "aarch64-darwin" ({ pkgs, ... }: pkgs);
+          cores = 4;
+          memorySize = 4096;
+          diskSize = 20480;
           vz = {
             nestedVirtualization = true;
             forwardPorts = [
               {
-                host.port = vm.sshPort;
+                host.port = config.local.host.vm.sshPort;
                 guest.port = 22;
               }
             ];
@@ -23,11 +24,11 @@
         };
       };
 
-    parallels = {
-      hardware.parallels.enable = true;
-    };
+    # --- [PARALLELS] --------------------------------------------------------------------
+    vm-parallels.hardware.parallels.enable = true;
 
-    qemu =
+    # --- [QEMU] -------------------------------------------------------------------------
+    vm-qemu =
       { modulesPath, ... }:
       {
         imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];

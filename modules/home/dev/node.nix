@@ -35,7 +35,7 @@ in
         "oxfmt"
       ];
       toolRows =
-        if host.hasGui then
+        if host.isDarwin then
           manifest.extensions.npm-tools.rows
         else
           lib.filterAttrs (name: _: lib.elem name headlessTools) manifest.extensions.npm-tools.rows;
@@ -64,7 +64,7 @@ in
           HYPERFRAMES_CACHE_DIR = "${config.xdg.cacheHome}/hyperframes";
         };
       }
-      // lib.optionalAttrs host.hasGui {
+      // lib.optionalAttrs host.isDarwin {
         "@mermaid-js/mermaid-cli" = {
           env.PUPPETEER_EXECUTABLE_PATH = "${headlessShell}/chromium_headless_shell-${headlessShellRevision}/${headlessShellDir}/chrome-headless-shell";
           args = [

@@ -393,7 +393,7 @@ in
       );
       matchingHosts =
         config.local.hosts
-        |> lib.filterAttrs (_: h: h.kind != "external-linux" && h.system == system && h.user != null)
+        |> lib.filterAttrs (_: h: h.kind != "external-linux" && h.system == system)
         |> builtins.attrNames;
       candidateShellBundle =
         if matchingHosts == [ ] then

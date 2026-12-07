@@ -7,7 +7,6 @@
       ...
     }:
     let
-      inherit (config.local) host;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       home = config.home.homeDirectory;
       support = if isDarwin then "${home}/Library/Application Support" else config.xdg.configHome;
@@ -46,7 +45,7 @@
         fi
       '';
     in
-    lib.mkIf host.hasGui {
+    lib.mkIf isDarwin {
       # --- [DEVTOOLS] -------------------------------------------------------------------
       home.activation.setElectronDevTools = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         (

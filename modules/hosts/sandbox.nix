@@ -1,14 +1,14 @@
-{ self, withSystem, ... }:
+{ self, ... }:
 {
+  # --- [SANDBOX] ------------------------------------------------------------------------
   local.hosts.sandbox = {
     kind = "nixos-vm";
     profile = "sandbox";
-    system = "aarch64-linux";
     user = "bardiasamiee";
-    extraOsModules = [
-      { virtualisation.host.pkgs = withSystem "aarch64-darwin" ({ pkgs, ... }: pkgs); }
-    ];
+    os = [ { system.stateVersion = "26.11"; } ];
+    hm = [ { home.stateVersion = "26.11"; } ];
   };
 
+  # --- [VM_RUNNER] ----------------------------------------------------------------------
   flake.packages.aarch64-darwin.vm-sandbox = self.nixosConfigurations.sandbox.config.system.build.vm;
 }

@@ -8,9 +8,8 @@
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      inherit (config.local) host theme typography;
+      inherit (config.local) theme typography;
       inherit (theme) roles;
-      hasBattery = host.hasBattery or host.isDarwin;
 
       # --- [MODULES] --------------------------------------------------------------------
       ff =
@@ -46,7 +45,7 @@
             ];
           };
       uiModules =
-        if host.hasGui then
+        if isDarwin then
           [
             (ff "wm" "UI   " { format = "{pretty-name}"; })
             (ff "wmtheme" " ├ 󰉼  " { })
@@ -63,16 +62,16 @@
         (ff "cpu" "HW   " { format = "{name} ({cores-physical}) @ {freq-max}"; })
         (ff "memory" " ├   " { format = "{used} / {total}"; })
         (ff "swap" " ├ 󰓡  " { format = "{used} / {total} ({percentage})"; })
-        (ff "disk" (if host.hasGui || hasBattery then " ├ 󰋊  " else " └ 󰋊  ") {
+        (ff "disk" (if isDarwin then " ├ 󰋊  " else " └ 󰋊  ") {
           folders = "/";
           format = "{size-used} / {size-total} ({size-percentage})";
         })
       ]
-      ++ lib.optionals host.hasGui [
+      ++ lib.optionals isDarwin [
         (ff "display" " ├ 󰍹  " { format = "{width}x{height} @ {refresh-rate}Hz"; })
-        (ff "gpu" (if hasBattery then " ├ 󰍛  " else " └ 󰍛  ") { format = "{name} ({core-count})"; })
-      ]
-      ++ lib.optional hasBattery (ff "battery" " └ 󰁹  " { format = "{capacity} ({status})"; });
+        (ff "gpu" " ├ 󰍛  " { format = "{name} ({core-count})"; })
+        (ff "battery" " └ 󰁹  " { format = "{capacity} ({status})"; })
+      ];
       netModules = lib.optional isDarwin (ff "wifi" "NET  " { format = "{protocol} · {band} GHz"; }) ++ [
         (ff "localip" (if isDarwin then " └   " else "NET  ") {
           format = "{ipv4}";

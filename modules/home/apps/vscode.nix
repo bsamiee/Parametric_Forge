@@ -7,7 +7,7 @@
       ...
     }:
     let
-      inherit (config.local) host applications;
+      inherit (config.local) applications;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       home = config.home.homeDirectory;
       jq = lib.getExe pkgs.jq;
@@ -21,7 +21,7 @@
       vscodeBin = lib.escapeShellArg "${applications.vscode.path}/Contents/Resources/app/bin/code";
       vscodeExtensionsJson = lib.escapeShellArg "${home}/.vscode/extensions/extensions.json";
     in
-    lib.mkIf host.hasGui (
+    lib.mkIf isDarwin (
       lib.mkMerge [
         {
           # --- [VSCODE] -----------------------------------------------------------------

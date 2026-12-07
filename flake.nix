@@ -32,6 +32,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    deploy-rs = {
+      url = "github:serokell/deploy-rs";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # nixpkgs does not follow, so every llm-agents package keeps its cache.numtide.com hit.
     llm-agents = {
       url = "github:numtide/llm-agents.nix";

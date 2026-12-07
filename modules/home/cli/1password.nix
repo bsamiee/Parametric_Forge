@@ -14,7 +14,7 @@ in
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      inherit (config.local) host user;
+      inherit (config.local) user;
 
       # --- [PATHS] ----------------------------------------------------------------------
       opCache = "${config.xdg.stateHome}/op/session.sh";
@@ -155,16 +155,6 @@ in
             fi
             /bin/launchctl kickstart "gui/$UID/$replay_label" || true
           ''
-        else if host.hasGui then
-          ''
-            if [[ -n ''${DBUS_SESSION_BUS_ADDRESS:-} || -S "''${XDG_RUNTIME_DIR:-/run/user/$UID}/bus" ]]; then
-              (
-                # shellcheck disable=SC1090
-                . "$cache_file"
-                ${lib.getExe' pkgs.systemd "systemctl"} --user import-environment ${lib.escapeShellArgs cacheNames} 2>/dev/null || true
-              )
-            fi
-          ''
         else
           ":";
 
@@ -224,6 +214,24 @@ in
             local tmp
             tmp=''${| mk_tmp "$1"; } || return 1
             printf '%s\n' "$2" >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$1"
+          }
+
+          bootstrap_account() {
+            ${
+              if isDarwin then
+                ''
+                  local account_tmp
+                  account_tmp=''${| mk_tmp "$account_file"; } || return 1
+                  env -i HOME="$HOME" XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} TMPDIR="$op_tmp" \
+                    ${opBin} read --force --out-file "$account_tmp" ${lib.escapeShellArg opServiceAccount.reference} >/dev/null \
+                    && [[ -s $account_tmp ]] && chmod 600 "$account_tmp" && mv -f "$account_tmp" "$account_file"
+                ''
+              else
+                ''
+                  echo "WARNING: $account_file is missing on a host without the 1Password app; provision $account_file or /run/secrets/op-service-account." >&2
+                  return 1
+                ''
+            }
           }
 
           restore_secret_files() {
@@ -419,7 +427,7 @@ in
         '';
 
         # --- [SSH_AGENT] ----------------------------------------------------------------
-        xdg.configFile."1Password/ssh/agent.toml" = lib.mkIf host.has1PasswordApp {
+        xdg.configFile."1Password/ssh/agent.toml" = lib.mkIf isDarwin {
           source = (pkgs.formats.toml { }).generate "1password-ssh-agent.toml" {
             ssh-keys = [
               {

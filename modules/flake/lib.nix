@@ -151,13 +151,6 @@ let
       );
     };
 
-  pkgFor =
-    pkgs: name:
-    if (pkgs.local ? ${name}) && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.local.${name} then
-      pkgs.local.${name}
-    else
-      pkgs.${name};
-
   localPackageNames =
     lib.filesystem.packagesFromDirectoryRecursive {
       callPackage = _: _: null;
@@ -320,24 +313,19 @@ let
       mkStampGate
       darwinJob
       mkUserService
-      pkgFor
       localPackageNames
       localPkgDeps
-      mkCiChains
       ;
   };
 in
 {
-  options.local.lib = lib.mkOption {
-    type = lib.types.attrsOf lib.types.anything;
-    default = { };
-  };
+  options.local.lib = lib.mkOption { type = lib.types.attrsOf lib.types.raw; };
 
   config = {
     local.lib = helpers;
 
-    flake.lib = config.local.lib // {
-      ciPlan.chains = lib.concatMap (s: mkCiChains s (self.packages.${s} or { })) config.systems;
-    };
+    flake.lib.ciPlan.chains = lib.concatMap (
+      s: mkCiChains s (self.packages.${s} or { })
+    ) config.systems;
   };
 }

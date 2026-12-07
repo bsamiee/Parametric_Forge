@@ -34,8 +34,8 @@ in
         '';
 
         # --- [LIMITS] -------------------------------------------------------------------
-        memoryLimit = if host.hasGui then "16GiB" else "2GiB";
-        maxTempSize = if host.hasGui then "64GiB" else "8GiB";
+        memoryLimit = if host.isDarwin then "16GiB" else "2GiB";
+        maxTempSize = if host.isDarwin then "64GiB" else "8GiB";
       in
       {
         # --- [SQLITE_SCANNER] -----------------------------------------------------------
@@ -86,7 +86,7 @@ in
           (pkgFor "gdal")
           pkgs.pdal
         ]
-        ++ lib.optionals host.hasGui [
+        ++ lib.optionals host.isDarwin [
           (pkgFor "energyplus")
           (pkgFor "openstudio")
           (pkgFor "ifcconvert")

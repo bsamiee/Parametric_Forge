@@ -7,36 +7,28 @@
       ...
     }:
     let
-      inherit (config.local) host;
-      ts = host.tailscale;
-      useTailscale = ts.mode == "daemon";
-      hasAuthKey = useTailscale && ts.authKeyFile != null;
+      cfg = config.services.tailscale;
     in
     {
-      # --- [FIREWALL]
+      # --- [FIREWALL] -------------------------------------------------------------------
       networking = {
         nftables.enable = true;
-        firewall.trustedInterfaces = lib.optional useTailscale config.services.tailscale.interfaceName;
+        firewall.trustedInterfaces = lib.optional cfg.enable cfg.interfaceName;
       };
 
-      # --- [TAILSCALE]
-      services.tailscale = lib.mkIf useTailscale (
-        {
-          enable = true;
-          openFirewall = true;
-          extraSetFlags = lib.optional ts.sshServer "--ssh";
-          extraUpFlags = lib.optional (ts.tags != [ ]) "--advertise-tags=${lib.concatStringsSep "," ts.tags}";
-        }
-        // lib.optionalAttrs (ts.authKeyFile != null) { inherit (ts) authKeyFile; }
-        // lib.optionalAttrs ts.ephemeral { authKeyParameters.ephemeral = true; }
-      );
+      # --- [TAILSCALE] ------------------------------------------------------------------
+      services.tailscale = lib.mkIf (config.local.host.kind == "nixos-vps") {
+        enable = true;
+        openFirewall = true;
+        extraSetFlags = [ "--ssh" ];
+      };
 
-      # Guard autoconnect on key presence and scrub one-time enrolment keys after first join.
-      systemd.services.tailscaled-autoconnect = lib.mkIf hasAuthKey {
-        unitConfig.ConditionPathExists = config.services.tailscale.authKeyFile;
+      # Autoconnect waits for the key to be provisioned; a non-ephemeral node never needs it again after joining.
+      systemd.services.tailscaled-autoconnect = lib.mkIf (cfg.enable && cfg.authKeyFile != null) {
+        unitConfig.ConditionPathExists = cfg.authKeyFile;
         serviceConfig.ExecStartPost = lib.mkIf (
-          !ts.ephemeral
-        ) "+${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg config.services.tailscale.authKeyFile}";
+          cfg.authKeyParameters.ephemeral != true
+        ) "+${lib.getExe' pkgs.coreutils "rm"} -f ${lib.escapeShellArg cfg.authKeyFile}";
       };
     };
 }

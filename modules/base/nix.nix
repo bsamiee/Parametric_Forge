@@ -51,9 +51,8 @@ in
 
           # --- [PERFORMANCE_AND_SUBSTITUTION]
           # download-buffer-size (1 MiB) and nar-buffer-size (32 MiB) stay at Nix 2.36 defaults.
-          max-jobs = host.build.maxJobs;
-          min-free = host.build.minFree;
-          max-free = host.build.maxFree;
+          min-free = "10G";
+          max-free = "30G";
           http3 = true;
           http-connections = 50;
           max-substitution-jobs = 32;
@@ -79,9 +78,6 @@ in
           # --- [CACHE_CONFIGURATION]
           substituters = lib.mapAttrsToList (_: cache: cache.url) services.caches;
           trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) services.caches;
-        }
-        // lib.optionalAttrs (host.build.cores != 0) {
-          inherit (host.build) cores;
         };
       };
 

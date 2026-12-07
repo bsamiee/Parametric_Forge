@@ -1,6 +1,6 @@
-{ config, ... }:
+{ config, lib, ... }:
 let
-  inherit (config.local) fleet;
+  sftpRemoteNames = config.local.hosts |> lib.filterAttrs (_: host: host.rcloneSftp) |> lib.attrNames;
 in
 {
   flake.modules.generic.base =
@@ -29,7 +29,7 @@ in
 
       # --- [EDITOR] ---------------------------------------------------------------------
       editorPkg =
-        if host.hasGui then pkgs.writeShellScriptBin "code-wait" ''exec code --wait "$@"'' else pkgs.nano;
+        if host.isDarwin then pkgs.writeShellScriptBin "code-wait" ''exec code --wait "$@"'' else pkgs.nano;
       editorName = editorPkg.meta.mainProgram or editorPkg.name;
 
       # --- [PORTABLE_ENV] ---------------------------------------------------------------
@@ -37,7 +37,7 @@ in
         lib.concatMapAttrs
           (
             name: value:
-            lib.genAttrs' fleet.rcloneRemotes (
+            lib.genAttrs' sftpRemoteNames (
               remote: lib.nameValuePair "RCLONE_CONFIG_${lib.toUpper remote}_${name}" (value remote)
             )
           )
@@ -48,9 +48,6 @@ in
           };
       portableEnv =
         sftpRemotes
-        // lib.optionalAttrs (user != null) {
-          RCLONE_CONFIG_DRIVE_WORK_IMPERSONATE = user.workEmail;
-        }
         // lib.optionalAttrs (host.kind != "nixos-vps") {
           DOTNET_ROOT = config.local.env.dotnetRoot;
         }
@@ -120,6 +117,7 @@ in
           RCLONE_CONFIG_R2_PROVIDER = "Cloudflare";
           RCLONE_CONFIG_R2_REGION = "auto";
           RCLONE_CONFIG_DRIVE_WORK_TYPE = "drive";
+          RCLONE_CONFIG_DRIVE_WORK_IMPERSONATE = user.workEmail;
           RCLONE_CONFIG_DRIVE_WORK_SERVICE_ACCOUNT_FILE = "${xdg.configHome}/gam/oauth2service.json";
           TSCLI_OUTPUT = "json";
           __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = host.fqdn;
@@ -199,10 +197,6 @@ in
         sessionEnv = lib.mkOption {
           type = lib.types.attrsOf lib.types.str;
           default = { };
-        };
-        sshAgentSocketRel = lib.mkOption {
-          type = lib.types.nullOr lib.types.str;
-          default = host.sshAgentSocketRel;
         };
         dotnetSdk = lib.mkOption {
           readOnly = true;

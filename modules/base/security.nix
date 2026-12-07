@@ -7,18 +7,13 @@ in
     { config, lib, ... }:
     let
       inherit (config.local) host user;
-      tailnetInbound = lib.elem host.ssh.inbound [
-        "apple-sshd-tailnet"
-        "openssh-tailnet"
-      ];
-      allowedUsers = lib.optional (user != null) user.username ++ lib.optional (!host.isDarwin) "root";
     in
     {
       # --- [ASSERTIONS] -----------------------------------------------------------------
       assertions = [
         {
-          assertion = host.tailscale.mode == "standalone-app" -> !config.services.tailscale.enable;
-          message = "standalone-app Tailscale hosts must not enable services.tailscale";
+          assertion = host.isDarwin -> !config.services.tailscale.enable;
+          message = "darwin hosts run the Tailscale app, so services.tailscale must stay off";
         }
       ];
 
@@ -28,19 +23,11 @@ in
 
       # --- [REMOTE_LOGIN] ---------------------------------------------------------------
       services.openssh = {
-        enable = lib.mkDefault (
-          host.ssh.inbound != null
-          && host.ssh.inbound != "tailscale-ssh"
-          && !(host.tailscale.mode == "daemon" && host.tailscale.sshServer)
-        );
+        enable = lib.mkDefault (host.kind != "nixos-vps");
         extraConfig = lib.concatStringsSep "\n" (
           [ "AcceptEnv NIX_CONFIG" ]
-          ++ lib.optionals (tailnetInbound && allowedUsers != [ ]) [
-            "AllowUsers ${
-              lib.concatMapStringsSep " " (
-                u: lib.concatMapStringsSep " " (cidr: "${u}@${cidr}") tailnet.cidrs
-              ) allowedUsers
-            }"
+          ++ lib.optionals host.isDarwin [
+            "AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") tailnet.cidrs}"
             "PerSourcePenaltyExemptList ${lib.concatStringsSep "," tailnet.cidrs}"
           ]
         );
@@ -50,7 +37,7 @@ in
       security.sudo.extraConfig = ''
         Defaults always_set_home
         Defaults env_keep += "NIX_CONFIG"
-        ${lib.optionalString (user != null) "${user.username} ALL=(ALL) NOPASSWD: ALL"}
+        ${user.username} ALL=(ALL) NOPASSWD: ALL
       '';
     };
 }

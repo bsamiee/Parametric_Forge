@@ -9,9 +9,8 @@
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      inherit (config.local) host theme;
+      inherit (config.local) theme;
       inherit (theme) palette roles;
-      hasBattery = host.hasBattery or host.isDarwin;
     in
     {
       programs = {
@@ -26,7 +25,7 @@
               show_table_scroll_position = true;
               retention = "5m";
             }
-            // lib.optionalAttrs hasBattery {
+            // lib.optionalAttrs isDarwin {
               battery = true;
             };
             styles = {

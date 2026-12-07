@@ -14,500 +14,236 @@ let
     users
     profiles
     hosts
-    fleet
     ;
-  localLib = config.local.lib;
-  fqdnOf = name: "${name}.${tailnet.magicDnsSuffix}";
+  inherit (config.flake.modules)
+    generic
+    darwin
+    nixos
+    homeManager
+    ;
+  flakeSystems = config.systems;
+  derived =
+    type: default:
+    mkOption {
+      inherit type default;
+      readOnly = true;
+    };
+  moduleList = mkOption {
+    type = types.listOf types.deferredModule;
+    default = [ ];
+  };
 
   # --- [HOST_SCHEMA] --------------------------------------------------------------------
-  hostSubmodule = types.submodule (
+  hostType = types.submodule (
     { name, config, ... }:
     let
       isDarwin = config.kind == "darwin";
-      isVm = config.kind == "nixos-vm";
-      u = if config.user != null then users.${config.user} else null;
+      isExternal = config.kind == "external-linux";
+      memberOf =
+        names:
+        mkOption (
+          {
+            type = (if isExternal then types.nullOr else lib.id) (types.enum names);
+          }
+          // lib.optionalAttrs isExternal { default = null; }
+        );
+      kindSystems = lib.filter (lib.hasSuffix (if isDarwin then "-darwin" else "-linux")) flakeSystems;
       homeDir =
-        if u == null then
-          "/root"
-        else if isDarwin then
-          "/Users/${u.username}"
-        else
-          "/home/${u.username}";
+        if config.user == null then "/root" else "${if isDarwin then "/Users" else "/home"}/${config.user}";
       devRoot = "${homeDir}/${if isDarwin then "Developer" else "dev"}";
     in
     {
       options = {
-        name = mkOption {
-          type = types.str;
-          default = name;
-          readOnly = true;
-        };
+        name = derived types.str name;
         kind = mkOption {
           type = types.enum [
             "darwin"
             "nixos-vm"
             "nixos-vps"
-            "nixos-workstation"
             "external-linux"
           ];
         };
-        profile = mkOption {
-          type = types.nullOr types.str;
-          default = null;
-        };
         system = mkOption {
-          type = types.enum [
-            "aarch64-darwin"
-            "aarch64-linux"
-            "x86_64-linux"
-          ];
+          type = types.enum kindSystems;
+          default = lib.head kindSystems;
         };
+        profile = memberOf (lib.attrNames profiles);
+        user = memberOf (lib.attrNames users);
         label = mkOption {
           type = types.str;
           default = name;
-        };
-        user = mkOption {
-          type = types.nullOr types.str;
-          default = null;
-        };
-        emailScope = mkOption {
-          type = types.enum [
-            "personal"
-            "work"
-          ];
-          default = "personal";
-        };
-        stateVersion = {
-          system = mkOption {
-            type = types.either types.int types.str;
-            default = if isDarwin then 7 else "26.11";
-          };
-          home = mkOption {
-            type = types.str;
-            default = "26.11";
-          };
         };
         nixStoreUuid = mkOption {
           type = types.nullOr types.str;
           default = null;
         };
-        linuxBuilder.enable = mkOption {
-          type = types.bool;
-          default = false;
-        };
         rcloneSftp = mkOption {
           type = types.bool;
           default = false;
         };
-        hasGui = mkOption {
-          type = types.bool;
-          default = isDarwin || config.kind == "nixos-workstation";
-        };
-        has1PasswordApp = mkOption {
-          type = types.bool;
-          default = isDarwin;
-        };
-        sshAgentSocketRel = mkOption {
-          type = types.nullOr types.str;
-          default =
-            if isDarwin then "Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" else null;
-        };
-        build = {
-          maxJobs = mkOption {
-            type = types.either types.int (types.enum [ "auto" ]);
-            default = "auto";
-          };
-          cores = mkOption {
-            type = types.int;
-            default = 0;
-          };
-          minFree = mkOption {
-            type = types.str;
-            default = "10G";
-          };
-          maxFree = mkOption {
-            type = types.str;
-            default = "30G";
-          };
-        };
         vm = {
           driver = mkOption {
-            type = types.enum [
-              "vz"
-              "parallels"
-              "qemu"
-            ];
+            type = types.enum (lib.attrNames vmGuests);
             default = "vz";
           };
-          cores = mkOption {
-            type = types.int;
-            default = 4;
-          };
-          memorySize = mkOption {
-            type = types.int;
-            default = 4096;
-          };
-          diskSize = mkOption {
-            type = types.int;
-            default = 20480;
-          };
           sshPort = mkOption {
-            type = types.int;
+            type = types.port;
             default = 2222;
           };
         };
-        tailscale = {
-          mode = mkOption {
-            type = types.enum [
-              "standalone-app"
-              "daemon"
-              "none"
-            ];
-            default =
-              if isDarwin then
-                "standalone-app"
-              else if isVm then
-                "none"
-              else
-                "daemon";
-          };
-          ephemeral = mkOption {
-            type = types.bool;
-            default = false;
-          };
-          tags = mkOption {
-            type = types.listOf types.str;
-            default = [ ];
-          };
-          sshServer = mkOption {
-            type = types.bool;
-            default = false;
-          };
-          authKeyFile = mkOption {
-            type = types.nullOr types.str;
-            default = null;
-          };
-        };
-        ssh = {
-          inbound = mkOption {
-            type = types.nullOr (
-              types.enum [
-                "apple-sshd-tailnet"
-                "tailscale-ssh"
-                "vsock-openssh"
-                "openssh-tailnet"
-              ]
-            );
-            default =
-              if isDarwin then
-                "apple-sshd-tailnet"
-              else if isVm then
-                "vsock-openssh"
-              else
-                "tailscale-ssh";
-          };
-          hostName = mkOption {
-            type = types.nullOr types.str;
-            default = if isVm then "127.0.0.1" else null;
-          };
-          port = mkOption {
-            type = types.nullOr types.int;
-            default = if isVm then config.vm.sshPort else null;
-          };
-          user = mkOption {
-            type = types.str;
-            default = if config.user != null && config.kind != "nixos-vps" then config.user else "root";
-          };
-        };
-        extraOsModules = mkOption {
-          type = types.listOf types.deferredModule;
-          default = [ ];
-        };
-        extraHmModules = mkOption {
-          type = types.listOf types.deferredModule;
-          default = [ ];
-        };
+        os = moduleList;
+        hm = moduleList;
 
-        # Pure derived host attributes
-        isDarwin = mkOption {
-          type = types.bool;
-          readOnly = true;
-          default = isDarwin;
-        };
-        homeDir = mkOption {
-          type = types.str;
-          readOnly = true;
-          default = homeDir;
-        };
-        devRoot = mkOption {
-          type = types.str;
-          readOnly = true;
-          default = devRoot;
-        };
-        flakeRoot = mkOption {
-          type = types.str;
-          readOnly = true;
-          default = "${devRoot}/${org.repoName}";
-        };
-        shell = mkOption {
-          type = types.str;
-          readOnly = true;
-          default = "/run/current-system/sw/bin/zsh";
-        };
-        fqdn = mkOption {
-          type = types.str;
-          readOnly = true;
-          default = fqdnOf name;
-        };
-        gitEmail = mkOption {
-          type = types.str;
-          readOnly = true;
-          default =
-            if u == null then
-              ""
-            else if config.emailScope == "work" then
-              u.workEmail
-            else
-              u.personalEmail;
-        };
+        isDarwin = derived types.bool isDarwin;
+        homeDir = derived types.str homeDir;
+        devRoot = derived types.str devRoot;
+        flakeRoot = derived types.str "${devRoot}/${org.repoName}";
+        shell = derived types.str "/run/current-system/sw/bin/zsh";
+        fqdn = derived types.str "${name}.${tailnet.magicDnsSuffix}";
+        sshAgentSocket = derived (types.nullOr types.str) (
+          if isDarwin then
+            "${homeDir}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+          else
+            null
+        );
       };
     }
   );
 
   # --- [PROFILE_SCHEMA] -----------------------------------------------------------------
-  profileSubmodule = types.submodule {
+  profileType = types.submodule {
     options = {
-      os = mkOption {
-        type = types.listOf types.str;
-        default = [ ];
-      };
-      hm = mkOption {
-        type = types.listOf types.str;
-        default = [ ];
-      };
+      os = moduleList;
+      hm = moduleList;
     };
   };
 
   # --- [HOST_BUILDER] -------------------------------------------------------------------
-  resolveOsModule = spec: lib.getAttrFromPath (lib.splitString "." spec) config.flake.modules;
-
-  resolveHmModule = bucket: config.flake.modules.homeManager.${bucket} or { };
-
-  mkIdentityModule =
-    host: userObj:
-    { lib, ... }:
-    {
-      options.local = {
-        host = lib.mkOption {
-          type = lib.types.attrsOf lib.types.anything;
-          readOnly = true;
-          default = host;
-        };
-        user = lib.mkOption {
-          type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
-          readOnly = true;
-          default = userObj;
-        };
-      };
+  vmGuests = {
+    vz = nixos.vm-vz;
+    parallels = nixos.vm-parallels;
+    qemu = nixos.vm-qemu;
+  };
+  platforms = {
+    darwin = {
+      eval = inputs.nix-darwin.lib.darwinSystem;
+      os = [
+        inputs.home-manager.darwinModules.home-manager
+        darwin.base
+      ];
+      hm = [ homeManager.darwin ];
     };
+    nixos = {
+      eval = inputs.nixpkgs.lib.nixosSystem;
+      os = [
+        inputs.home-manager.nixosModules.home-manager
+        nixos.base
+      ];
+      hm = [ ];
+    };
+  };
 
   mkHost =
     host:
     let
+      platform = platforms.${if host.isDarwin then "darwin" else "nixos"};
       profile = profiles.${host.profile};
-      rawUser = if host.user != null then users.${host.user} else null;
-      userObj =
-        if rawUser == null then
-          null
-        else
-          rawUser
-          // {
-            home = host.homeDir;
-            inherit (host) shell;
-            email = host.gitEmail;
-          };
-      osModules =
-        map resolveOsModule profile.os
-        ++ lib.optional (host.kind == "nixos-vm") (
-          localLib.vmGuestModules.${host.vm.driver} or (throw "unknown VM guest driver: ${host.vm.driver}")
-        );
-      hmModules = map resolveHmModule profile.hm;
-      identityMod = mkIdentityModule host userObj;
+      identity = {
+        options.local = {
+          host = derived (types.attrsOf types.anything) host;
+          user = derived (types.attrsOf types.anything) users.${host.user};
+        };
+      };
     in
     withSystem host.system (
       { pkgs, ... }:
-      let
-        hmCommon = lib.optionalAttrs (userObj != null) {
-          home-manager = {
-            useGlobalPkgs = true;
-            useUserPackages = true;
-            sharedModules = [
-              identityMod
-              { _module.args.pkgFor = localLib.pkgFor pkgs; }
-            ];
-            users.${userObj.username} = {
-              imports = hmModules ++ host.extraHmModules;
-              home.stateVersion = host.stateVersion.home;
+      platform.eval {
+        modules = [
+          identity
+          generic.base
+          {
+            nixpkgs.pkgs = pkgs;
+            networking.hostName = host.name;
+            system.configurationRevision = self.rev or self.dirtyRev or null;
+            home-manager = {
+              useGlobalPkgs = true;
+              useUserPackages = true;
+              sharedModules = [ identity ];
+              users.${host.user}.imports = [ homeManager.base ] ++ profile.hm ++ platform.hm ++ host.hm;
             };
-          };
-        };
-        commonOsModule = {
-          _module.args.pkgFor = localLib.pkgFor pkgs;
-          nixpkgs.pkgs = pkgs;
-          networking.hostName = host.name;
-          system = {
-            configurationRevision = self.rev or self.dirtyRev or null;
-            stateVersion = host.stateVersion.system;
-          };
-        }
-        // hmCommon;
-        sharedModules = [
-          identityMod
-          commonOsModule
+          }
         ]
-        ++ osModules
-        ++ host.extraOsModules;
-      in
-      if host.isDarwin then
-        inputs.nix-darwin.lib.darwinSystem {
-          modules = [ inputs.home-manager.darwinModules.home-manager ] ++ sharedModules;
-        }
-      else
-        inputs.nixpkgs.lib.nixosSystem {
-          modules =
-            lib.optional (userObj != null) inputs.home-manager.nixosModules.home-manager ++ sharedModules;
-        }
+        ++ platform.os
+        ++ lib.optional (host.kind == "nixos-vm") vmGuests.${host.vm.driver}
+        ++ profile.os
+        ++ host.os;
+      }
     );
 
-  # --- [DEPLOY_PROFILE] -----------------------------------------------------------------
-  mkDeployProfile =
-    pkgs: nixosCfg:
-    let
-      inherit (nixosCfg.config.system.build) toplevel;
-      inherit (nixosCfg.config.boot.loader) systemd-boot efi;
-      loaderConf = lib.escapeShellArg "${efi.efiSysMountPoint}/loader/loader.conf";
-      activateScript = pkgs.writeShellScript "deploy-rs-activate" ''
-        set -euo pipefail
-        cd /tmp
-        mode=switch
-        [[ ''${DRY_ACTIVATE:-} == 1 ]] && mode=dry-activate
-        [[ ''${BOOT:-} == 1 ]] && mode=boot
-        [[ ''${TEST:-} == 1 ]] && mode=test
-        ${
-          if systemd-boot.enable then
-            ''
-              "$PROFILE/bin/switch-to-configuration" "$mode"
-              if [[ $mode == switch && -f ${loaderConf} ]]; then
-                ${pkgs.gnused}/bin/sed -i '/^default /d' ${loaderConf}
-              fi
-            ''
-          else
-            ''exec "$PROFILE/bin/switch-to-configuration" "$mode"''
-        }
-      '';
-      activate = pkgs.runCommand "${toplevel.name}-activate" { } ''
-        install -Dm755 ${activateScript} "$out/deploy-rs-activate"
-        printf '#!%s\nexec %s/bin/activate "$@"\n' \
-          ${lib.escapeShellArg pkgs.runtimeShell} \
-          ${lib.escapeShellArg "${pkgs.deploy-rs}"} >"$out/activate-rs"
-        chmod 755 "$out/activate-rs"
-      '';
-    in
-    pkgs.buildEnv {
-      name = "activatable-${toplevel.name}";
-      paths = [
-        toplevel
-        activate
-      ];
-    };
+  # --- [DEPLOY_NODE] --------------------------------------------------------------------
+  mkDeployNode =
+    host: configuration:
+    withSystem host.system (
+      { pkgs, ... }:
+      {
+        hostname = host.fqdn;
+        profiles.system = {
+          user = "root";
+          path =
+            (pkgs.extend (
+              lib.composeExtensions inputs.deploy-rs.overlays.default (
+                _: prev: {
+                  deploy-rs = prev.deploy-rs // {
+                    inherit (pkgs) deploy-rs;
+                  };
+                }
+              )
+            )).deploy-rs.lib.activate.nixos
+              configuration;
+        };
+      }
+    );
+
+  byKind = kinds: lib.filterAttrs (_: host: lib.elem host.kind kinds) hosts;
+  deployHosts = byKind [ "nixos-vps" ];
 in
 {
   imports = [ inputs.nix-darwin.flakeModules.default ];
 
   # --- [OPTIONS] ------------------------------------------------------------------------
   options.local = {
-    hosts = mkOption {
-      type = types.attrsOf hostSubmodule;
-      default = { };
-    };
-    profiles = mkOption {
-      type = types.attrsOf profileSubmodule;
-      default = { };
-    };
-    fleet = mkOption {
-      type = types.attrsOf types.anything;
-      readOnly = true;
-      default = {
-        inherit fqdnOf;
-        sshPeersFor = selfName: lib.filterAttrs (n: h: n != selfName && h.ssh.inbound != null) hosts;
-        rcloneRemotes = hosts |> lib.filterAttrs (_: h: h.rcloneSftp) |> builtins.attrNames;
-        darwinHosts = lib.filterAttrs (_: h: h.kind == "darwin") hosts;
-        nixosHosts = lib.filterAttrs (_: h: lib.hasPrefix "nixos-" h.kind) hosts;
-        nixosDeployHosts = lib.filterAttrs (_: h: h.kind == "nixos-vps") hosts;
-      };
-    };
+    hosts = mkOption { type = types.attrsOf hostType; };
+    profiles = mkOption { type = types.attrsOf profileType; };
   };
 
   config = {
     local = {
-      lib.mkDeployProfile = mkDeployProfile;
+      lib = { inherit mkHost mkDeployNode; };
 
       # --- [PROFILES] -------------------------------------------------------------------
       profiles = {
-        workstation = {
-          os = [
-            "generic.base"
-            "darwin.base"
-          ];
-          hm = [
-            "base"
-            "dev"
-            "terminal"
-            "media"
-            "darwin"
-          ];
-        };
-        sandbox = {
-          os = [
-            "generic.base"
-            "nixos.base"
-          ];
-          hm = [
-            "base"
-            "dev"
-            "terminal"
-          ];
-        };
-        server = {
-          os = [
-            "generic.base"
-            "nixos.base"
-            "nixos.server"
-          ];
-          hm = [ "base" ];
-        };
+        workstation.hm = [
+          homeManager.dev
+          homeManager.terminal
+          homeManager.media
+        ];
+        sandbox.hm = [ homeManager.dev ];
+        server.os = [ nixos.server ];
       };
     };
 
     # --- [OUTPUTS] ----------------------------------------------------------------------
     flake = {
-      darwinConfigurations = lib.mapAttrs (_: mkHost) fleet.darwinHosts;
-      nixosConfigurations = lib.mapAttrs (_: mkHost) fleet.nixosHosts;
+      darwinConfigurations = lib.mapAttrs (_: mkHost) (byKind [ "darwin" ]);
+      nixosConfigurations = lib.mapAttrs (_: mkHost) (byKind [
+        "nixos-vm"
+        "nixos-vps"
+      ]);
     }
-    // lib.optionalAttrs (fleet.nixosDeployHosts != { }) {
+    // lib.optionalAttrs (deployHosts != { }) {
       deploy.nodes = lib.mapAttrs (
-        name: host:
-        withSystem host.system (
-          { pkgs, ... }:
-          {
-            hostname = host.fqdn;
-            profiles.system = {
-              user = "root";
-              path = mkDeployProfile pkgs self.nixosConfigurations.${name};
-            };
-          }
-        )
-      ) fleet.nixosDeployHosts;
+        name: host: mkDeployNode host self.nixosConfigurations.${name}
+      ) deployHosts;
     };
   };
 }

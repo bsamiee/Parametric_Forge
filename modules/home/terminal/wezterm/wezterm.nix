@@ -345,7 +345,7 @@
             cp "$textPath" "$out"
           '';
     in
-    lib.mkIf host.hasGui {
+    lib.mkIf isDarwin {
       # --- [CONFIG_FILES] ---------------------------------------------------------------
       home.packages = lib.optionals isLinux [ pkgs.wezterm ];
       xdg.configFile."wezterm".source = pkgs.linkFarm "wezterm-config" {

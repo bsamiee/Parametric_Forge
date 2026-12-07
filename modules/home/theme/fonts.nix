@@ -184,7 +184,7 @@
         };
       };
 
-      config = lib.mkIf config.local.host.hasGui {
+      config = lib.mkIf isDarwin {
         home.packages = catalog |> lib.mapAttrsToList (_: row: row.package) |> lib.unique;
 
         # --- [FONTCONFIG]

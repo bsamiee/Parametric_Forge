@@ -37,6 +37,14 @@ in
         };
       in
       {
+        # --- [PACKAGE_SELECTION] --------------------------------------------------------
+        _module.args.pkgFor =
+          name:
+          if pkgs.local ? ${name} && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.local.${name} then
+            pkgs.local.${name}
+          else
+            pkgs.${name};
+
         # --- [STAMPS] -------------------------------------------------------------------
         _module.args.withStamp =
           {
@@ -69,12 +77,7 @@ in
         xdg.enable = true;
 
         # --- [SYSTEMD_SESSION] ----------------------------------------------------------
-        systemd.user.sessionVariables = lib.mkIf isLinux (
-          env.sharedEnv
-          // lib.optionalAttrs (osConfig.local.host.sshAgentSocketRel != null) {
-            SSH_AUTH_SOCK = "${config.home.homeDirectory}/${osConfig.local.host.sshAgentSocketRel}";
-          }
-        );
+        systemd.user.sessionVariables = lib.mkIf isLinux env.sharedEnv;
 
         home = {
           preferXdgDirectories = true;
@@ -138,9 +141,7 @@ in
           // hmGuiEnv
           // {
             PATH = lib.concatStringsSep ":" env.pathEntries;
-          }
-          // lib.optionalAttrs (env.sshAgentSocketRel != null) {
-            SSH_AUTH_SOCK = "${home}/${env.sshAgentSocketRel}";
+            SSH_AUTH_SOCK = config.local.host.sshAgentSocket;
           }
           // lib.optionalAttrs (nixProfiles != "") { NIX_PROFILES = nixProfiles; };
         guiEnv = pkgs.writeShellApplication {

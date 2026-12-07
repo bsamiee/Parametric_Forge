@@ -8,7 +8,7 @@
       ...
     }:
     let
-      inherit (config.local) host applications;
+      inherit (config.local) applications;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       home = config.home.homeDirectory;
       jq = lib.getExe pkgs.jq;
@@ -21,7 +21,7 @@
       };
       parallelsHash = parallelsConfig |> builtins.toJSON |> builtins.hashString "sha256";
     in
-    lib.mkIf (host.hasGui && isDarwin) {
+    lib.mkIf isDarwin {
       # --- [SERVER] ---------------------------------------------------------------------
       home.activation.setParallelsServer = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         (

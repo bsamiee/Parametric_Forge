@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local) fleet;
+  inherit (config.local) hosts;
 in
 {
   flake.modules.homeManager.base =
@@ -14,28 +14,29 @@ in
       inherit (config.local) host user;
 
       # --- [PEERS] ----------------------------------------------------------------------
-      peers = fleet.sshPeersFor host.name;
-      peerBlocks = lib.mapAttrs (
-        peerName: peer:
-        {
-          header =
-            if peer.ssh.inbound == "vsock-openssh" then "Host ${peerName}" else "Host ${peerName} ${peer.fqdn}";
-          User = peer.ssh.user;
-          SendEnv = "NIX_CONFIG";
-        }
-        // lib.optionalAttrs (peer.ssh.hostName != null) { HostName = peer.ssh.hostName; }
-        // lib.optionalAttrs (peer.ssh.port != null) { Port = peer.ssh.port; }
-        // lib.optionalAttrs (peer.ssh.inbound == "vsock-openssh") {
-          StrictHostKeyChecking = "no";
-          UserKnownHostsFile = "/dev/null";
-        }
-      ) peers;
+      peerBlocks =
+        removeAttrs hosts [ host.name ]
+        |> lib.mapAttrs (
+          name: peer:
+          let
+            isVm = peer.kind == "nixos-vm";
+          in
+          {
+            header = if isVm then "Host ${name}" else "Host ${name} ${peer.fqdn}";
+            User = if peer.user == null || peer.kind == "nixos-vps" then "root" else peer.user;
+            SendEnv = "NIX_CONFIG";
+          }
+          // lib.optionalAttrs isVm {
+            HostName = "127.0.0.1";
+            Port = peer.vm.sshPort;
+            StrictHostKeyChecking = "no";
+            UserKnownHostsFile = "/dev/null";
+          }
+        );
     in
     {
       # --- [PUBLIC_KEY] -----------------------------------------------------------------
-      xdg.configFile."ssh/id_ed25519.pub" = lib.mkIf (user != null) {
-        text = "${user.sshPublicKey}\n";
-      };
+      xdg.configFile."ssh/id_ed25519.pub".text = "${user.sshPublicKey}\n";
 
       # --- [CLIENT] ---------------------------------------------------------------------
       programs.ssh = {
@@ -52,10 +53,10 @@ in
               BatchMode = true;
             };
           }
-          // lib.optionalAttrs (host.sshAgentSocketRel != null) {
+          // lib.optionalAttrs host.isDarwin {
             local-agent = {
               header = ''Match host * exec "test -z $SSH_TTY"'';
-              IdentityAgent = ''"${config.home.homeDirectory}/${host.sshAgentSocketRel}"'';
+              IdentityAgent = ''"${host.sshAgentSocket}"'';
             };
           }
           // {

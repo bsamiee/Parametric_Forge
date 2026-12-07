@@ -8,7 +8,7 @@
       ...
     }:
     let
-      inherit (config.local) host applications;
+      inherit (config.local) applications;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (applications.photoshop) adobeLine;
       home = config.home.homeDirectory;
@@ -98,7 +98,7 @@
         lib.concatMapStringsSep ", " (k: ".${k}") acrobatJsKeys
       }] | all(. == [0, true])";
     in
-    lib.mkIf (host.hasGui && isDarwin) {
+    lib.mkIf isDarwin {
       # --- [PHOTOSHOP] ------------------------------------------------------------------
       home.file."Library/Preferences/${psDirName} Settings/PSUserConfig.txt" = {
         text = "WarnRunningScripts 0\nWarnDeepLinkPluginContact 0\n";

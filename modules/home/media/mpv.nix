@@ -12,7 +12,7 @@
     in
     {
       # --- [MPV] ------------------------------------------------------------------------
-      programs.mpv = lib.mkIf host.hasGui {
+      programs.mpv = lib.mkIf host.isDarwin {
         enable = true;
         package = pkgs.mpv.override {
           mpv-unwrapped = pkgFor "mpv-unwrapped";

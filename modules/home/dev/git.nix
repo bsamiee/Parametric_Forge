@@ -14,8 +14,7 @@
       git = projections.gitHex;
 
       # --- [SIGNING] --------------------------------------------------------------------
-      trustedPrincipals = lib.unique [
-        user.email
+      trustedPrincipals = [
         user.personalEmail
         user.workEmail
       ];
@@ -39,7 +38,7 @@
         '';
       };
 
-      textconv = lib.optionalAttrs host.hasGui {
+      textconv = lib.optionalAttrs isDarwin {
         pdf = {
           glob = "*.pdf";
           command = "${lib.getExe' (pkgFor "mupdf") "mutool"} draw -F txt -o -";
@@ -122,23 +121,19 @@
           signing = {
             key = "key::${user.signingKey}";
             format = "ssh";
-            signByDefault = host.has1PasswordApp;
+            signByDefault = isDarwin;
             allowedSigners = lib.concatMapStrings (
               principal: "${principal} namespaces=\"git\" ${user.signingKey}\n"
             ) trustedPrincipals;
           }
-          // lib.optionalAttrs host.has1PasswordApp {
-            signer =
-              if isDarwin then
-                "${config.local.applications.onePassword.path}/Contents/MacOS/op-ssh-sign"
-              else
-                "/opt/1Password/op-ssh-sign";
+          // lib.optionalAttrs isDarwin {
+            signer = "${config.local.applications.onePassword.path}/Contents/MacOS/op-ssh-sign";
           };
 
           settings = {
             user = {
               name = user.fullName;
-              inherit (user) email;
+              email = user.personalEmail;
             };
 
             init = {
@@ -260,7 +255,7 @@
 
             hyperlinks = true;
             hyperlinks-file-link-format =
-              if host.hasGui then "vscode://file/{path}:{line}" else "file://{host}{path}";
+              if isDarwin then "vscode://file/{path}:{line}" else "file://{host}{path}";
           };
         };
 

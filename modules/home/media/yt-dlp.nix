@@ -33,7 +33,7 @@
           newline = true;
           progress-delta = 10;
         }
-        // lib.optionalAttrs host.hasGui {
+        // lib.optionalAttrs host.isDarwin {
           cookies-from-browser = "chrome";
         };
       };

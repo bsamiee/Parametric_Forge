@@ -16,7 +16,7 @@
         package = pkgFor "gallery-dl";
         settings = {
           extractor =
-            lib.optionalAttrs host.hasGui {
+            lib.optionalAttrs host.isDarwin {
               cookies = [
                 "chrome"
                 "Default"

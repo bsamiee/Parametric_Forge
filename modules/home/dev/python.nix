@@ -19,7 +19,7 @@ in
         "trafilatura"
       ];
       toolRows =
-        if host.hasGui then
+        if host.isDarwin then
           manifest.extensions.uv-tools.rows
         else
           lib.filterAttrs (name: _: lib.elem name headlessTools) manifest.extensions.uv-tools.rows;

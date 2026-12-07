@@ -1,13 +1,78 @@
 {
   config,
   lib,
+  options,
   self,
   ...
 }:
 let
   flakeCfg = config;
   inherit (flakeCfg.local) manifest;
-  inherit (flakeCfg.local.lib) localPackageNames localPkgDeps;
+  inherit (flakeCfg.local.lib)
+    localPackageNames
+    localPkgDeps
+    mkHost
+    mkDeployNode
+    ;
+
+  # --- [FLEET_PROBES] -------------------------------------------------------------------
+  probeHosts =
+    (lib.evalModules {
+      modules = [
+        {
+          options.hosts = lib.mkOption { inherit (options.local.hosts) type; };
+          config.hosts =
+            lib.mapAttrs
+              (
+                _: probe:
+                probe
+                // {
+                  user = lib.head (lib.attrNames flakeCfg.local.users);
+                  os = [
+                    {
+                      system.stateVersion = "26.11";
+                      fileSystems."/" = {
+                        device = "/dev/disk/by-label/nixos";
+                        fsType = "ext4";
+                      };
+                      boot.loader.grub.enable = false;
+                    }
+                  ];
+                  hm = [ { home.stateVersion = "26.11"; } ];
+                }
+              )
+              {
+                vps = {
+                  kind = "nixos-vps";
+                  system = "x86_64-linux";
+                  profile = "server";
+                };
+                parallels = {
+                  kind = "nixos-vm";
+                  profile = "sandbox";
+                  vm.driver = "parallels";
+                };
+                qemu = {
+                  kind = "nixos-vm";
+                  profile = "sandbox";
+                  vm.driver = "qemu";
+                };
+              };
+        }
+      ];
+    }).config.hosts;
+  probeDrvPaths = lib.concatMapAttrs (
+    name: host:
+    let
+      cfg = mkHost host;
+    in
+    {
+      "probe-${name}" = cfg.config.system.build.toplevel.drvPath;
+    }
+    // lib.optionalAttrs (host.kind == "nixos-vps") {
+      "probe-${name}-deploy" = (mkDeployNode host cfg).profiles.system.path.drvPath;
+    }
+  ) probeHosts;
 
   # --- [SOURCES] ------------------------------------------------------------------------
   toSrc =
@@ -151,7 +216,7 @@ in
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
 
       # --- [EVALUATIONS] ----------------------------------------------------------------
-      darwinCfg = self.darwinConfigurations.macbook;
+      darwinCfg = lib.head (lib.attrValues self.darwinConfigurations);
       hmEval =
         darwinCfg.options.home-manager.users.valueMeta.attrs.${darwinCfg.config.system.primaryUser}.configuration;
       hmCfg = hmEval.config;
@@ -352,8 +417,8 @@ in
                   lib.optional (darwinCfg.options ? ${ns}) "darwin.${ns}"
                   ++ lib.optional (hmEval.options ? ${ns}) "hm.${ns}"
                   ++ lib.concatMap (
-                    name: lib.optional ((self.nixosConfigurations.${name}.options or { }) ? ${ns}) "nixos.${name}.${ns}"
-                  ) (builtins.attrNames (self.nixosConfigurations or { }))
+                    name: lib.optional (self.nixosConfigurations.${name}.options ? ${ns}) "nixos.${name}.${ns}"
+                  ) (builtins.attrNames self.nixosConfigurations)
                 )
                 [
                   "forge"
@@ -363,8 +428,7 @@ in
           };
           testFleetInvariants =
             let
-              inherit (flakeCfg.local) hosts profiles users;
-              managedHosts = lib.filterAttrs (_: h: h.kind != "external-linux") hosts;
+              inherit (flakeCfg.local) hosts;
               ciChains = flakeCfg.flake.lib.ciPlan.chains;
               ciPkgPairs = lib.concatMap (c: map (p: "${c.system}:${p.name}") c.packages) ciChains;
               badCiOrder = lib.concatMap (
@@ -385,29 +449,6 @@ in
               ) ciChains;
             in
             expectEmpty {
-              missingProfile =
-                managedHosts
-                |> lib.filterAttrs (_: h: h.profile == null || !(profiles ? ${h.profile}))
-                |> builtins.attrNames;
-              missingUser =
-                managedHosts
-                |> lib.filterAttrs (_: h: h.user != null && !(users ? ${h.user}))
-                |> builtins.attrNames;
-              badHostArch =
-                managedHosts
-                |> lib.filterAttrs (
-                  _: h:
-                  if h.kind == "darwin" then
-                    !(lib.hasSuffix "-darwin" h.system)
-                  else
-                    !(lib.hasSuffix "-linux" h.system)
-                )
-                |> builtins.attrNames;
-              dupFqdn =
-                hosts
-                |> lib.attrValues
-                |> map (h: h.fqdn)
-                |> duplicates;
               dupNixStoreUuid =
                 hosts
                 |> lib.attrValues
@@ -555,11 +596,9 @@ in
       }
       // lib.optionalAttrs isLinux {
         nixos-eval = pkgs.writeText "nixos-eval" (
-          (self.nixosConfigurations or { })
-          |> lib.mapAttrsToList (
-            name: cfg:
-            "${name}=${builtins.unsafeDiscardStringContext cfg.config.system.build.toplevel.drvPath}\n"
-          )
+          lib.mapAttrs (_: cfg: cfg.config.system.build.toplevel.drvPath) self.nixosConfigurations
+          // probeDrvPaths
+          |> lib.mapAttrsToList (name: drv: "${name}=${builtins.unsafeDiscardStringContext drv}\n")
           |> lib.concatStrings
         );
       };
