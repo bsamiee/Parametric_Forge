@@ -9,11 +9,9 @@ in
         config,
         lib,
         osConfig,
-        pkgs,
         ...
       }:
       let
-        inherit (pkgs.stdenv.hostPlatform) isLinux;
         inherit (osConfig.local) env;
 
         # --- [DIRECTORIES] --------------------------------------------------------------
@@ -43,17 +41,12 @@ in
         # --- [XDG] ----------------------------------------------------------------------
         xdg.enable = true;
 
-        # --- [SYSTEMD_SESSION] ----------------------------------------------------------
-        systemd.user.sessionVariables = lib.mkIf isLinux env.sharedEnv;
-
         home = {
           preferXdgDirectories = true;
 
           # --- [SESSION] ----------------------------------------------------------------
           packages = [ env.editor ];
-          sessionVariables = env.sessionEnv // {
-            TERMINFO_DIRS = "${config.home.profileDirectory}/share/terminfo:/run/current-system/sw/share/terminfo:/usr/share/terminfo";
-          };
+          sessionVariables = env.sessionEnv;
 
           # --- [DIRECTORY_MODES] --------------------------------------------------------
           activation.directories = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] (
@@ -159,6 +152,9 @@ in
         };
       in
       {
+        # --- [SESSION] ------------------------------------------------------------------
+        home.sessionVariables.TERMINFO_DIRS = osEnv.TERMINFO_DIRS;
+
         # --- [GUI_ENV_AGENT] ------------------------------------------------------------
         launchd.agents.gui-env = {
           enable = true;
