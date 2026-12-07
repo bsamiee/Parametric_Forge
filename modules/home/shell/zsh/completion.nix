@@ -42,11 +42,16 @@
           };
     in
     {
+      # --- [CACHE_DIR] ------------------------------------------------------------------
+      xdg.cacheFile."zsh/.keep".text = "";
+
       programs.zsh = {
         # --- [COMPLETION_INIT] ----------------------------------------------------------
         setOptions = [ "COMPLETE_IN_WORD" ];
         localVariables.ZSH_COMPDUMP =
           [ pkgs.zsh-completions ] ++ config.home.packages ++ osConfig.environment.systemPackages
+          # nixos-version embeds the configuration revision, so it changes on every commit with no completions.
+          |> lib.filter (package: lib.getName package != "nixos-version")
           |> map toString
           |> builtins.toJSON
           |> builtins.hashString "sha256"

@@ -25,8 +25,6 @@ in
           "755" = [
             env.sharedEnv.DYLINT_DRIVER_PATH
             (dirOf env.sessionEnv.SQLITE_HISTORY)
-            "${config.xdg.cacheHome}/parallel"
-            "${config.xdg.cacheHome}/zsh"
             "${config.xdg.stateHome}/bash"
           ];
         };
