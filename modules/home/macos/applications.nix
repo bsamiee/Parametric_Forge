@@ -4,7 +4,6 @@
       config,
       lib,
       pkgs,
-      withStamp,
       ...
     }:
     let
@@ -12,7 +11,6 @@
       adobeBeta = true;
       adobeLine = if adobeBeta then "(Beta)" else adobeYear;
       adobeDatedLine = if adobeBeta then "${adobeYear} (Beta)" else adobeYear;
-      home = config.home.homeDirectory;
       apps = config.local.applications;
 
       # --- [BUNDLED_CLI] ----------------------------------------------------------------
@@ -37,14 +35,6 @@
               name: path: ''makeBinaryWrapper ${lib.escapeShellArg path} "$out/bin/${name}"''
             ) bundledCliBins}
           '';
-
-      # --- [COPY_APPS] ------------------------------------------------------------------
-      copiedApps = pkgs.buildEnv {
-        name = "home-manager-applications";
-        paths = config.home.packages;
-        pathsToLink = [ "/Applications" ];
-      };
-      copyAppsDir = "${home}/${config.targets.darwin.copyApps.directory}";
     in
     {
       # --- [CATALOG] --------------------------------------------------------------------
@@ -155,51 +145,13 @@
           };
         };
 
+        # The App Management probe resets every app's SystemPolicyAppBundles grant when one touch fails.
         targets.darwin.copyApps.enableChecks = false;
 
-        home = {
-          packages = [
-            bundledCli
-            pkgs.mas
-          ];
-
-          activation = {
-            copyApps = lib.mkIf config.targets.darwin.copyApps.enable (
-              lib.mkForce (
-                lib.hm.dag.entryAfter [ "installPackages" "linkGeneration" ] ''
-                  (
-                    target_folder=${lib.escapeShellArg copyAppsDir}
-                    ${withStamp {
-                      name = "copy-apps";
-                      paths = [
-                        "${lib.escapeShellArg "${copiedApps}/Applications"}/*.app"
-                        ''"$target_folder"''
-                        ''"$target_folder"/*.app''
-                        ''"$target_folder"/*.app/Contents''
-                        ''"$target_folder"/*.app/Contents/Info.plist''
-                      ];
-                      body = ''
-                        echo "setting up ~/${config.targets.darwin.copyApps.directory}..." >&2
-                        run mkdir -p "$target_folder"
-                        rsync_flags=(
-                          --recursive
-                          --checksum
-                          --perms
-                          --links
-                          --copy-unsafe-links
-                          --specials
-                          --delete
-                          --chmod=+w
-                        )
-                        run ${lib.getExe pkgs.rsync} "''${rsync_flags[@]}" ${copiedApps}/Applications/ "$target_folder"
-                      '';
-                    }}
-                  )
-                ''
-              )
-            );
-          };
-        };
+        home.packages = [
+          bundledCli
+          pkgs.mas
+        ];
       };
     };
 }
