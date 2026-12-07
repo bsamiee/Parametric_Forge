@@ -27,8 +27,8 @@ _HYPERFINE_METRICS = {
     "instructions": "instructions",
     "cpu_cycles": "cpu_cycles",
 }
-_HYPERFINE_SCALES = {"second": 1e3, "byte": 2**-20}
-_MIB = 1024.0 * 1024.0
+_MIB = 2**20
+_HYPERFINE_SCALES = {"second": 1e3, "byte": 1 / _MIB}
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -313,10 +313,10 @@ def _parse_args(argv: Sequence[str]) -> _BenchConfig:
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--include-check", action="store_true")
-    parser.add_argument("--eval-profile", default=None)
+    parser.add_argument("--eval-profile")
     parser.add_argument("--json", dest="emit_json", action="store_true")
-    parser.add_argument("--save", dest="save_label", default=None)
-    parser.add_argument("--compare", dest="compare_ref", default=None)
+    parser.add_argument("--save", dest="save_label")
+    parser.add_argument("--compare", dest="compare_ref")
     return _BenchConfig(**vars(parser.parse_args(argv)))
 
 
