@@ -116,9 +116,7 @@
                 changed=1
               done
             fi
-            if (( changed )); then
-              run /usr/bin/defaults import ${acrobatId} "$acrobat"
-            fi
+            (( !changed )) || run /usr/bin/defaults import ${acrobatId} "$acrobat"
           )
         fi
       '';
