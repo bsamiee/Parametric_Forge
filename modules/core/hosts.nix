@@ -311,7 +311,7 @@ let
             inherit (host) shell;
             email = host.gitEmail;
           };
-      # Temporary Wave 1-3 bridge for unmigrated darwin/homebrew.nix and home/* modules
+      # Temporary Wave 1-3 bridge for unmigrated home/* modules
       legacyHost = {
         inherit (host)
           name
@@ -355,12 +355,12 @@ let
                 { config, pkgs, ... }:
                 {
                   _module.args = {
+                    inherit inputs manifest;
                     pkgFor = localLib.pkgFor pkgs;
                     mkUserService = localLib.mkUserService { inherit config pkgs; };
                   }
                   // lib.optionalAttrs host.isDarwin {
                     host = legacyHost;
-                    inherit manifest;
                   };
                 }
               )
@@ -407,9 +407,7 @@ let
         inputs.nix-darwin.lib.darwinSystem {
           modules = [
             inputs.home-manager.darwinModules.home-manager
-            ../../darwin/homebrew.nix
             {
-              _module.args.host = legacyHost;
               documentation.enable = false;
               networking.computerName = host.label;
               system = {

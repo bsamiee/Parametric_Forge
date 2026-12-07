@@ -33,6 +33,46 @@ let
       "GeistMono-Italic"
     ]
   );
+  googleArabic = pkgs.stdenvNoCC.mkDerivation {
+    pname = "google-arabic-fonts";
+    version = "0-unstable-2026-12-07";
+    dontUnpack = true;
+    installPhase =
+      let
+        base = "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl";
+        ttf =
+          name: path: hash:
+          pkgs.fetchurl {
+            inherit name hash;
+            url = "${base}/${path}";
+          };
+        files = {
+          "MarkaziText[wght].ttf" =
+            ttf "MarkaziText-wght.ttf" "markazitext/MarkaziText%5Bwght%5D.ttf"
+              "sha256-QktzMWgRYP8qSyCb/DVuqVZNQpp9rqQ+5Nwo3o/0+f4=";
+          "ReemKufi[wght].ttf" =
+            ttf "ReemKufi-wght.ttf" "reemkufi/ReemKufi%5Bwght%5D.ttf"
+              "sha256-M+rRmGzUjBOMTZBsnlpjQYdyaEYfl2I0CaIBTeHNSqQ=";
+          "Qahiri-Regular.ttf" =
+            ttf "Qahiri-Regular.ttf" "qahiri/Qahiri-Regular.ttf"
+              "sha256-nE2M+6e2Y9rX7u61KmJXSfPh9exHKgpjM+FoSi9D298=";
+        };
+      in
+      ''
+        runHook preInstall
+        ${lib.concatStrings (
+          lib.mapAttrsToList (
+            file: src: "install -Dm644 ${src} \"$out/share/fonts/truetype/${file}\"\n"
+          ) files
+        )}
+        runHook postInstall
+      '';
+    meta = {
+      description = "Pinned Arabic Google Fonts (Markazi Text, Reem Kufi, Qahiri)";
+      license = lib.licenses.ofl;
+      platforms = lib.platforms.all;
+    };
+  };
   statusAlphabet = {
     running = {
       codepoint = "ea71";
@@ -50,7 +90,7 @@ let
     };
     Geist.package = geist;
     "Symbols Nerd Font Mono" = {
-      package = selectPaths pkgs.local.nerd-fonts-symbols-only [
+      package = selectPaths pkgs.nerd-fonts.symbols-only [
         "share/fonts/truetype/NerdFonts/Symbols/SymbolsNerdFontMono-Regular.ttf"
       ];
       inherit statusAlphabet;
@@ -58,6 +98,9 @@ let
     "Scheherazade New".package = pkgs.local.scheherazade-new;
     "Noto Naskh Arabic".package = notoArabic;
     "Noto Sans Arabic".package = notoArabic;
+    "Markazi Text".package = googleArabic;
+    "Reem Kufi".package = googleArabic;
+    Qahiri.package = googleArabic;
   };
 
   # --- [ROLES_CHAINS_SURFACES]

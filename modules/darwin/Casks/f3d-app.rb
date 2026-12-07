@@ -1,8 +1,8 @@
 cask "f3d-app" do
   version "4.0.1"
-  sha256 "4350a31b5e196d99758d95e9dc785be3bf6ba91509aadba80c50c93b16413097"
+  sha256 "c4da4af7062146899c7e64ad13c4f306ff00fdb8d714c80137f6d94bba3f101f"
 
-  url "https://github.com/f3d-app/f3d/releases/download/v#{version}/F3D-#{version}-macOS-arm64.dmg"
+  url "https://github.com/f3d-app/f3d/releases/download/v#{version}/F3D-#{version}-macOS-arm64-raytracing.dmg"
   name "F3D"
   desc "Viewer and offscreen renderer for glTF, USD, FBX, Alembic, STL, and Draco"
   homepage "https://f3d.app/"

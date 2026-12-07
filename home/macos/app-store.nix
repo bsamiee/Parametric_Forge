@@ -5,6 +5,7 @@
 }:
 let
   apps = {
+    Developer = 640199958;
     Drafts = 1435957248;
     Xcode = 497799835;
     "Microsoft Word" = 462054704;
