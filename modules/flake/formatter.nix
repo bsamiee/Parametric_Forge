@@ -17,7 +17,6 @@
             "*.patch"
             "LICENSE"
             "modules/darwin/Casks/*.rb"
-            "modules/home/cli/fastfetch-logo.txt"
           ];
           formatter.ruff-format.options = [
             "--isolated"

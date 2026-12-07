@@ -3,29 +3,17 @@
     {
       config,
       lib,
-      pkgFor,
       pkgs,
       ...
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      inherit (config.local) theme;
-      inherit (theme) palette roles;
-      tomlFormat = pkgs.formats.toml { };
-
+      inherit (config.local.theme) palette roles;
       fg = color: { foreground = color.hex; };
       fgBold = color: fg color // { is_bold = true; };
       fgKeys = color: keys: lib.genAttrs keys (_: fg color);
 
-      # --- [BAT_CACHE]
-      batCache = pkgs.runCommand "bat-cache" { nativeBuildInputs = [ pkgs.bat ]; } ''
-        mkdir -p source/themes "$out"
-        cp ${theme.projections.tmThemeFile} source/themes/${theme.name}.tmTheme
-        cd source
-        bat cache --build --source . --target "$out" > /dev/null
-      '';
-
-      # --- [EZA_THEME]
+      # --- [THEME] ----------------------------------------------------------------------
       ezaTheme = {
         filekinds =
           fgKeys roles.text.muted [
@@ -168,62 +156,14 @@
         "control_char"
         "broken_path_overlay"
       ];
-
-      # --- [TLRC]
-      tlrcConfig = tomlFormat.generate "tlrc-config.toml" {
-        cache = {
-          dir = "${config.xdg.cacheHome}/tlrc";
-          auto_update = false;
-        };
-        output = {
-          show_hyphens = true;
-          compact = true;
-        };
-        style = {
-          title = {
-            color.hex = palette.magenta.hex;
-            bold = true;
-          };
-          description.color.hex = palette.purple.hex;
-          bullet.color.hex = palette.green.hex;
-          example.color.hex = palette.cyan.hex;
-          url = {
-            color.hex = palette.orange.hex;
-            italic = true;
-          };
-          inline_code = {
-            color.hex = palette.yellow.hex;
-            italic = true;
-          };
-          placeholder = {
-            color.hex = palette.red.hex;
-            italic = true;
-          };
-        };
-      };
     in
     {
+      home.sessionVariables = lib.optionalAttrs isDarwin {
+        EZA_CONFIG_DIR = "${config.xdg.configHome}/eza";
+      };
+
       programs = {
-        fd = {
-          enable = true;
-          ignores = [ ".git/" ];
-        };
-
-        ripgrep = {
-          enable = true;
-          arguments = [
-            "--hidden"
-            "--glob=!.git"
-            "--max-columns=500"
-            "--max-columns-preview"
-          ];
-        };
-
-        jq = {
-          enable = true;
-          colors = theme.projections.jqColors;
-        };
-
+        # --- [EZA] ----------------------------------------------------------------------
         eza = {
           enable = true;
           git = true;
@@ -232,54 +172,8 @@
           theme = ezaTheme;
         };
 
+        # --- [ALIASES] ------------------------------------------------------------------
         zsh.shellAliases.ls = "eza -la --header --no-user --time-style=relative";
-      };
-
-      home = {
-        packages = [
-          pkgs._7zz-rar
-          pkgs.bat
-          pkgs.dua
-          pkgs.file
-          pkgs.gawk
-          pkgs.jdupes
-          (pkgFor "mq")
-          pkgs.ouch
-          pkgs.parallel
-          pkgs.rsync
-          pkgs.sd
-          pkgs.tlrc
-          pkgs.xdg-ninja
-          pkgs.yq-go
-        ];
-
-        sessionVariables = lib.optionalAttrs isDarwin {
-          EZA_CONFIG_DIR = "${config.xdg.configHome}/eza";
-        };
-      };
-
-      xdg = {
-        configFile = {
-          "bat/config".text =
-            {
-              theme = theme.name;
-              style = "numbers,changes,header,grid";
-              wrap = "character";
-              italic-text = "always";
-            }
-            |> lib.cli.toCommandLineGNU { }
-            |> lib.concatLines;
-          "tlrc/config.toml".source = tlrcConfig;
-          "parallel/will-cite".text = "";
-        };
-
-        cacheFile = lib.genAttrs' [ "metadata.yaml" "syntaxes.bin" "themes.bin" ] (
-          name:
-          lib.nameValuePair "bat/${name}" {
-            source = "${batCache}/${name}";
-            force = true;
-          }
-        );
       };
     };
 }

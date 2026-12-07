@@ -3,26 +3,14 @@
     {
       config,
       lib,
-      pkgFor,
-      pkgs,
       ...
     }:
     let
       inherit (config.local.theme) palette roles;
-      jsonFormat = pkgs.formats.json { };
       colorHex = color: lib.removePrefix "#" color.hex;
       colorKeys = color: keys: lib.genAttrs keys (_: colorHex color);
 
-      gcloud =
-        let
-          c = pkgs.google-cloud-sdk.components;
-        in
-        pkgs.google-cloud-sdk.withExtraComponents [
-          c.alpha
-          c.beta
-          c.preview
-        ];
-
+      # --- [THEME] ----------------------------------------------------------------------
       trippyColors =
         colorKeys roles.surface.base [
           "bg-color"
@@ -79,53 +67,15 @@
         };
     in
     {
-      programs = {
-        awscli = {
-          enable = true;
-          package = pkgFor "awscli2";
+      # --- [TRIPPY] ---------------------------------------------------------------------
+      programs.trippy = {
+        enable = true;
+        forceUserConfig = false;
+        settings = {
+          trippy.unprivileged = true;
+          strategy.addr-family = "system";
+          theme-colors = trippyColors;
         };
-
-        trippy = {
-          enable = true;
-          forceUserConfig = false;
-          settings = {
-            trippy.unprivileged = true;
-            strategy.addr-family = "system";
-            theme-colors = trippyColors;
-          };
-        };
-      };
-
-      home.packages = [
-        (pkgFor "curl-impersonate")
-        pkgs.dive
-        (pkgFor "doctl")
-        (pkgFor "gam")
-        (pkgFor "gemini-api")
-        gcloud
-        pkgs.gogcli
-        pkgs.grpcurl
-        (pkgFor "hostinger")
-        pkgs.oha
-        pkgs.openssl_4_1
-        (pkgFor "powershell")
-        (pkgFor "rclone")
-        pkgs.regclient.regctl
-        (pkgFor "single-file-cli")
-        pkgs.ssm-session-manager-plugin
-        (pkgFor "tscli")
-        pkgs.websocat
-        (pkgFor "wireshark-cli")
-        pkgs.xh
-      ];
-
-      xdg.configFile."xh/config.json".source = jsonFormat.generate "xh-config" {
-        default_options = [
-          "--follow"
-          "--ignore-stdin"
-          "--timeout=30"
-          "--max-redirects=5"
-        ];
       };
     };
 }

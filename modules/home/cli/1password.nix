@@ -1,6 +1,6 @@
 { config, ... }:
 let
-  inherit (config.local) org services;
+  inherit (config.local) services;
 in
 {
   flake.modules.homeManager.base =
@@ -15,6 +15,8 @@ in
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) host user;
+
+      # --- [PATHS] ----------------------------------------------------------------------
       opCache = "${config.xdg.stateHome}/op/session.sh";
       opManifest = "${opCache}.manifest";
       seenNamesFile = "${config.xdg.stateHome}/op/seen-names";
@@ -26,21 +28,9 @@ in
         file = "${config.xdg.stateHome}/op/service-account";
         reference = user.onePassword.serviceAccountRef;
       };
-      dopplerDir = "${config.xdg.configHome}/doppler";
-      dopplerConfig = "${dopplerDir}/.doppler.yaml";
-      dopplerScopeStamp = "${config.xdg.stateHome}/doppler/scopes.stamp";
-      dopplerScopes = {
-        ${host.flakeRoot} = {
-          project = org.slug;
-          config = "dev_machine";
-        };
-        "${host.devRoot}/Rasm" = {
-          project = "rasm";
-          config = "dev";
-        };
-      };
-      dopplerScopeHash = dopplerScopes |> builtins.toJSON |> builtins.hashString "sha256";
       opBin = lib.getExe pkgs._1password-cli;
+
+      # --- [ROWS] -----------------------------------------------------------------------
       tokenRows = {
         GEMINI_API_KEY = null;
         GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY = null;
@@ -110,6 +100,8 @@ in
         [ "''${${stampName}:-}" = "@stamp@" ] || unset @unset_names@
         export ${stampName}="@stamp@"
       '';
+
+      # --- [CACHE_WRITER] ---------------------------------------------------------------
       cacheRows = pkgs.writeShellApplication {
         name = "session-cache-rows";
         text = ''
@@ -152,6 +144,8 @@ in
         }
         |> builtins.toJSON
         |> builtins.hashString "sha256";
+
+      # --- [ENV_REPLAY] -----------------------------------------------------------------
       replayBlock =
         if isDarwin then
           ''
@@ -173,6 +167,8 @@ in
           ''
         else
           ":";
+
+      # --- [SECRETS_REFRESH] ------------------------------------------------------------
       secretsRefresh = pkgs.writeShellApplication {
         name = "secrets-refresh";
         runtimeInputs = [
@@ -365,77 +361,43 @@ in
         home = {
           packages = [
             pkgs._1password-cli
-            pkgs.doppler
             secretsRefresh
           ];
 
-          # DOPPLER_CONFIG_DIR prints a stderr banner on every call; symlink keeps XDG quiet.
-          file.".doppler".source = config.lib.file.mkOutOfStoreSymlink "${config.xdg.configHome}/doppler";
-
-          activation = {
-            injectSecretsFromVault =
-              lib.hm.dag.entryAfter ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
-                ''
-                  cache_file=${lib.escapeShellArg opCache}
-                  manifest_file=${lib.escapeShellArg opManifest}
-                  netrc_file=${lib.escapeShellArg nixNetrc}
-                  tokens_file=${lib.escapeShellArg nixTokensConf}
-                  missing_files=0
-                  for _f in ${lib.escapeShellArgs (lib.attrNames fileRows)}; do
-                    [[ -s $_f ]] || missing_files=1
-                  done
-
-                  if [[ -s $cache_file && -s $netrc_file && -s $tokens_file && -f $manifest_file && $(<"$manifest_file") == ${lib.escapeShellArg manifestHash} ]]; then
-                    if ((missing_files)); then
-                      if [[ -v DRY_RUN ]]; then
-                        echo "secrets-refresh --files-only"
-                      else
-                        verboseEcho "Restoring missing secret files from 1Password vault"
-                        ${lib.getExe secretsRefresh} --files-only || true
-                      fi
-                    else
-                      verboseEcho "1Password token cache and secret files match manifest; skipping op run"
-                    fi
-                  elif [[ -v DRY_RUN ]]; then
-                    echo "secrets-refresh > $cache_file"
-                  else
-                    verboseEcho "Injecting secrets from 1Password vault"
-                    ${lib.getExe secretsRefresh} || true
-                  fi
-                '';
-
-            # Native Doppler directory scoping replaces .envrc / .config/mise.toml across Zsh, Bash, and agents.
-            configureDopplerScopes = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-              doppler_config=${lib.escapeShellArg dopplerConfig}
-              stamp_file=${lib.escapeShellArg dopplerScopeStamp}
-              if [[ -s $doppler_config ]]; then
-                doppler_body=$(<"$doppler_config")
-                scopes_present=1
-                _scopes=(${lib.escapeShellArgs (lib.attrNames dopplerScopes)})
-                for _scope in "''${_scopes[@]}"; do
-                  [[ $doppler_body == *"$_scope"* ]] || scopes_present=0
+          # --- [ACTIVATION] -------------------------------------------------------------
+          activation.injectSecretsFromVault =
+            lib.hm.dag.entryAfter ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
+              ''
+                cache_file=${lib.escapeShellArg opCache}
+                manifest_file=${lib.escapeShellArg opManifest}
+                netrc_file=${lib.escapeShellArg nixNetrc}
+                tokens_file=${lib.escapeShellArg nixTokensConf}
+                missing_files=0
+                for _f in ${lib.escapeShellArgs (lib.attrNames fileRows)}; do
+                  [[ -s $_f ]] || missing_files=1
                 done
-                if ((scopes_present)) && [[ -f $stamp_file && $(<"$stamp_file") == ${lib.escapeShellArg dopplerScopeHash} ]]; then
-                  verboseEcho "Doppler directory scopes match manifest; skipping doppler configure"
-                else
-                  ${lib.concatMapAttrsStringSep "\n" (scope: row: ''
-                    run ${lib.getExe pkgs.doppler} configure set \
-                      ${lib.escapeShellArg "project=${row.project}"} \
-                      ${lib.escapeShellArg "config=${row.config}"} \
-                      --scope ${lib.escapeShellArg scope} \
-                      --config-dir ${lib.escapeShellArg dopplerDir} \
-                      --no-read-env --silent
-                  '') dopplerScopes}
-                  if [[ ! -v DRY_RUN ]]; then
-                    ${pkgs.coreutils}/bin/install -d -m 0700 "''${stamp_file%/*}"
-                    printf '%s\n' ${lib.escapeShellArg dopplerScopeHash} >"$stamp_file"
+
+                if [[ -s $cache_file && -s $netrc_file && -s $tokens_file && -f $manifest_file && $(<"$manifest_file") == ${lib.escapeShellArg manifestHash} ]]; then
+                  if ((missing_files)); then
+                    if [[ -v DRY_RUN ]]; then
+                      echo "secrets-refresh --files-only"
+                    else
+                      verboseEcho "Restoring missing secret files from 1Password vault"
+                      ${lib.getExe secretsRefresh} --files-only || true
+                    fi
+                  else
+                    verboseEcho "1Password token cache and secret files match manifest; skipping op run"
                   fi
+                elif [[ -v DRY_RUN ]]; then
+                  echo "secrets-refresh > $cache_file"
+                else
+                  verboseEcho "Injecting secrets from 1Password vault"
+                  ${lib.getExe secretsRefresh} || true
                 fi
-              fi
-            '';
-          };
+              '';
         };
 
+        # --- [SESSION_CACHE_REFRESH] ----------------------------------------------------
         programs.zsh.initContent = lib.mkOrder zshOrder.sessionCacheRefresh ''
           # --- [SESSION_CACHE_REFRESH]
           zmodload -F zsh/stat b:zstat
@@ -456,6 +418,7 @@ in
           add-zsh-hook precmd _session-cache-refresh
         '';
 
+        # --- [SSH_AGENT] ----------------------------------------------------------------
         xdg.configFile."1Password/ssh/agent.toml" =
           lib.mkIf (host.has1PasswordApp && user.onePassword.sshKeyItem != null)
             {
