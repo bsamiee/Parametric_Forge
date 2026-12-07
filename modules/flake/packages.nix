@@ -389,6 +389,7 @@ in
       };
     in
     {
+      # --- [OUTPUTS] --------------------------------------------------------------------
       inherit packages;
       legacyPackages = lib.optionalAttrs (benchHost != null) { bench-shell-bundle = benchShellBundle; };
       apps =
