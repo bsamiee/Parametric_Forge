@@ -46,6 +46,8 @@ let
       };
     };
     bottom = {
+      # Nightly tags start with a commit hash, which parseDrvName would split into the name.
+      version = "0.15.0-nightly-${pins.bottom.version}";
       mainProgram = "btm";
       license = "mit";
       description = "Cross-platform graphical process and system monitor with Apple Silicon GPU support";
