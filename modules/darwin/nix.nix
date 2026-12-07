@@ -107,6 +107,8 @@ in
         # --- [FILES] --------------------------------------------------------------------
         environment = {
           etc = {
+            # Upstream's nix-daemon activation sends HUP whenever `diff /etc/nix/machines` fails,
+            # which it does on every switch while neither generation has the file.
             "nix/machines".text = lib.mkDefault "";
             "angrr/config.toml".source = angrrConfig;
           };
