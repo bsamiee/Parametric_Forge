@@ -8,16 +8,10 @@
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) host theme user;
+      inherit (host) isDarwin;
       inherit (theme) projections roles;
-      git = projections.gitHex;
-
-      # --- [SIGNING] --------------------------------------------------------------------
-      trustedPrincipals = [
-        user.personalEmail
-        user.workEmail
-      ];
+      inherit (roles) git;
 
       # --- [TEXTCONV] -------------------------------------------------------------------
       idmlText = pkgs.writeShellApplication {
@@ -28,10 +22,7 @@
           pkgs.yq-go
         ];
         text = ''
-          list=''${ unzip -Z1 "$1" | LC_ALL=C sort; }
-          [[ -n $list ]] || exit 0
-          mapfile -t members <<<"$list"
-          for member in "''${members[@]}"; do
+          unzip -Z1 "$1" | LC_ALL=C sort | while IFS= read -r member; do
             printf '== %s\n' "$member"
             [[ $member != *.xml ]] || unzip -p "$1" "$member" | yq -p xml -o xml
           done
@@ -121,12 +112,10 @@
           signing = {
             key = "key::${user.signingKey}";
             format = "ssh";
-            signByDefault = isDarwin;
-            allowedSigners = lib.concatMapStrings (
-              principal: "${principal} namespaces=\"git\" ${user.signingKey}\n"
-            ) trustedPrincipals;
+            allowedSigners = "${user.personalEmail},${user.workEmail} namespaces=\"git\" ${user.signingKey}\n";
           }
           // lib.optionalAttrs isDarwin {
+            signByDefault = true;
             signer = "${config.local.applications.onePassword.path}/Contents/MacOS/op-ssh-sign";
           };
 
@@ -148,7 +137,7 @@
             };
 
             lfs.ssh.automultiplex = false;
-            pull.rebase = false;
+            pull.ff = true;
 
             push = {
               default = "current";
@@ -214,8 +203,8 @@
             side-by-side = "hunk,140";
 
             line-numbers = true;
-            line-numbers-minus-style = git.deleted.color;
-            line-numbers-plus-style = git.added.color;
+            line-numbers-minus-style = git.deleted.color.hex;
+            line-numbers-plus-style = git.added.color.hex;
             line-numbers-zero-style = "dim";
             line-numbers-left-format = "{nm:>4}⋮";
             line-numbers-right-format = "{np:>4}│";
@@ -288,13 +277,7 @@
       # --- [FORGIT_ENV] -----------------------------------------------------------------
       home = {
         packages = [ pkgs.zsh-forgit ];
-        sessionVariables = {
-          FORGIT_FZF_DEFAULT_OPTS = ''
-            --height=80%
-            --preview-window=right:60%:border-bold
-          '';
-        }
-        // forgitFzfOpts;
+        sessionVariables = forgitFzfOpts;
       };
     };
 }
