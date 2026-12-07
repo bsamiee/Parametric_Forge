@@ -13,7 +13,6 @@ trim_trailing_whitespace = true
 
 [*.nix]
 indent_size = 2
-max_line_length = 100
 
 [*.rb]
 indent_size = 2

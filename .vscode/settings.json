@@ -1,5 +1,5 @@
 {
-    // --- [WORKBENCH] -------------------------------------------------------------------
+    // --- [GIT] -------------------------------------------------------------------------
     "git.autoRepositoryDetection": false,
 
     // --- [FILES] -----------------------------------------------------------------------
@@ -8,7 +8,6 @@
     },
     "files.exclude": {
         "**/.artifacts": true,
-        "**/.cache": true,
         "**/__pycache__": true,
         "**/result": true,
         "**/result-*": true,
@@ -17,7 +16,6 @@
     "files.watcherExclude": {
         "**/.archive/**": true,
         "**/.artifacts/**": true,
-        "**/.cache/**": true,
         "**/.scratch/**": true,
         "**/.tmp/**": true,
         "**/__pycache__/**": true,
@@ -72,16 +70,15 @@
     // --- [OXC] -------------------------------------------------------------------------
     "[json][jsonc][markdown][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
 
-    // --- [RUST] ------------------------------------------------------------------------
+    // --- [RUST_ANALYZER] ---------------------------------------------------------------
     "rust-analyzer.check.command": "clippy",
     "rust-analyzer.cargo.targetDir": "${workspaceFolder}/.artifacts/rust-analyzer",
     "rust-analyzer.linkedProjects": ["packages/zellij-statusbar/Cargo.toml"],
 
-    // --- [SHELL] -----------------------------------------------------------------------
+    // --- [BASH_IDE] --------------------------------------------------------------------
     "bashIde.backgroundAnalysisIgnore": [
         "**/.archive/**",
         "**/.artifacts/**",
-        "**/.cache/**",
         "**/.git/**",
         "**/.scratch/**",
         "**/.tmp/**",
@@ -94,6 +91,6 @@
         "**/target/**"
     ],
 
-    // --- [TOML] ------------------------------------------------------------------------
+    // --- [TOMBI] -----------------------------------------------------------------------
     "[toml]": { "editor.defaultFormatter": "tombi-toml.tombi" }
 }
