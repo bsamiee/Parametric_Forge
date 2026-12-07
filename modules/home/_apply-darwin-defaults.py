@@ -5,7 +5,7 @@
 """Applies drifted macOS user defaults from a generated manifest and reloads affected readers."""
 
 import argparse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import enum
 import json
@@ -13,20 +13,18 @@ from pathlib import Path
 import plistlib
 import subprocess
 import sys
-from typing import Never
 lazy import urllib.parse
 
 
 class _Reason(enum.StrEnum):
     """Failure categories mapped to sysexits exit codes."""
 
-    USAGE = "{subject}: {cause}"
     INVALID = "{subject} is invalid. {cause}"
     UNREADABLE = "{subject} is unreadable. {cause}"
     FAILED = "{subject} failed. {cause}"
 
 
-_EXITS: frozendict[_Reason, int] = frozendict({_Reason.USAGE: 64, _Reason.INVALID: 65, _Reason.UNREADABLE: 66, _Reason.FAILED: 69})
+_EXITS: frozendict[_Reason, int] = frozendict({_Reason.INVALID: 65, _Reason.UNREADABLE: 66, _Reason.FAILED: 69})
 _EMPTY_PLIST: frozendict[str, object] = frozendict({})
 _DOCK_TILE_KEYS = frozenset({"persistent-apps", "persistent-others"})
 
@@ -51,28 +49,12 @@ class _Ok[T]:
 
     value: T
 
-    def map[R](self, fn: Callable[[T], R], /) -> _Ok[R]:
-        """Transforms the held value."""
-        return _Ok(fn(self.value))
-
-    def bind[R](self, fn: Callable[[T], _Outcome[R]], /) -> _Outcome[R]:
-        """Chains a fallible step over the held value."""
-        return fn(self.value)
-
 
 @dataclass(frozen=True, slots=True)
 class _Err:
-    """Failed outcome carrying one or more structured faults."""
+    """Failed outcome carrying a structured fault."""
 
-    faults: tuple[_Fault, ...]
-
-    def map[R](self, _fn: Callable[[Never], R], /) -> _Err:
-        """Propagates the held faults unchanged."""
-        return self
-
-    def bind[R](self, _fn: Callable[[Never], _Outcome[R]], /) -> _Err:
-        """Propagates the held faults unchanged."""
-        return self
+    fault: _Fault
 
 
 type _Outcome[T] = _Ok[T] | _Err
@@ -105,7 +87,7 @@ class _Manifest:
 
 def _fail(reason: _Reason, subject: str, cause: str = "", /) -> _Err:
     """Constructs an error outcome carrying one fault."""
-    return _Err((_Fault(reason=reason, subject=subject, cause=cause),))
+    return _Err(_Fault(reason=reason, subject=subject, cause=cause))
 
 
 def _decode_entry(index: int, raw: object, /) -> _Outcome[_Entry]:
@@ -148,7 +130,11 @@ def _load_manifest(path: Path, /) -> _Outcome[_Manifest]:
                         return err
                     case _Ok(entry):
                         entries.append(entry)
-            return _decode_readers(raw_readers).map(lambda readers: _Manifest(entries=tuple(entries), readers=readers))
+            match _decode_readers(raw_readers):
+                case _Err() as err:
+                    return err
+                case _Ok(readers):
+                    return _Ok(_Manifest(entries=tuple(entries), readers=readers))
         case _:
             return _fail(_Reason.INVALID, str(path), "expected object with entries and readers")
 
@@ -181,7 +167,7 @@ def _read_plist(path: Path, /) -> _Outcome[frozendict[str, object]]:
 
 def _defaults_cmd(domain: str, verb: str, target: str, /, *, current_host: bool) -> tuple[str, ...]:
     """Builds a /usr/bin/defaults command vector."""
-    return ("/usr/bin/defaults", *(["-currentHost"] if current_host else ()), verb, domain, target)
+    return ("/usr/bin/defaults", *(("-currentHost",) if current_host else ()), verb, domain, target)
 
 
 def _export_domain(domain: str, /, *, current_host: bool) -> frozendict[str, object]:
@@ -244,14 +230,11 @@ def _run_cmd(cmd: Sequence[str], /, *, dry_run: bool) -> _Outcome[None]:
 
 def _reload_reader(cmd: tuple[str, ...], /, *, dry_run: bool) -> _Outcome[None]:
     """Reloads an affected macOS defaults reader process when active."""
-    if dry_run:
-        sys.stdout.write(f"{' '.join(cmd)}\n")
-        return _Ok(None)
-    if cmd[0] == "/usr/bin/killall" and len(cmd) > 1:
+    if not dry_run and cmd[0] == "/usr/bin/killall" and len(cmd) > 1:
         probe = subprocess.run(("/usr/bin/pgrep", "-qx", cmd[1]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         if probe.returncode != 0:
             return _Ok(None)
-    return _run_cmd(cmd, dry_run=False)
+    return _run_cmd(cmd, dry_run=dry_run)
 
 
 def _apply(cfg: _Config, manifest: _Manifest, /) -> _Outcome[None]:
@@ -262,36 +245,25 @@ def _apply(cfg: _Config, manifest: _Manifest, /) -> _Outcome[None]:
             case _Err() as err:
                 return err
             case _Ok(desired):
-                pass
-        actual = _export_domain(entry.domain, current_host=entry.current_host)
-        if _is_drifted(entry.domain, desired, actual):
-            cmd = _defaults_cmd(entry.domain, "import", str(entry.plist), current_host=entry.current_host)
-            match _run_cmd(cmd, dry_run=cfg.dry_run):
-                case _Err() as err:
-                    return err
-                case _Ok():
+                actual = _export_domain(entry.domain, current_host=entry.current_host)
+                if _is_drifted(entry.domain, desired, actual):
+                    cmd = _defaults_cmd(entry.domain, "import", str(entry.plist), current_host=entry.current_host)
+                    if isinstance(res := _run_cmd(cmd, dry_run=cfg.dry_run), _Err):
+                        return res
                     imported.add(entry.domain)
     for domain in sorted(imported):
-        if (reader := manifest.readers.get(domain)) is None:
-            continue
-        match _reload_reader(reader, dry_run=cfg.dry_run):
-            case _Err() as err:
-                return err
-            case _Ok():
-                pass
+        if (reader := manifest.readers.get(domain)) is not None and isinstance(res := _reload_reader(reader, dry_run=cfg.dry_run), _Err):
+            return res
     return _Ok(None)
 
 
-def _parse_config(argv: Sequence[str] | None, /) -> _Outcome[_Config]:
+def _parse_config(argv: Sequence[str] | None, /) -> _Config:
     """Parses CLI arguments into a validated _Config record."""
     parser = argparse.ArgumentParser(description="Apply drifted macOS user defaults from a generated manifest.")
     parser.add_argument("manifest", type=Path, help="Path to darwin-defaults-manifest.json.")
     parser.add_argument("--dry-run", action="store_true", help="Print defaults import and reload commands without executing them.")
-    match vars(parser.parse_args(argv)):
-        case {"manifest": Path() as manifest_path, "dry_run": bool(dry_run)}:
-            return _Ok(_Config(manifest_path=manifest_path, dry_run=dry_run))
-        case _:
-            return _fail(_Reason.USAGE, "cli", "invalid arguments")
+    parsed = parser.parse_args(argv)
+    return _Config(manifest_path=Path(parsed.manifest), dry_run=bool(parsed.dry_run))
 
 
 def main(argv: Sequence[str] | None = None, /) -> int:
@@ -303,12 +275,14 @@ def main(argv: Sequence[str] | None = None, /) -> int:
     Returns:
         Exit status code (0 on success, sysexits code on failure).
     """
-    match _parse_config(argv).bind(lambda cfg: _load_manifest(cfg.manifest_path).bind(lambda manifest: _apply(cfg, manifest))):
+    cfg = _parse_config(argv)
+    outcome: _Outcome[None] = _apply(cfg, loaded.value) if isinstance(loaded := _load_manifest(cfg.manifest_path), _Ok) else loaded
+    match outcome:
         case _Ok():
             return 0
-        case _Err(faults):
-            sys.stderr.writelines(f"{fault.message}\n" for fault in faults)
-            return _EXITS[faults[0].reason]
+        case _Err(fault):
+            sys.stderr.write(f"{fault.message}\n")
+            return _EXITS[fault.reason]
 
 
 if __name__ == "__main__":

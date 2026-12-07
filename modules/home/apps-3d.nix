@@ -1,9 +1,12 @@
+{ config, ... }:
+let
+  inherit (config.local) manifest;
+in
 {
   flake.modules.homeManager.media =
     {
       config,
       lib,
-      manifest,
       pkgs,
       ...
     }:

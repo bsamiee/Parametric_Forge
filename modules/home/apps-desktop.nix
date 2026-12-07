@@ -19,19 +19,6 @@
       cmpBin = lib.getExe' pkgs.diffutils "cmp";
       pgrepBin = if isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
 
-      # --- [VSCODE_EXTENSIONS]
-      vscodeExtensions = lib.optional isDarwin "adobe.extendscript-debug";
-      vscodeInstallArgs = lib.concatMap (ext: [
-        "--install-extension"
-        ext
-      ]) vscodeExtensions;
-      vscodeBin =
-        if isDarwin then
-          lib.escapeShellArg "${config.local.applications.vscode.path}/Contents/Resources/app/bin/code"
-        else
-          lib.escapeShellArg (lib.getExe pkgs.vscode);
-      vscodeExtensionsJson = lib.escapeShellArg "${home}/.vscode/extensions/extensions.json";
-
       # --- [JSON_MERGE]
       jsonKeyCheck =
         file: keys:
@@ -99,6 +86,13 @@
           inherit (applications.photoshop) adobeLine;
           psDirName = baseNameOf (dirOf applications.photoshop.path);
           preferences = "${home}/Library/Preferences";
+          vscodeExtensions = [ "adobe.extendscript-debug" ];
+          vscodeInstallArgs = lib.concatMap (ext: [
+            "--install-extension"
+            ext
+          ]) vscodeExtensions;
+          vscodeBin = lib.escapeShellArg "${applications.vscode.path}/Contents/Resources/app/bin/code";
+          vscodeExtensionsJson = lib.escapeShellArg "${home}/.vscode/extensions/extensions.json";
           replaceInFiles = glob: pairs: ''
             for f in ${glob}; do
               _content=$(<"$f")
@@ -188,6 +182,24 @@
           };
 
           home.activation = {
+            installVSCodeExtensions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+              if [[ -x ${vscodeBin} ]]; then
+                if [[ -f ${vscodeExtensionsJson} ]]; then
+                  mapfile -t args < <(${jq} -r --argjson want ${lib.escapeShellArg (builtins.toJSON vscodeExtensions)} '
+                    ([ .[].identifier.id? | strings | ascii_downcase ]) as $have
+                    | $want[]
+                    | select((ascii_downcase | IN($have[])) | not)
+                    | "--install-extension", .
+                  ' ${vscodeExtensionsJson} 2>/dev/null || printf '%s\n' ${lib.escapeShellArgs vscodeInstallArgs})
+                else
+                  args=(${lib.escapeShellArgs vscodeInstallArgs})
+                fi
+                if (( ''${#args[@]} )); then
+                  run ${vscodeBin} "''${args[@]}"
+                fi
+              fi
+            '';
+
             setAdobeDeveloperPrefs = lib.hm.dag.entryAfter [ "setDarwinDefaults" ] ''
               (
                 shopt -s nullglob
@@ -338,26 +350,6 @@
           };
 
           home.activation = {
-            installVSCodeExtensions = lib.mkIf (vscodeExtensions != [ ]) (
-              lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-                if [[ -x ${vscodeBin} ]]; then
-                  if [[ -f ${vscodeExtensionsJson} ]]; then
-                    mapfile -t args < <(${jq} -r --argjson want ${lib.escapeShellArg (builtins.toJSON vscodeExtensions)} '
-                      ([ .[].identifier.id? | strings | ascii_downcase ]) as $have
-                      | $want[]
-                      | select((ascii_downcase | IN($have[])) | not)
-                      | "--install-extension", .
-                    ' ${vscodeExtensionsJson} 2>/dev/null || printf '%s\n' ${lib.escapeShellArgs vscodeInstallArgs})
-                  else
-                    args=(${lib.escapeShellArgs vscodeInstallArgs})
-                  fi
-                  if (( ''${#args[@]} )); then
-                    run ${vscodeBin} "''${args[@]}"
-                  fi
-                fi
-              ''
-            );
-
             setElectronDevTools = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
               (
                 _nl=$'\n'

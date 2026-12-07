@@ -101,7 +101,7 @@
         nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
         postBuild = ''wrapProgram "$out/bin/pango-view" --set-default PANGOCAIRO_BACKEND fc'';
       };
-      qpdfCompletion = pkgs.runCommand "qpdf-zsh-completion" { } ''
+      qpdfCompletion = pkgs.runCommandLocal "qpdf-zsh-completion" { } ''
         mkdir -p "$out/share/zsh/site-functions"
         ${lib.getExe pkgs.qpdf} --completion-zsh > "$out/share/zsh/site-functions/_qpdf"
       '';
