@@ -6,12 +6,12 @@ let
       root = ../.;
       inherit fileset;
     };
-  relPath = p: lib.removePrefix "./" (lib.path.removePrefix ../. p);
+  relPath = p: lib.path.removePrefix ../. p |> lib.removePrefix "./";
   filesOf =
     ext: dir: extra:
     let
       fs = lib.fileset.fileFilter (f: f.hasExt ext) dir;
-      src = toSrc (lib.fileset.unions ([ fs ] ++ extra));
+      src = [ fs ] ++ extra |> lib.fileset.unions |> toSrc;
     in
     lib.fileset.toList fs |> map (p: "${src}/${relPath p}");
   nixSources = toSrc (lib.fileset.fileFilter (f: f.hasExt "nix") ../.);
@@ -28,11 +28,11 @@ let
   walk =
     f: x:
     f x
-    ++ (
+    ++ lib.concatMap (walk f) (
       if builtins.isAttrs x then
-        lib.concatMap (walk f) (builtins.attrValues x)
+        builtins.attrValues x
       else if builtins.isList x then
-        lib.concatMap (walk f) x
+        x
       else
         [ ]
     );
@@ -76,16 +76,17 @@ let
           text = builtins.unsafeDiscardStringContext val;
         }
       ]
-    else if val._type or null == "if" then
-      lib.optionals val.condition (flattenDef prio val.content)
-    else if val._type or null == "override" then
-      flattenDef prio val.content
-    else if val._type or null == "order" then
-      flattenDef val.priority val.content
-    else if val._type or null == "merge" then
-      lib.concatMap (flattenDef prio) val.contents
     else
-      [ ];
+      let
+        type = if builtins.isString (val._type or null) then val._type else "";
+        byType = {
+          "if" = lib.optionals val.condition (flattenDef prio val.content);
+          override = flattenDef prio val.content;
+          order = flattenDef val.priority val.content;
+          merge = lib.concatMap (flattenDef prio) val.contents;
+        };
+      in
+      byType.${type} or [ ];
   assemblePieces =
     midPrio: pieces:
     let
@@ -109,14 +110,16 @@ let
       [ ]
     else if builtins.isString (val.data or null) then
       [ (builtins.unsafeDiscardStringContext val.data) ]
-    else if val._type or null == "if" then
-      lib.optionals val.condition (collectActivationData val.content)
-    else if val._type or null == "override" then
-      collectActivationData val.content
-    else if val._type or null == "merge" then
-      lib.concatMap collectActivationData val.contents
     else
-      lib.concatMap collectActivationData (builtins.attrValues val);
+      let
+        type = if builtins.isString (val._type or null) then val._type else "";
+        byType = {
+          "if" = lib.optionals val.condition (collectActivationData val.content);
+          override = collectActivationData val.content;
+          merge = lib.concatMap collectActivationData val.contents;
+        };
+      in
+      byType.${type} or (lib.concatMap collectActivationData (builtins.attrValues val));
 in
 {
   perSystem =
@@ -170,7 +173,8 @@ in
               |> lib.removePrefix "${selfPrefix}/"
               |> lib.replaceStrings [ "/" "." ] [ "-" "-" ];
           in
-          lib.imap0 (
+          collectActivationData d.value
+          |> lib.imap0 (
             j: body:
             builtins.toFile "hm-act-${toString idx}-${toString j}-${slug}.sh" ''
               # shellcheck shell=bash
@@ -180,7 +184,7 @@ in
               : "$DRY_RUN"
               ${body}
             ''
-          ) (collectActivationData d.value)
+          )
         )
         |> lib.flatten;
       activateFull = builtins.toFile "activate-full.sh" (
@@ -190,9 +194,8 @@ in
         let
           preText = darwinCfg.config.system.activationScripts.preActivation.text;
           m = builtins.match ".*(/nix/store/[a-z0-9]+-nix-store-mount).*" preText;
-          mountCtx = lib.filterAttrs (k: _: lib.hasSuffix "-nix-store-mount.drv" k) (
-            builtins.getContext preText
-          );
+          mountCtx =
+            builtins.getContext preText |> lib.filterAttrs (k: _: lib.hasSuffix "-nix-store-mount.drv" k);
         in
         assert m != null && mountCtx != { };
         builtins.appendContext (builtins.head m) mountCtx;
@@ -202,16 +205,16 @@ in
         let
           manifest = import ../overlays/manifest.nix;
           inherit (manifest) generatedPins;
-          tomlPinNames = builtins.attrNames (fromTOML (builtins.readFile ../.config/nvfetcher.toml));
+          tomlPinNames = builtins.readFile ../.config/nvfetcher.toml |> fromTOML |> builtins.attrNames;
           genPinNames = builtins.attrNames generatedPins;
-          localDirNames = builtins.attrNames (
+          localDirNames =
             lib.filesystem.packagesFromDirectoryRecursive {
               callPackage = _: _: null;
               directory = ../packages;
             }
-          );
+            |> builtins.attrNames;
           localDrvs = lib.filterAttrs (_: lib.isDerivation) pkgs.local;
-          checkDrvs = pred: lib.attrNames (lib.filterAttrs (_: pred) localDrvs);
+          checkDrvs = pred: localDrvs |> lib.filterAttrs (_: pred) |> lib.attrNames;
           allRepoRelPaths = lib.fileset.toList ../. |> map relPath;
           inherit (hmEval._module.args) chords;
           inherit (hmCfg.local) applications theme;
@@ -219,32 +222,33 @@ in
 
           releasesRaw = builtins.readFile ../overlays/releases.nix;
           urlToPin = lib.mapAttrs' (k: v: lib.nameValuePair v.src.url k) generatedPins;
-          usedPins = lib.unique (
-            (walk (
-              x:
-              if builtins.isAttrs x && builtins.isString (x.pin or null) then
-                [ x.pin ]
-              else if builtins.isString x then
-                let
-                  m = builtins.match "([A-Za-z0-9_-]+)==.*" x;
-                in
-                lib.optional (urlToPin ? ${x}) urlToPin.${x} ++ lib.optional (m != null) (builtins.head m)
-              else
-                [ ]
-            ) { inherit (manifest) packages extensions; })
-            ++ (
-              builtins.split "generatedPins\\.(\"[^\"]+\"|[A-Za-z0-9_-]+)" (
+          usedPins =
+            (
+              walk (
+                x:
+                if builtins.isAttrs x && builtins.isString (x.pin or null) then
+                  [ x.pin ]
+                else if builtins.isString x then
+                  let
+                    m = builtins.match "([A-Za-z0-9_-]+)==.*" x;
+                  in
+                  lib.optional (urlToPin ? ${x}) urlToPin.${x} ++ lib.optional (m != null) (builtins.head m)
+                else
+                  [ ]
+              ) { inherit (manifest) packages extensions; }
+              ++ (
                 builtins.readFile ../overlays/manifest.nix + "\n" + releasesRaw
+                |> builtins.split "generatedPins\\.(\"[^\"]+\"|[A-Za-z0-9_-]+)"
+                |> lib.filter builtins.isList
+                |> map (m: builtins.head m |> lib.removePrefix "\"" |> lib.removeSuffix "\"")
               )
-              |> lib.filter builtins.isList
-              |> map (m: lib.removePrefix "\"" (lib.removeSuffix "\"" (builtins.head m)))
+              ++ lib.optionals (lib.hasInfix "google-cloud-sdk-\${track}" releasesRaw) [
+                "google-cloud-sdk-alpha"
+                "google-cloud-sdk-beta"
+                "google-cloud-sdk-preview"
+              ]
             )
-            ++ lib.optionals (lib.hasInfix "google-cloud-sdk-\${track}" releasesRaw) [
-              "google-cloud-sdk-alpha"
-              "google-cloud-sdk-beta"
-              "google-cloud-sdk-preview"
-            ]
-          );
+            |> lib.unique;
 
           bindArgs = lib.concatMap (n: if n ? bind then n.bind._args else [ ]);
           manifestPkgNames = builtins.attrNames manifest.packages;
@@ -257,7 +261,7 @@ in
                 |> lib.filter builtins.isList;
             in
             assert builtins.length matches == 1;
-            builtins.fromJSON (builtins.head (builtins.head matches));
+            builtins.head matches |> builtins.head |> builtins.fromJSON;
           ciDagPackages = lib.concatMap (c: c.packages) ciDag;
           ciChainPos =
             ciDag
@@ -274,16 +278,14 @@ in
             |> builtins.listToAttrs;
           localPkgDeps =
             name:
-            (
-              if builtins.pathExists (../packages + "/${name}.nix") then
-                ../packages + "/${name}.nix"
-              else
-                ../packages + "/${name}/package.nix"
-            )
+            let
+              file = ../packages + "/${name}.nix";
+            in
+            (if builtins.pathExists file then file else ../packages + "/${name}/package.nix")
             |> import
             |> builtins.functionArgs
             |> builtins.attrNames
-            |> lib.filter (a: a != name && builtins.elem a flakePkgNames);
+            |> lib.filter (a: a != name && self.packages.${system} ? ${a});
           caskFiles =
             builtins.readDir ../darwin/Casks
             |> lib.filterAttrs (n: t: t == "regular" && lib.hasSuffix ".rb" n)
@@ -324,9 +326,9 @@ in
             zellijNormal = duplicates (bindArgs chords.zellij.normalBinds);
           };
           testApplicationsUniqueness = expectEmpty {
-            ids = duplicates (map (a: a.id) appVals);
-            extensions = duplicates (lib.concatMap (a: a.extensions) appVals);
-            schemes = duplicates (lib.concatMap (a: a.schemes) appVals);
+            ids = appVals |> map (a: a.id) |> duplicates;
+            extensions = appVals |> lib.concatMap (a: a.extensions) |> duplicates;
+            schemes = appVals |> lib.concatMap (a: a.schemes) |> duplicates;
           };
           testPinBijectivity = expectEmpty {
             tomlNotInGen = lib.subtractLists genPinNames tomlPinNames;
@@ -374,14 +376,11 @@ in
                 ];
           };
           testExtensionCliUniqueness = expectEmpty (
-            duplicates (
-              lib.concatMap (
-                g:
-                lib.concatMap (r: (r.commands or [ ]) ++ builtins.attrNames (r.launchers or { })) (
-                  lib.attrValues (g.rows or { })
-                )
-              ) (lib.attrValues manifest.extensions)
-            )
+            manifest.extensions
+            |> lib.attrValues
+            |> lib.concatMap (g: lib.attrValues (g.rows or { }))
+            |> lib.concatMap (r: (r.commands or [ ]) ++ builtins.attrNames (r.launchers or { }))
+            |> duplicates
           );
           testCiMatrixAndCasksParity = expectEmpty {
             missingFromCi = lib.subtractLists ciDagPackages flakePkgNames;
@@ -402,23 +401,30 @@ in
           };
           testLaunchdLabelUniqueness = expectEmpty (
             (
-              map (a: a.config.Label or null) (lib.filter (a: a.enable) (lib.attrValues hmCfg.launchd.agents))
-              ++ map (a: a.serviceConfig.Label or null) (
+              (
+                hmCfg.launchd.agents
+                |> lib.attrValues
+                |> lib.filter (a: a.enable)
+                |> map (a: a.config.Label or null)
+              )
+              ++ (
                 lib.attrValues darwinCfg.config.launchd.user.agents
                 ++ lib.attrValues darwinCfg.config.launchd.daemons
+                |> map (a: a.serviceConfig.Label or null)
               )
             )
             |> lib.filter (l: l != null)
             |> duplicates
           );
           testThemeWcagContrast = expectEmpty (
-            lib.filter (
+            wcagPairs
+            |> lib.filter (
               pair:
               let
                 p = lib.splitString "/" pair;
               in
               contrastRatio (roleColor (builtins.elemAt p 0)) (roleColor (builtins.elemAt p 1)) < 4.5
-            ) wcagPairs
+            )
           );
         };
     in

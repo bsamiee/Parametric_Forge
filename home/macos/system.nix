@@ -40,7 +40,11 @@ let
     |> lib.mapAttrsToList (
       domain: attrs: {
         inherit domain currentHost;
-        plist = "${pkgs.writeText "${domain}.plist" (lib.generators.toPlist { escape = true; } attrs)}";
+        plist =
+          attrs
+          |> lib.generators.toPlist { escape = true; }
+          |> pkgs.writeText "${domain}.plist"
+          |> toString;
       }
     );
   defaultsEntries =
@@ -240,7 +244,7 @@ let
     verboseLog = "on";
     cep = "off";
   };
-  parallelsHash = builtins.hashString "sha256" (builtins.toJSON parallelsConfig);
+  parallelsHash = parallelsConfig |> builtins.toJSON |> builtins.hashString "sha256";
   acrobatJsKeys = [
     "EnableDebugger"
     "ConsoleInput"
@@ -356,8 +360,8 @@ let
   libreOfficeNames = libreOfficeItems |> map (i: i.name) |> lib.concatStringsSep "|";
   libreOfficeBlock = (libreOfficeItems |> map libreOfficeXml |> lib.concatLines) + "</oor:items>";
   libreOfficeXcu = "${support}/LibreOffice/4/user/registrymodifications.xcu";
-  creativeRulesHash = builtins.hashString "sha256" (
-    builtins.toJSON {
+  creativeRulesHash =
+    {
       inherit
         aePrefsPairs
         dvaDebugRows
@@ -366,7 +370,8 @@ let
         libreOfficeRows
         ;
     }
-  );
+    |> builtins.toJSON
+    |> builtins.hashString "sha256";
 in
 {
   home.file."Library/Preferences/Adobe Photoshop (Beta) Settings/PSUserConfig.txt" = {

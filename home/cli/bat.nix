@@ -17,14 +17,15 @@ in
   home.packages = [ pkgs.bat ];
 
   xdg = {
-    configFile."bat/config".text = lib.concatLines (
-      lib.cli.toCommandLineGNU { } {
+    configFile."bat/config".text =
+      {
         theme = theme.name;
         style = "numbers,changes,header,grid";
         wrap = "character";
         italic-text = "always";
       }
-    );
+      |> lib.cli.toCommandLineGNU { }
+      |> lib.concatLines;
 
     cacheFile = lib.genAttrs' [ "metadata.yaml" "syntaxes.bin" "themes.bin" ] (
       name:

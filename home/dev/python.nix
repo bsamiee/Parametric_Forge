@@ -65,12 +65,7 @@ let
         ) launchers}
       '';
   specHash =
-    package: row:
-    builtins.hashString "sha256" (
-      builtins.toJSON {
-        inherit package row;
-      }
-    );
+    package: row: { inherit package row; } |> builtins.toJSON |> builtins.hashString "sha256";
   toolsTable =
     toolRows
     |> lib.mapAttrsToList (
@@ -91,7 +86,7 @@ let
     )
     |> lib.concatLines
     |> pkgs.writeText "uv-tools.table";
-  toolNames = map normalize (lib.attrNames toolRows);
+  toolNames = toolRows |> lib.attrNames |> map normalize;
   toolEnv = "export UV_TOOL_DIR=${lib.escapeShellArg "${toolRoot}/tools"} UV_TOOL_BIN_DIR=${lib.escapeShellArg "${toolRoot}/bin"} UV_LINK_MODE=clone";
 in
 {

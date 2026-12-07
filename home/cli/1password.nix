@@ -110,8 +110,8 @@ let
       fi
     '';
   };
-  manifestHash = builtins.hashString "sha256" (
-    builtins.toJSON {
+  manifestHash =
+    {
       inherit
         tokenRows
         internalRows
@@ -123,7 +123,8 @@ let
         ;
       opReference = opServiceAccount.reference;
     }
-  );
+    |> builtins.toJSON
+    |> builtins.hashString "sha256";
   secretsRefresh = pkgs.writeShellApplication {
     name = "secrets-refresh";
     runtimeInputs = [ pkgs.coreutils ];

@@ -6,12 +6,13 @@
   ...
 }:
 let
+  manifest = import ../overlays/manifest.nix;
   hosts = {
     macbook =
       let
-        home = "/Users/bardiasamiee";
         name = "macbook";
-        domain = "tailec0014.ts.net";
+        user = "bardiasamiee";
+        home = "/Users/${user}";
       in
       {
         inherit name;
@@ -22,7 +23,7 @@ let
           home = "26.11";
         };
         user = {
-          name = "bardiasamiee";
+          name = user;
           inherit home;
           shell = "/run/current-system/sw/bin/zsh";
         };
@@ -30,7 +31,7 @@ let
         nixStoreUuid = "DF3F5213-C3A9-46FB-8795-8F6AD98351A3";
         ssh.publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ13xqqm/BVTzJNN/V0Cukvk4xAentt3qqE525URRqwS Bardia SSH Key";
         tailnet = {
-          node = "${name}.${domain}";
+          node = "${name}.tailec0014.ts.net";
           range = [
             "100.64.0.0/10"
             "fd7a:115c:a1e0::/48"
@@ -46,7 +47,7 @@ in
 {
   imports = [ inputs.nix-darwin.flakeModules.default ];
 
-  systems = lib.unique (lib.mapAttrsToList (_: host: host.system) hosts);
+  systems = builtins.attrValues hosts |> map (h: h.system) |> lib.unique;
 
   flake.darwinConfigurations = lib.mapAttrs (
     _: host:
@@ -99,8 +100,7 @@ in
                 useUserPackages = true;
                 sharedModules = [ inputs.nix-index-database.homeModules.nix-index ];
                 extraSpecialArgs = {
-                  inherit host;
-                  manifest = import ../overlays/manifest.nix;
+                  inherit host manifest;
                 };
                 users.${host.user.name} = {
                   imports = [ (inputs.import-tree ../home) ];

@@ -13,7 +13,7 @@ let
       b = lib.mkOption { type = lib.types.int; };
     };
   };
-  byte = s: i: lib.fromHexString (builtins.substring i 2 s);
+  byte = s: i: builtins.substring i 2 s |> lib.fromHexString;
   mkColor =
     raw:
     let

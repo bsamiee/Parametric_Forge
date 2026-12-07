@@ -8,7 +8,7 @@
   ...
 }:
 let
-  theme = config.local.theme;
+  inherit (config.local) theme;
   plugDir = "zellij/plugins";
   statusbarPermissions = [
     "ReadApplicationState"
@@ -35,26 +35,24 @@ let
     data = pkgs.writeText "statusbar.json" zellijCfg.statusbarData;
   };
   plugins =
-    lib.mapAttrs
-      (
-        name: row:
-        row
-        // {
-          path = "${plugDir}/${name}.wasm";
-          file = pluginFile name;
-        }
-      )
-      (
-        lib.mapAttrs (
-          _: row: row // { source = pkgs.fetchurl { inherit (row) url hash; }; }
-        ) manifest.extensions.zellij-plugins.rows
-        // {
-          statusbar = {
-            source = "${statusbar}/bin/statusbar.wasm";
-            permissions = statusbarPermissions;
-          };
-        }
-      );
+    (
+      manifest.extensions.zellij-plugins.rows
+      |> lib.mapAttrs (_: row: row // { source = pkgs.fetchurl { inherit (row) url hash; }; })
+    )
+    // {
+      statusbar = {
+        source = "${statusbar}/bin/statusbar.wasm";
+        permissions = statusbarPermissions;
+      };
+    }
+    |> lib.mapAttrs (
+      name: row:
+      row
+      // {
+        path = "${plugDir}/${name}.wasm";
+        file = pluginFile name;
+      }
+    );
 
   # --- [SESSION_ATTACH]
   sessionAttach = pkgs.writeShellApplication {

@@ -30,13 +30,9 @@ in
       pkgDeps = lib.genAttrs nixUpdateNames (
         name:
         let
-          file =
-            if builtins.pathExists (../packages + "/${name}.nix") then
-              ../packages + "/${name}.nix"
-            else
-              ../packages + "/${name}/package.nix";
+          file = ../packages + "/${name}.nix";
         in
-        file
+        (if builtins.pathExists file then file else ../packages + "/${name}/package.nix")
         |> import
         |> builtins.functionArgs
         |> builtins.attrNames
@@ -114,18 +110,19 @@ in
             shift
           done
           [[ $jobs =~ ^[1-9][0-9]*$ ]] || { printf 'update-pins: invalid --jobs value: %s\n' "$jobs" >&2; exit 2; }
+          brew_bin=/opt/homebrew/bin/brew
+          has_local_casks=0
+          [[ -x $brew_bin && -d /opt/homebrew/Library/Taps/local/homebrew-casks/Casks ]] && has_local_casks=1
           if ((!explicit_mode)); then
             run_nvfetcher=1
             run_packages=1
-            if [[ -x /opt/homebrew/bin/brew && -d /opt/homebrew/Library/Taps/local/homebrew-casks/Casks ]]; then
-              run_casks=1
-            fi
+            run_casks=$has_local_casks
           fi
 
           gh_token=''${GITHUB_TOKEN:-''${GH_TOKEN:-''${ gh auth token 2>/dev/null || true; }}}
           [[ -z $gh_token ]] || export GITHUB_TOKEN="$gh_token"
-          keyfile=""
-          trap '[[ -z $keyfile ]] || rm -f "$keyfile"' EXIT
+          cleanup_files=()
+          trap '((''${#cleanup_files[@]} == 0)) || rm -f "''${cleanup_files[@]}"' EXIT
 
           run_cmd() {
             local label=$1; shift
@@ -185,6 +182,7 @@ in
             [[ -z $filter ]] || nv_args+=(-f "$filter")
             if ((!dry_run)) && [[ -n $gh_token ]]; then
               keyfile=''${ mktemp "''${TMPDIR:-/tmp}/nvfetcher-keys.XXXXXX.toml"; }
+              cleanup_files+=("$keyfile")
               esc=''${gh_token//\\/\\\\}
               printf '[keys]\ngithub = "%s"\n' "''${esc//\"/\\\"}" >"$keyfile"
               nv_args+=(-k "$keyfile")
@@ -196,8 +194,8 @@ in
 
           if ((run_casks)); then
             printf '==> local casks livecheck\n'
-            if [[ -x /opt/homebrew/bin/brew && -d /opt/homebrew/Library/Taps/local/homebrew-casks/Casks ]]; then
-              declare -A cask_file=() cask_ver=() cask_sha=() cask_url=()
+            if ((has_local_casks)); then
+              declare -A cask_file=() cask_body=() cask_ver=() cask_sha=() cask_url=()
               cask_refs=()
               shopt -s nullglob
               for rb in darwin/Casks/*.rb; do
@@ -211,6 +209,7 @@ in
                 [[ $body =~ $'\n'[[:space:]]*url[[:space:]]+\"([^\"]+)\" ]] && url_tpl=''${BASH_REMATCH[1]}
                 if [[ -n $ver && -n $sha && -n $url_tpl ]]; then
                   cask_file[$token]=$rb
+                  cask_body[$token]=$body
                   cask_ver[$token]=$ver
                   cask_sha[$token]=$sha
                   cask_url[$token]=$url_tpl
@@ -219,7 +218,7 @@ in
               done
               shopt -u nullglob
               if ((''${#cask_refs[@]} > 0)); then
-                if livecheck_json=''${ /opt/homebrew/bin/brew livecheck --json --cask "''${cask_refs[@]}" 2>/dev/null; }; then
+                if livecheck_json=''${ "$brew_bin" livecheck --json --cask "''${cask_refs[@]}" 2>/dev/null; }; then
                   while IFS=$'\t' read -r token latest; do
                     [[ -n $token && -v cask_file[$token] ]] || continue
                     cur=''${cask_ver[$token]}
@@ -240,10 +239,11 @@ in
                     if new_sha=''${ curl -fsSL "$asset_url" | sha256sum; }; then
                       new_sha=''${new_sha%% *}
                       if [[ $new_sha =~ ^[0-9a-f]{64}$ ]]; then
-                        content=$(<"$rb")
+                        content=''${cask_body[$token]}
                         content=''${content/version \"$cur\"/version \"$latest\"}
                         content=''${content/sha256 \"$old_sha\"/sha256 \"$new_sha\"}
                         tmp=''${ mktemp "$rb.XXXXXX"; }
+                        cleanup_files+=("$tmp")
                         printf '%s\n' "$content" >"$tmp"
                         chmod 0644 "$tmp"
                         mv -f "$tmp" "$rb"
@@ -263,7 +263,7 @@ in
                 fi
               fi
             else
-              printf 'update-pins: --casks requires /opt/homebrew/bin/brew with local/casks tapped\n' >&2
+              printf 'update-pins: --casks requires %s with local/casks tapped\n' "$brew_bin" >&2
               failed+=(casks)
             fi
           fi
@@ -344,7 +344,7 @@ in
           run_hammer() {
             local out rc=0 line
             out=''${ "$@" 2>"$err"; } || rc=$?
-            while IFS= read -r line; do
+            while IFS= read -r line || [[ -n $line ]]; do
               case "$line" in
                 "got build log for '"*"' from 'daemon'" | "evaluation warning: stdenv.isDarwin is deprecated"*) ;;
                 *) printf '%s\n' "$line" >&2 ;;
@@ -369,7 +369,7 @@ in
                     or ((.locations | length > 0) and all(.locations[]; (.file // "") | startswith($root + "/")))
                   )
                 )
-              | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($root + "/")):\(.line)") | join(", ")) — \(.msg | gsub("\n$"; ""))"
+              | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($root + "/")):\(.line)") | join(", ")) — \(.msg | rtrimstr("\n"))"
             ' <<<"$raw_json"
           }
 

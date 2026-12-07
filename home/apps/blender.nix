@@ -1,6 +1,10 @@
-{ pkgs, ... }:
+{
+  manifest,
+  pkgs,
+  ...
+}:
 let
-  pin = (import ../../overlays/manifest.nix).extensions.blender-modules.rows.debugpy;
+  pin = manifest.extensions.blender-modules.rows.debugpy;
   debugpy =
     pkgs.runCommand "blender-debugpy-${pin.version}" { nativeBuildInputs = [ pkgs.unzip ]; }
       ''

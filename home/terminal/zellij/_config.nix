@@ -419,7 +419,7 @@ let
   };
 
   # --- [STATUSBAR_DATA]
-  hex = color: lib.fromHexString (lib.removePrefix "#" color.hex);
+  hex = color: color.hex |> lib.removePrefix "#" |> lib.fromHexString;
   barLayer = n: color: {
     mark = layers.${n}.chip;
     color = hex color;
@@ -520,7 +520,7 @@ let
     next = {
       inherit (next) key pipe;
       chord = "${pH} ${next.key}";
-      modes = lib.remove "locked" (lib.attrNames ribbonModes);
+      modes = ribbonModes |> lib.attrNames |> lib.remove "locked";
       layer = hyper;
     };
     ribbons = lib.mapAttrs ribbon ribbonModes;

@@ -13,7 +13,7 @@ let
       command = builtins.head row.commands;
     in
     pkgs.stdenvNoCC.mkDerivation {
-      pname = lib.toLower (builtins.replaceStrings [ "." ] [ "-" ] package);
+      pname = package |> builtins.replaceStrings [ "." ] [ "-" ] |> lib.toLower;
       inherit (row) version;
       src = pkgs.fetchurl { inherit (row.asset) url hash; };
       dontUnpack = true;
@@ -41,7 +41,7 @@ let
       '';
       meta.mainProgram = command;
     };
-  tools = lib.mapAttrsToList mkDotnetTool manifest.extensions.dotnet-tools.rows;
+  tools = manifest.extensions.dotnet-tools.rows |> lib.mapAttrsToList mkDotnetTool;
 in
 {
   home.packages = tools;

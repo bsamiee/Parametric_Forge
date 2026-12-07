@@ -119,9 +119,7 @@ let
     };
 
     # --- [DISPLAY_CONFIGURATION]
-    display = {
-      show_footer = true;
-    };
+    display.show_footer = true;
 
     # --- [SORT_CONFIGURATION]
     sort = {

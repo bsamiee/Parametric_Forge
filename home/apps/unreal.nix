@@ -71,9 +71,10 @@ let
       exec "$engine/Engine/$rel" "$@"
     '';
   };
-  engineCli = pkgs.linkFarm "unreal-engine-cli-bins" (
-    lib.mapAttrs' (name: _: lib.nameValuePair "bin/${name}" (lib.getExe engineDispatcher)) engineBins
-  );
+  engineCli =
+    engineBins
+    |> lib.mapAttrs' (name: _: lib.nameValuePair "bin/${name}" (lib.getExe engineDispatcher))
+    |> pkgs.linkFarm "unreal-engine-cli-bins";
 in
 {
   home = {

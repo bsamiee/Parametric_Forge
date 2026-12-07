@@ -100,6 +100,6 @@ let
 in
 {
   home.activation.ensureKarabinerConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    run ${stageConfig}/bin/stage-karabiner-config
+    run ${lib.getExe stageConfig}
   '';
 }

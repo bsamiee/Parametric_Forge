@@ -88,7 +88,6 @@ let
           };
         };
       };
-  layersByRank = dir: layers |> lib.attrValues |> lib.sort (a: b: dir a.rank b.rank);
 
   mkKarabinerRule = r: {
     inherit (r) description;
@@ -196,18 +195,22 @@ let
     bottom = "statusbar-bottom";
   };
   cheatsheetKey = "/";
-  next = rec {
-    key = "n";
-    pipe = "next";
-    actions = [
-      {
-        MessagePlugin = {
-          _args = [ aliases.top ];
-          name = pipe;
-        };
-      }
-    ];
-  };
+  next =
+    let
+      pipe = "next";
+    in
+    {
+      key = "n";
+      inherit pipe;
+      actions = [
+        {
+          MessagePlugin = {
+            _args = [ aliases.top ];
+            name = pipe;
+          };
+        }
+      ];
+    };
   cheatsheet = {
     LaunchOrFocusPlugin = {
       _args = [ aliases.forgot ];
@@ -480,13 +483,13 @@ let
     })
   );
 
-  forgotRows = lib.sort (a: b: a.rank < b.rank) (
+  forgotRows =
     modeForgot
-    ++ lib.concatLists (lib.mapAttrsToList (n: forgotOf layers.${n}.display) bindRows)
+    ++ (bindRows |> lib.mapAttrsToList (n: forgotOf layers.${n}.display) |> lib.concatLists)
     ++ map (r: r.forgot // { display = "Super ${r.key}"; }) normalRows
     ++ forgotExtras
     ++ weztermForgot
-  );
+    |> lib.sort (a: b: a.rank < b.rank);
 
   shiftedGlyph = {
     "`" = "~";
@@ -575,13 +578,18 @@ in
     karabiner.rules = [
       capsRule
     ]
-    ++ map (
-      l:
-      mkKarabinerRule {
-        description = "${l.physical} → ${l.name} (${l.glyphs}) leader";
-        inherit (l) from to;
-      }
-    ) (layersByRank (a: b: a < b));
+    ++ (
+      layers
+      |> lib.attrValues
+      |> lib.sort (a: b: a.rank < b.rank)
+      |> map (
+        l:
+        mkKarabinerRule {
+          description = "${l.physical} → ${l.name} (${l.glyphs}) leader";
+          inherit (l) from to;
+        }
+      )
+    );
     zellij = {
       inherit
         aliases

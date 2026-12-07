@@ -23,17 +23,12 @@
           nixf-diagnose = {
             enable = true;
             priority = -5;
-            variableLookup = true;
           };
-          nixfmt = {
-            enable = true;
-            priority = 10;
-          };
+          nixfmt.enable = true;
           rustfmt.enable = true;
           tombi.enable = true;
           shfmt = {
             enable = true;
-            priority = 10;
             simplify = true;
             indent_size = 2;
           };
@@ -54,7 +49,6 @@
             enable = true;
             settings = {
               indent_type = "Spaces";
-              indent_width = 4;
               column_width = 150;
             };
           };

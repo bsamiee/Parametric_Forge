@@ -165,16 +165,16 @@ in
 
     themes.${theme.name} = {
       theme.name = theme.name;
-      colors = {
-        Base = roles.text.primary.hex;
-        Muted = roles.text.muted.hex;
-        Title = roles.accent.tertiary.hex;
-        Annotation = roles.text.muted.hex;
-        Guidance = roles.accent.primary.hex;
-        Important = roles.accent.secondary.hex;
-        AlertInfo = roles.state.info.hex;
-        AlertWarn = roles.state.warning.hex;
-        AlertError = roles.state.danger.hex;
+      colors = lib.mapAttrs (_: c: c.hex) {
+        Base = roles.text.primary;
+        Muted = roles.text.muted;
+        Title = roles.accent.tertiary;
+        Annotation = roles.text.muted;
+        Guidance = roles.accent.primary;
+        Important = roles.accent.secondary;
+        AlertInfo = roles.state.info;
+        AlertWarn = roles.state.warning;
+        AlertError = roles.state.danger;
       };
     };
   };

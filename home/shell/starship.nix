@@ -79,19 +79,19 @@ in
       ];
 
       # --- [SEMANTIC_ROLE_PALETTE]
-      palettes.${theme.name} = {
-        primary = roles.text.primary.hex;
-        subtle = roles.text.subtle.hex;
-        muted = roles.text.muted.hex;
-        accent = roles.accent.primary.hex;
-        accent2 = roles.accent.secondary.hex;
-        structural = roles.accent.structural.hex;
-        success = roles.state.success.hex;
-        warning = roles.state.warning.hex;
-        attention = roles.state.attention.hex;
-        danger = roles.state.danger.hex;
-        info = roles.state.info.hex;
-        syntax = palette.yellow.hex;
+      palettes.${theme.name} = lib.mapAttrs (_: c: c.hex) {
+        primary = roles.text.primary;
+        subtle = roles.text.subtle;
+        muted = roles.text.muted;
+        accent = roles.accent.primary;
+        accent2 = roles.accent.secondary;
+        structural = roles.accent.structural;
+        success = roles.state.success;
+        warning = roles.state.warning;
+        attention = roles.state.attention;
+        danger = roles.state.danger;
+        info = roles.state.info;
+        syntax = palette.yellow;
       };
 
       # --- [CORE_MODULES]

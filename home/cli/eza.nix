@@ -4,282 +4,116 @@
 }:
 let
   inherit (config.local.theme) roles palette;
+  fg = color: { foreground = color.hex; };
+  fgBold = color: fg color // { is_bold = true; };
 
   ezaTheme = {
     filekinds = {
-      normal = {
-        foreground = roles.text.primary.hex;
-      };
-      directory = {
-        foreground = roles.accent.primary.hex;
-        is_bold = true;
-      };
-      symlink = {
-        foreground = roles.accent.structural.hex;
-      };
-      pipe = {
-        foreground = roles.text.muted.hex;
-      };
-      block_device = {
-        foreground = roles.state.danger.hex;
-      };
-      char_device = {
-        foreground = roles.state.danger.hex;
-      };
-      socket = {
-        foreground = roles.text.muted.hex;
-      };
-      special = {
-        foreground = roles.accent.secondary.hex;
-      };
-      executable = {
-        foreground = roles.state.success.hex;
-        is_bold = true;
-      };
-      mount_point = {
-        foreground = roles.state.attention.hex;
-      };
+      normal = fg roles.text.primary;
+      directory = fgBold roles.accent.primary;
+      symlink = fg roles.accent.structural;
+      pipe = fg roles.text.muted;
+      block_device = fg roles.state.danger;
+      char_device = fg roles.state.danger;
+      socket = fg roles.text.muted;
+      special = fg roles.accent.secondary;
+      executable = fgBold roles.state.success;
+      mount_point = fg roles.state.attention;
     };
     perms = {
-      user_read = {
-        foreground = roles.text.primary.hex;
-      };
-      user_write = {
-        foreground = roles.state.attention.hex;
-      };
-      user_execute_file = {
-        foreground = roles.state.success.hex;
-      };
-      user_execute_other = {
-        foreground = roles.state.success.hex;
-      };
-      group_read = {
-        foreground = roles.text.primary.hex;
-      };
-      group_write = {
-        foreground = roles.state.attention.hex;
-      };
-      group_execute = {
-        foreground = roles.state.success.hex;
-      };
-      other_read = {
-        foreground = roles.text.primary.hex;
-      };
-      other_write = {
-        foreground = roles.state.attention.hex;
-      };
-      other_execute = {
-        foreground = roles.state.success.hex;
-      };
-      special_user_file = {
-        foreground = roles.accent.secondary.hex;
-      };
-      special_other = {
-        foreground = roles.text.muted.hex;
-      };
-      attribute = {
-        foreground = roles.text.primary.hex;
-      };
+      user_read = fg roles.text.primary;
+      user_write = fg roles.state.attention;
+      user_execute_file = fg roles.state.success;
+      user_execute_other = fg roles.state.success;
+      group_read = fg roles.text.primary;
+      group_write = fg roles.state.attention;
+      group_execute = fg roles.state.success;
+      other_read = fg roles.text.primary;
+      other_write = fg roles.state.attention;
+      other_execute = fg roles.state.success;
+      special_user_file = fg roles.accent.secondary;
+      special_other = fg roles.text.muted;
+      attribute = fg roles.text.primary;
     };
     size = {
-      major = {
-        foreground = palette.yellow.hex;
-        is_bold = true;
-      };
-      minor = {
-        foreground = roles.accent.structural.hex;
-      };
-      number_byte = {
-        foreground = roles.text.primary.hex;
-      };
-      number_kilo = {
-        foreground = roles.text.primary.hex;
-      };
-      number_mega = {
-        foreground = roles.accent.primary.hex;
-      };
-      number_giga = {
-        foreground = roles.accent.tertiary.hex;
-      };
-      number_huge = {
-        foreground = roles.accent.tertiary.hex;
-      };
-      unit_byte = {
-        foreground = roles.text.primary.hex;
-      };
-      unit_kilo = {
-        foreground = roles.accent.primary.hex;
-      };
-      unit_mega = {
-        foreground = roles.accent.tertiary.hex;
-      };
-      unit_giga = {
-        foreground = roles.accent.tertiary.hex;
-      };
-      unit_huge = {
-        foreground = roles.state.attention.hex;
-      };
+      major = fgBold palette.yellow;
+      minor = fg roles.accent.structural;
+      number_byte = fg roles.text.primary;
+      number_kilo = fg roles.text.primary;
+      number_mega = fg roles.accent.primary;
+      number_giga = fg roles.accent.tertiary;
+      number_huge = fg roles.accent.tertiary;
+      unit_byte = fg roles.text.primary;
+      unit_kilo = fg roles.accent.primary;
+      unit_mega = fg roles.accent.tertiary;
+      unit_giga = fg roles.accent.tertiary;
+      unit_huge = fg roles.state.attention;
     };
     users = {
-      user_you = {
-        foreground = roles.text.primary.hex;
-      };
-      user_root = {
-        foreground = roles.state.danger.hex;
-        is_bold = true;
-      };
-      user_other = {
-        foreground = roles.accent.secondary.hex;
-      };
-      group_yours = {
-        foreground = roles.text.primary.hex;
-      };
-      group_other = {
-        foreground = roles.text.muted.hex;
-      };
-      group_root = {
-        foreground = roles.state.danger.hex;
-      };
+      user_you = fg roles.text.primary;
+      user_root = fgBold roles.state.danger;
+      user_other = fg roles.accent.secondary;
+      group_yours = fg roles.text.primary;
+      group_other = fg roles.text.muted;
+      group_root = fg roles.state.danger;
     };
     links = {
-      normal = {
-        foreground = roles.accent.structural.hex;
-      };
-      multi_link_file = {
-        foreground = roles.state.attention.hex;
-      };
+      normal = fg roles.accent.structural;
+      multi_link_file = fg roles.state.attention;
     };
     git = {
-      new = {
-        foreground = roles.git.added.color.hex;
-      };
-      modified = {
-        foreground = roles.git.modified.color.hex;
-      };
-      deleted = {
-        foreground = roles.git.deleted.color.hex;
-      };
-      renamed = {
-        foreground = roles.git.renamed.color.hex;
-      };
-      typechange = {
-        foreground = roles.git.typechange.color.hex;
-      };
-      ignored = {
-        foreground = roles.text.muted.hex;
+      new = fg roles.git.added.color;
+      modified = fg roles.git.modified.color;
+      deleted = fg roles.git.deleted.color;
+      renamed = fg roles.git.renamed.color;
+      typechange = fg roles.git.typechange.color;
+      ignored = fg roles.text.muted // {
         is_dimmed = true;
       };
-      conflicted = {
-        foreground = roles.git.conflict.color.hex;
-        is_bold = true;
-      };
+      conflicted = fgBold roles.git.conflict.color;
     };
     git_repo = {
-      branch_main = {
-        foreground = roles.text.primary.hex;
-      };
-      branch_other = {
-        foreground = roles.accent.secondary.hex;
-      };
-      git_clean = {
-        foreground = roles.git.clean.color.hex;
-      };
-      git_dirty = {
-        foreground = roles.state.danger.hex;
-      };
+      branch_main = fg roles.text.primary;
+      branch_other = fg roles.accent.secondary;
+      git_clean = fg roles.git.clean.color;
+      git_dirty = fg roles.state.danger;
     };
     security_context = {
-      none = {
-        foreground = roles.text.muted.hex;
-      };
+      none = fg roles.text.muted;
       selinux = {
-        colon = {
-          foreground = roles.text.muted.hex;
-        };
-        user = {
-          foreground = roles.text.primary.hex;
-        };
-        role = {
-          foreground = roles.accent.secondary.hex;
-        };
-        typ = {
-          foreground = palette.yellow.hex;
-        };
-        range = {
-          foreground = roles.accent.secondary.hex;
-        };
+        colon = fg roles.text.muted;
+        user = fg roles.text.primary;
+        role = fg roles.accent.secondary;
+        typ = fg palette.yellow;
+        range = fg roles.accent.secondary;
       };
     };
     file_type = {
-      image = {
-        foreground = roles.state.attention.hex;
-      };
-      video = {
-        foreground = roles.accent.tertiary.hex;
-      };
-      music = {
-        foreground = roles.state.success.hex;
-      };
-      lossless = {
-        foreground = roles.state.success.hex;
-      };
-      crypto = {
-        foreground = roles.accent.structural.hex;
-      };
-      document = {
-        foreground = roles.text.muted.hex;
-      };
-      compressed = {
-        foreground = roles.accent.secondary.hex;
-      };
-      temp = {
-        foreground = roles.state.danger.hex;
-      };
-      compiled = {
-        foreground = roles.accent.primary.hex;
-      };
-      build = {
-        foreground = palette.yellow.hex;
-      };
-      source = {
-        foreground = roles.state.attention.hex;
-      };
+      image = fg roles.state.attention;
+      video = fg roles.accent.tertiary;
+      music = fg roles.state.success;
+      lossless = fg roles.state.success;
+      crypto = fg roles.accent.structural;
+      document = fg roles.text.muted;
+      compressed = fg roles.accent.secondary;
+      temp = fg roles.state.danger;
+      compiled = fg roles.accent.primary;
+      build = fg palette.yellow;
+      source = fg roles.state.attention;
     };
-    punctuation = {
-      foreground = roles.text.muted.hex;
-    };
-    date = {
-      foreground = roles.accent.tertiary.hex;
-    };
-    inode = {
-      foreground = roles.surface.selected.hex;
-    };
-    blocks = {
-      foreground = roles.accent.structural.hex;
-    };
-    header = {
-      foreground = roles.accent.primary.hex;
-      is_bold = true;
-    };
-    octal = {
-      foreground = palette.yellow.hex;
-    };
-    flags = {
-      foreground = roles.accent.structural.hex;
-    };
-    control_char = {
-      foreground = roles.state.attention.hex;
-    };
-    symlink_path = {
-      foreground = roles.accent.structural.hex;
-    };
-    broken_symlink = {
-      foreground = roles.state.danger.hex;
+    punctuation = fg roles.text.muted;
+    date = fg roles.accent.tertiary;
+    inode = fg roles.surface.selected;
+    blocks = fg roles.accent.structural;
+    header = fgBold roles.accent.primary;
+    octal = fg palette.yellow;
+    flags = fg roles.accent.structural;
+    control_char = fg roles.state.attention;
+    symlink_path = fg roles.accent.structural;
+    broken_symlink = fg roles.state.danger // {
       is_underline = true;
     };
-    broken_path_overlay = {
-      foreground = roles.state.attention.hex;
-    };
+    broken_path_overlay = fg roles.state.attention;
   };
 in
 {
