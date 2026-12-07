@@ -85,8 +85,6 @@ in
 
           gh_token=''${GITHUB_TOKEN:-''${GH_TOKEN:-''${ gh auth token 2>/dev/null || true; }}}
           [[ -z $gh_token ]] || export GITHUB_TOKEN="$gh_token"
-          cleanup_files=()
-          trap '((''${#cleanup_files[@]} == 0)) || rm -f "''${cleanup_files[@]}"' EXIT
 
           run_cmd() {
             local label=$1; shift
@@ -158,7 +156,7 @@ in
                 mkdir -p "$tap_dir"
                 ln -sfn "$root/modules/darwin/Casks" "$tap_dir/Casks"
               fi
-              declare -A cask_file=() cask_body=() cask_ver=() cask_sha=() cask_url=()
+              declare -A cask_ver=() cask_sha=() cask_url=()
               cask_refs=()
               for rb in modules/darwin/Casks/*.rb; do
                 token=''${rb##*/}
@@ -170,8 +168,6 @@ in
                 [[ $body =~ $'\n'[[:space:]]*sha256[[:space:]]+\"([0-9a-f]{64})\" ]] && sha=''${BASH_REMATCH[1]}
                 [[ $body =~ $'\n'[[:space:]]*url[[:space:]]+\"([^\"]+)\" ]] && url_tpl=''${BASH_REMATCH[1]}
                 if [[ -n $ver && -n $sha && -n $url_tpl ]]; then
-                  cask_file[$token]=$rb
-                  cask_body[$token]=$body
                   cask_ver[$token]=$ver
                   cask_sha[$token]=$sha
                   cask_url[$token]=$url_tpl
@@ -181,17 +177,15 @@ in
               if ((''${#cask_refs[@]} > 0)); then
                 if livecheck_json=''${ brew livecheck --json --cask "''${cask_refs[@]}" 2>/dev/null; }; then
                   while IFS=$'\t' read -r token latest; do
-                    [[ -n $token && -v cask_file[$token] ]] || continue
+                    [[ -n $token && -v cask_ver[$token] ]] || continue
                     cur=''${cask_ver[$token]}
                     if [[ -z $latest || $latest == "$cur" ]]; then
                       printf 'cask %s: up to date (%s)\n' "$token" "$cur"
                       continue
                     fi
-                    old_sha=''${cask_sha[$token]}
-                    url_tpl=''${cask_url[$token]}
-                    rb=''${cask_file[$token]}
+                    rb=modules/darwin/Casks/$token.rb
                     placeholder='#{version}'
-                    asset_url=''${url_tpl//"$placeholder"/$latest}
+                    asset_url=''${cask_url[$token]//"$placeholder"/$latest}
                     if ((dry_run)); then
                       printf '[dry-run] cask %s: %s -> %s (%s)\n' "$token" "$cur" "$latest" "$asset_url"
                       continue
@@ -200,14 +194,9 @@ in
                     if new_sha=''${ curl -fsSL --retry 3 --retry-delay 2 "$asset_url" | sha256sum; }; then
                       new_sha=''${new_sha%% *}
                       if [[ $new_sha =~ ^[0-9a-f]{64}$ ]]; then
-                        content=''${cask_body[$token]}
+                        content=$(<"$rb")
                         content=''${content/version \"$cur\"/version \"$latest\"}
-                        content=''${content/sha256 \"$old_sha\"/sha256 \"$new_sha\"}
-                        tmp=''${ mktemp "$rb.XXXXXX"; }
-                        cleanup_files+=("$tmp")
-                        printf '%s\n' "$content" >"$tmp"
-                        chmod 0644 "$tmp"
-                        mv -f "$tmp" "$rb"
+                        printf '%s\n' "''${content/sha256 \"''${cask_sha[$token]}\"/sha256 \"$new_sha\"}" >"$rb"
                         printf 'updated %s (%s -> %s, sha256 %s)\n' "$rb" "$cur" "$latest" "$new_sha"
                       else
                         printf 'update-pins: invalid sha256 for cask %s: %s\n' "$token" "$new_sha" >&2
@@ -272,8 +261,8 @@ in
         name = "hammer";
         meta.description = "Run nixpkgs-hammering across local packages and fail on real local findings";
         runtimeInputs = [
-          pkgs.coreutils
           pkgs.git
+          pkgs.gnugrep
           pkgs.jq
           pkgs.nixpkgs-hammering
         ];
@@ -299,22 +288,11 @@ in
             esac
           done
 
-          err=''${ mktemp "''${TMPDIR:-/tmp}/nixpkgs-hammer-err.XXXXXX"; }
-          trap 'rm -f "$err"' EXIT
           raw_json=""
           base=(nixpkgs-hammer -f ${hammerEntry} --json -e maintainers-missing -e no-build-output -e explicit-phases)
 
           run_hammer() {
-            local out rc=0 line
-            out=''${ "$@" 2>"$err"; } || rc=$?
-            while IFS= read -r line || [[ -n $line ]]; do
-              case "$line" in
-                "got build log for '"*"' from 'daemon'" | "evaluation warning: stdenv.isDarwin is deprecated"*) ;;
-                *) printf '%s\n' "$line" >&2 ;;
-              esac
-            done <"$err"
-            ((rc == 0)) || exit "$rc"
-            raw_json+="$out"$'\n'
+            raw_json+=''${ "$@" 2> >(grep -Ev "^(got build log for '.*' from '.*'|evaluation warning: stdenv\.isDarwin is deprecated)" >&2); }$'\n'
           }
 
           if ((''${#host[@]})); then run_hammer "''${base[@]}" "''${host[@]}"; fi
@@ -353,10 +331,15 @@ in
           }
         )
       );
-      drvsApp = pkgs.writeShellScriptBin "flake-drvs" "exec ${pkgs.coreutils}/bin/cat ${drvsJson}";
+      drvsApp = pkgs.writeShellApplication {
+        name = "drvs";
+        meta.description = "Emit JSON map of darwin, nixos, and local package drvPaths for refactor invariance checks";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = "cat ${drvsJson}";
+      };
 
       # --- [BENCH] ----------------------------------------------------------------------
-      benchHost = lib.findFirst (h: h.value.pkgs.stdenv.hostPlatform.system == system) null (
+      benchHost = lib.findFirst (h: h.value.config.local.host.system == system) null (
         lib.concatMap lib.attrsToList (lib.attrValues configurations)
       );
       benchShellBundle =
@@ -409,24 +392,22 @@ in
             "$@"
         '';
       };
-      mkApp =
-        pkg:
-        {
-          type = "app";
-          program = lib.getExe pkg;
-        }
-        // lib.optionalAttrs (pkg.meta ? description) { meta.description = pkg.meta.description; };
     in
     {
       inherit packages;
       legacyPackages = lib.optionalAttrs (benchHost != null) { bench-shell-bundle = benchShellBundle; };
-      apps = {
-        bench = mkApp benchApp;
-        drvs = mkApp drvsApp // {
-          meta.description = "Emit JSON map of darwin, nixos, and local package drvPaths for refactor invariance checks";
-        };
-        hammer = mkApp hammerApp;
-        update-pins = mkApp updatePins;
-      };
+      apps =
+        lib.mapAttrs
+          (_: pkg: {
+            type = "app";
+            program = lib.getExe pkg;
+            meta = { inherit (pkg.meta) description; };
+          })
+          {
+            bench = benchApp;
+            drvs = drvsApp;
+            hammer = hammerApp;
+            update-pins = updatePins;
+          };
     };
 }
