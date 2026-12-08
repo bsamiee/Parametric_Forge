@@ -95,21 +95,28 @@
           command agy "$@"
         '';
         gwa = ''
+          (( $# >= 2 )) && { git forgit worktree_add "$@"; return }
           local tree
           tree=$(git forgit worktree_add "$@") || return
-          [[ -d $tree ]] || return 0
+          [[ -n $tree ]] || return 1
           builtin cd -- "$tree"
         '';
         gwt = ''
           (( $# )) && { git forgit worktree "$@"; return }
           local tree
           tree=$(git forgit worktree) || return
-          [[ -d $tree ]] || return 0
+          [[ -n $tree ]] || return 1
           builtin cd -- "$tree"
         '';
         nw = ''
           nix-locate --at-root -w "/bin/''${1:?usage: nw <command>}" "''${@:2}"
         '';
       };
+
+      # --- [COMPLETION] -----------------------------------------------------------------
+
+      programs.zsh.initContent = ''
+        compdef '_as_if git worktree' gwt
+      '';
     };
 }

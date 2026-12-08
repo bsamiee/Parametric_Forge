@@ -2,28 +2,28 @@
   flake.modules.homeManager.base =
     { config, ... }:
     {
-      programs.zsh = {
 
-        # --- [DIRECTORY_NAVIGATION] -----------------------------------------------------
+      # --- [SHELL_OPTIONS] --------------------------------------------------------------
 
-        autocd = true;
-        setOptions = [
-          "AUTO_PUSHD"
-          "PUSHD_IGNORE_DUPS"
-          "CDABLE_VARS"
-        ];
+      programs.zsh.autocd = true;
+      programs.zsh.setOptions = [
+        "AUTO_PUSHD"
+        "PUSHD_IGNORE_DUPS"
+        "CDABLE_VARS"
+        "RM_STAR_SILENT"
+      ];
 
-        # --- [ZLE_VARIABLES] ------------------------------------------------------------
+      # --- [ZLE_VARIABLES] --------------------------------------------------------------
 
-        localVariables.KEYTIMEOUT = 10;
+      programs.zsh.localVariables.KEYTIMEOUT = 10;
 
-        # --- [HISTORY] ------------------------------------------------------------------
+      # --- [HISTORY] --------------------------------------------------------------------
 
-        history = {
-          path = "${config.xdg.stateHome}/zsh/history";
-          size = 50000;
-          expireDuplicatesFirst = true;
-        };
+      programs.zsh.history = {
+        path = "${config.xdg.stateHome}/zsh/history";
+        size = 60000;
+        save = 50000;
+        expireDuplicatesFirst = true;
       };
     };
 }

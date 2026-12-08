@@ -82,6 +82,8 @@
             "$fill"
             "$nix_shell"
             "$rust"
+            "$cpp"
+            "$zig"
             "$python"
             "$nodejs"
             "$dotnet"
@@ -100,9 +102,6 @@
             success_symbol = "[${pointer.insert}](bold success)";
             error_symbol = "[${pointer.insert}](bold danger)";
             vimcmd_symbol = "[${pointer.normal}](bold success)";
-            vimcmd_visual_symbol = "[${pointer.normal}](bold syntax)";
-            vimcmd_replace_symbol = "[${pointer.normal}](bold accent2)";
-            vimcmd_replace_one_symbol = "[${pointer.normal}](bold accent2)";
           };
 
           username = {
@@ -130,7 +129,13 @@
             style = "accent";
             before_repo_root_style = "muted";
             repo_root_style = "bold accent";
-            substitutions."~/${lib.removePrefix "${config.home.homeDirectory}/" host.devRoot}" = " ";
+            substitutions = [
+              {
+                from = "^~/${lib.escapeRegex (lib.removePrefix "${config.home.homeDirectory}/" host.devRoot)}(/|$)";
+                to = " $1";
+                regex = true;
+              }
+            ];
           };
 
           vcs.order = [ "git" ];
@@ -180,8 +185,26 @@
           rust = {
             symbol = " ";
             style = "attention";
-            version_format = "v\${major}.\${minor}";
             format = "[$symbol]($style)[($version)](subtle) ";
+            detect_files = [
+              "Cargo.toml"
+              "rust-toolchain"
+              "rust-toolchain.toml"
+            ];
+          };
+
+          cpp = {
+            disabled = false;
+            style = "attention";
+            version_format = "v\${major}.\${minor}";
+            format = "[$symbol]($style)[($version(-$name))](subtle) ";
+          };
+
+          zig = {
+            symbol = "Zig ";
+            style = "syntax";
+            format = "[$symbol]($style)[($version)](subtle) ";
+            detect_files = [ "build.zig.zon" ];
           };
 
           python = {
@@ -189,15 +212,12 @@
             style = "syntax";
             version_format = "v\${major}.\${minor}";
             format = "[$symbol]($style)[($version)](subtle)[( \\($virtualenv\\))](subtle) ";
-            detect_extensions = [ "py" ];
-            detect_files = [
-              ".python-version"
-              "Pipfile"
-              "pyproject.toml"
-              "requirements.txt"
-            ];
             detect_folders = [
               "__pycache__"
+              ".venv"
+              "venv"
+            ];
+            generic_venv_names = [
               ".venv"
               "venv"
             ];
@@ -207,15 +227,22 @@
             symbol = "󰎙 ";
             style = "success";
             not_capable_style = "danger";
-            version_format = "v\${major}";
-            format = "[$symbol]($style)[($version)](subtle) ";
+            format = "[$symbol]($style)[($version)](subtle)( [requires $engines_version](danger)) ";
           };
 
           dotnet = {
             symbol = " ";
             style = "structural";
             version_format = "v\${major}";
-            format = "[$symbol]($style)[($version)](subtle) ";
+            format = "[$symbol]($style)[($version)( $tfm)](subtle) ";
+            detect_files = [
+              "global.json"
+              "project.json"
+              "Directory.Build.props"
+              "Directory.Build.targets"
+              "Packages.props"
+              "Directory.Packages.props"
+            ];
           };
 
           jobs = {

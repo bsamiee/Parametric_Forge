@@ -16,6 +16,13 @@
       fdFiles = "${fd} --type f";
       fdDirs = "${fd} --type d";
 
+      # --- [PATH_WIDGET_OPTIONS] --------------------------------------------------------
+
+      pathWidgetOptions = [
+        "--popup=center,80%,80%,border-native"
+        "--filepath-word"
+      ];
+
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
       fzfShare = zshCompiled "${config.programs.fzf.package}/share/fzf";
@@ -26,28 +33,32 @@
 
       programs.fzf = {
         enable = true;
-        colors = lib.mapAttrs (_: c: c.hex) {
-          fg = roles.text.primary;
-          "fg+" = roles.text.inverse;
-          bg = roles.surface.base;
-          "bg+" = roles.focus.active;
-          selected-fg = roles.text.inverse;
-          selected-bg = roles.focus.active;
-          hl = roles.state.success;
-          "hl+" = roles.accent.secondary;
-          info = roles.text.muted;
-          marker = roles.state.success;
-          prompt = roles.accent.secondary;
-          spinner = roles.state.success;
-          pointer = roles.accent.secondary;
-          header = roles.text.muted;
-          gutter = roles.surface.base;
-          border = roles.accent.primary;
-          separator = roles.accent.tertiary;
-          scrollbar = roles.accent.tertiary;
-          label = roles.accent.secondary;
-          query = roles.text.primary;
-        };
+        colors =
+          lib.mapAttrs (_: c: c.hex) {
+            fg = roles.text.primary;
+            "fg+" = roles.text.inverse;
+            bg = roles.surface.base;
+            "bg+" = roles.focus.active;
+            selected-fg = roles.text.inverse;
+            selected-bg = roles.focus.active;
+            hl = roles.state.success;
+            info = roles.text.muted;
+            marker = roles.text.inverse;
+            prompt = roles.accent.secondary;
+            spinner = roles.state.success;
+            pointer = roles.text.inverse;
+            header = roles.text.muted;
+            gutter = roles.surface.base;
+            border = roles.accent.primary;
+            separator = roles.accent.tertiary;
+            scrollbar = roles.accent.tertiary;
+            label = roles.accent.secondary;
+            query = roles.text.primary;
+          }
+          // {
+            "hl+" = "${roles.text.inverse.hex}:bold:underline";
+            selected-hl = "${roles.text.inverse.hex}:bold:underline";
+          };
         defaultCommand = fdFiles;
         defaultOptions = [
           "--border=sharp"
@@ -58,22 +69,22 @@
           "--highlight-line"
           "--height=80%"
           "--layout=reverse"
-          "--preview-window=border-bold"
+          "--preview-window='right,50%,border-bold,<40(up,40%,border-bold)'"
           "--bind=ctrl-k:preview-page-up"
           "--bind=ctrl-j:preview-page-down"
         ];
         fileWidget = {
           command = fdFiles;
-          options = [
+          options = pathWidgetOptions ++ [
             "--border-label='[FILES]'"
-            "--preview='bat --color=always --style=numbers --line-range=:500 {}'"
+            "--preview='bat --color=always --style=numbers --line-range=:500 -- {}'"
           ];
         };
         changeDirWidget = {
           command = fdDirs;
-          options = [
+          options = pathWidgetOptions ++ [
             "--border-label='[DIRECTORIES]'"
-            "--preview='eza --tree --level=2 --all --git-ignore --group-directories-first --color=always --icons=always {}'"
+            "--preview='eza --tree --level=2 --all --git-ignore --group-directories-first --color=always --icons=always -- {}'"
           ];
         };
         historyWidget.command = "";
@@ -86,8 +97,8 @@
           source ${fzfShare}/key-bindings.zsh
           source ${fzfShare}/completion.zsh
           bindkey -M emacs '^[f' fzf-file-widget
-          _fzf_compgen_path() { ${fd} . "$1" }
-          _fzf_compgen_dir() { ${fdDirs} . "$1" }
+          _fzf_compgen_path() { ${fd} -- . "$1" }
+          _fzf_compgen_dir() { ${fdDirs} -- . "$1" }
         fi
       '';
     };

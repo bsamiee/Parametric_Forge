@@ -62,6 +62,7 @@ in
             enabled = true;
             capture_tool_output = false;
             filter_mode = "workspace";
+            resume_chooser = false;
             resume = {
               claude = "claude --resume {id}";
               codex = "codex resume --no-daemon {id}";
@@ -70,14 +71,18 @@ in
           };
           search_mode = "daemon-fuzzy";
           search_mode_shell_up_key_binding = "prefix";
-          filter_mode = "workspace";
           filter_mode_shell_up_key_binding = "global";
-          search.filters = [
-            "workspace"
-            "directory"
-            "session"
-            "global"
-          ];
+          search = {
+            filters = [
+              "workspace"
+              "directory"
+              "session"
+              "global"
+              "host"
+              "session-preload"
+            ];
+            shells = "all";
+          };
           command_chaining = true;
           ctrl_n_shortcuts = true;
           style = "full";
@@ -101,12 +106,7 @@ in
             "command"
           ];
           history_filter = [ "^echo wait(ing)?$" ];
-          cwd_filter = [
-            ".*/\\.git/.*"
-            ".*/node_modules/.*"
-            ".*/target/debug/.*"
-            ".*/target/release/.*"
-          ];
+          cwd_filter = [ "/(?:\\.git|node_modules|target/(?:debug|release))(?:/|$)" ];
           history_format = "{time} {directory} ❯ {command}";
           stats = {
             common_prefix = [
@@ -138,6 +138,12 @@ in
             AlertInfo = roles.state.info;
             AlertWarn = roles.state.warning;
             AlertError = roles.state.danger;
+            SyntaxCommand = roles.syntax.function;
+            SyntaxFlag = roles.syntax.operator;
+            SyntaxString = roles.syntax.string;
+            SyntaxVariable = roles.syntax.variable;
+            SyntaxOperator = roles.syntax.operator;
+            SyntaxComment = roles.syntax.comment;
           };
         };
       };
@@ -156,14 +162,15 @@ in
 
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
-      programs.zsh = {
-        envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
-          [[ ! -o interactive ]] || source ${atuinPtyProxyInit}/init.zsh
-        '';
+      programs.zsh.envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
+        [[ ! -o interactive ]] || source ${atuinPtyProxyInit}/init.zsh
+      '';
 
-        initContent = lib.mkOrder zshOrder.atuin ''
-          [[ ! -o zle ]] || source ${atuinShellInit}/init.zsh
-        '';
-      };
+      programs.zsh.initContent = lib.mkOrder zshOrder.atuin ''
+        if [[ -o zle ]]; then
+          source ${atuinShellInit}/init.zsh
+          ZSH_AUTOSUGGEST_STRATEGY=(history)
+        fi
+      '';
     };
 }

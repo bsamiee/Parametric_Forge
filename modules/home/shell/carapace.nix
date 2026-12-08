@@ -11,22 +11,37 @@
     let
       inherit (config.local.theme) roles;
 
+      # --- [ENVIRONMENT] ----------------------------------------------------------------
+
+      carapaceVars = {
+        CARAPACE_BUILTINS = "zsh";
+        # Zoxide owns cd completion.
+        CARAPACE_EXCLUDES = "cd";
+        CARAPACE_HIDDEN = "1";
+        CARAPACE_LENIENT = "1";
+        CARAPACE_MATCH = "1";
+      };
+
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
+      carapace = lib.getExe config.programs.carapace.finalPackage;
       carapaceInit =
         zshInit "carapace-init"
-          {
-            CARAPACE_ENV = "0";
-            XDG_CONFIG_HOME =
-              config.xdg.configFile
-              |> lib.filterAttrs (
-                name: file: file.enable && builtins.match "carapace/(choices|specs)/.+" name != null
-              )
-              |> lib.mapAttrs (_: file: file.source)
-              |> pkgs.linkFarm "carapace-config";
-          }
+          (
+            carapaceVars
+            // {
+              CARAPACE_ENV = "0";
+              XDG_CONFIG_HOME =
+                config.xdg.configFile
+                |> lib.filterAttrs (
+                  name: file: file.enable && builtins.match "carapace/(choices|specs)/.+" name != null
+                )
+                |> lib.mapAttrs (_: file: file.source)
+                |> pkgs.linkFarm "carapace-config";
+            }
+          )
           ''
-            ${lib.getExe config.programs.carapace.finalPackage} _carapace zsh | awk '
+            ${carapace} _carapace zsh | awk '
               /^export PATH=/ { next }
               /^compdef _carapace_completer / {
                 found = 1
@@ -40,7 +55,8 @@
             ' > $out/init.zsh
             substituteInPlace $out/init.zsh --replace-fail \
               'local command="$(basename $words[1])"' \
-              'local command="''${words[1]:t}"'
+              'local command="''${words[1]:t}"' \
+              --replace-fail 'xargs carapace ' 'xargs ${carapace} '
           '';
     in
     {
@@ -56,10 +72,7 @@
 
       config.programs.carapace.enable = true;
 
-      config.home.sessionVariables = {
-        CARAPACE_MATCH = "1";
-        CARAPACE_LENIENT = "1";
-      };
+      config.home.sessionVariables = carapaceVars;
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
@@ -116,7 +129,7 @@
       // lib.mapAttrs' (
         name: spec:
         lib.nameValuePair "carapace/specs/${name}.yaml" {
-          source = (pkgs.formats.yaml { }).generate "carapace-${name}.yaml" ({ inherit name; } // spec);
+          source = (pkgs.formats.yaml { }).generate "carapace-${name}.yaml" (spec // { inherit name; });
         }
       ) config.local.carapace.specs;
 

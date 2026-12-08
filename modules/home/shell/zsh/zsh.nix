@@ -41,7 +41,7 @@
 
       # --- [TERM_GUARD] -----------------------------------------------------------------
 
-      zshTermGuard = "[[ $TERM != (dumb|linux) ]]";
+      zshTermGuard = "[[ -o zle && -t 1 && -n $TERM && $TERM != (dumb|linux) ]]";
 
       # --- [WORDCODE] -------------------------------------------------------------------
 
@@ -51,7 +51,7 @@
         pkgs.runCommandLocal "${src.name or (baseNameOf (toString src))}-zwc" { } ''
           cp -RL ${src} $out
           chmod -R u+w $out
-          ${zshBin} -f -c 'for f in $1/**/*.zsh(N.); zcompile -- $f' _ $out
+          ${zshBin} -f -c 'for f in $1/**/*.zsh(N.); do zcompile -- "$f" || exit; done' _ $out
         '';
       zshInit =
         name: envVars: cmd:
@@ -97,8 +97,17 @@
           lib.mkMerge [
             (lib.mkOrder zshOrder.env.path ''
               setopt no_equals no_nomatch
-              disable log
-              ulimit -Sn 65536 2>/dev/null
+              ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "disable log"}
+              () {
+                local soft=$(ulimit -Sn) hard target=65536
+                if [[ $soft == <-> ]] && (( soft < target )); then
+                  hard=$(ulimit -Hn)
+                  if [[ $hard == <-> ]] && (( hard < target )); then
+                    target=$hard
+                  fi
+                  ulimit -Sn "$target" 2>/dev/null
+                fi
+              }
 
               typeset -U PATH path
               [[ -z ''${TERMINFO_DIRS-} ]] || export TERMINFO_DIRS=''${(j.:.)''${(us.:.)TERMINFO_DIRS}}
