@@ -33,7 +33,7 @@
         lib.concatMapStrings ensureFile [
           {
             path = "/Library/Application Support/Adobe/UXP/Developer/settings.json";
-            content = ''{"developer": true}'';
+            content = builtins.toJSON { developer = true; };
           }
           {
             path = "${aiDir}/AIFeatures.cfg";

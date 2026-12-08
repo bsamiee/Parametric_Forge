@@ -90,40 +90,6 @@
 
       system.defaults.SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
 
-      # --- [ACTIVATION_GATES] -----------------------------------------------------------
-
-      system.checks.text = mkStampGate (
-        usersStamp
-        // {
-          name = "checks-users";
-          bypass = "{ [[ \${checkActivation:-0} -eq 1 ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*.app"} >/dev/null; }";
-          order = {
-            open = 1400;
-            close = 1600;
-          };
-        }
-      );
-      system.activationScripts = {
-        users.text = mkStampGate (usersStamp // { name = "users"; });
-        applications.text = mkStampGate {
-          name = "applications";
-          key = "${config.system.build.applications}";
-          paths = [ (lib.escapeShellArg appsDir) ];
-          bypass = "{ [[ ! -d ${lib.escapeShellArg appsDir} || -L ${lib.escapeShellArg appsDir} ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*"} >/dev/null; }";
-        };
-        power.text = mkStampGate {
-          name = "power";
-          key = config.power;
-          paths = [ "/Library/Preferences/com.apple.PowerManagement*.plist" ];
-        };
-      };
-
-      # --- [TAILSPIN] -------------------------------------------------------------------
-
-      system.activationScripts.postActivation.text = ''
-        [[ ''${ /usr/bin/tailspin info 2>&1; } != *'tailspin has been disabled'* ]] || /usr/bin/tailspin enable >/dev/null
-      '';
-
       # --- [LOG_ROTATION] ---------------------------------------------------------------
 
       system.newsyslog = {
@@ -169,5 +135,39 @@
         };
         restartAfterFreeze = true;
       };
+
+      # --- [ACTIVATION_GATES] -----------------------------------------------------------
+
+      system.checks.text = mkStampGate (
+        usersStamp
+        // {
+          name = "checks-users";
+          bypass = "{ [[ \${checkActivation:-0} -eq 1 ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*.app"} >/dev/null; }";
+          order = {
+            open = 1400;
+            close = 1600;
+          };
+        }
+      );
+      system.activationScripts = {
+        users.text = mkStampGate (usersStamp // { name = "users"; });
+        applications.text = mkStampGate {
+          name = "applications";
+          key = "${config.system.build.applications}";
+          paths = [ (lib.escapeShellArg appsDir) ];
+          bypass = "{ [[ ! -d ${lib.escapeShellArg appsDir} || -L ${lib.escapeShellArg appsDir} ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*"} >/dev/null; }";
+        };
+        power.text = mkStampGate {
+          name = "power";
+          key = config.power;
+          paths = [ "/Library/Preferences/com.apple.PowerManagement*.plist" ];
+        };
+      };
+
+      # --- [TAILSPIN] -------------------------------------------------------------------
+
+      system.activationScripts.postActivation.text = ''
+        [[ ''${ /usr/bin/tailspin info 2>&1; } != *'tailspin has been disabled'* ]] || /usr/bin/tailspin enable >/dev/null
+      '';
     };
 }

@@ -9,7 +9,7 @@
     }:
     let
       inherit (config.local) host user;
-      inherit (host) homeDir devRoot;
+      inherit (host) homeDir devRoot logDir;
 
       # --- [EXCLUSIONS] -----------------------------------------------------------------
 
@@ -19,7 +19,6 @@
       exclusions =
         map (path: "${homeDir}/${path}") [
           "Library/Caches"
-          "Library/Logs"
           "Library/Developer/Xcode/DerivedData"
           "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite"
         ]
@@ -38,7 +37,8 @@
           "Superhuman/Cache"
           "Superhuman/Code Cache"
           "Superhuman/Service Worker"
-        ];
+        ]
+        ++ [ logDir ];
       hiddenDirectories = [
         ".artifacts"
         ".build"
@@ -154,8 +154,8 @@
             fi
           } >"$desired"
           /usr/bin/mdutil -P ${lib.escapeShellArg volume} >"$configuration"
-          mkdir -p ${dirOf stateFile}
-          /usr/bin/osascript -l JavaScript ${./spotlight.js} "$desired" ${volume} ${stateFile} "$configuration"
+          mkdir -p ${lib.escapeShellArg (dirOf stateFile)}
+          /usr/bin/osascript -l JavaScript ${./spotlight.js} "$desired" ${lib.escapeShellArg volume} ${lib.escapeShellArg stateFile} "$configuration"
         '';
       };
     in

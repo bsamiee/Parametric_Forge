@@ -29,14 +29,19 @@ function run([desiredFile, volume, stateFile, configurationPath]) {
     const readText = (file) => ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, error)) ?? raise(error);
     const writeState = (paths) =>
         $(JSON.stringify(paths)).writeToFileAtomicallyEncodingError(stateFile, true, $.NSUTF8StringEncoding, error) || raise(error);
-    const excludable = (path) => {
+    const excludable = ([, path]) => {
         const volumePathSize = Number($(volume + path).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding)) + 1;
-        return path !== "" && volumePathSize <= 0x400 && (volumePathSize & 0x80) === 0;
+        return volumePathSize <= 0x400 && (volumePathSize & 0x80) === 0;
     };
-    const canonicalPaths = (paths) => new Map(paths.filter(excludable).map((path) => [path.normalize(), path]));
-    const requested = canonicalPaths(readText(desiredFile).split("\0"));
-    const desired = new Map([...requested].filter(([key]) => !ancestors(key).some((ancestor) => requested.has(ancestor))));
-    const recorded = canonicalPaths($.NSFileManager.defaultManager.fileExistsAtPath(stateFile) ? JSON.parse(readText(stateFile)) : []);
+    const canonicalPaths = (paths) => paths.filter((path) => path !== "").map((path) => [path.normalize(), path]);
+    const listed = new Map(canonicalPaths(readText(desiredFile).split("\0")));
+    const requested = new Map([...listed].filter(excludable));
+    const covered = (key) => ancestors(key).some((ancestor) => requested.has(ancestor));
+    const desired = new Map([...requested].filter(([key]) => !covered(key)));
+    const unsupported = [...listed].filter(([key]) => !requested.has(key) && !covered(key));
+    const recorded = new Map(
+        canonicalPaths($.NSFileManager.defaultManager.fileExistsAtPath(stateFile) ? JSON.parse(readText(stateFile)) : []).filter(excludable),
+    );
     const configurationFile = $.NSURL.fileURLWithPath(configurationPath);
     const configuration = ObjC.deepUnwrap($.NSDictionary.dictionaryWithContentsOfURLError(configurationFile, error)) ?? raise(error);
     const stored = new Set((configuration.Exclusions ?? []).map((path) => path.normalize()));
@@ -49,7 +54,7 @@ function run([desiredFile, volume, stateFile, configurationPath]) {
             .map(([key, path]) => [key, setExclusion(path, owned.has(key))])
             .filter(([, status]) => status !== 0),
     );
-    writeState([...managed].filter(([key]) => owned.has(key) || failures.has(key)).map(([, path]) => path));
-    if (failures.size > 0)
-        throw new Error([...failures].map(([key, status]) => `spotlight-exclusions failed: ${managed.get(key)} | ${status}`).join("\n"));
+    writeState([...managed].filter(([key]) => owned.has(key) !== failures.has(key)).map(([, path]) => path));
+    const errors = [...failures].map(([key, status]) => [managed.get(key), status]).concat(unsupported.map(([, path]) => [path, "length"]));
+    if (errors.length > 0) throw new Error(errors.map(([path, status]) => `spotlight-exclusions failed: ${path} | ${status}`).join("\n"));
 }
