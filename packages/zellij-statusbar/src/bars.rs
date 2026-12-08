@@ -7,7 +7,7 @@ use zellij_tile::prelude::{InputMode, Slot, TabInfo};
 
 use crate::{
     attention::{Attention, Count, Item, Status},
-    config::Config,
+    config::{Config, Hint, Palette},
     line::{Hit, Line, shorten},
 };
 
@@ -255,15 +255,19 @@ fn hints(config: &Config, mode: InputMode, labels: bool) -> Line {
             line.push(layer.color.fg().bold(), &layer.mark)
                 .gap(if group.joined { 0 } else { 2 });
         }
-        for (at, hint) in group.hints.iter().enumerate() {
-            line.gap(if at == 0 { 0 } else { 2 })
-                .push(palette.fg.fg().bold(), &hint.key);
-            if labels || hint.keep {
-                line.push(palette.muted.fg(), format_args!(" {}", hint.word));
-            }
+        for (at, entry) in group.hints.iter().enumerate() {
+            line.gap(if at == 0 { 0 } else { 2 });
+            hint(&mut line, palette, entry, labels);
         }
     }
     line
+}
+
+fn hint(line: &mut Line, palette: &Palette, entry: &Hint, labels: bool) {
+    line.push(palette.fg.fg().bold(), &entry.key);
+    if labels || entry.keep {
+        line.push(palette.muted.fg(), format_args!(" {}", entry.word));
+    }
 }
 
 fn legend(
@@ -278,14 +282,13 @@ fn legend(
     let next = &config.next;
     let mut line = Line::default();
     if config.ribbons.get(client.mode).done {
-        line.push(palette.fg.fg().bold(), "⏎")
-            .push(palette.muted.fg(), " done");
+        hint(&mut line, palette, &config.done, next_word);
     }
     if client.mode == InputMode::Normal && attention.asks().next().is_some() {
         line.push(next.layer.color.fg().bold(), &next.layer.mark)
             .push(palette.need.fg().bold(), format_args!(" {}", next.key));
         if next_word {
-            line.push(palette.muted.fg(), " next");
+            line.push(palette.muted.fg(), format_args!(" {}", next.word));
         }
         line.gap(4);
     }

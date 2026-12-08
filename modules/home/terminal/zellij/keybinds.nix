@@ -29,6 +29,7 @@
       hintFirst =
         k: l: rows:
         [ (hintAs k l (lib.head rows)) ] ++ lib.tail rows;
+      doneRow = hintAs "⏎" "done" (row [ "Enter" "Esc" ] [ normal ]);
       dirRows =
         {
           upper ? false,
@@ -77,7 +78,7 @@
         done = false;
         rows = [
           (row [ "Ctrl c" ] [ normal ])
-          (hintAs "⏎" "done" { })
+          { inherit (doneRow) hint; }
           (hintAs "esc" "undo" (
             row
               [ "Esc" ]
@@ -245,7 +246,7 @@
           rows = [
             (exit modes.session)
             (hint "inbox" (back [ "i" ] { ToggleSessionCard = { }; }))
-            (hint "next" (row [ next.key ] (next.actions ++ [ normal ])))
+            (hint next.word (row [ next.key ] (next.actions ++ [ normal ])))
             (hint "mute" (back [ "u" ] { MuteSession = { }; }))
             (hintAs "⇥" "last" (back [ "Tab" ] { ToggleSession = { }; }))
             (hintAs "← →" "history" (back [ "Left" ] { GoToPreviousSession = { }; }))
@@ -304,7 +305,10 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.zellij.modes = modeTable;
+      local.zellij = {
+        modes = modeTable;
+        done = doneRow.hint;
+      };
 
       # --- [KEYBINDS] -------------------------------------------------------------------
 
@@ -324,7 +328,7 @@
                 "normal"
                 "locked"
               ];
-              _children = [ (chords.zellij.bind [ "Enter" "Esc" ] [ normal ]) ];
+              _children = [ (chords.zellij.bind doneRow.keys doneRow.actions) ];
             };
           }
         ]

@@ -133,6 +133,7 @@ let
   };
   next = {
     key = "n";
+    word = "next";
     pipe = "next";
     chord = "${layers.hyper.zellij} ${next.key}";
     actions = [

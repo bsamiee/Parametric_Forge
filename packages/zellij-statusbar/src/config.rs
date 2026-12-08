@@ -118,6 +118,7 @@ ribbons! {
 pub struct NextAsk {
     #[serde(deserialize_with = "key")]
     pub key: KeyWithModifier,
+    pub word: String,
     pub pipe: String,
     #[serde(deserialize_with = "key")]
     pub chord: KeyWithModifier,
@@ -181,6 +182,7 @@ pub struct Config {
     pub palette: Palette,
     pub legend: Vec<Layer>,
     pub next: NextAsk,
+    pub done: Hint,
     pub ribbons: Ribbons,
     pub asks: AskWords,
     pub permissions: Vec<PermissionType>,

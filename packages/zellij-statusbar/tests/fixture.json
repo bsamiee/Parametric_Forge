@@ -27,6 +27,7 @@
     ],
     "next": {
         "key": "n",
+        "word": "next",
         "pipe": "next",
         "chord": "Super Alt Ctrl Shift n",
         "modes": [
@@ -50,6 +51,11 @@
             "color": 12424185,
             "name": "hyper"
         }
+    },
+    "done": {
+        "key": "⏎",
+        "word": "done",
+        "keep": true
     },
     "ribbons": {
         "normal": {

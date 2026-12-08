@@ -495,7 +495,7 @@ fn ribbons_pair_each_mode_with_its_ribbon(
     "",
     "unexpected",
     Some(json!(true)),
-    "unknown field `unexpected`, expected one of `palette`, `legend`, `next`, `ribbons`, `asks`, `permissions`".to_owned()
+    "unknown field `unexpected`, expected one of `palette`, `legend`, `next`, `done`, `ribbons`, `asks`, `permissions`".to_owned()
 )]
 #[case::invalid_key(
     "/next",
@@ -975,6 +975,67 @@ fn bottom_bar_shows_legend_next_key_and_done_by_mode() -> Result<(), Failure> {
         ),
         (true, true, false, true),
         "pane mode shows done, rename shows its note, narrow normal keeps kept words"
+    );
+    Ok(())
+}
+
+#[test]
+fn bottom_bar_reads_done_and_next_words_from_settings() -> Result<(), Failure> {
+    let (_, tabs, attention) = alert_state()?;
+    let mut document = fixture_json()?;
+    merge(
+        &mut document,
+        &json!({ "next": { "word": "jump" }, "done": { "key": "↵", "word": "ok" } }),
+    );
+    let config: Config = serde_json::from_value(document)?;
+    let draw = |mode| {
+        let view = ClientView {
+            mode,
+            session: "dev",
+            tabs: &tabs,
+            hover: None,
+        };
+        plain(&Bar::Bottom.draw(&config, &attention, view, 140))
+    };
+    let (normal, pane) = (draw(InputMode::Normal), draw(InputMode::Pane));
+    assert_eq!(
+        (
+            normal.contains("R⌘ n jump"),
+            pane.contains("↵ ok"),
+            pane.contains('⏎')
+        ),
+        (true, true, false),
+        "normal={normal:?} pane={pane:?}"
+    );
+    Ok(())
+}
+
+#[rstest]
+#[case::kept(true, false)]
+#[case::dropped(false, true)]
+fn bottom_bar_drops_the_done_word_only_when_not_kept(
+    #[case] keep: bool,
+    #[case] bare: bool,
+) -> Result<(), Failure> {
+    let mut document = fixture_json()?;
+    merge(&mut document, &json!({ "done": { "keep": keep } }));
+    let config: Config = serde_json::from_value(document)?;
+    let tabs = [tab(0, "main", true, 0, 0)];
+    let view = ClientView {
+        mode: InputMode::Pane,
+        session: "dev",
+        tabs: &tabs,
+        hover: None,
+    };
+    let lines: Vec<String> = (0..=60)
+        .map(|cols| plain(&Bar::Bottom.draw(&config, &Attention::default(), view, cols)))
+        .collect();
+    assert_eq!(
+        lines
+            .iter()
+            .any(|line| line.contains('⏎') && !line.contains("⏎ done")),
+        bare,
+        "keep={keep}: {lines:?}"
     );
     Ok(())
 }

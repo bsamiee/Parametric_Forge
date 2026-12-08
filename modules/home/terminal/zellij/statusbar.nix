@@ -48,14 +48,15 @@
       };
       hyper = layer "hyper" roles.accent.secondary;
       super = layer "super" roles.accent.structural;
+      hintOf = keep: h: {
+        key = h.k;
+        word = h.l;
+        inherit keep;
+      };
       group = owner: joined: entries: {
         layer = owner;
         inherit joined;
-        hints = map (h: {
-          key = h.k;
-          word = h.l;
-          keep = h.k == sheetKey;
-        }) entries;
+        hints = map (h: hintOf (h.k == sheetKey) h) entries;
       };
       fixedGroups = {
         normal = [
@@ -101,10 +102,16 @@
           super
         ];
         next = {
-          inherit (next) key pipe chord;
+          inherit (next)
+            key
+            word
+            pipe
+            chord
+            ;
           modes = ribbonModes |> lib.attrNames |> lib.remove "locked";
           layer = hyper;
         };
+        done = hintOf true config.local.zellij.done;
         ribbons = lib.mapAttrs (name: m: {
           inherit (m) chip;
           fill = hex m.fill;
