@@ -94,6 +94,24 @@ in
         [ "''${${stampName}:-}" = "@stamp@" ] || unset @unset_names@
         export ${stampName}="@stamp@"
       '';
+      cacheRowsText = ''
+        single_line() {
+          [[ ''${!1:-} && ''${!1} != *[$'\n\r']* ]] || { echo "session-cache-rows: $1 is empty or multi-line" >&2; exit 1; }
+        }
+        for name in ${lib.escapeShellArgs tokenNames}; do
+          # shellcheck disable=SC2016
+          printf '[ -n "''${%s:-}" ] || export %s=%q\n' "$name" "$name" "''${!name}"
+        done
+        single_line NIX_CACHE_API_TOKEN
+        single_line GITHUB_TOKEN
+        printf 'machine %s\nlogin %s\npassword %s\n' ${
+          lib.escapeShellArgs [
+            private.host
+            private.login
+          ]
+        } "$NIX_CACHE_API_TOKEN" >"$1"
+        printf 'access-tokens = github.com=%s\n' "$GITHUB_TOKEN" >"$2"
+      '';
       manifestHash =
         {
           inherit
@@ -103,6 +121,7 @@ in
             nixNetrc
             nixTokens
             cacheHeader
+            cacheRowsText
             ;
           inherit (private) host login;
           reference = serviceAccountRef;
@@ -111,24 +130,7 @@ in
         |> builtins.hashString "sha256";
       cacheRows = pkgs.writeShellApplication {
         name = "session-cache-rows";
-        text = ''
-          single_line() {
-            [[ ''${!1:-} && ''${!1} != *[$'\n\r']* ]] || { echo "session-cache-rows: $1 is empty or multi-line" >&2; exit 1; }
-          }
-          for name in ${lib.escapeShellArgs tokenNames}; do
-            # shellcheck disable=SC2016
-            printf '[ -n "''${%s:-}" ] || export %s=%q\n' "$name" "$name" "''${!name}"
-          done
-          single_line NIX_CACHE_API_TOKEN
-          single_line GITHUB_TOKEN
-          printf 'machine %s\nlogin %s\npassword %s\n' ${
-            lib.escapeShellArgs [
-              private.host
-              private.login
-            ]
-          } "$NIX_CACHE_API_TOKEN" >"$1"
-          printf 'access-tokens = github.com=%s\n' "$GITHUB_TOKEN" >"$2"
-        '';
+        text = cacheRowsText;
       };
 
       # --- [SECRETS_REFRESH] ------------------------------------------------------------
@@ -335,6 +337,7 @@ in
 
       config.programs.zsh.initContent = lib.mkOrder zshOrder.sessionCacheRefresh ''
         # --- [SESSION_CACHE_REFRESH]
+        autoload -Uz add-zsh-hook
         zmodload -F zsh/stat b:zstat
         _session-cache-refresh() {
           local -A st
