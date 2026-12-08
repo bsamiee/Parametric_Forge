@@ -15,6 +15,10 @@
     in
     {
 
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.directories."700" = [ dopplerDir ];
+
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [ pkgs.doppler ];
@@ -36,18 +40,14 @@
             }
           ) config.local.user.repositories;
         in
-        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          if [[ -s ${dopplerConfig} ]]; then
-            ${withStamp {
-              name = "doppler/scopes";
-              paths = [ dopplerConfig ];
-              body = lib.concatMapAttrsStringSep "\n" (scope: row: ''
-                run ${lib.getExe pkgs.doppler} configure set \
-                  ${lib.escapeShellArgs (lib.mapAttrsToList (key: value: "${key}=${value}") row)} \
-                  --scope ${lib.escapeShellArg scope} --no-read-env --silent
-              '') dopplerScopes;
-            }}
-          fi
-        '';
+        lib.hm.dag.entryAfter [ "linkGeneration" ] (withStamp {
+          name = "doppler/scopes";
+          paths = [ dopplerConfig ];
+          body = lib.concatMapAttrsStringSep "\n" (scope: row: ''
+            run ${lib.getExe pkgs.doppler} configure set \
+              ${lib.escapeShellArgs (lib.mapAttrsToList (key: value: "${key}=${value}") row)} \
+              --scope ${lib.escapeShellArg scope} --no-read-env --silent
+          '') dopplerScopes;
+        });
     };
 }

@@ -39,6 +39,7 @@
 
         # --- [SESSION_VARIABLES]
 
+        config.home.sessionVariables = env.userEnv;
         # pam_env rejects values holding a bare '@', so the user manager takes sharedEnv from here
         config.systemd.user.sessionVariables = env.sharedEnv;
 
@@ -47,9 +48,11 @@
         config.home.activation.directories =
           lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ]
             (
-              lib.concatMapAttrsStringSep "\n" (
+              config.local.directories
+              |> lib.filterAttrs (_: dirs: dirs != [ ])
+              |> lib.concatMapAttrsStringSep "\n" (
                 mode: dirs: "run install -d -m ${mode} ${lib.escapeShellArgs dirs}"
-              ) config.local.directories
+              )
             );
       };
 
@@ -66,7 +69,6 @@
       let
         inherit (osConfig.local) env;
         inherit (config.local) host secrets;
-        home = config.home.homeDirectory;
 
         # --- [GUI_ENV]
 
@@ -109,21 +111,14 @@
           name = "gui-env";
           excludeShellChecks = [ "SC1091" ];
           text = ''
-            shopt -s nullglob
             ledger=${lib.escapeShellArg "${config.xdg.stateHome}/gui-setenv/gui-env"}
             pairs=(${
               rows
-              |> lib.filterAttrs (_: value: value != "")
               |> lib.concatMapAttrsStringSep " " (
                 name: value: "${lib.escapeShellArg name} ${lib.escapeShellArg value}"
               )
             })
-            cleared=(${
-              rows
-              |> lib.filterAttrs (_: value: value == "")
-              |> lib.attrNames
-              |> lib.escapeShellArgs
-            })
+            cleared=()
 
             unset ${lib.escapeShellArgs secrets.cacheNames}
             [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || . ${lib.escapeShellArg secrets.sessionCache}
@@ -136,27 +131,32 @@
             (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
             /bin/mkdir -p "''${ledger%/*}"
             /bin/cp -f ${rowNames} "$ledger"
-
-            for plist in ${lib.escapeShellArg "${home}/Library/LaunchAgents"}/*.plist; do
-              label=''${ /usr/bin/plutil -extract Label raw "$plist"; } || continue
-              [[ $label != "''${XPC_SERVICE_NAME-}" && ''${ /bin/launchctl print "gui/$UID/$label" 2>/dev/null; } =~ $'\n'[[:space:]]*pid\ =\ ([0-9]+) ]] || continue
-              process=''${ /bin/ps -E -ww -o command= -p "''${BASH_REMATCH[1]}"; } || continue
-              [[ $process == *=* && $process != *" XDG_CONFIG_HOME="* ]] || continue
-              echo "restarting $label: it started before the GUI environment" >&2
-              /bin/launchctl kickstart -k "gui/$UID/$label" || echo "gui-env: kickstart of $label failed" >&2
-            done
           '';
         };
       in
       {
 
+        # --- [OPTIONS]
+
+        options.launchd.agents = lib.mkOption {
+          type = lib.types.attrsOf (
+            lib.types.submodule (
+              { name, ... }: {
+                config.config.EnvironmentVariables = lib.mkIf (name != "gui-env") (
+                  lib.mapAttrs (_: lib.mkDefault) rows
+                );
+              }
+            )
+          );
+        };
+
         # --- [SESSION_VARIABLES]
 
-        home.sessionVariables.TERMINFO_DIRS = osEnv.TERMINFO_DIRS;
+        config.home.sessionVariables.TERMINFO_DIRS = osEnv.TERMINFO_DIRS;
 
         # --- [LAUNCHD]
 
-        launchd.agents.gui-env = {
+        config.launchd.agents.gui-env = {
           enable = true;
           config = launchdJob {
             name = "gui-env";

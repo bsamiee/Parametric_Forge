@@ -42,7 +42,7 @@ in
             BatchMode = true;
           };
           local-agent = lib.mkIf (secrets.sshAgentSocket != null) {
-            header = ''Match host * exec "test -z $SSH_TTY"'';
+            header = ''Match host * exec "test -z \"$SSH_CONNECTION\""'';
             IdentityAgent = ''"${secrets.sshAgentSocket}"'';
           };
           "*" = {
@@ -56,7 +56,7 @@ in
         }
         // (
           removeAttrs hosts [ host.name ]
-          |> lib.filterAttrs (_: peer: !peer.isVm || peer.vm.sshPort != null)
+          |> lib.filterAttrs (_: peer: !peer.isVm || (host.isDarwin && peer.vm.sshPort != null))
           |> lib.mapAttrs (
             name: peer:
             {

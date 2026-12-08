@@ -54,7 +54,7 @@ in
             stamp = lib.escapeShellArg stampFile;
             sig =
               lib.escapeShellArg (builtins.hashString "sha256" body)
-              + ''"''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf '|%i:%Y:%s' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
+              + ''"''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf '|%d:%i:%y:%z:%s' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
           in
           ''
             _sig=${sig}

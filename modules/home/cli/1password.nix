@@ -125,6 +125,7 @@ in
             ;
           inherit (private) host login;
           reference = serviceAccountRef;
+          cacheFormat = 2;
         }
         |> builtins.toJSON
         |> builtins.hashString "sha256";
@@ -141,8 +142,8 @@ in
         "--reauth" = "Re-authenticate 1Password service account token";
         "--files-only" = "Restore missing secret files only";
       };
-      secretsRefresh = pkgs.writeShellApplication {
-        name = "secrets-refresh";
+      secretsRefreshWorker = pkgs.writeShellApplication {
+        name = "secrets-refresh-worker";
         runtimeInputs = [
           pkgs.coreutils
           pkgs.diffutils
@@ -164,7 +165,6 @@ in
           cache_file=${lib.escapeShellArg opCache}
           account_file=${lib.escapeShellArg "${opDir}/service-account"}
           token_file=$account_file
-          install -d -m 0700 ${lib.escapeShellArg opDir}
           ${
             if isDarwin then
               ''
@@ -174,7 +174,7 @@ in
                   tmp=''${| mk_tmp "$account_file"; } || return 1
                   env -i HOME="$HOME" XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} TMPDIR="$op_tmp" \
                     ${opBin} read --force --out-file "$tmp" ${lib.escapeShellArg serviceAccountRef} >/dev/null \
-                    && [[ -s $tmp ]] && mv -f "$tmp" "$account_file"
+                    && [[ -s $tmp ]] && mv -fT -- "$tmp" "$account_file"
                 }
                 replay_gui_env() {
                   local label=${lib.escapeShellArg config.launchd.agents.gui-env.config.Label} job
@@ -200,7 +200,7 @@ in
           tmp_files=()
           trap 'rm -f -- "''${tmp_files[@]}"' EXIT
           mk_tmp() { REPLY=''${ mktemp "$1.XXXXXX"; } && tmp_files+=("$REPLY"); }
-          commit_if_changed() { ! cmp -s "$1" "$2" && mv -f "$1" "$2"; }
+          commit_if_changed() { cmp -s "$1" "$2" || mv -fT -- "$1" "$2"; }
           write_if_changed() {
             local tmp
             tmp=''${| mk_tmp "$1"; } && printf '%s\n' "$2" >"$tmp" && commit_if_changed "$tmp" "$1"
@@ -234,7 +234,7 @@ in
             run_op_batch || { echo "WARNING: op run failed; $cache_file keeps its previous tokens. After rotating the service-account token, run secrets-refresh --reauth." >&2; exit 1; }
 
             declare -A seen=(${lib.concatMapStringsSep " " (name: "[${name}]=1") tokenNames})
-            if [[ -s $cache_file ]]; then
+            if [[ -f $cache_file && -s $cache_file ]]; then
               mapfile -t -n 1 first <"$cache_file"
               read -ra previous <<<"''${first[0]##*|| unset }"
               for name in "''${previous[@]}"; do
@@ -245,14 +245,31 @@ in
 
             # shellcheck disable=SC2016
             header=${lib.escapeShellArg (lib.removeSuffix "\n" cacheHeader)}
-            raw="''${header//@unset_names@/''${unset_names[*]}}"$'\n'"$body"$'\n'
+            header="''${header//@unset_names@/''${unset_names[*]}}"
+            raw="$header"$'\n'"$body"$'\n'
             stamp=''${ sha256sum <<<"$raw"; }
-            rendered=''${raw//@stamp@/''${stamp:0:16}}
+            rendered="''${header//@stamp@/''${stamp:0:16}}"$'\n'"$body"
 
-            write_if_changed "$cache_file" "''${rendered%$'\n'}"${lib.optionalString isDarwin " && replay_gui_env"} || true
-            commit_if_changed "$netrc_tmp" ${lib.escapeShellArg nixNetrc} || true
-            commit_if_changed "$tokens_tmp" ${lib.escapeShellArg nixTokens} || true
-            write_if_changed ${lib.escapeShellArg opManifest} ${lib.escapeShellArg manifestHash} || true
+            cache_tmp=''${| mk_tmp "$cache_file"; }
+            printf '%s\n' "$rendered" >"$cache_tmp"
+            ${lib.optionalString isDarwin ''
+              cache_changed=0
+              cmp -s "$cache_tmp" "$cache_file" || cache_changed=1
+            ''}
+            rm -f -- ${lib.escapeShellArg opManifest}
+            commit_if_changed "$netrc_tmp" ${lib.escapeShellArg nixNetrc}
+            commit_if_changed "$tokens_tmp" ${lib.escapeShellArg nixTokens}
+            chmod 600 ${
+              lib.escapeShellArgs [
+                nixNetrc
+                nixTokens
+              ]
+            }
+            commit_if_changed "$cache_tmp" "$cache_file"
+            chmod 600 "$cache_file"
+            ${lib.optionalString isDarwin ''
+              if ((cache_changed)); then replay_gui_env || true; fi
+            ''}
           fi
 
           declare -A secret_files=(${
@@ -260,16 +277,38 @@ in
               file: ref: "[${lib.escapeShellArg file}]=${lib.escapeShellArg ref}"
             ) fileRows
           })
+          restore_status=0
           for file in "''${!secret_files[@]}"; do
-            [[ -s $file ]] && continue
-            install -d -m 0700 "''${file%/*}"
-            tmp=''${| mk_tmp "$file"; }
-            if op_sa read --force --out-file "$tmp" "''${secret_files[$file]}" >/dev/null && [[ -s $tmp ]]; then
-              mv -f "$tmp" "$file"
-            else
-              echo "WARNING: $file is absent and ''${secret_files[$file]} did not restore it" >&2
+            [[ -f $file && -s $file ]] && continue
+            if install -d -m 0700 "''${file%/*}" && tmp=''${| mk_tmp "$file"; } \
+              && op_sa read --force --out-file "$tmp" "''${secret_files[$file]}" >/dev/null \
+              && [[ -s $tmp ]] && mv -fT -- "$tmp" "$file"; then
+              continue
             fi
+            printf 'WARNING: %s did not restore\n' "$file" >&2
+            restore_status=1
           done
+          ((restore_status == 0)) || exit "$restore_status"
+          if ((!files_only)); then
+            write_if_changed ${lib.escapeShellArg opManifest} ${lib.escapeShellArg manifestHash}
+          fi
+        '';
+      };
+      secretsRefresh = pkgs.writeShellApplication {
+        name = "secrets-refresh";
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.flock
+        ];
+        text = ''
+          umask 077
+          for arg; do
+            case "$arg" in
+              -h | --help) exec ${lib.getExe secretsRefreshWorker} "$@" ;;
+            esac
+          done
+          install -d -m 0700 ${lib.escapeShellArg opDir}
+          exec flock --close ${lib.escapeShellArg "${opDir}/refresh.lock"} ${lib.getExe secretsRefreshWorker} "$@"
         '';
       };
     in
@@ -277,13 +316,21 @@ in
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
-      options.local.secrets = lib.mkOption {
-        type = lib.types.raw;
-        readOnly = true;
-        default = {
-          sessionCache = opCache;
-          cacheNames = tokenNames ++ [ stampName ];
-          sshAgentSocket =
+      options.local.secrets = {
+        sessionCache = lib.mkOption {
+          type = lib.types.str;
+          readOnly = true;
+          default = opCache;
+        };
+        cacheNames = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          readOnly = true;
+          default = tokenNames ++ [ stampName ];
+        };
+        sshAgentSocket = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          readOnly = true;
+          default =
             if isDarwin then
               "${config.home.homeDirectory}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
             else
@@ -322,10 +369,12 @@ in
       config.home.activation.injectSecretsFromVault =
         lib.hm.dag.entryAfter ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
           ''
-            if [[ -s ${lib.escapeShellArg opCache} && -s ${lib.escapeShellArg nixNetrc} && -s ${lib.escapeShellArg nixTokens} \
+            if [[ -f ${lib.escapeShellArg opCache} && -s ${lib.escapeShellArg opCache} \
+              && -f ${lib.escapeShellArg nixNetrc} && -s ${lib.escapeShellArg nixNetrc} \
+              && -f ${lib.escapeShellArg nixTokens} && -s ${lib.escapeShellArg nixTokens} \
               && -f ${lib.escapeShellArg opManifest} && $(<${lib.escapeShellArg opManifest}) == ${lib.escapeShellArg manifestHash} ]]; then
               for _f in ${lib.escapeShellArgs (lib.attrNames fileRows)}; do
-                [[ -s $_f ]] || { verboseEcho "Restoring missing secret files from 1Password vault"; run ${lib.getExe secretsRefresh} --files-only || true; break; }
+                [[ -f $_f && -s $_f ]] || { verboseEcho "Restoring missing secret files from 1Password vault"; run ${lib.getExe secretsRefresh} --files-only || true; break; }
               done
             else
               verboseEcho "Injecting secrets from 1Password vault"
