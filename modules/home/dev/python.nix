@@ -24,11 +24,7 @@ in
 
       # --- [TOOL_ROWS] ------------------------------------------------------------------
 
-      headlessTools = [
-        "mcp-proxy-for-aws-cli"
-        "trafilatura"
-      ];
-      toolRows = lib.filterAttrs (name: _: isDarwin || lib.elem name headlessTools) manifest.tools.uv;
+      toolRows = lib.filterAttrs (_: row: isDarwin || row.headless or false) manifest.tools.uv;
       requirement =
         package: row:
         let

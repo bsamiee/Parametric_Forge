@@ -564,6 +564,7 @@ let
     };
     "@modelcontextprotocol/inspector" = {
       pin = "mcp-inspector";
+      headless = true;
       commands = [
         "mcp-inspector"
         "mcpdo"
@@ -579,6 +580,7 @@ let
     };
     "@n8n/cli" = {
       pin = "n8n-cli";
+      headless = true;
       commands = [ "n8n-cli" ];
       tags = [
         "latest"
@@ -587,6 +589,7 @@ let
     };
     "@pnp/cli-microsoft365" = {
       pin = "m365-cli";
+      headless = true;
       commands = [ "m365" ];
       tags = [
         "latest"
@@ -596,18 +599,29 @@ let
     };
     "@tavily/cli" = {
       pin = "tavily-cli";
+      headless = true;
       commands = [ "tvly" ];
     };
     bambu-printer-mcp.env.BAMBU_MODEL = "h2d";
-    cf.pin = "cloudflare-cf";
-    ctx7.env.CTX7_TELEMETRY_DISABLED = "1";
-    defuddle = { };
+    cf = {
+      pin = "cloudflare-cf";
+      headless = true;
+      env.CF_SEND_TELEMETRY = "false";
+    };
+    ctx7 = {
+      headless = true;
+      env.CTX7_TELEMETRY_DISABLED = "1";
+    };
+    defuddle.headless = true;
     hyperframes.env = {
       HYPERFRAMES_NO_TELEMETRY = "1";
       HYPERFRAMES_NO_UPDATE_CHECK = "1";
     };
     # VS Code's oxfmt --lsp integration resolves the npm package, not the release binary
-    oxfmt.pin = "oxfmt-npm";
+    oxfmt = {
+      pin = "oxfmt-npm";
+      headless = true;
+    };
   };
 
   # --- [DOTNET_TOOLS] -------------------------------------------------------------------
@@ -695,11 +709,11 @@ let
       subdirectory = "mcp";
     };
     mcp-for-blender = { };
-    mcp-proxy-for-aws-cli = { };
+    mcp-proxy-for-aws-cli.headless = true;
     psd-tools = { };
     psd2svg = { };
     pymobiledevice3 = { };
-    trafilatura = { };
+    trafilatura.headless = true;
   };
 
   # --- [EXTENSION_SOURCES] --------------------------------------------------------------

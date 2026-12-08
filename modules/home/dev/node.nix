@@ -34,18 +34,7 @@ in
 
       # --- [TOOL_ROWS] ------------------------------------------------------------------
 
-      headlessTools = [
-        "@modelcontextprotocol/inspector"
-        "@n8n/cli"
-        "@pnp/cli-microsoft365"
-        "@tavily/cli"
-        "cf"
-        "ctx7"
-        "defuddle"
-        # oxfmt on PATH comes from npm-tools for oxc.oxc-vscode's --lsp, in place of pkgs.local.oxfmt
-        "oxfmt"
-      ];
-      toolRows = lib.filterAttrs (name: _: isDarwin || lib.elem name headlessTools) manifest.tools.npm;
+      toolRows = lib.filterAttrs (_: row: isDarwin || row.headless or false) manifest.tools.npm;
 
       # --- [LAUNCH] ---------------------------------------------------------------------
 
@@ -53,6 +42,10 @@ in
         hyperframes.env = {
           HYPERFRAMES_CONFIG_DIR = "${config.xdg.configHome}/hyperframes";
           HYPERFRAMES_CACHE_DIR = "${config.xdg.cacheHome}/hyperframes";
+        };
+        "@modelcontextprotocol/inspector".env = {
+          MCP_STORAGE_DIR = "${config.xdg.stateHome}/mcp-inspector";
+          MCP_CATALOG_PATH = "${config.xdg.configHome}/mcp-inspector/mcp.json";
         };
       }
       // lib.optionalAttrs isDarwin {
