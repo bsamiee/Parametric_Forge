@@ -10,15 +10,29 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
 
+      # --- [ROM_BUILDS] -----------------------------------------------------------------
+
+      romCsv = "${config.xdg.stateHome}/rom/build-reports-v1.csv";
+      romBuilds = ''
+        CREATE OR REPLACE TEMPORARY MACRO read_rom_builds(file := '${
+          lib.replaceStrings [ "'" ] [ "''" ] romCsv
+        }') AS TABLE
+        FROM read_csv(file, header = true, auto_detect = false, columns = {
+          'hostname': 'VARCHAR',
+          'derivation_name': 'VARCHAR',
+          'utc_time': 'TIMESTAMPTZ',
+          'build_seconds': 'UBIGINT'
+        });
+      '';
+
       # --- [COMMANDS] -------------------------------------------------------------------
 
       maintenance = lib.getExe config.local.maintenance.package;
       darwinRebuild = lib.getExe osConfig.system.build.darwin-rebuild;
       nixMaintenance = lib.getExe osConfig.local.nix.maintenancePackage;
-      romCsv = "${config.xdg.stateHome}/rom/build-reports-v1.csv";
       nhRun = name: ''exec nh ${if isDarwin then "darwin" else "os"} ${name} "$@"'';
       nhLocked = name: ''
-        is_dry "$@" || acquire_lock
+        acquire_lock
         ${nhRun name}
       '';
       dryFlag."-n, --dry" = "Dry run";
@@ -40,28 +54,37 @@
         };
         switch = {
           description = "Build and activate host configuration";
-          args = "${lib.optionalString isDarwin "[--upgrade] "}[nh args]";
-          flags = dryFlag // lib.optionalAttrs isDarwin { "--upgrade" = "Also upgrade Homebrew apps"; };
+          args = "[nh args]${lib.optionalString isDarwin " | switch --upgrade [--dry]"}";
+          flags =
+            dryFlag
+            // lib.optionalAttrs isDarwin {
+              "--upgrade" = "Activate default host, then upgrade Homebrew apps";
+            };
           body =
             if isDarwin then
               ''
-                upgrade=0 nh_args=()
-                while (($#)); do
-                  case $1 in
+                upgrade=0 dry=0 help=0
+                args=()
+                for arg; do
+                  case $arg in
                     --upgrade) upgrade=1 ;;
-                    --) nh_args+=("$@"); break ;;
-                    *) nh_args+=("$1") ;;
+                    -n | --dry) dry=1 args+=("$arg") ;;
+                    -h | --help) help=1 args+=("$arg") ;;
+                    *) args+=("$arg") ;;
                   esac
-                  shift
                 done
-                is_dry "''${nh_args[@]}" || acquire_lock
-                ((upgrade)) || exec nh darwin switch "''${nh_args[@]}"
-                nh darwin switch "''${nh_args[@]}"
-                if is_dry "''${nh_args[@]}"; then
-                  printf 'dry-run: skipping redeploy upgrade\n' >&2
+                if ((help && upgrade)); then
+                  printf '%s\n' "$usage"
                   exit 0
                 fi
-                exec "$0" upgrade
+                acquire_lock
+                ((upgrade)) || exec nh darwin switch "''${args[@]}"
+                nh darwin switch "''${args[@]}"
+                if ((dry)); then
+                  printf 'dry-run: skipping redeploy upgrade\n' >&2
+                else
+                  run_upgrade
+                fi
               ''
             else
               nhLocked "switch";
@@ -73,7 +96,7 @@
             else
               "Run angrr, nh clean, workstation-maintenance, and journal vacuum";
           args = "[--dry]";
-          flags."-n, --dry" = "Preview cleanup without deleting";
+          flags."-n, --dry" = "Preview Nix root and generation cleanup only";
           body = ''
             case $#:''${1-} in
               0:) dry=0 ;;
@@ -81,30 +104,38 @@
               *) bad_usage ;;
             esac
             ((dry)) || acquire_lock
+            status=0
+            clean_step() {
+              "$@" || {
+                status=$?
+                printf 'redeploy clean: %s exited with %d; continuing\n' "$*" "$status" >&2
+              }
+            }
             ${
               if isDarwin then
                 ''
                   if ((dry)); then
-                    sudo ${nixMaintenance} --dry
+                    clean_step sudo ${nixMaintenance} --dry
                   else
-                    sudo ${nixMaintenance} --optimise
-                    ${maintenance} --weekly
-                    brew cleanup -s --prune=all
+                    clean_step sudo ${nixMaintenance} --optimise
+                    clean_step ${maintenance} --weekly
+                    clean_step brew cleanup -s --prune=all
                   fi
                 ''
               else
                 ''
                   if ((dry)); then
-                    sudo angrr run --no-prompt --dry-run || true
-                    sudo nh clean all ${osConfig.programs.nh.clean.extraArgs} --dry
+                    clean_step sudo ${lib.getExe osConfig.services.angrr.package} run --no-prompt --dry-run
+                    clean_step sudo ${lib.getExe osConfig.programs.nh.package} clean all ${osConfig.programs.nh.clean.extraArgs} --dry
                   else
-                    sudo systemctl start angrr.service || true
-                    sudo nh clean all ${osConfig.programs.nh.clean.extraArgs}
-                    ${maintenance} --weekly
-                    sudo journalctl --vacuum-time=14d
+                    clean_step sudo systemctl start angrr.service
+                    clean_step sudo ${lib.getExe osConfig.programs.nh.package} clean all ${osConfig.programs.nh.clean.extraArgs}
+                    clean_step ${maintenance} --weekly
+                    clean_step sudo journalctl --vacuum-time=14d
                   fi
                 ''
             }
+            exit "$status"
           '';
         };
         rollback = {
@@ -127,17 +158,11 @@
             if isDarwin then ''exec ${darwinRebuild} --list-generations "$@"'' else ''exec nh os info "$@"'';
         };
         diff = {
-          description = "Inspect closure diff via dix";
-          args = "[dix args]";
+          description = "Inspect closure diff via dix (default: last)";
+          args = "[last [COUNT] | diff OLD NEW | snapshot PATH | dix options]";
           commands = lib.mapAttrsToList (name: description: { inherit name description; }) dixCommands;
           body = ''
-            case $#:''${1-} in
-              ${lib.concatMapStringsSep " | " (name: "*:${name}") (lib.attrNames dixCommands ++ [ "help" ])}) ;;
-              0: | *:-*) set -- last "$@" ;;
-              1:*[!0-9]* | 1:) set -- diff "$@" ;;
-              1:*) set -- last "$@" ;;
-              *) set -- diff "$@" ;;
-            esac
+            (($#)) || set -- last
             exec dix "$@"
           '';
         };
@@ -145,11 +170,29 @@
           description = "Show Nix store and rom build statistics";
           body = ''
             (($# == 0)) || bad_usage
-            sql=${lib.escapeShellArg "LOAD '${config.local.duckdb.sqliteScanner}'; ATTACH '/nix/var/nix/db/db.sqlite' AS nixdb (TYPE sqlite, READ_ONLY); SELECT count(*) AS store_paths, round(sum(narSize)/1073741824.0, 2) AS total_nar_gib, round(max(narSize)/1048576.0, 1) AS largest_mib FROM nixdb.ValidPaths;"}
-            [[ ! -s ${lib.escapeShellArg romCsv} ]] || sql+=${lib.escapeShellArg " SELECT derivation_name, max(build_seconds) AS max_s, count(*) AS builds, max(utc_time) AS last_built FROM read_csv_auto('${lib.replaceStrings [ "'" ] [ "''" ] romCsv}') GROUP BY derivation_name ORDER BY max_s DESC LIMIT 10;"}
-            mode=()
-            [[ -t 1 ]] && mode=(-markdown)
-            exec duckdb -no-init "''${mode[@]}" -c "$sql"
+            sql=${lib.escapeShellArg ''
+              LOAD '${config.local.duckdb.sqliteScanner}';
+              ATTACH '/nix/var/nix/db/db.sqlite' AS nixdb (TYPE sqlite, READ_ONLY);
+              SELECT count(*) AS store_paths,
+                     count(*) FILTER (WHERE narSize IS NULL) AS unknown_nar_sizes,
+                     round(coalesce(sum(narSize), 0)/1073741824.0, 2) AS known_nar_gib,
+                     round(max(narSize)/1048576.0, 1) AS largest_nar_mib
+              FROM nixdb.ValidPaths;
+            ''}
+            [[ ! -s ${lib.escapeShellArg romCsv} ]] || sql+=${lib.escapeShellArg ''
+              ${romBuilds}
+              SELECT hostname, derivation_name,
+                     max(build_seconds) AS max_s,
+                     median(build_seconds) AS median_s,
+                     round(avg(build_seconds), 1) AS avg_s,
+                     count(*) AS samples,
+                     sum(build_seconds) AS total_s,
+                     max(utc_time) AT TIME ZONE 'UTC' AS last_built_utc
+              FROM read_rom_builds()
+              GROUP BY hostname, derivation_name
+              ORDER BY max_s DESC, total_s DESC, hostname, derivation_name LIMIT 10;
+            ''}
+            exec duckdb -no-init -no-agent -markdown -c "$sql"
           '';
         };
       }
@@ -191,9 +234,22 @@
 
         cdhash() {
           local out re=$'(^|\n)(CDHash=[^\n]+)'
-          out=''${ /usr/bin/codesign -dvvv "$1" 2>&1; } || return 1
+          out=''${ /usr/bin/codesign -dvvv "$@" 2>&1; } || return 1
           [[ $out =~ $re ]] || return 1
           REPLY=''${BASH_REMATCH[2]}
+        }
+
+        disk_has_cdhash() {
+          local expected=$1 app=$2 executable=$3 arch hash archs
+          local -a arches=()
+          archs=''${ /usr/bin/lipo -archs "$executable" 2>/dev/null; } || return 2
+          read -r -a arches <<< "$archs"
+          ((''${#arches[@]})) || return 2
+          for arch in "''${arches[@]}"; do
+            hash=''${| cdhash --architecture "$arch" "$app"; } || return 2
+            [[ $hash == "$expected" ]] && return 0
+          done
+          return 1
         }
 
         mark_ancestors() {
@@ -205,19 +261,24 @@
         }
 
         run_upgrade() {
-          local info pid ppid comm args exe app app_name running disk
-          local -a brew_prune stale_candidates
+          local info outdated pid ppid comm args exe app app_name running match_status
+          local -a brew_prune=() stale_candidates=()
           local -A ppid_of=() comm_pids=() comm_multi=() protected_pids=() running_apps=()
 
           brew update --quiet
-          brew bundle
+          brew bundle install --global --no-upgrade
+          brew upgrade --no-quit
+          outdated=''${ mas outdated; }
+          [[ -z $outdated ]] || sudo ${lib.getExe pkgs.mas} upgrade
 
           info=''${ brew info --json=v2 --installed; }
           mapfile -t brew_prune < <(jq -r '
             [(.formulae[] | [.tap // empty, .name]), (.casks[] | select(.version != "latest") | [.tap // empty, .token])]
             | map(join("/")) | unique[]
           ' <<<"$info")
-          mapfile -t stale_candidates < <(jq -r '.casks[].artifacts[] | select(has("app")).target' <<<"$info")
+          wait "$!"
+          mapfile -t stale_candidates < <(jq -r '.casks[].artifacts[] | select(has("app")) | .target | strings' <<<"$info")
+          wait "$!"
           ((''${#brew_prune[@]} == 0)) || brew cleanup --prune=all "''${brew_prune[@]}"
 
           while read -r pid ppid comm; do
@@ -228,13 +289,19 @@
               running_apps[''${comm%%/Contents/MacOS/*}]=1
             fi
           done < <(/bin/ps -axo pid=,ppid=,comm=)
+          wait "$!"
 
           mark_ancestors "$$"
           [[ ''${WEZTERM_UNIX_SOCKET:-} =~ gui-sock-([0-9]+)$ ]] && mark_ancestors "''${BASH_REMATCH[1]}"
-          [[ -z ''${ZELLIJ_SESSION_NAME:-} ]] || while read -r pid ppid args; do
-            exe=''${args%% *}
-            ((ppid > 1)) && [[ ($exe == zellij || $exe == */zellij) && $args != *--server* && $args == *" $ZELLIJ_SESSION_NAME" ]] && mark_ancestors "$pid"
-          done < <(/bin/ps -axo pid=,ppid=,args=)
+          if [[ -n ''${ZELLIJ_SESSION_NAME:-} ]]; then
+            while read -r pid ppid args; do
+              exe=''${args%% *}
+              if ((ppid > 1)) && [[ ($exe == zellij || $exe == */zellij) && $args != *--server* && $args == *" $ZELLIJ_SESSION_NAME" ]]; then
+                mark_ancestors "$pid"
+              fi
+            done < <(/bin/ps -axo pid=,ppid=,args=)
+            wait "$!"
+          fi
 
           for app in "''${stale_candidates[@]}"; do
             [[ -n $app && -v running_apps[$app] ]] || continue
@@ -244,8 +311,8 @@
             [[ -v comm_multi[$comm] ]] && { printf 'skipping %s: more than one process runs it\n' "$app" >&2; continue; }
             pid=''${comm_pids[$comm]}
             running=''${| cdhash "$pid"; } || continue
-            disk=''${| cdhash "$app"; } || continue
-            [[ $running == "$disk" ]] && continue
+            if disk_has_cdhash "$running" "$app" "$comm"; then continue; else match_status=$?; fi
+            ((match_status == 1)) || continue
             if [[ -v protected_pids[$pid] ]]; then
               app_name=''${app##*/}
               printf 'notice: %s (pid %s) was upgraded and hosts this session; restart it manually when ready\n' "$app_name" "$pid" >&2
@@ -281,12 +348,12 @@
         ]
         ++ (
           if isDarwin then
-            [ config.programs.jq.package ]
-          else
             [
-              osConfig.services.angrr.package
-              pkgs.util-linux
+              config.programs.jq.package
+              pkgs.mas
             ]
+          else
+            [ pkgs.util-linux ]
         );
         text = ''
           usage=${lib.escapeShellArg "usage: redeploy ${lib.concatMapAttrsStringSep " | " synopsis commands}"}
@@ -296,20 +363,12 @@
             exit 2
           }
           acquire_lock() {
-            [[ -v REDEPLOY_LOCKED ]] \
-              || exec env REDEPLOY_LOCKED=1 ${
+            if [[ ! -v REDEPLOY_LOCKED ]]; then
+              mkdir -p ${lib.escapeShellArg config.xdg.stateHome}
+              exec env REDEPLOY_LOCKED=1 ${
                 if isDarwin then "/usr/bin/lockf -k" else "flock"
               } ${lib.escapeShellArg "${config.xdg.stateHome}/redeploy.lock"} "$0" "''${argv[@]}"
-          }
-          is_dry() {
-            local arg
-            for arg; do
-              case $arg in
-                --) return 1 ;;
-                -n | --dry) return 0 ;;
-              esac
-            done
-            return 1
+            fi
           }
           ${lib.optionalString isDarwin darwinHelpers}
           case ''${1-} in
@@ -335,6 +394,10 @@
         readOnly = true;
         default = redeploy;
       };
+
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      config.local.duckdb.initSql = romBuilds;
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
