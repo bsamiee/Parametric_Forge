@@ -34,16 +34,6 @@
     {
       imports = [ inputs.nix-index-database.homeModules.nix-index ];
 
-      # --- [DEFINITIONS] ----------------------------------------------------------------
-
-      local.maintenance.tasks.nix-search-tv.text = ''
-        ${lib.getExe config.programs.nix-search-tv.package} print | ${lib.getExe pkgs.gawk} '
-          /^[^/]+\/ indexing failed: / { print > "/dev/stderr"; failed = 1; next }
-          !/^[^/]+\/ / { print > "/dev/stderr" }
-          END { exit failed }
-        ' || status=$?
-      '';
-
       # --- [COMMA] ----------------------------------------------------------------------
 
       home.sessionVariables.COMMA_PICKER = lib.getExe commaPicker;

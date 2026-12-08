@@ -15,15 +15,6 @@
     in
     {
 
-      # --- [DEFINITIONS] ----------------------------------------------------------------
-
-      local.maintenance.tasks.tldr = {
-        weekly = true;
-        text = ''
-          ${lib.getExe pkgs.tlrc} --config ${lib.escapeShellArg configFile} --update >/dev/null 2>&1 || status=$?
-        '';
-      };
-
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [ pkgs.tlrc ];
@@ -36,10 +27,7 @@
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       home.file.${configFile}.source = (pkgs.formats.toml { }).generate "tlrc-config.toml" {
-        cache = {
-          dir = "${config.xdg.cacheHome}/tlrc";
-          auto_update = false;
-        };
+        cache.dir = "${config.xdg.cacheHome}/tlrc";
         output = {
           show_hyphens = true;
           compact = true;

@@ -598,18 +598,6 @@ let
         platforms.aarch64-darwin = "-Darwin-arm64\\.tar\\.gz$";
       };
     };
-    otel-desktop-viewer = {
-      stripRoot = false;
-      license = "asl20";
-      description = "OpenTelemetry OTLP receiver with a DuckDB store, query commands, and a browser viewer";
-      source = {
-        kind = "github";
-        repo = "CtrlSpice/otel-desktop-viewer";
-        unpack = true;
-        asset = "otel-desktop-viewer_{plat}.tar.gz";
-        platforms = targets.go;
-      };
-    };
     oxfmt = {
       bin.oxfmt = "oxfmt-*";
       license = "mit";

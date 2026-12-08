@@ -74,26 +74,11 @@
 
         expandUser = lib.replaceStrings [ "$USER" ] [ config.home.username ];
         osEnv = lib.mapAttrs (_: expandUser) osConfig.environment.variables;
+        # The shell expands a value holding $ when it sources it, which launchctl setenv never does
         rows =
           osEnv
-          // env.userEnv
-          # A row from a class the host lacks is absent, which getAttrs would reject
           // lib.filterAttrs (
-            name: _:
-            lib.elem name [
-              "RIPGREP_CONFIG_PATH"
-              "COMMA_PICKER"
-              "JQ_COLORS"
-              "AWS_CONFIG_FILE"
-              "AWS_SHARED_CREDENTIALS_FILE"
-              "EDITOR"
-              "VISUAL"
-              "EZA_CONFIG_DIR"
-              "TLRC_CONFIG"
-              "FONTCONFIG_FILE"
-              "EXIFTOOL_HOME"
-              "BLENDER_SYSTEM_SCRIPTS"
-            ]
+            _: value: value != null && !lib.hasInfix "$" (toString value)
           ) config.home.sessionVariables
           // {
             PATH = lib.concatStringsSep ":" env.pathEntries;
