@@ -158,7 +158,10 @@
         argv = [ (lib.getExe command) ];
         logDir = "/var/log";
         lowPriority = true;
-        extra.StartInterval = 21600;
+        extra = {
+          StartInterval = 21600;
+          RunAtLoad = true;
+        };
       };
     };
 }
