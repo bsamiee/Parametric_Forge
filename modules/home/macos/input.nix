@@ -8,6 +8,7 @@
         ActuationStrength = 0;
         ActuateDetents = false;
         ForceSuppressed = true;
+        TrackpadThreeFingerTapGesture = 0;
       };
       magicmouse.MouseButtonMode = "TwoButton";
     in
@@ -17,9 +18,7 @@
         # --- [TRACKPAD_AND_MOUSE] -------------------------------------------------------
 
         "com.apple.AppleMultitouchTrackpad" = trackpad;
-        "com.apple.driver.AppleBluetoothMultitouch.trackpad" = trackpad // {
-          TrackpadThreeFingerTapGesture = 0;
-        };
+        "com.apple.driver.AppleBluetoothMultitouch.trackpad" = trackpad;
         "com.apple.AppleMultitouchMouse" = magicmouse;
         "com.apple.driver.AppleBluetoothMultitouch.mouse" = magicmouse;
 
