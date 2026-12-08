@@ -263,7 +263,6 @@ in
   config.local.profiles = {
     workstation.hm = [
       homeManager.dev
-      homeManager.terminal
       homeManager.media
     ];
     sandbox.hm = [ homeManager.dev ];

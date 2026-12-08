@@ -1,5 +1,5 @@
 {
-  flake.modules.homeManager.terminal =
+  flake.modules.homeManager.darwin =
     {
       chords,
       config,
@@ -8,7 +8,6 @@
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) host theme typography;
       inherit (lib.generators) mkLuaInline toLua;
       inherit (theme) roles;
@@ -291,7 +290,7 @@
         checkPhase = ''${lib.getExe' pkgs.lua5_4 "luac"} -p "$target"'';
       };
     in
-    lib.mkIf isDarwin {
+    {
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
