@@ -61,12 +61,13 @@
         pkgs.ab-av1
         pkgs.asciinema
         pkgs.asciinema-agg
-        pkgs.auto-editor
+        (pkgFor "auto-editor")
         pkgs.charm-freeze
         (pkgFor "ffmpeg-full")
         pkgs.gifsicle
         pkgs.local.higgsfield
         (pkgFor "manim")
+        (pkgFor "mpv")
         pkgs.local.rive-cli
         pkgs.vhs
 
