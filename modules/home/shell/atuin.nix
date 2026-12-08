@@ -151,10 +151,7 @@ in
       # --- [LAUNCHD] --------------------------------------------------------------------
 
       launchd.agents.atuin-daemon = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
-        waitForNixStore = false;
-        launcher.name = "atuin";
         config = {
-          Label = "${network.reverseDns}.atuin-daemon";
           ProgramArguments = lib.mkAfter [ "--force" ];
           ProcessType = lib.mkForce "Interactive";
         };

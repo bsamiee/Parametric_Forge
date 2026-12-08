@@ -51,7 +51,6 @@ let
     {
       launchd.agents.${name} = lib.mkIf isDarwin {
         enable = true;
-        waitForNixStore = false;
         config = launchdJob {
           inherit name argv lowPriority;
           logDir = if isDaemon then null else config.local.host.logDir;

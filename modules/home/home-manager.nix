@@ -1,5 +1,6 @@
 { config, ... }:
 let
+  inherit (config.local) network;
   inherit (config.local.manifest) pins;
 in
 {
@@ -12,9 +13,27 @@ in
     }:
     {
 
+      # --- [OPTIONS] --------------------------------------------------------------------
+
+      # Every agent, Home Manager's own included, runs through a launcher named for it under the fleet's
+      # label prefix, so Login Items lists each by name in place of sh
+      options.launchd.agents = lib.mkOption {
+        type = lib.types.attrsOf (
+          lib.types.submodule (
+            { name, ... }:
+            {
+              config = {
+                waitForNixStore = lib.mkDefault false;
+                config.Label = lib.mkOverride 900 "${network.reverseDns}.${name}";
+              };
+            }
+          )
+        );
+      };
+
       # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
 
-      _module.args = {
+      config._module.args = {
 
         # --- [PACKAGE_SELECTION]
 
@@ -85,7 +104,7 @@ in
 
       # --- [HOME_MANAGER] ---------------------------------------------------------------
 
-      manual.manpages.enable = false;
-      news.display = "silent";
+      config.manual.manpages.enable = false;
+      config.news.display = "silent";
     };
 }
