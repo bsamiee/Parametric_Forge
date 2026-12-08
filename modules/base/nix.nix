@@ -87,10 +87,6 @@ in
               path-regex = "/result[^/]*$";
               period = "3d";
             };
-            nix-devshell = {
-              path-regex = "/${lib.escapeRegex (baseNameOf config.local.env.devshellCache)}/";
-              period = "14d";
-            };
           };
         };
         # secrets-refresh writes where nix.conf reads, since !include skips a missing file without error

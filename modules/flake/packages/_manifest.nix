@@ -10,6 +10,7 @@ let
       x86_64-linux = "x86_64-unknown-linux-musl";
       aarch64-linux = "aarch64-unknown-linux-musl";
     };
+    rustGnu = lib.mapAttrs (_: lib.replaceStrings [ "musl" ] [ "gnu" ]) rust;
     go = {
       aarch64-darwin = "darwin_arm64";
       x86_64-linux = "linux_amd64";
@@ -18,6 +19,9 @@ let
     goDash = lib.mapAttrs (_: lib.replaceStrings [ "_" ] [ "-" ]) go;
     osx = goDash // {
       aarch64-darwin = "osx-arm64";
+    };
+    dotnet = osx // {
+      x86_64-linux = "linux-x64";
     };
   };
 
@@ -29,9 +33,66 @@ let
     "PnP.PowerShell" = "pnp-powershell";
   };
 
+  # --- [MAVEN_JARS] ---------------------------------------------------------------------
+
+  # javac plugin jars from Maven Central: artifact path, file suffix, license, and description
+  maven = "https://maven-central.storage-download.googleapis.com/maven2";
+  mavenJars = {
+    checker-qual = {
+      path = "org/checkerframework/checker-qual";
+      license = "mit";
+      description = "Checker Framework type qualifier annotations";
+    };
+    dataflow-errorprone = {
+      path = "io/github/eisop/dataflow-errorprone";
+      license = [
+        "gpl2Only"
+        "classpathException20"
+      ];
+      description = "EISOP dataflow framework shaded for Error Prone";
+    };
+    dataflow-nullaway = {
+      path = "org/checkerframework/dataflow-nullaway";
+      license = [
+        "gpl2Only"
+        "classpathException20"
+      ];
+      description = "Checker Framework dataflow analysis shaded for NullAway";
+    };
+    error-prone = {
+      path = "com/google/errorprone/error_prone_core";
+      suffix = "-with-dependencies";
+      license = "asl20";
+      description = "Error Prone javac plugin with its dependencies";
+    };
+    jspecify = {
+      path = "org/jspecify/jspecify";
+      license = "asl20";
+      description = "JSpecify nullness annotations";
+    };
+    nullaway = {
+      path = "com/uber/nullaway/nullaway";
+      license = "mit";
+      description = "NullAway nullness checker for Error Prone";
+    };
+  };
+
   # --- [RELEASES] -----------------------------------------------------------------------
 
   packageDefs = {
+    app-store-connect-cli = {
+      raw = true;
+      mainProgram = "asc";
+      license = "mit";
+      description = "App Store Connect API command-line client";
+      source = {
+        kind = "github";
+        repo = "rorkai/App-Store-Connect-CLI";
+        tagPrefix = "";
+        asset = "asc_{ver}_{plat}";
+        platforms.aarch64-darwin = "macOS_arm64";
+      };
+    };
     awscli2 = {
       mainProgram = "aws";
       license = "asl20";
@@ -55,6 +116,20 @@ let
         platforms = targets.go;
       };
     };
+    blender-ext = {
+      raw = true;
+      mainProgram = "blender_ext.py";
+      license = "gpl2Plus";
+      description = "Blender's extension build and validation script, run outside Blender";
+      homepage = "https://docs.blender.org/manual/en/latest/advanced/extensions/command_line_arguments.html";
+      source = {
+        kind = "webpage";
+        url = "https://api.github.com/repos/blender/blender/tags?per_page=100";
+        regex = "\"name\":\\s*\"v([0-9]+\\.[0-9]+\\.[0-9]+)\"";
+        semverSort = true;
+        assetUrl = "https://raw.githubusercontent.com/blender/blender/v{ver}/scripts/addons_core/bl_pkg/cli/blender_ext.py";
+      };
+    };
     bottom = {
       # Nightly tags start with a commit hash, which parseDrvName otherwise splits into the name
       version = "0-nightly-${pins.bottom.version}";
@@ -67,6 +142,53 @@ let
         tagPrefix = "nightly-";
         asset = "bottom_{plat}.tar.gz";
         platforms = targets.rust;
+      };
+    };
+    carapace = {
+      license = "mit";
+      description = "Multi-shell completion generator and library";
+      source = {
+        kind = "github";
+        repo = "carapace-sh/carapace-bin";
+        asset = "carapace-bin_{ver}_{plat}.tar.gz";
+        platforms = targets.go;
+      };
+    };
+    cargo-deny = {
+      license = "asl20";
+      description = "Cargo plugin that lints dependency graphs, licenses, advisories, and sources";
+      source = {
+        kind = "github";
+        repo = "EmbarkStudios/cargo-deny";
+        tagPrefix = "";
+        unpack = true;
+        asset = "cargo-deny-{ver}-{plat}.tar.gz";
+        platforms = targets.rust;
+      };
+    };
+    cargo-dylint = {
+      license = "asl20";
+      description = "Cargo subcommand that runs Rust lints from dynamic libraries";
+      source = {
+        kind = "github";
+        repo = "trailofbits/dylint";
+        unpack = true;
+        asset = "cargo-dylint-{plat}-v{ver}.tar.gz";
+        platforms = targets.rustGnu;
+      };
+    };
+    cargo-nextest = {
+      license = "asl20";
+      description = "Next-generation test runner for Rust";
+      homepage = "https://nexte.st";
+      source = {
+        kind = "github";
+        repo = "nextest-rs/nextest";
+        tagPrefix = "cargo-nextest-";
+        asset = "cargo-nextest-{ver}-{plat}.tar.gz";
+        platforms = targets.rustGnu // {
+          aarch64-darwin = "universal-apple-darwin";
+        };
       };
     };
     chrome-devtools-mcp = {
@@ -108,6 +230,52 @@ let
         platforms = {
           aarch64-darwin = "aarch64-apple-darwin";
           x86_64-linux = "x86_64-unknown-linux-gnu";
+        };
+      };
+    };
+    dncdbg = {
+      bundle = { };
+      license = "mit";
+      description = "Debug adapter for .NET Core over the Debug Adapter Protocol";
+      source = {
+        kind = "github";
+        repo = "viewizard/dncdbg";
+        unpack = true;
+        asset = "dncdbg-{ver}-{plat}";
+        platforms = {
+          aarch64-darwin = "macos-arm64.zip";
+          x86_64-linux = "linux-x64.tar.gz";
+          aarch64-linux = "linux-arm64.tar.gz";
+        };
+      };
+    };
+    docker-buildx = {
+      raw = true;
+      license = "asl20";
+      description = "Docker CLI plugin for BuildKit builds";
+      source = {
+        kind = "github";
+        repo = "docker/buildx";
+        asset = "buildx-v{ver}.{plat}";
+        platforms = targets.goDash;
+      };
+    };
+    docker-cli = {
+      bin.docker = "bin/docker";
+      mainProgram = "docker";
+      license = "asl20";
+      description = "Docker CLI static build from the test channel";
+      homepage = "https://docs.docker.com/engine/install/binaries/";
+      source = {
+        kind = "webpage";
+        url = "https://download.docker.com/mac/static/test/aarch64/";
+        regex = "href=\"docker-cli_([^\"]+)\\.tgz\"";
+        semverSort = true;
+        assetUrl = "https://download.docker.com/{plat}/docker-cli_{ver}.tgz";
+        platforms = {
+          aarch64-darwin = "mac/static/test/aarch64";
+          x86_64-linux = "linux/static/test/x86_64";
+          aarch64-linux = "linux/static/test/aarch64";
         };
       };
     };
@@ -196,6 +364,20 @@ let
         platforms = targets.rust;
       };
     };
+    fontspector = {
+      license = "asl20";
+      description = "Font quality checker of Google Fonts profiles";
+      source = {
+        kind = "github";
+        repo = "fonttools/fontspector";
+        tagPrefix = "fontspector-v";
+        unpack = true;
+        asset = "fontspector-{ver}-{plat}.tar.gz";
+        platforms = {
+          inherit (targets.rustGnu) aarch64-darwin x86_64-linux;
+        };
+      };
+    };
     gam = {
       bundle = { };
       license = "asl20";
@@ -226,6 +408,23 @@ let
         };
       };
     };
+    gh = {
+      bin.gh = "bin/gh";
+      license = "mit";
+      description = "GitHub command-line client";
+      homepage = "https://cli.github.com";
+      source = {
+        kind = "github";
+        repo = "cli/cli";
+        unpack = true;
+        asset = "gh_{ver}_{plat}";
+        platforms = {
+          aarch64-darwin = "macOS_arm64.zip";
+          x86_64-linux = "linux_amd64.tar.gz";
+          aarch64-linux = "linux_arm64.tar.gz";
+        };
+      };
+    };
     higgsfield = {
       bin.higgsfield = "hf";
       completion = "completion {shell}";
@@ -239,6 +438,17 @@ let
         platforms = targets.go;
       };
     };
+    hk = {
+      license = "mit";
+      description = "Git hook and project lint runner";
+      homepage = "https://hk.jdx.dev";
+      source = {
+        kind = "github";
+        repo = "jdx/hk";
+        asset = "hk-{plat}.tar.gz";
+        platforms = targets.rust;
+      };
+    };
     hostinger = {
       completion = "completion {shell}";
       man = [ "manpages/*.1" ];
@@ -249,6 +459,18 @@ let
         repo = "hostinger/api-cli";
         asset = "hostinger-{ver}-{plat}.tar.gz";
         platforms = targets.goDash;
+      };
+    };
+    icu4x-datagen = {
+      raw = true;
+      license = "unicode-30";
+      description = "ICU4X data provider generator from CLDR and ICU sources";
+      source = {
+        kind = "github";
+        repo = "unicode-org/icu4x";
+        tagPrefix = "icu@";
+        asset = "icu4x-datagen-{plat}";
+        platforms = targets.rustGnu;
       };
     };
     ifcconvert = {
@@ -268,6 +490,30 @@ let
           aarch64-darwin = "macosm164";
           x86_64-linux = "linux64";
           aarch64-linux = "linuxarm64";
+        };
+      };
+    };
+    jactionlint = {
+      license = "mit";
+      description = "GitHub Actions workflow linter with JavaScript expression checks";
+      source = {
+        kind = "github";
+        repo = "jdx/jactionlint";
+        asset = "jactionlint_{ver}_{plat}.tar.gz";
+        platforms = targets.go;
+      };
+    };
+    jscpd = {
+      license = "mit";
+      description = "Copy and paste detector for source code";
+      source = {
+        kind = "github";
+        repo = "kucherenko/jscpd";
+        asset = "jscpd-{plat}.tar.gz";
+        platforms = {
+          aarch64-darwin = "darwin-arm64";
+          x86_64-linux = "linux-x64-gnu";
+          aarch64-linux = "linux-arm64-gnu";
         };
       };
     };
@@ -314,6 +560,23 @@ let
         repo = "harehare/mq";
         asset = "mq-{plat}";
         platforms = targets.rust;
+      };
+    };
+    nx-cache-server = {
+      raw = true;
+      mainProgram = "nx-cache-aws";
+      license = "asl20";
+      description = "Nx remote cache server over S3-compatible object storage";
+      source = {
+        kind = "github";
+        repo = "nxcite/nx-cache-server";
+        # A service derby runs tracks stable releases alone
+        prerelease = false;
+        asset = "nx-cache-aws-v{ver}-{plat}";
+        platforms = {
+          x86_64-linux = "linux-x86_64";
+          aarch64-linux = "linux-arm64";
+        };
       };
     };
     openstudio = {
@@ -387,6 +650,51 @@ let
         platforms.aarch64-darwin = "darwin_universal";
       };
     };
+    pixi = {
+      raw = true;
+      license = "bsd3";
+      description = "Conda and PyPI package and workspace manager";
+      homepage = "https://pixi.sh";
+      source = {
+        kind = "github";
+        repo = "prefix-dev/pixi";
+        asset = "pixi-{plat}";
+        platforms = targets.rust;
+      };
+    };
+    pkl = {
+      raw = true;
+      license = "asl20";
+      description = "Configuration language and evaluator";
+      homepage = "https://pkl-lang.org";
+      source = {
+        kind = "github";
+        repo = "apple/pkl";
+        tagPrefix = "";
+        asset = "pkl-{plat}";
+        platforms = {
+          aarch64-darwin = "macos-aarch64";
+          x86_64-linux = "linux-amd64";
+          aarch64-linux = "linux-aarch64";
+        };
+      };
+    };
+    pmd = {
+      bundle = { };
+      bin.pmd = "bin/pmd";
+      sourceProvenance = [ "binaryBytecode" ];
+      license = "bsdOriginal";
+      description = "Source code analyzer for Java, Apex, and other languages";
+      homepage = "https://pmd.github.io";
+      source = {
+        kind = "github";
+        repo = "pmd/pmd";
+        tagPrefix = "pmd_releases/";
+        tagRegex = "^pmd_releases/[0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?$";
+        unpack = true;
+        asset = "pmd-dist-{ver}-bin.zip";
+      };
+    };
     pnpm = {
       bundle = { };
       stripRoot = false;
@@ -425,6 +733,23 @@ let
         };
       };
     };
+    pulumi = {
+      bundle = { };
+      license = "asl20";
+      description = "Infrastructure as code CLI with its language hosts";
+      homepage = "https://www.pulumi.com";
+      source = {
+        kind = "github";
+        repo = "pulumi/pulumi";
+        unpack = true;
+        asset = "pulumi-v{ver}-{plat}.tar.gz";
+        platforms = {
+          aarch64-darwin = "darwin-arm64";
+          x86_64-linux = "linux-x64";
+          aarch64-linux = "linux-arm64";
+        };
+      };
+    };
     rclone = {
       completion = "completion {shell} -";
       man = [ "rclone.1" ];
@@ -438,6 +763,32 @@ let
         unpack = true;
         assetUrl = "https://beta.rclone.org/v{ver}/rclone-v{ver}-{plat}.zip";
         platforms = targets.osx;
+      };
+    };
+    regctl = {
+      raw = true;
+      license = "asl20";
+      description = "OCI registry client for images, manifests, and blobs";
+      source = {
+        kind = "github";
+        repo = "regclient/regclient";
+        asset = "regctl-{plat}";
+        platforms = targets.goDash;
+      };
+    };
+    rhino-sdk-cpp = {
+      mainProgram = null;
+      license = "unfree";
+      description = "Rhino C++ SDK headers and libraries for macOS plug-ins";
+      homepage = "https://github.com/mcneel/rhino_sdk_cpp";
+      source = {
+        kind = "webpage";
+        url = "https://api.github.com/repos/mcneel/rhino_sdk_cpp/tags?per_page=100";
+        regex = "\"name\":\\s*\"v([0-9.]+)\"";
+        semverSort = true;
+        unpack = true;
+        assetUrl = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{ver}.tar.gz";
+        platforms.aarch64-darwin = "";
       };
     };
     rive-cli = {
@@ -456,6 +807,69 @@ let
         };
       };
     };
+    ruff = {
+      license = "mit";
+      description = "Python linter and formatter";
+      homepage = "https://docs.astral.sh/ruff/";
+      source = {
+        kind = "github";
+        repo = "astral-sh/ruff";
+        tagPrefix = "";
+        unpack = true;
+        asset = "ruff-{plat}.tar.gz";
+        platforms = targets.rust;
+      };
+    };
+    ryl = {
+      license = "mit";
+      description = "YAML linter compatible with yamllint configuration";
+      source = {
+        kind = "github";
+        repo = "owenlamont/ryl";
+        asset = "ryl-{plat}.tar.gz";
+        platforms = targets.rust;
+      };
+    };
+    sd = {
+      man = [ "sd.1" ];
+      license = "mit";
+      description = "Find and replace CLI with regular expression syntax";
+      source = {
+        kind = "github";
+        repo = "chmln/sd";
+        unpack = true;
+        asset = "sd-v{ver}-{plat}.tar.gz";
+        platforms = targets.rust;
+      };
+    };
+    shellcheck = {
+      man = [ "shellcheck.1" ];
+      license = "gpl3Plus";
+      description = "Static analysis for shell scripts";
+      homepage = "https://www.shellcheck.net";
+      source = {
+        kind = "github";
+        repo = "koalaman/shellcheck";
+        unpack = true;
+        asset = "shellcheck-v{ver}.{plat}.tar.xz";
+        platforms = {
+          aarch64-darwin = "darwin.aarch64";
+          x86_64-linux = "linux.x86_64";
+          aarch64-linux = "linux.aarch64";
+        };
+      };
+    };
+    shfmt = {
+      raw = true;
+      license = "bsd3";
+      description = "Shell script formatter";
+      source = {
+        kind = "github";
+        repo = "mvdan/sh";
+        asset = "shfmt_v{ver}_{plat}";
+        platforms = targets.go;
+      };
+    };
     single-file-cli = {
       raw = true;
       mainProgram = "single-file";
@@ -470,6 +884,23 @@ let
           x86_64-linux = "x86_64-linux";
           aarch64-linux = "aarch64-linux";
         };
+      };
+    };
+    sparkle = {
+      stripRoot = false;
+      bin = lib.genAttrs [ "BinaryDelta" "generate_appcast" "generate_keys" "sign_update" ] (
+        tool: "bin/${tool}"
+      );
+      license = "mit";
+      description = "Sparkle update signing, appcast, and delta tools for macOS apps";
+      homepage = "https://sparkle-project.org";
+      source = {
+        kind = "github";
+        repo = "sparkle-project/Sparkle";
+        tagPrefix = "";
+        unpack = true;
+        asset = "Sparkle-{ver}.tar.xz";
+        platforms.aarch64-darwin = "";
       };
     };
     sqlean = {
@@ -502,6 +933,33 @@ let
         platforms.aarch64-darwin = "macos-universal";
       };
     };
+    tombi = {
+      license = "mit";
+      description = "TOML formatter, linter, and language server";
+      homepage = "https://tombi-toml.github.io/tombi/";
+      source = {
+        kind = "github";
+        repo = "tombi-toml/tombi";
+        unpack = true;
+        asset = "tombi-cli-{ver}-{plat}.tar.gz";
+        platforms = targets.rust;
+      };
+    };
+    tree-sitter = {
+      license = "mit";
+      description = "Parser generator and incremental parsing CLI";
+      homepage = "https://tree-sitter.github.io";
+      source = {
+        kind = "github";
+        repo = "tree-sitter/tree-sitter";
+        asset = "tree-sitter-cli-{plat}.zip";
+        platforms = {
+          aarch64-darwin = "macos-arm64";
+          x86_64-linux = "linux-x64";
+          aarch64-linux = "linux-arm64";
+        };
+      };
+    };
     tscli = {
       license = "mit";
       description = "Tailscale HTTP API command-line client for devices, keys, policy, and services";
@@ -520,6 +978,20 @@ let
         repo = "scriptingosx/utiluti";
         asset = "utiluti-{ver}.pkg";
         platforms.aarch64-darwin = "";
+      };
+    };
+    uv = {
+      bin = lib.genAttrs [ "uv" "uvx" ] lib.id;
+      license = "asl20";
+      description = "Python package and project manager";
+      homepage = "https://docs.astral.sh/uv/";
+      source = {
+        kind = "github";
+        repo = "astral-sh/uv";
+        tagPrefix = "";
+        unpack = true;
+        asset = "uv-{plat}.tar.gz";
+        platforms = targets.rust;
       };
     };
     verapdf = {
@@ -560,7 +1032,55 @@ let
         platforms = targets.rust;
       };
     };
-  };
+    yak = {
+      raw = true;
+      license = "unfree";
+      description = "Rhino and Grasshopper package manager client";
+      homepage = "https://developer.rhino3d.com/guides/yak/";
+      source = {
+        kind = "webpage";
+        url = "https://s3.amazonaws.com/files.na.mcneel.com/?prefix=yak/tools/";
+        regex = "<Key>yak/tools/([^/]+)/osx-arm64/yak</Key>";
+        semverSort = true;
+        assetUrl = "https://files.mcneel.com/yak/tools/{ver}/{plat}/yak";
+        platforms = {
+          aarch64-darwin = "osx-arm64";
+          x86_64-linux = "linux-x64";
+        };
+      };
+    };
+    yq-go = {
+      raw = true;
+      mainProgram = "yq";
+      license = "mit";
+      description = "YAML, JSON, TOML, and XML query processor";
+      source = {
+        kind = "github";
+        repo = "mikefarah/yq";
+        asset = "yq_{plat}";
+        platforms = targets.go;
+      };
+    };
+  }
+  // lib.mapAttrs (
+    _: jar:
+    removeAttrs jar [
+      "path"
+      "suffix"
+    ]
+    // {
+      jar = true;
+      mainProgram = null;
+      sourceProvenance = [ "binaryBytecode" ];
+      homepage = "${maven}/${jar.path}/";
+      source = {
+        kind = "webpage";
+        url = "${maven}/${jar.path}/maven-metadata.xml";
+        regex = "<release>([^<]+)</release>";
+        assetUrl = "${maven}/${jar.path}/{ver}/${baseNameOf jar.path}-{ver}${jar.suffix or ""}.jar";
+      };
+    }
+  ) mavenJars;
 
   # --- [NPM_TOOLS] ----------------------------------------------------------------------
 
@@ -654,6 +1174,26 @@ let
   # --- [DOTNET_TOOLS] -------------------------------------------------------------------
 
   dotnetToolDefs = {
+    # envOnly rows reach local.envs rows alone, never the Home Manager profile
+    # rids names the runtime package each system installs where the tool package only points to them
+    ClangSharpPInvokeGenerator = {
+      pin = "clangsharp-pinvoke-generator";
+      commands = [ "ClangSharpPInvokeGenerator" ];
+      envOnly = true;
+      rids = targets.dotnet;
+      # libClangSharp links zstd, on macOS at Homebrew's path
+      libraries = [ "zstd" ];
+    };
+    # The framework-dependent package targets net10.0 and rolls forward onto the SDK 11 runtime
+    ilspycmd = {
+      pin = "ilspycmd";
+      commands = [ "ilspycmd" ];
+      envOnly = true;
+      rollForward = true;
+      rids = lib.mapAttrs (_: _: "any") targets.dotnet // {
+        inherit (targets.dotnet) x86_64-linux;
+      };
+    };
     "Microsoft.AITools.BinlogMcp" = {
       pin = "binlog-mcp";
       commands = [ "binlog-mcp" ];
@@ -662,7 +1202,12 @@ let
       pin = "roslyn-codelens-mcp";
       commands = [ "roslyn-codelens-mcp" ];
     };
-  };
+  }
+  // lib.genAttrs [ "dotnet-counters" "dotnet-dump" "dotnet-stack" "dotnet-trace" ] (tool: {
+    pin = tool;
+    commands = [ tool ];
+    envOnly = true;
+  });
 
   # --- [UV_TOOLS] -----------------------------------------------------------------------
 
@@ -779,6 +1324,18 @@ let
       pkg = "debugpy";
       wheel = "cp311-cp311-macosx_15_0_universal2.whl";
     };
+    # Official Node build container jobs run from the runner's externals, which a /nix/store link cannot reach
+    github-runner-node24 = {
+      kind = "webpage";
+      url = "https://nodejs.org/dist/index.json";
+      regex = "\"version\":\"v(24\\.[0-9]+\\.[0-9]+)\"";
+      unpack = true;
+      assetUrl = "https://nodejs.org/dist/v{ver}/node-v{ver}-{plat}.tar.xz";
+      platforms = {
+        x86_64-linux = "linux-x64";
+        aarch64-linux = "linux-arm64";
+      };
+    };
   };
 
   # --- [PINS] ---------------------------------------------------------------------------
@@ -815,10 +1372,13 @@ in
     ) npmToolDefs
     // lib.mapAttrs' (
       name: def:
-      lib.nameValuePair def.pin {
-        kind = "nuget";
-        id = lib.toLower name;
-      }
+      lib.nameValuePair def.pin (
+        {
+          kind = "nuget";
+          id = lib.toLower name;
+        }
+        // lib.optionalAttrs (def ? rids) { inherit (def) rids; }
+      )
     ) dotnetToolDefs
     // lib.mapAttrs' (
       pkg: def:

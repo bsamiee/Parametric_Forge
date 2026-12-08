@@ -43,7 +43,6 @@ in
 
       cargoHome = "${host.homeDir}/.cargo";
       bashHistory = "${xdg.stateHome}/bash/history";
-      devshellCache = "${xdg.cacheHome}/nix-devshell";
       gamDir = "${xdg.configHome}/gam";
       gam = {
         dir = gamDir;
@@ -98,7 +97,6 @@ in
           ]) xdg;
           cargoHome = derived lib.types.str cargoHome;
           bashHistory = derived lib.types.str bashHistory;
-          devshellCache = derived lib.types.str devshellCache;
           gam = derived (stringRecord [
             "dir"
             "serviceAccountFile"

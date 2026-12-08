@@ -45,14 +45,6 @@
           pkgs.pkl
           pkgs.zig
 
-          # --- [RUST]
-
-          pkgs.cargo-deny
-          pkgs.cargo-insta
-          pkgs.cargo-nextest
-          pkgs.cargo-shear
-          pkgs.wasmtime
-
           # --- [NIX]
 
           pkgs.deadnix

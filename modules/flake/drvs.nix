@@ -43,5 +43,8 @@ in
     packages = lib.genAttrs config.systems (
       system: lib.mapAttrs (_: drvPathOf) self.packages.${system}
     );
+    devShells = lib.genAttrs config.systems (
+      system: lib.mapAttrs (_: drvPathOf) self.devShells.${system}
+    );
   };
 }

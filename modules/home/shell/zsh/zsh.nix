@@ -19,7 +19,7 @@
           path = 500;
           atuinPtyProxy = 600;
           session = 1000;
-          nixDevshell = 1050;
+          envs = 1050;
           mise = 1100;
         };
         fpathPreinit = 400;
@@ -30,7 +30,7 @@
         fzf = 910;
         atuin = 1005;
         carapace = 1020;
-        nixDevshell = 1025;
+        envs = 1025;
         mise = 1030;
         nixYourShell = 1040;
         starship = 1050;

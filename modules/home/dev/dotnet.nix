@@ -1,4 +1,4 @@
-{ config, ... }:
+{ config, mkDotnetTool, ... }:
 let
   inherit (config.local) manifest;
 in
@@ -12,23 +12,6 @@ in
     }:
     let
       inherit (osConfig.local.env) dotnetSdk;
-
-      # --- [DOTNET_TOOLS] ---------------------------------------------------------------
-
-      mkDotnetTool =
-        package: row:
-        (pkgs.buildDotnetGlobalTool {
-          pname = builtins.head row.commands;
-          inherit (row) version;
-          nugetName = package;
-          nugetHash = row.hash;
-          executables = row.commands;
-          dotnet-sdk = dotnetSdk;
-          dotnet-runtime = dotnetSdk;
-        }).overrideAttrs
-          {
-            useDotnetFromEnv = false;
-          };
     in
     {
 
@@ -43,9 +26,14 @@ in
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      home.packages = lib.mapAttrsToList mkDotnetTool manifest.tools.dotnet ++ [
-        dotnetSdk
-      ];
+      home.packages =
+        lib.mapAttrsToList (mkDotnetTool {
+          inherit pkgs;
+          sdk = dotnetSdk;
+        }) (lib.filterAttrs (_: row: !row.envOnly or false) manifest.tools.dotnet)
+        ++ [
+          dotnetSdk
+        ];
 
       # --- [DOTNET] ---------------------------------------------------------------------
 

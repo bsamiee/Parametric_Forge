@@ -91,6 +91,7 @@ let
           "liblttng-ust.so.1"
         ];
       };
+    rhino-sdk-cpp.install = ''cp -a "$src/." "$out"'';
     sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${final.stdenv.hostPlatform.extensions.sharedLibrary}'';
     utiluti = {
       nativeBuildInputs = [
@@ -204,13 +205,23 @@ let
     }
     // lib.optionalAttrs isLinux { autoPatchelfIgnoreMissingDeps = [ "*" ]; };
 
+  jar = name: { install = ''install -Dm644 "$src" "$out/share/java/${name}.jar"''; };
+
   # --- [RELEASES] -----------------------------------------------------------------------
 
   mkBinaryRelease =
     name: row:
     let
       native = row ? assets;
-      recipe = recipes.${name} or (if row ? bundle then bundle name row else cli row);
+      recipe =
+        recipes.${name} or (
+          if row ? bundle then
+            bundle name row
+          else if row.jar or false then
+            jar name
+          else
+            cli row
+        );
     in
     final.stdenvNoCC.mkDerivation (
       removeAttrs recipe [ "install" ]
@@ -232,7 +243,7 @@ let
         '';
         meta = {
           inherit (row) description homepage;
-          license = lib.licenses.${row.license};
+          license = map (name: lib.licenses.${name}) (lib.toList row.license);
           platforms = if native then lib.attrNames row.assets else lib.platforms.unix;
           sourceProvenance = map (type: lib.sourceTypes.${type}) (
             row.sourceProvenance or (lib.optional native "binaryNativeCode")
@@ -250,7 +261,10 @@ in
     self:
     lib.mapAttrs mkBinaryRelease manifest.packages
     // lib.filesystem.packagesFromDirectoryRecursive {
-      callPackage = self.newScope { inherit mkPackageOverride; };
+      callPackage = self.newScope {
+        inherit mkPackageOverride;
+        inherit (manifest) pins;
+      };
       directory = ../../../packages;
     }
   );
