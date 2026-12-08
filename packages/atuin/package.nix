@@ -21,6 +21,7 @@ mkPackageOverride pkgs.atuin (
       ./sync-body-limit.patch
       ./pty-proxy-hangup.patch
       ./threads-tool-output.patch
+      ./zsh-init.patch
     ];
     passthru.ciWeight = 26;
   }

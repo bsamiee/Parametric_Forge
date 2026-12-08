@@ -22,31 +22,11 @@ in
       atuin = lib.getExe config.programs.atuin.package;
       atuinPtyProxyInit = zshInit "atuin-pty-proxy-init" { } ''
         ${atuin} pty-proxy init zsh > $out/init.zsh
-        substituteInPlace $out/init.zsh --replace-fail \
-          '  elif __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&' \
-          '  elif [[ -z ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then
-            __atuin_pty_proxy_owns_tty=0
-          elif __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&'
       '';
       atuinShellInit = zshInit "atuin-init" { } ''
         mkdir config
         ln -s ${config.xdg.configFile."atuin/config.toml".source} config/config.toml
         HOME=$PWD ATUIN_CONFIG_DIR=$PWD/config ${atuin} init zsh ${lib.escapeShellArgs config.programs.atuin.flags} > $out/init.zsh
-        substituteInPlace $out/init.zsh \
-          --replace-fail \
-            'if [ -n "''${ZSH_AUTOSUGGEST_STRATEGY:-}" ]; then
-            ZSH_AUTOSUGGEST_STRATEGY=("atuin" "''${ZSH_AUTOSUGGEST_STRATEGY[@]}")
-        else
-            ZSH_AUTOSUGGEST_STRATEGY=("atuin")
-        fi' \
-            "" \
-          --replace-fail \
-            '    export ATUIN_SESSION=$(atuin uuid)' \
-            '    printf -v ATUIN_SESSION "%012x7%03x%04x%03x%03x%03x%03x" $(( EPOCHREALTIME * 1000 )) $(( RANDOM & 0xfff )) $(( 0x8000 | (RANDOM & 0x3fff) )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff ))
-            export ATUIN_SESSION' \
-          --replace-fail \
-            'if [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then' \
-            'if [[ -t 0 && -t 1 ]] && [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then'
       '';
     in
     {

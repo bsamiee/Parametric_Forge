@@ -1,0 +1,40 @@
+diff --git a/crates/atuin/src/shell/atuin.zsh b/crates/atuin/src/shell/atuin.zsh
+index ef52b27..d4dc8e4 100644
+--- a/crates/atuin/src/shell/atuin.zsh
++++ b/crates/atuin/src/shell/atuin.zsh
+@@ -21,19 +21,14 @@ _zsh_autosuggest_strategy_atuin() {
+     suggestion=$(ATUIN_QUERY="$1" atuin search --cmd-only --author '$all-user' --limit 1 --search-mode prefix 2>/dev/null)
+ }
+ 
+-if [ -n "${ZSH_AUTOSUGGEST_STRATEGY:-}" ]; then
+-    ZSH_AUTOSUGGEST_STRATEGY=("atuin" "${ZSH_AUTOSUGGEST_STRATEGY[@]}")
+-else
+-    ZSH_AUTOSUGGEST_STRATEGY=("atuin")
+-fi
+-
+ if [[ -z "${ATUIN_SESSION:-}" || "${ATUIN_SHLVL:-}" != "$SHLVL" ]]; then
+-    export ATUIN_SESSION=$(atuin uuid)
++    printf -v ATUIN_SESSION "%012x7%03x%04x%03x%03x%03x%03x" $(( EPOCHREALTIME * 1000 )) $(( RANDOM & 0xfff )) $(( 0x8000 | (RANDOM & 0x3fff) )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff ))
++    export ATUIN_SESSION
+     export ATUIN_SHLVL=$SHLVL
+ fi
+ ATUIN_HISTORY_ID=""
+ 
+-if [[ -z ${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ${ATUIN_PTY_PROXY_ACTIVE-} ]]; then
++if [[ -t 0 && -t 1 ]] && [[ -z ${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ${ATUIN_PTY_PROXY_ACTIVE-} ]]; then
+     # The pty-proxy preamble also sets this variable, but make sure it's set here,
+     # so a manually started proxy still functions when `pty_proxy.enabled` is false.
+     if __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&
+diff --git a/crates/atuin-pty-proxy/src/pty_proxy.rs b/crates/atuin-pty-proxy/src/pty_proxy.rs
+index 65a65be..c82ee6b 100644
+--- a/crates/atuin-pty-proxy/src/pty_proxy.rs
++++ b/crates/atuin-pty-proxy/src/pty_proxy.rs
+@@ -169,6 +169,8 @@ pub fn init_script(shell: Shell) -> &'static str {
+ const BASH_ZSH_INIT: &str = r#"if [[ "$-" == *i* ]] && [[ -t 0 ]] && [[ -t 1 ]]; then
+   if [[ -n ${__atuin_pty_proxy_owns_tty-} ]]; then
+     :
++  elif [[ -z ${ATUIN_PTY_PROXY_ACTIVE-} ]]; then
++    __atuin_pty_proxy_owns_tty=0
+   elif __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&
+     [[ $__atuin_pty_proxy_answer = [01] ]]
+   then
