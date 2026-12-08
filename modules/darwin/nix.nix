@@ -39,7 +39,7 @@
 
       # --- [NIX_MAINTENANCE] ------------------------------------------------------------
 
-      angrrConfig = pkgs.runCommand "angrr-config.toml" { } ''
+      angrrConfig = pkgs.runCommandLocal "angrr-config.toml" { } ''
         ${lib.getExe pkgs.angrr} validate --no-global-config --config ${
           (pkgs.formats.toml { }).generate "angrr-raw.toml" config.local.nix.angrrPolicy
         } > "$out"

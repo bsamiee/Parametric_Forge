@@ -86,7 +86,7 @@ in
               |> lib.concatMap (
                 tool:
                 map (command: ''
-                  makeBinaryWrapper ${node}/bin/node "$out/bin/${command}" ${
+                  makeBinaryWrapper ${lib.getExe node} "$out/bin/${command}" ${
                     lib.escapeShellArgs (
                       lib.concatLists (
                         lib.mapAttrsToList (name: value: [

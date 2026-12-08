@@ -2,7 +2,7 @@
   lib,
   libspatialite,
   makeBinaryWrapper,
-  runCommand,
+  runCommandLocal,
   sqlean,
   sqlite-interactive,
   sqlite-vec,
@@ -11,7 +11,7 @@
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-runCommand "sqlite-extended"
+runCommandLocal "sqlite-extended"
   {
     nativeBuildInputs = [ makeBinaryWrapper ];
     meta = {
@@ -21,7 +21,7 @@ runCommand "sqlite-extended"
     };
   }
   ''
-    makeBinaryWrapper ${lib.getExe' sqlite-interactive "sqlite3"} "$out/bin/sqlite-extended" \
+    makeBinaryWrapper ${lib.getExe sqlite-interactive} "$out/bin/sqlite-extended" \
       --add-flags "-init ${writeText "sqlite-extended.sql" ''
         .load ${sqlean}/lib/sqlean
         .load ${sqlite-vec}/lib/vec0
