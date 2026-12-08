@@ -33,10 +33,9 @@ Structural rules:
 - Tools spanning files get a folder: `apps/blender/`, `shell/zsh/`, `terminal/wezterm/`, and `terminal/zellij/` sit at the 5-segment limit
 - `_` marks non-module `.nix` files a sibling imports (`_manifest.nix`, `_overlay.nix`)
 - Shell scripts, jq filters, and tool settings stay inline in their consumer, values shared across modules go in a typed option
+- Repository, project, and organization names appear once in the typed option that owns them (`local.users.<name>.repositories`, `local.network`)
 - Programs with their own linter or formatter sit beside their consumer without a prefix (`spotlight.js`, `events.lua`)
 - `testRepoStructure` rejects `default.nix`, paths over 5 segments, and single-child directories except `packages/zellij-statusbar/{.cargo,tests}`
-- Sections open with a divider padded with dashes to column 90 (`# --- [INPUTS] ---`), subsections with an indented `# --- [GROUP]`
-- Dividers start with the file's comment marker (`//` in JavaScript, JSONC, and Rust, `--` in Lua), and comments state a non-obvious why alone
 - Run `git add` on new or deleted files before evaluating, formatting, or building, since flakes ignore untracked files
 - Typed flake-level state lives under `local.network`, `users`, `hosts`, `profiles`, and `manifest`
 - Typed configuration state lives under `local.host` and `local.user` (identity), `local.env` (`generic`), and `local.nix` (`generic` and `darwin`)
@@ -44,19 +43,90 @@ Structural rules:
 - Flake `_module.args` holds `mkHost`, `mkDeployNode`, `launchdJob`, `mkUserService`, `localPackageNames`, and `localPkgDeps`
 - `perSystem` `_module.args` holds `pkgs` and `localPackages`, and darwin `_module.args` holds `mkStampGate`
 - Home Manager `_module.args` holds `pkgFor`, `withStamp`, `wrapPackage`, `chords`, `zshCompiled`, `zshInit`, and `zshOrder`
-- `local.hosts.<name>` sets `kind`, `profile`, `user`, and host `os` and `hm` modules; `hosts.nix` derives paths, `fqdn`, and `sshAgentSocket`
+- `local.hosts.<name>` sets `kind`, `profile`, `user`, `os`, and `hm`, `hosts.nix` derives `fqdn`, `sshAgentSocket`, and paths, null without a user
 - Fleet scaffolding (`nixos-vps`, `external-linux`, `nixos.server`, deploy-rs, Tailscale, VM drivers) stays, and `eval` probe hosts keep it evaluated
 - `modules/base/environment.nix` (`local.env`) owns shared environment variables (`sharedEnv`), XDG layout, history paths, and .NET SDK root
 - `modules/home/theme/colors.nix` (`local.theme`) owns palette tokens and shared projections (tmTheme, WezTerm scheme, `JQ_COLORS`)
 - `modules/home/terminal/chords.nix` owns key chords for Karabiner-Elements, WezTerm, and Zellij
 - User-domain macOS defaults go in Home Manager `targets.darwin.defaults`, root-domain rows in nix-darwin `system.defaults`
 - `modules/flake/packages/pins.json` is the only release and extension pin lockfile, written by `update-pins.py` with sorted keys and 4-space indent
-- Root `ruff.toml` and `ty.toml` configure every reader of Python files (editors, `python-lint`, `ruff-format`)
+- Root `ruff.toml` and `ty.toml` configure every reader of Python files (editors, `python-lint`, `ruff-format`), `statix.toml` every statix run
 - Keep `|>` out of `flake.nix`
 - Use `makeBinaryWrapper` for static wrappers (`makeShellWrapper` for `--run` alone) and `writeShellApplication` for scripts with runtime inputs
 - Use `writeShellScriptBin` for closure-free one-liners
 
-## [02]-[LOCAL_PACKAGES]
+## [02]-[FILE_ORGANIZATION]
+
+Files group declarations into sections under dividers, `<marker>` is the file's line comment (`#`, `//` in JavaScript, JSONC, and Rust, `--` in Lua):
+
+```text
+<marker> --- [<SECTION>] -----------------------------------------------------------------
+
+<declaration>
+
+  <marker> --- [<GROUP>]
+
+  <member>
+```
+
+Nix module files read in one order:
+1. Outer argument set, then a flake-level `let` that ends at `in`
+2. `flake.modules.<class>.<name> =` and the module's argument set
+3. Module `let` sections, then `in`, then body sections
+
+[LET_SECTIONS]: Let sections follow dependency order, a binding sits in or after the sections of everything it reads
+
+| [INDEX] | [LABEL]   | [HOLDS]                                                                     |
+| :-----: | :-------- | :-------------------------------------------------------------------------- |
+|  [01]   | `[PATHS]` | Paths and executable paths more than one declaration reads                  |
+|  [02]   | Data      | Rows and lookup tables named for their data (`[EXCLUSIONS]`, `[MODES]`)     |
+|  [03]   | Builders  | Helper functions and row builders (`[BIND_ROWS]`)                           |
+|  [04]   | Programs  | Derivations named for the program or file they produce (`[KARABINER_JSON]`) |
+
+[BODY_SECTIONS]: Body sections follow table order, and a file omits a section it holds nothing for
+
+| [INDEX] | [LABEL]                      | [HOLDS]                                                                         |
+| :-----: | :--------------------------- | :------------------------------------------------------------------------------ |
+|  [01]   | `[OPTIONS]`                  | `options.*` declarations, every later attribute written as `config.<path>`      |
+|  [02]   | `[MODULE_ARGUMENTS]`         | `_module.args`                                                                  |
+|  [03]   | `[DEFINITIONS]`, `[CATALOG]` | Values for `local.*` options (host files name it for the host), catalog rows    |
+|  [04]   | `[USER_SERVICES]`            | `mkUserService` imports                                                         |
+|  [05]   | `[PACKAGES]`, `[HOMEBREW]`   | `home.packages` and `environment.systemPackages`, `homebrew.*`                  |
+|  [06]   | Tool sections                | One `programs.<tool>`, `services.<name>`, or defaults domain with its variables |
+|  [07]   | `[CONFIG_FILES]`             | `xdg.configFile`, `home.file`, and `environment.etc`, or one file by its name   |
+|  [08]   | `[ACTIVATION]`               | Activation scripts, or a section named for their subject                        |
+|  [09]   | `[LAUNCHD]`                  | `launchd` agents and daemons                                                    |
+|  [10]   | `[ZSH_INIT]`                 | `programs.zsh.envExtra` and `initContent` fragments from outside `shell/zsh/`   |
+|  [11]   | `[COMPLETION]`               | Carapace specs and completion files                                             |
+|  [12]   | `[OUTPUTS]`                  | `flake.*` and perSystem `apps`, `checks`, and `packages`                        |
+
+[DIVIDERS]: One label names one concept in every file
+- Section dividers end in dashes at column 90 at any indent, subsection dividers carry no dashes at their members' indent
+- One blank line sits on each side of a divider, except where nixfmt or oxfmt owns the spacing
+- Argument sets, `inherit` lines, module-path `imports`, file imports, and aliases of one attribute path precede the first divider
+- Every other declaration sits under a divider, and comments state a non-obvious reason in one line
+- Subsections appear in a section holding more than one member group, and then every member sits under one
+- Bindings read by one body attribute move into it, a derivation or builder keeps a let section named for its output
+- Rows that sibling attributes share keep a let section named in their field's terms (`[SPARKLE]`, `[MULTITOUCH]`)
+- Labels appear once per file as sections, let sections take the program name and body sections the tool name (`[COMMA_PICKER]`, `[COMMA]`)
+- Labels name a tool, option key, program, or file in its field's terms, without platform or class affixes (`_DARWIN`, `BASE_`)
+- Groups split by a platform conditional repeat their label in each branch
+- Session variables sit in their tool's section, `[SESSION_VARIABLES]` holds them where the session environment is the subject
+- Body attributes are dotted paths at body indent, and a namespace attrset (`programs = {`) flattens when its members carry dividers
+- `lib.mkIf` and `lib.mkMerge` values keep their inner dividers, as sections first in the body or as subsections under one section
+- Files exporting more than one module open one section per module key (`[BASE]`, `[DARWIN]`, `[DEV]`), whose dividers take subsection form
+- Dividers and comments inside `''` strings are string content
+
+[LANGUAGES]: Each language maps its constructs to labels
+- `packages/` recipes: argument set, let sections, then `# --- [PACKAGE]` at column 0 above the recipe expression
+- Python, Rust, Lua, JavaScript, jq: `[TYPES]`, `[CONSTANTS]`, `[MODELS]`, `[ERRORS]`, `[SERVICES]`, `[OPERATIONS]`, `[COMPOSITION]`, `[EXPORTS]`
+- Rust: `mod` lines are `[COMPOSITION]`, `pub use` lists `[EXPORTS]`, `impl` blocks sit with their type
+- Workflows and actions: `[WORKFLOW]` or `[ACTION]`, then `[INPUTS]` and `[JOBS]` or `[STEPS]`, each job a subsection named for its id
+- TOML, `.editorconfig`, `.gitignore`, and `.gitattributes`: one section per table or tool, named for it
+- Casks: one `# --- [CASK]` section above the `cask` block
+- JSONC under `.vscode/`: one section per extension configured, spaced as oxfmt writes it
+
+## [03]-[LOCAL_PACKAGES]
 
 `modules/flake/packages/_overlay.nix` builds `pkgs.local` with `lib.makeScope prev.newScope`:
 - `mkBinaryRelease` builds each release row of `_manifest.nix` through the `cli` or `bundle` builder or a named recipe
@@ -82,7 +152,7 @@ Input `llm-agents` keeps its own nixpkgs, and its `coderabbit-cli`, `mcp-remote`
 
 `packages/zellij-statusbar` builds a standalone Rust 2024 crate (empty `[workspace]`) for `wasm32-wasip1` with `wasm-opt -Oz`. `checks.zellij-statusbar` runs `clippy -D warnings` and `cargo test` under `wasmtime`, and `testZellijTileParity` holds its `zellij-tile` dependency at `pkgs.local.zellij-unwrapped.version`.
 
-## [03]-[BINARY_CACHE_AND_SECRETS]
+## [04]-[BINARY_CACHE_AND_SECRETS]
 
 Private cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`niks3` on external host `lucky`) answers `401` to unauthenticated reads and writes. Nix queries it after `cache.nixos.org` (priority `40`) and `cache.numtide.com` (priority `45`):
 - Local Nix reads authenticate through `netrc-file = ~/.local/state/op/nix-netrc`
@@ -98,7 +168,7 @@ Private cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`niks3` 
 - `update-pins.yml` publishes `update/pins` from an `ubuntu-slim` job in environment `pins` as the `bsamiee-pins` App
 - `redeploy switch` builds locally and pushes nothing, and CI fills the private cache
 
-## [04]-[COMMANDS_AND_VERIFICATION]
+## [05]-[COMMANDS_AND_VERIFICATION]
 
 Run every command standalone from repository root, never chained with `&&`:
 
@@ -140,7 +210,7 @@ Verification after edits:
 - Run `brew style modules/darwin/Casks/*.rb` after editing `modules/darwin/Casks/`
 - Run `redeploy build` (`redeploy switch` when applying locally) to build the full Darwin system closure
 
-## [05]-[AGENT_TOOL_CONTRACTS]
+## [06]-[AGENT_TOOL_CONTRACTS]
 
 Verified CLI and evaluation contracts for agents in this repository:
 - `nh`: `programs.nh.flake = host.flakeRoot` sets `NH_FLAKE`, and builds run through embedded `rom` (`--no-rom` disables it)
