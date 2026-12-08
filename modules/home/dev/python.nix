@@ -1,4 +1,4 @@
-{ config, ... }:
+{ config, pythonFor, ... }:
 let
   inherit (config.local) manifest;
 in
@@ -137,7 +137,7 @@ in
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
-        pkgs.python315
+        (pythonFor pkgs)
         pkgs.ruff
         pkgs.ty
       ]

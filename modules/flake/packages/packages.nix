@@ -26,12 +26,18 @@ in
   perSystem =
     { pkgs, ... }:
     let
-      localPackages =
-        lib.getAttrs localPackageNames pkgs.local
-        |> lib.filterAttrs (_: lib.meta.availableOn pkgs.stdenv.hostPlatform);
+      isAvailable = lib.meta.availableOn pkgs.stdenv.hostPlatform;
+      localPackages = lib.getAttrs localPackageNames pkgs.local |> lib.filterAttrs (_: isAvailable);
     in
     {
-      _module.args = { inherit localPackages; };
+      _module.args = {
+        inherit localPackages;
+        localDrvs = lib.filterAttrs (_: p: lib.isDerivation p && isAvailable p) pkgs.local;
+        mkApp = drv: {
+          program = drv;
+          meta = { inherit (drv.meta) description; };
+        };
+      };
       packages =
         localPackages
         // lib.getAttrs (lib.concatMap (localPkgDeps pkgs.local) (lib.attrNames localPackages)) pkgs.local;

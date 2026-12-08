@@ -1,3 +1,4 @@
+{ pythonFor, ... }:
 {
   flake.modules.homeManager.darwin =
     {
@@ -203,7 +204,7 @@
       # --- [SCREEN_CAPTURE_APPROVALS] ---------------------------------------------------
 
       home.activation.screenCaptureApprovals = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        run ${lib.getExe pkgs.python315} ${./screen-capture-approvals.py}
+        run ${lib.getExe (pythonFor pkgs)} -I ${./screen-capture-approvals.py}
       '';
     };
 }

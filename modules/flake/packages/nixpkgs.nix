@@ -17,6 +17,8 @@
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
   config = {
+    # Repository Python scripts run on this interpreter, and testPythonParity holds ruff.toml and ty.toml to it
+    _module.args.pythonFor = pkgs: pkgs.python315;
     perSystem =
       { system, ... }:
       {

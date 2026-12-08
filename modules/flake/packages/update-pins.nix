@@ -2,6 +2,7 @@
   config,
   lib,
   localPkgDeps,
+  pythonFor,
   ...
 }:
 let
@@ -9,7 +10,12 @@ let
 in
 {
   perSystem =
-    { localPackages, pkgs, ... }:
+    {
+      localPackages,
+      mkApp,
+      pkgs,
+      ...
+    }:
     let
 
       # --- [UPDATE_PINS] ----------------------------------------------------------------
@@ -17,6 +23,7 @@ in
       nixUpdatePackages = lib.filterAttrs (_: pkg: pkg.passthru ? nixUpdate) localPackages;
       nixUpdateDeps = lib.mapAttrs (name: _: localPkgDeps nixUpdatePackages name) nixUpdatePackages;
       waves = lib.partition (name: nixUpdateDeps.${name} == [ ]) (lib.attrNames nixUpdatePackages);
+      repoPath = path: lib.removePrefix "./" (lib.path.removePrefix ../../.. path);
       updatePins = pkgs.writeShellApplication {
         name = "update-pins";
         meta.description = "Update flake packages via nix-update, actions via jactionlint, binary/runtime pins via update-pins.py, and local Homebrew casks";
@@ -28,7 +35,7 @@ in
           pkgs.jactionlint
           pkgs.jq
           pkgs.nix-update
-          pkgs.python315
+          (pythonFor pkgs)
         ];
         text = ''
           root=''${ git rev-parse --show-toplevel; }
@@ -40,6 +47,9 @@ in
             ) nixUpdatePackages;
             wave1 = waves.right;
             wave2 = (lib.toposort (a: b: lib.elem a nixUpdateDeps.${b}) waves.wrong).result;
+            cask_dir = repoPath ../../darwin/Casks;
+            packages_dir = repoPath ../../../packages;
+            pins_file = repoPath ./pins.json;
           }}
 
           run_pins=0 run_packages=0 run_flake=0 run_actions=0 run_casks=0 run_verify=0 dry_run=0 explicit_mode=0
@@ -96,8 +106,8 @@ in
           fi
 
           if ((run_packages)); then
-            if ((!dry_run)) && [[ -n ''${ git status --porcelain -- packages/; } ]]; then
-              printf 'update-pins: uncommitted changes in packages/; commit or stash before nix-update\n' >&2; exit 1
+            if ((!dry_run)) && [[ -n ''${ git status --porcelain -- "$packages_dir"; } ]]; then
+              printf 'update-pins: uncommitted changes in %s/; commit or stash before nix-update\n' "$packages_dir" >&2; exit 1
             fi
             declare -A want=()
             if ((''${#selected[@]})); then
@@ -129,7 +139,7 @@ in
 
           if ((run_pins)); then
             printf '==> update-pins (update-pins.py)\n'
-            pin_args=(--spec ${builtins.toFile "pins-spec.json" (builtins.toJSON manifest.sources)} --pins modules/flake/packages/pins.json)
+            pin_args=(--spec ${builtins.toFile "pins-spec.json" (builtins.toJSON manifest.sources)} --pins "$pins_file")
             [[ -z $filter ]] || pin_args+=(--filter "$filter")
             ((dry_run)) && pin_args+=(--dry-run)
             if ! python3 ${./update-pins.py} "''${pin_args[@]}"; then
@@ -142,11 +152,11 @@ in
             if tap_dir=''${ brew --repository local/casks; }; then
               if [[ ! -d $tap_dir/Casks ]]; then
                 mkdir -p "$tap_dir"
-                ln -sfn "$root/modules/darwin/Casks" "$tap_dir/Casks"
+                ln -sfn "$root/$cask_dir" "$tap_dir/Casks"
               fi
               declare -A cask_ver=() cask_sha=() cask_url=()
               cask_refs=()
-              for rb in modules/darwin/Casks/*.rb; do
+              for rb in "$cask_dir"/*.rb; do
                 token=''${rb##*/}
                 token=''${token%.rb}
                 [[ -z $filter || $token =~ $filter ]] || continue
@@ -171,7 +181,7 @@ in
                       printf 'cask %s: up to date (%s)\n' "$token" "$cur"
                       continue
                     fi
-                    rb=modules/darwin/Casks/$token.rb
+                    rb=$cask_dir/$token.rb
                     placeholder='#{version}'
                     asset_url=''${cask_url[$token]//"$placeholder"/$latest}
                     if ((dry_run)); then
@@ -216,9 +226,6 @@ in
 
       # --- [OUTPUTS] --------------------------------------------------------------------
 
-      apps.update-pins = {
-        program = updatePins;
-        meta = { inherit (updatePins.meta) description; };
-      };
+      apps.update-pins = mkApp updatePins;
     };
 }

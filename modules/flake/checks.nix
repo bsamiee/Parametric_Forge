@@ -2,38 +2,23 @@
   config,
   lib,
   localPackageNames,
-  mkDeployNode,
-  mkHost,
+  pythonFor,
   self,
   ...
 }:
 let
-  inherit (config.local) manifest hosts probes;
-
-  # --- [FLEET_PROBES] -------------------------------------------------------------------
-
-  probeDrvPaths = lib.concatMapAttrs (
-    name: host:
-    let
-      cfg = mkHost host;
-    in
-    {
-      "probe-${name}" = cfg.config.system.build.toplevel.drvPath;
-    }
-    // lib.optionalAttrs host.isVps {
-      "probe-${name}-deploy" = (mkDeployNode host cfg).profiles.system.path.drvPath;
-    }
-  ) probes;
+  inherit (config.local) manifest hosts;
 
   # --- [SOURCES] ------------------------------------------------------------------------
 
+  root = ../..;
   srcOf =
     filesets:
     lib.fileset.toSource {
-      root = ../..;
+      inherit root;
       fileset = lib.fileset.unions filesets;
     };
-  withExt = ext: lib.fileset.fileFilter (f: f.hasExt ext) ../..;
+  withExt = ext: lib.fileset.fileFilter (f: f.hasExt ext) root;
   nixSources = srcOf [ (withExt "nix") ];
   pySources = srcOf [
     (withExt "py")
@@ -41,7 +26,7 @@ let
     ../../ty.toml
   ];
   repoPaths =
-    lib.fileset.toList ../.. |> map (p: lib.path.removePrefix ../.. p |> lib.removePrefix "./");
+    lib.fileset.toList root |> map (p: lib.path.removePrefix root p |> lib.removePrefix "./");
 
   # --- [ASSERTIONS] ---------------------------------------------------------------------
 
@@ -134,7 +119,12 @@ let
 in
 {
   perSystem =
-    { pkgs, ... }:
+    {
+      localDrvs,
+      localPackages,
+      pkgs,
+      ...
+    }:
     let
 
       # --- [INVARIANTS] -----------------------------------------------------------------
@@ -144,9 +134,7 @@ in
       hmCfg = hmEval.config;
       invariantTests =
         let
-          isAvail = lib.meta.availableOn pkgs.stdenv.hostPlatform;
-          localDrvs = lib.filterAttrs (_: p: lib.isDerivation p && isAvail p) pkgs.local;
-          availLocalDirNames = lib.filter (n: isAvail pkgs.local.${n}) localPackageNames;
+          localNames = lib.attrNames localPackages;
           checkDrvs = pred: localDrvs |> lib.filterAttrs (_: pred) |> lib.attrNames;
           inherit (hmEval._module.args) chords;
           inherit (hmCfg.local) applications theme;
@@ -178,15 +166,28 @@ in
             pinsNotInSources = lib.subtractLists sourceNames pinNames;
           };
           testZellijTileParity = {
-            expr =
-              (fromTOML (builtins.readFile ../../packages/zellij-statusbar/Cargo.toml)).dependencies.zellij-tile;
+            expr = (lib.importTOML ../../packages/zellij-statusbar/Cargo.toml).dependencies.zellij-tile;
             expected = pkgs.local.zellij-unwrapped.version;
           };
+          testPythonParity =
+            let
+              inherit (pythonFor pkgs) pythonVersion;
+            in
+            {
+              expr = {
+                ruff = (lib.importTOML ../../ruff.toml).target-version;
+                ty = (lib.importTOML ../../ty.toml).environment.python-version;
+              };
+              expected = {
+                ruff = "py${lib.replaceStrings [ "." ] [ "" ] pythonVersion}";
+                ty = pythonVersion;
+              };
+            };
           testLocalPackageHygiene = expectEmpty {
             pkgCollisions = lib.intersectLists (lib.attrNames manifest.packages) localPackageNames;
             leakedUpdateScripts = lib.filter (
               n: (pkgs.local.${n}.passthru ? nixUpdate) && (pkgs.local.${n}.passthru.updateScript or null) != null
-            ) availLocalDirNames;
+            ) localNames;
             noChroot = checkDrvs (p: p.__noChroot or false);
             missingDescription = checkDrvs (p: (p.meta.description or "") == "");
             missingLicense = checkDrvs (p: (p.meta.license or null) == null);
@@ -194,9 +195,9 @@ in
               n:
               pkgs ? ${n}
               && pkgs.${n} ? version
-              && isAvail pkgs.${n}
+              && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.${n}
               && lib.versionOlder pkgs.local.${n}.version pkgs.${n}.version
-            ) availLocalDirNames;
+            ) localNames;
           };
           testRepoStructure = expectEmpty {
             defaultNix = lib.filter (p: baseNameOf p == "default.nix") repoPaths;
@@ -348,13 +349,13 @@ in
           description = "flake invariants";
           failures = lib.debug.runTests invariantTests;
         }) (pkgs.writeText "invariants" (lib.concatLines (lib.attrNames invariantTests)));
-        eval = pkgs.writeText "eval" (
-          lib.mapAttrs (_: cfg: cfg.config.system.build.toplevel.drvPath) (
-            self.darwinConfigurations // self.nixosConfigurations
-          )
-          // probeDrvPaths
-          |> lib.mapAttrsToList (name: drv: "${name}=${builtins.unsafeDiscardStringContext drv}\n")
-          |> lib.concatStrings
+        eval = pkgs.writeText "eval.json" (
+          builtins.toJSON {
+            hosts = lib.mapAttrs (
+              _: cfg: builtins.unsafeDiscardStringContext cfg.config.system.build.toplevel.drvPath
+            ) (self.darwinConfigurations // self.nixosConfigurations);
+            inherit (self.lib.drvPaths) probes;
+          }
         );
         zellij-statusbar = pkgs.local.zellij-statusbar.tests.check;
         activation-scripts = mkCheck "activation-scripts" [ pkgs.shellcheck ] ''
