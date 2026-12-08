@@ -4,6 +4,7 @@
     {
       config,
       lib,
+      pkgs,
       mkStampGate,
       ...
     }:
@@ -47,6 +48,11 @@
           default = 7;
         };
       };
+
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      # brew.env points a bare `brew bundle` at the Brewfile's masApps, and Homebrew installs its own mas when none is on PATH
+      config.environment.systemPackages = [ pkgs.mas ];
 
       # --- [HOMEBREW] -------------------------------------------------------------------
 
