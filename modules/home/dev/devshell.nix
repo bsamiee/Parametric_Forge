@@ -261,7 +261,7 @@
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
       programs.zsh = {
-        envExtra = lib.mkOrder 1050 ''
+        envExtra = lib.mkOrder zshOrder.env.nixDevshell ''
           source ${nixDevshellGuard}/init.zsh
           [[ -o interactive ]] || _nix_devshell_hook
         '';

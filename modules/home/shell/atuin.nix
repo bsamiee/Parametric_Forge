@@ -179,7 +179,7 @@ in
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
       programs.zsh = {
-        envExtra = lib.mkOrder 600 ''
+        envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
           [[ ! -o interactive ]] || source ${atuinPtyProxyInit}/init.zsh
         '';
 

@@ -15,6 +15,13 @@
       # --- [INIT_ORDER] -----------------------------------------------------------------
 
       zshOrder = {
+        env = {
+          path = 500;
+          atuinPtyProxy = 600;
+          session = 1000;
+          nixDevshell = 1050;
+          mise = 1100;
+        };
         fpathPreinit = 400;
         zstyle = 550;
         fzfTab = 580;
@@ -31,6 +38,10 @@
         terminalMarks = 1900;
         sessionCacheRefresh = 1950;
       };
+
+      # --- [TERM_GUARD] -----------------------------------------------------------------
+
+      zshTermGuard = "[[ $TERM != (dumb|linux) ]]";
 
       # --- [WORDCODE] -------------------------------------------------------------------
 
@@ -55,7 +66,12 @@
       # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
 
       _module.args = {
-        inherit zshCompiled zshInit zshOrder;
+        inherit
+          zshCompiled
+          zshInit
+          zshOrder
+          zshTermGuard
+          ;
       };
 
       # --- [ZSH] ------------------------------------------------------------------------
@@ -79,7 +95,7 @@
               |> builtins.substring 0 16;
           in
           lib.mkMerge [
-            (lib.mkOrder 500 ''
+            (lib.mkOrder zshOrder.env.path ''
               setopt no_equals no_nomatch
               disable log
               ulimit -Sn 65536 2>/dev/null
@@ -98,7 +114,7 @@
                 fi
               ''}
             '')
-            ''
+            (lib.mkOrder zshOrder.env.session ''
               if [[ ''${SESSION_ENV_STAMP-} != ${envStamp} ]]; then
                 () {
                   local -a _keep=(${lib.escapeShellArgs sessionNames})
@@ -110,38 +126,40 @@
                 } SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString sessionNames)}
               fi
               [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || source ${lib.escapeShellArg secrets.sessionCache}
-            ''
+            '')
           ];
 
         # --- [TERMINAL_MARKS]
 
         initContent = lib.mkOrder zshOrder.terminalMarks ''
           # --- [TERMINAL_MARKS]
-          autoload -Uz add-zsh-hook
-          typeset -gi _terminal_command=0
-          _terminal-encode() {
-            local LC_ALL=C
-            [[ $1 != *[^[:alnum:]/._~-]* ]] && { REPLY=$1; return }
-            emulate -L zsh
-            setopt extended_glob
-            local MATCH MBEGIN MEND
-            REPLY=''${1//(#m)[^[:alnum:]\/._~-]/%''${(l:2::0:)$(( [##16] #MATCH ))}}
-          }
-          _terminal-marks-precmd() {
-            local code=$?
-            (( _terminal_command )) && print -n "\e]133;D;$code\a"
-            _terminal_command=0
-            _terminal-encode $PWD
-            print -n "\e]7;file://$HOST$REPLY\a"
-          }
-          _terminal-marks-preexec() {
-            _terminal_command=1
-            _terminal-encode ''${1:0:512}
-            print -n "\e]133;C;cmdline_url=$REPLY\a"
-          }
-          add-zsh-hook precmd _terminal-marks-precmd
-          add-zsh-hook preexec _terminal-marks-preexec
-          PROMPT=$'%{\e]133;A;k=i\a%}'$PROMPT$'%{\e]133;B\a%}'
+          if ${zshTermGuard}; then
+            autoload -Uz add-zsh-hook
+            typeset -gi _terminal_command=0
+            _terminal-encode() {
+              local LC_ALL=C
+              [[ $1 != *[^[:alnum:]/._~-]* ]] && { REPLY=$1; return }
+              emulate -L zsh
+              setopt extended_glob
+              local MATCH MBEGIN MEND
+              REPLY=''${1//(#m)[^[:alnum:]\/._~-]/%''${(l:2::0:)$(( [##16] #MATCH ))}}
+            }
+            _terminal-marks-precmd() {
+              local code=$?
+              (( _terminal_command )) && print -n "\e]133;D;$code\a"
+              _terminal_command=0
+              _terminal-encode $PWD
+              print -n "\e]7;file://$HOST$REPLY\a"
+            }
+            _terminal-marks-preexec() {
+              _terminal_command=1
+              _terminal-encode ''${1:0:512}
+              print -n "\e]133;C;cmdline_url=$REPLY\a"
+            }
+            add-zsh-hook precmd _terminal-marks-precmd
+            add-zsh-hook preexec _terminal-marks-preexec
+            PROMPT=$'%{\e]133;A;k=i\a%}'$PROMPT$'%{\e]133;B\a%}'
+          fi
         '';
       };
 

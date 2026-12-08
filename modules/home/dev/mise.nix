@@ -132,7 +132,7 @@
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
       config.programs.zsh = {
-        envExtra = lib.mkOrder 1100 ''
+        envExtra = lib.mkOrder zshOrder.env.mise ''
           source ${miseGuard}/init.zsh
           [[ -o interactive ]] || _mise_guarded_hook
         '';

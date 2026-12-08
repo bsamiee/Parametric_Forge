@@ -5,6 +5,7 @@
       lib,
       zshInit,
       zshOrder,
+      zshTermGuard,
       ...
     }:
     let
@@ -240,37 +241,33 @@
 
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
-      programs.zsh.initContent =
-        let
-          termGuard = "[[ $TERM != (dumb|linux) ]]";
-        in
-        lib.mkMerge [
-          (lib.mkOrder zshOrder.starship ''
-            if ${termGuard}; then
-              source ${starshipInit}/init.zsh
-              RPROMPT=
-            fi
-          '')
+      programs.zsh.initContent = lib.mkMerge [
+        (lib.mkOrder zshOrder.starship ''
+          if ${zshTermGuard}; then
+            source ${starshipInit}/init.zsh
+            RPROMPT=
+          fi
+        '')
 
-          (lib.mkOrder zshOrder.transientPrompt ''
-            # --- [TRANSIENT_PROMPT]
-            if ${termGuard}; then
-              TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }
-              _transient-prompt-apply() {
-                zle || return 0
-                local pointer=${pointer.insert} color='${colors.success}'
-                if [[ $KEYMAP == vicmd ]]; then
-                  pointer=${pointer.normal}
-                elif (( ''${STARSHIP_CMD_STATUS:-0} )); then
-                  color='${colors.danger}'
-                fi
-                local PROMPT="%F{${colors.muted}}%D{%H:%M}%f %B%F{$color}$pointer%f%b "
-                zle .reset-prompt
-              }
-              autoload -Uz add-zle-hook-widget
-              add-zle-hook-widget zle-line-finish _transient-prompt-apply
-            fi
-          '')
-        ];
+        (lib.mkOrder zshOrder.transientPrompt ''
+          # --- [TRANSIENT_PROMPT]
+          if ${zshTermGuard}; then
+            TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }
+            _transient-prompt-apply() {
+              zle || return 0
+              local pointer=${pointer.insert} color='${colors.success}'
+              if [[ $KEYMAP == vicmd ]]; then
+                pointer=${pointer.normal}
+              elif (( ''${STARSHIP_CMD_STATUS:-0} )); then
+                color='${colors.danger}'
+              fi
+              local PROMPT="%F{${colors.muted}}%D{%H:%M}%f %B%F{$color}$pointer%f%b "
+              zle .reset-prompt
+            }
+            autoload -Uz add-zle-hook-widget
+            add-zle-hook-widget zle-line-finish _transient-prompt-apply
+          fi
+        '')
+      ];
     };
 }
