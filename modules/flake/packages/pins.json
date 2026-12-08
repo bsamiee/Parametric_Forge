@@ -679,6 +679,12 @@
         },
         "version": "0.1.4"
     },
+    "pkl-vscode": {
+        "hash": "sha256-jIoGG+zxiH7EHMT1ohQQapg7czdY4vOTg0BVo5g0XgI=",
+        "hashMode": "flat",
+        "url": "https://github.com/apple/pkl-vscode/releases/download/0.24.0/pkl-vscode-0.24.0.vsix",
+        "version": "0.24.0"
+    },
     "pnp-powershell": {
         "hash": "sha256-aByHbMUbDOIZPDTbvWU9+qxr3pt8A2FlzfGg4O4TSCg=",
         "hashMode": "flat",

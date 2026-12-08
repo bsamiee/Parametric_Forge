@@ -756,6 +756,13 @@ let
   # --- [EXTENSION_SOURCES] --------------------------------------------------------------
 
   extensionSources = {
+    # Apple publishes the Pkl extension on GitHub alone, outside the Marketplace and Open VSX
+    pkl-vscode = {
+      kind = "github";
+      repo = "apple/pkl-vscode";
+      tagPrefix = "";
+      asset = "pkl-vscode-{ver}.vsix";
+    };
     zellij-forgot = {
       kind = "github";
       repo = "karimould/zellij-forgot";
