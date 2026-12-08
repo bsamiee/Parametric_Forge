@@ -25,14 +25,16 @@ runs:
         - name: Install Nix
           uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
           with:
+              # testCiParity holds this at the hosts' nix.package version, which update-pins --flake writes here
+              installer-version: 2.36.0
+              # Darwin Nix defaults to sandbox = false, so macOS runners take the relaxed sandbox the hosts build in
               extra-conf: |
                   extra-experimental-features = pipe-operators
                   fallback = true
                   narinfo-cache-negative-ttl = 60
                   min-free = 2147483648
                   max-free = 6442450944
-                  extra-substituters = https://cache.numtide.com
-                  extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
+                  ${{ case(runner.os == 'macOS', 'sandbox = relaxed', '') }}
                   netrc-file = ${{ runner.temp }}/netrc
                   ${{ inputs.extra-conf }}
         - id: niks3

@@ -7,7 +7,7 @@
   ...
 }:
 let
-  inherit (config.local) manifest hosts;
+  inherit (config.local) manifest network hosts;
 
   # --- [SOURCES] ------------------------------------------------------------------------
 
@@ -181,6 +181,25 @@ in
               expected = {
                 ruff = "py${lib.replaceStrings [ "." ] [ "" ] pythonVersion}";
                 ty = pythonVersion;
+              };
+            };
+          testCiParity =
+            let
+              ciValues =
+                file: key:
+                lib.splitString "\n" (builtins.readFile file)
+                |> map (builtins.match "[[:space:]]*${key}: (.+)")
+                |> lib.filter (match: match != null)
+                |> map lib.head;
+            in
+            {
+              expr = {
+                niks3Url = ciValues ../../.github/workflows/build-cache.yml "NIKS3_URL";
+                installerVersion = ciValues ../../.github/actions/setup-nix/action.yml "installer-version";
+              };
+              expected = {
+                niks3Url = [ "https://${network.caches.private.host}" ];
+                installerVersion = [ darwinCfg.config.nix.package.version ];
               };
             };
           testLocalPackageHygiene = expectEmpty {

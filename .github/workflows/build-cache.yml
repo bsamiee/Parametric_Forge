@@ -84,7 +84,8 @@ jobs:
 
     flake-check:
         name: Run flake checks
-        if: &full-run ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
+        # Scheduled runs renew niks3 retention, and flake.lock fixes the check result their push run recorded
+        if: ${{ !inputs.package && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
         runs-on: ubuntu-26.04-arm
         timeout-minutes: 15
         permissions:
@@ -105,7 +106,7 @@ jobs:
 
     casks:
         name: Lint local Homebrew casks
-        if: *full-run
+        if: ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
         runs-on: macos-26
         timeout-minutes: 14
         permissions:

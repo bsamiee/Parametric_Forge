@@ -32,6 +32,7 @@ in
           pkgs.curl
           pkgs.gh
           pkgs.git
+          pkgs.gnused
           pkgs.jactionlint
           pkgs.jq
           pkgs.nix-update
@@ -50,6 +51,7 @@ in
             cask_dir = repoPath ../../darwin/Casks;
             packages_dir = repoPath ../../../packages;
             pins_file = repoPath ./pins.json;
+            setup_nix = repoPath ../../../.github/actions/setup-nix/action.yml;
           }}
 
           run_pins=0 run_packages=0 run_flake=0 run_actions=0 run_casks=0 run_verify=0 dry_run=0 explicit_mode=0
@@ -97,7 +99,14 @@ in
             run_cmd "nix-update $1" nix-update --flake "''${flags[@]}" "$1"
           }
 
-          if ((run_flake)); then run_cmd "nix flake update" nix flake update || failed+=(flake); fi
+          if ((run_flake)); then
+            run_cmd "nix flake update" nix flake update || failed+=(flake)
+            if nix_version=''${ nix eval --raw .#darwinConfigurations --apply 'cs: (builtins.head (builtins.attrValues cs)).config.nix.package.version'; }; then
+              run_cmd "nix installer $nix_version" sed -i -E "s/^([[:space:]]*installer-version: ).*/\1$nix_version/" "$setup_nix" || failed+=(installer)
+            else
+              failed+=(installer)
+            fi
+          fi
 
           if ((run_actions)); then
             printf '==> jactionlint update\n'
