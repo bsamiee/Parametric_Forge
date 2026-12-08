@@ -143,7 +143,7 @@
           [[ -f $dir/flake.lock ]] && watched+=("$dir/flake.lock")
           stamp=''${ stat --printf '%Y:%s|' -- "''${watched[@]}"; }
           path_hash=''${ printf '%s' "$dir" | sha256sum; }
-          cache_dir=${lib.escapeShellArg "${config.xdg.cacheHome}/nix-devshell"}/''${path_hash:0:16}
+          cache_dir=${lib.escapeShellArg osConfig.local.env.devshellCache}/''${path_hash:0:16}
 
           if [[ -f $cache_dir/stamp && $(<"$cache_dir/stamp") == "$stamp" ]]; then
             [[ -f $cache_dir/none ]] && exit 0

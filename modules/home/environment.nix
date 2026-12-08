@@ -14,38 +14,46 @@
       }:
       let
         inherit (osConfig.local) env;
-        home = config.home.homeDirectory;
       in
       {
 
+        # --- [OPTIONS]
+
+        options.local.directories = lib.mkOption {
+          type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+          default = { };
+        };
+
+        # --- [DEFINITIONS]
+
+        config.local.directories."755" = [
+          env.sharedEnv.DYLINT_DRIVER_PATH
+          (dirOf env.sessionEnv.SQLITE_HISTORY)
+          (dirOf env.bashHistory)
+        ];
+
         # --- [XDG]
 
-        xdg.enable = true;
-        home.preferXdgDirectories = true;
+        config.xdg = env.xdg // {
+          enable = true;
+        };
+        config.home.preferXdgDirectories = true;
 
         # --- [SESSION_VARIABLES]
 
         # pam_env rejects values holding a bare '@', so the user manager takes sharedEnv from here
-        systemd.user.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isLinux env.sharedEnv;
-        home.sessionVariables = env.sessionEnv;
+        config.systemd.user.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isLinux env.sharedEnv;
+        config.home.sessionVariables = env.sessionEnv;
 
         # --- [DIRECTORIES]
 
-        home.activation.directories = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] (
-          lib.concatMapAttrsStringSep "\n"
-            (mode: dirs: "run install -d -m ${mode} ${lib.escapeShellArgs dirs}")
-            {
-              "700" = [
-                "${home}/.ssh"
-                (lib.replaceStrings [ "~" ] [ home ] (dirOf config.programs.ssh.settings."*".data.ControlPath))
-              ];
-              "755" = [
-                env.sharedEnv.DYLINT_DRIVER_PATH
-                (dirOf env.sessionEnv.SQLITE_HISTORY)
-                "${config.xdg.stateHome}/bash"
-              ];
-            }
-        );
+        config.home.activation.directories =
+          lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ]
+            (
+              lib.concatMapAttrsStringSep "\n" (
+                mode: dirs: "run install -d -m ${mode} ${lib.escapeShellArgs dirs}"
+              ) config.local.directories
+            );
       };
 
     # --- [DARWIN] -----------------------------------------------------------------------

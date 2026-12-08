@@ -147,7 +147,7 @@ in
 
       home.file = lib.genAttrs' (lib.concatMap (row: row.commands) (lib.attrValues toolRows)) (
         command:
-        lib.nameValuePair ".local/bin/${command}" {
+        lib.nameValuePair "${config.xdg.binHome}/${command}" {
           source = config.lib.file.mkOutOfStoreSymlink "${toolEnv.UV_TOOL_BIN_DIR}/${command}";
         }
       );

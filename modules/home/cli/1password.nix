@@ -15,14 +15,16 @@ in
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) user;
+      inherit (osConfig.local.env) gam;
+      inherit (osConfig.local.nix) secretFiles;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      opDir = "${config.xdg.stateHome}/op";
+      opDir = secretFiles.dir;
       opCache = "${opDir}/session.sh";
       opManifest = "${opCache}.manifest";
-      nixNetrc = osConfig.nix.settings.netrc-file;
-      nixTokens = "${dirOf nixNetrc}/nix-tokens.conf";
+      nixNetrc = secretFiles.netrc;
+      nixTokens = secretFiles.tokens;
 
       # --- [SECRET_REFERENCES] ----------------------------------------------------------
 
@@ -73,17 +75,11 @@ in
       internalRows = {
         NIX_CACHE_API_TOKEN = null;
       };
-      fileRows =
-        lib.mapAttrs'
-          (
-            file: item:
-            lib.nameValuePair "${osConfig.local.env.sharedEnv.GAMCFGDIR}/${file}" (opRef "${item}/token")
-          )
-          {
-            "oauth2.txt" = "GOOGLE_WORKSPACE_GAM_OAUTH2";
-            "client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
-            "oauth2service.json" = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
-          };
+      fileRows = lib.mapAttrs (_: item: opRef "${item}/token") {
+        "${gam.dir}/oauth2.txt" = "GOOGLE_WORKSPACE_GAM_OAUTH2";
+        "${gam.dir}/client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
+        ${gam.serviceAccountFile} = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
+      };
       tokenNames = lib.attrNames tokenRows ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
       tokenEnv =
         tokenRows // internalRows
@@ -138,6 +134,7 @@ in
       # --- [SECRETS_REFRESH] ------------------------------------------------------------
 
       opBin = lib.getExe pkgs._1password-cli;
+      serviceAccountFallback = "/run/secrets/op-service-account";
       refreshFlags = {
         "--reauth" = "Re-authenticate 1Password service account token";
         "--files-only" = "Restore missing secret files only";
@@ -165,14 +162,7 @@ in
           cache_file=${lib.escapeShellArg opCache}
           account_file=${lib.escapeShellArg "${opDir}/service-account"}
           token_file=$account_file
-          install -d -m 0700 ${
-            lib.escapeShellArgs (
-              lib.unique [
-                opDir
-                (dirOf nixNetrc)
-              ]
-            )
-          }
+          install -d -m 0700 ${lib.escapeShellArg opDir}
           ${
             if isDarwin then
               ''
@@ -195,11 +185,11 @@ in
             else
               ''
                 op_tmp=''${XDG_RUNTIME_DIR:-''${TMPDIR:-/tmp}}
-                if ((!reauth)) && [[ ! -s $token_file && -r /run/secrets/op-service-account ]]; then
-                  token_file=/run/secrets/op-service-account
+                if ((!reauth)) && [[ ! -s $token_file && -r ${lib.escapeShellArg serviceAccountFallback} ]]; then
+                  token_file=${lib.escapeShellArg serviceAccountFallback}
                 fi
                 reauth_account() {
-                  printf 'secrets-refresh: provision %s or /run/secrets/op-service-account\n' "$account_file" >&2
+                  printf 'secrets-refresh: provision %s or %s\n' "$account_file" ${lib.escapeShellArg serviceAccountFallback} >&2
                   return 1
                 }
               ''

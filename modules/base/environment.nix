@@ -35,6 +35,18 @@ in
         cacheHome = ".cache";
         dataHome = ".local/share";
         stateHome = ".local/state";
+        binHome = ".local/bin";
+      };
+
+      # --- [TOOL_PATHS] -----------------------------------------------------------------
+
+      cargoHome = "${host.homeDir}/.cargo";
+      bashHistory = "${xdg.stateHome}/bash/history";
+      devshellCache = "${xdg.cacheHome}/nix-devshell";
+      gamDir = "${xdg.configHome}/gam";
+      gam = {
+        dir = gamDir;
+        serviceAccountFile = "${gamDir}/oauth2service.json";
       };
 
       # --- [SESSION_ENV] ----------------------------------------------------------------
@@ -63,7 +75,6 @@ in
 
       # --- [SHARED_ENV] -----------------------------------------------------------------
 
-      gamDir = "${xdg.configHome}/gam";
       sharedEnv =
 
         # --- [SFTP_REMOTES]
@@ -103,6 +114,7 @@ in
           XDG_CACHE_HOME = xdg.cacheHome;
           XDG_DATA_HOME = xdg.dataHome;
           XDG_STATE_HOME = xdg.stateHome;
+          XDG_BIN_HOME = xdg.binHome;
 
           # --- [PAGER]
 
@@ -118,7 +130,7 @@ in
           GOG_ACCOUNT = "personal";
           GOG_KEYRING_BACKEND = "file";
           GOG_AUTO_JSON = "1";
-          GAMCFGDIR = gamDir;
+          GAMCFGDIR = gam.dir;
           AWS_REGION = "us-east-1";
           AWS_PAGER = "";
           AWS_CLI_SESSION_ID_DISABLED = "true";
@@ -169,7 +181,7 @@ in
           RCLONE_CONFIG_R2_REGION = "auto";
           RCLONE_CONFIG_DRIVE_WORK_TYPE = "drive";
           RCLONE_CONFIG_DRIVE_WORK_IMPERSONATE = user.workEmail;
-          RCLONE_CONFIG_DRIVE_WORK_SERVICE_ACCOUNT_FILE = "${gamDir}/oauth2service.json";
+          RCLONE_CONFIG_DRIVE_WORK_SERVICE_ACCOUNT_FILE = gam.serviceAccountFile;
 
           # --- [VERSION_CONTROL]
 
@@ -203,7 +215,7 @@ in
 
           # --- [TOOLCHAINS]
 
-          CARGO_INSTALL_ROOT = "${host.homeDir}/.local";
+          CARGO_INSTALL_ROOT = dirOf xdg.binHome;
           DYLINT_DRIVER_PATH = "${xdg.cacheHome}/dylint/drivers";
           MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
           DRJIT_CACHE_DIR = "${xdg.cacheHome}/drjit";
@@ -241,6 +253,10 @@ in
         in
         {
           xdg = derived (lib.types.attrsOf lib.types.str) xdg;
+          cargoHome = derived lib.types.str cargoHome;
+          bashHistory = derived lib.types.str bashHistory;
+          devshellCache = derived lib.types.str devshellCache;
+          gam = derived (lib.types.attrsOf lib.types.str) gam;
           editor = derived lib.types.package editor;
           sessionEnv = derived (lib.types.attrsOf lib.types.str) sessionEnv;
           dotnetSdk = derived lib.types.package dotnetSdk;
@@ -277,7 +293,7 @@ in
             [[ -n ''${ZDOTDIR-} || ! -d ''${XDG_CONFIG_HOME:-$HOME/.config}/zsh ]] || export ZDOTDIR="''${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
           '';
         };
-        bash.interactiveShellInit = "HISTFILE=${xdg.stateHome}/bash/history";
+        bash.interactiveShellInit = "HISTFILE=${bashHistory}";
       };
     };
 }

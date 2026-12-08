@@ -77,8 +77,9 @@
           # --- [WEEKLY]
           if ((weekly)); then
             mise cache clear || status=$?
-            if [[ -x $home/.cargo/bin/cargo && ''${ RUSTUP_AUTO_INSTALL=0 "$home/.cargo/bin/rustup" toolchain list 2>/dev/null || :; } =~ (^|$'\n')(nightly[^[:space:]]*) ]]; then
-              RUSTUP_AUTO_INSTALL=0 "$home/.cargo/bin/cargo" "+''${BASH_REMATCH[2]}" -Zgc clean gc --max-src-age="7 days" || status=$?
+            cargo_bin=${lib.escapeShellArg "${env.cargoHome}/bin"}
+            if [[ -x $cargo_bin/cargo && ''${ RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" toolchain list 2>/dev/null || :; } =~ (^|$'\n')(nightly[^[:space:]]*) ]]; then
+              RUSTUP_AUTO_INSTALL=0 "$cargo_bin/cargo" "+''${BASH_REMATCH[2]}" -Zgc clean gc --max-src-age="7 days" || status=$?
             fi
             ${lib.optionalString (env.sharedEnv ? DOTNET_ROOT) ''
               ${lib.escapeShellArg "${env.sharedEnv.DOTNET_ROOT}/dotnet"} nuget locals http-cache --clear >/dev/null || status=$?

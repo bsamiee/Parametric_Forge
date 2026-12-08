@@ -16,8 +16,17 @@ in
       # --- [PATHS] ----------------------------------------------------------------------
 
       publicKey = "ssh/id_ed25519.pub";
+      sshDir = "${config.home.homeDirectory}/.ssh";
+      socketDir = "${sshDir}/sockets";
     in
     {
+
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.directories."700" = [
+        sshDir
+        socketDir
+      ];
 
       # --- [SSH] ------------------------------------------------------------------------
 
@@ -40,7 +49,7 @@ in
             StrictHostKeyChecking = "accept-new";
             ConnectTimeout = 10;
             ControlMaster = "auto";
-            ControlPath = "~/.ssh/sockets/%C";
+            ControlPath = "${socketDir}/%C";
             ControlPersist = "10m";
             ServerAliveInterval = 60;
           };
