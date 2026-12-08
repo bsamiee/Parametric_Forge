@@ -100,17 +100,15 @@
 
       # --- [DAEMON] ---------------------------------------------------------------------
 
-      config = {
-        nix = {
-          daemonProcessType = "Interactive";
-          settings = {
-            trusted-users = [ "@admin" ];
-            sandbox = "relaxed";
-          };
+      config.nix = {
+        daemonProcessType = "Interactive";
+        settings = {
+          trusted-users = [ "@admin" ];
+          sandbox = "relaxed";
         };
-        # Upstream activation sends nix-daemon HUP whenever `diff /etc/nix/machines` fails, as it does while no generation has the file
-        environment.etc."nix/machines".text = lib.mkDefault "";
       };
+      # Upstream activation sends nix-daemon HUP whenever `diff /etc/nix/machines` fails, as it does while no generation has the file
+      config.environment.etc."nix/machines".text = lib.mkDefault "";
 
       # --- [GARBAGE_COLLECTION] ---------------------------------------------------------
 
