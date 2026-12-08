@@ -1,13 +1,10 @@
-{ config, ... }:
-let
-  pin = config.local.manifest.pins.unreal-debugpy;
-in
 {
-  flake.modules.homeManager.media =
+  flake.modules.homeManager.darwin =
     {
       config,
       lib,
       pkgs,
+      unpackDebugpy,
       ...
     }:
     let
@@ -74,6 +71,13 @@ in
     in
     {
 
+      # --- [CATALOG] --------------------------------------------------------------------
+
+      local.applications.epic = {
+        id = "com.epicgames.EpicGamesLauncher";
+        path = "/Applications/Epic Games Launcher.app";
+      };
+
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
@@ -86,29 +90,13 @@ in
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      home.file = {
-        "Library/Application Support/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml".source =
-          (pkgs.formats.xml { }).generate "BuildConfiguration.xml"
-            {
-              Configuration = {
-                "@xmlns" = "https://www.unrealengine.com/BuildConfiguration";
-                BuildConfiguration = {
-                  bAllowUBAExecutor = false;
-                  bUseDSYMFiles = true;
-                };
-              };
-            };
-        "Library/Application Support/Epic/Unreal Engine/Engine/Config/UserEngine.ini".text =
-          lib.generators.toINI { }
-            {
+      home.file =
+        let
+          userConfig = {
+            UserEngine = {
               "/Script/PythonScriptPlugin.PythonScriptPluginSettings" = {
                 bRemoteExecution = true;
-                # pydevd's compiled tracer cannot load from a zip, so the wheel is unpacked
-                "+AdditionalPaths" = ''(Path="${
-                  pkgs.runCommand "unreal-debugpy-${pin.version}" { nativeBuildInputs = [ pkgs.unzip ]; } ''
-                    unzip -q ${pkgs.fetchurl { inherit (pin) url hash; }} 'debugpy/*' -d "$out"
-                  ''
-                }")'';
+                "+AdditionalPaths" = ''(Path="${unpackDebugpy "unreal-debugpy"}")'';
               };
               "Core.Log" = {
                 LogPython = "Verbose";
@@ -117,21 +105,38 @@ in
                 LogRemoteControl = "Verbose";
               };
             };
-        "Library/Application Support/Epic/Unreal Engine/Engine/Config/UserEditorPerProjectUserSettings.ini".text =
-          lib.generators.toINI { } {
-            "/Script/PythonScriptPlugin.PythonScriptPluginUserSettings" = {
-              bDeveloperMode = true;
-              TypeHintingMode = "TypeChecker";
+            UserEditorPerProjectUserSettings = {
+              "/Script/PythonScriptPlugin.PythonScriptPluginUserSettings" = {
+                bDeveloperMode = true;
+                TypeHintingMode = "TypeChecker";
+              };
+              "/Script/ModelContextProtocolEngine.ModelContextProtocolSettings".bAutoStartServer = true;
             };
-            "/Script/ModelContextProtocolEngine.ModelContextProtocolSettings".bAutoStartServer = true;
-          };
-        "Library/Application Support/Epic/Unreal Engine/Engine/Config/UserEditorSettings.ini".text =
-          lib.generators.toINI { }
-            {
+            UserEditorSettings = {
               "/Script/UnrealEd.CrashReportsPrivacySettings".bSendUnattendedBugReports = false;
               "/Script/UnrealEd.AnalyticsPrivacySettings".bSendUsageData = false;
             };
-      };
+          };
+        in
+        lib.mapAttrs' (
+          name: sections:
+          lib.nameValuePair "${support}/Epic/Unreal Engine/Engine/Config/${name}.ini" {
+            text = lib.generators.toINI { } sections;
+          }
+        ) userConfig
+        // {
+          "${support}/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml".source =
+            (pkgs.formats.xml { }).generate "BuildConfiguration.xml"
+              {
+                Configuration = {
+                  "@xmlns" = "https://www.unrealengine.com/BuildConfiguration";
+                  BuildConfiguration = {
+                    bAllowUBAExecutor = false;
+                    bUseDSYMFiles = true;
+                  };
+                };
+              };
+        };
 
       # --- [LAUNCHER_AUTO_UPDATE] -------------------------------------------------------
 
@@ -142,7 +147,7 @@ in
         in
         lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           if [[ -f ${launcher} ]] && grep -Eq ${lib.escapeShellArg "^(${autoUpdateKey})=False[[:space:]]*$"} ${launcher} \
-            && ! /usr/bin/pgrep -qf 'Epic Games Launcher\.app/Contents/MacOS/'; then
+            && ! /usr/bin/pgrep -qf ${lib.escapeShellArg "${lib.escapeRegex config.local.applications.epic.path}/Contents/MacOS/"}; then
             # shellcheck disable=SC2016
             run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?Rm)^(${autoUpdateKey})=False$"} '$1=True' ${launcher}
           fi

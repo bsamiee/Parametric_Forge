@@ -237,7 +237,7 @@
           zsh = host.shell;
           zellij = lib.getExe config.programs.zellij.package;
           zellij_attach = lib.getExe config.local.zellij.attachPackage;
-          code = "${config.local.applications.vscode.path}/Contents/Resources/app/bin/code";
+          inherit (config.local.applications.vscode.bins) code;
         };
         commands = commandRows;
         quick_select = quickSelectRows;

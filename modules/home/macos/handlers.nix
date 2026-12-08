@@ -11,10 +11,11 @@
 
       # --- [DEFAULT_APPLICATIONS] -------------------------------------------------------
 
-      copyRoot = "${config.home.homeDirectory}/${config.targets.darwin.copyApps.directory}";
       rows = lib.attrValues config.local.applications;
       copiedApps =
-        rows |> lib.filter (r: lib.hasPrefix "${copyRoot}/" (toString r.path)) |> map (r: r.path);
+        rows
+        |> lib.filter (r: lib.hasPrefix "${config.local.copyAppsRoot}/" (toString r.path))
+        |> map (r: r.path);
       plist = pkgs.formats.plist { };
       typeHandlers =
         rows

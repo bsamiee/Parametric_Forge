@@ -1,5 +1,5 @@
 {
-  flake.modules.homeManager.media =
+  flake.modules.homeManager.darwin =
     { config, pkgs, ... }:
     let
       inherit (config.local.theme) roles;

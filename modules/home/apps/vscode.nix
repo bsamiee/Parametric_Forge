@@ -7,10 +7,7 @@
       ...
     }:
     let
-
-      # --- [PATHS] ----------------------------------------------------------------------
-
-      code = "${config.local.applications.vscode.path}/Contents/Resources/app/bin/code";
+      inherit (config.local.applications.vscode.bins) code;
 
       # --- [CODE_WAIT] ------------------------------------------------------------------
 
@@ -23,6 +20,7 @@
       local.applications.vscode = {
         id = "com.microsoft.VSCode";
         path = "/Applications/Visual Studio Code.app";
+        bins.code = "${config.local.applications.vscode.path}/Contents/Resources/app/bin/code";
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------

@@ -725,7 +725,7 @@ let
       tagPrefix = "";
       asset = "zellij_forgot.wasm";
     };
-    debugpy = {
+    blender-debugpy = {
       kind = "pypi";
       pkg = "debugpy";
       wheel = "cp313-cp313-macosx_15_0_universal2.whl";

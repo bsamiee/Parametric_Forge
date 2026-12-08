@@ -1,3 +1,7 @@
+{ config, ... }:
+let
+  inherit (config.local.manifest) pins;
+in
 {
   flake.modules.homeManager.base =
     {
@@ -64,6 +68,18 @@
                 printf '%s\n' ${sig} >${stamp}
               fi
             fi
+          '';
+
+        # --- [DEBUGPY]
+
+        # pydevd's compiled tracer cannot load from a zip, so embedded interpreters import an unpacked wheel
+        unpackDebugpy =
+          name:
+          let
+            pin = pins.${name};
+          in
+          pkgs.runCommandLocal "${name}-${pin.version}" { nativeBuildInputs = [ pkgs.unzip ]; } ''
+            unzip -q ${pkgs.fetchurl { inherit (pin) url hash; }} 'debugpy/*' -d "$out"
           '';
       };
 

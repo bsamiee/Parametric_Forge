@@ -51,6 +51,11 @@
     "blender-asset-tracer": {
         "version": "2.2.1"
     },
+    "blender-debugpy": {
+        "hash": "sha256-wh3X4ewiVWu0HcO/a4bGA+RA7IicSssn1yBjVLIQbFQ=",
+        "url": "https://files.pythonhosted.org/packages/6b/f4/fee6d40f5865aa84e1100c9df1a0f2cf8991776b61f11f433ff277df4415/debugpy-1.8.22-cp313-cp313-macosx_15_0_universal2.whl",
+        "version": "1.8.22"
+    },
     "blender-mcp": {
         "version": "2cea8d566dde07fbac28a61d698909d69724e853"
     },
@@ -102,11 +107,6 @@
             }
         },
         "version": "2.4.1"
-    },
-    "debugpy": {
-        "hash": "sha256-wh3X4ewiVWu0HcO/a4bGA+RA7IicSssn1yBjVLIQbFQ=",
-        "url": "https://files.pythonhosted.org/packages/6b/f4/fee6d40f5865aa84e1100c9df1a0f2cf8991776b61f11f433ff277df4415/debugpy-1.8.22-cp313-cp313-macosx_15_0_universal2.whl",
-        "version": "1.8.22"
     },
     "defuddle": {
         "hash": "sha512-BMrCxWUmHge6o8ZBKRDTFxXNSfGDiWiV2rzJLh9vVMJnDExzCvLzaSrSH1mwa/sZZtCBa3Z+jccCXNblj3qnCg==",

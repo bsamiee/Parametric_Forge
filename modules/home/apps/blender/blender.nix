@@ -1,13 +1,9 @@
-{ config, ... }:
-let
-  pin = config.local.manifest.pins.debugpy;
-in
 {
-  flake.modules.homeManager.media =
+  flake.modules.homeManager.darwin =
     {
       config,
       lib,
-      pkgs,
+      unpackDebugpy,
       ...
     }:
     let
@@ -21,7 +17,7 @@ in
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       # A Blender process that exits without cleanup leaves its debug_endpoint.py records behind
-      local.maintenance.tasks = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+      local.maintenance.tasks = {
         blender-debug.text = ''
           tmp=''${TMPDIR:-''${ /usr/bin/getconf DARWIN_USER_TEMP_DIR; }}
           while IFS= read -r file; do
@@ -44,11 +40,7 @@ in
       # --- [SCRIPTS] --------------------------------------------------------------------
 
       home.file = {
-        "${scripts}/modules/debugpy".source = "${
-          pkgs.runCommand "blender-debugpy-${pin.version}" { nativeBuildInputs = [ pkgs.unzip ]; } ''
-            unzip -q ${pkgs.fetchurl { inherit (pin) url hash; }} 'debugpy/*' -d "$out"
-          ''
-        }/debugpy";
+        "${scripts}/modules/debugpy".source = "${unpackDebugpy "blender-debugpy"}/debugpy";
         "${scripts}/startup".source = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.fileFilter (file: file.hasExt "py") ./.;
