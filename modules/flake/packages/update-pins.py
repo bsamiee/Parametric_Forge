@@ -3,19 +3,22 @@
 import argparse
 import asyncio
 import base64
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timedelta
+import fcntl
 from http import HTTPStatus
+from itertools import count
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import traceback
-from typing import Any
+from typing import Any, cast
 import urllib.parse
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -42,11 +45,11 @@ class Resolver:
     executor: ThreadPoolExecutor
     calls: dict[tuple[object, ...], asyncio.Future[Any]] = field(default_factory=dict)
 
-    def called(self, call: Callable[..., object], /, *args: str) -> asyncio.Future[Any]:
+    def called[T](self, call: Callable[..., T], /, *args: str) -> asyncio.Future[T]:
         """Returns the future of a blocking call, started on the thread pool at its first request."""
         if (call, *args) not in self.calls:
             self.calls[call, *args] = asyncio.get_running_loop().run_in_executor(self.executor, call, *args)
-        return self.calls[call, *args]
+        return cast("asyncio.Future[T]", self.calls[call, *args])
 
     def fetched(self, url: str, /, *options: str) -> str:
         """Returns curl's output for a URL, sending the GitHub token to the GitHub API alone."""
@@ -66,47 +69,70 @@ class Resolver:
             case status:
                 raise OSError(f"{url} answered HEAD with HTTP {status}")
 
-    async def hashed(self, url: str, cached: Mapping[str, str], /, *, unpack: bool) -> dict[str, str]:
-        """Returns an asset's URL and hash: the cached hash while its URL holds, a placeholder in a dry run, else the hash Nix prefetches."""
+    async def hashed(self, url: str, cached: Mapping[str, str], /, *, unpack: bool, digest: str | None = None) -> dict[str, str]:
+        """Returns an asset's published flat digest, compatible cached hash, dry-run placeholder or prefetched hash."""
+        if not unpack and digest is not None:
+            return {"url": url, "hash": digest}
         if cached.get("url") == url:
             return {"url": url, "hash": cached["hash"]}
         if self.dry_run:
             return {"url": url, "hash": "<dry-run>"}
-        prefetched = await self.called(ran, "nix", "store", "prefetch-file", "--json", *(("--unpack",) if unpack else ()), url)
+        prefetched = await self.called(ran, "nix", "store", "prefetch-file", "--refresh", "--json", *(("--unpack",) if unpack else ()), url)
         return {"url": url, "hash": json.loads(prefetched)["hash"]}
 
-    async def pinned(self, version: str, urls: Mapping[str, str], old: Pin, /, *, unpack: bool = False) -> Pin:
+    async def pinned(
+        self, version: str, urls: Mapping[str, str], old: Pin, /, *, unpack: bool = False, digests: Mapping[str, str] | None = None
+    ) -> Pin:
         """Returns the pin of a version holding one asset under the empty platform, else one asset per platform."""
-        cached = {"": old, **old.get("assets", {})}
-        hashes = await asyncio.gather(*(self.hashed(url, cached.get(system, {}), unpack=unpack) for system, url in urls.items()))
+        mode = "nar" if unpack else "flat"
+        cached = {"": old, **old.get("assets", {})} if old.get("hashMode") == mode and old.get("version") == version else {}
+        hashes = await asyncio.gather(
+            *(self.hashed(url, cached.get(system, {}), unpack=unpack, digest=(digests or {}).get(url)) for system, url in urls.items())
+        )
         assets = dict(zip(urls, hashes, strict=True))
-        return {"version": version, **assets[""]} if "" in assets else {"version": version, "assets": assets}
+        return {"version": version, "hashMode": mode, **assets.get("", {"assets": assets})}
+
+    async def releases(self, repo: str, /) -> AsyncIterator[dict[str, Any]]:
+        """Yields release records in API order, requesting later pages on demand."""
+        for page in count(1):
+            rows = await self.called(self.decoded, f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}")
+            for release in rows:
+                yield release
+            if len(rows) < 100:
+                return
+
+    async def github_candidates(self, source: Source, /) -> AsyncIterator[tuple[str, list[dict[str, Any]]]]:
+        """Yields matching releases in API order or descending semantic version order."""
+        prefix = source.get("tagPrefix", "v")
+        rows = (
+            (release["tag_name"].removeprefix(prefix), release["assets"])
+            async for release in self.releases(source["repo"])
+            if not release["draft"]
+            and (source.get("prerelease", True) or not release["prerelease"])
+            and release["tag_name"].startswith(prefix)
+            and re.match(source.get("tagRegex", ""), release["tag_name"])
+        )
+        if source.get("semverSort"):
+            for row in sorted([row async for row in rows], key=lambda row: precedence(row[0]), reverse=True):
+                yield row
+        else:
+            async for row in rows:
+                yield row
 
     async def resolved(self, source: Source, old: Pin, /) -> Pin:
         """Returns the pin of a source's newest release that satisfies its constraints."""
         match source:
             case {"kind": "github", "repo": repo}:
-                prefix = source.get("tagPrefix", "v")
                 template = source.get("asset")
                 platforms = source.get("platforms") or {"": ""}
-                releases = [
-                    (release["tag_name"].removeprefix(prefix), release["assets"])
-                    for release in await self.called(self.decoded, f"https://api.github.com/repos/{repo}/releases?per_page=50")
-                    if not release["draft"]
-                    and (source.get("prerelease", True) or not release["prerelease"])
-                    and release["tag_name"].startswith(prefix)
-                    and re.match(source.get("tagRegex", ""), release["tag_name"])
-                ]
-                if source.get("semverSort"):
-                    releases.sort(key=lambda release: precedence(release[0]), reverse=True)
-                for version, assets in releases:
+                async for version, assets in self.github_candidates(source):
                     names = {asset["name"]: asset["browser_download_url"] for asset in assets}
                     urls = {system: url for system, platform in platforms.items() if (url := located(names, template, version, platform)) is not None}
                     if len(urls) == len(platforms):
-                        return await self.pinned(version, urls, old, unpack=source.get("unpack", False))
+                        return await self.pinned(version, urls, old, unpack=source.get("unpack", False), digests=github_asset_hashes(assets))
                 raise LookupError(f"{repo} holds no release with an asset for every platform")
             case {"kind": "duckdb", "repo": repo, "extensions": extensions, "cliPlatforms": binaries, "extPlatforms": platforms}:
-                for release in await self.called(self.decoded, f"https://api.github.com/repos/{repo}/releases?per_page=20"):
+                async for release in self.releases(repo):
                     version = release["tag_name"].removeprefix("v")
                     names = {asset["name"]: asset["browser_download_url"] for asset in release["assets"]}
                     cli = {system: url for system, platform in binaries.items() if (url := names.get(f"duckdb-cli-{platform}.tar.gz"))}
@@ -120,10 +146,9 @@ class Resolver:
                     probes = (self.called(self.published, url) for urls in modules.values() for url in urls.values())
                     if release["draft"] or len(cli) < len(binaries) or not all(await asyncio.gather(*probes)):
                         continue
-                    cached = old.get("extensions", {})
                     pins = await asyncio.gather(
-                        self.pinned(version, cli, old),
-                        *(self.pinned(version, urls, {"assets": cached.get(extension, {})}) for extension, urls in modules.items()),
+                        self.pinned(version, cli, old, digests=github_asset_hashes(release["assets"])),
+                        *(self.pinned(version, urls, {}) for urls in modules.values()),
                     )
                     return pins[0] | {"extensions": {extension: pin["assets"] for extension, pin in zip(modules, pins[1:], strict=True)}}
                 raise LookupError(f"{repo} holds no release with every extension published")
@@ -144,7 +169,7 @@ class Resolver:
                 return {"version": version, "url": wheel["url"], "hash": f"sha256-{digest}"}
             case {"kind": "nuget", "id": package}:
                 index = await self.called(self.decoded, f"https://api.nuget.org/v3-flatcontainer/{package}/index.json")
-                version = index["versions"][-1]
+                version = max(index["versions"], key=precedence)
                 return await self.pinned(version, {"": f"https://api.nuget.org/v3-flatcontainer/{package}/{version}/{package}.{version}.nupkg"}, old)
             case {"kind": "webpage", "url": url, "regex": pattern, "assetUrl": template}:
                 hit = re.search(pattern, await self.called(self.fetched, url, "--fail"))
@@ -167,6 +192,15 @@ class Resolver:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def github_asset_hashes(assets: Sequence[Mapping[str, Any]], /) -> dict[str, str]:
+    """Returns GitHub's published flat-file SHA-256 digests in SRI form."""
+    return {
+        asset["browser_download_url"]: "sha256-" + base64.b64encode(bytes.fromhex(hit[1])).decode()
+        for asset in assets
+        if (hit := re.fullmatch(r"sha256:([0-9a-f]{64})", asset.get("digest") or ""))
+    }
 
 
 def precedence(version: str, /) -> tuple[tuple[int, ...], bool, tuple[tuple[bool, int, str], ...]]:
@@ -208,10 +242,13 @@ def compiled(pattern: str, /) -> re.Pattern[str]:
 
 
 def main() -> int:
-    """Resolves the pins a filter selects, writes each version change, and replaces the pins file outside a dry run.
+    """Resolves the pins a filter selects, reports changes, and replaces the pins file outside a dry run.
 
     Returns:
         Exit status: 1 when a source failed to resolve, else 0.
+
+    Raises:
+        OSError: POSIX file locking is unavailable.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", type=Path, required=True, help="JSON object of each pin's source")
@@ -228,17 +265,32 @@ def main() -> int:
     sys.stdout.writelines(
         f"{'[dry-run] ' if args.dry_run else ''}{name}: {pins.get(name, {}).get('version', '<new>')} -> {pin['version']}\n"
         for name, pin in resolved.items()
-        if pin["version"] != pins.get(name, {}).get("version")
+        if pin != pins.get(name, {})
     )
     sys.stderr.writelines(
         f"{name}: {''.join(traceback.format_exception_only(error))}" for name, error in outcomes.items() if isinstance(error, BaseException)
     )
     if not args.dry_run:
-        staged = args.pins.with_name(f"{args.pins.name}.tmp")
-        staged.write_text(
-            json.dumps({name: pin for name, pin in (pins | resolved).items() if name in sources}, indent=4, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        staged.replace(args.pins)
+        if not hasattr(fcntl, "flock") or not hasattr(fcntl, "LOCK_EX"):
+            raise OSError("Updating pins requires POSIX file locking")
+        directory = os.open(args.pins.parent, os.O_RDONLY)
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            current = json.loads(args.pins.read_bytes()) | resolved
+            if not args.filter.pattern:
+                current = {name: pin for name, pin in current.items() if name in sources}
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=args.pins.parent, delete=False) as staged:
+                staged_path = Path(staged.name)
+                try:
+                    json.dump(current, staged, indent=4, sort_keys=True)
+                    staged.write("\n")
+                    staged.flush()
+                    staged_path.chmod(args.pins.stat().st_mode)
+                    staged_path.replace(args.pins)
+                finally:
+                    staged_path.unlink(missing_ok=True)
+        finally:
+            os.close(directory)
     return 1 if len(resolved) < len(outcomes) else 0
 
 

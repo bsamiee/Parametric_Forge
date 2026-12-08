@@ -1,8 +1,9 @@
 {
+  mkPackageOverride,
   pkgs,
   tesseract,
 }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-pkgs.ocrmypdf.override { inherit tesseract; }
+mkPackageOverride (pkgs.ocrmypdf.override { inherit tesseract; }) (_: _: { })

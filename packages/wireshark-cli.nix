@@ -14,7 +14,10 @@ mkPackageOverride pkgs.wireshark-cli (
       hash = "sha256-WdiWvkBtdfHS5D1GH5gE/8umIYJCqKH9S7LP2j8eK4o=";
     };
     passthru = {
-      nixUpdate = [ "--url=https://github.com/wireshark/wireshark" ];
+      nixUpdate = [
+        "--url=https://gitlab.com/wireshark/wireshark"
+        "--version-regex=^v([0-9]+\\.[0-9]+\\.[0-9]+)$"
+      ];
       ciWeight = 13;
     };
   }

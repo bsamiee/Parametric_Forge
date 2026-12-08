@@ -135,6 +135,14 @@ let
           "httpfs"
           "sqlite_scanner"
           "fts"
+          "avro"
+          "aws"
+          "delta"
+          "ducklake"
+          "iceberg"
+          "vss"
+          "ui"
+          "quack"
         ];
         cliPlatforms = targets.osx;
         extPlatforms = lib.mapAttrs (_: lib.replaceStrings [ "-" ] [ "_" ]) targets.osx;
@@ -377,6 +385,25 @@ let
         repo = "Parallels/pdfm-mcp";
         asset = "pdfm-mcp_{ver}_{plat}.tar.gz";
         platforms.aarch64-darwin = "darwin_universal";
+      };
+    };
+    pnpm = {
+      bundle = { };
+      stripRoot = false;
+      license = "mit";
+      description = "Fast, disk space efficient package manager";
+      homepage = "https://pnpm.io";
+      source = {
+        kind = "github";
+        repo = "pnpm/pnpm";
+        semverSort = true;
+        unpack = true;
+        asset = "pnpm-{plat}.tar.gz";
+        platforms = {
+          aarch64-darwin = "darwin-arm64";
+          aarch64-linux = "linux-arm64";
+          x86_64-linux = "linux-x64";
+        };
       };
     };
     powershell = {
@@ -630,30 +657,35 @@ let
     "Microsoft.AITools.BinlogMcp" = {
       pin = "binlog-mcp";
       commands = [ "binlog-mcp" ];
-      tfm = "net10.0";
-      entryPoint = "Microsoft.AITools.BinlogMcp.dll";
     };
     "RoslynCodeLens.Mcp" = {
       pin = "roslyn-codelens-mcp";
       commands = [ "roslyn-codelens-mcp" ];
-      tfm = "net11.0";
-      entryPoint = "RoslynCodeLens.dll";
     };
   };
 
   # --- [UV_TOOLS] -----------------------------------------------------------------------
 
   uvToolDefs = {
-    afdko.commands = [
-      "spot"
-      "tx"
-      "otfautohint"
-      "makeotf"
-      "ttxn"
-      "sfntdiff"
-    ];
-    fontmake.extras = [ "pathops" ];
-    foundrytools-cli.commands = [ "ftcli" ];
+    afdko = {
+      python = "3.14";
+      commands = [
+        "spot"
+        "tx"
+        "otfautohint"
+        "makeotf"
+        "ttxn"
+        "sfntdiff"
+      ];
+    };
+    fontmake = {
+      python = "3.14";
+      extras = [ "pathops" ];
+    };
+    foundrytools-cli = {
+      python = "3.14";
+      commands = [ "ftcli" ];
+    };
     glyphsLib = {
       pin = "glyphslib";
       commands = [
@@ -666,7 +698,7 @@ let
       "hyperglot-data"
       "hyperglot-report"
     ];
-    nanoemoji = { };
+    nanoemoji.python = "3.14";
     youseedee = { };
     notebooklm-py = {
       extras = [
@@ -677,6 +709,7 @@ let
       commands = [ "notebooklm" ];
     };
     opentimelineio = {
+      python = "3.13";
       withPins = [
         "otio-fcp-adapter"
         "otio-fcpx-xml-adapter"
@@ -709,7 +742,10 @@ let
       subdirectory = "mcp";
     };
     mcp-for-blender = { };
-    mcp-proxy-for-aws-cli.headless = true;
+    mcp-proxy-for-aws-cli = {
+      headless = true;
+      python = "3.14";
+    };
     psd-tools = { };
     psd2svg = { };
     pymobiledevice3 = { };

@@ -28,6 +28,7 @@ in
         name = "update-pins";
         meta.description = "Update flake packages via nix-update, actions via jactionlint, binary/runtime pins via update-pins.py, and local Homebrew casks";
         runtimeInputs = [
+          pkgs.cargo
           pkgs.coreutils
           pkgs.curl
           pkgs.gh
@@ -36,6 +37,7 @@ in
           pkgs.jactionlint
           pkgs.jq
           pkgs.nix-update
+          pkgs.rustc
           (pythonFor pkgs)
         ];
         text = ''
@@ -53,6 +55,7 @@ in
             pins_file = repoPath ./pins.json;
             setup_nix = repoPath ../../../.github/actions/setup-nix/action.yml;
             rust_toolchain = repoPath ../../../packages/zellij-statusbar/rust-toolchain.toml;
+            statusbar_manifest = repoPath ../../../packages/zellij-statusbar/Cargo.toml;
           }}
 
           run_pins=0 run_packages=0 run_flake=0 run_actions=0 run_casks=0 run_verify=0 dry_run=0 explicit_mode=0
@@ -82,6 +85,10 @@ in
           if ((!explicit_mode)); then
             run_pins=1 run_packages=1 run_actions=1
             if command -v brew >/dev/null; then run_casks=1; fi
+          fi
+
+          if ((run_packages && !dry_run)) && [[ -n ''${ git status --porcelain -- "$packages_dir"; } ]]; then
+            printf 'update-pins: uncommitted changes in %s/; commit or stash before nix-update\n' "$packages_dir" >&2; exit 1
           fi
 
           gh_token=''${GITHUB_TOKEN:-''${GH_TOKEN:-''${ gh auth token 2>/dev/null || true; }}}
@@ -121,9 +128,6 @@ in
           fi
 
           if ((run_packages)); then
-            if ((!dry_run)) && [[ -n ''${ git status --porcelain -- "$packages_dir"; } ]]; then
-              printf 'update-pins: uncommitted changes in %s/; commit or stash before nix-update\n' "$packages_dir" >&2; exit 1
-            fi
             declare -A want=()
             if ((''${#selected[@]})); then
               for pkg in "''${selected[@]}"; do
@@ -133,6 +137,10 @@ in
               done
             else
               for pkg in "''${!pkg_flags[@]}"; do [[ -n $filter && ! $pkg =~ $filter ]] || want[$pkg]=1; done
+            fi
+            zellij_version=""
+            if [[ -v want[zellij-unwrapped] ]] && ((!dry_run)); then
+              zellij_version=''${ nix eval --raw .#packages.${pkgs.stdenv.hostPlatform.system}.zellij-unwrapped.version; }
             fi
             declare -A pid_pkg=()
             for pkg in "''${wave1[@]}"; do
@@ -150,6 +158,18 @@ in
               [[ -v want[$pkg] ]] || continue
               run_one_pkg "$pkg" || failed+=("$pkg")
             done
+            if [[ -n $zellij_version ]]; then
+              if new_version=''${ nix eval --raw .#packages.${pkgs.stdenv.hostPlatform.system}.zellij-unwrapped.version; }; then
+                if [[ $new_version != "$zellij_version" ]]; then
+                  printf '==> statusbar Zellij API %s -> %s\n' "$zellij_version" "$new_version"
+                  sed -i -E "s/^zellij-tile = .*/zellij-tile = \"=$new_version\"/" "$statusbar_manifest" &&
+                    cargo update --manifest-path "$statusbar_manifest" -p zellij-tile --precise "$new_version" &&
+                    cargo update --manifest-path "$statusbar_manifest" -p zellij-utils --precise "$new_version" || failed+=(zellij-statusbar)
+                fi
+              else
+                failed+=(zellij-statusbar)
+              fi
+            fi
           fi
 
           if ((run_pins)); then
@@ -162,17 +182,22 @@ in
             fi
           fi
 
+          cask_changed=0
           if ((run_casks)); then
             printf '==> local casks livecheck\n'
             # local/casks holds the last switch's casks, so livecheck reads a throwaway tap of the working tree, trusted in a throwaway config
-            if tap_dir=''${ brew --repository local/casks-update; }; then
+            if command -v brew >/dev/null; then
               brew_config=''${ mktemp -d; }
+              trap 'rm -rf "$brew_config"' EXIT
+              tap_suffix=''${brew_config##*.}
+              tap_name="local/casks-update-''${tap_suffix,,}"
+              tap_dir=''${ brew --repository "$tap_name"; }
+              mkdir -p "$(dirname "$tap_dir")"
+              mkdir "$tap_dir"
               trap 'rm -rf "$tap_dir" "$brew_config"' EXIT
-              rm -rf "$tap_dir"
-              mkdir -p "$tap_dir"
               ln -s "$root/$cask_dir" "$tap_dir/Casks"
-              XDG_CONFIG_HOME=$brew_config brew trust --tap local/casks-update >/dev/null
-              declare -A cask_ver=() cask_sha=() cask_url=()
+              XDG_CONFIG_HOME=$brew_config brew trust --tap "$tap_name" >/dev/null
+              declare -A cask_ver=() cask_sha=()
               cask_refs=()
               for rb in "$cask_dir"/*.rb; do
                 token=''${rb##*/}
@@ -186,22 +211,55 @@ in
                 if [[ -n $ver && -n $sha && -n $url_tpl ]]; then
                   cask_ver[$token]=$ver
                   cask_sha[$token]=$sha
-                  cask_url[$token]=$url_tpl
-                  cask_refs+=("local/casks-update/$token")
+                  cask_refs+=("$tap_name/$token")
                 fi
               done
               if ((''${#cask_refs[@]} > 0)); then
-                if livecheck_json=''${ XDG_CONFIG_HOME=$brew_config brew livecheck --json --cask "''${cask_refs[@]}" 2>/dev/null; }; then
-                  while IFS=$'\t' read -r token latest; do
+                if ! livecheck_json=''${ XDG_CONFIG_HOME=$brew_config brew livecheck --json --cask "''${cask_refs[@]}"; }; then
+                  printf 'update-pins: brew livecheck failed\n' >&2
+                  failed+=(casks)
+                fi
+                if [[ -n $livecheck_json ]]; then
+                  if ! livecheck_rows=''${
+                    jq -r '.[] | [
+                      (.cask | split("/") | last),
+                      (if .status then .status elif .version.outdated == true then "outdated"
+                       elif .version.newer_than_upstream == true then "ahead"
+                       elif .version.outdated == false then "current" else "error" end),
+                      (if .status then (.messages // [] | join("; ")) else (.version.latest // "" | trim) end)
+                    ] | @tsv' <<<"$livecheck_json"
+                  }; then
+                    printf 'update-pins: invalid livecheck JSON\n' >&2
+                    failed+=(casks)
+                    livecheck_rows=""
+                  fi
+                  declare -A seen=()
+                  while IFS=$'\t' read -r token status latest; do
                     [[ -n $token && -v cask_ver[$token] ]] || continue
+                    seen[$token]=1
                     cur=''${cask_ver[$token]}
-                    if [[ -z $latest || $latest == "$cur" ]]; then
-                      printf 'cask %s: up to date (%s)\n' "$token" "$cur"
-                      continue
-                    fi
+                    case $status in
+                      error) printf 'update-pins: cask %s: %s\n' "$token" "''${latest:-livecheck error}" >&2; failed+=("cask:$token"); continue ;;
+                      outdated | ahead | current)
+                        if [[ -z $latest ]]; then
+                          printf 'update-pins: cask %s: no latest version\n' "$token" >&2
+                          failed+=("cask:$token"); continue
+                        fi
+                        if [[ $status == ahead ]]; then
+                          printf 'cask %s: ahead of upstream (%s > %s)\n' "$token" "$cur" "$latest"; continue
+                        elif [[ $status == current ]]; then
+                          printf 'cask %s: up to date (%s)\n' "$token" "$cur"; continue
+                        fi ;;
+                      *) printf 'cask %s: %s (%s)\n' "$token" "$status" "$latest"; continue ;;
+                    esac
                     rb=$cask_dir/$token.rb
-                    placeholder='#{version}'
-                    asset_url=''${cask_url[$token]//"$placeholder"/$latest}
+                    content=$(<"$rb")
+                    content=''${content/version \"$cur\"/version \"$latest\"}
+                    # Homebrew's loader evaluates url interpolations (version.csv.first) that substitution cannot
+                    if ! asset_url=''${ brew ruby -e 'require "cask/cask_loader"; puts Cask::CaskLoader::FromContentLoader.new($stdin.read).load(config: nil).url' <<<"$content"; }; then
+                      printf 'update-pins: cask %s: url of %s does not resolve\n' "$token" "$latest" >&2
+                      failed+=("cask:$token"); continue
+                    fi
                     if ((dry_run)); then
                       printf '[dry-run] cask %s: %s -> %s (%s)\n' "$token" "$cur" "$latest" "$asset_url"
                       continue
@@ -209,17 +267,19 @@ in
                     printf '==> cask %s: %s -> %s\n' "$token" "$cur" "$latest"
                     if new_sha=''${ curl -fsSL --retry 3 --retry-delay 2 "$asset_url" | sha256sum; }; then
                       new_sha=''${new_sha%% *}
-                      content=$(<"$rb")
-                      content=''${content/version \"$cur\"/version \"$latest\"}
                       printf '%s\n' "''${content/sha256 \"''${cask_sha[$token]}\"/sha256 \"$new_sha\"}" >"$rb"
+                      cask_changed=1
                       printf 'updated %s (%s -> %s, sha256 %s)\n' "$rb" "$cur" "$latest" "$new_sha"
                     else
                       printf 'update-pins: failed to download %s\n' "$asset_url" >&2
                       failed+=("cask:$token")
                     fi
-                  done < <(jq -r '.[] | [.cask, ((.version.latest // "") | trim)] | @tsv' <<<"$livecheck_json")
+                  done <<<"$livecheck_rows"
+                  for token in "''${!cask_ver[@]}"; do
+                    [[ -v seen[$token] ]] || { printf 'update-pins: cask %s: missing livecheck result\n' "$token" >&2; failed+=("cask:$token"); }
+                  done
                 else
-                  printf 'update-pins: brew livecheck failed\n' >&2
+                  printf 'update-pins: brew livecheck returned no results\n' >&2
                   failed+=(casks)
                 fi
               fi
@@ -229,6 +289,9 @@ in
             fi
           fi
 
+          if ((run_verify && cask_changed)); then
+            brew style "$cask_dir"/*.rb || failed+=(cask-style)
+          fi
           if ((run_verify && !dry_run && ''${#failed[@]} == 0)); then
             printf '==> verify\n'
             nix fmt -- --ci || failed+=(fmt)

@@ -9,12 +9,12 @@
 
 mkPackageOverride (pkgs.gallery-dl.override { inherit yt-dlp; }) (
   _: _: {
-    version = "1.32.21-unstable-2026-12-03";
+    version = "1.32.22-unstable-2026-12-07";
     src = fetchFromCodeberg {
       owner = "mikf";
       repo = "gallery-dl";
-      rev = "f43519b0efa89c52b89fb8a806f9013a1324bd81";
-      hash = "sha256-emzTsqBCoG0q3aE6FJh3d3P6Gt3E0JMV0J9FE44yQZw=";
+      rev = "fc43580d54dcc0ae178b0968a7e2674c1f985710";
+      hash = "sha256-G64rY4k7939OgtqUPVSAaMOJgEGbQ0z7jeTp5/AWWOk=";
     };
     passthru.nixUpdate = [ "--version=branch" ];
   }

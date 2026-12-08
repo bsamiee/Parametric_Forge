@@ -30,6 +30,9 @@ in
       localPackages = lib.getAttrs localPackageNames pkgs.local |> lib.filterAttrs (_: isAvailable);
     in
     {
+
+      # --- [MODULE_ARGUMENTS]
+
       _module.args = {
         inherit localPackages;
         localDrvs = lib.filterAttrs (_: p: lib.isDerivation p && isAvailable p) pkgs.local;
@@ -38,6 +41,9 @@ in
           meta = { inherit (drv.meta) description; };
         };
       };
+
+      # --- [OUTPUTS]
+
       packages =
         localPackages
         // lib.getAttrs (lib.concatMap (localPkgDeps pkgs.local) (lib.attrNames localPackages)) pkgs.local;

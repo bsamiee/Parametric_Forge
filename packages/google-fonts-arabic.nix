@@ -8,17 +8,17 @@
 
 stdenvNoCC.mkDerivation {
   pname = "google-fonts-arabic";
-  version = "0-unstable-2026-12-04";
+  version = "0.4.9-unstable-2026-12-07";
   src = fetchFromGitHub {
     owner = "google";
     repo = "fonts";
-    rev = "4662aa00aa3cbe69de11428b65ead922c2ab9683";
+    rev = "1179807583d55291a13604e30b6affd988d08bb4";
     sparseCheckout = [
       "ofl/markazitext"
       "ofl/qahiri"
       "ofl/reemkufi"
     ];
-    hash = "sha256-tPZJplgutRUHzRLUqcXuNfm4uHuK7KcLoYYCBey2pXA=";
+    hash = "sha256-cRxkUdhg+lx6p8inY3frLyFCthKO3NnTjLFd6FKLrho=";
   };
   installPhase = ''
     runHook preInstall

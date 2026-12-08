@@ -22,7 +22,7 @@ runCommandLocal "sqlite-extended"
   }
   ''
     makeBinaryWrapper ${lib.getExe sqlite-interactive} "$out/bin/sqlite-extended" \
-      --add-flags "-init ${writeText "sqlite-extended.sql" ''
+      --add-flag "-cmd" --add-flag ".read ${writeText "sqlite-extended.sql" ''
         .load ${sqlean}/lib/sqlean
         .load ${sqlite-vec}/lib/vec0
         .load ${libspatialite}/lib/mod_spatialite

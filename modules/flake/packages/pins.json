@@ -15,11 +15,12 @@
     "awscli2": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-txy4Pnc4KuBnAIQKLuZHVQY31DfgtCpy3bLEdpAA0go=",
-                "url": "https://awscli.amazonaws.com/AWSCLIV2-2.43.3.pkg"
+                "hash": "sha256-xrryP3oO38Drpi1AdKalQf0pGqXuwpbLTgbyazgQl6w=",
+                "url": "https://awscli.amazonaws.com/AWSCLIV2-2.43.4.pkg"
             }
         },
-        "version": "2.43.3"
+        "hashMode": "flat",
+        "version": "2.43.4"
     },
     "bambu": {
         "assets": {
@@ -82,9 +83,9 @@
         "version": "1.15.0"
     },
     "cloudflare-cf": {
-        "hash": "sha512-UE+XKdKo6ka2G/Du+B/ei6RyCBB3Tiy8170My9f8+0/ql52p4G1TOKHDLRYYTDmb4i1fNbYFkPkC6rUikLfxZg==",
-        "url": "https://registry.npmjs.org/cf/-/cf-1.0.0-rc.7.tgz",
-        "version": "1.0.0-rc.7"
+        "hash": "sha512-IyCW2ezB2h0irwhRc8KRBj/c6JSYyjgnTdVisgJwi9P8kzLMyG03u7Paft45+3cloxrjGOJeAfT/YH9N+7rMgQ==",
+        "url": "https://registry.npmjs.org/cf/-/cf-1.0.0-rc.9.tgz",
+        "version": "1.0.0-rc.9"
     },
     "ctx7": {
         "hash": "sha512-KZkYHp5qPnRwmuecnGpsN50nlvPU3zE/phs0DK4bhGSzsaVBYCtMdM+AaG4Kgr56iG+jEJt4/Tvkh7kRG5Y/4w==",
@@ -94,19 +95,20 @@
     "curl-impersonate": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-sSgeC07UwekyeNSfVpMbfEdeH/G/MbF6HYnf1R2prQE=",
-                "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.1/curl-impersonate-v2.4.1.arm64-macos.tar.gz"
+                "hash": "sha256-W2fG8o0N3W1Hxrbwc5FCRu1BQwhXpDALOhv/N/t7j34=",
+                "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.2/curl-impersonate-v2.4.2.arm64-macos.tar.gz"
             },
             "aarch64-linux": {
-                "hash": "sha256-vifQXii0dEmFRxcp7VeqMwA/4rsiLBqo0nSH2Y/O6rw=",
-                "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.1/curl-impersonate-v2.4.1.aarch64-linux-musl.tar.gz"
+                "hash": "sha256-IFUjrAN7Qq5wHBs4W6sR2Hrfk71zNJBYYpukpNoT5sk=",
+                "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.2/curl-impersonate-v2.4.2.aarch64-linux-musl.tar.gz"
             },
             "x86_64-linux": {
-                "hash": "sha256-hJAHON22EKEZ4MjspgCT800qKD9ykL7rRt0CIwIhgZs=",
-                "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.1/curl-impersonate-v2.4.1.x86_64-linux-musl.tar.gz"
+                "hash": "sha256-6MO9KTRRwuy4CB8OBOgXNfaXEg+5zfOtiINpm4CRN30=",
+                "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.2/curl-impersonate-v2.4.2.x86_64-linux-musl.tar.gz"
             }
         },
-        "version": "2.4.1"
+        "hashMode": "nar",
+        "version": "2.4.2"
     },
     "defuddle": {
         "hash": "sha512-BMrCxWUmHge6o8ZBKRDTFxXNSfGDiWiV2rzJLh9vVMJnDExzCvLzaSrSH1mwa/sZZtCBa3Z+jccCXNblj3qnCg==",
@@ -129,19 +131,20 @@
     "doctl": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-0a2tIMsfPy5f6Q37NF+2Vgwu/GNCU+J/5ESucLxbfhQ=",
-                "url": "https://github.com/digitalocean/doctl/releases/download/v2.14.1/doctl-2.14.1-darwin-arm64.tar.gz"
+                "hash": "sha256-j0aLWPGUlUHJ+TVj6pDvKdEmAguBeD1QiQa/QXb0AXM=",
+                "url": "https://github.com/digitalocean/doctl/releases/download/v2.15.0/doctl-2.15.0-darwin-arm64.tar.gz"
             },
             "aarch64-linux": {
-                "hash": "sha256-ajTKUJ7ABtDWmyQa+tmmnqjDuKvUIEi7v4o3RuTqbS4=",
-                "url": "https://github.com/digitalocean/doctl/releases/download/v2.14.1/doctl-2.14.1-linux-arm64.tar.gz"
+                "hash": "sha256-O6Rg1WQfhhp+LbSFmEV+04/CKilJtQZ4TcVhhbS3oRE=",
+                "url": "https://github.com/digitalocean/doctl/releases/download/v2.15.0/doctl-2.15.0-linux-arm64.tar.gz"
             },
             "x86_64-linux": {
-                "hash": "sha256-GL4ZnGrnsrlT6zEWrCX63ZFTzLdSXcBjCMrYAHPebOQ=",
-                "url": "https://github.com/digitalocean/doctl/releases/download/v2.14.1/doctl-2.14.1-linux-amd64.tar.gz"
+                "hash": "sha256-ju1uTaovP+jpYm5TEIOvXD2m4jMGxkTcHd1jiAwpHfs=",
+                "url": "https://github.com/digitalocean/doctl/releases/download/v2.15.0/doctl-2.15.0-linux-amd64.tar.gz"
             }
         },
-        "version": "2.14.1"
+        "hashMode": "flat",
+        "version": "2.15.0"
     },
     "duckdb": {
         "assets": {
@@ -159,6 +162,62 @@
             }
         },
         "extensions": {
+            "avro": {
+                "aarch64-darwin": {
+                    "hash": "sha256-+ArA6HWNtXj1e8VmoZh00IaB623IlL75Jiwi7lz5sGw=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/avro.duckdb_extension.gz"
+                },
+                "aarch64-linux": {
+                    "hash": "sha256-rQNlh8+Khb1VVQducXzMxwqxOPoM/sByWeZ23jI1TDQ=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/avro.duckdb_extension.gz"
+                },
+                "x86_64-linux": {
+                    "hash": "sha256-HqLq3MFjyOZJm2NibJTgM/CMkX3FY7c0tspgn6WFi0E=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/avro.duckdb_extension.gz"
+                }
+            },
+            "aws": {
+                "aarch64-darwin": {
+                    "hash": "sha256-p92hHT6Un4PgQ7ZsJACEbjp1E1Wqi3GJAlbUt0GqHyw=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/aws.duckdb_extension.gz"
+                },
+                "aarch64-linux": {
+                    "hash": "sha256-5ripD2hs70dUo976F/QCO8wz2Qhz8IpaPIOoaIBd2UU=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/aws.duckdb_extension.gz"
+                },
+                "x86_64-linux": {
+                    "hash": "sha256-zPXw8e49OeZrUAh3HJQ1DmxPMe4mJ9SO4+olv6IupOQ=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/aws.duckdb_extension.gz"
+                }
+            },
+            "delta": {
+                "aarch64-darwin": {
+                    "hash": "sha256-w3mM9KLCOBR8JRhuzHCQNSvy5PNB1OY2PcGdda4pEDc=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/delta.duckdb_extension.gz"
+                },
+                "aarch64-linux": {
+                    "hash": "sha256-mmZ5AZAt73DzCYjqNlzDhz7mUmvSD3KC/bfNT+vxxB4=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/delta.duckdb_extension.gz"
+                },
+                "x86_64-linux": {
+                    "hash": "sha256-y0s6H0Oiqdn7V8/fxYf73AiVoQQa0lVTPrVtwEei4sU=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/delta.duckdb_extension.gz"
+                }
+            },
+            "ducklake": {
+                "aarch64-darwin": {
+                    "hash": "sha256-DcYrnXtshK4fLmnVvwBaBXnOevhZ0M47varADtixG3c=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/ducklake.duckdb_extension.gz"
+                },
+                "aarch64-linux": {
+                    "hash": "sha256-7jlMRJ3mb3KrW0Ez3aOQ8+bWVRGkrP9tXKH495exQ6I=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/ducklake.duckdb_extension.gz"
+                },
+                "x86_64-linux": {
+                    "hash": "sha256-PI1LFUUn79LM8H4vApQAPPz9cIdUO6Zn+q/ZrkHD9wQ=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/ducklake.duckdb_extension.gz"
+                }
+            },
             "excel": {
                 "aarch64-darwin": {
                     "hash": "sha256-Bjyu5ltOQ0foTesfcByzM0k1YQ7twso+UxoGu6GC5fQ=",
@@ -201,6 +260,34 @@
                     "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/httpfs.duckdb_extension.gz"
                 }
             },
+            "iceberg": {
+                "aarch64-darwin": {
+                    "hash": "sha256-U/4NYsdDU7+GD5zKuMVLwqwIWa2rSLI6d378a/UKjmk=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/iceberg.duckdb_extension.gz"
+                },
+                "aarch64-linux": {
+                    "hash": "sha256-E8J8d6vGLUekSFb65qn4gYc7wsheAyxKbbXvpuYD5OY=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/iceberg.duckdb_extension.gz"
+                },
+                "x86_64-linux": {
+                    "hash": "sha256-pWF0fh8ZSo8eRtDqBX92XODxDTo7uzPnWT2Z/MZF8U0=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/iceberg.duckdb_extension.gz"
+                }
+            },
+            "quack": {
+                "aarch64-darwin": {
+                    "hash": "sha256-+9Am0Vli3P6GIPvEeLC+xc/XQeolqZUusKMx6XvRbsw=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/quack.duckdb_extension.gz"
+                },
+                "aarch64-linux": {
+                    "hash": "sha256-DlsCOFUoMARtu4qKLctX0svyLAXSFAC3r/yy+qJmI4w=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/quack.duckdb_extension.gz"
+                },
+                "x86_64-linux": {
+                    "hash": "sha256-8hOtx8GoEFmWBPOfHZpL28cPNm3RWYgwku9y0iP6ubU=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/quack.duckdb_extension.gz"
+                }
+            },
             "spatial": {
                 "aarch64-darwin": {
                     "hash": "sha256-ZJMCXykU5MTb8S3Yu15IiAijlSbxQoC1pbdretlhgPc=",
@@ -228,8 +315,37 @@
                     "hash": "sha256-IPQT4WxjD8IMMxeHe6vNQ6/68MgNaAj5aRnync2SSjw=",
                     "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/sqlite_scanner.duckdb_extension.gz"
                 }
+            },
+            "ui": {
+                "aarch64-darwin": {
+                    "hash": "sha256-9MXv8XmOcVqWwFYEA5mTLjG76DBDFGVkqRMOufEL4c4=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/ui.duckdb_extension.gz"
+                },
+                "aarch64-linux": {
+                    "hash": "sha256-gHs5ZGTwSZh5DxoRB8m8sLmLLCWnRSIQRsWQks7hggM=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/ui.duckdb_extension.gz"
+                },
+                "x86_64-linux": {
+                    "hash": "sha256-yixc8SepbUQvqgFPJ2CDjAVlrTvU/w33lBvAvS4RYAw=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/ui.duckdb_extension.gz"
+                }
+            },
+            "vss": {
+                "aarch64-darwin": {
+                    "hash": "sha256-xILuoY5OxeO3zJwjvbvOvxFpQ5dFqY4cbH4a3zowZFA=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/vss.duckdb_extension.gz"
+                },
+                "aarch64-linux": {
+                    "hash": "sha256-3jpvp0xK7HncSC78Skv2Sz+kC2F/ya9SwvWNZQv9Nzs=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/vss.duckdb_extension.gz"
+                },
+                "x86_64-linux": {
+                    "hash": "sha256-Ju81p9UvS+H0xP296E+JCw2oluUxioceFOVGIlxHjDY=",
+                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/vss.duckdb_extension.gz"
+                }
             }
         },
+        "hashMode": "flat",
         "version": "2.0.1"
     },
     "electron-asar": {
@@ -285,19 +401,20 @@
     "gam": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-d5G9Le0nbm0uOKKnDgk8aarRBP6P+FrzizTFtvEG9nI=",
-                "url": "https://github.com/GAM-team/GAM/releases/download/v7.54.00/gam-7.54.00-macos27.0-arm64.tar.xz"
+                "hash": "sha256-vUzCLX0AHXGIlcGPo9xAvysgoQ0a2/UADl9PBtxPHz0=",
+                "url": "https://github.com/GAM-team/GAM/releases/download/v7.55.00/gam-7.55.00-macos27.0-arm64.tar.xz"
             },
             "aarch64-linux": {
-                "hash": "sha256-2iOwAZqux4J/3yaJ9KpJrs6FZ57ou373OLeFEbPPCCc=",
-                "url": "https://github.com/GAM-team/GAM/releases/download/v7.54.00/gam-7.54.00-linux-arm64-glibc2.43.tar.xz"
+                "hash": "sha256-b10dZHm7d5DpGIVRpwJxXev0uPL2dPHapfSCoBChQqw=",
+                "url": "https://github.com/GAM-team/GAM/releases/download/v7.55.00/gam-7.55.00-linux-arm64-glibc2.43.tar.xz"
             },
             "x86_64-linux": {
-                "hash": "sha256-slt6D2rFqXQIM3XZAedCUDqdw/SexdYODXfJEn3c8p8=",
-                "url": "https://github.com/GAM-team/GAM/releases/download/v7.54.00/gam-7.54.00-linux-x86_64-glibc2.43.tar.xz"
+                "hash": "sha256-hS9ffw0HPYF4HI3aQVNYB6juPsev/ikmYliWmtvtd6E=",
+                "url": "https://github.com/GAM-team/GAM/releases/download/v7.55.00/gam-7.55.00-linux-x86_64-glibc2.43.tar.xz"
             }
         },
-        "version": "7.54.00"
+        "hashMode": "nar",
+        "version": "7.55.00"
     },
     "gemini-api": {
         "assets": {
@@ -359,9 +476,9 @@
         "version": "8.2.0"
     },
     "hyperframes": {
-        "hash": "sha512-OtGnd60HNiF3zAY6vUvmmp6RXA97JzSnbtwcR3tRIVDpFr9/N1+2l6eRx2AK1P5USauemA0BUGKm8UAvXGgNPw==",
-        "url": "https://registry.npmjs.org/hyperframes/-/hyperframes-0.10.18.tgz",
-        "version": "0.10.18"
+        "hash": "sha512-5DYKS9bSQ+5FvAs1AJ33LDPX8I4Fs4vvpKRkgJ1MQ0g7BWraULjY+Cd1fb6dky/No5mFvA67V+6IWoS4gSIrOg==",
+        "url": "https://registry.npmjs.org/hyperframes/-/hyperframes-0.10.22.tgz",
+        "version": "0.10.22"
     },
     "hyperglot": {
         "version": "0.8.2"
@@ -404,7 +521,7 @@
         "version": "0.12.2"
     },
     "mcp-for-blender": {
-        "version": "2.5.0"
+        "version": "2.5.2"
     },
     "mcp-inspector": {
         "hash": "sha512-LUjXAQ+lzHUEYakbs8gYwKHbo8DiEO/gkT0yZxtC1LVDPX/3KgprBQpPvyneyZVflYDhAy+dX6/1A/UX3xDB/w==",
@@ -427,19 +544,20 @@
     "mise": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-0r0s6TppQZ1OfvYiFUnl2nzejMsaPXfc73UiUKkoO2Q=",
-                "url": "https://github.com/jdx/mise/releases/download/v2026.12.4/mise-v2026.12.4-macos-arm64.tar.gz"
+                "hash": "sha256-nO9E/p6llBpjdOGJzs/IBcABfd+HH+oTi7Dm9ljjl4o=",
+                "url": "https://github.com/jdx/mise/releases/download/v2026.12.5/mise-v2026.12.5-macos-arm64.tar.gz"
             },
             "aarch64-linux": {
-                "hash": "sha256-gVRwbYMMEzpxN1+vpptZ/2iGBNMhBq1KoaGILwLOmaE=",
-                "url": "https://github.com/jdx/mise/releases/download/v2026.12.4/mise-v2026.12.4-linux-arm64-musl.tar.gz"
+                "hash": "sha256-JXQg3kN02f9lEPeZRRflyJpJ2bcFNedYkOOk/u9Wgcg=",
+                "url": "https://github.com/jdx/mise/releases/download/v2026.12.5/mise-v2026.12.5-linux-arm64-musl.tar.gz"
             },
             "x86_64-linux": {
-                "hash": "sha256-1BNNJ9N8PY3/ajZqTdsOq+DhUoxEJt2BWOIxU6/4hGc=",
-                "url": "https://github.com/jdx/mise/releases/download/v2026.12.4/mise-v2026.12.4-linux-x64-musl.tar.gz"
+                "hash": "sha256-GhQTuAnMdWGEBT+OWJs9kqy8rgTkR5Rvwhe2TV1G6h8=",
+                "url": "https://github.com/jdx/mise/releases/download/v2026.12.5/mise-v2026.12.5-linux-x64-musl.tar.gz"
             }
         },
-        "version": "2026.12.4"
+        "hashMode": "flat",
+        "version": "2026.12.5"
     },
     "mq": {
         "assets": {
@@ -515,24 +633,25 @@
     "oxfmt": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-S8df09qWN9SmOsaS+Rz1ttgBV6g13/FMOj8B4qm4rXw=",
-                "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.81.0/oxfmt-aarch64-apple-darwin.tar.gz"
+                "hash": "sha256-zy4zKmtTuYHKSOVoyfOJHcYH1t7B5gyxt6VAT2i4mGY=",
+                "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-aarch64-apple-darwin.tar.gz"
             },
             "aarch64-linux": {
-                "hash": "sha256-tIZrYJ08FOC1ONF2F4/2uiYexvCWsSANBGQBgaFNGc4=",
-                "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.81.0/oxfmt-aarch64-unknown-linux-musl.tar.gz"
+                "hash": "sha256-8PlcDJPkmO2mRVrHOpYma2211U0F8uHkAQc2+LdTeyQ=",
+                "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-aarch64-unknown-linux-musl.tar.gz"
             },
             "x86_64-linux": {
-                "hash": "sha256-gkYGKrSy/kjGppwKraOZjRFGUI4amejFYb1CGndeauU=",
-                "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.81.0/oxfmt-x86_64-unknown-linux-musl.tar.gz"
+                "hash": "sha256-ePIMUutrpYD+hWx674qPR3iXETejFcYzjpsnHkN9lXk=",
+                "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-x86_64-unknown-linux-musl.tar.gz"
             }
         },
-        "version": "0.81.0"
+        "hashMode": "flat",
+        "version": "0.82.0"
     },
     "oxfmt-npm": {
-        "hash": "sha512-EIuSGUDB9hoHgppuQzTKI3DI1UJzPFTUrf3GGPqSef1tbdY1UNHsy240cOsPDxHFdvW6PJLr3WHS2RG1qvnd8Q==",
-        "url": "https://registry.npmjs.org/oxfmt/-/oxfmt-0.81.0.tgz",
-        "version": "0.81.0"
+        "hash": "sha512-eiQrzNIwQd5Ew2UT6MX1a5vIYYocIlXv2w0eNooVMWaD0+DoeR7l4SflissRIMx8mNjHBlPi+xDBf6nAKJxYQw==",
+        "url": "https://registry.npmjs.org/oxfmt/-/oxfmt-0.82.0.tgz",
+        "version": "0.82.0"
     },
     "pandoc": {
         "assets": {
@@ -561,9 +680,28 @@
         "version": "0.1.4"
     },
     "pnp-powershell": {
-        "hash": "sha256-xuBY19r5S5zxXBhPrK/v773zfHrbER/MGdJ1zPHSLNA=",
-        "url": "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.22-nightly",
-        "version": "3.5.22-nightly"
+        "hash": "sha256-aByHbMUbDOIZPDTbvWU9+qxr3pt8A2FlzfGg4O4TSCg=",
+        "hashMode": "flat",
+        "url": "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.23-nightly",
+        "version": "3.5.23-nightly"
+    },
+    "pnpm": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-grL+B58DZMe9j6OqZQcX7Suu8YYWnudCNmLeUz/P+h4=",
+                "url": "https://github.com/pnpm/pnpm/releases/download/v12.28.0/pnpm-darwin-arm64.tar.gz"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-fKzVWVlIkeWVM3vC0DW5r10PwNt2KRITSfJRMa21qmU=",
+                "url": "https://github.com/pnpm/pnpm/releases/download/v12.28.0/pnpm-linux-arm64.tar.gz"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-3csPIV1DL5WhNjTvZaNbsbhsKHPGjW+CwaRDbPZQmXs=",
+                "url": "https://github.com/pnpm/pnpm/releases/download/v12.28.0/pnpm-linux-x64.tar.gz"
+            }
+        },
+        "hashMode": "nar",
+        "version": "12.28.0"
     },
     "powershell": {
         "assets": {
@@ -597,37 +735,40 @@
     "rclone": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-3X7RlbDWP9R8g49jsnjM5ngiqCEpaXXvOPgdEfu3SSM=",
-                "url": "https://beta.rclone.org/v1.77.0-beta.10869.2884f218a/rclone-v1.77.0-beta.10869.2884f218a-osx-arm64.zip"
+                "hash": "sha256-5DGARgb1cWDmiEN/7HwMOM0iYzZI4pj4hSG50A3AyfU=",
+                "url": "https://beta.rclone.org/v1.77.0-beta.10870.9e3390b7c/rclone-v1.77.0-beta.10870.9e3390b7c-osx-arm64.zip"
             },
             "aarch64-linux": {
-                "hash": "sha256-kFEgvRmFWYMGiefHPg0bzELE+1L5XqvugNGVZyZCx9M=",
-                "url": "https://beta.rclone.org/v1.77.0-beta.10869.2884f218a/rclone-v1.77.0-beta.10869.2884f218a-linux-arm64.zip"
+                "hash": "sha256-S0E13IN5zHT3c4l5vBD2ef8cT3uy+nMz833OYXg5uEY=",
+                "url": "https://beta.rclone.org/v1.77.0-beta.10870.9e3390b7c/rclone-v1.77.0-beta.10870.9e3390b7c-linux-arm64.zip"
             },
             "x86_64-linux": {
-                "hash": "sha256-NoJb02SMJficZHtmGdQj13H2eDiH3Pa79mFyxz2Perw=",
-                "url": "https://beta.rclone.org/v1.77.0-beta.10869.2884f218a/rclone-v1.77.0-beta.10869.2884f218a-linux-amd64.zip"
+                "hash": "sha256-LY6F6vDmzUswXZdgFoLt1mURNTthkBjUmiSteADWkQw=",
+                "url": "https://beta.rclone.org/v1.77.0-beta.10870.9e3390b7c/rclone-v1.77.0-beta.10870.9e3390b7c-linux-amd64.zip"
             }
         },
-        "version": "1.77.0-beta.10869.2884f218a"
+        "hashMode": "nar",
+        "version": "1.77.0-beta.10870.9e3390b7c"
     },
     "rive-cli": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-GOJFvhgVdRbphiZL/+blRDKL2w6iQFvLHanVHGhamjo=",
-                "url": "https://releases.rive.app/cli/v1.12.0/rive-macos-arm64.tar.gz"
+                "hash": "sha256-Qg5XJRFzPTgGKgx7wloRXWpqckRJ9oYauC6hHE7cFEo=",
+                "url": "https://releases.rive.app/cli/v1.13.0/rive-macos-arm64.tar.gz"
             },
             "x86_64-linux": {
-                "hash": "sha256-jdtcNUa6yClvcmvr0otyPItut6zicASJ2exZzPWVDk4=",
-                "url": "https://releases.rive.app/cli/v1.12.0/rive-linux-x64.tar.gz"
+                "hash": "sha256-4WU8hzPEwY27dbu3QvwN0mFl8uwczkVByBZdMg1EZFo=",
+                "url": "https://releases.rive.app/cli/v1.13.0/rive-linux-x64.tar.gz"
             }
         },
-        "version": "1.12.0"
+        "hashMode": "flat",
+        "version": "1.13.0"
     },
     "roslyn-codelens-mcp": {
-        "hash": "sha256-U4UxFacj/fJzBl2GonKcrEc3vMVkufxDEvPBrICw5Sc=",
-        "url": "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.22.11/roslyncodelens.mcp.2.22.11.nupkg",
-        "version": "2.22.11"
+        "hash": "sha256-/5v7kGrIJrUpTiw42UKXK2W9w8/ThCA/qIFwCIyW0QI=",
+        "hashMode": "flat",
+        "url": "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.22.12/roslyncodelens.mcp.2.22.12.nupkg",
+        "version": "2.22.12"
     },
     "single-file-cli": {
         "assets": {

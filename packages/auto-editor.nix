@@ -1,9 +1,21 @@
 {
+  fetchFromGitHub,
   ffmpeg-full,
+  mkPackageOverride,
   pkgs,
   yt-dlp,
 }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-pkgs.auto-editor.override { inherit ffmpeg-full yt-dlp; }
+mkPackageOverride (pkgs.auto-editor.override { inherit ffmpeg-full yt-dlp; }) (
+  finalAttrs: _: {
+    version = "31.12.0";
+    src = fetchFromGitHub {
+      owner = "WyattBlue";
+      repo = "auto-editor";
+      tag = finalAttrs.version;
+      hash = "sha256-Su1b6Jb1AWQtE3Rb6neeUdL2Eq7K6kyqxINtqZIp7Rg=";
+    };
+  }
+)
