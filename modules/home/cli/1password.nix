@@ -181,7 +181,7 @@ in
                   if job=''${ /bin/launchctl print "gui/$UID/$label" 2>/dev/null; } && [[ $job =~ $'\n'[[:space:]]*pid\ =\ ([0-9]+) ]]; then
                     /usr/bin/caffeinate -w "''${BASH_REMATCH[1]}"
                   fi
-                  /bin/launchctl kickstart "gui/$UID/$label" || true
+                  /bin/launchctl kickstart "gui/$UID/$label"
                 }
               ''
             else
@@ -201,10 +201,6 @@ in
           trap 'rm -f -- "''${tmp_files[@]}"' EXIT
           mk_tmp() { REPLY=''${ mktemp "$1.XXXXXX"; } && tmp_files+=("$REPLY"); }
           commit_if_changed() { cmp -s "$1" "$2" || mv -fT -- "$1" "$2"; }
-          write_if_changed() {
-            local tmp
-            tmp=''${| mk_tmp "$1"; } && printf '%s\n' "$2" >"$tmp" && commit_if_changed "$tmp" "$1"
-          }
 
           if ((reauth)); then
             reauth_account || exit 1
@@ -290,7 +286,9 @@ in
           done
           ((restore_status == 0)) || exit "$restore_status"
           if ((!files_only)); then
-            write_if_changed ${lib.escapeShellArg opManifest} ${lib.escapeShellArg manifestHash}
+            manifest_tmp=''${| mk_tmp ${lib.escapeShellArg opManifest}; }
+            printf '%s\n' ${lib.escapeShellArg manifestHash} >"$manifest_tmp"
+            mv -fT -- "$manifest_tmp" ${lib.escapeShellArg opManifest}
           fi
         '';
       };

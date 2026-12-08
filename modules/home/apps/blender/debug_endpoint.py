@@ -24,8 +24,7 @@ ARMED = previous if isinstance(previous := globals().get("ARMED"), threading.Eve
 
 
 def listen(port: int, /) -> None:
-    """Opens the endpoint on a loopback port under pydevd's compiled tracer and records the bound port."""
-    os.environ.setdefault("PYDEVD_USE_CYTHON", "YES")
+    """Opens the endpoint on a loopback port and records the bound port."""
     debugpy.configure(subProcess=False)
     RECORD.with_suffix(".port").write_text(str(debugpy.listen(port)[1]), encoding="utf-8")
 
@@ -39,7 +38,7 @@ def watch(reader: int, /) -> None:
 def release() -> None:
     """Removes the files of a process that exits normally."""
     for path in RECORD.parent.glob(f"{RECORD.name}.*"):
-        path.unlink()
+        path.unlink(missing_ok=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -56,6 +55,7 @@ def register() -> None:
     port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")
     atexit.register(release)
     faulthandler.enable(stacks)
+    # Blender runs here on Darwin alone, yet ty checks every platform and narrows these POSIX members only through hasattr
     if hasattr(faulthandler, "register") and hasattr(signal, "SIGUSR1") and hasattr(signal, "SIGUSR2"):
         faulthandler.register(signal.SIGUSR1, stacks)
         if port:

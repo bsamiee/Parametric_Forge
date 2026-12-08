@@ -37,6 +37,14 @@
                   "bridge.*"
                   "ap1"
                 ];
+                styles.memory.gpu_colors = map (c: c.hex) [
+                  palette.blue
+                  palette.purple
+                  palette.cyan
+                  palette.magenta
+                  palette.yellow
+                  palette.pink
+                ];
               }
             else
               {
@@ -47,6 +55,10 @@
                   };
                   mount_filter.list = [ "^/(boot|dev|proc|run|sys|tmp)(/|$)" ];
                 };
+                memory_graph = {
+                  cache_memory = true;
+                  zram = true;
+                };
                 network_graph.interface_filter.list = [
                   "lo"
                   "docker.*"
@@ -54,6 +66,10 @@
                   "veth.*"
                   "virbr.*"
                 ];
+                styles.memory = {
+                  cache_color = roles.state.info.hex;
+                  zram_color = palette.yellow.hex;
+                };
               };
         in
         {
@@ -121,6 +137,7 @@
                 current_usage = true;
                 default_grouped = true;
                 default_memory_value = true;
+                sort_mode = "Natural";
                 columns = [
                   "PID"
                   "Name"
@@ -147,7 +164,10 @@
                   "W/s"
                 ];
                 mount_filter.regex = true;
+                sort_mode = "Natural";
+                use_binary_prefix = true;
               };
+              temperature.sort_mode = "Natural";
               network_graph = {
                 use_binary_prefix = true;
                 interface_filter = {

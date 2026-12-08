@@ -89,6 +89,43 @@ in
             fi
           '';
 
+        # --- [APP_JSON]
+
+        # Apps holding their JSON settings in memory rewrite the file whole, so the patch merges at path while exe is closed
+        mergeAppJson =
+          {
+            file,
+            exe,
+            patch,
+            path ? [ ],
+            indent ? "--indent 2",
+          }:
+          lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+            (
+              file=${lib.escapeShellArg file}
+              [[ -f $file && -s $file && -w $file && ! -L $file ]] || exit 0
+              /usr/bin/pgrep -qx ${lib.escapeShellArg exe} && exit 0
+              current=$(<"$file")
+              merged=$(${lib.getExe pkgs.jq} ${indent} -es \
+                --argjson path ${lib.escapeShellArg (builtins.toJSON path)} \
+                --argjson patch ${lib.escapeShellArg (builtins.toJSON patch)} '
+                  select(length == 1) | .[0] | select(type == "object" and (getpath($path) | type == "object"))
+                  | getpath($path) as $old | select($old + $patch != $old) | setpath($path; $old + $patch)
+                ' <<<"$current") || exit 0
+              if [[ -v DRY_RUN ]]; then
+                echo "update $file"
+                exit 0
+              fi
+              tmp=$(mktemp "$file.XXXXXX")
+              trap 'rm -f "$tmp"' EXIT
+              cp -p "$file" "$tmp"
+              printf '%s\n' "$merged" >"$tmp"
+              if [[ $(<"$file") == "$current" ]] && ! /usr/bin/pgrep -qx ${lib.escapeShellArg exe}; then
+                mv -f "$tmp" "$file"
+              fi
+            )
+          '';
+
         # --- [DEBUGPY]
 
         # pydevd's compiled tracer cannot load from a zip, so embedded interpreters import an unpacked wheel

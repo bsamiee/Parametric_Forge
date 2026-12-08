@@ -9,7 +9,6 @@
     }:
     let
       inherit (config.local) applications theme typography;
-      inherit (config.targets.darwin) defaults currentHostDefaults;
       home = config.home.homeDirectory;
       quicklookMono = typography.roles.mono;
 
@@ -19,6 +18,30 @@
         SUEnableAutomaticChecks = true;
         SUAutomaticallyUpdate = true;
       };
+
+      # --- [PREFERENCE_READERS] ---------------------------------------------------------
+
+      # The `defaults` reads covering the preferences each process loads at launch
+      preferenceReaders = {
+        Dock = [
+          "export com.apple.dock -"
+          "read -g AppleSpacesSwitchOnActivate"
+        ];
+        WindowManager = [ "export com.apple.WindowManager -" ];
+        Finder = [
+          "export com.apple.finder -"
+          "read -g AppleShowAllExtensions"
+          "read -g NSTableViewDefaultSizeMode"
+        ];
+        SystemUIServer = [ "export com.apple.screencapture -" ];
+        ControlCenter = [
+          "-currentHost export com.apple.controlcenter -"
+          "export com.apple.menuextra.clock -"
+        ];
+        sharingd = [ "export com.apple.sharingd -" ];
+      };
+      readPreferences =
+        reads: "\${ ${lib.concatMapStrings (args: "/usr/bin/defaults ${args} 2>/dev/null || :; ") reads}}";
     in
     {
       targets.darwin.defaults = lib.mkMerge [
@@ -27,7 +50,7 @@
           # --- [SCREENSHOTS] ------------------------------------------------------------
 
           "com.apple.screencapture" = {
-            location = "${home}/Downloads";
+            location = config.xdg.userDirs.download;
             disable-shadow = true;
             show-thumbnail = false;
           };
@@ -245,27 +268,22 @@
 
       # --- [DEFAULTS_READERS] -----------------------------------------------------------
 
-      home.activation.restartDefaultsReaders = lib.hm.dag.entryAfter [ "setDarwinDefaults" ] (
+      # A process restarts when this activation changed a preference it reads, from a new declaration or a drifted value
+      home.activation.snapshotDefaultsReaders = lib.hm.dag.entryBefore [ "setDarwinDefaults" ] ''
+        declare -A _defaults_readers=()
+        ${lib.concatMapAttrsStringSep "\n" (
+          process: reads: "_defaults_readers[${process}]=${readPreferences reads}"
+        ) preferenceReaders}
+      '';
+      home.activation.restartDefaultsReaders = lib.hm.dag.entryAfter [ "setDarwinDefaults" ] ''
+        # shellcheck disable=SC2154 # snapshotDefaultsReaders fills _defaults_readers in an earlier entry
         {
-          Dock = defaults."com.apple.dock";
-          Finder = [
-            defaults."com.apple.finder"
-            defaults.NSGlobalDomain.AppleShowAllExtensions
-            defaults.NSGlobalDomain.NSTableViewDefaultSizeMode
-          ];
-          SystemUIServer = defaults."com.apple.screencapture";
-          ControlCenter = [
-            currentHostDefaults."com.apple.controlcenter"
-            defaults."com.apple.menuextra.clock"
-          ];
-          sharingd = defaults."com.apple.sharingd";
+        ${lib.concatMapAttrsStringSep "\n" (
+          process: reads:
+          ''[[ ${readPreferences reads} == "''${_defaults_readers[${process}]}" ]] || run /usr/bin/killall -q ${process} || :''
+        ) preferenceReaders}
         }
-        |> lib.concatMapAttrsStringSep "\n" (
-          process: settings:
-          # This activate script embeds each domain's settings hash, so the previous generation's script lacks it only after the domain changed
-          ''grep -qsF ${builtins.hashString "sha256" (builtins.toJSON settings)} "''${oldGenPath-}/activate" || run /usr/bin/killall -q ${process} || :''
-        )
-      );
+      '';
 
       # --- [SCREEN_CAPTURE_APPROVALS] ---------------------------------------------------
 

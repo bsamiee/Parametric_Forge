@@ -9,10 +9,16 @@
     in
     {
 
-      # --- [EXIFTOOL] -------------------------------------------------------------------
+      # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [ pkgs.exiftool ];
+
+      # --- [EXIFTOOL] -------------------------------------------------------------------
+
       home.sessionVariables.EXIFTOOL_HOME = configDir;
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
       home.file."${configDir}/.ExifTool_config".text = ''
         %Image::ExifTool::UserDefined::Shortcuts = (
             Provenance => [qw(XMP-dc:Creator XMP-dc:Source XMP-dc:Rights XMP-xmpRights:WebStatement XMP-xmpRights:UsageTerms

@@ -24,17 +24,22 @@
     in
     {
 
-      # --- [WHISPER] --------------------------------------------------------------------
+      # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
         (wrapPackage {
           package = pkgFor "whisper-cpp";
           args = [
             "--add-flags"
-            (lib.concatMapAttrsStringSep " " (flag: model: "-${flag} ${model}") models + " --language auto")
+            (
+              lib.concatMapAttrsStringSep " " (flag: model: "-${flag} ${model}") models + " --language auto --vad"
+            )
           ];
         })
       ];
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
       xdg.dataFile = lib.concatMapAttrs (_: model: { "whisper/${model.name}".source = model; }) models;
     };
 }

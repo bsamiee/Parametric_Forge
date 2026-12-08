@@ -21,7 +21,6 @@
       line = if beta then "(Beta)" else year;
       datedLine = if beta then "${year} (Beta)" else year;
       betaSuffix = lib.optionalString beta "Beta";
-      acrobatId = "com.adobe.Acrobat.Pro";
     in
     {
 
@@ -46,7 +45,7 @@
           path = "/Applications/Adobe Photoshop ${line}/Adobe Photoshop ${line}.app";
         };
         acrobat = {
-          id = acrobatId;
+          id = "com.adobe.Acrobat.Pro";
           path = "/Applications/Adobe Acrobat DC/Adobe Acrobat.app";
         };
         distiller.id = "com.adobe.distiller";
@@ -185,7 +184,7 @@
             (
               acrobat=''${ mktemp; }
               trap 'rm -f "$acrobat"' EXIT
-              /usr/bin/defaults export ${acrobatId} "$acrobat"
+              /usr/bin/defaults export ${apps.acrobat.id} "$acrobat"
               changed=0
               if /usr/bin/plutil -type DC "$acrobat" &>/dev/null; then
                 for key in EnableDebugger ConsoleInput EnableMenuItems; do
@@ -195,7 +194,7 @@
                   changed=1
                 done
               fi
-              (( !changed )) || run /usr/bin/defaults import ${acrobatId} "$acrobat"
+              (( !changed )) || run /usr/bin/defaults import ${apps.acrobat.id} "$acrobat"
             )
           '';
         in
@@ -212,7 +211,7 @@
               ++ map dvaDebugGlob (lib.attrNames dvaDebugRows);
               body = developerPrefs;
             }}
-            acrobat_plist=${lib.escapeShellArg "${preferences}/${acrobatId}.plist"}
+            acrobat_plist=${lib.escapeShellArg "${preferences}/${apps.acrobat.id}.plist"}
             if [[ -f $acrobat_plist ]]; then
               ${withStamp {
                 name = "acrobat-jsprefs";

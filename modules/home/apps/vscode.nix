@@ -70,19 +70,19 @@ in
           "ms-vscode.hexeditor"
           "oxc.oxc-vscode"
           "pkief.material-icon-theme"
-          "redhat.java"
-          "redhat.vscode-yaml"
           "ricardofrantz.pdf-preview-next"
-          "rust-lang.rust-analyzer"
           "stylelint.vscode-stylelint"
           "sumneko.lua"
           "tombi-toml.tombi"
+          "typescriptteam.native-preview"
           "xyqjay.vscode-xcconfig"
         ];
         preRelease = [
           "ms-dotnettools.csharp"
           "ms-vscode.cmake-tools"
-          "typescriptteam.native-preview"
+          "redhat.java"
+          "redhat.vscode-yaml"
+          "rust-lang.rust-analyzer"
         ];
       };
 
@@ -156,10 +156,17 @@ in
             # --- [EDITOR]
 
             "editor.accessibilitySupport" = "off";
-            "editor.experimentalGpuAcceleration" = "on";
+            "editor.dirtyDiff.useDiffPackage" = true;
+            "editor.experimental.preferTreeSitter.css" = true;
+            "editor.experimental.preferTreeSitter.ini" = true;
+            "editor.experimental.preferTreeSitter.regex" = true;
+            "editor.experimental.preferTreeSitter.typescript" = true;
+            "editor.experimentalGpuAcceleration" = "editorView";
+            "editor.minimalEdits.useDiffPackage" = true;
             "editor.renderWhitespace" = "trailing";
             "editor.textMateWebAssembly" = true;
             "diffEditor.hideUnchangedRegions.enabled" = true;
+            "scm.structuralDiff.enabled" = true;
             "terminal.integrated.enablePersistentSessions" = false;
             "workbench.editorAssociations" = {
               "{hexdiff}:/**/*.*" = "hexEditor.hexedit";
