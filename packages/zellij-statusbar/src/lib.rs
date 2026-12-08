@@ -27,7 +27,7 @@ pub enum Effect {
         highlight: Vec<PaneId>,
         unhighlight: Vec<PaneId>,
     },
-    SwitchTab(u32),
+    SwitchTab(u64),
     ToggleSessionCard,
     FocusPane(PaneId),
     SetTimeout(Duration),
@@ -51,7 +51,6 @@ struct Client {
     session: String,
     tabs: Vec<TabInfo>,
     hover: Option<Hover>,
-    cursors: BTreeMap<Hit, usize>,
 }
 
 #[derive(Debug)]
@@ -61,6 +60,7 @@ pub struct StatusBar {
     clients: BTreeMap<ClientId, Client>,
     attention: Attention,
     focus: BTreeMap<ClientId, PaneId>,
+    hover_timer_pending: bool,
     highlighted: Option<BTreeSet<PaneId>>,
     rebound: Option<BTreeSet<ClientId>>,
     drawn: BTreeMap<(SlotId, ClientId), Line>,
@@ -77,6 +77,7 @@ impl StatusBar {
             clients: BTreeMap::new(),
             attention: Attention::default(),
             focus: BTreeMap::new(),
+            hover_timer_pending: false,
             highlighted: None,
             rebound: None,
             drawn: BTreeMap::new(),
@@ -203,7 +204,7 @@ impl StatusBar {
     }
 
     #[must_use]
-    pub fn pipe(&mut self, message: &PipeMessage, context: EventContext) -> Outcome {
+    pub fn pipe(&self, message: &PipeMessage, context: EventContext) -> Outcome {
         let mut clients = self.clients.keys();
         let sole = clients.next().copied().filter(|_| clients.next().is_none());
         let client = context
@@ -275,6 +276,7 @@ impl StatusBar {
             .filter_map(|client| client.hover)
             .map(|hover| hover.until.saturating_duration_since(now))
             .min();
+        self.hover_timer_pending = pending.is_some();
         Outcome {
             render,
             effects: pending.map(Effect::SetTimeout).into_iter().collect(),
@@ -346,18 +348,19 @@ impl StatusBar {
             (Mouse::Hover(..), Some(Bar::Top)) => {
                 let client = self.clients.entry(client_id).or_default();
                 let changed = client.hover.map(|hover| hover.hit) != hit;
-                let resting = client.hover.is_none();
                 client.hover = hit.map(|hit| Hover {
                     hit,
                     until: now + HOVER_TIMEOUT,
                 });
+                let schedule = hit.is_some() && !self.hover_timer_pending;
+                self.hover_timer_pending |= schedule;
                 Outcome {
                     render: if changed {
                         RenderResponse::Client(client_id)
                     } else {
                         RenderResponse::Nothing
                     },
-                    effects: (resting && hit.is_some())
+                    effects: schedule
                         .then_some(Effect::SetTimeout(HOVER_TIMEOUT))
                         .into_iter()
                         .collect(),
@@ -367,33 +370,19 @@ impl StatusBar {
         }
     }
 
-    fn click(&mut self, client_id: ClientId, hit: Hit) -> Option<Effect> {
+    fn click(&self, client_id: ClientId, hit: Hit) -> Option<Effect> {
         let targets: Vec<PaneId> = match hit {
             Hit::Notice => self.attention.asks().map(|(item, _)| item.id).collect(),
             Hit::Count(count) => self.attention.counted(count).map(|item| item.id).collect(),
-            Hit::Tab(position) => return u32::try_from(position + 1).ok().map(Effect::SwitchTab),
+            Hit::Tab(id) => return u64::try_from(id).ok().map(Effect::SwitchTab),
             Hit::Session => return Some(Effect::ToggleSessionCard),
         };
-        let here = self.focus.get(&client_id);
-        let away: Vec<PaneId> = targets
-            .iter()
-            .copied()
-            .filter(|id| Some(id) != here)
-            .collect();
-        let targets = if away.is_empty() { targets } else { away };
-        if targets.is_empty() {
-            return None;
-        }
-        let cursor = self
-            .clients
-            .entry(client_id)
-            .or_default()
-            .cursors
-            .entry(hit)
-            .or_default();
-        let id = targets.get(*cursor % targets.len()).copied();
-        *cursor = cursor.wrapping_add(1);
-        id.map(Effect::FocusPane)
+        let next = self
+            .focus
+            .get(&client_id)
+            .and_then(|here| targets.iter().position(|target| target == here))
+            .map_or(0, |position| (position + 1) % targets.len());
+        targets.get(next).copied().map(Effect::FocusPane)
     }
 }
 

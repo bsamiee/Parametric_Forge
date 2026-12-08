@@ -153,7 +153,7 @@ fn tabs(config: &Config, client: ClientView<'_>, fold: bool) -> Line {
             }
             continue;
         }
-        let hit = Hit::Tab(tab.position);
+        let hit = Hit::Tab(tab.tab_id);
         let hover = client.underline(hit);
         let number = tab.position + 1;
         line.push(fill, " ")
@@ -344,17 +344,19 @@ fn readout(config: &Config, attention: &Attention, client: ClientView<'_>, hit: 
                 );
             }
         }
-        Hit::Tab(position) => {
+        Hit::Tab(id) => {
+            let Some(tab) = client.tabs.iter().find(|tab| tab.tab_id == id) else {
+                return line;
+            };
+            let position = tab.position;
             line.push(palette.fg.fg().bold(), format_args!("tab {}", position + 1));
-            let named = client.tabs.get(position).filter(|tab| {
-                !tab.name.is_empty()
-                    && tab
-                        .name
-                        .strip_prefix("Tab #")
-                        .and_then(|number| number.parse::<usize>().ok())
-                        != Some(tab.tab_id + 1)
-            });
-            if let Some(tab) = named {
+            if !tab.name.is_empty()
+                && tab
+                    .name
+                    .strip_prefix("Tab #")
+                    .and_then(|number| number.parse::<usize>().ok())
+                    != Some(tab.tab_id + 1)
+            {
                 line.push(
                     palette.subtle.fg(),
                     format_args!(" · {}", shorten(&tab.name, Item::LABEL_COLS)),

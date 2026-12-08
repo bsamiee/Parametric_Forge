@@ -20,36 +20,6 @@
       sessionAttach = pkgs.writeShellApplication {
         name = "zellij-session-attach";
         text = ''
-          ${lib.optionalString isDarwin ''
-            age() {
-              local t=$1 d=0 h=0 m s
-              [[ $t == *-* ]] && { d=''${t%%-*}; t=''${t#*-}; }
-              s=''${t##*:}; t=''${t%:*}
-              m=''${t##*:}
-              [[ $t == *:* ]] && h=''${t%%:*}
-              REPLY=$((10#$d * 86400 + 10#$h * 3600 + 10#$m * 60 + 10#$s))
-            }
-            login=""
-            declare -A servers=()
-            while read -r uid pid etime args; do
-              ((uid == UID)) || continue
-              case $args in
-                /System/Library/CoreServices/loginwindow.app/*) login=$etime ;;
-                */bin/zellij\ --server\ *) servers[$pid]=$etime ;;
-              esac
-            done < <(/bin/ps -axo uid=,pid=,etime=,args=)
-            if [[ -n $login && ''${#servers[@]} -gt 0 ]]; then
-              boundary=''${| age "$login"; }
-              reaping=()
-              for pid in "''${!servers[@]}"; do
-                ((''${| age "''${servers[$pid]}"; } > boundary)) && kill -TERM "$pid" 2>/dev/null && reaping+=("$pid") || :
-              done
-              for _ in {1..50}; do
-                kill -0 "''${reaping[@]}" 2>/dev/null || break
-                /bin/sleep 0.1
-              done
-            fi
-          ''}
           exec ${zellij} attach --create --force-run-commands "$@"
         '';
       };
@@ -97,9 +67,10 @@
           esac
           [[ $harness == agy ]] && printf '{}\n'
           [[ -n ''${ZELLIJ_PANE_ID-} && -z ''${CLAUDE_JOB_DIR-} ]] || exit 0
-          mapfile -t meta < <(jq -r '(.hook_event_name // .hookEventName // ""), (.session_id // .conversationId // ""), (.cwd // ""), (.invocationNum // 0)')
-          event=''${meta[0]-} id=''${meta[1]-} cwd=''${meta[2]-}
-          ((''${meta[3]:-0} == 0)) && [[ -n $id && ($event == SessionEnd || -n $cwd) ]] || exit 0
+          mapfile -d "" -t meta < <(jq --raw-output0 '((.hook_event_name // .hookEventName // ""), (.session_id // .conversationId // ""), (.cwd // ""), (.invocationNum // 0)) | tostring')
+          ((''${#meta[@]} == 4)) || exit 0
+          event=''${meta[0]} id=''${meta[1]} cwd=''${meta[2]}
+          [[ ''${meta[3]} == 0 && -n $id && ($event == SessionEnd || -n $cwd) ]] || exit 0
           read -ra proc < <(${
             if isDarwin then "/bin/ps" else lib.getExe' pkgs.procps "ps"
           } -o pgid=,tpgid=,args= -p "$PPID") || exit 0
@@ -113,12 +84,12 @@
               }) exit 0 ;;
             esac
           done
-          resume=''${resume//"{id}"/"$id"}
+          printf -v quoted_id '%q' "$id"
+          resume=''${resume//"{id}"/"$quoted_id"}
           declare_pane() {
             case $event in
               SessionEnd)
-                [[ ''${ zellij action dump-layout; } == *"$resume"* ]] || return 0
-                zellij action set-resurrect-command --clear
+                zellij action set-resurrect-command --clear-if-matches -- ${host.shell} -ic "$resume; exec ${host.shell}"
                 ;;
               *)
                 zellij action set-resurrect-command --cwd "$cwd" -- ${host.shell} -ic "$resume; exec ${host.shell}"
@@ -163,6 +134,8 @@
 
       # --- [ZELLIJ] ---------------------------------------------------------------------
 
-      programs.zellij.settings.post_command_discovery_hook = "set -- $RESURRECT_COMMAND; case $1:$2:$# in claude:attach:3|claude:--resume:3) echo zellij-claude $2 $3 ;; *) echo ${host.shell} ;; esac";
+      programs.zellij.settings.post_command_discovery_hook = ''
+        set -f; set -- $RESURRECT_COMMAND; case ''${1##*/}:$2:$# in claude:attach:3|claude:--resume:3) printf 'zellij-claude %s %s\n' "$2" "$3" ;; *) printf '%s\n' ${lib.escapeShellArg host.shell} ;; esac
+      '';
     };
 }

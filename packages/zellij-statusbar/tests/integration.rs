@@ -14,9 +14,10 @@ use zellij_tile::{
     prelude::{
         AttentionSource, AttentionStatus, BlockedKind, ClientInfo, Event, EventContext, EventType,
         InputMode, KeyWithModifier, ModeInfo, Mouse, PaneId, PaneInfo, PaneManifest,
-        PermissionStatus, PermissionType, PipeMessage, PipeSource, RenderResponse, Slot, SlotId,
-        SlotKind, TabInfo, actions::Action,
+        PermissionStatus, PermissionType, PipeMessage, PipeSource, PluginCommand, RenderResponse,
+        Slot, SlotId, SlotKind, TabInfo, actions::Action,
     },
+    shim::{DecodeError, Message, plugin_api::plugin_command::ProtobufPluginCommand},
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -39,6 +40,10 @@ enum Failure {
     Compose { cols: usize },
     #[error("{text:?} is no key: {reason}")]
     Key { text: &'static str, reason: String },
+    #[error("failed to encode or decode Zellij command: {0}")]
+    Protocol(&'static str),
+    #[error(transparent)]
+    Decode(#[from] DecodeError),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -145,13 +150,12 @@ fn key_refusal(text: &str) -> String {
 }
 
 fn plain(line: &Line) -> String {
-    line.runs().iter().map(|(_, text)| text.as_str()).collect()
+    line.runs().map(|(_, text)| text).collect()
 }
 
 fn hit_column(line: &Line, hit: Hit) -> Result<usize, Failure> {
     line.hits()
-        .iter()
-        .find_map(|(range, found)| (*found == hit).then_some(range.start))
+        .find_map(|(range, found)| (found == hit).then_some(range.start))
         .ok_or_else(|| Failure::MissingHit {
             hit,
             line: plain(line),
@@ -289,10 +293,7 @@ fn line_clip_drops_cut_hit_and_styles_ellipsis_as_cut_run() -> Result<(), Failur
     let (line, blue) = two_hits()?;
     let clipped = line.clip(5);
     assert_eq!(
-        (
-            clipped.at(3),
-            clipped.runs().last().map(|(style, _)| *style)
-        ),
+        (clipped.at(3), clipped.runs().last().map(|(style, _)| style)),
         (None, Some(blue)),
         "notice hit cut at column 4 of 5"
     );
@@ -314,6 +315,103 @@ fn line_clip_keeps_grapheme_clusters_whole(
         (plain(&clipped).as_str(), clipped.width()),
         (want, cols),
         "clip({text:?}, {cols})"
+    );
+}
+
+#[rstest]
+#[case::variation_selector("❤", "\u{FE0F}", "❤\u{FE0F}")]
+#[case::joined_emoji("👨\u{200D}", "👩", "👨\u{200D}👩")]
+fn line_counts_a_grapheme_split_across_pushes(
+    #[case] first: &str,
+    #[case] second: &str,
+    #[case] cluster: &str,
+) {
+    let mut line = Line::default();
+    let style = Style::new();
+    line.hit(Hit::Notice, |line| {
+        line.push(style, first).push(style, second);
+    })
+    .hit(Hit::Session, |line| {
+        line.push(style, "x");
+    });
+    assert_eq!(
+        (plain(&line), line.width(), line.at(1), line.at(2)),
+        (
+            format!("{cluster}x"),
+            3,
+            Some(Hit::Notice),
+            Some(Hit::Session),
+        )
+    );
+    assert_eq!(plain(&line.clip(2)), "…");
+}
+
+#[rstest]
+#[case::variation_selector("❤", "\u{FE0F}", "❤\u{FE0F}", Style::new())]
+#[case::joined_emoji("👨\u{200D}", "👩", "👨\u{200D}👩", Style::new())]
+#[case::flag("🇺", "🇸", "🇺🇸", Style::new())]
+#[case::different_styles("👨\u{200D}", "👩", "👨\u{200D}👩", Style::new().bold())]
+fn appending_lines_gives_a_merged_grapheme_to_its_first_hit(
+    #[case] first: &str,
+    #[case] second: &str,
+    #[case] cluster: &str,
+    #[case] style: Style,
+) {
+    let mut line = Line::default();
+    line.hit(Hit::Tab(41), |line| {
+        line.push(Style::new(), first);
+    });
+    let mut suffix = Line::default();
+    suffix
+        .hit(Hit::Notice, |line| {
+            line.push(style, second);
+        })
+        .hit(Hit::Session, |line| {
+            line.push(style, "xy");
+        });
+    line.append(&suffix);
+    assert_eq!(
+        (plain(&line), line.width(), line.hits().collect::<Vec<_>>()),
+        (
+            format!("{cluster}xy"),
+            4,
+            vec![(0..2, Hit::Tab(41)), (2..4, Hit::Session)]
+        )
+    );
+    assert_eq!(
+        [line.at(0), line.at(1), line.at(2), line.at(3), line.at(4)],
+        [
+            Some(Hit::Tab(41)),
+            Some(Hit::Tab(41)),
+            Some(Hit::Session),
+            Some(Hit::Session),
+            None
+        ]
+    );
+    let clipped = line.clip(3);
+    assert_eq!(
+        (
+            plain(&clipped),
+            clipped.width(),
+            clipped.at(1),
+            clipped.at(2)
+        ),
+        (format!("{cluster}…"), 3, Some(Hit::Tab(41)), None)
+    );
+}
+
+#[test]
+fn line_text_strips_controls_that_would_break_single_row_geometry() {
+    let mut line = Line::default();
+    line.hit(Hit::Session, |line| {
+        line.push(Style::new(), "dev\n\x07\u{2028}session");
+    })
+    .hit(Hit::Notice, |line| {
+        line.push(Style::new(), "!");
+    });
+    assert_eq!(
+        (plain(&line), line.width(), line.at(10)),
+        ("devsession!".to_owned(), 11, Some(Hit::Notice))
     );
 }
 
@@ -363,6 +461,15 @@ fn compose_anchors_centers_translates_hits_and_refuses_overflow() -> Result<(), 
         "one column short refuses"
     );
     Ok(())
+}
+
+#[test]
+fn compose_refuses_overflow_when_adjacent_components_form_a_wider_grapheme() {
+    let mut left = Line::default();
+    left.push(Style::new(), "❤");
+    let mut right = Line::default();
+    right.push(Style::new(), "\u{FE0F}");
+    assert_eq!(Line::compose(&left, &Line::default(), &right, 1, 0), None);
 }
 
 #[proptest::property_test]
@@ -417,7 +524,6 @@ fn line_clip_never_exceeds_cols_and_hits_stay_in_bounds(
     prop_assert!(
         clipped
             .hits()
-            .iter()
             .all(|(range, _)| range.end <= clipped.width()),
         "{segments:?} at {cols}"
     );
@@ -882,7 +988,6 @@ fn top_bar_marks_alerting_tabs_and_folds_quiet_ones_once() -> Result<(), Failure
     let wide = Bar::Top.draw(&config, &Attention::default(), view("work"), 100);
     let blinking = |glyph: &str| {
         wide.runs()
-            .iter()
             .find(|(_, text)| text.ends_with(glyph))
             .map(|(style, _)| style.get_effects().contains(Effects::BLINK))
     };
@@ -1249,11 +1354,102 @@ fn click_cycles_away_from_focused_and_dispatches_tab_and_session() -> Result<(),
         (
             vec![Effect::FocusPane(PaneId::Terminal(20))],
             vec![Effect::FocusPane(PaneId::Terminal(10))],
-            vec![Effect::SwitchTab(1)],
+            vec![Effect::SwitchTab(0)],
             vec![Effect::ToggleSessionCard],
         ),
         "focused on 10 asking with 20 skips to 20, alone it stays on 10, tab and session dispatch"
     );
+    Ok(())
+}
+
+#[rstest]
+#[case::needs_you(Hit::Notice, AttentionStatus::NeedsYou)]
+#[case::failed(Hit::Count(Count::Failed), AttentionStatus::Failed)]
+fn click_cycles_through_every_target_in_focus_order(
+    #[case] hit: Hit,
+    #[case] status: AttentionStatus,
+) -> Result<(), Failure> {
+    let mut bar = StatusBar::new(fixture()?);
+    let t0 = Instant::now();
+    let _ = bar.slot_added(&slot(1, Some("top"), SlotKind::Pane))?;
+    let panes = [10, 20, 30]
+        .into_iter()
+        .map(|id| {
+            let mut pane = quiet(id, false);
+            pane.attention.status = status;
+            pane
+        })
+        .collect();
+    let _ = bar.update(
+        Event::PaneUpdate(manifest(vec![(0, panes)])),
+        at(None, None),
+        t0,
+    );
+    let column = hit_column(bar.render(100, 1, 1), hit)?;
+    for id in [10, 20, 30, 10, 20, 30] {
+        let outcome = bar.update(
+            Event::Mouse(Mouse::LeftClick(0, column)),
+            at(Some(1), Some(1)),
+            t0,
+        );
+        let focus = PaneId::Terminal(id);
+        assert_eq!(outcome.effects, [Effect::FocusPane(focus)], "{hit:?}");
+        let _ = bar.update(
+            Event::ListClients(vec![ClientInfo::new(1, focus, String::new(), true)]),
+            at(None, None),
+            t0,
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rendered_tab_hit_keeps_its_id_after_reorder() -> Result<(), Failure> {
+    let mut bar = StatusBar::new(fixture()?);
+    let t0 = Instant::now();
+    let _ = bar.slot_added(&slot(1, Some("top"), SlotKind::Pane))?;
+    let _ = bar.slot_added(&slot(2, Some("bottom"), SlotKind::Pane))?;
+    let mut first = TabInfo {
+        tab_id: 41,
+        ..tab(0, "first", true, 0, 0)
+    };
+    let mut second = TabInfo {
+        tab_id: 55,
+        ..tab(1, "second", false, 0, 0)
+    };
+    let _ = bar.update(
+        Event::TabUpdate(vec![first.clone(), second.clone()]),
+        at(None, Some(1)),
+        t0,
+    );
+    let column = hit_column(bar.render(100, 1, 1), Hit::Tab(41))?;
+    let _ = bar.update(
+        Event::Mouse(Mouse::Hover(0, column)),
+        at(Some(1), Some(1)),
+        t0,
+    );
+    first.position = 1;
+    second.position = 0;
+    let _ = bar.update(Event::TabUpdate(vec![second, first]), at(None, Some(1)), t0);
+    let click = bar.update(
+        Event::Mouse(Mouse::LeftClick(0, column)),
+        at(Some(1), Some(1)),
+        t0,
+    );
+    assert_eq!(click.effects, [Effect::SwitchTab(41)]);
+    let bottom = plain(bar.render(140, 2, 1));
+    assert!(bottom.contains("tab 2 · first"), "{bottom}");
+    Ok(())
+}
+
+#[test]
+fn stable_tab_switch_uses_the_native_plugin_command_contract() -> Result<(), Failure> {
+    let id = u64::from(u32::MAX) + 41;
+    let command = ProtobufPluginCommand::try_from(PluginCommand::SwitchTabToId(id))
+        .map_err(Failure::Protocol)?;
+    let decoded = ProtobufPluginCommand::decode(command.encode_to_vec().as_slice())?;
+    let command = PluginCommand::try_from(decoded).map_err(Failure::Protocol)?;
+    assert!(matches!(command, PluginCommand::SwitchTabToId(found) if found == id));
     Ok(())
 }
 
@@ -1374,7 +1570,7 @@ fn hover_timers_expire_per_client() -> Result<(), Failure> {
             Outcome::default(),
             Outcome {
                 render: RenderResponse::Client(2),
-                effects: vec![Effect::SetTimeout(Duration::from_secs(10))],
+                effects: Vec::new(),
             },
             Outcome {
                 render: RenderResponse::Client(1),
@@ -1386,6 +1582,81 @@ fn hover_timers_expire_per_client() -> Result<(), Failure> {
             },
         ],
         "top hover at 0s, bottom hover ignored, client 2 at 4s, expiries at 10s and 14s"
+    );
+    Ok(())
+}
+
+#[test]
+fn clearing_and_reentering_hover_reuses_the_pending_timer() -> Result<(), Failure> {
+    let mut bar = StatusBar::new(fixture()?);
+    let t0 = Instant::now();
+    let _ = bar.slot_added(&slot(1, Some("top"), SlotKind::Pane))?;
+    let _ = bar.update(
+        Event::TabUpdate(vec![tab(0, "main", true, 0, 0)]),
+        at(None, Some(1)),
+        t0,
+    );
+    let column = hit_column(bar.render(100, 1, 1), Hit::Tab(0))?;
+    let outcomes = [
+        bar.update(
+            Event::Mouse(Mouse::Hover(0, column)),
+            at(Some(1), Some(1)),
+            t0,
+        ),
+        bar.update(
+            Event::Mouse(Mouse::Hover(0, 0)),
+            at(Some(1), Some(1)),
+            t0 + Duration::from_secs(1),
+        ),
+        bar.update(
+            Event::Mouse(Mouse::Hover(0, column)),
+            at(Some(1), Some(1)),
+            t0 + Duration::from_secs(2),
+        ),
+        bar.update(
+            Event::Timer(10.0),
+            at(None, None),
+            t0 + Duration::from_secs(10),
+        ),
+        bar.update(
+            Event::Timer(2.0),
+            at(None, None),
+            t0 + Duration::from_secs(12),
+        ),
+        bar.update(
+            Event::Mouse(Mouse::Hover(0, column)),
+            at(Some(1), Some(1)),
+            t0 + Duration::from_secs(13),
+        ),
+    ];
+    assert_eq!(
+        outcomes,
+        [
+            Outcome {
+                render: RenderResponse::Client(1),
+                effects: vec![Effect::SetTimeout(Duration::from_secs(10))],
+            },
+            Outcome {
+                render: RenderResponse::Client(1),
+                effects: Vec::new(),
+            },
+            Outcome {
+                render: RenderResponse::Client(1),
+                effects: Vec::new(),
+            },
+            Outcome {
+                render: RenderResponse::Nothing,
+                effects: vec![Effect::SetTimeout(Duration::from_secs(2))],
+            },
+            Outcome {
+                render: RenderResponse::Client(1),
+                effects: Vec::new(),
+            },
+            Outcome {
+                render: RenderResponse::Client(1),
+                effects: vec![Effect::SetTimeout(Duration::from_secs(10))],
+            },
+        ]
     );
     Ok(())
 }

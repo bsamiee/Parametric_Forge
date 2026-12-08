@@ -12,7 +12,6 @@
 mkPackageOverride
   (pkgs.zellij-unwrapped.override {
     withTerminal = false;
-    withWebServer = false;
   })
   (
     finalAttrs: old:
@@ -66,6 +65,7 @@ mkPackageOverride
           ./synchronized-update-idle-cap.patch
           ./cli-config-on-demand.patch
           ./layout-metadata-contents-on-disk.patch
+          ./conditional-resurrect-clear.patch
         ];
       passthru.ciWeight = 21;
     }

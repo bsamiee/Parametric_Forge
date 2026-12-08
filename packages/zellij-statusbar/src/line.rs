@@ -50,8 +50,8 @@ pub enum Hit {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Line {
-    runs: Vec<(Style, String)>,
-    width: usize,
+    text: String,
+    runs: Vec<(Style, Range<usize>)>,
     hits: Vec<(Range<usize>, Hit)>,
 }
 
@@ -59,16 +59,27 @@ impl Line {
     // --- [BUILD]
 
     pub fn push(&mut self, style: Style, text: impl fmt::Display) -> &mut Self {
-        if self.runs.last().is_none_or(|(last, _)| *last != style) {
-            self.runs.push((style, String::new()));
+        let start = self.text.len();
+        let _ = write!(self.text, "{text}");
+        if let Cow::Owned(clean) =
+            graphemes::strip_control_characters(self.text.get(start..).unwrap_or_default())
+        {
+            self.text.replace_range(start.., &clean);
         }
-        if let Some((_, run)) = self.runs.last_mut() {
-            let start = run.len();
-            let _ = write!(run, "{text}");
-            self.width += graphemes::display_width(run.get(start..).unwrap_or_default());
-        }
-        self.runs.pop_if(|(_, run)| run.is_empty());
+        let end = self.text.len();
+        self.extend_run(style, start..end);
         self
+    }
+
+    fn extend_run(&mut self, style: Style, span: Range<usize>) {
+        if span.is_empty() {
+            return;
+        }
+        if let Some((_, range)) = self.runs.last_mut().filter(|(last, _)| *last == style) {
+            range.end = span.end;
+        } else {
+            self.runs.push((style, span));
+        }
     }
 
     pub fn gap(&mut self, cells: usize) -> &mut Self {
@@ -76,23 +87,24 @@ impl Line {
     }
 
     pub fn hit(&mut self, hit: Hit, draw: impl FnOnce(&mut Self)) -> &mut Self {
-        let start = self.width;
+        let start = self.text.len();
         draw(self);
-        self.hits.push((start..self.width, hit));
+        self.hits.push((start..self.text.len(), hit));
         self
     }
 
     pub fn append(&mut self, other: &Self) -> &mut Self {
-        let offset = self.width;
+        let offset = self.text.len();
+        self.text.push_str(&other.text);
+        for (style, range) in &other.runs {
+            self.extend_run(*style, range.start + offset..range.end + offset);
+        }
         self.hits.extend(
             other
                 .hits
                 .iter()
                 .map(|(range, hit)| (range.start + offset..range.end + offset, *hit)),
         );
-        for (style, text) in &other.runs {
-            self.push(*style, text);
-        }
         self
     }
 
@@ -104,22 +116,24 @@ impl Line {
         cols: usize,
         anchor: usize,
     ) -> Option<Self> {
-        let free = cols.checked_sub(left.width.checked_add(right.width)?)?;
-        let lead = if center.width == 0 {
+        let left_width = left.width();
+        let center_width = center.width();
+        let free = cols.checked_sub(left_width.checked_add(right.width())?)?;
+        let lead = if center_width == 0 {
             free
         } else {
-            let slack = free.checked_sub(center.width.checked_add(2)?)?;
+            let slack = free.checked_sub(center_width.checked_add(2)?)?;
             anchor
-                .checked_sub(left.width)
-                .filter(|lead| *lead >= 1 && lead + center.width < free)
+                .checked_sub(left_width)
+                .filter(|lead| *lead >= 1 && lead + center_width < free)
                 .unwrap_or(slack / 2 + 1)
         };
         let mut line = left.clone();
         line.gap(lead)
             .append(center)
-            .gap(free - lead - center.width)
+            .gap(free - lead - center_width)
             .append(right);
-        Some(line)
+        (line.width() == cols).then_some(line)
     }
 
     // --- [FIT]
@@ -135,62 +149,85 @@ impl Line {
     }
 
     #[must_use]
-    pub fn clip(self, cols: usize) -> Self {
-        if self.width <= cols {
+    pub fn clip(mut self, cols: usize) -> Self {
+        if self.width() <= cols {
             return self;
         }
         let Some(room) = cols.checked_sub(1) else {
             return Self::default();
         };
-        let mut line = Self {
-            hits: self
-                .hits
-                .into_iter()
-                .filter(|(range, _)| range.end <= room)
-                .collect(),
-            ..Self::default()
-        };
-        let mut last = Style::new();
-        for (style, text) in &self.runs {
-            let (kept, _) = graphemes::prefix_within(text, room.saturating_sub(line.width));
-            last = *style;
-            line.push(*style, kept);
-            if kept.len() < text.len() {
-                break;
-            }
-        }
-        line.push(last, '…');
-        line
+        let (kept, _) = graphemes::prefix_within(&self.text, room);
+        let end = kept.len();
+        let style = self
+            .runs
+            .iter()
+            .find(|(_, range)| range.contains(&end))
+            .map_or_else(Style::new, |(style, _)| *style);
+        self.text.truncate(end);
+        self.runs.retain_mut(|(_, range)| {
+            range.end = range.end.min(end);
+            range.start < range.end
+        });
+        self.hits.retain(|(range, _)| range.end <= end);
+        self.push(style, '…');
+        self
     }
 
     // --- [READ]
 
     #[must_use]
-    pub const fn width(&self) -> usize {
-        self.width
+    pub fn width(&self) -> usize {
+        graphemes::display_width(&self.text)
     }
 
-    #[must_use]
-    pub fn runs(&self) -> &[(Style, String)] {
-        &self.runs
+    pub fn runs(&self) -> impl DoubleEndedIterator<Item = (Style, &str)> {
+        self.runs
+            .iter()
+            .filter_map(|(style, range)| self.text.get(range.clone()).map(|text| (*style, text)))
     }
 
-    #[must_use]
-    pub fn hits(&self) -> &[(Range<usize>, Hit)] {
-        &self.hits
+    pub fn hits(&self) -> impl Iterator<Item = (Range<usize>, Hit)> + '_ {
+        self.hits.iter().filter_map(|(range, hit)| {
+            // A grapheme belongs to the span containing its first byte.
+            let cells = self.column_at_or_after(range.start)..self.column_at_or_after(range.end);
+            (!cells.is_empty()).then_some((cells, *hit))
+        })
     }
 
     #[must_use]
     pub fn at(&self, column: usize) -> Option<Hit> {
-        self.hits
-            .iter()
-            .find_map(|(range, hit)| range.contains(&column).then_some(*hit))
+        let mut offset = 0;
+        let mut end = 0;
+        for (cluster, width) in graphemes::clusters(&self.text) {
+            end += width;
+            if column < end {
+                return self
+                    .hits
+                    .iter()
+                    .find_map(|(range, hit)| range.contains(&offset).then_some(*hit));
+            }
+            offset += cluster.len();
+        }
+        None
+    }
+
+    fn column_at_or_after(&self, byte: usize) -> usize {
+        let mut offset = 0;
+        let mut column = 0;
+        for (cluster, width) in graphemes::clusters(&self.text) {
+            if offset >= byte {
+                break;
+            }
+            offset += cluster.len();
+            column += width;
+        }
+        column
     }
 
     #[must_use]
     pub fn ansi(&self) -> impl fmt::Display + '_ {
         fmt::from_fn(|out| {
-            for (style, run) in &self.runs {
+            for (style, run) in self.runs() {
                 write!(out, "{}{}{run}", Reset.render(), style.render())?;
             }
             write!(out, "{}", Reset.render())

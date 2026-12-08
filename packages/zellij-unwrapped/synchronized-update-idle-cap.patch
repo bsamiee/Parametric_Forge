@@ -35,7 +35,7 @@ index cddad33..7a4b81f 100644
 +        let now = std::time::Instant::now();
          self.lock_renders = true;
 -        self.render_lock_opened_at = Some(std::time::Instant::now());
-+        self.render_lock_opened_at = Some(now);
++        self.render_lock_opened_at.get_or_insert(now);
 +        self.render_lock_fed_at = Some(now);
      }
      pub fn unlock_renders(&mut self) {
@@ -70,3 +70,54 @@ index 6a77ec8..b1ec478 100644
          let bytes = if std::mem::take(&mut self.held_escape) {
              let mut joined = Vec::with_capacity(bytes.len() + 1);
              joined.push(0x1b);
+diff --git a/zellij-server/src/panes/unit/grid_tests.rs b/zellij-server/src/panes/unit/grid_tests.rs
+--- a/zellij-server/src/panes/unit/grid_tests.rs
++++ b/zellij-server/src/panes/unit/grid_tests.rs
+@@ -1,4 +1,4 @@
+-use super::super::Grid;
++use super::super::{Grid, SYNCHRONIZED_UPDATE_CAP, SYNCHRONIZED_UPDATE_IDLE_CAP};
+ use crate::panes::grid::SixelImageStore;
+ use crate::panes::kitty_graphics::KittyImageStore;
+ use crate::panes::link_handler::LinkHandler;
+@@ -6558,7 +6558,7 @@ fn a_synchronized_update_held_past_the_cap_releases_on_the_next_paint() {
+     );
+ 
+     grid.render_lock_opened_at =
+-        Some(std::time::Instant::now() - std::time::Duration::from_millis(200));
++        Some(std::time::Instant::now() - SYNCHRONIZED_UPDATE_CAP);
+     let rendered = grid
+         .render(0, 0, &Style::default())
+         .unwrap()
+@@ -6580,6 +6580,32 @@ fn a_synchronized_update_held_past_the_cap_releases_on_the_next_paint() {
+     );
+ }
+ 
++#[test]
++fn repeated_synchronized_update_starts_do_not_extend_the_hard_cap() {
++    let mut parser = vt_parser::Parser::new();
++    let mut grid = new_grid_for_forwarding_test();
++    parser.feed(&mut grid, b"\x1b[?2026hhello");
++
++    let opened_at = std::time::Instant::now() - SYNCHRONIZED_UPDATE_CAP;
++    grid.render_lock_opened_at = Some(opened_at);
++    parser.feed(&mut grid, b"\x1b[?2026h");
++    assert_eq!(
++        grid.synchronized_render_deadline(),
++        Some(opened_at + SYNCHRONIZED_UPDATE_CAP)
++    );
++    assert!(grid.render(0, 0, &Style::default()).unwrap().is_some());
++    assert!(!grid.is_mid_frame());
++}
++
++#[test]
++fn an_idle_synchronized_update_releases_before_the_hard_cap() {
++    let mut grid = new_grid_for_forwarding_test();
++    grid.lock_renders();
++    grid.render_lock_fed_at = Some(std::time::Instant::now() - SYNCHRONIZED_UPDATE_IDLE_CAP);
++    assert!(grid.render(0, 0, &Style::default()).unwrap().is_some());
++    assert!(!grid.is_mid_frame());
++}
++
+ #[test]
+ fn csi_2031_dollar_p_when_disabled_replies_reset() {
+     // DECRQM mode 2031 (Application Theme Reporting) is per-pane state

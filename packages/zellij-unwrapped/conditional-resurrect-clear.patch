@@ -1,0 +1,425 @@
+diff --git a/zellij-server/src/pty.rs b/zellij-server/src/pty.rs
+--- a/zellij-server/src/pty.rs
++++ b/zellij-server/src/pty.rs
+@@ -192,6 +192,12 @@
+         resurrect: Option<ResurrectCommand>,
+         completion_tx: Option<NotificationEnd>,
+     },
++    ClearResurrectCommandIfMatches {
++        terminal_id: u32,
++        command: PathBuf,
++        args: Vec<String>,
++        completion_tx: Option<NotificationEnd>,
++    },
+     Exit,
+ }
+ 
+@@ -229,7 +235,10 @@
+             PtyInstruction::UpdateAndReportCwds => PtyContext::UpdateAndReportCwds,
+             PtyInstruction::NotifyCwdFromOsc7(..) => PtyContext::NotifyCwdFromOsc7,
+             PtyInstruction::RunInBackground { .. } => PtyContext::RunInBackground,
+-            PtyInstruction::SetResurrectCommand { .. } => PtyContext::SetResurrectCommand,
++            PtyInstruction::SetResurrectCommand { .. }
++            | PtyInstruction::ClearResurrectCommandIfMatches { .. } => {
++                PtyContext::SetResurrectCommand
++            },
+             PtyInstruction::PromptReturned(..) => PtyContext::PromptReturned,
+             PtyInstruction::Exit => PtyContext::Exit,
+         }
+@@ -999,6 +1008,15 @@
+                     }
+                 }
+             },
++            PtyInstruction::ClearResurrectCommandIfMatches {
++                terminal_id,
++                command,
++                args,
++                completion_tx,
++            } => {
++                pty.clear_resurrect_command_if_matches(terminal_id, &command, &args);
++                drop(completion_tx);
++            },
+             PtyInstruction::PromptReturned(terminal_id) => {
+                 pty.terminals_with_prompt_markers.insert(terminal_id);
+                 if pty.session_context_pane == Some(PaneId::Terminal(terminal_id)) {
+@@ -2208,6 +2226,21 @@
+         }
+         Ok(())
+     }
++    fn clear_resurrect_command_if_matches(
++        &mut self,
++        terminal_id: u32,
++        command: &Path,
++        args: &[String],
++    ) {
++        if let std::collections::hash_map::Entry::Occupied(entry) =
++            self.resurrect_commands.entry(terminal_id)
++        {
++            let current = entry.get();
++            if current.command.as_os_str() == command.as_os_str() && current.args == args {
++                entry.remove();
++            }
++        }
++    }
+     pub fn populate_session_layout_metadata(
+         &mut self,
+         session_layout_metadata: &mut SessionLayoutMetadata,
+diff --git a/zellij-server/src/route.rs b/zellij-server/src/route.rs
+--- a/zellij-server/src/route.rs
++++ b/zellij-server/src/route.rs
+@@ -1295,6 +1295,29 @@
+                     None,
+                 ))
+                 .with_context(err_context)?;
++        },
++        Action::ClearResurrectCommandIfMatches {
++            pane_id,
++            command,
++            args,
++        } => match pane_id {
++            zellij_utils::data::PaneId::Terminal(terminal_id) => {
++                senders
++                    .send_to_pty(PtyInstruction::ClearResurrectCommandIfMatches {
++                        terminal_id,
++                        command,
++                        args,
++                        completion_tx: Some(NotificationEnd::new(completion_tx)),
++                    })
++                    .with_context(err_context)?;
++            },
++            zellij_utils::data::PaneId::Plugin(plugin_id) => {
++                let mut notification = NotificationEnd::new(completion_tx);
++                notification.set_error_message(format!(
++                    "Pane plugin_{} is a plugin pane, a resurrect command can only be set for terminal panes",
++                    plugin_id
++                ));
++            },
+         },
+         Action::SetResurrectCommand { pane_id, resurrect } => match pane_id {
+             zellij_utils::data::PaneId::Terminal(terminal_id) => {
+diff --git a/zellij-server/src/unit/pty_tests.rs b/zellij-server/src/unit/pty_tests.rs
+--- a/zellij-server/src/unit/pty_tests.rs
++++ b/zellij-server/src/unit/pty_tests.rs
+@@ -608,6 +608,34 @@
+ }
+ 
+ #[test]
++fn conditional_clear_matches_only_target_pane_and_exact_command() {
++    let mock = MockOsApi::new();
++    let (mut pty, _rx) = make_pty_with_plugin_receiver(mock);
++    set_active_terminal(&mut pty, 1, 100);
++    set_active_terminal(&mut pty, 2, 200);
++    let old = resurrect_command("/bin/sh", vec!["-c", "agent --resume old"], Some("/tmp"));
++    let new = resurrect_command("/bin/sh", vec!["-c", "agent --resume new"], Some("/tmp"));
++    pty.set_resurrect_command(1, Some(new.clone())).unwrap();
++    pty.set_resurrect_command(2, Some(old.clone())).unwrap();
++
++    // An ending session in pane 2 must not clear pane 1's newer command.
++    pty.clear_resurrect_command_if_matches(1, &old.command, &old.args);
++    assert_eq!(pty.resurrect_commands.get(&1), Some(&new));
++    assert_eq!(pty.resurrect_commands.get(&2), Some(&old));
++
++    // A path spelling or argv mismatch must not match.
++    pty.clear_resurrect_command_if_matches(2, Path::new("/bin/./sh"), &old.args);
++    pty.clear_resurrect_command_if_matches(2, &old.command, &["-c agent --resume old".into()]);
++    assert_eq!(pty.resurrect_commands.get(&2), Some(&old));
++
++    pty.clear_resurrect_command_if_matches(2, &old.command, &old.args);
++    assert_eq!(pty.resurrect_commands.get(&1), Some(&new));
++    assert_eq!(pty.resurrect_commands.get(&2), None);
++    pty.clear_resurrect_command_if_matches(2, &old.command, &old.args);
++    assert_eq!(pty.resurrect_commands.get(&2), None);
++}
++
++#[test]
+ fn resurrect_command_persists_after_foreground_command_changes() {
+     let mock = MockOsApi::new();
+     let child_pid = 100;
+diff --git a/zellij-utils/assets/prost_ipc/client_server_contract.rs b/zellij-utils/assets/prost_ipc/client_server_contract.rs
+--- a/zellij-utils/assets/prost_ipc/client_server_contract.rs
++++ b/zellij-utils/assets/prost_ipc/client_server_contract.rs
+@@ -154,7 +154,7 @@
+ #[allow(clippy::derive_partial_eq_without_eq)]
+ #[derive(Clone, PartialEq, ::prost::Message)]
+ pub struct Action {
+-    #[prost(oneof="action::ActionType", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 156, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195")]
++    #[prost(oneof="action::ActionType", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 156, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196")]
+     pub action_type: ::core::option::Option<action::ActionType>,
+ }
+ /// Nested message and enum types in `Action`.
+@@ -550,6 +550,8 @@
+         ToggleStackListOrientation(super::ToggleStackListOrientationAction),
+         #[prost(message, tag="195")]
+         ToggleStackListOrientationByPaneId(super::ToggleStackListOrientationByPaneIdAction),
++        #[prost(message, tag="196")]
++        ClearResurrectCommandIfMatches(super::ClearResurrectCommandIfMatchesAction),
+     }
+ }
+ // Action message definitions (all 92 variants)
+@@ -1523,6 +1525,16 @@
+     pub pane_id: ::core::option::Option<PaneId>,
+     #[prost(message, optional, tag="2")]
+     pub resurrect: ::core::option::Option<ResurrectCommand>,
++}
++#[allow(clippy::derive_partial_eq_without_eq)]
++#[derive(Clone, PartialEq, ::prost::Message)]
++pub struct ClearResurrectCommandIfMatchesAction {
++    #[prost(message, optional, tag="1")]
++    pub pane_id: ::core::option::Option<PaneId>,
++    #[prost(string, tag="2")]
++    pub command: ::prost::alloc::string::String,
++    #[prost(string, repeated, tag="3")]
++    pub args: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+ }
+ #[allow(clippy::derive_partial_eq_without_eq)]
+ #[derive(Clone, PartialEq, ::prost::Message)]
+diff --git a/zellij-utils/src/cli.rs b/zellij-utils/src/cli.rs
+--- a/zellij-utils/src/cli.rs
++++ b/zellij-utils/src/cli.rs
+@@ -2356,12 +2356,15 @@
+         #[clap(short, long, value_parser)]
+         pane_id: Option<String>,
+         /// Working directory to resurrect the pane in
+-        #[clap(long, value_parser, conflicts_with("clear"))]
++        #[clap(long, value_parser, conflicts_with_all(&["clear", "clear_if_matches"]))]
+         cwd: Option<PathBuf>,
+         /// Remove a previously set resurrect command
+         #[clap(long, value_parser, conflicts_with("command"))]
+         clear: bool,
+-        /// The command and its arguments
++        /// Remove the resurrect command only if its executable and arguments match
++        #[clap(long, requires("command"), conflicts_with("clear"))]
++        clear_if_matches: bool,
++        /// The command and its arguments (the expected command with --clear-if-matches)
+         #[clap(last(true), required_unless_present("clear"))]
+         command: Vec<String>,
+     },
+@@ -2538,9 +2541,11 @@
+                 pane_id,
+                 cwd,
+                 clear,
++                clear_if_matches,
+                 command,
+             } => {
+                 assert_eq!(pane_id, Some("terminal_1".to_string()));
++                assert!(!clear_if_matches);
+                 assert_eq!(cwd, Some(PathBuf::from("/tmp")));
+                 assert!(!clear);
+                 assert_eq!(command, vec!["opencode", "-s", "ses_abc"]);
+@@ -2559,6 +2564,40 @@
+     }
+ 
+     #[test]
++    fn set_resurrect_command_parses_conditional_clear() {
++        let action = parse_set_resurrect_command(&[
++            "--clear-if-matches",
++            "--",
++            "opencode",
++            "-s",
++            "ses_abc",
++        ])
++        .unwrap();
++        assert!(matches!(
++            action,
++            CliAction::SetResurrectCommand {
++                clear: false,
++                clear_if_matches: true,
++                ref command,
++                ..
++            } if command == &["opencode", "-s", "ses_abc"]
++        ));
++    }
++
++    #[test]
++    fn conditional_clear_rejects_missing_command_or_conflicting_options() {
++        assert!(parse_set_resurrect_command(&["--clear-if-matches"]).is_err());
++        assert!(parse_set_resurrect_command(&[
++            "--clear-if-matches", "--cwd", "/tmp", "--", "opencode"
++        ])
++        .is_err());
++        assert!(parse_set_resurrect_command(&[
++            "--clear", "--clear-if-matches", "--", "opencode"
++        ])
++        .is_err());
++    }
++
++    #[test]
+     fn set_resurrect_command_rejects_clear_with_command() {
+         assert!(parse_set_resurrect_command(&["--clear", "--", "opencode"]).is_err());
+     }
+diff --git a/zellij-utils/src/client_server_contract/common_types.proto b/zellij-utils/src/client_server_contract/common_types.proto
+--- a/zellij-utils/src/client_server_contract/common_types.proto
++++ b/zellij-utils/src/client_server_contract/common_types.proto
+@@ -359,6 +359,7 @@
+     PasteFromClipboardByPaneIdAction paste_from_clipboard_by_pane_id = 193;
+     ToggleStackListOrientationAction toggle_stack_list_orientation = 194;
+     ToggleStackListOrientationByPaneIdAction toggle_stack_list_orientation_by_pane_id = 195;
++    ClearResurrectCommandIfMatchesAction clear_resurrect_command_if_matches = 196;
+   }
+ }
+ 
+@@ -849,6 +850,12 @@
+ message SetResurrectCommandAction {
+   PaneId pane_id = 1;
+   optional ResurrectCommand resurrect = 2;
++}
++
++message ClearResurrectCommandIfMatchesAction {
++  PaneId pane_id = 1;
++  string command = 2;
++  repeated string args = 3;
+ }
+ 
+ message ToggleBarsAction {
+diff --git a/zellij-utils/src/input/actions.rs b/zellij-utils/src/input/actions.rs
+--- a/zellij-utils/src/input/actions.rs
++++ b/zellij-utils/src/input/actions.rs
+@@ -434,6 +434,11 @@
+     SetResurrectCommand {
+         pane_id: PaneId,
+         resurrect: Option<ResurrectCommand>,
++    },
++    ClearResurrectCommandIfMatches {
++        pane_id: PaneId,
++        command: PathBuf,
++        args: Vec<String>,
+     },
+     /// Detach session and exit
+     Detach,
+@@ -2496,6 +2501,7 @@
+                 pane_id,
+                 cwd,
+                 clear,
++                clear_if_matches,
+                 mut command,
+             } => {
+                 let pane_id_str = match pane_id {
+@@ -2515,6 +2521,19 @@
+                         "Pane {} is a plugin pane, a resurrect command can only be set for terminal panes",
+                         pane_id_str
+                     ));
++                }
++                if clear_if_matches {
++                    if clear || cwd.is_some() || command.is_empty() {
++                        return Err(
++                            "--clear-if-matches requires a command and excludes --clear and --cwd"
++                                .to_string(),
++                        );
++                    }
++                    return Ok(vec![Action::ClearResurrectCommandIfMatches {
++                        pane_id: parsed_pane_id,
++                        command: PathBuf::from(command.remove(0)),
++                        args: command,
++                    }]);
+                 }
+                 let resurrect = if clear {
+                     None
+@@ -4937,6 +4956,7 @@
+             pane_id: pane_id.map(|p| p.to_string()),
+             cwd: cwd.map(PathBuf::from),
+             clear,
++            clear_if_matches: false,
+             command: command.into_iter().map(|c| c.to_string()).collect(),
+         };
+         Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None)
+@@ -4996,6 +5016,30 @@
+     }
+ 
+     #[test]
++    fn test_conditional_clear_preserves_exact_command_args() {
++        let actions = Action::actions_from_cli(
++            CliAction::SetResurrectCommand {
++                pane_id: Some("terminal_4".to_string()),
++                cwd: None,
++                clear: false,
++                clear_if_matches: true,
++                command: vec!["/bin/sh".into(), "-c".into(), "echo one two".into()],
++            },
++            Box::new(|| PathBuf::from("/tmp")),
++            None,
++        )
++        .unwrap();
++        assert_eq!(
++            actions,
++            vec![Action::ClearResurrectCommandIfMatches {
++                pane_id: PaneId::Terminal(4),
++                command: PathBuf::from("/bin/sh"),
++                args: vec!["-c".to_string(), "echo one two".to_string()],
++            }]
++        );
++    }
++
++    #[test]
+     fn test_set_resurrect_command_rejects_plugin_pane() {
+         let result =
+             set_resurrect_command_from_cli(Some("plugin_2"), None, false, vec!["opencode"]);
+diff --git a/zellij-utils/src/ipc/protobuf_conversion.rs b/zellij-utils/src/ipc/protobuf_conversion.rs
+--- a/zellij-utils/src/ipc/protobuf_conversion.rs
++++ b/zellij-utils/src/ipc/protobuf_conversion.rs
+@@ -2630,6 +2630,17 @@
+                     },
+                 )
+             },
++            crate::input::actions::Action::ClearResurrectCommandIfMatches {
++                pane_id,
++                command,
++                args,
++            } => ActionType::ClearResurrectCommandIfMatches(
++                crate::client_server_contract::client_server_contract::ClearResurrectCommandIfMatchesAction {
++                    pane_id: Some(pane_id.into()),
++                    command: command.to_string_lossy().into_owned(),
++                    args,
++                },
++            ),
+             // Pane-targeting CLI-only variants
+             crate::input::actions::Action::ScrollUpByPaneId { pane_id } => {
+                 ActionType::ScrollUpByPaneId(ScrollUpByPaneIdAction {
+@@ -3742,6 +3753,16 @@
+                         }),
+                 })
+             },
++            ActionType::ClearResurrectCommandIfMatches(a) => {
++                Ok(crate::input::actions::Action::ClearResurrectCommandIfMatches {
++                    pane_id: a
++                        .pane_id
++                        .ok_or_else(|| anyhow!("ClearResurrectCommandIfMatches missing pane_id"))?
++                        .try_into()?,
++                    command: PathBuf::from(a.command),
++                    args: a.args,
++                })
++            },
+             // Pane-targeting CLI-only variants
+             ActionType::ScrollUpByPaneId(a) => {
+                 Ok(crate::input::actions::Action::ScrollUpByPaneId {
+diff --git a/zellij-utils/src/ipc/tests/roundtrip_tests.rs b/zellij-utils/src/ipc/tests/roundtrip_tests.rs
+--- a/zellij-utils/src/ipc/tests/roundtrip_tests.rs
++++ b/zellij-utils/src/ipc/tests/roundtrip_tests.rs
+@@ -4965,6 +4965,15 @@
+ }
+ 
+ #[test]
++fn conditional_clear_resurrect_command_wire_roundtrip() {
++    assert_action_wire_roundtrip(Action::ClearResurrectCommandIfMatches {
++        pane_id: PaneId::Terminal(3),
++        command: PathBuf::from("/bin/sh"),
++        args: vec!["-c".to_owned(), "echo one two".to_owned()],
++    });
++}
++
++#[test]
+ fn clear_resurrect_command_wire_roundtrip() {
+     assert_action_wire_roundtrip(Action::SetResurrectCommand {
+         pane_id: PaneId::Terminal(3),
+diff --git a/zellij-utils/src/plugin_api/action.rs b/zellij-utils/src/plugin_api/action.rs
+--- a/zellij-utils/src/plugin_api/action.rs
++++ b/zellij-utils/src/plugin_api/action.rs
+@@ -2655,7 +2655,8 @@
+             | Action::ListTabs { .. }
+             | Action::CurrentTabInfo { .. }
+             | Action::SetPaneColor { .. }
+-            | Action::SetResurrectCommand { .. } => Err("Unsupported action"),
++            | Action::SetResurrectCommand { .. }
++            | Action::ClearResurrectCommandIfMatches { .. } => Err("Unsupported action"),
+         }
+     }
+ }

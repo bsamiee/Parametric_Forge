@@ -66,24 +66,46 @@ in
           };
       grants = pkgs.writeShellApplication {
         name = "zellij-plugin-grants";
+        runtimeInputs = [ (pkgs.python3.withPackages (ps: [ ps.kdl-py ])) ];
         text = ''
           file=${lib.escapeShellArg "${cacheDir}/permissions.kdl"}
           mkdir -p "''${file%/*}"
-          {
-            [[ -f $file ]] && sed ${lib.escapeShellArg "\\#^\"${config.xdg.configHome}/${pluginDir}/#,/^}$/d"} "$file"
-            printf '%s' ${
-              plugins
-              |> lib.mapAttrsToList (
-                _: p: ''
-                  "${p.file}" {
-                  ${lib.concatMapStrings (perm: "    ${perm}\n") p.permissions}}
-                ''
-              )
-              |> lib.concatStrings
-              |> lib.escapeShellArg
-            }
-          } >"$file.tmp"
-          mv "$file.tmp" "$file"
+          tmp=$(mktemp "$file.XXXXXX")
+          trap 'rm -f "$tmp"' EXIT
+          python3 - "$file" ${
+            plugins
+            |> lib.mapAttrs' (_: p: lib.nameValuePair p.file p.permissions)
+            |> builtins.toJSON
+            |> lib.escapeShellArg
+          } >"$tmp" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          import kdl
+
+          path = Path(sys.argv[1])
+          try:
+              original = path.read_text()
+          except FileNotFoundError:
+              original = ""
+          document = kdl.parse(original)
+          existing = {node.name: node for node in document.nodes}
+          changed = False
+          for name, required in json.loads(sys.argv[2]).items():
+              node = existing.get(name)
+              if node is None:
+                  node = kdl.Node(name)
+                  document.nodes.append(node)
+              granted = {permission.name for permission in node.nodes}
+              missing = [kdl.Node(permission) for permission in required if permission not in granted]
+              node.nodes.extend(missing)
+              changed |= bool(missing)
+          print(document if changed else original, end="")
+          PY
+          if ! cmp -s "$file" "$tmp"; then
+            mv "$tmp" "$file"
+          fi
         '';
       };
     in
@@ -132,6 +154,23 @@ in
           scrollback_lines_to_serialize = 1000;
           scroll_buffer_size = 100000;
           host_notification_protocol = "off";
+          nested_session_handling = "never";
+          context_menu.pane._children = [
+            {
+              item = {
+                _args = [ "Toggle pin" ];
+                _props.after = "Make floating";
+                _children = [ { TogglePanePinnedByPaneId = { }; } ];
+              };
+            }
+            {
+              item = {
+                _args = [ "Toggle pane group membership" ];
+                _props.after = "Toggle pin";
+                _children = [ { TogglePaneInGroupByPaneId = { }; } ];
+              };
+            }
+          ];
           load_plugins = { };
           env = {
             TERM = "xterm-256color";

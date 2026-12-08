@@ -75,7 +75,7 @@
       ribbonModes = modes // {
         normal = {
           chip = "NORMAL";
-          fill.hex = "#50FA7B";
+          fill = roles.state.success;
           done = false;
         };
       };

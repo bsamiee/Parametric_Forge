@@ -247,10 +247,22 @@
             (exit modes.session)
             (hint "inbox" (back [ "i" ] { ToggleSessionCard = { }; }))
             (hint next.word (row [ next.key ] (next.actions ++ [ normal ])))
+            (hintAs "N" "global next" (back [ "Shift n" ] { GoToNextAttention = { }; }))
             (hint "mute" (back [ "u" ] { MuteSession = { }; }))
             (hintAs "⇥" "last" (back [ "Tab" ] { ToggleSession = { }; }))
             (hintAs "← →" "history" (back [ "Left" ] { GoToPreviousSession = { }; }))
             (back [ "Right" ] { GoToNextSession = { }; })
+            (hintAs "[ ]" "guest/host" (back [ "[" ] { FocusGuestSession = { }; }))
+            (back [ "]" ] { FocusHostSession = { }; })
+            (hint "zoom host" (back [ "f" ] { ToggleHostFullscreen = { }; }))
+            (hint "rename" (
+              row
+                [ "r" ]
+                [
+                  { SwitchToMode = "RenameSession"; }
+                  { SessionNameInput = 0; }
+                ]
+            ))
             (launch "s" "session-manager" "manager")
             (hint "detach" (row [ "d" ] [ { Detach = { }; } ]))
             (launch "l" "zellij:layout-manager" "layouts")
