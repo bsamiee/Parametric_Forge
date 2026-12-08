@@ -9,7 +9,7 @@
       # --- [SETTINGS] -------------------------------------------------------------------
 
       treefmt.settings = {
-        on-unmatched = "warn";
+        on-unmatched = "fatal";
         excludes = [
           ".editorconfig"
           "*.jq"
@@ -37,8 +37,6 @@
         rustfmt.enable = true;
         ruff-format.enable = true;
         tombi.enable = true;
-        shfmt.enable = true;
-        shellcheck.enable = true;
         stylua.enable = true;
         oxfmt = {
           enable = true;

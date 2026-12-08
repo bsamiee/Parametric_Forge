@@ -16,6 +16,3 @@ indent_size = 2
 
 [*.rb]
 indent_size = 2
-
-[*.sh]
-indent_size = 2
