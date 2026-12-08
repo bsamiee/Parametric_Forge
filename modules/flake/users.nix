@@ -21,6 +21,16 @@ let
           sshKeyItem = mkOption { type = types.str; };
           vault = mkOption { type = types.str; };
           tokenVault = mkOption { type = types.str; };
+          serviceAccountItem = mkOption {
+            type = types.str;
+            default = "OP_SERVICE_ACCOUNT_TOKEN/token";
+          };
+          # Secret reference of an item path in the token vault
+          ref = mkOption {
+            type = types.functionTo types.str;
+            readOnly = true;
+            default = path: "op://${config.onePassword.tokenVault}/${path}";
+          };
         };
         signingKey = mkOption {
           type = types.str;

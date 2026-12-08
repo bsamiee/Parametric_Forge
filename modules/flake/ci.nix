@@ -116,12 +116,38 @@ let
         }) bin.packages;
       }
     );
+
+  # --- [HOSTS] --------------------------------------------------------------------------
+
+  # Each VPS deploy profile and install test builds after the chains upload the local packages they substitute
+  hostRows = lib.mapAttrsToList (
+    name: host:
+    let
+      check = "install-${name}";
+      test = self.checks.${host.system}.${check} or null;
+    in
+    {
+      inherit name;
+      inherit (host) system;
+      inherit (ciRunners.${host.system}) runner;
+      timeout = 60;
+      installables = [
+        ".#deploy.nodes.${name}.profiles.system.path"
+      ]
+      ++ lib.optional (test != null) ".#checks.${host.system}.${check}";
+      outputs = [
+        self.deploy.nodes.${name}.profiles.system.path.outPath
+      ]
+      ++ lib.optional (test != null) test.outPath;
+    }
+  ) (lib.filterAttrs (_: host: host.isVps) config.local.hosts);
 in
 {
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  flake.lib.ciPlan.chains = lib.concatMap (
-    system: mkCiChains system self.packages.${system}
-  ) config.systems;
+  flake.lib.ciPlan = {
+    chains = lib.concatMap (system: mkCiChains system self.packages.${system}) config.systems;
+    hosts = hostRows;
+  };
 }

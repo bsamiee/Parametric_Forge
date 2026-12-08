@@ -81,6 +81,7 @@ Boot mount and binary caches:
 `.github/workflows/build-cache.yml` runs on pushes to `main` and `update/*`, pull requests, Mondays 06:00 `America/Chicago`, and dispatch of one package:
 - `misses` (`ubuntu-26.04-arm`, pushes to `main` or `update/*` and dispatch alone) evaluates `flake.lib.ciPlan` and asks niks3 which outputs it lacks
 - `flake-check` (`ubuntu-26.04-arm`) runs `nix flake check --all-systems --keep-going` and builds the `aarch64-linux` checks
+- `hosts` (`ubuntu-26.04`) builds each VPS deploy profile and its KVM install test after the package chains upload
 - `casks` (`macos-26`) runs `brew style modules/darwin/Casks/*.rb`
 - `build` runs each missing chain on its runner (`macos-26`, `ubuntu-26.04-arm`, `ubuntu-26.04`) with one topological `nix build --stdin`
 - `build` deletes inactive Xcode bundles in the background on heavy Darwin chains, and the `niks3` push daemon uploads each build
@@ -216,7 +217,7 @@ Shell, native devshells, visual tokens, and terminal multiplexer:
 | [INDEX] | [TASK]          | [COMMAND]                              | [SCOPE]                                                                       |
 | :-----: | :-------------- | :------------------------------------- | :---------------------------------------------------------------------------- |
 |  [01]   | Format and lint | `nix fmt -- --ci`                      | Every formatter and linter, failing on changes                                |
-|  [02]   | Flake checks    | `nix flake check`                      | Same 10 checks per system: linters, evaluation, invariants, statusbar tests   |
+|  [02]   | Flake checks    | `nix flake check`                      | Same 11 checks per system, and VPS install tests on `x86_64-linux`          |
 |  [03]   | Local casks     | `brew style modules/darwin/Casks/*.rb` | RuboCop style of tap `local/casks` (CI job `casks`)                           |
 |  [04]   | CI cache plan   | `nix eval --json .#lib.ciPlan`         | Pure-Nix LPT build chains for every system                                    |
 |  [05]   | Refactor oracle | `nix eval --json .#lib.drvPaths`       | JSON of host, probe, and local package `drvPath`s                             |

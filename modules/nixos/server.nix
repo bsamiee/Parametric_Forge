@@ -1,43 +1,50 @@
 {
-  flake.modules.nixos.server = {
+  flake.modules.nixos.server =
+    { modulesPath, ... }:
+    {
+      # Minimal disables documentation, default packages, logrotate, udisks2 and graphical XDG integration at mkDefault
+      imports = [ (modulesPath + "/profiles/minimal.nix") ];
 
-    # --- [HEADLESS] ---------------------------------------------------------------------
+      # --- [HEADLESS] -------------------------------------------------------------------
 
-    fonts.fontconfig.enable = false;
-    xdg = {
-      autostart.enable = false;
-      icons.enable = false;
-      mime.enable = false;
-      sounds.enable = false;
-    };
+      fonts.fontconfig.enable = false;
 
-    # --- [ACCOUNTS] ---------------------------------------------------------------------
+      # --- [INIT] -----------------------------------------------------------------------
 
-    services.userborn.enable = true;
+      # nixos-init boots without activation scripts and needs the overlay /etc and userborn
+      system.nixos-init.enable = true;
+      system.etc.overlay = {
+        enable = true;
+        mutable = true;
+      };
+      services.userborn.enable = true;
 
-    # --- [BOOT] -------------------------------------------------------------------------
+      # --- [BOOT] -----------------------------------------------------------------------
 
-    boot = {
-      tmp.cleanOnBoot = true;
-      loader = {
-        systemd-boot.configurationLimit = 5;
-        grub.configurationLimit = 5;
+      boot = {
+        # An unattended guest reboots after a kernel panic in place of hanging until someone opens the console
+        kernelParams = [ "panic=1" ];
+        # The provider's KVM guests expose no /dev/watchdog, so softdog backs the systemd runtime watchdog
+        kernelModules = [ "softdog" ];
+        tmp.cleanOnBoot = true;
+        loader = {
+          systemd-boot.configurationLimit = 5;
+          grub.configurationLimit = 5;
+        };
+      };
+
+      # --- [DAEMON] ---------------------------------------------------------------------
+
+      # Builds yield CPU and disk to the services a server hosts
+      nix.daemonCPUSchedPolicy = "batch";
+      nix.daemonIOSchedClass = "idle";
+
+      # --- [RECOVERY] -------------------------------------------------------------------
+
+      systemd = {
+        enableEmergencyMode = false;
+        settings.Manager.RuntimeWatchdogSec = "30s";
+        services.nix-daemon.serviceConfig.OOMScoreAdjust = 250;
       };
     };
-
-    # --- [RECOVERY] ---------------------------------------------------------------------
-
-    systemd = {
-      enableEmergencyMode = false;
-      settings.Manager = {
-        RuntimeWatchdogSec = "30s";
-        KExecWatchdogSec = "5min";
-      };
-      services.nix-daemon.serviceConfig.OOMScoreAdjust = 250;
-    };
-
-    # --- [DOCUMENTATION] ----------------------------------------------------------------
-
-    documentation.enable = false;
-  };
 }

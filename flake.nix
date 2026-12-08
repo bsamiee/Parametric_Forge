@@ -42,6 +42,11 @@
       inputs.flake-compat.follows = "";
     };
 
+    disko = {
+      url = "github:nix-community/disko";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # nixpkgs does not follow, so every llm-agents package keeps its cache.numtide.com hit
     llm-agents = {
       url = "github:numtide/llm-agents.nix";

@@ -45,9 +45,11 @@ Structural rules:
 - `perSystem` `_module.args`: `pkgs`, `localPackages`, `localDrvs`, `mkApp`
 - Darwin `_module.args`: `mkStampGate`
 - Home Manager `_module.args`: `pkgFor`, `withStamp`, `wrapPackage`, `unpackDebugpy`, `chords`, `zshCompiled`, `zshInit`, `zshOrder`, `zshTermGuard`
-- `local.hosts.<name>` sets `kind`, `profile`, `user`, `os`, and `hm`, `hosts.nix` derives `isVm`, `isVps`, `sshUser`, `fqdn`, `logDir`, and paths
+- `local.hosts.<name>` sets `kind`, `system`, `profile`, `user`, `os`, and `hm`, `hosts.nix` derives `isVm`, `isVps`, `sshUser`, `fqdn`, `address`, `secretItems`, `logDir`, and paths
+- VPS hosts name `vps.provider`, whose `vps-<provider>` module sets the disko disk, firmware, console, and resolvers
+- `builder` rows (`maxJobs`, `speedFactor`, `features`) become every other host's `nix.buildMachines`, and `cores` stays fleet-wide since ssh-ng sends the client's value
 - Fleet scaffolding (`nixos-vps`, `external-linux`, `nixos.server`, deploy-rs, Tailscale, VM drivers) stays, evaluated through `local.probes`
-- `modules/base/environment.nix` (`local.env`) owns `systemEnv` (no home paths), `userEnv`, their union `sharedEnv`, XDG layout, and .NET SDK
+- `modules/base/environment.nix` (`local.env`) owns `systemEnv` (no home paths), `userEnv`, their union `sharedEnv`, XDG layout, .NET SDK, and Linux `machineSecrets`
 - `modules/home/theme/colors.nix` (`local.theme`) owns palette tokens, the ANSI table, roles, and `LS_COLORS`, and each tool maps roles itself
 - `modules/home/terminal/chords.nix` owns key chords for Karabiner-Elements, WezTerm, and Zellij
 - User-domain macOS defaults go in Home Manager `targets.darwin.defaults`, root-domain rows in nix-darwin `system.defaults`
@@ -172,6 +174,7 @@ Private cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`niks3` 
 - `update-pins.yml` runs `nix run .#update-pins` on `macos-26` with `github.token` alone
 - `update-pins.yml` publishes `update/pins` from an `ubuntu-slim` job in environment `pins` as the `bsamiee-pins` App
 - `redeploy switch` builds locally and pushes nothing, and CI fills the private cache
+- `ciPlan.hosts` rows build each VPS deploy profile and `install-<host>` check in a `hosts` job after the package chains
 
 ## [05]-[COMMANDS_AND_VERIFICATION]
 
@@ -199,16 +202,20 @@ Run every command standalone from repository root, never chained with `&&`:
 |  [18]   | Store and build statistics         | `redeploy stats`                                                                               |
 |  [19]   | Inspect configuration in REPL      | `redeploy repl`                                                                                |
 |  [20]   | Refresh 1Password cache and netrc  | `secrets-refresh [--reauth] [--files-only]`                                                    |
+|  [21]   | Deploy VPS hosts through deploy-rs | `redeploy deploy [node...] [-- deploy args]`                                                   |
+|  [22]   | Reinstall a VPS host, wiping disk  | `redeploy install <host> [nixos-anywhere args]`                                                |
 
-`nix flake check` builds the same 10 checks on every system:
+`nix flake check` builds the same 11 checks on every system, and `install-<host>` VM tests on `x86_64-linux`:
 - `actions-lint`: `jactionlint --profile pedantic --strict-exit --no-online`, `zizmor --offline --min-severity medium`, `.github/*.jq` compile
 - `activation-scripts`: `bash -n` over each Darwin activate script, `shellcheck` over local activation snippets and `nix-store-mount`
 - `eval`: toplevel `drvPath` of every host and `lib.drvPaths.probes` (`vps` with its deploy-rs profile, `parallels`, `qemu`)
 - `invariants` over files and packages: `testRepoStructure`, `testZellijTileParity`, `testRustToolchainParity`, `testLocalPackageHygiene`
-- `invariants` over pins, fleet, and CI: `testPinBijectivity`, `testToolCommandUniqueness`, `testFleetInvariants`, `testCiParity`, `testPythonParity`
-- `invariants` over Home Manager data: `testChordsCollisions`, `testApplicationsUniqueness`, `testLaunchdLabelUniqueness`, `testThemeWcagContrast`
+- `invariants` over pins and CI: `testPinBijectivity`, `testToolCommandUniqueness`, `testCiParity`, `testPythonParity`
+- `invariants` over Home Manager data: `testChordsCollisions`, `testApplicationsUniqueness`
 - `luacheck` (`--std lua54`), `nix-lint` (`statix`, `deadnix -W`), `python-lint` (`ruff check`, `ty check`), and `tombi` (`tombi lint`)
 - `treefmt` (`modules/flake/formatter.nix`, no unmatched files) and `zellij-statusbar` (`clippy` and `wasmtime` tests)
+- `apps`: builds every app program, so `writeShellApplication` runs `shellcheck` over each
+- `install-<host>`: disko partitions, installs, and reboots each VPS layout under SeaBIOS in a KVM guest
 
 Verification after edits:
 - Run `nix fmt -- --ci` and `nix flake check` after every change
@@ -237,6 +244,6 @@ Verified CLI and evaluation contracts for agents in this repository:
 - CI sets both lints to `fatal` with `abort-on-warn` and `allow-import-from-derivation = false`
 - Darwin `nix-maintenance` runs `angrr` with `/etc/angrr/config.toml`, validated at build time from `local.nix.angrrPolicy`
 - `angrrPolicy` expires `result` roots after `3d` and `nix-devshell` roots after `14d`, before `nh clean all` with `programs.nh.clean.extraArgs`
-- `programs.nh.clean.extraArgs` (`--keep 3 --keep-since 3d --no-gcroots`) keeps at least 3 rollback points
+- `programs.nh.clean.extraArgs` (`--no-gcroots`) keeps the current generation alone, with no rollback points
 - NixOS runs `services.angrr` before `programs.nh.clean`
 - `redeploy rollback [gen]` calls `darwin-rebuild --rollback` or `--switch-generation`, and `nh os rollback` on NixOS

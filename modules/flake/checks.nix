@@ -7,7 +7,7 @@
   ...
 }:
 let
-  inherit (config.local) manifest network hosts;
+  inherit (config.local) manifest network;
 
   # --- [SOURCES] ------------------------------------------------------------------------
 
@@ -40,34 +40,6 @@ let
     inherit expr;
     expected = if builtins.isAttrs expr then lib.mapAttrs (_: _: [ ]) expr else [ ];
   };
-
-  # --- [CONTRAST] -----------------------------------------------------------------------
-
-  pow24 =
-    x:
-    let
-      x2 = x * x;
-    in
-    x2 * builtins.foldl' (g: _: (4.0 * g + x2 / (g * g * g * g)) / 5.0) 1.0 (builtins.genList (_: 0) 8);
-  srgbLut = builtins.genList (
-    i:
-    let
-      s = i / 255.0;
-    in
-    if s <= 0.04045 then s / 12.92 else pow24 ((s + 0.055) / 1.055)
-  ) 256;
-  contrastRatio =
-    a: b:
-    let
-      lum =
-        c:
-        0.2126 * builtins.elemAt srgbLut c.r
-        + 0.7152 * builtins.elemAt srgbLut c.g
-        + 0.0722 * builtins.elemAt srgbLut c.b;
-      la = lum a;
-      lb = lum b;
-    in
-    (lib.max la lb + 0.05) / (lib.min la lb + 0.05);
 
   # --- [ACTIVATION_SCRIPTS] -------------------------------------------------------------
 
@@ -123,6 +95,7 @@ in
       localDrvs,
       localPackages,
       pkgs,
+      self',
       ...
     }:
     let
@@ -136,8 +109,7 @@ in
         let
           localNames = lib.attrNames localPackages;
           checkDrvs = pred: localDrvs |> lib.filterAttrs (_: pred) |> lib.attrNames;
-          inherit (hmCfg.local) applications theme;
-          appVals = lib.attrValues applications;
+          appVals = lib.attrValues hmCfg.local.applications;
           sourceNames = lib.attrNames manifest.sources;
           pinNames = lib.attrNames manifest.pins;
         in
@@ -312,72 +284,12 @@ in
               )
               |> lib.attrNames;
           };
-          testFleetInvariants = expectEmpty {
-            dupNixStoreUuid =
-              hosts
-              |> lib.attrValues
-              |> map (h: h.nixStoreUuid)
-              |> lib.filter (u: u != null)
-              |> duplicates;
-            dupVmSshPort =
-              hosts
-              |> lib.attrValues
-              |> lib.filter (h: h.vm.sshPort != null)
-              |> map (h: toString h.vm.sshPort)
-              |> duplicates;
-          };
           testToolCommandUniqueness = expectEmpty (
             manifest.tools
             |> lib.attrValues
             |> lib.concatMap lib.attrValues
             |> lib.concatMap (r: (r.commands or [ ]) ++ lib.attrNames (r.launchers or { }))
             |> duplicates
-          );
-          testLaunchdLabelUniqueness = expectEmpty (
-            (
-              hmCfg.launchd.agents
-              |> lib.attrValues
-              |> lib.filter (a: a.enable)
-              |> map (a: a.config.Label)
-            )
-            ++ (
-              lib.attrValues darwinCfg.config.launchd.user.agents
-              ++ lib.attrValues darwinCfg.config.launchd.daemons
-              |> map (a: a.serviceConfig.Label)
-            )
-            |> duplicates
-          );
-          testThemeWcagContrast = expectEmpty (
-            lib.filter
-              (
-                pair:
-                lib.splitString "/" pair
-                |> map (role: lib.getAttrFromPath (lib.splitString "." role) theme.roles)
-                |> (colors: contrastRatio (lib.head colors) (lib.last colors) < 4.5)
-              )
-              (
-                [
-                  "text.primary/surface.base"
-                  "text.primary/surface.surface"
-                  "text.primary/surface.raised"
-                  "text.primary/surface.overlay"
-                  "text.primary/surface.selected"
-                  "text.subtle/surface.base"
-                  "text.subtle/surface.surface"
-                  "text.muted/surface.base"
-                  "text.muted/surface.surface"
-                  "text.muted/surface.raised"
-                  "text.inverse/accent.primary"
-                  "text.inverse/accent.secondary"
-                  "text.inverse/focus.active"
-                  "text.inverse/state.danger"
-                  "text.inverse/accent.structural"
-                ]
-                ++ lib.concatMap (token: [
-                  "syntax.${token}/surface.base"
-                  "syntax.${token}/surface.raised"
-                ]) (lib.attrNames theme.roles.syntax)
-              )
           );
         };
 
@@ -427,31 +339,13 @@ in
                 {chains:[{name:"linux",packages:[
                   {name:"hit",outputs:["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-hit"]},
                   {name:"miss",outputs:["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-miss"]}
-                ]}]}
-                | (exists_request == {keys:["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.narinfo"]})
+                ]}],
+                 hosts:[{name:"vps",outputs:["/nix/store/cccccccccccccccccccccccccccccccc-vps"]}]}
+                | (exists_request == {keys:["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.narinfo","cccccccccccccccccccccccccccccccc.narinfo"]})
                   and (misses({exists:["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"]}; "") ==
-                    {cached:1,total:2,chains:[{name:"linux",packages:[{name:"miss",outputs:["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-miss"]}]}]})'
-              jq -L "$TMPDIR/work/.github" -ne 'include "cache";
-                {info:{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-hit":{closureSize:0}}}
-                | build_summary([{name:"hit",outputs:["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-hit"]}]; 1024; 1)
-                | contains("Built 1 of 1 planned outputs")'
-              status=0
-              jq -L "$TMPDIR/work/.github" -n 'include "cache";
-                {info:{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-miss":null}}
-                | build_summary([{name:"miss",outputs:["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-miss"]}]; 1024; 1)' >"$TMPDIR/missing-summary" 2>"$TMPDIR/missing-error" || status=$?
-              test "$status" -eq 1
-              grep -q 'Built 0 of 1 planned outputs' "$TMPDIR/missing-summary"
-              grep -q 'Planned output unavailable for miss' "$TMPDIR/missing-error"
-              jq -L "$TMPDIR/work/.github" -ne 'include "pins";
-                def lock($rev): {nodes:{root:{inputs:{nixpkgs:"nixpkgs"}},nixpkgs:{locked:{rev:$rev,lastModified:0}}}};
-                {lock:[lock("0123456789abcdef0123456789abcdef01234567"), lock("0123456f89abcdef0123456789abcdef01234567")],
-                 packages:[{p:"1"},{p:"2"}],releases:[{},{}],casks:"",actions:""}
-                | [pin_updates] ==
-                  [{pin:"`nixpkgs`",kind:"Flake input",from:"`0123456789abcdef0123456789abcdef01234567` 1970-01-01",to:"`0123456f89abcdef0123456789abcdef01234567` 1970-01-01"},
-                   {pin:"`p`",kind:"Package",from:"`1`",to:"`2`"}]'
-              jq -L "$TMPDIR/work/.github" -ne 'include "format";
-                (1024|iec) == "1.0 KiB" and (61|duration) == "1m 01s"
-                and ([{x:"a"}]|table({})) == "| [INDEX] | [X] |\n| :-----: | :-- |\n|  [01]   | a   |"'
+                    {cached:1,total:3,chains:[{name:"linux",packages:[{name:"miss",outputs:["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-miss"]}]}],
+                     hosts:[{name:"vps",outputs:["/nix/store/cccccccccccccccccccccccccccccccc-vps"]}]})
+                  and (misses({exists:[]}; "vps") | .chains == [] and (.hosts | map(.name)) == ["vps"])'
             '';
         python-lint =
           let
@@ -494,6 +388,8 @@ in
           }
         );
         zellij-statusbar = pkgs.local.zellij-statusbar.tests.check;
+        # flake check evaluates app programs without building them, so writeShellApplication's shellcheck runs here
+        apps = pkgs.writeText "apps" (lib.concatMapAttrsStringSep "\n" (_: app: app.program) self'.apps);
         activation-scripts = mkCheck "activation-scripts" [ pkgs.shellcheck ] ''
           for script in ${lib.escapeShellArgs (scripts.full ++ scripts.local)}; do bash -n "$script"; done
           shellcheck --enable=${

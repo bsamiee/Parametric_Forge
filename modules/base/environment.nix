@@ -13,7 +13,8 @@ let
       in
       {
         "${remote}_TYPE" = "sftp";
-        "${remote}_SSH" = "ssh ${name}";
+        # rclone keeps whole-filesystem access while interactive logins land on the user
+        "${remote}_SSH" = "ssh root@${name}";
       }
     );
 in
@@ -48,6 +49,13 @@ in
         dir = gamDir;
         serviceAccountFile = "${gamDir}/oauth2service.json";
       };
+      # Linux hosts read install-placed machine secrets from one root-owned directory wheel reads
+      machineSecrets = lib.mapNullable (dir: {
+        inherit dir;
+        opServiceAccount = "${dir}/op-service-account";
+        tailscaleAuthKey = "${dir}/tailscale-auth-key";
+        rootPassword = "${dir}/root-password";
+      }) (if pkgs.stdenv.hostPlatform.isLinux then "/var/lib/secrets" else null);
 
       # --- [DOTNET] ---------------------------------------------------------------------
 
@@ -74,13 +82,33 @@ in
             type = lib.types.attrsOf lib.types.str;
             default = { };
           };
+          stringRecord =
+            fields:
+            lib.types.submodule {
+              options = lib.genAttrs fields (_: lib.mkOption { type = lib.types.str; });
+            };
         in
         {
-          xdg = derived (lib.types.attrsOf lib.types.str) xdg;
+          xdg = derived (stringRecord [
+            "configHome"
+            "cacheHome"
+            "dataHome"
+            "stateHome"
+            "binHome"
+          ]) xdg;
           cargoHome = derived lib.types.str cargoHome;
           bashHistory = derived lib.types.str bashHistory;
           devshellCache = derived lib.types.str devshellCache;
-          gam = derived (lib.types.attrsOf lib.types.str) gam;
+          gam = derived (stringRecord [
+            "dir"
+            "serviceAccountFile"
+          ]) gam;
+          machineSecrets = derived (lib.types.nullOr (stringRecord [
+            "dir"
+            "opServiceAccount"
+            "tailscaleAuthKey"
+            "rootPassword"
+          ])) machineSecrets;
           dotnetSdk = derived lib.types.package dotnetSdk;
           dotnetRoot = derived lib.types.str dotnetRoot;
           # Root shells source the system environment too, so its rows name no home path

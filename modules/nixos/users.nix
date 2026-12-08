@@ -1,8 +1,8 @@
 {
   flake.modules.nixos.base =
-    { config, ... }:
+    { config, lib, ... }:
     let
-      inherit (config.local) user;
+      inherit (config.local) host user;
     in
     {
 
@@ -16,7 +16,11 @@
           extraGroups = [ "wheel" ];
           linger = true;
         };
-        root.openssh.authorizedKeys.keys = [ user.sshPublicKey ];
+        root = {
+          openssh.authorizedKeys.keys = [ user.sshPublicKey ];
+          # The provider console logs in with this install-placed hash when neither SSH path answers
+          hashedPasswordFile = lib.mkIf host.isVps config.local.env.machineSecrets.rootPassword;
+        };
       };
     };
 }

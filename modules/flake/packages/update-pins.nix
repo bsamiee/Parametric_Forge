@@ -256,6 +256,7 @@ in
                     content=$(<"$rb")
                     content=''${content/version \"$cur\"/version \"$latest\"}
                     # Homebrew's loader evaluates url interpolations (version.csv.first) that substitution cannot
+                    # shellcheck disable=SC2016 # Ruby, not the shell, expands $stdin
                     if ! asset_url=''${ brew ruby -e 'require "cask/cask_loader"; puts Cask::CaskLoader::FromContentLoader.new($stdin.read).load(config: nil).url' <<<"$content"; }; then
                       printf 'update-pins: cask %s: url of %s does not resolve\n' "$token" "$latest" >&2
                       failed+=("cask:$token"); continue
@@ -295,7 +296,7 @@ in
           if ((run_verify && !dry_run && ''${#failed[@]} == 0)); then
             printf '==> verify\n'
             nix fmt -- --ci || failed+=(fmt)
-            nix flake check || failed+=(check)
+            nix flake check --all-systems || failed+=(check)
           fi
 
           ((''${#failed[@]} == 0)) || { printf 'update-pins failed for: %s\n' "''${failed[*]}" >&2; exit 1; }

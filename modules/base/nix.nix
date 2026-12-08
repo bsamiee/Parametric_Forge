@@ -1,6 +1,6 @@
 { config, inputs, ... }:
 let
-  inherit (config.local) network;
+  inherit (config.local) network hosts;
 in
 {
   flake.modules.generic.base =
@@ -27,6 +27,7 @@ in
       cachePrune = pkgs.writeShellApplication {
         name = "nix-cache-prune";
         runtimeInputs = [
+          pkgs.coreutils
           pkgs.findutils
           pkgs.git
         ];
@@ -42,7 +43,8 @@ in
             evalCaches=("$root"/eval-cache-v*)
             ((''${#evalCaches[@]})) && while IFS= read -r -d "" db; do
               [[ -e $db-wal && -z ''${ find "$db-wal" -mtime +14 -print -quit; } ]] && continue
-              rm -f -- "$db" "$db-wal" "$db-shm" || status=$?
+              # The WAL leaves before its database, so an evaluator opening a recreated database never replays it
+              rm -f -- "$db-wal" "$db-shm" "$db" || status=$?
             done < <(find "''${evalCaches[@]}" -maxdepth 1 -type f -name '*.sqlite' -mtime +14 -print0)
             for repo in "$root"/tarball-cache-v*; do
               packs=("$repo"/objects/pack/*.pack)
@@ -66,7 +68,12 @@ in
         };
         maintenanceTime = lib.mkOption {
           readOnly = true;
-          type = lib.types.attrsOf lib.types.ints.u8;
+          type = lib.types.submodule {
+            options = {
+              hour = lib.mkOption { type = lib.types.ints.between 0 23; };
+              minute = lib.mkOption { type = lib.types.ints.between 0 59; };
+            };
+          };
           default = {
             hour = 3;
             minute = 15;
@@ -89,7 +96,9 @@ in
         # secrets-refresh writes where nix.conf reads, since !include skips a missing file without error
         secretFiles = lib.mkOption {
           readOnly = true;
-          type = lib.types.attrsOf lib.types.str;
+          type = lib.types.submodule {
+            options = lib.genAttrs [ "dir" "netrc" "tokens" ] (_: lib.mkOption { type = lib.types.str; });
+          };
           default = secretFiles;
         };
       };
@@ -101,6 +110,22 @@ in
         channel.enable = false;
         registry = removeAttrs inputs [ "self" ] |> lib.mapAttrs (_: flake: { inherit flake; });
         extraOptions = "!include ${secretFiles.tokens}";
+        # Tailnet peers with a builder row take foreign-system builds, the root daemon authenticating through Tailscale SSH
+        buildMachines = lib.optionals (!config.local.host.isVm) (
+          removeAttrs hosts [ config.local.host.name ]
+          |> lib.filterAttrs (_: peer: peer.builder != null)
+          |> lib.mapAttrsToList (
+            _: peer: {
+              hostName = peer.fqdn;
+              inherit (peer) sshUser;
+              systems = [ peer.system ];
+              protocol = "ssh-ng";
+              inherit (peer.builder) maxJobs speedFactor;
+              supportedFeatures = peer.builder.features;
+            }
+          )
+        );
+        distributedBuilds = config.nix.buildMachines != [ ];
 
         settings = {
 
@@ -120,11 +145,12 @@ in
 
           # --- [PERFORMANCE_AND_SUBSTITUTION]
 
-          min-free = "10G";
-          max-free = "30G";
+          # ssh-ng hands each remote builder the client's cores, so one width holds on every builder
+          cores = lib.mkDefault 4;
+          min-free = lib.mkDefault "10G";
+          max-free = lib.mkDefault "30G";
           http3 = true;
           http-connections = 50;
-          download-buffer-size = 268435456;
           max-substitution-jobs = 32;
           max-silent-time = 1800;
           connect-timeout = 10;
@@ -159,7 +185,8 @@ in
       config.programs.nh = {
         enable = true;
         flake = config.local.host.flakeRoot;
-        clean.extraArgs = "--keep 3 --keep-since 3d --no-gcroots";
+        # nh defaults keep the current generation alone, and angrr expires GC roots by its own policy
+        clean.extraArgs = "--no-gcroots";
       };
       config.local.env.systemEnv = {
         NH_ELEVATION_STRATEGY = "passwordless";

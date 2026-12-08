@@ -4,6 +4,7 @@
     {
       config,
       lib,
+      options,
       pkgs,
       ...
     }:
@@ -107,8 +108,54 @@
           sandbox = "relaxed";
         };
       };
-      # Upstream activation sends nix-daemon HUP whenever `diff /etc/nix/machines` fails, as it does while no generation has the file
-      config.environment.etc."nix/machines".text = lib.mkDefault "";
+
+      # --- [LINUX_BUILDER] --------------------------------------------------------------
+
+      # The Virtualization.framework guest boots on the first build connection, stops after 10 idle minutes,
+      # and substitutes its own closure from cache.nixos.org; nested /dev/kvm accelerates aarch64 guests alone
+      config.nix.linux-builder = {
+        enable = true;
+        package = pkgs.darwin.linux-builder-vz;
+        systems = [ "aarch64-linux" ];
+        # Four slots at the fleet's 4 cores give 16 processes on 8 vCPUs
+        maxJobs = 4;
+        supportedFeatures = [
+          "kvm"
+          "benchmark"
+          "big-parallel"
+          "nixos-test"
+        ];
+        config.virtualisation = {
+          cores = 8;
+          darwin-builder = {
+            memorySize = 16 * 1024;
+            diskSize = 64 * 1024;
+          };
+          # M3 and later hand the guest a working /dev/kvm, which kvm and nixos-test derivations need
+          vz.nestedVirtualization = true;
+        };
+      };
+      # Rosetta runs x86_64-linux builds in the same guest without kvm, behind native derby, on a copy of
+      # upstream's guest row that keeps its connection and pinned host key
+      config.nix.buildMachines =
+        options.nix.buildMachines.definitionsWithLocations
+        |> lib.findFirst (def: lib.hasSuffix "/linux-builder.nix" def.file) (
+          throw "nix-darwin defines no linux-builder machine"
+        )
+        |> (def: lib.head def.value)
+        |> (guest: [
+          (
+            guest
+            // {
+              speedFactor = 1;
+              systems = [ "x86_64-linux" ];
+              supportedFeatures = [
+                "benchmark"
+                "big-parallel"
+              ];
+            }
+          )
+        ]);
 
       # --- [GARBAGE_COLLECTION] ---------------------------------------------------------
 

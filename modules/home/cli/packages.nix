@@ -1,4 +1,3 @@
-{ inputs, ... }:
 {
   flake.modules.homeManager = {
 
@@ -48,7 +47,7 @@
 
           # --- [CLOUD]
 
-          inputs.deploy-rs.packages.${pkgs.stdenv.hostPlatform.system}.default
+          pkgs.local.deploy-rs
           (pkgFor "doctl")
           (pkgFor "gam")
           pkgs.local.gemini-api

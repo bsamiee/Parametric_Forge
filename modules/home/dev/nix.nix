@@ -76,11 +76,8 @@
               transformOptions =
                 option:
                 let
-                  loc = lib.lists.removePrefix [
-                    "home-manager"
-                    "users"
-                    config.home.username
-                  ] option.loc;
+                  # Home Manager evaluates under the prefix of its host or test node, which documented names drop
+                  loc = lib.drop (lib.length options.home.username.loc - 2) option.loc;
                 in
                 option
                 // {

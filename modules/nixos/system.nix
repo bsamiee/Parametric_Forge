@@ -20,6 +20,8 @@
 
     services.envfs.enable = true;
     programs.nix-ld.enable = true;
+    # FUSE is opt-in since 26.11, and rclone mount needs fusermount3
+    programs.fuse.enable = true;
 
     # --- [DOCUMENTATION] ----------------------------------------------------------------
 

@@ -28,8 +28,8 @@ in
 
       # --- [SECRET_REFERENCES] ----------------------------------------------------------
 
-      opRef = path: "op://${user.onePassword.tokenVault}/${path}";
-      serviceAccountRef = opRef "OP_SERVICE_ACCOUNT_TOKEN/token";
+      opRef = user.onePassword.ref;
+      serviceAccountRef = opRef user.onePassword.serviceAccountItem;
       tokenRows = {
         GEMINI_API_KEY = null;
         GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY = null;
@@ -137,7 +137,7 @@ in
       # --- [SECRETS_REFRESH] ------------------------------------------------------------
 
       opBin = lib.getExe pkgs._1password-cli;
-      serviceAccountFallback = "/run/secrets/op-service-account";
+      serviceAccountFallback = osConfig.local.env.machineSecrets.opServiceAccount;
       refreshFlags = {
         "--reauth" = "Re-authenticate 1Password service account token";
         "--files-only" = "Restore missing secret files only";

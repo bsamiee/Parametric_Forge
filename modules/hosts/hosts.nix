@@ -24,10 +24,13 @@ let
 
   # --- [HOST_SCHEMA] --------------------------------------------------------------------
 
-  vmGuests =
+  modulesOfPrefix =
+    prefix:
     nixos
-    |> lib.filterAttrs (name: _: lib.hasPrefix "vm-" name)
-    |> lib.mapAttrs' (name: lib.nameValuePair (lib.removePrefix "vm-" name));
+    |> lib.filterAttrs (name: _: lib.hasPrefix prefix name)
+    |> lib.mapAttrs' (name: lib.nameValuePair (lib.removePrefix prefix name));
+  vmGuests = modulesOfPrefix "vm-";
+  vpsProviders = modulesOfPrefix "vps-";
   derived =
     type: default:
     mkOption {
@@ -69,10 +72,8 @@ let
             "external-linux"
           ];
         };
-        system = mkOption {
-          type = types.enum kindSystems;
-          default = lib.head kindSystems;
-        };
+        # Required, since a default from the flake's systems list changes with its order
+        system = mkOption { type = types.enum kindSystems; };
         profile = memberOf (lib.attrNames profiles);
         user = memberOf (lib.attrNames users);
         label = mkOption {
@@ -80,12 +81,76 @@ let
           default = name;
         };
         nixStoreUuid = mkOption {
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.strMatching "[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}"
+          );
           default = null;
         };
         rcloneSftp = mkOption {
           type = types.bool;
           default = false;
+        };
+        # Static uplink of a host whose provider serves no DHCP
+        uplink = mkOption {
+          type = types.nullOr (
+            types.submodule {
+              options = {
+                mac = mkOption { type = types.strMatching "[[:xdigit:]]{2}(:[[:xdigit:]]{2}){5}"; };
+                addresses = mkOption {
+                  type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+/[0-9]{1,3}");
+                };
+                gateways = mkOption { type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+"); };
+              };
+            }
+          );
+          default = null;
+        };
+        # Public ed25519 host key, whose private half an install places at /etc/ssh for sshd and Tailscale SSH alike
+        hostKey = mkOption {
+          type = types.nullOr (types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}");
+          default = null;
+        };
+        vps = {
+          provider = mkOption (
+            {
+              type = (if isVps then lib.id else types.nullOr) (types.enum (lib.attrNames vpsProviders));
+            }
+            // lib.optionalAttrs (!isVps) { default = null; }
+          );
+          id = mkOption {
+            type = types.nullOr types.ints.positive;
+            default = null;
+          };
+        };
+        # Remote builder rows other hosts derive nix.buildMachines from
+        builder = mkOption {
+          type = types.nullOr (
+            types.submodule {
+              options = {
+                maxJobs = mkOption { type = types.ints.positive; };
+                speedFactor = mkOption {
+                  type = types.ints.positive;
+                  default = 1;
+                };
+                # VM tests request kvm and nixos-test, which belong only to a builder exposing /dev/kvm
+                features = mkOption {
+                  type = types.listOf (
+                    types.enum [
+                      "benchmark"
+                      "big-parallel"
+                      "nixos-test"
+                      "kvm"
+                    ]
+                  );
+                  default = [
+                    "benchmark"
+                    "big-parallel"
+                  ];
+                };
+              };
+            }
+          );
+          default = null;
         };
         vm = {
           driver = mkOption {
@@ -94,7 +159,7 @@ let
           };
           # Only the vz driver forwards a host port to guest sshd
           sshPort = mkOption {
-            type = types.nullOr types.port;
+            type = types.nullOr (types.ints.between 1 65535);
             default = if isVm && config.vm.driver == "vz" then 2222 else null;
           };
         };
@@ -111,7 +176,19 @@ let
         );
         shell = derived types.str "/run/current-system/sw/bin/zsh";
         fqdn = derived types.str "${name}.${network.tailnet.magicDnsSuffix}";
-        sshUser = derived types.str (if config.user == null || isVps then "root" else config.user);
+        # First uplink address without its prefix length, which public OpenSSH and installs reach
+        address = derived (types.nullOr types.str) (
+          lib.mapNullable (uplink: lib.head (lib.splitString "/" (lib.head uplink.addresses))) config.uplink
+        );
+        # 1Password items an install reads, named for the host
+        secretItems = derived (types.attrsOf types.str) (
+          lib.mapAttrs (_: suffix: "${lib.toUpper name}_${suffix}") {
+            hostKey = "SSH_HOST_KEY/token";
+            rootPassword = "ROOT_PASSWORD/password";
+          }
+        );
+        # VPS logins land in the user's Home Manager shell, and deploy-rs reaches root through sudo
+        sshUser = derived types.str (if config.user == null then "root" else config.user);
         logDir = derived (types.nullOr types.str) (
           if isDarwin then lib.mapNullable (home: "${home}/Library/Logs") homeDir else null
         );
@@ -182,6 +259,7 @@ let
         ]
         ++ platform.os
         ++ lib.optional host.isVm vmGuests.${host.vm.driver}
+        ++ lib.optional host.isVps vpsProviders.${host.vps.provider}
         ++ profile.os
         ++ host.os;
       }
@@ -194,21 +272,22 @@ let
     host: configuration:
     withSystem host.system (
       { pkgs, ... }:
+      let
+        # The input's activators read deploy-rs from `final`, so they reuse this package set and its deploy-rs build
+        deployLib =
+          (inputs.deploy-rs.overlays.default (pkgs // { deploy-rs.deploy-rs = pkgs.local.deploy-rs; }) pkgs)
+          .deploy-rs.lib;
+      in
       {
-        hostname = host.fqdn;
-        inherit (host) sshUser;
+        # Tailscale SSH sessions live in the tailscaled unit an activation can restart, and OpenSSH sessions survive it
+        hostname = if host.address != null then host.address else host.fqdn;
+        sshUser = "root";
+        # The host substitutes its system from the caches CI fills in place of a copy over the uplink
+        remoteBuild = true;
+        confirmTimeout = 60;
         profiles.system = {
           user = "root";
-          path =
-            (pkgs.appendOverlays [
-              inputs.deploy-rs.overlays.default
-              (_: prev: {
-                deploy-rs = prev.deploy-rs // {
-                  inherit (pkgs) deploy-rs;
-                };
-              })
-            ]).deploy-rs.lib.activate.nixos
-              configuration;
+          path = deployLib.activate.nixos configuration;
         };
       }
     );
@@ -277,6 +356,13 @@ in
     packages.${vzSystem} = lib.mapAttrs' (
       name: host: lib.nameValuePair "vm-${name}" (mkVmRunner host)
     ) (hostsWhere (host: host.isVm && host.vm.driver == "vz"));
+    # disko partitions, installs, and reboots each VPS disk layout in a KVM guest before an install touches the disk
+    checks = lib.foldlAttrs (
+      checks: name: host:
+      lib.recursiveUpdate checks {
+        ${host.system}."install-${name}" = self.nixosConfigurations.${name}.config.system.build.installTest;
+      }
+    ) { } (hostsWhere (host: host.isVps));
   }
   // lib.optionalAttrs (deployHosts != { }) {
     deploy.nodes = lib.mapAttrs (

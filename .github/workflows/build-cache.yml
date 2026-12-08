@@ -19,7 +19,7 @@ on:
 
         inputs:
             package:
-                description: packages.<system> attribute to build alone in place of flake checks and every uncached package
+                description: packages.<system> attribute or VPS host to build alone in place of flake checks and every uncached target
                 type: string
 
 # Pull request runs cancel older runs of their pull request, reruns and pushes take a group of their own
@@ -52,6 +52,7 @@ jobs:
             id-token: write # exchanges for the niks3 OIDC token
         outputs:
             matrix: ${{ steps.misses.outputs.matrix }}
+            hosts: ${{ steps.misses.outputs.hosts }}
         steps:
             - name: Reject dispatch outside niks3 branches
               if: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/update/') }}
@@ -79,7 +80,7 @@ jobs:
                   oidc_token="$(curl -fsS --retry 3 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" --url-query "audience=$NIKS3_URL" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)"
                   response="$(jq -L .github -c 'include "cache"; exists_request' <<<"$ci_plan" | curl -fsS --retry 3 --json @- --oauth2-bearer "$oidc_token" "$NIKS3_URL/api/closures/exists")"
                   misses="$(jq -L .github -c --argjson response "$response" --arg package "$PACKAGE" 'include "cache"; misses($response; $package)' <<<"$ci_plan")"
-                  jq -r '"matrix=\(.chains | tojson)"' <<<"$misses" >>"$GITHUB_OUTPUT"
+                  jq -r '"matrix=\(.chains | tojson)", "hosts=\(.hosts | tojson)"' <<<"$misses" >>"$GITHUB_OUTPUT"
                   jq -L .github -r 'include "cache"; misses_summary' <<<"$misses" | tee -a "$GITHUB_STEP_SUMMARY"
 
     # --- [FLAKE_CHECK]
@@ -179,11 +180,40 @@ jobs:
                     | jq -L .github -r --argjson packages "$PACKAGES" --argjson free "$free_bytes" --argjson seconds "$BUILD_SECONDS" \
                       'include "cache"; build_summary($packages; $free; $seconds)' | tee -a "$GITHUB_STEP_SUMMARY"
 
+    # --- [HOSTS]
+
+    # Host closures substitute the local packages the build job uploads, so each host starts after it
+    hosts:
+        name: Host (${{ matrix.name }})
+        needs: [misses, build]
+        if: ${{ !cancelled() && needs.misses.result == 'success' && needs.misses.outputs.hosts != '[]' && needs.build.result != 'failure' }}
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: ${{ matrix.timeout }}
+        permissions:
+            contents: read
+            id-token: write # exchanges for the niks3 OIDC token
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.misses.outputs.hosts) }}
+        steps:
+            - *checkout
+            # nix-installer-action adds the kvm system feature where the runner exposes /dev/kvm, which install tests need
+            - name: Setup Nix and niks3
+              uses: $/.github/actions/setup-nix
+              timeout-minutes: *net
+              with:
+                  niks3-url: ${{ env.NIKS3_URL }}
+            - name: Build deploy profile and install test
+              env:
+                  INSTALLABLES: ${{ toJSON(matrix.installables) }}
+              run: jq -r '.[]' <<<"$INSTALLABLES" | nix build --stdin --keep-going --print-build-logs --no-link
+
     # --- [GATE]
 
     gate:
         name: CI
-        needs: [misses, flake-check, casks, build]
+        needs: [misses, flake-check, casks, build, hosts]
         if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 5

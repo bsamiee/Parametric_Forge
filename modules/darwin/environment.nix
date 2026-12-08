@@ -50,9 +50,9 @@
           "/run/current-system/sw"
         ];
         shells = [ host.shell ];
-        systemPath = lib.mkForce pathEntries;
+        systemPath = lib.mkForce env.pathEntries;
         etc.paths = {
-          text = lib.concatLines pathEntries;
+          text = lib.concatLines env.pathEntries;
           knownSha256Hashes = [ "b69252d9ef27a2902707ee4a1217110cd2ab49d013a0a52cc9c39b81dd0298b5" ];
         };
       };

@@ -25,7 +25,7 @@
             nestedVirtualization = true;
             forwardPorts = lib.optional (sshPort != null) {
               host.port = sshPort;
-              guest.port = 22;
+              guest.port = lib.head config.services.openssh.ports;
             };
           };
         };

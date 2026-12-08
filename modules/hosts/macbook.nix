@@ -4,6 +4,7 @@
 
   local.hosts.macbook = {
     kind = "darwin";
+    system = "aarch64-darwin";
     profile = "workstation";
     label = "Bardia's MacBook Pro";
     user = "bardiasamiee";
@@ -11,10 +12,7 @@
     os = [
       {
         system.stateVersion = 7;
-        nix.settings = {
-          max-jobs = 4;
-          cores = 12;
-        };
+        nix.settings.max-jobs = 4;
       }
     ];
     hm = [ { home.stateVersion = "26.11"; } ];

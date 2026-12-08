@@ -6,24 +6,26 @@ def store_name: ltrimstr("/nix/store/");
 
 def narinfo: store_name[:32] + ".narinfo";
 
-def exists_request: {keys: [.chains[].packages[].outputs[] | narinfo]};
+def exists_request: {keys: [(.chains[].packages[], .hosts[]).outputs[] | narinfo]};
 
 def misses($response; $package):
-    if $package != "" and all(.chains[].packages[]; .name != $package) then
-        "::error title=Unknown package::\($package) is in no derived CI chain\n" | halt_error(1)
+    if $package != "" and all(.chains[].packages[], .hosts[]; .name != $package) then
+        "::error title=Unknown target::\($package) names no derived CI chain package or host\n" | halt_error(1)
     end
     | ($response.exists | INDEX(.)) as $narinfos
     | def stored: all(.outputs[]; $narinfos[narinfo]);
+    def wanted: ($package == "" or .name == $package) and (stored | not);
     {
-        cached: [.chains[].packages[] | select(stored)] | length,
-        total: [.chains[].packages[]] | length,
-        chains: .chains | map(.packages |= map(select(($package == "" or .name == $package) and (stored | not))) | select(.packages != []))
+        cached: [.chains[].packages[], .hosts[] | select(stored)] | length,
+        total: [.chains[].packages[], .hosts[]] | length,
+        chains: .chains | map(.packages |= map(select(wanted)) | select(.packages != [])),
+        hosts: .hosts | map(select(wanted))
     };
 
 def misses_summary:
-    "### [CACHE_PLAN]\n\nniks3 held \(.cached) of \(.total) packages and renewed their retention, "
-        + if .chains == [] then "and no chain job runs."
-          else "and chain jobs build these packages:\n\n\([.chains[] as $chain | $chain.packages[] | {chain: "`\($chain.name)`", runner: "`\($chain.runner)`", package: "`\(.name)`", max_jobs: $chain.max_jobs}] | table({max_jobs: ":-:"}))" end;
+    "### [CACHE_PLAN]\n\nniks3 held \(.cached) of \(.total) targets and renewed their retention, "
+        + if .chains == [] and .hosts == [] then "and no build job runs."
+          else "and build jobs build these targets:\n\n\([(.chains[] as $chain | $chain.packages[] | {job: "`\($chain.name)`", runner: "`\($chain.runner)`", target: "`\(.name)`"}), (.hosts[] | {job: "`host/\(.name)`", runner: "`\(.runner)`", target: (.installables | map("`\(.)`") | join(" "))})] | table({}))" end;
 
 def build_summary($packages; $free; $seconds):
     .info as $valid

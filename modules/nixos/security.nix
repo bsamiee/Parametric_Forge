@@ -1,12 +1,22 @@
 {
-  flake.modules.nixos.base = {
+  flake.modules.nixos.base =
+    { config, ... }:
+    {
 
-    # --- [FIREWALL] ---------------------------------------------------------------------
+      # --- [FIREWALL] ---------------------------------------------------------------------
 
-    networking.nftables.enable = true;
+      networking.nftables.enable = true;
 
-    # --- [SUDO] -------------------------------------------------------------------------
+      # --- [SUDO] -------------------------------------------------------------------------
 
-    security.sudo.wheelNeedsPassword = false;
-  };
+      security.sudo.wheelNeedsPassword = false;
+
+      # --- [SECRETS] ----------------------------------------------------------------------
+
+      systemd.tmpfiles.settings.secrets.${config.local.env.machineSecrets.dir}.d = {
+        mode = "0750";
+        user = "root";
+        group = "wheel";
+      };
+    };
 }

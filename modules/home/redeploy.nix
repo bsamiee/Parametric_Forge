@@ -197,6 +197,29 @@
         };
       }
       // lib.optionalAttrs isDarwin {
+        deploy = {
+          description = "Deploy VPS nodes through deploy-rs with magic rollback";
+          args = "[node...] [-- deploy-rs args]";
+          body = ''
+            targets=()
+            while (($#)) && [[ $1 != -* ]]; do
+              targets+=(${lib.escapeShellArg osConfig.programs.nh.flake}"#$1")
+              shift
+            done
+            [[ ''${1-} != -- ]] || shift
+            ((''${#targets[@]})) || targets=(${lib.escapeShellArg osConfig.programs.nh.flake})
+            # flake check already gates the tree, and deploy-rs would rerun it per invocation
+            exec deploy --skip-checks --targets "''${targets[@]}" "$@"
+          '';
+        };
+        install = {
+          description = "Reinstall a VPS through nixos-anywhere, wiping its disk";
+          args = "HOST [nixos-anywhere args]";
+          body = ''
+            (($#)) || bad_usage
+            exec nix run ${lib.escapeShellArg "${osConfig.programs.nh.flake}#install"} -- "$@"
+          '';
+        };
         upgrade = {
           description = "Upgrade Homebrew packages and relaunch updated apps";
           body = ''
@@ -350,6 +373,7 @@
           if isDarwin then
             [
               config.programs.jq.package
+              pkgs.local.deploy-rs
               pkgs.mas
             ]
           else
