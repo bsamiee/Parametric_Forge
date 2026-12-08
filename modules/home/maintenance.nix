@@ -91,7 +91,7 @@
               /usr/bin/pgrep -qx Xcode || prune 7 "$home"/Library/Developer/Xcode/DerivedData/{ModuleCache.noindex,SDKExplicitPrecompiledModules,CMAKE_TRY_COMPILE-*,CompilerIdCXX-*}
               ${brew} cleanup -s --prune=7 || status=$?
               ${brew} autoremove --quiet || status=$?
-              logs="$home/Library/Logs"
+              logs=${lib.escapeShellArg config.local.host.logDir}
               find "$logs" -mindepth 1 \( -type f \( -mtime +14 -o -size +50M -mtime +7 \) -o -type d -empty -path "$logs/*/*" \) -delete || status=$?
             ''}
           fi

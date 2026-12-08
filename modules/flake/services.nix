@@ -54,7 +54,7 @@ let
         waitForNixStore = false;
         config = launchdJob {
           inherit name argv lowPriority;
-          logDir = if isDaemon then null else "${config.home.homeDirectory}/Library/Logs";
+          logDir = if isDaemon then null else config.local.host.logDir;
           extra =
             if isDaemon then
               {

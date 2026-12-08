@@ -60,7 +60,7 @@
       }:
       let
         inherit (osConfig.local) env;
-        inherit (config.local) secrets;
+        inherit (config.local) host secrets;
         home = config.home.homeDirectory;
 
         # --- [GUI_ENV]
@@ -78,7 +78,7 @@
           ] config.home.sessionVariables
           // {
             PATH = lib.concatStringsSep ":" env.pathEntries;
-            SSH_AUTH_SOCK = config.local.host.sshAgentSocket;
+            SSH_AUTH_SOCK = secrets.sshAgentSocket;
             NIX_PROFILES =
               osConfig.environment.profiles
               |> lib.reverseList
@@ -148,7 +148,7 @@
           config = launchdJob {
             name = "gui-env";
             argv = [ (lib.getExe guiEnv) ];
-            logDir = "${home}/Library/Logs";
+            inherit (host) logDir;
             extra.RunAtLoad = true;
           };
         };

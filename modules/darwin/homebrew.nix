@@ -219,7 +219,7 @@
           "update"
           "--quiet"
         ];
-        logDir = "${host.homeDir}/Library/Logs";
+        inherit (host) logDir;
         lowPriority = true;
         extra.StartInterval = 3600;
       };

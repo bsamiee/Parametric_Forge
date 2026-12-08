@@ -11,7 +11,7 @@ in
       ...
     }:
     let
-      inherit (config.local) host user;
+      inherit (config.local) host secrets user;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
@@ -32,9 +32,9 @@ in
             IdentityFile = "${config.xdg.configHome}/${publicKey}";
             BatchMode = true;
           };
-          local-agent = lib.mkIf (host.sshAgentSocket != null) {
+          local-agent = lib.mkIf (secrets.sshAgentSocket != null) {
             header = ''Match host * exec "test -z $SSH_TTY"'';
-            IdentityAgent = ''"${host.sshAgentSocket}"'';
+            IdentityAgent = ''"${secrets.sshAgentSocket}"'';
           };
           "*" = {
             StrictHostKeyChecking = "accept-new";

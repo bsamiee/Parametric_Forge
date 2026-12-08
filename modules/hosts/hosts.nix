@@ -112,11 +112,8 @@ let
         shell = derived types.str "/run/current-system/sw/bin/zsh";
         fqdn = derived types.str "${name}.${network.tailnet.magicDnsSuffix}";
         sshUser = derived types.str (if config.user == null || isVps then "root" else config.user);
-        sshAgentSocket = derived (types.nullOr types.str) (
-          if isDarwin then
-            "${homeDir}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
-          else
-            null
+        logDir = derived (types.nullOr types.str) (
+          if isDarwin then lib.mapNullable (home: "${home}/Library/Logs") homeDir else null
         );
       };
     }
