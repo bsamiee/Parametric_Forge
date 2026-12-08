@@ -130,7 +130,11 @@
       local.zellij = {
         inherit asks;
         statusbar = {
-          source = "${pkgs.local.zellij-statusbar.override { inherit settings; }}/bin/statusbar.wasm";
+          source =
+            let
+              plugin = pkgs.local.zellij-statusbar.override { inherit settings; };
+            in
+            "${plugin}/bin/${plugin.pname}.wasm";
           inherit permissions;
         };
       };
