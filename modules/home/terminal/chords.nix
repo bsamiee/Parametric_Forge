@@ -31,6 +31,8 @@ let
     }
   ];
   glyphOf = kc: (lib.findFirst (m: m.kc == kc) (throw "unknown modifier ${kc}") modVocab).glyph;
+  modsOf = to: lib.filter (m: lib.elem m.kc ([ to.key_code ] ++ to.modifiers)) modVocab;
+  glyphsOf = to: lib.concatMapStrings (m: m.glyph) (modsOf to);
   karabinerRule = r: {
     inherit (r) description;
     manipulators = [
@@ -52,18 +54,15 @@ let
       (
         n: l:
         let
-          mods = lib.filter (m: lib.elem m.kc ([ l.to.key_code ] ++ l.to.modifiers)) modVocab;
           side = lib.removePrefix "right_" l.from;
-          zellij = lib.concatMapStringsSep " " (m: m.word) mods;
+          zellij = lib.concatMapStringsSep " " (m: m.word) (modsOf l.to);
         in
         {
           inherit zellij;
           chip = "R${glyphOf "left_${side}"}";
           display = l.display or zellij;
           rule = karabinerRule {
-            description = "Right ${toSentenceCase side} → ${toSentenceCase n} (${
-              lib.concatMapStrings (m: m.glyph) mods
-            }) leader";
+            description = "Right ${toSentenceCase side} → ${toSentenceCase n} (${glyphsOf l.to}) leader";
             inherit (l) from to;
           };
         }
@@ -393,21 +392,31 @@ in
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
   flake.modules.homeManager.base._module.args.chords = {
-    inherit layers modes unlockKey;
+    inherit
+      layers
+      modVocab
+      modes
+      unlockKey
+      ;
     wezterm.rows = weztermRows;
     karabiner.rules = [
-      (karabinerRule {
-        description = "Caps Lock → ⌘⌥ super-modifier (hold) / Caps Lock (tap)";
-        from = "caps_lock";
-        to = {
-          key_code = "left_command";
-          modifiers = [ "left_option" ];
-        };
-        alone = {
-          hold_down_milliseconds = 100;
-          key_code = "caps_lock";
-        };
-      })
+      (
+        let
+          to = {
+            key_code = "left_command";
+            modifiers = [ "left_option" ];
+          };
+        in
+        karabinerRule {
+          description = "Caps Lock → ${glyphsOf to} (hold) / Caps Lock (tap)";
+          from = "caps_lock";
+          inherit to;
+          alone = {
+            hold_down_milliseconds = 100;
+            key_code = "caps_lock";
+          };
+        }
+      )
     ]
     ++ lib.mapAttrsToList (_: l: l.rule) layers;
     zellij = {
@@ -419,8 +428,7 @@ in
         next
         sheetKey
         ;
-      hyperBinds = bindsOf layers.hyper.zellij hyperRows;
-      superBinds = bindsOf layers.super.zellij superRows;
+      layerBinds = bindsOf layers.hyper.zellij hyperRows ++ bindsOf layers.super.zellij superRows;
       normalBinds = bindsOf "Super" normalRows;
       entryBinds = map (m: {
         shared_except = {

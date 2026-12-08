@@ -315,7 +315,7 @@
           {
             shared_except = {
               _args = [ "locked" ];
-              _children = chords.zellij.hyperBinds ++ chords.zellij.superBinds;
+              _children = chords.zellij.layerBinds;
             };
           }
           {

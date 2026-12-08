@@ -136,26 +136,40 @@ in
         let
           localNames = lib.attrNames localPackages;
           checkDrvs = pred: localDrvs |> lib.filterAttrs (_: pred) |> lib.attrNames;
-          inherit (hmEval._module.args) chords;
           inherit (hmCfg.local) applications theme;
           appVals = lib.attrValues applications;
-          bindArgs = lib.concatMap (n: n.bind._args or [ ]);
           sourceNames = lib.attrNames manifest.sources;
           pinNames = lib.attrNames manifest.pins;
         in
         {
-          testChordsCollisions = expectEmpty {
-            karabiner = duplicates (
-              map (r: (builtins.head r.manipulators).from.key_code) chords.karabiner.rules
-            );
-            wezterm = duplicates (map (r: "${r.mods}+${r.key}") chords.wezterm.rows);
-            zellijHyper = duplicates (
-              bindArgs chords.zellij.hyperBinds
-              ++ lib.concatMap (n: bindArgs (n.shared_except._children or [ ])) chords.zellij.entryBinds
-            );
-            zellijSuper = duplicates (bindArgs chords.zellij.superBinds);
-            zellijNormal = duplicates (bindArgs chords.zellij.normalBinds);
-          };
+          testChordsCollisions =
+            let
+              inherit (hmEval._module.args) chords;
+              bindArgs = lib.concatMap (n: n.bind._args or [ ]);
+              weztermWord = lib.listToAttrs (map (m: lib.nameValuePair m.wez m.word) chords.modVocab);
+              # WezTerm consumes its keys before Zellij in every mode, so they share each mode's key space
+              weztermKeys = map (
+                r: "${lib.concatMapStringsSep " " (m: weztermWord.${m}) (lib.splitString "|" r.mods)} ${r.key}"
+              ) chords.wezterm.rows;
+            in
+            expectEmpty {
+              karabiner = duplicates (
+                map (r: (builtins.head r.manipulators).from.key_code) chords.karabiner.rules
+              );
+              zellijLayers = duplicates (
+                weztermKeys
+                ++ bindArgs chords.zellij.layerBinds
+                ++ lib.concatMap (n: bindArgs n.shared_except._children) chords.zellij.entryBinds
+              );
+              zellijNormal = duplicates (weztermKeys ++ bindArgs chords.zellij.normalBinds);
+              zellijModes =
+                hmCfg.local.zellij.modes
+                |> lib.mapAttrsToList (
+                  mode: m:
+                  duplicates (weztermKeys ++ lib.concatMap (r: r.keys or [ ]) m.rows) |> map (k: "${mode}: ${k}")
+                )
+                |> lib.concatLists;
+            };
           testApplicationsUniqueness = expectEmpty {
             ids = appVals |> map (a: a.id) |> duplicates;
             extensions = appVals |> lib.concatMap (a: a.extensions) |> duplicates;
