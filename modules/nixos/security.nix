@@ -1,20 +1,12 @@
 {
-  flake.modules.nixos.base =
-    { config, lib, ... }:
-    let
-      tailscale = config.services.tailscale;
-    in
-    {
+  flake.modules.nixos.base = {
 
-      # --- [FIREWALL] -------------------------------------------------------------------
+    # --- [FIREWALL] ---------------------------------------------------------------------
 
-      networking = {
-        nftables.enable = true;
-        firewall.trustedInterfaces = lib.optional tailscale.enable tailscale.interfaceName;
-      };
+    networking.nftables.enable = true;
 
-      # --- [SUDO] -----------------------------------------------------------------------
+    # --- [SUDO] -------------------------------------------------------------------------
 
-      security.sudo.wheelNeedsPassword = false;
-    };
+    security.sudo.wheelNeedsPassword = false;
+  };
 }

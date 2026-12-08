@@ -1,9 +1,6 @@
 {
   flake.modules.generic.base =
-    { config, lib, ... }:
-    let
-      inherit (config.local) host;
-    in
+    { lib, ... }:
     {
 
       # --- [KNOWN_HOSTS] ----------------------------------------------------------------
@@ -13,8 +10,8 @@
 
       # --- [REMOTE_LOGIN] ---------------------------------------------------------------
 
-      services.openssh = lib.mkIf (host.kind != "nixos-vps") {
-        enable = true;
+      services.openssh = {
+        enable = lib.mkDefault true;
         extraConfig = ''
           AcceptEnv NIX_CONFIG
         '';
