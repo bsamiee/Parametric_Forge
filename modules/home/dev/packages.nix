@@ -26,11 +26,12 @@
 
           pkgs.local.sqlite-extended
 
-          # --- [LINTERS]
+          # --- [NIX]
 
-          pkgs.editorconfig-checker
-          pkgs.luajitPackages.luacheck
-          pkgs.tombi
+          pkgs.angrr
+          pkgs.dix
+          pkgs.nix-diff
+          pkgs.nix-tree
         ];
 
         # --- [SQLITE]
@@ -74,6 +75,17 @@
           pkgs.cargo-nextest
           pkgs.cargo-shear
 
+          # --- [NIX]
+
+          pkgs.deadnix
+          pkgs.nix-update
+          pkgs.nixd
+          pkgs.nixf
+          pkgs.nixfmt
+          pkgs.nixpkgs-hammering
+          pkgs.nurl
+          pkgs.statix
+
           # --- [PROFILING_AND_DEBUGGING]
 
           pkgs.hyperfine
@@ -83,10 +95,16 @@
 
           # --- [LINTERS]
 
+          pkgs.actionlint
           pkgs.ast-grep
+          pkgs.editorconfig-checker
           pkgs.hk
+          pkgs.jactionlint
+          pkgs.luajitPackages.luacheck
           pkgs.shellcheck
           pkgs.shfmt
+          pkgs.tombi
+          pkgs.zizmor
 
           # --- [BINARY_INSPECTION]
 

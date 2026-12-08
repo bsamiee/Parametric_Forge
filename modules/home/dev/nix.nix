@@ -39,23 +39,6 @@
         ${lib.getExe config.programs.nix-search-tv.package} print >/dev/null 2>&1 || status=$?
       '';
 
-      # --- [PACKAGES] -------------------------------------------------------------------
-
-      home.packages = [
-        pkgs.angrr
-        pkgs.deadnix
-        pkgs.dix
-        pkgs.nix-diff
-        pkgs.nix-tree
-        pkgs.nix-update
-        pkgs.nixd
-        pkgs.nixf
-        pkgs.nixfmt
-        pkgs.nixpkgs-hammering
-        pkgs.nurl
-        pkgs.statix
-      ];
-
       # --- [COMMA] ----------------------------------------------------------------------
 
       home.sessionVariables.COMMA_PICKER = lib.getExe commaPicker;
@@ -66,17 +49,6 @@
       programs.nix-index = {
         package = (import inputs.nix-index-database { inherit pkgs; }).nix-index-with-small-db;
         symlinkToCacheHome = false;
-      };
-
-      # --- [NIX_INIT] -------------------------------------------------------------------
-
-      programs.nix-init = {
-        enable = true;
-        settings.access-tokens."github.com".command = [
-          (lib.getExe config.programs.gh.package)
-          "auth"
-          "token"
-        ];
       };
 
       # --- [NIX_YOUR_SHELL] -------------------------------------------------------------
