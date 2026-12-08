@@ -108,7 +108,11 @@
             "antigravity"
             "chatgpt"
             "claude"
-            "visual-studio-code@insiders"
+            # The application catalog puts the bundle's own code-insiders on PATH
+            {
+              name = "visual-studio-code@insiders";
+              args.no_binaries = true;
+            }
 
             # --- [MEDIA]
 
@@ -153,14 +157,14 @@
           ]
           ++ localCasks
           |> map (
-            name:
-            if lib.elem (baseNameOf name) greedyCasks then
+            cask:
+            if lib.isString cask && lib.elem (baseNameOf cask) greedyCasks then
               {
-                inherit name;
+                name = cask;
                 greedy = true;
               }
             else
-              name
+              cask
           );
 
         masApps = {
