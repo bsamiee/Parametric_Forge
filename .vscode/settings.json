@@ -2,39 +2,17 @@
     // --- [GIT] -------------------------------------------------------------------------
     "git.autoRepositoryDetection": false,
 
-    // --- [EDITOR] ----------------------------------------------------------------------
-    "editor.textMateWebAssembly": true,
-    "editor.experimentalGpuAcceleration": "on",
-
-    // --- [FILES] -----------------------------------------------------------------------
-    "files.watcherExclude": {
-        "**/.artifacts/**": true,
-        "**/__pycache__/**": true,
-        "**/result/**": true,
-        "**/result-*/**": true,
-        "**/target/**": true
-    },
-
     // --- [SEARCH] ----------------------------------------------------------------------
     "search.experimental.useIgnoreFilesInFindFiles": true,
-    "search.followSymlinks": false,
 
     // --- [EXPLORER] --------------------------------------------------------------------
     "explorer.excludeGitIgnore": true,
-    "explorer.fileNesting.enabled": true,
-    "explorer.fileNesting.patterns": {
-        ".gitignore": ".gitattributes",
-        "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
-        "CLAUDE.md": "AGENTS.md",
-        "flake.nix": ".editorconfig, flake.lock",
-        "README.md": "LICENSE"
-    },
+    "explorer.fileNesting.patterns": { "flake.nix": ".editorconfig, flake.lock" },
 
     // --- [LUA] -------------------------------------------------------------------------
     "Lua.format.enable": false,
 
     // --- [NIX] -------------------------------------------------------------------------
-    "nix.enableLanguageServer": true,
     "nix.serverPath": ["nixd", "--semantic-tokens=true", "--nixos-options-expr={}", "--nixpkgs-expr={}"],
     "nix.serverSettings": {
         "nixd": {
@@ -54,22 +32,9 @@
             }
         }
     },
-    "[nix]": { "editor.defaultFormatter": "jnoortheen.nix-ide" },
-
-    // --- [OXC] -------------------------------------------------------------------------
-    "[javascript][json][jsonc][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
-
-    // --- [RUFF] ------------------------------------------------------------------------
-    "[python]": { "editor.defaultFormatter": "charliermarsh.ruff" },
 
     // --- [RUST_ANALYZER] ---------------------------------------------------------------
     "rust-analyzer.check.command": "clippy",
     "rust-analyzer.cargo.targetDir": "${workspaceFolder}/.artifacts/rust-analyzer",
-    "rust-analyzer.linkedProjects": ["packages/zellij-statusbar/Cargo.toml"],
-
-    // --- [BASH_IDE] --------------------------------------------------------------------
-    "bashIde.backgroundAnalysisIgnore": ["**/.artifacts/**", "**/.git/**", "**/__pycache__/**", "**/result/**", "**/result-*/**", "**/target/**"],
-
-    // --- [TOMBI] -----------------------------------------------------------------------
-    "[toml]": { "editor.defaultFormatter": "tombi-toml.tombi" }
+    "rust-analyzer.linkedProjects": ["packages/zellij-statusbar/Cargo.toml"]
 }

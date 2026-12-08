@@ -172,22 +172,21 @@ in
             sourcesNotInPins = lib.subtractLists pinNames sourceNames;
             pinsNotInSources = lib.subtractLists sourceNames pinNames;
           };
-          testZellijTileParity = {
-            expr =
-              (lib.importTOML ../../packages/zellij-statusbar/Cargo.lock).package
-              |> lib.filter (
-                p:
-                lib.elem p.name [
-                  "zellij-tile"
-                  "zellij-utils"
-                ]
-              )
-              |> lib.groupBy (p: p.name)
-              |> lib.mapAttrs (_: ps: lib.uniqueStrings (map (p: p.version) ps));
-            expected = lib.genAttrs [ "zellij-tile" "zellij-utils" ] (_: [
-              pkgs.local.zellij-unwrapped.version
-            ]);
-          };
+          testZellijTileParity =
+            let
+              crates = [
+                "zellij-tile"
+                "zellij-utils"
+              ];
+            in
+            {
+              expr =
+                (lib.importTOML ../../packages/zellij-statusbar/Cargo.lock).package
+                |> lib.filter (p: lib.elem p.name crates)
+                |> lib.groupBy (p: p.name)
+                |> lib.mapAttrs (_: ps: lib.uniqueStrings (map (p: p.version) ps));
+              expected = lib.genAttrs crates (_: [ pkgs.local.zellij-unwrapped.version ]);
+            };
           testRustToolchainParity = {
             expr = (lib.importTOML ../../packages/zellij-statusbar/rust-toolchain.toml).toolchain.channel;
             expected = pkgs.rustc.version;
@@ -241,7 +240,13 @@ in
             ) localNames;
             noChroot = checkDrvs (p: p.__noChroot or false);
             missingDescription = checkDrvs (p: (p.meta.description or "") == "");
-            missingLicense = checkDrvs (p: (p.meta.license or null) == null);
+            missingLicense = checkDrvs (
+              p:
+              lib.elem (p.meta.license or null) [
+                null
+                [ ]
+              ]
+            );
             downgrades = lib.filter (
               n:
               pkgs ? ${n}
@@ -363,9 +368,16 @@ in
               ty check --exclude modules/home/apps/blender
               ty check --python-version ${lib.escapeShellArg blenderVersion} --python-platform darwin modules/home/apps/blender
             '';
-        luacheck = mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] ''
-          luacheck --std lua54 --max-line-length 150 ${srcOf [ (withExt "lua") ]}
-        '';
+        # StyLua wraps Lua at the .editorconfig line length, so luacheck reads the same value
+        luacheck =
+          let
+            maxLineLength = lib.head (
+              builtins.match ".*max_line_length = ([0-9]+).*" (builtins.readFile ../../.editorconfig)
+            );
+          in
+          mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] ''
+            luacheck --std lua54 --max-line-length ${maxLineLength} ${srcOf [ (withExt "lua") ]}
+          '';
         # tombi resolves the target paths Cargo.toml names, so its source includes the Rust files
         tombi = mkCheck "tombi" [ pkgs.tombi ] ''
           tombi lint --offline ${

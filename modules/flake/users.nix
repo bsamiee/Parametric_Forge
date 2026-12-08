@@ -72,28 +72,26 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  config.local = {
-    users.bardiasamiee = {
-      fullName = "Bardia Samiee";
-      personalEmail = "b.samiee93@gmail.com";
-      workEmail = "b.samiee@mzn-group.com";
-      sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ13xqqm/BVTzJNN/V0Cukvk4xAentt3qqE525URRqwS Bardia SSH Key";
-      onePassword = {
-        sshKeyItem = "3mtwmcjq3ywwglpkrdqt25enhe";
-        vault = "Personal";
-        tokenVault = "Tokens";
-      };
-      repositories = {
-        Parametric_Forge.doppler = {
-          project = "parametric-forge";
-          config = "dev_machine";
-        };
-        Rasm.doppler = {
-          project = "rasm";
-          config = "dev";
-        };
-      };
-      flakeRepository = "Parametric_Forge";
+  config.local.users.bardiasamiee = {
+    fullName = "Bardia Samiee";
+    personalEmail = "b.samiee93@gmail.com";
+    workEmail = "b.samiee@mzn-group.com";
+    sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ13xqqm/BVTzJNN/V0Cukvk4xAentt3qqE525URRqwS Bardia SSH Key";
+    onePassword = {
+      sshKeyItem = "3mtwmcjq3ywwglpkrdqt25enhe";
+      vault = "Personal";
+      tokenVault = "Tokens";
     };
+    repositories = {
+      Parametric_Forge.doppler = {
+        project = "parametric-forge";
+        config = "dev_machine";
+      };
+      Rasm.doppler = {
+        project = "rasm";
+        config = "dev";
+      };
+    };
+    flakeRepository = "Parametric_Forge";
   };
 }

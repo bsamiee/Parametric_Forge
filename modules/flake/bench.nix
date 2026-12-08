@@ -55,9 +55,12 @@ in
         runtimeInputs = [
           pkgs.git
           pkgs.hyperfine
+          pkgs.inferno
           (pythonFor pkgs)
           pkgs.tokei
         ]
+        # bench.py runs zsh under script for a PTY, which Linux takes from util-linux and macOS ships in /usr/bin
+        ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.util-linux
         ++ (
           if benchHost == null then
             [

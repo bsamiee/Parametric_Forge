@@ -25,6 +25,7 @@ METRICS = frozendict(
     instructions=("instructions", 1),
     cpu_cycles=("cpu_cycles", 1),
 )
+EVAL = ("nix", "eval", "--raw", "--no-eval-cache", "--no-allow-import-from-derivation")
 TIMING = re.compile(r"^ (\S+) +- +(<1|[\d.]+)ms", re.MULTILINE)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -77,20 +78,12 @@ def _shell(bundle: Path | None, /, *, runs: int, warmup: int, scratch: Path) -> 
     return measured | {"starship_timings": {module: 0.5 if raw == "<1" else float(raw) for module, raw in timings}}
 
 
-def _evaluation(targets: Mapping[str, str], /, *, profile: str | None, stamp: str, scratch: Path) -> dict[str, object]:
-    measured: dict[str, object] = {}
+def _evaluation(targets: Mapping[str, str], /, *, profile: str | None, stamp: str, scratch: Path) -> dict[str, dict[str, object]]:
+    measured: dict[str, dict[str, object]] = {}
     for name, ref in targets.items():
         stats = scratch / f"{name}.json"
-        flamegraph = STATE / "profiles" / f"{stamp}-{name.replace('.', '-')}.folded" if name == profile else None
-        profiling = () if flamegraph is None else ("--eval-profiler", "flamegraph", "--eval-profile-file", str(flamegraph))
-        if flamegraph is not None:
-            flamegraph.parent.mkdir(parents=True, exist_ok=True)
         started = time.perf_counter()
-        _run(
-            ("nix", "eval", "--raw", "--no-eval-cache", "--no-allow-import-from-derivation", *profiling, ref),
-            env=os.environ | {"NIX_SHOW_STATS": "1", "NIX_SHOW_STATS_PATH": str(stats)},
-            timeout=3600,
-        )
+        _run((*EVAL, ref), env=os.environ | {"NIX_SHOW_STATS": "1", "NIX_SHOW_STATS_PATH": str(stats)}, timeout=3600)
         wall = time.perf_counter() - started
         counts = json.loads(stats.read_text(encoding="utf-8"))
         measured[name] = {
@@ -103,7 +96,16 @@ def _evaluation(targets: Mapping[str, str], /, *, profile: str | None, stamp: st
             "gc_cycles": counts["gc"]["cycles"],
             "gc_heap_mib": round(counts["gc"]["heapSize"] / MIB, 2),
             "gc_total_mib": round(counts["gc"]["totalBytes"] / MIB, 2),
-        } | ({} if flamegraph is None else {"flamegraph_folded": str(flamegraph)})
+        }
+    if profile is not None:
+        # The sampler slows evaluation, so the profile comes from a separate run after every timed one.
+        folded = STATE / "profiles" / f"{stamp}-{profile.replace('.', '-')}.folded"
+        svg = folded.with_suffix(".svg")
+        folded.parent.mkdir(parents=True, exist_ok=True)
+        _run((*EVAL, targets[profile], "--eval-profiler", "flamegraph", "--eval-profile-file", str(folded)), timeout=3600)
+        with svg.open("w", encoding="utf-8") as rendered:
+            _run(("inferno-flamegraph", "--title", targets[profile], str(folded)), stdout=rendered)
+        measured[profile] |= {"flamegraph_folded": str(folded), "flamegraph_svg": str(svg)}
     return measured
 
 
@@ -165,6 +167,8 @@ def main() -> int:
     if args.eval_profile not in {None, *args.targets}:
         parser.error(f"--eval-profile accepts {', '.join(args.targets)}")
     baseline = max(STATE.glob("*.json"), default=None) if args.compare == Path("latest") else args.compare
+    if args.compare is not None and baseline is None:
+        parser.error(f"--compare latest: no saved report in {STATE}")
     try:
         before = None if baseline is None else _numbers(json.loads(baseline.read_text(encoding="utf-8")))
     except (OSError, ValueError, TypeError) as error:

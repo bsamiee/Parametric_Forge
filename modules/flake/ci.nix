@@ -88,7 +88,6 @@ let
           components;
     in
     bins
-    |> lib.filter (bin: bin.packages != [ ])
     |> map (
       bin:
       let
