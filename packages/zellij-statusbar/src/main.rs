@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, time::Instant};
 
-use statusbar::{Effect, StatusBar};
+use statusbar::{Config, Effect, StatusBar};
 use zellij_tile::{
     prelude::{
         ClientId, Event, EventContext, PipeMessage, RenderResponse, Slot, SlotId,
@@ -12,10 +12,6 @@ use zellij_tile::{
         switch_tab_to,
     },
 };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CONFIG: &str = include_str!(env!("STATUSBAR_CONFIG"));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,7 +47,7 @@ register_shared_plugin!(Plugin);
 
 impl ZellijSharedPlugin for Plugin {
     fn load(&mut self, _configuration: BTreeMap<String, String>) {
-        match serde_json::from_str(CONFIG) {
+        match Config::embedded() {
             Ok(config) => {
                 let bar = StatusBar::new(config);
                 execute(&bar, bar.load());

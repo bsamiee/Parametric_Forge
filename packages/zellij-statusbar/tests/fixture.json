@@ -1,0 +1,473 @@
+{
+    "palette": {
+        "surface": 2236716,
+        "fg": 16316658,
+        "muted": 7958697,
+        "subtle": 12104406,
+        "selected": 4538712,
+        "inverse": 2236716,
+        "focus": 8454122,
+        "session": 12424185,
+        "run": 9109376,
+        "idle": 9169405,
+        "need": 16758892,
+        "fail": 16733525
+    },
+    "legend": [
+        {
+            "mark": "R⌘",
+            "color": 12424185,
+            "name": "hyper"
+        },
+        {
+            "mark": "R⌥",
+            "color": 9169405,
+            "name": "super"
+        }
+    ],
+    "next": {
+        "key": "n",
+        "pipe": "next",
+        "chord": "Super Alt Ctrl Shift n",
+        "modes": [
+            "normal",
+            "pane",
+            "tab",
+            "resize",
+            "move",
+            "scroll",
+            "search",
+            "session",
+            "entersearch",
+            "renametab",
+            "renamepane",
+            "renamesession",
+            "prompt",
+            "tmux"
+        ],
+        "layer": {
+            "mark": "R⌘",
+            "color": 12424185,
+            "name": "hyper"
+        }
+    },
+    "ribbons": {
+        "normal": {
+            "chip": "NORMAL",
+            "fill": 4538712,
+            "label": 16316658,
+            "note": null,
+            "groups": [
+                {
+                    "layer": {
+                        "mark": "R⌘",
+                        "color": 12424185,
+                        "name": "hyper"
+                    },
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "p",
+                            "word": "pane",
+                            "keep": false
+                        },
+                        {
+                            "key": "t",
+                            "word": "tab",
+                            "keep": false
+                        },
+                        {
+                            "key": "/",
+                            "word": "sheet",
+                            "keep": true
+                        }
+                    ]
+                },
+                {
+                    "layer": {
+                        "mark": "R⌥",
+                        "color": 9169405,
+                        "name": "super"
+                    },
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "n",
+                            "word": "pane",
+                            "keep": false
+                        },
+                        {
+                            "key": "f",
+                            "word": "float",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": false
+        },
+        "locked": {
+            "chip": "LOCKED",
+            "fill": 16733525,
+            "label": 2236716,
+            "note": null,
+            "groups": [
+                {
+                    "layer": {
+                        "mark": "R⌘",
+                        "color": 12424185,
+                        "name": "hyper"
+                    },
+                    "joined": true,
+                    "hints": [
+                        {
+                            "key": "l",
+                            "word": "unlock",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": false
+        },
+        "resize": {
+            "chip": "RESIZE",
+            "fill": 16758892,
+            "label": 2236716,
+            "note": null,
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": true
+        },
+        "pane": {
+            "chip": "PANE",
+            "fill": 8454122,
+            "label": 2236716,
+            "note": null,
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": true
+        },
+        "tab": {
+            "chip": "TAB",
+            "fill": 9109376,
+            "label": 2236716,
+            "note": null,
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": true
+        },
+        "scroll": {
+            "chip": "SCROLL",
+            "fill": 16777088,
+            "label": 2236716,
+            "note": null,
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": true
+        },
+        "entersearch": {
+            "chip": "FIND",
+            "fill": 16744639,
+            "label": 2236716,
+            "note": "type query",
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": false
+        },
+        "search": {
+            "chip": "SEARCH",
+            "fill": 16744639,
+            "label": 2236716,
+            "note": null,
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": true
+        },
+        "renametab": {
+            "chip": "RENAME TAB",
+            "fill": 9109376,
+            "label": 2236716,
+            "note": "type name",
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": false
+        },
+        "renamepane": {
+            "chip": "RENAME PANE",
+            "fill": 8454122,
+            "label": 2236716,
+            "note": "type name",
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": false
+        },
+        "session": {
+            "chip": "SESSION",
+            "fill": 12424185,
+            "label": 2236716,
+            "note": null,
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": true
+        },
+        "move": {
+            "chip": "MOVE",
+            "fill": 9797887,
+            "label": 2236716,
+            "note": null,
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": true
+        },
+        "prompt": {
+            "chip": "PROMPT",
+            "fill": 16763520,
+            "label": 2236716,
+            "note": null,
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": false
+        },
+        "tmux": {
+            "chip": "TMUX",
+            "fill": 9169405,
+            "label": 2236716,
+            "note": null,
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": true
+        },
+        "renamesession": {
+            "chip": "RENAME SESSION",
+            "fill": 12424185,
+            "label": 2236716,
+            "note": "type name",
+            "groups": [
+                {
+                    "layer": null,
+                    "joined": false,
+                    "hints": [
+                        {
+                            "key": "h",
+                            "word": "focus",
+                            "keep": false
+                        },
+                        {
+                            "key": "n",
+                            "word": "new",
+                            "keep": false
+                        }
+                    ]
+                }
+            ],
+            "done": false
+        }
+    },
+    "asks": {
+        "kinds": {
+            "Question": "question",
+            "Permission": "permission",
+            "Auth": "login"
+        },
+        "sources": {
+            "Bell": "bell",
+            "Notification": "notice",
+            "Watch": "watch"
+        },
+        "other": "input"
+    },
+    "permissions": ["ReadApplicationState", "ChangeApplicationState", "RunActionsAsUser", "ReadPaneContents", "Reconfigure"]
+}

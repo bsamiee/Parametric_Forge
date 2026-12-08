@@ -13,6 +13,11 @@ publish = false
 name = "statusbar"
 test = false
 
+[[bin]]
+name = "settings-check"
+path = "src/settings_check.rs"
+test = false
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]

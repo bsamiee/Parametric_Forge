@@ -123,11 +123,7 @@
       local.zellij = {
         inherit asks;
         statusbar = {
-          source = "${
-            pkgs.local.zellij-statusbar.override {
-              settings = pkgs.writeText "statusbar.json" (builtins.toJSON settings);
-            }
-          }/bin/statusbar.wasm";
+          source = "${pkgs.local.zellij-statusbar.override { inherit settings; }}/bin/statusbar.wasm";
           inherit permissions;
         };
       };

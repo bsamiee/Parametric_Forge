@@ -186,6 +186,17 @@ pub struct Config {
     pub permissions: Vec<PermissionType>,
 }
 
+impl Config {
+    /// Decodes the settings document the build embeds from `STATUSBAR_CONFIG`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`serde_json::Error`] when the document does not match [`Config`].
+    pub fn embedded() -> Result<Self, serde_json::Error> {
+        serde_json::from_str(include_str!(env!("STATUSBAR_CONFIG")))
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn key<'de, D: Deserializer<'de>>(deserializer: D) -> Result<KeyWithModifier, D::Error> {

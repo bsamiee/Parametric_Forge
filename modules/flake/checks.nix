@@ -265,10 +265,7 @@ in
               |> lib.groupBy (x: x.dir)
               |> lib.filterAttrs (
                 dir: items:
-                !(lib.elem dir [
-                  "packages/zellij-statusbar/.cargo"
-                  "packages/zellij-statusbar/tests"
-                ])
+                dir != "packages/zellij-statusbar/.cargo"
                 && builtins.length (lib.unique (map (x: x.child) items)) == 1
               )
               |> lib.attrNames;
@@ -392,8 +389,14 @@ in
         luacheck = mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] ''
           luacheck --std lua54 --max-line-length 150 ${srcOf [ (withExt "lua") ]}
         '';
+        # tombi resolves the target paths Cargo.toml names, so the Rust sources ride along
         tombi = mkCheck "tombi" [ pkgs.tombi ] ''
-          tombi lint --offline ${srcOf [ (withExt "toml") ]}
+          tombi lint --offline ${
+            srcOf [
+              (withExt "toml")
+              (withExt "rs")
+            ]
+          }
         '';
         invariants = builtins.seq (lib.debug.throwTestFailures {
           description = "flake invariants";

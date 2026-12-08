@@ -8,6 +8,7 @@ use statusbar::{
     Ask, Attention, Bar, ClientView, Color24, ColorError, Config, Count, Effect, Hit, Line,
     Outcome, SlotError, Status, StatusBar, shorten,
 };
+use strum::IntoEnumIterator;
 use zellij_tile::{
     graphemes,
     prelude::{
@@ -20,23 +21,7 @@ use zellij_tile::{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ALL_MODES: [InputMode; 15] = [
-    InputMode::Normal,
-    InputMode::Locked,
-    InputMode::Resize,
-    InputMode::Pane,
-    InputMode::Tab,
-    InputMode::Scroll,
-    InputMode::EnterSearch,
-    InputMode::Search,
-    InputMode::RenameTab,
-    InputMode::RenamePane,
-    InputMode::Session,
-    InputMode::Move,
-    InputMode::Prompt,
-    InputMode::Tmux,
-    InputMode::RenameSession,
-];
+const FIXTURE: &str = include_str!("fixture.json");
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -60,135 +45,12 @@ enum Failure {
 
 // --- [FIXTURES]
 
-fn ribbons_json(hyper: &Value, super_layer: &Value) -> Value {
-    let simple = |chip: &str, fill: u32, done: bool, note: Option<&str>| {
-        json!({
-            "chip": chip,
-            "fill": fill,
-            "label": 0x0022_212C,
-            "note": note,
-            "groups": [{
-                "layer": null,
-                "joined": false,
-                "hints": [
-                    { "key": "h", "word": "focus", "keep": false },
-                    { "key": "n", "word": "new", "keep": false }
-                ]
-            }],
-            "done": done
-        })
-    };
-    json!({
-        "normal": {
-            "chip": "NORMAL",
-            "fill": 0x0045_4158,
-            "label": 0x00F8_F8F2,
-            "note": null,
-            "groups": [
-                {
-                    "layer": hyper,
-                    "joined": false,
-                    "hints": [
-                        { "key": "p", "word": "pane", "keep": false },
-                        { "key": "t", "word": "tab", "keep": false },
-                        { "key": "/", "word": "sheet", "keep": true }
-                    ]
-                },
-                {
-                    "layer": super_layer,
-                    "joined": false,
-                    "hints": [
-                        { "key": "n", "word": "pane", "keep": false },
-                        { "key": "f", "word": "float", "keep": false }
-                    ]
-                }
-            ],
-            "done": false
-        },
-        "locked": {
-            "chip": "LOCKED",
-            "fill": 0x00FF_5555,
-            "label": 0x0022_212C,
-            "note": null,
-            "groups": [{
-                "layer": hyper,
-                "joined": true,
-                "hints": [{ "key": "l", "word": "unlock", "keep": false }]
-            }],
-            "done": false
-        },
-        "resize": simple("RESIZE", 0x00FF_B86C, true, None),
-        "pane": simple("PANE", 0x0080_FFEA, true, None),
-        "tab": simple("TAB", 0x008A_FF80, true, None),
-        "scroll": simple("SCROLL", 0x00FF_FF80, true, None),
-        "entersearch": simple("FIND", 0x00FF_80BF, false, Some("type query")),
-        "search": simple("SEARCH", 0x00FF_80BF, true, None),
-        "renametab": simple("RENAME TAB", 0x008A_FF80, false, Some("type name")),
-        "renamepane": simple("RENAME PANE", 0x0080_FFEA, false, Some("type name")),
-        "session": simple("SESSION", 0x00BD_93F9, true, None),
-        "move": simple("MOVE", 0x0095_80FF, true, None),
-        "prompt": simple("PROMPT", 0x00FF_CA80, false, None),
-        "tmux": simple("TMUX", 0x008B_E9FD, true, None),
-        "renamesession": simple("RENAME SESSION", 0x00BD_93F9, false, Some("type name"))
-    })
-}
-
-fn fixture_json() -> Value {
-    let hyper = json!({ "mark": "R⌘", "color": 0x00BD_93F9, "name": "hyper" });
-    let super_layer = json!({ "mark": "R⌥", "color": 0x008B_E9FD, "name": "super" });
-    json!({
-        "palette": {
-            "surface": 0x0022_212C,
-            "fg": 0x00F8_F8F2,
-            "muted": 0x0079_70A9,
-            "subtle": 0x00B8_B2D6,
-            "selected": 0x0045_4158,
-            "inverse": 0x0022_212C,
-            "focus": 0x0080_FFEA,
-            "session": 0x00BD_93F9,
-            "run": 0x008A_FF80,
-            "idle": 0x008B_E9FD,
-            "need": 0x00FF_B86C,
-            "fail": 0x00FF_5555
-        },
-        "legend": [hyper, super_layer],
-        "next": {
-            "key": "n",
-            "pipe": "next",
-            "chord": "Super Alt Ctrl Shift n",
-            "modes": [
-                "normal", "pane", "tab", "resize", "move", "scroll", "search",
-                "session", "entersearch", "renametab", "renamepane", "renamesession",
-                "prompt", "tmux"
-            ],
-            "layer": hyper
-        },
-        "ribbons": ribbons_json(&hyper, &super_layer),
-        "asks": {
-            "kinds": {
-                "Question": "question",
-                "Permission": "permission",
-                "Auth": "login"
-            },
-            "sources": {
-                "Bell": "bell",
-                "Notification": "notice",
-                "Watch": "watch"
-            },
-            "other": "input"
-        },
-        "permissions": [
-            "ReadApplicationState",
-            "ChangeApplicationState",
-            "RunActionsAsUser",
-            "ReadPaneContents",
-            "Reconfigure"
-        ]
-    })
+fn fixture_json() -> Result<Value, serde_json::Error> {
+    serde_json::from_str(FIXTURE)
 }
 
 fn fixture() -> Result<Config, serde_json::Error> {
-    serde_json::from_value(fixture_json())
+    serde_json::from_str(FIXTURE)
 }
 
 fn slot(id: SlotId, role: Option<&str>, kind: SlotKind) -> Slot {
@@ -652,8 +514,8 @@ fn config_refuses_malformed_documents(
     #[case] field: &str,
     #[case] value: Option<Value>,
     #[case] want: String,
-) {
-    let mut document = fixture_json();
+) -> Result<(), Failure> {
+    let mut document = fixture_json()?;
     if let Some(object) = document.pointer_mut(parent).and_then(Value::as_object_mut) {
         let _ = match value {
             Some(value) => object.insert(field.to_owned(), value),
@@ -667,6 +529,7 @@ fn config_refuses_malformed_documents(
         Some(want),
         "{parent}/{field}"
     );
+    Ok(())
 }
 
 #[rstest]
@@ -1118,7 +981,7 @@ fn bottom_bar_shows_legend_next_key_and_done_by_mode() -> Result<(), Failure> {
 
 #[proptest::property_test]
 fn bars_never_exceed_cols_in_any_mode(
-    #[strategy = prop::sample::select(ALL_MODES.to_vec())] mode: InputMode,
+    #[strategy = prop::sample::select(InputMode::iter().collect::<Vec<_>>())] mode: InputMode,
     #[strategy = 0_usize..=200] cols: usize,
     #[strategy = clean_segment()] session: String,
     #[strategy = any::<bool>()] hovered: bool,
