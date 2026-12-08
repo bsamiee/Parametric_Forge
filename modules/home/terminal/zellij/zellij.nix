@@ -38,7 +38,7 @@ in
       };
       tone = {
         bg = roles.surface.base;
-        inherit (roles.surface) surface selected;
+        inherit (roles.surface) surface selected overlay;
         fg = roles.text.primary;
         inherit (roles.text) subtle muted inverse;
         focus = roles.accent.primary;
@@ -212,15 +212,15 @@ in
           in
           lib.mapAttrs (_: lib.mapAttrs (_: t: rgb tone.${t})) {
             text_unselected = cell "subtle" "bg" "need" "run";
-            text_selected = cell "fg" "selected" "need" "run";
+            text_selected = cell "fg" "overlay" "need" "run";
             ribbon_unselected = cell "fg" "surface" "need" "run";
-            ribbon_selected = cell "inverse" "focus" "need" "run";
-            ribbon_hover = cell "fg" "selected" "need" "run";
+            ribbon_selected = cell "focus" "overlay" "need" "run";
+            ribbon_hover = cell "fg" "overlay" "need" "run";
             table_title = cell "fg" "bg" "focus" "run";
             table_cell_unselected = cell "fg" "bg" "subtle" "focus";
-            table_cell_selected = cell "fg" "selected" "focus" "run";
+            table_cell_selected = cell "fg" "overlay" "focus" "run";
             list_unselected = cell "fg" "bg" "subtle" "focus";
-            list_selected = cell "fg" "selected" "focus" "run";
+            list_selected = cell "fg" "overlay" "focus" "run";
             frame_unselected = cell "muted" "bg" "need" "run";
             frame_selected = cell "focus" "bg" "need" "run";
             frame_highlight = cell "session" "bg" "need" "session" // {
