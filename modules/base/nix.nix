@@ -38,10 +38,12 @@ in
           shopt -s nullglob
           status=0
           for root; do
-            for dir in "$root"/eval-cache-v* "$root"/fetcher-locks; do
-              [[ -d $dir ]] || continue
-              find "$dir" -mindepth 1 \( -type f -mtime +14 -o -type d -empty \) -delete || status=$?
-            done
+            # An eval cache leaves with its WAL and only once both are stale, since a fresh WAL marks a live writer
+            evalCaches=("$root"/eval-cache-v*)
+            ((''${#evalCaches[@]})) && while IFS= read -r -d "" db; do
+              [[ -e $db-wal && -z ''${ find "$db-wal" -mtime +14 -print -quit; } ]] && continue
+              rm -f -- "$db" "$db-wal" "$db-shm" || status=$?
+            done < <(find "''${evalCaches[@]}" -maxdepth 1 -type f -name '*.sqlite' -mtime +14 -print0)
             for repo in "$root"/tarball-cache-v*; do
               packs=("$repo"/objects/pack/*.pack)
               ((''${#packs[@]})) || continue
@@ -108,6 +110,9 @@ in
             "nix-command"
             "flakes"
             "pipe-operators"
+            "parse-toml-timestamps"
+            "blake3-hashes"
+            "fetch-closure"
           ];
           nix-path = config.nix.nixPath;
           flake-registry = "";
@@ -119,6 +124,7 @@ in
           max-free = "30G";
           http3 = true;
           http-connections = 50;
+          download-buffer-size = 268435456;
           max-substitution-jobs = 32;
           max-silent-time = 1800;
           connect-timeout = 10;

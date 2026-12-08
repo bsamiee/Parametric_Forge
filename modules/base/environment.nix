@@ -274,7 +274,13 @@ in
             (( ! EUID )) || [[ -n ''${ZDOTDIR-} || ! -d ''${XDG_CONFIG_HOME:-$HOME/.config}/zsh ]] || export ZDOTDIR="''${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
           '';
         };
-        bash.interactiveShellInit = "(( ! EUID )) || [[ $HOME != ${lib.escapeShellArg host.homeDir} ]] || HISTFILE=${lib.escapeShellArg bashHistory}";
+        bash.interactiveShellInit = ''
+          if (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} ]]; then
+            sessionVars=${lib.escapeShellArg "${config.home-manager.users.${host.user}.home.profileDirectory}/etc/profile.d/hm-session-vars.sh"}
+            [[ ! -r $sessionVars ]] || . "$sessionVars"
+            HISTFILE=${lib.escapeShellArg bashHistory}
+          fi
+        '';
       };
     };
 }
