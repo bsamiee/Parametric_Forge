@@ -30,9 +30,10 @@ def closure_diff:
         [.diffs[]
           | select(.kind == "version" and (.name | build_artifact | not) and all(.versions[]?.version.name // ""; build_artifact | not))
           | {package: "`\(.name)`", status, from: versions("removed"), to: versions("added")}] as $changes
+        | 40 as $shown
         | "\n\n<details>\n<summary>Darwin closure derivations: \($paths.old) -> \($paths.new) (+\($paths.added) / -\($paths.removed))</summary>\n\n"
             + if $changes == [] then "No non-build-artifact version changes."
-              else ($changes[:40] | table({})) + if ($changes | length) > 40 then "\n\n_Showing first 40 of \($changes | length) package derivation changes._" else "" end end
+              else ($changes[:$shown] | table({})) + if ($changes | length) > $shown then "\n\n_Showing first \($shown) of \($changes | length) package derivation changes._" else "" end end
             + "\n\n</details>"
       end;
 
