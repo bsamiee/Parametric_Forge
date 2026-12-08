@@ -128,10 +128,6 @@ let
             types.submodule {
               options = {
                 maxJobs = mkOption { type = types.ints.positive; };
-                speedFactor = mkOption {
-                  type = types.ints.positive;
-                  default = 1;
-                };
                 # VM tests request kvm and nixos-test, which belong only to a builder exposing /dev/kvm
                 features = mkOption {
                   type = types.listOf (

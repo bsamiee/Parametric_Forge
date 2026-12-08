@@ -116,7 +116,7 @@ in
               inherit (peer) sshUser;
               systems = [ peer.system ];
               protocol = "ssh-ng";
-              inherit (peer.builder) maxJobs speedFactor;
+              inherit (peer.builder) maxJobs;
               supportedFeatures = peer.builder.features;
             }
           )

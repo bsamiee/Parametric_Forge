@@ -24,11 +24,7 @@
       provider = "hostinger";
       id = 2138272;
     };
-    # Native x86_64 outranks the Mac guest's Rosetta translation
-    builder = {
-      maxJobs = 4;
-      speedFactor = 2;
-    };
+    builder.maxJobs = 4;
     os = [ { system.stateVersion = "27.05"; } ];
     hm = [ { home.stateVersion = "27.05"; } ];
   };
