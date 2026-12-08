@@ -1,5 +1,4 @@
 {
-  aws-lc,
   fetchFromGitHub,
   fetchpatch2,
   lib,
@@ -26,7 +25,7 @@ mkPackageOverride
         hash = "sha256-sLH3ox4DY6JkrQAaI8IxnA7or1458gF4nEKBuPuQPI8=";
       };
       cargoHash = "sha256-qkXg4Vt+x3r1zka5htPtlO28B6bh+oiKGsinCdBASFA=";
-      buildInputs = old.buildInputs ++ [ aws-lc ];
+      buildInputs = old.buildInputs ++ [ pkgs.aws-lc ];
       patches =
         map
           (
@@ -71,6 +70,11 @@ mkPackageOverride
       passthru.ciWeight = 21;
     }
     // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
+      # libz-sys's bundled zlib fails against the SDK's stdio.h, so -lz links a static zlib in place of curl's propagated dylib
+      buildInputs = lib.remove pkgs.curl old.buildInputs ++ [
+        pkgs.aws-lc
+        (pkgs.zlib.override { shared = false; })
+      ];
       dontCargoUseSystemLibs = true;
       cargoBuildFeatures = old.cargoBuildFeatures ++ [ "isahc/static-curl" ];
       env = old.env // {
