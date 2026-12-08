@@ -149,6 +149,10 @@
               magsafeControl = true;
               dataShareConsent = false;
             };
+
+            # --- [SHARING] --------------------------------------------------------------
+
+            "com.apple.sharingd".DiscoverableMode = "Contacts Only";
           }
 
           # --- [APP_SLEEP] --------------------------------------------------------------
@@ -183,6 +187,7 @@
             Finder = defaults."com.apple.finder";
             SystemUIServer = defaults."com.apple.screencapture";
             ControlCenter = currentHostDefaults."com.apple.controlcenter";
+            sharingd = defaults."com.apple.sharingd";
           }
           |> lib.concatMapAttrsStringSep "\n" (
             process: settings:

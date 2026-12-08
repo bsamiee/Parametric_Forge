@@ -32,10 +32,15 @@
 
           # --- [NETWORK]
 
+          pkgs.cfspeedtest
           (pkgFor "curl-impersonate")
+          pkgs.fping
           pkgs.grpcurl
+          pkgs.iperf3
+          pkgs.nmap
           pkgs.oha
           pkgs.openssl_4_1
+          pkgs.q
           (pkgFor "single-file-cli")
           pkgs.websocat
           (pkgFor "wireshark-cli")
