@@ -3,9 +3,9 @@
 
     # --- [MEMORY] -----------------------------------------------------------------------
 
-    services = {
-      earlyoom.enable = true;
-    };
+    services.earlyoom.enable = true;
+    # earlyoom owns OOM kills by oom_score, and oomd manages no slices here
+    systemd.oomd.enable = false;
     zramSwap.enable = true;
 
     # --- [JOURNAL] ----------------------------------------------------------------------
@@ -27,6 +27,8 @@
       enable = true;
       enableLsColors = false;
     };
+    # Base turns zsh enableCompletion off, which on NixOS also drops this link
+    environment.pathsToLink = [ "/share/zsh" ];
     environment.localBinInPath = true;
 
     # --- [DOCUMENTATION] ----------------------------------------------------------------

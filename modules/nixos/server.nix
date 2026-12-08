@@ -38,6 +38,6 @@
 
     # --- [DOCUMENTATION] ----------------------------------------------------------------
 
-    documentation.man.enable = false;
+    documentation.enable = false;
   };
 }
