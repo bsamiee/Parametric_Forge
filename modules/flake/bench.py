@@ -36,12 +36,7 @@ def _pty(argv: Sequence[str], /) -> tuple[str, ...]:
     return ("script", "-q", "/dev/null", *argv) if sys.platform == "darwin" else ("script", "-qec", shlex.join(argv), "/dev/null")
 
 
-def _shell(installable: str | None, /, *, runs: int, warmup: int, scratch: Path) -> dict[str, object]:
-    bundle = (
-        None
-        if installable is None
-        else Path(_run(("nix", "build", "--out-link", str(scratch / "bundle"), "--print-out-paths", installable), timeout=3600).stdout.strip())
-    )
+def _shell(bundle: Path | None, /, *, runs: int, warmup: int, scratch: Path) -> dict[str, object]:
     env = {name: value for name, value in os.environ.items() if name not in {"SESSION_ENV_STAMP", "SESSION_ENV_NAMES", "SESSION_PATH_MANAGED"}} | {
         "TERM": "xterm-256color",
         "STARSHIP_SHELL": "zsh",
@@ -157,7 +152,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="bench", description=__doc__)
     parser.add_argument("--suite", choices=("all", "shell", "eval", "repo"), default="all")
     parser.add_argument("--targets", type=lambda path: json.loads(Path(path).read_text(encoding="utf-8")), required=True)
-    parser.add_argument("--shell-bundle")
+    parser.add_argument("--shell-bundle", type=Path)
     parser.add_argument("--runs", type=int, default=15)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--live", action="store_true")

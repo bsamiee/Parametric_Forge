@@ -87,7 +87,7 @@ in
             lib.escapeShellArgs (
               lib.optionals (benchHost != null) [
                 "--shell-bundle"
-                ".#legacyPackages.${system}.bench-shell-bundle"
+                "${benchShellBundle}"
               ]
             )
           } "$@"
@@ -98,7 +98,6 @@ in
 
       # --- [OUTPUTS] --------------------------------------------------------------------
 
-      legacyPackages = lib.optionalAttrs (benchHost != null) { bench-shell-bundle = benchShellBundle; };
       apps.bench = mkApp benchApp;
     };
 }
