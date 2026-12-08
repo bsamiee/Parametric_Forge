@@ -11,6 +11,7 @@
       inherit (config.local) host;
       inherit (config.local.env) xdg;
       cfg = config.homebrew;
+      brew = config.local.homebrew;
 
       # --- [LOCAL_TAP] ------------------------------------------------------------------
 
@@ -32,9 +33,24 @@
     in
     {
 
+      # --- [OPTIONS] --------------------------------------------------------------------
+
+      options.local.homebrew = {
+        bin = lib.mkOption {
+          type = lib.types.str;
+          readOnly = true;
+          default = "${cfg.prefix}/bin/brew";
+        };
+        cleanupDays = lib.mkOption {
+          type = lib.types.ints.positive;
+          readOnly = true;
+          default = 7;
+        };
+      };
+
       # --- [HOMEBREW] -------------------------------------------------------------------
 
-      homebrew = {
+      config.homebrew = {
         enable = true;
 
         taps = [
@@ -159,7 +175,7 @@
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      environment.etc =
+      config.environment.etc =
         let
           brewfile = "homebrew/Brewfile";
         in
@@ -179,14 +195,14 @@
             HOMEBREW_NO_UPDATE_REPORT_NEW = 1;
             HOMEBREW_NO_EMOJI = 1;
             HOMEBREW_NO_ASK = 1;
-            HOMEBREW_CLEANUP_MAX_AGE_DAYS = 7;
+            HOMEBREW_CLEANUP_MAX_AGE_DAYS = brew.cleanupDays;
             HOMEBREW_UPGRADE_GREEDY_CASKS = lib.concatStringsSep " " greedyCasks;
           };
         };
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      system.activationScripts.homebrew.text = lib.mkMerge [
+      config.system.activationScripts.homebrew.text = lib.mkMerge [
         (lib.mkOrder 400 ''
           tapDir=${lib.escapeShellArg tapDir}
           [[ ''${ /usr/bin/readlink "$tapDir"; } == /etc/${tapEtc} ]] || {
@@ -197,10 +213,10 @@
         '')
         (mkStampGate {
           name = "homebrew";
-          hash = builtins.hashString "sha256" (cfg.onActivation.brewBundleCmd { onlyCheck = false; });
+          key = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
           paths =
             map lib.escapeShellArg [
-              "${cfg.prefix}/bin/brew"
+              brew.bin
               "${cfg.prefix}/Caskroom"
               "${cfg.prefix}/Cellar"
               "${cfg.prefix}/Library/Taps"
@@ -212,10 +228,10 @@
 
       # --- [LAUNCHD] --------------------------------------------------------------------
 
-      launchd.user.agents.brew-update.serviceConfig = launchdJob {
+      config.launchd.user.agents.brew-update.serviceConfig = launchdJob {
         name = "brew-update";
         argv = [
-          "${cfg.prefix}/bin/brew"
+          brew.bin
           "update"
           "--quiet"
         ];

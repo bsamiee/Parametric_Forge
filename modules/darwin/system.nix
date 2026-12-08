@@ -9,35 +9,32 @@
 
       appsDir = "/Applications/Nix Apps";
       usersStamp = {
-        hash =
-          {
-            inherit (config.users) knownUsers;
-            users =
-              config.users.users
-              |> lib.filterAttrs (_: u: lib.elem u.name config.users.knownUsers)
-              |> lib.mapAttrs (
-                _: u: {
-                  inherit (u)
-                    name
-                    uid
-                    gid
-                    description
-                    home
-                    shell
-                    isHidden
-                    createHome
-                    ;
-                }
-              );
-          }
-          |> builtins.toJSON
-          |> builtins.hashString "sha256";
+        key = {
+          inherit (config.users) knownUsers;
+          users =
+            config.users.users
+            |> lib.filterAttrs (_: u: lib.elem u.name config.users.knownUsers)
+            |> lib.mapAttrs (
+              _: u: {
+                inherit (u)
+                  name
+                  uid
+                  gid
+                  description
+                  home
+                  shell
+                  isHidden
+                  createHome
+                  ;
+              }
+            );
+        };
         paths = [ "/var/db/dslocal/nodes/Default/users" ];
       };
       mkStampGate =
         {
           name,
-          hash,
+          key,
           paths,
           bypass ? null,
           order ? {
@@ -49,7 +46,7 @@
           v = "_${lib.replaceStrings [ "-" ] [ "_" ] name}";
           stamp = lib.escapeShellArg "/var/db/nix-darwin-${name}.stamp";
           sig =
-            lib.escapeShellArg hash
+            lib.escapeShellArg (builtins.hashString "sha256" (builtins.toJSON key))
             + ''"''${ /usr/bin/stat -n -L -f '|%i:%m:%z' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
           forced = lib.optionalString (bypass != null) "${bypass} || ";
         in
@@ -114,13 +111,13 @@
           users.text = mkStampGate (usersStamp // { name = "users"; });
           applications.text = mkStampGate {
             name = "applications";
-            hash = "${config.system.build.applications}";
+            key = "${config.system.build.applications}";
             paths = [ (lib.escapeShellArg appsDir) ];
             bypass = "{ [[ ! -d ${lib.escapeShellArg appsDir} || -L ${lib.escapeShellArg appsDir} ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*"} >/dev/null; }";
           };
           power.text = mkStampGate {
             name = "power";
-            hash = config.power |> builtins.toJSON |> builtins.hashString "sha256";
+            key = config.power;
             paths = [ "/Library/Preferences/com.apple.PowerManagement*.plist" ];
           };
         };
