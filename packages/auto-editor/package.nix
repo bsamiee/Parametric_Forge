@@ -17,6 +17,6 @@ mkPackageOverride ((pkgs.auto-editor.override { inherit ffmpeg-full yt-dlp; }).o
       tag = finalAttrs.version;
       hash = "sha256-Su1b6Jb1AWQtE3Rb6neeUdL2Eq7K6kyqxINtqZIp7Rg=";
     };
-    lockFile = builtins.toFile "auto-editor-lock.json" (builtins.toJSON { depends = [ ]; });
+    lockFile = ./lock.json;
   }
 )) (_: _: { passthru.nixUpdate = [ ]; })
