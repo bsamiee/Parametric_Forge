@@ -90,6 +90,8 @@ let
           "liblttng-ust.so.0"
           "liblttng-ust.so.1"
         ];
+        # MSAL's Linux broker links WebKitGTK and a D-Bus desktop session, and MSAL signs in through the browser or device code without it
+        preFixup = ''find "$out/share/powershell/Modules" -name libmsalruntime.so -delete'';
       };
     rhino-sdk-cpp.install = ''cp -a "$src/." "$out"'';
     sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${final.stdenv.hostPlatform.extensions.sharedLibrary}'';
