@@ -182,7 +182,7 @@ in
           in
           ''
             target=${lib.escapeShellArg "${config.xdg.configHome}/configstore/cli-m365-config.json"}
-            mkdir -p -m 700 -- "$(dirname -- "$target")"
+            install -d -m 700 -- "$(dirname -- "$target")"
             tmp=$(mktemp "$target.XXXXXX")
             trap 'rm -f -- "$tmp"' EXIT
             if [[ -f $target ]]; then

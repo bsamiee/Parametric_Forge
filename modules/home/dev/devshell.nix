@@ -149,6 +149,7 @@
             [[ -f $cache_dir/none ]] && exit 0
             if [[ -f $cache_dir/env.sh && -e $cache_dir/profile ]]; then
               touch -h -- "$cache_dir/profile" "$cache_dir"/profile-*-link 2>/dev/null || true
+              touch -- "$cache_dir/attempt"
               printf '%s\n' "$cache_dir/env.sh"
               exit 0
             fi
@@ -172,7 +173,13 @@
             printf '%s\n' "$stamp" >"$cache_dir/stamp"
           elif [[ -s $tmp_err ]]; then
             printf 'nix-devshell-env: %s\n' "$(<"$tmp_err")" >&2
+            # The stale stamp retries on the next flake edit, and the last good environment stays loaded meanwhile
+            if [[ -f $cache_dir/env.sh && -e $cache_dir/profile ]]; then
+              printf 'nix-devshell-env: evaluation failed, loading the last good environment\n' >&2
+              printf '%s\n' "$cache_dir/env.sh"
+            fi
           fi
+          touch -- "$cache_dir/attempt"
         '';
       };
       nixDevshellEnvBin = lib.getExe nixDevshellEnv;
@@ -230,7 +237,7 @@
         if [[ -z $_c_flake ]]; then
           [[ -n ''${__NIX_DEVSHELL_DIR-} ]] && __nds_unload
         elif [[ ''${__NIX_DEVSHELL_DIR-} != "$_c_flake" ]] \
-          || [[ -n ''${__NIX_DEVSHELL_ENV_FILE-} && ( "$_c_flake/flake.nix" -nt "$__NIX_DEVSHELL_ENV_FILE" || "$_c_flake/flake.lock" -nt "$__NIX_DEVSHELL_ENV_FILE" ) ]]; then
+          || [[ -n ''${__NIX_DEVSHELL_ENV_FILE-} && ( "$_c_flake/flake.nix" -nt "''${__NIX_DEVSHELL_ENV_FILE%/*}/attempt" || "$_c_flake/flake.lock" -nt "''${__NIX_DEVSHELL_ENV_FILE%/*}/attempt" ) ]]; then
           [[ -n ''${__NIX_DEVSHELL_DIR-} ]] && __nds_unload
           _c_env=$(${nixDevshellEnvBin} "$_c_flake")
           __NIX_DEVSHELL_UNDO=
