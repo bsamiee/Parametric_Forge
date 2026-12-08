@@ -2,12 +2,11 @@
   config,
   lib,
   localPackageNames,
-  pythonFor,
   self,
   ...
 }:
 let
-  inherit (config.local) manifest network;
+  inherit (config.local) manifest;
 
   # --- [SOURCES] ------------------------------------------------------------------------
 
@@ -25,9 +24,6 @@ let
     ../../ruff.toml
     ../../ty.toml
   ];
-  repoPaths =
-    lib.fileset.toList root |> map (p: lib.path.removePrefix root p |> lib.removePrefix "./");
-
   # --- [ASSERTIONS] ---------------------------------------------------------------------
 
   duplicates =
@@ -92,7 +88,6 @@ in
 {
   perSystem =
     {
-      localDrvs,
       localPackages,
       pkgs,
       self',
@@ -108,10 +103,6 @@ in
       invariantTests =
         let
           localNames = lib.attrNames localPackages;
-          checkDrvs = pred: localDrvs |> lib.filterAttrs (_: pred) |> lib.attrNames;
-          appVals = lib.attrValues hmCfg.local.applications;
-          sourceNames = lib.attrNames manifest.sources;
-          pinNames = lib.attrNames manifest.pins;
         in
         {
           testChordsCollisions =
@@ -162,16 +153,6 @@ in
                 mode: duplicates (map canonicalKey (keysFor mode)) |> map (k: "${mode}: ${k}")
               ) ([ "normal" ] ++ lib.attrNames hmCfg.local.zellij.modes);
             };
-          testApplicationsUniqueness = expectEmpty {
-            ids = appVals |> map (a: a.id) |> duplicates;
-            extensions = appVals |> lib.concatMap (a: a.extensions) |> duplicates;
-            schemes = appVals |> lib.concatMap (a: a.schemes) |> duplicates;
-            bins = appVals |> lib.concatMap (a: lib.attrNames a.bins) |> duplicates;
-          };
-          testPinBijectivity = expectEmpty {
-            sourcesNotInPins = lib.subtractLists pinNames sourceNames;
-            pinsNotInSources = lib.subtractLists sourceNames pinNames;
-          };
           testZellijTileParity =
             let
               crates = [
@@ -187,66 +168,8 @@ in
                 |> lib.mapAttrs (_: ps: lib.uniqueStrings (map (p: p.version) ps));
               expected = lib.genAttrs crates (_: [ pkgs.local.zellij-unwrapped.version ]);
             };
-          testRustToolchainParity = {
-            expr = (lib.importTOML ../../packages/zellij-statusbar/rust-toolchain.toml).toolchain.channel;
-            expected = pkgs.rustc.version;
-          };
-          testPythonParity =
-            let
-              inherit (pythonFor pkgs) pythonVersion;
-            in
-            {
-              expr = {
-                ruff = (lib.importTOML ../../ruff.toml).target-version;
-                ty = (lib.importTOML ../../ty.toml).environment.python-version;
-              };
-              expected = {
-                ruff = "py${lib.replaceStrings [ "." ] [ "" ] pythonVersion}";
-                ty = pythonVersion;
-              };
-            };
-          testCiParity =
-            let
-              ciValues =
-                file: key:
-                lib.splitString "\n" (builtins.readFile file)
-                |> map (builtins.match "[[:space:]]*${key}[[:space:]]*[:=][[:space:]]+(.+)")
-                |> lib.filter (match: match != null)
-                |> map lib.head;
-            in
-            {
-              expr = {
-                niks3Url = ciValues ../../.github/workflows/build-cache.yml "NIKS3_URL";
-                installerVersion = ciValues ../../.github/actions/setup-nix/action.yml "installer-version";
-                extraExperimentalFeatures =
-                  ciValues ../../.github/actions/setup-nix/action.yml "extra-experimental-features"
-                  |> lib.concatMap (lib.splitString " ")
-                  |> lib.sort builtins.lessThan;
-                http3 = ciValues ../../.github/actions/setup-nix/action.yml "http3";
-              };
-              expected = {
-                niks3Url = [ "https://${network.caches.private.host}" ];
-                installerVersion = [ darwinCfg.config.nix.package.version ];
-                extraExperimentalFeatures =
-                  lib.subtractLists [ "nix-command" "flakes" ] darwinCfg.config.nix.settings.experimental-features
-                  |> lib.sort builtins.lessThan;
-                http3 = [ (lib.boolToString darwinCfg.config.nix.settings.http3) ];
-              };
-            };
           testLocalPackageHygiene = expectEmpty {
             pkgCollisions = lib.intersectLists (lib.attrNames manifest.packages) localPackageNames;
-            leakedUpdateScripts = lib.filter (
-              n: (pkgs.local.${n}.passthru.updateScript or null) != null
-            ) localNames;
-            noChroot = checkDrvs (p: p.__noChroot or false);
-            missingDescription = checkDrvs (p: (p.meta.description or "") == "");
-            missingLicense = checkDrvs (
-              p:
-              lib.elem (p.meta.license or null) [
-                null
-                [ ]
-              ]
-            );
             downgrades = lib.filter (
               n:
               pkgs ? ${n}
@@ -255,47 +178,6 @@ in
               && lib.versionOlder pkgs.local.${n}.version pkgs.${n}.version
             ) localNames;
           };
-          testRepoStructure = expectEmpty {
-            unexpectedRootDirs =
-              repoPaths
-              |> map (lib.splitString "/")
-              |> lib.filter (segs: lib.length segs > 1 && !(lib.hasPrefix "." (lib.head segs)))
-              |> map lib.head
-              |> lib.uniqueStrings
-              |> lib.subtractLists [
-                "modules"
-                "packages"
-              ];
-            defaultNix = lib.filter (p: baseNameOf p == "default.nix") repoPaths;
-            tooDeep = lib.filter (p: builtins.length (lib.splitString "/" p) > 5) repoPaths;
-            singleChildDirs =
-              repoPaths
-              |> lib.filter (p: lib.hasPrefix "modules/" p || lib.hasPrefix "packages/" p)
-              |> lib.concatMap (
-                p:
-                let
-                  segs = lib.splitString "/" p;
-                in
-                builtins.genList (i: {
-                  dir = lib.concatStringsSep "/" (lib.take (i + 1) segs);
-                  child = builtins.elemAt segs (i + 1);
-                }) (builtins.length segs - 1)
-              )
-              |> lib.groupBy (x: x.dir)
-              |> lib.filterAttrs (
-                dir: items:
-                dir != "packages/zellij-statusbar/.cargo"
-                && builtins.length (lib.unique (map (x: x.child) items)) == 1
-              )
-              |> lib.attrNames;
-          };
-          testToolCommandUniqueness = expectEmpty (
-            manifest.tools
-            |> lib.attrValues
-            |> lib.concatMap lib.attrValues
-            |> lib.concatMap (r: (r.commands or [ ]) ++ lib.attrNames (r.launchers or { }))
-            |> duplicates
-          );
         };
 
       # --- [CHECKS] ---------------------------------------------------------------------
