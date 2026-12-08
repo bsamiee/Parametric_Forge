@@ -30,35 +30,42 @@ mkPackageOverride
           (
             patch:
             fetchpatch2 {
-              url = "https://github.com/zellij-org/zellij/commit/${patch.rev}.patch";
+              name = "${patch.name}.patch";
+              url = "https://github.com/zellij-org/zellij/commit/${patch.rev}.patch?full_index=1";
               excludes = [ "CHANGELOG.md" ];
               inherit (patch) hash;
             }
           )
           [
             {
+              name = "render-after-floating-pane-pin";
               rev = "2d26ee5c630eec3f958493da466c2122d8f75584";
-              hash = "sha256-J+etRhM2DCAc9vbaH/WjIDLi70Ubs40Yw1/nv4f4B0E=";
+              hash = "sha256-jI+z9TmMwZbPTbjkKFrUd+b1xjKkeiL1TKwh+OX7R/A=";
             }
             {
+              name = "retry-render-on-stalled-synchronized-update";
               rev = "c340372545d0533fee95b49e181ba75cec086565";
-              hash = "sha256-UL6qm7CO/N5wqE9feK24tr8LVsp4nzdNwp+fAQGemZY=";
+              hash = "sha256-MwWQ4OypXlZGAynXXtj2VDKk2V3Y/TuWrPincFJWpl0=";
             }
             {
+              name = "break-pane-at-requested-position";
               rev = "bc4a09876518590663317c0d76bf0eb92440bd9a";
-              hash = "sha256-PEi77YB3w3Ij/CRAtemliGCQSBf4V79m792vyfzk4QU=";
+              hash = "sha256-5jmuTpodDeTp51fOvsaSIlNT9GmGLUp0ymgp0CD6iWc=";
             }
             {
+              name = "serialize-new-tab-cwd";
               rev = "b161064bb7f824c31ce5c6480b297b8b800c326c";
-              hash = "sha256-JoeQvHNncGNJlL0AAC4gavakpQ2xB7lagg2JvwA1yPc=";
+              hash = "sha256-cWX/fBlimfYs1HX0p17anRDTdewWlDyQIIiB09UYRPc=";
             }
             {
+              name = "keep-stacked-bars-in-viewport";
               rev = "2b5d697e8bd6976711b2e79767b8fcc99c70f89d";
-              hash = "sha256-iB3g2wmindz9pbfoOyhiziABLe6WLLqq63n/GozfhR0=";
+              hash = "sha256-pmus2tUSdlfDSUElmWleKvpRDu1Cw+Opss7h2JU7ijc=";
             }
             {
+              name = "ignore-xtsave-xtrestore";
               rev = "fd815c493dfb8bc480aa49fddbca99618bfe9d54";
-              hash = "sha256-WdqpEtSQwPe54Q+GKWkWbkSBCAhaqWb4IUlkK4EGAyQ=";
+              hash = "sha256-qCi5dop3QgFCpYZdFkkPu5hCQmZ/3jeN3Gu+QgHccIo=";
             }
           ]
         ++ [

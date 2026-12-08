@@ -10,12 +10,14 @@ mkPackageOverride pkgs.fontforge (
   _: old: {
     patches = old.patches ++ [
       (fetchpatch2 {
-        url = "https://github.com/fontforge/fontforge/commit/fbc4114e1af657b0889f78d24f70c4d56937d189.patch";
-        hash = "sha256-7Q+Bz38CSCnxQ0FCUcnzrEHpiqGb0sydR7oxbUihszY=";
+        name = "plugin-manager-importlib.patch";
+        url = "https://github.com/fontforge/fontforge/commit/fbc4114e1af657b0889f78d24f70c4d56937d189.patch?full_index=1";
+        hash = "sha256-3vDsbNHBchOq3pSalCQXEL4lecMal8GU+s0vcnWbA8I=";
       })
       (fetchpatch2 {
-        url = "https://github.com/fontforge/fontforge/commit/763b8fc6d05815282b83f9668d23cd2fe58e310a.patch";
-        hash = "sha256-s655PNlqeuRgs2MG5O2A6NbOPIGW3E5KAN/R+B9vij0=";
+        name = "plugin-metadata-missing-distribution.patch";
+        url = "https://github.com/fontforge/fontforge/commit/763b8fc6d05815282b83f9668d23cd2fe58e310a.patch?full_index=1";
+        hash = "sha256-XKn7q6Kkwux277yde7ian/NqkhWwigYRwLjwjv61/ck=";
       })
     ];
     passthru.ciWeight = 8;

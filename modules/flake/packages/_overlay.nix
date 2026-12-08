@@ -1,7 +1,7 @@
-_final: prev:
+final: prev:
 let
   inherit (prev) lib;
-  inherit (prev.stdenv.hostPlatform) isLinux system;
+  inherit (final.stdenv.hostPlatform) isLinux system;
   manifest = import ./_manifest.nix { inherit lib; };
 
   # --- [RECIPES] ------------------------------------------------------------------------
@@ -9,8 +9,8 @@ let
   recipes = {
     awscli2 = {
       nativeBuildInputs = [
-        prev.xar
-        prev.cpio
+        final.xar
+        final.cpio
       ];
       install = ''
         xar -xf "$src"
@@ -20,7 +20,7 @@ let
       '';
     };
     bottom = {
-      nativeBuildInputs = [ prev.installShellFiles ];
+      nativeBuildInputs = [ final.installShellFiles ];
       dontUnpack = false;
       sourceRoot = ".";
       install = ''
@@ -29,12 +29,12 @@ let
       '';
     };
     chrome-devtools-mcp = {
-      nativeBuildInputs = [ prev.makeBinaryWrapper ];
+      nativeBuildInputs = [ final.makeBinaryWrapper ];
       install = ''
         mkdir -p "$out/libexec/chrome-devtools-mcp"
         tar -xzf "$src" -C "$out/libexec/chrome-devtools-mcp" --strip-components=1
         for cmd in chrome-devtools chrome-devtools-mcp; do
-          makeBinaryWrapper ${lib.getExe prev.nodejs_latest} "$out/bin/$cmd" \
+          makeBinaryWrapper ${lib.getExe final.nodejs_latest} "$out/bin/$cmd" \
             --set-default CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS 1 \
             --add-flag "$out/libexec/chrome-devtools-mcp/out/Default/gen/src/bin/$cmd.js"
         done
@@ -48,20 +48,20 @@ let
     powershell =
       let
         libs = [
-          prev.stdenv.cc.cc.lib
-          prev.icu
-          prev.openssl
-          prev.zlib
-          prev.curl
-          prev.libuuid
-          prev.libunwind
-          prev.pam
+          final.stdenv.cc.cc.lib
+          final.icu
+          final.openssl
+          final.zlib
+          final.curl
+          final.libuuid
+          final.libunwind
+          final.pam
         ];
       in
       {
         nativeBuildInputs = [
-          prev.makeBinaryWrapper
-          prev.unzip
+          final.makeBinaryWrapper
+          final.unzip
         ];
         buildInputs = lib.optionals isLinux libs;
         dontStrip = true;
@@ -79,7 +79,7 @@ let
             ''
               mkdir -p "${dir}"
               unzip -q ${
-                prev.fetchurl { inherit (module) url hash; }
+                final.fetchurl { inherit (module) url hash; }
               } -d "${dir}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
             ''
           ) manifest.packages.powershell.modules}
@@ -91,12 +91,12 @@ let
           "liblttng-ust.so.1"
         ];
       };
-    sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${prev.stdenv.hostPlatform.extensions.sharedLibrary}'';
+    sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${final.stdenv.hostPlatform.extensions.sharedLibrary}'';
     utiluti = {
       nativeBuildInputs = [
-        prev.xar
-        prev.pbzx
-        prev.cpio
+        final.xar
+        final.pbzx
+        final.cpio
       ];
       install = ''
         xar -xf "$src"
@@ -106,11 +106,11 @@ let
       '';
     };
     verapdf = {
-      nativeBuildInputs = [ prev.makeShellWrapper ];
+      nativeBuildInputs = [ final.makeShellWrapper ];
       install = ''
         install -Dm644 "$src" "$out/share/verapdf/verapdf.jar"
-        makeShellWrapper ${lib.getExe prev.temurin-jre-bin-27} "$out/bin/verapdf" \
-          --run 'home=''${XDG_CONFIG_HOME:-$HOME/.config}/verapdf; mkdir -p "$home"' \
+        makeShellWrapper ${lib.getExe final.temurin-jre-bin-27} "$out/bin/verapdf" \
+          --run 'home=''${XDG_CONFIG_HOME:-$HOME/.config}/verapdf; ${lib.getExe' final.coreutils "mkdir"} -p "$home"' \
           --add-flags '-Dapp.home="$home" -jar '"$out/share/verapdf/verapdf.jar"
       '';
     };
@@ -142,7 +142,7 @@ let
 
   fetch =
     row: asset:
-    (if row.source.unpack or false then prev.fetchzip else prev.fetchurl) (
+    (if row.source.unpack or false then final.fetchzip else final.fetchurl) (
       { inherit (asset) url hash; } // lib.optionalAttrs (row ? stripRoot) { inherit (row) stripRoot; }
     );
 
@@ -162,9 +162,9 @@ let
     in
     {
       nativeBuildInputs =
-        lib.optional (row ? completion || row ? man) prev.installShellFiles
-        ++ lib.optional (row ? completion) prev.writableTmpDirAsHomeHook
-        ++ lib.optional (!unpacked && lib.hasSuffix ".zip" row.source.asset or "") prev.unzip;
+        lib.optional (row ? completion || row ? man) final.installShellFiles
+        ++ lib.optional (row ? completion) final.writableTmpDirAsHomeHook
+        ++ lib.optional (!unpacked && lib.hasSuffix ".zip" row.source.asset or "") final.unzip;
       install = lib.concatStringsSep "\n" (
         lib.mapAttrsToList (
           bin: path: ''install -Dm755 ${if raw then ''"$src"'' else "${dir}/${path}"} "$out/bin/${bin}"''
@@ -187,8 +187,8 @@ let
       env = row.bundle.env or [ ];
     in
     {
-      nativeBuildInputs = [ prev.makeBinaryWrapper ];
-      buildInputs = lib.optional isLinux prev.zlib;
+      nativeBuildInputs = [ final.makeBinaryWrapper ];
+      buildInputs = lib.optional isLinux final.zlib;
       install = ''
         shopt -s extglob
         mkdir -p "${root}"
@@ -212,15 +212,15 @@ let
       native = row ? assets;
       recipe = recipes.${name} or (if row ? bundle then bundle name row else cli row);
     in
-    prev.stdenvNoCC.mkDerivation (
+    final.stdenvNoCC.mkDerivation (
       removeAttrs recipe [ "install" ]
       // {
         pname = name;
         inherit (row) version;
         src = lib.mapNullable (fetch row) (if native then row.assets.${system} or null else row);
         nativeBuildInputs =
-          lib.optional (isLinux && native) prev.autoPatchelfHook ++ recipe.nativeBuildInputs or [ ];
-        buildInputs = lib.optional (isLinux && native) prev.stdenv.cc.cc.lib ++ recipe.buildInputs or [ ];
+          lib.optional (isLinux && native) final.autoPatchelfHook ++ recipe.nativeBuildInputs or [ ];
+        buildInputs = lib.optional (isLinux && native) final.stdenv.cc.cc.lib ++ recipe.buildInputs or [ ];
         dontUnpack = recipe.dontUnpack or true;
         dontConfigure = true;
         dontBuild = true;

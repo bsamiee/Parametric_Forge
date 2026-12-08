@@ -1,5 +1,6 @@
 {
   fetchFromGitHub,
+  installFonts,
   lib,
   stdenvNoCC,
 }:
@@ -20,11 +21,9 @@ stdenvNoCC.mkDerivation {
     ];
     hash = "sha256-cRxkUdhg+lx6p8inY3frLyFCthKO3NnTjLFd6FKLrho=";
   };
-  installPhase = ''
-    runHook preInstall
-    install -Dm444 -t "$out/share/fonts/truetype" ofl/*/*.ttf
-    runHook postInstall
-  '';
+  __structuredAttrs = true;
+  strictDeps = true;
+  nativeBuildInputs = [ installFonts ];
   passthru.nixUpdate = [ "--version=branch" ];
   meta = {
     description = "Markazi Text, Qahiri, and Reem Kufi Arabic families from the Google Fonts repository";
