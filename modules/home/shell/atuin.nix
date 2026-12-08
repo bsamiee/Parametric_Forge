@@ -62,7 +62,11 @@ in
             enabled = true;
             capture_tool_output = false;
             filter_mode = "workspace";
-            resume.codex = "codex resume --no-daemon {id}";
+            resume = {
+              claude = "claude --resume {id}";
+              codex = "codex resume --no-daemon {id}";
+              antigravity = "agy --remote-control --conversation={id}";
+            };
           };
           search_mode = "daemon-fuzzy";
           search_mode_shell_up_key_binding = "prefix";
@@ -109,12 +113,6 @@ in
               "sudo"
               "time"
               "nohup"
-            ];
-            common_subcommands = [
-              "git"
-              "cargo"
-              "pnpm"
-              "docker"
             ];
             ignored_commands = [
               "ls"

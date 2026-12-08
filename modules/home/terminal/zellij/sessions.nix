@@ -9,6 +9,7 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) host;
+      inherit (config.programs.atuin.settings.threads) resume;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
@@ -57,18 +58,18 @@
 
       harnesses = {
         claude = {
-          resume = "claude --resume {id}";
+          resume = resume.claude;
           oneShot = [
             "-p"
             "--print"
           ];
         };
         codex = {
-          resume = config.programs.atuin.settings.threads.resume.codex;
+          resume = resume.codex;
           oneShot = [ "exec" ];
         };
         agy = {
-          resume = "agy --remote-control --conversation={id}";
+          resume = resume.antigravity;
           oneShot = [
             "-p"
             "-p=*"
