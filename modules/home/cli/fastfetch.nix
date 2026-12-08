@@ -42,6 +42,7 @@
                 type = [
                   "num"
                   "bar"
+                  "num-color"
                 ];
                 color = {
                   green = roles.state.success.hex;
@@ -155,17 +156,17 @@
               (section "HW   " (
                 [
                   (row "cpu" null { format = "{name} ({cores-physical}) @ {freq-max}"; })
-                  (row "memory" "" { format = "{used} / {total}"; })
-                  (row "swap" "󰓡" { format = "{used} / {total} ({percentage})"; })
+                  (row "memory" "" { format = "{used} / {total} ({percentage}) {percentage-bar}"; })
+                  (row "swap" "󰓡" { format = "{used} / {total} ({percentage}) {percentage-bar}"; })
                   (row "disk" "󰋊" {
                     folders = "/";
-                    format = "{size-used} / {size-total} ({size-percentage})";
+                    format = "{size-used} / {size-total} ({size-percentage}) {size-percentage-bar}";
                   })
                 ]
                 ++ lib.optionals isDarwin [
                   (row "display" "󰍹" { format = "{width}x{height} @ {refresh-rate}Hz"; })
                   (row "gpu" "󰍛" { format = "{name} ({core-count})"; })
-                  (row "battery" "󰁹" { format = "{capacity} ({status})"; })
+                  (row "battery" "󰁹" { format = "{capacity} ({status}) {capacity-bar}"; })
                 ]
               ))
               (section "NET  " (

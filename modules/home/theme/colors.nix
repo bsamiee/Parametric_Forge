@@ -30,7 +30,7 @@
         selection = "#45425E";
         foreground = "#F8F8F2";
         subtle = "#9EA0BC";
-        comment = "#857DB6";
+        comment = "#958DC4";
         purple = "#9580FF";
         cyan = "#80FFEA";
         green = "#8AFF80";

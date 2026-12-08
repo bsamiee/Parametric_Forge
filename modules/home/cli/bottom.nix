@@ -132,6 +132,7 @@
                   "GMem%"
                 ]
                 ++ [
+                  "Threads"
                   "User"
                   "State"
                 ];

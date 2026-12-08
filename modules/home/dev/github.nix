@@ -23,6 +23,7 @@
         enable = true;
         settings = {
           git_protocol = "ssh";
+          color_labels = "enabled";
           pager = "cat";
           telemetry = "disabled";
           prompt = "disabled";

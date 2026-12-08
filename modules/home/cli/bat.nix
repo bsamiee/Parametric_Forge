@@ -66,7 +66,7 @@
             (scope "Link" "markup.underline.link" syntax.link { })
             (scope "Inserted" "markup.inserted" syntax.inserted { })
             (scope "Deleted" "markup.deleted" syntax.deleted { })
-            (scope "Invalid" "invalid" roles.text.primary { background = syntax.invalid.hex; })
+            (scope "Invalid" "invalid" roles.text.inverse { background = syntax.invalid.hex; })
           ];
         };
     in
@@ -89,7 +89,7 @@
       xdg.configFile."bat/config".text =
         {
           theme = theme.name;
-          style = "numbers,changes,header,grid";
+          style = "default,-snip";
           wrap = "character";
           italic-text = "always";
         }

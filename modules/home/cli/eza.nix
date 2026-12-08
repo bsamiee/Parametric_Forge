@@ -22,8 +22,10 @@
         {
           enable = true;
           git = true;
-          icons = "auto";
-          extraOptions = [ "--group-directories-first" ];
+          extraOptions = [
+            "--group-directories-first"
+            "--hyperlink=auto"
+          ];
           theme = {
             filekinds = {
               normal = fg roles.text.primary;
@@ -126,7 +128,7 @@
               };
             punctuation = fg roles.text.muted;
             date = fg roles.accent.tertiary;
-            inode = fg roles.surface.selected;
+            inode = fg roles.text.subtle;
             header = fgBold roles.accent.primary;
             octal = fg palette.yellow;
           }
@@ -141,7 +143,10 @@
           ];
         };
       # macOS eza reads ~/Library/Application Support, never the XDG theme Home Manager writes
-      home.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+      home.sessionVariables = {
+        EZA_ICONS_AUTO = "1";
+      }
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
         EZA_CONFIG_DIR = "${config.xdg.configHome}/eza";
       };
     };

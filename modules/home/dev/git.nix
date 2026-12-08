@@ -20,17 +20,21 @@
         runtimeInputs = [
           pkgs.coreutils
           pkgs.unzip
-          pkgs.yq-go
+          (lib.getBin pkgs.libxml2)
         ];
         text = ''
           unzip -Z1 "$1" | LC_ALL=C sort | while IFS= read -r member; do
             printf '== %s\n' "$member"
-            [[ $member != *.xml ]] || unzip -p "$1" "$member" | yq -p xml -o xml
+            [[ $member != *.xml ]] || unzip -p "$1" "$member" | xmllint --format -
           done
         '';
       };
     in
     {
+
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = [ pkgs.zsh-forgit ];
 
       # --- [GIT] ------------------------------------------------------------------------
 
@@ -43,7 +47,7 @@
             };
             exif = {
               glob = "*.psd";
-              command = lib.getExe pkgs.exiftool;
+              command = "${lib.getExe pkgs.exiftool} -G1 -a -s -x System:all -x ExifTool:all";
             };
             idml = {
               glob = "*.idml";
@@ -53,6 +57,13 @@
         in
         {
           enable = true;
+          lfs.enable = true;
+          maintenance = {
+            enable = isDarwin;
+            repositories = lib.optionals isDarwin (
+              map (name: "${host.devRoot}/${name}") (lib.attrNames user.repositories)
+            );
+          };
 
           ignores = [
             "*.swo"
@@ -61,12 +72,16 @@
             ".claude/agent-memory-local/"
             ".claude/settings.local.json"
             ".claude/worktrees/"
+            ".devenv/"
+            ".devenv.flake.nix"
+            "devenv.local.nix"
+            "devenv.local.yaml"
           ];
 
           attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
 
           includes = lib.optional isDarwin {
-            condition = "gitdir:${host.devRoot}/*/.git/modules/";
+            condition = "worktree:${host.devRoot}/";
             contents.core.fsmonitor = true;
           };
 
@@ -97,6 +112,16 @@
               manyFiles = true;
             };
 
+            pack.usePathWalk = true;
+            index.threads = true;
+            commitGraph.changedPaths = true;
+
+            # Git 2.56.1 reverses the documented default reflog expiration periods
+            gc = {
+              reflogExpire = "90.days";
+              reflogExpireUnreachable = "30.days";
+            };
+
             lfs = {
               ssh.automultiplex = false;
               setlockablereadonly = false;
@@ -119,10 +144,9 @@
               cachetextconv = true;
             }) textconv;
 
-            merge = {
-              conflictstyle = "zdiff3";
-              ff = false;
-            };
+            alias.dft = "-c pager.diff=true -c diff.external=${lib.getExe config.programs.difftastic.package} diff";
+
+            merge.ff = false;
 
             fetch = {
               prune = true;
@@ -153,8 +177,20 @@
           }
           // lib.optionalAttrs isDarwin {
             credential.helper = "osxkeychain";
+            maintenance.strategy = "geometric";
           };
         };
+
+      # --- [DIFFTASTIC] -----------------------------------------------------------------
+
+      programs.difftastic.enable = true;
+
+      # --- [MERGIRAF] -------------------------------------------------------------------
+
+      programs.mergiraf = {
+        enable = true;
+        enableGitIntegration = true;
+      };
 
       # --- [DELTA] ----------------------------------------------------------------------
 
@@ -164,7 +200,10 @@
 
         options = {
           navigate = true;
+          dark = true;
           side-by-side = "hunk,140";
+          difftastic-command = lib.getExe config.programs.difftastic.package;
+          confirm-discard = "never";
 
           line-numbers = true;
           line-numbers-minus-style = git.deleted.color.hex;
@@ -173,7 +212,7 @@
           line-numbers-left-format = "{nm:>4}⋮";
           line-numbers-right-format = "{np:>4}│";
 
-          file-style = "bold";
+          file-style = "bold diffstat";
           file-decoration-style = "none";
           file-added-label = git.added.ascii;
           file-copied-label = git.renamed.ascii;
@@ -213,28 +252,28 @@
 
           hyperlinks = true;
           hyperlinks-file-link-format =
-            if isDarwin then "vscode://file/{path}:{line}" else "file://{host}{path}";
+            if isDarwin then
+              "${lib.head config.local.applications.vscode.schemes}://file/{path}:{line}"
+            else
+              "file://{host}{path}";
         };
       };
 
       # --- [FORGIT] ---------------------------------------------------------------------
 
-      home = {
-        packages = [ pkgs.zsh-forgit ];
-        sessionVariables =
-          lib.mapAttrs'
-            (name: label: lib.nameValuePair "FORGIT_${name}_FZF_OPTS" "--border-label='[${label}]'")
-            {
-              ADD = "GIT ADD";
-              DIFF = "GIT DIFF";
-              LOG = "GIT LOG";
-              RESET_HEAD = "GIT RESET";
-              CHECKOUT_FILE = "GIT CHECKOUT";
-              STASH = "GIT STASH";
-              CHERRY_PICK = "GIT CHERRY-PICK";
-              REBASE = "GIT REBASE";
-              FIXUP = "GIT FIXUP";
-            };
-      };
+      home.sessionVariables =
+        lib.mapAttrs'
+          (name: label: lib.nameValuePair "FORGIT_${name}_FZF_OPTS" "--border-label='[${label}]'")
+          {
+            ADD = "GIT ADD";
+            DIFF = "GIT DIFF";
+            LOG = "GIT LOG";
+            RESET_HEAD = "GIT RESET";
+            CHECKOUT_FILE = "GIT CHECKOUT";
+            STASH = "GIT STASH";
+            CHERRY_PICK = "GIT CHERRY-PICK";
+            REBASE = "GIT REBASE";
+            FIXUP = "GIT FIXUP";
+          };
     };
 }

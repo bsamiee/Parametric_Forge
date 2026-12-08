@@ -8,8 +8,6 @@
       arguments = [
         "--hidden"
         "--glob=!.git"
-        "--max-columns=500"
-        "--max-columns-preview"
       ];
     };
   };

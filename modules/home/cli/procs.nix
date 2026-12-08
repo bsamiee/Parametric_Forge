@@ -52,7 +52,7 @@
             (col "ReadBytes" { align = "Right"; })
             (col "WriteBytes" { align = "Right"; })
             separator
-            (col "Slot" { style = "BrightWhite|Black"; })
+            (col "MultiSlot" { style = "BrightWhite|Black"; })
             (col "CpuTime" { style = "BrightCyan|Cyan"; })
             (col "StartTime" { style = "BrightMagenta|Magenta"; })
             (col "ElapsedTime" { style = "Magenta|Magenta"; })
@@ -89,7 +89,7 @@
           };
           display.show_footer = true;
           sort = {
-            # procs counts sort.column over built columns, which skip empty Slots, so Slots stay after UsageCpu
+            # procs excludes unused insertion slots from the built column indices
             column = lib.lists.findFirstIndex (
               c: c.kind == "UsageCpu"
             ) (throw "procs: UsageCpu column missing") columns;

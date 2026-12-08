@@ -1,7 +1,12 @@
 {
   flake.modules.homeManager.base =
-    { pkgs, ... }:
+    { config, pkgs, ... }:
     {
+
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      # parallel caches under XDG only when the directory already exists, else under ~/.parallel
+      local.directories."755" = [ "${config.xdg.cacheHome}/parallel" ];
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
@@ -10,10 +15,5 @@
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       xdg.configFile."parallel/will-cite".text = "";
-
-      # --- [CACHE_DIR] ------------------------------------------------------------------
-
-      # parallel caches under XDG only when the directory already exists, else under ~/.parallel
-      xdg.cacheFile."parallel/.keep".text = "";
     };
 }
