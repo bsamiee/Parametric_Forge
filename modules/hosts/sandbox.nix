@@ -1,4 +1,3 @@
-{ lib, self, ... }:
 {
 
   # --- [SANDBOX] ------------------------------------------------------------------------
@@ -7,13 +6,16 @@
     kind = "nixos-vm";
     profile = "sandbox";
     user = "bardiasamiee";
-    os = [ { system.stateVersion = "26.11"; } ];
+    os = [
+      {
+        system.stateVersion = "26.11";
+        virtualisation = {
+          cores = 4;
+          memorySize = 4096;
+          diskSize = 20480;
+        };
+      }
+    ];
     hm = [ { home.stateVersion = "26.11"; } ];
   };
-
-  # --- [OUTPUTS] ------------------------------------------------------------------------
-
-  flake.packages.aarch64-darwin.vm-sandbox = lib.addMetaAttrs {
-    hydraPlatforms = [ ];
-  } self.nixosConfigurations.sandbox.config.system.build.vm;
 }

@@ -216,6 +216,32 @@ let
       }
     );
   deployHosts = hostsWhere (host: host.isVps);
+
+  # --- [VM_RUNNER] ----------------------------------------------------------------------
+
+  # Upstream vz-vm.nix asserts this host platform
+  vzSystem = "aarch64-darwin";
+  # The runner writes its disks into $VZVM_STATE_DIR, else into the caller's working directory
+  mkVmRunner =
+    host:
+    withSystem vzSystem (
+      { pkgs, ... }:
+      let
+        runner = self.nixosConfigurations.${host.name}.config.system.build.vm;
+      in
+      pkgs.runCommandLocal "vm-${host.name}"
+        {
+          nativeBuildInputs = [ pkgs.makeShellWrapper ];
+          meta = {
+            inherit (runner.meta) mainProgram;
+            hydraPlatforms = [ ];
+          };
+        }
+        ''
+          makeShellWrapper ${lib.getExe runner} "$out/bin/${runner.meta.mainProgram}" \
+            --run 'export VZVM_STATE_DIR="''${VZVM_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/vzvm/${host.name}}"'
+        ''
+    );
 in
 {
   imports = [ inputs.nix-darwin.flakeModules.default ];
@@ -232,7 +258,7 @@ in
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
   config = {
-    _module.args = { inherit mkHost mkDeployNode; };
+    _module.args = { inherit mkHost mkDeployNode vzSystem; };
   };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
@@ -252,6 +278,9 @@ in
   config.flake = {
     darwinConfigurations = lib.mapAttrs (_: mkHost) (hostsWhere (host: host.isDarwin));
     nixosConfigurations = lib.mapAttrs (_: mkHost) (hostsWhere (host: host.isVm || host.isVps));
+    packages.${vzSystem} = lib.mapAttrs' (
+      name: host: lib.nameValuePair "vm-${name}" (mkVmRunner host)
+    ) (hostsWhere (host: host.isVm && host.vm.driver == "vz"));
   }
   // lib.optionalAttrs (deployHosts != { }) {
     deploy.nodes = lib.mapAttrs (
