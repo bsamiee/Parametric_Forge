@@ -6,24 +6,11 @@
     "files.associations": {
         "flake.lock": "json"
     },
-    "files.exclude": {
-        "**/.artifacts": true,
-        "**/__pycache__": true,
-        "**/result": true,
-        "**/result-*": true,
-        "**/target": true
-    },
     "files.watcherExclude": {
-        "**/.archive/**": true,
         "**/.artifacts/**": true,
-        "**/.scratch/**": true,
-        "**/.tmp/**": true,
         "**/__pycache__/**": true,
-        "**/_archive/**": true,
-        "**/_tmp/**": true,
         "**/result/**": true,
         "**/result-*/**": true,
-        "**/scratch/**": true,
         "**/target/**": true
     },
 
@@ -32,6 +19,7 @@
     "search.followSymlinks": false,
 
     // --- [EXPLORER] --------------------------------------------------------------------
+    "explorer.excludeGitIgnore": true,
     "explorer.fileNesting.enabled": true,
     "explorer.fileNesting.patterns": {
         ".gitignore": ".gitattributes",
@@ -68,7 +56,10 @@
     "[nix]": { "editor.defaultFormatter": "jnoortheen.nix-ide" },
 
     // --- [OXC] -------------------------------------------------------------------------
-    "[json][jsonc][markdown][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+    "[javascript][json][jsonc][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+
+    // --- [RUFF] ------------------------------------------------------------------------
+    "[python]": { "editor.defaultFormatter": "charliermarsh.ruff" },
 
     // --- [RUST_ANALYZER] ---------------------------------------------------------------
     "rust-analyzer.check.command": "clippy",
@@ -76,20 +67,7 @@
     "rust-analyzer.linkedProjects": ["packages/zellij-statusbar/Cargo.toml"],
 
     // --- [BASH_IDE] --------------------------------------------------------------------
-    "bashIde.backgroundAnalysisIgnore": [
-        "**/.archive/**",
-        "**/.artifacts/**",
-        "**/.git/**",
-        "**/.scratch/**",
-        "**/.tmp/**",
-        "**/__pycache__/**",
-        "**/_archive/**",
-        "**/_tmp/**",
-        "**/result/**",
-        "**/result-*/**",
-        "**/scratch/**",
-        "**/target/**"
-    ],
+    "bashIde.backgroundAnalysisIgnore": ["**/.artifacts/**", "**/.git/**", "**/__pycache__/**", "**/result/**", "**/result-*/**", "**/target/**"],
 
     // --- [TOMBI] -----------------------------------------------------------------------
     "[toml]": { "editor.defaultFormatter": "tombi-toml.tombi" }

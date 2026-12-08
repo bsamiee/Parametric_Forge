@@ -1,6 +1,8 @@
 {
     // --- [RECOMMENDATIONS] -------------------------------------------------------------
     "recommendations": [
+        "astral-sh.ty",
+        "charliermarsh.ruff",
         "editorconfig.editorconfig",
         "jnoortheen.nix-ide",
         "oxc.oxc-vscode",

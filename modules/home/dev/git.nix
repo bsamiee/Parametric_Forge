@@ -55,6 +55,8 @@
           enable = true;
 
           ignores = [
+            "*.swo"
+            "*.swp"
             ".DS_Store"
             ".claude/agent-memory-local/"
             ".claude/settings.local.json"
