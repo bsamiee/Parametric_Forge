@@ -9,6 +9,27 @@
       # --- [SETTINGS] -------------------------------------------------------------------
 
       treefmt.settings = {
+        formatter = {
+          ruff-check.options = [
+            "--fix-only"
+            "--no-cache"
+          ];
+          ruff-check.stdin-options = [
+            "check"
+            "--fix-only"
+            "--quiet"
+            "--no-cache"
+            "--stdin-filename"
+            "$path"
+            "-"
+          ];
+          ruff-format.stdin-options = [
+            "format"
+            "--stdin-filename"
+            "$path"
+            "-"
+          ];
+        };
         on-unmatched = "fatal";
         excludes = [
           ".editorconfig"
@@ -28,6 +49,7 @@
         statix = {
           enable = true;
           priority = -10;
+          disabled-lints = (pkgs.lib.importTOML ../../statix.toml).disabled;
         };
         nixf-diagnose = {
           enable = true;
@@ -35,6 +57,10 @@
         };
         nixfmt.enable = true;
         rustfmt.enable = true;
+        ruff-check = {
+          enable = true;
+          priority = -5;
+        };
         ruff-format.enable = true;
         tombi.enable = true;
         stylua.enable = true;

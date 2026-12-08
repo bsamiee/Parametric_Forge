@@ -11,7 +11,7 @@ let
 
   ciRunners = {
     aarch64-darwin = {
-      runner = "macos-26";
+      runner = "xcode-27";
       maxBins = 7;
     };
     aarch64-linux = {
@@ -32,15 +32,18 @@ let
       inherit (ciRunners.${system}) runner maxBins;
       platform = lib.systems.elaborate system;
       inherit (platform) isDarwin;
-      isBuildable =
-        n:
-        packages ? ${n}
-        && lib.meta.availableOn platform packages.${n}
-        && lib.all isBuildable (localPkgDeps packages n);
+      depsByName = lib.mapAttrs (n: _: localPkgDeps packages n) packages;
+      buildable = lib.mapAttrs (
+        n: p: lib.meta.availableOn platform p && lib.all (m: buildable.${m}) depsByName.${n}
+      ) packages;
       # Upstream-cached and never-substituted packages leave the plan after the closure walk, so their dependents keep a chain
       isCached = p: (p.meta.hydraPlatforms or null) != [ ] && p.allowSubstitutes or true;
-      available = lib.filterAttrs (n: p: isBuildable n && isCached p) packages;
-      depsOf = localPkgDeps available;
+      available = lib.filterAttrs (n: p: buildable.${n} && isCached p) packages;
+      retainedDeps = lib.mapAttrs (
+        _: deps:
+        lib.concatMap (m: if available ? ${m} then [ m ] else retainedDeps.${m}) deps |> lib.uniqueStrings
+      ) depsByName;
+      depsOf = n: retainedDeps.${n};
       weightOf = n: available.${n}.passthru.ciWeight or 2;
       names = lib.attrNames available;
       neighbors = lib.genAttrs names (n: depsOf n ++ lib.filter (m: lib.elem n (depsOf m)) names);

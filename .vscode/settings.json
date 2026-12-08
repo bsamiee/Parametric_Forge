@@ -2,10 +2,11 @@
     // --- [GIT] -------------------------------------------------------------------------
     "git.autoRepositoryDetection": false,
 
+    // --- [EDITOR] ----------------------------------------------------------------------
+    "editor.textMateWebAssembly": true,
+    "editor.experimentalGpuAcceleration": "on",
+
     // --- [FILES] -----------------------------------------------------------------------
-    "files.associations": {
-        "flake.lock": "json"
-    },
     "files.watcherExclude": {
         "**/.artifacts/**": true,
         "**/__pycache__/**": true,
@@ -46,7 +47,7 @@
                     "expr": "(builtins.head (builtins.attrValues (builtins.getFlake (\"git+file://\" + builtins.toString ./.)).nixosConfigurations)).options"
                 },
                 "home-manager": {
-                    "expr": "(builtins.head (builtins.attrValues (builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations)).options.home-manager.users.type.getSubOptions []"
+                    "expr": "let host = builtins.head (builtins.attrValues (builtins.getFlake (\"git+file://\" + builtins.toString ./.)).darwinConfigurations); in builtins.getAttr host.config.local.host.user (host.pkgs.lib.modules.mapAttrsOfSubmodule (_: { opt, ... }: opt) host.options.home-manager.users)"
                 },
                 "flake-parts": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).debug.options" },
                 "flake-parts-per-system": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).currentSystem.options" }

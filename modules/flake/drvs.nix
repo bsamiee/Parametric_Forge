@@ -1,6 +1,5 @@
 {
   config,
-  flake-parts-lib,
   lib,
   mkDeployNode,
   mkHost,
@@ -34,9 +33,7 @@ in
   # --- [OPTIONS] ------------------------------------------------------------------------
 
   # ci.nix and this module each add one pure data output to lib
-  options.flake = flake-parts-lib.mkSubmoduleOptions {
-    lib = lib.mkOption { type = lib.types.lazyAttrsOf lib.types.raw; };
-  };
+  options.flake.lib = lib.mkOption { type = lib.types.lazyAttrsOf lib.types.raw; };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 

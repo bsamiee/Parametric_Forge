@@ -29,5 +29,5 @@ def build_summary($packages; $free; $seconds):
     .info as $valid
     | [$packages[] | .name as $package | .outputs[] | store_name as $path
         | {package: "`\($package)`", output: "`\($path[33:])`", closure_size: $valid[$path].closureSize}] as $outputs
-    | ($packages[] | select(any(.outputs[]; $valid[store_name] == null)) | "::error title=Missing build::Nix did not build \(.name)\n" | stderr | empty),
-      "### [BUILD]\n\nBuilt \([$outputs[] | select(.closure_size)] | length) of \($outputs | length) planned outputs in \($seconds | duration) for the niks3 push daemon, and `/nix` has \($free | iec) free:\n\n\($outputs | map({package, output, built: (if .closure_size then "Yes" else "No" end), closure_size: (.closure_size | if . then iec else "None" end)}) | table({closure_size: "-:"}))";
+    | "### [BUILD]\n\nBuilt \([$outputs[] | select(.closure_size)] | length) of \($outputs | length) planned outputs in \($seconds | duration) for the niks3 push daemon, and `/nix` has \($free | iec) free:\n\n\($outputs | map({package, output, built: (if .closure_size then "Yes" else "No" end), closure_size: (.closure_size | if . then iec else "None" end)}) | table({closure_size: "-:"}))",
+      ([$packages[] | select(any(.outputs[]; $valid[store_name].closureSize == null)) | "::error title=Missing build::Planned output unavailable for \(.name)\n"] | add // empty | halt_error(1));

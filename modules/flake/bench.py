@@ -37,12 +37,29 @@ def _pty(argv: Sequence[str], /) -> tuple[str, ...]:
 
 
 def _shell(installable: str | None, /, *, runs: int, warmup: int, scratch: Path) -> dict[str, object]:
-    bundle = None if installable is None else Path(_run(("nix", "build", "--no-link", "--print-out-paths", installable), timeout=3600).stdout.strip())
-    env = (
-        {name: value for name, value in os.environ.items() if name not in {"SESSION_ENV_STAMP", "SESSION_ENV_NAMES", "SESSION_PATH_MANAGED"}}
-        | {"TERM": "xterm-256color", "STARSHIP_SHELL": "zsh"}
-        | ({} if bundle is None else {"ZDOTDIR": str(bundle / "zsh"), "STARSHIP_CONFIG": str(bundle / "starship.toml")})
+    bundle = (
+        None
+        if installable is None
+        else Path(_run(("nix", "build", "--out-link", str(scratch / "bundle"), "--print-out-paths", installable), timeout=3600).stdout.strip())
     )
+    env = {name: value for name, value in os.environ.items() if name not in {"SESSION_ENV_STAMP", "SESSION_ENV_NAMES", "SESSION_PATH_MANAGED"}} | {
+        "TERM": "xterm-256color",
+        "STARSHIP_SHELL": "zsh",
+    }
+    if bundle is not None:
+        zdotdir = scratch / "zsh"
+        zdotdir.mkdir()
+        for source in (bundle / "zsh").iterdir():
+            if source.name not in {".zshenv", ".zshenv.zwc"}:
+                (zdotdir / source.name).symlink_to(source)
+        startup = bundle / "zsh" / ".zshenv"
+        starship = bundle / "starship.toml"
+        # The generated environment selects the deployed dot directory and prompt config.
+        (zdotdir / ".zshenv").write_text(
+            f"source {shlex.quote(str(startup))}\nexport ZDOTDIR={shlex.quote(str(zdotdir))}\nexport STARSHIP_CONFIG={shlex.quote(str(starship))}\n",
+            encoding="utf-8",
+        )
+        env.update(ZDOTDIR=str(zdotdir), STARSHIP_CONFIG=str(starship))
     if "starship" not in _run(_pty(("zsh", "-i", "-c", 'print -r -- "$PROMPT"')), env=env).stdout:
         raise SystemExit("bench: interactive zsh left PROMPT without starship")
     commands = {
@@ -57,7 +74,7 @@ def _shell(installable: str | None, /, *, runs: int, warmup: int, scratch: Path)
     for result in json.loads(export.read_text(encoding="utf-8"))["results"]:
         summary = result["summary"]
         measured[result["name"]] = {
-            key: {stat: round((summary[metric][stat] or 0.0) * scale, 4) for stat in ("median", "mean", "stddev")}
+            key: {stat: None if (value := summary[metric][stat]) is None else round(value * scale, 4) for stat in ("median", "mean", "stddev")}
             for metric, (key, scale) in METRICS.items()
             if metric in summary
         }
@@ -96,14 +113,18 @@ def _evaluation(targets: Mapping[str, str], /, *, profile: str | None, stamp: st
 
 
 def _repository(*, check: bool) -> dict[str, object]:
-    paths = [PurePosixPath(path).parts for path in _run(("git", "ls-files", "-z")).stdout.split("\0")[:-1]]
+    tracked = _run(("git", "ls-files", "-z", "--deduplicate")).stdout.split("\0")[:-1]
+    paths = [PurePosixPath(path).parts for path in tracked]
+    loc_paths = [path for path in tracked if Path(path).is_file() and not Path(path).is_symlink()]
     roots = sorted({parts[0] for parts in paths if len(parts) > 1 and not parts[0].startswith(".")})
-    languages = json.loads(_run(("tokei", "--output", "json")).stdout)
+    languages = (
+        json.loads(_run(("tokei", "--output", "json", "--hidden", "--no-ignore", "--", *loc_paths)).stdout) if loc_paths else {"Total": {"code": 0}}
+    )
     measured: dict[str, object] = {
         "non_dot_root_dirs": roots,
         "non_dot_root_dir_count": len(roots),
         "tracked_files": len(paths),
-        "max_path_segments": max(map(len, paths)),
+        "max_path_segments": max(map(len, paths), default=0),
         "loc_code": {language.lower(): counts["code"] for language, counts in languages.items() if language != "Total"},
         "loc_total_code": languages["Total"]["code"],
     }
@@ -114,12 +135,14 @@ def _repository(*, check: bool) -> dict[str, object]:
     return measured
 
 
-def _leaves(tree: Mapping[str, object], /, *path: str) -> Iterator[tuple[tuple[str, ...], object]]:
-    for key, value in tree.items():
-        if isinstance(value, Mapping):
+def _leaves(tree: object, /, *path: str) -> Iterator[tuple[tuple[str, ...], object]]:
+    if isinstance(tree, Mapping):
+        for key, value in tree.items():
+            if not isinstance(key, str):
+                raise TypeError(f"report key is not a string: {key!r}")
             yield from _leaves(value, *path, key)
-        else:
-            yield (*path, key), value
+    else:
+        yield path, tree
 
 
 def _numbers(tree: Mapping[str, object], /) -> dict[tuple[str, ...], float]:
@@ -149,13 +172,14 @@ def main() -> int:
     baseline = max(STATE.glob("*.json"), default=None) if args.compare == Path("latest") else args.compare
     try:
         before = None if baseline is None else _numbers(json.loads(baseline.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, TypeError) as error:
         parser.error(f"--compare: {error}")
     now = datetime.datetime.now(datetime.UTC)
     stamp = f"{now:%Y%m%dT%H%M%SZ}"
     try:
-        root, sha = _run(("git", "rev-parse", "--show-toplevel", "--short=10", "HEAD")).stdout.split()
+        root, sha = _run(("git", "rev-parse", "--show-toplevel", "--short=10", "HEAD")).stdout.removesuffix("\n").rsplit("\n", 1)
         os.chdir(root)
+        os.environ["PWD"] = root
         with tempfile.TemporaryDirectory() as folder:
             suites = {
                 "shell": lambda: _shell(None if args.live else args.shell_bundle, runs=args.runs, warmup=args.warmup, scratch=Path(folder)),
@@ -172,7 +196,10 @@ def main() -> int:
             "deltas": {
                 ".".join(path): {"before": old, "after": new, "delta": delta, "pct": pct}
                 for path, new in _numbers(report).items()
-                if path[-1] != "stddev" and (old := before.get(path, 0.0)) and abs(pct := round((delta := round(new - old, 4)) / old * 100, 2)) >= 0.1
+                if path[-1] != "stddev"
+                and path in before
+                and (delta := round(new - (old := before[path]), 4)) != 0
+                and ((pct := None if old == 0 else round(delta / old * 100, 2)) is None or abs(pct) >= 0.1)
             },
         }
     if args.save:

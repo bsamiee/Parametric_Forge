@@ -58,7 +58,6 @@ let
           extra =
             if isDaemon then
               {
-                RunAtLoad = true;
                 KeepAlive = true;
               }
             else

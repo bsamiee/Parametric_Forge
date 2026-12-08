@@ -151,24 +151,44 @@ in
               weztermKeys = map (
                 r: "${lib.concatMapStringsSep " " (m: weztermWord.${m}) (lib.splitString "|" r.mods)} ${r.key}"
               ) chords.wezterm.rows;
+              canonicalKey =
+                key:
+                let
+                  parts = builtins.split "[[:space:]]+" key |> lib.filter (x: builtins.isString x && x != "");
+                  bare = lib.last parts;
+                  shifted = builtins.match "[A-Z]" bare != null;
+                  mods = lib.init parts |> map lib.toLower;
+                  keyName = if lib.toLower bare == "del" then "delete" else lib.toLower bare;
+                in
+                lib.concatStringsSep " " (
+                  lib.sort builtins.lessThan (lib.unique (mods ++ lib.optional shifted "shift")) ++ [ keyName ]
+                );
+              entryKeysFor =
+                mode:
+                chords.zellij.entryBinds
+                |> lib.filter (n: !lib.elem mode n.shared_except._args)
+                |> lib.concatMap (n: bindArgs n.shared_except._children);
+              explicitKeys =
+                mode:
+                if mode == "normal" then
+                  bindArgs chords.zellij.normalBinds
+                else
+                  lib.concatMap (r: r.keys or [ ]) hmCfg.local.zellij.modes.${mode}.rows;
+              # Shared Enter/Esc is a fallback for modes without an explicit rename or search action
+              keysFor =
+                mode:
+                weztermKeys
+                ++ lib.optionals (mode != "locked") (bindArgs chords.zellij.layerBinds)
+                ++ entryKeysFor mode
+                ++ explicitKeys mode;
             in
             expectEmpty {
               karabiner = duplicates (
                 map (r: (builtins.head r.manipulators).from.key_code) chords.karabiner.rules
               );
-              zellijLayers = duplicates (
-                weztermKeys
-                ++ bindArgs chords.zellij.layerBinds
-                ++ lib.concatMap (n: bindArgs n.shared_except._children) chords.zellij.entryBinds
-              );
-              zellijNormal = duplicates (weztermKeys ++ bindArgs chords.zellij.normalBinds);
-              zellijModes =
-                hmCfg.local.zellij.modes
-                |> lib.mapAttrsToList (
-                  mode: m:
-                  duplicates (weztermKeys ++ lib.concatMap (r: r.keys or [ ]) m.rows) |> map (k: "${mode}: ${k}")
-                )
-                |> lib.concatLists;
+              zellij = lib.concatMap (
+                mode: duplicates (map canonicalKey (keysFor mode)) |> map (k: "${mode}: ${k}")
+              ) ([ "normal" ] ++ lib.attrNames hmCfg.local.zellij.modes);
             };
           testApplicationsUniqueness = expectEmpty {
             ids = appVals |> map (a: a.id) |> duplicates;
@@ -190,9 +210,11 @@ in
                   "zellij-utils"
                 ]
               )
-              |> map (p: p.version)
-              |> lib.unique;
-            expected = [ pkgs.local.zellij-unwrapped.version ];
+              |> lib.groupBy (p: p.name)
+              |> lib.mapAttrs (_: ps: lib.uniqueStrings (map (p: p.version) ps));
+            expected = lib.genAttrs [ "zellij-tile" "zellij-utils" ] (_: [
+              pkgs.local.zellij-unwrapped.version
+            ]);
           };
           testRustToolchainParity = {
             expr = (lib.importTOML ../../packages/zellij-statusbar/rust-toolchain.toml).toolchain.channel;
@@ -217,7 +239,7 @@ in
               ciValues =
                 file: key:
                 lib.splitString "\n" (builtins.readFile file)
-                |> map (builtins.match "[[:space:]]*${key}: (.+)")
+                |> map (builtins.match "[[:space:]]*${key}[[:space:]]*[:=][[:space:]]+(.+)")
                 |> lib.filter (match: match != null)
                 |> map lib.head;
             in
@@ -225,16 +247,25 @@ in
               expr = {
                 niks3Url = ciValues ../../.github/workflows/build-cache.yml "NIKS3_URL";
                 installerVersion = ciValues ../../.github/actions/setup-nix/action.yml "installer-version";
+                extraExperimentalFeatures =
+                  ciValues ../../.github/actions/setup-nix/action.yml "extra-experimental-features"
+                  |> lib.concatMap (lib.splitString " ")
+                  |> lib.sort builtins.lessThan;
+                http3 = ciValues ../../.github/actions/setup-nix/action.yml "http3";
               };
               expected = {
                 niks3Url = [ "https://${network.caches.private.host}" ];
                 installerVersion = [ darwinCfg.config.nix.package.version ];
+                extraExperimentalFeatures =
+                  lib.subtractLists [ "nix-command" "flakes" ] darwinCfg.config.nix.settings.experimental-features
+                  |> lib.sort builtins.lessThan;
+                http3 = [ (lib.boolToString darwinCfg.config.nix.settings.http3) ];
               };
             };
           testLocalPackageHygiene = expectEmpty {
             pkgCollisions = lib.intersectLists (lib.attrNames manifest.packages) localPackageNames;
             leakedUpdateScripts = lib.filter (
-              n: (pkgs.local.${n}.passthru ? nixUpdate) && (pkgs.local.${n}.passthru.updateScript or null) != null
+              n: (pkgs.local.${n}.passthru.updateScript or null) != null
             ) localNames;
             noChroot = checkDrvs (p: p.__noChroot or false);
             missingDescription = checkDrvs (p: (p.meta.description or "") == "");
@@ -248,6 +279,16 @@ in
             ) localNames;
           };
           testRepoStructure = expectEmpty {
+            unexpectedRootDirs =
+              repoPaths
+              |> map (lib.splitString "/")
+              |> lib.filter (segs: lib.length segs > 1 && !(lib.hasPrefix "." (lib.head segs)))
+              |> map lib.head
+              |> lib.uniqueStrings
+              |> lib.subtractLists [
+                "modules"
+                "packages"
+              ];
             defaultNix = lib.filter (p: baseNameOf p == "default.nix") repoPaths;
             tooDeep = lib.filter (p: builtins.length (lib.splitString "/" p) > 5) repoPaths;
             singleChildDirs =
@@ -324,11 +365,18 @@ in
                   "text.subtle/surface.base"
                   "text.subtle/surface.surface"
                   "text.muted/surface.base"
+                  "text.muted/surface.surface"
+                  "text.muted/surface.raised"
                   "text.inverse/accent.primary"
                   "text.inverse/accent.secondary"
                   "text.inverse/focus.active"
+                  "text.inverse/state.danger"
+                  "text.inverse/accent.structural"
                 ]
-                ++ map (token: "syntax.${token}/surface.base") (lib.attrNames theme.roles.syntax)
+                ++ lib.concatMap (token: [
+                  "syntax.${token}/surface.base"
+                  "syntax.${token}/surface.raised"
+                ]) (lib.attrNames theme.roles.syntax)
               )
           );
         };
@@ -375,8 +423,41 @@ in
               (cd "$TMPDIR/work" && jactionlint --profile pedantic --strict-exit --no-online --shellcheck=${lib.getExe pkgs.shellcheck})
               zizmor --offline --min-severity medium "$TMPDIR/work/.github"
               jq -L "$TMPDIR/work/.github" -n 'include "cache"; include "pins"; empty'
+              jq -L "$TMPDIR/work/.github" -ne 'include "cache";
+                {chains:[{name:"linux",packages:[
+                  {name:"hit",outputs:["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-hit"]},
+                  {name:"miss",outputs:["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-miss"]}
+                ]}]}
+                | (exists_request == {keys:["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.narinfo"]})
+                  and (misses({exists:["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"]}; "") ==
+                    {cached:1,total:2,chains:[{name:"linux",packages:[{name:"miss",outputs:["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-miss"]}]}]})'
+              jq -L "$TMPDIR/work/.github" -ne 'include "cache";
+                {info:{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-hit":{closureSize:0}}}
+                | build_summary([{name:"hit",outputs:["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-hit"]}]; 1024; 1)
+                | contains("Built 1 of 1 planned outputs")'
+              status=0
+              jq -L "$TMPDIR/work/.github" -n 'include "cache";
+                {info:{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-miss":null}}
+                | build_summary([{name:"miss",outputs:["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-miss"]}]; 1024; 1)' >"$TMPDIR/missing-summary" 2>"$TMPDIR/missing-error" || status=$?
+              test "$status" -eq 1
+              grep -q 'Built 0 of 1 planned outputs' "$TMPDIR/missing-summary"
+              grep -q 'Planned output unavailable for miss' "$TMPDIR/missing-error"
+              jq -L "$TMPDIR/work/.github" -ne 'include "pins";
+                def lock($rev): {nodes:{root:{inputs:{nixpkgs:"nixpkgs"}},nixpkgs:{locked:{rev:$rev,lastModified:0}}}};
+                {lock:[lock("0123456789abcdef0123456789abcdef01234567"), lock("0123456f89abcdef0123456789abcdef01234567")],
+                 packages:[{p:"1"},{p:"2"}],releases:[{},{}],casks:"",actions:""}
+                | [pin_updates] ==
+                  [{pin:"`nixpkgs`",kind:"Flake input",from:"`0123456789abcdef0123456789abcdef01234567` 1970-01-01",to:"`0123456f89abcdef0123456789abcdef01234567` 1970-01-01"},
+                   {pin:"`p`",kind:"Package",from:"`1`",to:"`2`"}]'
+              jq -L "$TMPDIR/work/.github" -ne 'include "format";
+                (1024|iec) == "1.0 KiB" and (61|duration) == "1m 01s"
+                and ([{x:"a"}]|table({})) == "| [INDEX] | [X] |\n| :-----: | :-- |\n|  [01]   | a   |"'
             '';
         python-lint =
+          let
+            blenderTarget = (lib.importTOML ../../ruff.toml).per-file-target-version."**/blender/*.py";
+            blenderVersion = lib.concatStringsSep "." (builtins.match "py([0-9])([0-9]+)" blenderTarget);
+          in
           mkCheck "python-lint"
             [
               pkgs.ruff
@@ -385,7 +466,8 @@ in
             ''
               cd ${pySources}
               ruff check --no-cache
-              ty check
+              ty check --exclude modules/home/apps/blender
+              ty check --python-version ${lib.escapeShellArg blenderVersion} --python-platform darwin modules/home/apps/blender
             '';
         luacheck = mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] ''
           luacheck --std lua54 --max-line-length 150 ${srcOf [ (withExt "lua") ]}

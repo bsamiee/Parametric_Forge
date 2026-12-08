@@ -8,6 +8,8 @@ on:
         - cron: "0 5 * * 1"
           timezone: "America/Chicago"
     workflow_dispatch:
+        # --- [INPUTS] -------------------------------------------------------------------
+
         inputs:
             flake:
                 description: Updates flake.lock inputs ahead of action, package, release, and cask pins
@@ -36,7 +38,7 @@ jobs:
     # Runs fetched update code with github.token alone, the pins App secrets stay in publish
     update:
         name: Update pins
-        runs-on: macos-26
+        runs-on: xcode-27
         timeout-minutes: 45
         permissions:
             contents: read
@@ -62,8 +64,9 @@ jobs:
               name: Snapshot package versions and the Darwin derivation
               timeout-minutes: 10
               run: |
+                  nix build --inputs-from . nixpkgs#dix --out-link "$RUNNER_TEMP/dix"
                   nix eval --json .#packages.aarch64-darwin --apply "$PACKAGE_VERSIONS" >"$RUNNER_TEMP/versions.json"
-                  nix eval --raw .#darwinConfigurations --apply "$DARWIN_DRV" >"$RUNNER_TEMP/darwin.drv"
+                  "$RUNNER_TEMP/dix/bin/dix" snapshot "$(nix eval --raw .#darwinConfigurations --apply "$DARWIN_DRV")" >"$RUNNER_TEMP/darwin.old.json"
             - name: Update flake inputs and action, package, release, and cask pins
               timeout-minutes: 35
               env:
@@ -92,9 +95,9 @@ jobs:
                     exit 0
                   fi
                   nix eval --json .#packages.aarch64-darwin --apply "$PACKAGE_VERSIONS" >>"$RUNNER_TEMP/versions.json"
-                  darwin_drv="$(nix eval --raw .#darwinConfigurations --apply "$DARWIN_DRV")"
+                  "$RUNNER_TEMP/dix/bin/dix" snapshot "$(nix eval --raw .#darwinConfigurations --apply "$DARWIN_DRV")" >"$RUNNER_TEMP/darwin.new.json"
                   tree="$(git write-tree)"
-                  nix run --inputs-from . nixpkgs#dix -- diff --output=json "$(<"$RUNNER_TEMP/darwin.drv")" "$darwin_drv" \
+                  "$RUNNER_TEMP/dix/bin/dix" diff --output=json "$RUNNER_TEMP/darwin.old.json" "$RUNNER_TEMP/darwin.new.json" \
                     | jq -L .github -r --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --arg commit "$commit" \
                       --slurpfile lock <(git show HEAD:flake.lock :flake.lock) \
                       --slurpfile releases <(git show HEAD:modules/flake/packages/pins.json :modules/flake/packages/pins.json) \

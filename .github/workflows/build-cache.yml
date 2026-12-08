@@ -15,6 +15,8 @@ on:
         - cron: "0 6 * * 1"
           timezone: "America/Chicago"
     workflow_dispatch:
+        # --- [INPUTS] -------------------------------------------------------------------
+
         inputs:
             package:
                 description: packages.<system> attribute to build alone in place of flake checks and every uncached package
@@ -73,7 +75,7 @@ jobs:
               env:
                   PACKAGE: ${{ inputs.package }}
               run: |
-                  ci_plan="$(nix eval --json .#lib.ciPlan)"
+                  ci_plan="$(nix eval --read-only --json .#lib.ciPlan)"
                   oidc_token="$(curl -fsS --retry 3 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" --url-query "audience=$NIKS3_URL" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)"
                   response="$(jq -L .github -c 'include "cache"; exists_request' <<<"$ci_plan" | curl -fsS --retry 3 --json @- --oauth2-bearer "$oidc_token" "$NIKS3_URL/api/closures/exists")"
                   misses="$(jq -L .github -c --argjson response "$response" --arg package "$PACKAGE" 'include "cache"; misses($response; $package)' <<<"$ci_plan")"
@@ -85,7 +87,7 @@ jobs:
     flake-check:
         name: Run flake checks
         # Scheduled runs renew niks3 retention, and flake.lock fixes the check result their push run recorded
-        if: ${{ !inputs.package && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
+        if: ${{ !inputs.package && github.event_name != 'schedule' }}
         runs-on: ubuntu-26.04-arm
         timeout-minutes: 15
         permissions:
@@ -106,8 +108,8 @@ jobs:
 
     casks:
         name: Lint local Homebrew casks
-        if: ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
-        runs-on: macos-26
+        if: ${{ !inputs.package }}
+        runs-on: xcode-27
         timeout-minutes: 14
         permissions:
             contents: read
@@ -144,9 +146,16 @@ jobs:
               background: true
               run: |
                   active_xcode="$(xcode-select -p)"
+                  active_xcode="$(cd -P "$active_xcode" && pwd -P)"
+                  inactive=()
                   for app in /Applications/Xcode_*.app; do
-                    [[ $active_xcode == "$app"/* ]] || printf '%s\0' "$app"
-                  done | sudo xargs -0 -n 1 -P 0 rm -rf
+                    [[ -d $app ]] || continue
+                    app_path="$(cd -P "$app" && pwd -P)"
+                    [[ $active_xcode == "$app_path"/* ]] || inactive+=("$app")
+                  done
+                  if ((${#inactive[@]})); then
+                    printf '%s\0' "${inactive[@]}" | sudo xargs -0 -n 1 -P 0 rm -rf
+                  fi
             - name: Setup Nix and niks3
               uses: $/.github/actions/setup-nix
               timeout-minutes: *net
@@ -158,7 +167,7 @@ jobs:
               run: |
                   trap 'printf "seconds=%d\n" "$SECONDS" >>"$GITHUB_OUTPUT"' EXIT
                   jq -r --arg system "$SYSTEM" '.[] | ".#packages.\($system).\(.name)"' <<<"$PACKAGES" \
-                    | nix build --stdin --keep-going --quiet --print-build-logs --no-link --max-jobs "$MAX_JOBS"
+                    | nix build --stdin --keep-going --quiet --print-build-logs --out-link "$RUNNER_TEMP/build-result" --max-jobs "$MAX_JOBS"
             - name: Summarize built closures
               if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
               env:
@@ -175,8 +184,7 @@ jobs:
     gate:
         name: CI
         needs: [misses, flake-check, casks, build]
-        # Pull requests from update/* skip the gate, their push run covers them
-        if: ${{ !cancelled() && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
+        if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 5
         permissions: {}

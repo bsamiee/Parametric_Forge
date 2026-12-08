@@ -15,7 +15,7 @@ def grep_pins($pattern):
     | map(group_by(.pin) | map({key: .[0].pin, value: map(.version) | unique | join(", ")}) | from_entries);
 
 def pin_updates:
-    (.lock | map(.nodes as $nodes | $nodes.root.inputs | map_values($nodes[.].locked | "`\((.rev // (.narHash | ltrimstr("sha256-")))[:7])` \(.lastModified | todate[:10])")) | updates("Flake input")),
+    (.lock | map(.nodes as $nodes | $nodes.root.inputs | map_values($nodes[.].locked | "`\(.rev // (.narHash | ltrimstr("sha256-")))` \(.lastModified | todate[:10])")) | updates("Flake input")),
     (.packages | updates("Package")),
     (.releases | map(map_values(.version)) | updates("Release")),
     (.casks | grep_pins("^(?<tree>[^:]+):modules/darwin/Casks/(?<pin>[^/]+)\\.rb:\\s*version \"(?<version>[^\"]+)\"") | updates("Cask")),
