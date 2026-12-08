@@ -7,7 +7,6 @@ in
     { config, lib, ... }:
     let
       inherit (config.local) user;
-      apps = config.home-manager.users.${user.username}.local.applications;
     in
     {
 
@@ -59,20 +58,10 @@ in
 
       # --- [DEVELOPER_TOOLS] ------------------------------------------------------------
 
-      system.activationScripts.postActivation.text =
-        let
-          aeDir = dirOf apps.afterEffects.path;
-        in
-        ''
-          [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
-          xcode=/Applications/Xcode.app/Contents/Developer
-          [[ ! -d $xcode || ''${ /usr/bin/xcode-select --print-path 2>/dev/null; } == "$xcode" ]] || /usr/bin/xcode-select --switch "$xcode"
-          uxp='/Library/Application Support/Adobe/UXP/Developer/settings.json'
-          [[ -f $uxp && $(<"$uxp") == '{"developer": true}' ]] || { /bin/mkdir -p "''${uxp%/*}" && printf '%s\n' '{"developer": true}' >"$uxp"; }
-          ai=${lib.escapeShellArg "${dirOf apps.illustrator.path}/AIFeatures.cfg"}
-          [[ ! -d ''${ai%/*} || -f $ai ]] || printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<Features>' '<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>' '<Feature name="UXPPluginRuntimeGroupFor3P" enabled="1" configurableInRelease="1"/>' '</Features>' >"$ai"
-          ae=${lib.escapeShellArg "/Library/Application Support/Adobe/${baseNameOf aeDir}/developer-mode"}
-          [[ ! -d ${lib.escapeShellArg aeDir} || -f $ae ]] || { /bin/mkdir -p "''${ae%/*}" && : >"$ae"; }
-        '';
+      system.activationScripts.postActivation.text = ''
+        [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
+        xcode=/Applications/Xcode.app/Contents/Developer
+        [[ ! -d $xcode || ''${ /usr/bin/xcode-select --print-path 2>/dev/null; } == "$xcode" ]] || /usr/bin/xcode-select --switch "$xcode"
+      '';
     };
 }
