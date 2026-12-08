@@ -11,7 +11,7 @@ in
       ...
     }:
     let
-      inherit (config.local) host;
+      inherit (pkgs.stdenv.hostPlatform) isDarwin;
 
       # --- [RUNTIME] --------------------------------------------------------------------
 
@@ -28,9 +28,7 @@ in
         "mcp-proxy-for-aws-cli"
         "trafilatura"
       ];
-      toolRows = lib.filterAttrs (
-        name: _: host.isDarwin || lib.elem name headlessTools
-      ) manifest.tools.uv;
+      toolRows = lib.filterAttrs (name: _: isDarwin || lib.elem name headlessTools) manifest.tools.uv;
       requirement =
         package: row:
         let

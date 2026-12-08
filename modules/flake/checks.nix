@@ -4,63 +4,14 @@
   localPackageNames,
   mkDeployNode,
   mkHost,
-  options,
   self,
   ...
 }:
 let
-  inherit (config.local) manifest hosts users;
+  inherit (config.local) manifest hosts probes;
 
   # --- [FLEET_PROBES] -------------------------------------------------------------------
 
-  probeHosts =
-    (lib.evalModules {
-      modules = [
-        {
-          options.hosts = lib.mkOption { inherit (options.local.hosts) type; };
-          config.hosts =
-            lib.mapAttrs
-              (
-                _: probe:
-                lib.mkMerge [
-                  probe
-                  {
-                    user = lib.head (lib.attrNames users);
-                    os = [
-                      {
-                        system.stateVersion = "26.11";
-                        fileSystems."/" = {
-                          device = "/dev/disk/by-label/nixos";
-                          fsType = "ext4";
-                        };
-                        boot.loader.grub.enable = false;
-                      }
-                    ];
-                    hm = [ { home.stateVersion = "26.11"; } ];
-                  }
-                ]
-              )
-              {
-                vps = {
-                  kind = "nixos-vps";
-                  system = "x86_64-linux";
-                  profile = "server";
-                  os = [ { services.tailscale.authKeyFile = "/run/secrets/tailscale-auth-key"; } ];
-                };
-                parallels = {
-                  kind = "nixos-vm";
-                  profile = "sandbox";
-                  vm.driver = "parallels";
-                };
-                qemu = {
-                  kind = "nixos-vm";
-                  profile = "sandbox";
-                  vm.driver = "qemu";
-                };
-              };
-        }
-      ];
-    }).config.hosts;
   probeDrvPaths = lib.concatMapAttrs (
     name: host:
     let
@@ -69,10 +20,10 @@ let
     {
       "probe-${name}" = cfg.config.system.build.toplevel.drvPath;
     }
-    // lib.optionalAttrs (host.kind == "nixos-vps") {
+    // lib.optionalAttrs host.isVps {
       "probe-${name}-deploy" = (mkDeployNode host cfg).profiles.system.path.drvPath;
     }
-  ) probeHosts;
+  ) probes;
 
   # --- [SOURCES] ------------------------------------------------------------------------
 
@@ -284,7 +235,7 @@ in
             dupVmSshPort =
               hosts
               |> lib.attrValues
-              |> lib.filter (h: h.kind == "nixos-vm")
+              |> lib.filter (h: h.vm.sshPort != null)
               |> map (h: toString h.vm.sshPort)
               |> duplicates;
           };

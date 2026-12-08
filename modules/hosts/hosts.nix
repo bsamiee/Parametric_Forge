@@ -42,6 +42,8 @@ let
     { name, config, ... }:
     let
       isDarwin = config.kind == "darwin";
+      isVm = config.kind == "nixos-vm";
+      isVps = config.kind == "nixos-vps";
       isExternal = config.kind == "external-linux";
       memberOf =
         names:
@@ -90,15 +92,18 @@ let
             type = types.enum (lib.attrNames vmGuests);
             default = "vz";
           };
+          # Only the vz driver forwards a host port to guest sshd
           sshPort = mkOption {
-            type = types.port;
-            default = 2222;
+            type = types.nullOr types.port;
+            default = if isVm && config.vm.driver == "vz" then 2222 else null;
           };
         };
         os = moduleList;
         hm = moduleList;
 
         isDarwin = derived types.bool isDarwin;
+        isVm = derived types.bool isVm;
+        isVps = derived types.bool isVps;
         homeDir = derived (types.nullOr types.str) homeDir;
         devRoot = derived (types.nullOr types.str) devRoot;
         flakeRoot = derived (types.nullOr types.str) (
@@ -106,6 +111,7 @@ let
         );
         shell = derived types.str "/run/current-system/sw/bin/zsh";
         fqdn = derived types.str "${name}.${network.tailnet.magicDnsSuffix}";
+        sshUser = derived types.str (if config.user == null || isVps then "root" else config.user);
         sshAgentSocket = derived (types.nullOr types.str) (
           if isDarwin then
             "${homeDir}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
@@ -139,6 +145,7 @@ let
     nixos = {
       eval = inputs.nixpkgs.lib.nixosSystem;
       os = [
+        inputs.nixpkgs.nixosModules.readOnlyPkgs
         inputs.home-manager.nixosModules.home-manager
         nixos.base
       ];
@@ -177,12 +184,12 @@ let
           }
         ]
         ++ platform.os
-        ++ lib.optional (host.kind == "nixos-vm") vmGuests.${host.vm.driver}
+        ++ lib.optional host.isVm vmGuests.${host.vm.driver}
         ++ profile.os
         ++ host.os;
       }
     );
-  byKind = kinds: lib.filterAttrs (_: host: lib.elem host.kind kinds) hosts;
+  hostsWhere = predicate: lib.filterAttrs (_: predicate) hosts;
 
   # --- [DEPLOY_NODE] --------------------------------------------------------------------
 
@@ -192,6 +199,7 @@ let
       { pkgs, ... }:
       {
         hostname = host.fqdn;
+        inherit (host) sshUser;
         profiles.system = {
           user = "root";
           path =
@@ -207,7 +215,7 @@ let
         };
       }
     );
-  deployHosts = byKind [ "nixos-vps" ];
+  deployHosts = hostsWhere (host: host.isVps);
 in
 {
   imports = [ inputs.nix-darwin.flakeModules.default ];
@@ -216,6 +224,8 @@ in
 
   options.local = {
     hosts = mkOption { type = types.attrsOf hostType; };
+    # Probe hosts keep fleet scaffolding evaluated in checks and never become configurations
+    probes = mkOption { type = types.attrsOf hostType; };
     profiles = mkOption { type = types.attrsOf profileType; };
   };
 
@@ -240,11 +250,8 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config.flake = {
-    darwinConfigurations = lib.mapAttrs (_: mkHost) (byKind [ "darwin" ]);
-    nixosConfigurations = lib.mapAttrs (_: mkHost) (byKind [
-      "nixos-vm"
-      "nixos-vps"
-    ]);
+    darwinConfigurations = lib.mapAttrs (_: mkHost) (hostsWhere (host: host.isDarwin));
+    nixosConfigurations = lib.mapAttrs (_: mkHost) (hostsWhere (host: host.isVm || host.isVps));
   }
   // lib.optionalAttrs (deployHosts != { }) {
     deploy.nodes = lib.mapAttrs (

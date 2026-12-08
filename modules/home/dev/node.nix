@@ -11,7 +11,7 @@ in
       ...
     }:
     let
-      inherit (config.local) host;
+      inherit (pkgs.stdenv.hostPlatform) isDarwin;
 
       # --- [RUNTIME] --------------------------------------------------------------------
 
@@ -45,9 +45,7 @@ in
         # oxfmt on PATH comes from npm-tools for oxc.oxc-vscode's --lsp, in place of pkgs.local.oxfmt
         "oxfmt"
       ];
-      toolRows = lib.filterAttrs (
-        name: _: host.isDarwin || lib.elem name headlessTools
-      ) manifest.tools.npm;
+      toolRows = lib.filterAttrs (name: _: isDarwin || lib.elem name headlessTools) manifest.tools.npm;
 
       # --- [LAUNCH] ---------------------------------------------------------------------
 
@@ -57,7 +55,7 @@ in
           HYPERFRAMES_CACHE_DIR = "${config.xdg.cacheHome}/hyperframes";
         };
       }
-      // lib.optionalAttrs host.isDarwin {
+      // lib.optionalAttrs isDarwin {
         "@mermaid-js/mermaid-cli" = {
           env.PUPPETEER_EXECUTABLE_PATH = "${pkgs.playwright-driver.components.chromium-headless-shell}/chrome-headless-shell-mac-arm64/chrome-headless-shell";
           args = [

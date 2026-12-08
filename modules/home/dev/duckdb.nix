@@ -12,7 +12,7 @@ in
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) system;
+      inherit (pkgs.stdenv.hostPlatform) isDarwin system;
 
       # --- [EXTENSIONS] -----------------------------------------------------------------
 
@@ -53,7 +53,7 @@ in
       config.home.file.".duckdbrc".text =
         let
           limits =
-            if config.local.host.isDarwin then
+            if isDarwin then
               {
                 memory = "16GiB";
                 temp = "64GiB";

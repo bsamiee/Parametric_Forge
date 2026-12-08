@@ -24,7 +24,7 @@ in
       programs.ssh = {
         enable = true;
         enableDefaultConfig = false;
-        package = lib.mkIf host.isDarwin pkgs.openssh;
+        package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
         settings = {
           "github.com" = {
             User = "git";
@@ -45,24 +45,28 @@ in
             ServerAliveInterval = 60;
           };
         }
-        // lib.mapAttrs (
-          name: peer:
-          {
-            User = if peer.user == null || peer.kind == "nixos-vps" then "root" else peer.user;
-            SendEnv = "NIX_CONFIG";
-          }
-          // (
-            if peer.kind == "nixos-vm" then
-              {
-                HostName = "127.0.0.1";
-                Port = peer.vm.sshPort;
-                StrictHostKeyChecking = "no";
-                UserKnownHostsFile = "/dev/null";
-              }
-            else
-              { header = "Host ${name} ${peer.fqdn}"; }
+        // (
+          removeAttrs hosts [ host.name ]
+          |> lib.filterAttrs (_: peer: !peer.isVm || peer.vm.sshPort != null)
+          |> lib.mapAttrs (
+            name: peer:
+            {
+              User = peer.sshUser;
+              SendEnv = "NIX_CONFIG";
+            }
+            // (
+              if peer.isVm then
+                {
+                  HostName = "127.0.0.1";
+                  Port = peer.vm.sshPort;
+                  StrictHostKeyChecking = "no";
+                  UserKnownHostsFile = "/dev/null";
+                }
+              else
+                { header = "Host ${name} ${peer.fqdn}"; }
+            )
           )
-        ) (removeAttrs hosts [ host.name ]);
+        );
       };
 
       # --- [PUBLIC_KEY] -----------------------------------------------------------------

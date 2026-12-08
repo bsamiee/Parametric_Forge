@@ -9,7 +9,7 @@
     }:
     let
       inherit (config.local) host theme user;
-      inherit (host) isDarwin;
+      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (theme) roles;
       inherit (roles) git;
 

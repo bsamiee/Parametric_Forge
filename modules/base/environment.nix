@@ -49,7 +49,7 @@ in
 
       # --- [DOTNET] ---------------------------------------------------------------------
 
-      withDotnet = host.kind != "nixos-vps";
+      withDotnet = !host.isVps;
       dotnetSdk = pkgs.dotnetCorePackages.combinePackages [
         pkgs.dotnetCorePackages.sdk_11_0-bin
         pkgs.dotnetCorePackages.sdk_10_0-bin
