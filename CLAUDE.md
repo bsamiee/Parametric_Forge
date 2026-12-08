@@ -6,47 +6,49 @@ Agent conventions, tool contracts, and verification commands for `Parametric_For
 
 `modules/` and `packages/` are the only non-dot root directories. `inputs.import-tree ./modules` loads every `.nix` file under `modules/` as a flake-parts module and skips `_`-prefixed files:
 
-| [INDEX] | [DIRECTORY]               | [OWNERSHIP]                                                                                              |
-| :-----: | :------------------------ | :------------------------------------------------------------------------------------------------------- |
-|  [01]   | `modules/flake/`          | Flake modules `users`, `network`, `services`, `ci`, `apps`, `checks`, `formatter`                        |
-|  [02]   | `modules/flake/packages/` | Package set (`nixpkgs`, `packages`, `update-pins`, `_manifest`, `_overlay`, `pins.json`)                 |
-|  [03]   | `modules/hosts/`          | Host schema and builder (`hosts.nix`), one file per host (`macbook`, `sandbox`, `derby`, `lucky`)        |
-|  [04]   | `modules/base/`           | `flake.modules.generic.base` cross-OS system modules (`environment`, `nix`, `security`, `users`)         |
-|  [05]   | `modules/darwin/`         | `flake.modules.darwin.base` (`homebrew`, `nix`, `security`, `spotlight` with `spotlight.js`, `system`)   |
-|  [06]   | `modules/darwin/Casks/`   | Tap `local/casks` cask files (`blender@daily`, `f3d-app`, `mrv2`, `voicebox`)                            |
-|  [07]   | `modules/nixos/`          | `nixos.{base,server}` (`nix`, `security`, `server`, `system`, `tailscale`, `users`), `vm-guest.nix`      |
-|  [08]   | `modules/home/`           | Home Manager groups `apps`, `cli`, `dev`, `macos`, `media`, `shell`, `terminal`, `theme`                 |
-|  [09]   | `modules/home/`           | Root files `environment`, `home-manager` (settings, `_module.args`), `maintenance`, `redeploy`           |
-|  [10]   | `packages/`               | Recipes `packagesFromDirectoryRecursive` adds to `pkgs.local`, with folders for patched or Rust packages |
-|  [11]   | `.github/`                | `actions/setup-nix/`, `workflows/{build-cache,update-pins}.yml`, jq modules `{cache,format,pins}.jq`     |
+| [INDEX] | [DIRECTORY]               | [OWNERSHIP]                                                                                                  |
+| :-----: | :------------------------ | :----------------------------------------------------------------------------------------------------------- |
+|  [01]   | `modules/flake/`          | Flake modules `users`, `network`, `services`, `ci`, `checks`, `drvs`, `bench` with `bench.py`, `formatter`   |
+|  [02]   | `modules/flake/packages/` | Package set (`nixpkgs`, `packages`, `hammer`, `update-pins`, `_manifest`, `_overlay`, `pins.json`)           |
+|  [03]   | `modules/hosts/`          | Host schema (`hosts.nix`), probes (`probes.nix`), one file per host (`macbook`, `sandbox`, `derby`, `lucky`) |
+|  [04]   | `modules/base/`           | `flake.modules.generic.base` cross-OS system modules (`environment`, `nix`, `security`, `users`)             |
+|  [05]   | `modules/darwin/`         | `darwin.base`: `adobe`, `environment`, `homebrew`, `nix`, `security`, `spotlight` (`spotlight.js`), `system` |
+|  [06]   | `modules/darwin/Casks/`   | Tap `local/casks` cask files (`blender@daily`, `f3d-app`, `mrv2`, `voicebox`)                                |
+|  [07]   | `modules/nixos/`          | `nixos.*`: `environment`, `nix`, `security`, `server`, `system`, `tailscale`, `users`, `vm-guest`            |
+|  [08]   | `modules/home/`           | Home Manager groups `apps`, `cli`, `dev`, `macos`, `media`, `shell`, `terminal`, `theme`                     |
+|  [09]   | `modules/home/`           | Root files `environment`, `home-manager` (settings, `_module.args`), `maintenance`, `redeploy`               |
+|  [10]   | `packages/`               | Recipes `packagesFromDirectoryRecursive` adds to `pkgs.local`, with folders for patched or Rust packages     |
+|  [11]   | `.github/`                | `actions/setup-nix/`, `workflows/{build-cache,update-pins}.yml`, jq modules `{cache,format,pins}.jq`         |
 
 Structural rules:
 - Each file holds one subject, exports the classes that subject needs, and may declare its `options.local.*` schema
 - Flake-level options, data, and outputs go in `modules/flake/`, and the host schema, builder, and declarations in `modules/hosts/`
 - Classes `generic`, `darwin`, `nixos`, and `homeManager` go in `modules/base/`, `modules/darwin/`, `modules/nixos/`, and `modules/home/<group>/`
-- Home Manager groups sort files by program kind, and each file picks its class (`base`, `dev`, `terminal`, `media`, `darwin`)
+- Home Manager groups sort files by program kind, and each file picks its class (`base`, `dev`, `media`, `darwin`)
 - Name files for the program or subject they configure, without class prefixes (`cli-`, `darwin-`) or mechanism words (`core`, `profile`, `utils`)
 - Subjects keep one file name across classes (`base/nix.nix`, `darwin/nix.nix`, `nixos/nix.nix`)
 - Home Manager tools with configuration get a file named for the tool, and package-only tools go in their folder's `packages.nix`
 - Aliases and functions typed at the prompt go in `shell/zsh/aliases.nix`, and file type and URL handlers in `macos/handlers.nix`
-- App identities (`id`, `path`) go in the `local.applications` catalog of `macos/applications.nix` or in the app's own module
+- App identities (`id`, `path`, `bins` that `bundled-cli` wraps onto `PATH`) go in the `local.applications` catalog or the app's own module
 - Tools spanning files get a folder: `apps/blender/`, `shell/zsh/`, `terminal/wezterm/`, and `terminal/zellij/` sit at the 5-segment limit
 - `_` marks non-module `.nix` files a sibling imports (`_manifest.nix`, `_overlay.nix`)
 - Shell scripts, jq filters, and tool settings stay inline in their consumer, values shared across modules go in a typed option
+- Tool modules set their own session variables and fill `local.maintenance.tasks`, `local.carapace.specs`, and `local.directories`
 - Repository, project, and organization names appear once in the typed option that owns them (`local.users.<name>.repositories`, `local.network`)
 - Programs with their own linter or formatter sit beside their consumer without a prefix (`spotlight.js`, `events.lua`)
-- `testRepoStructure` rejects `default.nix`, paths over 5 segments, and single-child directories except `packages/zellij-statusbar/{.cargo,tests}`
+- `testRepoStructure` rejects `default.nix`, paths over 5 segments, and single-child directories except `packages/zellij-statusbar/.cargo`
 - Run `git add` on new or deleted files before evaluating, formatting, or building, since flakes ignore untracked files
-- Typed flake-level state lives under `local.network`, `users`, `hosts`, `profiles`, and `manifest`
-- Typed configuration state lives under `local.host` and `local.user` (identity), `local.env` (`generic`), and `local.nix` (`generic` and `darwin`)
-- Typed Home Manager state lives under `local.applications`, `secrets`, `maintenance`, `duckdb`, `mise`, `zellij`, `typography`, and `theme`
-- Flake `_module.args` holds `mkHost`, `mkDeployNode`, `launchdJob`, `mkUserService`, `localPackageNames`, and `localPkgDeps`
-- `perSystem` `_module.args` holds `pkgs` and `localPackages`, and darwin `_module.args` holds `mkStampGate`
-- Home Manager `_module.args` holds `pkgFor`, `withStamp`, `wrapPackage`, `chords`, `zshCompiled`, `zshInit`, and `zshOrder`
-- `local.hosts.<name>` sets `kind`, `profile`, `user`, `os`, and `hm`, `hosts.nix` derives `fqdn`, `sshAgentSocket`, and paths, null without a user
-- Fleet scaffolding (`nixos-vps`, `external-linux`, `nixos.server`, deploy-rs, Tailscale, VM drivers) stays, and `eval` probe hosts keep it evaluated
-- `modules/base/environment.nix` (`local.env`) owns shared environment variables (`sharedEnv`), XDG layout, history paths, and .NET SDK root
-- `modules/home/theme/colors.nix` (`local.theme`) owns palette tokens and shared projections (tmTheme, WezTerm scheme, `JQ_COLORS`)
+- Typed flake-level state lives under `local.network`, `users`, `hosts`, `probes`, `profiles`, and `manifest`
+- Typed configuration state lives under `local.host` and `local.user` (identity), `local.env`, `local.nix`, and Darwin `local.homebrew`
+- Typed Home Manager state lives under `local.applications`, `copyAppsRoot`, `secrets`, `redeploy`, `duckdb`, `mise`, `zellij`, `typography`, `theme`
+- Flake `_module.args`: `mkHost`, `mkDeployNode`, `vzSystem`, `launchdJob`, `mkUserService`, `localPackageNames`, `localPkgDeps`, `pythonFor`
+- `perSystem` `_module.args`: `pkgs`, `localPackages`, `localDrvs`, `mkApp`
+- Darwin `_module.args`: `mkStampGate`
+- Home Manager `_module.args`: `pkgFor`, `withStamp`, `wrapPackage`, `unpackDebugpy`, `chords`, `zshCompiled`, `zshInit`, `zshOrder`, `zshTermGuard`
+- `local.hosts.<name>` sets `kind`, `profile`, `user`, `os`, and `hm`, `hosts.nix` derives `isVm`, `isVps`, `sshUser`, `fqdn`, `logDir`, and paths
+- Fleet scaffolding (`nixos-vps`, `external-linux`, `nixos.server`, deploy-rs, Tailscale, VM drivers) stays, evaluated through `local.probes`
+- `modules/base/environment.nix` (`local.env`) owns `systemEnv` (no home paths), `userEnv`, their union `sharedEnv`, XDG layout, and .NET SDK
+- `modules/home/theme/colors.nix` (`local.theme`) owns palette tokens, the ANSI table, roles, and `LS_COLORS`, and each tool maps roles itself
 - `modules/home/terminal/chords.nix` owns key chords for Karabiner-Elements, WezTerm, and Zellij
 - User-domain macOS defaults go in Home Manager `targets.darwin.defaults`, root-domain rows in nix-darwin `system.defaults`
 - `modules/flake/packages/pins.json` is the only release and extension pin lockfile, written by `update-pins.py` with sorted keys and 4-space indent
@@ -144,13 +146,13 @@ Package conventions:
 |  [03]   | `src` or `version` built inside `mkPackageOverride`     | Literal `version` and `src` in `packages/<pkg>.nix` for `nix-update`  |
 |  [04]   | Upstream `updateScript` on overrides                    | `nix-update` flags in `passthru.nixUpdate`                            |
 |  [05]   | `__noChroot = true` or hand-kept CI chain files         | `passthru.ciWeight` on heavy packages, chains from `flake.lib.ciPlan` |
-|  [06]   | Upstream-identical builds in CI chains                  | `meta.hydraPlatforms = [ ]` on leaf packages, which drops their chain |
+|  [06]   | Upstream-identical builds in CI chains                  | `meta.hydraPlatforms = [ ]`, which drops the package alone            |
 
-`_manifest.nix` reads `pins.json` and exposes `pins`, update `sources`, release `packages`, and `extensions.{npm-tools,dotnet-tools,uv-tools}` as `config.local.manifest`. `testPinBijectivity` keeps `sources` and `pins` in step. `testLocalPackageHygiene` rejects leaked `updateScript`, `__noChroot`, missing `meta.description` or `meta.license`, `packages/` names that collide with release rows, and downgrades from nixpkgs.
+`_manifest.nix` reads `pins.json` and exposes `pins`, update `sources`, release `packages`, and `tools.{npm,dotnet,uv}` rows (`commands`, `headless`, `env`) as `config.local.manifest`. `testPinBijectivity` keeps `sources` and `pins` in step. `testLocalPackageHygiene` rejects leaked `updateScript`, `__noChroot`, missing `meta.description` or `meta.license`, `packages/` names that collide with release rows, and downgrades from nixpkgs.
 
-Input `llm-agents` keeps its own nixpkgs, and its `coderabbit-cli`, `mcp-remote`, `officecli`, and Linux-only `antigravity-cli`, `claude-code`, and `codex` substitute from `https://cache.numtide.com` (`local.services.caches.numtide`, priority `45`).
+Input `llm-agents` keeps its own nixpkgs, and its `coderabbit-cli`, `mcp-remote`, `officecli`, and Linux-only `antigravity-cli`, `claude-code`, and `codex` substitute from `https://cache.numtide.com` (`local.network.caches.numtide`, priority `45`) on hosts alone, since CI builds no `llm-agents` package.
 
-`packages/zellij-statusbar` builds a standalone Rust 2024 crate (empty `[workspace]`) for `wasm32-wasip1` with `wasm-opt -Oz`. `checks.zellij-statusbar` runs `clippy -D warnings` and `cargo test` under `wasmtime`, and `testZellijTileParity` holds its `zellij-tile` dependency at `pkgs.local.zellij-unwrapped.version`.
+`packages/zellij-statusbar` builds a standalone Rust 2024 crate (empty `[workspace]`) for `wasm32-wasip1` with `wasm-opt -Oz`. It embeds `settings` (default `tests/fixture.json`), and its `settings-check` bin rejects a document `Config` cannot decode during install. `checks.zellij-statusbar` runs `clippy -D warnings` and `cargo test` under `wasmtime`. `testZellijTileParity` holds the `Cargo.lock` versions of `zellij-tile` and `zellij-utils` at `pkgs.local.zellij-unwrapped.version`, and `testRustToolchainParity` holds the `rust-toolchain.toml` channel at `pkgs.rustc.version`.
 
 ## [04]-[BINARY_CACHE_AND_SECRETS]
 
@@ -162,8 +164,11 @@ Private cache `https://nix-cache.parametric-arsenal.cloud?priority=50` (`niks3` 
 - Keep `NIX_CACHE_API_TOKEN` out of `session.sh` and the GUI environment
 - `flake.lib.ciPlan` (`modules/flake/ci.nix`) derives CI chains in pure Nix: `builtins.genericClosure` components, `lib.toposort`, greedy LPT bins
 - Each chain is one connected component in topological order, and no chain depends on another
+- `ciPlan` leaves out packages with `meta.hydraPlatforms = [ ]` or `allowSubstitutes = false`, and their dependents keep a chain
 - `niks3` OIDC policy grants `bsamiee/Parametric_Forge` read and write on `refs/heads/main` and `refs/heads/update/*`, read alone on `pull_request`
 - `.github/actions/setup-nix` runs `Mic92/niks3-action`, which uploads builds outside pull requests, and refreshes a `0600` OIDC netrc every 180s
+- `setup-nix` installs the hosts' `nix.package` version and sets `sandbox = relaxed` on macOS, and `testCiParity` holds that version
+- `update-pins --flake` rewrites the `setup-nix` installer version and the `zellij-statusbar` Rust channel after `nix flake update`
 - `update-pins.yml` runs `nix run .#update-pins` on `macos-26` with `github.token` alone
 - `update-pins.yml` publishes `update/pins` from an `ubuntu-slim` job in environment `pins` as the `bsamiee-pins` App
 - `redeploy switch` builds locally and pushes nothing, and CI fills the private cache
@@ -179,7 +184,7 @@ Run every command standalone from repository root, never chained with `&&`:
 |  [03]   | Evaluate every system              | `nix flake check --all-systems --no-build`                                                     |
 |  [04]   | Lint local Homebrew casks          | `brew style modules/darwin/Casks/*.rb`                                                         |
 |  [05]   | Inspect derived CI cache plan      | `nix eval --option allow-import-from-derivation false --json .#lib.ciPlan`                     |
-|  [06]   | Refactor invariance oracle         | `nix run .#drvs`                                                                               |
+|  [06]   | Refactor invariance oracle         | `nix eval --json .#lib.drvPaths`                                                               |
 |  [07]   | Shell, eval, and repo benchmarks   | `nix run .#bench -- [--suite all\|shell\|eval\|repo] [--json] [--save TAG] [--compare latest]` |
 |  [08]   | Local package quality audit        | `nix run .#hammer` (`nixpkgs-hammering`)                                                       |
 |  [09]   | Update packages, pins, and actions | `nix run .#update-pins` (casks too when `brew` is on `PATH`)                                   |
@@ -198,9 +203,9 @@ Run every command standalone from repository root, never chained with `&&`:
 `nix flake check` builds the same 10 checks on every system:
 - `actions-lint`: `jactionlint --profile pedantic --strict-exit --no-online`, `zizmor --offline --min-severity medium`, `.github/*.jq` compile
 - `activation-scripts`: `bash -n` over each Darwin activate script, `shellcheck` over local activation snippets and `nix-store-mount`
-- `eval`: toplevel `drvPath` of every Darwin and NixOS host and of probe hosts `vps` (with its deploy-rs profile), `parallels`, and `qemu`
-- `invariants` over files and packages: `testRepoStructure`, `testZellijTileParity`, `testLocalPackageHygiene`
-- `invariants` over pins and fleet: `testPinBijectivity`, `testToolCommandUniqueness`, `testFleetInvariants`
+- `eval`: toplevel `drvPath` of every host and `lib.drvPaths.probes` (`vps` with its deploy-rs profile, `parallels`, `qemu`)
+- `invariants` over files and packages: `testRepoStructure`, `testZellijTileParity`, `testRustToolchainParity`, `testLocalPackageHygiene`
+- `invariants` over pins, fleet, and CI: `testPinBijectivity`, `testToolCommandUniqueness`, `testFleetInvariants`, `testCiParity`, `testPythonParity`
 - `invariants` over Home Manager data: `testChordsCollisions`, `testApplicationsUniqueness`, `testLaunchdLabelUniqueness`, `testThemeWcagContrast`
 - `luacheck` (`--std lua54`), `nix-lint` (`statix`, `deadnix -W`), `python-lint` (`ruff check`, `ty check`), and `tombi` (`tombi lint`)
 - `treefmt` (`modules/flake/formatter.nix`, no unmatched files) and `zellij-statusbar` (`clippy` and `wasmtime` tests)
@@ -222,10 +227,10 @@ Verified CLI and evaluation contracts for agents in this repository:
 - Offline detail: `nix-search-tv preview --json --indexes <idx> <key>`
 - Devshells: `nix-devshell-env` loads `devShells.<system>.default` of any other repository's `flake.nix` on `cd`, with no `.envrc` or `direnv`
 - `claude-env-init` loads the same devshell in Claude Code `SessionStart`, with GC-rooted profiles under `~/.cache/nix-devshell/`
-- `configureDopplerScopes` (`modules/home/cli/doppler.nix`) sets Doppler scopes for the flake root and `Rasm`
+- `configureDopplerScopes` (`modules/home/cli/doppler.nix`) sets a Doppler scope for each `local.users.<name>.repositories` row with `doppler`
 - `mise` activates only below a directory holding a config that `local.mise.configGlobs` matches
-- Single-file tools on `PATH`: `deadnix`, `statix`, `nixf`, `nixfmt`, `ruff`, `ty`, `jactionlint`, `zizmor`, `luacheck`, `tombi`, `nix-tree`, `nurl`
-- Iterate with `nix eval .#darwinConfigurations.macbook.config.<attr>` and `nix run .#drvs` in place of full rebuilds
+- Single-file `dev` tools on `PATH`: `deadnix`, `statix`, `nixf`, `nixfmt`, `ruff`, `ty`, `jactionlint`, `zizmor`, `luacheck`, `tombi`, `nurl`
+- Iterate with `nix eval .#darwinConfigurations.macbook.config.<attr>` and `nix eval --json .#lib.drvPaths` in place of full rebuilds
 - `COMMA_PICKER` exits with candidates on stderr when stderr is no TTY, `TERM` is `dumb`, or `CI` or `CLAUDECODE` is set
 - `nix-your-shell` runs without `nom`, and `bash` and `zsh` come in one version each on `PATH`
 - `modules/base/nix.nix` sets `lint-url-literals` and `lint-short-path-literals` to `warn`
