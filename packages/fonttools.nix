@@ -1,5 +1,6 @@
 {
   fetchFromGitHub,
+  lib,
   mkPackageOverride,
   pkgs,
 }:
@@ -15,9 +16,8 @@ mkPackageOverride pkgs.fonttools (
       tag = finalAttrs.version;
       hash = "sha256-B5U/gxIo+4/eJvlaq/8ml3MSSGuvxmG/jbYR16d8Lqo=";
     };
-    propagatedBuildInputs =
-      old.propagatedBuildInputs
-      ++ old.passthru.optional-dependencies.woff
-      ++ old.passthru.optional-dependencies.unicode;
+    passthru.dependencies =
+      old.passthru.dependencies
+      ++ lib.concatLists (lib.attrVals [ "woff" "unicode" ] old.passthru.optional-dependencies);
   }
 )
