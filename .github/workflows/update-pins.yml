@@ -67,9 +67,12 @@ jobs:
             - name: Update flake inputs and action, package, release, and cask pins
               timeout-minutes: 35
               env:
-                  UPDATE_MODE: ${{ case(github.event_name == 'schedule' || inputs.flake, '--flake', '--actions') }}
+                  UPDATE_FLAKE: ${{ github.event_name == 'schedule' || inputs.flake }}
                   HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
-              run: nix run .#update-pins -- "$UPDATE_MODE" --packages --pins --casks
+              run: |
+                  args=(--actions --packages --pins --casks)
+                  [[ $UPDATE_FLAKE == true ]] && args+=(--flake)
+                  nix run .#update-pins -- "${args[@]}"
             - name: Format repository
               if: &snapshotted ${{ !cancelled() && steps.baseline.outcome == 'success' }}
               timeout-minutes: 10

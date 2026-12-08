@@ -62,7 +62,7 @@ in
               --packages) explicit_mode=1; run_packages=1 ;;
               --actions) explicit_mode=1; run_actions=1 ;;
               --casks) explicit_mode=1; run_casks=1 ;;
-              --flake) run_flake=1; run_actions=1 ;;
+              --flake) explicit_mode=1; run_flake=1 ;;
               --dry-run | -n) dry_run=1 ;;
               --verify) run_verify=1 ;;
               --filter) shift; filter=''${1:?--filter requires a regex} ;;
@@ -149,11 +149,14 @@ in
 
           if ((run_casks)); then
             printf '==> local casks livecheck\n'
-            if tap_dir=''${ brew --repository local/casks; }; then
-              if [[ ! -d $tap_dir/Casks ]]; then
-                mkdir -p "$tap_dir"
-                ln -sfn "$root/$cask_dir" "$tap_dir/Casks"
-              fi
+            # local/casks holds the last switch's casks, so livecheck reads a throwaway tap of the working tree, trusted in a throwaway config
+            if tap_dir=''${ brew --repository local/casks-update; }; then
+              brew_config=''${ mktemp -d; }
+              trap 'rm -rf "$tap_dir" "$brew_config"' EXIT
+              rm -rf "$tap_dir"
+              mkdir -p "$tap_dir"
+              ln -s "$root/$cask_dir" "$tap_dir/Casks"
+              XDG_CONFIG_HOME=$brew_config brew trust --tap local/casks-update >/dev/null
               declare -A cask_ver=() cask_sha=() cask_url=()
               cask_refs=()
               for rb in "$cask_dir"/*.rb; do
@@ -169,11 +172,11 @@ in
                   cask_ver[$token]=$ver
                   cask_sha[$token]=$sha
                   cask_url[$token]=$url_tpl
-                  cask_refs+=("local/casks/$token")
+                  cask_refs+=("local/casks-update/$token")
                 fi
               done
               if ((''${#cask_refs[@]} > 0)); then
-                if livecheck_json=''${ brew livecheck --json --cask "''${cask_refs[@]}" 2>/dev/null; }; then
+                if livecheck_json=''${ XDG_CONFIG_HOME=$brew_config brew livecheck --json --cask "''${cask_refs[@]}" 2>/dev/null; }; then
                   while IFS=$'\t' read -r token latest; do
                     [[ -n $token && -v cask_ver[$token] ]] || continue
                     cur=''${cask_ver[$token]}
