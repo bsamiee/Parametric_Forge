@@ -32,15 +32,14 @@ let
       inherit (ciRunners.${system}) runner maxBins;
       platform = lib.systems.elaborate system;
       inherit (platform) isDarwin;
-      # Dependents of a package left to upstream caches keep their chain, so hydraPlatforms filters nodes after the closure walk
       isBuildable =
         n:
         packages ? ${n}
         && lib.meta.availableOn platform packages.${n}
         && lib.all isBuildable (localPkgDeps packages n);
-      available = lib.filterAttrs (
-        n: p: isBuildable n && (p.meta.hydraPlatforms or null) != [ ]
-      ) packages;
+      # Upstream-cached and never-substituted packages leave the plan after the closure walk, so their dependents keep a chain
+      isCached = p: (p.meta.hydraPlatforms or null) != [ ] && p.allowSubstitutes or true;
+      available = lib.filterAttrs (n: p: isBuildable n && isCached p) packages;
       depsOf = localPkgDeps available;
       weightOf = n: available.${n}.passthru.ciWeight or 2;
       names = lib.attrNames available;
