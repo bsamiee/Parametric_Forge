@@ -24,7 +24,7 @@ in
 
       # --- [TOOL_ROWS] ------------------------------------------------------------------
 
-      toolRows = lib.filterAttrs (_: row: isDarwin || row.headless or false) manifest.tools.uv;
+      toolRows = lib.filterAttrs (_: row: isDarwin || row.headless) manifest.tools.uv;
       requirement =
         package: row:
         let

@@ -39,7 +39,7 @@ in
 
       # --- [TOOL_ROWS] ------------------------------------------------------------------
 
-      toolRows = lib.filterAttrs (_: row: isDarwin || row.headless or false) manifest.tools.npm;
+      toolRows = lib.filterAttrs (_: row: isDarwin || row.headless) manifest.tools.npm;
 
       # --- [LAUNCH] ---------------------------------------------------------------------
 

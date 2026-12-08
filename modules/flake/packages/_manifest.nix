@@ -815,6 +815,7 @@ in
       ]
       // {
         commands = def.commands or [ name ];
+        headless = def.headless or false;
       }
       // pins.${pinOf name def}
     ) npmToolDefs;
@@ -827,6 +828,7 @@ in
       ]
       // {
         commands = def.commands or [ name ];
+        headless = def.headless or false;
         inherit (pins.${pinOf name def}) version;
       }
       // lib.optionalAttrs (def ? withPins) {
