@@ -124,7 +124,6 @@
 
             fetch = {
               prune = true;
-              prunetags = true;
               writeCommitGraph = true;
               parallel = 0;
               followRemoteHEAD = "always";
