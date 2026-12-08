@@ -82,6 +82,9 @@ in
             shift
           done
           [[ $jobs =~ ^[1-9][0-9]*$ ]] || { printf 'update-pins: invalid --jobs value: %s\n' "$jobs" >&2; exit 2; }
+          # update-pins.py selects pins through Python re.search, so every mode selects through the same dialect
+          matches() { python3 -c 'import re, sys; pattern = re.compile(sys.argv[1]); sys.stdout.writelines(name for name in sys.stdin if pattern.search(name.rstrip("\n")))' "$filter"; }
+          matches </dev/null 2>/dev/null || { printf 'update-pins: invalid --filter regex: %s\n' "$filter" >&2; exit 2; }
           if ((!explicit_mode)); then
             run_pins=1 run_packages=1 run_actions=1
             if command -v brew >/dev/null; then run_casks=1; fi
@@ -108,22 +111,34 @@ in
           }
 
           if ((run_flake)); then
-            run_cmd "nix flake update" nix flake update || failed+=(flake)
-            if nix_version=''${ nix eval --raw .#darwinConfigurations --apply 'cs: (builtins.head (builtins.attrValues cs)).config.nix.package.version'; }; then
+            printf '==> nix flake update\n'
+            flake_inputs=() lock_ref=()
+            [[ -z $filter ]] || mapfile -t flake_inputs < <(jq -r '.nodes.root.inputs | keys[]' flake.lock | matches)
+            if [[ -n $filter ]] && ((!''${#flake_inputs[@]})); then
+              printf 'nix flake update: no flake input matches %s\n' "$filter"
+            elif ((dry_run)); then
+              # A dry run locks into a scratch file, so the installer and toolchain versions below read the proposed inputs
+              lock_ref=(--reference-lock-file "''${ mktemp; }")
+              nix flake update --output-lock-file "''${lock_ref[1]}" "''${flake_inputs[@]}" || failed+=(flake)
+            else
+              nix flake update "''${flake_inputs[@]}" || failed+=(flake)
+            fi
+            if nix_version=''${ nix eval "''${lock_ref[@]}" --raw .#darwinConfigurations --apply 'cs: (builtins.head (builtins.attrValues cs)).config.nix.package.version'; }; then
               run_cmd "nix installer $nix_version" sed -i -E "s/^([[:space:]]*installer-version: ).*/\1$nix_version/" "$setup_nix" || failed+=(installer)
             else
               failed+=(installer)
             fi
-            if rustc_version=''${ nix eval --raw .#darwinConfigurations --apply 'cs: (builtins.head (builtins.attrValues cs)).pkgs.rustc.version'; }; then
+            if rustc_version=''${ nix eval "''${lock_ref[@]}" --raw .#darwinConfigurations --apply 'cs: (builtins.head (builtins.attrValues cs)).pkgs.rustc.version'; }; then
               run_cmd "rust toolchain $rustc_version" sed -i -E "s/^channel = .*/channel = \"$rustc_version\"/" "$rust_toolchain" || failed+=(rust-toolchain)
             else
               failed+=(rust-toolchain)
             fi
+            ((!''${#lock_ref[@]})) || rm -f -- "''${lock_ref[1]}"
           fi
 
           if ((run_actions)); then
             printf '==> jactionlint update\n'
-            action_flags=(--apply --check)
+            action_flags=(--apply --diff)
             jactionlint update "''${action_flags[dry_run]}" --freeze || failed+=(actions)
           fi
 
@@ -136,7 +151,7 @@ in
                 fi
               done
             else
-              for pkg in "''${!pkg_flags[@]}"; do [[ -n $filter && ! $pkg =~ $filter ]] || want[$pkg]=1; done
+              while IFS= read -r pkg; do want[$pkg]=1; done < <(printf '%s\n' "''${!pkg_flags[@]}" | matches)
             fi
             zellij_version=""
             if [[ -v want[zellij-unwrapped] ]] && ((!dry_run)); then
@@ -148,9 +163,8 @@ in
               run_one_pkg "$pkg" &
               pid_pkg[$!]=$pkg
               if ((''${#pid_pkg[@]} >= jobs)); then
-                done_pid=""
-                wait -n -p done_pid || failed+=("''${pid_pkg[$done_pid]:-wave1}")
-                [[ -z $done_pid ]] || unset "pid_pkg[$done_pid]"
+                wait -n -p done_pid "''${!pid_pkg[@]}" || failed+=("''${pid_pkg[$done_pid]}")
+                unset "pid_pkg[$done_pid]"
               fi
             done
             for pid in "''${!pid_pkg[@]}"; do wait "$pid" || failed+=("''${pid_pkg[$pid]}"); done
@@ -192,23 +206,22 @@ in
               tap_suffix=''${brew_config##*.}
               tap_name="local/casks-update-''${tap_suffix,,}"
               tap_dir=''${ brew --repository "$tap_name"; }
-              mkdir -p "$(dirname "$tap_dir")"
+              mkdir -p "''${tap_dir%/*}"
               mkdir "$tap_dir"
               trap 'rm -rf "$tap_dir" "$brew_config"' EXIT
               ln -s "$root/$cask_dir" "$tap_dir/Casks"
               XDG_CONFIG_HOME=$brew_config brew trust --tap "$tap_name" >/dev/null
               declare -A cask_ver=() cask_sha=()
               cask_refs=()
-              for rb in "$cask_dir"/*.rb; do
-                token=''${rb##*/}
-                token=''${token%.rb}
-                [[ -z $filter || $token =~ $filter ]] || continue
-                body=$(<"$rb")
-                ver="" sha="" url_tpl=""
+              cask_tokens=("$cask_dir"/*.rb)
+              cask_tokens=("''${cask_tokens[@]##*/}")
+              mapfile -t cask_tokens < <(printf '%s\n' "''${cask_tokens[@]%.rb}" | matches)
+              for token in "''${cask_tokens[@]}"; do
+                body=$(<"$cask_dir/$token.rb")
+                ver="" sha=""
                 [[ $body =~ $'\n'[[:space:]]*version[[:space:]]+\"([^\"]+)\" ]] && ver=''${BASH_REMATCH[1]}
                 [[ $body =~ $'\n'[[:space:]]*sha256[[:space:]]+\"([0-9a-f]{64})\" ]] && sha=''${BASH_REMATCH[1]}
-                [[ $body =~ $'\n'[[:space:]]*url[[:space:]]+\"([^\"]+)\" ]] && url_tpl=''${BASH_REMATCH[1]}
-                if [[ -n $ver && -n $sha && -n $url_tpl ]]; then
+                if [[ -n $ver && -n $sha ]]; then
                   cask_ver[$token]=$ver
                   cask_sha[$token]=$sha
                   cask_refs+=("$tap_name/$token")

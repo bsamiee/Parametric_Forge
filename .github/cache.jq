@@ -2,7 +2,7 @@ include "format";
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-def store_name: ltrimstr("/nix/store/");
+def store_name: split("/") | last;
 
 def narinfo: store_name[:32] + ".narinfo";
 

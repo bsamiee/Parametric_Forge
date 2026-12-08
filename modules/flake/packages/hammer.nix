@@ -41,6 +41,8 @@
           ];
         }
       '';
+      # The entry's scope holds what _overlay.nix builds, without the input-built packages nixpkgs.nix adds to pkgs.local
+      hammerTargets = lib.intersectAttrs (import ./_overlay.nix pkgs pkgs).local localDrvs;
 
       # --- [HAMMER] ---------------------------------------------------------------------
 
@@ -60,7 +62,7 @@
           ${lib.toShellVars {
             kind = lib.mapAttrs' (
               name: p: lib.nameValuePair "local.${name}" (if p.stdenv.hostPlatform.isWasm then "wasm" else "host")
-            ) localDrvs;
+            ) hammerTargets;
           }}
           host=() wasm=()
           (($#)) || set -- "''${!kind[@]}"
@@ -89,7 +91,7 @@
             jq -rs --arg root "$root" '
               add // {} | to_entries[] | .key as $pkg | .value[]
               | select(
-                  .name == "EvalError" or .name == "license-missing"
+                  (.name | IN("AttrPathNotFound", "EvalError", "license-missing"))
                   or ((.locations | length > 0) and all(.locations[]; (.file // "") | startswith($root + "/")))
                 )
               | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($root + "/")):\(.line)") | join(", ")) — \(.msg | rtrim)"

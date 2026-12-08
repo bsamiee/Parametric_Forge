@@ -15,7 +15,8 @@ def grep_pins($pattern):
     | map(group_by(.pin) | map({key: .[0].pin, value: map(.version) | unique | join(", ")}) | from_entries);
 
 def pin_updates:
-    (.lock | map(.nodes as $nodes | $nodes.root.inputs | map_values($nodes[.].locked | "`\(.rev // (.narHash | ltrimstr("sha256-")))` \(.lastModified | todate[:10])")) | updates("Flake input")),
+    def node_key($nodes): if type == "array" then reduce .[] as $input ("root"; $nodes[.].inputs[$input] | node_key($nodes)) end;
+    (.lock | map(.nodes as $nodes | $nodes.root.inputs | map_values($nodes[node_key($nodes)].locked | "`\((.rev // (.narHash | ltrimstr("sha256-")))[:7])` \(.lastModified | todate[:10])")) | updates("Flake input")),
     (.packages | updates("Package")),
     (.releases | map(map_values(.version)) | updates("Release")),
     (.casks | grep_pins("^(?<tree>[^:]+):modules/darwin/Casks/(?<pin>[^/]+)\\.rb:\\s*version \"(?<version>[^\"]+)\"") | updates("Cask")),
@@ -24,14 +25,16 @@ def pin_updates:
 def closure_diff:
     def build_artifact: test("(\\.patch(\\?|$)|\\.diff$|\\.tar\\.|\\.tgz$|\\.zip$|-go-modules$|-cabal$|Cargo\\.lock$)");
     def versions($kind): [.versions[]? | select(.kind == $kind) | .version.name // empty] | unique | join(", ") | if . == "" then "None" else "`\(.)`" end;
-    .paths as $paths
+    .host as $host
+    | .diff
+    | .paths as $paths
     | if .diffs == [] and $paths.added + $paths.removed == 0 then ""
       else
         [.diffs[]
           | select(.kind == "version" and (.name | build_artifact | not) and all(.versions[]?.version.name // ""; build_artifact | not))
           | {package: "`\(.name)`", status, from: versions("removed"), to: versions("added")}] as $changes
         | 40 as $shown
-        | "\n\n<details>\n<summary>Darwin closure derivations: \($paths.old) -> \($paths.new) (+\($paths.added) / -\($paths.removed))</summary>\n\n"
+        | "\n\n<details>\n<summary>Darwin closure derivations of `\($host)`: \($paths.old) -> \($paths.new) (+\($paths.added) / -\($paths.removed))</summary>\n\n"
             + if $changes == [] then "No non-build-artifact version changes."
               else ($changes[:$shown] | table({})) + if ($changes | length) > $shown then "\n\n_Showing first \($shown) of \($changes | length) package derivation changes._" else "" end end
             + "\n\n</details>"
@@ -42,4 +45,4 @@ def pull_request_body:
     | "[Update pins](\(.run)) "
         + if $rows == [] then "changed \([.files | split("\n")[] | select(. != "") | "`\(.)`"] | join(", ")) from \(.commit) and moved no pin version."
           else "moved pins from \(.commit):\n\n\($rows | table({}))" end
-        + (.dix | closure_diff);
+        + ([.dix[] | closure_diff] | join(""));

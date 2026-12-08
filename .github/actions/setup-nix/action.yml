@@ -32,7 +32,6 @@ runs:
                   extra-experimental-features = pipe-operators parse-toml-timestamps blake3-hashes fetch-closure
                   fallback = true
                   http3 = true
-                  narinfo-cache-negative-ttl = 60
                   min-free = 2147483648
                   max-free = 6442450944
                   ${{ case(runner.os == 'macOS', 'sandbox = relaxed', '') }}
@@ -53,11 +52,13 @@ runs:
               AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
           run: |
               read -r -a token_script <<<"$AUTH_TOKEN_SCRIPT"
+              host=${NIKS3_URL#*://}
+              host=${host%%[/:]*}
               write_netrc() {
                 local token netrc
                 token="$("${token_script[@]}" | jq -er .token)" || return
                 netrc="$(mktemp "$RUNNER_TEMP/netrc.XXXXXX")" || return
-                if ! printf 'machine %s\nlogin oidc\npassword %s\n' "${NIKS3_URL#https://}" "$token" >"$netrc" || ! mv "$netrc" "$RUNNER_TEMP/netrc"; then
+                if ! printf 'machine %s\nlogin oidc\npassword %s\n' "$host" "$token" >"$netrc" || ! mv "$netrc" "$RUNNER_TEMP/netrc"; then
                   rm -f -- "$netrc"
                   return 1
                 fi

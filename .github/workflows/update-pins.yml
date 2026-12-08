@@ -47,7 +47,7 @@ jobs:
         env:
             GITHUB_TOKEN: ${{ github.token }}
             PACKAGE_VERSIONS: "builtins.mapAttrs (_: p: p.version or null)"
-            DARWIN_DRV: "cs: (builtins.head (builtins.attrValues cs)).system.drvPath"
+            DARWIN_DRVS: "builtins.mapAttrs (_: c: c.system.drvPath)"
         steps:
             - &checkout
               name: Check out repository
@@ -61,12 +61,13 @@ jobs:
               with:
                   extra-conf: ""
             - id: baseline
-              name: Snapshot package versions and the Darwin derivation
+              name: Snapshot package versions and Darwin derivations
               timeout-minutes: 10
               run: |
                   nix build --inputs-from . nixpkgs#dix --out-link "$RUNNER_TEMP/dix"
                   nix eval --json .#packages.aarch64-darwin --apply "$PACKAGE_VERSIONS" >"$RUNNER_TEMP/versions.json"
-                  "$RUNNER_TEMP/dix/bin/dix" snapshot "$(nix eval --raw .#darwinConfigurations --apply "$DARWIN_DRV")" >"$RUNNER_TEMP/darwin.old.json"
+                  nix eval --json .#darwinConfigurations --apply "$DARWIN_DRVS" | jq -r 'to_entries[] | "\(.key)\t\(.value)"' \
+                    | while IFS=$'\t' read -r host drv; do "$RUNNER_TEMP/dix/bin/dix" snapshot "$drv" >"$RUNNER_TEMP/darwin-$host.old.json"; done
             - name: Update flake inputs and action, package, release, and cask pins
               timeout-minutes: 35
               env:
@@ -95,17 +96,22 @@ jobs:
                     exit 0
                   fi
                   nix eval --json .#packages.aarch64-darwin --apply "$PACKAGE_VERSIONS" >>"$RUNNER_TEMP/versions.json"
-                  "$RUNNER_TEMP/dix/bin/dix" snapshot "$(nix eval --raw .#darwinConfigurations --apply "$DARWIN_DRV")" >"$RUNNER_TEMP/darwin.new.json"
+                  nix eval --json .#darwinConfigurations --apply "$DARWIN_DRVS" | jq -r 'to_entries[] | "\(.key)\t\(.value)"' \
+                    | while IFS=$'\t' read -r host drv; do
+                      "$RUNNER_TEMP/dix/bin/dix" snapshot "$drv" >"$RUNNER_TEMP/darwin-$host.new.json"
+                      "$RUNNER_TEMP/dix/bin/dix" diff --output=json "$RUNNER_TEMP/darwin-$host.old.json" "$RUNNER_TEMP/darwin-$host.new.json" \
+                        | jq -c --arg host "$host" '{$host, diff: .}'
+                    done >"$RUNNER_TEMP/darwin.diff.json"
                   tree="$(git write-tree)"
-                  "$RUNNER_TEMP/dix/bin/dix" diff --output=json "$RUNNER_TEMP/darwin.old.json" "$RUNNER_TEMP/darwin.new.json" \
-                    | jq -L .github -r --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --arg commit "$commit" \
+                  jq -L .github -nr --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --arg commit "$commit" \
+                      --slurpfile dix "$RUNNER_TEMP/darwin.diff.json" \
                       --slurpfile lock <(git show HEAD:flake.lock :flake.lock) \
                       --slurpfile releases <(git show HEAD:modules/flake/packages/pins.json :modules/flake/packages/pins.json) \
                       --slurpfile packages "$RUNNER_TEMP/versions.json" \
                       --rawfile casks <(git grep -F 'version "' HEAD "$tree" -- modules/darwin/Casks) \
                       --rawfile actions <(git grep -F 'uses: ' HEAD "$tree" -- .github/workflows .github/actions) \
                       --rawfile files <(git diff --cached --name-only) \
-                      'include "pins"; {dix: .} + $ARGS.named | pull_request_body' >"$pins/body.md"
+                      'include "pins"; $ARGS.named | pull_request_body' >"$pins/body.md"
                   printf 'changed=true\n' >>"$GITHUB_OUTPUT"
                   printf '### [UPDATE_PINS]\n\n%s\n' "$(<"$pins/body.md")" | tee -a "$GITHUB_STEP_SUMMARY"
             - name: Upload pin changes
