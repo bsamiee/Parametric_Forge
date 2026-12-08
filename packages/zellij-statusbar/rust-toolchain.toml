@@ -1,7 +1,7 @@
 # --- [TOOLCHAIN] ------------------------------------------------------------------------
 
 [toolchain]
-channel = "stable"
+channel = "1.99.1"
 profile = "minimal"
-components = ["clippy", "rust-src"]
+components = ["clippy", "rustfmt", "rust-src"]
 targets = ["wasm32-wasip1"]

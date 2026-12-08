@@ -74,6 +74,7 @@
           pkgs.cargo-insta
           pkgs.cargo-nextest
           pkgs.cargo-shear
+          pkgs.wasmtime
 
           # --- [NIX]
 

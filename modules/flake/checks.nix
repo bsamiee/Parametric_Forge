@@ -180,8 +180,22 @@ in
             pinsNotInSources = lib.subtractLists sourceNames pinNames;
           };
           testZellijTileParity = {
-            expr = (lib.importTOML ../../packages/zellij-statusbar/Cargo.toml).dependencies.zellij-tile;
-            expected = pkgs.local.zellij-unwrapped.version;
+            expr =
+              (lib.importTOML ../../packages/zellij-statusbar/Cargo.lock).package
+              |> lib.filter (
+                p:
+                lib.elem p.name [
+                  "zellij-tile"
+                  "zellij-utils"
+                ]
+              )
+              |> map (p: p.version)
+              |> lib.unique;
+            expected = [ pkgs.local.zellij-unwrapped.version ];
+          };
+          testRustToolchainParity = {
+            expr = (lib.importTOML ../../packages/zellij-statusbar/rust-toolchain.toml).toolchain.channel;
+            expected = pkgs.rustc.version;
           };
           testPythonParity =
             let

@@ -52,6 +52,7 @@ in
             packages_dir = repoPath ../../../packages;
             pins_file = repoPath ./pins.json;
             setup_nix = repoPath ../../../.github/actions/setup-nix/action.yml;
+            rust_toolchain = repoPath ../../../packages/zellij-statusbar/rust-toolchain.toml;
           }}
 
           run_pins=0 run_packages=0 run_flake=0 run_actions=0 run_casks=0 run_verify=0 dry_run=0 explicit_mode=0
@@ -105,6 +106,11 @@ in
               run_cmd "nix installer $nix_version" sed -i -E "s/^([[:space:]]*installer-version: ).*/\1$nix_version/" "$setup_nix" || failed+=(installer)
             else
               failed+=(installer)
+            fi
+            if rustc_version=''${ nix eval --raw .#darwinConfigurations --apply 'cs: (builtins.head (builtins.attrValues cs)).pkgs.rustc.version'; }; then
+              run_cmd "rust toolchain $rustc_version" sed -i -E "s/^channel = .*/channel = \"$rustc_version\"/" "$rust_toolchain" || failed+=(rust-toolchain)
+            else
+              failed+=(rust-toolchain)
             fi
           fi
 
