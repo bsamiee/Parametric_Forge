@@ -26,16 +26,6 @@
         # --- [DESKTOP_SERVICES] ---------------------------------------------------------
 
         "com.apple.desktopservices".DSDontWriteNetworkStores = true;
-
-        # --- [WINDOW_MANAGER] -----------------------------------------------------------
-
-        "com.apple.WindowManager" = {
-          EnableStandardClickToShowDesktop = false;
-          EnableTilingByEdgeDrag = false;
-          EnableTopTilingByEdgeDrag = false;
-          EnableTilingOptionAccelerator = false;
-          EnableTiledWindowMargins = false;
-        };
       };
     };
 }

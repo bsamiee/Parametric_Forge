@@ -58,15 +58,12 @@
             NSStatusItemSpacing = 12;
             NSStatusItemSelectionPadding = 6;
             NSTableViewDefaultSizeMode = 1;
-            AppleWindowTabbingMode = "manual";
             NSNavPanelExpandedStateForSaveMode = true;
             NSDocumentSaveNewDocumentsToCloud = false;
             NSAutomaticWindowAnimationsEnabled = false;
             NSUseAnimatedFocusRing = false;
             "com.apple.springing.enabled" = true;
             "com.apple.springing.delay" = 0.25;
-            AppleSpacesSwitchOnActivate = false;
-            AppleActionOnDoubleClick = "Maximize";
             "com.apple.sound.beep.sound" = "/System/Library/Sounds/Tink.aiff";
             WebKitDebugDeveloperExtrasEnabled = true;
             WebKitDeveloperExtras = true;
@@ -230,7 +227,10 @@
           Dock = defaults."com.apple.dock";
           Finder = defaults."com.apple.finder";
           SystemUIServer = defaults."com.apple.screencapture";
-          ControlCenter = currentHostDefaults."com.apple.controlcenter";
+          ControlCenter = [
+            currentHostDefaults."com.apple.controlcenter"
+            defaults."com.apple.menuextra.clock"
+          ];
           sharingd = defaults."com.apple.sharingd";
         }
         |> lib.concatMapAttrsStringSep "\n" (
