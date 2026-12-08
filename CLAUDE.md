@@ -6,28 +6,30 @@ Agent conventions, tool contracts, and verification commands for `Parametric_For
 
 `modules/` and `packages/` are the only non-dot root directories. `inputs.import-tree ./modules` loads every `.nix` file under `modules/` as a flake-parts module and skips `_`-prefixed files:
 
-| [INDEX] | [DIRECTORY]              | [OWNERSHIP]                                                                                                |
-| :-----: | :----------------------- | :--------------------------------------------------------------------------------------------------------- |
-|  [01]   | `modules/flake/`         | Flake modules `users`, `network`, `hosts`, `services`, `packages`, `ci`, `apps`, `checks`, `formatter`     |
-|  [02]   | `modules/flake/nixpkgs/` | `nixpkgs.nix`, `update-pins.nix`, and files `_manifest.nix`, `_overlay.nix`, `pins.json`, `update-pins.py` |
-|  [03]   | `modules/hosts/`         | Host declarations `macbook.nix`, `sandbox.nix`, and tailnet peers `derby` and `lucky` (`external.nix`)     |
-|  [04]   | `modules/base/`          | `flake.modules.generic.base` cross-OS system modules (`environment`, `nix`, `security`, `users`)           |
-|  [05]   | `modules/darwin/`        | `flake.modules.darwin.base` (`homebrew`, `nix`, `security`, `spotlight` with `spotlight.js`, `system`)     |
-|  [06]   | `modules/darwin/Casks/`  | Tap `local/casks` cask files (`blender@daily`, `f3d-app`, `mrv2`, `voicebox`)                              |
-|  [07]   | `modules/nixos/`         | `flake.modules.nixos.{base,server}` and guest drivers `vm-{vz,parallels,qemu}` (`vm-guest.nix`)            |
-|  [08]   | `modules/home/`          | Home Manager groups `apps`, `cli`, `dev`, `macos`, `media`, `shell`, `terminal`, `theme`                   |
-|  [09]   | `modules/home/`          | Root files `environment.nix`, `lib.nix` (`_module.args` helpers), `maintenance.nix`, `redeploy.nix`        |
-|  [10]   | `packages/`              | Recipes `packagesFromDirectoryRecursive` adds to `pkgs.local`, with folders for patched or Rust packages   |
-|  [11]   | `.github/`               | `actions/setup-nix/`, `workflows/{build-cache,update-pins}.yml`, jq modules `{cache,format,pins}.jq`       |
+| [INDEX] | [DIRECTORY]               | [OWNERSHIP]                                                                                              |
+| :-----: | :------------------------ | :------------------------------------------------------------------------------------------------------- |
+|  [01]   | `modules/flake/`          | Flake modules `users`, `network`, `services`, `ci`, `apps`, `checks`, `formatter`                        |
+|  [02]   | `modules/flake/packages/` | Package set (`nixpkgs`, `packages`, `update-pins`, `_manifest`, `_overlay`, `pins.json`)                 |
+|  [03]   | `modules/hosts/`          | Host schema and builder (`hosts.nix`), one file per host (`macbook`, `sandbox`, `derby`, `lucky`)        |
+|  [04]   | `modules/base/`           | `flake.modules.generic.base` cross-OS system modules (`environment`, `nix`, `security`, `users`)         |
+|  [05]   | `modules/darwin/`         | `flake.modules.darwin.base` (`homebrew`, `nix`, `security`, `spotlight` with `spotlight.js`, `system`)   |
+|  [06]   | `modules/darwin/Casks/`   | Tap `local/casks` cask files (`blender@daily`, `f3d-app`, `mrv2`, `voicebox`)                            |
+|  [07]   | `modules/nixos/`          | `nixos.{base,server}` (`nix`, `security`, `server`, `system`, `tailscale`, `users`), `vm-guest.nix`      |
+|  [08]   | `modules/home/`           | Home Manager groups `apps`, `cli`, `dev`, `macos`, `media`, `shell`, `terminal`, `theme`                 |
+|  [09]   | `modules/home/`           | Root files `environment`, `home-manager` (settings, `_module.args`), `maintenance`, `redeploy`           |
+|  [10]   | `packages/`               | Recipes `packagesFromDirectoryRecursive` adds to `pkgs.local`, with folders for patched or Rust packages |
+|  [11]   | `.github/`                | `actions/setup-nix/`, `workflows/{build-cache,update-pins}.yml`, jq modules `{cache,format,pins}.jq`     |
 
 Structural rules:
-- Each file exports one module class and may declare the `options.local.*` schema of its own subject
-- Flake-level options, data, and outputs go in `modules/flake/`, and host declarations in `modules/hosts/`
+- Each file holds one subject, exports the classes that subject needs, and may declare its `options.local.*` schema
+- Flake-level options, data, and outputs go in `modules/flake/`, and the host schema, builder, and declarations in `modules/hosts/`
 - Classes `generic`, `darwin`, `nixos`, and `homeManager` go in `modules/base/`, `modules/darwin/`, `modules/nixos/`, and `modules/home/<group>/`
 - Home Manager groups sort files by program kind, and each file picks its class (`base`, `dev`, `terminal`, `media`, `darwin`)
 - Name files for the program or subject they configure, without class prefixes (`cli-`, `darwin-`) or mechanism words (`core`, `profile`, `utils`)
 - Subjects keep one file name across classes (`base/nix.nix`, `darwin/nix.nix`, `nixos/nix.nix`)
 - Home Manager tools with configuration get a file named for the tool, and package-only tools go in their folder's `packages.nix`
+- Aliases and functions typed at the prompt go in `shell/zsh/aliases.nix`, and file type and URL handlers in `macos/handlers.nix`
+- App identities (`id`, `path`) go in the `local.applications` catalog of `macos/applications.nix` or in the app's own module
 - Tools spanning files get a folder: `apps/blender/`, `shell/zsh/`, `terminal/wezterm/`, and `terminal/zellij/` sit at the 5-segment limit
 - `_` marks non-module `.nix` files a sibling imports (`_manifest.nix`, `_overlay.nix`)
 - Shell scripts, jq filters, and tool settings stay inline in their consumer, values shared across modules go in a typed option
@@ -48,7 +50,7 @@ Structural rules:
 - `modules/home/theme/colors.nix` (`local.theme`) owns palette tokens and shared projections (tmTheme, WezTerm scheme, `JQ_COLORS`)
 - `modules/home/terminal/chords.nix` owns key chords for Karabiner-Elements, WezTerm, and Zellij
 - User-domain macOS defaults go in Home Manager `targets.darwin.defaults`, root-domain rows in nix-darwin `system.defaults`
-- `modules/flake/nixpkgs/pins.json` is the only release and extension pin lockfile, written by `update-pins.py` with sorted keys and 4-space indent
+- `modules/flake/packages/pins.json` is the only release and extension pin lockfile, written by `update-pins.py` with sorted keys and 4-space indent
 - Root `ruff.toml` and `ty.toml` configure every reader of Python files (editors, `python-lint`, `ruff-format`)
 - Keep `|>` out of `flake.nix`
 - Use `makeBinaryWrapper` for static wrappers (`makeShellWrapper` for `--run` alone) and `writeShellApplication` for scripts with runtime inputs
@@ -56,7 +58,7 @@ Structural rules:
 
 ## [02]-[LOCAL_PACKAGES]
 
-`modules/flake/nixpkgs/_overlay.nix` builds `pkgs.local` with `lib.makeScope prev.newScope`:
+`modules/flake/packages/_overlay.nix` builds `pkgs.local` with `lib.makeScope prev.newScope`:
 - `mkBinaryRelease` builds each release row of `_manifest.nix` through the `cli` or `bundle` builder or a named recipe
 - `lib.filesystem.packagesFromDirectoryRecursive` imports `packages/` through `self.newScope { inherit mkPackageOverride; }`
 - `mkPackageOverride` disables `doCheck` and `doInstallCheck`, strips `updateScript`, and sets `passthru.nixUpdate = [ ]` on a new `src`

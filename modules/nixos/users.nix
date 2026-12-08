@@ -18,9 +18,5 @@
         };
         root.openssh.authorizedKeys.keys = [ user.sshPublicKey ];
       };
-
-      # --- [SUDO] -----------------------------------------------------------------------
-
-      security.sudo.wheelNeedsPassword = false;
     };
 }

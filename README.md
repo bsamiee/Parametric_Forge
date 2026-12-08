@@ -16,13 +16,13 @@ Parametric_Forge/
 │   └── pins.jq                    # Pin move tables and filtered dix derivation deltas
 ├── .vscode/                       # Workspace settings (nixd reading this flake over git+file://) and extension recommendations
 ├── modules/
-│   ├── flake/                     # Schemas, shared data, helpers, outputs, CI plan, apps with bench.py
-│   │   └── nixpkgs/               # Package set, overlay, release manifest, pins.json, and update-pins
-│   ├── hosts/                     # macbook.nix, sandbox.nix, and external tailnet peers (external.nix)
+│   ├── flake/                     # Users, network, services, CI plan, checks, formatter, apps with bench.py
+│   │   └── packages/              # Package set, overlay, package outputs, release manifest, pins.json, and update-pins
+│   ├── hosts/                     # Host schema and builder (hosts.nix), macbook, sandbox, and tailnet peers derby and lucky
 │   ├── base/                      # generic.base cross-OS system modules (environment, nix, security, users)
 │   ├── darwin/                    # nix-darwin modules (homebrew, nix, security, spotlight with spotlight.js, system) and Casks/
-│   ├── nixos/                     # NixOS modules (networking, nix, server, system, users, vm-guest)
-│   └── home/                      # Home Manager groups (apps, cli, dev, macos, media, shell, terminal, theme), environment, lib, maintenance
+│   ├── nixos/                     # NixOS modules (nix, security, server, system, tailscale, users, vm-guest)
+│   └── home/                      # Home Manager groups (apps, cli, dev, macos, media, shell, terminal, theme), environment, home-manager, maintenance, redeploy
 ├── packages/                      # Source-built and patched derivations, with the Rust zellij-statusbar crate
 ├── CLAUDE.md                      # Agent conventions, contracts, and verification commands (AGENTS.md symlink)
 ├── flake.nix                      # flake-parts bootstrap importing modules/ through import-tree
@@ -31,7 +31,7 @@ Parametric_Forge/
 └── ty.toml                        # ty environment for every Python file
 ```
 
-`modules/flake/hosts.nix` builds each `local.hosts.<name>` entry from its kind and profile:
+`modules/hosts/hosts.nix` builds each `local.hosts.<name>` entry from its kind and profile:
 
 | [INDEX] | [HOST]           | [KIND]           | [PROFILE]     | [OUTPUT]                                                            |
 | :-----: | :--------------- | :--------------- | :------------ | :------------------------------------------------------------------ |
@@ -108,8 +108,8 @@ Scheduled maintenance:
 
 ## [03]-[PACKAGES_AND_OVERLAYS]
 
-Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `modules/flake/nixpkgs/_overlay.nix`) under upstream names, keeping nixpkgs closures substitutable from `cache.nixos.org`:
-- `mkBinaryRelease` builds each release row of `modules/flake/nixpkgs/_manifest.nix` through the `cli` or `bundle` builder or a named recipe
+Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `modules/flake/packages/_overlay.nix`) under upstream names, keeping nixpkgs closures substitutable from `cache.nixos.org`:
+- `mkBinaryRelease` builds each release row of `modules/flake/packages/_manifest.nix` through the `cli` or `bundle` builder or a named recipe
 - Named recipes replace the builder install for installers and runtimes (`awscli2`, `chrome-devtools-mcp`, `powershell`, `utiluti`, `verapdf`)
 - Native release assets get `autoPatchelfHook` on Linux, and `bundle` rows wrap their binaries with `makeBinaryWrapper`
 - `packages/` recipes load through `lib.filesystem.packagesFromDirectoryRecursive` with `mkPackageOverride` injected
@@ -118,7 +118,7 @@ Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `mod
 - Recipes update, patch, or trim upstream packages (`atuin`, `ffmpeg-full`, `lldb`, `zellij-unwrapped`, media and font libraries)
 - `sqlite-extended` wraps `sqlite3` with `makeBinaryWrapper` and an init file loading SQLean, sqlite-vec, and SpatiaLite
 - `packages/zellij-statusbar/` is a standalone Rust 2024 crate for `wasm32-wasip1`, tested with `clippy` and `wasmtime` in `checks.zellij-statusbar`
-- `modules/flake/nixpkgs/pins.json` holds release and extension pins, and `nix run .#update-pins -- --pins` rewrites it through `update-pins.py`
+- `modules/flake/packages/pins.json` holds release and extension pins, and `nix run .#update-pins -- --pins` rewrites it through `update-pins.py`
 - `config.local.manifest` exposes `pins`, update `sources`, release `packages`, and `extensions.{uv-tools,npm-tools,dotnet-tools}`
 - `modules/home/dev/python.nix` installs `uv-tools` and links their commands into `~/.local/bin`
 - `modules/home/dev/node.nix` installs `npm-tools` with `pnpm` and wraps their commands in one `makeBinaryWrapper` derivation
@@ -143,7 +143,7 @@ Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `mod
 |  [11]   | `redeploy repl [nh args]`           | Opens `nh darwin repl` or `nh os repl` against host configuration                         |
 |  [12]   | `redeploy boot\|test\|dry-activate` | NixOS: registers next boot generation, activates without one, or previews activation      |
 
-Warm switches skip unchanged steps. `mkStampGate` (`modules/darwin/system.nix`) gates nix-darwin steps `checks`, `users`, `applications`, `power`, and `homebrew`, and `withStamp` (`modules/home/lib.nix`) gates Home Manager steps `setAdobeDeveloperPrefs`, `setParallelsServer`, `setDefaultApplications`, and `configureDopplerScopes` on a hash of their body.
+Warm switches skip unchanged steps. `mkStampGate` (`modules/darwin/system.nix`) gates nix-darwin steps `checks`, `users`, `applications`, `power`, and `homebrew`, and `withStamp` (`modules/home/home-manager.nix`) gates Home Manager steps `setAdobeDeveloperPrefs`, `setParallelsServer`, `setDefaultApplications`, and `configureDopplerScopes` on a hash of their body.
 
 Homebrew, app bundles, and Spotlight reconciliation:
 - `modules/darwin/homebrew.nix` links tap `local/casks` to `/etc/homebrew/tap` and adds every file in `modules/darwin/Casks/` as a cask

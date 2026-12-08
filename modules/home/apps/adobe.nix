@@ -137,88 +137,20 @@
         indesign = {
           id = "com.adobe.InDesign";
           path = "/Applications/Adobe InDesign ${datedLine}/Adobe InDesign ${datedLine}.app";
-          extensions = [
-            "indd"
-            "indt"
-            "indb"
-            "idml"
-            "idms"
-            "indl"
-            "icml"
-            "icma"
-            "idap"
-          ];
         };
         illustrator = {
           id = "com.adobe.illustrator${betaSuffix}";
           path = "/Applications/Adobe Illustrator ${line}/Adobe Illustrator.app";
-          extensions = [
-            "ai"
-            "ait"
-            "aia"
-            "svg"
-            "svgz"
-            "eps"
-            "ase"
-          ];
         };
         photoshop = {
           id = "com.adobe.Photoshop";
           path = "/Applications/Adobe Photoshop ${line}/Adobe Photoshop ${line}.app";
-          extensions = [
-            "psd"
-            "psb"
-            "psdt"
-            "psdc"
-            "tif"
-            "tiff"
-            "exr"
-            "hdr"
-            "3fr"
-            "arw"
-            "cr2"
-            "cr3"
-            "crw"
-            "dcr"
-            "dng"
-            "erf"
-            "fff"
-            "gpr"
-            "iiq"
-            "kdc"
-            "mef"
-            "mfw"
-            "mos"
-            "mrw"
-            "nef"
-            "nefx"
-            "nrw"
-            "orf"
-            "ori"
-            "pef"
-            "raf"
-            "rw2"
-            "rwl"
-            "srf"
-            "srw"
-            "x3f"
-          ];
         };
         acrobat = {
           id = acrobatId;
           path = "/Applications/Adobe Acrobat DC/Adobe Acrobat.app";
-          extensions = [
-            "pdf"
-            "fdf"
-            "xfdf"
-            "pdx"
-            "sequ"
-          ];
         };
-        distiller = {
-          id = "com.adobe.distiller";
-          extensions = [ "joboptions" ];
-        };
+        distiller.id = "com.adobe.distiller";
         pluginInstaller = {
           id = "Adobe.UnifiedPluginInstallerAgent";
           path = "/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app";

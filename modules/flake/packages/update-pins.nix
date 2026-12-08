@@ -129,7 +129,7 @@ in
 
           if ((run_pins)); then
             printf '==> update-pins (update-pins.py)\n'
-            pin_args=(--spec ${builtins.toFile "pins-spec.json" (builtins.toJSON manifest.sources)} --pins modules/flake/nixpkgs/pins.json)
+            pin_args=(--spec ${builtins.toFile "pins-spec.json" (builtins.toJSON manifest.sources)} --pins modules/flake/packages/pins.json)
             [[ -z $filter ]] || pin_args+=(--filter "$filter")
             ((dry_run)) && pin_args+=(--dry-run)
             if ! python3 ${./update-pins.py} "''${pin_args[@]}"; then

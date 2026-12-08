@@ -64,6 +64,10 @@
 
         nix-your-shell.enable = true;
 
+        zsh.initContent = lib.mkOrder zshOrder.nixYourShell ''
+          source ${nixYourShellInit}/init.zsh
+        '';
+
         # --- [NIX_SEARCH_TV]
 
         nix-search-tv = {
@@ -78,31 +82,6 @@
             ];
             enable_waiting_message = false;
           };
-        };
-
-        # --- [ALIASES]
-
-        zsh = {
-          initContent = lib.mkOrder zshOrder.nixYourShell ''
-            source ${nixYourShellInit}/init.zsh
-          '';
-
-          shellAliases = {
-            ns = "nh search";
-            nso = "nh search options";
-            nsd = "nh search options --scope=nix-darwin";
-            nsh = "nh search options --scope=home-manager";
-            nsn = "nh search options --scope=nixpkgs";
-            nsi = "nh search issues";
-            nspr = "nh search prs";
-            nrepl = "redeploy repl";
-            ndiff = "dix last";
-            nparse = "nix-instantiate --parse";
-          };
-
-          siteFunctions.nw = ''
-            nix-locate --at-root -w "/bin/''${1:?usage: nw <command>}" "''${@:2}"
-          '';
         };
       };
 

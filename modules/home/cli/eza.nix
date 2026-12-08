@@ -133,10 +133,6 @@
             "broken_path_overlay"
           ];
         };
-
-        # --- [ALIASES] ------------------------------------------------------------------
-
-        zsh.shellAliases.ls = "eza -la --header --no-user --time-style=relative";
       };
     };
 }

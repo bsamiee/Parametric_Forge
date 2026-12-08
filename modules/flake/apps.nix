@@ -47,7 +47,7 @@ in
                   };
               };
             })
-            (import (builtins.getEnv "HAMMER_ROOT" + "/modules/flake/nixpkgs/_overlay.nix"))
+            (import (builtins.getEnv "HAMMER_ROOT" + "/modules/flake/packages/_overlay.nix"))
           ];
         }
       '';

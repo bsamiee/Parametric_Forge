@@ -6,7 +6,7 @@ let
   localPackageNames = lib.attrNames (
     lib.filesystem.packagesFromDirectoryRecursive {
       callPackage = lib.const;
-      directory = ../../packages;
+      directory = ../../../packages;
     }
   );
   localPkgDeps =

@@ -95,7 +95,7 @@ jobs:
                   nix run --inputs-from . nixpkgs#dix -- diff --output=json "$(<"$RUNNER_TEMP/darwin.drv")" "$darwin_drv" \
                     | jq -L .github -r --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --arg commit "$commit" \
                       --slurpfile lock <(git show HEAD:flake.lock :flake.lock) \
-                      --slurpfile releases <(git show HEAD:modules/flake/nixpkgs/pins.json :modules/flake/nixpkgs/pins.json) \
+                      --slurpfile releases <(git show HEAD:modules/flake/packages/pins.json :modules/flake/packages/pins.json) \
                       --slurpfile packages "$RUNNER_TEMP/versions.json" \
                       --rawfile casks <(git grep -F 'version "' HEAD "$tree" -- modules/darwin/Casks) \
                       --rawfile actions <(git grep -F 'uses: ' HEAD "$tree" -- .github/workflows .github/actions) \

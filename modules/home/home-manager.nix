@@ -7,9 +7,17 @@
       ...
     }:
     {
+
+      # --- [HOME_MANAGER] ---------------------------------------------------------------
+
+      manual.manpages.enable = false;
+      news.display = "silent";
+
+      # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
+
       _module.args = {
 
-        # --- [PACKAGE_SELECTION] --------------------------------------------------------
+        # --- [PACKAGE_SELECTION]
 
         pkgFor =
           name:
@@ -18,7 +26,7 @@
           else
             pkgs.${name};
 
-        # --- [WRAPPERS] -----------------------------------------------------------------
+        # --- [WRAPPERS]
 
         wrapPackage =
           {
@@ -34,7 +42,7 @@
             postBuild = ''wrapProgram "$out/bin/${bin}" ${lib.escapeShellArgs args}'';
           };
 
-        # --- [STAMPS] -------------------------------------------------------------------
+        # --- [STAMPS]
 
         withStamp =
           {

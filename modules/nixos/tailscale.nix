@@ -1,17 +1,7 @@
 {
   flake.modules.nixos.base =
     { config, lib, ... }:
-    let
-      cfg = config.services.tailscale;
-    in
     {
-
-      # --- [FIREWALL] -------------------------------------------------------------------
-
-      networking = {
-        nftables.enable = true;
-        firewall.trustedInterfaces = lib.optional cfg.enable cfg.interfaceName;
-      };
 
       # --- [TAILSCALE] ------------------------------------------------------------------
 

@@ -8,6 +8,7 @@
     }:
     let
       apps = config.local.applications;
+      copyRoot = "${config.home.homeDirectory}/${config.targets.darwin.copyApps.directory}";
 
       # --- [BUNDLED_CLI] ----------------------------------------------------------------
 
@@ -83,10 +84,17 @@
           id = "company.thebrowser.Browser";
           path = "/Applications/Arc.app";
         };
+        betterzip.id = "com.macitbetter.betterzip";
+        calibre.id = "net.kovidgoyal.calibre";
         chatgpt = {
           id = "com.openai.codex";
           path = "/Applications/ChatGPT.app";
         };
+        chrome = {
+          id = "com.google.Chrome";
+          path = "/Applications/Google Chrome.app";
+        };
+        colorsync.id = "com.apple.ColorSyncUtility";
         drafts = {
           id = "com.agiletortoise.Drafts-OSX";
           path = "/Applications/Drafts.app";
@@ -95,22 +103,38 @@
           id = "com.epicgames.EpicGamesLauncher";
           path = "/Applications/Epic Games Launcher.app";
         };
+        finder.id = "com.apple.finder";
         messages = {
           id = "com.apple.MobileSMS";
           path = "/System/Applications/Messages.app";
+        };
+        mpv = {
+          id = "io.mpv";
+          path = "${copyRoot}/mpv.app";
         };
         onePassword = {
           id = "com.1password.1password";
           path = "/Applications/1Password.app";
         };
+        preview.id = "com.apple.Preview";
         rasad = {
           id = "app.rasm.rasad";
           path = "/Applications/Rasad.app";
+        };
+        rhino.id = "com.mcneel.rhinoceros.9";
+        superhuman = {
+          id = "com.superhuman.electron";
+          path = "/Applications/Superhuman.app";
         };
         suspiciousPackage.id = "com.mothersruin.SuspiciousPackageApp";
         tailscale = {
           id = "io.tailscale.ipn.macsys";
           path = "/Applications/Tailscale.app";
+        };
+        typeface.id = "com.criminalbird.typeface.beta";
+        wezterm = {
+          id = "com.github.wez.wezterm";
+          path = "/Applications/WezTerm.app";
         };
       };
     };

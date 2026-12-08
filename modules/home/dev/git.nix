@@ -45,37 +45,6 @@
         };
       };
 
-      # --- [FORGIT] ---------------------------------------------------------------------
-
-      forgit = {
-        gaf = "add";
-        gdf = "diff";
-        glo = "log";
-        grl = "reflog";
-        gso = "show";
-        grh = "reset_head";
-        grsf = "restore";
-        gcf = "checkout_file";
-        gcff = "checkout_file_from_commit";
-        gcb = "checkout_branch";
-        gsw = "switch_branch";
-        gcof = "checkout_commit";
-        gct = "checkout_tag";
-        gbdf = "branch_delete";
-        grc = "revert_commit";
-        gclean = "clean";
-        gss = "stash_show";
-        gsp = "stash_push";
-        gcpf = "cherry_pick_from_branch";
-        grbf = "rebase";
-        gfu = "fixup";
-        gsq = "squash";
-        grw = "reword";
-        gbl = "blame";
-        gi = "ignore";
-        gat = "attributes";
-        gwd = "worktree_delete";
-      };
       forgitFzfOpts =
         lib.mapAttrs'
           (name: label: lib.nameValuePair "FORGIT_${name}_FZF_OPTS" "--border-label='[${label}]'")
@@ -255,32 +224,6 @@
             hyperlinks = true;
             hyperlinks-file-link-format =
               if isDarwin then "vscode://file/{path}:{line}" else "file://{host}{path}";
-          };
-        };
-
-        # --- [ALIASES] ------------------------------------------------------------------
-
-        zsh = {
-          shellAliases = {
-            g = "git";
-            gcm = "git commit -m";
-          }
-          // lib.mapAttrs (_: cmd: "git forgit ${cmd}") forgit;
-
-          siteFunctions = {
-            gwt = ''
-              (( $# )) && { git forgit worktree "$@"; return }
-              local tree
-              tree=$(git forgit worktree) || return
-              [[ -d $tree ]] || return 0
-              builtin cd -- "$tree"
-            '';
-            gwa = ''
-              local tree
-              tree=$(git forgit worktree_add "$@") || return
-              [[ -d $tree ]] || return 0
-              builtin cd -- "$tree"
-            '';
           };
         };
       };
