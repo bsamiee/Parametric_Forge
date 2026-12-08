@@ -1,6 +1,6 @@
 {
   flake.modules.nixos.base =
-    { config, ... }:
+    { config, lib, ... }:
     {
 
       # --- [DAEMON] ---------------------------------------------------------------------
@@ -28,7 +28,12 @@
       };
       programs.nh.clean = {
         enable = true;
-        dates = "03:15";
+        dates =
+          let
+            at = config.local.nix.maintenanceTime;
+            pad2 = lib.fixedWidthNumber 2;
+          in
+          "${pad2 at.hour}:${pad2 at.minute}";
       };
       systemd.services.angrr = {
         wantedBy = [ "nh-clean.service" ];

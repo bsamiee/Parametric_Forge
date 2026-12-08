@@ -10,6 +10,10 @@
     let
       inherit (config.local) host;
 
+      # --- [PATHS] ----------------------------------------------------------------------
+
+      mountBin = "/usr/local/libexec/nix-store-mount";
+
       # --- [NIX_STORE_MOUNT] ------------------------------------------------------------
 
       hasNixStore = host.nixStoreUuid != null;
@@ -46,7 +50,6 @@
           config.programs.nh.package
           config.nix.package
           pkgs.angrr
-          pkgs.git
         ];
         text = ''
           dry=0
@@ -78,12 +81,7 @@
           (( dry )) && nh_args+=(--dry)
           nh clean all "''${nh_args[@]}" || status=$?
 
-          if (( ! dry )); then
-            root_cache=/var/root/.cache/nix
-            [[ ! -d $root_cache/eval-cache-v6 ]] || /usr/bin/find "$root_cache/eval-cache-v6" -name '*.sqlite*' -mtime +14 -delete || status=$?
-            [[ ! -d $root_cache/fetcher-locks ]] || /usr/bin/find "$root_cache/fetcher-locks" -type f -mtime +14 -delete || status=$?
-            [[ ! -d $root_cache/tarball-cache-v2 ]] || git -C "$root_cache/tarball-cache-v2" maintenance run --task=incremental-repack --quiet || status=$?
-          fi
+          (( dry )) || ${lib.getExe config.local.nix.cachePrunePackage} /var/root/.cache/nix || status=$?
 
           TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T [nix-maintenance] done (status=%d)\n' -1 "$status"
           exit "$status"
@@ -127,8 +125,8 @@
           WorkingDirectory = "/var/root";
           StartCalendarInterval = [
             {
-              Hour = 3;
-              Minute = 15;
+              Hour = config.local.nix.maintenanceTime.hour;
+              Minute = config.local.nix.maintenanceTime.minute;
             }
           ];
         };
@@ -139,17 +137,21 @@
       config.system = lib.mkIf hasNixStore {
         build = { inherit nixStoreMount; };
         activationScripts.preActivation.text = ''
-          /usr/bin/cmp -s ${nixStoreMount} /usr/local/libexec/nix-store-mount 2>/dev/null \
-            || { /usr/bin/install -d -m 0755 -o root -g wheel /usr/local/libexec && /usr/bin/install -m 0755 -o root -g wheel ${nixStoreMount} /usr/local/libexec/nix-store-mount; }
+          /usr/bin/cmp -s ${nixStoreMount} ${mountBin} 2>/dev/null \
+            || { /usr/bin/install -d -m 0755 -o root -g wheel ${dirOf mountBin} && /usr/bin/install -m 0755 -o root -g wheel ${nixStoreMount} ${mountBin}; }
         '';
       };
       config.launchd.daemons.darwin-store = lib.mkIf hasNixStore {
-        serviceConfig = {
-          KeepAlive.SuccessfulExit = false;
-          ProgramArguments = [ "/usr/local/libexec/nix-store-mount" ];
-          StandardOutPath = "/var/log/nix-store-mount.log";
-          StandardErrorPath = "/var/log/nix-store-mount.log";
-        };
+        serviceConfig =
+          let
+            log = "/var/log/nix-store-mount.log";
+          in
+          {
+            KeepAlive.SuccessfulExit = false;
+            ProgramArguments = [ mountBin ];
+            StandardOutPath = log;
+            StandardErrorPath = log;
+          };
       };
     };
 }

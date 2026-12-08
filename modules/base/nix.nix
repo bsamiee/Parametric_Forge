@@ -20,12 +20,56 @@ in
         netrc = "${opState}/nix-netrc";
         tokens = "${opState}/nix-tokens.conf";
       };
+
+      # --- [NIX_CACHE_PRUNE] ------------------------------------------------------------
+
+      # Globs over the versioned directory names, so a Nix cache-format bump ages out the old copy too
+      cachePrune = pkgs.writeShellApplication {
+        name = "nix-cache-prune";
+        runtimeInputs = [
+          pkgs.findutils
+          pkgs.git
+        ];
+        text = ''
+          (($#)) || {
+            printf 'usage: nix-cache-prune CACHE_ROOT...\n' >&2
+            exit 2
+          }
+          shopt -s nullglob
+          status=0
+          for root; do
+            for dir in "$root"/eval-cache-v* "$root"/fetcher-locks; do
+              [[ -d $dir ]] || continue
+              find "$dir" -mindepth 1 \( -type f -mtime +14 -o -type d -empty \) -delete || status=$?
+            done
+            for repo in "$root"/tarball-cache-v*; do
+              packs=("$repo"/objects/pack/*.pack)
+              ((''${#packs[@]})) || continue
+              git -C "$repo" maintenance run --task=incremental-repack --quiet || status=$?
+            done
+          done
+          exit "$status"
+        '';
+      };
     in
     {
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.nix = {
+        cachePrunePackage = lib.mkOption {
+          type = lib.types.package;
+          readOnly = true;
+          default = cachePrune;
+        };
+        maintenanceTime = lib.mkOption {
+          readOnly = true;
+          type = lib.types.attrsOf lib.types.ints.u8;
+          default = {
+            hour = 3;
+            minute = 15;
+          };
+        };
         angrrPolicy = lib.mkOption {
           readOnly = true;
           inherit (pkgs.formats.toml { }) type;
