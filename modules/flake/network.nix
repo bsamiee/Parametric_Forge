@@ -1,6 +1,7 @@
-{ lib, ... }:
+{ config, lib, ... }:
 let
   inherit (lib) mkOption types;
+  inherit (config.local) network;
 
   # --- [CACHE_SCHEMA] -------------------------------------------------------------------
 
@@ -23,6 +24,27 @@ let
       };
     }
   );
+
+  # --- [SERVICE_SCHEMA] -----------------------------------------------------------------
+
+  # Public endpoint of a fleet service, which Traefik routes on the host serving it
+  serviceType = types.submodule (
+    { name, config, ... }:
+    {
+      options = {
+        host = mkOption {
+          type = types.str;
+          readOnly = true;
+          default = "${name}.${network.domain}";
+        };
+        url = mkOption {
+          type = types.str;
+          readOnly = true;
+          default = "https://${config.host}";
+        };
+      };
+    }
+  );
 in
 {
 
@@ -33,6 +55,11 @@ in
     type = types.submodule {
       options = {
         reverseDns = mkOption { type = types.str; };
+        domain = mkOption { type = types.str; };
+        services = mkOption { type = types.attrsOf serviceType; };
+        # GitHub account that owns every local.users repository
+        github.owner = mkOption { type = types.str; };
+        cloudflare.accountId = mkOption { type = types.str; };
         tailnet = {
           magicDnsSuffix = mkOption { type = types.str; };
           cidrs = mkOption { type = types.listOf types.str; };
@@ -49,14 +76,28 @@ in
 
   config.local.network =
     let
-      domain = "parametric-arsenal.cloud";
-      privateCache = "nix-cache.${domain}";
+      inherit (network) services;
     in
     {
 
       # --- [REVERSE_DNS]
 
       reverseDns = "dev.bsamiee";
+
+      # --- [DOMAIN]
+
+      domain = "parametric-arsenal.cloud";
+      services = lib.genAttrs [
+        "atuin"
+        "nix-cache"
+        "nx-cache"
+        "storage"
+      ] (_: { });
+
+      # --- [ACCOUNTS]
+
+      github.owner = "bsamiee";
+      cloudflare.accountId = "e04239eae80b99670a656ccd11e546c8";
 
       # --- [TAILNET]
 
@@ -78,8 +119,8 @@ in
           priority = 45;
         };
         private = {
-          host = privateCache;
-          publicKey = "${privateCache}-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
+          inherit (services.nix-cache) host;
+          publicKey = "${services.nix-cache.host}-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
           login = "niks3";
           priority = 50;
         };
@@ -87,6 +128,6 @@ in
 
       # --- [ATUIN]
 
-      atuin.url = "https://atuin.${domain}";
+      atuin.url = services.atuin.url;
     };
 }

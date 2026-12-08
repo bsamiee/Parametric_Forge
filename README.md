@@ -4,7 +4,7 @@ Declarative `nix-darwin`, NixOS, and Home Manager flake for `aarch64-darwin`, `a
 
 ## [01]-[LAYOUT]
 
-`modules/` and `packages/` are the only non-dot root directories. `inputs.import-tree ./modules` loads every `.nix` file under `modules/` and skips `_`-prefixed files, and `testRepoStructure` rejects `default.nix` files, single-child directories, and paths over 5 segments:
+`modules/` and `packages/` are the only non-dot root directories. `inputs.import-tree ./modules` loads every `.nix` file under `modules/` and skips `_`-prefixed files, and paths stay within 5 segments with no `default.nix` file or single-child directory:
 
 ```text
 Parametric_Forge/
@@ -21,7 +21,7 @@ Parametric_Forge/
 │   ├── hosts/                     # Host schema and builder (hosts.nix), probes, macbook, sandbox, and tailnet peers derby and lucky
 │   ├── base/                      # generic.base cross-OS system modules (environment, nix, security, users)
 │   ├── darwin/                    # nix-darwin modules (adobe, environment, homebrew, nix, security, spotlight with spotlight.js, system) and Casks/
-│   ├── nixos/                     # NixOS modules (environment, nix, security, server, system, tailscale, users, vm-guest)
+│   ├── nixos/                     # NixOS modules (environment, nix, secrets, security, server, system, tailscale, users, vm-guest) and services
 │   └── home/                      # Home Manager groups (apps, cli, dev, macos, media, shell, terminal, theme), environment, home-manager, maintenance, redeploy
 ├── packages/                      # Source-built and patched derivations, with the Rust zellij-statusbar crate
 ├── CLAUDE.md                      # Agent conventions, contracts, and verification commands (AGENTS.md symlink)
@@ -33,17 +33,30 @@ Parametric_Forge/
 
 `modules/hosts/hosts.nix` builds each `local.hosts.<name>` entry from its kind and profile:
 
-| [INDEX] | [HOST]           | [KIND]           | [PROFILE]     | [OUTPUT]                                                            |
-| :-----: | :--------------- | :--------------- | :------------ | :------------------------------------------------------------------ |
-|  [01]   | `macbook`        | `darwin`         | `workstation` | `darwinConfigurations.macbook`                                      |
-|  [02]   | `sandbox`        | `nixos-vm`       | `sandbox`     | `nixosConfigurations.sandbox`, `packages.aarch64-darwin.vm-sandbox` |
-|  [03]   | `derby`, `lucky` | `external-linux` | None          | SSH host entries and rclone SFTP remotes                            |
+| [INDEX] | [HOST]           | [KIND]      | [PROFILE]     | [OUTPUT]                                                            |
+| :-----: | :--------------- | :---------- | :------------ | :------------------------------------------------------------------ |
+|  [01]   | `macbook`        | `darwin`    | `workstation` | `darwinConfigurations.macbook`                                      |
+|  [02]   | `sandbox`        | `nixos-vm`  | `sandbox`     | `nixosConfigurations.sandbox`, `packages.aarch64-darwin.vm-sandbox` |
+|  [03]   | `derby`, `lucky` | `nixos-vps` | `server`      | `nixosConfigurations.<host>`, `deploy.nodes.<host>`                 |
+
+VPS services, each a `flake.modules.nixos.<service>` module a host lists in `os`:
+
+| [INDEX] | [HOST]  | [SERVICE]       | [MODULE]        | [ENDPOINT]                                                                    |
+| :-----: | :------ | :-------------- | :-------------- | :---------------------------------------------------------------------------- |
+|  [01]   | Both    | Reverse proxy   | `traefik`       | Ports 80 and 443 (TCP and UDP), ACME TLS, one router per `local.routes` row   |
+|  [02]   | `lucky` | Shell history   | `atuin`         | `atuin.<domain>`, SQLite, closed registration, owner from `ATUIN_PASSWORD`    |
+|  [03]   | `lucky` | Nix cache       | `niks3`         | `nix-cache.<domain>`, R2 bucket `nix-cache`, PostgreSQL, GitHub OIDC, 30d GC  |
+|  [04]   | `derby` | Object storage  | `rustfs`        | `storage.<domain>`, tailnet port 7412, `local.storage` buckets and accounts   |
+|  [05]   | `derby` | Nx remote cache | `nx-cache`      | `nx-cache.<domain>`, bucket `nx-cache` with read-write and read-only tokens   |
+|  [06]   | `derby` | Actions runner  | `github-runner` | Ephemeral label `unreal` runner in group `docker`, engine images pulled ahead |
 
 Host composition:
 - Profile `workstation` adds Home Manager classes `dev` and `media`, `sandbox` adds `dev`, and `server` adds `nixos.server`
 - Darwin hosts add `homeManager.darwin`, and `nixos-vm` hosts add guest driver `vm-<driver>` (`vz` by default, `parallels`, `qemu`)
 - `nixos-vm` hosts forward guest SSH to host port `vm.sshPort` (`2222` by default), and `ssh <name>` reaches them on `127.0.0.1`
 - `nixos-vps` hosts get Tailscale SSH and a deploy-rs node under `deploy.nodes`
+- Services read 1Password items as files through input `opnix` with the `machineSecrets.opServiceAccount` token, and skip start without it
+- Input `niks3` supplies the cache server module, and `local.network.services` derives each `<service>.parametric-arsenal.cloud` endpoint
 - Check `eval` evaluates `local.probes` hosts `vps` with its deploy-rs profile, `parallels`, and `qemu`, covering kinds and drivers no host uses
 
 ## [02]-[NIX_AND_BINARY_CACHE]
@@ -99,13 +112,13 @@ Scheduled maintenance:
 - Darwin root daemon `dev.bsamiee.nix-maintenance` runs daily at 03:15: `angrr run`, then `nh clean all` with `programs.nh.clean.extraArgs`
 - `nix-maintenance` adds `--optimise` on Sundays, then runs `nix-cache-prune` over `/var/root/.cache/nix`
 - `nix-cache-prune` deletes eval-cache and fetcher-lock entries older than 14 days and runs `incremental-repack` over each `tarball-cache-v*`
-- `/etc/angrr/config.toml` holds `local.nix.angrrPolicy`, validated at build time: `result` roots expire after `3d`, `nix-devshell` roots after `14d`
+- `/etc/angrr/config.toml` holds `local.nix.angrrPolicy`, validated at build time: `result` roots expire after `3d`
 - NixOS runs `services.angrr` with the same policy before `programs.nh.clean` at 03:15
 - User service `dev.bsamiee.workstation-maintenance` (`modules/home/maintenance.nix`) runs tool modules' `local.maintenance.tasks` daily at 04:30:
     - Runs `nix-cache-prune` over the user Nix cache, `uv cache prune`, and `pnpm store prune`
     - Deletes 14-day-old `npm` and `pnpm` caches, `atuin` logs, and Zellij session caches
-    - Deletes Darwin `blender-debug` records of exited Blender processes, warms `nix-search-tv`, and runs `secrets-refresh`
-- Sundays or `--weekly` add `mise cache clear`, nightly `cargo` GC, NuGet HTTP cache clear, `tldr --update`, and `gh` and `swc-native` cache pruning
+    - Deletes Darwin `blender-debug` records of exited Blender processes and runs `secrets-refresh`
+- Sundays or `--weekly` add `mise cache clear`, nightly `cargo` GC, NuGet HTTP cache clear, and `gh` and `swc-native` cache pruning
 - Darwin weekly runs add `jdupes` over `mise` installs, idle `cycles` and `DerivedData` pruning, `brew cleanup`, `brew autoremove`, and log pruning
 - Tasks from `dev` modules (`npm`, `pnpm`, `swc-native`, `uv`, NuGet) run on hosts with the `dev` class alone
 
@@ -153,7 +166,7 @@ Warm switches skip unchanged steps. `mkStampGate` (`modules/darwin/system.nix`) 
 Homebrew, app bundles, and Spotlight reconciliation:
 - `modules/darwin/homebrew.nix` links tap `local/casks` to `/etc/homebrew/tap` and adds every file in `modules/darwin/Casks/` as a cask
 - Mac App Store apps install through `homebrew.masApps`, and activation keeps `cleanup = "uninstall"` behind a stamp on the bundle command
-- `/etc/homebrew/brew.env` sets `HOMEBREW_*` defaults, and agent `dev.bsamiee.brew-update` runs `brew update` hourly at low I/O priority
+- `/etc/homebrew/brew.env` sets `HOMEBREW_*` defaults, and `redeploy upgrade` runs `brew update` before its bundle, which activation runs without
 - Greedy casks (`wezterm@nightly`, `blender@daily`, `orcaslicer@nightly`, `karabiner-elements`) upgrade through `redeploy upgrade`
 - `modules/home/macos/applications.nix` declares the `local.applications` catalog, `copyAppsRoot`, and `bundled-cli`, which wraps each row's `bins`
 - `modules/home/macos/handlers.nix` sets default handlers through stamp-gated `default-applications` (`utiluti manage`)
@@ -179,10 +192,8 @@ System environment, typed `options.local.*`, secrets caching, SSH, and backgroun
 - `modules/darwin/security.nix` sets `GKAutoRearm = false` and writes the unified-log private-data profile
 - Background jobs use labels `dev.bsamiee.<name>` except `org.nixos.darwin-store`
 - `/etc/newsyslog.d/launchd.conf` rotates the `StandardOutPath` and `StandardErrorPath` of every job
-- `mkUserService` (`modules/flake/services.nix`) runs `workstation-maintenance` and `otel-desktop-viewer` on launchd or `systemd.user`
-- `otel-desktop-viewer` receives OTLP on its default ports and serves its browser and CLI endpoint on `:4319`
-- Darwin adds `menu-record` (`modules/home/macos/menu-record.nix`) and `gui-env` (`modules/home/environment.nix`)
-- `gui-env` replays `environment.variables`, `userEnv`, named Home Manager variables, and cached 1Password session variables into `launchd`
+- `mkUserService` (`modules/flake/services.nix`) runs `workstation-maintenance` on launchd or `systemd.user`
+- Darwin `gui-env` (`modules/home/environment.nix`) replays system and `$`-free Home Manager variables and cached 1Password variables into `launchd`
 - `atuin-daemon` runs through `programs.atuin.daemon`, with a launchd label and `--force` override on Darwin
 
 ## [06]-[SHELL_AND_TERMINAL]
@@ -193,8 +204,8 @@ Shell, native devshells, visual tokens, and terminal multiplexer:
 - Startup files and plugin scripts compile to `.zwc` wordcode at build time (`zshCompiled`, `zshInit`), in `zshOrder` phases
 - Interactive zsh loads `fzf-tab`, `carapace` (specs beside their commands), `starship`, `zoxide`, and `nix-your-shell`
 - `atuin` runs `pty-proxy` and syncs to `local.network.atuin.url`
-- `nix-devshell-env` (`modules/home/dev/devshell.nix`) loads `devShells.<system>.default` of another repository's `flake.nix` on `cd`
-- `nix-devshell-env` keeps GC-rooted profiles under `~/.cache/nix-devshell/`, and `claude-env-init` loads them in Claude Code `SessionStart`
+- `local.envs` rows (`modules/flake/envs/`) build `devShells.<system>.<name>`, which `nix develop .#<name>` enters on demand
+- One generated hook enters rows with `activate = true` on `cd` in zsh and in Claude Code `SessionStart` through `claude-env-init`
 - `mise` activates only below a directory holding a config `local.mise.configGlobs` matches, keeping leading `/nix/store` entries first
 - Nix tooling on `PATH`:
     - Search: `nix-index` with `comma` (`COMMA_PICKER` fails fast without a TTY) and `nix-search-tv`
@@ -217,7 +228,7 @@ Shell, native devshells, visual tokens, and terminal multiplexer:
 | [INDEX] | [TASK]          | [COMMAND]                              | [SCOPE]                                                                       |
 | :-----: | :-------------- | :------------------------------------- | :---------------------------------------------------------------------------- |
 |  [01]   | Format and lint | `nix fmt -- --ci`                      | Every formatter and linter, failing on changes                                |
-|  [02]   | Flake checks    | `nix flake check`                      | Same 11 checks per system, and VPS install tests on `x86_64-linux`          |
+|  [02]   | Flake checks    | `nix flake check`                      | Same 11 checks per system, and VPS install tests on `x86_64-linux`            |
 |  [03]   | Local casks     | `brew style modules/darwin/Casks/*.rb` | RuboCop style of tap `local/casks` (CI job `casks`)                           |
 |  [04]   | CI cache plan   | `nix eval --json .#lib.ciPlan`         | Pure-Nix LPT build chains for every system                                    |
 |  [05]   | Refactor oracle | `nix eval --json .#lib.drvPaths`       | JSON of host, probe, and local package `drvPath`s                             |
@@ -290,15 +301,14 @@ Verify `spctl --status` prints `assessments disabled`.
 | [INDEX] | [TARGET]                           | [GRANT]                                                                                       |
 | :-----: | :--------------------------------- | :-------------------------------------------------------------------------------------------- |
 |  [01]   | WezTerm                            | Full Disk Access, Accessibility, Input Monitoring, Screen Recording, DevTools, App Management |
-|  [02]   | `/run/current-system/sw/bin/zsh`   | Full Disk Access (`menu-record` runs `host.shell` and reads Biome MenuItem streams)           |
-|  [03]   | Remote Login                       | Sharing -> Remote Login -> Allow full disk access for remote users                            |
-|  [04]   | Tailscale                          | Sign in as tailnet owner, approve VPN configuration and system extension                      |
-|  [05]   | App Store                          | Sign in before switch installs `mas` apps                                                     |
-|  [06]   | Karabiner-Elements                 | Login Items daemons and agents, VirtualHIDDevice driver extension, Accessibility              |
-|  [07]   | 1Password, Raycast, CleanShot X    | Accessibility, Screen Recording for CleanShot X, AutoFill for 1Password                       |
-|  [08]   | Claude, Codex, VS Code             | Accessibility, Input Monitoring, Developer Tools, Screen Recording, Full Disk Access          |
-|  [09]   | Atelier, Rasad                     | Accessibility, Screen Recording, Automation for target apps                                   |
-|  [10]   | Chrome, Arc, Blender, Rhino, Adobe | Screen Recording on first capture, default browser confirm for Chrome                         |
-|  [11]   | Unified log private data           | Open `/etc/mobileconfig/unified-log-private-data.mobileconfig` and install profile            |
+|  [02]   | Remote Login                       | Sharing -> Remote Login -> Allow full disk access for remote users                            |
+|  [03]   | Tailscale                          | Sign in as tailnet owner, approve VPN configuration and system extension                      |
+|  [04]   | App Store                          | Sign in before switch installs `mas` apps                                                     |
+|  [05]   | Karabiner-Elements                 | Login Items daemons and agents, VirtualHIDDevice driver extension, Accessibility              |
+|  [06]   | 1Password, Raycast, CleanShot X    | Accessibility, Screen Recording for CleanShot X, AutoFill for 1Password                       |
+|  [07]   | Claude, Codex, VS Code             | Accessibility, Input Monitoring, Developer Tools, Screen Recording, Full Disk Access          |
+|  [08]   | Atelier, Rasad                     | Accessibility, Screen Recording, Automation for target apps                                   |
+|  [09]   | Chrome, Arc, Blender, Rhino, Adobe | Screen Recording on first capture, default browser confirm for Chrome                         |
+|  [10]   | Unified log private data           | Open `/etc/mobileconfig/unified-log-private-data.mobileconfig` and install profile            |
 
 Verify `systemextensionsctl list` shows Karabiner `[activated enabled]` and `sudo log config --status` shows `PRIVATE_DATA`. Day-2 switches run `redeploy switch`.

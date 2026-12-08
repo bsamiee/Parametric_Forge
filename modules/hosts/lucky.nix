@@ -1,3 +1,7 @@
+{ config, ... }:
+let
+  inherit (config.flake.modules) nixos;
+in
 {
 
   # --- [LUCKY] --------------------------------------------------------------------------
@@ -25,6 +29,9 @@
       id = 1196440;
     };
     os = [
+      nixos.traefik
+      nixos.atuin
+      nixos.niks3
       {
         system.stateVersion = "27.05";
         # Two vCPUs serve the cache, so builds go to derby whenever it has a free slot
