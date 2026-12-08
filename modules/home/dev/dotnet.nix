@@ -11,36 +11,24 @@ in
       ...
     }:
     let
-      inherit (osConfig.local.env) dotnetRoot dotnetSdk;
+      inherit (osConfig.local.env) dotnetSdk;
 
       # --- [DOTNET_TOOLS] ---------------------------------------------------------------
 
       mkDotnetTool =
         package: row:
-        let
-          command = builtins.head row.commands;
-          libexec = "$out/libexec/${command}";
-          nupkg = pkgs.fetchurl { inherit (row) url hash; };
-        in
-        pkgs.runCommandLocal
-          "${package |> builtins.replaceStrings [ "." ] [ "-" ] |> lib.toLower}-${row.version}"
+        (pkgs.buildDotnetGlobalTool {
+          pname = builtins.head row.commands;
+          inherit (row) version;
+          nugetName = package;
+          nugetHash = row.hash;
+          executables = row.commands;
+          dotnet-sdk = dotnetSdk;
+          dotnet-runtime = dotnetSdk;
+        }).overrideAttrs
           {
-            nativeBuildInputs = [
-              pkgs.makeBinaryWrapper
-              pkgs.unzip
-            ];
-          }
-          ''
-            mkdir -p "$out/bin" "$out/libexec"
-            unzip -q ${nupkg} "tools/${row.tfm}/any/*" -d "$TMPDIR/unpacked"
-            mv "$TMPDIR/unpacked/tools/${row.tfm}/any" "${libexec}"
-            ${lib.concatMapStrings (cmd: ''
-              makeBinaryWrapper ${lib.escapeShellArg "${dotnetRoot}/dotnet"} "$out/bin/${cmd}" \
-                --set-default DOTNET_ROOT ${lib.escapeShellArg dotnetRoot} \
-                --add-flag exec \
-                --add-flag "${libexec}/${row.entryPoint}"
-            '') row.commands}
-          '';
+            useDotnetFromEnv = false;
+          };
     in
     {
 
@@ -49,7 +37,7 @@ in
       local.maintenance.tasks.nuget = {
         weekly = true;
         text = ''
-          ${lib.escapeShellArg "${dotnetRoot}/dotnet"} nuget locals http-cache --clear >/dev/null || status=$?
+          ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null || status=$?
         '';
       };
 
@@ -58,5 +46,12 @@ in
       home.packages = lib.mapAttrsToList mkDotnetTool manifest.tools.dotnet ++ [
         dotnetSdk
       ];
+
+      # --- [DOTNET] ---------------------------------------------------------------------
+
+      home.sessionVariables = {
+        DOTNET_NOLOGO = "1";
+        DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";
+      };
     };
 }

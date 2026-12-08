@@ -8,6 +8,7 @@ in
       config,
       lib,
       osConfig,
+      pkgFor,
       pkgs,
       ...
     }:
@@ -22,15 +23,34 @@ in
       # --- [RUNTIME] --------------------------------------------------------------------
 
       node = pkgs.nodejs_latest;
+      pnpm = pkgFor "pnpm";
       jsonFormat = pkgs.formats.json { };
+      pnpmEnv = {
+        PNPM_CONFIG_NPMRC_AUTH_FILE = "${config.xdg.configHome}/pnpm/nix-auth.ini";
+        PNPM_CONFIG_UPDATE_NOTIFIER = "false";
+      }
+      // lib.optionalAttrs isDarwin {
+        PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_MODULES_DIR = "true";
+        PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_STORE_DIR = "true";
+      };
       install = {
-        env.PUPPETEER_SKIP_DOWNLOAD = "1";
+        pnpmMajor = lib.versions.major pnpm.version;
+        env = pnpmEnv // {
+          inherit (osConfig.local.env.userEnv)
+            XDG_CONFIG_HOME
+            XDG_DATA_HOME
+            XDG_CACHE_HOME
+            XDG_STATE_HOME
+            ;
+          PUPPETEER_SKIP_DOWNLOAD = "1";
+        };
         flags = [
           "--ignore-workspace"
           "--config.prefer-symlinked-executables=true"
           "--config.dangerously-allow-all-builds=true"
           "--config.store-dir=${storeDir}"
-          "--reporter=silent"
+          "--reporter=append-only"
+          "--no-progress"
         ];
       };
       generation = "${root}/node-${lib.versions.major node.version}-${
@@ -60,7 +80,6 @@ in
             "--configFile"
             "${jsonFormat.generate "mermaid.json" {
               htmlLabels = false;
-              flowchart.htmlLabels = false;
             }}"
           ];
         };
@@ -71,7 +90,9 @@ in
       tools = lib.mapAttrsToList (package: row: {
         inherit (row) commands;
         label = "${package}@${row.version}";
-        prefix = "${generation}/${builtins.replaceStrings [ "/" ] [ "+" ] package}@${row.version}";
+        prefix = "${generation}/${builtins.replaceStrings [ "/" ] [ "+" ] package}@${row.version}-${
+          builtins.substring 0 12 (builtins.hashString "sha256" (builtins.toJSON { inherit (row) url hash; }))
+        }";
         tarball = pkgs.fetchurl { inherit (row) url hash; };
         env = row.env or { } // launch.${package}.env or { };
         args = launch.${package}.args or [ ];
@@ -112,23 +133,24 @@ in
       npmToolInstall = pkgs.writeShellApplication {
         name = "npm-tool-install";
         runtimeInputs = [
+          pkgs.coreutils
           node
-          pkgs.pnpm
+          pnpm
         ];
         runtimeEnv = install.env;
         text = ''
           label=$1 prefix=$2 tarball=$3
           IFS=: read -ra commands <<<"$4"
-          installed() {
+          entrypointsPresent() {
             for cmd in "''${commands[@]}"; do [[ -x $prefix/node_modules/.bin/$cmd ]] || return 1; done
           }
-          installed && exit 0
+          [[ -f $prefix/.installed ]] && entrypointsPresent && exit 0
           if ! error=''${ { rm -rf "$prefix" && mkdir -p "$prefix" && pnpm add --dir "$prefix" ${lib.escapeShellArgs install.flags} "$tarball"; } 2>&1; }; then
-            cause=''${error##*$'\n'}
-            echo "npm-tools failed: $label | ''${cause#"''${cause%%[! ]*}"}" >&2
+            printf 'npm-tools failed: %s\n%s\n' "$label" "$error" >&2
             exit 1
           fi
-          installed || { echo "npm-tools failed: $label | entrypoint missing" >&2; exit 1; }
+          entrypointsPresent || { echo "npm-tools failed: $label | entrypoint missing" >&2; exit 1; }
+          touch "$prefix/.installed"
         '';
       };
       toolsTable =
@@ -140,6 +162,37 @@ in
           ${lib.concatStringsSep ":" tool.commands}
         '')
         |> pkgs.writeText "npm-tools.table";
+
+      # --- [M365_CONFIGURE] -------------------------------------------------------------
+
+      m365Configure = pkgs.writeShellApplication {
+        name = "m365-configure";
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.jq
+        ];
+        text =
+          let
+            settings = jsonFormat.generate "cli-m365-config.json" {
+              disableTelemetry = true;
+              printErrorsAsPlainText = false;
+              prompt = false;
+              showHelpOnFailure = false;
+            };
+          in
+          ''
+            target=${lib.escapeShellArg "${config.xdg.configHome}/configstore/cli-m365-config.json"}
+            mkdir -p -m 700 -- "$(dirname -- "$target")"
+            tmp=$(mktemp "$target.XXXXXX")
+            trap 'rm -f -- "$tmp"' EXIT
+            if [[ -f $target ]]; then
+              jq -es 'if all(.[]; type == "object") then add else error("Expected JSON objects") end' "$target" ${settings} >"$tmp"
+            else
+              cat ${settings} >"$tmp"
+            fi
+            mv -fT -- "$tmp" "$target"
+          '';
+      };
     in
     {
 
@@ -151,7 +204,7 @@ in
         '';
         pnpm.text = ''
           prune 14 ${lib.escapeShellArg "${config.xdg.cacheHome}/pnpm"}
-          [[ ! -d ${lib.escapeShellArg storeDir} ]] || ${lib.getExe pkgs.pnpm} store prune --config.store-dir=${lib.escapeShellArg storeDir} --reporter=silent || status=$?
+          [[ ! -d ${lib.escapeShellArg storeDir} ]] || ${lib.getExe pnpm} store prune --config.store-dir=${lib.escapeShellArg storeDir} --reporter=silent || status=$?
         '';
         swc-native = {
           weekly = true;
@@ -165,26 +218,22 @@ in
 
       home.packages = [
         node
-        pkgs.pnpm
+        pnpm
         pkgs.local.chrome-devtools-mcp
         npmToolBins
       ];
 
       # --- [NODE] -----------------------------------------------------------------------
 
-      home.sessionVariables.NODE_REPL_HISTORY = "${config.xdg.stateHome}/node_repl_history";
+      home.sessionVariables = pnpmEnv // {
+        NODE_REPL_HISTORY = "${config.xdg.stateHome}/node_repl_history";
+        PNPM_CONFIG_GLOBAL_BIN_DIR = config.xdg.binHome;
+      };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       xdg.configFile = {
-        "pnpm/auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}\n";
-
-        "configstore/cli-m365-config.json".source = jsonFormat.generate "cli-m365-config.json" {
-          disableTelemetry = true;
-          printErrorsAsPlainText = false;
-          prompt = false;
-          showHelpOnFailure = false;
-        };
+        "pnpm/nix-auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN?}\n";
 
         "cd4a/config.json".source = jsonFormat.generate "cd4a-config.json" {
           usageStatistics = false;
@@ -207,6 +256,12 @@ in
             [[ -n ''${keep[$dir]-} ]] || run rm -rf "$dir" || echo "npm-tools failed: $dir | remove" >&2
           done
         )
+      '';
+
+      # --- [M365_CONFIG] ----------------------------------------------------------------
+
+      home.activation.m365Config = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+        run ${lib.getExe m365Configure}
       '';
     };
 }

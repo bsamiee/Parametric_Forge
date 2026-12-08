@@ -4,12 +4,22 @@
 python-version = "3.15"
 python-platform = "all"
 
+# --- [ANALYSIS] -------------------------------------------------------------------------
+
+[analysis]
+return-type-inference = "always"
+strict-equality-semantics = true
+strict-generic-narrowing = true
+
 # --- [RULES] ----------------------------------------------------------------------------
 
 [rules]
 all = "error"
 
-# --- [TERMINAL] -------------------------------------------------------------------------
+# --- [OVERRIDES] ------------------------------------------------------------------------
 
-[terminal]
-error-on-warning = true
+[[overrides]]
+include = ["modules/home/apps/blender/*.py"]
+
+[overrides.analysis]
+allowed-unresolved-imports = ["bpy", "debugpy"]

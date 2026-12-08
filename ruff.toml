@@ -37,7 +37,7 @@ ignore = [
 ]
 per-file-ignores = { "**/blender/debug_endpoint.py" = ["debugger"] }
 task-tags = ["---", "TODO", "FIXME", "XXX"]
-isort = { combine-as-imports = true, force-sort-within-sections = true, order-by-type = false, split-on-trailing-comma = false }
+isort = { combine-as-imports = true, force-sort-within-sections = true, order-by-type = false }
 pydocstyle.convention = "google"
 pydoclint.ignore-one-line-docstrings = true
 flake8-bandit.check-typed-exception = true

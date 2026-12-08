@@ -5,38 +5,15 @@
     # --- [BASE] -------------------------------------------------------------------------
 
     base =
-      { config, pkgs, ... }:
-      let
-
-        # --- [PATHS]
-
-        sqliteHistory = "${config.xdg.stateHome}/sqlite/history";
-      in
+      { pkgs, ... }:
       {
-
-        # --- [DEFINITIONS]
-
-        local.directories."755" = [ (dirOf sqliteHistory) ];
-
-        # --- [PACKAGES]
-
         home.packages = [
-
-          # --- [DATABASES]
-
-          pkgs.local.sqlite-extended
-
-          # --- [NIX]
-
           pkgs.angrr
           pkgs.dix
           pkgs.nix-diff
           pkgs.nix-tree
+          pkgs.rom
         ];
-
-        # --- [SQLITE]
-
-        home.sessionVariables.SQLITE_HISTORY = sqliteHistory;
       };
 
     # --- [DEV] --------------------------------------------------------------------------

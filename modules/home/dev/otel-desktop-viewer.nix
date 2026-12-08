@@ -19,8 +19,8 @@
       otelWrapped = pkgs.writeShellApplication {
         name = "otel-desktop-viewer";
         text = ''
-          case ''${1-} in
-            services | traces | trace | span | logs | log | metrics | metric | attributes | query | export | import | settings)
+          case "''${1-}:''${2-}" in
+            services:* | traces:* | trace:* | span:* | logs:* | log:* | metrics:* | metric:* | query:* | import:* | settings:* | attributes:keys | attributes:values | export:trace | export:log | export:metric)
               exec ${lib.escapeShellArg otelUnwrapped} "$1" --endpoint http://localhost:${toString otelPort} "''${@:2}"
               ;;
           esac
@@ -41,6 +41,8 @@
             "--open-browser=false"
             "--browser-port"
             (toString otelPort)
+            "--db-max-size=2GB"
+            "--self-telemetry-endpoint="
           ];
         })
       ];

@@ -15,7 +15,12 @@ in
 
       # --- [RUNTIME] --------------------------------------------------------------------
 
-      pythonPin = "3.13";
+      toolInstallArgs = [
+        "--force"
+        "--managed-python"
+        "--preview-features"
+        "tool-install-locks"
+      ];
       toolEnv = {
         UV_TOOL_DIR = "${config.xdg.dataHome}/uv-tools/tools";
         # All uv entrypoints go here (blender-asset-tracer's `bat`), only declared ones reach PATH
@@ -25,6 +30,8 @@ in
       # --- [TOOL_ROWS] ------------------------------------------------------------------
 
       toolRows = lib.filterAttrs (_: row: isDarwin || row.headless) manifest.tools.uv;
+      toolPython = row: row.python or (pythonFor pkgs).pythonVersion;
+      pythonPins = lib.unique (map toolPython (lib.attrValues toolRows));
       requirement =
         package: row:
         let
@@ -90,32 +97,53 @@ in
         runtimeInputs = [
           config.programs.uv.package
           config.programs.git.package
+          pkgs.coreutils
         ];
         runtimeEnv = toolEnv;
         text = ''
-          name=$1 hash=$2 requirement=$3
-          IFS=, read -ra deps <<<"$4"
-          IFS=: read -ra entries <<<"$5"
-          stamp=$UV_TOOL_DIR/$name/.spec-hash
+          name=$1 hash=$2 python=$3 requirement=$4
+          IFS=, read -ra deps <<<"$5"
+          IFS=: read -ra entries <<<"$6"
+          environment=$UV_TOOL_DIR/$name
+          stamp=$environment/.spec-hash
           installed() {
+            local actual expected
+            [[ -f $environment/uv.lock && -x $environment/bin/python ]] || return 1
             for entry in "''${entries[@]}"; do [[ -x $entry ]] || return 1; done
+            actual=$(uv python find --no-project --no-python-downloads --resolve-links "$environment/bin/python") || return 1
+            expected=$(uv python find --no-project --system --managed-python --no-python-downloads --resolve-links "cpython@$python") || return 1
+            [[ $actual == "$expected" ]]
           }
           [[ -f $stamp && $(<"$stamp") == "$hash" ]] && installed && exit 0
-          if ! error=''${ uv tool install -q --force "''${deps[@]/#/--with=}" "$requirement" 2>&1; }; then
-            cause=''${error##*$'\n'}
-            echo "uv-tools failed: $requirement | ''${cause#"''${cause%%[! ]*}"}" >&2
+          rm -f -- "$stamp"
+          if ! error=''${ uv tool install -q ${lib.escapeShellArgs toolInstallArgs} --python "cpython@$python" "''${deps[@]/#/--with=}" "$requirement" 2>&1; }; then
+            printf 'uv-tools failed: %s\n%s\n' "$requirement" "$error" >&2
             exit 1
           fi
-          installed || { echo "uv-tools failed: $requirement | entrypoint missing" >&2; exit 1; }
+          installed || { echo "uv-tools failed: $requirement | interpreter, lockfile or entrypoint missing" >&2; exit 1; }
           printf '%s\n' "$hash" >"$stamp"
         '';
       };
       toolsTable =
         toolRows
         |> lib.concatMapAttrsStringSep "" (
-          package: row: ''
+          package: row:
+          let
+            python = toolPython row;
+          in
+          ''
             ${normalize package}
-            ${builtins.hashString "sha256" (builtins.toJSON { inherit package row pythonPin; })}
+            ${builtins.hashString "sha256" (
+              builtins.toJSON {
+                inherit
+                  package
+                  row
+                  python
+                  toolInstallArgs
+                  ;
+              }
+            )}
+            ${python}
             ${requirement package row}
             ${lib.concatStringsSep "," (row.withPackages or [ ])}
             ${lib.concatStringsSep ":" (
@@ -130,9 +158,13 @@ in
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.maintenance.tasks.uv.text = ''
-        ${lib.getExe config.programs.uv.package} cache prune || status=$?
-      '';
+      local.maintenance.tasks.uv.text =
+        lib.optionalString (pythonPins != [ ]) ''
+          ${lib.getExe config.programs.uv.package} python upgrade ${lib.escapeShellArgs pythonPins} || status=$?
+        ''
+        + ''
+          ${lib.getExe config.programs.uv.package} cache prune || status=$?
+        '';
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
@@ -147,8 +179,6 @@ in
 
       programs.uv.enable = true;
 
-      xdg.configFile."uv/.python-version".text = "${pythonPin}\n";
-
       # --- [UV_TOOLS] -------------------------------------------------------------------
 
       home.file = lib.genAttrs' (lib.concatMap (row: row.commands) (lib.attrValues toolRows)) (
@@ -159,7 +189,7 @@ in
       );
 
       home.activation.uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-        run xargs -d '\n' -n 5 -P 6 ${lib.getExe uvToolInstall} <${toolsTable}
+        run xargs -d '\n' -n 6 -P 6 ${lib.getExe uvToolInstall} <${toolsTable}
         (
           shopt -s nullglob
           ${config.lib.shell.exportAll toolEnv}

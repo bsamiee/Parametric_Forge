@@ -7,7 +7,6 @@ in
     {
       config,
       lib,
-      pkgFor,
       pkgs,
       ...
     }:
@@ -16,16 +15,12 @@ in
 
       # --- [EXTENSIONS] -----------------------------------------------------------------
 
-      extensions = lib.mapAttrs (
-        _: assets:
-        let
-          asset = assets.${system};
-        in
-        {
-          path = lib.head (builtins.match "https://extensions\\.duckdb\\.org/(.+)\\.gz" asset.url);
-          gz = pkgs.fetchurl { inherit (asset) url hash; };
-        }
-      ) manifest.pins.duckdb.extensions;
+      extensions = lib.mapAttrs (name: assets: {
+        path = "v${manifest.pins.duckdb.version}/${
+          manifest.packages.duckdb.source.extPlatforms.${system}
+        }/${name}.duckdb_extension";
+        gz = pkgs.fetchurl { inherit (assets.${system}) url hash; };
+      }) manifest.pins.duckdb.extensions;
       duckdbExtensions = pkgs.runCommandLocal "duckdb-extensions" { } (
         lib.concatMapAttrsStringSep "\n" (_: extension: ''
           mkdir -p "$out/${dirOf extension.path}"
@@ -42,14 +37,22 @@ in
         package = lib.mkOption {
           readOnly = true;
           type = lib.types.package;
-          default = pkgFor "duckdb";
+          default = pkgs.local.duckdb;
         };
         sqliteScanner = lib.mkOption {
           readOnly = true;
           type = lib.types.str;
           default = "${duckdbExtensions}/${extensions.sqlite_scanner.path}";
         };
+        initSql = lib.mkOption {
+          type = lib.types.lines;
+          default = "";
+        };
       };
+
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      config.local.directories."755" = [ "${config.home.homeDirectory}/.duckdb" ];
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
@@ -64,28 +67,21 @@ in
       # Writable XDG dir at [0] takes ad-hoc INSTALL, read-only Nix store at [1] serves offline LOAD
       config.home.file.".duckdbrc".text =
         let
-          limits =
-            if isDarwin then
-              {
-                memory = "16GiB";
-                temp = "64GiB";
-              }
-            else
-              {
-                memory = "2GiB";
-                temp = "8GiB";
-              };
+          tempLimit = if isDarwin then "64GiB" else "8GiB";
         in
         ''
           .startup_text none
+          .auto_format on
           SET temp_directory = '${config.xdg.cacheHome}/duckdb';
           SET secret_directory = '${config.xdg.dataHome}/duckdb/stored_secrets';
           SET extension_directories = ['${config.xdg.dataHome}/duckdb/extensions', '${duckdbExtensions}'];
-          SET max_temp_directory_size = '${limits.temp}';
-          SET memory_limit = '${limits.memory}';
-          LOAD excel;
+          SET max_temp_directory_size = '${tempLimit}';
+          SET memory_limit = '50%';
+          SET external_file_cache_spill = true;
+          SET progress_bar_time = 1000;
           LOAD spatial;
           SET geometry_always_xy = true;
+          ${config.local.duckdb.initSql}
         '';
     };
 }

@@ -4,6 +4,7 @@
     {
       config,
       lib,
+      options,
       pkgs,
       zshInit,
       zshOrder,
@@ -16,7 +17,7 @@
       commaPicker = pkgs.writeShellApplication {
         name = "comma-picker";
         text = ''
-          if [[ -t 2 && ''${TERM:-dumb} != dumb && -z ''${CI-} && -z ''${CLAUDECODE-} ]]; then
+          if [[ -t 2 && ''${TERM:-dumb} != dumb && ! -v CI && ! -v CLAUDECODE ]]; then
             exec ${lib.getExe config.programs.fzf.package} "$@"
           fi
           printf 'comma: multiple packages match (non-interactive):\n%s\n' "$(</dev/stdin)" >&2
@@ -36,7 +37,11 @@
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.maintenance.tasks.nix-search-tv.text = ''
-        ${lib.getExe config.programs.nix-search-tv.package} print >/dev/null 2>&1 || status=$?
+        ${lib.getExe config.programs.nix-search-tv.package} print | ${lib.getExe pkgs.gawk} '
+          /^[^/]+\/ indexing failed: / { print > "/dev/stderr"; failed = 1; next }
+          !/^[^/]+\/ / { print > "/dev/stderr" }
+          END { exit failed }
+        ' || status=$?
       '';
 
       # --- [COMMA] ----------------------------------------------------------------------
@@ -46,10 +51,7 @@
 
       # --- [NIX_INDEX] ------------------------------------------------------------------
 
-      programs.nix-index = {
-        package = (import inputs.nix-index-database { inherit pkgs; }).nix-index-with-small-db;
-        symlinkToCacheHome = false;
-      };
+      programs.nix-index.symlinkToCacheHome = false;
 
       # --- [NIX_YOUR_SHELL] -------------------------------------------------------------
 
@@ -68,6 +70,27 @@
             "noogle"
           ];
           enable_waiting_message = false;
+          experimental.options_file.local-home = "${pkgs.writeText "local-home-options.json" (
+            (pkgs.nixosOptionsDoc {
+              options = { inherit (options) local; };
+              transformOptions =
+                option:
+                let
+                  loc = lib.lists.removePrefix [
+                    "home-manager"
+                    "users"
+                    config.home.username
+                  ] option.loc;
+                in
+                option
+                // {
+                  inherit loc;
+                  name = lib.showOption loc;
+                };
+            }).optionsNix
+            |> builtins.toJSON
+            |> builtins.unsafeDiscardStringContext
+          )}";
         };
       };
 
