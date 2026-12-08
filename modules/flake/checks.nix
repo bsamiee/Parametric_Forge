@@ -288,19 +288,22 @@ in
                 |> map (role: lib.getAttrFromPath (lib.splitString "." role) theme.roles)
                 |> (colors: contrastRatio (lib.head colors) (lib.last colors) < 4.5)
               )
-              [
-                "text.primary/surface.base"
-                "text.primary/surface.surface"
-                "text.primary/surface.raised"
-                "text.primary/surface.overlay"
-                "text.primary/surface.selected"
-                "text.subtle/surface.base"
-                "text.subtle/surface.surface"
-                "text.muted/surface.base"
-                "text.inverse/accent.primary"
-                "text.inverse/accent.secondary"
-                "text.inverse/focus.active"
-              ]
+              (
+                [
+                  "text.primary/surface.base"
+                  "text.primary/surface.surface"
+                  "text.primary/surface.raised"
+                  "text.primary/surface.overlay"
+                  "text.primary/surface.selected"
+                  "text.subtle/surface.base"
+                  "text.subtle/surface.surface"
+                  "text.muted/surface.base"
+                  "text.inverse/accent.primary"
+                  "text.inverse/accent.secondary"
+                  "text.inverse/focus.active"
+                ]
+                ++ map (token: "syntax.${token}/surface.base") (lib.attrNames theme.roles.syntax)
+              )
           );
         };
 

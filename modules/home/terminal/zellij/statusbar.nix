@@ -74,6 +74,7 @@
       ribbonModes = modes // {
         normal = {
           chip = "NORMAL";
+          fill.hex = "#50FA7B";
           done = false;
         };
       };
@@ -104,20 +105,14 @@
           modes = ribbonModes |> lib.attrNames |> lib.remove "locked";
           layer = hyper;
         };
-        ribbons = lib.mapAttrs (
-          name: m:
-          let
-            fill = roles.mode.${name};
-          in
-          {
-            inherit (m) chip;
-            fill = hex fill;
-            label = hex (if fill == roles.surface.selected then roles.text.primary else roles.text.inverse);
-            note = m.note or null;
-            groups = fixedGroups.${name} or [ (group null false (hints m.rows)) ];
-            done = m.done or true;
-          }
-        ) ribbonModes;
+        ribbons = lib.mapAttrs (name: m: {
+          inherit (m) chip;
+          fill = hex m.fill;
+          label = hex (if m.fill == roles.surface.selected then roles.text.primary else roles.text.inverse);
+          note = m.note or null;
+          groups = fixedGroups.${name} or [ (group null false (hints m.rows)) ];
+          done = m.done or true;
+        }) ribbonModes;
         inherit asks permissions;
       };
     in

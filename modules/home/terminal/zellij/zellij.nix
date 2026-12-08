@@ -28,6 +28,14 @@ in
 
       # --- [THEME] ----------------------------------------------------------------------
 
+      inbox = {
+        needs_you = roles.state.attention;
+        failed = roles.state.danger;
+        done = roles.accent.structural;
+        working = roles.state.success;
+        quiet = roles.text.subtle;
+        new_output = roles.state.info;
+      };
       tone = {
         bg = roles.surface.base;
         inherit (roles.surface) surface selected;
@@ -35,11 +43,11 @@ in
         inherit (roles.text) subtle muted inverse;
         focus = roles.accent.primary;
         session = roles.accent.secondary;
-        need = roles.inbox.needs_you;
-        run = roles.inbox.working;
+        need = inbox.needs_you;
+        run = inbox.working;
         idle = roles.state.info;
-        fail = roles.inbox.failed;
-        inherit (roles.inbox) done;
+        fail = inbox.failed;
+        inherit (inbox) done;
       };
 
       # --- [ZELLIJ_PLUGIN_GRANTS] -------------------------------------------------------
@@ -132,7 +140,7 @@ in
           };
           attention = {
             track_commands = true;
-            tray_badge_colors = lib.mapAttrs (_: c: c.hex) roles.inbox;
+            tray_badge_colors = lib.mapAttrs (_: c: c.hex) inbox;
           };
           plugins = {
             ${aliases.forgot}._props.location = "file:${plugins.zellij_forgot.file}";

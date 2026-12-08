@@ -116,8 +116,6 @@
       # --- [SETTINGS] -------------------------------------------------------------------
 
       settings = {
-        color_scheme = theme.name;
-        color_schemes.${theme.name} = theme.projections.weztermColorScheme;
         check_for_updates = false;
 
         font = fontWithFallback chain;
@@ -216,6 +214,43 @@
         quick_select_remove_styling = true;
         mux_enable_ssh_agent = false;
         command_palette_rows = 10;
+
+        color_scheme = theme.name;
+        color_schemes.${theme.name} =
+          lib.mapAttrs (_: c: c.hex) {
+            foreground = roles.text.primary;
+            background = roles.surface.base;
+            selection_fg = roles.text.primary;
+            selection_bg = roles.surface.selected;
+          }
+          // lib.mapAttrs (_: map (c: c.hex)) {
+            ansi = theme.ansi.normal;
+            brights = theme.ansi.bright;
+          }
+          //
+            lib.concatMapAttrs
+              (n: p: {
+                "${n}_bg".Color = p.bg.hex;
+                "${n}_fg".Color = p.fg.hex;
+              })
+              {
+                quick_select_label = {
+                  bg = roles.accent.structural;
+                  fg = roles.text.inverse;
+                };
+                quick_select_match = {
+                  bg = roles.surface.selected;
+                  fg = roles.text.primary;
+                };
+                input_selector_label = {
+                  bg = roles.surface.raised;
+                  fg = roles.accent.primary;
+                };
+                launcher_label = {
+                  bg = roles.surface.raised;
+                  fg = roles.accent.primary;
+                };
+              };
       }
       // lib.mergeAttrsList (
         map

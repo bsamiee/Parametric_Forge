@@ -1,17 +1,27 @@
 {
   flake.modules.homeManager.base =
-    { lib, pkgs, ... }:
+    { lib, ... }:
     let
 
       # --- [PALETTE] --------------------------------------------------------------------
 
       name = "dracula";
-      color = hex: {
-        inherit hex;
-        r = lib.fromHexString (builtins.substring 1 2 hex);
-        g = lib.fromHexString (builtins.substring 3 2 hex);
-        b = lib.fromHexString (builtins.substring 5 2 hex);
-      };
+      color =
+        hex:
+        let
+          r = lib.fromHexString (builtins.substring 1 2 hex);
+          g = lib.fromHexString (builtins.substring 3 2 hex);
+          b = lib.fromHexString (builtins.substring 5 2 hex);
+        in
+        {
+          inherit
+            hex
+            r
+            g
+            b
+            ;
+          sgr = "38;2;${toString r};${toString g};${toString b}";
+        };
       colors = lib.mapAttrs (_: color);
       palette = colors {
         background = "#15131F";
@@ -32,18 +42,50 @@
         pink = "#E98FBE";
         blue = "#5AB4FF";
       };
-      brights = {
-        black = palette.comment;
-      }
-      // colors {
-        red = "#FF7D89";
-        green = "#A4FF9B";
-        yellow = "#FFFF80";
-        blue = "#7EC3FF";
-        magenta = "#FF93CE";
-        cyan = "#9FFFEE";
-        white = "#FFFFFF";
-      };
+
+      # --- [ANSI] -----------------------------------------------------------------------
+
+      ansi =
+        lib.mapAttrs
+          (
+            _: slots:
+            map (slot: slots.${slot}) [
+              "black"
+              "red"
+              "green"
+              "yellow"
+              "blue"
+              "magenta"
+              "cyan"
+              "white"
+            ]
+          )
+          {
+            normal = {
+              black = palette.background;
+              inherit (palette)
+                red
+                green
+                yellow
+                blue
+                magenta
+                cyan
+                ;
+              white = palette.foreground;
+            };
+            bright = {
+              black = palette.comment;
+            }
+            // colors {
+              red = "#FF7D89";
+              green = "#A4FF9B";
+              yellow = "#FFFF80";
+              blue = "#7EC3FF";
+              magenta = "#FF93CE";
+              cyan = "#9FFFEE";
+              white = "#FFFFFF";
+            };
+          };
 
       # --- [ROLES] ----------------------------------------------------------------------
 
@@ -79,30 +121,27 @@
           active = palette.cyan;
           inactive = palette.subtle;
         };
-        inbox = {
-          needs_you = palette.orange;
-          failed = palette.red;
-          done = palette.purple;
-          working = palette.green;
-          quiet = palette.subtle;
-          new_output = palette.blue;
-        };
-        mode = {
-          normal = color "#50FA7B";
-          locked = palette.selection;
-          tab = palette.magenta;
-          pane = palette.purple;
-          move = palette.purple;
-          resize = palette.purple;
-          scroll = palette.foreground;
-          search = palette.foreground;
-          entersearch = palette.foreground;
-          session = palette.magenta;
-          renametab = palette.magenta;
-          renamepane = palette.purple;
-          renamesession = palette.magenta;
-          prompt = palette.foreground;
-          tmux = palette.selection;
+        syntax = {
+          inherit (palette) comment;
+          string = palette.yellow;
+          escape = palette.orange;
+          number = palette.purple;
+          constant = palette.purple;
+          keyword = palette.pink;
+          operator = palette.subtle;
+          punctuation = palette.subtle;
+          function = palette.green;
+          type = palette.cyan;
+          variable = palette.blue;
+          attribute = palette.magenta;
+          tag = palette.magenta;
+          heading = palette.purple;
+          bold = palette.orange;
+          italic = palette.yellow;
+          link = palette.blue;
+          inserted = palette.green;
+          deleted = palette.red;
+          invalid = palette.red;
         };
         diff = colors {
           add = "#122A18";
@@ -114,6 +153,7 @@
           border = palette.subtle;
           match = color "#5A4E1E";
         };
+        # Sync topology takes the accent so a commit distance never reads as a worktree file count
         git = {
           added = git roles.state.success "[+]";
           staged = git roles.state.success "[*]";
@@ -123,140 +163,11 @@
           renamed = git roles.accent.structural "[>]";
           typechange = git roles.state.info "[~]";
           conflict = git roles.accent.secondary "[!]";
-          ahead = git roles.state.success "[^]";
-          behind = git roles.state.warning "[v]";
-          diverged = git roles.state.attention "[%]";
+          ahead = git roles.accent.primary "[^]";
+          behind = git roles.accent.primary "[v]";
+          diverged = git roles.accent.primary "[%]";
           stashed = git roles.text.muted "[$]";
           clean = git roles.state.success "[=]";
-        };
-      };
-
-      # --- [TMTHEME] --------------------------------------------------------------------
-
-      scope = name: scope: color: extra: {
-        inherit name scope;
-        settings = {
-          foreground = color.hex;
-        }
-        // extra;
-      };
-      tmTheme = lib.generators.toPlist { escape = true; } {
-        name = lib.strings.toSentenceCase name;
-        settings = [
-          {
-            settings = lib.mapAttrs (_: c: c.hex) {
-              background = roles.surface.base;
-              foreground = roles.text.primary;
-              caret = roles.text.primary;
-              selection = roles.surface.selected;
-              lineHighlight = roles.surface.raised;
-              invisibles = roles.surface.selected;
-              gutterForeground = roles.text.subtle;
-              findHighlight = roles.ui.match;
-              findHighlightForeground = roles.text.primary;
-              misspelling = roles.state.danger;
-            };
-          }
-          (scope "Comment" "comment, punctuation.definition.comment" palette.comment {
-            fontStyle = "italic";
-          })
-          (scope "String" "string" palette.yellow { })
-          (scope "Escape" "constant.character.escape" palette.orange { })
-          (scope "Number" "constant.numeric" palette.purple { })
-          (scope "Constant" "constant.language, constant.character, constant.other" palette.purple { })
-          (scope "Keyword" "keyword, storage, storage.type, storage.modifier" palette.pink { })
-          (scope "Operator" "keyword.operator, punctuation.accessor" palette.subtle { })
-          (scope "Punctuation" "punctuation" palette.subtle { })
-          (scope "Function" "entity.name.function, support.function" palette.green { })
-          (scope "Type"
-            "entity.name.class, entity.name.type, entity.other.inherited-class, support.type, support.class"
-            palette.cyan
-            { }
-          )
-          (scope "Variable" "variable, support.variable" palette.blue { })
-          (scope "Parameter" "variable.parameter" palette.blue { fontStyle = "italic"; })
-          (scope "Attribute" "entity.other.attribute-name" palette.magenta { fontStyle = "italic"; })
-          (scope "Tag" "entity.name.tag" palette.magenta { })
-          (scope "Heading" "markup.heading" palette.purple { fontStyle = "bold"; })
-          (scope "Bold" "markup.bold" palette.orange { fontStyle = "bold"; })
-          (scope "Italic" "markup.italic" palette.yellow { fontStyle = "italic"; })
-          (scope "Link" "markup.underline.link" palette.blue { })
-          (scope "Inserted" "markup.inserted" palette.green { })
-          (scope "Deleted" "markup.deleted" palette.red { })
-          (scope "Invalid" "invalid" palette.foreground { background = palette.red.hex; })
-        ];
-      };
-
-      # --- [PROJECTIONS] ----------------------------------------------------------------
-
-      sgr = c: "38;2;${toString c.r};${toString c.g};${toString c.b}";
-      hexOf = lib.mapAttrs (_: c: c.hex);
-      projections = {
-        tmThemeFile = pkgs.writeText "${name}.tmTheme" tmTheme;
-        weztermColorScheme =
-          hexOf {
-            inherit (palette) foreground background;
-            cursor_bg = palette.foreground;
-            cursor_fg = palette.background;
-            cursor_border = palette.foreground;
-            selection_fg = palette.foreground;
-            selection_bg = palette.selection;
-          }
-          // {
-            ansi = map (n: palette.${n}.hex) [
-              "background"
-              "red"
-              "green"
-              "yellow"
-              "blue"
-              "magenta"
-              "cyan"
-              "foreground"
-            ];
-            brights = map (n: brights.${n}.hex) [
-              "black"
-              "red"
-              "green"
-              "yellow"
-              "blue"
-              "magenta"
-              "cyan"
-              "white"
-            ];
-          }
-          //
-            lib.concatMapAttrs
-              (n: p: {
-                "${n}_bg".Color = p.bg.hex;
-                "${n}_fg".Color = p.fg.hex;
-              })
-              {
-                quick_select_label = {
-                  bg = roles.accent.structural;
-                  fg = roles.text.inverse;
-                };
-                quick_select_match = {
-                  bg = roles.surface.selected;
-                  fg = roles.text.primary;
-                };
-                input_selector_label = {
-                  bg = roles.surface.raised;
-                  fg = roles.accent.primary;
-                };
-                launcher_label = {
-                  bg = roles.surface.raised;
-                  fg = roles.accent.primary;
-                };
-              };
-        jqColors = {
-          null = sgr roles.text.muted;
-          false = sgr roles.state.danger;
-          true = sgr roles.state.success;
-          numbers = sgr palette.purple;
-          strings = sgr palette.yellow;
-          arrays = sgr roles.text.subtle;
-          objects = sgr roles.text.subtle;
-          objectKeys = "1;${sgr roles.accent.primary}";
         };
       };
     in
@@ -271,8 +182,8 @@
           inherit
             name
             palette
+            ansi
             roles
-            projections
             ;
         };
       };
@@ -281,19 +192,19 @@
 
       config.home.sessionVariables.LS_COLORS =
         [
-          "di=1;${sgr palette.cyan}"
-          "ln=${sgr palette.magenta}"
-          "or=${sgr palette.red}"
-          "mi=${sgr palette.red}"
-          "ex=${sgr palette.green}"
+          "di=1;${palette.cyan.sgr}"
+          "ln=${palette.magenta.sgr}"
+          "or=${palette.red.sgr}"
+          "mi=${palette.red.sgr}"
+          "ex=${palette.green.sgr}"
         ]
-        ++ map (k: "${k}=${sgr palette.yellow}") [
+        ++ map (k: "${k}=${palette.yellow.sgr}") [
           "so"
           "pi"
           "bd"
           "cd"
         ]
-        ++ map (k: "${k}=${sgr palette.orange}") [
+        ++ map (k: "${k}=${palette.orange.sgr}") [
           "su"
           "sg"
           "tw"

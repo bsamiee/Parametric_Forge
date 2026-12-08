@@ -1,7 +1,13 @@
 {
   flake.modules.homeManager.base =
-    { chords, lib, ... }:
+    {
+      chords,
+      config,
+      lib,
+      ...
+    }:
     let
+      inherit (config.local.theme) roles;
       inherit (chords) modes;
       inherit (chords.zellij) next normal;
 
@@ -64,7 +70,8 @@
             };
           }
         );
-      rename = mode: {
+      rename = mode: parent: {
+        inherit (parent) fill;
         chip = "RENAME ${lib.toUpper mode}";
         note = "type name";
         done = false;
@@ -98,11 +105,13 @@
       modeTable = {
         locked = {
           chip = "LOCKED";
+          fill = roles.surface.selected;
           done = false;
           rows = [ (exit chords.unlockKey) ];
         };
         tab = {
           chip = "TAB";
+          fill = roles.accent.secondary;
           rows = [
             (exit modes.tab)
             (hintAs "[ ]" "switch" (row [ "[" "Left" ] [ { GoToPreviousTab = { }; } ]))
@@ -128,6 +137,7 @@
         };
         pane = {
           chip = "PANE";
+          fill = roles.accent.structural;
           rows = [
             (exit modes.pane)
           ]
@@ -166,6 +176,7 @@
         };
         move = {
           chip = "MOVE";
+          fill = roles.accent.structural;
           rows = [
             (exit modes.move)
           ]
@@ -177,6 +188,7 @@
         };
         resize = {
           chip = "RESIZE";
+          fill = roles.accent.structural;
           rows = [
             (exit modes.resize)
           ]
@@ -192,6 +204,7 @@
         };
         scroll = {
           chip = "SCROLL";
+          fill = roles.text.primary;
           rows = [
             (exit modes.scroll)
             (hintAs "jk" "line" { })
@@ -213,6 +226,7 @@
         };
         search = {
           chip = "SEARCH";
+          fill = roles.text.primary;
           rows = [
             (exit modes.scroll)
             (back [ "Ctrl c" ] { ScrollToBottom = { }; })
@@ -227,6 +241,7 @@
         };
         session = {
           chip = "SESSION";
+          fill = roles.accent.secondary;
           rows = [
             (exit modes.session)
             (hint "inbox" (back [ "i" ] { ToggleSessionCard = { }; }))
@@ -253,6 +268,7 @@
         };
         entersearch = {
           chip = "FIND";
+          fill = roles.text.primary;
           note = "type query";
           done = false;
           rows = [
@@ -262,11 +278,13 @@
         };
         prompt = {
           chip = "PROMPT";
+          fill = roles.text.primary;
           done = false;
           rows = [ ];
         };
         tmux = {
           chip = "TMUX";
+          fill = roles.surface.selected;
           rows = [
             (back [ "${pH} ${modes.tmux}" ] { Write = 2; })
             (row [ "[" ] [ { SwitchToMode = "Scroll"; } ])
@@ -287,7 +305,7 @@
         };
       }
       // lib.genAttrs' [ "Tab" "Pane" "Session" ] (
-        mode: lib.nameValuePair "rename${lib.toLower mode}" (rename mode)
+        mode: lib.nameValuePair "rename${lib.toLower mode}" (rename mode modeTable.${lib.toLower mode})
       );
     in
     {

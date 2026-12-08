@@ -9,7 +9,8 @@
       ...
     }:
     let
-      inherit (config.local.theme) roles palette;
+      inherit (config.local.theme) roles;
+      inherit (roles) syntax;
 
       # --- [HIGHLIGHT_STYLES] -----------------------------------------------------------
 
@@ -35,7 +36,7 @@
                   "global-alias"
                   "hashed-command"
                   "suffix-alias"
-                ] (_: fg roles.state.success))
+                ] (_: fg syntax.function))
                 (lib.genAttrs [
                   "back-quoted-argument-delimiter"
                   "command-substitution-delimiter"
@@ -44,29 +45,29 @@
                   "process-substitution-delimiter"
                   "redirection"
                   "single-hyphen-option"
-                ] (_: fg roles.text.subtle))
+                ] (_: fg syntax.operator))
                 (lib.genAttrs [
                   "assign"
                   "back-dollar-quoted-argument"
                   "back-double-quoted-argument"
                   "dollar-double-quoted-argument"
-                ] (_: fg roles.state.info))
+                ] (_: fg syntax.variable))
                 (lib.genAttrs [
                   "dollar-quoted-argument"
                   "double-quoted-argument"
                   "single-quoted-argument"
-                ] (_: fg palette.yellow))
+                ] (_: fg syntax.string))
                 (lib.genAttrs [
                   "globbing"
                   "history-expansion"
-                ] (_: fg roles.accent.structural))
+                ] (_: fg syntax.constant))
                 {
-                  unknown-token = "${fg roles.state.danger},bold";
-                  reserved-word = fg roles.accent.tertiary;
-                  precommand = "${fg roles.state.success},underline";
+                  unknown-token = "${fg syntax.invalid},bold";
+                  reserved-word = fg syntax.keyword;
+                  precommand = "${fg syntax.function},underline";
                   autodirectory = "${fg roles.accent.primary},underline";
                   path = "${fg roles.text.primary},underline";
-                  comment = fg roles.text.muted;
+                  comment = fg syntax.comment;
                 }
               ]
               |> lib.mergeAttrsList;

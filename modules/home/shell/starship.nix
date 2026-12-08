@@ -156,17 +156,19 @@
             ignore_submodules = true;
             use_git_executable = true;
             format = "([\\[ ](muted)$all_status$ahead_behind[\\]](muted) )";
-            conflicted = "[${marks.conflict}$count ](bold accent2)";
-            stashed = "[${marks.stashed}$count ](muted)";
-            deleted = "[${marks.deleted}$count ](danger)";
-            renamed = "[${marks.renamed}$count ](structural)";
-            modified = "[${marks.modified}$count ](info)";
-            typechanged = "[${marks.typechange}$count ](info)";
-            staged = "[${marks.staged}$count ](success)";
-            untracked = "[${marks.untracked}$count ](success)";
-            ahead = "[${marks.ahead}$count ](accent)";
-            behind = "[${marks.behind}$count ](accent)";
-            diverged = "[${marks.ahead}$ahead_count ${marks.behind}$behind_count ](accent)";
+            conflicted = "[${marks.conflict}$count ](bold ${roles.git.conflict.color.hex})";
+            diverged = "[${marks.ahead}$ahead_count ${marks.behind}$behind_count ](${roles.git.diverged.color.hex})";
+          }
+          // lib.mapAttrs (_: role: "[${marks.${role}}$count ](${roles.git.${role}.color.hex})") {
+            stashed = "stashed";
+            deleted = "deleted";
+            renamed = "renamed";
+            modified = "modified";
+            typechanged = "typechange";
+            staged = "staged";
+            untracked = "untracked";
+            ahead = "ahead";
+            behind = "behind";
           };
 
           nix_shell = {
