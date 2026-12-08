@@ -27,6 +27,33 @@ local function apply_to_config(config, options)
 
     config.default_prog = spawn_command(config.default_workspace).args
 
+    -- --- [ZELLIJ]
+
+    local function zellij_action(session, ...)
+        return wezterm.run_child_process({ options.paths.zellij, "--session", session, "action", ... })
+    end
+
+    local function list_panes(session)
+        local ok, stdout, stderr = zellij_action(session, "list-panes", "--json")
+        assert(ok, stderr)
+        return wezterm.serde.json_decode(stdout)
+    end
+
+    -- Zellij keeps the inner shells' OSC 7 to itself, so the focused pane's cwd comes from its own listing
+    local function focused_cwd(session)
+        local ok, stdout = zellij_action(session, "list-clients")
+        local id = ok and (stdout:match("\n%s*%d+%s+(%S+)") or ""):match("^terminal_(%d+)$")
+        if not id then
+            return nil
+        end
+        local listed, panes = pcall(list_panes, session)
+        for _, entry in ipairs(listed and panes or {}) do
+            if not entry.is_plugin and tostring(entry.id) == id then
+                return entry.pane_cwd
+            end
+        end
+    end
+
     -- --- [FLOATS]
 
     local function show_float(command)
@@ -54,7 +81,7 @@ local function apply_to_config(config, options)
         open = wezterm.open_with,
     }
 
-    local function resolve(pane, target)
+    local function resolve(window, pane, target)
         local home_path = target:match("^~(/.*)")
         if home_path then
             return wezterm.home_dir .. home_path
@@ -62,7 +89,8 @@ local function apply_to_config(config, options)
         if target:find("^/") or target:find("^%a+://") then
             return target
         end
-        return assert(pane:get_current_working_dir(), "pane reported no working directory").file_path .. "/" .. target
+        local base = focused_cwd(window:active_workspace()) or assert(pane:get_current_working_dir(), "pane reported no working directory").file_path
+        return base .. "/" .. target
     end
 
     local floats, palette = {}, {}
@@ -87,7 +115,7 @@ local function apply_to_config(config, options)
                 patterns = { pattern.regex },
                 skip_action_on_paste = true,
                 action = open and wezterm.action_callback(function(window, pane)
-                    open(resolve(pane, window:get_selection_text_for_pane(pane)))
+                    open(resolve(window, pane, window:get_selection_text_for_pane(pane)))
                 end),
             }),
         })
@@ -96,16 +124,6 @@ local function apply_to_config(config, options)
     -- --- [ATTENTION]
 
     local backoff, logged, workspace_count = {}, {}, 0
-
-    local function zellij_action(session, ...)
-        return wezterm.run_child_process({ options.paths.zellij, "--session", session, "action", ... })
-    end
-
-    local function list_panes(session)
-        local ok, stdout, stderr = zellij_action(session, "list-panes", "--json")
-        assert(ok, stderr)
-        return wezterm.serde.json_decode(stdout)
-    end
 
     local function notify(window, session, pane)
         local asks, attention, detail = options.asks, pane.attention, pane.attention.detail
