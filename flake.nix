@@ -39,6 +39,7 @@
     deploy-rs = {
       url = "github:serokell/deploy-rs";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-compat.follows = "";
     };
 
     # nixpkgs does not follow, so every llm-agents package keeps its cache.numtide.com hit
