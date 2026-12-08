@@ -47,6 +47,10 @@ in
 
       config.home.packages = [ (pkgFor "duckdb") ];
 
+      # --- [DUCKDB] ---------------------------------------------------------------------
+
+      config.home.sessionVariables.DUCKDB_HISTORY = "${config.xdg.stateHome}/duckdb_history";
+
       # --- [DUCKDBRC] -------------------------------------------------------------------
 
       # Writable XDG dir at [0] takes ad-hoc INSTALL, read-only Nix store at [1] serves offline LOAD

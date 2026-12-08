@@ -9,7 +9,6 @@
         config,
         lib,
         osConfig,
-        pkgs,
         ...
       }:
       let
@@ -28,7 +27,6 @@
 
         config.local.directories."755" = [
           env.sharedEnv.DYLINT_DRIVER_PATH
-          (dirOf env.sessionEnv.SQLITE_HISTORY)
           (dirOf env.bashHistory)
         ];
 
@@ -42,8 +40,7 @@
         # --- [SESSION_VARIABLES]
 
         # pam_env rejects values holding a bare '@', so the user manager takes sharedEnv from here
-        config.systemd.user.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isLinux env.sharedEnv;
-        config.home.sessionVariables = env.sessionEnv;
+        config.systemd.user.sessionVariables = env.sharedEnv;
 
         # --- [DIRECTORIES]
 
@@ -77,13 +74,25 @@
         osEnv = lib.mapAttrs (_: expandUser) osConfig.environment.variables;
         rows =
           osEnv
-          // lib.getAttrs [
-            "RIPGREP_CONFIG_PATH"
-            "COMMA_PICKER"
-            "JQ_COLORS"
-            "AWS_CONFIG_FILE"
-            "AWS_SHARED_CREDENTIALS_FILE"
-          ] config.home.sessionVariables
+          // env.userEnv
+          # A row from a class the host lacks is absent, which getAttrs would reject
+          // lib.filterAttrs (
+            name: _:
+            lib.elem name [
+              "RIPGREP_CONFIG_PATH"
+              "COMMA_PICKER"
+              "JQ_COLORS"
+              "AWS_CONFIG_FILE"
+              "AWS_SHARED_CREDENTIALS_FILE"
+              "EDITOR"
+              "VISUAL"
+              "EZA_CONFIG_DIR"
+              "TLRC_CONFIG"
+              "FONTCONFIG_FILE"
+              "EXIFTOOL_HOME"
+              "BLENDER_SYSTEM_SCRIPTS"
+            ]
+          ) config.home.sessionVariables
           // {
             PATH = lib.concatStringsSep ":" env.pathEntries;
             SSH_AUTH_SOCK = secrets.sshAgentSocket;
@@ -140,10 +149,6 @@
         };
       in
       {
-
-        # --- [PACKAGES]
-
-        home.packages = [ env.editor ];
 
         # --- [SESSION_VARIABLES]
 

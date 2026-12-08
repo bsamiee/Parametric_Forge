@@ -95,7 +95,10 @@
               manyFiles = true;
             };
 
-            lfs.ssh.automultiplex = false;
+            lfs = {
+              ssh.automultiplex = false;
+              setlockablereadonly = false;
+            };
             pull.ff = true;
 
             push = {

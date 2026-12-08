@@ -1,12 +1,19 @@
 {
   flake.modules.homeManager.media =
-    { pkgs, ... }:
+    { config, pkgs, ... }:
+    let
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
+      configDir = "${config.xdg.configHome}/exiftool";
+    in
     {
 
       # --- [EXIFTOOL] -------------------------------------------------------------------
 
       home.packages = [ pkgs.exiftool ];
-      xdg.configFile."exiftool/.ExifTool_config".text = ''
+      home.sessionVariables.EXIFTOOL_HOME = configDir;
+      home.file."${configDir}/.ExifTool_config".text = ''
         %Image::ExifTool::UserDefined::Shortcuts = (
             Provenance => [qw(XMP-dc:Creator XMP-dc:Source XMP-dc:Rights XMP-xmpRights:WebStatement XMP-xmpRights:UsageTerms
                               XMP-iptcExt:ArtworkTitle XMP-iptcExt:ArtworkCreator XMP-iptcExt:ArtworkDateCreated XMP-iptcExt:ArtworkSource

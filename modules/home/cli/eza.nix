@@ -1,6 +1,11 @@
 {
   flake.modules.homeManager.base =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       inherit (config.local.theme) palette roles;
     in
@@ -135,5 +140,9 @@
             "broken_path_overlay"
           ];
         };
+      # macOS eza reads ~/Library/Application Support, never the XDG theme Home Manager writes
+      home.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+        EZA_CONFIG_DIR = "${config.xdg.configHome}/eza";
+      };
     };
 }

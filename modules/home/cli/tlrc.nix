@@ -2,11 +2,16 @@
   flake.modules.homeManager.base =
     {
       config,
+      lib,
       pkgs,
       ...
     }:
     let
       inherit (config.local.theme) palette;
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
+      configFile = "${config.xdg.configHome}/tlrc/config.toml";
     in
     {
 
@@ -14,9 +19,14 @@
 
       home.packages = [ pkgs.tlrc ];
 
+      # --- [TLRC] -----------------------------------------------------------------------
+
+      # macOS tlrc reads ~/Library/Application Support, never XDG
+      home.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin { TLRC_CONFIG = configFile; };
+
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      xdg.configFile."tlrc/config.toml".source = (pkgs.formats.toml { }).generate "tlrc-config.toml" {
+      home.file.${configFile}.source = (pkgs.formats.toml { }).generate "tlrc-config.toml" {
         cache = {
           dir = "${config.xdg.cacheHome}/tlrc";
           auto_update = false;

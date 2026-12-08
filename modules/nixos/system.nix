@@ -21,16 +21,6 @@
     services.envfs.enable = true;
     programs.nix-ld.enable = true;
 
-    # --- [SHELL] ------------------------------------------------------------------------
-
-    programs.zsh = {
-      enable = true;
-      enableLsColors = false;
-    };
-    # Base turns zsh enableCompletion off, which on NixOS also drops this link
-    environment.pathsToLink = [ "/share/zsh" ];
-    environment.localBinInPath = true;
-
     # --- [DOCUMENTATION] ----------------------------------------------------------------
 
     documentation.nixos.enable = false;

@@ -15,6 +15,14 @@
 
       home.packages = [ pkgs.bat ];
 
+      # --- [BAT] ------------------------------------------------------------------------
+
+      # delta reads BAT_PAGER as its own pager, which a bat/config pager key would not reach
+      home.sessionVariables = {
+        BAT_PAGER = "less -K";
+        MANPAGER = "bat -plman";
+      };
+
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       xdg.configFile."bat/config".text =

@@ -9,6 +9,10 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
 
+      # --- [PATHS] ----------------------------------------------------------------------
+
+      fontsConf = "${config.xdg.configHome}/fontconfig/fonts.conf";
+
       # --- [ROLES] ----------------------------------------------------------------------
 
       roles = {
@@ -133,7 +137,9 @@
             emoji = [ roles.emoji ];
           };
         };
-        xdg.configFile."fontconfig/fonts.conf".source = (pkgs.formats.xml { }).generate "fonts.conf" {
+        # Each fontconfig build on macOS defaults to its own prefix, never XDG
+        home.sessionVariables.FONTCONFIG_FILE = fontsConf;
+        home.file.${fontsConf}.source = (pkgs.formats.xml { }).generate "fonts.conf" {
           fontconfig = {
             include =
               map

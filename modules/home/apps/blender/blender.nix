@@ -4,18 +4,33 @@ let
 in
 {
   flake.modules.homeManager.media =
-    { lib, pkgs, ... }:
     {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
+      scripts = "${config.xdg.dataHome}/blender/scripts";
+    in
+    {
+
+      # --- [BLENDER] --------------------------------------------------------------------
+
+      home.sessionVariables.BLENDER_SYSTEM_SCRIPTS = scripts;
 
       # --- [SCRIPTS] --------------------------------------------------------------------
 
-      xdg.dataFile = {
-        "blender/scripts/modules/debugpy".source = "${
+      home.file = {
+        "${scripts}/modules/debugpy".source = "${
           pkgs.runCommand "blender-debugpy-${pin.version}" { nativeBuildInputs = [ pkgs.unzip ]; } ''
             unzip -q ${pkgs.fetchurl { inherit (pin) url hash; }} 'debugpy/*' -d "$out"
           ''
         }/debugpy";
-        "blender/scripts/startup".source = lib.fileset.toSource {
+        "${scripts}/startup".source = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.fileFilter (file: file.hasExt "py") ./.;
         };

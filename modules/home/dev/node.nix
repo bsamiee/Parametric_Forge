@@ -147,6 +147,10 @@ in
         npmToolBins
       ];
 
+      # --- [NODE] -----------------------------------------------------------------------
+
+      home.sessionVariables.NODE_REPL_HISTORY = "${config.xdg.stateHome}/node_repl_history";
+
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       xdg.configFile = {

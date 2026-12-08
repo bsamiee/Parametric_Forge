@@ -111,5 +111,9 @@ in
         flake = config.local.host.flakeRoot;
         clean.extraArgs = "--keep 3 --keep-since 3d --no-gcroots";
       };
+      config.local.env.systemEnv = {
+        NH_ELEVATION_STRATEGY = "passwordless";
+        NH_NO_CHECKS = "1";
+      };
     };
 }

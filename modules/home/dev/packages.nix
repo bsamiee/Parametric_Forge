@@ -5,8 +5,21 @@
     # --- [BASE] -------------------------------------------------------------------------
 
     base =
-      { pkgs, ... }:
+      { config, pkgs, ... }:
+      let
+
+        # --- [PATHS]
+
+        sqliteHistory = "${config.xdg.stateHome}/sqlite/history";
+      in
       {
+
+        # --- [DEFINITIONS]
+
+        local.directories."755" = [ (dirOf sqliteHistory) ];
+
+        # --- [PACKAGES]
+
         home.packages = [
 
           # --- [DATABASES]
@@ -19,6 +32,10 @@
           pkgs.luajitPackages.luacheck
           pkgs.tombi
         ];
+
+        # --- [SQLITE]
+
+        home.sessionVariables.SQLITE_HISTORY = sqliteHistory;
       };
 
     # --- [DEV] --------------------------------------------------------------------------

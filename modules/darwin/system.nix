@@ -4,23 +4,6 @@
     let
       inherit (config.local) host user;
       userHome = config.home-manager.users.${user.username};
-      profile = userHome.home.profileDirectory;
-
-      # --- [PATH_ENTRIES] ---------------------------------------------------------------
-
-      pathEntries = [
-        "${host.homeDir}/.local/bin"
-        "${host.homeDir}/.cargo/bin"
-        "${profile}/bin"
-        "/run/current-system/sw/bin"
-        "${config.homebrew.prefix}/bin"
-        "/usr/local/bin"
-        "/System/Cryptexes/App/usr/bin"
-        "/usr/bin"
-        "/bin"
-        "/usr/sbin"
-        "/sbin"
-      ];
 
       # --- [STAMPS] ---------------------------------------------------------------------
 
@@ -89,10 +72,6 @@
 
       _module.args = { inherit mkStampGate; };
 
-      # --- [DEFINITIONS] ----------------------------------------------------------------
-
-      local.env = { inherit pathEntries; };
-
       # --- [IDENTITY] -------------------------------------------------------------------
 
       networking.computerName = host.label;
@@ -146,12 +125,9 @@
           };
         };
 
-        # --- [USER_SESSION]
+        # --- [TAILSPIN]
 
         activationScripts.postActivation.text = ''
-          /bin/launchctl config user path ${lib.escapeShellArg config.environment.systemPath} >/dev/null
-          [[ ''${ /usr/bin/dscl . -read /Users/${user.username} UserShell; } == "UserShell: "${lib.escapeShellArg host.shell} ]] \
-            || /usr/bin/dscl . -create /Users/${user.username} UserShell ${lib.escapeShellArg host.shell}
           [[ ''${ /usr/bin/tailspin info 2>&1; } != *'tailspin has been disabled'* ]] || /usr/bin/tailspin enable >/dev/null
         '';
 
@@ -200,22 +176,6 @@
           computer = "never";
         };
         restartAfterFreeze = true;
-      };
-
-      # --- [SHELL] ----------------------------------------------------------------------
-
-      programs.zsh.enableBashCompletion = false;
-      environment = {
-        profiles = lib.mkForce [
-          "/etc/profiles/per-user/$USER"
-          "/run/current-system/sw"
-        ];
-        shells = [ host.shell ];
-        systemPath = lib.mkForce pathEntries;
-        etc.paths = {
-          text = lib.concatLines pathEntries;
-          knownSha256Hashes = [ "b69252d9ef27a2902707ee4a1217110cd2ab49d013a0a52cc9c39b81dd0298b5" ];
-        };
       };
     };
 }
