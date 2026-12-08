@@ -4,7 +4,6 @@
     {
       config,
       lib,
-      options,
       pkgs,
       ...
     }:
@@ -35,6 +34,8 @@
             | /usr/sbin/diskutil apfs unlockVolume "$uuid" -nomount -stdinpassphrase
         fi
         /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,nodev,owners -mountPoint /nix "$uuid"
+        # nobrowse drops the volume from the sidebar alone, and Finder still lists /nix at the disk root
+        /usr/bin/chflags hidden /nix
         [ -d /nix/store ]
       '';
 
@@ -84,6 +85,9 @@
 
           (( dry )) || ${lib.getExe config.local.nix.cachePrunePackage} /var/root/.cache/nix || status=$?
 
+          # Build folders a killed daemon orphans age out at the 7d of Nix's tmpfiles rule, which only systemd applies
+          (( dry )) || find /nix/var/nix/builds -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf -- {} + || status=$?
+
           TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T [nix-maintenance] done (status=%d)\n' -1 "$status"
           exit "$status"
         '';
@@ -108,54 +112,6 @@
           sandbox = "relaxed";
         };
       };
-
-      # --- [LINUX_BUILDER] --------------------------------------------------------------
-
-      # The Virtualization.framework guest boots on the first build connection, stops after 10 idle minutes,
-      # and substitutes its own closure from cache.nixos.org; nested /dev/kvm accelerates aarch64 guests alone
-      config.nix.linux-builder = {
-        enable = true;
-        package = pkgs.darwin.linux-builder-vz;
-        systems = [ "aarch64-linux" ];
-        # Four slots at the fleet's 4 cores give 16 processes on 8 vCPUs
-        maxJobs = 4;
-        supportedFeatures = [
-          "kvm"
-          "benchmark"
-          "big-parallel"
-          "nixos-test"
-        ];
-        config.virtualisation = {
-          cores = 8;
-          darwin-builder = {
-            memorySize = 16 * 1024;
-            diskSize = 64 * 1024;
-          };
-          # M3 and later hand the guest a working /dev/kvm, which kvm and nixos-test derivations need
-          vz.nestedVirtualization = true;
-        };
-      };
-      # Rosetta runs x86_64-linux builds in the same guest without kvm, behind native derby, on a copy of
-      # upstream's guest row that keeps its connection and pinned host key
-      config.nix.buildMachines =
-        options.nix.buildMachines.definitionsWithLocations
-        |> lib.findFirst (def: lib.hasSuffix "/linux-builder.nix" def.file) (
-          throw "nix-darwin defines no linux-builder machine"
-        )
-        |> (def: lib.head def.value)
-        |> (guest: [
-          (
-            guest
-            // {
-              speedFactor = 1;
-              systems = [ "x86_64-linux" ];
-              supportedFeatures = [
-                "benchmark"
-                "big-parallel"
-              ];
-            }
-          )
-        ]);
 
       # --- [GARBAGE_COLLECTION] ---------------------------------------------------------
 

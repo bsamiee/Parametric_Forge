@@ -1,4 +1,3 @@
-{ launchdJob, ... }:
 {
   flake.modules.darwin.base =
     {
@@ -9,7 +8,6 @@
       ...
     }:
     let
-      inherit (config.local) host;
       inherit (config.local.env) xdg;
       cfg = config.homebrew;
       brew = config.local.homebrew;
@@ -192,7 +190,6 @@
             HOMEBREW_BUNDLE_USER_CACHE = "${xdg.cacheHome}/homebrew/bundler";
             HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY = 1;
             HOMEBREW_BAT = 1;
-            HOMEBREW_NO_AUTO_UPDATE = 1;
             HOMEBREW_UPDATE_TO_TAG = 1;
             HOMEBREW_NO_ANALYTICS = 1;
             HOMEBREW_NO_ENV_HINTS = 1;
@@ -223,7 +220,7 @@
         (mkStampGate {
           name = "homebrew";
           key = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
-          bypass = ''! PATH="${cfg.prefix}/bin:${lib.makeBinPath [ pkgs.mas ]}:$PATH" ${asUser} --preserve-env=PATH ${lib.escapeShellArg brew.bin} bundle check --file=/etc/homebrew/Brewfile --no-upgrade >/dev/null 2>&1'';
+          bypass = ''! PATH="${cfg.prefix}/bin:${lib.makeBinPath [ pkgs.mas ]}:$PATH" ${asUser} --preserve-env=PATH ${lib.escapeShellArg brew.bin} bundle check --global --no-upgrade >/dev/null 2>&1'';
           paths =
             map lib.escapeShellArg [
               brew.bin
@@ -235,19 +232,5 @@
             ++ [ "${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*" ];
         })
       ];
-
-      # --- [LAUNCHD] --------------------------------------------------------------------
-
-      config.launchd.user.agents.brew-update.serviceConfig = launchdJob {
-        name = "brew-update";
-        argv = [
-          brew.bin
-          "update"
-          "--quiet"
-        ];
-        inherit (host) logDir;
-        lowPriority = true;
-        extra.StartInterval = 3600;
-      };
     };
 }
