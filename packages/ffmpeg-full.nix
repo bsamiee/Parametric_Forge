@@ -1,5 +1,3 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchFromGitHub,
   lib,
@@ -8,6 +6,9 @@
   pkgs,
   whisper-cpp,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride
   (pkgs.ffmpeg-full.override {
     inherit opencolorio whisper-cpp;

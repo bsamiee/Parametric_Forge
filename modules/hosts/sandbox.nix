@@ -11,7 +11,7 @@
     hm = [ { home.stateVersion = "26.11"; } ];
   };
 
-  # --- [VM_RUNNER] ----------------------------------------------------------------------
+  # --- [OUTPUTS] ------------------------------------------------------------------------
 
   flake.packages.aarch64-darwin.vm-sandbox = lib.addMetaAttrs {
     hydraPlatforms = [ ];

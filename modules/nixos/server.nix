@@ -3,7 +3,6 @@
 
     # --- [HEADLESS] ---------------------------------------------------------------------
 
-    documentation.man.enable = false;
     fonts.fontconfig.enable = false;
     xdg = {
       autostart.enable = false;
@@ -12,9 +11,12 @@
       sounds.enable = false;
     };
 
-    # --- [BOOT] -------------------------------------------------------------------------
+    # --- [ACCOUNTS] ---------------------------------------------------------------------
 
     services.userborn.enable = true;
+
+    # --- [BOOT] -------------------------------------------------------------------------
+
     boot = {
       tmp.cleanOnBoot = true;
       loader = {
@@ -33,5 +35,9 @@
       };
       services.nix-daemon.serviceConfig.OOMScoreAdjust = 250;
     };
+
+    # --- [DOCUMENTATION] ----------------------------------------------------------------
+
+    documentation.man.enable = false;
   };
 }

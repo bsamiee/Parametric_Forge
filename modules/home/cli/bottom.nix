@@ -10,54 +10,53 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local.theme) palette roles;
-
-      # --- [PLATFORM_FILTERS] -----------------------------------------------------------
-
-      platform =
-        if isDarwin then
-          {
-            flags.battery = true;
-            disk = {
-              name_filter.list = [ "devfs" ];
-              mount_filter.list = [
-                "^/System/Volumes/(VM|Preboot|Update|xarts|iSCPreboot|Hardware)$"
-                "^/Volumes/Recovery$"
-              ];
-            };
-            network_graph.interface_filter.list = [
-              "lo0"
-              "utun.*"
-              "awdl0"
-              "llw0"
-              "anpi.*"
-              "bridge.*"
-              "ap1"
-            ];
-          }
-        else
-          {
-            disk = {
-              name_filter = {
-                list = [ "^(loop|ram|zram)[0-9]+" ];
-                regex = true;
-              };
-              mount_filter.list = [ "^/(boot|dev|proc|run|sys|tmp)(/|$)" ];
-            };
-            network_graph.interface_filter.list = [
-              "lo"
-              "docker.*"
-              "br-.*"
-              "veth.*"
-              "virbr.*"
-            ];
-          };
     in
     {
-      programs = {
 
-        # --- [BOTTOM] -------------------------------------------------------------------
+      # --- [BOTTOM] ---------------------------------------------------------------------
 
-        bottom = {
+      programs.bottom =
+        let
+          platform =
+            if isDarwin then
+              {
+                flags.battery = true;
+                disk = {
+                  name_filter.list = [ "devfs" ];
+                  mount_filter.list = [
+                    "^/System/Volumes/(VM|Preboot|Update|xarts|iSCPreboot|Hardware)$"
+                    "^/Volumes/Recovery$"
+                  ];
+                };
+                network_graph.interface_filter.list = [
+                  "lo0"
+                  "utun.*"
+                  "awdl0"
+                  "llw0"
+                  "anpi.*"
+                  "bridge.*"
+                  "ap1"
+                ];
+              }
+            else
+              {
+                disk = {
+                  name_filter = {
+                    list = [ "^(loop|ram|zram)[0-9]+" ];
+                    regex = true;
+                  };
+                  mount_filter.list = [ "^/(boot|dev|proc|run|sys|tmp)(/|$)" ];
+                };
+                network_graph.interface_filter.list = [
+                  "lo"
+                  "docker.*"
+                  "br-.*"
+                  "veth.*"
+                  "virbr.*"
+                ];
+              };
+        in
+        {
           enable = true;
           package = pkgFor "bottom";
           settings = lib.mkMerge [
@@ -159,6 +158,5 @@
             platform
           ];
         };
-      };
     };
 }

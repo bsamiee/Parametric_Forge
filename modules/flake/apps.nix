@@ -5,6 +5,9 @@
   ...
 }:
 let
+
+  # --- [CONFIGURATIONS] -----------------------------------------------------------------
+
   configurations = {
     darwin = self.darwinConfigurations;
     nixos = self.nixosConfigurations;

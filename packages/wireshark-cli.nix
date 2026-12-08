@@ -1,10 +1,11 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchurl,
   mkPackageOverride,
   pkgs,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride pkgs.wireshark-cli (
   finalAttrs: _old: {
     version = "5.0.0";

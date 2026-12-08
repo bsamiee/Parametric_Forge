@@ -3,6 +3,14 @@
     { pkgs, ... }:
     {
 
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = [
+        pkgs.actionlint
+        pkgs.jactionlint
+        pkgs.zizmor
+      ];
+
       # --- [GH] -------------------------------------------------------------------------
 
       programs.gh = {
@@ -15,13 +23,5 @@
           spinner = "disabled";
         };
       };
-
-      # --- [ACTIONS_LINTERS] ------------------------------------------------------------
-
-      home.packages = [
-        pkgs.actionlint
-        pkgs.jactionlint
-        pkgs.zizmor
-      ];
     };
 }

@@ -11,13 +11,14 @@ in
       ...
     }:
     let
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
       support = "${config.home.homeDirectory}/Library/Application Support";
+
+      # --- [UNREAL_ENGINE_CLI] ----------------------------------------------------------
+
       engines = "${support}/Epic/UnrealEngineLauncher/LauncherInstalled.dat";
-      launcher = lib.escapeShellArg "${support}/Epic/EpicGamesLauncher/Saved/Config/MacEditor/GameUserSettings.ini";
-      autoUpdateKey = "ue:[^:]+:UE_[0-9]+\\.[0-9]+_AutoUpdate";
-
-      # --- [ENGINE_CLI] -----------------------------------------------------------------
-
       engineBins = {
         UnrealPak = "Binaries/Mac/UnrealPak";
         UnrealEditor-Cmd = "Binaries/Mac/UnrealEditor-Cmd";
@@ -72,73 +73,79 @@ in
       };
     in
     {
-      home = {
-        packages = [
-          (
-            engineBins
-            |> lib.mapAttrs' (name: _: lib.nameValuePair "bin/${name}" (lib.getExe engineDispatcher))
-            |> pkgs.linkFarm "unreal-engine-cli-bins"
-          )
-        ];
 
-        # --- [CONFIG] -------------------------------------------------------------------
+      # --- [PACKAGES] -------------------------------------------------------------------
 
-        file = {
-          "Library/Application Support/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml".source =
-            (pkgs.formats.xml { }).generate "BuildConfiguration.xml"
-              {
-                Configuration = {
-                  "@xmlns" = "https://www.unrealengine.com/BuildConfiguration";
-                  BuildConfiguration = {
-                    bAllowUBAExecutor = false;
-                    bUseDSYMFiles = true;
-                  };
+      home.packages = [
+        (
+          engineBins
+          |> lib.mapAttrs' (name: _: lib.nameValuePair "bin/${name}" (lib.getExe engineDispatcher))
+          |> pkgs.linkFarm "unreal-engine-cli-bins"
+        )
+      ];
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      home.file = {
+        "Library/Application Support/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml".source =
+          (pkgs.formats.xml { }).generate "BuildConfiguration.xml"
+            {
+              Configuration = {
+                "@xmlns" = "https://www.unrealengine.com/BuildConfiguration";
+                BuildConfiguration = {
+                  bAllowUBAExecutor = false;
+                  bUseDSYMFiles = true;
                 };
               };
-          "Library/Application Support/Epic/Unreal Engine/Engine/Config/UserEngine.ini".text =
-            lib.generators.toINI { }
-              {
-                "/Script/PythonScriptPlugin.PythonScriptPluginSettings" = {
-                  bRemoteExecution = true;
-                  # pydevd's compiled tracer cannot load from a zip, so the wheel is unpacked
-                  "+AdditionalPaths" = ''(Path="${
-                    pkgs.runCommand "unreal-debugpy-${pin.version}" { nativeBuildInputs = [ pkgs.unzip ]; } ''
-                      unzip -q ${pkgs.fetchurl { inherit (pin) url hash; }} 'debugpy/*' -d "$out"
-                    ''
-                  }")'';
-                };
-                "Core.Log" = {
-                  LogPython = "Verbose";
-                  LogPythonRemoteExecution = "Verbose";
-                  LogModelContextProtocol = "Verbose";
-                  LogRemoteControl = "Verbose";
-                };
-              };
-          "Library/Application Support/Epic/Unreal Engine/Engine/Config/UserEditorPerProjectUserSettings.ini".text =
-            lib.generators.toINI { } {
-              "/Script/PythonScriptPlugin.PythonScriptPluginUserSettings" = {
-                bDeveloperMode = true;
-                TypeHintingMode = "TypeChecker";
-              };
-              "/Script/ModelContextProtocolEngine.ModelContextProtocolSettings".bAutoStartServer = true;
             };
-          "Library/Application Support/Epic/Unreal Engine/Engine/Config/UserEditorSettings.ini".text =
-            lib.generators.toINI { }
-              {
-                "/Script/UnrealEd.CrashReportsPrivacySettings".bSendUnattendedBugReports = false;
-                "/Script/UnrealEd.AnalyticsPrivacySettings".bSendUsageData = false;
+        "Library/Application Support/Epic/Unreal Engine/Engine/Config/UserEngine.ini".text =
+          lib.generators.toINI { }
+            {
+              "/Script/PythonScriptPlugin.PythonScriptPluginSettings" = {
+                bRemoteExecution = true;
+                # pydevd's compiled tracer cannot load from a zip, so the wheel is unpacked
+                "+AdditionalPaths" = ''(Path="${
+                  pkgs.runCommand "unreal-debugpy-${pin.version}" { nativeBuildInputs = [ pkgs.unzip ]; } ''
+                    unzip -q ${pkgs.fetchurl { inherit (pin) url hash; }} 'debugpy/*' -d "$out"
+                  ''
+                }")'';
               };
-        };
+              "Core.Log" = {
+                LogPython = "Verbose";
+                LogPythonRemoteExecution = "Verbose";
+                LogModelContextProtocol = "Verbose";
+                LogRemoteControl = "Verbose";
+              };
+            };
+        "Library/Application Support/Epic/Unreal Engine/Engine/Config/UserEditorPerProjectUserSettings.ini".text =
+          lib.generators.toINI { } {
+            "/Script/PythonScriptPlugin.PythonScriptPluginUserSettings" = {
+              bDeveloperMode = true;
+              TypeHintingMode = "TypeChecker";
+            };
+            "/Script/ModelContextProtocolEngine.ModelContextProtocolSettings".bAutoStartServer = true;
+          };
+        "Library/Application Support/Epic/Unreal Engine/Engine/Config/UserEditorSettings.ini".text =
+          lib.generators.toINI { }
+            {
+              "/Script/UnrealEd.CrashReportsPrivacySettings".bSendUnattendedBugReports = false;
+              "/Script/UnrealEd.AnalyticsPrivacySettings".bSendUsageData = false;
+            };
+      };
 
-        # --- [LAUNCHER_AUTO_UPDATE] -----------------------------------------------------
+      # --- [LAUNCHER_AUTO_UPDATE] -------------------------------------------------------
 
-        activation.setUnrealEngineAutoUpdate = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      home.activation.setUnrealEngineAutoUpdate =
+        let
+          launcher = lib.escapeShellArg "${support}/Epic/EpicGamesLauncher/Saved/Config/MacEditor/GameUserSettings.ini";
+          autoUpdateKey = "ue:[^:]+:UE_[0-9]+\\.[0-9]+_AutoUpdate";
+        in
+        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           if [[ -f ${launcher} ]] && grep -Eq ${lib.escapeShellArg "^(${autoUpdateKey})=False[[:space:]]*$"} ${launcher} \
             && ! /usr/bin/pgrep -qf 'Epic Games Launcher\.app/Contents/MacOS/'; then
             # shellcheck disable=SC2016
             run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?Rm)^(${autoUpdateKey})=False$"} '$1=True' ${launcher}
           fi
         '';
-      };
     };
 }

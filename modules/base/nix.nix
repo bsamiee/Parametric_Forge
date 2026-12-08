@@ -10,12 +10,9 @@ in
       pkgs,
       ...
     }:
-    let
-      opState = "${config.local.env.xdg.stateHome}/op";
-    in
     {
 
-      # --- [GC_ROOT_POLICY] -------------------------------------------------------------
+      # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.nix.angrrPolicy = lib.mkOption {
         readOnly = true;
@@ -34,56 +31,63 @@ in
 
       # --- [NIX] ------------------------------------------------------------------------
 
-      config.nix = {
-        package = pkgs.nixVersions.latest;
-        channel.enable = false;
-        registry = removeAttrs inputs [ "self" ] |> lib.mapAttrs (_: flake: { inherit flake; });
-        extraOptions = "!include ${opState}/nix-tokens.conf";
+      config.nix =
+        let
+          opState = "${config.local.env.xdg.stateHome}/op";
+        in
+        {
+          package = pkgs.nixVersions.latest;
+          channel.enable = false;
+          registry = removeAttrs inputs [ "self" ] |> lib.mapAttrs (_: flake: { inherit flake; });
+          extraOptions = "!include ${opState}/nix-tokens.conf";
 
-        settings = {
-          experimental-features = [
-            "nix-command"
-            "flakes"
-            "pipe-operators"
-          ];
-          nix-path = config.nix.nixPath;
-          flake-registry = "";
-          use-xdg-base-directories = true;
+          settings = {
 
-          # --- [PERFORMANCE_AND_SUBSTITUTION]
+            # --- [FEATURES_AND_PATHS]
 
-          min-free = "10G";
-          max-free = "30G";
-          http3 = true;
-          http-connections = 50;
-          max-substitution-jobs = 32;
-          max-silent-time = 1800;
-          connect-timeout = 10;
-          stalled-download-timeout = 30;
-          narinfo-cache-negative-ttl = 60;
-          narinfo-cache-positive-ttl = 604800;
-          fallback = true;
-          builders-use-substitutes = true;
+            experimental-features = [
+              "nix-command"
+              "flakes"
+              "pipe-operators"
+            ];
+            nix-path = config.nix.nixPath;
+            flake-registry = "";
+            use-xdg-base-directories = true;
 
-          # --- [BUILD_BEHAVIOR]
+            # --- [PERFORMANCE_AND_SUBSTITUTION]
 
-          keep-going = true;
-          warn-dirty = false;
-          accept-flake-config = true;
-          show-trace = true;
-          log-lines = 100;
-          trace-import-from-derivation = true;
-          warn-large-path-threshold = "64M";
-          lint-url-literals = "warn";
-          lint-short-path-literals = "warn";
+            min-free = "10G";
+            max-free = "30G";
+            http3 = true;
+            http-connections = 50;
+            max-substitution-jobs = 32;
+            max-silent-time = 1800;
+            connect-timeout = 10;
+            stalled-download-timeout = 30;
+            narinfo-cache-negative-ttl = 60;
+            narinfo-cache-positive-ttl = 604800;
+            fallback = true;
+            builders-use-substitutes = true;
 
-          # --- [CACHES]
+            # --- [BUILD_BEHAVIOR]
 
-          substituters = lib.mapAttrsToList (_: cache: cache.url) network.caches;
-          trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) network.caches;
-          netrc-file = "${opState}/nix-netrc";
+            keep-going = true;
+            warn-dirty = false;
+            accept-flake-config = true;
+            show-trace = true;
+            log-lines = 100;
+            trace-import-from-derivation = true;
+            warn-large-path-threshold = "64M";
+            lint-url-literals = "warn";
+            lint-short-path-literals = "warn";
+
+            # --- [CACHES]
+
+            substituters = lib.mapAttrsToList (_: cache: cache.url) network.caches;
+            trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) network.caches;
+            netrc-file = "${opState}/nix-netrc";
+          };
         };
-      };
 
       # --- [NH] -------------------------------------------------------------------------
 

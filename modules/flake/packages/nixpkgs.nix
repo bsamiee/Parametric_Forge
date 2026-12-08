@@ -6,7 +6,7 @@
 }:
 {
 
-  # --- [MANIFEST] -----------------------------------------------------------------------
+  # --- [OPTIONS] ------------------------------------------------------------------------
 
   options.local.manifest = lib.mkOption {
     type = lib.types.raw;
@@ -14,19 +14,9 @@
     default = import ./_manifest.nix { inherit lib; };
   };
 
-  # --- [SYSTEMS] ------------------------------------------------------------------------
-
-  config.systems = [
-    "aarch64-darwin"
-    "aarch64-linux"
-    "x86_64-linux"
-  ];
-
-  # --- [PACKAGE_SET] --------------------------------------------------------------------
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
   config = {
-    flake.overlays.default = import ./_overlay.nix;
-
     perSystem =
       { system, ... }:
       {
@@ -37,4 +27,16 @@
         };
       };
   };
+
+  # --- [SYSTEMS] ------------------------------------------------------------------------
+
+  config.systems = [
+    "aarch64-darwin"
+    "aarch64-linux"
+    "x86_64-linux"
+  ];
+
+  # --- [OUTPUTS] ------------------------------------------------------------------------
+
+  config.flake.overlays.default = import ./_overlay.nix;
 }

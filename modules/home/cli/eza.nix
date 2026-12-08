@@ -3,16 +3,18 @@
     { config, lib, ... }:
     let
       inherit (config.local.theme) palette roles;
-      fg = color: { foreground = color.hex; };
-      fgBold = color: fg color // { is_bold = true; };
-      fgKeys = color: keys: lib.genAttrs keys (_: fg color);
     in
     {
-      programs = {
 
-        # --- [EZA] ----------------------------------------------------------------------
+      # --- [EZA] ------------------------------------------------------------------------
 
-        eza = {
+      programs.eza =
+        let
+          fg = color: { foreground = color.hex; };
+          fgBold = color: fg color // { is_bold = true; };
+          fgKeys = color: keys: lib.genAttrs keys (_: fg color);
+        in
+        {
           enable = true;
           git = true;
           icons = "auto";
@@ -133,6 +135,5 @@
             "broken_path_overlay"
           ];
         };
-      };
     };
 }

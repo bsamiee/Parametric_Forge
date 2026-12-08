@@ -1,10 +1,11 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchpatch2,
   mkPackageOverride,
   pkgs,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride pkgs.fontforge (
   _: old: {
     patches = old.patches ++ [

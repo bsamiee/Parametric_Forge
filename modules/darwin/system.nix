@@ -22,8 +22,35 @@
         "/sbin"
       ];
 
-      # --- [STAMP_GATE] -----------------------------------------------------------------
+      # --- [STAMPS] ---------------------------------------------------------------------
 
+      appsDir = "/Applications/Nix Apps";
+      usersStamp = {
+        hash =
+          {
+            inherit (config.users) knownUsers;
+            users =
+              config.users.users
+              |> lib.filterAttrs (_: u: lib.elem u.name config.users.knownUsers)
+              |> lib.mapAttrs (
+                _: u: {
+                  inherit (u)
+                    name
+                    uid
+                    gid
+                    description
+                    home
+                    shell
+                    isHidden
+                    createHome
+                    ;
+                }
+              );
+          }
+          |> builtins.toJSON
+          |> builtins.hashString "sha256";
+        paths = [ "/var/db/dslocal/nodes/Default/users" ];
+      };
       mkStampGate =
         {
           name,
@@ -55,36 +82,6 @@
             fi
           '')
         ];
-
-      # --- [STAMPS] ---------------------------------------------------------------------
-
-      appsDir = "/Applications/Nix Apps";
-      usersStamp = {
-        hash =
-          {
-            inherit (config.users) knownUsers;
-            users =
-              config.users.users
-              |> lib.filterAttrs (_: u: lib.elem u.name config.users.knownUsers)
-              |> lib.mapAttrs (
-                _: u: {
-                  inherit (u)
-                    name
-                    uid
-                    gid
-                    description
-                    home
-                    shell
-                    isHidden
-                    createHome
-                    ;
-                }
-              );
-          }
-          |> builtins.toJSON
-          |> builtins.hashString "sha256";
-        paths = [ "/var/db/dslocal/nodes/Default/users" ];
-      };
     in
     {
 
@@ -92,22 +89,33 @@
 
       _module.args = { inherit mkStampGate; };
 
-      # --- [DARWIN_ENVIRONMENT] ---------------------------------------------------------
+      # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.env = { inherit pathEntries; };
 
-      # --- [SYSTEM] ---------------------------------------------------------------------
+      # --- [IDENTITY] -------------------------------------------------------------------
 
       networking.computerName = host.label;
+      system.primaryUser = user.username;
+
+      # --- [DOCUMENTATION] --------------------------------------------------------------
+
       documentation.enable = false;
       programs.info.enable = false;
 
+      # --- [SYSTEM] ---------------------------------------------------------------------
+
       system = {
-        primaryUser = user.username;
+
+        # --- [TOOLS]
+
         tools = {
           darwin-uninstaller.enable = false;
           darwin-option.enable = false;
         };
+
+        # --- [SOFTWARE_UPDATE]
+
         defaults.SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
 
         # --- [ACTIVATION_GATES]
@@ -136,16 +144,16 @@
             hash = config.power |> builtins.toJSON |> builtins.hashString "sha256";
             paths = [ "/Library/Preferences/com.apple.PowerManagement*.plist" ];
           };
-
-          # --- [USER_SESSION]
-
-          postActivation.text = ''
-            /bin/launchctl config user path ${lib.escapeShellArg config.environment.systemPath} >/dev/null
-            [[ ''${ /usr/bin/dscl . -read /Users/${user.username} UserShell; } == "UserShell: "${lib.escapeShellArg host.shell} ]] \
-              || /usr/bin/dscl . -create /Users/${user.username} UserShell ${lib.escapeShellArg host.shell}
-            [[ ''${ /usr/bin/tailspin info 2>&1; } != *'tailspin has been disabled'* ]] || /usr/bin/tailspin enable >/dev/null
-          '';
         };
+
+        # --- [USER_SESSION]
+
+        activationScripts.postActivation.text = ''
+          /bin/launchctl config user path ${lib.escapeShellArg config.environment.systemPath} >/dev/null
+          [[ ''${ /usr/bin/dscl . -read /Users/${user.username} UserShell; } == "UserShell: "${lib.escapeShellArg host.shell} ]] \
+            || /usr/bin/dscl . -create /Users/${user.username} UserShell ${lib.escapeShellArg host.shell}
+          [[ ''${ /usr/bin/tailspin info 2>&1; } != *'tailspin has been disabled'* ]] || /usr/bin/tailspin enable >/dev/null
+        '';
 
         # --- [LOG_ROTATION]
 
@@ -194,7 +202,7 @@
         restartAfterFreeze = true;
       };
 
-      # --- [SHELL_ENVIRONMENT] ----------------------------------------------------------
+      # --- [SHELL] ----------------------------------------------------------------------
 
       programs.zsh.enableBashCompletion = false;
       environment = {

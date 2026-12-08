@@ -8,7 +8,6 @@
     }:
     let
       apps = config.local.applications;
-      copyRoot = "${config.home.homeDirectory}/${config.targets.darwin.copyApps.directory}";
 
       # --- [BUNDLED_CLI] ----------------------------------------------------------------
 
@@ -35,23 +34,8 @@
           '';
     in
     {
-      config = {
 
-        # --- [COPY_APPS] ----------------------------------------------------------------
-
-        # copyApps' App Management probe resets every app's SystemPolicyAppBundles grant when one touch fails
-        targets.darwin.copyApps.enableChecks = false;
-
-        # --- [PACKAGES] -----------------------------------------------------------------
-
-        # `redeploy upgrade` runs brew bundle outside activation, where Homebrew otherwise installs its own mas
-        home.packages = [
-          bundledCli
-          pkgs.mas
-        ];
-      };
-
-      # --- [CATALOG] --------------------------------------------------------------------
+      # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.applications = lib.mkOption {
         type = lib.types.attrsOf (
@@ -75,67 +59,86 @@
         );
       };
 
-      config.local.applications = {
-        antigravity = {
-          id = "com.google.antigravity";
-          path = "/Applications/Antigravity.app";
+      # --- [CATALOG] --------------------------------------------------------------------
+
+      config.local.applications =
+        let
+          copyRoot = "${config.home.homeDirectory}/${config.targets.darwin.copyApps.directory}";
+        in
+        {
+          antigravity = {
+            id = "com.google.antigravity";
+            path = "/Applications/Antigravity.app";
+          };
+          arc = {
+            id = "company.thebrowser.Browser";
+            path = "/Applications/Arc.app";
+          };
+          betterzip.id = "com.macitbetter.betterzip";
+          calibre.id = "net.kovidgoyal.calibre";
+          chatgpt = {
+            id = "com.openai.codex";
+            path = "/Applications/ChatGPT.app";
+          };
+          chrome = {
+            id = "com.google.Chrome";
+            path = "/Applications/Google Chrome.app";
+          };
+          colorsync.id = "com.apple.ColorSyncUtility";
+          drafts = {
+            id = "com.agiletortoise.Drafts-OSX";
+            path = "/Applications/Drafts.app";
+          };
+          epic = {
+            id = "com.epicgames.EpicGamesLauncher";
+            path = "/Applications/Epic Games Launcher.app";
+          };
+          finder.id = "com.apple.finder";
+          messages = {
+            id = "com.apple.MobileSMS";
+            path = "/System/Applications/Messages.app";
+          };
+          mpv = {
+            id = "io.mpv";
+            path = "${copyRoot}/mpv.app";
+          };
+          onePassword = {
+            id = "com.1password.1password";
+            path = "/Applications/1Password.app";
+          };
+          preview.id = "com.apple.Preview";
+          rasad = {
+            id = "app.rasm.rasad";
+            path = "/Applications/Rasad.app";
+          };
+          rhino.id = "com.mcneel.rhinoceros.9";
+          superhuman = {
+            id = "com.superhuman.electron";
+            path = "/Applications/Superhuman.app";
+          };
+          suspiciousPackage.id = "com.mothersruin.SuspiciousPackageApp";
+          tailscale = {
+            id = "io.tailscale.ipn.macsys";
+            path = "/Applications/Tailscale.app";
+          };
+          typeface.id = "com.criminalbird.typeface.beta";
+          wezterm = {
+            id = "com.github.wez.wezterm";
+            path = "/Applications/WezTerm.app";
+          };
         };
-        arc = {
-          id = "company.thebrowser.Browser";
-          path = "/Applications/Arc.app";
-        };
-        betterzip.id = "com.macitbetter.betterzip";
-        calibre.id = "net.kovidgoyal.calibre";
-        chatgpt = {
-          id = "com.openai.codex";
-          path = "/Applications/ChatGPT.app";
-        };
-        chrome = {
-          id = "com.google.Chrome";
-          path = "/Applications/Google Chrome.app";
-        };
-        colorsync.id = "com.apple.ColorSyncUtility";
-        drafts = {
-          id = "com.agiletortoise.Drafts-OSX";
-          path = "/Applications/Drafts.app";
-        };
-        epic = {
-          id = "com.epicgames.EpicGamesLauncher";
-          path = "/Applications/Epic Games Launcher.app";
-        };
-        finder.id = "com.apple.finder";
-        messages = {
-          id = "com.apple.MobileSMS";
-          path = "/System/Applications/Messages.app";
-        };
-        mpv = {
-          id = "io.mpv";
-          path = "${copyRoot}/mpv.app";
-        };
-        onePassword = {
-          id = "com.1password.1password";
-          path = "/Applications/1Password.app";
-        };
-        preview.id = "com.apple.Preview";
-        rasad = {
-          id = "app.rasm.rasad";
-          path = "/Applications/Rasad.app";
-        };
-        rhino.id = "com.mcneel.rhinoceros.9";
-        superhuman = {
-          id = "com.superhuman.electron";
-          path = "/Applications/Superhuman.app";
-        };
-        suspiciousPackage.id = "com.mothersruin.SuspiciousPackageApp";
-        tailscale = {
-          id = "io.tailscale.ipn.macsys";
-          path = "/Applications/Tailscale.app";
-        };
-        typeface.id = "com.criminalbird.typeface.beta";
-        wezterm = {
-          id = "com.github.wez.wezterm";
-          path = "/Applications/WezTerm.app";
-        };
-      };
+
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      config.home.packages = [
+        bundledCli
+        # `redeploy upgrade` runs brew bundle outside activation, where Homebrew otherwise installs its own mas
+        pkgs.mas
+      ];
+
+      # --- [COPY_APPS] ------------------------------------------------------------------
+
+      # copyApps' App Management probe resets every app's SystemPolicyAppBundles grant when one touch fails
+      config.targets.darwin.copyApps.enableChecks = false;
     };
 }

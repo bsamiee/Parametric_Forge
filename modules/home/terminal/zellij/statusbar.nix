@@ -17,6 +17,9 @@
         ribbon
         sheetKey
         ;
+
+      # --- [STATUSBAR_SETTINGS] ---------------------------------------------------------
+
       permissions = [
         "ReadApplicationState"
         "ChangeApplicationState"
@@ -37,9 +40,6 @@
         };
         other = "input";
       };
-
-      # --- [STATUSBAR_SETTINGS] ---------------------------------------------------------
-
       hex = color: lib.fromHexString (lib.removePrefix "#" color.hex);
       layer = name: color: {
         inherit name;
@@ -123,7 +123,7 @@
     in
     {
 
-      # --- [EXPORTS] --------------------------------------------------------------------
+      # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.zellij = {
         inherit asks;

@@ -1,11 +1,12 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   lib,
   mkPackageOverride,
   pkgs,
   stdenv,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 if stdenv.hostPlatform.isDarwin then
   mkPackageOverride pkgs.llvmPackages_23.lldb (
     _: old: {

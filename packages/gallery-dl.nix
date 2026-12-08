@@ -1,11 +1,12 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchFromCodeberg,
   mkPackageOverride,
   pkgs,
   yt-dlp,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride (pkgs.gallery-dl.override { inherit yt-dlp; }) (
   _: _: {
     version = "1.32.21-unstable-2026-12-03";

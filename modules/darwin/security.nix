@@ -8,23 +8,32 @@ in
     let
       inherit (config.local) user;
       apps = config.home-manager.users.${user.username}.local.applications;
-      aeDir = dirOf apps.afterEffects.path;
     in
     {
 
-      # --- [DEVELOPER_TOOLS] ------------------------------------------------------------
+      # --- [REMOTE_LOGIN] ---------------------------------------------------------------
 
-      system.activationScripts.postActivation.text = ''
-        [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
-        xcode=/Applications/Xcode.app/Contents/Developer
-        [[ ! -d $xcode || ''${ /usr/bin/xcode-select --print-path 2>/dev/null; } == "$xcode" ]] || /usr/bin/xcode-select --switch "$xcode"
-        uxp='/Library/Application Support/Adobe/UXP/Developer/settings.json'
-        [[ -f $uxp && $(<"$uxp") == '{"developer": true}' ]] || { /bin/mkdir -p "''${uxp%/*}" && printf '%s\n' '{"developer": true}' >"$uxp"; }
-        ai=${lib.escapeShellArg "${dirOf apps.illustrator.path}/AIFeatures.cfg"}
-        [[ ! -d ''${ai%/*} || -f $ai ]] || printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<Features>' '<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>' '<Feature name="UXPPluginRuntimeGroupFor3P" enabled="1" configurableInRelease="1"/>' '</Features>' >"$ai"
-        ae=${lib.escapeShellArg "/Library/Application Support/Adobe/${baseNameOf aeDir}/developer-mode"}
-        [[ ! -d ${lib.escapeShellArg aeDir} || -f $ae ]] || { /bin/mkdir -p "''${ae%/*}" && : >"$ae"; }
+      services.openssh.extraConfig = ''
+        AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") network.tailnet.cidrs}
+        PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
       '';
+
+      # --- [SUDO] -----------------------------------------------------------------------
+
+      security.sudo.extraConfig = ''
+        Defaults always_set_home
+        ${user.username} ALL=(ALL) NOPASSWD: ALL
+      '';
+      security.pam.services.sudo_local.enable = false;
+
+      # --- [FIREWALL] -------------------------------------------------------------------
+
+      networking.applicationFirewall.enable = false;
+
+      # --- [GATEKEEPER] -----------------------------------------------------------------
+
+      system.defaults.CustomSystemPreferences."/Library/Preferences/com.apple.security".GKAutoRearm =
+        false;
 
       # --- [UNIFIED_LOG_PRIVATE_DATA] ---------------------------------------------------
 
@@ -48,31 +57,22 @@ in
             ];
           };
 
-      # --- [REMOTE_LOGIN] ---------------------------------------------------------------
+      # --- [DEVELOPER_TOOLS] ------------------------------------------------------------
 
-      services.openssh.extraConfig = ''
-        AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") network.tailnet.cidrs}
-        PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
-      '';
-
-      # --- [SUDO] -----------------------------------------------------------------------
-
-      security.sudo.extraConfig = ''
-        Defaults always_set_home
-        ${user.username} ALL=(ALL) NOPASSWD: ALL
-      '';
-
-      # --- [FIREWALL] -------------------------------------------------------------------
-
-      networking.applicationFirewall.enable = false;
-
-      # --- [GATEKEEPER] -----------------------------------------------------------------
-
-      system.defaults.CustomSystemPreferences."/Library/Preferences/com.apple.security".GKAutoRearm =
-        false;
-
-      # --- [PAM] ------------------------------------------------------------------------
-
-      security.pam.services.sudo_local.enable = false;
+      system.activationScripts.postActivation.text =
+        let
+          aeDir = dirOf apps.afterEffects.path;
+        in
+        ''
+          [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
+          xcode=/Applications/Xcode.app/Contents/Developer
+          [[ ! -d $xcode || ''${ /usr/bin/xcode-select --print-path 2>/dev/null; } == "$xcode" ]] || /usr/bin/xcode-select --switch "$xcode"
+          uxp='/Library/Application Support/Adobe/UXP/Developer/settings.json'
+          [[ -f $uxp && $(<"$uxp") == '{"developer": true}' ]] || { /bin/mkdir -p "''${uxp%/*}" && printf '%s\n' '{"developer": true}' >"$uxp"; }
+          ai=${lib.escapeShellArg "${dirOf apps.illustrator.path}/AIFeatures.cfg"}
+          [[ ! -d ''${ai%/*} || -f $ai ]] || printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<Features>' '<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>' '<Feature name="UXPPluginRuntimeGroupFor3P" enabled="1" configurableInRelease="1"/>' '</Features>' >"$ai"
+          ae=${lib.escapeShellArg "/Library/Application Support/Adobe/${baseNameOf aeDir}/developer-mode"}
+          [[ ! -d ${lib.escapeShellArg aeDir} || -f $ae ]] || { /bin/mkdir -p "''${ae%/*}" && : >"$ae"; }
+        '';
     };
 }

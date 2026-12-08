@@ -12,23 +12,8 @@
       inherit (config.local) secrets;
       inherit (config.lib.zsh) dotDirRel;
 
-      # --- [WORDCODE] -------------------------------------------------------------------
+      # --- [INIT_ORDER] -----------------------------------------------------------------
 
-      zshBin = lib.getExe config.programs.zsh.package;
-      zshCompiled =
-        src:
-        pkgs.runCommandLocal "${src.name or (baseNameOf (toString src))}-zwc" { } ''
-          cp -RL ${src} $out
-          chmod -R u+w $out
-          ${zshBin} -f -c 'for f in $1/**/*.zsh(N.); zcompile -- $f' _ $out
-        '';
-      zshInit =
-        name: envVars: cmd:
-        pkgs.runCommandLocal "${name}-zwc" envVars ''
-          mkdir $out
-          ${cmd}
-          ${zshBin} -f -c 'zcompile -- $1' _ $out/init.zsh
-        '';
       zshOrder = {
         fpathPreinit = 400;
         zstyle = 550;
@@ -47,42 +32,30 @@
         sessionCacheRefresh = 1950;
       };
 
-      # --- [SESSION_ENV] ----------------------------------------------------------------
+      # --- [WORDCODE] -------------------------------------------------------------------
 
-      sessionRows = config.home.sessionVariables // env.sharedEnv;
-      sessionNames = builtins.attrNames sessionRows;
-      envStamp =
-        sessionRows
-        |> builtins.toJSON
-        |> builtins.hashString "sha256"
-        |> builtins.substring 0 16;
+      zshBin = lib.getExe config.programs.zsh.package;
+      zshCompiled =
+        src:
+        pkgs.runCommandLocal "${src.name or (baseNameOf (toString src))}-zwc" { } ''
+          cp -RL ${src} $out
+          chmod -R u+w $out
+          ${zshBin} -f -c 'for f in $1/**/*.zsh(N.); zcompile -- $f' _ $out
+        '';
+      zshInit =
+        name: envVars: cmd:
+        pkgs.runCommandLocal "${name}-zwc" envVars ''
+          mkdir $out
+          ${cmd}
+          ${zshBin} -f -c 'zcompile -- $1' _ $out/init.zsh
+        '';
     in
     {
 
-      # --- [EXPORTS] --------------------------------------------------------------------
+      # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
 
       _module.args = {
         inherit zshCompiled zshInit zshOrder;
-      };
-
-      # --- [STARTUP_FILES] --------------------------------------------------------------
-
-      home = {
-        shell.enableShellIntegration = false;
-
-        file = {
-          ".zshenv".enable = false;
-        }
-        // lib.genAttrs' [ ".zshenv" ".zshrc" ".zprofile" ] (
-          name:
-          lib.nameValuePair "${dotDirRel}/${name}.zwc" {
-            source = pkgs.runCommandLocal "zsh${name}.zwc" { } ''
-              cp ${config.home.file."${dotDirRel}/${name}".source} ${name}
-              ${zshBin} -f -c 'zcompile -- $1' _ ${name}
-              mv ${name}.zwc $out
-            '';
-          }
-        );
       };
 
       # --- [ZSH] ------------------------------------------------------------------------
@@ -95,40 +68,50 @@
 
         # --- [ENV_EXTRA]
 
-        envExtra = lib.mkMerge [
-          (lib.mkOrder 500 ''
-            setopt no_equals no_nomatch
-            disable log
-            ulimit -Sn 65536 2>/dev/null
+        envExtra =
+          let
+            sessionRows = config.home.sessionVariables // env.sharedEnv;
+            sessionNames = builtins.attrNames sessionRows;
+            envStamp =
+              sessionRows
+              |> builtins.toJSON
+              |> builtins.hashString "sha256"
+              |> builtins.substring 0 16;
+          in
+          lib.mkMerge [
+            (lib.mkOrder 500 ''
+              setopt no_equals no_nomatch
+              disable log
+              ulimit -Sn 65536 2>/dev/null
 
-            typeset -U PATH path
-            [[ -z ''${TERMINFO_DIRS-} ]] || export TERMINFO_DIRS=''${(j.:.)''${(us.:.)TERMINFO_DIRS}}
-            ${lib.optionalString (env.pathEntries != [ ]) ''
-              if [[ ''${IN_NIX_SHELL-} != pure ]]; then
+              typeset -U PATH path
+              [[ -z ''${TERMINFO_DIRS-} ]] || export TERMINFO_DIRS=''${(j.:.)''${(us.:.)TERMINFO_DIRS}}
+              ${lib.optionalString (env.pathEntries != [ ]) ''
+                if [[ ''${IN_NIX_SHELL-} != pure ]]; then
+                  () {
+                    local -a _desired=(${lib.escapeShellArgs env.pathEntries})
+                    local -a _managed=(''${(s.:.)SESSION_PATH_MANAGED} $_desired)
+                    local _i=''${path[(i)(''${(j:|:)~''${(@b)_managed}})]}
+                    path=(''${path[1,_i-1]} $_desired ''${''${path[_i,-1]}:|_managed})
+                  }
+                  export SESSION_PATH_MANAGED=${lib.escapeShellArg (lib.concatStringsSep ":" env.pathEntries)}
+                fi
+              ''}
+            '')
+            ''
+              if [[ ''${SESSION_ENV_STAMP-} != ${envStamp} ]]; then
                 () {
-                  local -a _desired=(${lib.escapeShellArgs env.pathEntries})
-                  local -a _managed=(''${(s.:.)SESSION_PATH_MANAGED} $_desired)
-                  local _i=''${path[(i)(''${(j:|:)~''${(@b)_managed}})]}
-                  path=(''${path[1,_i-1]} $_desired ''${''${path[_i,-1]}:|_managed})
+                  local -a _keep=(${lib.escapeShellArgs sessionNames})
+                  local -a _stale=(''${''${=SESSION_ENV_NAMES-}:|_keep})
+                  (( ! $#_stale )) || unset -- $_stale
                 }
-                export SESSION_PATH_MANAGED=${lib.escapeShellArg (lib.concatStringsSep ":" env.pathEntries)}
+                export ${
+                  lib.concatMapAttrsStringSep " " (k: v: "${k}=${lib.escapeShellArg (toString v)}") sessionRows
+                } SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString sessionNames)}
               fi
-            ''}
-          '')
-          ''
-            if [[ ''${SESSION_ENV_STAMP-} != ${envStamp} ]]; then
-              () {
-                local -a _keep=(${lib.escapeShellArgs sessionNames})
-                local -a _stale=(''${''${=SESSION_ENV_NAMES-}:|_keep})
-                (( ! $#_stale )) || unset -- $_stale
-              }
-              export ${
-                lib.concatMapAttrsStringSep " " (k: v: "${k}=${lib.escapeShellArg (toString v)}") sessionRows
-              } SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString sessionNames)}
-            fi
-            [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || source ${lib.escapeShellArg secrets.sessionCache}
-          ''
-        ];
+              [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || source ${lib.escapeShellArg secrets.sessionCache}
+            ''
+          ];
 
         # --- [TERMINAL_MARKS]
 
@@ -161,5 +144,23 @@
           PROMPT=$'%{\e]133;A;k=i\a%}'$PROMPT$'%{\e]133;B\a%}'
         '';
       };
+
+      # --- [STARTUP_FILES] --------------------------------------------------------------
+
+      home.shell.enableShellIntegration = false;
+
+      home.file = {
+        ".zshenv".enable = false;
+      }
+      // lib.genAttrs' [ ".zshenv" ".zshrc" ".zprofile" ] (
+        name:
+        lib.nameValuePair "${dotDirRel}/${name}.zwc" {
+          source = pkgs.runCommandLocal "zsh${name}.zwc" { } ''
+            cp ${config.home.file."${dotDirRel}/${name}".source} ${name}
+            ${zshBin} -f -c 'zcompile -- $1' _ ${name}
+            mv ${name}.zwc $out
+          '';
+        }
+      );
     };
 }

@@ -16,15 +16,34 @@ in
       inherit (config.local) host theme;
       inherit (theme) roles palette;
       inherit (chords.zellij) aliases;
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
       cacheDir =
         if isDarwin then
           "${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij"
         else
           "${config.xdg.cacheHome}/zellij";
-
-      # --- [PLUGINS] --------------------------------------------------------------------
-
       pluginDir = "zellij/plugins";
+
+      # --- [THEME] ----------------------------------------------------------------------
+
+      tone = {
+        bg = roles.surface.base;
+        inherit (roles.surface) surface selected;
+        fg = roles.text.primary;
+        inherit (roles.text) subtle muted inverse;
+        focus = roles.accent.primary;
+        session = roles.accent.secondary;
+        need = roles.inbox.needs_you;
+        run = roles.inbox.working;
+        idle = roles.state.info;
+        fail = roles.inbox.failed;
+        inherit (roles.inbox) done;
+      };
+
+      # --- [ZELLIJ_PLUGIN_GRANTS] -------------------------------------------------------
+
       plugins =
         lib.mapAttrs (name: p: p // { file = "${config.xdg.configHome}/${pluginDir}/${name}.wasm"; })
           {
@@ -59,168 +78,154 @@ in
           mv "$file.tmp" "$file"
         '';
       };
-
-      # --- [THEME] ----------------------------------------------------------------------
-
-      tone = {
-        bg = roles.surface.base;
-        inherit (roles.surface) surface selected;
-        fg = roles.text.primary;
-        inherit (roles.text) subtle muted inverse;
-        focus = roles.accent.primary;
-        session = roles.accent.secondary;
-        need = roles.inbox.needs_you;
-        run = roles.inbox.working;
-        idle = roles.state.info;
-        fail = roles.inbox.failed;
-        inherit (roles.inbox) done;
-      };
-      cell = base: background: e0: e1: {
-        inherit base background;
-        emphasis_0 = e0;
-        emphasis_1 = e1;
-        emphasis_2 = "idle";
-        emphasis_3 = "session";
-      };
-      rgb = c: [
-        c.r
-        c.g
-        c.b
-      ];
-
-      # --- [LAYOUT] ---------------------------------------------------------------------
-
-      bar = location: {
-        pane = {
-          _props = {
-            size = 1;
-            borderless = true;
-          };
-          plugin._props = { inherit location; };
-        };
-      };
     in
     {
-      config = {
 
-        # --- [ZELLIJ] -------------------------------------------------------------------
+      # --- [OPTIONS] --------------------------------------------------------------------
 
-        programs.zellij = {
+      options.local.zellij = lib.mkOption { type = lib.types.lazyAttrsOf lib.types.raw; };
 
-          # --- [PROGRAM]
+      # --- [DEFINITIONS] ----------------------------------------------------------------
 
-          enable = true;
-          package = pkgs.local.zellij-unwrapped;
+      config.local.zellij = { inherit cacheDir tone; };
 
-          # --- [SETTINGS]
+      # --- [ZELLIJ] ---------------------------------------------------------------------
 
-          settings = {
-            theme = theme.name;
-            explicit_theme_hue = "dark";
-            default_shell = host.shell;
-            show_startup_tips = false;
-            show_release_notes = false;
-            show_setup_screen = false;
-            simplified_ui = true;
-            auto_layout = false;
-            visual_bell = false;
-            mouse_hover_tips = false;
-            pane_frame_style = "full";
-            ui.pane_frames.hide_session_name = true;
-            stacked_pane_list = false;
-            serialize_pane_viewport = true;
-            scrollback_lines_to_serialize = 1000;
-            scroll_buffer_size = 100000;
-            host_notification_protocol = "off";
-            load_plugins = { };
-            env = {
-              TERM = "xterm-256color";
-              COLORTERM = "truecolor";
-              FORCE_HYPERLINK = "1";
-            };
-            attention = {
-              track_commands = true;
-              tray_badge_colors = lib.mapAttrs (_: c: c.hex) roles.inbox;
-            };
-            plugins = {
-              ${aliases.forgot}._props.location = "file:${plugins.zellij_forgot.file}";
+      config.programs.zellij = {
+
+        # --- [PROGRAM]
+
+        enable = true;
+        package = pkgs.local.zellij-unwrapped;
+
+        # --- [SETTINGS]
+
+        settings = {
+          theme = theme.name;
+          explicit_theme_hue = "dark";
+          default_shell = host.shell;
+          show_startup_tips = false;
+          show_release_notes = false;
+          show_setup_screen = false;
+          simplified_ui = true;
+          auto_layout = false;
+          visual_bell = false;
+          mouse_hover_tips = false;
+          pane_frame_style = "full";
+          ui.pane_frames.hide_session_name = true;
+          stacked_pane_list = false;
+          serialize_pane_viewport = true;
+          scrollback_lines_to_serialize = 1000;
+          scroll_buffer_size = 100000;
+          host_notification_protocol = "off";
+          load_plugins = { };
+          env = {
+            TERM = "xterm-256color";
+            COLORTERM = "truecolor";
+            FORCE_HYPERLINK = "1";
+          };
+          attention = {
+            track_commands = true;
+            tray_badge_colors = lib.mapAttrs (_: c: c.hex) roles.inbox;
+          };
+          plugins = {
+            ${aliases.forgot}._props.location = "file:${plugins.zellij_forgot.file}";
+          }
+          // lib.genAttrs' [ "top" "bottom" ] (
+            role:
+            lib.nameValuePair aliases.${role} {
+              _props.location = "file:${plugins.statusbar.file}";
+              inherit role;
             }
-            // lib.genAttrs' [ "top" "bottom" ] (
-              role:
-              lib.nameValuePair aliases.${role} {
-                _props.location = "file:${plugins.statusbar.file}";
-                inherit role;
-              }
-            );
+          );
+        };
+
+        # --- [THEME]
+
+        themes.${theme.name}.themes.${theme.name} =
+          let
+            cell = base: background: e0: e1: {
+              inherit base background;
+              emphasis_0 = e0;
+              emphasis_1 = e1;
+              emphasis_2 = "idle";
+              emphasis_3 = "session";
+            };
+            rgb = c: [
+              c.r
+              c.g
+              c.b
+            ];
+          in
+          lib.mapAttrs (_: lib.mapAttrs (_: t: rgb tone.${t})) {
+            text_unselected = cell "subtle" "bg" "need" "run";
+            text_selected = cell "fg" "selected" "need" "run";
+            ribbon_unselected = cell "fg" "surface" "need" "run";
+            ribbon_selected = cell "inverse" "focus" "need" "run";
+            ribbon_hover = cell "fg" "selected" "need" "run";
+            table_title = cell "fg" "bg" "focus" "run";
+            table_cell_unselected = cell "fg" "bg" "subtle" "focus";
+            table_cell_selected = cell "fg" "selected" "focus" "run";
+            list_unselected = cell "fg" "bg" "subtle" "focus";
+            list_selected = cell "fg" "selected" "focus" "run";
+            frame_unselected = cell "muted" "bg" "need" "run";
+            frame_selected = cell "focus" "bg" "need" "run";
+            frame_highlight = cell "session" "bg" "need" "session" // {
+              emphasis_3 = "run";
+            };
+            exit_code_success = cell "done" "bg" "fg" "focus" // {
+              emphasis_3 = "subtle";
+            };
+            exit_code_error = cell "fail" "bg" "fg" "focus" // {
+              emphasis_3 = "subtle";
+            };
+          }
+          // {
+            multiplayer_user_colors =
+              [
+                "cyan"
+                "yellow"
+                "magenta"
+                "green"
+                "pink"
+                "orange"
+                "comment"
+                "red"
+                "purple"
+                "blue"
+              ]
+              |> lib.imap1 (i: n: lib.nameValuePair "player_${toString i}" (rgb palette.${n}))
+              |> lib.listToAttrs;
           };
 
-          # --- [THEME]
+        # --- [LAYOUT]
 
-          themes.${theme.name}.themes.${theme.name} =
-            lib.mapAttrs (_: lib.mapAttrs (_: t: rgb tone.${t})) {
-              text_unselected = cell "subtle" "bg" "need" "run";
-              text_selected = cell "fg" "selected" "need" "run";
-              ribbon_unselected = cell "fg" "surface" "need" "run";
-              ribbon_selected = cell "inverse" "focus" "need" "run";
-              ribbon_hover = cell "fg" "selected" "need" "run";
-              table_title = cell "fg" "bg" "focus" "run";
-              table_cell_unselected = cell "fg" "bg" "subtle" "focus";
-              table_cell_selected = cell "fg" "selected" "focus" "run";
-              list_unselected = cell "fg" "bg" "subtle" "focus";
-              list_selected = cell "fg" "selected" "focus" "run";
-              frame_unselected = cell "muted" "bg" "need" "run";
-              frame_selected = cell "focus" "bg" "need" "run";
-              frame_highlight = cell "session" "bg" "need" "session" // {
-                emphasis_3 = "run";
+        layouts.default.layout.default_tab_template._children =
+          let
+            bar = location: {
+              pane = {
+                _props = {
+                  size = 1;
+                  borderless = true;
+                };
+                plugin._props = { inherit location; };
               };
-              exit_code_success = cell "done" "bg" "fg" "focus" // {
-                emphasis_3 = "subtle";
-              };
-              exit_code_error = cell "fail" "bg" "fg" "focus" // {
-                emphasis_3 = "subtle";
-              };
-            }
-            // {
-              multiplayer_user_colors =
-                [
-                  "cyan"
-                  "yellow"
-                  "magenta"
-                  "green"
-                  "pink"
-                  "orange"
-                  "comment"
-                  "red"
-                  "purple"
-                  "blue"
-                ]
-                |> lib.imap1 (i: n: lib.nameValuePair "player_${toString i}" (rgb palette.${n}))
-                |> lib.listToAttrs;
             };
-
-          # --- [LAYOUT]
-
-          layouts.default.layout.default_tab_template._children = [
+          in
+          [
             (bar aliases.top)
             { children = { }; }
             (bar aliases.bottom)
           ];
-        };
-
-        # --- [PLUGIN_INSTALLATION] ------------------------------------------------------
-
-        xdg.configFile = lib.mapAttrs' (
-          name: p: lib.nameValuePair "${pluginDir}/${name}.wasm" { inherit (p) source; }
-        ) plugins;
-        home.activation.zellijPluginGrants = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          run ${lib.getExe grants}
-        '';
       };
 
-      # --- [EXPORTS] --------------------------------------------------------------------
+      # --- [PLUGINS] --------------------------------------------------------------------
 
-      options.local.zellij = lib.mkOption { type = lib.types.lazyAttrsOf lib.types.raw; };
-
-      config.local.zellij = { inherit cacheDir tone; };
+      config.xdg.configFile = lib.mapAttrs' (
+        name: p: lib.nameValuePair "${pluginDir}/${name}.wasm" { inherit (p) source; }
+      ) plugins;
+      config.home.activation.zellijPluginGrants = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        run ${lib.getExe grants}
+      '';
     };
 }

@@ -1,10 +1,11 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchurl,
   mkPackageOverride,
   pkgs,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride
   (pkgs.harfbuzz.override {
     withVector = true;

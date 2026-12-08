@@ -27,7 +27,7 @@
 
         "com.apple.desktopservices".DSDontWriteNetworkStores = true;
 
-        # --- [WINDOW_MANAGEMENT] --------------------------------------------------------
+        # --- [WINDOW_MANAGER] -----------------------------------------------------------
 
         "com.apple.WindowManager" = {
           EnableStandardClickToShowDesktop = false;

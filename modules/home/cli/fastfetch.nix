@@ -10,28 +10,27 @@
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) typography;
       inherit (config.local.theme) roles;
-
-      # --- [MODULES] --------------------------------------------------------------------
-
-      row =
-        type: icon: extra:
-        { inherit type icon; } // extra;
-      section =
-        label: rows:
-        lib.imap1 (
-          i: module:
-          removeAttrs module [ "icon" ]
-          // {
-            key = if i == 1 then label else " ${if i == lib.length rows then "└" else "├"} ${module.icon}  ";
-          }
-        ) rows;
     in
     {
-      programs = {
 
-        # --- [FASTFETCH] ----------------------------------------------------------------
+      # --- [FASTFETCH] ------------------------------------------------------------------
 
-        fastfetch = {
+      programs.fastfetch =
+        let
+          row =
+            type: icon: extra:
+            { inherit type icon; } // extra;
+          section =
+            label: rows:
+            lib.imap1 (
+              i: module:
+              removeAttrs module [ "icon" ]
+              // {
+                key = if i == 1 then label else " ${if i == lib.length rows then "└" else "├"} ${module.icon}  ";
+              }
+            ) rows;
+        in
+        {
           enable = true;
           package = pkgs.fastfetch-unwrapped;
           settings = {
@@ -188,6 +187,5 @@
             ];
           };
         };
-      };
     };
 }

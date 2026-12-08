@@ -12,7 +12,7 @@
 
       home.packages = [
 
-        # --- [FONTS]
+        # --- [FONT_TOOLS]
 
         pkgs.local.diffenator3
         (pkgFor "fontc")

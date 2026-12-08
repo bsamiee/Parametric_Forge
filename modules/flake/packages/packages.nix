@@ -21,7 +21,7 @@ in
 
   _module.args = { inherit localPackageNames localPkgDeps; };
 
-  # --- [OUTPUTS] ------------------------------------------------------------------------
+  # --- [LOCAL_PACKAGES] -----------------------------------------------------------------
 
   perSystem =
     { pkgs, ... }:

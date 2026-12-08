@@ -14,9 +14,8 @@
 
       home.packages = [ pkgs.tlrc ];
 
-      # --- [CONFIG] ---------------------------------------------------------------------
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      # Style tables reset unset bold/italic to false, not to tlrc's own default
       xdg.configFile."tlrc/config.toml".source = (pkgs.formats.toml { }).generate "tlrc-config.toml" {
         cache = {
           dir = "${config.xdg.cacheHome}/tlrc";
@@ -26,6 +25,7 @@
           show_hyphens = true;
           compact = true;
         };
+        # Style tables reset unset bold/italic to false, not to tlrc's own default
         style = {
           title = {
             color.hex = palette.magenta.hex;

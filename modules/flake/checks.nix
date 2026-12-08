@@ -186,25 +186,11 @@ in
     { pkgs, ... }:
     let
 
-      # --- [EVALUATIONS] ----------------------------------------------------------------
+      # --- [INVARIANTS] -----------------------------------------------------------------
 
       darwinCfg = lib.head (lib.attrValues self.darwinConfigurations);
       hmEval = hmEvalOf darwinCfg;
       hmCfg = hmEval.config;
-      mkCheck =
-        name: nativeBuildInputs: cmd:
-        pkgs.runCommandLocal name
-          { nativeBuildInputs = nativeBuildInputs ++ [ pkgs.writableTmpDirAsHomeHook ]; }
-          ''
-            ${cmd}
-            touch "$out"
-          '';
-      scripts =
-        lib.mapAttrsToList activationScripts self.darwinConfigurations
-        |> lib.zipAttrsWith (_: lib.concatLists);
-
-      # --- [INVARIANTS] -----------------------------------------------------------------
-
       invariantTests =
         let
           isAvail = lib.meta.availableOn pkgs.stdenv.hostPlatform;
@@ -346,10 +332,24 @@ in
               ]
           );
         };
+
+      # --- [CHECKS] ---------------------------------------------------------------------
+
+      mkCheck =
+        name: nativeBuildInputs: cmd:
+        pkgs.runCommandLocal name
+          { nativeBuildInputs = nativeBuildInputs ++ [ pkgs.writableTmpDirAsHomeHook ]; }
+          ''
+            ${cmd}
+            touch "$out"
+          '';
+      scripts =
+        lib.mapAttrsToList activationScripts self.darwinConfigurations
+        |> lib.zipAttrsWith (_: lib.concatLists);
     in
     {
 
-      # --- [CHECKS] ---------------------------------------------------------------------
+      # --- [OUTPUTS] --------------------------------------------------------------------
 
       checks = {
         nix-lint =
@@ -359,7 +359,7 @@ in
               pkgs.deadnix
             ]
             ''
-              statix check ${nixSources}
+              statix check --config ${../../statix.toml} ${nixSources}
               deadnix --warn-used-underscore --fail ${nixSources}
             '';
         actions-lint =

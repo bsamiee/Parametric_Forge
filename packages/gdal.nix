@@ -1,10 +1,11 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   mkPackageOverride,
   muparser,
   pkgs,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride pkgs.gdal (
   _: old: {
     buildInputs = old.buildInputs ++ [ muparser ];

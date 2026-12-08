@@ -1,10 +1,11 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchFromGitHub,
   mkPackageOverride,
   pkgs,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride pkgs.mpv-unwrapped (
   finalAttrs: old: {
     version = "0.42.0-unstable-2026-12-03";

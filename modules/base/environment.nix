@@ -27,13 +27,6 @@ in
     }:
     let
       inherit (config.local) host user;
-      derived =
-        type: default:
-        lib.mkOption {
-          inherit type default;
-          readOnly = true;
-        };
-      withDotnet = host.kind != "nixos-vps";
 
       # --- [XDG_LAYOUT] -----------------------------------------------------------------
 
@@ -43,20 +36,25 @@ in
         dataHome = ".local/share";
         stateHome = ".local/state";
       };
-      gamDir = "${xdg.configHome}/gam";
+
+      # --- [SESSION_ENV] ----------------------------------------------------------------
+
+      sessionEnv = {
+        BAT_PAGER = "less -K";
+        MANPAGER = "bat -plman";
+        SQLITE_HISTORY = "${xdg.stateHome}/sqlite/history";
+        DUCKDB_HISTORY = "${xdg.stateHome}/duckdb_history";
+        NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
+      };
 
       # --- [DOTNET] ---------------------------------------------------------------------
 
+      withDotnet = host.kind != "nixos-vps";
       dotnetSdk = pkgs.dotnetCorePackages.combinePackages [
         pkgs.dotnetCorePackages.sdk_11_0-bin
         pkgs.dotnetCorePackages.sdk_10_0-bin
       ];
       dotnetRoot = "${dotnetSdk}/share/dotnet";
-      dotnetArch =
-        pkgs.stdenv.hostPlatform.system
-        |> pkgs.dotnetCorePackages.systemToDotnetRid
-        |> lib.splitString "-"
-        |> lib.last;
 
       # --- [EDITOR] ---------------------------------------------------------------------
 
@@ -65,8 +63,15 @@ in
 
       # --- [SHARED_ENV] -----------------------------------------------------------------
 
+      gamDir = "${xdg.configHome}/gam";
       sharedEnv =
+
+        # --- [SFTP_REMOTES]
+
         sftpRemotes
+
+        # --- [DOTNET]
+
         // lib.optionalAttrs withDotnet { DOTNET_ROOT = dotnetRoot; }
         // lib.optionalAttrs host.isDarwin {
 
@@ -77,14 +82,14 @@ in
           EDITOR = editor.meta.mainProgram;
           VISUAL = editor.meta.mainProgram;
 
-          # --- [MACOS_CONFIG_PATHS]
+          # --- [CONFIG_PATHS]
 
           # On macOS each tool defaults to ~/Library/Application Support or /usr, never XDG
           FONTCONFIG_FILE = "${xdg.configHome}/fontconfig/fonts.conf";
           EZA_CONFIG_DIR = "${xdg.configHome}/eza";
           TLRC_CONFIG = "${xdg.configHome}/tlrc/config.toml";
 
-          # --- [MACOS_SERVICE_CLIENTS]
+          # --- [SERVICE_CLIENTS]
 
           ASC_TELEMETRY_DISABLED = "1";
           PDFM_MCP_TELEMETRY_DISABLED = "true";
@@ -103,7 +108,7 @@ in
 
           LESS = "-RFX";
 
-          # --- [NIX]
+          # --- [NH]
 
           NH_ELEVATION_STRATEGY = "passwordless";
           NH_NO_CHECKS = "1";
@@ -171,17 +176,29 @@ in
           GIT_CONFIG_NOSYSTEM = "1";
           GIT_LFS_SET_LOCKABLE_READONLY = "0";
 
-          # --- [MEDIA_FONTS_DATA]
+          # --- [IMAGE]
 
-          TYPST_PACKAGE_PATH = "${xdg.dataHome}/typst/packages";
-          TYPST_PACKAGE_CACHE_PATH = "${xdg.cacheHome}/typst/packages";
-          VLC_MISSING_FONTS = "error";
           EXIFTOOL_HOME = "${xdg.configHome}/exiftool";
           CZKAWKA_CONFIG_PATH = "${xdg.configHome}/czkawka";
           CZKAWKA_CACHE_PATH = "${xdg.cacheHome}/czkawka";
-          PDFCPU_CONFIG_ROOT = xdg.configHome;
+
+          # --- [VIDEO]
+
+          VLC_MISSING_FONTS = "error";
           AB_AV1_TEMP_DIR = "${xdg.cacheHome}/ab-av1";
+
+          # --- [DOCUMENTS]
+
+          TYPST_PACKAGE_PATH = "${xdg.dataHome}/typst/packages";
+          TYPST_PACKAGE_CACHE_PATH = "${xdg.cacheHome}/typst/packages";
+          PDFCPU_CONFIG_ROOT = xdg.configHome;
+
+          # --- [GIS]
+
           PROJ_NETWORK = "ON";
+
+          # --- [BLENDER]
+
           BLENDER_SYSTEM_SCRIPTS = "${xdg.dataHome}/blender/scripts";
 
           # --- [TOOLCHAINS]
@@ -208,42 +225,49 @@ in
           RUST_BACKTRACE = "1";
           RUST_LIB_BACKTRACE = "0";
         };
-
-      # --- [SESSION_ENV] ----------------------------------------------------------------
-
-      sessionEnv = {
-        BAT_PAGER = "less -K";
-        MANPAGER = "bat -plman";
-        SQLITE_HISTORY = "${xdg.stateHome}/sqlite/history";
-        DUCKDB_HISTORY = "${xdg.stateHome}/duckdb_history";
-        NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
-      };
     in
     {
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
-      options.local.env = {
-        xdg = derived (lib.types.attrsOf lib.types.str) xdg;
-        editor = derived lib.types.package editor;
-        sessionEnv = derived (lib.types.attrsOf lib.types.str) sessionEnv;
-        dotnetSdk = derived lib.types.package dotnetSdk;
-        dotnetRoot = derived lib.types.str dotnetRoot;
-        sharedEnv = derived (lib.types.attrsOf lib.types.str) sharedEnv;
-        pathEntries = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
-          default = [ ];
+      options.local.env =
+        let
+          derived =
+            type: default:
+            lib.mkOption {
+              inherit type default;
+              readOnly = true;
+            };
+        in
+        {
+          xdg = derived (lib.types.attrsOf lib.types.str) xdg;
+          editor = derived lib.types.package editor;
+          sessionEnv = derived (lib.types.attrsOf lib.types.str) sessionEnv;
+          dotnetSdk = derived lib.types.package dotnetSdk;
+          dotnetRoot = derived lib.types.str dotnetRoot;
+          sharedEnv = derived (lib.types.attrsOf lib.types.str) sharedEnv;
+          pathEntries = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+          };
         };
-      };
 
       # --- [ENVIRONMENT] ----------------------------------------------------------------
 
-      config.environment = {
-        variables = config.local.env.sharedEnv;
-        etc."dotnet/install_location_${dotnetArch}" = lib.mkIf withDotnet { text = "${dotnetRoot}\n"; };
-      };
+      config.environment =
+        let
+          dotnetArch =
+            pkgs.stdenv.hostPlatform.system
+            |> pkgs.dotnetCorePackages.systemToDotnetRid
+            |> lib.splitString "-"
+            |> lib.last;
+        in
+        {
+          variables = config.local.env.sharedEnv;
+          etc."dotnet/install_location_${dotnetArch}" = lib.mkIf withDotnet { text = "${dotnetRoot}\n"; };
+        };
 
-      # --- [SHELL_INIT] -----------------------------------------------------------------
+      # --- [SHELL] ----------------------------------------------------------------------
 
       config.programs = {
         zsh = {

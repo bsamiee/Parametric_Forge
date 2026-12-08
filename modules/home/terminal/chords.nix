@@ -2,7 +2,7 @@
 let
   inherit (lib.strings) toSentenceCase;
 
-  # --- [PHYSICAL_LAYERS] ----------------------------------------------------------------
+  # --- [LAYERS] -------------------------------------------------------------------------
 
   modVocab = [
     {
@@ -103,7 +103,7 @@ let
         };
       };
 
-  # --- [MODE_TABLE] ---------------------------------------------------------------------
+  # --- [MODES] --------------------------------------------------------------------------
 
   modes = {
     pane = "p";
@@ -132,7 +132,6 @@ let
     top = "statusbar-top";
     bottom = "statusbar-bottom";
   };
-  sheetKey = "/";
   next = {
     key = "n";
     pipe = "next";
@@ -145,13 +144,6 @@ let
         };
       }
     ];
-  };
-  cheatsheet.LaunchOrFocusPlugin = {
-    _args = [ aliases.forgot ];
-    _children = lib.mapAttrsToList (label: display: { ${builtins.toJSON label} = display; }) sheet;
-    LOAD_ZELLIJ_BINDINGS = "false";
-    floating = true;
-    move_to_focused_tab = true;
   };
 
   # --- [BIND_ROWS] ----------------------------------------------------------------------
@@ -240,7 +232,7 @@ let
     (row "w" [ { CloseFocus = { }; } ] { sheet.label = "close pane"; })
   ];
 
-  # --- [WEZTERM_OUTER_LAYER] ------------------------------------------------------------
+  # --- [WEZTERM_KEYS] -------------------------------------------------------------------
 
   weztermRows =
     lib.mapAttrsToList
@@ -317,6 +309,7 @@ let
 
   # --- [CHEATSHEET] ---------------------------------------------------------------------
 
+  sheetKey = "/";
   sheetOf =
     prefix: rows:
     rows
@@ -343,6 +336,13 @@ let
       |> lib.listToAttrs
     )
   ];
+  cheatsheet.LaunchOrFocusPlugin = {
+    _args = [ aliases.forgot ];
+    _children = lib.mapAttrsToList (label: display: { ${builtins.toJSON label} = display; }) sheet;
+    LOAD_ZELLIJ_BINDINGS = "false";
+    floating = true;
+    move_to_focused_tab = true;
+  };
 
   # --- [PROJECTIONS] --------------------------------------------------------------------
 
@@ -390,7 +390,7 @@ let
 in
 {
 
-  # --- [EXPORTS] ------------------------------------------------------------------------
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
   flake.modules.homeManager.base._module.args.chords = {
     inherit layers modes unlockKey;

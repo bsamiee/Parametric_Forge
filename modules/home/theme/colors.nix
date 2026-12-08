@@ -2,6 +2,9 @@
   flake.modules.homeManager.base =
     { lib, pkgs, ... }:
     let
+
+      # --- [PALETTE] --------------------------------------------------------------------
+
       name = "dracula";
       color = hex: {
         inherit hex;
@@ -10,10 +13,6 @@
         b = lib.fromHexString (builtins.substring 5 2 hex);
       };
       colors = lib.mapAttrs (_: color);
-      sgr = c: "38;2;${toString c.r};${toString c.g};${toString c.b}";
-
-      # --- [PALETTE] --------------------------------------------------------------------
-
       palette = colors {
         background = "#15131F";
         surface = "#1F1D2E";
@@ -190,29 +189,8 @@
 
       # --- [PROJECTIONS] ----------------------------------------------------------------
 
+      sgr = c: "38;2;${toString c.r};${toString c.g};${toString c.b}";
       hexOf = lib.mapAttrs (_: c: c.hex);
-      lsColors =
-        [
-          "di=1;${sgr palette.cyan}"
-          "ln=${sgr palette.magenta}"
-          "or=${sgr palette.red}"
-          "mi=${sgr palette.red}"
-          "ex=${sgr palette.green}"
-        ]
-        ++ map (k: "${k}=${sgr palette.yellow}") [
-          "so"
-          "pi"
-          "bd"
-          "cd"
-        ]
-        ++ map (k: "${k}=${sgr palette.orange}") [
-          "su"
-          "sg"
-          "tw"
-          "ow"
-          "st"
-        ]
-        |> lib.concatStringsSep ":";
       projections = {
         tmThemeFile = pkgs.writeText "${name}.tmTheme" tmTheme;
         weztermColorScheme =
@@ -284,7 +262,7 @@
     in
     {
 
-      # --- [EXPORTS] --------------------------------------------------------------------
+      # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.theme = lib.mkOption {
         readOnly = true;
@@ -299,6 +277,29 @@
         };
       };
 
-      config.home.sessionVariables.LS_COLORS = lsColors;
+      # --- [LS_COLORS] ------------------------------------------------------------------
+
+      config.home.sessionVariables.LS_COLORS =
+        [
+          "di=1;${sgr palette.cyan}"
+          "ln=${sgr palette.magenta}"
+          "or=${sgr palette.red}"
+          "mi=${sgr palette.red}"
+          "ex=${sgr palette.green}"
+        ]
+        ++ map (k: "${k}=${sgr palette.yellow}") [
+          "so"
+          "pi"
+          "bd"
+          "cd"
+        ]
+        ++ map (k: "${k}=${sgr palette.orange}") [
+          "su"
+          "sg"
+          "tw"
+          "ow"
+          "st"
+        ]
+        |> lib.concatStringsSep ":";
     };
 }

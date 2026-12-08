@@ -10,98 +10,13 @@
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
+
+      # --- [COMMANDS] -------------------------------------------------------------------
+
       maintenance = lib.getExe config.local.maintenance.package;
       darwinRebuild = lib.getExe osConfig.system.build.darwin-rebuild;
       nixMaintenance = lib.getExe osConfig.local.nix.maintenancePackage;
       romCsv = "${config.xdg.stateHome}/rom/build-reports-v1.csv";
-
-      # --- [UPGRADE] --------------------------------------------------------------------
-
-      darwinHelpers = ''
-        brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
-
-        cdhash() {
-          local out re=$'(^|\n)(CDHash=[^\n]+)'
-          out=''${ /usr/bin/codesign -dvvv "$1" 2>&1; } || return 1
-          [[ $out =~ $re ]] || return 1
-          REPLY=''${BASH_REMATCH[2]}
-        }
-
-        mark_ancestors() {
-          local cur=$1
-          while ((cur > 1)) && [[ ! -v protected_pids[$cur] ]]; do
-            protected_pids[$cur]=1
-            cur=''${ppid_of[$cur]:-0}
-          done
-        }
-
-        run_upgrade() {
-          local info pid ppid comm args exe app app_name running disk
-          local -a brew_prune stale_candidates
-          local -A ppid_of=() comm_pids=() comm_multi=() protected_pids=() running_apps=()
-
-          brew update --quiet
-          brew bundle
-
-          info=''${ brew info --json=v2 --installed; }
-          mapfile -t brew_prune < <(jq -r '
-            [(.formulae[] | [.tap // empty, .name]), (.casks[] | select(.version != "latest") | [.tap // empty, .token])]
-            | map(join("/")) | unique[]
-          ' <<<"$info")
-          mapfile -t stale_candidates < <(jq -r '.casks[].artifacts[] | select(has("app")).target' <<<"$info")
-          ((''${#brew_prune[@]} == 0)) || brew cleanup --prune=all "''${brew_prune[@]}"
-
-          while read -r pid ppid comm; do
-            [[ -n $pid && -n $comm ]] || continue
-            ppid_of[$pid]=$ppid
-            [[ -v comm_pids[$comm] ]] && comm_multi[$comm]=1 || comm_pids[$comm]=$pid
-            if [[ $comm == */Contents/MacOS/* ]]; then
-              running_apps[''${comm%%/Contents/MacOS/*}]=1
-            fi
-          done < <(/bin/ps -axo pid=,ppid=,comm=)
-
-          mark_ancestors "$$"
-          [[ ''${WEZTERM_UNIX_SOCKET:-} =~ gui-sock-([0-9]+)$ ]] && mark_ancestors "''${BASH_REMATCH[1]}"
-          [[ -z ''${ZELLIJ_SESSION_NAME:-} ]] || while read -r pid ppid args; do
-            exe=''${args%% *}
-            ((ppid > 1)) && [[ ($exe == zellij || $exe == */zellij) && $args != *--server* && $args == *" $ZELLIJ_SESSION_NAME" ]] && mark_ancestors "$pid"
-          done < <(/bin/ps -axo pid=,ppid=,args=)
-
-          for app in "''${stale_candidates[@]}"; do
-            [[ -n $app && -v running_apps[$app] ]] || continue
-            exe=''${ /usr/bin/plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist" 2>/dev/null; } || continue
-            comm="$app/Contents/MacOS/$exe"
-            [[ -v comm_pids[$comm] ]] || continue
-            [[ -v comm_multi[$comm] ]] && { printf 'skipping %s: more than one process runs it\n' "$app" >&2; continue; }
-            pid=''${comm_pids[$comm]}
-            running=''${| cdhash "$pid"; } || continue
-            disk=''${| cdhash "$app"; } || continue
-            [[ $running == "$disk" ]] && continue
-            if [[ -v protected_pids[$pid] ]]; then
-              app_name=''${app##*/}
-              printf 'notice: %s (pid %s) was upgraded and hosts this session; restart it manually when ready\n' "$app_name" "$pid" >&2
-              /usr/bin/osascript \
-                -e 'on run argv' \
-                -e 'display notification (item 1 of argv) with title "redeploy upgrade"' \
-                -e 'end run' \
-                "$app_name was upgraded; restart it manually when ready." >/dev/null 2>&1 || true
-              continue
-            fi
-            printf 'restarting %s: its running code no longer matches its bundle\n' "$app" >&2
-            (
-              trap "" HUP
-              /usr/bin/osascript -e 'on run argv' -e 'quit application (item 1 of argv)' -e 'end run' "$app" \
-                && /usr/bin/caffeinate -w "$pid" \
-                && /usr/bin/open "$app"
-            ) </dev/null &>/dev/null &
-          done
-
-          brew cleanup -s --prune=7
-        }
-      '';
-
-      # --- [COMMANDS] -------------------------------------------------------------------
-
       nhRun = name: ''exec nh ${if isDarwin then "darwin" else "os"} ${name} "$@"'';
       nhLocked = name: ''
         is_dry "$@" || acquire_lock
@@ -265,6 +180,91 @@
         };
       };
       synopsis = name: command: name + lib.optionalString (command ? args) " ${command.args}";
+
+      # --- [UPGRADE] --------------------------------------------------------------------
+
+      darwinHelpers = ''
+        brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
+
+        cdhash() {
+          local out re=$'(^|\n)(CDHash=[^\n]+)'
+          out=''${ /usr/bin/codesign -dvvv "$1" 2>&1; } || return 1
+          [[ $out =~ $re ]] || return 1
+          REPLY=''${BASH_REMATCH[2]}
+        }
+
+        mark_ancestors() {
+          local cur=$1
+          while ((cur > 1)) && [[ ! -v protected_pids[$cur] ]]; do
+            protected_pids[$cur]=1
+            cur=''${ppid_of[$cur]:-0}
+          done
+        }
+
+        run_upgrade() {
+          local info pid ppid comm args exe app app_name running disk
+          local -a brew_prune stale_candidates
+          local -A ppid_of=() comm_pids=() comm_multi=() protected_pids=() running_apps=()
+
+          brew update --quiet
+          brew bundle
+
+          info=''${ brew info --json=v2 --installed; }
+          mapfile -t brew_prune < <(jq -r '
+            [(.formulae[] | [.tap // empty, .name]), (.casks[] | select(.version != "latest") | [.tap // empty, .token])]
+            | map(join("/")) | unique[]
+          ' <<<"$info")
+          mapfile -t stale_candidates < <(jq -r '.casks[].artifacts[] | select(has("app")).target' <<<"$info")
+          ((''${#brew_prune[@]} == 0)) || brew cleanup --prune=all "''${brew_prune[@]}"
+
+          while read -r pid ppid comm; do
+            [[ -n $pid && -n $comm ]] || continue
+            ppid_of[$pid]=$ppid
+            [[ -v comm_pids[$comm] ]] && comm_multi[$comm]=1 || comm_pids[$comm]=$pid
+            if [[ $comm == */Contents/MacOS/* ]]; then
+              running_apps[''${comm%%/Contents/MacOS/*}]=1
+            fi
+          done < <(/bin/ps -axo pid=,ppid=,comm=)
+
+          mark_ancestors "$$"
+          [[ ''${WEZTERM_UNIX_SOCKET:-} =~ gui-sock-([0-9]+)$ ]] && mark_ancestors "''${BASH_REMATCH[1]}"
+          [[ -z ''${ZELLIJ_SESSION_NAME:-} ]] || while read -r pid ppid args; do
+            exe=''${args%% *}
+            ((ppid > 1)) && [[ ($exe == zellij || $exe == */zellij) && $args != *--server* && $args == *" $ZELLIJ_SESSION_NAME" ]] && mark_ancestors "$pid"
+          done < <(/bin/ps -axo pid=,ppid=,args=)
+
+          for app in "''${stale_candidates[@]}"; do
+            [[ -n $app && -v running_apps[$app] ]] || continue
+            exe=''${ /usr/bin/plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist" 2>/dev/null; } || continue
+            comm="$app/Contents/MacOS/$exe"
+            [[ -v comm_pids[$comm] ]] || continue
+            [[ -v comm_multi[$comm] ]] && { printf 'skipping %s: more than one process runs it\n' "$app" >&2; continue; }
+            pid=''${comm_pids[$comm]}
+            running=''${| cdhash "$pid"; } || continue
+            disk=''${| cdhash "$app"; } || continue
+            [[ $running == "$disk" ]] && continue
+            if [[ -v protected_pids[$pid] ]]; then
+              app_name=''${app##*/}
+              printf 'notice: %s (pid %s) was upgraded and hosts this session; restart it manually when ready\n' "$app_name" "$pid" >&2
+              /usr/bin/osascript \
+                -e 'on run argv' \
+                -e 'display notification (item 1 of argv) with title "redeploy upgrade"' \
+                -e 'end run' \
+                "$app_name was upgraded; restart it manually when ready." >/dev/null 2>&1 || true
+              continue
+            fi
+            printf 'restarting %s: its running code no longer matches its bundle\n' "$app" >&2
+            (
+              trap "" HUP
+              /usr/bin/osascript -e 'on run argv' -e 'quit application (item 1 of argv)' -e 'end run' "$app" \
+                && /usr/bin/caffeinate -w "$pid" \
+                && /usr/bin/open "$app"
+            ) </dev/null &>/dev/null &
+          done
+
+          brew cleanup -s --prune=7
+        }
+      '';
 
       # --- [REDEPLOY] -------------------------------------------------------------------
 

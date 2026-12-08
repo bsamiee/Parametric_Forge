@@ -21,6 +21,13 @@ let
     homeManager
     ;
   flakeSystems = config.systems;
+
+  # --- [HOST_SCHEMA] --------------------------------------------------------------------
+
+  vmGuests =
+    nixos
+    |> lib.filterAttrs (name: _: lib.hasPrefix "vm-" name)
+    |> lib.mapAttrs' (name: lib.nameValuePair (lib.removePrefix "vm-" name));
   derived =
     type: default:
     mkOption {
@@ -31,9 +38,6 @@ let
     type = types.listOf types.deferredModule;
     default = [ ];
   };
-
-  # --- [HOST_SCHEMA] --------------------------------------------------------------------
-
   hostType = types.submodule (
     { name, config, ... }:
     let
@@ -120,10 +124,6 @@ let
 
   # --- [HOST_BUILDER] -------------------------------------------------------------------
 
-  vmGuests =
-    nixos
-    |> lib.filterAttrs (name: _: lib.hasPrefix "vm-" name)
-    |> lib.mapAttrs' (name: lib.nameValuePair (lib.removePrefix "vm-" name));
   platforms = {
     darwin = {
       eval = inputs.nix-darwin.lib.darwinSystem;
@@ -179,6 +179,7 @@ let
         ++ host.os;
       }
     );
+  byKind = kinds: lib.filterAttrs (_: host: lib.elem host.kind kinds) hosts;
 
   # --- [DEPLOY_NODE] --------------------------------------------------------------------
 
@@ -203,8 +204,6 @@ let
         };
       }
     );
-
-  byKind = kinds: lib.filterAttrs (_: host: lib.elem host.kind kinds) hosts;
   deployHosts = byKind [ "nixos-vps" ];
 in
 {
@@ -217,7 +216,13 @@ in
     profiles = mkOption { type = types.attrsOf profileType; };
   };
 
-  # --- [PROFILES] -----------------------------------------------------------------------
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  config = {
+    _module.args = { inherit mkHost mkDeployNode; };
+  };
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
 
   config.local.profiles = {
     workstation.hm = [
@@ -231,20 +236,16 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  config = {
-    _module.args = { inherit mkHost mkDeployNode; };
-
-    flake = {
-      darwinConfigurations = lib.mapAttrs (_: mkHost) (byKind [ "darwin" ]);
-      nixosConfigurations = lib.mapAttrs (_: mkHost) (byKind [
-        "nixos-vm"
-        "nixos-vps"
-      ]);
-    }
-    // lib.optionalAttrs (deployHosts != { }) {
-      deploy.nodes = lib.mapAttrs (
-        name: host: mkDeployNode host self.nixosConfigurations.${name}
-      ) deployHosts;
-    };
+  config.flake = {
+    darwinConfigurations = lib.mapAttrs (_: mkHost) (byKind [ "darwin" ]);
+    nixosConfigurations = lib.mapAttrs (_: mkHost) (byKind [
+      "nixos-vm"
+      "nixos-vps"
+    ]);
+  }
+  // lib.optionalAttrs (deployHosts != { }) {
+    deploy.nodes = lib.mapAttrs (
+      name: host: mkDeployNode host self.nixosConfigurations.${name}
+    ) deployHosts;
   };
 }

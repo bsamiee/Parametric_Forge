@@ -2,7 +2,9 @@
   flake.modules.homeManager.media =
     { pkgFor, pkgs, ... }:
     {
+
       # --- [VIDEO_SHEETS] ---------------------------------------------------------------
+
       home.packages = [
         (pkgs.writeShellApplication {
           name = "video-sheets";

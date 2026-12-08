@@ -1,5 +1,3 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   lib,
   libspatialite,
@@ -10,6 +8,9 @@
   sqlite-vec,
   writeText,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 runCommand "sqlite-extended"
   {
     nativeBuildInputs = [ makeBinaryWrapper ];

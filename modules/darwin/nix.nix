@@ -9,6 +9,9 @@
     }:
     let
       inherit (config.local) host;
+
+      # --- [NIX_STORE_MOUNT] ------------------------------------------------------------
+
       hasNixStore = host.nixStoreUuid != null;
       nixStoreMount = pkgs.writeText "nix-store-mount" ''
         #!/bin/sh
@@ -29,6 +32,9 @@
         /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,nodev,owners -mountPoint /nix "$uuid"
         [ -d /nix/store ]
       '';
+
+      # --- [NIX_MAINTENANCE] ------------------------------------------------------------
+
       angrrConfig = pkgs.runCommand "angrr-config.toml" { } ''
         ${lib.getExe pkgs.angrr} validate --no-global-config --config ${
           (pkgs.formats.toml { }).generate "angrr-raw.toml" config.local.nix.angrrPolicy
@@ -85,16 +91,18 @@
       };
     in
     {
+
+      # --- [OPTIONS] --------------------------------------------------------------------
+
       options.local.nix.maintenancePackage = lib.mkOption {
         type = lib.types.package;
         readOnly = true;
         default = nixMaintenance;
       };
 
+      # --- [DAEMON] ---------------------------------------------------------------------
+
       config = {
-
-        # --- [DAEMON] -------------------------------------------------------------------
-
         nix = {
           daemonProcessType = "Interactive";
           settings = {
@@ -102,55 +110,45 @@
             sandbox = "relaxed";
           };
         };
+        # Upstream activation sends nix-daemon HUP whenever `diff /etc/nix/machines` fails, as it does while no generation has the file
+        environment.etc."nix/machines".text = lib.mkDefault "";
+      };
 
-        # --- [FILES] --------------------------------------------------------------------
+      # --- [GARBAGE_COLLECTION] ---------------------------------------------------------
 
-        environment = {
-          etc = {
-            # Upstream activation sends nix-daemon HUP whenever `diff /etc/nix/machines` fails, as it does while no generation has the file
-            "nix/machines".text = lib.mkDefault "";
-            "angrr/config.toml".source = angrrConfig;
-          };
-          systemPackages = [ nixMaintenance ];
+      config.environment.etc."angrr/config.toml".source = angrrConfig;
+      config.environment.systemPackages = [ nixMaintenance ];
+      config.launchd.daemons.nix-maintenance.serviceConfig = launchdJob {
+        name = "nix-maintenance";
+        argv = [ (lib.getExe nixMaintenance) ];
+        logDir = "/var/log";
+        lowPriority = true;
+        extra = {
+          WorkingDirectory = "/var/root";
+          StartCalendarInterval = [
+            {
+              Hour = 3;
+              Minute = 15;
+            }
+          ];
         };
+      };
 
-        # --- [STORE_VOLUME] -------------------------------------------------------------
+      # --- [STORE_VOLUME] ---------------------------------------------------------------
 
-        system = lib.mkIf hasNixStore {
-          build = { inherit nixStoreMount; };
-          activationScripts.preActivation.text = ''
-            /usr/bin/cmp -s ${nixStoreMount} /usr/local/libexec/nix-store-mount 2>/dev/null \
-              || { /usr/bin/install -d -m 0755 -o root -g wheel /usr/local/libexec && /usr/bin/install -m 0755 -o root -g wheel ${nixStoreMount} /usr/local/libexec/nix-store-mount; }
-          '';
-        };
-
-        # --- [JOBS] ---------------------------------------------------------------------
-
-        launchd.daemons = {
-          darwin-store = lib.mkIf hasNixStore {
-            serviceConfig = {
-              KeepAlive.SuccessfulExit = false;
-              ProgramArguments = [ "/usr/local/libexec/nix-store-mount" ];
-              StandardOutPath = "/var/log/nix-store-mount.log";
-              StandardErrorPath = "/var/log/nix-store-mount.log";
-            };
-          };
-
-          nix-maintenance.serviceConfig = launchdJob {
-            name = "nix-maintenance";
-            argv = [ (lib.getExe nixMaintenance) ];
-            logDir = "/var/log";
-            lowPriority = true;
-            extra = {
-              WorkingDirectory = "/var/root";
-              StartCalendarInterval = [
-                {
-                  Hour = 3;
-                  Minute = 15;
-                }
-              ];
-            };
-          };
+      config.system = lib.mkIf hasNixStore {
+        build = { inherit nixStoreMount; };
+        activationScripts.preActivation.text = ''
+          /usr/bin/cmp -s ${nixStoreMount} /usr/local/libexec/nix-store-mount 2>/dev/null \
+            || { /usr/bin/install -d -m 0755 -o root -g wheel /usr/local/libexec && /usr/bin/install -m 0755 -o root -g wheel ${nixStoreMount} /usr/local/libexec/nix-store-mount; }
+        '';
+      };
+      config.launchd.daemons.darwin-store = lib.mkIf hasNixStore {
+        serviceConfig = {
+          KeepAlive.SuccessfulExit = false;
+          ProgramArguments = [ "/usr/local/libexec/nix-store-mount" ];
+          StandardOutPath = "/var/log/nix-store-mount.log";
+          StandardErrorPath = "/var/log/nix-store-mount.log";
         };
       };
     };

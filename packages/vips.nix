@@ -1,10 +1,11 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchFromGitHub,
   mkPackageOverride,
   pkgs,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride pkgs.vips (
   finalAttrs: _old: {
     version = "8.19.0";

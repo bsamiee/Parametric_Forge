@@ -21,6 +21,14 @@ let
     };
   };
 
+  # --- [POWERSHELL_MODULES] -------------------------------------------------------------
+
+  psModules = {
+    ExchangeOnlineManagement = "exchange-online-management";
+    MicrosoftTeams = "microsoft-teams-module";
+    "PnP.PowerShell" = "pnp-powershell";
+  };
+
   # --- [RELEASES] -----------------------------------------------------------------------
 
   packageDefs = {
@@ -527,14 +535,6 @@ let
     };
   };
 
-  # --- [POWERSHELL_MODULES] -------------------------------------------------------------
-
-  psModules = {
-    ExchangeOnlineManagement = "exchange-online-management";
-    MicrosoftTeams = "microsoft-teams-module";
-    "PnP.PowerShell" = "pnp-powershell";
-  };
-
   # --- [NPM_TOOLS] ----------------------------------------------------------------------
 
   npmToolDefs = {
@@ -723,10 +723,13 @@ let
     };
   };
 
-  # --- [ROWS] ---------------------------------------------------------------------------
+  # --- [PINS] ---------------------------------------------------------------------------
 
   pinOf = name: def: def.pin or name;
 in
+
+# --- [MANIFEST] -------------------------------------------------------------------------
+
 {
   inherit pins;
 

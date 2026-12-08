@@ -10,81 +10,85 @@
     let
       inherit (config.local.theme) roles;
 
-      # --- [FZF] ------------------------------------------------------------------------
+      # --- [FD] -------------------------------------------------------------------------
 
       fd = "fd --hidden --follow";
       fdFiles = "${fd} --type f";
       fdDirs = "${fd} --type d";
+
+      # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
+
       fzfShare = zshCompiled "${config.programs.fzf.package}/share/fzf";
     in
     {
-      programs = {
-        fzf = {
-          enable = true;
-          colors = lib.mapAttrs (_: c: c.hex) {
-            fg = roles.text.primary;
-            "fg+" = roles.text.inverse;
-            bg = roles.surface.base;
-            "bg+" = roles.focus.active;
-            selected-fg = roles.text.inverse;
-            selected-bg = roles.focus.active;
-            hl = roles.state.success;
-            "hl+" = roles.accent.secondary;
-            info = roles.text.muted;
-            marker = roles.state.success;
-            prompt = roles.accent.secondary;
-            spinner = roles.state.success;
-            pointer = roles.accent.secondary;
-            header = roles.text.muted;
-            gutter = roles.surface.base;
-            border = roles.accent.primary;
-            separator = roles.accent.tertiary;
-            scrollbar = roles.accent.tertiary;
-            label = roles.accent.secondary;
-            query = roles.text.primary;
-          };
-          defaultCommand = fdFiles;
-          defaultOptions = [
-            "--border=sharp"
-            "--prompt='❯ '"
-            "--marker='✓'"
-            "--pointer='❯'"
-            "--info=right"
-            "--highlight-line"
-            "--height=80%"
-            "--layout=reverse"
-            "--preview-window=border-bold"
-            "--bind=ctrl-k:preview-page-up"
-            "--bind=ctrl-j:preview-page-down"
-          ];
-          fileWidget = {
-            command = fdFiles;
-            options = [
-              "--border-label='[FILES]'"
-              "--preview='bat --color=always --style=numbers --line-range=:500 {}'"
-            ];
-          };
-          changeDirWidget = {
-            command = fdDirs;
-            options = [
-              "--border-label='[DIRECTORIES]'"
-              "--preview='eza --tree --level=2 --all --git-ignore --group-directories-first --color=always --icons=always {}'"
-            ];
-          };
-          historyWidget.command = "";
+
+      # --- [FZF] ------------------------------------------------------------------------
+
+      programs.fzf = {
+        enable = true;
+        colors = lib.mapAttrs (_: c: c.hex) {
+          fg = roles.text.primary;
+          "fg+" = roles.text.inverse;
+          bg = roles.surface.base;
+          "bg+" = roles.focus.active;
+          selected-fg = roles.text.inverse;
+          selected-bg = roles.focus.active;
+          hl = roles.state.success;
+          "hl+" = roles.accent.secondary;
+          info = roles.text.muted;
+          marker = roles.state.success;
+          prompt = roles.accent.secondary;
+          spinner = roles.state.success;
+          pointer = roles.accent.secondary;
+          header = roles.text.muted;
+          gutter = roles.surface.base;
+          border = roles.accent.primary;
+          separator = roles.accent.tertiary;
+          scrollbar = roles.accent.tertiary;
+          label = roles.accent.secondary;
+          query = roles.text.primary;
         };
-
-        # --- [ZSH_INIT] -----------------------------------------------------------------
-
-        zsh.initContent = lib.mkOrder zshOrder.fzf ''
-          if [[ -o zle && -t 0 ]]; then
-            source ${fzfShare}/key-bindings.zsh
-            source ${fzfShare}/completion.zsh
-            bindkey -M emacs '^[f' fzf-file-widget
-            _fzf_compgen_path() { ${fd} . "$1" }
-            _fzf_compgen_dir() { ${fdDirs} . "$1" }
-          fi
-        '';
+        defaultCommand = fdFiles;
+        defaultOptions = [
+          "--border=sharp"
+          "--prompt='❯ '"
+          "--marker='✓'"
+          "--pointer='❯'"
+          "--info=right"
+          "--highlight-line"
+          "--height=80%"
+          "--layout=reverse"
+          "--preview-window=border-bold"
+          "--bind=ctrl-k:preview-page-up"
+          "--bind=ctrl-j:preview-page-down"
+        ];
+        fileWidget = {
+          command = fdFiles;
+          options = [
+            "--border-label='[FILES]'"
+            "--preview='bat --color=always --style=numbers --line-range=:500 {}'"
+          ];
+        };
+        changeDirWidget = {
+          command = fdDirs;
+          options = [
+            "--border-label='[DIRECTORIES]'"
+            "--preview='eza --tree --level=2 --all --git-ignore --group-directories-first --color=always --icons=always {}'"
+          ];
+        };
+        historyWidget.command = "";
       };
+
+      # --- [ZSH_INIT] -------------------------------------------------------------------
+
+      programs.zsh.initContent = lib.mkOrder zshOrder.fzf ''
+        if [[ -o zle && -t 0 ]]; then
+          source ${fzfShare}/key-bindings.zsh
+          source ${fzfShare}/completion.zsh
+          bindkey -M emacs '^[f' fzf-file-widget
+          _fzf_compgen_path() { ${fd} . "$1" }
+          _fzf_compgen_dir() { ${fdDirs} . "$1" }
+        fi
+      '';
     };
 }

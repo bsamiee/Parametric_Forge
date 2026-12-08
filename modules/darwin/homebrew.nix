@@ -11,13 +11,18 @@
       inherit (config.local) host;
       inherit (config.local.env) xdg;
       cfg = config.homebrew;
-      brewfile = "homebrew/Brewfile";
+
+      # --- [LOCAL_TAP] ------------------------------------------------------------------
+
       tap = "local/casks";
       tapEtc = "homebrew/tap";
       tapDir = "${cfg.prefix}/Library/Taps/${builtins.replaceStrings [ "/" ] [ "/homebrew-" ] tap}";
       asUser = "/usr/bin/sudo -u ${lib.escapeShellArg cfg.user} -H";
       localCasks =
         builtins.readDir ./Casks |> lib.attrNames |> map (file: "${tap}/${lib.removeSuffix ".rb" file}");
+
+      # --- [GREEDY_CASKS] ---------------------------------------------------------------
+
       greedyCasks = [
         "wezterm@nightly"
         "blender@daily"
@@ -27,70 +32,7 @@
     in
     {
 
-      # --- [ENVIRONMENT] ----------------------------------------------------------------
-
-      environment.etc = {
-        ${brewfile}.text = cfg.brewfile;
-        "${tapEtc}/Casks".source = ./Casks;
-        "homebrew/brew.env".text = lib.generators.toKeyValue { } {
-          HOMEBREW_BUNDLE_FILE = "/etc/${brewfile}";
-          HOMEBREW_XDG_CONFIG_HOME = xdg.configHome;
-          HOMEBREW_BUNDLE_USER_CACHE = "${xdg.cacheHome}/homebrew/bundler";
-          HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY = 1;
-          HOMEBREW_BAT = 1;
-          HOMEBREW_NO_AUTO_UPDATE = 1;
-          HOMEBREW_UPDATE_TO_TAG = 1;
-          HOMEBREW_NO_ANALYTICS = 1;
-          HOMEBREW_NO_ENV_HINTS = 1;
-          HOMEBREW_NO_UPDATE_REPORT_NEW = 1;
-          HOMEBREW_NO_EMOJI = 1;
-          HOMEBREW_NO_ASK = 1;
-          HOMEBREW_CLEANUP_MAX_AGE_DAYS = 7;
-          HOMEBREW_UPGRADE_GREEDY_CASKS = lib.concatStringsSep " " greedyCasks;
-        };
-      };
-
-      # --- [CATALOG_UPDATE] -------------------------------------------------------------
-
-      launchd.user.agents.brew-update.serviceConfig = launchdJob {
-        name = "brew-update";
-        argv = [
-          "${cfg.prefix}/bin/brew"
-          "update"
-          "--quiet"
-        ];
-        logDir = "${host.homeDir}/Library/Logs";
-        lowPriority = true;
-        extra.StartInterval = 3600;
-      };
-
-      # --- [LOCAL_TAP_AND_BUNDLE] -------------------------------------------------------
-
-      system.activationScripts.homebrew.text = lib.mkMerge [
-        (lib.mkOrder 400 ''
-          tapDir=${lib.escapeShellArg tapDir}
-          [[ ''${ /usr/bin/readlink "$tapDir"; } == /etc/${tapEtc} ]] || {
-            /bin/rm -rf "$tapDir"
-            ${asUser} /bin/mkdir -p "''${tapDir%/*}"
-            ${asUser} /bin/ln -s /etc/${tapEtc} "$tapDir"
-          }
-        '')
-        (mkStampGate {
-          name = "homebrew";
-          hash = builtins.hashString "sha256" (cfg.onActivation.brewBundleCmd { onlyCheck = false; });
-          paths =
-            map lib.escapeShellArg [
-              "${cfg.prefix}/bin/brew"
-              "${cfg.prefix}/Caskroom"
-              "${cfg.prefix}/Cellar"
-              "${cfg.prefix}/Library/Taps"
-              "${xdg.configHome}/homebrew/trust.json"
-            ]
-            ++ [ "${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*" ];
-        })
-      ];
-
-      # --- [PACKAGES] -------------------------------------------------------------------
+      # --- [HOMEBREW] -------------------------------------------------------------------
 
       homebrew = {
         enable = true;
@@ -105,19 +47,19 @@
         casks =
           [
 
-            # --- [SYSTEM_CORE_TOOLS]
+            # --- [CORE_APPS]
 
             "1password@nightly"
             "cleanshot"
             "wezterm@nightly"
 
-            # --- [PRODUCTIVITY_WINDOW_MANAGEMENT]
+            # --- [UTILITIES]
 
             "airbuddy"
             "aldente"
             "raycast"
 
-            # --- [BROWSERS_INTERNET]
+            # --- [BROWSERS]
 
             "arc"
             "google-chrome"
@@ -127,7 +69,7 @@
 
             "tailscale-app"
 
-            # --- [COMMUNICATION_SOCIAL]
+            # --- [COMMUNICATION]
 
             "discord"
             "microsoft-auto-update"
@@ -149,11 +91,11 @@
             "claude"
             "visual-studio-code"
 
-            # --- [MEDIA_ENTERTAINMENT]
+            # --- [MEDIA]
 
             "spotify"
 
-            # --- [NOTES_READING]
+            # --- [DOCUMENTS]
 
             "calibre"
             "libreoffice"
@@ -170,7 +112,7 @@
             "font-sf-pro"
             "font-sf-arabic"
 
-            # --- [3D_CREATION]
+            # --- [GRAPHICS]
 
             "epic-games"
             "inkscape"
@@ -184,7 +126,7 @@
 
             "parallels"
 
-            # --- [UTILITIES_SYSTEM_ENHANCEMENT]
+            # --- [INPUT_DEVICES]
 
             "karabiner-elements"
             "linearmouse@beta"
@@ -213,6 +155,73 @@
           cleanup = "uninstall";
           extraFlags = [ "--quiet" ];
         };
+      };
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      environment.etc =
+        let
+          brewfile = "homebrew/Brewfile";
+        in
+        {
+          ${brewfile}.text = cfg.brewfile;
+          "${tapEtc}/Casks".source = ./Casks;
+          "homebrew/brew.env".text = lib.generators.toKeyValue { } {
+            HOMEBREW_BUNDLE_FILE = "/etc/${brewfile}";
+            HOMEBREW_XDG_CONFIG_HOME = xdg.configHome;
+            HOMEBREW_BUNDLE_USER_CACHE = "${xdg.cacheHome}/homebrew/bundler";
+            HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY = 1;
+            HOMEBREW_BAT = 1;
+            HOMEBREW_NO_AUTO_UPDATE = 1;
+            HOMEBREW_UPDATE_TO_TAG = 1;
+            HOMEBREW_NO_ANALYTICS = 1;
+            HOMEBREW_NO_ENV_HINTS = 1;
+            HOMEBREW_NO_UPDATE_REPORT_NEW = 1;
+            HOMEBREW_NO_EMOJI = 1;
+            HOMEBREW_NO_ASK = 1;
+            HOMEBREW_CLEANUP_MAX_AGE_DAYS = 7;
+            HOMEBREW_UPGRADE_GREEDY_CASKS = lib.concatStringsSep " " greedyCasks;
+          };
+        };
+
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      system.activationScripts.homebrew.text = lib.mkMerge [
+        (lib.mkOrder 400 ''
+          tapDir=${lib.escapeShellArg tapDir}
+          [[ ''${ /usr/bin/readlink "$tapDir"; } == /etc/${tapEtc} ]] || {
+            /bin/rm -rf "$tapDir"
+            ${asUser} /bin/mkdir -p "''${tapDir%/*}"
+            ${asUser} /bin/ln -s /etc/${tapEtc} "$tapDir"
+          }
+        '')
+        (mkStampGate {
+          name = "homebrew";
+          hash = builtins.hashString "sha256" (cfg.onActivation.brewBundleCmd { onlyCheck = false; });
+          paths =
+            map lib.escapeShellArg [
+              "${cfg.prefix}/bin/brew"
+              "${cfg.prefix}/Caskroom"
+              "${cfg.prefix}/Cellar"
+              "${cfg.prefix}/Library/Taps"
+              "${xdg.configHome}/homebrew/trust.json"
+            ]
+            ++ [ "${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*" ];
+        })
+      ];
+
+      # --- [LAUNCHD] --------------------------------------------------------------------
+
+      launchd.user.agents.brew-update.serviceConfig = launchdJob {
+        name = "brew-update";
+        argv = [
+          "${cfg.prefix}/bin/brew"
+          "update"
+          "--quiet"
+        ];
+        logDir = "${host.homeDir}/Library/Logs";
+        lowPriority = true;
+        extra.StartInterval = 3600;
       };
     };
 }

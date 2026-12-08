@@ -15,7 +15,6 @@ in
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) user;
-      opBin = lib.getExe pkgs._1password-cli;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
@@ -24,11 +23,11 @@ in
       opManifest = "${opCache}.manifest";
       nixNetrc = osConfig.nix.settings.netrc-file;
       nixTokens = "${dirOf nixNetrc}/nix-tokens.conf";
+
+      # --- [SECRET_REFERENCES] ----------------------------------------------------------
+
       opRef = path: "op://${user.onePassword.tokenVault}/${path}";
       serviceAccountRef = opRef "OP_SERVICE_ACCOUNT_TOKEN/token";
-
-      # --- [ROWS] -----------------------------------------------------------------------
-
       tokenRows = {
         GEMINI_API_KEY = null;
         GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY = null;
@@ -86,12 +85,15 @@ in
             "oauth2service.json" = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
           };
       tokenNames = lib.attrNames tokenRows ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
-      stampName = "SESSION_CACHE_STAMP";
       tokenEnv =
         tokenRows // internalRows
         |> lib.mapAttrsToList (name: ref: "${name}=${opRef (lib.defaultTo "${name}/token" ref)}")
         |> lib.concatLines
         |> pkgs.writeText "session-tokens.env";
+
+      # --- [SESSION_CACHE] --------------------------------------------------------------
+
+      stampName = "SESSION_CACHE_STAMP";
       cacheHeader = ''
         [ "''${${stampName}:-}" = "@stamp@" ] || unset @unset_names@
         export ${stampName}="@stamp@"
@@ -111,9 +113,6 @@ in
         }
         |> builtins.toJSON
         |> builtins.hashString "sha256";
-
-      # --- [CACHE_ROWS] -----------------------------------------------------------------
-
       cacheRows = pkgs.writeShellApplication {
         name = "session-cache-rows";
         text = ''
@@ -138,6 +137,7 @@ in
 
       # --- [SECRETS_REFRESH] ------------------------------------------------------------
 
+      opBin = lib.getExe pkgs._1password-cli;
       refreshFlags = {
         "--reauth" = "Re-authenticate 1Password service account token";
         "--files-only" = "Restore missing secret files only";
@@ -282,73 +282,8 @@ in
       };
     in
     {
-      config = {
 
-        # --- [PACKAGES] -----------------------------------------------------------------
-
-        home.packages = [
-          pkgs._1password-cli
-          secretsRefresh
-        ];
-
-        # --- [ACTIVATION] ---------------------------------------------------------------
-
-        home.activation.injectSecretsFromVault =
-          lib.hm.dag.entryAfter ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
-            ''
-              if [[ -s ${lib.escapeShellArg opCache} && -s ${lib.escapeShellArg nixNetrc} && -s ${lib.escapeShellArg nixTokens} \
-                && -f ${lib.escapeShellArg opManifest} && $(<${lib.escapeShellArg opManifest}) == ${lib.escapeShellArg manifestHash} ]]; then
-                for _f in ${lib.escapeShellArgs (lib.attrNames fileRows)}; do
-                  [[ -s $_f ]] || { verboseEcho "Restoring missing secret files from 1Password vault"; run ${lib.getExe secretsRefresh} --files-only || true; break; }
-                done
-              else
-                verboseEcho "Injecting secrets from 1Password vault"
-                run ${lib.getExe secretsRefresh} || true
-              fi
-            '';
-
-        # --- [SESSION_CACHE_REFRESH] ----------------------------------------------------
-
-        programs.zsh.initContent = lib.mkOrder zshOrder.sessionCacheRefresh ''
-          # --- [SESSION_CACHE_REFRESH]
-          zmodload -F zsh/stat b:zstat
-          _session-cache-refresh() {
-            local -A st
-            zstat -H st -- ${lib.escapeShellArg opCache} 2>/dev/null && [[ $st[mtime]:$st[inode] != $_session_cache_stamp ]] || return 0
-            [[ $1 == init ]] || source ${lib.escapeShellArg opCache}
-            typeset -g _session_cache_stamp=$st[mtime]:$st[inode]
-          }
-          _session-cache-refresh init
-          add-zsh-hook precmd _session-cache-refresh
-        '';
-
-        # --- [COMPLETION] ---------------------------------------------------------------
-
-        xdg.configFile."carapace/specs/secrets-refresh.yaml".source =
-          (pkgs.formats.yaml { }).generate "carapace-secrets-refresh.yaml"
-            {
-              name = "secrets-refresh";
-              description = "Refresh 1Password session cache, netrc, and secret files";
-              flags = refreshFlags // {
-                "-h, --help" = "Show usage";
-              };
-            };
-
-        # --- [SSH_AGENT] ----------------------------------------------------------------
-
-        xdg.configFile."1Password/ssh/agent.toml" = lib.mkIf isDarwin {
-          source = (pkgs.formats.toml { }).generate "1password-ssh-agent.toml" {
-            ssh-keys = [
-              {
-                item = user.onePassword.sshKeyItem;
-                inherit (user.onePassword) vault;
-              }
-            ];
-          };
-        };
-      };
-
-      # --- [SECRETS] --------------------------------------------------------------------
+      # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.secrets = lib.mkOption {
         type = lib.types.raw;
@@ -359,5 +294,68 @@ in
           refreshPackage = secretsRefresh;
         };
       };
+
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      config.home.packages = [
+        pkgs._1password-cli
+        secretsRefresh
+      ];
+
+      # --- [SSH_AGENT] ------------------------------------------------------------------
+
+      config.xdg.configFile."1Password/ssh/agent.toml" = lib.mkIf isDarwin {
+        source = (pkgs.formats.toml { }).generate "1password-ssh-agent.toml" {
+          ssh-keys = [
+            {
+              item = user.onePassword.sshKeyItem;
+              inherit (user.onePassword) vault;
+            }
+          ];
+        };
+      };
+
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      config.home.activation.injectSecretsFromVault =
+        lib.hm.dag.entryAfter ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
+          ''
+            if [[ -s ${lib.escapeShellArg opCache} && -s ${lib.escapeShellArg nixNetrc} && -s ${lib.escapeShellArg nixTokens} \
+              && -f ${lib.escapeShellArg opManifest} && $(<${lib.escapeShellArg opManifest}) == ${lib.escapeShellArg manifestHash} ]]; then
+              for _f in ${lib.escapeShellArgs (lib.attrNames fileRows)}; do
+                [[ -s $_f ]] || { verboseEcho "Restoring missing secret files from 1Password vault"; run ${lib.getExe secretsRefresh} --files-only || true; break; }
+              done
+            else
+              verboseEcho "Injecting secrets from 1Password vault"
+              run ${lib.getExe secretsRefresh} || true
+            fi
+          '';
+
+      # --- [ZSH_INIT] -------------------------------------------------------------------
+
+      config.programs.zsh.initContent = lib.mkOrder zshOrder.sessionCacheRefresh ''
+        # --- [SESSION_CACHE_REFRESH]
+        zmodload -F zsh/stat b:zstat
+        _session-cache-refresh() {
+          local -A st
+          zstat -H st -- ${lib.escapeShellArg opCache} 2>/dev/null && [[ $st[mtime]:$st[inode] != $_session_cache_stamp ]] || return 0
+          [[ $1 == init ]] || source ${lib.escapeShellArg opCache}
+          typeset -g _session_cache_stamp=$st[mtime]:$st[inode]
+        }
+        _session-cache-refresh init
+        add-zsh-hook precmd _session-cache-refresh
+      '';
+
+      # --- [COMPLETION] -----------------------------------------------------------------
+
+      config.xdg.configFile."carapace/specs/secrets-refresh.yaml".source =
+        (pkgs.formats.yaml { }).generate "carapace-secrets-refresh.yaml"
+          {
+            name = "secrets-refresh";
+            description = "Refresh 1Password session cache, netrc, and secret files";
+            flags = refreshFlags // {
+              "-h, --help" = "Show usage";
+            };
+          };
     };
 }

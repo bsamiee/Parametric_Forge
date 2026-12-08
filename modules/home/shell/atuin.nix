@@ -17,7 +17,7 @@ in
       inherit (config.local) theme;
       inherit (theme) roles;
 
-      # --- [ZSH_INIT_SCRIPTS] -----------------------------------------------------------
+      # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
       atuin = lib.getExe config.programs.atuin.package;
       atuinPtyProxyInit = zshInit "atuin-pty-proxy-init" { } ''
@@ -50,30 +50,6 @@ in
       '';
     in
     {
-
-      # --- [DAEMON_DARWIN] --------------------------------------------------------------
-
-      launchd.agents.atuin-daemon = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
-        waitForNixStore = false;
-        launcher.name = "atuin";
-        config = {
-          Label = "${network.reverseDns}.atuin-daemon";
-          ProgramArguments = lib.mkAfter [ "--force" ];
-          ProcessType = lib.mkForce "Interactive";
-        };
-      };
-
-      # --- [ZSH_INIT] -------------------------------------------------------------------
-
-      programs.zsh = {
-        envExtra = lib.mkOrder 600 ''
-          [[ ! -o interactive ]] || source ${atuinPtyProxyInit}/init.zsh
-        '';
-
-        initContent = lib.mkOrder zshOrder.atuin ''
-          [[ ! -o zle ]] || source ${atuinShellInit}/init.zsh
-        '';
-      };
 
       # --- [ATUIN] ----------------------------------------------------------------------
 
@@ -180,6 +156,30 @@ in
             AlertError = roles.state.danger;
           };
         };
+      };
+
+      # --- [LAUNCHD] --------------------------------------------------------------------
+
+      launchd.agents.atuin-daemon = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+        waitForNixStore = false;
+        launcher.name = "atuin";
+        config = {
+          Label = "${network.reverseDns}.atuin-daemon";
+          ProgramArguments = lib.mkAfter [ "--force" ];
+          ProcessType = lib.mkForce "Interactive";
+        };
+      };
+
+      # --- [ZSH_INIT] -------------------------------------------------------------------
+
+      programs.zsh = {
+        envExtra = lib.mkOrder 600 ''
+          [[ ! -o interactive ]] || source ${atuinPtyProxyInit}/init.zsh
+        '';
+
+        initContent = lib.mkOrder zshOrder.atuin ''
+          [[ ! -o zle ]] || source ${atuinShellInit}/init.zsh
+        '';
       };
     };
 }

@@ -9,44 +9,12 @@
       ...
     }:
     let
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
       cacheDir = "${config.xdg.cacheHome}/zsh";
-
-      # --- [ZSTYLES] --------------------------------------------------------------------
-
-      zstyles =
-        lib.concatMapAttrsStringSep "\n"
-          (context: lib.concatMapAttrsStringSep "\n" (key: value: "zstyle '${context}' ${key} ${value}"))
-          {
-            ":completion:*" = {
-              matcher-list = "'m:{[:lower:][:upper:]}={[:upper:][:lower:]}'";
-              use-cache = "true";
-              cache-path = lib.escapeShellArg "${cacheDir}/zcompcache";
-              menu = "no";
-              group-name = "''";
-              accept-exact-dirs = "true";
-              special-dirs = "true";
-              squeeze-slashes = "true";
-              list-colors = ''"''${(@s.:.)LS_COLORS}"'';
-            };
-            ":completion:*:descriptions".format = "'[%d]'";
-            ":fzf-tab:*" = {
-              use-fzf-default-opts = "yes";
-              fzf-pad = "4";
-              switch-group = "'<' '>'";
-            };
-            ":fzf-tab:complete:(cd|cdi):*".fzf-preview = "'eza -1 --color=always --icons=always $realpath'";
-            ":fzf-tab:complete:(ls|eza|bat|cat|vim|code):*".fzf-preview =
-              "'[[ -d $realpath ]] && eza -la --color=always --icons=always $realpath || bat --color=always --style=numbers --line-range=:200 $realpath 2>/dev/null'";
-            ":fzf-tab:complete:kill:*".fzf-preview = "'ps -p $word -o pid,ppid,stat,command 2>/dev/null'";
-            ":fzf-tab:complete:(-parameter-|-brace-parameter-|export|unset|expand):*".fzf-preview =
-              "'print -r -- \${(P)word}'";
-          };
     in
     {
-
-      # --- [CACHE_DIR] ------------------------------------------------------------------
-
-      xdg.cacheFile."zsh/.keep".text = "";
 
       # --- [ZSH] ------------------------------------------------------------------------
 
@@ -79,17 +47,52 @@
 
         # --- [FPATH_AND_ZSTYLES]
 
-        initContent = lib.mkMerge [
-          (lib.mkOrder zshOrder.fpathPreinit ''
-            # --- [FPATH_PREINIT]
-            fpath=(${pkgs.zsh-completions}/share/zsh/site-functions $fpath)
-          '')
+        initContent =
+          let
+            zstyles =
+              lib.concatMapAttrsStringSep "\n"
+                (context: lib.concatMapAttrsStringSep "\n" (key: value: "zstyle '${context}' ${key} ${value}"))
+                {
+                  ":completion:*" = {
+                    matcher-list = "'m:{[:lower:][:upper:]}={[:upper:][:lower:]}'";
+                    use-cache = "true";
+                    cache-path = lib.escapeShellArg "${cacheDir}/zcompcache";
+                    menu = "no";
+                    group-name = "''";
+                    accept-exact-dirs = "true";
+                    special-dirs = "true";
+                    squeeze-slashes = "true";
+                    list-colors = ''"''${(@s.:.)LS_COLORS}"'';
+                  };
+                  ":completion:*:descriptions".format = "'[%d]'";
+                  ":fzf-tab:*" = {
+                    use-fzf-default-opts = "yes";
+                    fzf-pad = "4";
+                    switch-group = "'<' '>'";
+                  };
+                  ":fzf-tab:complete:(cd|cdi):*".fzf-preview = "'eza -1 --color=always --icons=always $realpath'";
+                  ":fzf-tab:complete:(ls|eza|bat|cat|vim|code):*".fzf-preview =
+                    "'[[ -d $realpath ]] && eza -la --color=always --icons=always $realpath || bat --color=always --style=numbers --line-range=:200 $realpath 2>/dev/null'";
+                  ":fzf-tab:complete:kill:*".fzf-preview = "'ps -p $word -o pid,ppid,stat,command 2>/dev/null'";
+                  ":fzf-tab:complete:(-parameter-|-brace-parameter-|export|unset|expand):*".fzf-preview =
+                    "'print -r -- \${(P)word}'";
+                };
+          in
+          lib.mkMerge [
+            (lib.mkOrder zshOrder.fpathPreinit ''
+              # --- [FPATH_PREINIT]
+              fpath=(${pkgs.zsh-completions}/share/zsh/site-functions $fpath)
+            '')
 
-          (lib.mkOrder zshOrder.zstyle ''
-            # --- [ZSTYLE_ROWS]
-            ${zstyles}
-          '')
-        ];
+            (lib.mkOrder zshOrder.zstyle ''
+              # --- [ZSTYLE_ROWS]
+              ${zstyles}
+            '')
+          ];
       };
+
+      # --- [CACHE_DIR] ------------------------------------------------------------------
+
+      xdg.cacheFile."zsh/.keep".text = "";
     };
 }

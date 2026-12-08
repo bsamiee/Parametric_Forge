@@ -12,7 +12,6 @@
       inherit (config.local) host theme typography;
       inherit (lib.generators) mkLuaInline toLua;
       inherit (theme) roles;
-      redeploy = "${config.home.profileDirectory}/bin/redeploy";
 
       # --- [FONTS] ----------------------------------------------------------------------
 
@@ -63,6 +62,7 @@
 
       # --- [COMMAND_ROWS] ---------------------------------------------------------------
 
+      redeploy = "${config.home.profileDirectory}/bin/redeploy";
       floats = {
         utility = {
           width = 120;
@@ -230,7 +230,7 @@
           ]
       );
 
-      # --- [ENTRY_POINT] ----------------------------------------------------------------
+      # --- [WEZTERM_LUA] ----------------------------------------------------------------
 
       eventOptions = {
         paths = {

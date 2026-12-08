@@ -1,5 +1,3 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   binaryen,
   clippy,
@@ -9,6 +7,9 @@
   writeText,
   settings ? writeText "statusbar.json" "{}",
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 pkgsCross.wasm32-wasip1.callPackage (
   {
     lib,

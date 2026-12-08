@@ -8,11 +8,6 @@
     }:
     {
 
-      # --- [HOME_MANAGER] ---------------------------------------------------------------
-
-      manual.manpages.enable = false;
-      news.display = "silent";
-
       # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
 
       _module.args = {
@@ -42,7 +37,7 @@
             postBuild = ''wrapProgram "$out/bin/${bin}" ${lib.escapeShellArgs args}'';
           };
 
-        # --- [STAMPS]
+        # --- [STAMP_GATE]
 
         withStamp =
           {
@@ -71,5 +66,10 @@
             fi
           '';
       };
+
+      # --- [HOME_MANAGER] ---------------------------------------------------------------
+
+      manual.manpages.enable = false;
+      news.display = "silent";
     };
 }

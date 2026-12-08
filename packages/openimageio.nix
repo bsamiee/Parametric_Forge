@@ -1,11 +1,12 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchFromGitHub,
   mkPackageOverride,
   opencolorio,
   pkgs,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride
   (pkgs.openimageio.override {
     enablePython = false;

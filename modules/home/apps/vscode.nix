@@ -1,10 +1,6 @@
 {
   flake.modules.homeManager.darwin =
     { config, lib, ... }:
-    let
-      code = lib.escapeShellArg "${config.local.applications.vscode.path}/Contents/Resources/app/bin/code";
-      extendscriptDebug = "adobe.extendscript-debug";
-    in
     {
 
       # --- [CATALOG] --------------------------------------------------------------------
@@ -14,7 +10,7 @@
         path = "/Applications/Visual Studio Code.app";
       };
 
-      # --- [ARGV] -----------------------------------------------------------------------
+      # --- [VSCODE] ---------------------------------------------------------------------
 
       programs.vscode = {
         enable = true;
@@ -28,11 +24,16 @@
       # --- [EXTENSIONS] -----------------------------------------------------------------
 
       # ExtendScript Debugger is published on the Marketplace alone, so VS Code's own CLI installs it
-      home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        if [[ -x ${code} ]] && ! jq -e --arg id ${extendscriptDebug} 'any(.[].identifier.id; . == $id)' \
-          ${lib.escapeShellArg "${config.home.homeDirectory}/.vscode/extensions/extensions.json"} &>/dev/null; then
-          run ${code} --install-extension ${extendscriptDebug}
-        fi
-      '';
+      home.activation.installVSCodeExtensions =
+        let
+          code = lib.escapeShellArg "${config.local.applications.vscode.path}/Contents/Resources/app/bin/code";
+          extendscriptDebug = "adobe.extendscript-debug";
+        in
+        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          if [[ -x ${code} ]] && ! jq -e --arg id ${extendscriptDebug} 'any(.[].identifier.id; . == $id)' \
+            ${lib.escapeShellArg "${config.home.homeDirectory}/.vscode/extensions/extensions.json"} &>/dev/null; then
+            run ${code} --install-extension ${extendscriptDebug}
+          fi
+        '';
     };
 }

@@ -11,7 +11,7 @@
     }:
     let
 
-      # --- [COMMA] ----------------------------------------------------------------------
+      # --- [COMMA_PICKER] ---------------------------------------------------------------
 
       commaPicker = pkgs.writeShellApplication {
         name = "comma-picker";
@@ -24,86 +24,79 @@
         '';
       };
 
-      # --- [SHELL_INIT] -----------------------------------------------------------------
+      # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
       nixYourShellInit = zshInit "nix-your-shell-init" { } ''
         ${lib.getExe config.programs.nix-your-shell.package} --absolute ${lib.escapeShellArg config.local.host.shell} > $out/init.zsh
       '';
     in
     {
-
-      # --- [NIX_INDEX_DATABASE] ---------------------------------------------------------
-
       imports = [ inputs.nix-index-database.homeModules.nix-index ];
-
-      # --- [PROGRAMS] -------------------------------------------------------------------
-
-      programs = {
-
-        # --- [NIX_INDEX]
-
-        nix-index = {
-          package = (import inputs.nix-index-database { inherit pkgs; }).nix-index-with-small-db;
-          symlinkToCacheHome = false;
-        };
-
-        nix-index-database.comma.enable = true;
-
-        # --- [NIX_INIT]
-
-        nix-init = {
-          enable = true;
-          settings.access-tokens."github.com".command = [
-            (lib.getExe config.programs.gh.package)
-            "auth"
-            "token"
-          ];
-        };
-
-        # --- [NIX_YOUR_SHELL]
-
-        nix-your-shell.enable = true;
-
-        zsh.initContent = lib.mkOrder zshOrder.nixYourShell ''
-          source ${nixYourShellInit}/init.zsh
-        '';
-
-        # --- [NIX_SEARCH_TV]
-
-        nix-search-tv = {
-          enable = true;
-          settings = {
-            indexes = [
-              "nixpkgs"
-              "home-manager"
-              "nixos"
-              "darwin"
-              "noogle"
-            ];
-            enable_waiting_message = false;
-          };
-        };
-      };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      home = {
-        sessionVariables.COMMA_PICKER = lib.getExe commaPicker;
+      home.packages = [
+        pkgs.angrr
+        pkgs.deadnix
+        pkgs.dix
+        pkgs.nix-diff
+        pkgs.nix-tree
+        pkgs.nix-update
+        pkgs.nixd
+        pkgs.nixf
+        pkgs.nixfmt
+        pkgs.nixpkgs-hammering
+        pkgs.nurl
+        pkgs.statix
+      ];
 
-        packages = [
-          pkgs.angrr
-          pkgs.deadnix
-          pkgs.dix
-          pkgs.nix-diff
-          pkgs.nix-tree
-          pkgs.nix-update
-          pkgs.nixd
-          pkgs.nixf
-          pkgs.nixfmt
-          pkgs.nixpkgs-hammering
-          pkgs.nurl
-          pkgs.statix
+      # --- [COMMA] ----------------------------------------------------------------------
+
+      home.sessionVariables.COMMA_PICKER = lib.getExe commaPicker;
+      programs.nix-index-database.comma.enable = true;
+
+      # --- [NIX_INDEX] ------------------------------------------------------------------
+
+      programs.nix-index = {
+        package = (import inputs.nix-index-database { inherit pkgs; }).nix-index-with-small-db;
+        symlinkToCacheHome = false;
+      };
+
+      # --- [NIX_INIT] -------------------------------------------------------------------
+
+      programs.nix-init = {
+        enable = true;
+        settings.access-tokens."github.com".command = [
+          (lib.getExe config.programs.gh.package)
+          "auth"
+          "token"
         ];
       };
+
+      # --- [NIX_YOUR_SHELL] -------------------------------------------------------------
+
+      programs.nix-your-shell.enable = true;
+
+      # --- [NIX_SEARCH_TV] --------------------------------------------------------------
+
+      programs.nix-search-tv = {
+        enable = true;
+        settings = {
+          indexes = [
+            "nixpkgs"
+            "home-manager"
+            "nixos"
+            "darwin"
+            "noogle"
+          ];
+          enable_waiting_message = false;
+        };
+      };
+
+      # --- [ZSH_INIT] -------------------------------------------------------------------
+
+      programs.zsh.initContent = lib.mkOrder zshOrder.nixYourShell ''
+        source ${nixYourShellInit}/init.zsh
+      '';
     };
 }

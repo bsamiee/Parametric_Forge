@@ -1,5 +1,3 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchFromGitHub,
   ffmpeg-full,
@@ -7,6 +5,9 @@
   pkgs,
   python3Packages,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride
   (pkgs.manim.override {
     python3Packages = python3Packages.overrideScope (

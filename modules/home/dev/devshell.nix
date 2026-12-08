@@ -12,6 +12,9 @@
     let
       inherit (pkgs.stdenv.hostPlatform) system;
       inherit (config.local) host secrets;
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
       flakeRoot = lib.escapeShellArg host.flakeRoot;
 
       # --- [ENV_FILTER] -----------------------------------------------------------------
@@ -97,6 +100,31 @@
             | "__nds_var \(.key) \(.value.value | @sh)")
       '';
 
+      # --- [UNDO_FUNCTIONS] -------------------------------------------------------------
+
+      undoFunctions = deref: ''
+        __nds_unload() {
+          [[ -n ''${__NIX_DEVSHELL_UNDO-} ]] && eval "$__NIX_DEVSHELL_UNDO"
+          unset __NIX_DEVSHELL_DIR __NIX_DEVSHELL_STAMP __NIX_DEVSHELL_UNDO __NIX_DEVSHELL_ENV_FILE
+        }
+        __nds_path() {
+          local _q
+          printf -v _q %q "$PATH"
+          __NIX_DEVSHELL_UNDO+="PATH=$_q;"
+          export PATH="$1:$PATH"
+        }
+        __nds_var() {
+          local _q
+          if [[ -v $1 ]]; then
+            printf -v _q %q "${deref}"
+            __NIX_DEVSHELL_UNDO+="export $1=$_q;"
+          else
+            __NIX_DEVSHELL_UNDO+="unset $1;"
+          fi
+          export "$1=$2"
+        }
+      '';
+
       # --- [NIX_DEVSHELL_ENV] -----------------------------------------------------------
 
       nixDevshellEnv = pkgs.writeShellApplication {
@@ -148,31 +176,6 @@
         '';
       };
       nixDevshellEnvBin = lib.getExe nixDevshellEnv;
-
-      # --- [UNDO_FUNCTIONS] -------------------------------------------------------------
-
-      undoFunctions = deref: ''
-        __nds_unload() {
-          [[ -n ''${__NIX_DEVSHELL_UNDO-} ]] && eval "$__NIX_DEVSHELL_UNDO"
-          unset __NIX_DEVSHELL_DIR __NIX_DEVSHELL_STAMP __NIX_DEVSHELL_UNDO __NIX_DEVSHELL_ENV_FILE
-        }
-        __nds_path() {
-          local _q
-          printf -v _q %q "$PATH"
-          __NIX_DEVSHELL_UNDO+="PATH=$_q;"
-          export PATH="$1:$PATH"
-        }
-        __nds_var() {
-          local _q
-          if [[ -v $1 ]]; then
-            printf -v _q %q "${deref}"
-            __NIX_DEVSHELL_UNDO+="export $1=$_q;"
-          else
-            __NIX_DEVSHELL_UNDO+="unset $1;"
-          fi
-          export "$1=$2"
-        }
-      '';
 
       # --- [ZSH_GUARD] ------------------------------------------------------------------
 
@@ -255,7 +258,7 @@
         nixDevshellEnv
       ];
 
-      # --- [ZSH_HOOKS] ------------------------------------------------------------------
+      # --- [ZSH_INIT] -------------------------------------------------------------------
 
       programs.zsh = {
         envExtra = lib.mkOrder 1050 ''

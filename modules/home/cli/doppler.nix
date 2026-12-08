@@ -8,34 +8,39 @@
       ...
     }:
     let
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
       dopplerDir = "${config.xdg.configHome}/doppler";
-      dopplerConfig = lib.escapeShellArg "${dopplerDir}/.doppler.yaml";
-      dopplerScopes = {
-        ${config.local.host.flakeRoot} = {
-          project = "parametric-forge";
-          config = "dev_machine";
-        };
-        "${config.local.host.devRoot}/Rasm" = {
-          project = "rasm";
-          config = "dev";
-        };
-      };
     in
     {
-      home = {
 
-        # --- [PACKAGES] -----------------------------------------------------------------
+      # --- [PACKAGES] -------------------------------------------------------------------
 
-        packages = [ pkgs.doppler ];
+      home.packages = [ pkgs.doppler ];
 
-        # --- [CONFIG_DIR] ---------------------------------------------------------------
+      # --- [CONFIG_DIR] -----------------------------------------------------------------
 
-        # DOPPLER_CONFIG_DIR prints a stderr banner on every call; the default ~/.doppler links to XDG
-        file.".doppler".source = config.lib.file.mkOutOfStoreSymlink dopplerDir;
+      # DOPPLER_CONFIG_DIR prints a stderr banner on every call; the default ~/.doppler links to XDG
+      home.file.".doppler".source = config.lib.file.mkOutOfStoreSymlink dopplerDir;
 
-        # --- [SCOPES] -------------------------------------------------------------------
+      # --- [SCOPES] ---------------------------------------------------------------------
 
-        activation.configureDopplerScopes = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+      home.activation.configureDopplerScopes =
+        let
+          dopplerConfig = lib.escapeShellArg "${dopplerDir}/.doppler.yaml";
+          dopplerScopes = {
+            ${config.local.host.flakeRoot} = {
+              project = "parametric-forge";
+              config = "dev_machine";
+            };
+            "${config.local.host.devRoot}/Rasm" = {
+              project = "rasm";
+              config = "dev";
+            };
+          };
+        in
+        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
           if [[ -s ${dopplerConfig} ]]; then
             ${withStamp {
               name = "doppler/scopes";
@@ -48,6 +53,5 @@
             }}
           fi
         '';
-      };
     };
 }

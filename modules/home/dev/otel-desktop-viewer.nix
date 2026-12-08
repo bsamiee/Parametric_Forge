@@ -9,10 +9,13 @@
     }:
     let
 
-      # --- [WRAPPER] --------------------------------------------------------------------
+      # --- [PATHS] ----------------------------------------------------------------------
+
+      otelUnwrapped = lib.getExe (pkgFor "otel-desktop-viewer");
+
+      # --- [OTEL_DESKTOP_VIEWER] --------------------------------------------------------
 
       otelPort = 4319;
-      otelUnwrapped = lib.getExe (pkgFor "otel-desktop-viewer");
       otelWrapped = pkgs.writeShellApplication {
         name = "otel-desktop-viewer";
         text = ''
@@ -27,7 +30,7 @@
     in
     {
 
-      # --- [SERVICE] --------------------------------------------------------------------
+      # --- [USER_SERVICES] --------------------------------------------------------------
 
       imports = [
         (mkUserService {
@@ -41,6 +44,8 @@
           ];
         })
       ];
+
+      # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [ otelWrapped ];
     };

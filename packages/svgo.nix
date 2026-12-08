@@ -1,10 +1,11 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchpatch2,
   mkPackageOverride,
   pkgs,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride (pkgs.svgo.override { nodejs = pkgs.nodejs_latest; }) (
   _: old: {
     patches = (old.patches or [ ]) ++ [

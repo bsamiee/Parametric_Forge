@@ -8,10 +8,10 @@
       ...
     }:
     let
-      copyRoot = "${config.home.homeDirectory}/${config.targets.darwin.copyApps.directory}";
 
       # --- [DEFAULT_APPLICATIONS] -------------------------------------------------------
 
+      copyRoot = "${config.home.homeDirectory}/${config.targets.darwin.copyApps.directory}";
       rows = lib.attrValues config.local.applications;
       copiedApps =
         rows |> lib.filter (r: lib.hasPrefix "${copyRoot}/" (toString r.path)) |> map (r: r.path);
@@ -38,7 +38,7 @@
     in
     {
 
-      # --- [HANDLERS] -------------------------------------------------------------------
+      # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.applications = {
         indesign.extensions = [
@@ -230,15 +230,18 @@
         superhuman.schemes = [ "mailto" ];
       };
 
-      home = {
-        packages = [ defaultApplications ];
-        activation.setDefaultApplications =
-          lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ]
-            (withStamp {
-              name = "default-applications";
-              paths = map (path: lib.escapeShellArg "${path}/Contents/Info.plist") copiedApps;
-              body = "run ${lib.getExe defaultApplications}";
-            });
-      };
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = [ defaultApplications ];
+
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      home.activation.setDefaultApplications =
+        lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ]
+          (withStamp {
+            name = "default-applications";
+            paths = map (path: lib.escapeShellArg "${path}/Contents/Info.plist") copiedApps;
+            body = "run ${lib.getExe defaultApplications}";
+          });
     };
 }

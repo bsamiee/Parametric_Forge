@@ -10,6 +10,9 @@
     }:
     let
       inherit (config.local.theme) roles palette;
+
+      # --- [HIGHLIGHT_STYLES] -----------------------------------------------------------
+
       fg = c: "fg=${c.hex}";
     in
     {

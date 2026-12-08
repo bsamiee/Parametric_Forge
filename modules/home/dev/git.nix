@@ -13,7 +13,7 @@
       inherit (theme) roles;
       inherit (roles) git;
 
-      # --- [TEXTCONV] -------------------------------------------------------------------
+      # --- [IDML_TEXT] ------------------------------------------------------------------
 
       idmlText = pkgs.writeShellApplication {
         name = "idml-text";
@@ -29,43 +29,29 @@
           done
         '';
       };
-
-      textconv = lib.optionalAttrs isDarwin {
-        pdf = {
-          glob = "*.pdf";
-          command = "${lib.getExe' (pkgFor "mupdf") "mutool"} draw -F txt -o -";
-        };
-        exif = {
-          glob = "*.psd";
-          command = lib.getExe pkgs.exiftool;
-        };
-        idml = {
-          glob = "*.idml";
-          command = lib.getExe idmlText;
-        };
-      };
-
-      forgitFzfOpts =
-        lib.mapAttrs'
-          (name: label: lib.nameValuePair "FORGIT_${name}_FZF_OPTS" "--border-label='[${label}]'")
-          {
-            ADD = "GIT ADD";
-            DIFF = "GIT DIFF";
-            LOG = "GIT LOG";
-            RESET_HEAD = "GIT RESET";
-            CHECKOUT_FILE = "GIT CHECKOUT";
-            STASH = "GIT STASH";
-            CHERRY_PICK = "GIT CHERRY-PICK";
-            REBASE = "GIT REBASE";
-            FIXUP = "GIT FIXUP";
-          };
     in
     {
-      programs = {
 
-        # --- [GIT] ----------------------------------------------------------------------
+      # --- [GIT] ------------------------------------------------------------------------
 
-        git = {
+      programs.git =
+        let
+          textconv = lib.optionalAttrs isDarwin {
+            pdf = {
+              glob = "*.pdf";
+              command = "${lib.getExe' (pkgFor "mupdf") "mutool"} draw -F txt -o -";
+            };
+            exif = {
+              glob = "*.psd";
+              command = lib.getExe pkgs.exiftool;
+            };
+            idml = {
+              glob = "*.idml";
+              command = lib.getExe idmlText;
+            };
+          };
+        in
+        {
           enable = true;
 
           ignores = [
@@ -166,73 +152,85 @@
           };
         };
 
-        # --- [DELTA] --------------------------------------------------------------------
+      # --- [DELTA] ----------------------------------------------------------------------
 
-        delta = {
-          enable = true;
-          enableGitIntegration = true;
+      programs.delta = {
+        enable = true;
+        enableGitIntegration = true;
 
-          options = {
-            navigate = true;
-            side-by-side = "hunk,140";
+        options = {
+          navigate = true;
+          side-by-side = "hunk,140";
 
-            line-numbers = true;
-            line-numbers-minus-style = git.deleted.color.hex;
-            line-numbers-plus-style = git.added.color.hex;
-            line-numbers-zero-style = "dim";
-            line-numbers-left-format = "{nm:>4}⋮";
-            line-numbers-right-format = "{np:>4}│";
+          line-numbers = true;
+          line-numbers-minus-style = git.deleted.color.hex;
+          line-numbers-plus-style = git.added.color.hex;
+          line-numbers-zero-style = "dim";
+          line-numbers-left-format = "{nm:>4}⋮";
+          line-numbers-right-format = "{np:>4}│";
 
-            file-style = "bold";
-            file-decoration-style = "none";
-            file-added-label = git.added.ascii;
-            file-copied-label = git.renamed.ascii;
-            file-modified-label = git.modified.ascii;
-            file-removed-label = git.deleted.ascii;
-            file-renamed-label = git.renamed.ascii;
+          file-style = "bold";
+          file-decoration-style = "none";
+          file-added-label = git.added.ascii;
+          file-copied-label = git.renamed.ascii;
+          file-modified-label = git.modified.ascii;
+          file-removed-label = git.deleted.ascii;
+          file-renamed-label = git.renamed.ascii;
 
-            hunk-header-style = "file line-number";
-            hunk-header-decoration-style = "box";
+          hunk-header-style = "file line-number";
+          hunk-header-decoration-style = "box";
 
-            commit-decoration-style = "bold box ul";
+          commit-decoration-style = "bold box ul";
 
-            blame-palette = lib.concatMapStringsSep " " (role: roles.surface.${role}.hex) [
-              "base"
-              "raised"
-              "overlay"
-              "selected"
-            ];
-            blame-separator-style = "dim";
-            blame-timestamp-output-format = "%Y-%m-%d %H:%M";
+          blame-palette = lib.concatMapStringsSep " " (role: roles.surface.${role}.hex) [
+            "base"
+            "raised"
+            "overlay"
+            "selected"
+          ];
+          blame-separator-style = "dim";
+          blame-timestamp-output-format = "%Y-%m-%d %H:%M";
 
-            minus-style = "syntax ${roles.diff.del.hex}";
-            minus-emph-style = "syntax bold ${roles.diff.delEmph.hex}";
-            plus-style = "syntax ${roles.diff.add.hex}";
-            plus-emph-style = "syntax bold ${roles.diff.addEmph.hex}";
+          minus-style = "syntax ${roles.diff.del.hex}";
+          minus-emph-style = "syntax bold ${roles.diff.delEmph.hex}";
+          plus-style = "syntax ${roles.diff.add.hex}";
+          plus-emph-style = "syntax bold ${roles.diff.addEmph.hex}";
 
-            grep-output-type = "ripgrep";
-            grep-match-word-style = "bold ${roles.accent.secondary.hex}";
-            grep-file-style = "bold ${roles.state.info.hex}";
+          grep-output-type = "ripgrep";
+          grep-match-word-style = "bold ${roles.accent.secondary.hex}";
+          grep-file-style = "bold ${roles.state.info.hex}";
 
-            word-diff-regex = "\\w+|[^[:space:]]";
-            relative-paths = true;
+          word-diff-regex = "\\w+|[^[:space:]]";
+          relative-paths = true;
 
-            syntax-theme = theme.name;
-            true-color = "always";
-            zero-style = "dim syntax";
+          syntax-theme = theme.name;
+          true-color = "always";
+          zero-style = "dim syntax";
 
-            hyperlinks = true;
-            hyperlinks-file-link-format =
-              if isDarwin then "vscode://file/{path}:{line}" else "file://{host}{path}";
-          };
+          hyperlinks = true;
+          hyperlinks-file-link-format =
+            if isDarwin then "vscode://file/{path}:{line}" else "file://{host}{path}";
         };
       };
 
-      # --- [FORGIT_ENV] -----------------------------------------------------------------
+      # --- [FORGIT] ---------------------------------------------------------------------
 
       home = {
         packages = [ pkgs.zsh-forgit ];
-        sessionVariables = forgitFzfOpts;
+        sessionVariables =
+          lib.mapAttrs'
+            (name: label: lib.nameValuePair "FORGIT_${name}_FZF_OPTS" "--border-label='[${label}]'")
+            {
+              ADD = "GIT ADD";
+              DIFF = "GIT DIFF";
+              LOG = "GIT LOG";
+              RESET_HEAD = "GIT RESET";
+              CHECKOUT_FILE = "GIT CHECKOUT";
+              STASH = "GIT STASH";
+              CHERRY_PICK = "GIT CHERRY-PICK";
+              REBASE = "GIT REBASE";
+              FIXUP = "GIT FIXUP";
+            };
       };
     };
 }

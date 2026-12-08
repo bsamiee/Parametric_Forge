@@ -13,7 +13,7 @@ in
     let
       inherit (osConfig.local.env) dotnetRoot dotnetSdk;
 
-      # --- [MCP_TOOLS] ------------------------------------------------------------------
+      # --- [DOTNET_TOOLS] ---------------------------------------------------------------
 
       mkDotnetTool =
         package: row:

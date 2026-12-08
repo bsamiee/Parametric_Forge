@@ -1,6 +1,5 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
-# Moves flake inputs and action, package, release, and cask pins weekly into one update/pins pull request
 name: Update pins
 run-name: ${{ format('Update pins{0}{1}', case(github.event_name != 'schedule' && !inputs.flake, ' without flake inputs', ''), case(inputs.dry-run || github.ref_name != github.event.repository.default_branch, ' (dry run)', '')) }}
 
@@ -34,7 +33,7 @@ defaults:
 jobs:
     # --- [UPDATE]
 
-    # Runs the updater with zero secrets, formats, and uploads a patch artifact with its pull request body
+    # Runs fetched update code with github.token alone, the pins App secrets stay in publish
     update:
         name: Update pins
         runs-on: macos-26
@@ -115,7 +114,6 @@ jobs:
 
     # --- [PUBLISH]
 
-    # Applies the uploaded patch and pushes update/pins as bsamiee-pins in an isolated job
     publish:
         name: Publish update/pins PR
         needs: update
@@ -136,7 +134,7 @@ jobs:
                   name: pins
                   path: ${{ runner.temp }}/pins
             - id: app-token
-              name: Create bsamiee-pins token
+              name: Create pins App token
               uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
               timeout-minutes: *net
               with:

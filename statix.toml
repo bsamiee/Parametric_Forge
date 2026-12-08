@@ -1,0 +1,4 @@
+# --- [STATIX] ---------------------------------------------------------------------------
+
+# One section per subject writes its attributes as dotted paths, so repeated top-level keys are the layout
+disabled = ["repeated_keys"]

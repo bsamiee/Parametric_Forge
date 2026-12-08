@@ -9,9 +9,12 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) host;
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
       zellij = lib.getExe config.programs.zellij.package;
 
-      # --- [SESSION_ATTACH] -------------------------------------------------------------
+      # --- [ZELLIJ_SESSION_ATTACH] ------------------------------------------------------
 
       sessionAttach = pkgs.writeShellApplication {
         name = "zellij-session-attach";
@@ -50,7 +53,7 @@
         '';
       };
 
-      # --- [AGENT_RESUME] ---------------------------------------------------------------
+      # --- [ZELLIJ_AGENT_RESUME] --------------------------------------------------------
 
       harnesses = {
         claude = {
@@ -128,7 +131,7 @@
         '';
       };
 
-      # --- [CLAUDE_PANE] ----------------------------------------------------------------
+      # --- [ZELLIJ_CLAUDE] --------------------------------------------------------------
 
       claudePane = pkgs.writeShellApplication {
         name = "zellij-claude";
@@ -146,16 +149,19 @@
     in
     {
 
-      # --- [EXPORTS] --------------------------------------------------------------------
+      # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.zellij.attachPackage = sessionAttach;
 
-      # --- [PANE_COMMANDS] --------------------------------------------------------------
+      # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
         agentResume
         claudePane
       ];
+
+      # --- [ZELLIJ] ---------------------------------------------------------------------
+
       programs.zellij.settings.post_command_discovery_hook = "set -- $RESURRECT_COMMAND; case $1:$2:$# in claude:attach:3|claude:--resume:3) echo zellij-claude $2 $3 ;; *) echo ${host.shell} ;; esac";
     };
 }

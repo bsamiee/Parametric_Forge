@@ -12,10 +12,9 @@
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      miseDotnetRoot = "${config.xdg.dataHome}/mise/dotnet-root";
       miseBin = lib.getExe config.programs.mise.package;
 
-      # --- [QUARANTINE_GUARD] -----------------------------------------------------------
+      # --- [ZSH_GUARD] ------------------------------------------------------------------
 
       miseGuard = zshCompiled (
         pkgs.writeTextFile {
@@ -72,7 +71,7 @@
     in
     {
 
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
+      # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.mise.configGlobs = lib.mkOption {
         readOnly = true;
@@ -86,31 +85,35 @@
 
       # --- [MISE] -----------------------------------------------------------------------
 
-      config.programs.mise = {
-        enable = true;
-        package = pkgs.local.mise;
-        globalConfig.settings = {
-          experimental = true;
-          activate_aggressive = true;
-          trusted_config_paths = [ "/" ];
-          packslip.compinit = false;
-          disable_hints = [ "*" ];
-          disable_update_warning = true;
-          use_versions_host_track = false;
-          jobs = 16;
-          # Without it mise installs into DOTNET_ROOT, the read-only Nix SDK
-          dotnet.dotnet_root = miseDotnetRoot;
+      config.programs.mise =
+        let
+          miseDotnetRoot = "${config.xdg.dataHome}/mise/dotnet-root";
+        in
+        {
+          enable = true;
+          package = pkgs.local.mise;
+          globalConfig.settings = {
+            experimental = true;
+            activate_aggressive = true;
+            trusted_config_paths = [ "/" ];
+            packslip.compinit = false;
+            disable_hints = [ "*" ];
+            disable_update_warning = true;
+            use_versions_host_track = false;
+            jobs = 16;
+            # Without it mise installs into DOTNET_ROOT, the read-only Nix SDK
+            dotnet.dotnet_root = miseDotnetRoot;
+          };
+          # Running dotnet hosts keep the old inode when dotnet-install rewrites the file in place
+          globalConfig.hooks.preinstall = ''
+            if [ -f "${miseDotnetRoot}/dotnet" ]; then
+              cp -p "${miseDotnetRoot}/dotnet" "${miseDotnetRoot}/dotnet.next"
+              mv -f "${miseDotnetRoot}/dotnet.next" "${miseDotnetRoot}/dotnet"
+            fi
+          '';
         };
-        # Running dotnet hosts keep the old inode when dotnet-install rewrites the file in place
-        globalConfig.hooks.preinstall = ''
-          if [ -f "${miseDotnetRoot}/dotnet" ]; then
-            cp -p "${miseDotnetRoot}/dotnet" "${miseDotnetRoot}/dotnet.next"
-            mv -f "${miseDotnetRoot}/dotnet.next" "${miseDotnetRoot}/dotnet"
-          fi
-        '';
-      };
 
-      # --- [ZSH_HOOKS] ------------------------------------------------------------------
+      # --- [ZSH_INIT] -------------------------------------------------------------------
 
       config.programs.zsh = {
         envExtra = lib.mkOrder 1100 ''

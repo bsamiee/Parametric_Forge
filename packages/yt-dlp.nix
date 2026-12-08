@@ -1,5 +1,3 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchzip,
   ffmpeg-full,
@@ -7,6 +5,9 @@
   mkPackageOverride,
   pkgs,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 mkPackageOverride (pkgs.yt-dlp.override { ffmpeg-headless = ffmpeg-full; }) (
   finalAttrs: old: {
     version = "2026.12.03.232933";

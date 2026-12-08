@@ -13,10 +13,10 @@
       inherit (osConfig.local) env;
       inherit (config.local) secrets;
       home = config.home.homeDirectory;
+
+      # --- [WORKSTATION_MAINTENANCE] ----------------------------------------------------
+
       brew = lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew";
-
-      # --- [SCRIPT] ---------------------------------------------------------------------
-
       workstationMaintenance = pkgs.writeShellApplication {
         name = "workstation-maintenance";
         runtimeInputs = [
@@ -106,7 +106,7 @@
     in
     {
 
-      # --- [EXPORTS] --------------------------------------------------------------------
+      # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.maintenance.package = lib.mkOption {
         type = lib.types.package;
@@ -114,7 +114,7 @@
         default = workstationMaintenance;
       };
 
-      # --- [DAILY_AGENT] ----------------------------------------------------------------
+      # --- [USER_SERVICES] --------------------------------------------------------------
 
       imports = [
         (mkUserService {

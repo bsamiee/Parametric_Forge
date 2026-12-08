@@ -1,7 +1,6 @@
 { lib, ... }:
 let
   inherit (lib) mkOption types;
-  domain = "parametric-arsenal.cloud";
 
   # --- [CACHE_SCHEMA] -------------------------------------------------------------------
 
@@ -46,37 +45,44 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  config.local.network = {
+  config.local.network =
+    let
+      domain = "parametric-arsenal.cloud";
+    in
+    {
 
-    # --- [NAMESPACE]
+      # --- [REVERSE_DNS]
 
-    reverseDns = "dev.bsamiee";
+      reverseDns = "dev.bsamiee";
 
-    # --- [TAILNET]
+      # --- [TAILNET]
 
-    tailnet = {
-      magicDnsSuffix = "tailec0014.ts.net";
-      cidrs = [
-        "100.64.0.0/10"
-        "fd7a:115c:a1e0::/48"
-      ];
-    };
-
-    # --- [SERVICES]
-
-    caches = {
-      numtide = {
-        host = "cache.numtide.com";
-        publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
-        priority = 45;
+      tailnet = {
+        magicDnsSuffix = "tailec0014.ts.net";
+        cidrs = [
+          "100.64.0.0/10"
+          "fd7a:115c:a1e0::/48"
+        ];
       };
-      private = {
-        host = "nix-cache.${domain}";
-        publicKey = "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
-        login = "niks3";
-        priority = 50;
+
+      # --- [CACHES]
+
+      caches = {
+        numtide = {
+          host = "cache.numtide.com";
+          publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
+          priority = 45;
+        };
+        private = {
+          host = "nix-cache.${domain}";
+          publicKey = "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
+          login = "niks3";
+          priority = 50;
+        };
       };
+
+      # --- [ATUIN]
+
+      atuin.url = "https://atuin.${domain}";
     };
-    atuin.url = "https://atuin.${domain}";
-  };
 }

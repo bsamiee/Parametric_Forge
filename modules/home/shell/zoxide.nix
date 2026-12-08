@@ -10,7 +10,7 @@
     }:
     let
 
-      # --- [ZOXIDE] ---------------------------------------------------------------------
+      # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
       zoxideVars = {
         _ZO_DATA_DIR = "${config.xdg.dataHome}/zoxide";
@@ -48,19 +48,20 @@
       '';
     in
     {
+
+      # --- [ZOXIDE] ---------------------------------------------------------------------
+
       home.sessionVariables = zoxideVars;
 
-      programs = {
-        zoxide = {
-          enable = true;
-          options = [ "--cmd=cd" ];
-        };
-
-        # --- [ZSH_INIT] -----------------------------------------------------------------
-
-        zsh.initContent = lib.mkOrder zshOrder.zoxide ''
-          source ${zoxideInit}/init.zsh
-        '';
+      programs.zoxide = {
+        enable = true;
+        options = [ "--cmd=cd" ];
       };
+
+      # --- [ZSH_INIT] -------------------------------------------------------------------
+
+      programs.zsh.initContent = lib.mkOrder zshOrder.zoxide ''
+        source ${zoxideInit}/init.zsh
+      '';
     };
 }

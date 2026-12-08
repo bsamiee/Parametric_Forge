@@ -3,38 +3,6 @@
     { lib, pkgs, ... }:
     let
       kernel = pkgs.stdenv.hostPlatform.parsed.kernel.name;
-
-      # --- [FORGIT] ---------------------------------------------------------------------
-
-      forgit = {
-        gaf = "add";
-        gdf = "diff";
-        glo = "log";
-        grl = "reflog";
-        gso = "show";
-        grh = "reset_head";
-        grsf = "restore";
-        gcf = "checkout_file";
-        gcff = "checkout_file_from_commit";
-        gcb = "checkout_branch";
-        gsw = "switch_branch";
-        gcof = "checkout_commit";
-        gct = "checkout_tag";
-        gbdf = "branch_delete";
-        grc = "revert_commit";
-        gclean = "clean";
-        gss = "stash_show";
-        gsp = "stash_push";
-        gcpf = "cherry_pick_from_branch";
-        grbf = "rebase";
-        gfu = "fixup";
-        gsq = "squash";
-        grw = "reword";
-        gbl = "blame";
-        gi = "ignore";
-        gat = "attributes";
-        gwd = "worktree_delete";
-      };
     in
     {
 
@@ -86,7 +54,38 @@
         nso = "nh search options";
         nspr = "nh search prs";
       }
-      // lib.mapAttrs (_: command: "git forgit ${command}") forgit;
+      // lib.mapAttrs (_: command: "git forgit ${command}") {
+
+        # --- [FORGIT]
+
+        gaf = "add";
+        gdf = "diff";
+        glo = "log";
+        grl = "reflog";
+        gso = "show";
+        grh = "reset_head";
+        grsf = "restore";
+        gcf = "checkout_file";
+        gcff = "checkout_file_from_commit";
+        gcb = "checkout_branch";
+        gsw = "switch_branch";
+        gcof = "checkout_commit";
+        gct = "checkout_tag";
+        gbdf = "branch_delete";
+        grc = "revert_commit";
+        gclean = "clean";
+        gss = "stash_show";
+        gsp = "stash_push";
+        gcpf = "cherry_pick_from_branch";
+        grbf = "rebase";
+        gfu = "fixup";
+        gsq = "squash";
+        grw = "reword";
+        gbl = "blame";
+        gi = "ignore";
+        gat = "attributes";
+        gwd = "worktree_delete";
+      };
 
       # --- [FUNCTIONS] ------------------------------------------------------------------
 

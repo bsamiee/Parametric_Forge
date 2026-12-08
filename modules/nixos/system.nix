@@ -1,17 +1,20 @@
 {
   flake.modules.nixos.base = {
 
-    # --- [MEMORY_AND_LOGS] --------------------------------------------------------------
+    # --- [MEMORY] -----------------------------------------------------------------------
 
     services = {
       earlyoom.enable = true;
-      journald.settings.Journal = {
-        SystemMaxUse = "500M";
-        RuntimeMaxUse = "100M";
-        MaxRetentionSec = "1month";
-      };
     };
     zramSwap.enable = true;
+
+    # --- [JOURNAL] ----------------------------------------------------------------------
+
+    services.journald.settings.Journal = {
+      SystemMaxUse = "500M";
+      RuntimeMaxUse = "100M";
+      MaxRetentionSec = "1month";
+    };
 
     # --- [FHS_COMPAT] -------------------------------------------------------------------
 

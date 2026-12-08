@@ -34,7 +34,6 @@ in
 
       # --- [TOOL_ROWS] ------------------------------------------------------------------
 
-      # oxfmt on PATH comes from npm-tools for oxc.oxc-vscode's --lsp, in place of pkgs.local.oxfmt
       headlessTools = [
         "@modelcontextprotocol/inspector"
         "@n8n/cli"
@@ -43,6 +42,7 @@ in
         "cf"
         "ctx7"
         "defuddle"
+        # oxfmt on PATH comes from npm-tools for oxc.oxc-vscode's --lsp, in place of pkgs.local.oxfmt
         "oxfmt"
       ];
       toolRows = lib.filterAttrs (
@@ -70,7 +70,7 @@ in
         };
       };
 
-      # --- [TOOLS] ----------------------------------------------------------------------
+      # --- [NPM_TOOL_BINS] --------------------------------------------------------------
 
       tools = lib.mapAttrsToList (package: row: {
         inherit (row) commands;
@@ -146,36 +146,17 @@ in
         |> pkgs.writeText "npm-tools.table";
     in
     {
-      home = {
 
-        # --- [PACKAGES] -----------------------------------------------------------------
+      # --- [PACKAGES] -------------------------------------------------------------------
 
-        packages = [
-          node
-          pkgs.pnpm
-          pkgs.local.chrome-devtools-mcp
-          npmToolBins
-        ];
+      home.packages = [
+        node
+        pkgs.pnpm
+        pkgs.local.chrome-devtools-mcp
+        npmToolBins
+      ];
 
-        # --- [ACTIVATION] ---------------------------------------------------------------
-
-        activation.npmTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          run xargs -d '\n' -n 4 -P 6 ${lib.getExe npmToolInstall} <${toolsTable}
-          (
-            shopt -s nullglob
-            declare -A keep=(${
-              [ generation ] ++ map (tool: tool.prefix) tools
-              |> map (dir: "[${lib.escapeShellArg dir}]=1")
-              |> lib.concatStringsSep " "
-            })
-            for dir in ${lib.escapeShellArg root}/* ${lib.escapeShellArg generation}/*; do
-              [[ -n ''${keep[$dir]-} ]] || run rm -rf "$dir" || echo "npm-tools failed: $dir | remove" >&2
-            done
-          )
-        '';
-      };
-
-      # --- [TOOL_CONFIGS] ---------------------------------------------------------------
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       xdg.configFile = {
         "pnpm/auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}\n";
@@ -192,5 +173,22 @@ in
           performanceCrux = false;
         };
       };
+
+      # --- [NPM_TOOLS] ------------------------------------------------------------------
+
+      home.activation.npmTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+        run xargs -d '\n' -n 4 -P 6 ${lib.getExe npmToolInstall} <${toolsTable}
+        (
+          shopt -s nullglob
+          declare -A keep=(${
+            [ generation ] ++ map (tool: tool.prefix) tools
+            |> map (dir: "[${lib.escapeShellArg dir}]=1")
+            |> lib.concatStringsSep " "
+          })
+          for dir in ${lib.escapeShellArg root}/* ${lib.escapeShellArg generation}/*; do
+            [[ -n ''${keep[$dir]-} ]] || run rm -rf "$dir" || echo "npm-tools failed: $dir | remove" >&2
+          done
+        )
+      '';
     };
 }

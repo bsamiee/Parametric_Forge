@@ -1,6 +1,9 @@
 {
   flake.modules.homeManager.darwin =
     let
+
+      # --- [MULTITOUCH] -----------------------------------------------------------------
+
       trackpad = {
         ActuationStrength = 0;
         ActuateDetents = false;
@@ -24,7 +27,7 @@
 
         "com.apple.HIToolbox".AppleFnUsageType = 1;
 
-        # --- [GLOBAL_INPUT] -------------------------------------------------------------
+        # --- [GLOBAL_DOMAIN] ------------------------------------------------------------
 
         NSGlobalDomain = {
           InitialKeyRepeat = 15;

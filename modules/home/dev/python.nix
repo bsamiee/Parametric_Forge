@@ -134,54 +134,47 @@ in
     in
     {
 
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = [
+        pkgs.python315
+        pkgs.ruff
+        pkgs.ty
+      ]
+      ++ lib.optional (launchers != { }) uvToolLaunchers;
+
       # --- [UV] -------------------------------------------------------------------------
 
       programs.uv.enable = true;
 
       xdg.configFile."uv/.python-version".text = "${pythonPin}\n";
 
-      # --- [HOME] -----------------------------------------------------------------------
+      # --- [UV_TOOLS] -------------------------------------------------------------------
 
-      home = {
+      home.file = lib.genAttrs' (lib.concatMap (row: row.commands) (lib.attrValues toolRows)) (
+        command:
+        lib.nameValuePair ".local/bin/${command}" {
+          source = config.lib.file.mkOutOfStoreSymlink "${toolEnv.UV_TOOL_BIN_DIR}/${command}";
+        }
+      );
 
-        # --- [PACKAGES]
-
-        packages = [
-          pkgs.python315
-          pkgs.ruff
-          pkgs.ty
-        ]
-        ++ lib.optional (launchers != { }) uvToolLaunchers;
-
-        # --- [COMMANDS]
-
-        file = lib.genAttrs' (lib.concatMap (row: row.commands) (lib.attrValues toolRows)) (
-          command:
-          lib.nameValuePair ".local/bin/${command}" {
-            source = config.lib.file.mkOutOfStoreSymlink "${toolEnv.UV_TOOL_BIN_DIR}/${command}";
-          }
-        );
-
-        # --- [ACTIVATION]
-
-        activation.uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          run xargs -d '\n' -n 5 -P 6 ${lib.getExe uvToolInstall} <${toolsTable}
-          (
-            shopt -s nullglob
-            ${config.lib.shell.exportAll toolEnv}
-            declare -A keep=(${
-              toolRows
-              |> lib.attrNames
-              |> map (name: "[${normalize name}]=1")
-              |> lib.concatStringsSep " "
-            })
-            for environment in "$UV_TOOL_DIR"/*/; do
-              name=''${environment%/}
-              name=''${name##*/}
-              [[ -n ''${keep[$name]-} ]] || run ${lib.getExe config.programs.uv.package} tool uninstall -q "$name" || echo "uv-tools failed: $name | uninstall" >&2
-            done
-          )
-        '';
-      };
+      home.activation.uvTools = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+        run xargs -d '\n' -n 5 -P 6 ${lib.getExe uvToolInstall} <${toolsTable}
+        (
+          shopt -s nullglob
+          ${config.lib.shell.exportAll toolEnv}
+          declare -A keep=(${
+            toolRows
+            |> lib.attrNames
+            |> map (name: "[${normalize name}]=1")
+            |> lib.concatStringsSep " "
+          })
+          for environment in "$UV_TOOL_DIR"/*/; do
+            name=''${environment%/}
+            name=''${name##*/}
+            [[ -n ''${keep[$name]-} ]] || run ${lib.getExe config.programs.uv.package} tool uninstall -q "$name" || echo "uv-tools failed: $name | uninstall" >&2
+          done
+        )
+      '';
     };
 }

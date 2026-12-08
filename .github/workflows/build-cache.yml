@@ -1,6 +1,5 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
-# Runs flake checks and builds packages niks3 lacks, the niks3 push daemon uploading builds from main and update/* alone
 name: Build Nix binary cache
 run-name: ${{ case(inputs.package != '', format('Build {0}', inputs.package), '') }}
 
@@ -41,7 +40,6 @@ env:
 jobs:
     # --- [MISSES]
 
-    # Evaluates pure-Nix flake.lib.ciPlan, asks niks3 which outputs it lacks, and plans chain jobs
     misses:
         name: Plan cache misses
         if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || inputs.package }}
@@ -84,7 +82,6 @@ jobs:
 
     # --- [FLAKE_CHECK]
 
-    # Evaluates every system and builds the aarch64-linux flake checks
     flake-check:
         name: Run flake checks
         if: &full-run ${{ !inputs.package && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
@@ -100,12 +97,12 @@ jobs:
               timeout-minutes: *net
               with:
                   niks3-url: ${{ case(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository), env.NIKS3_URL, '') }}
+            # --all-systems evaluates every system but builds only the checks of this aarch64-linux runner
             - name: Run flake checks
               run: nix flake check --all-systems --keep-going --print-build-logs
 
     # --- [CASKS]
 
-    # Lints the local Homebrew cask files with brew style
     casks:
         name: Lint local Homebrew casks
         if: *full-run
@@ -120,7 +117,7 @@ jobs:
 
     # --- [BUILD]
 
-    # Builds one derived chain of packages in topological order while the niks3 push daemon uploads each build
+    # No step pushes, the niks3 push daemon that setup-nix starts uploads each build
     build:
         name: Build (${{ matrix.name }})
         needs: misses
@@ -174,10 +171,10 @@ jobs:
 
     # --- [GATE]
 
-    # Fails the CI summary check when any job neither passed nor skipped, skipping update/* PRs covered by their push run
     gate:
         name: CI
         needs: [misses, flake-check, casks, build]
+        # Pull requests from update/* skip the gate, their push run covers them
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'update/')) }}
         runs-on: ubuntu-slim
         timeout-minutes: 5

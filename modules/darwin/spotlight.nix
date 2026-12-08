@@ -8,11 +8,11 @@
       ...
     }:
     let
-
-      # --- [SCOPE] ----------------------------------------------------------------------
-
       inherit (config.local) host user;
       inherit (host) homeDir devRoot;
+
+      # --- [EXCLUSIONS] -----------------------------------------------------------------
+
       volume = "/System/Volumes/Data";
       stateFile = "/var/db/spotlight-exclusions/state.json";
       appSupport = "${homeDir}/Library/Application Support";
@@ -91,7 +91,7 @@
         exclude = map ciGlob (hiddenDirectories ++ generatedDirectories);
       };
 
-      # --- [OPERATIONS] -----------------------------------------------------------------
+      # --- [SPOTLIGHT_EXCLUSIONS] -------------------------------------------------------
 
       scanRepos = pkgs.writeShellApplication {
         name = "spotlight-scan-repos";
@@ -147,9 +147,11 @@
     in
     {
 
-      # --- [COMPOSITION] ----------------------------------------------------------------
+      # --- [PACKAGES] -------------------------------------------------------------------
 
       environment.systemPackages = [ command ];
+
+      # --- [LAUNCHD] --------------------------------------------------------------------
 
       launchd.daemons.spotlight-exclusions.serviceConfig = launchdJob {
         name = "spotlight-exclusions";

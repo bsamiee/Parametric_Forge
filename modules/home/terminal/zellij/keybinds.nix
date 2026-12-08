@@ -4,10 +4,10 @@
     let
       inherit (chords) modes;
       inherit (chords.zellij) next normal;
+
+      # --- [BIND_ROWS] ------------------------------------------------------------------
+
       pH = chords.layers.hyper.zellij;
-
-      # --- [ROWS] -----------------------------------------------------------------------
-
       row = keys: actions: { inherit keys actions; };
       back =
         keys: action:
@@ -93,7 +93,7 @@
         (hint "select" (row [ "m" ] [ { SelectCommandAtScrollPosition = { }; } ]))
       ];
 
-      # --- [MODE_TABLE] -----------------------------------------------------------------
+      # --- [MODES] ----------------------------------------------------------------------
 
       modeTable = {
         locked = {
@@ -292,11 +292,11 @@
     in
     {
 
-      # --- [EXPORTS] --------------------------------------------------------------------
+      # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.zellij.modes = modeTable;
 
-      # --- [KEYBINDINGS] ----------------------------------------------------------------
+      # --- [KEYBINDS] -------------------------------------------------------------------
 
       programs.zellij.settings.keybinds = {
         _props.clear-defaults = true;

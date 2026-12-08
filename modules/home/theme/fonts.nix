@@ -39,6 +39,9 @@
       ++ roles.scripts.naskh
       ++ [ roles.emoji ]
       ++ roles.gaps;
+
+      # --- [SURFACES] -------------------------------------------------------------------
+
       surfaces = {
         quicklook.size = 15.0;
         terminal = {
@@ -46,25 +49,10 @@
           leading = 0.95;
         };
       };
-
-      # --- [PACKAGES] -------------------------------------------------------------------
-
-      selectPaths =
-        package: paths:
-        (pkgs.linkFarm "${package.pname}-${package.version}" (
-          lib.genAttrs paths (path: "${package}/${path}")
-        )).overrideAttrs
-          (old: {
-            buildCommand = old.buildCommand + ''
-              for path in ${lib.escapeShellArgs paths}; do
-                [[ -e "$out/$path" ]] || { echo "${package.pname}: selected font path missing: $path" >&2; exit 1; }
-              done
-            '';
-          });
     in
     {
 
-      # --- [EXPORTS] --------------------------------------------------------------------
+      # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.typography = lib.mkOption {
         readOnly = true;
@@ -80,44 +68,59 @@
 
         # --- [PACKAGES]
 
-        home.packages = [
-          (selectPaths pkgs.geist-font (
-            map (name: "share/fonts/truetype/${name}[wght].ttf") [
-              "Geist"
-              "Geist-Italic"
-              "GeistMono"
-              "GeistMono-Italic"
-            ]
-          ))
-          (
-            {
-              "MarkaziText[wght].ttf" = "sha256-QktzMWgRYP8qSyCb/DVuqVZNQpp9rqQ+5Nwo3o/0+f4=";
-              "ReemKufi[wght].ttf" = "sha256-M+rRmGzUjBOMTZBsnlpjQYdyaEYfl2I0CaIBTeHNSqQ=";
-              "Qahiri-Regular.ttf" = "sha256-nE2M+6e2Y9rX7u61KmJXSfPh9exHKgpjM+FoSi9D298=";
-            }
-            |> lib.mapAttrs' (
-              file: hash:
-              lib.nameValuePair "share/fonts/truetype/${file}" (
-                pkgs.fetchurl {
-                  name = builtins.replaceStrings [ "[" "]" ] [ "-" "" ] file;
-                  url = "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/${lib.toLower (builtins.head (builtins.match "([[:alpha:]]+).*" file))}/${lib.strings.escapeURL file}";
-                  inherit hash;
-                }
+        home.packages =
+          let
+            selectPaths =
+              package: paths:
+              (pkgs.linkFarm "${package.pname}-${package.version}" (
+                lib.genAttrs paths (path: "${package}/${path}")
+              )).overrideAttrs
+                (old: {
+                  buildCommand = old.buildCommand + ''
+                    for path in ${lib.escapeShellArgs paths}; do
+                      [[ -e "$out/$path" ]] || { echo "${package.pname}: selected font path missing: $path" >&2; exit 1; }
+                    done
+                  '';
+                });
+          in
+          [
+            (selectPaths pkgs.geist-font (
+              map (name: "share/fonts/truetype/${name}[wght].ttf") [
+                "Geist"
+                "Geist-Italic"
+                "GeistMono"
+                "GeistMono-Italic"
+              ]
+            ))
+            (
+              {
+                "MarkaziText[wght].ttf" = "sha256-QktzMWgRYP8qSyCb/DVuqVZNQpp9rqQ+5Nwo3o/0+f4=";
+                "ReemKufi[wght].ttf" = "sha256-M+rRmGzUjBOMTZBsnlpjQYdyaEYfl2I0CaIBTeHNSqQ=";
+                "Qahiri-Regular.ttf" = "sha256-nE2M+6e2Y9rX7u61KmJXSfPh9exHKgpjM+FoSi9D298=";
+              }
+              |> lib.mapAttrs' (
+                file: hash:
+                lib.nameValuePair "share/fonts/truetype/${file}" (
+                  pkgs.fetchurl {
+                    name = builtins.replaceStrings [ "[" "]" ] [ "-" "" ] file;
+                    url = "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/${lib.toLower (builtins.head (builtins.match "([[:alpha:]]+).*" file))}/${lib.strings.escapeURL file}";
+                    inherit hash;
+                  }
+                )
               )
+              |> pkgs.linkFarm "google-arabic-fonts"
             )
-            |> pkgs.linkFarm "google-arabic-fonts"
-          )
-          (selectPaths pkgs.noto-fonts (
-            map (name: "share/fonts/noto/${name}.ttf") [
-              "NotoNaskhArabic"
-              "NotoSansArabic"
-            ]
-          ))
-          pkgs.local.scheherazade-new
-          (selectPaths pkgs.nerd-fonts.symbols-only [
-            "share/fonts/truetype/NerdFonts/Symbols/SymbolsNerdFontMono-Regular.ttf"
-          ])
-        ];
+            (selectPaths pkgs.noto-fonts (
+              map (name: "share/fonts/noto/${name}.ttf") [
+                "NotoNaskhArabic"
+                "NotoSansArabic"
+              ]
+            ))
+            pkgs.local.scheherazade-new
+            (selectPaths pkgs.nerd-fonts.symbols-only [
+              "share/fonts/truetype/NerdFonts/Symbols/SymbolsNerdFontMono-Regular.ttf"
+            ])
+          ];
 
         # --- [FONTCONFIG]
 

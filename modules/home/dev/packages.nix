@@ -1,12 +1,12 @@
 { inputs, ... }:
 {
   flake.modules.homeManager = {
+
+    # --- [BASE] -------------------------------------------------------------------------
+
     base =
       { pkgs, ... }:
       {
-
-        # --- [BASE_PACKAGES] ------------------------------------------------------------
-
         home.packages = [
 
           # --- [DATABASES]
@@ -21,6 +21,8 @@
         ];
       };
 
+    # --- [DEV] --------------------------------------------------------------------------
+
     dev =
       {
         lib,
@@ -33,9 +35,6 @@
         llmAgents = inputs.llm-agents.packages.${system};
       in
       {
-
-        # --- [DEV_PACKAGES] -------------------------------------------------------------
-
         home.packages = [
 
           # --- [AGENTS]
@@ -44,7 +43,7 @@
           llmAgents.mcp-remote
           llmAgents.officecli
 
-          # --- [BUILD]
+          # --- [BUILD_TOOLS]
 
           pkgs.cmake
           pkgs.ninja
@@ -83,12 +82,12 @@
         ]
         ++ lib.optionals isDarwin [
 
-          # --- [BINARY_INSPECTION_DARWIN]
+          # --- [BINARY_INSPECTION]
 
           pkgs.ipsw
           pkgs.local.swift-section
 
-          # --- [BIM_AND_ENERGY_DARWIN]
+          # --- [BIM_AND_ENERGY]
 
           pkgs.local.energyplus
           pkgs.local.openstudio
@@ -97,7 +96,7 @@
         # Darwin uses the native ~/.local/bin/{claude,agy} and ChatGPT.app's bundled codex instead
         ++ lib.optionals isLinux [
 
-          # --- [AGENTS_LINUX]
+          # --- [AGENTS]
 
           llmAgents.antigravity-cli
           llmAgents.claude-code

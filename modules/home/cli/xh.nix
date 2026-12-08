@@ -3,9 +3,12 @@
     { pkgs, ... }:
     {
 
-      # --- [XH] -------------------------------------------------------------------------
+      # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [ pkgs.xh ];
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
       xdg.configFile."xh/config.json".source = (pkgs.formats.json { }).generate "xh-config" {
         default_options = [
           "--follow"

@@ -12,15 +12,14 @@ in
     }:
     let
       inherit (config.local) host user;
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
       publicKey = "ssh/id_ed25519.pub";
     in
     {
 
-      # --- [PUBLIC_KEY] -----------------------------------------------------------------
-
-      xdg.configFile.${publicKey}.text = "${user.sshPublicKey}\n";
-
-      # --- [CLIENT] ---------------------------------------------------------------------
+      # --- [SSH] ------------------------------------------------------------------------
 
       programs.ssh = {
         enable = true;
@@ -65,5 +64,9 @@ in
           )
         ) (removeAttrs hosts [ host.name ]);
       };
+
+      # --- [PUBLIC_KEY] -----------------------------------------------------------------
+
+      xdg.configFile.${publicKey}.text = "${user.sshPublicKey}\n";
     };
 }

@@ -1,10 +1,11 @@
-# --- [PACKAGE] --------------------------------------------------------------------------
-
 {
   fetchFromGitHub,
   lib,
   rustPlatform,
 }:
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "fontheight-cli";
   version = "0.1.3";

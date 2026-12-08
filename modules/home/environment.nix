@@ -1,6 +1,9 @@
 { launchdJob, ... }:
 {
   flake.modules.homeManager = {
+
+    # --- [BASE] -------------------------------------------------------------------------
+
     base =
       {
         config,
@@ -12,50 +15,40 @@
       let
         inherit (osConfig.local) env;
         home = config.home.homeDirectory;
-
-        # --- [DIRECTORIES] --------------------------------------------------------------
-
-        directories = {
-          "700" = [
-            "${home}/.ssh"
-            (lib.replaceStrings [ "~" ] [ home ] (dirOf config.programs.ssh.settings."*".data.ControlPath))
-          ];
-          "755" = [
-            env.sharedEnv.DYLINT_DRIVER_PATH
-            (dirOf env.sessionEnv.SQLITE_HISTORY)
-            "${config.xdg.stateHome}/bash"
-          ];
-        };
       in
       {
 
-        # --- [XDG] ----------------------------------------------------------------------
+        # --- [XDG]
 
         xdg.enable = true;
         home.preferXdgDirectories = true;
 
-        # --- [SYSTEMD_SESSION] ----------------------------------------------------------
+        # --- [SESSION_VARIABLES]
 
         # pam_env rejects values holding a bare '@', so the user manager takes sharedEnv from here
         systemd.user.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isLinux env.sharedEnv;
+        home.sessionVariables = env.sessionEnv;
 
-        # --- [HOME] ---------------------------------------------------------------------
+        # --- [DIRECTORIES]
 
-        home = {
-
-          # --- [SESSION]
-
-          sessionVariables = env.sessionEnv;
-
-          # --- [DIRECTORY_MODES]
-
-          activation.directories = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] (
-            lib.concatMapAttrsStringSep "\n" (
-              mode: dirs: "run install -d -m ${mode} ${lib.escapeShellArgs dirs}"
-            ) directories
-          );
-        };
+        home.activation.directories = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] (
+          lib.concatMapAttrsStringSep "\n"
+            (mode: dirs: "run install -d -m ${mode} ${lib.escapeShellArgs dirs}")
+            {
+              "700" = [
+                "${home}/.ssh"
+                (lib.replaceStrings [ "~" ] [ home ] (dirOf config.programs.ssh.settings."*".data.ControlPath))
+              ];
+              "755" = [
+                env.sharedEnv.DYLINT_DRIVER_PATH
+                (dirOf env.sessionEnv.SQLITE_HISTORY)
+                "${config.xdg.stateHome}/bash"
+              ];
+            }
+        );
       };
+
+    # --- [DARWIN] -----------------------------------------------------------------------
 
     darwin =
       {
@@ -70,7 +63,7 @@
         inherit (config.local) secrets;
         home = config.home.homeDirectory;
 
-        # --- [GUI_ENV] ------------------------------------------------------------------
+        # --- [GUI_ENV]
 
         expandUser = lib.replaceStrings [ "$USER" ] [ config.home.username ];
         osEnv = lib.mapAttrs (_: expandUser) osConfig.environment.variables;
@@ -140,14 +133,15 @@
       in
       {
 
-        # --- [SESSION] ------------------------------------------------------------------
+        # --- [PACKAGES]
 
-        home = {
-          packages = [ env.editor ];
-          sessionVariables.TERMINFO_DIRS = osEnv.TERMINFO_DIRS;
-        };
+        home.packages = [ env.editor ];
 
-        # --- [GUI_ENV_AGENT] ------------------------------------------------------------
+        # --- [SESSION_VARIABLES]
+
+        home.sessionVariables.TERMINFO_DIRS = osEnv.TERMINFO_DIRS;
+
+        # --- [LAUNCHD]
 
         launchd.agents.gui-env = {
           enable = true;
