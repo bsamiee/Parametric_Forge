@@ -29,16 +29,12 @@
       home.activation.configureDopplerScopes =
         let
           dopplerConfig = lib.escapeShellArg "${dopplerDir}/.doppler.yaml";
-          dopplerScopes = {
-            ${config.local.host.flakeRoot} = {
-              project = "parametric-forge";
-              config = "dev_machine";
-            };
-            "${config.local.host.devRoot}/Rasm" = {
-              project = "rasm";
-              config = "dev";
-            };
-          };
+          dopplerScopes = lib.concatMapAttrs (
+            repository: row:
+            lib.optionalAttrs (row.doppler != null) {
+              "${config.local.host.devRoot}/${repository}" = row.doppler;
+            }
+          ) config.local.user.repositories;
         in
         lib.hm.dag.entryAfter [ "linkGeneration" ] ''
           if [[ -s ${dopplerConfig} ]]; then

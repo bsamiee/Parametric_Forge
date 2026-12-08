@@ -31,6 +31,25 @@ let
             |> lib.take 2
             |> lib.concatStringsSep " ";
         };
+        repositories = mkOption {
+          type = types.attrsOf (
+            types.submodule {
+              options.doppler = mkOption {
+                type = types.nullOr (
+                  types.submodule {
+                    options = {
+                      project = mkOption { type = types.str; };
+                      config = mkOption { type = types.str; };
+                    };
+                  }
+                );
+                default = null;
+              };
+            }
+          );
+          default = { };
+        };
+        flakeRepository = mkOption { type = types.enum (lib.attrNames config.repositories); };
       };
     }
   );
@@ -54,6 +73,17 @@ in
         vault = "Personal";
         tokenVault = "Tokens";
       };
+      repositories = {
+        Parametric_Forge.doppler = {
+          project = "parametric-forge";
+          config = "dev_machine";
+        };
+        Rasm.doppler = {
+          project = "rasm";
+          config = "dev";
+        };
+      };
+      flakeRepository = "Parametric_Forge";
     };
   };
 }

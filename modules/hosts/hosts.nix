@@ -52,8 +52,9 @@ let
           // lib.optionalAttrs isExternal { default = null; }
         );
       kindSystems = lib.filter (lib.hasSuffix (if isDarwin then "-darwin" else "-linux")) flakeSystems;
-      homeDir = "${if isDarwin then "/Users" else "/home"}/${config.user}";
-      devRoot = "${homeDir}/${if isDarwin then "Developer" else "dev"}";
+      homeDir =
+        if config.user == null then null else "${if isDarwin then "/Users" else "/home"}/${config.user}";
+      devRoot = lib.mapNullable (home: "${home}/${if isDarwin then "Developer" else "dev"}") homeDir;
     in
     {
       options = {
@@ -98,9 +99,11 @@ let
         hm = moduleList;
 
         isDarwin = derived types.bool isDarwin;
-        homeDir = derived types.str homeDir;
-        devRoot = derived types.str devRoot;
-        flakeRoot = derived types.str "${devRoot}/Parametric_Forge";
+        homeDir = derived (types.nullOr types.str) homeDir;
+        devRoot = derived (types.nullOr types.str) devRoot;
+        flakeRoot = derived (types.nullOr types.str) (
+          lib.mapNullable (root: "${root}/${users.${config.user}.flakeRepository}") devRoot
+        );
         shell = derived types.str "/run/current-system/sw/bin/zsh";
         fqdn = derived types.str "${name}.${network.tailnet.magicDnsSuffix}";
         sshAgentSocket = derived (types.nullOr types.str) (
