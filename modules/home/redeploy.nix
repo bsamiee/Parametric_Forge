@@ -4,7 +4,6 @@
       config,
       lib,
       osConfig,
-      pkgFor,
       pkgs,
       ...
     }:
@@ -68,7 +67,11 @@
               nhLocked "switch";
         };
         clean = {
-          description = "Run nix-maintenance, workstation-maintenance, and cache cleanup";
+          description =
+            if isDarwin then
+              "Run nix-maintenance, workstation-maintenance, and Homebrew cleanup"
+            else
+              "Run angrr, nh clean, workstation-maintenance, and journal vacuum";
           args = "[--dry]";
           flags."-n, --dry" = "Preview cleanup without deleting";
           body = ''
@@ -96,7 +99,7 @@
                     sudo nh clean all ${osConfig.programs.nh.clean.extraArgs} --dry
                   else
                     sudo systemctl start angrr.service || true
-                    sudo nh clean all ${osConfig.programs.nh.clean.extraArgs} --optimise
+                    sudo nh clean all ${osConfig.programs.nh.clean.extraArgs}
                     ${maintenance} --weekly
                     sudo journalctl --vacuum-time=14d
                   fi
@@ -184,7 +187,7 @@
       # --- [UPGRADE] --------------------------------------------------------------------
 
       darwinHelpers = ''
-        brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
+        brew() { ${lib.escapeShellArg osConfig.local.homebrew.bin} "$@"; }
 
         cdhash() {
           local out re=$'(^|\n)(CDHash=[^\n]+)'
@@ -262,7 +265,7 @@
             ) </dev/null &>/dev/null &
           done
 
-          brew cleanup -s --prune=7
+          brew cleanup -s --prune=${toString osConfig.local.homebrew.cleanupDays}
         }
       '';
 
@@ -274,15 +277,14 @@
           osConfig.programs.nh.package
           pkgs.coreutils
           pkgs.dix
-          (pkgFor "duckdb")
+          config.local.duckdb.package
         ]
         ++ (
           if isDarwin then
             [ config.programs.jq.package ]
           else
             [
-              pkgs.angrr
-              pkgs.systemd
+              osConfig.services.angrr.package
               pkgs.util-linux
             ]
         );
@@ -326,28 +328,33 @@
     in
     {
 
+      # --- [OPTIONS] --------------------------------------------------------------------
+
+      options.local.redeploy.package = lib.mkOption {
+        type = lib.types.package;
+        readOnly = true;
+        default = redeploy;
+      };
+
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      home.packages = [ redeploy ];
+      config.home.packages = [ redeploy ];
 
       # --- [COMPLETION] -----------------------------------------------------------------
 
-      xdg.configFile."carapace/specs/redeploy.yaml".source =
-        (pkgs.formats.yaml { }).generate "carapace-redeploy.yaml"
+      config.local.carapace.specs.redeploy = {
+        description = "Build, activate, clean, and inspect host configuration";
+        flags."-h, --help" = "Show usage";
+        commands = lib.mapAttrsToList (
+          name: command:
           {
-            name = "redeploy";
-            description = "Build, activate, clean, and inspect host configuration";
-            flags."-h, --help" = "Show usage";
-            commands = lib.mapAttrsToList (
-              name: command:
-              {
-                inherit name;
-              }
-              // removeAttrs command [
-                "args"
-                "body"
-              ]
-            ) commands;
-          };
+            inherit name;
+          }
+          // removeAttrs command [
+            "args"
+            "body"
+          ]
+        ) commands;
+      };
     };
 }

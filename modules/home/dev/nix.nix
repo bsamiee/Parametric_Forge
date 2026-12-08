@@ -33,6 +33,12 @@
     {
       imports = [ inputs.nix-index-database.homeModules.nix-index ];
 
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.maintenance.tasks.nix-search-tv.text = ''
+        ${lib.getExe config.programs.nix-search-tv.package} print >/dev/null 2>&1 || status=$?
+      '';
+
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [

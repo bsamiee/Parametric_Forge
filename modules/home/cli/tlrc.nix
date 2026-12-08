@@ -15,6 +15,15 @@
     in
     {
 
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.maintenance.tasks.tldr = {
+        weekly = true;
+        text = ''
+          ${lib.getExe pkgs.tlrc} --config ${lib.escapeShellArg configFile} --update >/dev/null 2>&1 || status=$?
+        '';
+      };
+
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [ pkgs.tlrc ];

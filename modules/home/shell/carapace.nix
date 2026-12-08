@@ -45,18 +45,25 @@
     in
     {
 
+      # --- [OPTIONS] --------------------------------------------------------------------
+
+      options.local.carapace.specs = lib.mkOption {
+        type = lib.types.attrsOf (pkgs.formats.yaml { }).type;
+        default = { };
+      };
+
       # --- [CARAPACE] -------------------------------------------------------------------
 
-      programs.carapace.enable = true;
+      config.programs.carapace.enable = true;
 
-      home.sessionVariables = {
+      config.home.sessionVariables = {
         CARAPACE_MATCH = "1";
         CARAPACE_LENIENT = "1";
       };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      xdg.configFile = {
+      config.xdg.configFile = {
         "carapace/styles.json".source = (pkgs.formats.json { }).generate "carapace-styles.json" {
           carapace =
             lib.mapAttrs (_: c: c.hex) {
@@ -105,11 +112,17 @@
         |> lib.mapAttrs' (
           name: variant: lib.nameValuePair "carapace/choices/${name}" { text = "${name}/${variant}@bridge"; }
         )
-      );
+      )
+      // lib.mapAttrs' (
+        name: spec:
+        lib.nameValuePair "carapace/specs/${name}.yaml" {
+          source = (pkgs.formats.yaml { }).generate "carapace-${name}.yaml" ({ inherit name; } // spec);
+        }
+      ) config.local.carapace.specs;
 
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
-      programs.zsh.initContent = lib.mkOrder zshOrder.carapace ''
+      config.programs.zsh.initContent = lib.mkOrder zshOrder.carapace ''
         source ${carapaceInit}/init.zsh
       '';
     };

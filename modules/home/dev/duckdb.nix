@@ -37,15 +37,23 @@ in
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
-      options.local.duckdb.sqliteScanner = lib.mkOption {
-        readOnly = true;
-        type = lib.types.str;
-        default = "${duckdbExtensions}/${extensions.sqlite_scanner.path}";
+      # Pinned extensions load only into the DuckDB build they were compiled for
+      options.local.duckdb = {
+        package = lib.mkOption {
+          readOnly = true;
+          type = lib.types.package;
+          default = pkgFor "duckdb";
+        };
+        sqliteScanner = lib.mkOption {
+          readOnly = true;
+          type = lib.types.str;
+          default = "${duckdbExtensions}/${extensions.sqlite_scanner.path}";
+        };
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      config.home.packages = [ (pkgFor "duckdb") ];
+      config.home.packages = [ config.local.duckdb.package ];
 
       # --- [DUCKDB] ---------------------------------------------------------------------
 

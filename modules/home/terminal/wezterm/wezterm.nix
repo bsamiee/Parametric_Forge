@@ -62,7 +62,7 @@
 
       # --- [COMMAND_ROWS] ---------------------------------------------------------------
 
-      redeploy = "${config.home.profileDirectory}/bin/redeploy";
+      redeploy = lib.getExe config.local.redeploy.package;
       floats = {
         utility = {
           width = 120;

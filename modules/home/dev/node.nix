@@ -7,24 +7,29 @@ in
     {
       config,
       lib,
+      osConfig,
       pkgs,
       ...
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
 
+      # --- [PATHS] ----------------------------------------------------------------------
+
+      root = "${config.xdg.dataHome}/npm-tools";
+      storeDir = "${config.xdg.dataHome}/pnpm/store";
+
       # --- [RUNTIME] --------------------------------------------------------------------
 
       node = pkgs.nodejs_latest;
       jsonFormat = pkgs.formats.json { };
-      root = "${config.xdg.dataHome}/npm-tools";
       install = {
         env.PUPPETEER_SKIP_DOWNLOAD = "1";
         flags = [
           "--ignore-workspace"
           "--config.prefer-symlinked-executables=true"
           "--config.dangerously-allow-all-builds=true"
-          "--config.store-dir=${config.xdg.dataHome}/pnpm/store"
+          "--config.store-dir=${storeDir}"
           "--reporter=silent"
         ];
       };
@@ -137,6 +142,24 @@ in
         |> pkgs.writeText "npm-tools.table";
     in
     {
+
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.maintenance.tasks = {
+        npm.text = ''
+          prune 14 ${lib.escapeShellArg osConfig.local.env.sharedEnv.npm_config_cache}
+        '';
+        pnpm.text = ''
+          prune 14 ${lib.escapeShellArg "${config.xdg.cacheHome}/pnpm"}
+          [[ ! -d ${lib.escapeShellArg storeDir} ]] || ${lib.getExe pkgs.pnpm} store prune --config.store-dir=${lib.escapeShellArg storeDir} --reporter=silent || status=$?
+        '';
+        swc-native = {
+          weekly = true;
+          text = ''
+            prune 14 ${lib.escapeShellArg config.xdg.cacheHome}/swc-native-*
+          '';
+        };
+      };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 

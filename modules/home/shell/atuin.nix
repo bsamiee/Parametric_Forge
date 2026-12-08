@@ -51,6 +51,12 @@ in
     in
     {
 
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.maintenance.tasks.atuin-logs.text = ''
+        prune 14 ${lib.escapeShellArg "${config.xdg.stateHome}/atuin/logs"}
+      '';
+
       # --- [ATUIN] ----------------------------------------------------------------------
 
       home.sessionVariables.ATUIN_LOG = "error";

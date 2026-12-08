@@ -1,7 +1,26 @@
 {
   flake.modules.homeManager.base =
-    { pkgs, ... }:
     {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    {
+
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.maintenance.tasks.gh = {
+        weekly = true;
+        text = ''
+          prune 14 ${
+            lib.escapeShellArgs [
+              "${config.xdg.cacheHome}/gh"
+              "${config.xdg.cacheHome}/github-actions"
+            ]
+          }
+        '';
+      };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 

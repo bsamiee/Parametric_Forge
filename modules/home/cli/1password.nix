@@ -281,7 +281,6 @@ in
         default = {
           sessionCache = opCache;
           cacheNames = tokenNames ++ [ stampName ];
-          refreshPackage = secretsRefresh;
           sshAgentSocket =
             if isDarwin then
               "${config.home.homeDirectory}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
@@ -289,6 +288,12 @@ in
               null;
         };
       };
+
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      config.local.maintenance.tasks.secrets-refresh.text = ''
+        ${lib.getExe secretsRefresh} || status=$?
+      '';
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
@@ -343,14 +348,11 @@ in
 
       # --- [COMPLETION] -----------------------------------------------------------------
 
-      config.xdg.configFile."carapace/specs/secrets-refresh.yaml".source =
-        (pkgs.formats.yaml { }).generate "carapace-secrets-refresh.yaml"
-          {
-            name = "secrets-refresh";
-            description = "Refresh 1Password session cache, netrc, and secret files";
-            flags = refreshFlags // {
-              "-h, --help" = "Show usage";
-            };
-          };
+      config.local.carapace.specs.secrets-refresh = {
+        description = "Refresh 1Password session cache, netrc, and secret files";
+        flags = refreshFlags // {
+          "-h, --help" = "Show usage";
+        };
+      };
     };
 }

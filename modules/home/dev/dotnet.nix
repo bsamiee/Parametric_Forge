@@ -44,6 +44,15 @@ in
     in
     {
 
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.maintenance.tasks.nuget = {
+        weekly = true;
+        text = ''
+          ${lib.escapeShellArg "${dotnetRoot}/dotnet"} nuget locals http-cache --clear >/dev/null || status=$?
+        '';
+      };
+
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = lib.mapAttrsToList mkDotnetTool manifest.tools.dotnet ++ [

@@ -128,6 +128,12 @@ in
     in
     {
 
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.maintenance.tasks.uv.text = ''
+        ${lib.getExe config.programs.uv.package} cache prune || status=$?
+      '';
+
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [

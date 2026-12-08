@@ -87,7 +87,13 @@ in
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      config.local.zellij = { inherit cacheDir tone; };
+      config.local.zellij = { inherit tone; };
+      config.local.maintenance.tasks.zellij-sessions.text = ''
+        for dir in ${lib.escapeShellArg cacheDir}/*; do
+          [[ ''${dir##*/} =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ && -d $dir && ! -L $dir && -z ''${ find "$dir" -mtime -14 -print -quit; } ]] || continue
+          rm -rf -- "$dir" || status=$?
+        done
+      '';
 
       # --- [ZELLIJ] ---------------------------------------------------------------------
 
