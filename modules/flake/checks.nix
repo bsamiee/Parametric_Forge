@@ -174,6 +174,7 @@ in
             ids = appVals |> map (a: a.id) |> duplicates;
             extensions = appVals |> lib.concatMap (a: a.extensions) |> duplicates;
             schemes = appVals |> lib.concatMap (a: a.schemes) |> duplicates;
+            bins = appVals |> lib.concatMap (a: lib.attrNames a.bins) |> duplicates;
           };
           testPinBijectivity = expectEmpty {
             sourcesNotInPins = lib.subtractLists pinNames sourceNames;
@@ -389,7 +390,7 @@ in
         luacheck = mkCheck "luacheck" [ pkgs.luajitPackages.luacheck ] ''
           luacheck --std lua54 --max-line-length 150 ${srcOf [ (withExt "lua") ]}
         '';
-        # tombi resolves the target paths Cargo.toml names, so the Rust sources ride along
+        # tombi resolves the target paths Cargo.toml names, so its source includes the Rust files
         tombi = mkCheck "tombi" [ pkgs.tombi ] ''
           tombi lint --offline ${
             srcOf [
