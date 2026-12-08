@@ -199,6 +199,10 @@ local function apply_to_config(config, options)
             window:gui_window():maximize()
         end,
         ["format-window-title"] = function(tab, _, tabs)
+            -- Floats carry the title show_float sets; other windows keep the empty default
+            if tab.window_title ~= "" then
+                return tab.window_title
+            end
             local workspace = wezterm.mux.get_window(tab.window_id):get_workspace()
             return string.format("%s — %d/%d", workspace, tab.tab_index + 1, #tabs)
         end,

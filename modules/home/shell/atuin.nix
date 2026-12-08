@@ -83,6 +83,8 @@ in
             ];
             shells = "all";
           };
+          # Compiled default stays false for old installs; Atuin's generated config sets true
+          enter_accept = true;
           command_chaining = true;
           ctrl_n_shortcuts = true;
           style = "full";

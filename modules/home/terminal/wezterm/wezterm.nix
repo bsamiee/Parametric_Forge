@@ -37,7 +37,7 @@
       quickSelectRows = [
         {
           id = "nix-store-path";
-          regex = "/nix/store/[a-z0-9]{32}-[a-zA-Z0-9+._?=-]+";
+          regex = "${lib.escapeRegex builtins.storeDir}/[a-z0-9]{32}-[a-zA-Z0-9+._?=-]+";
         }
         {
           id = "flake-ref";
@@ -220,6 +220,10 @@
           lib.mapAttrs (_: c: c.hex) {
             foreground = roles.text.primary;
             background = roles.surface.base;
+            # Low-contrast cells, composition, and unfocused windows skip reverse video and would draw WezTerm's built-in green
+            cursor_bg = roles.focus.active;
+            cursor_fg = roles.text.inverse;
+            cursor_border = roles.focus.inactive;
             selection_fg = roles.text.primary;
             selection_bg = roles.surface.selected;
           }

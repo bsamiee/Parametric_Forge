@@ -9,11 +9,12 @@
       ...
     }:
     let
+      inherit (pkgs.stdenv.hostPlatform) isDarwin;
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
-      zoxideVars = {
-        _ZO_DATA_DIR = "${config.xdg.dataHome}/zoxide";
+      # Linux already resolves $XDG_DATA_HOME/zoxide, macOS defaults to ~/Library/Application Support
+      zoxideVars = lib.optionalAttrs isDarwin { _ZO_DATA_DIR = "${config.xdg.dataHome}/zoxide"; } // {
         _ZO_RESOLVE_SYMLINKS = "1";
         _ZO_EXCLUDE_DIRS = lib.concatStringsSep ":" (
           [ config.home.homeDirectory ]
@@ -24,28 +25,17 @@
                 "${path}/*"
               ])
               (
-                [
-                  "/usr/bin"
-                  "/usr/sbin"
-                  "/sbin"
-                  "/bin"
-                ]
-                ++ (
-                  if pkgs.stdenv.hostPlatform.isDarwin then
-                    [
-                      "/private/tmp"
-                      "/private/var/tmp"
-                      "/private/var/folders"
-                    ]
-                  else
-                    [
-                      "/tmp"
-                      "/var/tmp"
-                      "/run"
-                      "/proc"
-                      "/sys"
-                    ]
-                )
+                if isDarwin then
+                  [
+                    "/private/tmp"
+                    "/private/var/tmp"
+                    "/private/var/folders"
+                  ]
+                else
+                  [
+                    "/tmp"
+                    "/var/tmp"
+                  ]
               )
         );
       };

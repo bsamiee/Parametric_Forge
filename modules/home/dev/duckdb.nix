@@ -50,10 +50,6 @@ in
         };
       };
 
-      # --- [DEFINITIONS] ----------------------------------------------------------------
-
-      config.local.directories."755" = [ "${config.home.homeDirectory}/.duckdb" ];
-
       # --- [PACKAGES] -------------------------------------------------------------------
 
       config.home.packages = [ config.local.duckdb.package ];

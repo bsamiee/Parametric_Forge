@@ -153,34 +153,34 @@ let
       inherit actions;
     }
     // extra;
-  hyperRows = [
-    (row modes.locked [ { SwitchToMode = "Locked"; } ] { sheet.label = "lock"; })
-    (row "i" [ { ToggleSessionCard = { }; } ] { sheet.label = "attention inbox"; })
-    (row next.key next.actions { sheet.label = "next pane that needs you"; })
-    (row "c" [
-      {
-        Run = {
-          _args = [ "zellij-claude" ];
-          close_on_exit = true;
-        };
-      }
-      normal
-    ] { sheet.label = "claude pane kept by its supervisor"; })
-    (row "a" [
-      {
-        Run = {
-          _args = [
-            "atuin"
-            "resume"
-          ];
-          floating = true;
-          close_on_exit = true;
-        };
-      }
-      normal
-    ] { sheet.label = "resume agent thread"; })
-    (row sheetKey [ cheatsheet normal ] { sheet.label = "cheatsheet"; })
-  ];
+  # One sheet line and ribbon hint list the head key of every row in a group
+  group =
+    {
+      label,
+      hint ? null,
+    }:
+    rows:
+    let
+      keys = map (r: builtins.head r.keys) rows;
+    in
+    [
+      (
+        builtins.head rows
+        // {
+          sheet = {
+            inherit label;
+            keys = lib.concatStringsSep " / " keys;
+          };
+        }
+        // lib.optionalAttrs (hint != null) {
+          hint = {
+            l = hint;
+            k = lib.concatStringsSep " " keys;
+          };
+        }
+      )
+    ]
+    ++ builtins.tail rows;
   superRows = [
     (row "n" [ { NewPane = { }; } ] {
       sheet.label = "new pane";
@@ -190,39 +190,29 @@ let
       sheet.label = "toggle floating panes";
       hint.l = "float";
     })
-    (row "[" [ { GoToPreviousTab = { }; } ] {
-      sheet = {
+  ]
+  ++
+    group
+      {
         label = "previous/next tab";
-        keys = "[ / ]";
-      };
-      hint = {
-        l = "tab ±";
-        k = "[ ]";
-      };
-    })
-    (row "]" [ { GoToNextTab = { }; } ] { })
-    (row [ "h" "Left" ] [ { MoveFocusOrTab = "Left"; } ] {
-      sheet = {
-        label = "move focus";
-        keys = "h/j/k/l";
-      };
-    })
-    (row [ "l" "Right" ] [ { MoveFocusOrTab = "Right"; } ] { })
+        hint = "tab ±";
+      }
+      [
+        (row "[" [ { GoToPreviousTab = { }; } ] { })
+        (row "]" [ { GoToNextTab = { }; } ] { })
+      ]
+  ++ group { label = "move focus"; } [
+    (row [ "h" "Left" ] [ { MoveFocusOrTab = "Left"; } ] { })
     (row [ "j" "Down" ] [ { MoveFocus = "Down"; } ] { })
     (row [ "k" "Up" ] [ { MoveFocus = "Up"; } ] { })
-    (row [ "=" "+" ] [ { Resize = "Increase"; } ] {
-      sheet = {
-        label = "resize";
-        keys = "= / -";
-      };
-    })
+    (row [ "l" "Right" ] [ { MoveFocusOrTab = "Right"; } ] { })
+  ]
+  ++ group { label = "resize"; } [
+    (row [ "=" "+" ] [ { Resize = "Increase"; } ] { })
     (row "-" [ { Resize = "Decrease"; } ] { })
-    (row "p" [ { TogglePaneInGroup = { }; } ] {
-      sheet = {
-        label = "pane group toggle/mark";
-        keys = "p / g";
-      };
-    })
+  ]
+  ++ group { label = "pane group toggle/mark"; } [
+    (row "p" [ { TogglePaneInGroup = { }; } ] { })
     (row "g" [ { ToggleGroupMarking = { }; } ] { })
   ];
   normalRows = [
@@ -313,41 +303,6 @@ let
     )
     + (if lib.stringLength r.key == 1 then lib.toUpper r.key else r.key);
 
-  # --- [CHEATSHEET] ---------------------------------------------------------------------
-
-  sheetKey = "/";
-  sheetOf =
-    prefix: rows:
-    rows
-    |> lib.filter (r: r ? sheet)
-    |> map (r: lib.nameValuePair r.sheet.label "${prefix} ${r.sheet.keys or (builtins.head r.keys)}")
-    |> lib.listToAttrs;
-  sheet = lib.mergeAttrsList [
-    { "unlock (locked)" = "${layers.hyper.chip} ${unlockKey}"; }
-    (lib.genAttrs' entryModes (m: lib.nameValuePair "${m} mode" "${layers.hyper.chip} ${modes.${m}}"))
-    (sheetOf layers.hyper.chip hyperRows)
-    (sheetOf layers.super.chip superRows)
-    (sheetOf (glyphOf "left_command") normalRows)
-    {
-      editor = "code-insiders <path> / code-insiders -g <file>:<line>";
-      deploy = "redeploy build / switch";
-      http = "xh GET <url> / xh POST <url> / xh PUT <url>";
-    }
-    (
-      weztermRows
-      |> lib.filter (r: r ? label)
-      |> map (r: lib.nameValuePair r.label (weztermChord r))
-      |> lib.listToAttrs
-    )
-  ];
-  cheatsheet.LaunchOrFocusPlugin = {
-    _args = [ aliases.forgot ];
-    _children = lib.mapAttrsToList (label: display: { ${builtins.toJSON label} = display; }) sheet;
-    LOAD_ZELLIJ_BINDINGS = "false";
-    floating = true;
-    move_to_focused_tab = true;
-  };
-
   # --- [PROJECTIONS] --------------------------------------------------------------------
 
   shiftedGlyph = {
@@ -394,113 +349,192 @@ let
 in
 {
 
-  flake.modules.homeManager.base = { config, pkgs, ... }: {
+  flake.modules.homeManager.base =
+    { config, pkgs, ... }:
+    let
+      inherit (pkgs.stdenv.hostPlatform) isDarwin;
 
-    # --- [MODULE_ARGUMENTS] -------------------------------------------------------------
+      # --- [HYPER_ROWS]
 
-    _module.args.chords = {
-      inherit
-        layers
-        modVocab
-        modes
-        unlockKey
-        ;
-      wezterm.rows = weztermRows;
-      karabiner.rules = [
-        (
-          let
-            to = {
-              key_code = "left_command";
-              modifiers = [ "left_option" ];
-            };
-          in
-          karabinerRule {
-            description = "Caps Lock → ${glyphsOf to} (hold) / Caps Lock (tap)";
-            from = "caps_lock";
-            inherit to;
-            alone = {
-              hold_down_milliseconds = 100;
-              key_code = "caps_lock";
-            };
-          }
-        )
-      ]
-      ++ lib.mapAttrsToList (_: l: l.rule) layers
-      ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin {
-        description = "Chrome: Cmd+T opens the Raycast Chrome new-tab command";
-        manipulators = [
+      hyperRows = [
+        (row modes.locked [ { SwitchToMode = "Locked"; } ] { sheet.label = "lock"; })
+        (row "i" [ { ToggleSessionCard = { }; } ] { sheet.label = "attention inbox"; })
+        (row next.key next.actions { sheet.label = "next pane that needs you"; })
+        (row "c" [
           {
-            type = "basic";
-            from = {
-              key_code = "t";
-              modifiers = {
-                mandatory = [ "command" ];
-                optional = [ "caps_lock" ];
-              };
+            Run = {
+              _args = [ "zellij-claude" ];
+              close_on_exit = true;
             };
-            to = [
-              { shell_command = "/usr/bin/open 'raycast://extensions/Codely/google-chrome/new-tab'"; }
-            ];
-            conditions = [
-              {
-                type = "frontmost_application_if";
-                bundle_identifiers = [ "^${lib.escapeRegex config.local.applications.chrome.id}$" ];
-              }
-            ];
           }
-        ];
-      };
-      zellij = {
-        inherit
-          aliases
-          bind
-          hints
           normal
-          next
-          sheetKey
+        ] { sheet.label = "claude pane kept by its supervisor"; })
+        (row "a" [
+          {
+            Run = {
+              _args = [
+                "atuin"
+                "resume"
+              ];
+              floating = true;
+              close_on_exit = true;
+            };
+          }
+          normal
+        ] { sheet.label = "resume agent thread"; })
+        (row sheetKey [ cheatsheet normal ] { sheet.label = "cheatsheet"; })
+      ];
+
+      # --- [CHEATSHEET]
+
+      sheetKey = "/";
+      sheetOf =
+        prefix: rows:
+        rows
+        |> lib.filter (r: r ? sheet)
+        |> map (r: lib.nameValuePair r.sheet.label "${prefix} ${r.sheet.keys or (builtins.head r.keys)}")
+        |> lib.listToAttrs;
+      sheet = lib.mergeAttrsList [
+        { "unlock (locked)" = "${layers.hyper.chip} ${unlockKey}"; }
+        (lib.genAttrs' entryModes (m: lib.nameValuePair "${m} mode" "${layers.hyper.chip} ${modes.${m}}"))
+        (sheetOf layers.hyper.chip hyperRows)
+        (sheetOf layers.super.chip superRows)
+        (sheetOf (glyphOf "left_command") normalRows)
+        {
+          deploy = "redeploy build / switch";
+          http = "xh GET <url> / xh POST <url> / xh PUT <url>";
+        }
+        # The editor CLI exists where its app does, while WezTerm keys act in the client terminal over SSH too
+        (lib.optionalAttrs isDarwin (
+          let
+            code = lib.head (lib.attrNames config.local.applications.vscode.bins);
+          in
+          {
+            editor = "${code} <path> / ${code} -g <file>:<line>";
+          }
+        ))
+        (
+          weztermRows
+          |> lib.filter (r: r ? label)
+          |> map (r: lib.nameValuePair r.label (weztermChord r))
+          |> lib.listToAttrs
+        )
+      ];
+      cheatsheet.LaunchOrFocusPlugin = {
+        _args = [ aliases.forgot ];
+        _children = lib.mapAttrsToList (label: display: { ${builtins.toJSON label} = display; }) sheet;
+        LOAD_ZELLIJ_BINDINGS = "false";
+        floating = true;
+        move_to_focused_tab = true;
+      };
+    in
+    {
+
+      # --- [MODULE_ARGUMENTS]
+
+      _module.args.chords = {
+        inherit
+          layers
+          modVocab
+          modes
+          unlockKey
           ;
-        layerBinds = bindsOf layers.hyper.zellij hyperRows ++ bindsOf layers.super.zellij superRows;
-        normalBinds = bindsOf "Super" normalRows;
-        entryBinds = map (m: {
-          shared_except = {
-            _args = [
-              m
-              "locked"
-            ]
-            ++ lib.optional (m == "scroll") "search";
-            _children = [
-              (bind [ "${layers.hyper.zellij} ${modes.${m}}" ] [ { SwitchToMode = toSentenceCase m; } ])
-            ];
-          };
-        }) entryModes;
-        ribbon = {
-          hyperGroup =
-            map
-              (m: {
-                k = modes.${m};
-                l = m;
-              })
-              [
-                "pane"
-                "tab"
-                "resize"
-                "move"
-                "scroll"
-                "session"
+        wezterm.rows = weztermRows;
+        karabiner.rules = [
+          (
+            let
+              to = {
+                key_code = "left_command";
+                modifiers = [ "left_option" ];
+              };
+            in
+            karabinerRule {
+              description = "Caps Lock → ${glyphsOf to} (hold) / Caps Lock (tap)";
+              from = "caps_lock";
+              inherit to;
+              alone = {
+                hold_down_milliseconds = 100;
+                key_code = "caps_lock";
+              };
+            }
+          )
+        ]
+        ++ lib.mapAttrsToList (_: l: l.rule) layers
+        ++ lib.optional isDarwin {
+          description = "Chrome: Cmd+T opens the Raycast Chrome new-tab command";
+          manipulators = [
+            {
+              type = "basic";
+              from = {
+                key_code = "t";
+                modifiers = {
+                  mandatory = [ "command" ];
+                  optional = [ "caps_lock" ];
+                };
+              };
+              to = [
+                { shell_command = "/usr/bin/open 'raycast://extensions/Codely/google-chrome/new-tab'"; }
+              ];
+              conditions = [
+                {
+                  type = "frontmost_application_if";
+                  bundle_identifiers = [ "^${lib.escapeRegex config.local.applications.chrome.id}$" ];
+                }
+              ];
+            }
+          ];
+        };
+        zellij = {
+          inherit
+            aliases
+            bind
+            hints
+            normal
+            next
+            sheetKey
+            ;
+          layerBinds = bindsOf layers.hyper.zellij hyperRows ++ bindsOf layers.super.zellij superRows;
+          normalBinds = bindsOf "Super" normalRows;
+          entryBinds = map (m: {
+            shared_except = {
+              _args = [
+                m
+                "locked"
               ]
-            ++ [
-              {
-                k = modes.locked;
-                l = "lock";
-              }
-              {
-                k = sheetKey;
-                l = "sheet";
-              }
-            ];
-          superGroup = hints superRows;
+              ++ lib.optional (m == "scroll") "search";
+              _children = [
+                (bind [ "${layers.hyper.zellij} ${modes.${m}}" ] [ { SwitchToMode = toSentenceCase m; } ])
+              ];
+            };
+          }) entryModes;
+          ribbon = {
+            hyperGroup =
+              map
+                (m: {
+                  k = modes.${m};
+                  l = m;
+                })
+                [
+                  "pane"
+                  "tab"
+                  "resize"
+                  "move"
+                  "scroll"
+                  "session"
+                ]
+              ++ [
+                {
+                  k = modes.locked;
+                  l = "lock";
+                }
+                {
+                  k = sheetKey;
+                  l = "sheet";
+                }
+              ];
+            superGroup = hints superRows;
+          };
         };
       };
     };
-  };
 }

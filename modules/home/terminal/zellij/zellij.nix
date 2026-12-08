@@ -66,7 +66,11 @@ in
           };
       grants = pkgs.writeShellApplication {
         name = "zellij-plugin-grants";
-        runtimeInputs = [ (pkgs.python3.withPackages (ps: [ ps.kdl-py ])) ];
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.diffutils
+          (pkgs.python3.withPackages (ps: [ ps.kdl-py ]))
+        ];
         text = ''
           file=${lib.escapeShellArg "${cacheDir}/permissions.kdl"}
           mkdir -p "''${file%/*}"
@@ -118,9 +122,17 @@ in
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       config.local.zellij = { inherit tone; };
+      # Each server names its session dir by a startup UUID and holds it open while it runs
       config.local.maintenance.tasks.zellij-sessions.text = ''
-        for dir in ${lib.escapeShellArg cacheDir}/*; do
-          [[ ''${dir##*/} =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ && -d $dir && ! -L $dir && -z ''${ find "$dir" -mtime -14 -print -quit; } ]] || continue
+        zellij_cache=${lib.escapeShellArg cacheDir}
+        declare -A zellij_live=()
+        while IFS= read -r zellij_open; do
+          [[ $zellij_open == "n$zellij_cache/"* ]] || continue
+          zellij_open=''${zellij_open#"n$zellij_cache/"}
+          zellij_live[''${zellij_open%%/*}]=1
+        done < <(${lib.getExe pkgs.lsof} -w -Fn -c zellij)
+        for dir in "$zellij_cache"/*; do
+          [[ ''${dir##*/} =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ && ! -v zellij_live[''${dir##*/}] && -d $dir && ! -L $dir && -z ''${ find "$dir" -mtime -14 -print -quit; } ]] || continue
           rm -rf -- "$dir" || status=$?
         done
       '';
@@ -153,7 +165,8 @@ in
           serialize_pane_viewport = true;
           scrollback_lines_to_serialize = 1000;
           scroll_buffer_size = 100000;
-          host_notification_protocol = "off";
+          # WezTerm's attention poller toasts local sessions, Linux hosts pass notifications to the outer terminal
+          host_notification_protocol = lib.mkIf isDarwin "off";
           nested_session_handling = "never";
           context_menu.pane._children = [
             {

@@ -58,13 +58,6 @@
         {
           enable = true;
           lfs.enable = true;
-          maintenance = {
-            enable = isDarwin;
-            repositories = lib.optionals isDarwin (
-              map (name: "${host.devRoot}/${name}") (lib.attrNames user.repositories)
-            );
-          };
-
           ignores = [
             "*.swo"
             "*.swp"
@@ -112,7 +105,6 @@
               manyFiles = true;
             };
 
-            pack.usePathWalk = true;
             index.threads = true;
             commitGraph.changedPaths = true;
 
@@ -121,6 +113,8 @@
               reflogExpire = "90.days";
               reflogExpireUnreachable = "30.days";
             };
+            # Auto maintenance after writes repacks geometrically in place of gc, with no scheduler
+            maintenance.strategy = "geometric";
 
             lfs = {
               ssh.automultiplex = false;
@@ -177,7 +171,6 @@
           }
           // lib.optionalAttrs isDarwin {
             credential.helper = "osxkeychain";
-            maintenance.strategy = "geometric";
           };
         };
 

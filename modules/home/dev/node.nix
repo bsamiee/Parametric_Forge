@@ -48,7 +48,6 @@ in
           "--ignore-workspace"
           "--config.prefer-symlinked-executables=true"
           "--config.dangerously-allow-all-builds=true"
-          "--config.store-dir=${storeDir}"
           "--reporter=append-only"
           "--no-progress"
         ];
@@ -204,7 +203,7 @@ in
         '';
         pnpm.text = ''
           prune 14 ${lib.escapeShellArg "${config.xdg.cacheHome}/pnpm"}
-          [[ ! -d ${lib.escapeShellArg storeDir} ]] || ${lib.getExe pnpm} store prune --config.store-dir=${lib.escapeShellArg storeDir} --reporter=silent || status=$?
+          [[ ! -d ${lib.escapeShellArg storeDir} ]] || ${lib.getExe pnpm} store prune --reporter=silent || status=$?
         '';
         swc-native = {
           weekly = true;

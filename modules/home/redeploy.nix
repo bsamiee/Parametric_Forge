@@ -319,7 +319,7 @@
           if [[ -n ''${ZELLIJ_SESSION_NAME:-} ]]; then
             while read -r pid ppid args; do
               exe=''${args%% *}
-              if ((ppid > 1)) && [[ ($exe == zellij || $exe == */zellij) && $args != *--server* && $args == *" $ZELLIJ_SESSION_NAME" ]]; then
+              if ((ppid > 1)) && [[ ($exe == zellij || $exe == */zellij) && $args != *--server* && " $args " == *" $ZELLIJ_SESSION_NAME "* ]]; then
                 mark_ancestors "$pid"
               fi
             done < <(/bin/ps -axo pid=,ppid=,args=)
@@ -387,12 +387,16 @@
             exit 2
           }
           acquire_lock() {
-            if [[ ! -v REDEPLOY_LOCKED ]]; then
-              mkdir -p ${lib.escapeShellArg config.xdg.stateHome}
-              exec env REDEPLOY_LOCKED=1 ${
-                if isDarwin then "/usr/bin/lockf -k" else "flock"
-              } ${lib.escapeShellArg "${config.xdg.stateHome}/redeploy.lock"} "$0" "''${argv[@]}"
-            fi
+            local arg
+            [[ ! -v REDEPLOY_LOCKED ]] || return 0
+            # Help changes nothing, so it never waits behind a running deploy
+            for arg in "''${argv[@]}"; do
+              [[ $arg != -h && $arg != --help ]] || return 0
+            done
+            mkdir -p ${lib.escapeShellArg config.xdg.stateHome}
+            exec env REDEPLOY_LOCKED=1 ${
+              if isDarwin then "/usr/bin/lockf -k" else "flock"
+            } ${lib.escapeShellArg "${config.xdg.stateHome}/redeploy.lock"} "$0" "''${argv[@]}"
           }
           ${lib.optionalString isDarwin darwinHelpers}
           case ''${1-} in

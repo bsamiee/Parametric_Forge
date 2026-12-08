@@ -255,14 +255,7 @@
             (hintAs "[ ]" "guest/host" (back [ "[" ] { FocusGuestSession = { }; }))
             (back [ "]" ] { FocusHostSession = { }; })
             (hint "zoom host" (back [ "f" ] { ToggleHostFullscreen = { }; }))
-            (hint "rename" (
-              row
-                [ "r" ]
-                [
-                  { SwitchToMode = "RenameSession"; }
-                  { SessionNameInput = 0; }
-                ]
-            ))
+            # No rename row: WezTerm attaches and polls each session by its workspace name
             (launch "s" "session-manager" "manager")
             (hint "detach" (row [ "d" ] [ { Detach = { }; } ]))
             (launch "l" "zellij:layout-manager" "layouts")

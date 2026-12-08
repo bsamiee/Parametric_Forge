@@ -47,7 +47,11 @@
       '';
       stage = pkgs.writeShellApplication {
         name = "stage-karabiner-config";
-        runtimeInputs = [ pkgs.jq ];
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.diffutils
+          pkgs.jq
+        ];
         text = ''
           target=${lib.escapeShellArg "${config.xdg.configHome}/karabiner/karabiner.json"}
           mkdir -p "''${target%/*}"
@@ -59,7 +63,10 @@
             printf 'warning: could not merge %s; keeping the saved configuration unchanged\n' "$target" >&2
             exit 0
           fi
-          cmp -s "$tmp" "$target" || mv "$tmp" "$target"
+          # A symlink is replaced even when equal, since chmod would follow it into the read-only store
+          if [[ -L $target ]] || ! cmp -s "$tmp" "$target"; then
+            mv "$tmp" "$target"
+          fi
           chmod 600 "$target"
         '';
       };
