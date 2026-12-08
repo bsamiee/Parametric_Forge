@@ -28,7 +28,7 @@ cask "f3d-app" do
   end
 
   zap trash: [
-    "~/.config/f3d",
+    "~/Library/Application Support/f3d",
     "~/Library/Caches/f3d",
     "~/Library/Saved Application State/app.f3d.F3D.savedState",
   ]
