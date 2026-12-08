@@ -123,8 +123,10 @@ impl ZellijSharedPlugin for Plugin {
     }
 
     fn render(&mut self, _rows: usize, cols: usize, slot_id: SlotId, client_id: ClientId) {
-        if let Some(bar) = &mut self.0 {
-            print!("{}", bar.render(cols, slot_id, client_id).ansi());
+        if let Some(bar) = &mut self.0
+            && let Some(line) = bar.render(cols, slot_id, client_id)
+        {
+            print!("{}", line.ansi());
         }
     }
 }

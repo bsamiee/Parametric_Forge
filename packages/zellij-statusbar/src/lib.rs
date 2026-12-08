@@ -101,7 +101,6 @@ impl StatusBar {
                 EventType::ListClients,
                 EventType::Mouse,
                 EventType::Timer,
-                EventType::PermissionRequestResult,
             ]),
         ]
     }
@@ -221,7 +220,8 @@ impl StatusBar {
     }
 
     #[must_use]
-    pub fn render(&mut self, cols: usize, slot_id: SlotId, client_id: ClientId) -> &Line {
+    pub fn render(&mut self, cols: usize, slot_id: SlotId, client_id: ClientId) -> Option<&Line> {
+        let bar = self.slots.get(&slot_id).copied()?;
         let client = self.clients.entry(client_id).or_default();
         let view = ClientView {
             mode: client.mode,
@@ -229,12 +229,13 @@ impl StatusBar {
             tabs: &client.tabs,
             hover: client.hover.map(|hover| hover.hit),
         };
-        let bar = self.slots.get(&slot_id).copied().unwrap_or(Bar::Top);
         let line = bar.draw(&self.config, &self.attention, view, cols);
-        self.drawn
-            .entry((slot_id, client_id))
-            .insert_entry(line)
-            .into_mut()
+        Some(
+            self.drawn
+                .entry((slot_id, client_id))
+                .insert_entry(line)
+                .into_mut(),
+        )
     }
 
     // --- [STATE]
@@ -396,7 +397,7 @@ mod line;
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 pub use crate::{
-    attention::{Ask, Attention, Count, Item, Status},
+    attention::{Ask, Attention, Count, Counted, Item, Status},
     bars::{Bar, ClientView, SlotError},
     config::{AskWords, Config, Group, Hint, Layer, NextAsk, Palette, Ribbon, Ribbons},
     line::{Color24, ColorError, Hit, Line, shorten},

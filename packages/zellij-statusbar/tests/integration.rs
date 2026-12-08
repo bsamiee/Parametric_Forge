@@ -5,8 +5,8 @@ use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::{Value, json};
 use statusbar::{
-    Ask, Attention, Bar, ClientView, Color24, ColorError, Config, Count, Effect, Hit, Line,
-    Outcome, SlotError, Status, StatusBar, shorten,
+    Ask, Attention, Bar, ClientView, Color24, ColorError, Config, Count, Counted, Effect, Hit,
+    Line, Outcome, SlotError, Status, StatusBar, shorten,
 };
 use strum::IntoEnumIterator;
 use zellij_tile::{
@@ -38,6 +38,8 @@ enum Failure {
     MissingHit { hit: Hit, line: String },
     #[error("compose refused {cols} columns")]
     Compose { cols: usize },
+    #[error("slot {slot} drew nothing")]
+    Undrawn { slot: SlotId },
     #[error("{text:?} is no key: {reason}")]
     Key { text: &'static str, reason: String },
     #[error("failed to encode or decode Zellij command: {0}")]
@@ -142,13 +144,6 @@ fn key(text: &'static str) -> Result<KeyWithModifier, Failure> {
         })
 }
 
-fn key_refusal(text: &str) -> String {
-    let reason = text
-        .parse::<KeyWithModifier>()
-        .map_or_else(|error| error.to_string(), |_| String::new());
-    format!("{text:?} is no Zellij key: {reason}")
-}
-
 fn plain(line: &Line) -> String {
     line.runs().map(|(_, text)| text).collect()
 }
@@ -160,6 +155,21 @@ fn hit_column(line: &Line, hit: Hit) -> Result<usize, Failure> {
             hit,
             line: plain(line),
         })
+}
+
+fn hit_text(line: &Line, hit: Hit) -> Option<String> {
+    let (cells, _) = line.hits().find(|(_, found)| *found == hit)?;
+    let text = plain(line);
+    let mut column = 0;
+    Some(
+        graphemes::clusters(&text)
+            .filter_map(|(cluster, width)| {
+                let start = column;
+                column += width;
+                cells.contains(&start).then_some(cluster)
+            })
+            .collect(),
+    )
 }
 
 fn strip_sgr(ansi: &str) -> String {
@@ -607,7 +617,7 @@ fn ribbons_pair_each_mode_with_its_ribbon(
     "/next",
     "chord",
     Some(json!("NotARealModifier z")),
-    key_refusal("NotARealModifier z")
+    "\"NotARealModifier z\" is no Zellij key: unsupported modifier".to_owned()
 )]
 #[case::invalid_color(
     "/palette",
@@ -731,13 +741,13 @@ fn next_rebinds_chord_in_each_mode_and_key_in_session() -> Result<(), Failure> {
         source: Some(AttentionSource::Notification),
     }))
 )]
-#[case::failed(json!({ "attention": { "status": "Failed" } }), Some(Status::Counted(Count::Failed)))]
+#[case::failed(json!({ "attention": { "status": "Failed" } }), Some(Status::Counted(Counted::Failed { label: String::new() })))]
 #[case::working_root_agent(
     json!({
         "attention": { "status": "Working", "source": "ProgramStatus" },
         "program_status": [{ "id": null, "state": "Working", "updated_ms": 1 }]
     }),
-    Some(Status::Counted(Count::Working))
+    Some(Status::Counted(Counted::Working))
 )]
 #[case::working_nested_session_ignored(
     json!({
@@ -756,15 +766,15 @@ fn next_rebinds_chord_in_each_mode_and_key_in_session() -> Result<(), Failure> {
 )]
 #[case::working_shell_command(
     json!({ "attention": { "status": "Working", "source": "ShellCommand" } }),
-    Some(Status::Counted(Count::Command))
+    Some(Status::Counted(Counted::Command { label: String::new() }))
 )]
 #[case::working_foreground_process(
     json!({ "attention": { "status": "Working", "source": "ForegroundProcess" } }),
-    Some(Status::Counted(Count::Command))
+    Some(Status::Counted(Counted::Command { label: String::new() }))
 )]
 #[case::working_command_pane(
     json!({ "attention": { "status": "Working", "source": "CommandPane" } }),
-    Some(Status::Counted(Count::Command))
+    Some(Status::Counted(Counted::Command { label: String::new() }))
 )]
 #[case::working_bell_ignored(
     json!({ "attention": { "status": "Working", "source": "Bell" } }),
@@ -775,7 +785,7 @@ fn next_rebinds_chord_in_each_mode_and_key_in_session() -> Result<(), Failure> {
         "attention": { "status": "Idle" },
         "program_status": [{ "id": null, "state": "Idle", "updated_ms": 1 }]
     }),
-    Some(Status::Counted(Count::Idle))
+    Some(Status::Counted(Counted::Idle))
 )]
 #[case::idle_non_agent_ignored(json!({ "attention": { "status": "Idle" } }), None)]
 fn pane_status_partitions(
@@ -784,8 +794,8 @@ fn pane_status_partitions(
 ) -> Result<(), Failure> {
     let attention = Attention::default().update(&manifest(vec![(0, vec![pane(&patch)?])]));
     assert_eq!(
-        attention.items().first().map(|item| item.status),
-        want,
+        attention.items().first().map(|item| &item.status),
+        want.as_ref(),
         "{patch}"
     );
     Ok(())
@@ -817,14 +827,16 @@ fn pane_status_partitions(
     json!({ "title": "012345678901234567890123456789", "attention": { "status": "Failed" } }),
     "01234567890123456789012…"
 )]
-fn item_label_prefers_running_then_last_command_then_title(
+fn failed_label_prefers_running_then_last_command_then_title(
     #[case] patch: Value,
     #[case] want: &str,
 ) -> Result<(), Failure> {
     let attention = Attention::default().update(&manifest(vec![(0, vec![pane(&patch)?])]));
     assert_eq!(
-        attention.items().first().map(|item| item.label.as_str()),
-        Some(want),
+        attention.items().first().map(|item| &item.status),
+        Some(&Status::Counted(Counted::Failed {
+            label: want.to_owned()
+        })),
         "{patch}"
     );
     Ok(())
@@ -926,15 +938,15 @@ fn top_bar_renames_active_tab_inline(
 }
 
 #[rstest]
-#[case::wide(140, "! question", "MY-LONG-SES…", false)]
-#[case::medium_drop_word(46, "!", "MY-LONG-SES…", false)]
-#[case::narrow_short_session(35, "!", "MY…", false)]
-#[case::tight_fold_tabs(30, "!", "MY…", true)]
-#[case::extreme_clip(12, "", "", true)]
+#[case::wide(140, Some("! question"), Some(" MY-LONG-SES… "), false)]
+#[case::medium_drop_word(46, Some("!"), Some(" MY-LONG-SES… "), false)]
+#[case::narrow_short_session(35, Some("!"), Some(" MY… "), false)]
+#[case::tight_fold_tabs(30, Some("!"), Some(" MY… "), true)]
+#[case::extreme_clip(12, None, None, true)]
 fn top_bar_drops_detail_as_columns_shrink(
     #[case] cols: usize,
-    #[case] notice: &str,
-    #[case] session: &str,
+    #[case] notice: Option<&str>,
+    #[case] session: Option<&str>,
     #[case] folded: bool,
 ) -> Result<(), Failure> {
     let tabs = [
@@ -959,11 +971,16 @@ fn top_bar_drops_detail_as_columns_shrink(
     assert_eq!(
         (
             line.width() <= cols,
-            text.contains(notice),
-            text.contains(session),
+            hit_text(&line, Hit::Notice),
+            hit_text(&line, Hit::Session),
             text.contains("[1] …")
         ),
-        (true, true, true, folded),
+        (
+            true,
+            notice.map(str::to_owned),
+            session.map(str::to_owned),
+            folded
+        ),
         "cols={cols} line={text:?}"
     );
     Ok(())
@@ -1145,6 +1162,65 @@ fn bottom_bar_drops_the_done_word_only_when_not_kept(
     Ok(())
 }
 
+#[rstest]
+#[case::layer_legend(InputMode::Normal, false, "R⌘ hyper")]
+#[case::next_ask(InputMode::Normal, true, "R⌘ n")]
+#[case::done_key(InputMode::Pane, false, "⏎")]
+fn bottom_bar_sets_a_shown_legend_one_column_off_the_hints_and_the_edge(
+    #[case] mode: InputMode,
+    #[case] asks: bool,
+    #[case] head: &str,
+) -> Result<(), Failure> {
+    let (config, tabs, alerts) = alert_state()?;
+    let attention = if asks { alerts } else { Attention::default() };
+    let view = ClientView {
+        mode,
+        session: "dev",
+        tabs: &tabs,
+        hover: None,
+    };
+    let crowded: Vec<(usize, String)> = (0..=140)
+        .map(|cols| {
+            let text = plain(&Bar::Bottom.draw(&config, &attention, view, cols));
+            (cols, text)
+        })
+        .filter(|(_, text)| {
+            text.split_once(head).is_some_and(|(hints, legend)| {
+                !hints.ends_with(' ') || !legend.ends_with(" ▌") || legend.ends_with("  ▌")
+            })
+        })
+        .collect();
+    assert_eq!(crowded, Vec::new(), "{mode:?} asks={asks}");
+    Ok(())
+}
+
+#[rstest]
+#[case::prompt_without_legend(InputMode::Prompt, "new")]
+#[case::locked_without_room_for_its_legend(InputMode::Locked, "unlock")]
+fn bottom_bar_reserves_no_column_for_an_absent_legend(
+    #[case] mode: InputMode,
+    #[case] last: &str,
+) -> Result<(), Failure> {
+    let config = fixture()?;
+    let tabs = [tab(0, "main", true, 0, 0)];
+    let view = ClientView {
+        mode,
+        session: "dev",
+        tabs: &tabs,
+        hover: None,
+    };
+    let narrowest = (0..=140)
+        .map(|cols| plain(&Bar::Bottom.draw(&config, &Attention::default(), view, cols)))
+        .find(|text| text.contains(last))
+        .unwrap_or_default();
+    assert_eq!(
+        narrowest.rsplit_once(last).map(|(_, edge)| edge),
+        Some("▌"),
+        "{mode:?} at the narrowest width keeping {last:?}: {narrowest:?}"
+    );
+    Ok(())
+}
+
 #[proptest::property_test]
 fn bars_never_exceed_cols_in_any_mode(
     #[strategy = prop::sample::select(InputMode::iter().collect::<Vec<_>>())] mode: InputMode,
@@ -1200,10 +1276,64 @@ fn load_requests_permissions_and_subscribes() -> Result<(), Failure> {
                 EventType::ListClients,
                 EventType::Mouse,
                 EventType::Timer,
-                EventType::PermissionRequestResult,
             ]),
         ],
         "fixture permissions"
+    );
+    Ok(())
+}
+
+#[test]
+fn slots_without_a_valid_role_draw_nothing() -> Result<(), Failure> {
+    let mut bar = StatusBar::new(fixture()?);
+    let refused = bar.slot_added(&slot(1, Some("left"), SlotKind::Pane));
+    let _ = bar.update(
+        Event::TabUpdate(vec![tab(0, "main", true, 0, 0)]),
+        at(None, Some(1)),
+        Instant::now(),
+    );
+    assert_eq!(
+        (refused, bar.render(100, 1, 1)),
+        (
+            Err(SlotError::InvalidRole {
+                found: "left".to_owned()
+            }),
+            None
+        ),
+        "slot 1 names role left"
+    );
+    Ok(())
+}
+
+#[rstest]
+#[case::working_agent(
+    json!({
+        "attention": { "status": "Working", "source": "ProgramStatus" },
+        "program_status": [{ "id": null, "state": "Working", "updated_ms": 1 }]
+    }),
+    Outcome::default()
+)]
+#[case::asking(json!({ "attention": { "status": "NeedsYou", "source": "Bell" } }), Outcome::default())]
+#[case::failed(
+    json!({ "attention": { "status": "Failed" } }),
+    Outcome { render: RenderResponse::All, effects: vec![Effect::ListClients] }
+)]
+fn pane_retitles_redraw_only_where_a_readout_shows_the_label(
+    #[case] patch: Value,
+    #[case] want: Outcome,
+) -> Result<(), Failure> {
+    let mut bar = StatusBar::new(fixture()?);
+    let t0 = Instant::now();
+    let titled = |title: &str| -> Result<PaneManifest, serde_json::Error> {
+        let mut retitled = pane(&patch)?;
+        retitled.title = title.to_owned();
+        Ok(manifest(vec![(0, vec![retitled])]))
+    };
+    let _ = bar.update(Event::PaneUpdate(titled("first")?), at(None, None), t0);
+    assert_eq!(
+        bar.update(Event::PaneUpdate(titled("second")?), at(None, None), t0),
+        want,
+        "{patch}"
     );
     Ok(())
 }
@@ -1319,7 +1449,10 @@ fn click_cycles_away_from_focused_and_dispatches_tab_and_session() -> Result<(),
         at(None, None),
         t0,
     );
-    let line = bar.render(100, 1, 1).clone();
+    let line = bar
+        .render(100, 1, 1)
+        .cloned()
+        .ok_or(Failure::Undrawn { slot: 1 })?;
     let mut click = |hit| -> Result<Outcome, Failure> {
         let column = hit_column(&line, hit)?;
         Ok(bar.update(
@@ -1385,7 +1518,10 @@ fn click_cycles_through_every_target_in_focus_order(
         at(None, None),
         t0,
     );
-    let column = hit_column(bar.render(100, 1, 1), hit)?;
+    let column = hit_column(
+        bar.render(100, 1, 1).ok_or(Failure::Undrawn { slot: 1 })?,
+        hit,
+    )?;
     for id in [10, 20, 30, 10, 20, 30] {
         let outcome = bar.update(
             Event::Mouse(Mouse::LeftClick(0, column)),
@@ -1422,7 +1558,10 @@ fn rendered_tab_hit_keeps_its_id_after_reorder() -> Result<(), Failure> {
         at(None, Some(1)),
         t0,
     );
-    let column = hit_column(bar.render(100, 1, 1), Hit::Tab(41))?;
+    let column = hit_column(
+        bar.render(100, 1, 1).ok_or(Failure::Undrawn { slot: 1 })?,
+        Hit::Tab(41),
+    )?;
     let _ = bar.update(
         Event::Mouse(Mouse::Hover(0, column)),
         at(Some(1), Some(1)),
@@ -1437,7 +1576,7 @@ fn rendered_tab_hit_keeps_its_id_after_reorder() -> Result<(), Failure> {
         t0,
     );
     assert_eq!(click.effects, [Effect::SwitchTab(41)]);
-    let bottom = plain(bar.render(140, 2, 1));
+    let bottom = plain(bar.render(140, 2, 1).ok_or(Failure::Undrawn { slot: 2 })?);
     assert!(bottom.contains("tab 2 · first"), "{bottom}");
     Ok(())
 }
@@ -1530,8 +1669,14 @@ fn hover_timers_expire_per_client() -> Result<(), Failure> {
             t0,
         );
     }
-    let first = hit_column(&bar.render(100, 1, 1).clone(), Hit::Tab(0))?;
-    let second = hit_column(&bar.render(100, 1, 2).clone(), Hit::Tab(0))?;
+    let first = hit_column(
+        bar.render(100, 1, 1).ok_or(Failure::Undrawn { slot: 1 })?,
+        Hit::Tab(0),
+    )?;
+    let second = hit_column(
+        bar.render(100, 1, 2).ok_or(Failure::Undrawn { slot: 1 })?,
+        Hit::Tab(0),
+    )?;
     let _ = bar.render(100, 2, 1);
     let outcomes = [
         bar.update(
@@ -1596,7 +1741,10 @@ fn clearing_and_reentering_hover_reuses_the_pending_timer() -> Result<(), Failur
         at(None, Some(1)),
         t0,
     );
-    let column = hit_column(bar.render(100, 1, 1), Hit::Tab(0))?;
+    let column = hit_column(
+        bar.render(100, 1, 1).ok_or(Failure::Undrawn { slot: 1 })?,
+        Hit::Tab(0),
+    )?;
     let outcomes = [
         bar.update(
             Event::Mouse(Mouse::Hover(0, column)),

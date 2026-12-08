@@ -6,7 +6,7 @@ use thiserror::Error;
 use zellij_tile::prelude::{InputMode, Slot, TabInfo};
 
 use crate::{
-    attention::{Attention, Count, Item, Status},
+    attention::{Attention, Count, Counted, Item, Status},
     config::{Config, Hint, Palette},
     line::{Hit, Line, shorten},
 };
@@ -110,8 +110,13 @@ fn bottom(config: &Config, attention: &Attention, client: ClientView<'_>, cols: 
     let inner = cols.saturating_sub(2);
     let empty = Line::default();
     let fit = |left: &Line, layers: bool, next_word: bool| {
-        let room = inner.saturating_sub(left.width());
-        let right = legend(config, attention, client, room, layers, next_word);
+        let room = inner.saturating_sub(left.width() + 2);
+        let legend = legend(config, attention, client, room, layers, next_word);
+        let mut right = Line::default();
+        if legend.width() > 0 {
+            // One blank column parts a shown legend from the hints and one from the band's edge
+            right.gap(1).append(&legend).gap(1);
+        }
         Line::compose(left, &empty, &right, inner, 0)
     };
     let mut left = hints(config, client.mode, true);
@@ -285,30 +290,35 @@ fn legend(
         hint(&mut line, palette, &config.done, next_word);
     }
     if client.mode == InputMode::Normal && attention.asks().next().is_some() {
-        line.push(next.layer.color.fg().bold(), &next.layer.mark)
+        line.gap(if line.width() == 0 { 0 } else { 4 })
+            .push(next.layer.color.fg().bold(), &next.layer.mark)
             .push(palette.need.fg().bold(), format_args!(" {}", next.key));
         if next_word {
             line.push(palette.muted.fg(), format_args!(" {}", next.word));
         }
-        line.gap(4);
     }
-    match (client.hover, layers, client.mode) {
+    let lead = if line.width() == 0 { 0 } else { 4 };
+    let tail = match (client.hover, layers, client.mode) {
         (Some(hit), true, InputMode::Normal) => {
-            let room = room.saturating_sub(line.width() + 2);
-            line.append(&readout(config, attention, client, hit).clip(room));
+            readout(config, attention, client, hit).clip(room.saturating_sub(line.width() + lead))
         }
         (_, true, InputMode::Normal | InputMode::Locked) => {
+            let mut marks = Line::default();
             for (index, layer) in config.legend.iter().enumerate() {
                 if index > 0 {
-                    line.push(palette.muted.fg(), " · ");
+                    marks.push(palette.muted.fg(), " · ");
                 }
-                line.push(layer.color.fg().bold(), &layer.mark)
+                marks
+                    .push(layer.color.fg().bold(), &layer.mark)
                     .push(palette.muted.fg(), format_args!(" {}", layer.name));
             }
+            marks
         }
-        _ => {}
+        _ => Line::default(),
+    };
+    if tail.width() > 0 {
+        line.gap(lead).append(&tail);
     }
-    line.gap(1);
     line
 }
 
@@ -335,8 +345,10 @@ fn readout(config: &Config, attention: &Attention, client: ClientView<'_>, hit: 
             }
             for item in items {
                 line.push(palette.subtle.fg(), " ·");
-                if matches!(count, Count::Failed | Count::Command) {
-                    line.push(palette.subtle.fg(), format_args!(" {}", item.label));
+                if let Status::Counted(Counted::Failed { label } | Counted::Command { label }) =
+                    &item.status
+                {
+                    line.push(palette.subtle.fg(), format_args!(" {label}"));
                 }
                 line.push(
                     palette.fg.fg().bold(),
@@ -363,16 +375,18 @@ fn readout(config: &Config, attention: &Attention, client: ClientView<'_>, hit: 
                 );
             }
             for item in attention.items().iter().filter(|item| item.tab == position) {
-                match item.status {
+                match &item.status {
                     Status::Asking(ask) => {
                         line.push(palette.subtle.fg(), " · ")
-                            .push(palette.need.fg().bold(), config.asks.word(ask));
+                            .push(palette.need.fg().bold(), config.asks.word(*ask));
                     }
-                    Status::Counted(count @ Count::Failed) => {
+                    Status::Counted(failed @ Counted::Failed { .. }) => {
+                        let count = Count::from(failed);
                         line.push(palette.subtle.fg(), " · ")
                             .push(palette.tone(count).fg().bold(), count);
                     }
-                    Status::Counted(Count::Working | Count::Idle | Count::Command) => {}
+                    Status::Counted(Counted::Working | Counted::Idle | Counted::Command { .. }) => {
+                    }
                 }
             }
         }

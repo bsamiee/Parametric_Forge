@@ -18,9 +18,14 @@ pkgsCross.wasm32-wasip1.callPackage (
     stdenv,
   }:
   let
-    manifest = (lib.importTOML ./Cargo.toml).package;
+    cargo = lib.importTOML ./Cargo.toml;
+    manifest = cargo.package;
     target = stdenv.hostPlatform.rust.rustcTargetSpec;
     wasmtimeRun = "${lib.getExe wasmtime} run -C cache=n";
+    wasmOf = bin: "$out/bin/${bin.name}.wasm";
+    plugin = wasmOf manifest;
+    # Bins besides the plugin decode the embedded settings during install and leave no output
+    checks = map wasmOf (lib.filter (bin: bin.name != manifest.name) cargo.bin);
     sourceOf =
       filesets:
       lib.fileset.toSource {
@@ -52,9 +57,11 @@ pkgsCross.wasm32-wasip1.callPackage (
       export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$NIX_BUILD_TOP=/build"
     '';
     postInstall = ''
-      ${wasmtimeRun} "$out/bin/settings-check.wasm"
-      rm "$out/bin/settings-check.wasm"
-      wasm-opt -Oz "$out/bin/statusbar.wasm" -o "$out/bin/statusbar.wasm"
+      ${lib.concatMapStrings (check: ''
+        ${wasmtimeRun} "${check}"
+        rm "${check}"
+      '') checks}
+      wasm-opt -Oz "${plugin}" -o "${plugin}"
     '';
     passthru.tests.check = finalAttrs.finalPackage.overrideAttrs (old: {
       pname = "${old.pname}-check";

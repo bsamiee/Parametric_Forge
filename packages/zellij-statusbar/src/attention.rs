@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use strum::{Display, VariantArray};
+use strum::{Display, EnumDiscriminants, VariantArray};
 use zellij_tile::prelude::{
     AttentionSource, AttentionStatus, BlockedKind, PaneId, PaneInfo, PaneManifest,
 };
@@ -9,13 +9,17 @@ use crate::line::shorten;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Display, VariantArray)]
-#[strum(serialize_all = "lowercase")]
-pub enum Count {
-    Failed,
+#[derive(Debug, Clone, PartialEq, Eq, EnumDiscriminants)]
+#[strum_discriminants(
+    name(Count),
+    derive(PartialOrd, Ord, Display, VariantArray),
+    strum(serialize_all = "lowercase")
+)]
+pub enum Counted {
+    Failed { label: String },
     Working,
     Idle,
-    Command,
+    Command { label: String },
 }
 
 impl Count {
@@ -38,17 +42,16 @@ pub struct Ask {
     pub source: Option<AttentionSource>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     Asking(Ask),
-    Counted(Count),
+    Counted(Counted),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub id: PaneId,
     pub tab: usize,
-    pub label: String,
     pub status: Status,
 }
 
@@ -83,12 +86,7 @@ impl Attention {
             if pane.is_focused {
                 focused.insert(id);
             }
-            items.extend(status(pane).map(|status| Item {
-                id,
-                tab,
-                label: label(pane),
-                status,
-            }));
+            items.extend(status(pane).map(|status| Item { id, tab, status }));
         }
         items.sort_by_key(|item| (item.tab, item.id));
         let waiting: Vec<PaneId> = items
@@ -138,9 +136,9 @@ impl Attention {
     }
 
     pub fn counted(&self, count: Count) -> impl Iterator<Item = &Item> {
-        self.items
-            .iter()
-            .filter(move |item| item.status == Status::Counted(count))
+        self.items.iter().filter(move |item| {
+            matches!(&item.status, Status::Counted(counted) if Count::from(counted) == count)
+        })
     }
 }
 
@@ -160,9 +158,11 @@ fn status(pane: &PaneInfo) -> Option<Status> {
             kind: attention.detail.kind,
             source,
         })),
-        (_, AttentionStatus::Failed, _) => Some(Status::Counted(Count::Failed)),
+        (_, AttentionStatus::Failed, _) => {
+            Some(Status::Counted(Counted::Failed { label: label(pane) }))
+        }
         (_, AttentionStatus::Working, Some(AttentionSource::ProgramStatus)) if agent => {
-            Some(Status::Counted(Count::Working))
+            Some(Status::Counted(Counted::Working))
         }
         (
             _,
@@ -172,8 +172,8 @@ fn status(pane: &PaneInfo) -> Option<Status> {
                 | AttentionSource::ForegroundProcess
                 | AttentionSource::CommandPane,
             ),
-        ) => Some(Status::Counted(Count::Command)),
-        (_, AttentionStatus::Idle, _) if agent => Some(Status::Counted(Count::Idle)),
+        ) => Some(Status::Counted(Counted::Command { label: label(pane) })),
+        (_, AttentionStatus::Idle, _) if agent => Some(Status::Counted(Counted::Idle)),
         _ => None,
     }
 }

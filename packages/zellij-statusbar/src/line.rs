@@ -61,9 +61,8 @@ impl Line {
     pub fn push(&mut self, style: Style, text: impl fmt::Display) -> &mut Self {
         let start = self.text.len();
         let _ = write!(self.text, "{text}");
-        if let Cow::Owned(clean) =
-            graphemes::strip_control_characters(self.text.get(start..).unwrap_or_default())
-        {
+        let (_, written) = self.text.split_at(start);
+        if let Cow::Owned(clean) = graphemes::strip_control_characters(written) {
             self.text.replace_range(start.., &clean);
         }
         let end = self.text.len();
@@ -249,6 +248,13 @@ pub enum ColorError {
 pub fn shorten(text: &str, cols: usize) -> Cow<'_, str> {
     match graphemes::strip_control_characters(text) {
         Cow::Borrowed(clean) => graphemes::truncate_end(clean, cols, "…"),
-        Cow::Owned(clean) => Cow::Owned(graphemes::truncate_end(&clean, cols, "…").into_owned()),
+        Cow::Owned(mut clean) => {
+            let kept = match graphemes::truncate_end(&clean, cols, "…") {
+                Cow::Borrowed(kept) => kept.len(),
+                Cow::Owned(cut) => return Cow::Owned(cut),
+            };
+            clean.truncate(kept);
+            Cow::Owned(clean)
+        }
     }
 }
