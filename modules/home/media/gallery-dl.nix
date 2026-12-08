@@ -14,7 +14,14 @@
               "chrome"
               "Default"
             ];
-            postprocessors = [ { name = "metadata"; } ];
+            postprocessors = [
+              { name = "metadata"; }
+              {
+                name = "metadata";
+                event = "skip";
+                skip = true;
+              }
+            ];
           };
           output.jsonl = true;
         };

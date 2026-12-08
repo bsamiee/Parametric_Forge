@@ -9,13 +9,16 @@ import sys
 import tempfile
 import threading
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "modules"))
+if (modules := str(Path(__file__).parents[1] / "modules")) not in sys.path:
+    sys.path.insert(0, modules)
 
-import debugpy  # ty: ignore[import-not-found]
+import debugpy
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 RECORD = Path(tempfile.gettempdir(), "blender-debug", str(os.getpid()))
+# Blender reloads startup modules in place; the signal handlers and waiter live until process exit.
+ARMED = previous if isinstance(previous := globals().get("ARMED"), threading.Event) else threading.Event()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -44,9 +47,12 @@ def release() -> None:
 
 def register() -> None:
     """Arms the dumps and the SIGUSR2 endpoint, then holds a `BLENDER_DEBUGPY_PORT` launch until a client attaches."""
+    if ARMED.is_set():
+        return
     RECORD.parent.mkdir(parents=True, exist_ok=True)
     arming = RECORD.with_suffix(".arming")
     stacks = arming.open("wb")
+    ARMED.set()
     port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")
     atexit.register(release)
     faulthandler.enable(stacks)

@@ -28,12 +28,12 @@
                       cleanupIds = false;
                       collapseGroups = false;
                       removeEditorsNSData = false;
+                      removeMetadata = false;
+                      removeEmptyAttrs = false;
+                      removeUnknownsAndDefaults.keepRoleAttr = true;
                       convertShapeToPath = false;
                       cleanupNumericValues.convertToPx = false;
-                      convertPathData = {
-                        transformPrecision = 4;
-                        makeArcs = false;
-                      };
+                      convertPathData.makeArcs = false;
                     };
                   }
                 ];

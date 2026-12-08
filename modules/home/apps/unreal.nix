@@ -16,6 +16,7 @@
       # --- [UNREAL_ENGINE_CLI] ----------------------------------------------------------
 
       engines = "${support}/Epic/UnrealEngineLauncher/LauncherInstalled.dat";
+      registrations = "${support}/Epic/UnrealEngine/Install.ini";
       engineBins = {
         UnrealPak = "Binaries/Mac/UnrealPak";
         UnrealEditor-Cmd = "Binaries/Mac/UnrealEditor-Cmd";
@@ -30,9 +31,13 @@
       };
       engineDispatcher = pkgs.writeShellApplication {
         name = "unreal-engine-cli";
-        runtimeInputs = [ pkgs.jq ];
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.crudini
+          pkgs.jq
+        ];
         text = ''
-          shopt -s nullglob
+          shopt -s nullglob nocaseglob nocasematch
           cmd=''${0##*/}
           case "$cmd" in
           ${lib.concatMapAttrsStringSep "\n" (
@@ -43,20 +48,69 @@
               exit 2
               ;;
           esac
-          project="" folder=$PWD
-          while :; do
-            files=("$folder"/*.uproject)
-            ((''${#files[@]})) && { project=''${files[-1]}; break; }
-            [[ $folder == / ]] && break
-            folder=''${folder%/*}
-            folder=''${folder:-/}
+          project=""
+          for arg in "$@"; do
+            case "$arg" in
+              -project=*.uproject) candidate=''${arg#*=} ;;
+              -*) continue ;;
+              *.uproject) candidate=$arg ;;
+              *) continue ;;
+            esac
+            [[ -f $candidate ]] || { printf '%s: project file missing: %s\n' "$cmd" "$candidate" >&2; exit 2; }
+            [[ -z $project || $project -ef $candidate ]] || { printf '%s: conflicting project arguments\n' "$cmd" >&2; exit 2; }
+            project=$candidate
           done
+          if [[ -z $project ]]; then
+            folder=$PWD
+            while :; do
+              files=("$folder"/*.uproject)
+              ((''${#files[@]} <= 1)) || { printf '%s: multiple project files in %s\n' "$cmd" "$folder" >&2; exit 2; }
+              ((''${#files[@]})) && { project=''${files[0]}; break; }
+              [[ $folder == / ]] && break
+              folder=''${folder%/*}
+              folder=''${folder:-/}
+            done
+          fi
           if [[ -n $project ]]; then
-            engine=''${ jq -rs --arg cmd "$cmd" --arg p "$project" --arg e ${lib.escapeShellArg engines} '
-              (.[0].EngineAssociation // "") as $a
-              | [.[1].InstallationList[] | select(.AppName == "UE_\($a)") | .InstallLocation][0]
-              // error("\($cmd): \($p) names engine \($a), which \($e) lists no install of")
-            ' "$project" ${lib.escapeShellArg engines}; }
+            project=$(realpath -- "$project")
+            association=$(jq -r '.EngineAssociation | if type == "string" then . else "" end' "$project")
+            association=''${association//\\//}
+            engine=""
+            case "$association" in
+              "")
+                # Native projects omit the association and live within the engine tree.
+                folder=''${project%/*}
+                while :; do
+                  if [[ -d $folder/Engine/Binaries && -d $folder/Engine/Build ]]; then
+                    engine=$folder
+                    break
+                  fi
+                  [[ $folder == / ]] && break
+                  folder=''${folder%/*}
+                  folder=''${folder:-/}
+                done
+                ;;
+              /*) engine=$association ;;
+              */*) engine="''${project%/*}/$association" ;;
+              *)
+                if [[ -f ${lib.escapeShellArg engines} ]]; then
+                  engine=$(jq -r --arg a "$association" '
+                    first(.InstallationList[] | select(.AppName == "UE_\($a)") | .InstallLocation)
+                    // empty
+                  ' ${lib.escapeShellArg engines})
+                fi
+                if [[ -z $engine && -f ${lib.escapeShellArg registrations} ]]; then
+                  engine=$(crudini --get ${lib.escapeShellArg registrations} Installations "$association" 2>/dev/null) || engine=""
+                  if [[ $engine == \"* ]]; then
+                    engine=$(jq -Rr 'fromjson' <<<"$engine")
+                  fi
+                fi
+                ;;
+            esac
+            if [[ -z $engine || ! -d $engine/Engine/Binaries || ! -d $engine/Engine/Build ]]; then
+              printf '%s: cannot resolve engine association %q in %s\n' "$cmd" "$association" "$project" >&2
+              exit 2
+            fi
           else
             engine=''${ jq -r --arg e ${lib.escapeShellArg engines} '
               [.InstallationList[] | select(.AppName | test("^UE_[0-9]+[.][0-9]+$"))]
@@ -108,6 +162,7 @@
             UserEditorPerProjectUserSettings = {
               "/Script/PythonScriptPlugin.PythonScriptPluginUserSettings" = {
                 bDeveloperMode = true;
+                bEnableContentBrowserIntegration = true;
                 TypeHintingMode = "TypeChecker";
               };
               "/Script/ModelContextProtocolEngine.ModelContextProtocolSettings".bAutoStartServer = true;
@@ -149,7 +204,7 @@
           if [[ -f ${launcher} ]] && grep -Eq ${lib.escapeShellArg "^(${autoUpdateKey})=False[[:space:]]*$"} ${launcher} \
             && ! /usr/bin/pgrep -qf ${lib.escapeShellArg "${lib.escapeRegex config.local.applications.epic.path}/Contents/MacOS/"}; then
             # shellcheck disable=SC2016
-            run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?Rm)^(${autoUpdateKey})=False$"} '$1=True' ${launcher}
+            run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?Rm)^(${autoUpdateKey})=False([ \\t]*)$"} '$1=True$2' ${launcher}
           fi
         '';
     };

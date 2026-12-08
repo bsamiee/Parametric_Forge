@@ -1,4 +1,7 @@
 ObjC.import("Foundation");
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
 ObjC.bindFunction("_MDSetExclusion", ["int", ["id", "int"]]);
 ObjC.bindFunction("mkdir", ["int", ["string", "unsigned short"]]);
 ObjC.bindFunction("rmdir", ["int", ["string"]]);
@@ -21,7 +24,7 @@ const setExclusion = (path, excluded) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function run([desiredFile, volume, stateFile]) {
+function run([desiredFile, volume, stateFile, configurationPath]) {
     const error = $();
     const readText = (file) => ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, error)) ?? raise(error);
     const writeState = (paths) =>
@@ -30,22 +33,23 @@ function run([desiredFile, volume, stateFile]) {
         const volumePathSize = Number($(volume + path).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding)) + 1;
         return path !== "" && volumePathSize <= 0x400 && (volumePathSize & 0x80) === 0;
     };
-    const requested = new Set(readText(desiredFile).split("\0").filter(excludable));
-    const desired = [...requested].filter((path) => !ancestors(path).some((ancestor) => requested.has(ancestor)));
-    const recorded = new Set($.NSFileManager.defaultManager.fileExistsAtPath(stateFile) ? JSON.parse(readText(stateFile)).filter(excludable) : []);
-    const configurationFile = $.NSURL.fileURLWithPath(`${volume}/.Spotlight-V100/VolumeConfiguration.plist`);
+    const canonicalPaths = (paths) => new Map(paths.filter(excludable).map((path) => [path.normalize(), path]));
+    const requested = canonicalPaths(readText(desiredFile).split("\0"));
+    const desired = new Map([...requested].filter(([key]) => !ancestors(key).some((ancestor) => requested.has(ancestor))));
+    const recorded = canonicalPaths($.NSFileManager.defaultManager.fileExistsAtPath(stateFile) ? JSON.parse(readText(stateFile)) : []);
+    const configurationFile = $.NSURL.fileURLWithPath(configurationPath);
     const configuration = ObjC.deepUnwrap($.NSDictionary.dictionaryWithContentsOfURLError(configurationFile, error)) ?? raise(error);
     const stored = new Set((configuration.Exclusions ?? []).map((path) => path.normalize()));
-    const isStored = (path) => stored.has(path.normalize());
-    const owned = new Set(desired.filter((path) => recorded.has(path) || !isStored(path)));
-    const managed = [...new Set([...owned, ...recorded])];
-    writeState(managed);
+    const owned = new Map([...desired].filter(([key]) => recorded.has(key) || !stored.has(key)));
+    const managed = new Map([...recorded, ...owned]);
+    writeState([...managed.values()]);
     const failures = new Map(
-        managed
-            .filter((path) => owned.has(path) !== isStored(path))
-            .map((path) => [path, setExclusion(path, owned.has(path))])
+        [...managed]
+            .filter(([key]) => owned.has(key) !== stored.has(key))
+            .map(([key, path]) => [key, setExclusion(path, owned.has(key))])
             .filter(([, status]) => status !== 0),
     );
-    writeState(managed.filter((path) => owned.has(path) !== failures.has(path)));
-    if (failures.size > 0) return [...failures].map(([path, status]) => `spotlight-exclusions failed: ${path} | ${status}`).join("\n");
+    writeState([...managed].filter(([key]) => owned.has(key) || failures.has(key)).map(([, path]) => path));
+    if (failures.size > 0)
+        throw new Error([...failures].map(([key, status]) => `spotlight-exclusions failed: ${managed.get(key)} | ${status}`).join("\n"));
 }

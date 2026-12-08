@@ -33,6 +33,7 @@
               match-type = "glob";
               match = "*.{glb,gltf,usd,usda,usdc,usdz}";
               options = {
+                scene-hierarchy = true;
                 raytracing = true;
                 raytracing-denoise = true;
                 raytracing-samples = 4;

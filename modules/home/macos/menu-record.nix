@@ -13,7 +13,10 @@
           argv = [
             config.local.host.shell
             "-fc"
-            ''/bin/mkdir -p "$2" && { files=("$1"/*(N.)); (( ! $#files )) || /bin/cp -p -- "$files[@]" "$2"/; } && /bin/rm -f -- "$2"/*(N.m+365)''
+            ''
+              [[ -d "$1" && -r "$1" && -x "$1" ]] || { print -u2 -- "menu-record: source directory unavailable: $1"; exit 1; }
+              /bin/mkdir -p "$2" && { files=("$1"/*(N.)); (( ! $#files )) || /bin/cp -p -- "$files[@]" "$2"/; } && /bin/rm -f -- "$2"/*(N.m+365)
+            ''
             "menu-record"
             "${config.home.homeDirectory}/Library/Biome/streams/restricted/App.MenuItem/local"
             "${config.xdg.stateHome}/menu-record"

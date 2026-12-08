@@ -31,7 +31,7 @@
           package = pkgFor "whisper-cpp";
           args = [
             "--add-flags"
-            (lib.concatMapAttrsStringSep " " (flag: model: "-${flag} ${model}") models)
+            (lib.concatMapAttrsStringSep " " (flag: model: "-${flag} ${model}") models + " --language auto")
           ];
         })
       ];

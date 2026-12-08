@@ -28,7 +28,7 @@
           "Adobe/UXP"
           "Arc/User Data"
           "Blender"
-          "Code"
+          "Code - Insiders"
           "Epic"
           "FileProvider"
           "Google"
@@ -43,6 +43,7 @@
         ".artifacts"
         ".build"
         ".cache"
+        ".devenv"
         ".direnv"
         ".gradle"
         ".mypy_cache"
@@ -101,13 +102,14 @@
           while IFS= read -r -d "" repository; do
             repository=''${repository%/}
             repository=''${repository%/.git}
-            while IFS= read -r -d "" relative; do
-              directory=''${relative%/}
-              [[ $directory != "$relative" ]] || continue
-              case "''${directory##*/}" in
-                ${lib.concatStringsSep "|" generatedDirectories}) printf '%s/%s\0' "$repository" "$directory" ;;
-              esac
-            done < <(git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z)
+            git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z |
+              while IFS= read -r -d "" relative; do
+                directory=''${relative%/}
+                [[ $directory != "$relative" ]] || continue
+                case "''${directory##*/}" in
+                  ${lib.concatStringsSep "|" generatedDirectories}) printf '%s/%s\0' "$repository" "$directory" ;;
+                esac
+              done
           done
         '';
       };
@@ -119,29 +121,41 @@
         ];
         text = ''
           shopt -s nullglob
-          desired=''${ mktemp; }
-          trap 'rm -f "$desired"' EXIT
+          scratch=''${ mktemp -d; }
+          desired="$scratch/desired"
+          configuration="$scratch/volume.plist"
+          scanErrors="$scratch/fd-errors"
+          trap 'rm -rf -- "$scratch"' EXIT
+          devRoot=${lib.escapeShellArg devRoot}
+          if [[ ! -d $devRoot || ! -r $devRoot || ! -x $devRoot ]]; then
+            printf 'spotlight-exclusions: development root unavailable: %s\n' "$devRoot" >&2
+            exit 1
+          fi
           {
             for directory in ${lib.escapeShellArgs exclusions}; do
               [[ ! -d $directory ]] || printf '%s\0' "$directory"
             done
-            for directory in ${lib.escapeShellArg devRoot}/*/node_modules/; do
+            for directory in "$devRoot"/*/node_modules/; do
               [[ -L ''${directory%/} ]] || printf '%s\0' "''${directory%/}"
             done
-            devDirs=(${lib.escapeShellArg devRoot}/*/)
+            devDirs=("$devRoot"/*/)
             for repository in "''${devDirs[@]%/}"; do
               directory=${lib.escapeShellArg appSupport}/''${repository##*/}
               [[ ! -d $directory ]] || printf '%s\0' "$directory"
             done
             if (( ''${#devDirs[@]} )); then
-              fd --hidden --no-ignore --prune --glob .git --type directory --type file --print0 \
+              if ! fd --show-errors --hidden --no-ignore --prune --glob .git --type directory --type file --print0 \
                 ${pruneFlags} \
-                "''${devDirs[@]}" \
-                | /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos}
+                "''${devDirs[@]}" 2>"$scanErrors" \
+                | /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} || [[ -s $scanErrors ]]; then
+                cat "$scanErrors" >&2
+                exit 1
+              fi
             fi
           } >"$desired"
+          /usr/bin/mdutil -P ${lib.escapeShellArg volume} >"$configuration"
           mkdir -p ${dirOf stateFile}
-          /usr/bin/osascript -l JavaScript ${./spotlight.js} "$desired" ${volume} ${stateFile}
+          /usr/bin/osascript -l JavaScript ${./spotlight.js} "$desired" ${volume} ${stateFile} "$configuration"
         '';
       };
     in

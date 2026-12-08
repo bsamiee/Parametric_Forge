@@ -1,13 +1,14 @@
-"""Startup module turning on Blender's developer interface, script auto-run, raytraced Workbench shadows, and experimental features."""
+"""Startup module enabling Blender's developer tools, script auto-run, hardware video decoding, raytraced shadows, and experimental features."""
 
-import bpy  # ty: ignore[import-not-found]
+import bpy
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 ENABLED = {
     "view": ("show_developer_ui", "show_tooltips_python"),
     "filepaths": ("use_scripts_auto_execute",),
-    "system": ("use_rt_shadows",),
+    "system": ("use_rt_shadows", "use_hardware_video_decoding"),
+    # Leave legacy fallbacks and disabling workarounds at the user's preference.
     "experimental": (
         "use_new_curves_tools",
         "use_new_animfilter",
@@ -20,6 +21,9 @@ ENABLED = {
         "use_cycles_debug",
         "use_eevee_debug",
         "use_viewport_debug",
+        "use_paint_debug",
+        "use_video_decoding_debug",
+        "use_recompute_usercount_on_save_debug",
     ),
 }
 
@@ -32,5 +36,5 @@ def register() -> None:
     for section, flags in ENABLED.items():
         group = getattr(preferences, section)
         for flag in flags:
-            if hasattr(group, flag) and not group.is_property_readonly(flag):
+            if flag in group.bl_rna.properties and not group.is_property_readonly(flag) and not getattr(group, flag):
                 setattr(group, flag, True)

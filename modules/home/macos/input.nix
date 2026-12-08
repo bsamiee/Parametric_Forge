@@ -13,37 +13,34 @@
       magicmouse.MouseButtonMode = "TwoButton";
     in
     {
-      targets.darwin.defaults = {
+      # --- [TRACKPAD_AND_MOUSE] ---------------------------------------------------------
 
-        # --- [TRACKPAD_AND_MOUSE] -------------------------------------------------------
+      targets.darwin.defaults."com.apple.AppleMultitouchTrackpad" = trackpad;
+      targets.darwin.defaults."com.apple.driver.AppleBluetoothMultitouch.trackpad" = trackpad;
+      targets.darwin.defaults."com.apple.AppleMultitouchMouse" = magicmouse;
+      targets.darwin.defaults."com.apple.driver.AppleBluetoothMultitouch.mouse" = magicmouse;
 
-        "com.apple.AppleMultitouchTrackpad" = trackpad;
-        "com.apple.driver.AppleBluetoothMultitouch.trackpad" = trackpad;
-        "com.apple.AppleMultitouchMouse" = magicmouse;
-        "com.apple.driver.AppleBluetoothMultitouch.mouse" = magicmouse;
+      # --- [KEYBOARD] -------------------------------------------------------------------
 
-        # --- [KEYBOARD] -----------------------------------------------------------------
+      targets.darwin.defaults."com.apple.HIToolbox".AppleFnUsageType = 1;
 
-        "com.apple.HIToolbox".AppleFnUsageType = 1;
+      # --- [GLOBAL_DOMAIN] --------------------------------------------------------------
 
-        # --- [GLOBAL_DOMAIN] ------------------------------------------------------------
-
-        NSGlobalDomain = {
-          InitialKeyRepeat = 15;
-          KeyRepeat = 2;
-          ApplePressAndHoldEnabled = false;
-          AppleKeyboardUIMode = 2;
-          NSAutomaticCapitalizationEnabled = false;
-          NSAutomaticSpellingCorrectionEnabled = false;
-          NSAutomaticPeriodSubstitutionEnabled = false;
-          NSAutomaticQuoteSubstitutionEnabled = false;
-          NSAutomaticDashSubstitutionEnabled = false;
-          NSAutomaticInlinePredictionEnabled = false;
-          "com.apple.trackpad.forceClick" = false;
-          AppleEnableMouseSwipeNavigateWithScrolls = false;
-          AppleEnableSwipeNavigateWithScrolls = false;
-          "com.apple.mouse.linear" = true;
-        };
+      targets.darwin.defaults.NSGlobalDomain = {
+        InitialKeyRepeat = 15;
+        KeyRepeat = 2;
+        ApplePressAndHoldEnabled = false;
+        AppleKeyboardUIMode = 2;
+        NSAutomaticCapitalizationEnabled = false;
+        NSAutomaticSpellingCorrectionEnabled = false;
+        NSAutomaticPeriodSubstitutionEnabled = false;
+        NSAutomaticQuoteSubstitutionEnabled = false;
+        NSAutomaticDashSubstitutionEnabled = false;
+        NSAutomaticInlinePredictionEnabled = false;
+        "com.apple.trackpad.forceClick" = false;
+        AppleEnableMouseSwipeNavigateWithScrolls = false;
+        AppleEnableSwipeNavigateWithScrolls = false;
+        "com.apple.mouse.linear" = true;
       };
     };
 }

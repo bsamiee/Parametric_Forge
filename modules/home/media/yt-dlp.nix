@@ -12,10 +12,11 @@
           alias = [
             ''asr "--write-auto-subs --sub-langs en-orig,fa-orig,ar-orig --sub-format json3/vtt"''
             ''subs "--write-subs --sub-langs all,-live_chat --sub-format vtt/best"''
-            ''recent "--lazy-playlist --break-match-filters upload_date>={0}"''
+            ''recent "--lazy-playlist --match-filters upload_date>={0}"''
           ];
           output = "'%(title).180B [%(id)s].%(ext)s'";
           write-info-json = true;
+          write-comments = true;
           parse-metadata = "'video::(?P<automatic_captions>)'";
           embed-metadata = true;
           extractor-args = [

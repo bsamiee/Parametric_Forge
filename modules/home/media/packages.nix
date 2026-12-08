@@ -67,7 +67,6 @@
         pkgs.gifsicle
         pkgs.local.higgsfield
         (pkgFor "manim")
-        (pkgFor "mpv")
         pkgs.local.rive-cli
         pkgs.vhs
 
