@@ -668,7 +668,8 @@ let
 
   uvToolDefs = {
     afdko = {
-      python = "3.14";
+      # Newest CPython the release publishes wheels for, so no compiler builds it during activation
+      python = "3.13";
       commands = [
         "spot"
         "tx"

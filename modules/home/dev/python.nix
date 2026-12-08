@@ -15,11 +15,10 @@ in
 
       # --- [RUNTIME] --------------------------------------------------------------------
 
+      # Tool lockfiles resolve every Python from the row's upward, so a dependency fork on an unreleased Python fails a pinned install
       toolInstallArgs = [
         "--force"
         "--managed-python"
-        "--preview-features"
-        "tool-install-locks"
       ];
       toolEnv = {
         UV_TOOL_DIR = "${config.xdg.dataHome}/uv-tools/tools";
@@ -108,7 +107,7 @@ in
           stamp=$environment/.spec-hash
           installed() {
             local actual expected
-            [[ -f $environment/uv.lock && -x $environment/bin/python ]] || return 1
+            [[ -f $environment/uv-receipt.toml && -x $environment/bin/python ]] || return 1
             for entry in "''${entries[@]}"; do [[ -x $entry ]] || return 1; done
             actual=$(uv python find --no-project --no-python-downloads --resolve-links "$environment/bin/python") || return 1
             expected=$(uv python find --no-project --system --managed-python --no-python-downloads --resolve-links "cpython@$python") || return 1
@@ -120,7 +119,7 @@ in
             printf 'uv-tools failed: %s\n%s\n' "$requirement" "$error" >&2
             exit 1
           fi
-          installed || { echo "uv-tools failed: $requirement | interpreter, lockfile or entrypoint missing" >&2; exit 1; }
+          installed || { echo "uv-tools failed: $requirement | interpreter, receipt or entrypoint missing" >&2; exit 1; }
           printf '%s\n' "$hash" >"$stamp"
         '';
       };
