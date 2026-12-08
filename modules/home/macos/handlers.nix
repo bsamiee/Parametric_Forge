@@ -4,7 +4,6 @@
       config,
       lib,
       pkgs,
-      withStamp,
       ...
     }:
     let
@@ -32,8 +31,10 @@
         runtimeInputs = [ pkgs.local.utiluti ];
         text = ''
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArgs copiedApps}
-          report=''${ utiluti manage --type-file ${typeHandlers} --url-file ${urlHandlers}; }
-          [[ $report != *ERROR:* ]] || { printf '%s\n' "$report" >&2; exit 1; }
+          if ! report=''${ utiluti manage --type-file ${typeHandlers} --url-file ${urlHandlers}; } || [[ $report == *ERROR:* ]]; then
+            printf '%s\n' "$report" >&2
+            exit 1
+          fi
         '';
       };
     in
@@ -150,6 +151,7 @@
           "targets"
           "resolved"
         ];
+        vscode.schemes = [ "vscode-insiders" ];
         typeface.extensions = [
           "otf"
           "ttf"
@@ -237,12 +239,8 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      home.activation.setDefaultApplications =
-        lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ]
-          (withStamp {
-            name = "default-applications";
-            paths = map (path: lib.escapeShellArg "${path}/Contents/Info.plist") copiedApps;
-            body = "run ${lib.getExe defaultApplications}";
-          });
+      home.activation.setDefaultApplications = lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ] ''
+        run ${lib.getExe defaultApplications}
+      '';
     };
 }

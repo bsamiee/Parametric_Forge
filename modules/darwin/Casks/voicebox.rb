@@ -21,6 +21,7 @@ cask "voicebox" do
   depends_on :macos
 
   app "Voicebox.app"
+  binary "#{appdir}/Voicebox.app/Contents/MacOS/voicebox-mcp"
 
   uninstall_postflight_steps do
     terminate_process "voicebox-server"

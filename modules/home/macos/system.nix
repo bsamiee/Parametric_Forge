@@ -38,12 +38,21 @@
             ShowDate = 1;
             ShowDayOfWeek = true;
           };
-          "${home}/Library/Group Containers/8C7439RJLG.group.codes.rambo.AirBuddy/Library/Preferences/8C7439RJLG.group.codes.rambo.AirBuddy".isMultiHostEnabled =
-            false;
+          "${home}/Library/Group Containers/8C7439RJLG.group.codes.rambo.AirBuddy/Library/Preferences/8C7439RJLG.group.codes.rambo.AirBuddy" =
+            {
+              isMultiHostEnabled = false;
+              moonOK = false;
+            };
+          "codes.rambo.AirBuddy" = sparkleAutoUpdate;
+          "pl.maketheweb.cleanshotx" = sparkleAutoUpdate // {
+            analyticsAllowed = false;
+          };
           ${applications.tailscale.id} = sparkleAutoUpdate // {
             TailscaleStartOnLogin = true;
             HideDockIcon = true;
             OnboardingFlow = "hide";
+            UnstableUpdatesEnabled = true;
+            restartAfterSparkleUpdate = true;
           };
 
           # --- [GLOBAL_DOMAIN] ----------------------------------------------------------
@@ -59,6 +68,7 @@
             NSStatusItemSelectionPadding = 6;
             NSTableViewDefaultSizeMode = 1;
             NSNavPanelExpandedStateForSaveMode = true;
+            NSNavPanelExpandedStateForSaveMode2 = true;
             NSDocumentSaveNewDocumentsToCloud = false;
             NSAutomaticWindowAnimationsEnabled = false;
             NSUseAnimatedFocusRing = false;
@@ -100,6 +110,10 @@
           };
           "com.microsoft.Word".OfficeWebAddinDeveloperExtras = true;
           "com.microsoft.Excel".OfficeWebAddinDeveloperExtras = true;
+          "com.microsoft.autoupdate2" = {
+            ChannelName = "Beta";
+            SendAllTelemetryEnabled = false;
+          };
 
           # --- [LAUNCH_SERVICES] --------------------------------------------------------
 
@@ -115,6 +129,8 @@
             MIBDontQuarantineApps = true;
             MIBPostNotifications = true;
             MIBMenubarItem = false;
+            updateCheckBeta = true;
+            CMCrashReporterIgnoreCrashes = true;
           };
           ${applications.suspiciousPackage.id} = {
             NSFixedPitchFont = "${lib.replaceStrings [ " " ] [ "" ] quicklookMono}-Regular";
@@ -156,6 +172,13 @@
             displayOffWhenSleepDisabled = true;
             magsafeControl = true;
             dataShareConsent = false;
+            receiveBetaUpdates = true;
+          };
+
+          # --- [INPUT_DEVICES] ----------------------------------------------------------
+
+          "com.lujjjh.LinearMouse" = sparkleAutoUpdate // {
+            betaChannelOn = true;
           };
 
           # --- [SHARING] ----------------------------------------------------------------
@@ -225,7 +248,11 @@
       home.activation.restartDefaultsReaders = lib.hm.dag.entryAfter [ "setDarwinDefaults" ] (
         {
           Dock = defaults."com.apple.dock";
-          Finder = defaults."com.apple.finder";
+          Finder = [
+            defaults."com.apple.finder"
+            defaults.NSGlobalDomain.AppleShowAllExtensions
+            defaults.NSGlobalDomain.NSTableViewDefaultSizeMode
+          ];
           SystemUIServer = defaults."com.apple.screencapture";
           ControlCenter = [
             currentHostDefaults."com.apple.controlcenter"

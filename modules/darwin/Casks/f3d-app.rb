@@ -15,7 +15,7 @@ cask "f3d-app" do
   end
 
   depends_on arch: :arm64
-  depends_on :macos
+  depends_on macos: :sonoma
 
   app "F3D.app"
   binary "#{appdir}/F3D.app/Contents/MacOS/f3d"

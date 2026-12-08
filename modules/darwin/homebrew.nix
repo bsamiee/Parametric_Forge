@@ -29,7 +29,7 @@
         "wezterm@nightly"
         "blender@daily"
         "orcaslicer@nightly"
-        "karabiner-elements"
+        "karabiner-elements@beta"
       ];
     in
     {
@@ -51,7 +51,7 @@
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      # brew.env points a bare `brew bundle` at the Brewfile's masApps, and Homebrew installs its own mas when none is on PATH
+      # Homebrew Bundle installs its own mas when none is on PATH
       config.environment.systemPackages = [ pkgs.mas ];
 
       # --- [HOMEBREW] -------------------------------------------------------------------
@@ -83,9 +83,8 @@
 
             # --- [BROWSERS]
 
-            "arc"
             "google-chrome"
-            "tor-browser"
+            "tor-browser@alpha"
 
             # --- [NETWORK]
 
@@ -111,7 +110,7 @@
             "antigravity"
             "chatgpt"
             "claude"
-            "visual-studio-code"
+            "visual-studio-code@insiders"
 
             # --- [MEDIA]
 
@@ -121,6 +120,8 @@
 
             "calibre"
             "libreoffice"
+            "microsoft-excel"
+            "microsoft-word"
 
             # --- [QUICKLOOK_PLUGINS]
 
@@ -150,7 +151,6 @@
 
             # --- [INPUT_DEVICES]
 
-            "karabiner-elements"
             "linearmouse@beta"
           ]
           ++ localCasks
@@ -168,8 +168,6 @@
         masApps = {
           Developer = 640199958;
           Drafts = 1435957248;
-          "Microsoft Excel" = 462058435;
-          "Microsoft Word" = 462054704;
           Xcode = 497799835;
         };
 
@@ -189,7 +187,7 @@
           ${brewfile}.text = cfg.brewfile;
           "${tapEtc}/Casks".source = ./Casks;
           "homebrew/brew.env".text = lib.generators.toKeyValue { } {
-            HOMEBREW_BUNDLE_FILE = "/etc/${brewfile}";
+            HOMEBREW_BUNDLE_FILE_GLOBAL = "/etc/${brewfile}";
             HOMEBREW_XDG_CONFIG_HOME = xdg.configHome;
             HOMEBREW_BUNDLE_USER_CACHE = "${xdg.cacheHome}/homebrew/bundler";
             HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY = 1;
@@ -211,15 +209,21 @@
       config.system.activationScripts.homebrew.text = lib.mkMerge [
         (lib.mkOrder 400 ''
           tapDir=${lib.escapeShellArg tapDir}
-          [[ ''${ /usr/bin/readlink "$tapDir"; } == /etc/${tapEtc} ]] || {
-            /bin/rm -rf "$tapDir"
+          if [[ ''${ /usr/bin/readlink "$tapDir"; } != /etc/${tapEtc} ]]; then
+            if [[ -L "$tapDir" ]]; then
+              ${asUser} /bin/rm -- "$tapDir"
+            elif [[ -e "$tapDir" ]]; then
+              printf 'Refusing to replace unmanaged Homebrew tap: %s\n' "$tapDir" >&2
+              exit 1
+            fi
             ${asUser} /bin/mkdir -p "''${tapDir%/*}"
             ${asUser} /bin/ln -s /etc/${tapEtc} "$tapDir"
-          }
+          fi
         '')
         (mkStampGate {
           name = "homebrew";
           key = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
+          bypass = ''! PATH="${cfg.prefix}/bin:${lib.makeBinPath [ pkgs.mas ]}:$PATH" ${asUser} --preserve-env=PATH ${lib.escapeShellArg brew.bin} bundle check --file=/etc/homebrew/Brewfile --no-upgrade >/dev/null 2>&1'';
           paths =
             map lib.escapeShellArg [
               brew.bin
