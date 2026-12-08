@@ -1,6 +1,11 @@
 {
   flake.modules.homeManager.media =
-    { pkgFor, ... }:
+    {
+      lib,
+      pkgFor,
+      pkgs,
+      ...
+    }:
     {
 
       # --- [PANDOC] ---------------------------------------------------------------------
@@ -9,7 +14,7 @@
         enable = true;
         package = pkgFor "pandoc";
         defaults = {
-          pdf-engine = "typst";
+          pdf-engine = lib.getExe pkgs.typst;
           wrap = "none";
         };
       };

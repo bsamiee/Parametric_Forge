@@ -35,6 +35,6 @@
           ];
         })
       ];
-      xdg.dataFile = lib.concatMapAttrs (_: model: { "models/${model.name}".source = model; }) models;
+      xdg.dataFile = lib.concatMapAttrs (_: model: { "whisper/${model.name}".source = model; }) models;
     };
 }
