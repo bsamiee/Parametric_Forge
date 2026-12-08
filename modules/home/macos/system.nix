@@ -129,9 +129,11 @@
           "org.sbarex.SourceCodeSyntaxHighlight" = sparkleAutoUpdate;
           "${home}/Library/Preferences/org.sbarex.SourceCodeSyntaxHighlight" = {
             format = "html";
-            "theme-dark" = "base16/${theme.name}";
+            "theme-dark" = "!${theme.name}";
+            "theme-dark-color" = theme.roles.surface.base.hex;
+            "theme-dark-fg-color" = theme.roles.text.primary.hex;
             "font-family" = quicklookMono;
-            "font-size" = typography.surfaces.quicklook.size;
+            "font-size" = 15.0;
             "word-wrap" = 2;
             "line-numbers" = true;
             "indent-guides" = true;
@@ -183,6 +185,43 @@
       # --- [AIRPLAY_RECEIVER] -----------------------------------------------------------
 
       targets.darwin.currentHostDefaults."com.apple.controlcenter".AirplayReceiverEnabled = false;
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      home.file."Library/Application Support/Syntax Highlight/Themes/${theme.name}.theme".text =
+        let
+          inherit (theme) roles;
+          inherit (roles) syntax;
+          style = c: { Colour = c.hex; };
+          comment = style syntax.comment // {
+            Italic = true;
+          };
+        in
+        lib.generators.toLua { asBindings = true; } {
+          Description = lib.strings.toSentenceCase theme.name;
+          Categories = [ "dark" ];
+          Canvas = style roles.surface.base;
+          Default = style roles.text.primary;
+          LineNum = style roles.text.subtle;
+          Number = style syntax.number;
+          String = style syntax.string;
+          Escape = style syntax.escape;
+          StringPreProc = style syntax.escape;
+          Interpolation = style syntax.variable;
+          Operator = style syntax.operator;
+          PreProcessor = style syntax.keyword;
+          BlockComment = comment;
+          LineComment = comment;
+          # highlight's language files keep keywords in group 1, types in group 2, and function calls in group 4
+          Keywords = map style [
+            syntax.keyword
+            syntax.type
+            syntax.constant
+            syntax.function
+            syntax.variable
+            syntax.attribute
+          ];
+        };
 
       # --- [DEFAULTS_READERS] -----------------------------------------------------------
 

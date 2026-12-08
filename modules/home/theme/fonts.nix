@@ -46,12 +46,9 @@
 
       # --- [SURFACES] -------------------------------------------------------------------
 
-      surfaces = {
-        quicklook.size = 15.0;
-        terminal = {
-          size = 13.0;
-          leading = 0.95;
-        };
+      surfaces.terminal = {
+        size = 13.0;
+        leading = 0.95;
       };
     in
     {
