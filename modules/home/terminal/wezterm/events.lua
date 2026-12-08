@@ -39,37 +39,45 @@ local function apply_to_config(config, options)
         return wezterm.serde.json_decode(stdout)
     end
 
-    -- Zellij keeps the inner shells' OSC 7 to itself, so the focused pane's cwd comes from its own listing
-    local function focused_cwd(session)
-        local ok, stdout = zellij_action(session, "list-clients")
-        local id = ok and (stdout:match("\n%s*%d+%s+(%S+)") or ""):match("^terminal_(%d+)$")
-        if not id then
-            return nil
-        end
-        local listed, panes = pcall(list_panes, session)
-        for _, entry in ipairs(listed and panes or {}) do
-            if not entry.is_plugin and tostring(entry.id) == id then
-                return entry.pane_cwd
-            end
-        end
+    -- --- [FLOATS]
+
+    local function float_id(window_id)
+        return (wezterm.GLOBAL.float_windows or {})[tostring(window_id)]
     end
 
-    -- --- [FLOATS]
+    local function configure_float(window, pane, float)
+        local overrides = window:get_config_overrides() or {}
+        if overrides.window_background_opacity ~= float.opacity then
+            overrides.window_background_opacity = float.opacity
+            window:set_config_overrides(overrides)
+        end
+        window:perform_action(act.SetWindowLevel("AlwaysOnTop"), pane)
+    end
 
     local function show_float(command)
         local workspace = wezterm.mux.get_active_workspace()
+        local known = wezterm.GLOBAL.float_windows or {}
+        local live, found = {}, nil
         for _, window in ipairs(wezterm.mux.all_windows()) do
-            if window:get_title() == command.id and window:get_workspace() == workspace then
-                window:gui_window():focus()
-                return
-            end
-            if window:get_title() == command.id and not command.per_workspace then
-                window:set_workspace(workspace)
-                return
+            local key = tostring(window:window_id())
+            local id = known[key]
+            live[key] = id
+            if id == command.id and (window:get_workspace() == workspace or not command.per_workspace) then
+                found = window
             end
         end
-        local _, _, window = wezterm.mux.spawn_window({ args = command.args, width = command.float.width, height = command.float.height })
+        wezterm.GLOBAL.float_windows = live
+        if found then
+            if found:get_workspace() ~= workspace then
+                found:set_workspace(workspace)
+            end
+            found:gui_window():focus()
+            return
+        end
+        local _, pane, window = wezterm.mux.spawn_window({ args = command.args, width = command.float.width, height = command.float.height })
+        wezterm.GLOBAL.float_windows[tostring(window:window_id())] = command.id
         window:set_title(command.id)
+        configure_float(window:gui_window(), pane, command.float)
     end
 
     -- --- [COMMAND_PALETTE]
@@ -81,7 +89,7 @@ local function apply_to_config(config, options)
         open = wezterm.open_with,
     }
 
-    local function resolve(window, pane, target)
+    local function resolve(pane, target)
         local home_path = target:match("^~(/.*)")
         if home_path then
             return wezterm.home_dir .. home_path
@@ -89,8 +97,9 @@ local function apply_to_config(config, options)
         if target:find("^/") or target:find("^%a+://") then
             return target
         end
-        local base = focused_cwd(window:active_workspace()) or assert(pane:get_current_working_dir(), "pane reported no working directory").file_path
-        return base .. "/" .. target
+        local cwd = assert(pane:get_current_working_dir(), "pane reported no working directory")
+        assert(cwd.scheme == "file", "pane working directory is not a file URL")
+        return cwd.file_path .. "/" .. target
     end
 
     local floats, palette = {}, {}
@@ -115,7 +124,7 @@ local function apply_to_config(config, options)
                 patterns = { pattern.regex },
                 skip_action_on_paste = true,
                 action = open and wezterm.action_callback(function(window, pane)
-                    open(resolve(window, pane, window:get_selection_text_for_pane(pane)))
+                    open(resolve(pane, window:get_selection_text_for_pane(pane)))
                 end),
             }),
         })
@@ -151,13 +160,13 @@ local function apply_to_config(config, options)
         local current, newest = { notified = {} }, nil
         for _, pane in ipairs(panes) do
             local attention, id = pane.attention, tostring(pane.id)
-            local asking = not pane.is_plugin and attention.status == "NeedsYou" and not attention.muted
-            local unseen = asking and not previous.notified[id] and not attention.seen
-            if asking and (previous.notified[id] or not attention.seen) then
-                current.notified[id] = true
-            end
-            if asking and previous.focus == id then
-                current.focus = id
+            local asking = not pane.is_plugin and attention.status == "NeedsYou" and not attention.muted and not attention.seen
+            local unseen = asking and previous.notified[id] ~= attention.since_ms
+            if asking then
+                current.notified[id] = attention.since_ms
+                if previous.focus == id then
+                    current.focus = id
+                end
             end
             if unseen then
                 notify(window, session, pane)
@@ -197,28 +206,34 @@ local function apply_to_config(config, options)
             return palette
         end,
         ["window-config-reloaded"] = function(window, pane)
-            local float = floats[window:mux_window():get_title()]
+            local float = floats[float_id(window:window_id())]
             if float then
-                window:set_config_overrides({ window_background_opacity = float.opacity })
-                window:perform_action(act.SetWindowLevel("AlwaysOnTop"), pane)
+                configure_float(window, pane, float)
             end
         end,
         ["update-status"] = function(window)
             local windows = wezterm.gui.gui_windows()
+            if not windows[1] or windows[1]:window_id() ~= window:window_id() then
+                return
+            end
             for _, gui in ipairs(windows) do
                 if gui:is_focused() then
                     return
                 end
             end
-            if windows[1]:window_id() == window:window_id() then
-                poll_attention(window)
-            end
+            poll_attention(window)
         end,
         ["window-focus-changed"] = function(window)
             backoff = {}
             local session = window:active_workspace()
             local record = (wezterm.GLOBAL.attention or {})[session]
-            if window:is_focused() and record and record.focus and zellij_action(session, "focus-pane-id", record.focus) then
+            if
+                window:is_focused()
+                and not float_id(window:window_id())
+                and record
+                and record.focus
+                and zellij_action(session, "focus-pane-id", record.focus)
+            then
                 record.focus = nil
             end
         end,

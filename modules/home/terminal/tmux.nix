@@ -1,23 +1,32 @@
 {
   flake.modules.homeManager.base =
-    { lib, pkgs, ... }:
+    { pkgs, ... }:
     {
 
-      # --- [TMUX] -----------------------------------------------------------------------
+      # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [ pkgs.tmux ];
-      xdg.configFile."tmux/tmux.conf".text =
-        let
-          tmux = lib.getExe pkgs.tmux;
-        in
-        ''
-          set -s escape-time 0
-          set -s extended-keys on
-          set -g history-limit 100000
-          set -g status off
-          set -g window-size manual
-          set -g remain-on-exit on
-          run-shell '${tmux} show-environment -g | while IFS== read -r name _; do case $name in ZELLIJ*) ${tmux} set-environment -gu "$name" ;; esac; done'
-        '';
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      xdg.configFile."tmux/tmux.conf".text = ''
+        set -s escape-time 0
+        set -s extended-keys on
+        set -s focus-events on
+        set -s theme terminal
+        set -g history-limit 100000
+        set -g status off
+        set -g window-size manual
+        set -g remain-on-exit on
+        set -g allow-passthrough on
+        set -gw pane-scrollbars auto-hide
+        run-shell -C '#{V/g:#{?#{m:ZELLIJ*,#{environ_name}},set-environment -gu #{q/a:environ_name} ; ,}}'
+        bind-key -N 'Kill the current pane' x kill-pane
+        bind-key -N 'Kill the current window' '&' kill-window
+        bind-key s choose-tree -Zsy
+        bind-key w choose-tree -Zwy
+        bind-key D choose-client -Zy
+        bind-key '=' choose-buffer -Zy
+      '';
     };
 }

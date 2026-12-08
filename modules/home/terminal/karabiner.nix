@@ -24,29 +24,7 @@
           {
             name = "Default profile";
             selected = true;
-            complex_modifications.rules = chords.karabiner.rules ++ [
-              {
-                description = "Chrome: Cmd+T opens the Raycast Chrome new-tab command";
-                manipulators = [
-                  {
-                    type = "basic";
-                    from = {
-                      key_code = "t";
-                      modifiers.mandatory = [ "command" ];
-                    };
-                    to = [
-                      { shell_command = "/usr/bin/open 'raycast://extensions/Codely/google-chrome/new-tab'"; }
-                    ];
-                    conditions = [
-                      {
-                        type = "frontmost_application_if";
-                        bundle_identifiers = [ "^${lib.escapeRegex config.local.applications.chrome.id}$" ];
-                      }
-                    ];
-                  }
-                ];
-              }
-            ];
+            complex_modifications.rules = chords.karabiner.rules;
             virtual_hid_keyboard.keyboard_type_v2 = "ansi";
           }
         ];
@@ -55,13 +33,17 @@
       # --- [STAGE_KARABINER_CONFIG] -----------------------------------------------------
 
       savedMerge = ''
-        $saved[0] as $saved
+        if ($saved | length) != 1 or ($saved[0] | type) != "object"
+        then error("expected one Karabiner configuration object")
+        end
+        | $saved[0] as $saved
         | $saved * .
         | .profiles |= (
             map(.name) as $names
             | map(.name as $name | (first($saved.profiles[]? | select(.name == $name)) // {}) * del(.selected))
             + [$saved.profiles[]? | select(IN(.name; $names[]) | not)]
           )
+        | if any(.profiles[]; .selected == true) then . else .profiles[0].selected = true end
       '';
       stage = pkgs.writeShellApplication {
         name = "stage-karabiner-config";
@@ -71,7 +53,12 @@
           mkdir -p "''${target%/*}"
           tmp=''${ mktemp "$target.XXXXXX"; }
           trap 'rm -f "$tmp"' EXIT
-          jq --slurpfile saved "$target" ${lib.escapeShellArg savedMerge} ${karabinerJson} >"$tmp" 2>/dev/null || cp ${karabinerJson} "$tmp"
+          if [[ ! -e "$target" && ! -L "$target" ]] || [[ -f "$target" && -r "$target" && ! -s "$target" ]]; then
+            cp ${karabinerJson} "$tmp"
+          elif [[ ! -f "$target" || ! -r "$target" ]] || ! jq -e --slurpfile saved "$target" ${lib.escapeShellArg savedMerge} ${karabinerJson} >"$tmp"; then
+            printf 'warning: could not merge %s; keeping the saved configuration unchanged\n' "$target" >&2
+            exit 0
+          fi
           cmp -s "$tmp" "$target" || mv "$tmp" "$target"
           chmod 600 "$target"
         '';

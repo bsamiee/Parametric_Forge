@@ -60,7 +60,6 @@ let
         {
           inherit zellij;
           chip = "R${glyphOf "left_${side}"}";
-          display = l.display or zellij;
           rule = karabinerRule {
             description = "Right ${toSentenceCase side} → ${toSentenceCase n} (${glyphsOf l.to}) leader";
             inherit (l) from to;
@@ -78,7 +77,6 @@ let
               "left_option"
             ];
           };
-          display = "Hyper";
         };
         super = {
           from = "right_option";
@@ -295,6 +293,14 @@ let
             label = "wezterm workspace new";
             action.EmitEvent = "workspace-new";
           };
+          f = {
+            label = "wezterm fullscreen";
+            action = "ToggleFullScreen";
+          };
+          w = {
+            label = "wezterm close outer tab";
+            action.CloseCurrentTab.confirm = false;
+          };
         };
   weztermGlyph = modVocab |> map (m: lib.nameValuePair m.wez m.glyph) |> lib.listToAttrs;
   weztermChord =
@@ -317,17 +323,15 @@ let
     |> map (r: lib.nameValuePair r.sheet.label "${prefix} ${r.sheet.keys or (builtins.head r.keys)}")
     |> lib.listToAttrs;
   sheet = lib.mergeAttrsList [
-    { "unlock (locked)" = "${layers.hyper.display} ${unlockKey}"; }
-    (lib.genAttrs' entryModes (
-      m: lib.nameValuePair "${m} mode" "${layers.hyper.display} ${modes.${m}}"
-    ))
-    (sheetOf layers.hyper.display hyperRows)
-    (sheetOf layers.super.display superRows)
-    (sheetOf "Super" normalRows)
+    { "unlock (locked)" = "${layers.hyper.chip} ${unlockKey}"; }
+    (lib.genAttrs' entryModes (m: lib.nameValuePair "${m} mode" "${layers.hyper.chip} ${modes.${m}}"))
+    (sheetOf layers.hyper.chip hyperRows)
+    (sheetOf layers.super.chip superRows)
+    (sheetOf (glyphOf "left_command") normalRows)
     {
-      editor = "code <path> / code -g <file>:<line>";
+      editor = "code-insiders <path> / code-insiders -g <file>:<line>";
       deploy = "redeploy build / switch";
-      http = "GET/POST/PUT -> xh";
+      http = "xh GET <url> / xh POST <url> / xh PUT <url>";
     }
     (
       weztermRows
@@ -390,84 +394,112 @@ let
 in
 {
 
-  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+  flake.modules.homeManager.base = { config, pkgs, ... }: {
 
-  flake.modules.homeManager.base._module.args.chords = {
-    inherit
-      layers
-      modVocab
-      modes
-      unlockKey
-      ;
-    wezterm.rows = weztermRows;
-    karabiner.rules = [
-      (
-        let
-          to = {
-            key_code = "left_command";
-            modifiers = [ "left_option" ];
-          };
-        in
-        karabinerRule {
-          description = "Caps Lock → ${glyphsOf to} (hold) / Caps Lock (tap)";
-          from = "caps_lock";
-          inherit to;
-          alone = {
-            hold_down_milliseconds = 100;
-            key_code = "caps_lock";
-          };
-        }
-      )
-    ]
-    ++ lib.mapAttrsToList (_: l: l.rule) layers;
-    zellij = {
+    # --- [MODULE_ARGUMENTS] -------------------------------------------------------------
+
+    _module.args.chords = {
       inherit
-        aliases
-        bind
-        hints
-        normal
-        next
-        sheetKey
+        layers
+        modVocab
+        modes
+        unlockKey
         ;
-      layerBinds = bindsOf layers.hyper.zellij hyperRows ++ bindsOf layers.super.zellij superRows;
-      normalBinds = bindsOf "Super" normalRows;
-      entryBinds = map (m: {
-        shared_except = {
-          _args = [
-            m
-            "locked"
-          ];
-          _children = [
-            (bind [ "${layers.hyper.zellij} ${modes.${m}}" ] [ { SwitchToMode = toSentenceCase m; } ])
-          ];
-        };
-      }) entryModes;
-      ribbon = {
-        hyperGroup =
-          map
-            (m: {
-              k = modes.${m};
-              l = m;
-            })
-            [
-              "pane"
-              "tab"
-              "resize"
-              "move"
-              "scroll"
-              "session"
+      wezterm.rows = weztermRows;
+      karabiner.rules = [
+        (
+          let
+            to = {
+              key_code = "left_command";
+              modifiers = [ "left_option" ];
+            };
+          in
+          karabinerRule {
+            description = "Caps Lock → ${glyphsOf to} (hold) / Caps Lock (tap)";
+            from = "caps_lock";
+            inherit to;
+            alone = {
+              hold_down_milliseconds = 100;
+              key_code = "caps_lock";
+            };
+          }
+        )
+      ]
+      ++ lib.mapAttrsToList (_: l: l.rule) layers
+      ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin {
+        description = "Chrome: Cmd+T opens the Raycast Chrome new-tab command";
+        manipulators = [
+          {
+            type = "basic";
+            from = {
+              key_code = "t";
+              modifiers = {
+                mandatory = [ "command" ];
+                optional = [ "caps_lock" ];
+              };
+            };
+            to = [
+              { shell_command = "/usr/bin/open 'raycast://extensions/Codely/google-chrome/new-tab'"; }
+            ];
+            conditions = [
+              {
+                type = "frontmost_application_if";
+                bundle_identifiers = [ "^${lib.escapeRegex config.local.applications.chrome.id}$" ];
+              }
+            ];
+          }
+        ];
+      };
+      zellij = {
+        inherit
+          aliases
+          bind
+          hints
+          normal
+          next
+          sheetKey
+          ;
+        layerBinds = bindsOf layers.hyper.zellij hyperRows ++ bindsOf layers.super.zellij superRows;
+        normalBinds = bindsOf "Super" normalRows;
+        entryBinds = map (m: {
+          shared_except = {
+            _args = [
+              m
+              "locked"
             ]
-          ++ [
-            {
-              k = modes.locked;
-              l = "lock";
-            }
-            {
-              k = sheetKey;
-              l = "sheet";
-            }
-          ];
-        superGroup = hints superRows;
+            ++ lib.optional (m == "scroll") "search";
+            _children = [
+              (bind [ "${layers.hyper.zellij} ${modes.${m}}" ] [ { SwitchToMode = toSentenceCase m; } ])
+            ];
+          };
+        }) entryModes;
+        ribbon = {
+          hyperGroup =
+            map
+              (m: {
+                k = modes.${m};
+                l = m;
+              })
+              [
+                "pane"
+                "tab"
+                "resize"
+                "move"
+                "scroll"
+                "session"
+              ]
+            ++ [
+              {
+                k = modes.locked;
+                l = "lock";
+              }
+              {
+                k = sheetKey;
+                l = "sheet";
+              }
+            ];
+          superGroup = hints superRows;
+        };
       };
     };
   };

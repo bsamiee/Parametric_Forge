@@ -172,6 +172,7 @@
         text_min_contrast_ratio = 4.5;
         bidi_enabled = true;
         audible_bell = "Disabled";
+        quote_dropped_files = "Posix";
 
         disable_default_key_bindings = true;
         keys = map (r: { inherit (r) key mods action; }) chords.wezterm.rows;
@@ -212,7 +213,7 @@
         quick_select_patterns = map (r: r.regex) quickSelectRows;
         quick_select_remove_styling = true;
         mux_enable_ssh_agent = false;
-        command_palette_rows = 10;
+        command_palette_line_height = leading;
 
         color_scheme = theme.name;
         color_schemes.${theme.name} =
@@ -271,7 +272,7 @@
           zsh = host.shell;
           zellij = lib.getExe config.programs.zellij.package;
           zellij_attach = lib.getExe config.local.zellij.attachPackage;
-          inherit (config.local.applications.vscode.bins) code;
+          code = config.local.applications.vscode.bins.code-insiders;
         };
         commands = commandRows;
         quick_select = quickSelectRows;
