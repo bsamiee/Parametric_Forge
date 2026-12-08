@@ -1,6 +1,6 @@
 {
   flake.modules.homeManager.base =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     {
 
       # --- [PACKAGES] -------------------------------------------------------------------
@@ -13,8 +13,6 @@
         let
           col = kind: extra: { inherit kind; } // extra;
           separator = col "Separator" { style = "White|BrightBlack"; };
-        in
-        (pkgs.formats.toml { }).generate "procs-config" {
           columns = [
             (col "Pid" {
               style = "BrightYellow|Yellow";
@@ -63,6 +61,9 @@
               nonnumeric_search = true;
             })
           ];
+        in
+        (pkgs.formats.toml { }).generate "procs-config" {
+          inherit columns;
           style = {
             unit = "Blue|Black";
             tree = "Cyan|Black";
@@ -88,7 +89,10 @@
           };
           display.show_footer = true;
           sort = {
-            column = 5;
+            # procs counts sort.column over built columns, which skip empty Slots, so Slots stay after UsageCpu
+            column = lib.lists.findFirstIndex (
+              c: c.kind == "UsageCpu"
+            ) (throw "procs: UsageCpu column missing") columns;
             order = "Descending";
           };
           pager.detect_width = true;
