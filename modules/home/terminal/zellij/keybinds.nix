@@ -251,14 +251,6 @@
             (hintAs "← →" "history" (back [ "Left" ] { GoToPreviousSession = { }; }))
             (back [ "Right" ] { GoToNextSession = { }; })
             (launch "s" "session-manager" "manager")
-            (hint "rename" (
-              row
-                [ "r" ]
-                [
-                  { SwitchToMode = "RenameSession"; }
-                  { SessionNameInput = 0; }
-                ]
-            ))
             (hint "detach" (row [ "d" ] [ { Detach = { }; } ]))
             (launch "l" "zellij:layout-manager" "layouts")
             (launch "c" "configuration" "config")
