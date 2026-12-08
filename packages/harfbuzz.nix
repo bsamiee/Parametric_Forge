@@ -1,5 +1,6 @@
 {
   fetchurl,
+  lib,
   mkPackageOverride,
   pkgs,
 }:
@@ -22,7 +23,7 @@ mkPackageOverride
         hash = "sha256-4uxJCQdEODzb59+AjBztqvugape+jcQhH+VGulhfEss=";
       };
       mesonFlags = map (builtins.replaceStrings [ "-Dgraphite=" ] [ "-Dgraphite2=" ]) old.mesonFlags ++ [
-        "-Dexperimental_api=true"
+        (lib.mesonBool "experimental_api" true)
       ];
       meta = old.meta // {
         pkgConfigModules = old.meta.pkgConfigModules ++ [ "harfbuzz-gpu" ];

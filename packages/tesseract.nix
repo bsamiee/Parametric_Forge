@@ -5,7 +5,7 @@
 }:
 let
 
-  # --- [TESSERACT_BASE] ------------------------------------------------------------------
+  # --- [TESSERACT_BASE] -----------------------------------------------------------------
 
   tesseractBase = mkPackageOverride pkgs.tesseract.passthru.tesseractBase (
     finalAttrs: _: {
