@@ -198,19 +198,16 @@ in
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.maintenance.tasks = {
-        npm.text = ''
+        npm = ''
           prune 14 ${lib.escapeShellArg osConfig.local.env.sharedEnv.npm_config_cache}
         '';
-        pnpm.text = ''
+        pnpm = ''
           prune 14 ${lib.escapeShellArg "${config.xdg.cacheHome}/pnpm"}
           [[ ! -d ${lib.escapeShellArg storeDir} ]] || ${lib.getExe pnpm} store prune --reporter=silent || status=$?
         '';
-        swc-native = {
-          weekly = true;
-          text = ''
-            prune 14 ${lib.escapeShellArg config.xdg.cacheHome}/swc-native-*
-          '';
-        };
+        swc-native = ''
+          prune 14 ${lib.escapeShellArg config.xdg.cacheHome}/swc-native-*
+        '';
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------

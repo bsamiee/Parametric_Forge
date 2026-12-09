@@ -81,7 +81,8 @@ Nix settings from `modules/{base,darwin,nixos}/nix.nix` and host files:
 |  [12]   | `use-xdg-base-directories`                                   | `true`                                              |
 |  [13]   | `trace-import-from-derivation` / `warn-large-path-threshold` | `true` / `"64M"`                                    |
 |  [14]   | `lint-url-literals` / `lint-short-path-literals`             | `"warn"` locally, `fatal` in CI                     |
-|  [15]   | `auto-allocate-uids` / `use-cgroups` / `auto-optimise-store` | `true` on NixOS, with daemon `Delegate=true`        |
+|  [15]   | `auto-allocate-uids` / `use-cgroups`                         | `true` on NixOS, with daemon `Delegate=true`        |
+|  [16]   | `auto-optimise-store`                                        | `true`                                              |
 
 Boot mount and binary caches:
 - Boot daemon `org.nixos.darwin-store` runs `/usr/local/libexec/nix-store-mount` (`system.build.nixStoreMount`) until it exits 0
@@ -108,19 +109,11 @@ Boot mount and binary caches:
 - `update` writes pin moves and filtered `dix` derivation deltas through `.github/pins.jq` and uploads the patch as artifact `pins`
 - `publish` (`ubuntu-slim`, environment `pins`) applies the patch and pushes `update/pins` as the `bsamiee-pins` App, skipped on dry runs
 
-Scheduled maintenance:
-- Darwin root daemon `dev.bsamiee.nix-maintenance` runs daily at 03:15: `angrr run`, then `nh clean all` with `programs.nh.clean.extraArgs`
-- `nix-maintenance` adds `--optimise` on Sundays, then runs `nix-cache-prune` over `/var/root/.cache/nix`
-- `nix-cache-prune` deletes eval-cache and fetcher-lock entries older than 14 days and runs `incremental-repack` over each `tarball-cache-v*`
-- `/etc/angrr/config.toml` holds `local.nix.angrrPolicy`, validated at build time: `result` roots expire after `3d`
-- NixOS runs `services.angrr` with the same policy before `programs.nh.clean` at 03:15
-- NixOS runs `workstation-maintenance` daily at 04:30, and macOS runs it through `redeploy clean`:
-    - Runs `nix-cache-prune` over the user Nix cache, `uv cache prune`, and `pnpm store prune`
-    - Deletes 14-day-old `npm` and `pnpm` caches, `atuin` logs, and Zellij session caches
-    - Deletes Darwin `blender-debug` records of exited Blender processes and runs `secrets-refresh`
-- The first run each week or `--weekly` adds `mise cache clear`, nightly `cargo` GC, NuGet HTTP cache clear, and `gh` and `swc-native` cache pruning
-- Darwin weekly runs add idle `cycles` and `DerivedData` pruning, `brew cleanup`, `brew autoremove`, and log pruning
-- Tasks from `dev` modules (`npm`, `pnpm`, `swc-native`, `uv`, NuGet) run on hosts with the `dev` class alone
+Store and cache lifecycle:
+- Nix deduplicates incoming store files and collects unreachable paths under build-time disk pressure
+- Nix owns its evaluator and fetcher caches, and `narinfo-cache-*-ttl` controls freshness of binary-cache lookups
+- `redeploy clean` runs tool-owned cache tasks, expires three-day-old `result` roots with `angrr`, and prunes generations and collects the store through `nh`
+- NixOS journald applies its size and age limits from `modules/nixos/system.nix`
 
 ## [03]-[PACKAGES_AND_OVERLAYS]
 
@@ -152,8 +145,8 @@ Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `mod
 |  [02]   | `redeploy switch [nh args]`         | Builds and activates host configuration without Homebrew upgrades                      |
 |  [03]   | `redeploy switch --upgrade`         | Activates host configuration, then runs `redeploy upgrade` (Darwin, skipped with `-n`) |
 |  [04]   | `redeploy upgrade`                  | Runs `brew update`, `bundle`, and `cleanup`, restarting apps whose `CDHash` changed    |
-|  [05]   | `redeploy clean [--dry]`            | Darwin: `nix-maintenance --optimise`, weekly `workstation-maintenance`, `brew cleanup` |
-|  [06]   | `redeploy clean [--dry]`            | NixOS: `angrr`, `nh clean all`, weekly `workstation-maintenance`, `journalctl` vacuum  |
+|  [05]   | `redeploy clean`                    | Cleans tool caches, expires build roots, prunes generations, and collects the store     |
+|  [06]   | `redeploy clean --dry`              | Previews build root expiry and generation pruning                                     |
 |  [07]   | `redeploy rollback [gen]`           | Rolls back, or switches to generation `gen`                                            |
 |  [08]   | `redeploy generations`              | Lists system generations                                                               |
 |  [09]   | `redeploy diff [args]`              | Runs `dix last`, or `dix diff` given store paths                                       |

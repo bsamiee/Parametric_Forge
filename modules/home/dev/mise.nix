@@ -89,12 +89,9 @@
 
         # --- [DEFINITIONS]
 
-        config.local.maintenance.tasks.mise = {
-          weekly = true;
-          text = ''
-            ${miseBin} cache clear || status=$?
-          '';
-        };
+        config.local.maintenance.tasks.mise = ''
+          ${miseBin} cache clear || status=$?
+        '';
 
         # --- [MISE]
 

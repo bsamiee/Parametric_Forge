@@ -78,17 +78,14 @@ in
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      config.local.maintenance.tasks.cargo-gc = lib.mkIf (nightly != null) {
-        weekly = true;
-        text = ''
-          ${
-            lib.getExe' (mkRustToolchain pkgs {
-              channel = nightly;
-              profile = "minimal";
-            }) "cargo"
-          } -Zgc clean gc --max-src-age="7 days" || status=$?
-        '';
-      };
+      config.local.maintenance.tasks.cargo-gc = lib.mkIf (nightly != null) ''
+        ${
+          lib.getExe' (mkRustToolchain pkgs {
+            channel = nightly;
+            profile = "minimal";
+          }) "cargo"
+        } -Zgc clean gc --max-src-age="7 days" || status=$?
+      '';
 
       # --- [PACKAGES] -------------------------------------------------------------------
 

@@ -123,7 +123,7 @@ in
 
       config.local.zellij = { inherit tone; };
       # Each server names its session dir by a startup UUID and holds it open while it runs
-      config.local.maintenance.tasks.zellij-sessions.text = ''
+      config.local.maintenance.tasks.zellij-sessions = ''
         zellij_cache=${lib.escapeShellArg cacheDir}
         declare -A zellij_live=()
         while IFS= read -r zellij_open; do

@@ -5,17 +5,14 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.maintenance.tasks.gh = {
-        weekly = true;
-        text = ''
-          prune 14 ${
-            lib.escapeShellArgs [
-              "${config.xdg.cacheHome}/gh"
-              "${config.xdg.cacheHome}/github-actions"
-            ]
-          }
-        '';
-      };
+      local.maintenance.tasks.gh = ''
+        prune 14 ${
+          lib.escapeShellArgs [
+            "${config.xdg.cacheHome}/gh"
+            "${config.xdg.cacheHome}/github-actions"
+          ]
+        }
+      '';
 
       # --- [GH] -------------------------------------------------------------------------
 

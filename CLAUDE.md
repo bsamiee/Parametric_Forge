@@ -254,8 +254,6 @@ Verified CLI and evaluation contracts for agents in this repository:
 - `nix-your-shell` runs without `nom`, and `bash` and `zsh` come in one version each on `PATH`
 - `modules/base/nix.nix` sets `lint-url-literals` and `lint-short-path-literals` to `warn`
 - CI sets both lints to `fatal` with `abort-on-warn` and `allow-import-from-derivation = false`
-- Darwin `nix-maintenance` runs `angrr` with `/etc/angrr/config.toml`, validated at build time from `local.nix.angrrPolicy`
-- `angrrPolicy` expires `result` roots after `3d`, before `nh clean all` with `programs.nh.clean.extraArgs`
-- `programs.nh.clean.extraArgs` (`--no-gcroots`) keeps the current generation alone, with no rollback points
-- NixOS runs `services.angrr` before `programs.nh.clean`
+- `redeploy clean` uses a build-validated `angrr` policy to expire `result` and `result-*` roots after `3d`
+- `nh clean all --no-gcroots` prunes generations and collects the store while `angrr` owns build-root expiry
 - `redeploy rollback [gen]` calls `darwin-rebuild --rollback` or `--switch-generation`, and `nh os rollback` on NixOS

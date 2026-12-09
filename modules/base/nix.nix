@@ -20,83 +20,18 @@ in
         netrc = "${opState}/nix-netrc";
         tokens = "${opState}/nix-tokens.conf";
       };
-
-      # --- [NIX_CACHE_PRUNE] ------------------------------------------------------------
-
-      # Globs over the versioned directory names, so a Nix cache-format bump ages out the old copy too
-      cachePrune = pkgs.writeShellApplication {
-        name = "nix-cache-prune";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.findutils
-          pkgs.git
-        ];
-        text = ''
-          (($#)) || {
-            printf 'usage: nix-cache-prune CACHE_ROOT...\n' >&2
-            exit 2
-          }
-          shopt -s nullglob
-          status=0
-          for root; do
-            # An eval cache leaves with its WAL and only once both are stale, since a fresh WAL marks a live writer
-            evalCaches=("$root"/eval-cache-v*)
-            ((''${#evalCaches[@]})) && while IFS= read -r -d "" db; do
-              [[ -e $db-wal && -z ''${ find "$db-wal" -mtime +14 -print -quit; } ]] && continue
-              # The WAL leaves before its database, so an evaluator opening a recreated database never replays it
-              rm -f -- "$db-wal" "$db-shm" "$db" || status=$?
-            done < <(find "''${evalCaches[@]}" -maxdepth 1 -type f -name '*.sqlite' -mtime +14 -print0)
-            for repo in "$root"/tarball-cache-v*; do
-              packs=("$repo"/objects/pack/*.pack)
-              ((''${#packs[@]})) || continue
-              git -C "$repo" maintenance run --task=incremental-repack --quiet || status=$?
-            done
-          done
-          exit "$status"
-        '';
-      };
     in
     {
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
-      options.local.nix = {
-        cachePrunePackage = lib.mkOption {
-          type = lib.types.package;
-          readOnly = true;
-          default = cachePrune;
+      # secrets-refresh writes where nix.conf reads, since !include skips a missing file without error
+      options.local.nix.secretFiles = lib.mkOption {
+        readOnly = true;
+        type = lib.types.submodule {
+          options = lib.genAttrs [ "dir" "netrc" "tokens" ] (_: lib.mkOption { type = lib.types.str; });
         };
-        maintenanceTime = lib.mkOption {
-          readOnly = true;
-          type = lib.types.submodule {
-            options = {
-              hour = lib.mkOption { type = lib.types.ints.between 0 23; };
-              minute = lib.mkOption { type = lib.types.ints.between 0 59; };
-            };
-          };
-          default = {
-            hour = 3;
-            minute = 15;
-          };
-        };
-        angrrPolicy = lib.mkOption {
-          readOnly = true;
-          inherit (pkgs.formats.toml { }) type;
-          default.temporary-root-policies = {
-            result = {
-              path-regex = "/result[^/]*$";
-              period = "3d";
-            };
-          };
-        };
-        # secrets-refresh writes where nix.conf reads, since !include skips a missing file without error
-        secretFiles = lib.mkOption {
-          readOnly = true;
-          type = lib.types.submodule {
-            options = lib.genAttrs [ "dir" "netrc" "tokens" ] (_: lib.mkOption { type = lib.types.str; });
-          };
-          default = secretFiles;
-        };
+        default = secretFiles;
       };
 
       # --- [NIX] ------------------------------------------------------------------------
@@ -145,6 +80,7 @@ in
           cores = lib.mkDefault 4;
           min-free = lib.mkDefault "10G";
           max-free = lib.mkDefault "30G";
+          auto-optimise-store = true;
           http3 = true;
           http-connections = 50;
           max-substitution-jobs = 32;
@@ -181,8 +117,6 @@ in
       config.programs.nh = {
         enable = true;
         flake = config.local.host.flakeRoot;
-        # nh defaults keep the current generation alone, and angrr expires GC roots by its own policy
-        clean.extraArgs = "--no-gcroots";
       };
       config.local.env.systemEnv = {
         NH_ELEVATION_STRATEGY = "passwordless";

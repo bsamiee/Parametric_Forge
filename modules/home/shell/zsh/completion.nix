@@ -29,7 +29,7 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.maintenance.tasks.zsh-completion-cache.text = ''
+      local.maintenance.tasks.zsh-completion-cache = ''
         if [[ -f ${lib.escapeShellArg "${cacheDir}/compdump-fingerprint"} ]] && read -r compdump_fingerprint < ${lib.escapeShellArg "${cacheDir}/compdump-fingerprint"}; then
           find ${lib.escapeShellArg cacheDir} -maxdepth 1 -type f -name 'zcompdump-*' \
             ! -name "zcompdump-*-$compdump_fingerprint" \

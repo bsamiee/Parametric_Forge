@@ -17,12 +17,9 @@ in
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.maintenance.tasks.nuget = {
-        weekly = true;
-        text = ''
-          ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null || status=$?
-        '';
-      };
+      local.maintenance.tasks.nuget = ''
+        ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null || status=$?
+      '';
 
       # --- [PACKAGES] -------------------------------------------------------------------
 

@@ -33,7 +33,7 @@ in
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.maintenance.tasks.atuin-logs.text = ''
+      local.maintenance.tasks.atuin-logs = ''
         prune 14 ${lib.escapeShellArg "${config.xdg.stateHome}/atuin/logs"}
       '';
 

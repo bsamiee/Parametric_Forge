@@ -157,7 +157,7 @@ in
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.maintenance.tasks.uv.text =
+      local.maintenance.tasks.uv =
         lib.optionalString (pythonPins != [ ]) ''
           ${lib.getExe config.programs.uv.package} python upgrade ${lib.escapeShellArgs pythonPins} || status=$?
         ''

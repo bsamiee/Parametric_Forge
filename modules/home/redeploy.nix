@@ -27,9 +27,7 @@
 
       # --- [COMMANDS] -------------------------------------------------------------------
 
-      maintenance = lib.getExe config.local.maintenance.package;
       darwinRebuild = lib.getExe osConfig.system.build.darwin-rebuild;
-      nixMaintenance = lib.getExe osConfig.local.nix.maintenancePackage;
       nhRun = name: ''exec nh ${if isDarwin then "darwin" else "os"} ${name} "$@"'';
       nhLocked = name: ''
         acquire_lock
@@ -90,53 +88,66 @@
               nhLocked "switch";
         };
         clean = {
-          description =
-            if isDarwin then
-              "Run nix-maintenance, workstation-maintenance, and Homebrew cleanup"
-            else
-              "Run angrr, nh clean, workstation-maintenance, and journal vacuum";
+          description = "Remove expired build roots, old generations, and unused store paths and caches";
           args = "[--dry]";
           flags."-n, --dry" = "Preview Nix root and generation cleanup only";
-          body = ''
-            case $#:''${1-} in
-              0:) dry=0 ;;
-              1:-n | 1:--dry) dry=1 ;;
-              *) bad_usage ;;
-            esac
-            ((dry)) || acquire_lock
-            status=0
-            clean_step() {
-              "$@" || {
-                status=$?
-                printf 'redeploy clean: %s exited with %d; continuing\n' "$*" "$status" >&2
+          body =
+            let
+              rootPolicy = (pkgs.formats.toml { }).generate "angrr-policy.toml" {
+                temporary-root-policies.result = {
+                  path-regex = "/result(-[^/]+)?$";
+                  period = "3d";
+                };
+              };
+              configFile = pkgs.runCommandLocal "angrr-config.toml" { } ''
+                ${lib.getExe pkgs.angrr} validate --no-global-config --config ${rootPolicy} > "$out"
+              '';
+            in
+            ''
+              case $#:''${1-} in
+                0:) dry=0 ;;
+                1:-n | 1:--dry) dry=1 ;;
+                *) bad_usage ;;
+              esac
+              ((dry)) || acquire_lock
+              status=0
+              clean_failed() {
+                status=$1
+                printf 'redeploy clean: %s exited with %d; continuing\n' "$2" "$status" >&2
               }
-            }
-            ${
-              if isDarwin then
-                ''
-                  if ((dry)); then
-                    clean_step sudo ${nixMaintenance} --dry
-                  else
-                    clean_step sudo ${nixMaintenance} --optimise
-                    clean_step ${maintenance} --weekly
-                    clean_step brew cleanup -s --prune=all
-                  fi
-                ''
+              clean_step() {
+                "$@" || clean_failed "$?" "$*"
+              }
+              clean_tools() {
+                local status=0
+                shopt -s nullglob
+                prune() {
+                  local days=$1 dir
+                  shift
+                  for dir; do
+                    [[ -d $dir ]] || continue
+                    find "$dir" -mindepth 1 \( -type f -mtime "+$days" -o -type d -empty \) -delete || status=$?
+                  done
+                }
+                ${lib.concatStringsSep "\n" (lib.attrValues config.local.maintenance.tasks)}
+                return "$status"
+              }
+              root_args=(run --no-global-config --config ${configFile} --no-prompt)
+              store_args=(clean all --no-gcroots)
+              if ((dry)); then
+                root_args+=(--dry-run)
+                store_args+=(--dry)
               else
-                ''
-                  if ((dry)); then
-                    clean_step sudo ${lib.getExe osConfig.services.angrr.package} run --no-prompt --dry-run
-                    clean_step sudo ${lib.getExe osConfig.programs.nh.package} clean all ${osConfig.programs.nh.clean.extraArgs} --dry
-                  else
-                    clean_step sudo systemctl start angrr.service
-                    clean_step sudo ${lib.getExe osConfig.programs.nh.package} clean all ${osConfig.programs.nh.clean.extraArgs}
-                    clean_step ${maintenance} --weekly
-                    clean_step sudo journalctl --vacuum-time=14d
-                  fi
-                ''
-            }
-            exit "$status"
-          '';
+                clean_tools || clean_failed "$?" 'tool cleanup'
+                ${lib.optionalString isDarwin ''
+                  clean_step brew autoremove --quiet
+                  clean_step brew cleanup -s --prune=all
+                ''}
+              fi
+              clean_step sudo ${lib.getExe pkgs.angrr} "''${root_args[@]}"
+              clean_step sudo ${lib.getExe osConfig.programs.nh.package} "''${store_args[@]}"
+              exit "$status"
+            '';
         };
         rollback = {
           description = "Roll back to previous or specified generation";
@@ -366,6 +377,7 @@
         runtimeInputs = [
           osConfig.programs.nh.package
           pkgs.coreutils
+          pkgs.findutils
           pkgs.dix
           config.local.duckdb.package
         ]

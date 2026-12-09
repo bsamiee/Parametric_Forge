@@ -338,7 +338,7 @@ in
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      config.local.maintenance.tasks.secrets-refresh.text = ''
+      config.local.maintenance.tasks.secrets-refresh = ''
         ${lib.getExe secretsRefresh} || status=$?
       '';
 

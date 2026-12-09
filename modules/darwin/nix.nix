@@ -1,4 +1,3 @@
-{ launchdJob, ... }:
 {
   flake.modules.darwin.base =
     {
@@ -38,70 +37,8 @@
         /usr/bin/chflags hidden /nix
         [ -d /nix/store ]
       '';
-
-      # --- [NIX_MAINTENANCE] ------------------------------------------------------------
-
-      angrrConfig = pkgs.runCommandLocal "angrr-config.toml" { } ''
-        ${lib.getExe pkgs.angrr} validate --no-global-config --config ${
-          (pkgs.formats.toml { }).generate "angrr-raw.toml" config.local.nix.angrrPolicy
-        } > "$out"
-      '';
-      nixMaintenance = pkgs.writeShellApplication {
-        name = "nix-maintenance";
-        runtimeInputs = [
-          config.programs.nh.package
-          config.nix.package
-          pkgs.angrr
-        ];
-        text = ''
-          dry=0
-          optimise=0
-          for arg in "$@"; do
-            case $arg in
-              --dry) dry=1 ;;
-              --optimise) optimise=1 ;;
-              *)
-                printf 'usage: nix-maintenance [--optimise] [--dry]\n' >&2
-                exit 2
-                ;;
-            esac
-          done
-
-          status=0
-          TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T [nix-maintenance] start\n' -1
-          printf -v dow '%(%u)T' -1
-
-          angrr_args=(run --no-prompt)
-          (( dry )) && angrr_args+=(--dry-run)
-          angrr "''${angrr_args[@]}" || {
-            status=$?
-            printf 'nix-maintenance: angrr exited with %d; continuing\n' "$status" >&2
-          }
-
-          nh_args=(${config.programs.nh.clean.extraArgs})
-          (( dow == 7 || optimise )) && nh_args+=(--optimise)
-          (( dry )) && nh_args+=(--dry)
-          nh clean all "''${nh_args[@]}" || status=$?
-
-          (( dry )) || ${lib.getExe config.local.nix.cachePrunePackage} /var/root/.cache/nix || status=$?
-
-          # Build folders a killed daemon orphans age out at the 7d of Nix's tmpfiles rule, which only systemd applies
-          (( dry )) || find /nix/var/nix/builds -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf -- {} + || status=$?
-
-          TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T [nix-maintenance] done (status=%d)\n' -1 "$status"
-          exit "$status"
-        '';
-      };
     in
     {
-
-      # --- [OPTIONS] --------------------------------------------------------------------
-
-      options.local.nix.maintenancePackage = lib.mkOption {
-        type = lib.types.package;
-        readOnly = true;
-        default = nixMaintenance;
-      };
 
       # --- [DAEMON] ---------------------------------------------------------------------
 
@@ -110,26 +47,6 @@
         settings = {
           trusted-users = [ "@admin" ];
           sandbox = "relaxed";
-        };
-      };
-
-      # --- [GARBAGE_COLLECTION] ---------------------------------------------------------
-
-      config.environment.etc."angrr/config.toml".source = angrrConfig;
-      config.environment.systemPackages = [ nixMaintenance ];
-      config.launchd.daemons.nix-maintenance.serviceConfig = launchdJob {
-        name = "nix-maintenance";
-        argv = [ (lib.getExe nixMaintenance) ];
-        logDir = "/var/log";
-        lowPriority = true;
-        extra = {
-          WorkingDirectory = "/var/root";
-          StartCalendarInterval = [
-            {
-              Hour = config.local.nix.maintenanceTime.hour;
-              Minute = config.local.nix.maintenanceTime.minute;
-            }
-          ];
         };
       };
 
