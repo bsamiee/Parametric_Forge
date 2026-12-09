@@ -22,7 +22,7 @@ in
 
       # --- [APPEARANCE] -----------------------------------------------------------------
 
-      colorTheme = "Evondev Dracula Darker Contrast";
+      colorTheme = "Evondev Dracula Darker Contrast New Color";
       fontFamily = lib.concatStringsSep ", " (
         map (family: "'${family}'") typography.chains.mono ++ [ "monospace" ]
       );
@@ -61,6 +61,7 @@ in
           "charliermarsh.ruff"
           "ctcuff.font-preview"
           "editorconfig.editorconfig"
+          "eugenebokhan.metal-analyzer"
           "evondev.dracula-high-contrast"
           "hverlin.mise-vscode"
           "jnoortheen.nix-ide"
