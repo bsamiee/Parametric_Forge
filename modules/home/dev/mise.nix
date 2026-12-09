@@ -91,16 +91,9 @@
 
         config.local.maintenance.tasks.mise = {
           weekly = true;
-          text =
-            let
-              installs = lib.escapeShellArg "${config.xdg.dataHome}/mise/installs";
-            in
-            ''
-              ${miseBin} cache clear || status=$?
-              ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
-                [[ ! -d ${installs} ]] || ${lib.getExe pkgs.jdupes} -r -q --dedupe ${installs} || status=$?
-              ''}
-            '';
+          text = ''
+            ${miseBin} cache clear || status=$?
+          '';
         };
 
         # --- [MISE]

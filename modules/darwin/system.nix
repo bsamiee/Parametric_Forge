@@ -8,6 +8,8 @@
       # --- [STAMPS] ---------------------------------------------------------------------
 
       appsDir = "/Applications/Nix Apps";
+      appEntries =
+        pattern: "(shopt -s nullglob; set -- ${lib.escapeShellArg appsDir}/${pattern}; (( $# )))";
       usersStamp = {
         key = {
           inherit (config.users) knownUsers;
@@ -142,7 +144,7 @@
         usersStamp
         // {
           name = "checks-users";
-          bypass = "{ [[ \${checkActivation:-0} -eq 1 ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*.app"} >/dev/null; }";
+          bypass = "{ [[ \${checkActivation:-0} -eq 1 ]] || ${appEntries "*.app"}; }";
           order = {
             open = 1400;
             close = 1600;
@@ -155,7 +157,7 @@
           name = "applications";
           key = "${config.system.build.applications}";
           paths = [ (lib.escapeShellArg appsDir) ];
-          bypass = "{ [[ ! -d ${lib.escapeShellArg appsDir} || -L ${lib.escapeShellArg appsDir} ]] || compgen -G ${lib.escapeShellArg "${appsDir}/*"} >/dev/null; }";
+          bypass = "{ [[ ! -d ${lib.escapeShellArg appsDir} || -L ${lib.escapeShellArg appsDir} ]] || ${appEntries "*"}; }";
         };
         power.text = mkStampGate {
           name = "power";

@@ -119,7 +119,7 @@ Scheduled maintenance:
     - Deletes 14-day-old `npm` and `pnpm` caches, `atuin` logs, and Zellij session caches
     - Deletes Darwin `blender-debug` records of exited Blender processes and runs `secrets-refresh`
 - Sundays or `--weekly` add `mise cache clear`, nightly `cargo` GC, NuGet HTTP cache clear, and `gh` and `swc-native` cache pruning
-- Darwin weekly runs add `jdupes` over `mise` installs, idle `cycles` and `DerivedData` pruning, `brew cleanup`, `brew autoremove`, and log pruning
+- Darwin weekly runs add idle `cycles` and `DerivedData` pruning, `brew cleanup`, `brew autoremove`, and log pruning
 - Tasks from `dev` modules (`npm`, `pnpm`, `swc-native`, `uv`, NuGet) run on hosts with the `dev` class alone
 
 ## [03]-[PACKAGES_AND_OVERLAYS]
