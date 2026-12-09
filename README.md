@@ -159,6 +159,9 @@ Warm switches skip unchanged steps. `mkStampGate` (`modules/darwin/system.nix`) 
 Homebrew, app bundles, and Spotlight reconciliation:
 - `modules/darwin/homebrew.nix` links tap `local/casks` to `/etc/homebrew/tap` and adds every file in `modules/darwin/Casks/` as a cask
 - Mac App Store apps install through `homebrew.masApps`, and activation keeps `cleanup = "uninstall"` behind a stamp on the bundle command
+- `redeploy upgrade` ends in `xcode-latest`, where `xcodes` installs and selects the newest Xcode, prereleases included
+- `xcode-latest` runs the selected Xcode's first launch and downloads its Metal toolchain when either is missing
+- `xcodes` signs in to Apple as `XCODES_USERNAME` and `XCODES_PASSWORD`, which `secrets-refresh` reads from 1Password
 - `/etc/homebrew/brew.env` sets `HOMEBREW_*` defaults, and `redeploy upgrade` runs `brew update` before its bundle, which activation runs without
 - Greedy casks (`wezterm@nightly`, `blender@daily`, `orcaslicer@nightly`, `karabiner-elements`) upgrade through `redeploy upgrade`
 - `modules/home/macos/applications.nix` declares the `local.applications` catalog, `copyAppsRoot`, and `bundled-cli`, which wraps each row's `bins`
@@ -180,7 +183,7 @@ System environment, typed `options.local.*`, secrets caching, SSH, and backgroun
 - Doppler reads `~/.doppler`, a link to `~/.config/doppler`, and `configureDopplerScopes` scopes each `local.users.<name>.repositories` row
 - `modules/home/cli/ssh.nix` sets 1Password's `IdentityAgent` outside SSH sessions alone (`Match host * exec "test -z $SSH_TTY"`)
 - `modules/darwin/security.nix` limits sshd to tailnet users, grants passwordless `sudo`, and disables `sudo_local` and the application firewall
-- `modules/darwin/security.nix` enables `DevToolsSecurity` and selects `/Applications/Xcode.app` once installed
+- `modules/darwin/security.nix` enables `DevToolsSecurity`
 - `modules/darwin/adobe.nix` writes UXP developer mode, Illustrator third-party UXP, and After Effects `developer-mode` markers
 - `modules/darwin/security.nix` sets `GKAutoRearm = false` and writes the unified-log private-data profile
 - Background jobs use labels `dev.bsamiee.<name>` except `org.nixos.darwin-store`

@@ -87,6 +87,10 @@
         ]
         ++ lib.optionals isDarwin [
 
+          # --- [BUILD_TOOLS]
+
+          pkgs.local.xcodes
+
           # --- [BINARY_INSPECTION]
 
           pkgs.ipsw

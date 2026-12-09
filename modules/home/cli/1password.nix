@@ -71,6 +71,8 @@ in
         MICROSOFT_AGENT_CERTIFICATE = null;
         NODE_AUTH_TOKEN = null;
         CARGO_REGISTRY_TOKEN = null;
+        XCODES_USERNAME = "APPLE_ID/credential";
+        XCODES_PASSWORD = "APPLE_ID_PASSWORD/password";
       };
       internalRows = {
         NIX_CACHE_API_TOKEN = null;

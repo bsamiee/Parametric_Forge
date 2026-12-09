@@ -908,6 +908,16 @@
         },
         "version": "1.0.0"
     },
+    "xcodes": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-t+YKCV3LpCNaRjTmyZbbt7u2XjtYDHnD7X61zwLlfOM=",
+                "url": "https://github.com/XcodesOrg/xcodes/releases/download/2.2.1/xcodes.zip"
+            }
+        },
+        "hashMode": "flat",
+        "version": "2.2.1"
+    },
     "youseedee": {
         "version": "0.7.0"
     },

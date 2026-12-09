@@ -60,9 +60,6 @@ in
 
       system.activationScripts.postActivation.text = ''
         [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
-        xcode=/Applications/Xcode.app/Contents/Developer
-        [[ ! -d $xcode || ''${ /usr/bin/xcode-select --print-path 2>/dev/null; } == "$xcode" ]] || /usr/bin/xcode-select --switch "$xcode"
-        [[ ! -d $xcode ]] || /usr/bin/xcrun metal --version >/dev/null 2>&1 || /usr/bin/xcodebuild -downloadComponent MetalToolchain
       '';
     };
 }

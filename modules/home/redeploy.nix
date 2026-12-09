@@ -261,6 +261,25 @@
       };
       synopsis = name: command: name + lib.optionalString (command ? args) " ${command.args}";
 
+      # --- [XCODE_LATEST] ---------------------------------------------------------------
+
+      # xcodes --latest skips prereleases and --latest-prerelease skips releases, so Xcode Releases' own order picks the flag
+      xcodeLatest = pkgs.writeShellApplication {
+        name = "xcode-latest";
+        runtimeInputs = [
+          config.programs.jq.package
+          pkgs.aria2
+          pkgs.curl
+          pkgs.local.xcodes
+        ];
+        text = ''
+          flag=''${ curl -fsSL https://xcodereleases.com/data.json | jq -r 'max_by(._versionOrder).version.release | if has("release") then "--latest" else "--latest-prerelease" end'; }
+          xcodes install "$flag" --experimental-unxip --empty-trash --select
+          /usr/bin/xcodebuild -checkFirstLaunchStatus || sudo /usr/bin/xcodebuild -runFirstLaunch
+          /usr/bin/xcrun metal --version >/dev/null 2>&1 || /usr/bin/xcodebuild -downloadComponent MetalToolchain
+        '';
+      };
+
       # --- [UPGRADE] --------------------------------------------------------------------
 
       darwinHelpers = ''
@@ -367,6 +386,7 @@
           done
 
           brew cleanup -s --prune=${toString osConfig.local.homebrew.cleanupDays}
+          ${lib.getExe xcodeLatest}
         }
       '';
 

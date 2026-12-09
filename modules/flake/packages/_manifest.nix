@@ -565,6 +565,17 @@ let
         platforms = targets.rust;
       };
     };
+    xcodes = {
+      license = "mit";
+      description = "Xcode and simulator runtime installer and switcher over Apple Developer downloads";
+      source = {
+        kind = "github";
+        repo = "XcodesOrg/xcodes";
+        tagPrefix = "";
+        asset = "xcodes.zip";
+        platforms.aarch64-darwin = "";
+      };
+    };
   };
 
   # --- [NPM_TOOLS] ----------------------------------------------------------------------
