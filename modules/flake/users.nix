@@ -87,10 +87,7 @@ in
         project = "parametric-forge";
         config = "dev_machine";
       };
-      Rasm.doppler = {
-        project = "rasm";
-        config = "dev";
-      };
+      Rasm = { };
     };
     flakeRepository = "Parametric_Forge";
   };

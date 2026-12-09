@@ -170,13 +170,7 @@ class Resolver:
             case {"kind": "nuget", "id": package}:
                 index = await self.called(self.decoded, f"https://api.nuget.org/v3-flatcontainer/{package}/index.json")
                 version = max(index["versions"], key=precedence)
-                flat = "https://api.nuget.org/v3-flatcontainer/{0}/{1}/{0}.{1}.nupkg"
-                # A tool package naming runtime packages pins one of them per system beside itself
-                tool, runtimes = await asyncio.gather(
-                    self.pinned(version, {"": flat.format(package, version)}, old),
-                    self.pinned(version, {system: flat.format(f"{package}.{rid}", version) for system, rid in source.get("rids", {}).items()}, old),
-                )
-                return tool | ({"assets": runtimes["assets"]} if "rids" in source else {})
+                return await self.pinned(version, {"": f"https://api.nuget.org/v3-flatcontainer/{package}/{version}/{package}.{version}.nupkg"}, old)
             case {"kind": "webpage", "url": url, "regex": pattern, "assetUrl": template}:
                 hits = re.findall(pattern, await self.called(self.fetched, url, "--fail"))
                 if not hits:

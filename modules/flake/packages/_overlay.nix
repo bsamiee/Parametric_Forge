@@ -93,7 +93,6 @@ let
         # MSAL's Linux broker links WebKitGTK and a D-Bus desktop session, and MSAL signs in through the browser or device code without it
         preFixup = ''find "$out/share/powershell/Modules" -name libmsalruntime.so -delete'';
       };
-    rhino-sdk-cpp.install = ''cp -a "$src/." "$out"'';
     sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${final.stdenv.hostPlatform.extensions.sharedLibrary}'';
     utiluti = {
       nativeBuildInputs = [
@@ -207,23 +206,13 @@ let
     }
     // lib.optionalAttrs isLinux { autoPatchelfIgnoreMissingDeps = [ "*" ]; };
 
-  jar = name: { install = ''install -Dm644 "$src" "$out/share/java/${name}.jar"''; };
-
   # --- [RELEASES] -----------------------------------------------------------------------
 
   mkBinaryRelease =
     name: row:
     let
       native = row ? assets;
-      recipe =
-        recipes.${name} or (
-          if row ? bundle then
-            bundle name row
-          else if row.jar or false then
-            jar name
-          else
-            cli row
-        );
+      recipe = recipes.${name} or (if row ? bundle then bundle name row else cli row);
     in
     final.stdenvNoCC.mkDerivation (
       removeAttrs recipe [ "install" ]

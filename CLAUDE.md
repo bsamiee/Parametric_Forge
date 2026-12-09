@@ -9,7 +9,7 @@ Agent conventions, tool contracts, and verification commands for `Parametric_For
 | [INDEX] | [DIRECTORY]               | [OWNERSHIP]                                                                                                  |
 | :-----: | :------------------------ | :----------------------------------------------------------------------------------------------------------- |
 |  [01]   | `modules/flake/`          | Flake modules `users`, `network`, `services`, `ci`, `checks`, `drvs`, `bench` with `bench.py`, `formatter`   |
-|  [02]   | `modules/flake/envs/`     | `local.envs` schema, dev shells, and generated hook (`envs`), Rasm rows from its mise files (`rasm`)         |
+|  [02]   | `modules/flake/envs/`     | `local.envs` schema, dev shells, and generated hook (`envs`)                                                 |
 |  [03]   | `modules/flake/packages/` | Package set (`nixpkgs`, `packages`, `hammer`, `update-pins`, `_manifest`, `_overlay`, `pins.json`)           |
 |  [04]   | `modules/hosts/`          | Host schema (`hosts.nix`), probes (`probes.nix`), one file per host (`macbook`, `sandbox`, `derby`, `lucky`) |
 |  [05]   | `modules/base/`           | `flake.modules.generic.base` cross-OS system modules (`environment`, `nix`, `security`, `users`)             |
@@ -44,7 +44,7 @@ Structural rules:
 - Typed configuration state lives under `local.host` and `local.user` (identity), `local.env`, `local.nix`, and Darwin `local.homebrew`
 - Typed NixOS service state lives under `local.routes`, `local.storage`, and `local.runner`
 - Typed Home Manager state lives under `local.applications`, `copyAppsRoot`, `secrets`, `redeploy`, `duckdb`, `mise`, `agentEnv`, `zellij`, `typography`, `theme`
-- Flake `_module.args`: `mkHost`, `mkDeployNode`, `vzSystem`, `launchdJob`, `localPackageNames`, `localPkgDeps`, `mkDotnetTool`, `pythonFor`, `mkEnvHook`, `mkRustToolchain`
+- Flake `_module.args`: `mkHost`, `mkDeployNode`, `vzSystem`, `launchdJob`, `localPackageNames`, `localPkgDeps`, `pythonFor`, `mkEnvHook`, `mkRustToolchain`
 - `perSystem` `_module.args`: `pkgs`, `localPackages`, `localDrvs`, `mkApp`
 - Darwin `_module.args`: `mkStampGate`
 - Home Manager `_module.args`: `pkgFor`, `withStamp`, `mergeAppJson`, `wrapPackage`, `unpackDebugpy`, `chords`, `zsh{Compiled,Init,Order,TermGuard}`
@@ -159,7 +159,7 @@ Package conventions:
 |  [05]   | `__noChroot = true` or hand-kept CI chain files         | `passthru.ciWeight` on heavy packages, chains from `flake.lib.ciPlan` |
 |  [06]   | Upstream-identical builds in CI chains                  | `meta.hydraPlatforms = [ ]`, which drops the package alone            |
 
-`_manifest.nix` reads `pins.json` and exposes `pins`, update `sources`, release `packages`, and `tools.{npm,dotnet,uv}` rows (`commands`, `headless`, `env`) as `config.local.manifest`. `mkDotnetTool` installs a `tools.dotnet` row naming `rids` from its system's runtime package, native ones without the SDK. `testLocalPackageHygiene` rejects `packages/` names that collide with release rows and downgrades from nixpkgs.
+`_manifest.nix` reads `pins.json` and exposes `pins`, update `sources`, release `packages`, and `tools.{npm,dotnet,uv}` rows (`commands`, `headless`, `env`) as `config.local.manifest`. `testLocalPackageHygiene` rejects `packages/` names that collide with release rows and downgrades from nixpkgs.
 
 Input `llm-agents` keeps its own nixpkgs, and its `coderabbit-cli`, `mcp-remote`, `officecli`, and Linux-only `antigravity-cli`, `claude-code`, and `codex` substitute from `https://cache.numtide.com` (`local.network.caches.numtide`, priority `45`) on hosts alone, since CI builds no `llm-agents` package.
 
@@ -245,7 +245,6 @@ Verified CLI and evaluation contracts for agents in this repository:
 - A row's tools are one `buildEnv` rust-overlay toolchains join, and `<name>-setup` runs its `setup` steps, never on `cd`
 - zsh `chpwd` and Claude Code `SessionStart` (`claude-env-init`) source one generated hook entering rows with `activate = true`
 - The hook resolves worktrees to their repository, prepends the row's `PATH`, and restores every variable it set on leaving
-- Rasm rows (`rasm`, `rasm-blender`, `rasm-ci-<job>`) keep `activate = false`, so mise stays authoritative in Rasm
 - `configureDopplerScopes` (`modules/home/cli/doppler.nix`) sets a Doppler scope for each `local.users.<name>.repositories` row with `doppler`
 - `mise` activates only below a directory holding a config that `local.mise.configGlobs` matches
 - Single-file `dev` tools on `PATH`: `deadnix`, `statix`, `nixf`, `nixfmt`, `ruff`, `ty`, `jactionlint`, `zizmor`, `luacheck`, `tombi`, `nurl`
