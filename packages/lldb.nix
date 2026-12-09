@@ -8,8 +8,8 @@ let
 
   # --- [LLDB] ---------------------------------------------------------------------------
 
-  # Major tracks the libc++ of the mise LLVM toolchain, which Xcode's LLDB misreads
-  lldb = pkgs.llvmPackages_23.lldb;
+  # Xcode's LLDB misreads the libc++ of newer LLVM releases, which the newest LLVM's LLDB reads
+  lldb = pkgs.llvmPackages_latest.lldb;
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------

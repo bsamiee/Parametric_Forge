@@ -40,7 +40,7 @@
 
           # --- [BUILD_TOOLS]
 
-          pkgs.cmake
+          (pkgFor "cmake")
           pkgs.ninja
           pkgs.pkl
           pkgs.zig
