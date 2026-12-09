@@ -27,89 +27,10 @@ let
     }
     // extra;
 
-  # --- [USER_SERVICES] ------------------------------------------------------------------
-
-  mkUserService =
-    {
-      name,
-      argv,
-      description,
-      daily ? null,
-      lowPriority ? false,
-    }:
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
-      isDaemon = daily == null;
-      pad2 = lib.fixedWidthNumber 2;
-    in
-    {
-      launchd.agents.${name} = lib.mkIf isDarwin {
-        enable = true;
-        config = launchdJob {
-          inherit name argv lowPriority;
-          logDir = if isDaemon then null else config.local.host.logDir;
-          extra =
-            if isDaemon then
-              {
-                KeepAlive = true;
-              }
-            else
-              {
-                StartCalendarInterval = [
-                  {
-                    Hour = daily.hour;
-                    Minute = daily.minute;
-                  }
-                ];
-              };
-        };
-      };
-
-      systemd.user = lib.mkIf isLinux (
-        {
-          services.${name} = {
-            Unit.Description = description;
-            Service = {
-              ExecStart = lib.hm.strings.escapeSystemdExecArgs argv;
-            }
-            // (
-              if isDaemon then
-                {
-                  Restart = "always";
-                  RestartSec = 5;
-                }
-              else
-                { Type = "oneshot"; }
-            )
-            // lib.optionalAttrs lowPriority {
-              Nice = 10;
-              IOSchedulingClass = "idle";
-            };
-          }
-          // lib.optionalAttrs isDaemon { Install.WantedBy = [ "default.target" ]; };
-        }
-        // lib.optionalAttrs (!isDaemon) {
-          timers.${name} = {
-            Unit.Description = "${description} timer";
-            Timer = {
-              OnCalendar = "*-*-* ${pad2 daily.hour}:${pad2 daily.minute}:00";
-              Persistent = true;
-            };
-            Install.WantedBy = [ "timers.target" ];
-          };
-        }
-      );
-    };
 in
 {
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  _module.args = { inherit launchdJob mkUserService; };
+  _module.args = { inherit launchdJob; };
 }

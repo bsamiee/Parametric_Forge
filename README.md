@@ -114,11 +114,11 @@ Scheduled maintenance:
 - `nix-cache-prune` deletes eval-cache and fetcher-lock entries older than 14 days and runs `incremental-repack` over each `tarball-cache-v*`
 - `/etc/angrr/config.toml` holds `local.nix.angrrPolicy`, validated at build time: `result` roots expire after `3d`
 - NixOS runs `services.angrr` with the same policy before `programs.nh.clean` at 03:15
-- User service `dev.bsamiee.workstation-maintenance` (`modules/home/maintenance.nix`) runs tool modules' `local.maintenance.tasks` daily at 04:30:
+- NixOS runs `workstation-maintenance` daily at 04:30, and macOS runs it through `redeploy clean`:
     - Runs `nix-cache-prune` over the user Nix cache, `uv cache prune`, and `pnpm store prune`
     - Deletes 14-day-old `npm` and `pnpm` caches, `atuin` logs, and Zellij session caches
     - Deletes Darwin `blender-debug` records of exited Blender processes and runs `secrets-refresh`
-- Sundays or `--weekly` add `mise cache clear`, nightly `cargo` GC, NuGet HTTP cache clear, and `gh` and `swc-native` cache pruning
+- The first run each week or `--weekly` adds `mise cache clear`, nightly `cargo` GC, NuGet HTTP cache clear, and `gh` and `swc-native` cache pruning
 - Darwin weekly runs add idle `cycles` and `DerivedData` pruning, `brew cleanup`, `brew autoremove`, and log pruning
 - Tasks from `dev` modules (`npm`, `pnpm`, `swc-native`, `uv`, NuGet) run on hosts with the `dev` class alone
 
@@ -192,7 +192,6 @@ System environment, typed `options.local.*`, secrets caching, SSH, and backgroun
 - `modules/darwin/security.nix` sets `GKAutoRearm = false` and writes the unified-log private-data profile
 - Background jobs use labels `dev.bsamiee.<name>` except `org.nixos.darwin-store`
 - `/etc/newsyslog.d/launchd.conf` rotates the `StandardOutPath` and `StandardErrorPath` of every job
-- `mkUserService` (`modules/flake/services.nix`) runs `workstation-maintenance` on launchd or `systemd.user`
 - Darwin `gui-env` (`modules/home/environment.nix`) replays system and `$`-free Home Manager variables and cached 1Password variables into `launchd`
 - `atuin-daemon` runs through `programs.atuin.daemon`, with a launchd label and `--force` override on Darwin
 

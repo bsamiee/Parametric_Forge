@@ -44,7 +44,7 @@ Structural rules:
 - Typed configuration state lives under `local.host` and `local.user` (identity), `local.env`, `local.nix`, and Darwin `local.homebrew`
 - Typed NixOS service state lives under `local.routes`, `local.storage`, and `local.runner`
 - Typed Home Manager state lives under `local.applications`, `copyAppsRoot`, `secrets`, `redeploy`, `duckdb`, `mise`, `agentEnv`, `zellij`, `typography`, `theme`
-- Flake `_module.args`: `mkHost`, `mkDeployNode`, `vzSystem`, `launchdJob`, `mkUserService`, `localPackageNames`, `localPkgDeps`, `mkDotnetTool`, `pythonFor`, `mkEnvHook`, `mkRustToolchain`
+- Flake `_module.args`: `mkHost`, `mkDeployNode`, `vzSystem`, `launchdJob`, `localPackageNames`, `localPkgDeps`, `mkDotnetTool`, `pythonFor`, `mkEnvHook`, `mkRustToolchain`
 - `perSystem` `_module.args`: `pkgs`, `localPackages`, `localDrvs`, `mkApp`
 - Darwin `_module.args`: `mkStampGate`
 - Home Manager `_module.args`: `pkgFor`, `withStamp`, `mergeAppJson`, `wrapPackage`, `unpackDebugpy`, `chords`, `zsh{Compiled,Init,Order,TermGuard}`
@@ -102,7 +102,7 @@ Nix module files read in one order:
 |  [01]   | `[OPTIONS]`                  | `options.*` declarations, every later attribute written as `config.<path>`      |
 |  [02]   | `[MODULE_ARGUMENTS]`         | `_module.args`                                                                  |
 |  [03]   | `[DEFINITIONS]`, `[CATALOG]` | Values for `local.*` options (host files name it for the host), catalog rows    |
-|  [04]   | `[USER_SERVICES]`            | `mkUserService` imports                                                         |
+|  [04]   | `[USER_SERVICES]`            | Systemd user services and timers                                                |
 |  [05]   | `[PACKAGES]`, `[HOMEBREW]`   | `home.packages` and `environment.systemPackages`, `homebrew.*`                  |
 |  [06]   | Tool sections                | One `programs.<tool>`, `services.<name>`, or defaults domain with its variables |
 |  [07]   | `[CONFIG_FILES]`             | `xdg.configFile`, `home.file`, and `environment.etc`, or one file by its name   |

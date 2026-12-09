@@ -1,4 +1,3 @@
-{ mkUserService, ... }:
 {
   flake.modules.homeManager = {
 
@@ -123,18 +122,25 @@
 
         # --- [USER_SERVICES]
 
-        imports = [
-          (mkUserService {
-            name = "workstation-maintenance";
-            description = "Daily workstation cache and session maintenance";
-            argv = [ (lib.getExe workstationMaintenance) ];
-            daily = {
-              hour = 4;
-              minute = 30;
+        config.systemd.user = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+          services.workstation-maintenance = {
+            Unit.Description = "Daily workstation cache and session maintenance";
+            Service = {
+              ExecStart = lib.hm.strings.escapeSystemdExecArgs [ (lib.getExe workstationMaintenance) ];
+              Type = "oneshot";
+              Nice = 10;
+              IOSchedulingClass = "idle";
             };
-            lowPriority = true;
-          })
-        ];
+          };
+          timers.workstation-maintenance = {
+            Unit.Description = "Daily workstation cache and session maintenance timer";
+            Timer = {
+              OnCalendar = "*-*-* 04:30:00";
+              Persistent = true;
+            };
+            Install.WantedBy = [ "timers.target" ];
+          };
+        };
 
         # --- [PACKAGES]
 
