@@ -235,7 +235,6 @@ in
             # --- [PYTHON]
 
             "ruff.showSyntaxErrors" = false;
-            "ty.diagnosticMode" = "workspace";
 
             # --- [TYPESCRIPT]
 
@@ -243,6 +242,7 @@ in
 
             # --- [RUST]
 
+            "rust-analyzer.cachePriming.enable" = false;
             "rust-analyzer.checkOnSave" = false;
             "rust-analyzer.hover.actions.debug.enable" = false;
             "rust-analyzer.hover.actions.run.enable" = false;
@@ -255,8 +255,6 @@ in
             "csharp.inlayHints.enableInlayHintsForImplicitVariableTypes" = true;
             "csharp.inlayHints.enableInlayHintsForLambdaParameterTypes" = true;
             "csharp.inlayHints.enableInlayHintsForTypes" = true;
-            "dotnet.backgroundAnalysis.analyzerDiagnosticsScope" = "fullSolution";
-            "dotnet.backgroundAnalysis.compilerDiagnosticsScope" = "fullSolution";
             "dotnet.codeLens.enableTestsCodeLens" = false;
             "dotnet.enableXamlTools" = false;
             "dotnet.formatting.organizeImportsOnFormat" = true;
