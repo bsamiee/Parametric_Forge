@@ -57,7 +57,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # lib.mkRustBin builds local.envs Rust toolchains from rustup toolchain specs, with no overlay on pkgs
+    # lib.mkRustBin builds Rust toolchains from rustup toolchain specs, with no overlay on pkgs
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";

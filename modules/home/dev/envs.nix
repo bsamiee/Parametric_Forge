@@ -1,22 +1,4 @@
-{
-  config,
-  lib,
-  mkEnvHook,
-  mkRustToolchain,
-  ...
-}:
-let
-  inherit (config.local) envs;
-
-  # --- [CARGO_GC] -----------------------------------------------------------------------
-
-  # cargo -Zgc runs on the nightly a local.envs row pins, in its minimal profile
-  channelOf =
-    spec: if builtins.isPath spec then (lib.importTOML spec).toolchain.channel else spec.channel;
-  nightly = lib.findFirst (lib.hasPrefix "nightly") null (
-    lib.mapAttrsToList (_: row: channelOf row.rust) (lib.filterAttrs (_: row: row.rust != null) envs)
-  );
-in
+{ mkEnvHook, mkRustToolchain, ... }:
 {
   flake.modules.homeManager.dev =
     {
@@ -78,10 +60,11 @@ in
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      config.local.maintenance.tasks.cargo-gc = lib.mkIf (nightly != null) ''
+      # cargo -Zgc is unstable, so it runs on the newest nightly in its minimal profile
+      config.local.maintenance.tasks.cargo-gc = ''
         ${
           lib.getExe' (mkRustToolchain pkgs {
-            channel = nightly;
+            channel = "nightly";
             profile = "minimal";
           }) "cargo"
         } -Zgc clean gc --max-src-age="7 days" || status=$?
