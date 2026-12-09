@@ -83,7 +83,6 @@ in
           "ms-vscode.cmake-tools"
           "redhat.java"
           "redhat.vscode-yaml"
-          "rust-lang.rust-analyzer"
         ];
       };
 
@@ -220,7 +219,6 @@ in
             "[lua]"."editor.defaultFormatter" = "sumneko.lua";
             "[nix]"."editor.defaultFormatter" = "jnoortheen.nix-ide";
             "[python]"."editor.defaultFormatter" = "charliermarsh.ruff";
-            "[rust]"."editor.defaultFormatter" = "rust-lang.rust-analyzer";
             "[toml]"."editor.defaultFormatter" = "tombi-toml.tombi";
 
             # --- [NIX]
@@ -239,15 +237,6 @@ in
             # --- [TYPESCRIPT]
 
             "js/ts.experimental.useTsgo" = true;
-
-            # --- [RUST]
-
-            "rust-analyzer.cachePriming.enable" = false;
-            "rust-analyzer.checkOnSave" = false;
-            "rust-analyzer.hover.actions.debug.enable" = false;
-            "rust-analyzer.hover.actions.run.enable" = false;
-            "rust-analyzer.lens.debug.enable" = false;
-            "rust-analyzer.lens.run.enable" = false;
 
             # --- [DOTNET]
 
