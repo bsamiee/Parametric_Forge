@@ -165,7 +165,6 @@ in
             "editor.minimalEdits.useDiffPackage" = true;
             "editor.renderWhitespace" = "trailing";
             "editor.textMateWebAssembly" = true;
-            "diffEditor.hideUnchangedRegions.enabled" = true;
             "scm.structuralDiff.enabled" = true;
             "terminal.integrated.enablePersistentSessions" = false;
             "workbench.editorAssociations" = {
