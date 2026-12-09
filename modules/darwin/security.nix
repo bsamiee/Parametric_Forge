@@ -19,8 +19,10 @@ in
 
       # --- [SUDO] -----------------------------------------------------------------------
 
+      # macOS's %admin rule keeps a password on sudo -v, the check xcodes runs before its sudo steps
       security.sudo.extraConfig = ''
         Defaults always_set_home
+        Defaults verifypw=any
         ${user.username} ALL=(ALL) NOPASSWD: ALL
       '';
       security.pam.services.sudo_local.enable = false;
