@@ -170,7 +170,6 @@
         masApps = {
           Developer = 640199958;
           Drafts = 1435957248;
-          Xcode = 497799835;
         };
 
         onActivation = {
