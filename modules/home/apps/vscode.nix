@@ -11,7 +11,7 @@ in
       ...
     }:
     let
-      inherit (config.local) host theme typography;
+      inherit (config.local) theme typography;
       inherit (config.local.applications.vscode.bins) code-insiders;
 
       # --- [PATHS] ----------------------------------------------------------------------
@@ -29,7 +29,7 @@ in
 
       # --- [EXCLUSIONS] -----------------------------------------------------------------
 
-      # Build outputs and links into the store, which file watchers and bash-ide indexing would otherwise walk
+      # Build outputs and links into the store, which file watchers would otherwise walk
       transientTrees = map (tree: "**/${tree}/**") [
         ".artifacts"
         ".cache"
@@ -55,25 +55,21 @@ in
       # Dependencies install with their dependents, as the .NET runtime does with C#
       marketplace = {
         release = [
-          "adobe.extendscript-debug"
-          "alefragnani.project-manager"
           "astral-sh.ty"
           "charliermarsh.ruff"
           "ctcuff.font-preview"
-          "editorconfig.editorconfig"
           "eugenebokhan.metal-analyzer"
           "evondev.dracula-high-contrast"
           "hverlin.mise-vscode"
           "jnoortheen.nix-ide"
           "jq-syntax-highlighting.jq-syntax-highlighting"
+          "justinwme.swiftlint-vsx"
           "llvm-vs-code-extensions.vscode-clangd"
           "mads-hartmann.bash-ide-vscode"
           "ms-vscode.hexeditor"
           "oxc.oxc-vscode"
           "pkief.material-icon-theme"
-          "ricardofrantz.pdf-preview-next"
           "stylelint.vscode-stylelint"
-          "sumneko.lua"
           "tombi-toml.tombi"
           "typescriptteam.native-preview"
           "xyqjay.vscode-xcconfig"
@@ -81,7 +77,6 @@ in
         preRelease = [
           "ms-dotnettools.csharp"
           "ms-vscode.cmake-tools"
-          "redhat.java"
           "redhat.vscode-yaml"
         ];
       };
@@ -161,16 +156,11 @@ in
             "editor.experimental.preferTreeSitter.ini" = true;
             "editor.experimental.preferTreeSitter.regex" = true;
             "editor.experimental.preferTreeSitter.typescript" = true;
-            "editor.experimentalGpuAcceleration" = "editorView";
             "editor.minimalEdits.useDiffPackage" = true;
             "editor.renderWhitespace" = "trailing";
             "editor.textMateWebAssembly" = true;
-            "scm.structuralDiff.enabled" = true;
+            "problems.showCurrentInStatus" = true;
             "terminal.integrated.enablePersistentSessions" = false;
-            "workbench.editorAssociations" = {
-              "{hexdiff}:/**/*.*" = "hexEditor.hexedit";
-              "*.{ttf,ttc,otf,woff,woff2}" = "font.detail.preview";
-            };
 
             # --- [EXPLORER]
 
@@ -196,30 +186,23 @@ in
             "files.readonlyFromPermissions" = true;
             "files.readonlyInclude" = lib.genAttrs lockfiles (_: true);
             "files.watcherExclude" = lib.genAttrs transientTrees (_: true);
+            "search.experimental.useIgnoreFilesInFindFiles" = true;
             "search.followSymlinks" = false;
-            # bash-ide follows symlinks and ignores watcher exclusions, and its list replaces the default one
-            "bashIde.backgroundAnalysisIgnore" = [ "**/.git/**" ] ++ transientTrees;
-            "projectManager.git.baseFolders" = [ host.devRoot ];
 
             # --- [PRIVACY]
 
+            "chat.agentHost.ahpJsonlLoggingEnabled" = false;
             "chat.disableAIFeatures" = true;
             "extensions.ignoreRecommendations" = true;
             "json.schemaDownload.trustedDomains"."*" = true;
-            "redhat.telemetry.enabled" = false;
             "security.workspace.trust.enabled" = false;
             "telemetry.telemetryLevel" = "off";
 
-            # --- [FORMATTERS]
+            # --- [TOML]
 
-            "[c][cpp]"."editor.defaultFormatter" = "llvm-vs-code-extensions.vscode-clangd";
-            "[csharp]"."editor.defaultFormatter" = "ms-dotnettools.csharp";
-            "[javascript][javascriptreact][typescript][typescriptreact][json][jsonc][yaml]"."editor.defaultFormatter" =
-              "oxc.oxc-vscode";
-            "[lua]"."editor.defaultFormatter" = "sumneko.lua";
-            "[nix]"."editor.defaultFormatter" = "jnoortheen.nix-ide";
-            "[python]"."editor.defaultFormatter" = "charliermarsh.ruff";
+            # oxc-vscode also formats TOML, and tombi's string tokens would paint over the languages mise-vscode injects into strings
             "[toml]"."editor.defaultFormatter" = "tombi-toml.tombi";
+            "tombi.semanticTokens.strings.enabled" = false;
 
             # --- [NIX]
 
@@ -234,9 +217,16 @@ in
 
             "ruff.showSyntaxErrors" = false;
 
+            # --- [SHELL]
+
+            # Open files keep their analysis and shellcheck, and no workspace walk runs
+            "bashIde.backgroundAnalysisMaxFiles" = 0;
+
             # --- [TYPESCRIPT]
 
             "js/ts.experimental.useTsgo" = true;
+            # Its auto value on Insiders checks every file twice to log diagnostics that differ between runs
+            "js/ts.server.trackFlakyDiagnostics" = "never";
 
             # --- [DOTNET]
 
@@ -244,25 +234,31 @@ in
             "csharp.inlayHints.enableInlayHintsForImplicitVariableTypes" = true;
             "csharp.inlayHints.enableInlayHintsForLambdaParameterTypes" = true;
             "csharp.inlayHints.enableInlayHintsForTypes" = true;
+            "dotnet.codeLens.enableReferencesCodeLens" = false;
             "dotnet.codeLens.enableTestsCodeLens" = false;
             "dotnet.enableXamlTools" = false;
-            "dotnet.formatting.organizeImportsOnFormat" = true;
             "dotnet.inlayHints.enableInlayHintsForIndexerParameters" = true;
             "dotnet.inlayHints.enableInlayHintsForLiteralParameters" = true;
             "dotnet.inlayHints.enableInlayHintsForObjectCreationParameters" = true;
             "dotnet.inlayHints.enableInlayHintsForOtherParameters" = true;
             "dotnet.inlayHints.enableInlayHintsForParameters" = true;
+            "dotnet.inlayHints.suppressInlayHintsForParametersThatDifferOnlyBySuffix" = true;
+            "dotnet.inlayHints.suppressInlayHintsForParametersThatMatchArgumentName" = true;
+            "dotnet.inlayHints.suppressInlayHintsForParametersThatMatchMethodIntent" = true;
             "dotnetAcquisitionExtension.enableLanguageModelTools" = false;
+            # The system DOTNET_ROOT names the Nix SDK, so the language server would otherwise load projects with it
+            "dotnetAcquisitionExtension.sharedExistingDotnetPath" =
+              "${config.programs.mise.globalConfig.settings.dotnet.dotnet_root}/dotnet";
 
             # --- [CMAKE]
 
+            # Machine scope, so VS Code ignores it in workspace settings
             "cmake.languageServerOnlyMode" = true;
 
-            # --- [JAVA]
+            # --- [MISE]
 
-            "java.configuration.detectJdksAtStart" = false;
-            "java.jdt.ls.lombokSupport.enabled" = false;
-            "java.server.launchMode" = "Standard";
+            # Each focus or edit of a mise config runs mise outdated over the network
+            "mise.showOutdatedToolGutterDecorations" = false;
 
             # --- [PKL]
 

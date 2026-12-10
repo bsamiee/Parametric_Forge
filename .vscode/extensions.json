@@ -3,15 +3,12 @@
     "recommendations": [
         "astral-sh.ty",
         "charliermarsh.ruff",
-        "editorconfig.editorconfig",
         "jnoortheen.nix-ide",
         "jq-syntax-highlighting.jq-syntax-highlighting",
         "mads-hartmann.bash-ide-vscode",
         "oxc.oxc-vscode",
         "pkief.material-icon-theme",
         "redhat.vscode-yaml",
-        "rust-lang.rust-analyzer",
-        "sumneko.lua",
         "tombi-toml.tombi"
     ],
 

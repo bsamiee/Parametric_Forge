@@ -2,15 +2,9 @@
     // --- [GIT] -------------------------------------------------------------------------
     "git.autoRepositoryDetection": false,
 
-    // --- [SEARCH] ----------------------------------------------------------------------
-    "search.experimental.useIgnoreFilesInFindFiles": true,
-
     // --- [EXPLORER] --------------------------------------------------------------------
     "explorer.excludeGitIgnore": true,
     "explorer.fileNesting.patterns": { "flake.nix": ".editorconfig, flake.lock" },
-
-    // --- [LUA] -------------------------------------------------------------------------
-    "Lua.format.enable": false,
 
     // --- [NIX] -------------------------------------------------------------------------
     "nix.serverPath": ["nixd", "--semantic-tokens=true", "--nixos-options-expr={}", "--nixpkgs-expr={}"],
@@ -31,10 +25,5 @@
                 "flake-parts-per-system": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).currentSystem.options" }
             }
         }
-    },
-
-    // --- [RUST_ANALYZER] ---------------------------------------------------------------
-    "rust-analyzer.check.command": "clippy",
-    "rust-analyzer.cargo.targetDir": "${workspaceFolder}/.artifacts/rust-analyzer",
-    "rust-analyzer.linkedProjects": ["packages/zellij-statusbar/Cargo.toml"]
+    }
 }
