@@ -20,6 +20,7 @@
 
     dev =
       {
+        config,
         lib,
         pkgFor,
         pkgs,
@@ -28,6 +29,21 @@
       let
         inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux system;
         llmAgents = inputs.llm-agents.packages.${system};
+
+        # --- [AGENT_LAUNCHERS]
+
+        # Native installs update themselves in place, so a launcher per agent holds the QoS clamp every process it starts inherits
+        agentLaunchers =
+          pkgs.runCommandLocal "agent-launchers" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
+            ''
+              mkdir -p "$out/bin"
+              # taskpolicy sits outside the store, absent from the build sandbox
+              assertExecutable() { :; }
+              for agent in agy claude codex; do
+                makeBinaryWrapper /usr/sbin/taskpolicy "$out/bin/$agent" \
+                  --add-flags "-c utility ${config.xdg.binHome}/$agent"
+              done
+            '';
       in
       {
         home.packages = [
@@ -87,6 +103,10 @@
         ]
         ++ lib.optionals isDarwin [
 
+          # --- [AGENTS]
+
+          agentLaunchers
+
           # --- [BUILD_TOOLS]
 
           pkgs.local.xcodes
@@ -102,7 +122,7 @@
           pkgs.local.openstudio
           pkgs.local.ifcconvert
         ]
-        # Darwin uses the native ~/.local/bin/{claude,agy} and ChatGPT.app's bundled codex instead
+        # Darwin launches the native ~/.local/bin/{claude,agy} and ChatGPT.app's bundled codex instead
         ++ lib.optionals isLinux [
 
           # --- [AGENTS]

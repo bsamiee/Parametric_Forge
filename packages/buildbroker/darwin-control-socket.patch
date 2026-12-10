@@ -1,0 +1,68 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -146,7 +146,6 @@
+     let fifo = shared.lock().unwrap().pool.fifo.clone();
+     send(stream, Response::Granted { fifo })?;
+     lease.granted = true;
+-    stream.set_read_timeout(None)?;
+     let mut bytes = [0; 256];
+     loop {
+         match stream.read(&mut bytes) {
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -31,6 +31,7 @@
+ use crate::snapshot::Stats;
+ use anyhow::{Context, Result, bail, ensure};
+ use nix::errno::Errno;
++use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
+ use nix::poll::{PollFd, PollFlags, poll};
+ use nix::sys::socket::{self, AddressFamily, SockFlag, SockType, UnixAddr, sockopt};
+ use std::io;
+@@ -41,12 +42,10 @@
+ 
+ /// Connects to the control socket with a bounded deadline even under backlog pressure.
+ fn connect_bounded(paths: &Paths) -> io::Result<UnixStream> {
+-    let fd = socket::socket(
+-        AddressFamily::Unix,
+-        SockType::Stream,
+-        SockFlag::SOCK_CLOEXEC | SockFlag::SOCK_NONBLOCK,
+-        None,
+-    )?;
++    // Darwin's socket(2) takes neither SOCK_CLOEXEC nor SOCK_NONBLOCK.
++    let fd = socket::socket(AddressFamily::Unix, SockType::Stream, SockFlag::empty(), None)?;
++    fcntl(&fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))?;
++    fcntl(&fd, FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
+     let address = UnixAddr::new(&paths.socket())?;
+     let deadline = Instant::now() + TIMEOUT;
+     loop {
+--- a/src/daemon.rs
++++ b/src/daemon.rs
+@@ -64,6 +64,8 @@
+ 
+ /// Dispatches one control request against synchronized daemon state.
+ fn handle(mut stream: UnixStream, shared: Shared) -> Result<()> {
++    // Darwin's accept(2) hands the listener's O_NONBLOCK to each connection.
++    stream.set_nonblocking(false)?;
+     let request = match receive(&mut stream) {
+         Ok(request) => request,
+         Err(error) => {
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -125,10 +125,13 @@
+     let deadline = Instant::now() + TIMEOUT;
+     let mut bytes = Vec::new();
+     loop {
+-        ensure!(Instant::now() < deadline, "control read timed out");
+-        stream.set_read_timeout(Some(
+-            deadline.saturating_duration_since(Instant::now()).max(Duration::from_nanos(1)),
+-        ))?;
++        // Darwin refuses SO_RCVTIMEO once the peer closes, with its reply still unread.
++        let remaining = deadline.saturating_duration_since(Instant::now()).as_millis() as u16;
++        ensure!(remaining > 0, "control read timed out");
++        match poll(&mut [PollFd::new(stream.as_fd(), PollFlags::POLLIN)], remaining) {
++            Ok(0) | Err(nix::errno::Errno::EINTR) => continue,
++            result => result?,
++        };
+         let mut byte = [0];
+         ensure!(stream.read(&mut byte)? == 1, "incomplete control frame");
+         bytes.push(byte[0]);

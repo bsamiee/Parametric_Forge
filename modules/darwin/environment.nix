@@ -8,9 +8,10 @@
       # --- [PATH_ENTRIES] ---------------------------------------------------------------
 
       pathEntries = [
-        env.xdg.binHome
         "${env.cargoHome}/bin"
         "${profile}/bin"
+        # Holds the native agent installs, which the profile's launchers run
+        env.xdg.binHome
         "/run/current-system/sw/bin"
         "${config.homebrew.prefix}/bin"
         "/usr/local/bin"

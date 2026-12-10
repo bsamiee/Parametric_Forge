@@ -1,0 +1,43 @@
+--- a/src/pool.rs
++++ b/src/pool.rs
+@@ -40,8 +40,10 @@
+ 
+ /// FIFO-backed shared job tokens and the configured capacity.
+ pub(crate) struct Pool {
+-    /// Open FIFO descriptor used to inspect and transfer tokens.
++    /// Open FIFO descriptor used to transfer tokens.
+     file: File,
++    /// Read-only FIFO descriptor, as Darwin's FIONREAD reports 0 on a read-write one.
++    reader: File,
+     /// Path of the shared jobserver FIFO.
+     pub(crate) fifo: PathBuf,
+     /// Configured maximum number of simultaneous jobs.
+@@ -55,7 +57,7 @@
+         let mut bytes: libc::c_int = 0;
+         // SAFETY: FIONREAD on supported Unix-like systems writes one c_int through a valid pointer.
+         // It observes queued FIFO bytes without consuming tokens or changing descriptor flags.
+-        if unsafe { libc::ioctl(self.file.as_raw_fd(), libc::FIONREAD, &mut bytes) } == -1 {
++        if unsafe { libc::ioctl(self.reader.as_raw_fd(), libc::FIONREAD, &mut bytes) } == -1 {
+             return Err(io::Error::last_os_error()).context("cannot observe available FIFO tokens");
+         }
+         bytes.try_into().context("FIFO reported a negative token count")
+@@ -83,6 +85,10 @@
+             .write(true)
+             .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
+             .open(&fifo)?;
++        let reader = OpenOptions::new()
++            .read(true)
++            .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
++            .open(&fifo)?;
+         for _ in 0..jobs {
+             if let Err(error) = file.write_all(b"+") {
+                 drop(file);
+@@ -90,7 +96,7 @@
+                 return Err(error).context("requested jobs exceed FIFO capacity");
+             }
+         }
+-        Ok(Self { file, fifo, jobs })
++        Ok(Self { file, reader, fifo, jobs })
+     }
+ 
+     /// Repairs capacity only after all admitted users have released their leases.

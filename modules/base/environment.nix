@@ -41,6 +41,7 @@ in
 
       # --- [TOOL_PATHS] -----------------------------------------------------------------
 
+      buildbrokerBin = "${xdg.dataHome}/buildbroker/bin";
       cargoHome = "${host.homeDir}/.cargo";
       bashHistory = "${xdg.stateHome}/bash/history";
       gamDir = "${xdg.configHome}/gam";
@@ -95,6 +96,8 @@ in
             "stateHome"
             "binHome"
           ]) xdg;
+          # First on PATH in every session, outside pathEntries, whose block zsh places after mise and dev shells
+          buildbrokerBin = derived lib.types.str buildbrokerBin;
           cargoHome = derived lib.types.str cargoHome;
           bashHistory = derived lib.types.str bashHistory;
           gam = derived (stringRecord [

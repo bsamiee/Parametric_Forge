@@ -7,6 +7,7 @@
       {
         config,
         lib,
+        osConfig,
         pkgs,
         zshCompiled,
         zshOrder,
@@ -28,7 +29,7 @@
               zmodload -F zsh/stat b:zstat
               _mise_hook() {
                 setopt local_options extended_glob
-                local -a lead=(''${path[1,''${path[(i)^/nix/store/*/(bin|sbin)]}-1]})
+                local -a lead=(''${path[1,''${path[(i)^(${osConfig.local.env.buildbrokerBin}|/nix/store/*/(bin|sbin))]}-1]})
                 local _mise_env
                 if _mise_env=$(${miseBin} hook-env --shell-pid $$ -s zsh "$@"); then
                   eval "$_mise_env" || print -u2 "mise: hook-env eval failed ($?)"

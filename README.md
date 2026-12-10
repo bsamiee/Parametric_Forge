@@ -134,6 +134,8 @@ Local packages live in scope `pkgs.local` (`lib.makeScope prev.newScope` in `mod
 - `modules/home/dev/node.nix` installs `tools.npm` rows with `pnpm` and wraps their commands in one `makeBinaryWrapper` derivation
 - Rows without `headless` install on Darwin alone
 - `modules/home/dev/dotnet.nix` wraps `tools.dotnet` `.nupkg` files, and `modules/home/dev/packages.nix` installs `llm-agents` CLIs
+- `modules/home/dev/buildbroker.nix` wraps `cargo`, `make`, and `ninja` on Darwin, so every build of the session shares one pool of job slots
+- `modules/home/dev/packages.nix` launches `agy`, `claude`, and `codex` on Darwin under `taskpolicy -c utility`, which every process they start inherits
 
 ## [04]-[DEPLOY_AND_HOMEBREW]
 
@@ -195,7 +197,7 @@ System environment, typed `options.local.*`, secrets caching, SSH, and backgroun
 
 Shell, native devshells, visual tokens, and terminal multiplexer:
 - Login shell `/run/current-system/sw/bin/zsh` and system `bash` come in one version each, with `home.shell.enableShellIntegration = false`
-- `.zshenv` raises `ulimit -Sn` to `65536`, de-duplicates `TERMINFO_DIRS`, and orders `PATH` from `local.env.pathEntries`
+- `.zshenv` raises `ulimit -Sn` to `65536`, de-duplicates `TERMINFO_DIRS`, and orders `PATH` from `local.env.pathEntries` behind `local.env.buildbrokerBin`
 - Startup files and plugin scripts compile to `.zwc` wordcode at build time (`zshCompiled`, `zshInit`), in `zshOrder` phases
 - Interactive zsh loads `fzf-tab`, `carapace` (specs beside their commands), `starship`, `zoxide`, and `nix-your-shell`
 - `atuin` runs `pty-proxy` and syncs to `local.network.atuin.url`

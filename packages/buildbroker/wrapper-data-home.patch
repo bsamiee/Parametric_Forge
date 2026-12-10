@@ -1,0 +1,49 @@
+--- a/src/run.rs
++++ b/src/run.rs
+@@ -26,7 +26,7 @@
+ 
+ //! Shared-budget execution with OS-string argument forwarding.
+ 
+-use crate::{execution_admission, inherited, wrapper_paths};
++use crate::{execution_admission, inherited, wrapper_paths, wrappers};
+ use anyhow::{Context, Result, bail, ensure};
+ use std::env;
+ use std::ffi::{OsStr, OsString};
+@@ -72,6 +72,7 @@
+         }
+         if fs::metadata(&candidate)
+             .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
++            && !wrappers::is_script(&candidate, &name.to_string_lossy())
+         {
+             return Ok(candidate);
+         }
+--- a/src/wrappers.rs
++++ b/src/wrappers.rs
+@@ -84,6 +84,18 @@
+     Ok(names)
+ }
+ 
++/// Renders the wrapper script for the given command basename.
++fn script(name: &str) -> String {
++    format!("#! /bin/sh\nexec buildbroker run {name} \"${{@}}\"\n")
++}
++
++/// Recognizes a wrapper in any directory, as a caller may set another XDG_DATA_HOME.
++pub(crate) fn is_script(path: &Path, name: &str) -> bool {
++    let script = script(name);
++    fs::metadata(path).is_ok_and(|metadata| metadata.len() == script.len() as u64)
++        && fs::read(path).is_ok_and(|text| text == script.as_bytes())
++}
++
+ /// Installs a managed wrapper for the given command basename.
+ pub fn add(name: &str) -> Result<()> {
+     ensure!(wrapper_paths::valid_name(name), "invalid wrapper name");
+@@ -93,7 +105,7 @@
+     let bin = root.join("bin");
+     directory(&bin, true)?;
+     let mut temporary = NamedTempFile::new_in(&root)?;
+-    writeln!(temporary, "#! /bin/sh\nexec buildbroker run {name} \"${{@}}\"")?;
++    temporary.write_all(script(name).as_bytes())?;
+     temporary.as_file().set_permissions(Permissions::from_mode(0o755))?;
+     temporary.persist(bin.join(name)).map_err(|error| error.error)?;
+     Ok(())

@@ -81,7 +81,7 @@
             _: value: value != null && !lib.hasInfix "$" (toString value)
           ) config.home.sessionVariables
           // {
-            PATH = lib.concatStringsSep ":" env.pathEntries;
+            PATH = lib.concatStringsSep ":" ([ env.buildbrokerBin ] ++ env.pathEntries);
             SSH_AUTH_SOCK = secrets.sshAgentSocket;
             NIX_PROFILES =
               osConfig.environment.profiles

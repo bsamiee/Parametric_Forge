@@ -21,6 +21,7 @@
           session = 1000;
           envs = 1050;
           mise = 1100;
+          buildbroker = 1150;
         };
         fpathPreinit = 400;
         zstyle = 550;
@@ -31,6 +32,7 @@
         atuin = 1005;
         carapace = 1020;
         envs = 1025;
+        buildbroker = 1027;
         mise = 1030;
         nixYourShell = 1040;
         starship = 1050;
