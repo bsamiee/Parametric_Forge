@@ -1,0 +1,25 @@
+# --- [CASK] -----------------------------------------------------------------------------
+
+cask "sf-symbols@beta" do
+  version :latest
+  sha256 :no_check
+
+  url "https://devimages-cdn.apple.com/design/resources/download/SF-Symbols-27.3-Beta.dmg"
+  name "SF Symbols Beta"
+  desc "Tool that provides consistent, highly configurable symbols for apps"
+  homepage "https://developer.apple.com/sf-symbols/"
+
+  conflicts_with cask: "sf-symbols"
+  depends_on macos: :sequoia
+
+  pkg "SFSymbols.pkg"
+  command_wrapper "sfsymbols",
+                  executable: "#{appdir}/SF Symbols Beta.app/Contents/Executables/sfsymbols"
+
+  uninstall pkgutil: "com.apple.pkg.SFSymbols"
+
+  zap trash: [
+    "~/Library/Preferences/com.apple.SFSymbols-beta.plist",
+    "~/Library/Preferences/com.apple.SFSymbols.plist",
+  ]
+end

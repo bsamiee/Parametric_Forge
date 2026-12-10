@@ -28,6 +28,7 @@
         "blender@daily"
         "orcaslicer@nightly"
         "karabiner-elements@beta"
+        "sf-symbols@beta"
       ];
     in
     {
@@ -134,8 +135,11 @@
 
             # --- [FONTS]
 
-            "font-sf-pro"
+            "font-new-york"
             "font-sf-arabic"
+            "font-sf-compact"
+            "font-sf-mono"
+            "font-sf-pro"
 
             # --- [GRAPHICS]
 

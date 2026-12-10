@@ -118,6 +118,10 @@
           id = "com.mcneel.rhinoceros.9";
           bins.rhino-mcp-router = "${config.home.homeDirectory}/Library/Application Support/McNeel/Rhinoceros/ai/bin/rhino-mcp-router";
         };
+        sfSymbols = {
+          id = "com.apple.SFSymbols-beta";
+          path = "/Applications/SF Symbols Beta.app";
+        };
         spotify = {
           id = "com.spotify.client";
           path = "/Applications/Spotify.app";
