@@ -131,8 +131,13 @@ in
             # --- [APPEARANCE]
 
             "workbench.colorTheme" = colorTheme;
-            "workbench.colorCustomizations"."[${colorTheme}]"."editorWarning.foreground" =
-              theme.roles.state.warning.hex;
+            "workbench.colorCustomizations"."[${colorTheme}]" = {
+              "editorError.background" = "${theme.roles.state.danger.hex}33";
+              "editorOverviewRuler.errorForeground" = theme.roles.state.danger.hex;
+              "editorOverviewRuler.warningForeground" = theme.roles.state.warning.hex;
+              "editorWarning.background" = "${theme.roles.state.warning.hex}26";
+              "editorWarning.foreground" = theme.roles.state.warning.hex;
+            };
             "workbench.iconTheme" = "material-icon-theme";
             "material-icon-theme.files.associations" = {
               "Cargo.toml" = "rust";
@@ -151,12 +156,18 @@ in
             # --- [EDITOR]
 
             "editor.accessibilitySupport" = "off";
+            "editor.codeLens" = false;
             "editor.dirtyDiff.useDiffPackage" = true;
             "editor.experimental.preferTreeSitter.css" = true;
             "editor.experimental.preferTreeSitter.ini" = true;
             "editor.experimental.preferTreeSitter.regex" = true;
             "editor.experimental.preferTreeSitter.typescript" = true;
+            "editor.glyphMargin" = false;
+            "editor.lightbulb.enabled" = "off";
             "editor.minimalEdits.useDiffPackage" = true;
+            # Labels the minimap with section dividers, underlining a top-level one
+            "editor.minimap.markSectionHeaderRegex" =
+              ''(?:--- |<!-- )\[(?<label>[A-Z0-9_]+)\](?<separator> [-─]+)?'';
             "editor.renderWhitespace" = "trailing";
             "editor.textMateWebAssembly" = true;
             "problems.showCurrentInStatus" = true;
@@ -188,6 +199,13 @@ in
             "files.watcherExclude" = lib.genAttrs transientTrees (_: true);
             "search.experimental.useIgnoreFilesInFindFiles" = true;
             "search.followSymlinks" = false;
+            # Scoped to projects, so a Markdown prompt a terminal opens through EDITOR stays editable text, as do diffs
+            "workbench.diffEditorAssociations"."**/Developer/**/*.md" = "default";
+            "workbench.editorAssociations"."**/Developer/**/*.md" = "vscode.markdown.preview.editor";
+
+            # --- [GIT]
+
+            "git.blame.statusBarItem.template" = "\${subject} (\${authorDateAgo})";
 
             # --- [PRIVACY]
 
@@ -197,6 +215,10 @@ in
             "json.schemaDownload.trustedDomains"."*" = true;
             "security.workspace.trust.enabled" = false;
             "telemetry.telemetryLevel" = "off";
+
+            # --- [UPDATES]
+
+            "update.restartWhenIdle" = true;
 
             # --- [TOML]
 
