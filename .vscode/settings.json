@@ -4,7 +4,7 @@
 
     // --- [EXPLORER] --------------------------------------------------------------------
     "explorer.excludeGitIgnore": true,
-    "explorer.fileNesting.patterns": { "flake.nix": ".editorconfig, flake.lock" },
+    "explorer.fileNesting.patterns": { "flake.nix": ".editorconfig, flake.lock, ruff.toml, statix.toml, ty.toml" },
 
     // --- [NIX] -------------------------------------------------------------------------
     "nix.serverPath": ["nixd", "--semantic-tokens=true", "--nixos-options-expr={}", "--nixpkgs-expr={}"],
