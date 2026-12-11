@@ -22,6 +22,11 @@
         "hashMode": "flat",
         "version": "2.43.4"
     },
+    "awwwards-mcp": {
+        "hash": "sha512-Awcnx6CM1XHfVbvd38M9t4TXkQunYy+znwxdlQi0Q2V/Zyzib1IbY0G0XE3DjW+C4B1lJ876Kf+RqSbf1n4+Qg==",
+        "url": "https://registry.npmjs.org/awwwards-mcp/-/awwwards-mcp-1.23.0.tgz",
+        "version": "1.23.0"
+    },
     "bambu": {
         "assets": {
             "aarch64-darwin": {
@@ -803,6 +808,11 @@
             }
         },
         "version": "2.31.0"
+    },
+    "slidev-cli": {
+        "hash": "sha512-raQS+B4y3dvx8YP4Nb+1bZWI4reFnvn+WSTa4DaUBsF2r7wmxRH+kaqfOWZq+PpF5YzhsLAwOMO8JJ2iVTshMA==",
+        "url": "https://registry.npmjs.org/@slidev/cli/-/cli-53.2.1.tgz",
+        "version": "53.2.1"
     },
     "sqlean": {
         "assets": {

@@ -47,6 +47,7 @@ in
         GITHUB_APP_PRIVATE_KEY = null;
         HOSTINGER_API_TOKEN = null;
         ARENA_TOKEN = null;
+        RAINDROP_TOKEN = null;
         OPENALEX_API_KEY = null;
         R2_ACCESS_KEY_ID = null;
         R2_SECRET_ACCESS_KEY = null;

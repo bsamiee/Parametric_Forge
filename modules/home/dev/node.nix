@@ -63,6 +63,10 @@ in
       # --- [LAUNCH] ---------------------------------------------------------------------
 
       launch = {
+        awwwards-mcp.env = {
+          AWWWARDS_CACHE_DIR = "${config.xdg.cacheHome}/awwwards-mcp";
+          AWWWARDS_MCP_ATTACH = "1";
+        };
         hyperframes.env = {
           HYPERFRAMES_CONFIG_DIR = "${config.xdg.configHome}/hyperframes";
           HYPERFRAMES_CACHE_DIR = "${config.xdg.cacheHome}/hyperframes";

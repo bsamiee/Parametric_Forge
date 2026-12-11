@@ -640,10 +640,24 @@ let
       ];
       env.CLIMICROSOFT365_NOUPDATE = "1";
     };
+    "@slidev/cli" = {
+      pin = "slidev-cli";
+      headless = true;
+      commands = [ "slidev" ];
+    };
     "@tavily/cli" = {
       pin = "tavily-cli";
       headless = true;
       commands = [ "tvly" ];
+    };
+    awwwards-mcp = {
+      headless = true;
+      commands = [
+        "awwwards-mcp"
+        "awwwards-index"
+        "awwwards-verify"
+        "awwwards-build-project"
+      ];
     };
     bambu-printer-mcp.env.BAMBU_MODEL = "h2d";
     cf = {
