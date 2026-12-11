@@ -9,11 +9,18 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) host;
+      # Retained through Wave A; Phase 04 switches solely this path to config.local.atuin.resumeCommands
       inherit (config.programs.atuin.settings.threads) resume;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      zellij = lib.getExe config.programs.zellij.package;
+      zellijPkg = config.local.zellij.package;
+      zellij = lib.getExe zellijPkg;
+      lockCmd =
+        if isDarwin then
+          ''/usr/bin/lockf -k "$lock"''
+        else
+          ''${lib.getExe' pkgs.util-linux "flock"} "$lock"'';
 
       # --- [ZELLIJ_SESSION_ATTACH] ------------------------------------------------------
 
@@ -54,9 +61,11 @@
       agentResume = pkgs.writeShellApplication {
         name = "zellij-agent-resume";
         runtimeInputs = [
-          config.programs.zellij.package
+          pkgs.coreutils
           pkgs.jq
-        ];
+          zellijPkg
+        ]
+        ++ lib.optional (!isDarwin) pkgs.util-linux;
         text = ''
           harness=''${1:?${usage}}
           case $harness in
@@ -66,7 +75,7 @@
             *) printf '%s\n' ${lib.escapeShellArg usage} >&2; exit 2 ;;
           esac
           [[ $harness == agy ]] && printf '{}\n'
-          [[ -n ''${ZELLIJ_PANE_ID-} && -z ''${CLAUDE_JOB_DIR-} ]] || exit 0
+          [[ -n ''${ZELLIJ_PANE_ID-} && -n ''${ZELLIJ_SESSION_NAME-} && -z ''${CLAUDE_JOB_DIR-} ]] || exit 0
           mapfile -d "" -t meta < <(jq --raw-output0 '((.hook_event_name // .hookEventName // ""), (.session_id // .conversationId // ""), (.cwd // ""), (.invocationNum // 0)) | tostring')
           ((''${#meta[@]} == 4)) || exit 0
           event=''${meta[0]} id=''${meta[1]} cwd=''${meta[2]}
@@ -86,15 +95,27 @@
           done
           printf -v quoted_id '%q' "$id"
           resume=''${resume//"{id}"/"$quoted_id"}
+          safe_session=''${ZELLIJ_SESSION_NAME//\//_}
+          stamp_dir="''${XDG_RUNTIME_DIR:-''${TMPDIR:-/tmp}}/zellij-resurrect/''${safe_session}"
+          mkdir -p -- "$stamp_dir"
+          stamp="$stamp_dir/''${ZELLIJ_PANE_ID}.cmd"
+          lock="$stamp_dir/''${ZELLIJ_PANE_ID}.lock"
           declare_pane() {
-            case $event in
-              SessionEnd)
-                zellij action set-resurrect-command --clear-if-matches -- ${host.shell} -ic "$resume; exec ${host.shell}"
-                ;;
-              *)
-                zellij action set-resurrect-command --cwd "$cwd" -- ${host.shell} -ic "$resume; exec ${host.shell}"
-                ;;
-            esac
+            # shellcheck disable=SC2016
+            ${lockCmd} ${lib.getExe pkgs.bash} -ec '
+              event=$1 stamp=$2 cwd=$3 resume=$4 shell=$5 zellij=$6
+              case $event in
+                SessionEnd)
+                  [[ -f $stamp && $(<"$stamp") == "$resume" ]] || exit 0
+                  rm -f -- "$stamp"
+                  exec "$zellij" action set-resurrect-command --clear
+                  ;;
+                *)
+                  printf "%s" "$resume" >"$stamp"
+                  exec "$zellij" action set-resurrect-command --cwd "$cwd" -- "$shell" -ic "$resume; exec $shell"
+                  ;;
+              esac
+            ' _ "$event" "$stamp" "$cwd" "$resume" ${lib.escapeShellArg host.shell} ${lib.escapeShellArg zellij}
           }
           case $harness in
             agy) declare_pane >/dev/null 2>&1 & ;;
@@ -131,11 +152,5 @@
         agentResume
         claudePane
       ];
-
-      # --- [ZELLIJ] ---------------------------------------------------------------------
-
-      programs.zellij.settings.post_command_discovery_hook = ''
-        set -f; set -- $RESURRECT_COMMAND; case ''${1##*/}:$2:$# in claude:attach:3|claude:--resume:3) printf 'zellij-claude %s %s\n' "$2" "$3" ;; *) printf '%s\n' ${lib.escapeShellArg host.shell} ;; esac
-      '';
     };
 }

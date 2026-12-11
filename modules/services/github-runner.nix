@@ -1,7 +1,4 @@
-{ config, ... }:
-let
-  inherit (config.local) network;
-in
+{ siteOptions, ... }:
 {
   flake.modules.nixos.github-runner =
     {
@@ -13,6 +10,7 @@ in
     let
       inherit (lib) mkOption types;
       inherit (config.local) user;
+      inherit (config.local.site) network;
       inherit (config.services.onepassword-secrets) secretPaths;
       inherit (network.github) owner;
       cfg = config.local.runner;
@@ -42,6 +40,7 @@ in
       '';
     in
     {
+      imports = [ siteOptions ];
 
       # --- [OPTIONS] --------------------------------------------------------------------
 

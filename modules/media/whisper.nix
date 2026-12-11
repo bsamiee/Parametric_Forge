@@ -1,16 +1,14 @@
 {
-  flake.modules.homeManager.media =
+  # --- [WRAPPERS] -----------------------------------------------------------------------
+
+  local.wrappers.whisper-cpp =
     {
       lib,
       pkgFor,
       pkgs,
-      wrapPackage,
       ...
     }:
     let
-
-      # --- [GGML_MODELS] ----------------------------------------------------------------
-
       models = lib.mapAttrs (_: pkgs.fetchurl) {
         m = {
           url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin";
@@ -23,23 +21,30 @@
       };
     in
     {
+      package = lib.mkDefault (pkgFor "whisper-cpp");
+      flags = {
+        "-m" = models.m;
+        "-vm" = models.vm;
+        "--language" = "auto";
+        "--vad" = true;
+      };
+      passthru.models = models;
+    };
 
-      # --- [PACKAGES] -------------------------------------------------------------------
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
 
-      home.packages = [
-        (wrapPackage {
-          package = pkgFor "whisper-cpp";
-          args = [
-            "--add-flags"
-            (
-              lib.concatMapAttrsStringSep " " (flag: model: "-${flag} ${model}") models + " --language auto --vad"
-            )
-          ];
-        })
-      ];
+  flake.modules.homeManager.media =
+    { lib, pkgs, ... }:
+    {
 
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
+      # --- [PACKAGES]
 
-      xdg.dataFile = lib.concatMapAttrs (_: model: { "whisper/${model.name}".source = model; }) models;
+      home.packages = [ pkgs.wrapped.whisper-cpp ];
+
+      # --- [CONFIG_FILES]
+
+      xdg.dataFile = lib.concatMapAttrs (_: model: {
+        "whisper/${model.name}".source = model;
+      }) pkgs.wrapped.whisper-cpp.models;
     };
 }

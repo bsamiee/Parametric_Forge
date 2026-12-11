@@ -1,13 +1,10 @@
-{ config, inputs, ... }:
-let
-  inherit (config.local.network.caches) private;
-in
+{ inputs, siteOptions, ... }:
 {
   flake.modules = {
 
     # --- [NIXOS] ------------------------------------------------------------------------
 
-    nixos.base =
+    nixos.secrets =
       { config, lib, ... }:
       let
         inherit (config.local) user;
@@ -59,6 +56,7 @@ in
       let
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
         inherit (config.local) user;
+        inherit (config.local.site.network.caches) private;
         inherit (osConfig.local.env) gam;
         inherit (osConfig.local.nix) secretFiles;
 
@@ -358,6 +356,7 @@ in
         };
       in
       {
+        imports = [ siteOptions ];
 
         # --- [OPTIONS]
 

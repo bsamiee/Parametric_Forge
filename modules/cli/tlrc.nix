@@ -1,33 +1,22 @@
 {
-  flake.modules.homeManager.base =
+  # --- [WRAPPERS] -----------------------------------------------------------------------
+
+  local.wrappers.tlrc =
     {
-      config,
+      formatFile,
       lib,
+      pkgFor,
       pkgs,
+      theme,
       ...
     }:
     let
-      inherit (config.local.theme) palette;
-
-      # --- [PATHS] ----------------------------------------------------------------------
-
-      configFile = "${config.xdg.configHome}/tlrc/config.toml";
+      inherit (theme) palette;
     in
     {
-
-      # --- [PACKAGES] -------------------------------------------------------------------
-
-      home.packages = [ pkgs.tlrc ];
-
-      # --- [TLRC] -----------------------------------------------------------------------
-
-      # macOS tlrc reads ~/Library/Application Support, never XDG
-      home.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin { TLRC_CONFIG = configFile; };
-
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
-
-      home.file.${configFile}.source = (pkgs.formats.toml { }).generate "tlrc-config.toml" {
-        cache.dir = "${config.xdg.cacheHome}/tlrc";
+      package = lib.mkDefault (pkgFor "tlrc");
+      envDefault.TLRC_CONFIG = formatFile "toml" pkgs "tlrc-config.toml" {
+        cache.dir = "~/.cache/tlrc";
         output = {
           show_hyphens = true;
           compact = true;
@@ -55,5 +44,16 @@
           };
         };
       };
+    };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
+  flake.modules.homeManager.base =
+    { pkgs, ... }:
+    {
+
+      # --- [PACKAGES]
+
+      home.packages = [ pkgs.wrapped.tlrc ];
     };
 }

@@ -189,13 +189,13 @@ pub struct Config {
 }
 
 impl Config {
-    /// Decodes the settings document the build embeds from `STATUSBAR_CONFIG`.
+    /// Decodes a settings document passed from Zellij plugin configuration JSON.
     ///
     /// # Errors
     ///
     /// Returns [`serde_json::Error`] when the document does not match [`Config`].
-    pub fn embedded() -> Result<Self, serde_json::Error> {
-        serde_json::from_str(include_str!(env!("STATUSBAR_CONFIG")))
+    pub fn from_json(raw: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(raw)
     }
 }
 

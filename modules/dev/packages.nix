@@ -20,14 +20,7 @@
 
         # --- [PACKAGES]
 
-        home.packages = [
-          pkgs.angrr
-          pkgs.dix
-          pkgs.nix-diff
-          pkgs.nix-tree
-          pkgs.rom
-          pkgs.local.sqlite-extended
-        ];
+        home.packages = [ pkgs.local.sqlite-extended ];
 
         # --- [SQLITE]
 
@@ -51,17 +44,27 @@
         # --- [AGENT_LAUNCHERS]
 
         # Native installs update themselves in place, so a launcher per agent holds the QoS clamp every process it starts inherits
-        agentLaunchers =
-          pkgs.runCommandLocal "agent-launchers" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
+        agentLaunchers = lib.optional isDarwin (
+          pkgs.runCommandLocal "agent-launchers"
+            {
+              __structuredAttrs = true;
+              nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+              agents = {
+                agy = "${config.xdg.binHome}/agy";
+                claude = "${config.xdg.binHome}/claude";
+                codex = "${config.xdg.binHome}/codex";
+              };
+            }
             ''
               mkdir -p "$out/bin"
               # taskpolicy sits outside the store, absent from the build sandbox
               assertExecutable() { :; }
-              for agent in agy claude codex; do
-                makeBinaryWrapper /usr/sbin/taskpolicy "$out/bin/$agent" \
-                  --add-flags "-c utility ${config.xdg.binHome}/$agent"
+              for name in "''${!agents[@]}"; do
+                makeBinaryWrapper /usr/sbin/taskpolicy "$out/bin/$name" \
+                  --add-flag -c --add-flag utility --add-flag "''${agents[$name]}"
               done
-            '';
+            ''
+        );
       in
       {
         home.packages = [
@@ -74,21 +77,15 @@
 
           # --- [BUILD_TOOLS]
 
-          (pkgFor "cmake")
+          pkgs.cmake
+          pkgs.local.deploy-rs
           pkgs.ninja
           pkgs.pkl
           pkgs.zig
 
-          # --- [NIX]
+          # --- [DOCS_AND_SLIDES]
 
-          pkgs.deadnix
-          pkgs.nix-update
-          pkgs.nixd
-          pkgs.nixf
-          pkgs.nixfmt
-          pkgs.nixpkgs-hammering
-          pkgs.nurl
-          pkgs.statix
+          pkgs.slidev-cli
 
           # --- [PROFILING_AND_DEBUGGING]
 
@@ -102,7 +99,7 @@
           pkgs.actionlint
           pkgs.ast-grep
           pkgs.editorconfig-checker
-          pkgs.hk
+          (pkgFor "hk")
           pkgs.jactionlint
           pkgs.luajitPackages.luacheck
           pkgs.shellcheck
@@ -119,11 +116,8 @@
           (pkgFor "gdal")
           pkgs.pdal
         ]
+        ++ agentLaunchers
         ++ lib.optionals isDarwin [
-
-          # --- [AGENTS]
-
-          agentLaunchers
 
           # --- [BUILD_TOOLS]
 

@@ -31,6 +31,10 @@ mkPackageOverride
           "--version-regex=^n([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$"
         ];
         ciWeight = 17;
+        tripwire = {
+          stillNeeded = lib.versionOlder pkgs.ffmpeg-full.version "9.1";
+          reason = "nixpkgs ffmpeg-full reached ${pkgs.ffmpeg-full.version} (CVE-2026-125202 fixed in 9.1)";
+        };
       };
     }
   )

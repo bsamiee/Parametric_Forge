@@ -1,0 +1,42 @@
+[
+    {
+        "pname": "libclang",
+        "version": "23.1.5",
+        "hash": "sha256-dMASoh95uScT9u9tHfP9WeLi09pOt4Jk/k6CvYkGPSo="
+    },
+    {
+        "pname": "libclang.runtime.linux-arm64",
+        "version": "23.1.5",
+        "hash": "sha256-c91ZG+HIWgaBg/5eRbNVHjW1saDZhERnmuDRea/4cOw="
+    },
+    {
+        "pname": "libclang.runtime.linux-x64",
+        "version": "23.1.5",
+        "hash": "sha256-Fks5XuII7RHZB/w16lRKHn298JSquciS/aYpiKMNEF8="
+    },
+    {
+        "pname": "libclang.runtime.osx-arm64",
+        "version": "23.1.5",
+        "hash": "sha256-x9pMOY8U9XdOn7A2JWYTgYeDXgEzRE9Ze2fPynFPhw0="
+    },
+    {
+        "pname": "libClangSharp",
+        "version": "23.1.5",
+        "hash": "sha256-AZgwFPgQkXKDswef9BJiEc0nVJ8orP7PavoH6xgJJhY="
+    },
+    {
+        "pname": "libClangSharp.runtime.linux-arm64",
+        "version": "23.1.5",
+        "hash": "sha256-r9GKUKtFTtZGTBFnNEk9oS4nPA5B6JEZ8SDV1Tdkqm4="
+    },
+    {
+        "pname": "libClangSharp.runtime.linux-x64",
+        "version": "23.1.5",
+        "hash": "sha256-iUpe7GxF8QV8i+zuLgRSIovo6vgJaGxLSFiBnJanjp8="
+    },
+    {
+        "pname": "libClangSharp.runtime.osx-arm64",
+        "version": "23.1.5",
+        "hash": "sha256-cL0iByeTMFamnSW44IVFMA6roS0XU41Y1oQACFquFaE="
+    }
+]

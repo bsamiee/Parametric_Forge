@@ -1,0 +1,26 @@
+{
+    "name": "npm-tools",
+    "version": "0.1.0",
+    "private": true,
+    "dependencies": {
+        "@modelcontextprotocol/inspector": "^2.18.0",
+        "@n8n/cli": "^1.5.0",
+        "@pnp/cli-microsoft365": "^12.2.0-beta.27b1dab",
+        "@tavily/cli": "^1.0.2",
+        "awwwards-mcp": "^1.23.0",
+        "cf": "^1.0.0-rc.9",
+        "ctx7": "^0.13.1",
+        "defuddle": "^0.19.13",
+        "oxfmt": "^0.82.0"
+    },
+    "devDependencies": {
+        "@adobe/aio-cli": "^11.2.0",
+        "@aredotna/cli": "^0.12.0",
+        "@electron/asar": "^4.3.4",
+        "@gltf-transform/cli": "^4.5.1",
+        "@mermaid-js/mermaid-cli": "^12.2.0",
+        "@nexrender/cli": "^1.63.3",
+        "bambu-printer-mcp": "^1.1.112",
+        "hyperframes": "^0.10.22"
+    }
+}

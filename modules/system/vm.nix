@@ -1,10 +1,58 @@
-{ vzSystem, withSystem, ... }:
 {
+  config,
+  lib,
+  self,
+  withSystem,
+  ...
+}:
+let
+  # Upstream vz-vm.nix asserts this host platform
+  vzSystem = "aarch64-darwin";
+  vzHosts = lib.filterAttrs (_: host: lib.elem "vm-vz" host.modalities) config.local.hosts;
+
+  # --- [VM_RUNNER] ----------------------------------------------------------------------
+
+  # The runner writes its disks into $VZVM_STATE_DIR, else into the caller's working directory
+  mkVmRunner =
+    pkgs: host:
+    let
+      runner = self.nixosConfigurations.${host.name}.config.system.build.vm;
+    in
+    pkgs.runCommandLocal "vm-${host.name}"
+      {
+        nativeBuildInputs = [ pkgs.makeShellWrapper ];
+        meta = {
+          inherit (runner.meta) mainProgram;
+          description = "Run the ${host.name} NixOS VM under Apple Virtualization.framework";
+          hydraPlatforms = [ ];
+        };
+      }
+      ''
+        makeShellWrapper ${lib.getExe runner} "$out/bin/${runner.meta.mainProgram}" \
+          --run 'export VZVM_STATE_DIR="''${VZVM_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/vzvm/${host.name}}"'
+      '';
+in
+{
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  _module.args = { inherit vzSystem; };
+
+  # --- [OUTPUTS] ------------------------------------------------------------------------
+
+  perSystem =
+    { pkgs, system, ... }:
+    lib.mkIf (system == vzSystem) {
+      local.apps = lib.mapAttrs' (
+        name: host: lib.nameValuePair "vm-${name}" (mkVmRunner pkgs host)
+      ) vzHosts;
+    };
+
   flake.modules.nixos = {
 
-    # --- [VZ] ---------------------------------------------------------------------------
+    # --- [VZ]
 
-    vm-vz =
+    modality-vm-vz =
       {
         config,
         lib,
@@ -12,7 +60,7 @@
         ...
       }:
       let
-        inherit (config.local.host.vm) sshPort;
+        inherit (config.local.host) sshPort;
       in
       {
         imports = [ (modulesPath + "/virtualisation/vz-vm.nix") ];
@@ -31,13 +79,13 @@
         };
       };
 
-    # --- [PARALLELS] --------------------------------------------------------------------
+    # --- [PARALLELS]
 
-    vm-parallels.hardware.parallels.enable = true;
+    modality-vm-parallels.hardware.parallels.enable = true;
 
-    # --- [QEMU] -------------------------------------------------------------------------
+    # --- [QEMU]
 
-    vm-qemu =
+    modality-vm-qemu =
       { modulesPath, ... }:
       {
         imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];

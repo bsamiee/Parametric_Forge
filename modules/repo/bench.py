@@ -132,6 +132,15 @@ def _repository(*, check: bool) -> dict[str, object]:
     return measured
 
 
+def _nix_meta() -> dict[str, object]:
+    raw = json.loads(_run(("nix", "version", "--json")).stdout)
+    libraries = raw.get("libraries", {})
+    return {
+        "version": raw["version"],
+        "libraries": {k: libraries[k] for k in ("libcurl", "libgc", "libsqlite3") if k in libraries},
+    }
+
+
 def _leaves(tree: object, /, *path: str) -> Iterator[tuple[tuple[str, ...], object]]:
     if isinstance(tree, Mapping):
         for key, value in tree.items():
@@ -186,9 +195,16 @@ def main() -> int:
                 "repo": lambda: _repository(check=args.include_check),
             }
             measured = {name: measure() for name, measure in suites.items() if args.suite in {"all", name}}
+        nix_meta = _nix_meta() if args.suite in {"all", "eval"} else None
     except (OSError, subprocess.SubprocessError) as error:
         raise SystemExit(f"bench: {error}") from None
-    report: dict[str, object] = {"timestamp": f"{now:%Y-%m-%dT%H:%M:%SZ}", "git_sha": sha, "suite": args.suite, **measured}
+    report: dict[str, object] = {
+        "timestamp": f"{now:%Y-%m-%dT%H:%M:%SZ}",
+        "git_sha": sha,
+        "suite": args.suite,
+        **({} if nix_meta is None else {"nix": nix_meta}),
+        **measured,
+    }
     if before is not None:
         report["compare"] = {
             "baseline_file": str(baseline),

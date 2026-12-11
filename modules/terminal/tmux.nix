@@ -1,15 +1,16 @@
 {
-  flake.modules.homeManager.base =
-    { pkgs, ... }:
+  # --- [WRAPPERS] -----------------------------------------------------------------------
+
+  local.wrappers.tmux =
     {
-
-      # --- [PACKAGES] -------------------------------------------------------------------
-
-      home.packages = [ pkgs.tmux ];
-
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
-
-      xdg.configFile."tmux/tmux.conf".text = ''
+      lib,
+      pkgFor,
+      pkgs,
+      ...
+    }:
+    {
+      package = lib.mkDefault (pkgFor "tmux");
+      flags."-f" = pkgs.writeText "tmux.conf" ''
         set -s escape-time 0
         set -s extended-keys on
         set -s focus-events on
@@ -28,5 +29,16 @@
         bind-key D choose-client -Zy
         bind-key '=' choose-buffer -Zy
       '';
+    };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
+  flake.modules.homeManager.base =
+    { pkgs, ... }:
+    {
+
+      # --- [PACKAGES]
+
+      home.packages = [ pkgs.wrapped.tmux ];
     };
 }

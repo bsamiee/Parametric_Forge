@@ -3,13 +3,14 @@
   # --- [SANDBOX] ------------------------------------------------------------------------
 
   local.hosts.sandbox = {
-    kind = "nixos-vm";
+    class = "nixos";
     system = "aarch64-linux";
-    profile = "sandbox";
+    modalities = [ "vm-vz" ];
+    roles = [ "agent-sandbox" ];
     user = "bardiasamiee";
+    stateVersion = "26.11";
     os = [
       {
-        system.stateVersion = "26.11";
         nix.settings = {
           max-jobs = 2;
           cores = 2;
@@ -24,6 +25,5 @@
         };
       }
     ];
-    hm = [ { home.stateVersion = "26.11"; } ];
   };
 }

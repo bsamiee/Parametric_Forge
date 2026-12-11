@@ -34,9 +34,6 @@ defaults:
     run:
         shell: bash
 
-env:
-    NIKS3_URL: https://nix-cache.parametric-arsenal.cloud
-
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
@@ -77,8 +74,9 @@ jobs:
                   PACKAGE: ${{ inputs.package }}
               run: |
                   ci_plan="$(nix eval --read-only --json .#lib.ciPlan)"
-                  oidc_token="$(curl -fsS --retry 3 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" --url-query "audience=$NIKS3_URL" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)"
-                  response="$(jq -L .github -c 'include "cache"; exists_request' <<<"$ci_plan" | curl -fsS --retry 3 --json @- --oauth2-bearer "$oidc_token" "$NIKS3_URL/api/closures/exists")"
+                  niks3_url="$(jq -er .serverUrl <<<"$ci_plan")"
+                  oidc_token="$(curl -fsS --retry 3 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" --url-query "audience=$niks3_url" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)"
+                  response="$(jq -L .github -c 'include "cache"; exists_request' <<<"$ci_plan" | curl -fsS --retry 3 --json @- --oauth2-bearer "$oidc_token" "$niks3_url/api/closures/exists")"
                   misses="$(jq -L .github -c --argjson response "$response" --arg package "$PACKAGE" 'include "cache"; misses($response; $package)' <<<"$ci_plan")"
                   jq -r '"matrix=\(.chains | tojson)", "hosts=\(.hosts | tojson)"' <<<"$misses" >>"$GITHUB_OUTPUT"
                   jq -L .github -r 'include "cache"; misses_summary' <<<"$misses" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -100,7 +98,11 @@ jobs:
               uses: $/.github/actions/setup-nix
               timeout-minutes: *net
               with:
-                  niks3-url: ${{ case(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository), env.NIKS3_URL, '') }}
+                  niks3-url: ${{ case(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository), 'auto', '') }}
+            - name: Verify flake.lock has no drift
+              run: |
+                  nix flake lock --no-update-lock-file
+                  git diff --exit-code flake.lock
             # --all-systems evaluates every system but builds only the checks of this aarch64-linux runner
             - name: Run flake checks
               run: nix flake check --all-systems --keep-going --print-build-logs
@@ -161,7 +163,7 @@ jobs:
               uses: $/.github/actions/setup-nix
               timeout-minutes: *net
               with:
-                  niks3-url: ${{ env.NIKS3_URL }}
+                  niks3-url: auto
             - wait: reclaim
             - id: build
               name: Build packages
@@ -203,7 +205,7 @@ jobs:
               uses: $/.github/actions/setup-nix
               timeout-minutes: *net
               with:
-                  niks3-url: ${{ env.NIKS3_URL }}
+                  niks3-url: auto
             - name: Build deploy profile and install test
               env:
                   INSTALLABLES: ${{ toJSON(matrix.installables) }}

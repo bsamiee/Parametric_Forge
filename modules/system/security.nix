@@ -1,7 +1,4 @@
-{ config, ... }:
-let
-  inherit (config.local) network;
-in
+{ siteOptions, ... }:
 {
   flake.modules = {
 
@@ -22,8 +19,10 @@ in
       { config, lib, ... }:
       let
         inherit (config.local) user;
+        inherit (config.local.site) network;
       in
       {
+        imports = [ siteOptions ];
 
         # --- [SUDO]
 

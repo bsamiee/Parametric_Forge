@@ -1,16 +1,22 @@
-{ config, ... }:
-let
-  inherit (config.flake.modules) nixos;
-in
 {
 
   # --- [LUCKY] --------------------------------------------------------------------------
 
   local.hosts.lucky = {
-    kind = "nixos-vps";
+    class = "nixos";
     system = "x86_64-linux";
-    profile = "server";
+    modalities = [
+      "vps"
+      "vps-hostinger"
+    ];
+    roles = [ "server" ];
+    aspects = [
+      "traefik"
+      "atuin"
+      "niks3"
+    ];
     user = "bardiasamiee";
+    stateVersion = "27.05";
     rcloneSftp = true;
     uplink = {
       mac = "68:e8:d4:b7:51:98";
@@ -24,23 +30,11 @@ in
       ];
     };
     hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE0HDuh5MWCWcHLltVktkShVDmCujlqNXpY2dfD5AtmJ";
-    vps = {
-      provider = "hostinger";
-      id = 1196440;
-    };
     os = [
-      nixos.traefik
-      nixos.atuin
-      nixos.niks3
       {
-        system.stateVersion = "27.05";
-        # Two vCPUs serve the cache, so builds go to derby whenever it has a free slot
-        nix.settings = {
-          max-jobs = 1;
-          cores = 2;
-        };
+        # Two vCPUs serve the cache and Atuin; cap local build concurrency
+        nix.settings.max-jobs = 1;
       }
     ];
-    hm = [ { home.stateVersion = "27.05"; } ];
   };
 }

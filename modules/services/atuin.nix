@@ -1,11 +1,209 @@
-{ config, ... }:
+{
+  lib,
+  siteOptions,
+  ...
+}:
 let
-  inherit (config.local) network;
+
+  # --- [SETTINGS] -----------------------------------------------------------------------
+
+  defaultResumeCommands = {
+    claude = "claude --resume {id}";
+    codex = "codex resume --no-daemon {id}";
+    antigravity = "agy --remote-control --conversation={id}";
+  };
+
+  # Site-free Atuin defaults shared by local.wrappers.atuin and Wave A Home Manager settings
+  baseAtuinSettings = {
+    output = {
+      enabled = true;
+      max_disk_usage = "10GiB";
+      command_filter = [
+        "^\\s*(cd\\s+\\S+\\s*(&&|;)\\s*)?(cat|bat|head|tail|nl|less|sed\\s+-[a-zA-Z]*n[a-zA-Z]*)\\s[^;&|\\n]*$"
+      ];
+    };
+    threads = {
+      enabled = true;
+      capture_tool_output = false;
+      filter_mode = "workspace";
+      resume_chooser = false;
+    };
+    search_mode = "daemon-fuzzy";
+    search_mode_shell_up_key_binding = "prefix";
+    filter_mode_shell_up_key_binding = "global";
+    search = {
+      filters = [
+        "workspace"
+        "directory"
+        "session"
+        "global"
+        "host"
+        "session-preload"
+      ];
+      shells = "all";
+    };
+    # Compiled default stays false for old installs; Atuin's generated config sets true
+    enter_accept = true;
+    command_chaining = true;
+    ctrl_n_shortcuts = true;
+    style = "full";
+    inline_height = 50;
+    inline_height_shell_up_key_binding = 15;
+    invert = true;
+    preview.strategy = "fixed";
+    max_preview_height = 6;
+    keymap_mode = "auto";
+    word_jump_mode = "subl";
+    word_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    scroll_context_lines = 2;
+    ui.columns = [
+      "exit"
+      "duration"
+      "time"
+      {
+        type = "directory";
+        width = 24;
+      }
+      "command"
+    ];
+    history_filter = [ "^echo wait(ing)?$" ];
+    cwd_filter = [ "/(?:\\.git|node_modules|target/(?:debug|release))(?:/|$)" ];
+    history_format = "{time} {directory} ❯ {command}";
+    stats = {
+      common_prefix = [
+        "sudo"
+        "run0"
+        "time"
+        "nohup"
+      ];
+      ignored_commands = [
+        "ls"
+        "cd"
+        "pwd"
+        "exit"
+        "clear"
+        "history"
+      ];
+    };
+  };
+
+  themeOf =
+    theme:
+    let
+      inherit (theme) roles;
+    in
+    {
+      theme.name = theme.name;
+      colors = lib.mapAttrs (_: c: c.hex) {
+        Base = roles.text.primary;
+        Muted = roles.text.muted;
+        Title = roles.accent.tertiary;
+        Annotation = roles.text.muted;
+        Guidance = roles.accent.primary;
+        Important = roles.accent.secondary;
+        AlertInfo = roles.state.info;
+        AlertWarn = roles.state.warning;
+        AlertError = roles.state.danger;
+        SyntaxCommand = roles.syntax.function;
+        SyntaxFlag = roles.syntax.operator;
+        SyntaxString = roles.syntax.string;
+        SyntaxVariable = roles.syntax.variable;
+        SyntaxOperator = roles.syntax.operator;
+        SyntaxComment = roles.syntax.comment;
+      };
+    };
 in
 {
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  local.wrappers.atuin =
+    {
+      config,
+      formatFile,
+      lib,
+      pkgFor,
+      pkgs,
+      theme,
+      ...
+    }:
+    let
+      inherit (pkgs.stdenv.hostPlatform) isLinux;
+      atuinSettings =
+        baseAtuinSettings
+        // {
+          show_whats_new = false;
+          daemon = {
+            enabled = true;
+            systemd_socket = isLinux;
+          };
+          logs = {
+            dir = config.logsDir;
+            level = "error";
+            retention = "14d";
+          };
+          security.sensitive_files = [
+            "~/.local/state/op/**"
+            "~/.local/state/mcp-auth/**"
+            "~/.config/pg/pgpass"
+            "~/.config/gam/oauth2service.json"
+            "~/.config/doppler/**"
+            "~/.config/rclone/**"
+            "~/.config/docker/config.json"
+            "~/.local/share/gnupg/private-keys-v1.d/**"
+            "~/.cache/aws/**"
+          ];
+          threads = baseAtuinSettings.threads // {
+            resume = config.resumeCommands;
+          };
+          theme.name = theme.name;
+        }
+        // lib.optionalAttrs (config.syncAddress != null) {
+          sync_address = config.syncAddress;
+        };
+      atuinConfigFile = formatFile "toml" pkgs "config.toml" atuinSettings;
+      atuinThemeFile = formatFile "toml" pkgs "${theme.name}.toml" (themeOf theme);
+      atuinConfigDir = pkgs.linkFarm "atuin-config" [
+        {
+          name = "config.toml";
+          path = atuinConfigFile;
+        }
+        {
+          name = "themes/${theme.name}.toml";
+          path = atuinThemeFile;
+        }
+      ];
+    in
+    {
+      options = {
+        syncAddress = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+        };
+        logsDir = lib.mkOption {
+          type = lib.types.str;
+          default = "~/.local/state/atuin/logs";
+        };
+        resumeCommands = lib.mkOption {
+          type = lib.types.attrsOf lib.types.str;
+          default = defaultResumeCommands;
+        };
+      };
+      config = {
+        package = lib.mkDefault (pkgFor "atuin");
+        envDefault.ATUIN_CONFIG_DIR = atuinConfigDir;
+        buildCommand.validateConfig = lib.mkIf (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
+          HOME="$TMPDIR" ATUIN_CONFIG_DIR=${atuinConfigDir} ${lib.getExe config.package} config check
+        '';
+        passthru.config = atuinConfigFile;
+      };
+    };
+
+  # --- [OUTPUTS] ------------------------------------------------------------------------
+
   flake.modules = {
 
-    # --- [NIXOS] ------------------------------------------------------------------------
+    # --- [NIXOS]
 
     nixos.atuin =
       {
@@ -16,6 +214,7 @@ in
       }:
       let
         inherit (config.local) user;
+        inherit (config.local.site) network;
         inherit (config.services.onepassword-secrets) secretPaths;
         inherit (network.github) owner;
 
@@ -37,6 +236,7 @@ in
           '';
       in
       {
+        imports = [ siteOptions ];
 
         # --- [DEFINITIONS]
 
@@ -71,8 +271,9 @@ in
         };
       };
 
-    # --- [HOME_MANAGER] -----------------------------------------------------------------
+    # --- [HOME_MANAGER]
 
+    # Wave A retains zsh-init.patch-backed Home Manager setup; Phase 04 switches atomically to pkgs.wrapped.atuin.wrap
     homeManager.base =
       {
         config,
@@ -85,7 +286,7 @@ in
       }:
       let
         inherit (config.local) theme;
-        inherit (theme) roles;
+        inherit (config.local.site) network;
 
         # --- [ZSH_INIT_SCRIPT]
 
@@ -100,6 +301,7 @@ in
         '';
       in
       {
+        imports = [ siteOptions ];
 
         # --- [DEFINITIONS]
 
@@ -119,105 +321,15 @@ in
             logLevel = "error";
           };
 
-          settings = {
+          settings = baseAtuinSettings // {
             sync_address = network.atuin.url;
-            output = {
-              enabled = true;
-              max_disk_usage = "10GiB";
-              command_filter = [
-                "^\\s*(cd\\s+\\S+\\s*(&&|;)\\s*)?(cat|bat|head|tail|nl|less|sed\\s+-[a-zA-Z]*n[a-zA-Z]*)\\s[^;&|\\n]*$"
-              ];
-            };
-            threads = {
-              enabled = true;
-              capture_tool_output = false;
-              filter_mode = "workspace";
-              resume_chooser = false;
-              resume = {
-                claude = "claude --resume {id}";
-                codex = "codex resume --no-daemon {id}";
-                antigravity = "agy --remote-control --conversation={id}";
-              };
-            };
-            search_mode = "daemon-fuzzy";
-            search_mode_shell_up_key_binding = "prefix";
-            filter_mode_shell_up_key_binding = "global";
-            search = {
-              filters = [
-                "workspace"
-                "directory"
-                "session"
-                "global"
-                "host"
-                "session-preload"
-              ];
-              shells = "all";
-            };
-            # Compiled default stays false for old installs; Atuin's generated config sets true
-            enter_accept = true;
-            command_chaining = true;
-            ctrl_n_shortcuts = true;
-            style = "full";
-            inline_height = 50;
-            inline_height_shell_up_key_binding = 15;
-            invert = true;
-            preview.strategy = "fixed";
-            max_preview_height = 6;
-            keymap_mode = "auto";
-            word_jump_mode = "subl";
-            word_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
-            scroll_context_lines = 2;
-            ui.columns = [
-              "exit"
-              "duration"
-              "time"
-              {
-                type = "directory";
-                width = 24;
-              }
-              "command"
-            ];
-            history_filter = [ "^echo wait(ing)?$" ];
-            cwd_filter = [ "/(?:\\.git|node_modules|target/(?:debug|release))(?:/|$)" ];
-            history_format = "{time} {directory} ❯ {command}";
-            stats = {
-              common_prefix = [
-                "sudo"
-                "time"
-                "nohup"
-              ];
-              ignored_commands = [
-                "ls"
-                "cd"
-                "pwd"
-                "exit"
-                "clear"
-                "history"
-              ];
+            threads = baseAtuinSettings.threads // {
+              resume = defaultResumeCommands;
             };
             theme.name = theme.name;
           };
 
-          themes.${theme.name} = {
-            theme.name = theme.name;
-            colors = lib.mapAttrs (_: c: c.hex) {
-              Base = roles.text.primary;
-              Muted = roles.text.muted;
-              Title = roles.accent.tertiary;
-              Annotation = roles.text.muted;
-              Guidance = roles.accent.primary;
-              Important = roles.accent.secondary;
-              AlertInfo = roles.state.info;
-              AlertWarn = roles.state.warning;
-              AlertError = roles.state.danger;
-              SyntaxCommand = roles.syntax.function;
-              SyntaxFlag = roles.syntax.operator;
-              SyntaxString = roles.syntax.string;
-              SyntaxVariable = roles.syntax.variable;
-              SyntaxOperator = roles.syntax.operator;
-              SyntaxComment = roles.syntax.comment;
-            };
-          };
+          themes.${theme.name} = themeOf theme;
         };
 
         # --- [LAUNCHD]

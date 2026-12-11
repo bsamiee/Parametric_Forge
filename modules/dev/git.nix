@@ -189,6 +189,7 @@
 
       programs.delta = {
         enable = true;
+        package = pkgs.wrapped.delta;
         enableGitIntegration = true;
 
         options = {

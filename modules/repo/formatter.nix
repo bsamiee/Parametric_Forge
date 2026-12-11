@@ -1,73 +1,54 @@
-{ inputs, ... }:
+{ config, lib, ... }:
+let
+  root = ../..;
+  formatSrc = lib.fileset.toSource {
+    inherit root;
+    fileset = lib.fileset.difference root (
+      lib.fileset.unions [
+        # Keep ../../.editorconfig in formatSrc so stylua and oxfmt inside checks.treefmt read repo indent/line settings
+        ../../.gitattributes
+        ../../.gitignore
+        ../../LICENSE
+        (lib.fileset.fileFilter (
+          f:
+          f.name == ".envrc"
+          || f.name == "pnpm-lock.yaml"
+          || lib.elem true (
+            map f.hasExt [
+              "diff"
+              "jq"
+              "lock"
+              "md"
+              "patch"
+            ]
+          )
+        ) root)
+        ../../modules/macos/Casks
+      ]
+    );
+  };
+  treefmtArgs = {
+    enableRustfmt = true;
+    statixDisabled = (lib.importTOML ../../statix.toml).disabled;
+    excludes = [
+      ".editorconfig"
+      "*.jq"
+      "*.md"
+      "modules/macos/Casks/*.rb"
+    ];
+  };
+in
 {
-  imports = [ inputs.treefmt-nix.flakeModule ];
-
   perSystem =
     { pkgs, ... }:
+    let
+      wrapper = config.flake.lib.mkTreefmt pkgs treefmtArgs;
+    in
     {
 
-      # --- [SETTINGS] -------------------------------------------------------------------
+      # --- [OUTPUTS] --------------------------------------------------------------------
 
-      treefmt.settings = {
-        formatter = {
-          ruff-check.options = [
-            "--fix-only"
-            "--no-cache"
-          ];
-          ruff-check.stdin-options = [
-            "check"
-            "--fix-only"
-            "--quiet"
-            "--no-cache"
-            "--stdin-filename"
-            "$path"
-            "-"
-          ];
-          ruff-format.stdin-options = [
-            "format"
-            "--stdin-filename"
-            "$path"
-            "-"
-          ];
-        };
-        on-unmatched = "fatal";
-        excludes = [
-          ".editorconfig"
-          "*.jq"
-          "*.md"
-          "modules/macos/Casks/*.rb"
-        ];
-      };
-
-      # --- [PROGRAMS] -------------------------------------------------------------------
-
-      treefmt.programs = {
-        deadnix = {
-          enable = true;
-          priority = -15;
-        };
-        statix = {
-          enable = true;
-          priority = -10;
-          disabled-lints = (pkgs.lib.importTOML ../../statix.toml).disabled;
-        };
-        nixf-diagnose = {
-          enable = true;
-          priority = -5;
-        };
-        nixfmt.enable = true;
-        rustfmt.enable = true;
-        ruff-check = {
-          enable = true;
-          priority = -5;
-        };
-        ruff-format.enable = true;
-        tombi.enable = true;
-        stylua.enable = true;
-        oxfmt = {
-          enable = true;
-          package = pkgs.local.oxfmt;
-        };
-      };
+      formatter = wrapper;
+      checks.treefmt = wrapper.check formatSrc;
     };
 }

@@ -1,0 +1,145 @@
+{
+  callPackage,
+  fetchzip,
+  lib,
+  makeBinaryWrapper,
+  pins,
+  pyproject-nix,
+  python313,
+  python313Packages,
+  stdenv,
+  stdenvNoCC,
+  uv2nix,
+}:
+let
+  inherit (stdenv.hostPlatform) isDarwin;
+  wheelStdenv =
+    if isDarwin then
+      stdenv.override {
+        targetPlatform = stdenv.targetPlatform // {
+          darwinSdkVersion = "27.0";
+        };
+      }
+    else
+      stdenv;
+  hacks = callPackage pyproject-nix.build.hacks { };
+  pythonBase = callPackage pyproject-nix.build.packages {
+    python = python313;
+    stdenv = wheelStdenv;
+  };
+  prebuiltBuildSystem =
+    final: pkg:
+    (hacks.nixpkgsPrebuilt { from = pkg; }).overrideAttrs (old: {
+      installPhase = old.installPhase + ''
+        mkdir -p "$out/nix-support"
+        printf 'addToSearchPath NIX_PYPROJECT_PYTHONPATH "%s"\n' \
+          "$out/${final.python.sitePackages}" >"$out/nix-support/setup-hook"
+      '';
+    });
+  buildSystemsOverlay = final: _prev: {
+    # Suppress uncached darwin-deployment-target-hook-27.0 on prebuilt wheels while keeping wheelStdenv darwinSdkVersion = "27.0" for pypa.selectWheels
+    darwinMinVersionHook = null;
+    setuptools = prebuiltBuildSystem final python313Packages.setuptools;
+    wheel = prebuiltBuildSystem final python313Packages.wheel;
+  };
+  gitArchiveOverlay =
+    final: prev:
+    lib.optionalAttrs (prev ? blender-mcp) {
+      blender-mcp =
+        let
+          lockedGit = prev.blender-mcp.passthru.package.source.git;
+        in
+        assert lib.assertMsg (lib.hasSuffix "#${pins.blender-mcp.version}" lockedGit)
+          "uv-tools: pins.json blender-mcp (${pins.blender-mcp.version}) diverges from workstation/uv.lock (${lockedGit}); run `nix run .#update-pins -- --pins --tools`";
+        prev.blender-mcp.overrideAttrs (_: {
+          src = fetchzip { inherit (pins.blender-mcp) url hash; };
+        });
+    }
+    // lib.optionalAttrs (prev ? ipsw-parser) {
+      # Both doronz88 wheels (ipsw-parser & pymobiledevice3) accidentally ship MkDocs overrides/main.html
+      ipsw-parser = prev.ipsw-parser.overrideAttrs (old: {
+        postInstall = (old.postInstall or "") + ''
+          rm -rf "$out/${final.python.sitePackages}/overrides"
+        '';
+      });
+    };
+  mkEnv =
+    name: root:
+    let
+      workspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = root; };
+      overlay = workspace.mkPyprojectOverlay { sourcePreference = "wheel"; };
+      pythonSet = pythonBase.overrideScope (
+        lib.composeManyExtensions [
+          buildSystemsOverlay
+          overlay
+          gitArchiveOverlay
+        ]
+      );
+    in
+    pythonSet.mkVirtualEnv name workspace.deps.default;
+  headlessEnv = mkEnv "uv-tools-headless" ./headless;
+  workstationEnv = mkEnv "uv-tools-workstation" ./workstation;
+  headlessBins = [
+    "mcp-proxy-for-aws"
+    "mcp-proxy-for-aws-cli"
+  ];
+  workstationBins = [
+    "aep-compare"
+    "aep-inspect"
+    "aep-validate"
+    "aep-visualize"
+    "blender-mcp"
+    "ftcli"
+    "ifcquery"
+    "mcp-for-blender"
+    "notebooklm"
+    "otiocat"
+    "otioconvert"
+    "otiopluginfo"
+    "otiostat"
+    "otiotool"
+    "psd2svg"
+    "pymobiledevice3"
+  ];
+in
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+stdenvNoCC.mkDerivation {
+  pname = "uv-tools";
+  version = "0.1.0";
+  outputs = [
+    "out"
+    "headless"
+  ];
+  nativeBuildInputs = [ makeBinaryWrapper ];
+  dontUnpack = true;
+  dontConfigure = true;
+  dontBuild = true;
+  installPhase = ''
+    runHook preInstall
+    mkdir -p "$headless/bin" "$out"
+    for cmd in ${lib.escapeShellArgs headlessBins}; do
+      test -x "${headlessEnv}/bin/$cmd"
+      ln -s "${headlessEnv}/bin/$cmd" "$headless/bin/$cmd"
+    done
+    ${lib.optionalString isDarwin ''
+      mkdir -p "$out/bin"
+      for cmd in ${lib.escapeShellArgs workstationBins}; do
+        test -x "${workstationEnv}/bin/$cmd"
+        ln -s "${workstationEnv}/bin/$cmd" "$out/bin/$cmd"
+      done
+      test -x "${workstationEnv}/bin/bat"
+      ln -s "${workstationEnv}/bin/bat" "$out/bin/blender-asset-tracer"
+      makeBinaryWrapper "${workstationEnv}/bin/python" "$out/bin/ifctester" --add-flags "-I -m ifctester"
+    ''}
+    runHook postInstall
+  '';
+  passthru.ciWeight = 6;
+  meta = {
+    description = "Pure-Nix Python CLI bundle built from uv.lock via uv2nix";
+    license = lib.licenses.mit;
+    platforms = lib.platforms.unix;
+    outputsToInstall = [ "headless" ] ++ lib.optional isDarwin "out";
+  };
+}

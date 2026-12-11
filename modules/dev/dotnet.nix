@@ -20,10 +20,7 @@ in
         # --- [DOTNET]
 
         withDotnet = !host.isVps;
-        dotnetSdk = pkgs.dotnetCorePackages.combinePackages [
-          pkgs.dotnetCorePackages.sdk_11_0-bin
-          pkgs.dotnetCorePackages.sdk_10_0-bin
-        ];
+        dotnetSdk = pkgs.local.dotnet-sdk;
         dotnetRoot = "${dotnetSdk}/share/dotnet";
         dotnetArch =
           pkgs.stdenv.hostPlatform.system
@@ -39,11 +36,13 @@ in
           dotnetSdk = lib.mkOption {
             type = lib.types.package;
             default = dotnetSdk;
+            defaultText = lib.literalMD "`pkgs.local.dotnet-sdk`";
             readOnly = true;
           };
           dotnetRoot = lib.mkOption {
             type = lib.types.str;
             default = dotnetRoot;
+            defaultText = lib.literalMD "`\${pkgs.local.dotnet-sdk}/share/dotnet`";
             readOnly = true;
           };
         };
@@ -69,29 +68,15 @@ in
     homeManager.dev =
       {
         lib,
-        osConfig,
         pkgs,
         ...
       }:
       let
-        inherit (osConfig.local.env) dotnetSdk;
-
-        # --- [DOTNET_TOOLS]
-
-        mkDotnetTool =
-          package: row:
-          (pkgs.buildDotnetGlobalTool {
-            pname = builtins.head row.commands;
-            inherit (row) version;
-            nugetName = package;
-            nugetHash = row.hash;
-            executables = row.commands;
-            dotnet-sdk = dotnetSdk;
-            dotnet-runtime = dotnetSdk;
-          }).overrideAttrs
-            {
-              useDotnetFromEnv = false;
-            };
+        dotnetSdk = pkgs.local.dotnet-sdk;
+        dotnetTools =
+          manifest.tools.dotnet
+          |> lib.filterAttrs (_: row: !(row.envOnly or false))
+          |> lib.mapAttrsToList (_: row: pkgs.local.${builtins.head row.commands});
       in
       {
 
@@ -103,9 +88,7 @@ in
 
         # --- [PACKAGES]
 
-        home.packages = lib.mapAttrsToList mkDotnetTool manifest.tools.dotnet ++ [
-          dotnetSdk
-        ];
+        home.packages = dotnetTools ++ [ dotnetSdk ];
 
         # --- [DOTNET]
 

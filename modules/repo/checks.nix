@@ -1,12 +1,15 @@
 {
   config,
+  inputs,
   lib,
   localPackageNames,
+  mkChords,
   self,
   ...
 }:
 let
-  inherit (config.local) manifest;
+  flakeConfig = config;
+  inherit (flakeConfig.local) manifest;
 
   # --- [SOURCES] ------------------------------------------------------------------------
 
@@ -24,6 +27,15 @@ let
     ../../ruff.toml
     ../../ty.toml
   ];
+  relPath = p: lib.removePrefix "${toString root}/" (toString p);
+  moduleFiles = lib.filesystem.listFilesRecursive (root + "/modules") |> map relPath;
+  packageFiles = lib.filesystem.listFilesRecursive (root + "/packages") |> map relPath;
+  blenderDirs =
+    moduleFiles
+    |> lib.filter (p: lib.hasSuffix ".py" p && baseNameOf (dirOf p) == "blender")
+    |> map dirOf
+    |> lib.uniqueStrings;
+
   # --- [ASSERTIONS] ---------------------------------------------------------------------
 
   duplicates =
@@ -36,38 +48,500 @@ let
     inherit expr;
     expected = if builtins.isAttrs expr then lib.mapAttrs (_: _: [ ]) expr else [ ];
   };
+  rawRoot = builtins.unsafeDiscardStringContext (toString self);
+  hasSourceLeak =
+    v:
+    if builtins.isString v then
+      lib.hasInfix rawRoot (builtins.unsafeDiscardStringContext v)
+    else if builtins.isPath v then
+      let
+        s = builtins.unsafeDiscardStringContext (toString v);
+      in
+      s == rawRoot || (lib.hasPrefix "${rawRoot}/" s && lib.pathIsDirectory v)
+    else if builtins.isList v then
+      lib.any hasSourceLeak v
+    else
+      false;
+  sourceLeaksIn =
+    prefix: attrs:
+    attrs
+    |> lib.filterAttrs (
+      _: drv: lib.isDerivation drv && lib.any hasSourceLeak (builtins.attrValues (drv.drvAttrs or { }))
+    )
+    |> lib.attrNames
+    |> map (n: "${prefix}.${n}");
+
+  # --- [HOISTED_INVARIANTS] -------------------------------------------------------------
+
+  # Strictly zero OS/HM evaluation so checks.invariants stays <300 ms across all systems
+  sharedInvariantTests = {
+    testFlakeSchemaClean =
+      let
+        allowed = [
+          "apps"
+          "bundlers"
+          "checks"
+          "darwinConfigurations"
+          "darwinModules"
+          "deploy"
+          "devShells"
+          "flakeModule"
+          "flakeModules"
+          "formatter"
+          "herculesCI"
+          "homeConfigurations"
+          "homeModule"
+          "homeModules"
+          "hydraJobs"
+          "legacyPackages"
+          "lib"
+          "nixosConfigurations"
+          "nixosModules"
+          "nixopsConfigurations"
+          "overlays"
+          "packages"
+          "templates"
+        ];
+      in
+      expectEmpty (lib.filter (k: !lib.elem k allowed) (lib.attrNames self.outputs));
+
+    testTemplateHygiene =
+      let
+        consumerInputs = [
+          "crane"
+          "flake-parts"
+          "import-tree"
+          "nix-wrapper-modules"
+          "nixpkgs"
+          "pyproject-nix"
+          "rust-overlay"
+          "self"
+          "uv2nix"
+        ];
+        expectedFleetStubs =
+          lib.attrNames inputs |> lib.filter (n: !lib.elem n consumerInputs) |> lib.sort builtins.lessThan;
+        checkTemplate =
+          name: tmpl:
+          let
+            expr = import (tmpl.path + "/flake.nix");
+            stubbed =
+              (expr.inputs.platform.inputs or { })
+              |> lib.filterAttrs (_: v: (v.follows or null) == "")
+              |> lib.attrNames
+              |> lib.sort builtins.lessThan;
+          in
+          {
+            missingEnvrc = lib.optional (!builtins.pathExists (tmpl.path + "/.envrc")) name;
+            strayLock = lib.optional (builtins.pathExists (tmpl.path + "/flake.lock")) name;
+            stubMismatch = lib.optional (
+              stubbed != expectedFleetStubs
+            ) "${name}: stubbed=[${toString stubbed}] expected=[${toString expectedFleetStubs}]";
+          };
+      in
+      expectEmpty (
+        lib.zipAttrsWith (_: lib.concatLists) (lib.mapAttrsToList checkTemplate self.templates)
+      );
+
+    testRepoHygiene =
+      let
+        nonDotRootDirs =
+          builtins.readDir root
+          |> lib.filterAttrs (n: t: t == "directory" && !lib.hasPrefix "." n)
+          |> lib.attrNames
+          |> lib.sort builtins.lessThan;
+        allFiles = moduleFiles ++ packageFiles;
+        segments = lib.splitString "/";
+        stemOf = seg: if lib.hasPrefix "." seg then seg else lib.head (lib.splitString "." seg);
+        bannedStems = [
+          "common"
+          "utils"
+          "helpers"
+          "misc"
+          "drivers"
+          "types"
+          "core"
+          "profile"
+          "aspects"
+          "outputs"
+          "flake"
+          "meta"
+        ];
+        dirsOf =
+          base:
+          let
+            walk =
+              dir:
+              let
+                entries = builtins.readDir dir;
+                subDirs =
+                  entries
+                  |> lib.filterAttrs (_: t: t == "directory")
+                  |> lib.attrNames
+                  |> map (n: dir + "/${n}");
+              in
+              [
+                {
+                  path = relPath dir;
+                  count = builtins.length (lib.attrNames entries);
+                }
+              ]
+              ++ lib.concatMap walk subDirs;
+          in
+          walk base;
+        allDirs = dirsOf (root + "/modules") ++ dirsOf (root + "/packages");
+      in
+      expectEmpty {
+        rootDirs = lib.optional (
+          nonDotRootDirs != [
+            "modules"
+            "packages"
+          ]
+        ) "got ${toString nonDotRootDirs}";
+        defaultNix = lib.filter (p: baseNameOf p == "default.nix") allFiles;
+        nestedFlakeLocks = lib.filter (p: baseNameOf p == "flake.lock") allFiles;
+        nestedFlakeNix = lib.filter (
+          p: baseNameOf p == "flake.nix" && !lib.hasPrefix "modules/_templates/" p
+        ) allFiles;
+        tooDeepModules = lib.filter (p: lib.hasPrefix "modules/" p && lib.length (segments p) > 4) allFiles;
+        tooDeepRepo = lib.filter (p: lib.length (segments p) > 5) allFiles;
+        singleChildDirs =
+          allDirs
+          |> lib.filter (d: d.count <= 1 && d.path != "packages/zellij-statusbar/.cargo")
+          |> map (d: d.path);
+        bannedNames =
+          (map (d: d.path) allDirs ++ allFiles)
+          |> lib.filter (
+            p:
+            lib.any (
+              seg:
+              !(lib.hasPrefix "modules/_templates/" p && seg == "flake.nix") && lib.elem (stemOf seg) bannedStems
+            ) (segments p)
+          );
+      };
+
+    testNoHardcodedProductIds =
+      let
+        sourceExts = [
+          ".nix"
+          ".py"
+          ".sh"
+          ".rs"
+          ".ts"
+          ".js"
+          ".lua"
+          ".jq"
+          ".rb"
+          ".yml"
+          ".yaml"
+        ];
+        hasSourceExt = p: lib.any (ext: lib.hasSuffix ext p) sourceExts;
+        dataFiles = [
+          "modules/system/users.nix"
+          "modules/system/network.nix"
+          "modules/macos/catalog.nix"
+          "modules/packages/_manifest.nix"
+          "modules/repo/checks.nix"
+        ];
+        engineAllowlist = [ "modules/apps/unreal.nix" ];
+        # Temporary staging allowlist retired in Wave C-Prep (Phase 07) when github-runner.nix parameterizes onto options.local.runners
+        wavePending = [
+          "modules/services/github-runner.nix"
+        ];
+        isHostData =
+          p:
+          lib.hasPrefix "modules/hosts/" p
+          && !lib.elem p [
+            "modules/hosts/hosts.nix"
+            "modules/hosts/install.nix"
+          ];
+        codeFiles =
+          (
+            moduleFiles
+            ++ packageFiles
+            ++ (lib.filesystem.listFilesRecursive (root + "/.github") |> map relPath)
+          )
+          |> lib.filter (
+            p:
+            hasSourceExt p
+            && baseNameOf p != "pnpm-lock.yaml"
+            && !lib.hasPrefix ".github/actions/nix-env/dist/" p
+            && !lib.elem p (dataFiles ++ wavePending)
+            && !isHostData p
+          );
+        productInfix = [
+          "parametric_forge"
+          "__forge"
+          "_forge"
+          "forge-"
+        ];
+        productWordRe = ".*([^[:alnum:]_]|^)(forge|rasm|zirbana)([^[:alnum:]_]|$).*";
+        engineRe = ".*([^[:alnum:]_]|^)(unreal|epicgames)([^[:alnum:]_]|$).*";
+        hasLine =
+          pred: p: lib.any pred (lib.splitString "\n" (lib.toLower (builtins.readFile (root + "/${p}"))));
+        hasProduct =
+          l: lib.any (t: lib.hasInfix t l) productInfix || builtins.match productWordRe l != null;
+        hasEngine = l: builtins.match engineRe l != null;
+      in
+      expectEmpty {
+        productLeaks = lib.filter (hasLine hasProduct) codeFiles;
+        engineLeaks = lib.filter (p: !lib.elem p engineAllowlist && hasLine hasEngine p) codeFiles;
+      };
+
+    testNoSiteClosureLeak =
+      let
+        # builders.nix reads flake-level users strictly outside flakeModules.envs (defines no flake.modules)
+        exempt = [ "modules/dev/envs/builders.nix" ];
+        # Files defining flake-level site options/hosts above flake.modules: scan the exported flake.modules body after splitting
+        splitOnModules = [
+          "modules/system/network.nix"
+          "modules/system/users.nix"
+          "modules/system/vm.nix"
+        ];
+        stripComments =
+          text:
+          text
+          |> lib.splitString "\n"
+          |> map (line: lib.head (lib.splitString "#" line))
+          |> lib.concatStringsSep " ";
+        globalLeakRe = ".*(config\\.local\\.(network|users|hosts)|inherit[[:space:]]*\\(config\\.local\\)[^;]*(network|users|hosts)).*";
+        outerAppLeakRe = ".*(inherit[[:space:]]*\\(config\\.local(\\.[^)]*)?\\)[^;]*applications|=[[:space:]]*[^;]*config\\.local\\.applications).*";
+        hasLeak =
+          p:
+          let
+            body = stripComments (builtins.readFile (root + "/${p}"));
+            parts = lib.splitString "flake.modules" body;
+            outerPrelude = lib.head parts;
+            exportedBody = lib.concatStringsSep "flake.modules" (lib.tail parts);
+          in
+          if lib.elem p splitOnModules then
+            lib.hasInfix "flake.modules" body && builtins.match globalLeakRe exportedBody != null
+          else
+            builtins.match globalLeakRe body != null
+            || (lib.hasInfix "flake.modules" body && builtins.match outerAppLeakRe outerPrelude != null);
+        scanned =
+          moduleFiles
+          |> lib.filter (
+            p:
+            lib.hasSuffix ".nix" p
+            && !lib.hasPrefix "modules/_" p
+            && !lib.hasPrefix "modules/hosts/" p
+            && !lib.hasPrefix "modules/repo/" p
+            && !lib.elem p exempt
+          );
+      in
+      expectEmpty (lib.filter hasLeak scanned);
+
+    testFlakeLockHygiene = expectEmpty (
+      self.lib.checkFlakeLock {
+        lockFile = root + "/flake.lock";
+        allowedExtraNixpkgs = [ "llm-agents" ];
+        # Append "opnix" to bannedInputs atomically in Phase 07 (Wave C-Prep)
+      }
+    );
+
+    testInventoryContextFree =
+      let
+        inv = self.lib.inventory;
+        invJson = builtins.toJSON inv;
+        expectedKeys = [
+          "applications"
+          "ci"
+          "hosts"
+          "network"
+          "packages"
+          "users"
+        ];
+      in
+      expectEmpty {
+        hasContext = lib.optional (builtins.hasContext invJson) "flake.lib.inventory carries store context";
+        missingKeys = lib.subtractLists (lib.attrNames inv) expectedKeys;
+      };
+
+    testChordsCollisions =
+      let
+        chords = mkChords { isDarwin = true; };
+        zellijModes =
+          if builtins.isFunction flakeConfig.local.zellij.modes then
+            flakeConfig.local.zellij.modes chords
+          else
+            flakeConfig.local.zellij.modes;
+        bindArgs = lib.concatMap (n: n.bind._args or [ ]);
+        weztermWord = lib.listToAttrs (map (m: lib.nameValuePair m.wez m.word) chords.modVocab);
+        # WezTerm consumes its keys before Zellij in every mode, so they share each mode's key space
+        weztermKeys = map (
+          r: "${lib.concatMapStringsSep " " (m: weztermWord.${m}) (lib.splitString "|" r.mods)} ${r.key}"
+        ) chords.wezterm.rows;
+        canonicalKey =
+          key:
+          let
+            parts = builtins.split "[[:space:]]+" key |> lib.filter (x: builtins.isString x && x != "");
+            bare = lib.last parts;
+            shifted = builtins.match "[A-Z]" bare != null;
+            mods = lib.init parts |> map lib.toLower;
+            keyName = if lib.toLower bare == "del" then "delete" else lib.toLower bare;
+          in
+          lib.concatStringsSep " " (
+            lib.sort builtins.lessThan (lib.unique (mods ++ lib.optional shifted "shift")) ++ [ keyName ]
+          );
+        entryKeysFor =
+          mode:
+          chords.zellij.entryBinds
+          |> lib.filter (n: !lib.elem mode n.shared_except._args)
+          |> lib.concatMap (n: bindArgs n.shared_except._children);
+        explicitKeys =
+          mode:
+          if mode == "normal" then
+            bindArgs chords.zellij.normalBinds
+          else
+            lib.concatMap (r: r.keys or [ ]) zellijModes.${mode}.rows;
+        # Shared Enter/Esc is a fallback for modes without an explicit rename or search action
+        keysFor =
+          mode:
+          weztermKeys
+          ++ lib.optionals (mode != "locked") (bindArgs chords.zellij.layerBinds)
+          ++ entryKeysFor mode
+          ++ explicitKeys mode;
+      in
+      expectEmpty {
+        karabiner = duplicates (
+          map (r: (builtins.head r.manipulators).from.key_code) chords.karabiner.rules
+        );
+        zellij = lib.concatMap (
+          mode: duplicates (map canonicalKey (keysFor mode)) |> map (k: "${mode}: ${k}")
+        ) ([ "normal" ] ++ lib.attrNames zellijModes);
+      };
+  }
+  // lib.optionalAttrs (flakeConfig.local ? applications) {
+    testApplicationCatalog =
+      let
+        siteApps = flakeConfig.local.applications;
+        siteAppRows = lib.attrValues siteApps;
+        caskToken = a: if lib.isString a.cask then a.cask else a.cask.name;
+        localCaskStems =
+          builtins.readDir (root + "/modules/macos/Casks")
+          |> lib.attrNames
+          |> lib.filter (lib.hasSuffix ".rb")
+          |> map (lib.removeSuffix ".rb")
+          |> lib.sort builtins.lessThan;
+        declaredLocalCasks =
+          siteApps
+          |> lib.filterAttrs (_: a: a.localCask && a.cask != null)
+          |> lib.mapAttrsToList (_: caskToken)
+          |> lib.sort builtins.lessThan;
+      in
+      expectEmpty {
+        duplicateUtis = duplicates (lib.concatMap (a: a.utis) siteAppRows);
+        duplicateExtensions = duplicates (lib.concatMap (a: a.extensions) siteAppRows);
+        duplicateSchemes = duplicates (lib.concatMap (a: a.schemes) siteAppRows);
+        duplicateBins = duplicates (lib.concatMap (a: lib.attrNames a.appBins) siteAppRows);
+        duplicateIds = duplicates (
+          siteApps |> lib.filterAttrs (_: a: a.id != null) |> lib.mapAttrsToList (_: a: a.id)
+        );
+        duplicatePaths = duplicates (
+          siteApps |> lib.filterAttrs (_: a: a.path != null) |> lib.mapAttrsToList (_: a: a.path)
+        );
+        duplicateCasks = duplicates (
+          siteApps |> lib.filterAttrs (_: a: a.cask != null) |> lib.mapAttrsToList (_: caskToken)
+        );
+        localCaskDrift =
+          lib.optional (localCaskStems != declaredLocalCasks)
+            "disk=${lib.concatStringsSep "," localCaskStems} catalog=${lib.concatStringsSep "," declaredLocalCasks}";
+        missingId =
+          siteApps
+          |> lib.filterAttrs (
+            _: a:
+            a.id == null
+            && (
+              a.sparkle
+              || a.preventSleep
+              || a.defaults != { }
+              || a.utis != [ ]
+              || a.extensions != [ ]
+              || a.schemes != [ ]
+              || a.appBins != { }
+            )
+          )
+          |> lib.attrNames;
+        missingPathForRelativeBin =
+          siteApps
+          |> lib.filterAttrs (
+            _: a:
+            a.path == null
+            && a.copyApp == null
+            && lib.any (rel: !lib.hasPrefix "/" rel) (lib.attrValues a.appBins)
+          )
+          |> lib.attrNames;
+      };
+  }
+  // lib.optionalAttrs (builtins.pathExists ../../.github/actions/nix-env/versions.json) {
+    testCiNixConfParity = {
+      expr = self.lib.ciNixConf;
+      expected = (lib.importJSON ../../.github/actions/nix-env/versions.json).nixConf;
+    };
+  }
+  // lib.optionalAttrs (builtins.pathExists ../../.github/actions/setup-nix/action.yml) {
+    testSetupNixNoRemovedFeatures = expectEmpty (
+      lib.filter (tok: lib.hasInfix tok (builtins.readFile ../../.github/actions/setup-nix/action.yml)) [
+        "parse-toml-timestamps"
+        "ca-derivations"
+        "lazy-trees"
+        "download-buffer-size"
+        "nar-buffer-size"
+        "connect-timeout"
+        "accept-flake-config"
+        "auto-optimise-store"
+      ]
+    );
+  };
 
   # --- [ACTIVATION_SCRIPTS] -------------------------------------------------------------
 
   hmEvalOf =
     cfg: cfg.options.home-manager.users.valueMeta.attrs.${cfg.config.local.host.user}.configuration;
-  isLocalDef = d: lib.hasPrefix (toString self) (builtins.unsafeDiscardStringContext d.file);
+  isLocalDef = d: lib.hasPrefix rawRoot (builtins.unsafeDiscardStringContext d.file);
   localDefs = opt: lib.filter isLocalDef opt.definitionsWithLocations;
   activationScripts =
     host: cfg:
     let
-      hmActivation = (hmEvalOf cfg).options.home.activation;
+      inherit (cfg.config.local.host) isDarwin homeManager;
       darwinTexts =
-        removeAttrs cfg.options.system.activationScripts.valueMeta.attrs [ "script" ]
-        |> lib.mapAttrs (_: a: a.configuration.options.text)
-        |> (texts: texts // { checks = cfg.options.system.checks.text; })
-        |> lib.mapAttrs (
-          _: opt: localDefs opt |> map (d: builtins.unsafeDiscardStringContext d.value) |> lib.concatLines
-        )
-        |> lib.filterAttrs (_: text: text != "");
+        if !isDarwin then
+          { }
+        else
+          removeAttrs cfg.options.system.activationScripts.valueMeta.attrs [ "script" ]
+          |> lib.mapAttrs (_: a: a.configuration.options.text)
+          |> (texts: texts // { checks = cfg.options.system.checks.text; })
+          |> lib.mapAttrs (
+            _: opt: localDefs opt |> map (d: builtins.unsafeDiscardStringContext d.value) |> lib.concatLines
+          )
+          |> lib.filterAttrs (_: text: text != "");
       hmEntries =
-        (lib.modules.mergeDefinitions hmActivation.loc hmActivation.type (localDefs hmActivation))
-        .optionalValue.value or { };
+        if !homeManager then
+          { }
+        else
+          let
+            hmActivation = (hmEvalOf cfg).options.home.activation;
+          in
+          (lib.modules.mergeDefinitions hmActivation.loc hmActivation.type (localDefs hmActivation))
+          .optionalValue.value or { };
+      fullScript =
+        if isDarwin then
+          cfg.config.system.activationScripts.script.text
+        else
+          cfg.config.system.activationScripts.script;
     in
     {
       full = [
-        (builtins.toFile "${host}-activate.sh" (
-          builtins.unsafeDiscardStringContext cfg.config.system.activationScripts.script.text
-        ))
+        (builtins.toFile "${host}-activate.sh" (builtins.unsafeDiscardStringContext fullScript))
       ];
       local =
         lib.mapAttrsToList (
-          name: text: builtins.toFile "${host}-darwin-${name}.sh" "# shellcheck shell=bash\n${text}"
+          name: text:
+          builtins.toFile "${host}-darwin-${name}.sh" ''
+            # shellcheck shell=bash
+            _stamp_stat() { REPLY=""; }
+            ${text}
+          ''
         ) darwinTexts
         ++ lib.mapAttrsToList (
           name: entry:
@@ -75,110 +549,116 @@ let
             # shellcheck shell=bash
             run() { :; }
             verboseEcho() { :; }
+            _stamp_stat() { REPLY=""; }
             DRY_RUN=""
             : "$DRY_RUN"
             ${builtins.unsafeDiscardStringContext entry.data}
           ''
         ) hmEntries
-        ++ lib.optional (cfg.config.system.build ? nixStoreMount) (
-          builtins.toFile "${host}-nix-store-mount.sh" cfg.config.system.build.nixStoreMount.text
+        ++ lib.optional (isDarwin && cfg.config.system.build ? nixStoreMount) (
+          builtins.toFile "${host}-nix-store-mount.sh" (
+            builtins.unsafeDiscardStringContext cfg.config.system.build.nixStoreMount.text
+          )
         );
     };
+  nixosPreSwitch =
+    lib.mapAttrsToList (
+      host: cfg:
+      let
+        opt = cfg.options.system.preSwitchChecks or null;
+        entries =
+          if opt == null then
+            { }
+          else
+            (lib.modules.mergeDefinitions opt.loc opt.type (localDefs opt)).optionalValue.value or { };
+      in
+      lib.mapAttrsToList (
+        name: text:
+        builtins.toFile "${host}-preswitch-${name}.sh" "# shellcheck shell=bash\n${builtins.unsafeDiscardStringContext text}"
+      ) entries
+    ) self.nixosConfigurations
+    |> lib.concatLists;
+  activationTargets =
+    self.darwinConfigurations
+    // lib.filterAttrs (_: c: c.config.local.host.homeManager) self.nixosConfigurations;
+  scripts =
+    lib.mapAttrsToList activationScripts activationTargets |> lib.zipAttrsWith (_: lib.concatLists);
 in
 {
   perSystem =
     {
+      config,
       localPackages,
       pkgs,
       self',
+      system,
       ...
     }:
     let
 
       # --- [INVARIANTS] -----------------------------------------------------------------
 
-      darwinCfg = lib.head (lib.attrValues self.darwinConfigurations);
-      hmEval = hmEvalOf darwinCfg;
-      hmCfg = hmEval.config;
-      invariantTests =
-        let
-          localNames = lib.attrNames localPackages;
-        in
-        {
-          testChordsCollisions =
-            let
-              inherit (hmEval._module.args) chords;
-              bindArgs = lib.concatMap (n: n.bind._args or [ ]);
-              weztermWord = lib.listToAttrs (map (m: lib.nameValuePair m.wez m.word) chords.modVocab);
-              # WezTerm consumes its keys before Zellij in every mode, so they share each mode's key space
-              weztermKeys = map (
-                r: "${lib.concatMapStringsSep " " (m: weztermWord.${m}) (lib.splitString "|" r.mods)} ${r.key}"
-              ) chords.wezterm.rows;
-              canonicalKey =
-                key:
-                let
-                  parts = builtins.split "[[:space:]]+" key |> lib.filter (x: builtins.isString x && x != "");
-                  bare = lib.last parts;
-                  shifted = builtins.match "[A-Z]" bare != null;
-                  mods = lib.init parts |> map lib.toLower;
-                  keyName = if lib.toLower bare == "del" then "delete" else lib.toLower bare;
-                in
-                lib.concatStringsSep " " (
-                  lib.sort builtins.lessThan (lib.unique (mods ++ lib.optional shifted "shift")) ++ [ keyName ]
-                );
-              entryKeysFor =
-                mode:
-                chords.zellij.entryBinds
-                |> lib.filter (n: !lib.elem mode n.shared_except._args)
-                |> lib.concatMap (n: bindArgs n.shared_except._children);
-              explicitKeys =
-                mode:
-                if mode == "normal" then
-                  bindArgs chords.zellij.normalBinds
-                else
-                  lib.concatMap (r: r.keys or [ ]) hmCfg.local.zellij.modes.${mode}.rows;
-              # Shared Enter/Esc is a fallback for modes without an explicit rename or search action
-              keysFor =
-                mode:
-                weztermKeys
-                ++ lib.optionals (mode != "locked") (bindArgs chords.zellij.layerBinds)
-                ++ entryKeysFor mode
-                ++ explicitKeys mode;
-            in
-            expectEmpty {
-              karabiner = duplicates (
-                map (r: (builtins.head r.manipulators).from.key_code) chords.karabiner.rules
-              );
-              zellij = lib.concatMap (
-                mode: duplicates (map canonicalKey (keysFor mode)) |> map (k: "${mode}: ${k}")
-              ) ([ "normal" ] ++ lib.attrNames hmCfg.local.zellij.modes);
-            };
-          testZellijTileParity =
-            let
-              crates = [
-                "zellij-tile"
-                "zellij-utils"
-              ];
-            in
-            {
-              expr =
-                (lib.importTOML ../../packages/zellij-statusbar/Cargo.lock).package
-                |> lib.filter (p: lib.elem p.name crates)
-                |> lib.groupBy (p: p.name)
-                |> lib.mapAttrs (_: ps: lib.uniqueStrings (map (p: p.version) ps));
-              expected = lib.genAttrs crates (_: [ pkgs.local.zellij-unwrapped.version ]);
-            };
-          testLocalPackageHygiene = expectEmpty {
-            pkgCollisions = lib.intersectLists (lib.attrNames manifest.packages) localPackageNames;
-            downgrades = lib.filter (
-              n:
-              pkgs ? ${n}
-              && pkgs.${n} ? version
-              && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.${n}
-              && lib.versionOlder pkgs.local.${n}.version pkgs.${n}.version
-            ) localNames;
+      localNames = lib.attrNames localPackages;
+      invariantTests = sharedInvariantTests // {
+        testZellijTileParity =
+          let
+            crates = [
+              "zellij-tile"
+              "zellij-utils"
+            ];
+          in
+          {
+            expr =
+              (lib.importTOML ../../packages/zellij-statusbar/Cargo.lock).package
+              |> lib.filter (p: lib.elem p.name crates)
+              |> lib.groupBy (p: p.name)
+              |> lib.mapAttrs (_: ps: lib.uniqueStrings (map (p: p.version) ps));
+            expected = lib.genAttrs crates (_: [ pkgs.local.zellij-unwrapped.version ]);
           };
+        testLocalPackageHygiene = expectEmpty {
+          pkgCollisions = lib.intersectLists (lib.attrNames manifest.packages) localPackageNames;
+          downgrades = lib.filter (
+            n:
+            pkgs ? ${n}
+            && pkgs.${n} ? version
+            && pkgs.local.${n} ? version
+            && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.${n}
+            && lib.versionOlder pkgs.local.${n}.version pkgs.${n}.version
+          ) localNames;
+          missingDescription = lib.filter (n: (pkgs.local.${n}.meta.description or "") == "") localNames;
+          missingLicense = lib.filter (n: !(pkgs.local.${n}.meta ? license)) localNames;
         };
+        testOverlayTripwires = expectEmpty (
+          pkgs.local
+          |> lib.filterAttrs (
+            _: drv:
+            lib.isDerivation drv
+            && lib.meta.availableOn pkgs.stdenv.hostPlatform drv
+            && (drv.passthru or { }) ? tripwire
+            && !drv.passthru.tripwire.stillNeeded
+          )
+          |> lib.mapAttrsToList (name: drv: "${name}: ${drv.passthru.tripwire.reason}")
+        );
+        # Exclude OS/VM-evaluating checks so checks.invariants stays <300 ms zero-OS-eval
+        testSourceIsolation =
+          let
+            osChecks = [
+              "invariants"
+              "eval"
+              "activation-scripts"
+              "consumer-contract"
+            ];
+            fastChecks = lib.filterAttrs (
+              n: _: !lib.elem n osChecks && !lib.hasPrefix "install-" n
+            ) self'.checks;
+          in
+          expectEmpty (
+            sourceLeaksIn "packages" self'.packages
+            ++ sourceLeaksIn "devShells" self'.devShells
+            ++ sourceLeaksIn "devShellTools" (lib.mapAttrs (_: env: env.passthru.tools or env) self'.devShells)
+            ++ sourceLeaksIn "checks" fastChecks
+          );
+      };
 
       # --- [CHECKS] ---------------------------------------------------------------------
 
@@ -190,9 +670,6 @@ in
             ${cmd}
             touch "$out"
           '';
-      scripts =
-        lib.mapAttrsToList activationScripts self.darwinConfigurations
-        |> lib.zipAttrsWith (_: lib.concatLists);
     in
     {
 
@@ -204,10 +681,33 @@ in
             [
               pkgs.statix
               pkgs.deadnix
+              pkgs.nixVersions.latest
             ]
             ''
               statix check --config ${../../statix.toml} ${nixSources}
               deadnix --warn-used-underscore --fail ${nixSources}
+              lint_flags=(
+                --store dummy://
+                --option extra-experimental-features ""
+                --option lint-url-literals fatal
+                --option lint-short-path-literals fatal
+                --option lint-absolute-path-literals fatal
+              )
+              shopt -s globstar nullglob
+              pass1=(${nixSources}/flake.nix ${nixSources}/modules/_templates/*/flake.nix)
+              pass2=()
+              for f in ${nixSources}/**/*.nix; do
+                case $f in
+                  ${nixSources}/flake.nix | ${nixSources}/modules/_templates/*/flake.nix) continue ;;
+                esac
+                pass2+=("$f")
+              done
+              nix-instantiate --parse --option experimental-features flakes "''${lint_flags[@]}" "''${pass1[@]}" >/dev/null
+              nix-instantiate --parse --option experimental-features "flakes pipe-operators" "''${lint_flags[@]}" "''${pass2[@]}" >/dev/null
+              if grep -rnE 'nix[[:space:]]+path-info.*--json([^[:alnum:]_-]|$)' ${nixSources} | grep -v -- '--json-format'; then
+                echo "nix-lint: bare 'nix path-info --json' without --json-format" >&2
+                exit 1
+              fi
             '';
         actions-lint =
           mkCheck "actions-lint"
@@ -233,11 +733,24 @@ in
                     {cached:1,total:3,chains:[{name:"linux",packages:[{name:"miss",outputs:["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-miss"]}]}],
                      hosts:[{name:"vps",outputs:["/nix/store/cccccccccccccccccccccccccccccccc-vps"]}]})
                   and (misses({exists:[]}; "vps") | .chains == [] and (.hosts | map(.name)) == ["vps"])'
+              if grep -rnE 'nix[[:space:]]+path-info.*--json([^[:alnum:]_-]|$)' "$TMPDIR/work/.github" | grep -v -- '--json-format'; then
+                echo "actions-lint: bare 'nix path-info --json' without --json-format" >&2
+                exit 1
+              fi
             '';
         python-lint =
           let
+            # Cached python3 site-packages supplies third-party type stubs without compiling python315 deps in checks
+            pyTypeEnv = pkgs.python3.withPackages (ps: [
+              ps.httpx
+              ps.h2
+            ]);
             blenderTarget = (lib.importTOML ../../ruff.toml).per-file-target-version."**/blender/*.py";
             blenderVersion = lib.concatStringsSep "." (builtins.match "py([0-9])([0-9]+)" blenderTarget);
+            excludeFlags = lib.concatMap (d: [
+              "--exclude"
+              d
+            ]) blenderDirs;
           in
           mkCheck "python-lint"
             [
@@ -247,8 +760,10 @@ in
             ''
               cd ${pySources}
               ruff check --no-cache
-              ty check --exclude modules/apps/blender
-              ty check --python-version ${lib.escapeShellArg blenderVersion} --python-platform darwin modules/apps/blender
+              ty check --extra-search-path ${lib.escapeShellArg "${pyTypeEnv}/${pkgs.python3.sitePackages}"} ${lib.escapeShellArgs excludeFlags}
+              ${lib.optionalString (blenderDirs != [ ]) ''
+                ty check --python-version ${lib.escapeShellArg blenderVersion} --python-platform darwin ${lib.escapeShellArgs blenderDirs}
+              ''}
             '';
         # StyLua wraps Lua at the .editorconfig line length, so luacheck reads the same value
         luacheck =
@@ -273,21 +788,108 @@ in
           description = "flake invariants";
           failures = lib.debug.runTests invariantTests;
         }) (pkgs.writeText "invariants" (lib.concatLines (lib.attrNames invariantTests)));
-        eval = pkgs.writeText "eval.json" (
-          builtins.toJSON {
-            hosts = lib.mapAttrs (
-              _: cfg: builtins.unsafeDiscardStringContext cfg.config.system.build.toplevel.drvPath
-            ) (self.darwinConfigurations // self.nixosConfigurations);
-            inherit (self.lib.drvPaths) probes;
-          }
-        );
-        zellij-statusbar = pkgs.local.zellij-statusbar.tests.check;
-        # flake check evaluates app programs without building them, so writeShellApplication's shellcheck runs here
-        apps = pkgs.writeText "apps" (lib.concatMapAttrsStringSep "\n" (_: app: app.program) self'.apps);
-        activation-scripts = mkCheck "activation-scripts" [ pkgs.shellcheck ] ''
-          for script in ${lib.escapeShellArgs (scripts.full ++ scripts.local)}; do bash -n "$script"; done
-          shellcheck --enable=${
-            lib.concatStringsSep "," [
+        eval =
+          let
+            nixosInv = self.lib.nixosInventory;
+            nixosInvJson = builtins.toJSON nixosInv;
+            routeOwners =
+              nixosInv
+              |> lib.mapAttrsToList (
+                host: row:
+                map (route: {
+                  inherit host route;
+                }) (lib.attrNames row.routes)
+              )
+              |> lib.concatLists
+              |> lib.groupBy (x: x.route)
+              |> lib.mapAttrs (_: map (x: x.host));
+            declaredServices = lib.attrNames flakeConfig.local.network.services;
+            splitBrainRoutes = lib.filterAttrs (_: hs: builtins.length hs > 1) routeOwners;
+            unservedRoutes = lib.filter (s: !(routeOwners ? ${s})) declaredServices;
+            niks3Hosts = lib.filterAttrs (_: row: row.niks3Priority != null) nixosInv;
+            expectedPriority = flakeConfig.local.network.caches.private.priority;
+            badNiks3Priority =
+              lib.optional (niks3Hosts == { }) "no niks3 host found"
+              ++ lib.concatLists (
+                lib.mapAttrsToList (
+                  host: row:
+                  lib.optional (
+                    row.niks3Priority != expectedPriority || row.niks3Priority <= 40
+                  ) "${host}: priority=${toString row.niks3Priority} (expected ${toString expectedPriority} > 40)"
+                ) niks3Hosts
+              );
+            evalDrv = pkgs.writeText "eval.json" (
+              builtins.toJSON {
+                hosts = lib.mapAttrs (
+                  _: cfg: builtins.unsafeDiscardStringContext cfg.config.system.build.toplevel.drvPath
+                ) (self.darwinConfigurations // self.nixosConfigurations);
+                inherit (self.lib.drvPaths) probes;
+                nixosInventory = nixosInv;
+              }
+            );
+            osCheckLeaks = sourceLeaksIn "checks" {
+              eval = evalDrv;
+              inherit (self'.checks) activation-scripts consumer-contract;
+            };
+            # Hoisted Wave B+C-Prep hook slot: downstream phases attach all OS/HM-evaluating assertions here at zero extra eval cost
+            osEvalTests = { };
+          in
+          assert lib.assertMsg (!builtins.hasContext nixosInvJson) "nixosInventory carries store context";
+          assert lib.assertMsg (
+            splitBrainRoutes == { }
+          ) "split-brain routes: ${builtins.toJSON splitBrainRoutes}";
+          assert lib.assertMsg (
+            unservedRoutes == [ ]
+          ) "unserved network.services: ${toString unservedRoutes}";
+          assert lib.assertMsg (
+            badNiks3Priority == [ ]
+          ) "niks3 priority mismatch: ${toString badNiks3Priority}";
+          assert lib.assertMsg (osCheckLeaks == [ ]) "OS check source leaks: ${toString osCheckLeaks}";
+          builtins.seq (lib.debug.throwTestFailures {
+            description = "OS/HM eval invariants";
+            failures = lib.debug.runTests osEvalTests;
+          }) evalDrv;
+        zellij-statusbar-clippy = pkgs.local.zellij-statusbar.tests.clippy;
+        zellij-statusbar-test = pkgs.local.zellij-statusbar.tests.test;
+        apps =
+          let
+            envSetupApps =
+              self'.devShells
+              |> lib.filterAttrs (_: env: (env.setup or null) != null)
+              |> lib.mapAttrs' (
+                name: env: lib.nameValuePair (if name == "default" then "setup" else "${name}-setup") env.setup
+              );
+            appScripts = lib.mapAttrsToList (
+              name: drv:
+              let
+                script = builtins.toFile "app-${name}.sh" (builtins.unsafeDiscardStringContext drv.text);
+                excludes = drv.passthru.excludeShellChecks or [ ];
+                excludeArgs = lib.optionals (excludes != [ ]) [
+                  "--exclude"
+                  (lib.concatStringsSep "," excludes)
+                ];
+              in
+              ''
+                bash -n ${lib.escapeShellArg script}
+                shellcheck ${lib.escapeShellArgs excludeArgs} ${lib.escapeShellArg script}
+              ''
+            ) (lib.filterAttrs (_: drv: drv ? text) (config.local.apps // envSetupApps));
+          in
+          mkCheck "apps" [ pkgs.shellcheck ] (lib.concatLines appScripts);
+        deploy-schema =
+          let
+            deployJson = pkgs.writeText "deploy.json" (
+              builtins.unsafeDiscardStringContext (builtins.toJSON (self.deploy or { }))
+            );
+          in
+          mkCheck "deploy-schema" [ pkgs.check-jsonschema ] ''
+            check-jsonschema --schemafile ${inputs.deploy-rs}/interface.json ${deployJson}
+          '';
+        activation-scripts =
+          let
+            fullScripts = scripts.full or [ ];
+            localScripts = (scripts.local or [ ]) ++ nixosPreSwitch;
+            shellcheckEnables = lib.concatStringsSep "," [
               "avoid-negated-conditions"
               "avoid-nullary-conditions"
               "check-unassigned-uppercase"
@@ -295,9 +897,219 @@ in
               "quote-safe-variables"
               "require-double-brackets"
               "useless-use-of-cat"
-            ]
-          } ${lib.escapeShellArgs scripts.local}
-        '';
+            ];
+          in
+          pkgs.runCommandLocal "activation-scripts"
+            {
+              __structuredAttrs = true;
+              strictDeps = true;
+              nativeBuildInputs = [
+                pkgs.shellcheck
+                pkgs.writableTmpDirAsHomeHook
+              ];
+              inherit fullScripts localScripts shellcheckEnables;
+            }
+            ''
+              for script in "''${fullScripts[@]}" "''${localScripts[@]}"; do
+                bash -n "$script"
+              done
+              if (( ''${#localScripts[@]} )); then
+                shellcheck --enable="$shellcheckEnables" "''${localScripts[@]}"
+              fi
+              touch "$out"
+            '';
+        consumer-contract =
+          let
+            pkgsNoFleet = import inputs.nixpkgs {
+              inherit system;
+              overlays = [
+                (import ../packages/_overlay.nix {
+                  inherit (inputs)
+                    crane
+                    pyproject-nix
+                    rust-overlay
+                    uv2nix
+                    ;
+                })
+              ];
+              config.allowUnfree = true;
+            };
+            pkgsOverlay = import inputs.nixpkgs {
+              inherit system;
+              overlays = [ self.overlays.default ];
+              config.allowUnfree = true;
+            };
+            vanillaPkgs = import inputs.nixpkgs { inherit system; };
+            baseEnv = self.lib.envs.mkDevEnv pkgs {
+              name = "contract";
+              packages = [ pkgs.jq ];
+            };
+            extEnv = baseEnv.withPackages [ pkgs.fd ];
+            overrideEnv = baseEnv.overrideEnv { name = "contract-override"; };
+            composedEnv = self.lib.envs.composeEnvSlices pkgs "contract" [
+              { packages = [ pkgs.jq ]; }
+            ];
+            mkConsumerNixos =
+              extraModules:
+              inputs.nixpkgs.lib.nixosSystem {
+                system = "x86_64-linux";
+                modules = [
+                  self.nixosModules.traefik
+                  self.nixosModules.traefik
+                  self.nixosModules.tailscale
+                  {
+                    local.site.network = {
+                      domain = "example.test";
+                      services.demo.host = "demo.example.test";
+                      tailnet.magicDnsSuffix = "example.ts.net";
+                    };
+                    local.routes.demo.port = 8080;
+                    fileSystems."/".device = "/dev/null";
+                    boot.loader.grub.enable = false;
+                    system.stateVersion = "26.11";
+                  }
+                  {
+                    local.site.network.services.extra.host = "extra.example.test";
+                  }
+                ]
+                ++ extraModules;
+              };
+            baseNixos = mkConsumerNixos [ ];
+            traefikOff = mkConsumerNixos [ { services.traefik.enable = lib.mkForce false; } ];
+            tailscaleOff = mkConsumerNixos [ { disabledModules = [ self.nixosModules.tailscale ]; } ];
+            serializedServices = builtins.unsafeDiscardStringContext (
+              builtins.toJSON {
+                traefik = baseNixos.config.services.traefik.dynamicConfigOptions;
+                tailscale = {
+                  inherit (baseNixos.config.services.tailscale)
+                    enable
+                    extraUpFlags
+                    extraSetFlags
+                    ;
+                };
+              }
+            );
+            contractTests = {
+              testOverlayFleetFree = {
+                expr = pkgsNoFleet.local ? oxfmt && pkgsNoFleet.local ? zellij-statusbar;
+                expected = true;
+              };
+              testDefaultOverlayAndTreefmt = {
+                expr = pkgsOverlay.local ? oxfmt && builtins.isString (self.lib.mkTreefmt vanillaPkgs { }).drvPath;
+                expected = true;
+              };
+              testStandaloneWrapperModules = {
+                expr =
+                  builtins.isString (self.lib.wrapperModules.bat.wrap { pkgs = vanillaPkgs; }).drvPath
+                  && builtins.isString (self.lib.wrapperModules.delta.wrap { pkgs = vanillaPkgs; }).drvPath
+                  && builtins.isString (self.lib.wrapperModules.ripgrep.wrap { pkgs = vanillaPkgs; }).drvPath;
+                expected = true;
+              };
+              testEnvsApi = {
+                expr =
+                  baseEnv.drvPath != extEnv.drvPath
+                  && lib.isDerivation extEnv.tools
+                  && lib.isDerivation overrideEnv.tools
+                  && lib.isDerivation composedEnv.tools;
+                expected = true;
+              };
+              testNixosConsumerIsolation = {
+                expr =
+                  baseNixos.config.local.site.network.services ? demo
+                  && baseNixos.config.local.site.network.services ? extra
+                  &&
+                    baseNixos.config.services.traefik.dynamicConfigOptions.http.routers.demo.rule
+                    == "Host(`demo.example.test`)"
+                  && baseNixos.config.local.servicePorts.demo == 8080
+                  && lib.elem 443 baseNixos.config.networking.firewall.allowedTCPPorts
+                  && !(lib.elem 443 traefikOff.config.networking.firewall.allowedTCPPorts)
+                  && !(lib.hasInfix flakeConfig.local.network.domain serializedServices)
+                  && !(lib.hasInfix flakeConfig.local.network.github.owner serializedServices)
+                  && baseNixos.config.services.tailscale.enable
+                  && !tailscaleOff.config.services.tailscale.enable;
+                expected = true;
+              };
+            };
+          in
+          builtins.seq (lib.debug.throwTestFailures {
+            description = "consumer contract";
+            failures = lib.debug.runTests contractTests;
+          }) (pkgs.writeText "consumer-contract-${system}" (lib.concatLines (lib.attrNames contractTests)));
+        closure-budget =
+          let
+            statusbar = self'.packages.zellij-statusbar;
+            nakedProbe = self.lib.envs.mkDevEnv pkgs {
+              name = "budget-probe";
+              packages = [ pkgs.jq ];
+            };
+          in
+          pkgs.runCommandLocal "closure-budget"
+            {
+              __structuredAttrs = true;
+              strictDeps = true;
+              nativeBuildInputs = [ pkgs.jq ];
+              exportReferencesGraph = {
+                devShell = [ self'.devShells.default.passthru.tools ];
+                nakedProbe = [ nakedProbe ];
+                statusbar = [ statusbar ];
+              };
+            }
+            ''
+              wasm_bytes=$(wc -c < ${lib.escapeShellArg "${statusbar}/bin/statusbar.wasm"})
+              jq -en \
+                --slurpfile attrs "$NIX_ATTRS_JSON_FILE" \
+                --argjson wasm "$wasm_bytes" '
+                def forbidden: map(.path) | map(select(test("apple-sdk|clang-wrapper|gcc-wrapper|stdenv-darwin")));
+                ($attrs[0].devShell | map(.narSize) | add) as $shellBytes |
+                ($attrs[0].devShell | forbidden) as $shellForbidden |
+                ($attrs[0].nakedProbe | forbidden) as $probeForbidden |
+                ($attrs[0].statusbar | length) as $wasmPaths |
+                if $wasm > 2097152 then error("statusbar.wasm \($wasm) > 2097152 B")
+                elif $wasmPaths != 1 then error("statusbar closure has \($wasmPaths) store paths (expected 1 self-contained WASM)")
+                elif $shellBytes > 1932735283 then error("devShell closure \($shellBytes) > 1932735283 B")
+                elif ($shellForbidden | length) > 0 then error("forbidden devShell references: \($shellForbidden | join(", "))")
+                elif ($probeForbidden | length) > 0 then error("forbidden mkNakedShell probe references: \($probeForbidden | join(", "))")
+                else true end
+              ' > /dev/null
+              touch "$out"
+            '';
+        templates =
+          let
+            mockInputs = {
+              platform = self;
+              inherit (inputs) nixpkgs flake-parts;
+            };
+            drvMap = lib.mapAttrs (_: drv: builtins.unsafeDiscardStringContext drv.drvPath);
+            appMap = lib.mapAttrs (_: app: builtins.unsafeDiscardStringContext (toString app.program));
+            evalTemplate =
+              _: tmpl:
+              let
+                tmplFlake = import (tmpl.path + "/flake.nix");
+                declared = lib.intersectAttrs (tmplFlake.inputs or { }) mockInputs;
+                evaluated = tmplFlake.outputs (
+                  declared
+                  // {
+                    self = evaluated // {
+                      _type = "flake";
+                      outPath = tmpl.path;
+                      inputs = declared;
+                    };
+                  }
+                );
+              in
+              {
+                devShells = drvMap (evaluated.devShells.${system} or { });
+                checks = drvMap (evaluated.checks.${system} or { });
+                packages = drvMap (evaluated.packages.${system} or { });
+                apps = appMap (evaluated.apps.${system} or { });
+              }
+              // lib.optionalAttrs (evaluated ? formatter.${system}) {
+                formatter = builtins.unsafeDiscardStringContext evaluated.formatter.${system}.drvPath;
+              };
+          in
+          pkgs.writeText "templates-${system}.json" (
+            builtins.toJSON (lib.mapAttrs evalTemplate self.templates)
+          );
       };
     };
 }

@@ -1,17 +1,21 @@
-use std::process::ExitCode;
+use std::{io, process::ExitCode};
 
 use statusbar::Config;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() -> ExitCode {
-    match Config::embedded() {
+    let raw = match io::read_to_string(io::stdin()) {
+        Ok(raw) => raw,
+        Err(error) => {
+            eprintln!("statusbar: failed to read stdin: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match Config::from_json(&raw) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!(
-                "statusbar: {} does not decode: {error}",
-                env!("STATUSBAR_CONFIG")
-            );
+            eprintln!("statusbar: stdin does not decode: {error}");
             ExitCode::FAILURE
         }
     }

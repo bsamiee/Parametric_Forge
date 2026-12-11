@@ -1,7 +1,4 @@
-{ config, inputs, ... }:
-let
-  inherit (config.local) network;
-in
+{ inputs, siteOptions, ... }:
 {
   flake.modules.nixos.niks3 =
     {
@@ -12,6 +9,7 @@ in
     }:
     let
       inherit (config.local) user;
+      inherit (config.local.site) network;
       inherit (config.services.onepassword-secrets) secretPaths;
 
       # --- [ENDPOINT] -------------------------------------------------------------------
@@ -25,7 +23,10 @@ in
       repositories = [ "${network.github.owner}/${user.flakeRepository}" ];
     in
     {
-      imports = [ inputs.niks3.nixosModules.niks3 ];
+      imports = [
+        inputs.niks3.nixosModules.niks3
+        siteOptions
+      ];
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
@@ -68,7 +69,7 @@ in
         # Peer authentication over the local socket, so the database holds no password
         database.connectionString = "postgres:///niks3?user=niks3&pool_max_conns=20&pool_min_conns=2&pool_max_conn_idle_time=5m";
         s3 = {
-          endpoint = "${network.cloudflare.accountId}.r2.cloudflarestorage.com";
+          endpoint = network.cloudflare.r2Endpoint;
           bucket = name;
           region = "auto";
           accessKeyFile = secretPaths.nixCacheR2AccessKey;

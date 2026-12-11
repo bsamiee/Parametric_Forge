@@ -98,7 +98,7 @@
           id = "telemetry";
           label = "system telemetry";
           float = floats.log;
-          args = [ (lib.getExe config.programs.bottom.package) ];
+          args = [ (lib.getExe pkgs.wrapped.bottom) ];
         }
         {
           id = "scratch";
@@ -274,7 +274,7 @@
       eventOptions = {
         paths = {
           zsh = host.shell;
-          zellij = lib.getExe config.programs.zellij.package;
+          zellij = lib.getExe config.local.zellij.package;
           zellij_attach = lib.getExe config.local.zellij.attachPackage;
           code = config.local.applications.vscode.bins.code-insiders;
         };

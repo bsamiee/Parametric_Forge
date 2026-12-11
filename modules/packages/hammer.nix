@@ -2,8 +2,6 @@
 {
   perSystem =
     {
-      localDrvs,
-      mkApp,
       pkgs,
       system,
       ...
@@ -12,6 +10,27 @@
 
       # --- [HAMMER_ENTRY] ---------------------------------------------------------------
 
+      hammerInputs = ''
+        let
+          nixpkgs = { inherit (prev) lib; };
+          pyproject-nix = (import ${inputs.pyproject-nix}/flake.nix).outputs {
+            self = null;
+            inherit nixpkgs;
+          };
+        in
+        {
+          crane = (import ${inputs.crane}/flake.nix).outputs { };
+          rust-overlay = (import ${inputs.rust-overlay}/flake.nix).outputs {
+            self = null;
+            inherit nixpkgs;
+          };
+          inherit pyproject-nix;
+          uv2nix = (import ${inputs.uv2nix}/flake.nix).outputs {
+            self = null;
+            inherit nixpkgs pyproject-nix;
+          };
+        }
+      '';
       # nixpkgs-hammer evaluates the working-tree overlay so finding locations name repository files
       hammerEntry = pkgs.writeText "nixpkgs-hammer.nix" ''
         { overlays ? [ ], ... }:
@@ -37,12 +56,49 @@
                   };
               };
             })
-            (import (builtins.getEnv "HAMMER_ROOT" + "/${lib.removePrefix "./" (lib.path.removePrefix ../.. ./_overlay.nix)}"))
+            (
+              _final: prev:
+              let
+                stub = prev // {
+                  python312 = {
+                    override = fn: (fn { }).packageOverrides;
+                  };
+                };
+                pyOvs = builtins.filter (x: x != null) (
+                  map (
+                    ov:
+                    let
+                      r = ov stub stub;
+                    in
+                    if r ? python312 && builtins.isFunction r.python312 then r.python312 else null
+                  ) overlays
+                );
+                pyOv = prev.lib.composeManyExtensions pyOvs;
+              in
+              prev.lib.genAttrs (builtins.filter (n: prev ? ''${n}) [
+                "python313"
+                "python314"
+                "python315"
+              ]) (
+                n:
+                prev.''${n}.override (old: {
+                  packageOverrides = prev.lib.composeExtensions (old.packageOverrides or (_: _: { })) pyOv;
+                })
+              )
+            )
+            (
+              final: prev:
+              import (builtins.getEnv "HAMMER_ROOT" + "/${lib.removePrefix "./" (lib.path.removePrefix ../.. ./_overlay.nix)}") (
+                ${hammerInputs}
+              ) final prev
+            )
           ];
         }
       '';
-      # The entry's scope holds what _overlay.nix builds, without the input-built packages nixpkgs.nix adds to pkgs.local
-      hammerTargets = lib.intersectAttrs (import ./_overlay.nix pkgs pkgs).local localDrvs;
+      localDrvs = lib.filterAttrs (
+        _: p: lib.isDerivation p && lib.meta.availableOn pkgs.stdenv.hostPlatform p
+      ) pkgs.local;
+      hammerTargets = removeAttrs localDrvs [ "deploy-rs" ];
 
       # --- [HAMMER] ---------------------------------------------------------------------
 
@@ -61,7 +117,13 @@
 
           ${lib.toShellVars {
             kind = lib.mapAttrs' (
-              name: p: lib.nameValuePair "local.${name}" (if p.stdenv.hostPlatform.isWasm then "wasm" else "host")
+              name: p:
+              lib.nameValuePair "local.${name}" (
+                if p.stdenv.hostPlatform.isWasm || (p.CARGO_BUILD_TARGET or "") == "wasm32-wasip1" then
+                  "wasm"
+                else
+                  "host"
+              )
             ) hammerTargets;
           }}
           host=() wasm=()
@@ -107,6 +169,6 @@
 
       # --- [OUTPUTS] --------------------------------------------------------------------
 
-      apps.hammer = mkApp hammerApp;
+      local.apps.hammer = hammerApp;
     };
 }

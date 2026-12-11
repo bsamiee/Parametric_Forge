@@ -3,12 +3,6 @@
 [build]
 target = "wasm32-wasip1"
 
-# --- [ENV] ------------------------------------------------------------------------------
-
-[env]
-# Nix embeds the settings it generates, cargo and rust-analyzer embed the test fixture
-STATUSBAR_CONFIG = { value = "tests/fixture.json", relative = true }
-
 # --- [TARGET] ---------------------------------------------------------------------------
 
 [target.wasm32-wasip1]

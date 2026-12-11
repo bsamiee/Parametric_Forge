@@ -3,18 +3,20 @@
   # --- [MACBOOK] ------------------------------------------------------------------------
 
   local.hosts.macbook = {
-    kind = "darwin";
+    class = "darwin";
     system = "aarch64-darwin";
-    profile = "workstation";
+    roles = [ "workstation" ];
     label = "Bardia's MacBook Pro";
     user = "bardiasamiee";
-    nixStoreUuid = "DF3F5213-C3A9-46FB-8795-8F6AD98351A3";
+    stateVersion = {
+      os = 7;
+      hm = "26.11";
+    };
     os = [
       {
-        system.stateVersion = 7;
+        local.nix.storeUuid = "DF3F5213-C3A9-46FB-8795-8F6AD98351A3";
         nix.settings.max-jobs = 4;
       }
     ];
-    hm = [ { home.stateVersion = "26.11"; } ];
   };
 }

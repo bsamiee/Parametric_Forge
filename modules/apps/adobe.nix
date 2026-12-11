@@ -6,7 +6,6 @@
     darwin.base =
       { config, lib, ... }:
       let
-        apps = config.home-manager.users.${config.local.user.username}.local.applications;
 
         # --- [ENSURE_FILE]
 
@@ -29,8 +28,9 @@
 
         # --- [DEVELOPER_MODE]
 
-        system.activationScripts.postActivation.text =
+        system.activationScripts.postActivation.text = lib.mkIf config.local.host.homeManager (
           let
+            apps = config.home-manager.users.${config.local.user.username}.local.applications;
             aeDir = dirOf apps.afterEffects.path;
             aiDir = dirOf apps.illustrator.path;
           in
@@ -56,7 +56,8 @@
               content = "";
               gate = aeDir;
             }
-          ];
+          ]
+        );
       };
 
     # --- [HOME_MANAGER] -----------------------------------------------------------------

@@ -20,6 +20,12 @@ mkPackageOverride pkgs.fontforge (
         hash = "sha256-XKn7q6Kkwux277yde7ian/NqkhWwigYRwLjwjv61/ck=";
       })
     ];
-    passthru.ciWeight = 8;
+    passthru = {
+      ciWeight = 8;
+      tripwire = {
+        stillNeeded = pkgs.fontforge.version == "20251009";
+        reason = "check fontforge patches on version > 20251009";
+      };
+    };
   }
 )

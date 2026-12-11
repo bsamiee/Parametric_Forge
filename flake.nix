@@ -2,7 +2,7 @@
 
   # --- [DESCRIPTION] --------------------------------------------------------------------
 
-  description = "Multi-OS nix-darwin, NixOS, and Home Manager configuration";
+  description = "Composable Nix library, package overlay, dev environments, and multi-OS fleet";
 
   # --- [INPUTS] -------------------------------------------------------------------------
 
@@ -21,11 +21,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    treefmt-nix = {
-      url = "github:numtide/treefmt-nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     home-manager = {
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -40,6 +35,7 @@
       url = "github:serokell/deploy-rs";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-compat.follows = "";
+      inputs.utils.inputs.systems.follows = "llm-agents/systems";
     };
 
     disko = {
@@ -47,9 +43,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # Retained through Wave A/B; retired atomically in Phase 07 with /run/secrets tmpfs
     opnix = {
       url = "github:brizzbuzz/opnix";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-utils.follows = "deploy-rs/utils";
     };
 
     niks3 = {
@@ -57,16 +55,34 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # lib.mkRustBin builds Rust toolchains from rustup toolchain specs, with no overlay on pkgs
+    # lib.mkRustBin builds Rust toolchains from rustup specs with no overlay on pkgs
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # nixpkgs does not follow, so every llm-agents package keeps its cache.numtide.com hit
+    # Keeps own nixpkgs so agent binaries substitute from cache.numtide.com
     llm-agents = {
       url = "github:numtide/llm-agents.nix";
       inputs.flake-parts.follows = "flake-parts";
+    };
+
+    crane.url = "github:ipetkov/crane";
+
+    pyproject-nix = {
+      url = "github:pyproject-nix/pyproject.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    uv2nix = {
+      url = "github:pyproject-nix/uv2nix";
+      inputs.pyproject-nix.follows = "pyproject-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    nix-wrapper-modules = {
+      url = "github:nix-community/nix-wrapper-modules";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
   };
 
@@ -77,7 +93,7 @@
     flake-parts.lib.mkFlake { inherit inputs; } {
       debug = builtins ? currentSystem;
       imports = [
-        flake-parts.flakeModules.modules
+        flake-parts.modules.flake.flakeModules
         (inputs.import-tree ./modules)
       ];
     };

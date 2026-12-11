@@ -81,6 +81,13 @@ jobs:
               if: &snapshotted ${{ !cancelled() && steps.baseline.outcome == 'success' }}
               timeout-minutes: 10
               run: nix fmt
+            - name: Verify flake.lock consistency
+              if: *snapshotted
+              timeout-minutes: 5
+              run: |
+                  cp flake.lock "$RUNNER_TEMP/flake.lock.pre"
+                  nix flake lock --no-update-lock-file
+                  diff -u "$RUNNER_TEMP/flake.lock.pre" flake.lock
             - id: changes
               name: Summarize pin changes
               if: *snapshotted

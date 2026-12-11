@@ -1,0 +1,16 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name = "uv-tools-headless"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = ["mcp-proxy-for-aws-cli"]
+
+# --- [UV] -------------------------------------------------------------------------------
+
+[tool.uv]
+environments = [
+  "sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "sys_platform == 'linux' and platform_machine == 'aarch64'",
+]

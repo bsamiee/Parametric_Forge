@@ -1,7 +1,86 @@
 {
+  # --- [WRAPPERS] -----------------------------------------------------------------------
+
+  local.wrappers = {
+    jq =
+      {
+        lib,
+        pkgFor,
+        theme,
+        ...
+      }:
+      let
+        inherit (theme) roles;
+      in
+      {
+        package = lib.mkDefault (pkgFor "jq");
+        envDefault.JQ_COLORS = lib.concatStringsSep ":" [
+          roles.text.muted.sgr
+          roles.state.danger.sgr
+          roles.state.success.sgr
+          roles.syntax.number.sgr
+          roles.syntax.string.sgr
+          roles.text.subtle.sgr
+          roles.text.subtle.sgr
+          "1;${roles.accent.primary.sgr}"
+        ];
+      };
+
+    # Darwin negative cloud-storage globs keep --follow off so ~/OneDrive* and ~/* - Google Drive symlinks never hydrate
+    ripgrep =
+      {
+        lib,
+        pkgFor,
+        pkgs,
+        ...
+      }:
+      let
+        globs = [
+          "!.git"
+        ]
+        ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+          "!Library/CloudStorage/**"
+          "!Library/Mobile Documents/**"
+          "!**/Library/CloudStorage/**"
+          "!**/Library/Mobile Documents/**"
+        ];
+      in
+      {
+        package = lib.mkDefault (pkgFor "ripgrep");
+        constructFiles.ripgreprc = {
+          relPath = "etc/ripgreprc";
+          content = lib.concatLines ([ "--hidden" ] ++ map (g: "--glob=${g}") globs);
+        };
+        envDefault.RIPGREP_CONFIG_PATH = "${placeholder "out"}/etc/ripgreprc";
+      };
+
+    xh =
+      {
+        formatFile,
+        lib,
+        pkgFor,
+        pkgs,
+        ...
+      }:
+      {
+        package = lib.mkDefault (pkgFor "xh");
+        envDefault.XH_CONFIG_DIR = pkgs.linkFarm "xh-config" {
+          "config.json" = formatFile "json" pkgs "config.json" {
+            default_options = [
+              "--follow"
+              "--timeout=30"
+              "--max-redirects=5"
+            ];
+          };
+        };
+      };
+  };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
   flake.modules.homeManager = {
 
-    # --- [BASE] -------------------------------------------------------------------------
+    # --- [BASE]
 
     base =
       {
@@ -11,9 +90,6 @@
         pkgs,
         ...
       }:
-      let
-        inherit (config.local.theme) roles;
-      in
       {
 
         # --- [DEFINITIONS]
@@ -39,7 +115,9 @@
           # --- [TEXT_AND_DATA]
 
           pkgs.gawk
+          pkgs.wrapped.jq
           pkgs.local.mq
+          pkgs.wrapped.ripgrep
           pkgs.sd
           pkgs.yq-go
 
@@ -57,11 +135,10 @@
           (pkgFor "single-file-cli")
           pkgs.websocat
           (pkgFor "wireshark-cli")
-          pkgs.xh
+          pkgs.wrapped.xh
 
           # --- [CLOUD]
 
-          pkgs.local.deploy-rs
           (pkgFor "doctl")
           (pkgFor "gam")
           pkgs.local.gemini-api
@@ -98,44 +175,9 @@
           ignores = [ ".git" ];
         };
 
-        # --- [JQ]
-
-        programs.jq = {
-          enable = true;
-          colors = {
-            null = roles.text.muted.sgr;
-            false = roles.state.danger.sgr;
-            true = roles.state.success.sgr;
-            numbers = roles.syntax.number.sgr;
-            strings = roles.syntax.string.sgr;
-            arrays = roles.text.subtle.sgr;
-            objects = roles.text.subtle.sgr;
-            objectKeys = "1;${roles.accent.primary.sgr}";
-          };
-        };
-
-        # --- [RIPGREP]
-
-        programs.ripgrep = {
-          enable = true;
-          arguments = [
-            "--hidden"
-            "--glob=!.git"
-          ];
-        };
-
         # --- [CONFIG_FILES]
 
-        xdg.configFile = {
-          "parallel/will-cite".text = "";
-          "xh/config.json".source = (pkgs.formats.json { }).generate "xh-config" {
-            default_options = [
-              "--follow"
-              "--timeout=30"
-              "--max-redirects=5"
-            ];
-          };
-        };
+        xdg.configFile."parallel/will-cite".text = "";
 
         # --- [ACTIVATION]
 
@@ -160,7 +202,7 @@
         );
       };
 
-    # --- [DARWIN] -----------------------------------------------------------------------
+    # --- [DARWIN]
 
     darwin =
       { pkgFor, pkgs, ... }:

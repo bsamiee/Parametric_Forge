@@ -1,15 +1,35 @@
-{
-  flake.modules.homeManager.base =
-    {
-      chords,
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+{ config, lib, ... }:
+let
+  inherit (config.local) theme;
+  inherit (theme) roles;
+  inherit (config.local.zellij) done modes tone;
+
+  # --- [STATUSBAR_SETTINGS] -------------------------------------------------------------
+
+  permissions = [
+    "ReadApplicationState"
+    "ChangeApplicationState"
+    "RunActionsAsUser"
+    "ReadPaneContents"
+    "Reconfigure"
+  ];
+  asks = {
+    kinds = {
+      Question = "question";
+      Permission = "permission";
+      Auth = "login";
+    };
+    sources = {
+      Bell = "bell";
+      Notification = "notice";
+      Watch = "watch";
+    };
+    other = "input";
+  };
+
+  mkStatusbar =
+    pkgs: chords:
     let
-      inherit (config.local.theme) roles;
-      inherit (config.local.zellij) modes tone;
       inherit (chords) layers;
       inherit (chords.zellij)
         hints
@@ -17,34 +37,10 @@
         ribbon
         sheetKey
         ;
-
-      # --- [STATUSBAR_SETTINGS] ---------------------------------------------------------
-
-      permissions = [
-        "ReadApplicationState"
-        "ChangeApplicationState"
-        "RunActionsAsUser"
-        "ReadPaneContents"
-        "Reconfigure"
-      ];
-      asks = {
-        kinds = {
-          Question = "question";
-          Permission = "permission";
-          Auth = "login";
-        };
-        sources = {
-          Bell = "bell";
-          Notification = "notice";
-          Watch = "watch";
-        };
-        other = "input";
-      };
-      hex = color: lib.fromHexString (lib.removePrefix "#" color.hex);
       layer = name: color: {
         inherit name;
         mark = layers.${name}.chip;
-        color = hex color;
+        color = color.u32;
       };
       hyper = layer "hyper" roles.accent.secondary;
       super = layer "super" roles.accent.structural;
@@ -96,7 +92,7 @@
             "need"
             "fail"
           ]
-          |> lib.mapAttrs (_: hex);
+          |> theme.u32Of;
         legend = [
           hyper
           super
@@ -111,32 +107,35 @@
           modes = ribbonModes |> lib.attrNames |> lib.remove "locked";
           layer = hyper;
         };
-        done = hintOf true config.local.zellij.done;
+        done = hintOf true done;
         ribbons = lib.mapAttrs (name: m: {
           inherit (m) chip;
-          fill = hex m.fill;
-          label = hex (if m.fill == roles.surface.selected then roles.text.primary else roles.text.inverse);
+          fill = m.fill.u32;
+          label = (if m.fill == roles.surface.selected then roles.text.primary else roles.text.inverse).u32;
           note = m.note or null;
           groups = fixedGroups.${name} or [ (group null false (hints m.rows)) ];
           done = m.done or true;
         }) ribbonModes;
         inherit asks permissions;
       };
+      settingsJson = builtins.toJSON settings;
+      validated = pkgs.runCommand "zellij-statusbar-validated" { } ''
+        ${lib.getExe pkgs.buildPackages.wasmtime} run -C cache=n \
+          ${pkgs.local.zellij-statusbar.check}/bin/settings-check.wasm \
+          < ${pkgs.writeText "statusbar-settings.json" settingsJson}
+        ln -s ${pkgs.local.zellij-statusbar}/bin/statusbar.wasm "$out"
+      '';
     in
     {
-
-      # --- [DEFINITIONS] ----------------------------------------------------------------
-
-      local.zellij = {
-        inherit asks;
-        statusbar = {
-          source =
-            let
-              plugin = pkgs.local.zellij-statusbar.override { inherit settings; };
-            in
-            "${plugin}/bin/${plugin.pname}.wasm";
-          inherit permissions;
-        };
-      };
+      source = validated;
+      inherit permissions settingsJson;
     };
+in
+{
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  local.zellij = {
+    inherit asks mkStatusbar;
+  };
 }

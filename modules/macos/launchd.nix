@@ -1,21 +1,29 @@
-{ config, lib, ... }:
+{
+  lib,
+  siteOptions,
+  ...
+}:
 let
-  inherit (config.local) network;
 
   # --- [LAUNCHD] ------------------------------------------------------------------------
 
   launchdJob =
     {
       name,
-      argv,
-      logDir,
+      argv ? null,
+      reverseDns ? null,
+      logDir ? null,
       lowPriority ? false,
-      extra,
+      extra ? { },
     }:
     {
-      Label = "${network.reverseDns}.${name}";
-      ProgramArguments = argv;
       ProcessType = "Background";
+    }
+    // lib.optionalAttrs (reverseDns != null) {
+      Label = "${reverseDns}.${name}";
+    }
+    // lib.optionalAttrs (argv != null) {
+      ProgramArguments = argv;
     }
     // lib.optionalAttrs (logDir != null) {
       StandardOutPath = "${logDir}/${name}.log";
@@ -107,9 +115,10 @@ in
 
     # --- [HOME_MANAGER]
 
-    homeManager.base =
-      { lib, ... }:
+    homeManager.darwin =
+      { config, lib, ... }:
       {
+        imports = [ siteOptions ];
 
         # --- [OPTIONS]
 
@@ -122,7 +131,7 @@ in
               {
                 config = {
                   waitForNixStore = lib.mkDefault false;
-                  config.Label = lib.mkOverride 900 "${network.reverseDns}.${name}";
+                  config.Label = lib.mkOverride 900 "${config.local.site.network.reverseDns}.${name}";
                 };
               }
             )

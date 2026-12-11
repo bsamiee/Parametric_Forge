@@ -1,33 +1,32 @@
 {
-  flake.modules.homeManager.base =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    let
-      inherit (config.local) theme;
-      inherit (theme) roles;
-      inherit (roles) syntax;
+  # --- [WRAPPERS] -----------------------------------------------------------------------
 
-      # --- [TMTHEME] --------------------------------------------------------------------
-
-      tmTheme =
-        let
-          scope = name: scope: color: extra: {
-            inherit name scope;
-            settings = {
-              foreground = color.hex;
-            }
-            // extra;
-          };
-        in
-        (pkgs.formats.plist { }).generate "${theme.name}.tmTheme" {
+  local.wrappers = {
+    bat =
+      {
+        config,
+        lib,
+        pkgFor,
+        pkgs,
+        theme,
+        wlib,
+        ...
+      }:
+      let
+        inherit (theme) roles;
+        inherit (roles) syntax;
+        scope = name: scope: color: extra: {
+          inherit name scope;
+          settings = {
+            foreground = color.hex;
+          }
+          // extra;
+        };
+        tmTheme = (pkgs.formats.plist { }).generate "${theme.name}.tmTheme" {
           name = lib.strings.toSentenceCase theme.name;
           settings = [
             {
-              settings = lib.mapAttrs (_: c: c.hex) {
+              settings = theme.hexOf {
                 background = roles.surface.base;
                 foreground = roles.text.primary;
                 caret = roles.text.primary;
@@ -69,46 +68,54 @@
             (scope "Invalid" "invalid" roles.text.inverse { background = syntax.invalid.hex; })
           ];
         };
-    in
-    {
-
-      # --- [PACKAGES] -------------------------------------------------------------------
-
-      home.packages = [ pkgs.bat ];
-
-      # --- [BAT] ------------------------------------------------------------------------
-
-      # delta reads BAT_PAGER as its own pager, which a bat/config pager key would not reach
-      home.sessionVariables = {
-        BAT_PAGER = "less -K";
-        MANPAGER = "bat -plman";
-      };
-
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
-
-      xdg.configFile."bat/config".text =
-        {
+      in
+      {
+        imports = [ wlib.wrapperModules.bat ];
+        package = lib.mkOverride 900 (pkgFor "bat");
+        settings = {
           theme = theme.name;
           style = "default,-snip";
           wrap = "character";
           italic-text = "always";
-        }
-        |> lib.cli.toCommandLineGNU { }
-        |> lib.concatLines;
-
-      # --- [THEME_CACHE] ----------------------------------------------------------------
-
-      # programs.bat rebuilds the cache in an activation step on every switch
-      xdg.cacheFile.bat = {
-        source =
-          let
-            source = pkgs.linkFarm "bat-source" { "themes/${theme.name}.tmTheme" = tmTheme; };
-          in
-          pkgs.runCommandLocal "bat-cache" { nativeBuildInputs = [ pkgs.bat ]; } ''
-            bat cache --build --source ${source} --target "$out" >/dev/null
-          '';
-        recursive = true;
-        force = true;
+        };
+        themes."${theme.name}.tmTheme" = tmTheme;
+        envDefault.BAT_PAGER = "less -K";
+        buildCommand.preBakeCache.data = lib.mkForce ''
+          ${lib.getExe pkgs.buildPackages.bat} cache --build \
+            --source "${placeholder config.constructFiles.generatedConfig.output}/${config.binName}-config" \
+            --target "${placeholder config.constructFiles.generatedConfig.output}/${config.binName}-cache"
+        '';
       };
+
+    delta =
+      {
+        lib,
+        pkgFor,
+        pkgs,
+        wrapped,
+        ...
+      }:
+      {
+        package = lib.mkDefault (pkgFor "delta");
+        env.XDG_CACHE_HOME = pkgs.linkFarm "delta-bat-cache" {
+          bat = "${wrapped.bat}/bat-cache";
+        };
+        envDefault.BAT_PAGER = "less -K";
+      };
+  };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
+  flake.modules.homeManager.base =
+    { pkgs, ... }:
+    {
+
+      # --- [PACKAGES]
+
+      home.packages = [ pkgs.wrapped.bat ];
+
+      # --- [BAT]
+
+      home.sessionVariables.MANPAGER = "bat -plman";
     };
 }

@@ -1,13 +1,11 @@
-{ config, ... }:
-let
-  inherit (config.local) network;
-in
+{ portOptions, siteOptions, ... }:
 {
   flake.modules.nixos.traefik =
     { config, lib, ... }:
     let
       inherit (lib) mkOption types;
       inherit (config.local) routes;
+      inherit (config.local.site) network;
 
       # --- [ENTRYPOINTS] ----------------------------------------------------------------
 
@@ -19,12 +17,23 @@ in
 
       # --- [ROUTERS] --------------------------------------------------------------------
 
+      subrouteType = types.submodule {
+        options = {
+          port = mkOption { type = types.port; };
+          paths = mkOption { type = types.nonEmptyListOf types.str; };
+          allowlist = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+          };
+        };
+      };
       hostRule = name: "Host(`${network.services.${name}.host}`)";
+      pathExpr = paths: lib.concatMapStringsSep " || " (p: "PathPrefix(`${p}`)") paths;
       router =
-        name: extra:
+        service: extra:
         {
           entryPoints = [ secure ];
-          service = name;
+          inherit service;
         }
         // extra;
       routers = lib.concatMapAttrs (
@@ -39,25 +48,60 @@ in
         }
         // lib.optionalAttrs (route.paths != [ ]) {
           "${name}-restricted" = router name {
-            rule = "${hostRule name} && (${
-              lib.concatMapStringsSep " || " (path: "PathPrefix(`${path}`)") route.paths
-            })";
+            rule = "${hostRule name} && (${pathExpr route.paths})";
             middlewares = [ name ];
           };
         }
+        // lib.mapAttrs' (
+          sub: sr:
+          lib.nameValuePair "${name}-${sub}" (
+            router "${name}-${sub}" (
+              {
+                rule = "${hostRule name} && (${pathExpr sr.paths})";
+              }
+              // lib.optionalAttrs (sr.allowlist != [ ]) { middlewares = [ "${name}-${sub}" ]; }
+            )
+          )
+        ) route.subroutes
+      ) routes;
+      services = lib.concatMapAttrs (
+        name: route:
+        {
+          ${name}.loadBalancer.servers = [ { url = "http://127.0.0.1:${toString route.port}"; } ];
+        }
+        // lib.mapAttrs' (
+          sub: sr:
+          lib.nameValuePair "${name}-${sub}" {
+            loadBalancer.servers = [ { url = "http://127.0.0.1:${toString sr.port}"; } ];
+          }
+        ) route.subroutes
+      ) routes;
+      middlewares = lib.concatMapAttrs (
+        name: route:
+        lib.optionalAttrs (route.allowlist != [ ]) {
+          ${name}.ipAllowList.sourceRange = route.allowlist;
+        }
+        // lib.concatMapAttrs (
+          sub: sr:
+          lib.optionalAttrs (sr.allowlist != [ ]) {
+            "${name}-${sub}".ipAllowList.sourceRange = sr.allowlist;
+          }
+        ) route.subroutes
       ) routes;
     in
     {
+      imports = [
+        portOptions
+        siteOptions
+      ];
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
-      # Each route serves https://<name>.<domain> from the local.network service of its name
       options.local.routes = mkOption {
         type = types.attrsOf (
           types.submodule {
             options = {
               port = mkOption { type = types.port; };
-              # Path prefixes the allowlist alone reaches, else the allowlist covers the whole host
               paths = mkOption {
                 type = types.listOf types.str;
                 default = [ ];
@@ -65,6 +109,10 @@ in
               allowlist = mkOption {
                 type = types.listOf types.str;
                 default = [ ];
+              };
+              subroutes = mkOption {
+                type = types.attrsOf subrouteType;
+                default = { };
               };
             };
           }
@@ -75,19 +123,26 @@ in
       # --- [TRAEFIK] --------------------------------------------------------------------
 
       config.assertions = lib.flatten (
-        lib.mapAttrsToList (name: route: [
-          {
-            assertion = network.services ? ${name};
-            message = "local.routes.${name} names no local.network.services endpoint";
-          }
-          {
-            assertion = route.paths != [ ] -> route.allowlist != [ ];
-            message = "local.routes.${name}.paths needs an allowlist to restrict them to";
-          }
-        ]) routes
+        lib.mapAttrsToList (
+          name: route:
+          [
+            {
+              assertion = network.services ? ${name};
+              message = "local.routes.${name} names no local.network.services endpoint";
+            }
+            {
+              assertion = route.paths != [ ] -> route.allowlist != [ ];
+              message = "local.routes.${name}.paths needs an allowlist to restrict them to";
+            }
+          ]
+          ++ lib.mapAttrsToList (sub: sr: {
+            assertion = sr.paths != [ ] && sr.allowlist != [ ];
+            message = "local.routes.${name}.subroutes.${sub} requires non-empty paths and allowlist";
+          }) route.subroutes
+        ) routes
       );
       config.services.traefik = {
-        enable = true;
+        enable = lib.mkDefault true;
         staticConfigOptions = {
           global = {
             checkNewVersion = false;
@@ -105,7 +160,6 @@ in
               address = ":${toString ports.${secure}}";
               http.tls.certResolver = "acme";
               http3 = { };
-              # Cache and storage uploads stream large bodies through one request
               transport.respondingTimeouts.readTimeout = "30m";
             };
           };
@@ -115,16 +169,23 @@ in
           };
         };
         dynamicConfigOptions.http = {
-          inherit routers;
-          services = lib.mapAttrs (_: route: {
-            loadBalancer.servers = [ { url = "http://127.0.0.1:${toString route.port}"; } ];
-          }) routes;
-          middlewares = lib.mapAttrs (_: route: { ipAllowList.sourceRange = route.allowlist; }) (
-            lib.filterAttrs (_: route: route.allowlist != [ ]) routes
-          );
+          inherit routers services middlewares;
         };
       };
-      config.networking.firewall = {
+      config.local.ports = lib.mkMerge (
+        lib.optional config.services.traefik.enable {
+          ${toString ports.web} = "traefik-web";
+          ${toString ports.${secure}} = "traefik-websecure";
+        }
+        ++ lib.mapAttrsToList (name: route: { ${toString route.port} = name; }) routes
+        ++ lib.concatLists (
+          lib.mapAttrsToList (
+            name: route:
+            lib.mapAttrsToList (sub: sr: { ${toString sr.port} = "${name}.${sub}"; }) route.subroutes
+          ) routes
+        )
+      );
+      config.networking.firewall = lib.mkIf config.services.traefik.enable {
         allowedTCPPorts = lib.attrValues ports;
         allowedUDPPorts = [ ports.${secure} ];
       };

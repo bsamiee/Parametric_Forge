@@ -95,63 +95,51 @@
             description = "Remove expired build roots, old generations, and unused store paths and caches";
             args = "[--dry]";
             flags."-n, --dry" = "Preview Nix root and generation cleanup only";
-            body =
-              let
-                rootPolicy = (pkgs.formats.toml { }).generate "angrr-policy.toml" {
-                  temporary-root-policies.result = {
-                    path-regex = "/result(-[^/]+)?$";
-                    period = "3d";
-                  };
-                };
-                configFile = pkgs.runCommandLocal "angrr-config.toml" { } ''
-                  ${lib.getExe pkgs.angrr} validate --no-global-config --config ${rootPolicy} > "$out"
-                '';
-              in
-              ''
-                case $#:''${1-} in
-                  0:) dry=0 ;;
-                  1:-n | 1:--dry) dry=1 ;;
-                  *) bad_usage ;;
-                esac
-                ((dry)) || acquire_lock
-                status=0
-                clean_failed() {
-                  status=$1
-                  printf 'redeploy clean: %s exited with %d; continuing\n' "$2" "$status" >&2
+            body = ''
+              case $#:''${1-} in
+                0:) dry=0 ;;
+                1:-n | 1:--dry) dry=1 ;;
+                *) bad_usage ;;
+              esac
+              ((dry)) || acquire_lock
+              status=0
+              clean_failed() {
+                status=$1
+                printf 'redeploy clean: %s exited with %d; continuing\n' "$2" "$status" >&2
+              }
+              clean_step() {
+                "$@" || clean_failed "$?" "$*"
+              }
+              clean_tools() {
+                local status=0
+                shopt -s nullglob
+                prune() {
+                  local days=$1 dir
+                  shift
+                  for dir; do
+                    [[ -d $dir ]] || continue
+                    find "$dir" -mindepth 1 \( -type f -mtime "+$days" -o -type d -empty \) -delete || status=$?
+                  done
                 }
-                clean_step() {
-                  "$@" || clean_failed "$?" "$*"
-                }
-                clean_tools() {
-                  local status=0
-                  shopt -s nullglob
-                  prune() {
-                    local days=$1 dir
-                    shift
-                    for dir; do
-                      [[ -d $dir ]] || continue
-                      find "$dir" -mindepth 1 \( -type f -mtime "+$days" -o -type d -empty \) -delete || status=$?
-                    done
-                  }
-                  ${lib.concatStringsSep "\n" (lib.attrValues config.local.maintenance.tasks)}
-                  return "$status"
-                }
-                root_args=(run --no-global-config --config ${configFile} --no-prompt)
-                store_args=(clean all --no-gcroots)
-                if ((dry)); then
-                  root_args+=(--dry-run)
-                  store_args+=(--dry)
-                else
-                  clean_tools || clean_failed "$?" 'tool cleanup'
-                  ${lib.optionalString isDarwin ''
-                    clean_step brew autoremove --quiet
-                    clean_step brew cleanup -s --prune=all
-                  ''}
-                fi
-                clean_step sudo ${lib.getExe pkgs.angrr} "''${root_args[@]}"
-                clean_step sudo ${lib.getExe osConfig.programs.nh.package} "''${store_args[@]}"
-                exit "$status"
-              '';
+                ${lib.concatStringsSep "\n" (lib.attrValues config.local.maintenance.tasks)}
+                return "$status"
+              }
+              root_args=(run --no-global-config --config ${osConfig.local.nix.angrrConfig} --no-prompt)
+              gc_args=(store gc)
+              if ((dry)); then
+                root_args+=(--dry-run)
+                gc_args=(store gc --dry-run)
+              else
+                clean_tools || clean_failed "$?" 'tool cleanup'
+                ${lib.optionalString isDarwin ''
+                  clean_step brew autoremove --quiet
+                  clean_step brew cleanup -s --prune=all
+                ''}
+              fi
+              clean_step sudo ${lib.getExe pkgs.angrr} "''${root_args[@]}"
+              clean_step sudo ${lib.getExe' osConfig.nix.package "nix"} "''${gc_args[@]}"
+              exit "$status"
+            '';
           };
           rollback = {
             description = "Roll back to previous or specified generation";
@@ -216,15 +204,24 @@
             description = "Deploy VPS nodes through deploy-rs with magic rollback";
             args = "[node...] [-- deploy-rs args]";
             body = ''
+              remote_build=(--remote-build)
               targets=()
+              rest=()
               while (($#)) && [[ $1 != -* ]]; do
                 targets+=(${lib.escapeShellArg osConfig.programs.nh.flake}"#$1")
                 shift
               done
               [[ ''${1-} != -- ]] || shift
+              for arg; do
+                if [[ $arg == --local ]]; then
+                  remote_build=()
+                else
+                  rest+=("$arg")
+                fi
+              done
               ((''${#targets[@]})) || targets=(${lib.escapeShellArg osConfig.programs.nh.flake})
               # flake check already gates the tree, and deploy-rs would rerun it per invocation
-              exec deploy --skip-checks --targets "''${targets[@]}" "$@"
+              exec deploy --skip-checks "''${remote_build[@]}" --targets "''${targets[@]}" "''${rest[@]}"
             '';
           };
           install = {
@@ -271,7 +268,7 @@
         xcodeLatest = pkgs.writeShellApplication {
           name = "xcode-latest";
           runtimeInputs = [
-            config.programs.jq.package
+            pkgs.jq
             pkgs.aria2
             pkgs.curl
             pkgs.local.xcodes
@@ -408,7 +405,7 @@
           ++ (
             if isDarwin then
               [
-                config.programs.jq.package
+                pkgs.jq
                 pkgs.local.deploy-rs
                 pkgs.mas
               ]

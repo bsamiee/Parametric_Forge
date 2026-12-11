@@ -1,110 +1,42 @@
 {
-  flake.modules.homeManager.media =
-    {
-      config,
-      lib,
-      pkgFor,
-      pkgs,
-      wrapPackage,
-      ...
-    }:
-    let
+  # --- [WRAPPERS] -----------------------------------------------------------------------
 
-      # --- [PATHS] ----------------------------------------------------------------------
+  local.wrappers = {
+    exiftool =
+      {
+        lib,
+        pkgFor,
+        pkgs,
+        ...
+      }:
+      {
+        package = lib.mkDefault (pkgFor "exiftool");
+        envDefault.EXIFTOOL_HOME = pkgs.linkFarm "exiftool-config" {
+          ".ExifTool_config" = pkgs.writeText ".ExifTool_config" ''
+            %Image::ExifTool::UserDefined::Shortcuts = (
+                Provenance => [qw(XMP-dc:Creator XMP-dc:Source XMP-dc:Rights XMP-xmpRights:WebStatement XMP-xmpRights:UsageTerms
+                                  XMP-iptcExt:ArtworkTitle XMP-iptcExt:ArtworkCreator XMP-iptcExt:ArtworkDateCreated XMP-iptcExt:ArtworkSource
+                                  XMP-iptcExt:ArtworkSourceInventoryNo XMP-iptcExt:ArtworkSourceInvURL)],
+                Inventory  => [qw(File:FileType File:MIMEType Composite:ImageSize EXIF:Orientation ICC_Profile:ProfileDescription
+                                  File:BitsPerSample IFD0:BitsPerSample PNG:BitDepth File:YCbCrSubSampling IFD0:YCbCrSubSampling
+                                  XMP-dc:Creator XMP-dc:Source XMP-dc:Rights)],
+            );
+            1;
+          '';
+        };
+      };
 
-      exiftoolConfigDir = "${config.xdg.configHome}/exiftool";
-    in
-    {
-
-      # --- [PACKAGES] -------------------------------------------------------------------
-
-      home.packages = [
-
-        # --- [FONT_TOOLS]
-
-        pkgs.local.diffenator3
-        (pkgFor "fontc")
-        pkgs.fontconfig
-        (pkgFor "fontforge")
-        pkgs.local.fontheight-cli
-        (pkgFor "fonttools")
-        pkgs.fribidi
-        pkgs.gftools
-        (pkgFor "harfbuzz").dev
-        pkgs.opentype-sanitizer
-        (wrapPackage {
-          package = pkgs.pango.bin;
-          bin = "pango-view";
-          args = [
-            "--set-default"
-            "PANGOCAIRO_BACKEND"
-            "fc"
-          ];
-        })
-        pkgs.shaperglot-cli
-        pkgs.ttfautohint
-
-        # --- [IMAGE]
-
-        pkgs.chafa
-        pkgs.czkawka
-        pkgs.exiftool
-        pkgs.gifski
-        pkgs.imagemagickBig
-        pkgs.jpegli
-        pkgs.libjpeg_turbo
-        pkgs.librsvg
-        (pkgFor "opencolorio")
-        pkgs.openexr
-        (pkgFor "openimageio")
-        pkgs.oxipng
-        pkgs.potrace
-        pkgs.resvg
-        pkgs.ssimulacra2
-        (pkgFor "vips")
-        pkgs.local.vl-convert
-        (pkgFor "vtracer")
-
-        # --- [VIDEO]
-
-        pkgs.ab-av1
-        pkgs.asciinema
-        pkgs.asciinema-agg
-        (pkgFor "auto-editor")
-        pkgs.charm-freeze
-        (pkgFor "ffmpeg-full")
-        pkgs.gifsicle
-        pkgs.local.higgsfield
-        (pkgFor "manim")
-        pkgs.local.rive-cli
-        pkgs.vhs
-
-        # --- [DOCUMENTS]
-
-        pkgs.graphviz
-        (pkgFor "mupdf")
-        (pkgFor "ocrmypdf")
-        pkgs.pdfcpu
-        pkgs.qpdf
-        (pkgFor "tesseract")
-        pkgs.typst
-        (pkgFor "verapdf")
-
-        # --- [3D_FILES]
-
-        pkgs.assimp
-      ];
-
-      # --- [EXIFTOOL] -------------------------------------------------------------------
-
-      home.sessionVariables.EXIFTOOL_HOME = exiftoolConfigDir;
-
-      # --- [GALLERY_DL] -----------------------------------------------------------------
-
-      programs.gallery-dl = {
-        enable = true;
-        package = pkgFor "gallery-dl";
-        settings = {
+    gallery-dl =
+      {
+        formatFile,
+        lib,
+        pkgFor,
+        pkgs,
+        ...
+      }:
+      {
+        package = lib.mkDefault (pkgFor "gallery-dl");
+        flags."--config" = formatFile "json" pkgs "gallery-dl.json" {
           extractor = {
             cookies = [
               "chrome"
@@ -123,68 +55,187 @@
         };
       };
 
-      # --- [MPV] ------------------------------------------------------------------------
-
-      programs.mpv = {
-        enable = true;
-        package = pkgFor "mpv";
-        config = lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-          hwdec = "auto";
+    mpv =
+      {
+        config,
+        lib,
+        pkgFor,
+        pkgs,
+        wlib,
+        ...
+      }:
+      let
+        inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      in
+      {
+        imports = [ wlib.wrapperModules.mpv ];
+        package = lib.mkOverride 900 (
+          pkgs.mpv.override {
+            mpv-unwrapped = pkgFor "mpv-unwrapped";
+            yt-dlp = pkgFor "yt-dlp";
+          }
+        );
+        "mpv.conf".content = lib.optionalString isDarwin ''
+          hwdec=auto
+          profile=high-quality
+        '';
+        wrapperVariants = {
+          umpv = {
+            mirror = false;
+            wrapperImplementation = "binary";
+            binName = "umpv";
+            exePath = "bin/umpv";
+            env.MPV = "${placeholder config.outputName}/bin/mpv";
+          };
+          mpv-app = lib.mkIf isDarwin {
+            binDir = "Applications/mpv.app/Contents/MacOS";
+            binName = "mpv";
+            exePath = "Applications/mpv.app/Contents/MacOS/mpv";
+          };
         };
-        defaultProfiles = lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ "high-quality" ];
       };
 
-      # --- [PANDOC] ---------------------------------------------------------------------
-
-      programs.pandoc = {
-        enable = true;
-        package = pkgFor "pandoc";
-        defaults = {
+    pandoc =
+      {
+        formatFile,
+        lib,
+        pkgFor,
+        pkgs,
+        ...
+      }:
+      {
+        package = lib.mkDefault (pkgFor "pandoc");
+        flags."--defaults" = formatFile "yaml" pkgs "pandoc-defaults.yaml" {
           pdf-engine = lib.getExe pkgs.typst;
           wrap = "none";
         };
       };
 
-      # --- [YT_DLP] ---------------------------------------------------------------------
-
-      programs.yt-dlp = {
-        enable = true;
-        package = pkgFor "yt-dlp";
-        settings = {
-          alias = [
-            ''asr "--write-auto-subs --sub-langs en-orig,fa-orig,ar-orig --sub-format json3/vtt"''
-            ''subs "--write-subs --sub-langs all,-live_chat --sub-format vtt/best"''
-            ''recent "--lazy-playlist --match-filters upload_date>={0}"''
-          ];
-          output = "'%(title).180B [%(id)s].%(ext)s'";
-          write-info-json = true;
-          write-comments = true;
-          parse-metadata = "'video::(?P<automatic_captions>)'";
-          embed-metadata = true;
-          extractor-args = [
-            "youtubetab:approximate_date"
-            "'youtube:max_comments=500,all,100,10;comment_sort=top'"
-          ];
-          remote-components = "ejs:github";
-          cookies-from-browser = "chrome";
-          concurrent-fragments = 4;
-          newline = true;
-          progress-delta = 10;
-        };
+    pango-view =
+      { lib, pkgs, ... }:
+      {
+        package = lib.mkDefault pkgs.pango.bin;
+        binName = "pango-view";
+        exePath = "bin/pango-view";
+        envDefault.PANGOCAIRO_BACKEND = "fc";
       };
 
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
+    yt-dlp =
+      {
+        config,
+        lib,
+        pkgFor,
+        ...
+      }:
+      {
+        package = lib.mkDefault (pkgFor "yt-dlp");
+        constructFiles.config = {
+          relPath = "etc/yt-dlp.conf";
+          content = ''
+            --alias asr "--write-auto-subs --sub-langs en-orig,fa-orig,ar-orig --sub-format json3/vtt"
+            --alias subs "--write-subs --sub-langs all,-live_chat --sub-format vtt/best"
+            --alias recent "--lazy-playlist --match-filters upload_date>={0}"
+            --output '%(title).180B [%(id)s].%(ext)s'
+            --write-info-json
+            --write-comments
+            --parse-metadata 'video::(?P<automatic_captions>)'
+            --embed-metadata
+            --extractor-args youtubetab:approximate_date
+            --extractor-args 'youtube:max_comments=500,all,100,10;comment_sort=top'
+            --remote-components ejs:github
+            --cookies-from-browser chrome
+            --concurrent-fragments 4
+            --newline
+            --progress-delta 10
+          '';
+        };
+        flags."--config-location" = config.constructFiles.config.path;
+      };
+  };
 
-      home.file."${exiftoolConfigDir}/.ExifTool_config".text = ''
-        %Image::ExifTool::UserDefined::Shortcuts = (
-            Provenance => [qw(XMP-dc:Creator XMP-dc:Source XMP-dc:Rights XMP-xmpRights:WebStatement XMP-xmpRights:UsageTerms
-                              XMP-iptcExt:ArtworkTitle XMP-iptcExt:ArtworkCreator XMP-iptcExt:ArtworkDateCreated XMP-iptcExt:ArtworkSource
-                              XMP-iptcExt:ArtworkSourceInventoryNo XMP-iptcExt:ArtworkSourceInvURL)],
-            Inventory  => [qw(File:FileType File:MIMEType Composite:ImageSize EXIF:Orientation ICC_Profile:ProfileDescription
-                              File:BitsPerSample IFD0:BitsPerSample PNG:BitDepth File:YCbCrSubSampling IFD0:YCbCrSubSampling
-                              XMP-dc:Creator XMP-dc:Source XMP-dc:Rights)],
-        );
-        1;
-      '';
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
+  flake.modules.homeManager.media =
+    {
+      pkgFor,
+      pkgs,
+      ...
+    }:
+    {
+
+      # --- [PACKAGES]
+
+      home.packages = [
+
+        # --- [FONT_TOOLS]
+
+        pkgs.local.diffenator3
+        (pkgFor "fontc")
+        pkgs.fontconfig
+        (pkgFor "fontforge")
+        pkgs.local.fontheight-cli
+        (pkgFor "fonttools")
+        pkgs.fribidi
+        pkgs.gftools
+        (pkgFor "harfbuzz").dev
+        pkgs.opentype-sanitizer
+        pkgs.wrapped.pango-view
+        pkgs.shaperglot-cli
+        pkgs.ttfautohint
+
+        # --- [IMAGE]
+
+        pkgs.chafa
+        pkgs.czkawka
+        pkgs.wrapped.exiftool
+        pkgs.wrapped.gallery-dl
+        pkgs.gifski
+        pkgs.imagemagickBig
+        pkgs.jpegli
+        pkgs.libjpeg_turbo
+        pkgs.librsvg
+        (pkgFor "opencolorio")
+        pkgs.openexr
+        (pkgFor "openimageio")
+        pkgs.oxipng
+        pkgs.potrace
+        pkgs.resvg
+        pkgs.ssimulacra2
+        pkgs.vips
+        pkgs.local.vl-convert
+        (pkgFor "vtracer")
+
+        # --- [VIDEO]
+
+        pkgs.ab-av1
+        pkgs.asciinema
+        pkgs.asciinema-agg
+        (pkgFor "auto-editor")
+        pkgs.charm-freeze
+        (pkgFor "ffmpeg-full")
+        pkgs.gifsicle
+        pkgs.local.higgsfield
+        (pkgFor "manim")
+        pkgs.wrapped.mpv
+        pkgs.local.rive-cli
+        pkgs.vhs
+        pkgs.wrapped.yt-dlp
+
+        # --- [DOCUMENTS]
+
+        pkgs.graphviz
+        (pkgFor "mupdf")
+        (pkgFor "ocrmypdf")
+        pkgs.wrapped.pandoc
+        pkgs.pdfcpu
+        pkgs.qpdf
+        (pkgFor "tesseract")
+        pkgs.typst
+        (pkgFor "verapdf")
+
+        # --- [3D_FILES]
+
+        pkgs.assimp
+      ];
     };
 }

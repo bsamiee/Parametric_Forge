@@ -44,22 +44,59 @@ let
         repositories = mkOption {
           type = types.attrsOf (
             types.submodule {
-              options.doppler = mkOption {
-                type = types.nullOr (
-                  types.submodule {
+              options = {
+                doppler = mkOption {
+                  type = types.nullOr (
+                    types.submodule {
+                      options = {
+                        project = mkOption { type = types.str; };
+                        config = mkOption { type = types.str; };
+                      };
+                    }
+                  );
+                  default = null;
+                };
+                gitEmail = mkOption {
+                  type = types.nullOr types.str;
+                  default = null;
+                };
+                ciCache = mkOption {
+                  type = types.submodule {
                     options = {
-                      project = mkOption { type = types.str; };
-                      config = mkOption { type = types.str; };
+                      enable = mkOption {
+                        type = types.bool;
+                        default = false;
+                      };
+                      writeRefs = mkOption {
+                        type = types.listOf types.str;
+                        default = [
+                          "refs/heads/main"
+                          "refs/heads/update/*"
+                          "refs/tags/v*"
+                        ];
+                      };
+                      pinRefs = mkOption {
+                        type = types.listOf types.str;
+                        default = [ "refs/heads/main" ];
+                      };
+                      extraPins = mkOption {
+                        type = types.listOf types.str;
+                        default = [ ];
+                      };
                     };
-                  }
-                );
-                default = null;
+                  };
+                  default = { };
+                };
               };
             }
           );
           default = { };
         };
         flakeRepository = mkOption { type = types.enum (lib.attrNames config.repositories); };
+        flakeAlias = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+        };
       };
     }
   );
@@ -83,13 +120,21 @@ in
       tokenVault = "Tokens";
     };
     repositories = {
-      Parametric_Forge.doppler = {
-        project = "parametric-forge";
-        config = "dev_machine";
+      Parametric_Forge = {
+        doppler = {
+          project = "parametric-forge";
+          config = "dev_machine";
+        };
+        ciCache = {
+          enable = true;
+          extraPins = [ "host-*" ];
+        };
       };
-      Rasm = { };
+      Rasm.ciCache.enable = true;
+      zirbana.ciCache.enable = true;
     };
     flakeRepository = "Parametric_Forge";
+    flakeAlias = "forge";
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

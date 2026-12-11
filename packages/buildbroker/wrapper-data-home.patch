@@ -19,7 +19,20 @@
          }
 --- a/src/wrappers.rs
 +++ b/src/wrappers.rs
-@@ -84,6 +84,18 @@
+@@ -74,16 +74,30 @@
+         let name = entry.file_name();
+         let name = name.to_str().context("managed wrapper name must be ASCII")?;
+         ensure!(
+-            wrapper_paths::valid_name(name) && metadata.is_file(),
++            wrapper_paths::valid_name(name)
++                && (metadata.is_file()
++                    || (metadata.file_type().is_symlink() && is_script(&entry.path(), name))),
+             "unexpected managed wrapper entry: {}",
+             entry.path().display()
+         );
+         names.push(name.to_owned());
+     }
+     names.sort();
      Ok(names)
  }
  
@@ -38,7 +51,7 @@
  /// Installs a managed wrapper for the given command basename.
  pub fn add(name: &str) -> Result<()> {
      ensure!(wrapper_paths::valid_name(name), "invalid wrapper name");
-@@ -93,7 +105,7 @@
+@@ -93,7 +107,7 @@
      let bin = root.join("bin");
      directory(&bin, true)?;
      let mut temporary = NamedTempFile::new_in(&root)?;

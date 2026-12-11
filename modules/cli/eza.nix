@@ -1,153 +1,159 @@
 {
-  flake.modules.homeManager.base =
+  # --- [WRAPPERS] -----------------------------------------------------------------------
+
+  local.wrappers.eza =
     {
-      config,
+      formatFile,
       lib,
+      pkgFor,
       pkgs,
+      theme,
       ...
     }:
     let
-      inherit (config.local.theme) palette roles;
-    in
-    {
-
-      # --- [EZA] ------------------------------------------------------------------------
-
-      programs.eza =
-        let
-          fg = color: { foreground = color.hex; };
-          fgBold = color: fg color // { is_bold = true; };
-          fgKeys = color: keys: lib.genAttrs keys (_: fg color);
-        in
-        {
-          enable = true;
-          git = true;
-          extraOptions = [
-            "--group-directories-first"
-            "--hyperlink=auto"
-          ];
-          theme = {
-            filekinds = {
-              normal = fg roles.text.primary;
-              special = fg roles.accent.secondary;
-              mount_point = fg roles.state.attention;
-            };
-            perms =
-              fgKeys roles.text.primary [
-                "user_read"
-                "group_read"
-                "other_read"
-                "attribute"
-              ]
-              // fgKeys roles.state.attention [
-                "user_write"
-                "group_write"
-                "other_write"
-              ]
-              // fgKeys roles.state.success [
-                "user_execute_file"
-                "user_execute_other"
-                "group_execute"
-                "other_execute"
-              ]
-              // {
-                special_user_file = fg roles.accent.secondary;
-                special_other = fg roles.text.muted;
-              };
-            size =
-              fgKeys roles.text.primary [
-                "number_byte"
-                "number_kilo"
-                "unit_byte"
-              ]
-              // fgKeys roles.accent.primary [
-                "number_mega"
-                "unit_kilo"
-              ]
-              // fgKeys roles.accent.tertiary [
-                "number_giga"
-                "number_huge"
-                "unit_mega"
-                "unit_giga"
-              ]
-              // {
-                major = fgBold palette.yellow;
-                minor = fg roles.accent.structural;
-                unit_huge = fg roles.state.attention;
-              };
-            users =
-              fgKeys roles.text.primary [
-                "user_you"
-                "group_yours"
-              ]
-              // {
-                user_root = fgBold roles.state.danger;
-                user_other = fg roles.accent.secondary;
-                group_other = fg roles.text.muted;
-                group_root = fg roles.state.danger;
-              };
-            links = {
-              normal = fg roles.accent.structural;
-              multi_link_file = fg roles.state.attention;
-            };
-            git = {
-              new = fg roles.git.added.color;
-              modified = fg roles.git.modified.color;
-              deleted = fg roles.git.deleted.color;
-              renamed = fg roles.git.renamed.color;
-              typechange = fg roles.git.typechange.color;
-              ignored = fg roles.text.muted // {
-                is_dimmed = true;
-              };
-              conflicted = fgBold roles.git.conflict.color;
-            };
-            git_repo = {
-              branch_main = fg roles.text.primary;
-              branch_other = fg roles.accent.secondary;
-              git_clean = fg roles.git.clean.color;
-              git_dirty = fg roles.state.danger;
-            };
-            security_context.none = fg roles.text.muted;
-            file_type =
-              fgKeys roles.state.attention [
-                "image"
-                "source"
-              ]
-              // fgKeys roles.state.success [
-                "music"
-                "lossless"
-              ]
-              // {
-                video = fg roles.accent.tertiary;
-                crypto = fg roles.accent.structural;
-                document = fg roles.text.muted;
-                compressed = fg roles.accent.secondary;
-                temp = fg roles.state.danger;
-                compiled = fg roles.accent.primary;
-                build = fg palette.yellow;
-              };
-            punctuation = fg roles.text.muted;
-            date = fg roles.accent.tertiary;
-            inode = fg roles.text.subtle;
-            header = fgBold roles.accent.primary;
-            octal = fg palette.yellow;
-          }
-          // fgKeys roles.accent.structural [
-            "blocks"
-            "flags"
-            "symlink_path"
+      inherit (theme) palette roles;
+      fg = color: { foreground = color.hex; };
+      fgBold = color: fg color // { is_bold = true; };
+      fgKeys = color: keys: lib.genAttrs keys (_: fg color);
+      ezaTheme = {
+        filekinds = {
+          normal = fg roles.text.primary;
+          special = fg roles.accent.secondary;
+          mount_point = fg roles.state.attention;
+        };
+        perms =
+          fgKeys roles.text.primary [
+            "user_read"
+            "group_read"
+            "other_read"
+            "attribute"
           ]
           // fgKeys roles.state.attention [
-            "control_char"
-            "broken_path_overlay"
-          ];
+            "user_write"
+            "group_write"
+            "other_write"
+          ]
+          // fgKeys roles.state.success [
+            "user_execute_file"
+            "user_execute_other"
+            "group_execute"
+            "other_execute"
+          ]
+          // {
+            special_user_file = fg roles.accent.secondary;
+            special_other = fg roles.text.muted;
+          };
+        size =
+          fgKeys roles.text.primary [
+            "number_byte"
+            "number_kilo"
+            "unit_byte"
+          ]
+          // fgKeys roles.accent.primary [
+            "number_mega"
+            "unit_kilo"
+          ]
+          // fgKeys roles.accent.tertiary [
+            "number_giga"
+            "number_huge"
+            "unit_mega"
+            "unit_giga"
+          ]
+          // {
+            major = fgBold palette.yellow;
+            minor = fg roles.accent.structural;
+            unit_huge = fg roles.state.attention;
+          };
+        users =
+          fgKeys roles.text.primary [
+            "user_you"
+            "group_yours"
+          ]
+          // {
+            user_root = fgBold roles.state.danger;
+            user_other = fg roles.accent.secondary;
+            group_other = fg roles.text.muted;
+            group_root = fg roles.state.danger;
+          };
+        links = {
+          normal = fg roles.accent.structural;
+          multi_link_file = fg roles.state.attention;
         };
-      # macOS eza reads ~/Library/Application Support, never the XDG theme Home Manager writes
-      home.sessionVariables = {
-        EZA_ICONS_AUTO = "1";
+        git = {
+          new = fg roles.git.added.color;
+          modified = fg roles.git.modified.color;
+          deleted = fg roles.git.deleted.color;
+          renamed = fg roles.git.renamed.color;
+          typechange = fg roles.git.typechange.color;
+          ignored = fg roles.text.muted // {
+            is_dimmed = true;
+          };
+          conflicted = fgBold roles.git.conflict.color;
+        };
+        git_repo = {
+          branch_main = fg roles.text.primary;
+          branch_other = fg roles.accent.secondary;
+          git_clean = fg roles.git.clean.color;
+          git_dirty = fg roles.state.danger;
+        };
+        security_context.none = fg roles.text.muted;
+        file_type =
+          fgKeys roles.state.attention [
+            "image"
+            "source"
+          ]
+          // fgKeys roles.state.success [
+            "music"
+            "lossless"
+          ]
+          // {
+            video = fg roles.accent.tertiary;
+            crypto = fg roles.accent.structural;
+            document = fg roles.text.muted;
+            compressed = fg roles.accent.secondary;
+            temp = fg roles.state.danger;
+            compiled = fg roles.accent.primary;
+            build = fg palette.yellow;
+          };
+        punctuation = fg roles.text.muted;
+        date = fg roles.accent.tertiary;
+        inode = fg roles.text.subtle;
+        header = fgBold roles.accent.primary;
+        octal = fg palette.yellow;
       }
-      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-        EZA_CONFIG_DIR = "${config.xdg.configHome}/eza";
+      // fgKeys roles.accent.structural [
+        "blocks"
+        "flags"
+        "symlink_path"
+      ]
+      // fgKeys roles.state.attention [
+        "control_char"
+        "broken_path_overlay"
+      ];
+    in
+    {
+      package = lib.mkDefault (pkgFor "eza");
+      envDefault = {
+        EZA_CONFIG_DIR = pkgs.linkFarm "eza-config" {
+          "theme.yml" = formatFile "yaml" pkgs "theme.yml" ezaTheme;
+        };
+        EZA_ICONS_AUTO = "1";
       };
+      flags = {
+        "--git" = true;
+        "--group-directories-first" = true;
+        "--hyperlink" = "auto";
+      };
+    };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
+  flake.modules.homeManager.base =
+    { pkgs, ... }:
+    {
+
+      # --- [PACKAGES]
+
+      home.packages = [ pkgs.wrapped.eza ];
     };
 }

@@ -14,7 +14,7 @@ inputs:
             lint-url-literals = fatal
             lint-short-path-literals = fatal
     niks3-url:
-        description: niks3 binary cache URL; empty skips niks3 configuration
+        description: niks3 binary cache URL, 'auto' to evaluate .#lib.ciPlan.serverUrl, or empty to skip
         default: ""
 
 # --- [STEPS] ----------------------------------------------------------------------------
@@ -29,26 +29,49 @@ runs:
               installer-version: 2.36.0
               # Darwin Nix defaults to sandbox = false, so macOS runners take the relaxed sandbox the hosts build in
               extra-conf: |
-                  extra-experimental-features = pipe-operators parse-toml-timestamps blake3-hashes fetch-closure
-                  fallback = true
+                  extra-experimental-features = pipe-operators blake3-hashes fetch-closure
+                  always-allow-substitutes = true
+                  max-jobs = auto
+                  flake-registry =
                   http3 = true
+                  http-connections = 50
+                  max-substitution-jobs = 32
+                  stalled-download-timeout = 30
+                  narinfo-cache-negative-ttl = 60
+                  narinfo-cache-positive-ttl = 86400
+                  narinfo-cache-meta-ttl = 86400
+                  tarball-ttl = 604800
+                  filetransfer-retry-attempts = 8
+                  fsync-metadata = false
+                  fallback = true
+                  warn-dirty = false
                   min-free = 2147483648
                   max-free = 6442450944
                   ${{ case(runner.os == 'macOS', 'sandbox = relaxed', '') }}
                   netrc-file = ${{ runner.temp }}/netrc
                   ${{ inputs.extra-conf }}
+        - id: resolve
+          name: Resolve niks3 URL
+          if: ${{ inputs.niks3-url != '' }}
+          shell: bash
+          env:
+              RAW_URL: ${{ inputs.niks3-url }}
+          run: |
+              url="$RAW_URL"
+              [[ $url != auto ]] || url="$(nix eval --read-only --raw .#lib.ciPlan.serverUrl)"
+              printf 'url=%s\n' "$url" >>"$GITHUB_OUTPUT"
         - id: niks3
           name: Configure niks3 substituter and push daemon
-          if: ${{ inputs.niks3-url != '' }}
+          if: ${{ steps.resolve.outputs.url != '' }}
           uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
           with:
-              server-url: ${{ inputs.niks3-url }}
+              server-url: ${{ steps.resolve.outputs.url }}
               skip-push: ${{ github.event_name == 'pull_request' }}
         - name: Write and refresh 0600 niks3 netrc
           if: ${{ steps.niks3.outputs.auth-token-script != '' }}
           shell: bash
           env:
-              NIKS3_URL: ${{ inputs.niks3-url }}
+              NIKS3_URL: ${{ steps.resolve.outputs.url }}
               AUTH_TOKEN_SCRIPT: ${{ steps.niks3.outputs.auth-token-script }}
           run: |
               read -r -a token_script <<<"$AUTH_TOKEN_SCRIPT"

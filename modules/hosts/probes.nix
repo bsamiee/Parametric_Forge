@@ -11,27 +11,27 @@
           probe
           {
             user = lib.head (lib.attrNames config.local.users);
-            os = [
-              { system.stateVersion = "26.11"; }
-            ]
+            stateVersion = "26.11";
             # disko declares the file systems and GRUB devices of a VPS probe
-            ++ lib.optional (probe.kind != "nixos-vps") {
+            os = lib.optional (!lib.elem "vps" (probe.modalities or [ ])) {
               fileSystems."/" = {
                 device = "/dev/disk/by-label/nixos";
                 fsType = "ext4";
               };
               boot.loader.grub.enable = false;
             };
-            hm = [ { home.stateVersion = "26.11"; } ];
           }
         ]
       )
       {
         vps = {
-          kind = "nixos-vps";
+          class = "nixos";
           system = "x86_64-linux";
-          profile = "server";
-          vps.provider = "hostinger";
+          modalities = [
+            "vps"
+            "vps-hostinger"
+          ];
+          roles = [ "server" ];
           uplink = {
             mac = "02:00:00:00:00:01";
             addresses = [
@@ -46,16 +46,16 @@
           builder.maxJobs = 1;
         };
         parallels = {
-          kind = "nixos-vm";
+          class = "nixos";
           system = "aarch64-linux";
-          profile = "sandbox";
-          vm.driver = "parallels";
+          modalities = [ "vm-parallels" ];
+          roles = [ "agent-sandbox" ];
         };
         qemu = {
-          kind = "nixos-vm";
+          class = "nixos";
           system = "aarch64-linux";
-          profile = "sandbox";
-          vm.driver = "qemu";
+          modalities = [ "vm-qemu" ];
+          roles = [ "agent-sandbox" ];
         };
       };
 }

@@ -1,0 +1,35 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name = "uv-tools-workstation"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "blender-asset-tracer",
+  "blender-mcp",
+  "foundrytools-cli",
+  "ifcopenshell",
+  "ifcquery",
+  "ifctester",
+  "mcp-for-blender",
+  "notebooklm-py[browser,cookies,headless]",
+  "opentimelineio",
+  "otio-aaf-adapter",
+  "otio-fcp-adapter",
+  "otio-fcpx-xml-adapter",
+  "psd2svg",
+  "py-aep",
+  "pymobiledevice3>=11",
+]
+
+# --- [UV] -------------------------------------------------------------------------------
+
+[tool.uv]
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.uv.sources]
+blender-mcp = { git = "https://projects.blender.org/lab/blender_mcp.git", rev = "2cea8d566dde07fbac28a61d698909d69724e853", subdirectory = "mcp" }
+
+[tool.uv.extra-build-dependencies]
+blender-mcp = ["setuptools"]
+odfpy = ["setuptools"]

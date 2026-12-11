@@ -3,49 +3,49 @@
   lib,
   localPkgDeps,
   self,
+  withSystem,
   ...
 }:
 let
+  inherit (lib) mkOption types;
+  inherit (config.local) hosts network users;
+  inherit (config.local.ci) extraPackages pinPrefix runners;
 
-  # --- [RUNNERS] ------------------------------------------------------------------------
+  # --- [PACKAGES] -----------------------------------------------------------------------
 
-  ciRunners = {
-    aarch64-darwin = {
-      runner = "xcode-27";
-      maxBins = 7;
-    };
-    aarch64-linux = {
-      runner = "ubuntu-26.04-arm";
-      maxBins = 3;
-    };
-    x86_64-linux = {
-      runner = "ubuntu-26.04";
-      maxBins = 3;
-    };
-  };
-
-  # --- [CHAINS] -------------------------------------------------------------------------
-
-  mkCiChains =
+  mkCacheablePackages =
     system: packages:
     let
-      inherit (ciRunners.${system}) runner maxBins;
       platform = lib.systems.elaborate system;
-      inherit (platform) isDarwin;
       depsByName = lib.mapAttrs (n: _: localPkgDeps packages n) packages;
       buildable = lib.mapAttrs (
         n: p: lib.meta.availableOn platform p && lib.all (m: buildable.${m}) depsByName.${n}
       ) packages;
-      # Upstream-cached and never-substituted packages leave the plan after the closure walk, so their dependents keep a chain
       isCached = p: (p.meta.hydraPlatforms or null) != [ ] && p.allowSubstitutes or true;
       available = lib.filterAttrs (n: p: buildable.${n} && isCached p) packages;
       retainedDeps = lib.mapAttrs (
         _: deps:
         lib.concatMap (m: if available ? ${m} then [ m ] else retainedDeps.${m}) deps |> lib.uniqueStrings
       ) depsByName;
-      depsOf = n: retainedDeps.${n};
-      weightOf = n: available.${n}.passthru.ciWeight or 2;
-      names = lib.attrNames available;
+    in
+    lib.mapAttrs (name: p: {
+      inherit name;
+      weight = p.passthru.ciWeight or 2;
+      deps = retainedDeps.${name};
+      outputs = map (o: p.${o}.outPath) (p.meta.outputsToInstall or [ "out" ]);
+    }) available;
+
+  # --- [CHAINS] -------------------------------------------------------------------------
+
+  mkCiChains =
+    system: packages:
+    let
+      inherit (runners.${system}) runner maxBins;
+      inherit (lib.systems.elaborate system) isDarwin;
+      cacheable = mkCacheablePackages system packages;
+      names = lib.attrNames cacheable;
+      depsOf = n: cacheable.${n}.deps;
+      weightOf = n: cacheable.${n}.weight;
       neighbors = lib.genAttrs names (n: depsOf n ++ lib.filter (m: lib.elem n (depsOf m)) names);
       componentOf =
         n:
@@ -87,8 +87,7 @@ let
           })
           components;
     in
-    bins
-    |> map (
+    map (
       bin:
       let
         count = lib.length bin.packages;
@@ -111,42 +110,137 @@ let
         timeout = lib.min 90 (bin.weight + 25);
         packages = map (p: {
           name = p;
-          outputs = map (o: available.${p}.${o}.outPath) (available.${p}.meta.outputsToInstall or [ "out" ]);
+          inherit (cacheable.${p}) outputs;
         }) bin.packages;
       }
-    );
+    ) bins;
 
   # --- [HOSTS] --------------------------------------------------------------------------
 
-  # Each VPS deploy profile and install test builds after the chains upload the local packages they substitute
+  # Scoped strictly to deployable hosts (derby, lucky) so jobs.hosts never builds workstation llm-agents from source;
+  # all 4 managed hosts remain in reachabilityRoots and dix eval targets
+  deployHosts = lib.filterAttrs (_: h: h.deploy) hosts;
   hostRows = lib.mapAttrsToList (
     name: host:
     let
-      check = "install-${name}";
-      test = self.checks.${host.system}.${check} or null;
+      nixosBuild = self.nixosConfigurations.${name}.config.system.build;
+      diskoScript = nixosBuild.diskoScript or null;
+      installTest = nixosBuild.installTest or null;
+      deployPath = self.deploy.nodes.${name}.profiles.system.path;
     in
     {
       inherit name;
       inherit (host) system;
-      inherit (ciRunners.${host.system}) runner;
+      inherit (runners.${host.system}) runner;
+      pinName = "host-${name}";
+      pinOutput = deployPath.outPath;
       timeout = 60;
       installables = [
         ".#deploy.nodes.${name}.profiles.system.path"
       ]
-      ++ lib.optional (test != null) ".#checks.${host.system}.${check}";
+      ++ lib.optional (
+        diskoScript != null
+      ) ".#nixosConfigurations.${name}.config.system.build.diskoScript"
+      ++ lib.optional (
+        installTest != null
+      ) ".#nixosConfigurations.${name}.config.system.build.installTest";
       outputs = [
-        self.deploy.nodes.${name}.profiles.system.path.outPath
+        deployPath.outPath
       ]
-      ++ lib.optional (test != null) test.outPath;
+      ++ lib.optional (diskoScript != null) diskoScript.outPath
+      ++ lib.optional (installTest != null) installTest.outPath;
     }
-  ) (lib.filterAttrs (_: host: host.isVps) config.local.hosts);
+  ) deployHosts;
 in
 {
 
+  # --- [OPTIONS] ------------------------------------------------------------------------
+
+  options.local.ci = {
+    runners = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            runner = mkOption { type = types.str; };
+            maxBins = mkOption { type = types.ints.positive; };
+          };
+        }
+      );
+      default = {
+        # Retained at 7 in Wave A (matching live ci.nix); Phase 09 lowers to 5 alongside the xcode-27 5-slot concurrency cap
+        aarch64-darwin = {
+          runner = "xcode-27";
+          maxBins = 7;
+        };
+        aarch64-linux = {
+          runner = "ubuntu-26.04-arm";
+          maxBins = 3;
+        };
+        x86_64-linux = {
+          runner = "ubuntu-26.04";
+          maxBins = 3;
+        };
+      };
+    };
+    pinPrefix = mkOption {
+      type = types.str;
+      default = (lib.head (lib.attrValues users)).flakeRepository;
+    };
+    extraPackages = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+    };
+  };
+
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  flake.lib.ciPlan = {
-    chains = lib.concatMap (system: mkCiChains system self.packages.${system}) config.systems;
-    hosts = hostRows;
+  config.flake.lib = {
+    ciEnvRoots = lib.genAttrs config.systems (
+      system:
+      withSystem system (
+        { pkgs, self', ... }:
+        let
+          resolvePkg = n: pkgs.local.${n} or pkgs.${n} or null;
+          availableExtra =
+            extraPackages
+            |> map (n: {
+              name = "pkg-${n}";
+              path = resolvePkg n;
+            })
+            |> lib.filter (e: e.path != null && lib.meta.availableOn pkgs.stdenv.hostPlatform e.path);
+          shellEntries = lib.mapAttrsToList (name: env: {
+            name = "shell-${name}";
+            path = env.passthru.tools or env;
+          }) self'.devShells;
+        in
+        pkgs.linkFarm "${pinPrefix}-env-${system}" (shellEntries ++ availableExtra)
+      )
+    );
+    ciPlan = {
+      cacheUrl = network.caches.private.url;
+      cachePublicKey = network.caches.private.publicKey;
+      serverUrl = network.services.nix-cache.url;
+      authRead = network.caches.private.authRead;
+      inherit runners;
+      reachabilityRoots =
+        lib.mapAttrsToList (n: _: ".#darwinConfigurations.${n}.system") self.darwinConfigurations
+        ++ lib.mapAttrsToList (
+          n: _: ".#nixosConfigurations.${n}.config.system.build.toplevel"
+        ) self.nixosConfigurations
+        ++ map (s: ".#lib.ciEnvRoots.${s}") config.systems;
+      # Retained alongside packages/hosts/devShellRoots so live .github/cache.jq stays green until Phase 09 retires chains
+      chains = lib.concatMap (system: mkCiChains system self.packages.${system}) config.systems;
+      packages = lib.genAttrs config.systems (system: mkCacheablePackages system self.packages.${system});
+      hosts = hostRows;
+      devShellRoots = map (system: {
+        name = "${pinPrefix}-env-${system}";
+        inherit system;
+        inherit (runners.${system}) runner;
+        pinName = "${pinPrefix}-env-${system}";
+        installables = [ ".#lib.ciEnvRoots.${system}" ];
+        outputs = [ self.lib.ciEnvRoots.${system}.outPath ];
+        timeout = 45;
+      }) config.systems;
+    };
   };
 }

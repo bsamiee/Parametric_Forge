@@ -10,69 +10,193 @@ in
       pkgs,
       ...
     }:
+    let
+
+      # --- [STAMP_GATE] -----------------------------------------------------------------
+
+      withStamp =
+        {
+          name,
+          paths,
+          body,
+        }:
+        let
+          stampFile = "${config.xdg.stateHome}/${name}.stamp";
+          stamp = lib.escapeShellArg stampFile;
+          sig =
+            lib.escapeShellArg (builtins.hashString "sha256" body)
+            + ''"''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf '|%d:%i:%y:%z:%s' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
+        in
+        ''
+          _sig=${sig}
+          _prev=""
+          [[ ! -f ${stamp} ]] || IFS= read -r _prev <${stamp} || true
+          if [[ $_prev != "$_sig" ]]; then
+            _stamp_write=1
+            ${body}
+            if (( _stamp_write )) && [[ ! -v DRY_RUN ]]; then
+              mkdir -p ${lib.escapeShellArg (dirOf stampFile)}
+              printf '%s\n' ${sig} >${stamp}
+            fi
+          fi
+        '';
+
+      # --- [JSON_PATCHES] ---------------------------------------------------------------
+
+      mkJsonPatch =
+        name: cfg:
+        let
+          fileArg = lib.escapeShellArg cfg.file;
+          pathJson = lib.escapeShellArg (builtins.toJSON cfg.path);
+          patchJson = lib.escapeShellArg (builtins.toJSON cfg.patch);
+          jqBin = lib.getExe pkgs.jq;
+          jqCreate =
+            if cfg.expr != null then
+              "${jqBin} ${cfg.indent} -n --argjson path ${pathJson} --argjson patch ${patchJson} ${lib.escapeShellArg "({} | (${cfg.expr}))"}"
+            else
+              "${jqBin} ${cfg.indent} -n --argjson path ${pathJson} --argjson patch ${patchJson} 'setpath($path; $patch)'";
+          jqMerge =
+            if cfg.expr != null then
+              ''
+                select(length == 1) | .[0] | select(type == "object")
+                | . as $orig | (${cfg.expr}) | select(. != $orig)
+              ''
+            else
+              ''
+                select(length == 1) | .[0] | select(type == "object" and ((getpath($path) // {}) | type) == "object")
+                | (getpath($path) // {}) as $old | select($old + $patch != $old) | setpath($path; $old + $patch)
+              '';
+        in
+        lib.hm.dag.entryAfter [ "writeBoundary" ] (withStamp {
+          name = "activation/json/${name}";
+          paths = [ fileArg ];
+          body = ''
+            enable -f mktemp mktemp 2>/dev/null || :
+            enable -f rm rm 2>/dev/null || :
+            enable -f chmod chmod 2>/dev/null || :
+            _file=${fileArg}
+            ${
+              lib.optionalString (cfg.exe != null) ''
+                if /usr/bin/pgrep -qx ${lib.escapeShellArg cfg.exe}; then
+                  _stamp_write=0
+                elif
+              ''
+            }${lib.optionalString (cfg.exe == null) "if"} [[ ! -f $_file ]]; then
+              ${
+                if cfg.create then
+                  ''
+                    if [[ -v DRY_RUN ]]; then
+                      printf 'create %s\n' "$_file"
+                    else
+                      [[ -d ''${_file%/*} ]] || install -d -m ${lib.escapeShellArg cfg.dirMode} -- "''${_file%/*}"
+                      _tmp=''${ mktemp "$_file.XXXXXX"; }
+                      if ${jqCreate} >"$_tmp"; then
+                        ${lib.optionalString (cfg.mode != null) ''chmod ${lib.escapeShellArg cfg.mode} -- "$_tmp"''}
+                        mv -f -- "$_tmp" "$_file"
+                      else
+                        rm -f -- "$_tmp"
+                        exit 1
+                      fi
+                    fi
+                  ''
+                else
+                  "_stamp_write=0"
+              }
+            elif [[ ! -s $_file || ! -w $_file || -L $_file ]]; then
+              _stamp_write=0
+            else
+              _current=$(<"$_file")
+              _jq_rc=0
+              _merged=''${ ${jqBin} ${cfg.indent} -es --argjson path ${pathJson} --argjson patch ${patchJson} ${lib.escapeShellArg jqMerge} <<<"$_current"; } || _jq_rc=$?
+              if (( _jq_rc == 0 )); then
+                if [[ -v DRY_RUN ]]; then
+                  printf 'update %s\n' "$_file"
+                else
+                  _tmp=''${ mktemp "$_file.XXXXXX"; }
+                  cp -p -- "$_file" "$_tmp"
+                  printf '%s\n' "$_merged" >"$_tmp"
+                  ${lib.optionalString (cfg.mode != null) ''chmod ${lib.escapeShellArg cfg.mode} -- "$_tmp"''}
+                  if [[ $(<"$_file") == "$_current" ]]${
+                    lib.optionalString (cfg.exe != null) " && ! /usr/bin/pgrep -qx ${lib.escapeShellArg cfg.exe}"
+                  }; then
+                    mv -f -- "$_tmp" "$_file"
+                  else
+                    rm -f -- "$_tmp"
+                    _stamp_write=0
+                  fi
+                fi
+              elif (( _jq_rc != 4 )); then
+                printf 'jsonPatch-%s: jq failed (%d) on %s\n' ${lib.escapeShellArg name} "$_jq_rc" "$_file" >&2
+                _stamp_write=0
+                exit "$_jq_rc"
+              fi
+            fi
+          '';
+        });
+    in
     {
+
+      # --- [OPTIONS] --------------------------------------------------------------------
+
+      options.local.jsonPatches = lib.mkOption {
+        type = lib.types.attrsOf (
+          lib.types.submodule {
+            options = {
+              file = lib.mkOption { type = lib.types.str; };
+              exe = lib.mkOption {
+                type = lib.types.nullOr lib.types.str;
+                default = null;
+              };
+              create = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+              };
+              mode = lib.mkOption {
+                type = lib.types.nullOr (lib.types.strMatching "[0-7]{3,4}");
+                default = null;
+              };
+              dirMode = lib.mkOption {
+                type = lib.types.strMatching "[0-7]{3,4}";
+                default = "700";
+              };
+              path = lib.mkOption {
+                type = lib.types.listOf lib.types.str;
+                default = [ ];
+              };
+              indent = lib.mkOption {
+                type = lib.types.str;
+                default = "--indent 2";
+              };
+              expr = lib.mkOption {
+                type = lib.types.nullOr lib.types.str;
+                default = null;
+              };
+              patch = lib.mkOption { type = lib.types.anything; };
+            };
+          }
+        );
+        default = { };
+      };
 
       # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
 
-      _module.args = {
+      config._module.args = {
+        inherit withStamp;
 
         # --- [PACKAGE_SELECTION]
 
         pkgFor =
           name:
-          if pkgs.local ? ${name} && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.local.${name} then
+          if
+            (pkgs.local or { }) ? ${name} && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.local.${name}
+          then
             pkgs.local.${name}
           else
             pkgs.${name};
 
-        # --- [WRAPPERS]
-
-        wrapPackage =
-          {
-            package,
-            bin ? package.meta.mainProgram,
-            args,
-          }:
-          pkgs.symlinkJoin {
-            inherit (package) pname version;
-            paths = [ package ];
-            meta.mainProgram = bin;
-            nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
-            postBuild = ''wrapProgram "$out/bin/${bin}" ${lib.escapeShellArgs args}'';
-          };
-
-        # --- [STAMP_GATE]
-
-        withStamp =
-          {
-            name,
-            paths,
-            body,
-          }:
-          let
-            stampFile = "${config.xdg.stateHome}/${name}.stamp";
-            stamp = lib.escapeShellArg stampFile;
-            sig =
-              lib.escapeShellArg (builtins.hashString "sha256" body)
-              + ''"''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf '|%d:%i:%y:%z:%s' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
-          in
-          ''
-            _sig=${sig}
-            _prev=""
-            [[ ! -f ${stamp} ]] || IFS= read -r _prev <${stamp} || true
-            if [[ $_prev != "$_sig" ]]; then
-              _stamp_write=1
-              ${body}
-              if (( _stamp_write )) && [[ ! -v DRY_RUN ]]; then
-                mkdir -p ${lib.escapeShellArg (dirOf stampFile)}
-                printf '%s\n' ${sig} >${stamp}
-              fi
-            fi
-          '';
-
         # --- [APP_JSON]
 
-        # Apps holding their JSON settings in memory rewrite the file whole, so the patch merges at path while exe is closed
+        # Retained through Wave A until Wave B migrates catalog.nix onto local.jsonPatches
         mergeAppJson =
           {
             file,
@@ -120,9 +244,15 @@ in
           '';
       };
 
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      config.home.activation = lib.mapAttrs' (
+        name: cfg: lib.nameValuePair "jsonPatch-${name}" (mkJsonPatch name cfg)
+      ) config.local.jsonPatches;
+
       # --- [HOME_MANAGER] ---------------------------------------------------------------
 
-      manual.manpages.enable = false;
-      news.display = "silent";
+      config.manual.manpages.enable = false;
+      config.news.display = "silent";
     };
 }

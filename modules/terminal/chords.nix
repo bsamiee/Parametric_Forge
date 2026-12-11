@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ lib, siteOptions, ... }:
 let
   inherit (lib.strings) toSentenceCase;
 
@@ -346,16 +346,23 @@ let
       inherit (r.hint) l;
     });
   bindsOf = prefix: map (r: bind (lib.concatMap (bindKeys prefix) r.keys) r.actions);
-in
-{
 
-  flake.modules.homeManager.base =
-    { config, pkgs, ... }:
+  # --- [BUILDER] ------------------------------------------------------------------------
+
+  mkChords =
+    {
+      isDarwin,
+      editorCli ? "code-insiders",
+      chromeBundleId ? "com.google.Chrome",
+    }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
-
-      # --- [HYPER_ROWS]
-
+      sheetKey = "/";
+      sheetOf =
+        prefix: rows:
+        rows
+        |> lib.filter (r: r ? sheet)
+        |> map (r: lib.nameValuePair r.sheet.label "${prefix} ${r.sheet.keys or (builtins.head r.keys)}")
+        |> lib.listToAttrs;
       hyperRows = [
         (row modes.locked [ { SwitchToMode = "Locked"; } ] { sheet.label = "lock"; })
         (row "i" [ { ToggleSessionCard = { }; } ] { sheet.label = "attention inbox"; })
@@ -384,16 +391,6 @@ in
         ] { sheet.label = "resume agent thread"; })
         (row sheetKey [ cheatsheet normal ] { sheet.label = "cheatsheet"; })
       ];
-
-      # --- [CHEATSHEET]
-
-      sheetKey = "/";
-      sheetOf =
-        prefix: rows:
-        rows
-        |> lib.filter (r: r ? sheet)
-        |> map (r: lib.nameValuePair r.sheet.label "${prefix} ${r.sheet.keys or (builtins.head r.keys)}")
-        |> lib.listToAttrs;
       sheet = lib.mergeAttrsList [
         { "unlock (locked)" = "${layers.hyper.chip} ${unlockKey}"; }
         (lib.genAttrs' entryModes (m: lib.nameValuePair "${m} mode" "${layers.hyper.chip} ${modes.${m}}"))
@@ -405,14 +402,9 @@ in
           http = "xh GET <url> / xh POST <url> / xh PUT <url>";
         }
         # The editor CLI exists where its app does, while WezTerm keys act in the client terminal over SSH too
-        (lib.optionalAttrs isDarwin (
-          let
-            code = lib.head (lib.attrNames config.local.applications.vscode.bins);
-          in
-          {
-            editor = "${code} <path> / ${code} -g <file>:<line>";
-          }
-        ))
+        (lib.optionalAttrs isDarwin {
+          editor = "${editorCli} <path> / ${editorCli} -g <file>:<line>";
+        })
         (
           weztermRows
           |> lib.filter (r: r ? label)
@@ -429,112 +421,138 @@ in
       };
     in
     {
+      inherit
+        layers
+        modVocab
+        modes
+        unlockKey
+        ;
+      wezterm.rows = weztermRows;
+      karabiner.rules = [
+        (
+          let
+            to = {
+              key_code = "left_command";
+              modifiers = [ "left_option" ];
+            };
+          in
+          karabinerRule {
+            description = "Caps Lock → ${glyphsOf to} (hold) / Caps Lock (tap)";
+            from = "caps_lock";
+            inherit to;
+            alone = {
+              hold_down_milliseconds = 100;
+              key_code = "caps_lock";
+            };
+          }
+        )
+      ]
+      ++ lib.mapAttrsToList (_: l: l.rule) layers
+      ++ lib.optional isDarwin {
+        description = "Chrome: Cmd+T opens the Raycast Chrome new-tab command";
+        manipulators = [
+          {
+            type = "basic";
+            from = {
+              key_code = "t";
+              modifiers = {
+                mandatory = [ "command" ];
+                optional = [ "caps_lock" ];
+              };
+            };
+            to = [
+              { shell_command = "/usr/bin/open 'raycast://extensions/Codely/google-chrome/new-tab'"; }
+            ];
+            conditions = [
+              {
+                type = "frontmost_application_if";
+                bundle_identifiers = [ "^${lib.escapeRegex chromeBundleId}$" ];
+              }
+            ];
+          }
+        ];
+      };
+      zellij = {
+        inherit
+          aliases
+          bind
+          hints
+          normal
+          next
+          sheetKey
+          ;
+        layerBinds = bindsOf layers.hyper.zellij hyperRows ++ bindsOf layers.super.zellij superRows;
+        normalBinds = bindsOf "Super" normalRows;
+        entryBinds = map (m: {
+          shared_except = {
+            _args = [
+              m
+              "locked"
+            ]
+            ++ lib.optional (m == "scroll") "search";
+            _children = [
+              (bind [ "${layers.hyper.zellij} ${modes.${m}}" ] [ { SwitchToMode = toSentenceCase m; } ])
+            ];
+          };
+        }) entryModes;
+        ribbon = {
+          hyperGroup =
+            map
+              (m: {
+                k = modes.${m};
+                l = m;
+              })
+              [
+                "pane"
+                "tab"
+                "resize"
+                "move"
+                "scroll"
+                "session"
+              ]
+            ++ [
+              {
+                k = modes.locked;
+                l = "lock";
+              }
+              {
+                k = sheetKey;
+                l = "sheet";
+              }
+            ];
+          superGroup = hints superRows;
+        };
+      };
+    };
+in
+{
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  _module.args = { inherit mkChords; };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
+  flake.modules.homeManager.base =
+    { config, pkgs, ... }:
+    let
+      apps =
+        if (config.local.site.applications or { }) != { } then
+          config.local.site.applications
+        else
+          config.local.applications or { };
+      vscodeBins = apps.vscode.appBins or apps.vscode.bins or { };
+      editorCli = if vscodeBins != { } then lib.head (lib.attrNames vscodeBins) else "code-insiders";
+      chromeBundleId = apps.chrome.id or "com.google.Chrome";
+    in
+    {
+      imports = [ siteOptions ];
 
       # --- [MODULE_ARGUMENTS]
 
-      _module.args.chords = {
-        inherit
-          layers
-          modVocab
-          modes
-          unlockKey
-          ;
-        wezterm.rows = weztermRows;
-        karabiner.rules = [
-          (
-            let
-              to = {
-                key_code = "left_command";
-                modifiers = [ "left_option" ];
-              };
-            in
-            karabinerRule {
-              description = "Caps Lock → ${glyphsOf to} (hold) / Caps Lock (tap)";
-              from = "caps_lock";
-              inherit to;
-              alone = {
-                hold_down_milliseconds = 100;
-                key_code = "caps_lock";
-              };
-            }
-          )
-        ]
-        ++ lib.mapAttrsToList (_: l: l.rule) layers
-        ++ lib.optional isDarwin {
-          description = "Chrome: Cmd+T opens the Raycast Chrome new-tab command";
-          manipulators = [
-            {
-              type = "basic";
-              from = {
-                key_code = "t";
-                modifiers = {
-                  mandatory = [ "command" ];
-                  optional = [ "caps_lock" ];
-                };
-              };
-              to = [
-                { shell_command = "/usr/bin/open 'raycast://extensions/Codely/google-chrome/new-tab'"; }
-              ];
-              conditions = [
-                {
-                  type = "frontmost_application_if";
-                  bundle_identifiers = [ "^${lib.escapeRegex config.local.applications.chrome.id}$" ];
-                }
-              ];
-            }
-          ];
-        };
-        zellij = {
-          inherit
-            aliases
-            bind
-            hints
-            normal
-            next
-            sheetKey
-            ;
-          layerBinds = bindsOf layers.hyper.zellij hyperRows ++ bindsOf layers.super.zellij superRows;
-          normalBinds = bindsOf "Super" normalRows;
-          entryBinds = map (m: {
-            shared_except = {
-              _args = [
-                m
-                "locked"
-              ]
-              ++ lib.optional (m == "scroll") "search";
-              _children = [
-                (bind [ "${layers.hyper.zellij} ${modes.${m}}" ] [ { SwitchToMode = toSentenceCase m; } ])
-              ];
-            };
-          }) entryModes;
-          ribbon = {
-            hyperGroup =
-              map
-                (m: {
-                  k = modes.${m};
-                  l = m;
-                })
-                [
-                  "pane"
-                  "tab"
-                  "resize"
-                  "move"
-                  "scroll"
-                  "session"
-                ]
-              ++ [
-                {
-                  k = modes.locked;
-                  l = "lock";
-                }
-                {
-                  k = sheetKey;
-                  l = "sheet";
-                }
-              ];
-            superGroup = hints superRows;
-          };
-        };
+      _module.args.chords = mkChords {
+        inherit (pkgs.stdenv.hostPlatform) isDarwin;
+        inherit editorCli chromeBundleId;
       };
     };
 }

@@ -1,5 +1,60 @@
+{ lib, ... }:
+let
+
+  # --- [ROLES] --------------------------------------------------------------------------
+
+  roles = {
+    mono = "Geist Mono";
+    sans = "Geist";
+    system = "SF Pro";
+    symbols = "Symbols Nerd Font Mono";
+    scripts = {
+      naskh = [
+        "Scheherazade New"
+        "Noto Naskh Arabic"
+      ];
+      sans = [ "Noto Sans Arabic" ];
+    };
+    emoji = "Apple Color Emoji";
+    # System families cover the arrow, math, technical, shape, braille, and dingbat blocks the families above lack
+    gaps = [
+      "Apple Symbols"
+      "STIX Two Math"
+      "Zapf Dingbats"
+      roles.system
+    ];
+  };
+  chains.mono = [
+    roles.mono
+    roles.symbols
+  ]
+  ++ roles.scripts.naskh
+  ++ [ roles.emoji ]
+  ++ roles.gaps;
+
+  # --- [SURFACES] -----------------------------------------------------------------------
+
+  surfaces.terminal = {
+    size = 13.0;
+    leading = 0.95;
+  };
+  typography = {
+    inherit roles chains surfaces;
+  };
+in
 {
-  flake.modules.homeManager.darwin =
+
+  # --- [OPTIONS] ------------------------------------------------------------------------
+
+  options.local.typography = lib.mkOption {
+    readOnly = true;
+    type = lib.types.raw;
+    default = typography;
+  };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
+  config.flake.modules.homeManager.darwin =
     {
       config,
       lib,
@@ -7,62 +62,23 @@
       ...
     }:
     let
+      flakeTypography = config.local.typography;
 
-      # --- [PATHS] ----------------------------------------------------------------------
+      # --- [PATHS]
 
       fontsConf = "${config.xdg.configHome}/fontconfig/fonts.conf";
-
-      # --- [ROLES] ----------------------------------------------------------------------
-
-      roles = {
-        mono = "Geist Mono";
-        sans = "Geist";
-        system = "SF Pro";
-        symbols = "Symbols Nerd Font Mono";
-        scripts = {
-          naskh = [
-            "Scheherazade New"
-            "Noto Naskh Arabic"
-          ];
-          sans = [ "Noto Sans Arabic" ];
-        };
-        emoji = "Apple Color Emoji";
-        # System families cover the arrow, math, technical, shape, braille, and dingbat blocks the families above lack
-        gaps = [
-          "Apple Symbols"
-          "STIX Two Math"
-          "Zapf Dingbats"
-          roles.system
-        ];
-      };
-      chains.mono = [
-        roles.mono
-        roles.symbols
-      ]
-      ++ roles.scripts.naskh
-      ++ [ roles.emoji ]
-      ++ roles.gaps;
-
-      # --- [SURFACES] -------------------------------------------------------------------
-
-      surfaces.terminal = {
-        size = 13.0;
-        leading = 0.95;
-      };
     in
     {
 
-      # --- [OPTIONS] --------------------------------------------------------------------
+      # --- [OPTIONS]
 
       options.local.typography = lib.mkOption {
         readOnly = true;
         type = lib.types.raw;
-        default = {
-          inherit roles chains surfaces;
-        };
+        default = typography;
       };
 
-      # --- [PACKAGES] -------------------------------------------------------------------
+      # --- [PACKAGES]
 
       config.home.packages =
         let
@@ -95,27 +111,27 @@
               "NotoSansArabic"
             ]
           ))
-          pkgs.local.scheherazade-new
+          pkgs.scheherazade-new
           (selectPaths pkgs.nerd-fonts.symbols-only [
             "share/fonts/truetype/NerdFonts/Symbols/SymbolsNerdFontMono-Regular.ttf"
           ])
         ];
 
-      # --- [FONTCONFIG] -----------------------------------------------------------------
+      # --- [FONTCONFIG]
 
       config.fonts.fontconfig = {
         enable = true;
         defaultFonts = {
-          monospace = chains.mono;
-          sansSerif = [ roles.sans ] ++ roles.scripts.sans;
-          serif = roles.scripts.naskh;
-          emoji = [ roles.emoji ];
+          monospace = flakeTypography.chains.mono;
+          sansSerif = [ flakeTypography.roles.sans ] ++ flakeTypography.roles.scripts.sans;
+          serif = flakeTypography.roles.scripts.naskh;
+          emoji = [ flakeTypography.roles.emoji ];
         };
       };
       # Each fontconfig build on macOS defaults to its own prefix, never XDG
       config.home.sessionVariables.FONTCONFIG_FILE = fontsConf;
 
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
+      # --- [CONFIG_FILES]
 
       config.home.file.${fontsConf}.source = (pkgs.formats.xml { }).generate "fonts.conf" {
         fontconfig = {

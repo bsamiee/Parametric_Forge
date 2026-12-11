@@ -3,7 +3,6 @@
     { config, lib, ... }:
     let
       inherit (config.local) host user;
-      userHome = config.home-manager.users.${user.username};
 
       # --- [STAMPS] ---------------------------------------------------------------------
 
@@ -114,8 +113,8 @@
               });
           in
           rotate user.username "staff" (
-            (
-              userHome.launchd.agents
+            lib.optionals host.homeManager (
+              config.home-manager.users.${user.username}.launchd.agents
               |> lib.attrValues
               |> lib.filter (agent: agent.enable)
               |> map (agent: agent.config)

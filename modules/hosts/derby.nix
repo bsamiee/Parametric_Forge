@@ -1,16 +1,23 @@
-{ config, ... }:
-let
-  inherit (config.flake.modules) nixos;
-in
 {
 
   # --- [DERBY] --------------------------------------------------------------------------
 
   local.hosts.derby = {
-    kind = "nixos-vps";
+    class = "nixos";
     system = "x86_64-linux";
-    profile = "server";
+    modalities = [
+      "vps"
+      "vps-hostinger"
+    ];
+    roles = [ "server" ];
+    aspects = [
+      "traefik"
+      "rustfs"
+      "nx-cache"
+      "github-runner"
+    ];
     user = "bardiasamiee";
+    stateVersion = "27.05";
     rcloneSftp = true;
     uplink = {
       mac = "68:e8:d4:c5:b0:a0";
@@ -24,18 +31,13 @@ in
       ];
     };
     hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMIq+vDotSkv7UyM+kEvYhEKh4gnIz7tRKZ38nuH4OEH";
-    vps = {
-      provider = "hostinger";
-      id = 2138272;
+    builder = {
+      maxJobs = 2;
+      speedFactor = 2;
     };
-    builder.maxJobs = 4;
     os = [
-      nixos.traefik
-      nixos.rustfs
-      nixos.nx-cache
-      nixos.github-runner
       {
-        system.stateVersion = "27.05";
+        nix.settings.cores = 4;
         # CI's Rust build cache, which the ci account reaches through the S3 API
         local.storage = {
           buckets.cargo = {
@@ -51,6 +53,5 @@ in
         local.runner.repository = "Rasm";
       }
     ];
-    hm = [ { home.stateVersion = "27.05"; } ];
   };
 }

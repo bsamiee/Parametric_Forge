@@ -1,15 +1,20 @@
-{ config, ... }:
-let
-  inherit (config.local) hosts network;
-in
+{
+  portOptions,
+  siteOptions,
+  ...
+}:
 {
   flake.modules = {
 
     # --- [GENERIC] ----------------------------------------------------------------------
 
     generic.base =
-      { lib, ... }:
+      { config, lib, ... }:
+      let
+        inherit (config.local.site) hosts;
+      in
       {
+        imports = [ siteOptions ];
 
         # --- [KNOWN_HOSTS]
 
@@ -43,8 +48,10 @@ in
       { config, lib, ... }:
       let
         inherit (config.local) user;
+        inherit (config.local.site) network;
       in
       {
+        imports = [ siteOptions ];
 
         # --- [REMOTE_LOGIN]
 
@@ -52,6 +59,20 @@ in
           AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") network.tailnet.cidrs}
           PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
         '';
+      };
+
+    # --- [NIXOS] ------------------------------------------------------------------------
+
+    nixos.base =
+      { config, lib, ... }:
+      {
+        imports = [ portOptions ];
+
+        # --- [PORTS]
+
+        local.ports = lib.mkIf config.services.openssh.enable (
+          lib.genAttrs (map toString config.services.openssh.ports) (p: "openssh-${p}")
+        );
       };
 
     # --- [HOME_MANAGER] -----------------------------------------------------------------
@@ -65,6 +86,7 @@ in
       }:
       let
         inherit (config.local) host secrets user;
+        inherit (config.local.site) hosts;
 
         # --- [PATHS]
 
@@ -74,6 +96,7 @@ in
         agentLink = "${sshDir}/agent.sock";
       in
       {
+        imports = [ siteOptions ];
 
         # --- [DEFINITIONS]
 
@@ -117,7 +140,7 @@ in
               removeAttrs hosts [ host.name ]
               # vm-vz alone forwards a host port to guest sshd
               |> lib.filterAttrs (
-                _: peer: !peer.isVm || (host.isDarwin && peer.vm.driver == "vz" && peer.vm.sshPort != null)
+                _: peer: !peer.isVm || (host.isDarwin && lib.elem "vm-vz" peer.modalities && peer.sshPort != null)
               )
               |> lib.mapAttrs (
                 name: peer:
@@ -130,7 +153,7 @@ in
                   if peer.isVm then
                     {
                       HostName = "127.0.0.1";
-                      Port = peer.vm.sshPort;
+                      Port = peer.sshPort;
                       StrictHostKeyChecking = "no";
                       UserKnownHostsFile = "/dev/null";
                     }

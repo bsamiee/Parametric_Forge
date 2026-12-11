@@ -78,14 +78,14 @@
           command = fdFiles;
           options = pathWidgetOptions ++ [
             "--border-label='[FILES]'"
-            "--preview='${lib.getExe pkgs.bat} --color=always --style=numbers --line-range=:500 -- {}'"
+            "--preview='${lib.getExe pkgs.wrapped.bat} --color=always --style=numbers --line-range=:500 -- {}'"
           ];
         };
         changeDirWidget = {
           command = fdDirs;
           options = pathWidgetOptions ++ [
             "--border-label='[DIRECTORIES]'"
-            "--preview='${lib.getExe config.programs.eza.package} --tree --level=2 --all --git-ignore --group-directories-first --color=always --icons=always -- {}'"
+            "--preview='${lib.getExe pkgs.wrapped.eza} --tree --level=2 --all --git-ignore --group-directories-first --color=always --icons=always -- {}'"
           ];
         };
         historyWidget.command = "";

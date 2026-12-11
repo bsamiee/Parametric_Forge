@@ -1,8 +1,13 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  mkDerived,
+  siteOptions,
+  ...
+}:
 let
   inherit (lib) mkOption types;
   inherit (config.local) network;
-  inherit (network) tailnet;
 
   # --- [CACHE_SCHEMA] -------------------------------------------------------------------
 
@@ -11,8 +16,21 @@ let
     {
       options = {
         host = mkOption { type = types.str; };
+        # Optional public CDN read host; null serves reads through host
+        readHost = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+        };
         publicKey = mkOption { type = types.str; };
         priority = mkOption { type = types.int; };
+        authRead = mkOption {
+          type = types.bool;
+          default = false;
+        };
+        workstationOnly = mkOption {
+          type = types.bool;
+          default = false;
+        };
         login = mkOption {
           type = types.nullOr types.str;
           default = null;
@@ -20,7 +38,9 @@ let
         url = mkOption {
           type = types.str;
           readOnly = true;
-          default = "https://${config.host}?priority=${toString config.priority}";
+          default = "https://${
+            if config.readHost != null then config.readHost else config.host
+          }?priority=${toString config.priority}";
         };
       };
     }
@@ -43,9 +63,74 @@ let
           readOnly = true;
           default = "https://${config.host}";
         };
+        health = mkOption {
+          type = types.nullOr (
+            types.submodule {
+              options = {
+                path = mkOption { type = types.str; };
+                status = mkOption {
+                  type = types.ints.positive;
+                  default = 200;
+                };
+                authPath = mkOption {
+                  type = types.nullOr types.str;
+                  default = null;
+                };
+                authNetrcRelative = mkOption {
+                  type = types.nullOr types.str;
+                  default = null;
+                };
+                tailnetHost = mkOption {
+                  type = types.nullOr types.str;
+                  default = null;
+                };
+                minCertDays = mkOption {
+                  type = types.ints.positive;
+                  default = 14;
+                };
+              };
+            }
+          );
+          default = null;
+        };
       };
     }
   );
+
+  # --- [PORT_OPTIONS] -------------------------------------------------------------------
+
+  portOptions = {
+    key = "local:port-options";
+    imports = [
+      (
+        { config, ... }:
+        {
+          options.local = {
+            # Bijective port ledger: "<port>" -> "<owner>"; conflicting claims fail eval with both file+line locations
+            ports = mkOption {
+              type = types.attrsOf types.str;
+              default = { };
+            };
+            servicePorts = mkOption {
+              type = types.attrsOf types.port;
+              readOnly = true;
+            };
+          };
+          config = {
+            local.servicePorts = lib.mkMerge (
+              [ { } ] ++ lib.mapAttrsToList (port: owner: { ${owner} = lib.toInt port; }) config.local.ports
+            );
+            assertions = [
+              {
+                assertion = builtins.deepSeq config.local.servicePorts true;
+                message = "local.ports: conflicting port allocation";
+              }
+            ];
+          };
+        }
+      )
+    ];
+  };
 in
 {
 
@@ -53,25 +138,45 @@ in
 
   options.local.network = mkOption {
     readOnly = true;
-    type = types.submodule {
-      options = {
-        reverseDns = mkOption { type = types.str; };
-        domain = mkOption { type = types.str; };
-        services = mkOption { type = types.attrsOf serviceType; };
-        # GitHub account that owns every local.users repository
-        github.owner = mkOption { type = types.str; };
-        cloudflare.accountId = mkOption { type = types.str; };
-        tailnet = {
-          magicDnsSuffix = mkOption { type = types.str; };
-          cidrs = mkOption { type = types.listOf types.str; };
-          # The tailnet policy grants root Tailscale SSH on these tags
-          serverTags = mkOption { type = types.listOf types.str; };
+    type = types.submodule (
+      { config, ... }:
+      {
+        options = {
+          reverseDns = mkOption { type = types.str; };
+          domain = mkOption { type = types.str; };
+          services = mkOption { type = types.attrsOf serviceType; };
+          # GitHub account that owns every local.users repository
+          github.owner = mkOption { type = types.str; };
+          cloudflare = {
+            accountId = mkOption { type = types.str; };
+            r2Endpoint = mkDerived types.str "${config.cloudflare.accountId}.r2.cloudflarestorage.com";
+          };
+          tailnet = {
+            magicDnsSuffix = mkOption { type = types.str; };
+            cidrs = mkOption { type = types.listOf types.str; };
+            # The tailnet policy grants root Tailscale SSH on these tags
+            serverTags = mkOption { type = types.listOf types.str; };
+            taildrive = {
+              enable = mkOption {
+                type = types.bool;
+                default = false;
+              };
+              name = mkOption {
+                type = types.nullOr types.str;
+                default = null;
+              };
+            };
+          };
+          caches = mkOption { type = types.attrsOf cacheType; };
+          atuin.url = mkOption { type = types.str; };
         };
-        caches = mkOption { type = types.attrsOf cacheType; };
-        atuin.url = mkOption { type = types.str; };
-      };
-    };
+      }
+    );
   };
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  config._module.args = { inherit portOptions; };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
@@ -114,16 +219,20 @@ in
       # --- [CACHES]
 
       caches = {
+        private = {
+          inherit (services.nix-cache) host;
+          # Fork 1B (default, 401-gated reads): readHost = null, authRead = true
+          # Fork 1A (public R2 custom domain): readHost = "cache.${network.domain}", authRead = false
+          authRead = true;
+          publicKey = "${services.nix-cache.host}-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
+          login = "niks3";
+          priority = 45;
+        };
         numtide = {
           host = "cache.numtide.com";
           publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
-          priority = 45;
-        };
-        private = {
-          inherit (services.nix-cache) host;
-          publicKey = "${services.nix-cache.host}-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
-          login = "niks3";
           priority = 50;
+          workstationOnly = true;
         };
       };
 
@@ -134,49 +243,81 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  config.flake.modules.nixos.base =
-    { config, lib, ... }:
-    let
-      inherit (config.local) host;
-      inherit (host) uplink;
-      inherit (config.services) tailscale;
-    in
-    {
+  config.flake.modules.nixos = {
 
-      # --- [NETWORKD]
+    # --- [BASE]
 
-      networking = {
-        useNetworkd = true;
-        useDHCP = lib.mkIf (uplink != null) false;
-        firewall.trustedInterfaces = lib.optional tailscale.enable tailscale.interfaceName;
-      };
-      systemd.network = {
-        # networkd otherwise deletes the policy rules and table 52 routes tailscaled installs
-        config.networkConfig = {
-          ManageForeignRoutingPolicyRules = false;
-          ManageForeignRoutes = false;
+    base =
+      { config, lib, ... }:
+      let
+        inherit (config.local.host) uplink;
+      in
+      {
+        imports = [ portOptions ];
+
+        # --- [NETWORKD]
+
+        networking = {
+          useNetworkd = true;
+          useDHCP = lib.mkIf (uplink != null) false;
         };
-        networks."10-uplink" = lib.mkIf (uplink != null) {
-          matchConfig.MACAddress = uplink.mac;
-          address = uplink.addresses;
-          routes = map (gateway: {
-            Gateway = gateway;
-            GatewayOnLink = true;
-          }) uplink.gateways;
-          networkConfig.IPv6AcceptRA = false;
-          linkConfig.RequiredForOnline = "routable";
+        systemd.network = {
+          # networkd otherwise deletes the policy rules and table 52 routes tailscaled installs
+          config.networkConfig = {
+            ManageForeignRoutingPolicyRules = false;
+            ManageForeignRoutes = false;
+          };
+          networks."10-uplink" = lib.mkIf (uplink != null) {
+            matchConfig.MACAddress = uplink.mac;
+            address = uplink.addresses;
+            routes = map (gateway: {
+              Gateway = gateway;
+              GatewayOnLink = true;
+            }) uplink.gateways;
+            networkConfig.IPv6AcceptRA = false;
+            linkConfig.RequiredForOnline = "routable";
+          };
         };
       };
 
-      # --- [TAILSCALE]
+    # --- [TAILSCALE]
 
-      services.tailscale = lib.mkIf host.isVps {
-        enable = true;
-        openFirewall = true;
-        # Read at first boot alone, since tailscaled keeps its node key under /var/lib/tailscale
-        authKeyFile = config.local.env.machineSecrets.tailscaleAuthKey;
-        extraUpFlags = [ "--advertise-tags=${lib.concatStringsSep "," tailnet.serverTags}" ];
-        extraSetFlags = [ "--ssh" ];
+    tailscale =
+      { config, lib, ... }:
+      let
+        tailnet = config.local.site.network.tailnet or { };
+        serverTags = tailnet.serverTags or [ ];
+        authKeyFile = config.local.env.machineSecrets.tailscaleAuthKey or null;
+        inherit (config.services) tailscale;
+      in
+      {
+        imports = [
+          portOptions
+          siteOptions
+        ];
+
+        # --- [TAILSCALE]
+
+        services.tailscale = {
+          enable = lib.mkDefault true;
+          openFirewall = lib.mkDefault true;
+          # Read at first boot alone, since tailscaled keeps its node key under /var/lib/tailscale
+          authKeyFile = lib.mkIf (authKeyFile != null) authKeyFile;
+          extraUpFlags = lib.mkIf (serverTags != [ ]) [
+            "--advertise-tags=${lib.concatStringsSep "," serverTags}"
+          ];
+          extraSetFlags = lib.mkDefault [ "--ssh" ];
+        };
+
+        # --- [FIREWALL]
+
+        networking.firewall.trustedInterfaces = lib.optional tailscale.enable tailscale.interfaceName;
+
+        # --- [PORTS]
+
+        local.ports = lib.mkIf (tailscale.enable && builtins.isInt (tailscale.relayServerPort or null)) {
+          ${toString tailscale.relayServerPort} = "tailscale-peer-relay";
+        };
       };
-    };
+  };
 }

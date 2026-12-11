@@ -1,5 +1,5 @@
 {
-  flake.modules.nixos.server =
+  flake.modules.nixos.role-server =
     { modulesPath, ... }:
     {
       # Minimal disables documentation, default packages, logrotate, udisks2 and graphical XDG integration at mkDefault
@@ -33,18 +33,11 @@
         };
       };
 
-      # --- [DAEMON] ---------------------------------------------------------------------
-
-      # Builds yield CPU and disk to the services a server hosts
-      nix.daemonCPUSchedPolicy = "batch";
-      nix.daemonIOSchedClass = "idle";
-
       # --- [RECOVERY] -------------------------------------------------------------------
 
       systemd = {
         enableEmergencyMode = false;
         settings.Manager.RuntimeWatchdogSec = "30s";
-        services.nix-daemon.serviceConfig.OOMScoreAdjust = 250;
       };
     };
 }

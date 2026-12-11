@@ -1,21 +1,26 @@
-{ inputs, ... }:
+{
+  aspects,
+  inputs,
+  ...
+}:
 {
   flake.modules.nixos = {
 
-    # --- [BASE] -------------------------------------------------------------------------
+    # --- [VPS] --------------------------------------------------------------------------
 
-    base =
-      { config, lib, ... }:
-      let
-        inherit (config.local) host;
-      in
+    modality-vps =
+      { lib, ... }:
       {
-        imports = [ inputs.disko.nixosModules.disko ];
+        imports = [
+          aspects.nixos.secrets
+          aspects.nixos.tailscale
+          inputs.disko.nixosModules.disko
+        ];
 
         # --- [DISKO]
 
         # The provider module names the whole disk, by stable id since virtio-scsi and virtio-blk name it differently
-        disko.devices = lib.mkIf host.isVps {
+        disko.devices = {
           disk.main = {
             type = "disk";
             content = {
@@ -63,14 +68,14 @@
           };
         };
         # The install test reboots into the installed system and reads its store mount options
-        disko.tests.extraChecks = lib.mkIf host.isVps ''
+        disko.tests.extraChecks = ''
           machine.succeed("findmnt -no OPTIONS /nix | grep -q compress=zstd")
         '';
       };
 
     # --- [HOSTINGER] --------------------------------------------------------------------
 
-    vps-hostinger =
+    modality-vps-hostinger =
       { lib, modulesPath, ... }:
       {
         imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];

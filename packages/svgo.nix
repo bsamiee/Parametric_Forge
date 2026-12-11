@@ -20,5 +20,9 @@ mkPackageOverride (pkgs.svgo.override { nodejs = pkgs.nodejs_latest; }) (
         hash = "sha256-Dt7PqRfiSx3X8J9ERZ2UOgKCqeDbZ/UctLE+/PTFY/0=";
       })
     ];
+    passthru.tripwire = {
+      stillNeeded = pkgs.svgo.version == "4.1.0";
+      reason = "check svgo patches on version > 4.1.0";
+    };
   }
 )

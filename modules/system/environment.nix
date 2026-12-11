@@ -1,28 +1,8 @@
 {
-  config,
   launchdJob,
-  lib,
+  siteOptions,
   ...
 }:
-let
-
-  # --- [SFTP_REMOTES] -------------------------------------------------------------------
-
-  sftpRemotes =
-    config.local.hosts
-    |> lib.filterAttrs (_: host: host.rcloneSftp)
-    |> lib.concatMapAttrs (
-      name: _:
-      let
-        remote = "RCLONE_CONFIG_${lib.toUpper name}";
-      in
-      {
-        "${remote}_TYPE" = "sftp";
-        # rclone keeps whole-filesystem access while interactive logins land on the user
-        "${remote}_SSH" = "ssh root@${name}";
-      }
-    );
-in
 {
   flake.modules = {
 
@@ -37,6 +17,24 @@ in
       }:
       let
         inherit (config.local) host user;
+        inherit (config.local.site) hosts;
+
+        # --- [SFTP_REMOTES]
+
+        sftpRemotes =
+          hosts
+          |> lib.filterAttrs (_: peer: peer.rcloneSftp or false)
+          |> lib.concatMapAttrs (
+            name: _:
+            let
+              remote = "RCLONE_CONFIG_${lib.toUpper name}";
+            in
+            {
+              "${remote}_TYPE" = "sftp";
+              # rclone keeps whole-filesystem access while interactive logins land on the user
+              "${remote}_SSH" = "ssh root@${name}";
+            }
+          );
 
         # --- [XDG_LAYOUT]
 
@@ -67,6 +65,7 @@ in
         }) (if pkgs.stdenv.hostPlatform.isLinux then "/var/lib/secrets" else null);
       in
       {
+        imports = [ siteOptions ];
 
         # --- [OPTIONS]
 
@@ -113,9 +112,12 @@ in
             # Root shells source the system environment too, so its rows name no home path
             systemEnv = rows;
             userEnv = rows;
-            sharedEnv = derived (lib.types.attrsOf lib.types.str) (
-              config.local.env.systemEnv // config.local.env.userEnv
-            );
+            sharedEnv = lib.mkOption {
+              type = lib.types.attrsOf lib.types.str;
+              default = config.local.env.systemEnv // config.local.env.userEnv;
+              defaultText = lib.literalMD "merged system and user environment";
+              readOnly = true;
+            };
             pathEntries = lib.mkOption {
               type = lib.types.listOf lib.types.str;
               default = [ ];
@@ -278,8 +280,10 @@ in
           };
           bash.interactiveShellInit = ''
             if (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} ]]; then
-              sessionVars=${lib.escapeShellArg "${config.home-manager.users.${host.user}.home.profileDirectory}/etc/profile.d/hm-session-vars.sh"}
-              [[ ! -r $sessionVars ]] || . "$sessionVars"
+              ${lib.optionalString host.homeManager ''
+                sessionVars=${lib.escapeShellArg "${config.home-manager.users.${host.user}.home.profileDirectory}/etc/profile.d/hm-session-vars.sh"}
+                [[ ! -r $sessionVars ]] || . "$sessionVars"
+              ''}
               HISTFILE=${lib.escapeShellArg bashHistory}
             fi
           '';
@@ -291,14 +295,15 @@ in
     darwin.base =
       { config, lib, ... }:
       let
-        inherit (config.local) env host user;
-        profile = config.home-manager.users.${user.username}.home.profileDirectory;
+        inherit (config.local) env host;
 
         # --- [PATH_ENTRIES]
 
         pathEntries = [
           "${env.cargoHome}/bin"
-          "${profile}/bin"
+        ]
+        ++ lib.optional (host.profileDir != null) "${host.profileDir}/bin"
+        ++ [
           # Holds the native agent installs, which the profile's launchers run
           env.xdg.binHome
           "/run/current-system/sw/bin"
@@ -500,7 +505,8 @@ in
         options.launchd.agents = lib.mkOption {
           type = lib.types.attrsOf (
             lib.types.submodule (
-              { name, ... }: {
+              { name, ... }:
+              {
                 config.config.EnvironmentVariables = lib.mkIf (name != "gui-env") (
                   lib.mapAttrs (_: lib.mkDefault) rows
                 );

@@ -71,14 +71,18 @@ struct Plugin(Option<StatusBar>);
 register_shared_plugin!(Plugin);
 
 impl ZellijSharedPlugin for Plugin {
-    fn load(&mut self, _configuration: BTreeMap<String, String>) {
-        match Config::embedded() {
+    fn load(&mut self, configuration: BTreeMap<String, String>) {
+        let Some(raw) = configuration.get("settings") else {
+            eprintln!("statusbar: missing `settings` plugin configuration");
+            return;
+        };
+        match Config::from_json(raw) {
             Ok(config) => {
                 let bar = StatusBar::new(config);
                 execute(&bar, bar.load());
                 self.0 = Some(bar);
             }
-            Err(error) => eprintln!("statusbar: failed to decode embedded config: {error}"),
+            Err(error) => eprintln!("statusbar: failed to decode settings config: {error}"),
         }
     }
 

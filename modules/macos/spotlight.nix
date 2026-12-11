@@ -1,4 +1,8 @@
-{ launchdJob, ... }:
+{
+  launchdJob,
+  siteOptions,
+  ...
+}:
 {
   flake.modules.darwin.base =
     {
@@ -9,6 +13,7 @@
     }:
     let
       inherit (config.local) host user;
+      inherit (config.local.site.network) reverseDns;
       inherit (host) homeDir devRoot logDir;
 
       # --- [EXCLUSIONS] -----------------------------------------------------------------
@@ -160,6 +165,7 @@
       };
     in
     {
+      imports = [ siteOptions ];
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
@@ -169,6 +175,7 @@
 
       launchd.daemons.spotlight-exclusions.serviceConfig = launchdJob {
         name = "spotlight-exclusions";
+        inherit reverseDns;
         argv = [ (lib.getExe command) ];
         logDir = "/var/log";
         lowPriority = true;
