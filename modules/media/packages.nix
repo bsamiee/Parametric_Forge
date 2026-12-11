@@ -1,0 +1,190 @@
+{
+  flake.modules.homeManager.media =
+    {
+      config,
+      lib,
+      pkgFor,
+      pkgs,
+      wrapPackage,
+      ...
+    }:
+    let
+
+      # --- [PATHS] ----------------------------------------------------------------------
+
+      exiftoolConfigDir = "${config.xdg.configHome}/exiftool";
+    in
+    {
+
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = [
+
+        # --- [FONT_TOOLS]
+
+        pkgs.local.diffenator3
+        (pkgFor "fontc")
+        pkgs.fontconfig
+        (pkgFor "fontforge")
+        pkgs.local.fontheight-cli
+        (pkgFor "fonttools")
+        pkgs.fribidi
+        pkgs.gftools
+        (pkgFor "harfbuzz").dev
+        pkgs.opentype-sanitizer
+        (wrapPackage {
+          package = pkgs.pango.bin;
+          bin = "pango-view";
+          args = [
+            "--set-default"
+            "PANGOCAIRO_BACKEND"
+            "fc"
+          ];
+        })
+        pkgs.shaperglot-cli
+        pkgs.ttfautohint
+
+        # --- [IMAGE]
+
+        pkgs.chafa
+        pkgs.czkawka
+        pkgs.exiftool
+        pkgs.gifski
+        pkgs.imagemagickBig
+        pkgs.jpegli
+        pkgs.libjpeg_turbo
+        pkgs.librsvg
+        (pkgFor "opencolorio")
+        pkgs.openexr
+        (pkgFor "openimageio")
+        pkgs.oxipng
+        pkgs.potrace
+        pkgs.resvg
+        pkgs.ssimulacra2
+        (pkgFor "vips")
+        pkgs.local.vl-convert
+        (pkgFor "vtracer")
+
+        # --- [VIDEO]
+
+        pkgs.ab-av1
+        pkgs.asciinema
+        pkgs.asciinema-agg
+        (pkgFor "auto-editor")
+        pkgs.charm-freeze
+        (pkgFor "ffmpeg-full")
+        pkgs.gifsicle
+        pkgs.local.higgsfield
+        (pkgFor "manim")
+        pkgs.local.rive-cli
+        pkgs.vhs
+
+        # --- [DOCUMENTS]
+
+        pkgs.graphviz
+        (pkgFor "mupdf")
+        (pkgFor "ocrmypdf")
+        pkgs.pdfcpu
+        pkgs.qpdf
+        (pkgFor "tesseract")
+        pkgs.typst
+        (pkgFor "verapdf")
+
+        # --- [3D_FILES]
+
+        pkgs.assimp
+      ];
+
+      # --- [EXIFTOOL] -------------------------------------------------------------------
+
+      home.sessionVariables.EXIFTOOL_HOME = exiftoolConfigDir;
+
+      # --- [GALLERY_DL] -----------------------------------------------------------------
+
+      programs.gallery-dl = {
+        enable = true;
+        package = pkgFor "gallery-dl";
+        settings = {
+          extractor = {
+            cookies = [
+              "chrome"
+              "Default"
+            ];
+            postprocessors = [
+              { name = "metadata"; }
+              {
+                name = "metadata";
+                event = "skip";
+                skip = true;
+              }
+            ];
+          };
+          output.jsonl = true;
+        };
+      };
+
+      # --- [MPV] ------------------------------------------------------------------------
+
+      programs.mpv = {
+        enable = true;
+        package = pkgFor "mpv";
+        config = lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          hwdec = "auto";
+        };
+        defaultProfiles = lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ "high-quality" ];
+      };
+
+      # --- [PANDOC] ---------------------------------------------------------------------
+
+      programs.pandoc = {
+        enable = true;
+        package = pkgFor "pandoc";
+        defaults = {
+          pdf-engine = lib.getExe pkgs.typst;
+          wrap = "none";
+        };
+      };
+
+      # --- [YT_DLP] ---------------------------------------------------------------------
+
+      programs.yt-dlp = {
+        enable = true;
+        package = pkgFor "yt-dlp";
+        settings = {
+          alias = [
+            ''asr "--write-auto-subs --sub-langs en-orig,fa-orig,ar-orig --sub-format json3/vtt"''
+            ''subs "--write-subs --sub-langs all,-live_chat --sub-format vtt/best"''
+            ''recent "--lazy-playlist --match-filters upload_date>={0}"''
+          ];
+          output = "'%(title).180B [%(id)s].%(ext)s'";
+          write-info-json = true;
+          write-comments = true;
+          parse-metadata = "'video::(?P<automatic_captions>)'";
+          embed-metadata = true;
+          extractor-args = [
+            "youtubetab:approximate_date"
+            "'youtube:max_comments=500,all,100,10;comment_sort=top'"
+          ];
+          remote-components = "ejs:github";
+          cookies-from-browser = "chrome";
+          concurrent-fragments = 4;
+          newline = true;
+          progress-delta = 10;
+        };
+      };
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      home.file."${exiftoolConfigDir}/.ExifTool_config".text = ''
+        %Image::ExifTool::UserDefined::Shortcuts = (
+            Provenance => [qw(XMP-dc:Creator XMP-dc:Source XMP-dc:Rights XMP-xmpRights:WebStatement XMP-xmpRights:UsageTerms
+                              XMP-iptcExt:ArtworkTitle XMP-iptcExt:ArtworkCreator XMP-iptcExt:ArtworkDateCreated XMP-iptcExt:ArtworkSource
+                              XMP-iptcExt:ArtworkSourceInventoryNo XMP-iptcExt:ArtworkSourceInvURL)],
+            Inventory  => [qw(File:FileType File:MIMEType Composite:ImageSize EXIF:Orientation ICC_Profile:ProfileDescription
+                              File:BitsPerSample IFD0:BitsPerSample PNG:BitDepth File:YCbCrSubSampling IFD0:YCbCrSubSampling
+                              XMP-dc:Creator XMP-dc:Source XMP-dc:Rights)],
+        );
+        1;
+      '';
+    };
+}

@@ -19,7 +19,7 @@ all = "error"
 # --- [OVERRIDES] ------------------------------------------------------------------------
 
 [[overrides]]
-include = ["modules/home/apps/blender/*.py"]
+include = ["**/blender/*.py"]
 
 [overrides.analysis]
 allowed-unresolved-imports = ["bpy", "debugpy"]

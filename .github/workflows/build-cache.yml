@@ -117,7 +117,7 @@ jobs:
         steps:
             - *checkout
             - name: Lint local Homebrew casks
-              run: brew style modules/darwin/Casks/*.rb
+              run: brew style modules/macos/Casks/*.rb
 
     # --- [BUILD]
 

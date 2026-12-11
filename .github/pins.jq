@@ -19,7 +19,7 @@ def pin_updates:
     (.lock | map(.nodes as $nodes | $nodes.root.inputs | map_values($nodes[node_key($nodes)].locked | "`\((.rev // (.narHash | ltrimstr("sha256-")))[:7])` \(.lastModified | todate[:10])")) | updates("Flake input")),
     (.packages | updates("Package")),
     (.releases | map(map_values(.version)) | updates("Release")),
-    (.casks | grep_pins("^(?<tree>[^:]+):modules/darwin/Casks/(?<pin>[^/]+)\\.rb:\\s*version \"(?<version>[^\"]+)\"") | updates("Cask")),
+    (.casks | grep_pins("^(?<tree>[^:]+):modules/macos/Casks/(?<pin>[^/]+)\\.rb:\\s*version \"(?<version>[^\"]+)\"") | updates("Cask")),
     (.actions | grep_pins("^(?<tree>[^:]+):[^:]+:\\s*(- )?uses: (?<pin>[^@\\s]+)@\\S+ # (?<version>\\S+)") | updates("Action"));
 
 def closure_diff:
