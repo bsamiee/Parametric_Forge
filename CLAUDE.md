@@ -36,7 +36,7 @@ Structural rules:
 - Run `git add` on new or deleted files before evaluating, formatting, or building, since flakes ignore untracked files
 - Typed flake-level state lives under `local.{adobe,applications,network,users,hosts,probes,roles,ci,envs,devShells,manifest,theme,typography,zellij,wrappers}`
 - Typed configuration state lives under `local.{host,user,site,nix,dotnet,ports,servicePorts}` and Darwin `local.{darwin,homebrew,spotlight,nix.storeUuid}`
-- Typed NixOS state lives under `local.{atuin,routes,storage,runners,postgresql,machineSecrets,docker,systemd,hardware,server,tailscale,vm,virtualisation,workstation}`
+- Typed NixOS state lives under `local.{atuin,routes,storage,runners,postgresql,machineSecrets,docker,systemd,hardware,server,tailscale,traefik,vm,virtualisation,workstation}`
 - Typed Home Manager state lives under `local.{activationStamps,agentEnv,applications,atuin,buildbroker,cacheBase,carapace,copyAppsRoot,copyAppPackages,directories,duckdb,jsonPatches,mcpMuxer,mise,rclone,redeploy,resolvedEnv,secrets,shell,theme,typography,zellij,zsh}`
 - Flake `_module.args`: `aspects`, `siteOptions`, `portOptions`, `mkDerived`, `mkHost`, `deploySshOpts`, `mkDeployNode`, `stampStatInit`, `launchdJob`, `localPackageNames`, `localPkgDeps`, `pythonFor`, `mkEnvHook`, `mkRustToolchain`, `mkChords`
 - `perSystem` `_module.args`: `pkgs`, `localPackages`; `perSystem.options.local.apps` maps derivations into `apps`

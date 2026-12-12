@@ -220,8 +220,7 @@ in
             text = ''
               tmp=''${TMPDIR:-/tmp}
               export HOME=$tmp
-              cred_dir=''${CREDENTIALS_DIRECTORY:?}
-              OP_SERVICE_ACCOUNT_TOKEN=$(<"$cred_dir/sa-token")
+              OP_SERVICE_ACCOUNT_TOKEN=$(<${lib.escapeShellArg cfg.opServiceAccount})
               export OP_SERVICE_ACCOUNT_TOKEN
               err_file=''${ mktemp "$tmp/op-run.XXXXXX"; }
               trap 'rm -f -- "$err_file"' EXIT
@@ -349,7 +348,6 @@ in
                     Type = "oneshot";
                     RemainAfterExit = true;
                     TimeoutStartSec = "45s";
-                    LoadCredential = [ "sa-token:${cfg.opServiceAccount}" ];
                     Restart = "on-failure";
                     RestartSec = "15s";
                     RestartSteps = 5;

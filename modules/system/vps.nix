@@ -80,8 +80,8 @@
             machine.fail("touch /etc/.immutable-probe")
             machine.succeed("${lib.getExe config.local.systemd.securityAudit}")
             machine.succeed("nixos-version")
-            machine.succeed("sshd -T | grep -qx 'passwordauthentication no'")
-            machine.succeed("sshd -T | grep -qx 'kbdinteractiveauthentication no'")
+            machine.succeed("sshd -T | grep -iqx 'passwordauthentication no'")
+            machine.succeed("sshd -T | grep -iqx 'kbdinteractiveauthentication no'")
             machine.succeed("systemctl is-active systemd-resolved.service && test -L /etc/resolv.conf")
             machine.succeed("oomctl && systemctl is-active systemd-oomd.service")
             machine.succeed("grep -qx 'ManageForeignRoutingPolicyRules=false' /etc/systemd/networkd.conf")
@@ -94,13 +94,13 @@
             ${lib.optionalString config.services.postgresql.enable ''
               machine.wait_for_unit("postgresql.target")
               machine.succeed("lsattr -d ${config.services.postgresql.dataDir} | cut -d' ' -f1 | grep -q C")
-              machine.succeed("run0 -u postgres psql -Atc 'SHOW io_method' | grep -qx io_uring")
-              machine.succeed("run0 -u postgres psql -Atc 'SHOW data_checksums' | grep -qx on")
-              machine.succeed("run0 -u postgres psql -Atc 'SHOW wal_compression' | grep -qx zstd")
-              machine.succeed("run0 -u postgres psql -Atc 'SHOW jit' | grep -qx off")
-              machine.succeed("test -z \"$(run0 -u postgres psql -Atc 'SHOW listen_addresses')\"")
-              machine.succeed("run0 -u postgres psql -d postgres -Atc \"SELECT extname FROM pg_extension WHERE extname='pg_stat_statements'\" | grep -qx pg_stat_statements")
-              machine.succeed("run0 -u postgres psql -d template1 -Atc \"SELECT extname FROM pg_extension WHERE extname='pg_stat_statements'\" | grep -qx pg_stat_statements")
+              machine.succeed("su -s /bin/sh postgres -c 'psql -At' <<<'SHOW io_method' | grep -qx io_uring")
+              machine.succeed("su -s /bin/sh postgres -c 'psql -At' <<<'SHOW data_checksums' | grep -qx on")
+              machine.succeed("su -s /bin/sh postgres -c 'psql -At' <<<'SHOW wal_compression' | grep -qx zstd")
+              machine.succeed("su -s /bin/sh postgres -c 'psql -At' <<<'SHOW jit' | grep -qx off")
+              machine.succeed("test -z \"$(su -s /bin/sh postgres -c 'psql -At' <<<'SHOW listen_addresses')\"")
+              machine.succeed("su -s /bin/sh postgres -c 'psql -d postgres -At' <<<\"SELECT extname FROM pg_extension WHERE extname='pg_stat_statements'\" | grep -qx pg_stat_statements")
+              machine.succeed("su -s /bin/sh postgres -c 'psql -d template1 -At' <<<\"SELECT extname FROM pg_extension WHERE extname='pg_stat_statements'\" | grep -qx pg_stat_statements")
               ${
                 let
                   dbs = config.services.postgresql.ensureDatabases;
@@ -108,11 +108,11 @@
                   otherDb = lib.findFirst (d: d != role) (lib.elemAt dbs 1) dbs;
                 in
                 lib.optionalString (lib.length dbs >= 2) ''
-                  machine.fail("run0 -u ${role} psql -d ${otherDb} -Atc 'SELECT 1'")
+                  machine.fail("su -s /bin/sh ${role} -c 'psql -d ${otherDb} -At' <<<'SELECT 1'")
                 ''
               }
               machine.succeed("test \"$(cat /proc/$(systemctl show -p MainPID --value postgresql.service)/oom_score_adj)\" = -900")
-              machine.succeed("run0 -u postgres psql -Atc \"COPY (SELECT 1) TO PROGRAM 'test $(cat /proc/self/oom_score_adj) = 0'\"")
+              machine.succeed("su -s /bin/sh postgres -c 'psql -At' <<<\"COPY (SELECT 1) TO PROGRAM 'grep -qx 0 /proc/self/oom_score_adj'\"")
             ''}
             id1 = machine.succeed("cat /etc/machine-id").strip()
             assert len(id1) == 32 and id1 != "uninitialized", f"invalid machine-id: {id1!r}"

@@ -9,6 +9,7 @@
     { config, lib, ... }:
     let
       inherit (lib) mkOption types;
+      cfg = config.local.traefik;
       inherit (config.local) routes;
       inherit (config.local.site) network;
 
@@ -99,6 +100,11 @@
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
+      options.local.traefik.acme = mkOption {
+        type = types.bool;
+        default = true;
+      };
+
       options.local.routes = mkOption {
         type = types.attrsOf (
           types.submodule {
@@ -157,11 +163,13 @@
             };
             ${secure} = {
               address = ":${toString ports.${secure}}";
-              http.tls.certResolver = "acme";
+              http.tls = lib.optionalAttrs cfg.acme { certResolver = "acme"; };
               http3 = { };
               transport.respondingTimeouts.readTimeout = "30m";
             };
           };
+        }
+        // lib.optionalAttrs cfg.acme {
           certificatesResolvers.acme.acme = {
             storage = "${config.services.traefik.dataDir}/acme.json";
             tlsChallenge = { };

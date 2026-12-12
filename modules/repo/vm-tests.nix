@@ -72,10 +72,7 @@ in
 
       traefikTestOverrides = {
         key = "vm-tests-traefik-overrides";
-        services.traefik.staticConfigOptions = {
-          entryPoints.websecure.http.tls = lib.mkForce { };
-          certificatesResolvers = lib.mkForce { };
-        };
+        local.traefik.acme = false;
       };
 
       mkTest =
@@ -217,7 +214,8 @@ in
 
           inv1 = machine.succeed("systemctl show -p InvocationID --value dummy-consumer.service").strip()
           machine.succeed("printf 'TOKEN=stale\n' >/run/secrets/app.env")
-          machine.succeed("systemctl reload machine-secrets.service")
+          rc, reload_out = machine.execute("systemctl reload machine-secrets.service")
+          assert rc == 0, f"reload failed ({rc}): {reload_out}\n" + machine.succeed("journalctl -u machine-secrets.service --no-pager")
           machine.succeed("grep -qx 'TOKEN=mock_secret_api_token_value' /run/secrets/app.env")
           machine.wait_until_succeeds(
               f"test \"$(systemctl is-active dummy-consumer.service)\" = active && test \"$(systemctl show -p InvocationID --value dummy-consumer.service)\" != {inv1}"
@@ -324,6 +322,12 @@ in
               networking.hostName = "drill";
               system.stateVersion = "27.05";
               system.switch.inhibitors.postgresqlMajor = lib.mkDefault "19";
+              nix.settings = {
+                min-free = lib.mkForce 0;
+                max-free = lib.mkForce 0;
+              };
+              services.harmonia.gc.enable = lib.mkForce false;
+              services.angrr.enable = lib.mkForce false;
             };
           };
           mkGen =
