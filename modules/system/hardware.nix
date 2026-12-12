@@ -114,15 +114,12 @@ in
             efi.canTouchEfiVariables = mkDefault true;
             systemd-boot = {
               enable = mkDefault (cfg.bootloader == "systemd-boot");
-              configurationLimit = mkDefault 10;
               # Upstream defaults true, allowing physical init=/bin/sh root bypass
               editor = mkDefault false;
-              bootCounting.enable = mkDefault true;
             };
             limine = mkIf (cfg.bootloader == "limine") {
               enable = mkDefault true;
               enableNg = mkDefault true;
-              maxGenerations = mkDefault 10;
               # Zero-input Secure Boot auto-enables enrollConfig, validateChecksums, and panicOnChecksumMismatch
               secureBoot = mkIf cfg.secureBoot {
                 enable = true;
@@ -146,8 +143,7 @@ in
           boot.lanzaboote = mkIf (cfg.bootloader == "lanzaboote") {
             enable = true;
             pkiBundle = mkDefault "/var/lib/sbctl";
-            configurationLimit = mkIf cfg.measuredBoot 4;
-            bootCounting.initialTries = mkDefault 3;
+            configurationLimit = mkDefault 1;
             autoGenerateKeys.enable = mkDefault true;
             measuredBoot = mkIf cfg.measuredBoot {
               enable = true;

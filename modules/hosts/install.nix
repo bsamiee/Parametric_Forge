@@ -30,10 +30,8 @@ let
         ++ unit services.traefik.enable [ "traefik.service" ]
         ++ unit services.atuin.enable [ "atuin.service" ]
         ++ unit (services.niks3.enable or false) [ "niks3.service" ]
-        ++ unit services.rustfs.enable [
-          "rustfs.service"
-          "rustfs-provision.service"
-        ]
+        ++ unit services.rustfs.enable [ "rustfs.service" ]
+        ++ unit (os.systemd.services ? rustfs-provision) [ "rustfs-provision.service" ]
         ++ unit (os.systemd.services ? nx-cache) [ "nx-cache.service" ]
         ++ unit os.virtualisation.docker.enable [ "docker.service" ]
         ++ unit pg.enable [ "postgresql.service" ]
@@ -49,12 +47,11 @@ let
           null
         else
           {
+            inherit (pg) superUser;
+            unixUser = os.systemd.services.postgresql-setup.serviceConfig.User;
             major = lib.versions.major pg.package.version;
             port = pg.settings.port or 5432;
-            socket =
-              os.local.postgresql.socketDirectory or (lib.trim (
-                lib.head (lib.splitString "," (pg.settings.unix_socket_directories or "/run/postgresql"))
-              ));
+            socket = lib.defaultTo (throw "Deployment readiness requires a shared PostgreSQL socket") os.local.postgresql.socket;
             io = pg.settings.io_method or "worker";
             dataDirectory = pg.dataDir;
             nocow = os.local.postgresql.nocow or false;
@@ -356,7 +353,7 @@ in
           trap 'rm -rf -- "$scratch"; [[ -z $tmp_facter ]] || rm -f -- "$tmp_facter"' EXIT
           target="root@$address"
           host_attr="$flake_ref#nixosConfigurations.$host"
-          build=(nix build --no-update-lock-file --option always-allow-substitutes true)
+          build=(${lib.getExe pkgs.rom} --platform nix build -- --no-update-lock-file --option always-allow-substitutes true)
           if [[ -z $facter_path ]]; then
             [[ -n $expected_public_key ]] || die "$host has no configured Ed25519 public key"
             # Keep both closures rooted through the install and check.

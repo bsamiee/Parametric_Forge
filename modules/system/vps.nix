@@ -13,14 +13,16 @@
       let
         pg = config.services.postgresql;
         pgDir = lib.escapeShellArg pg.dataDir;
-        socket = config.local.postgresql.socketDirectory;
+        inherit (config.local.postgresql) socket;
         psql = [
           "runuser"
           "-u"
-          pg.superUser
+          config.systemd.services.postgresql-setup.serviceConfig.User
           "--"
           "psql"
           "-XAtw"
+          "-U"
+          pg.superUser
           "-p"
           (toString pg.settings.port)
         ]
@@ -111,8 +113,6 @@
             machine.succeed("systemctl is-active nix-daemon.socket")
             machine.succeed("nix --version")
             ${lib.optionalString pg.enable ''
-              import shlex
-
               def sql(database, statement):
                   return shlex.join(${builtins.toJSON psql} + ["-d", database, "-v", "ON_ERROR_STOP=1", "-c", statement])
 

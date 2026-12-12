@@ -28,6 +28,10 @@ let
   # --- [EFI_INSTALLER] ------------------------------------------------------------------
 
   installShare = "nixos-install";
+  efiConsole = [
+    "console=tty0"
+    "console=hvc0"
+  ];
 
   mkEfiInstaller =
     guest:
@@ -135,6 +139,7 @@ let
                 isoImage.edition = lib.mkForce guest.name;
                 system.installer.channel.enable = false;
                 boot.kernelModules = [ "virtiofs" ];
+                boot.kernelParams = efiConsole;
                 environment.systemPackages = [ install ];
                 systemd.services."install-${guest.name}" = {
                   description = "Install ${guest.name} on a newly created VM disk";
@@ -216,7 +221,8 @@ let
           *) mode=manual ;;
         esac
         if [[ $mode != recover ]]; then
-          tart create "$name" --linux --disk-format asif --disk-size ${toString resources.diskGB}
+          # Disko needs an empty disk. Tart initializes ASIF with an APFS partition.
+          tart create "$name" --linux --disk-size ${toString resources.diskGB}
           tart set "$name" --cpu ${toString resources.cpus} --memory ${toString resources.memoryMiB}
         fi
         if [[ $mode == unattended ]]; then
@@ -252,7 +258,7 @@ let
       meta.description = "Run the installed ${name} VM without a window";
       text = ''
         ${tartEnvironment}
-        exec tart run ${lib.escapeShellArg name} --no-graphics "$@"
+        exec tart run ${lib.escapeShellArg name} --no-graphics --vsock-socket ${toString sshVsockPort} "$@"
       '';
     };
 
@@ -458,23 +464,14 @@ in
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
   flake.modules.homeManager.darwin =
+    { config, lib, ... }:
     {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    {
-      # Resolve the guest address at each new connection while retaining its SSH host key.
+      # The VM directory identifies the guest even when DHCP still returns a previous lease.
       programs.ssh.settings = lib.mapAttrs (name: guest: {
         User = guest.sshUser;
         CanonicalizeHostname = "no";
         ConnectTimeout = 20;
-        ProxyCommand = lib.concatStringsSep " " [
-          "${tartEnvironment};"
-          "ip=$(${lib.getExe pkgs.local.tart} ip ${lib.escapeShellArg name} --wait 10)"
-          ''&& exec /usr/bin/nc "$ip" %p''
-        ];
+        ProxyCommand = ''/usr/bin/nc -U "''${TART_HOME:-${config.home.sessionVariables.TART_HOME}}/vms/${name}/vsock-${toString sshVsockPort}.sock"'';
       }) (lib.filterAttrs (_: guest: guest.launchHost == config.local.host.name) tartGuests);
 
       local.redeploy.cleaners.vzvm = lib.mkIf (vzHosts != { }) {
@@ -484,13 +481,14 @@ in
           runs=${lib.escapeShellArg "${config.xdg.cacheHome}/vzvm/runs"}
           if [[ -d $stores ]]; then
             /usr/bin/lockf -k "$stores/.lock" \
-              fd --no-ignore --type f --glob 'store-*.img' --changed-before 14d . "$stores" -X rm -f
+              fd --no-ignore --type f --max-depth 1 --glob --changed-before 14d 'store-*.img' "$stores" -X rm -f --
           fi
           if [[ -d $runs ]]; then
-            while IFS= read -r -d "" run; do
-              # The runner holds the directory lock until shutdown. Skip busy guests.
-              /usr/bin/lockf -kns -t 0 "$run" rm -rf -- "$run" || (( $? == 75 ))
-            done < <(fd --no-ignore --type d --max-depth 1 --changed-before 1d --print0 . "$runs")
+            # The runner holds the directory lock until shutdown. Skip busy guests.
+            fd --no-ignore --type d --max-depth 1 --changed-before 1d --print0 . "$runs" |
+              while IFS= read -r -d "" run; do
+                /usr/bin/lockf -kns -t 0 "$run" rm -rf -- "$run" || (( $? == 75 )) || [[ ! -d $run ]]
+              done
           fi
         '';
       };
@@ -601,17 +599,10 @@ in
 
         config.boot = {
           growPartition = lib.mkDefault true;
-          kernelParams = [
-            "console=tty0"
-            "console=hvc0"
-          ];
+          kernelParams = efiConsole;
           loader = {
             efi.canTouchEfiVariables = lib.mkDefault true;
-            systemd-boot = {
-              enable = true;
-              configurationLimit = lib.mkDefault 10;
-              bootCounting.enable = lib.mkDefault true;
-            };
+            systemd-boot.enable = true;
           };
           initrd.availableKernelModules = [
             "ahci"

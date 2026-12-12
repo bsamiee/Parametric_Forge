@@ -224,6 +224,16 @@ in
             command = ''
               export TART_HOME=${lib.escapeShellArg tartHome}
               ${lib.getExe tart} prune --gc --entries=caches --space-budget=40
+              # Match Tart's F_SETLK on config.json before removing listeners left by stopped guests.
+              ${lib.getExe pkgs.zsh} -ef <<'ZSH'
+              zmodload zsh/system
+              for vm in "$TART_HOME"/vms/*(N/); do
+                [[ -f $vm/config.json && ! -L $vm/config.json ]] || continue
+                zsystem flock -f lock -t 0.01 "$vm/config.json" || { (( $? == 2 )) && continue; exit 1; }
+                rm -f -- "$vm"/(control|vsock-<->).sock(N=)
+                zsystem flock -u "$lock"
+              done
+              ZSH
             '';
           };
         }

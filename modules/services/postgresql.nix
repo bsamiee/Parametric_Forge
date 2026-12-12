@@ -50,12 +50,16 @@
               )
             )
           );
-      # libpq and pgx treat commas in a host value as separators.
-      usableSocket = path: !lib.hasInfix "," path;
+      # libpq splits hosts at commas and PrivateTmp isolates temporary directories between services.
+      sharedSocket =
+        path:
+        lib.hasPrefix "/" path
+        && !(lib.hasPrefix "/tmp/" "${path}/" || lib.hasPrefix "/var/tmp/" "${path}/");
+      clientSockets = lib.filter (path: !lib.hasInfix "," path) socketDirectories;
+      setupHost = lib.defaultTo (lib.findFirst (lib.hasPrefix "@") null
+        clientSockets
+      ) cfg.socketDirectory;
       escapeSpecifiers = lib.replaceString "%" "%%";
-      setupHost = lib.defaultTo (lib.findFirst (
-        path: lib.hasPrefix "@" path && usableSocket path
-      ) null socketDirectories) cfg.socketDirectory;
     in
     {
       imports = [ portOptions ];
@@ -105,9 +109,17 @@
         };
         socketDirectory = mkOption {
           type = types.nullOr types.str;
-          default = lib.findFirst (path: lib.hasPrefix "/" path && usableSocket path) null socketDirectories;
+          default = lib.findFirst sharedSocket null clientSockets;
           readOnly = true;
           description = "First filesystem socket directory usable by local PostgreSQL clients.";
+        };
+        socket = mkOption {
+          type = types.nullOr types.str;
+          default = lib.mapNullable (lib.replaceString "%%" "%") (
+            config.systemd.services.postgresql-setup.environment.PGHOST or null
+          );
+          readOnly = true;
+          description = "Shared filesystem or abstract socket host for libpq setup and readiness.";
         };
         peerIsolation = lib.mkEnableOption "peer access restricted to the database named for the Unix user";
         nocow = lib.mkEnableOption "NOCOW inheritance on the PostgreSQL data directory";
