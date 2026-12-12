@@ -188,6 +188,10 @@ let
       };
     };
     cargo-dylint = {
+      versionCheckArg = [
+        "dylint"
+        "--version"
+      ];
       license = [
         "asl20"
         "mit"

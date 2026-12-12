@@ -108,6 +108,12 @@ let
     package: row: lib.nameValuePair (builtins.head row.commands) (mkDotnetTool package row)
   ) manifest.tools.dotnet;
 
+  # Darwin sandbox omits /usr/share/icu; run .NET version checks in invariant mode during check only
+  darwinDotnetCheck = lib.optionalAttrs isDarwin {
+    versionCheckKeepEnvironment = "HOME DOTNET_SYSTEM_GLOBALIZATION_INVARIANT";
+    preInstallCheck = "export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1";
+  };
+
   # --- [BUILDERS] -----------------------------------------------------------------------
 
   fetch =
@@ -264,11 +270,7 @@ let
           "liblttng-ust.so.1"
         ];
       }
-      // lib.optionalAttrs isDarwin {
-        # Darwin sandbox omits /usr/share/icu; run pwsh --version in invariant mode during check only
-        versionCheckKeepEnvironment = "HOME DOTNET_SYSTEM_GLOBALIZATION_INVARIANT";
-        preInstallCheck = "export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1";
-      };
+      // darwinDotnetCheck;
     sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${final.stdenv.hostPlatform.extensions.sharedLibrary}'';
     utiluti = {
       nativeBuildInputs = [
@@ -292,6 +294,15 @@ let
           --add-flags '-Dapp.home="$home" -jar '"$out/share/verapdf/verapdf.jar"
       '';
     };
+    yak = {
+      nativeBuildInputs = [ bp.makeBinaryWrapper ];
+      install = ''
+        install -Dm755 "$src" "$out/libexec/yak/yak"
+        makeBinaryWrapper "$out/libexec/yak/yak" "$out/bin/yak" \
+          --set DOTNET_ROOT "${dotnetSdk}/share/dotnet"
+      '';
+    }
+    // darwinDotnetCheck;
     blender-daily-linux = bundle "blender-daily-linux" manifest.packages.blender-daily-linux // {
       passthru.buildHash = lib.last (lib.splitString "." manifest.packages.blender-daily-linux.version);
     };
@@ -326,6 +337,7 @@ let
             cli row
         );
       checkArg = row.versionCheckArg or null;
+      multiCheckArg = builtins.isList checkArg;
       enableCheck = (row.versionCheck or true) && row.mainProgram != null;
     in
     final.stdenvNoCC.mkDerivation (
@@ -373,7 +385,17 @@ let
         }
         // lib.optionalAttrs (row.mainProgram != null) { inherit (row) mainProgram; };
       }
-      // lib.optionalAttrs (enableCheck && checkArg != null) { versionCheckProgramArg = checkArg; }
+      // lib.optionalAttrs (enableCheck && checkArg != null) (
+        if multiCheckArg then
+          {
+            versionCheckProgram = bp.writeShellScript "${name}-version-check" ''
+              exec "$1" ${lib.escapeShellArgs checkArg}
+            '';
+            versionCheckProgramArg = "${placeholder "out"}/bin/${row.mainProgram}";
+          }
+        else
+          { versionCheckProgramArg = checkArg; }
+      )
     );
 in
 {
