@@ -93,12 +93,24 @@ case $1 in
             include "cache";
             checked_plan | (select(env.CACHE_SYSTEM == null) | .bootstrap) // (.matrix[] | select(.system == env.CACHE_SYSTEM).targets)
         ' "$plan" >"$work/targets"
-        time jq -er '.[]' "$work/targets" | nix build --stdin --keep-going --print-build-logs --no-update-lock-file \
-            --out-link "$work/result" --json >"$work/outputs"
-        jq -L .github -er '
-            include "cache";
-            keys as $expected | input | checked_outputs($expected)[]
-        ' "$work/targets" "$work/outputs" >"$work/built"
+        jq -er '.[]' "$work/targets" >"$work/installables"
+        status=0
+        time nix build --stdin --keep-going --print-build-logs --no-update-lock-file \
+            --out-link "$work/result" --json <"$work/installables" >"$work/outputs" || status=$?
+        case $status in
+            0)
+                jq -L .github -er 'include "cache"; keys as $expected | input | checked_outputs($expected)[]' \
+                    "$work/targets" "$work/outputs" >"$work/built"
+                ;;
+            *)
+                ((status < 128)) || exit "$status"
+                # A failed batch omits the build JSON. Keep only planned roots present in this store.
+                jq -r 'keys[]' "$work/targets" | nix path-info --offline --stdin --json --json-format 2 |
+                    jq -r '.storeDir as $dir | .info | to_entries[] | select(.value) | "\($dir)/\(.key)"' >"$work/built"
+                [[ -s $work/built ]] || exit "$status"
+                nix build --offline --stdin --out-link "$work/result" <"$work/built"
+                ;;
+        esac
         time "${NIKS3_BIN:?}" push --stdin --auth-token-script "${AUTH_TOKEN_SCRIPT:?}" <"$work/built"
         jq -L .github -Rse 'include "cache"; closure_request(lines)' "$work/built" >"$work/request"
         query_closures "$work/request"
@@ -107,7 +119,8 @@ case $1 in
             .keys - closure_hits(input) | select(. == []) // error("Missing remote closures: " + join(", "))
         ' "$work/request" "$work/hits" >/dev/null
         verify_roots "$work/built"
-        printf 'Realized, submitted and verified %d cache roots.\n' "${ wc -l <"$work/built";}" | tee -a "$GITHUB_STEP_SUMMARY"
+        jq -L .github -r --rawfile built "$work/built" 'include "cache"; "Verified \([$built | lines] | length) of \(length) planned cache roots."' "$work/targets" | tee -a "$GITHUB_STEP_SUMMARY"
+        exit "$status"
         ;;
     pin)
         require_main
