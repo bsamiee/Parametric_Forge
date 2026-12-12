@@ -52,6 +52,7 @@
           );
       # libpq and pgx treat commas in a host value as separators.
       usableSocket = path: !lib.hasInfix "," path;
+      escapeSpecifiers = lib.replaceString "%" "%%";
       setupHost = lib.defaultTo (lib.findFirst (
         path: lib.hasPrefix "@" path && usableSocket path
       ) null socketDirectories) cfg.socketDirectory;
@@ -173,12 +174,14 @@
               OOMScoreAdjust = -900;
               ManagedOOMPreference = mkDefault "avoid";
               LimitMEMLOCK = mkIf ((pg.settings.io_method or null) == "io_uring") "infinity";
-              ReadWritePaths = map (path: lib.replaceStrings [ "%" ] [ "%%" ] (builtins.toJSON path)) (
+              ReadWritePaths = map (path: escapeSpecifiers (builtins.toJSON path)) (
                 lib.filter (path: lib.hasPrefix "/" path && path != defaultSocket) socketDirectories
               );
             };
           };
-          postgresql-setup.environment.PGHOST = mkIf (setupHost != null) (mkDefault setupHost);
+          postgresql-setup.environment.PGHOST = mkIf (setupHost != null) (
+            mkDefault (escapeSpecifiers setupHost)
+          );
         };
 
         # --- [STORAGE]

@@ -233,15 +233,16 @@ in
 
         # --- [OWNER_ACCOUNT]
 
-        # Creates the owner on the first start and resets its password on each later one
+        # An existing account keeps its sessions, and only the first boot needs registration.
         ownerAccount =
           let
-            server = lib.getExe' config.services.atuin.package "atuin-server";
+            userCommand = "${lib.getExe' atuin.package "atuin-server"} admin user";
+            username = lib.escapeShellArg owner;
           in
           pkgs.writeShellScript "atuin-owner-account" ''
             password="$CREDENTIALS_DIRECTORY/password"
-            ${server} admin user create --email ${lib.escapeShellArg "${owner}@users.noreply.github.com"} ${lib.escapeShellArg owner} <"$password" \
-              || ${server} admin user set-password ${lib.escapeShellArg owner} <"$password"
+            ${userCommand} set-password ${username} <"$password" \
+              || exec ${userCommand} create --email ${lib.escapeShellArg "${owner}@users.noreply.github.com"} ${username} <"$password"
           '';
       in
       {
@@ -298,6 +299,10 @@ in
 
         config.systemd.services.${name} = {
           environment = {
+            # systemd expands specifiers in Environment=, including URL-encoded socket paths.
+            ATUIN_DB_URI = lib.mkIf (atuin.database.uri != null) (
+              lib.mkForce (lib.replaceString "%" "%%" atuin.database.uri)
+            );
             RUST_LOG = "warn,atuin_server=info";
             ATUIN_TRUSTED_PROXIES = "127.0.0.1/32,::1/128";
             ATUIN_METRICS__ENABLE = "true";
