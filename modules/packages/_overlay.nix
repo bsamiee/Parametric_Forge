@@ -118,10 +118,27 @@ let
 
   # --- [DOTNET] -------------------------------------------------------------------------
 
-  dotnetSdk = final.dotnetCorePackages.combinePackages [
+  sdkDir = sdk: "/share/dotnet/sdk/${sdk.version}";
+  combinedSdk = final.dotnetCorePackages.combinePackages [
     final.dotnetCorePackages.sdk_11_0-bin
     final.dotnetCorePackages.sdk_10_0-bin
   ];
+  # The CLI and MSBuild locate the muxer relative to the real entry assembly.
+  dotnetSdk = combinedSdk.override {
+    buildEnv =
+      args:
+      final.buildEnv (
+        args
+        // {
+          pathsToLink = args.pathsToLink ++ map sdkDir args.paths;
+          postBuild =
+            args.postBuild
+            + lib.concatMapStrings (sdk: ''
+              cp --remove-destination ${sdk}${sdkDir sdk}/{dotnet,MSBuild}.dll "$out${sdkDir sdk}/"
+            '') args.paths;
+        }
+      );
+  };
   # Safe because all local consumers set useDotnetFromEnv = false (static flags only in dotnet-hook.sh:262-282)
   mkDotnetModule = final.buildDotnetModule.override {
     makeWrapper = bp.makeBinaryWrapper;
@@ -198,6 +215,8 @@ let
       sourceRoot = ".";
     };
 
+  zlibCli = row: cli row // { buildInputs = lib.optional isLinux final.zlib; };
+
   bundle =
     name: row:
     let
@@ -248,9 +267,7 @@ let
         installShellCompletion --cmd btm --bash completion/btm.bash --fish completion/btm.fish --zsh completion/_btm
       '';
     };
-    cargo-dylint = cli manifest.packages.cargo-dylint // {
-      buildInputs = lib.optional isLinux final.zlib;
-    };
+    cargo-dylint = zlibCli manifest.packages.cargo-dylint;
     chrome-devtools-mcp = {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
       install = ''
@@ -284,6 +301,7 @@ let
       cp -a "$src/." "$out"
       chmod -R u+w "$out"
     '';
+    pkl = zlibCli manifest.packages.pkl;
     powershell =
       let
         libs = [

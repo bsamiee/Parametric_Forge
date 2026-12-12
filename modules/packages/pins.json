@@ -817,6 +817,24 @@
         "hashMode": "flat",
         "version": "0.1.4"
     },
+    "pkl": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-b5Pd9lJKV3G9S2694RAQxt/ujjqJBv/rqo9S+KC6Frc=",
+                "url": "https://github.com/apple/pkl/releases/download/0.33.1/pkl-macos-aarch64"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-SnUgltqxPXQy4fCk8SGYM9+V4eNs4LjUJLDtss1UNvk=",
+                "url": "https://github.com/apple/pkl/releases/download/0.33.1/pkl-linux-aarch64"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-rLypu08xE50J4pXQPJ+yX3ft9adK9OdytWsy3G3BfEQ=",
+                "url": "https://github.com/apple/pkl/releases/download/0.33.1/pkl-linux-amd64"
+            }
+        },
+        "hashMode": "flat",
+        "version": "0.33.1"
+    },
     "pkl-vscode": {
         "hash": "sha256-jIoGG+zxiH7EHMT1ohQQapg7czdY4vOTg0BVo5g0XgI=",
         "hashMode": "flat",

@@ -80,7 +80,7 @@
           pkgs.cmake
           pkgs.local.deploy-rs
           pkgs.ninja
-          pkgs.pkl
+          (pkgFor "pkl")
           pkgs.zig
 
           # --- [PROFILING_AND_DEBUGGING]

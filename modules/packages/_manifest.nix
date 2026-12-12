@@ -619,6 +619,21 @@ let
           platforms.aarch64-darwin = "darwin_universal";
         };
       };
+      pkl = {
+        raw = true;
+        license = "asl20";
+        description = "Native evaluator and formatter for the Pkl configuration language";
+        source = {
+          repo = "apple/pkl";
+          tagPrefix = "";
+          asset = "pkl-{plat}";
+          platforms = {
+            aarch64-darwin = "macos-aarch64";
+            aarch64-linux = "linux-aarch64";
+            x86_64-linux = targets.goDash.x86_64-linux;
+          };
+        };
+      };
       inherit pnpm;
       pnpm_12 = pnpm // {
         mainProgram = "pnpm";

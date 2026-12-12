@@ -89,6 +89,7 @@ in
       config,
       lib,
       osConfig,
+      pkgFor,
       pkgs,
       ...
     }:
@@ -178,11 +179,15 @@ in
       json = pkgs.formats.json { };
       tools = {
         dotnet = osConfig.local.dotnet.root;
-        java = lib.getExe' pkgs.temurin-jre-bin-27 "java";
+        # Gson writes the language server's final option fields during initialization.
+        java = pkgs.runCommandLocal "pkl-lsp-java" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
+          makeBinaryWrapper ${lib.getExe' pkgs.temurin-jre-bin-27 "java"} "$out" \
+            --add-flag --enable-final-field-mutation=ALL-UNNAMED
+        '';
         nixd = lib.getExe pkgs.nixd;
         nixfmt = lib.getExe pkgs.nixfmt;
         nixpkgs = inputs.nixpkgs.outPath;
-        pkl = lib.getExe pkgs.pkl;
+        pkl = lib.getExe (pkgFor "pkl");
       };
       toolPaths = lib.mapAttrs (name: _: "${config.xdg.dataHome}/vscode/tools/${name}") tools;
       machineSettings = {

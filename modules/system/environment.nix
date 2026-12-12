@@ -384,7 +384,6 @@ in
           # --- [DEFINITIONS]
 
           config.local.directories."755" = [
-            "${cacheBase}/dylint/drivers"
             "${xdg.stateHome}/bash"
             "${xdg.stateHome}/less"
             "${xdg.stateHome}/psql"
@@ -458,7 +457,7 @@ in
             # --- [TOOLCHAINS]
 
             CARGO_INSTALL_ROOT = dirOf xdg.binHome;
-            DYLINT_DRIVER_PATH = "${cacheBase}/dylint/drivers";
+            DYLINT_HOME = "${cacheBase}/dylint";
             MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
             DRJIT_CACHE_DIR = "${xdg.cacheHome}/drjit";
             GEM_SPEC_CACHE = "${xdg.cacheHome}/gem/specs";
