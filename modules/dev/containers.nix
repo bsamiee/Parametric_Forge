@@ -134,7 +134,7 @@ in
           };
           defaultMinFreeSpace = mkOption {
             type = types.str;
-            default = "10%";
+            default = "10GB";
           };
         };
       };
@@ -143,6 +143,16 @@ in
 
       config = mkIf cfg.enable {
         assertions = [
+          {
+            assertion =
+              cfg.gc.enable
+              -> !lib.any (lib.hasSuffix "%") [
+                cfg.gc.defaultReservedSpace
+                cfg.gc.defaultMaxUsedSpace
+                cfg.gc.defaultMinFreeSpace
+              ];
+            message = "local.docker.gc: Docker daemon.json parses space limits via units.RAMInBytes and rejects '%' suffixes";
+          }
           {
             assertion = !(cfg.rootless && config.virtualisation.docker.enable);
             message = "local.docker: rootless = true is mutually exclusive with rootful virtualisation.docker.enable";
@@ -362,7 +372,7 @@ in
                 enabled = true;
                 defaultReservedSpace = "2GB";
                 defaultMaxUsedSpace = "8GB";
-                defaultMinFreeSpace = "10%";
+                defaultMinFreeSpace = "4GB";
               };
             };
             provision = [
