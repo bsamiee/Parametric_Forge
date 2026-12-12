@@ -267,7 +267,7 @@ in
           if [[ -n $facter_path ]]; then
             [[ $facter_path != */* ]] || mkdir -p -- "''${facter_path%/*}"
             if ssh "''${ssh_opts[@]}" "root@$address" 'test -d /nix/store' 2>/dev/null; then
-              facter_bin=''${ nix build --no-link --print-out-paths "$flake_ref#nixosConfigurations.$host.pkgs.nixos-facter"; }
+              facter_bin=''${ nix build --option always-allow-substitutes true --no-link --print-out-paths "$flake_ref#nixosConfigurations.$host.pkgs.nixos-facter"; }
               NIX_SSHOPTS="''${ssh_opts[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$address" "$facter_bin"
               tmp_facter=''${ mktemp "''${facter_path}.XXXXXX"; }
               trap 'rm -f -- "$tmp_facter"' EXIT
@@ -295,7 +295,7 @@ in
           fi
 
           # Single nix build pre-realizes diskoScript + toplevel before kexec; jq matches store suffix regardless of hash order
-          build_json=''${ nix build --no-link --json \
+          build_json=''${ nix build --option always-allow-substitutes true --no-link --json \
             "$flake_ref#nixosConfigurations.$host.config.system.build.diskoScript" \
             "$flake_ref#nixosConfigurations.$host.config.system.build.toplevel"; }
           paths_tsv=''${ jq -er '
