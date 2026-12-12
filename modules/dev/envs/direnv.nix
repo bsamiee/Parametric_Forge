@@ -101,7 +101,7 @@
               _FLAKENV_TOUCH_CHK[$_df_l]=$EPOCHSECONDS
               local -A _tst=()
               if ! ${statCmd} _tst -- "$_df_l/.touched" 2>/dev/null || (( EPOCHSECONDS - _tst[mtime] > 86400 )); then
-                ( exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; "$_FLAKENV_ANGRR" touch --silent "$_df_l" && : >"$_df_l/.touched" ) </dev/null >/dev/null 2>&1 &
+                ( ( exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; "$_FLAKENV_ANGRR" touch --silent "$_df_l" && : >"$_df_l/.touched" ) </dev/null >/dev/null 2>&1 & )
               fi
             fi
             # Verify $PATH still retains active env bin prefix (catches Codex snapshot / path scrubs)
@@ -256,7 +256,7 @@
           statCmd = "stat -A";
           findTargetStmt = ''
             local pwd_p="" d=""
-            pwd_p=''${ pwd -P; }
+            pwd_p=$(pwd -P)
             d="$pwd_p"
             while [[ -n "$d" && "$d" != "''${HOME-}" && "$d" != / ]]; do
               if [[ -f "$d/flake.nix" && -f "$d/flake.lock" ]] || [[ -f "$d/.envrc" ]]; then target="$d"; break; fi
