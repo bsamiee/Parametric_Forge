@@ -5,12 +5,13 @@ let
   # --- [STAMPS] -------------------------------------------------------------------------
 
   stampStatInit = ''
-    enable -f stat stat
     # shellcheck disable=SC2329
     _stamp_stat() {
       local _out=$1 _p
       local -A _st=()
       shift
+      # nix-darwin calls GNU stat between these probes.
+      enable stat 2>/dev/null || enable -f stat stat
       for _p; do
         if stat -A _st -- "$_p" 2>/dev/null; then
           _out+="|''${_st[device]}:''${_st[inode]}:''${_st[mtime]}:''${_st[ctime]}:''${_st[size]}"
@@ -18,6 +19,7 @@ let
           _out+="|-"
         fi
       done
+      enable -n stat
       REPLY=$_out
     }
   '';
