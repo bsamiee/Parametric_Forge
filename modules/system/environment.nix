@@ -154,12 +154,8 @@ in
 
         # --- [PATH_ENTRIES]
 
-        pathEntries = [
-          "${host.homeDir}/.cargo/bin" # Retained until Wave F mise retirement
-        ]
-        # Nix profile strictly precedes XDG binHome so Nix/wrapped tools win over ~/.local/bin
-        ++ lib.optional (host.profileDir != null) "${host.profileDir}/bin"
-        ++ [
+        # Keep managed packages ahead of user-installed commands.
+        pathEntries = lib.optional (host.profileDir != null) "${host.profileDir}/bin" ++ [
           host.xdg.binHome
           "/run/current-system/sw/bin"
           "${config.homebrew.prefix}/bin"
@@ -263,17 +259,18 @@ in
           resolved =
             literalEnv osConfig config.home.sessionVariables config.home.homeDirectory
               config.home.username;
-          pathEntries = lib.optionals isDarwin (lib.splitString ":" osConfig.environment.systemPath);
           prependPath = lib.unique config.local.shell.prependPath;
-          scrubPatterns = config.local.shell.scrubPathPatterns;
+          pathEntries = lib.optionals isDarwin (
+            lib.subtractLists prependPath (lib.unique (lib.splitString ":" osConfig.environment.systemPath))
+          );
           sessionNames = builtins.attrNames resolved;
+          systemPath = lib.concatStringsSep ":" pathEntries;
           envStamp =
             {
               inherit
                 resolved
                 pathEntries
                 prependPath
-                scrubPatterns
                 ;
             }
             |> builtins.toJSON
@@ -291,17 +288,23 @@ in
                 lib.concatMapAttrsStringSep " " (k: v: "${k}=${lib.escapeShellArg v}") resolved
               } SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString sessionNames)}
             fi
-            ${lib.optionalString (scrubPatterns != [ ]) ''
-              () {
-                local -a _scrub=(${lib.escapeShellArgs scrubPatterns})
-                path=(''${path:|_scrub})
-              }
+            ${lib.optionalString (pathEntries != [ ]) ''
+              if [[ ''${IN_NIX_SHELL-} != pure ]] &&
+                [[ ''${SESSION_PATH_MANAGED-} != ${lib.escapeShellArg systemPath} || ":$PATH:" != *:${lib.escapeShellArg systemPath}:* ]]; then
+                () {
+                  local -a _desired=(${lib.escapeShellArgs pathEntries})
+                  local -a _managed=(''${(s.:.)SESSION_PATH_MANAGED} $_desired)
+                  local _i=''${path[(i)(''${(j:|:)~''${(@b)_managed}})]}
+                  path=("''${(@)path[1,_i-1]}" "''${_desired[@]}" "''${(@)''${(@)path[_i,-1]}:|_managed}")
+                }
+                export SESSION_PATH_MANAGED=${lib.escapeShellArg systemPath}
+              fi
             ''}
             ${lib.optionalString (prependPath != [ ]) ''
-              path=(${lib.escapeShellArgs prependPath} $path)
+              path=(${lib.escapeShellArgs prependPath} "''${path[@]}")
             ''}
           '';
-          # POSIX sh artifact: shellcheck -s sh rc=0 (case a|b, IFS & set -f save/restore)
+          # POSIX sh artifact sourced by the system Bash setup and the agent hook.
           sessionEnvShText = ''
             # shellcheck shell=sh
             if [ "''${SESSION_ENV_STAMP:-}" != ${lib.escapeShellArg envStamp} ]; then
@@ -316,23 +319,40 @@ in
                 lib.concatMapAttrsStringSep " " (k: v: "${k}=${lib.escapeShellArg v}") resolved
               } SESSION_ENV_STAMP=${lib.escapeShellArg envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString sessionNames)}
             fi
-            ${lib.optionalString (prependPath != [ ] || scrubPatterns != [ ]) ''
-              _had_ifs=''${IFS+x}
-              _old_ifs=''${IFS-}
-              _had_noglob=$-
-              set -f
-              IFS=:
-              _new_path=${lib.escapeShellArg (lib.concatStringsSep ":" prependPath)}
-              for _p in $PATH; do
-                case $_p in
-                  ${lib.concatMapStringsSep "|" lib.escapeShellArg (prependPath ++ scrubPatterns)}) ;;
-                  *) _new_path="''${_new_path:+''${_new_path}:}$_p" ;;
-                esac
+            ${lib.optionalString (prependPath != [ ] || pathEntries != [ ]) ''
+              _session_path=${lib.escapeShellArg (lib.concatMapStrings (p: "${p}:") prependPath)}
+              _session_rest=''${PATH+"$PATH:"}
+              ${lib.optionalString (pathEntries != [ ]) ''
+                _session_wanted=""
+                _session_managed=""
+                if [ "''${IN_NIX_SHELL-}" != pure ]; then
+                  _session_wanted=${lib.escapeShellArg "${systemPath}:"}
+                  _session_managed=":''${SESSION_PATH_MANAGED:+$SESSION_PATH_MANAGED:}$_session_wanted"
+                  export SESSION_PATH_MANAGED=${lib.escapeShellArg systemPath}
+                fi
+              ''}
+              while [ -n "$_session_rest" ]; do
+                _session_entry=''${_session_rest%%:*}
+                _session_rest=''${_session_rest#*:}
+                ${lib.optionalString (prependPath != [ ]) ''
+                  case $_session_entry in
+                    ${lib.concatMapStringsSep "|" lib.escapeShellArg prependPath}) continue ;;
+                  esac
+                ''}
+                ${lib.optionalString (pathEntries != [ ]) ''
+                  case ''${_session_managed-} in
+                    *":$_session_entry:"*)
+                      _session_path=$_session_path$_session_wanted
+                      _session_wanted=
+                      continue
+                      ;;
+                  esac
+                ''}
+                _session_path=$_session_path$_session_entry:
               done
-              case $_had_noglob in *f*) ;; *) set +f ;; esac
-              if [ -n "$_had_ifs" ]; then IFS=$_old_ifs; else unset IFS; fi
-              PATH=$_new_path
-              unset _new_path _old_ifs _had_ifs _had_noglob _p
+              _session_path=$_session_path''${_session_wanted-}
+              export PATH="''${_session_path%:}"
+              unset _session_path _session_rest _session_entry _session_wanted _session_managed
             ''}
           '';
           sessionEnvPkg = pkgs.runCommandLocal "session-env" { } ''
@@ -362,14 +382,10 @@ in
                 type = lib.types.listOf lib.types.str;
                 default = [ ];
               };
-              # Deleted atomically in Wave F (with Zsh/POSIX scrub loops) once mise.nix retires
-              scrubPathPatterns = lib.mkOption {
-                type = lib.types.listOf lib.types.str;
-                default = [ ];
-              };
               sessionEnvZsh = mkInternal lib.types.str sessionEnvZshText;
               sessionEnvSh = mkInternal lib.types.str sessionEnvShText;
               sessionEnvPkg = mkInternal lib.types.package sessionEnvPkg;
+              sessionEnvStamp = mkInternal lib.types.str envStamp;
             };
           };
 
@@ -454,7 +470,6 @@ in
             MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
             DRJIT_CACHE_DIR = "${xdg.cacheHome}/drjit";
             GEM_SPEC_CACHE = "${xdg.cacheHome}/gem/specs";
-            PIXI_HOME = "${xdg.dataHome}/pixi"; # Removed in Wave F
             PULUMI_HOME = "${xdg.dataHome}/pulumi";
             MCP_REMOTE_CONFIG_DIR = "${xdg.stateHome}/mcp-auth";
             PKL_CACHE_DIR = "${xdg.cacheHome}/pkl";
@@ -493,6 +508,7 @@ in
 
           rows = resolvedEnv // {
             PATH = lib.concatStringsSep ":" (lib.unique (prependPath ++ pathEntries));
+            SESSION_PATH_MANAGED = lib.concatStringsSep ":" pathEntries;
             SSH_AUTH_SOCK = secrets.sshAgentSocket;
             NIX_PROFILES = nixProfiles;
           };

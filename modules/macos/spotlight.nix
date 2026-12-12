@@ -64,8 +64,6 @@ in
               ".local/share/rustup"
               ".local/share/nuget"
               ".local/share/npm"
-              ".local/share/mise"
-              ".pixi"
             ]
           )
           ++ [ logDir ]
@@ -83,7 +81,6 @@ in
           ".nuxt"
           ".nx"
           ".parcel-cache"
-          ".pixi"
           ".pytest_cache"
           ".ruff_cache"
           ".svelte-kit"

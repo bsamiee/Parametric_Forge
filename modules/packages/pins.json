@@ -723,24 +723,6 @@
         "url": "https://www.powershellgallery.com/api/v2/package/MicrosoftTeams/8.1.0",
         "version": "8.1.0"
     },
-    "mise": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-fL0FWCgu8hRgFEteDxKksv3PK8hrlY3YH38qIebbaow=",
-                "url": "https://github.com/jdx/mise/releases/download/v2026.12.7/mise-v2026.12.7-macos-arm64.tar.gz"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-3q7yx/zvf/JvVOf0sNQQj4h4o06o+clgscY1RTKnzfg=",
-                "url": "https://github.com/jdx/mise/releases/download/v2026.12.7/mise-v2026.12.7-linux-arm64-musl.tar.gz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-kbZP4E0NI7MsUtgEXkGHLGgPfVcQ4cXzh9pLhMA3+Qc=",
-                "url": "https://github.com/jdx/mise/releases/download/v2026.12.7/mise-v2026.12.7-linux-x64-musl.tar.gz"
-            }
-        },
-        "hashMode": "flat",
-        "version": "2026.12.7"
-    },
     "mq": {
         "assets": {
             "aarch64-darwin": {

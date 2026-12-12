@@ -406,10 +406,8 @@ let
       local =
         scriptFiles "${host}-hm" "sh" entryScript ((activation.apply or lib.id) (mergedLocal activation))
         ++ scriptTexts "${host}-redeploy" (local.redeploy.package.passthru.remoteScripts or { })
-        ++ scriptTexts host (builtins.intersectAttrs { agentEnvBash5Sh = null; } env);
-      posix = scriptTexts host (
-        { inherit (local.shell) sessionEnvSh; } // builtins.intersectAttrs { agentEnvSh = null; } env
-      );
+        ++ scriptTexts host (builtins.intersectAttrs { agentEnvSh = null; } env);
+      posix = scriptTexts host { inherit (local.shell) sessionEnvSh; };
       zsh = scriptFiles host "zsh" (_: lib.id) (builtins.intersectAttrs { zshHook = null; } env);
     };
   darwinScripts =

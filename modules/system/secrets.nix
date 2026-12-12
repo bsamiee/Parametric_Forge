@@ -837,7 +837,7 @@ in
                   key="$st[device]:$st[inode]:$st[mtime]"
                 fi
                 [[ $key != "$_session_cache_key" ]] || return 0
-                if (( $+functions[_flakenv_leave] )) && [[ -n ''${_FLAKENV_ACTIVE_DIR-} ]]; then
+                if (( $+functions[_flakenv_leave] )) && [[ -n ''${_FLAKENV_ACTIVE_DIR-}''${DIRENV_DIFF-} ]]; then
                   _flakenv_leave || return 0
                 fi
                 _session-cache-load "$key" && _session_cache_key=$key

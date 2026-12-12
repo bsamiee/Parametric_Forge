@@ -28,8 +28,6 @@
       {
         home.sessionVariables.BAMBU_MODEL = "h2d";
         local.buildbroker.jobs = 12;
-        # Removed in Wave F alongside consumer mise configs
-        local.mcpMuxer.legacyLabels = [ "dev.mise.mcp-muxer" ];
       }
     ];
   };

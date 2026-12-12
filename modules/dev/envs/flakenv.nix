@@ -14,7 +14,7 @@
     }:
     let
       inherit (config.local) envs;
-      inherit (config.local.shell) prependPath;
+      inherit (config.local.shell) prependPath sessionEnvPkg sessionEnvStamp;
       homeDir = config.home.homeDirectory;
       trustedDirs = lib.optionals (config.local ? host && config.local ? user) (
         [ config.local.host.devRoot ]
@@ -26,15 +26,17 @@
       flakenvBin = lib.getExe pkgs.local.flakenv;
       layoutRoot = "${config.xdg.cacheHome}/flakenv/layouts";
       profileEnvDir = "${config.home.profileDirectory}/etc/profile.d";
-      sessionEnvSh = "${profileEnvDir}/session-env.sh";
+      sessionEnvSh = "${sessionEnvPkg}/etc/profile.d/session-env.sh";
       agentEnvSh = "${profileEnvDir}/agent-env.sh";
-      agentEnvBash5Sh = "${profileEnvDir}/agent-env-bash5.sh";
       sessionCache = config.local.secrets.sessionCache or "${config.xdg.stateHome}/op/session.sh";
       codexConfigFile = "${homeDir}/.codex/config.toml";
       yqBin = lib.getExe pkgs.yq-go;
 
       # --- [HOOKS] ----------------------------------------------------------------------
 
+      staleLayer =
+        "[[ -n \${_FLAKENV_ACTIVE_DIR-}\${DIRENV_DIFF-} && \${SESSION_ENV_STAMP-} != ${sessionEnvStamp} &&"
+        + " -z \${DIRENV_IN_ENVRC-}\${DIRENV_DISABLE-}\${IN_NIX_SHELL-} ]]";
       hook = ''
         _flakenv_run() {
           local _patch _rc=0
@@ -75,78 +77,46 @@
       # --- [BASH_AGENT_ENV] -------------------------------------------------------------
 
       agentEnvShText = ''
-        # shellcheck shell=sh
-        if [ -n "''${BASH_VERSION-}" ] && [ -z "''${DIRENV_IN_ENVRC-}''${_DF_IN_AGENT_ENV-}''${IN_NIX_SHELL-}''${NIX_GCROOT-}" ]; then
-          export _DF_IN_AGENT_ENV=1
-          # shellcheck disable=SC2034
-          _df_session_before=''${SESSION_ENV_STAMP-}
-          # shellcheck disable=SC1091
-          if [ -r ${lib.escapeShellArg sessionEnvSh} ]; then . ${lib.escapeShellArg sessionEnvSh}; fi
-          # shellcheck disable=SC1091
-          if [ -r ${lib.escapeShellArg agentEnvBash5Sh} ]; then . ${lib.escapeShellArg agentEnvBash5Sh}; fi
-          unset _DF_IN_AGENT_ENV _df_session_before
-        fi
-      '';
-
-      agentEnvBash5ShText = ''
         # shellcheck shell=bash
+        [[ -n ''${BASH_VERSION-} && -z ''${DIRENV_IN_ENVRC-}''${_DF_IN_AGENT_ENV-}''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
+        export _DF_IN_AGENT_ENV=1
         ${hook}
-        _flakenv_bash_sync() {
-          _flakenv_sync "$@" || :
-          case ''${BASH_VERSION-} in
-            [5-9].* | [1-9][0-9]*.*)
-              :
-              ${config.local.agentEnv}
-              ;;
-          esac
-        }
-        cd() { builtin cd "$@" || return; _flakenv_bash_sync; }
-        pushd() { builtin pushd "$@" || return; _flakenv_bash_sync; }
-        popd() { builtin popd "$@" || return; _flakenv_bash_sync; }
+        if ${staleLayer}; then _flakenv_leave || :; fi
+        # shellcheck disable=SC1091
+        source ${lib.escapeShellArg sessionEnvSh}
         # shellcheck disable=SC1091
         if [[ -r ${lib.escapeShellArg sessionCache} ]]; then source ${lib.escapeShellArg sessionCache}; fi
-        if [[ -n ''${_FLAKENV_ACTIVE_DIR-} && ''${SESSION_ENV_STAMP-} != "''${_df_session_before-}" ]]; then
-          _flakenv_bash_sync --force
-        else
-          _flakenv_bash_sync
-        fi
+
+        cd() { builtin cd "$@" || return; _flakenv_sync || :; }
+        pushd() { builtin pushd "$@" || return; _flakenv_sync || :; }
+        popd() { builtin popd "$@" || return; _flakenv_sync || :; }
+        _flakenv_sync || :
+        unset _DF_IN_AGENT_ENV
       '';
 
-      agentEnvScripts = pkgs.runCommandLocal "agent-env-profile-d" { } ''
-        mkdir -p "$out/etc/profile.d"
-        cp ${pkgs.writeText "agent-env.sh" agentEnvShText} "$out/etc/profile.d/agent-env.sh"
-        cp ${pkgs.writeText "agent-env-bash5.sh" agentEnvBash5ShText} "$out/etc/profile.d/agent-env-bash5.sh"
-      '';
+      agentEnv = pkgs.writeTextFile {
+        name = "agent-env";
+        destination = "/etc/profile.d/agent-env.sh";
+        text = agentEnvShText;
+      };
     in
     {
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
-      options.local = {
-        envs = {
-          trustedPrefixes = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = trustedDirs;
-          };
-          cacheRetentionDays = lib.mkOption {
-            type = lib.types.ints.positive;
-            default = 14;
-          };
-          scripts = lib.mkOption {
-            type = lib.types.attrsOf lib.types.str;
-            internal = true;
-            readOnly = true;
-            default = {
-              zshHook = zshHookText;
-              agentEnvSh = agentEnvShText;
-              agentEnvBash5Sh = agentEnvBash5ShText;
-            };
-          };
+      options.local.envs = {
+        trustedPrefixes = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = trustedDirs;
         };
-        # Retained solely for Stage 1–2 mise.nix coexistence; deleted in Wave F
-        agentEnv = lib.mkOption {
-          type = lib.types.lines;
-          default = "";
+        scripts = lib.mkOption {
+          type = lib.types.attrsOf lib.types.str;
+          internal = true;
+          readOnly = true;
+          default = {
+            zshHook = zshHookText;
+            agentEnvSh = agentEnvShText;
+          };
         };
       };
 
@@ -179,19 +149,6 @@
               (( ''${#_stale[@]} == 0 )) || rm -rf -- "''${_stale[@]}"
             )
           '';
-        };
-        claude-session-env = {
-          tier = "fast";
-          unlessRunning = "claude";
-          prune."${homeDir}/.claude/session-env" = 7;
-        };
-        codex-rollouts = {
-          tier = "deep";
-          unlessRunning = "codex";
-          prune = {
-            "${homeDir}/.codex/sessions" = envs.cacheRetentionDays;
-            "${homeDir}/.codex/archived_sessions" = envs.cacheRetentionDays;
-          };
         };
       };
 
@@ -228,7 +185,7 @@
       config.home.packages = [
         pkgs.local.flakenv
         pkgs.direnv # Retained strictly as fallback when flakenv encounters a 3rd-party .envrc
-        agentEnvScripts
+        agentEnv
       ];
 
       # --- [SESSION_VARIABLES] ----------------------------------------------------------
@@ -245,13 +202,14 @@
         let
           codexSet = lib.concatStringsSep " | " (
             [
-              "del(.shell_environment_policy.set.BASH_ENV)"
+              # Codex's core subprocess environment omits BASH_ENV.
+              "(.shell_environment_policy.set.BASH_ENV |= (. // ${builtins.toJSON agentEnvSh}))"
             ]
             ++ map (d: ''.projects[${builtins.toJSON d}].trust_level = "trusted"'') trustedDirs
           );
           codexCheck = lib.concatStringsSep " and " (
             [
-              "(.shell_environment_policy.set | has(\"BASH_ENV\") | not)"
+              "(.shell_environment_policy.set | has(\"BASH_ENV\"))"
             ]
             ++ map (d: "(.projects[${builtins.toJSON d}].trust_level == \"trusted\")") trustedDirs
           );
@@ -297,11 +255,19 @@
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
       config.programs.zsh = {
-        envExtra = lib.mkOrder zshOrder.env.direnv ''
-          source ${zshHook}/init.zsh
-          _flakenv_sync || :
-        '';
-        initContent = lib.mkOrder zshOrder.direnv ''
+        envExtra = lib.mkMerge [
+          (lib.mkOrder zshOrder.env.flakenvRebase ''
+            if ${staleLayer}; then
+              source ${zshHook}/init.zsh
+              _flakenv_leave || :
+            fi
+          '')
+          (lib.mkOrder zshOrder.env.flakenv ''
+            (( $+functions[_flakenv_sync] )) || source ${zshHook}/init.zsh
+            _flakenv_sync || :
+          '')
+        ];
+        initContent = lib.mkOrder zshOrder.flakenv ''
           add-zsh-hook precmd _flakenv_chpwd
         '';
       };

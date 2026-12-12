@@ -127,7 +127,6 @@ in
         inherit (config.local) host;
         inherit (config.local.site) network;
         cfg = config.local.mcpMuxer;
-        agentsDir = "${config.home.homeDirectory}/Library/LaunchAgents";
         agentBaseEnv = {
           PATH = osConfig.environment.systemPath;
           NIX_PROFILES = config.local.shell.nixProfiles;
@@ -173,10 +172,6 @@ in
             type = lib.types.nullOr lib.types.str;
             default = null;
           };
-          legacyLabels = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [ ];
-          };
         };
 
         # --- [DEFINITIONS]
@@ -204,22 +199,6 @@ in
             };
           };
         };
-
-        # --- [ACTIVATION]
-
-        config.home.activation.cleanupLegacyLaunchAgents =
-          lib.mkIf (cfg.enable && cfg.legacyLabels != [ ])
-            (
-              lib.hm.dag.entryBefore [ "setupLaunchAgents" ] (
-                lib.concatMapStringsSep "\n" (label: ''
-                  legacy=${lib.escapeShellArg "${agentsDir}/${label}.plist"}
-                  if [[ -f $legacy || -L $legacy ]]; then
-                    run /bin/launchctl bootout --wait "gui/$UID/"${lib.escapeShellArg label} 2>/dev/null || :
-                    run /bin/rm -f -- "$legacy"
-                  fi
-                '') cfg.legacyLabels
-              )
-            );
       };
   };
 }

@@ -7,7 +7,7 @@
       ...
     }:
     let
-      inherit (config.local.shell) pathEntries sessionEnvPkg sessionEnvZsh;
+      inherit (config.local.shell) sessionEnvPkg sessionEnvZsh;
       inherit (config.lib.zsh) dotDirRel;
 
       # --- [INIT_ORDER] -----------------------------------------------------------------
@@ -16,10 +16,10 @@
         env = {
           path = 500;
           atuinPtyProxy = 600;
+          flakenvRebase = 990;
           session = 1000;
           sessionCache = 1010;
-          direnv = 1050;
-          mise = 1100;
+          flakenv = 1050;
         };
         dumbGuard = 100;
         fpathPreinit = 400;
@@ -28,8 +28,7 @@
         atuin = 1005;
         sessionEnvRefresh = 1010;
         sessionCacheRefresh = 1015;
-        direnv = 1025;
-        mise = 1030;
+        flakenv = 1025;
         starship = 1050;
         deferredLoader = 1400;
         transientPrompt = 1500;
@@ -138,17 +137,6 @@
 
             typeset -U PATH path
             [[ -z ''${TERMINFO_DIRS-} ]] || export TERMINFO_DIRS=''${(j.:.)''${(us.:.)TERMINFO_DIRS}}
-            ${lib.optionalString (pathEntries != [ ]) ''
-              [[ ''${IN_NIX_SHELL-} == pure ]] || {
-                () {
-                  local -a _desired=(${lib.escapeShellArgs pathEntries})
-                  local -a _managed=(''${(s.:.)SESSION_PATH_MANAGED} $_desired)
-                  local _i=''${path[(i)(''${(j:|:)~''${(@b)_managed}})]}
-                  path=(''${path[1,_i-1]} $_desired ''${''${path[_i,-1]}:|_managed})
-                }
-                export SESSION_PATH_MANAGED=${lib.escapeShellArg (lib.concatStringsSep ":" pathEntries)}
-              }
-            ''}
           '')
           (lib.mkOrder zshOrder.env.session ''
             ${sessionEnvZsh}
@@ -231,7 +219,7 @@
                 zstat -H _st -- "$_file" 2>/dev/null || return 0
                 _key="$_st[device]:$_st[inode]:$_st[mtime]"
                 [[ $_key != "$_session_env_key" ]] || return 0
-                if (( $+functions[_flakenv_leave] )) && [[ -n ''${_FLAKENV_ACTIVE_DIR-} ]]; then
+                if (( $+functions[_flakenv_leave] )) && [[ -n ''${_FLAKENV_ACTIVE_DIR-}''${DIRENV_DIFF-} ]]; then
                   _flakenv_leave || return 0
                 fi
                 source "$_file" && _session_env_key=$_key

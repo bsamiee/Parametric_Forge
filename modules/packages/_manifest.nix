@@ -539,23 +539,6 @@ let
           platforms = { inherit (targets.rust) aarch64-darwin; };
         };
       };
-      mise = {
-        bin.mise = "mise/bin/mise";
-        man = [ "mise/man/man1/mise.1" ];
-        license = "mit";
-        description = "Polyglot tool version manager and task runner (prebuilt release)";
-        homepage = "https://mise.jdx.dev";
-        source = {
-          repo = "jdx/mise";
-          tagRegex = "^v[0-9]+\\.[0-9]+\\.[0-9]+$";
-          asset = "mise-v{ver}-{plat}.tar.gz";
-          platforms = {
-            aarch64-darwin = "macos-arm64";
-            x86_64-linux = "linux-x64-musl";
-            aarch64-linux = "linux-arm64-musl";
-          };
-        };
-      };
       mq = {
         raw = true;
         completion = "completion {shell}";
