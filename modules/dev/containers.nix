@@ -47,6 +47,7 @@ in
     {
       config,
       lib,
+      pkgs,
       ...
     }:
     let
@@ -158,7 +159,7 @@ in
                 && !config.networking.nftables.flushRuleset
                 && lib.versionAtLeast dockerPkg.version "29.0.0"
               );
-            message = "local.docker: firewallBackend = \"nftables\" requires networking.nftables.enable, flushRuleset = false, and Docker >= 29.0 (CGO libnftables)";
+            message = "local.docker: firewallBackend = \"nftables\" requires networking.nftables.enable, flushRuleset = false, and Docker >= 29.0";
           }
         ];
 
@@ -168,7 +169,8 @@ in
             # Upstream enableOnBoot defaults to true; only disable on workstations for socket activation
             enableOnBoot = mkIf (cfg.role == "workstation") (mkDefault false);
             inherit (cfg) logDriver;
-            # Omitting storageDriver activates Docker 29.9 native containerd overlayfs with CGO libnftables
+            extraPackages = lib.optional (cfg.firewallBackend == "nftables") pkgs.nftables;
+            # Omitting storageDriver activates Docker 29.9 native containerd overlayfs (nftables backend calls `nft`)
             daemon.settings = {
               live-restore = cfg.liveRestore;
               userland-proxy = false;
