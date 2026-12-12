@@ -51,7 +51,7 @@ runs:
               STRICT: ${{ inputs.strict-eval }}
               DEV_SHELL: ${{ inputs.dev-shell }}
               SERVER: ${{ inputs.server-url }}
-              PUBLISH: &publish ${{ inputs.upload == 'true' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+              PUBLISH: ${{ inputs.upload == 'true' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
           run: |
               [[ $INSTALL == auto || $INSTALL == skip ]] || {
                   printf '::error::install must be auto or skip\n'
@@ -61,6 +61,7 @@ runs:
                   printf '::error::Publishing requires dev-shell and server-url\n'
                   exit 2
               }
+              printf 'publish=%s\n' "$PUBLISH" >> "$GITHUB_OUTPUT"
               [[ $INSTALL == auto ]] || exit 0
               jq -er '
                 "version=\(.nixVersion)", "config<<END",
@@ -180,7 +181,7 @@ runs:
           uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
           env:
               DEV_SHELL: ${{ inputs.dev-shell }}
-              PUBLISH: *publish
+              PUBLISH: ${{ steps.settings.outputs.publish }}
           with:
               script: |
                   const { mkdtempSync, readFileSync, realpathSync, rmSync } = require('node:fs');
@@ -218,7 +219,7 @@ runs:
                     rmSync(profile ? snapshot : work, { force: true, recursive: true });
                   }
         - name: Publish the development shell
-          if: *publish
+          if: ${{ steps.settings.outputs.publish == 'true' }}
           shell: bash
           env:
               GH_TOKEN: ${{ github.token }}
