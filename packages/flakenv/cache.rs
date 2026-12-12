@@ -372,6 +372,7 @@ impl Target<'_> {
         let mut unsets = BTreeSet::new();
         let _lease = lease(self.dirs)?;
         let layout = self.layout();
+        watches.push(Watch::new(layout.join("invalidated")));
         if let Some(activation) = &self.route.activation {
             if activation.version != 1 {
                 return Err(CacheError::Version(activation.version));
@@ -437,7 +438,6 @@ impl Target<'_> {
         }
         unsets.retain(|key| !env.contains_key(key));
         watches.push(Watch::new(layout.join("gcroot")));
-        watches.push(Watch::new(layout.join("invalidated")));
         touch(self.angrr, &layout);
         Ok(Active {
             variables: env,
