@@ -38,7 +38,7 @@ let
       in
       {
         # Tailscale SSH sessions live in the tailscaled unit an activation can restart, and OpenSSH sessions survive it
-        hostname = if host.address != null then host.address else host.fqdn;
+        hostname = lib.defaultTo host.fqdn host.address;
         sshUser = "root";
         sshOpts = deploySshOpts;
         confirmTimeout = 60;
@@ -140,11 +140,8 @@ in
         runtimeInputs = [ pkgs.mkpasswd ];
         text = ''
           umask 077
-          if [[ ''${HOST_KEY:?} == *$'\n' ]]; then
-            printf '%s' "$HOST_KEY" >"''${HOST_KEY_FILE:?}"
-          else
-            printf '%s\n' "$HOST_KEY" >"''${HOST_KEY_FILE:?}"
-          fi
+          : "''${HOST_KEY:?}"
+          printf '%s\n' "''${HOST_KEY%$'\n'}" >"''${HOST_KEY_FILE:?}"
           printf '%s' "''${SA_TOKEN:?}" >"''${SA_FILE:?}"
           mkpasswd --method=yescrypt --stdin <<<"''${ROOT_PW:?}" >"''${PW_FILE:?}"
         '';
@@ -169,6 +166,8 @@ in
               + "{${lib.concatStringsSep "|" (lib.attrNames deployHosts)}} [nixos-anywhere args]"
             )
           }
+          bad_usage() { printf '%s\n' "$usage" >&2; exit 2; }
+          die() { printf 'install: %s\n' "$*" >&2; exit 1; }
           force_wipe=0
           facter_path=""
           resume_key=""
@@ -179,87 +178,75 @@ in
           while (($#)); do
             case $1 in
               --force-wipe) force_wipe=1; shift ;;
-              --facter) (($# >= 2)) || { printf '%s\n' "$usage" >&2; exit 2; }; facter_path=$2; shift 2 ;;
-              --resume-key) (($# >= 2)) || { printf '%s\n' "$usage" >&2; exit 2; }; resume_key=$2; shift 2 ;;
-              --flake-ref) (($# >= 2)) || { printf '%s\n' "$usage" >&2; exit 2; }; flake_ref=$2; shift 2 ;;
-              --) shift; (($#)) || { printf '%s\n' "$usage" >&2; exit 2; }; host=$1; shift; extra_args+=("$@"); break ;;
-              -*) printf '%s\n' "$usage" >&2; exit 2 ;;
+              --facter) (($# >= 2)) || bad_usage; facter_path=$2; shift 2 ;;
+              --resume-key) (($# >= 2)) || bad_usage; resume_key=$2; shift 2 ;;
+              --flake-ref) (($# >= 2)) || bad_usage; flake_ref=$2; shift 2 ;;
+              --) shift; (($#)) || bad_usage; host=$1; shift; extra_args+=("$@"); break ;;
+              -*) bad_usage ;;
               *) host=$1; shift; extra_args+=("$@"); break ;;
             esac
           done
 
-          [[ -n $flake_ref ]] || flake_ref=$(git rev-parse --show-toplevel 2>/dev/null || printf '.')
-          [[ -n $host ]] || { printf '%s\n' "$usage" >&2; exit 2; }
+          [[ -n $flake_ref ]] || flake_ref=''${ git rev-parse --show-toplevel 2>/dev/null || printf '.'; }
+          [[ -n $host ]] || bad_usage
           row_tsv=''${ jq -er --arg host "$host" '
             .[$host]
             | [.address, .fqdn, (.locked | tostring), .hostKey, .rootPassword, .serviceAccount,
                .hostKeyFile, .secretsDir, .secretsMode, .secretsOwner, .opServiceAccount,
                .authKeyFile, .rootPasswordFile, .userPublicKey, (.requiredVaults | tojson)]
             | join("\u001f")
-          ' ${installRowsJson}; } || { printf '%s\n' "$usage" >&2; exit 2; }
+          ' ${installRowsJson}; } || bad_usage
           IFS=$'\x1f' read -r address fqdn locked host_key root_pw sa_ref host_key_file \
             secrets_dir secrets_mode secrets_owner op_sa auth_key_file root_pw_file user_pubkey \
             required_vaults_json <<<"$row_tsv"
 
-          case "$locked:$force_wipe:''${facter_path:+1}" in
-            true:0:)
-              printf 'install: %s has lockFromBootstrapping=true; pass --force-wipe to wipe disk\n' "$host" >&2
-              exit 1
-              ;;
-            *) ;;
-          esac
+          [[ "$locked:$force_wipe:''${facter_path:+1}" != true:0: ]] \
+            || die "$host has lockFromBootstrapping=true; pass --force-wipe to wipe disk"
 
           # Declarative pre-wipe 1Password manifest gate: batch-verify every required ref per vault before SSH unmask, tscli delete, or wipe
           if [[ -z $facter_path ]]; then
-            mapfile -t vault_entries < <(jq -r 'to_entries[] | [.key, (.value | tojson)] | join("\u001f")' <<<"$required_vaults_json")
+            mapfile -t vaults < <(jq -r 'keys[]' <<<"$required_vaults_json")
             wait "$!"
-            vault_tmp=''${ mktemp -d; }
-            trap 'rm -rf -- "$vault_tmp"' EXIT
-            declare -a vault_pids=() vault_names=() vault_items_jsons=() vault_files=()
-            idx=0
-            for entry in "''${vault_entries[@]}"; do
-              IFS=$'\x1f' read -r vault items_json <<<"$entry"
-              out_file="$vault_tmp/$idx.json"
-              op item list --vault "$vault" --format json >"$out_file" &
-              vault_pids+=("$!")
-              vault_names+=("$vault")
-              vault_items_jsons+=("$items_json")
-              vault_files+=("$out_file")
-              idx=$(( idx + 1 ))
-            done
-            missing_secrets=()
-            for i in "''${!vault_pids[@]}"; do
-              vault=''${vault_names[$i]}
-              if ! wait "''${vault_pids[$i]}"; then
-                printf 'install: cannot list 1Password vault %q; aborting before wipe\n' "$vault" >&2
+            if ((''${#vaults[@]} > 0)); then
+              vault_tmp=''${ mktemp -d; }
+              trap 'rm -rf -- "$vault_tmp"' EXIT
+              declare -a vault_pids=() vault_files=()
+              for i in "''${!vaults[@]}"; do
+                out_file="$vault_tmp/$i.json"
+                op item list --vault "''${vaults[$i]}" --format json >"$out_file" &
+                vault_pids+=("$!")
+                vault_files+=("$out_file")
+              done
+              for i in "''${!vault_pids[@]}"; do
+                wait "''${vault_pids[$i]}" || die "cannot list 1Password vault ''${vaults[$i]}; aborting before wipe"
+              done
+              mapfile -t missing_secrets < <(jq -rn --argjson req "$required_vaults_json" '
+                [inputs] as $lists
+                | $req | to_entries | sort_by(.key) | to_entries[]
+                | .key as $i | .value as {key: $vault, value: $need}
+                | ($lists[$i] | map(.title) | INDEX(.)) as $have
+                | $need[] | select($have[.] == null) | "op://\($vault)/\(.)"
+              ' "''${vault_files[@]}")
+              wait "$!"
+              rm -rf -- "$vault_tmp"
+              trap - EXIT
+              if ((''${#missing_secrets[@]} > 0)); then
+                printf 'install: missing required 1Password item(s) for %s; aborting before wipe:\n' "$host" >&2
+                printf '  - %s\n' "''${missing_secrets[@]}" >&2
                 exit 1
               fi
-              while IFS= read -r item; do
-                missing_secrets+=("op://$vault/$item")
-              done < <(jq -rn --argjson req "''${vault_items_jsons[$i]}" --slurpfile have "''${vault_files[$i]}" '
-                ($have[0] | map(.title) | INDEX(.)) as $idx
-                | $req[] | select($idx[.] == null)
-              ')
-              wait "$!"
-            done
-            rm -rf -- "$vault_tmp"
-            trap - EXIT
-            if ((''${#missing_secrets[@]} > 0)); then
-              printf 'install: missing required 1Password item(s) for %s; aborting before wipe:\n' "$host" >&2
-              printf '  - %s\n' "''${missing_secrets[@]}" >&2
-              exit 1
             fi
           fi
 
           # Pre-wipe bootstrap connects to live Ubuntu or kexec keys that differ from pinned /etc/ssh/ssh_known_hosts
-          ssh_opts=(${lib.escapeShellArgs bootstrapSshOpts})
-          if [[ -n $resume_key ]]; then
-            ssh_opts+=(-i "$resume_key" -o IdentitiesOnly=yes)
-          fi
+          ssh_opts=(
+            ${lib.escapeShellArgs bootstrapSshOpts}
+            ''${resume_key:+-i "$resume_key" -o IdentitiesOnly=yes}
+          )
 
           # Probe public SSH; unmask Ubuntu ssh.socket/ssh.service and seed pubkey over tailnet before tscli delete
           ssh "''${ssh_opts[@]}" "root@$address" true 2>/dev/null || {
-            [[ -z $resume_key ]] || { printf 'install: resume key %s cannot reach root@%s\n' "$resume_key" "$address" >&2; exit 1; }
+            [[ -z $resume_key ]] || die "resume key $resume_key cannot reach root@$address"
             printf 'install: public SSH root@%s unreachable; attempting unmask via tailnet %s\n' "$address" "$fqdn" >&2
             ssh "''${ssh_opts[@]}" "root@$fqdn" '
               set -eu
@@ -271,14 +258,14 @@ in
               grep -qxF "$key" /root/.ssh/authorized_keys || printf "%s\n" "$key" >> /root/.ssh/authorized_keys
               systemctl enable --now ssh.service
             ' <<<"$user_pubkey" \
-              || { printf 'install: cannot reach %s via public IP or tailnet; aborting before wipe\n' "$host" >&2; exit 1; }
+              || die "cannot reach $host via public IP or tailnet; aborting before wipe"
             ssh "''${ssh_opts[@]}" "root@$address" true \
-              || { printf 'install: public SSH root@%s still unreachable after unmask; aborting\n' "$address" >&2; exit 1; }
+              || die "public SSH root@$address still unreachable after unmask; aborting"
           }
 
           # Optional atomic hardware report capture (live zero-kexec on NixOS, else kexec with persistent resume key)
           if [[ -n $facter_path ]]; then
-            [[ $facter_path == */* ]] && mkdir -p -- "''${facter_path%/*}"
+            [[ $facter_path != */* ]] || mkdir -p -- "''${facter_path%/*}"
             if ssh "''${ssh_opts[@]}" "root@$address" 'test -d /nix/store' 2>/dev/null; then
               facter_bin=''${ nix build --no-link --print-out-paths "$flake_ref#nixosConfigurations.$host.pkgs.nixos-facter"; }
               NIX_SSHOPTS="''${ssh_opts[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$address" "$facter_bin"
@@ -312,11 +299,12 @@ in
             "$flake_ref#nixosConfigurations.$host.config.system.build.diskoScript" \
             "$flake_ref#nixosConfigurations.$host.config.system.build.toplevel"; }
           paths_tsv=''${ jq -er '
-            if length != 2 then error("expected 2 outputs") else
-              [ (map(select(.outputs.out | contains("-nixos-system-") | not)) | .[0].outputs.out),
-                (map(select(.outputs.out | contains("-nixos-system-"))) | .[0].outputs.out) ]
-              | join("\u001f")
-            end
+            (select(length != 2) | error("expected 2 outputs")),
+            (map(.outputs.out)
+             | map(select(contains("-nixos-system-"))) as $sys
+             | [(first((. - $sys)[]) // error("missing diskoScript")),
+                (first($sys[]) // error("missing toplevel"))]
+             | join("\u001f"))
           ' <<<"$build_json"; }
           IFS=$'\x1f' read -r disko_script toplevel <<<"$paths_tsv"
 
@@ -332,17 +320,17 @@ in
           install -d -m 0755 "''${key%/*}"
           install -d -m "$secrets_mode" "$root$secrets_dir"
 
-          chmod 0600 "$install_env"
+          chmod -- 0600 "$install_env"
           printf 'HOST_KEY=%s\nSA_TOKEN=%s\nROOT_PW=%s\n' "$host_key" "$sa_ref" "$root_pw" >"$install_env"
           HOST_KEY_FILE=$key SA_FILE=$sa_file PW_FILE=$pw_file \
             op run --no-masking --env-file "$install_env" -- ${lib.getExe stageSecrets} >/dev/null
           rm -f -- "$install_env"
 
-          chmod 0600 "$key"
+          chmod -- 0600 "$key"
           ssh-keygen -y -f "$key" >"$key.pub"
-          chmod 0644 "$key.pub"
-          chmod 0400 "$sa_file"
-          chmod 0600 "$pw_file"
+          chmod -- 0644 "$key.pub"
+          chmod -- 0400 "$sa_file"
+          chmod -- 0600 "$pw_file"
 
           stale_json=''${ tscli list devices -o json; }
           mapfile -t stale < <(jq -r --arg host "$host" '.[] | select(.hostname == $host) | .nodeId' <<<"$stale_json")
@@ -350,7 +338,7 @@ in
           tscli create key --type authkey --description "install $host" --expiry 1h --preauthorized \
             ${lib.concatMapStringsSep " " (tag: "--tags ${tag}") network.tailnet.serverTags} -o json \
             | jq -jer .key >"$ts_file"
-          chmod 0600 "$ts_file"
+          chmod -- 0600 "$ts_file"
 
           for node in "''${stale[@]}"; do
             tscli delete device --device "$node"
@@ -363,21 +351,21 @@ in
             --target-host "root@$address"
             --extra-files "$root"
             --chown "$secrets_dir" "$secrets_owner"
+            ''${resume_key:+--phases "disko,install,reboot" -i "$resume_key" --ssh-option "IdentityFile=$resume_key"}
           )
-          [[ -z $resume_key ]] || anywhere_args+=(--phases "disko,install,reboot" -i "$resume_key" --ssh-option "IdentityFile=$resume_key")
           nixos-anywhere "''${anywhere_args[@]}" "''${extra_args[@]}"
           [[ -z $resume_key ]] || rm -f -- "$resume_key" "$resume_key.pub"
 
           poll_opts=(${lib.escapeShellArgs pollSshOpts})
           deadline=$((SECONDS + 900))
           until ssh "''${poll_opts[@]}" "root@$fqdn" true 2>/dev/null; do
-            ((SECONDS < deadline)) || { printf 'install: %s joined no tailnet within 15 minutes\n' "$fqdn" >&2; exit 1; }
+            ((SECONDS < deadline)) || die "$fqdn joined no tailnet within 15 minutes"
             sleep 10
           done
 
           ssh "''${poll_opts[@]}" "root@$fqdn" '
             set -eu
-            state=$(timeout 300 systemctl is-system-running --wait || true)
+            state=''${ timeout 300 systemctl is-system-running --wait || :; }
             if [[ $state != running ]]; then
               printf "install: system state=%s\n" "$state" >&2
               systemctl --failed --no-legend >&2

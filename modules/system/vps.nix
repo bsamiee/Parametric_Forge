@@ -74,7 +74,7 @@
           };
           extraChecks = ''
             machine.succeed("findmnt -no OPTIONS /nix | grep -q 'compress=zstd:1'")
-            machine.succeed("findmnt -no OPTIONS /nix | grep -q 'nodiscard'")
+            machine.fail("findmnt -no OPTIONS /nix | grep -qE '(^|,)discard(=|,|$)'")
             machine.succeed("grep -qx 1 /sys/fs/btrfs/*/allocation/data/dynamic_reclaim")
             machine.fail("systemctl is-enabled fstrim.timer")
             machine.fail("touch /etc/.immutable-probe")

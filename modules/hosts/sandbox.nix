@@ -14,6 +14,8 @@
         nix.settings = {
           max-jobs = 2;
           cores = 2;
+          min-free = "512M";
+          max-free = "2G";
         };
       }
     ];

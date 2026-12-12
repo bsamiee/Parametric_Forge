@@ -38,11 +38,10 @@ let
   # --- [CHAINS] -------------------------------------------------------------------------
 
   mkCiChains =
-    system: packages:
+    system: cacheable:
     let
       inherit (runners.${system}) runner maxBins;
       inherit (lib.systems.elaborate system) isDarwin;
-      cacheable = mkCacheablePackages system packages;
       names = lib.attrNames cacheable;
       depsOf = n: cacheable.${n}.deps;
       weightOf = n: cacheable.${n}.weight;
@@ -115,6 +114,10 @@ let
       }
     ) bins;
 
+  cacheableBySystem = lib.genAttrs config.systems (
+    system: mkCacheablePackages system self.packages.${system}
+  );
+
   # --- [HOSTS] --------------------------------------------------------------------------
 
   # Scope jobs.hosts to deployable hosts so CI skips building workstation llm-agents; all 4 hosts stay in reachabilityRoots
@@ -123,9 +126,29 @@ let
     name: host:
     let
       nixosBuild = self.nixosConfigurations.${name}.config.system.build;
-      diskoScript = nixosBuild.diskoScript or null;
-      installTest = nixosBuild.installTest or null;
       deployPath = self.deploy.nodes.${name}.profiles.system.path;
+      entries = [
+        {
+          installable = ".#deploy.nodes.${name}.profiles.system.path";
+          output = deployPath.outPath;
+        }
+      ]
+      ++
+        lib.concatMap
+          (
+            attr:
+            let
+              drv = nixosBuild.${attr} or null;
+            in
+            lib.optional (drv != null) {
+              installable = ".#nixosConfigurations.${name}.config.system.build.${attr}";
+              output = drv.outPath;
+            }
+          )
+          [
+            "diskoScript"
+            "installTest"
+          ];
     in
     {
       inherit name;
@@ -134,20 +157,8 @@ let
       pinName = "host-${name}";
       pinOutput = deployPath.outPath;
       timeout = 60;
-      installables = [
-        ".#deploy.nodes.${name}.profiles.system.path"
-      ]
-      ++ lib.optional (
-        diskoScript != null
-      ) ".#nixosConfigurations.${name}.config.system.build.diskoScript"
-      ++ lib.optional (
-        installTest != null
-      ) ".#nixosConfigurations.${name}.config.system.build.installTest";
-      outputs = [
-        deployPath.outPath
-      ]
-      ++ lib.optional (diskoScript != null) diskoScript.outPath
-      ++ lib.optional (installTest != null) installTest.outPath;
+      installables = map (e: e.installable) entries;
+      outputs = map (e: e.output) entries;
     }
   ) deployHosts;
 in
@@ -228,8 +239,8 @@ in
         ) self.nixosConfigurations
         ++ map (s: ".#lib.ciEnvRoots.${s}") config.systems;
       # Retained alongside packages/hosts/devShellRoots so live .github/cache.jq stays green until Phase 09 retires chains
-      chains = lib.concatMap (system: mkCiChains system self.packages.${system}) config.systems;
-      packages = lib.genAttrs config.systems (system: mkCacheablePackages system self.packages.${system});
+      chains = lib.concatMap (system: mkCiChains system cacheableBySystem.${system}) config.systems;
+      packages = cacheableBySystem;
       hosts = hostRows;
       devShellRoots = map (system: {
         name = "${pinPrefix}-env-${system}";

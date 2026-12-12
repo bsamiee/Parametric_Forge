@@ -47,30 +47,28 @@
         name = "unreal-engine-cli";
         runtimeInputs = [ pkgs.jq ];
         text = ''
-          shopt -s nullglob nocaseglob nocasematch
+          shopt -s extglob nullglob nocaseglob nocasematch
           enable -f realpath realpath
           read_ini_key() {
             local file=$1 section=$2 key=$3 line cur="" k v
             REPLY=""
             while IFS= read -r line || [[ -n $line ]]; do
               line=''${line%$'\r'}
-              if [[ $line =~ ^[[:space:]]*([#;]|$) ]]; then
-                continue
-              fi
+              [[ ! $line =~ ^[[:space:]]*([#;]|$) ]] || continue
               if [[ $line =~ ^[[:space:]]*\[([^]]+)\][[:space:]]*$ ]]; then
                 cur=''${BASH_REMATCH[1]}
-                cur=''${cur#"''${cur%%[![:space:]]*}"}
-                cur=''${cur%"''${cur##*[![:space:]]}"}
+                cur=''${cur##+([[:space:]])}
+                cur=''${cur%%+([[:space:]])}
                 continue
               fi
               [[ $cur == "$section" && $line == *=* ]] || continue
               k=''${line%%=*}
-              v=''${line#*=}
-              k=''${k#"''${k%%[![:space:]]*}"}
-              k=''${k%"''${k##*[![:space:]]}"}
+              k=''${k##+([[:space:]])}
+              k=''${k%%+([[:space:]])}
               [[ $k == "$key" ]] || continue
-              v=''${v#"''${v%%[![:space:]]*}"}
-              v=''${v%"''${v##*[![:space:]]}"}
+              v=''${line#*=}
+              v=''${v##+([[:space:]])}
+              v=''${v%%+([[:space:]])}
               REPLY=$v
               return 0
             done <"$file"
@@ -111,7 +109,7 @@
           fi
           if [[ -n $project ]]; then
             project=''${ realpath -- "$project"; }
-            association=''${ jq -r '.EngineAssociation | if type == "string" then . else "" end' "$project"; }
+            association=''${ jq -r '(.EngineAssociation | strings) // ""' "$project"; }
             association=''${association//\\//}
             engine=""
             case "$association" in
@@ -134,7 +132,6 @@
                 if [[ -f ${lib.escapeShellArg engines} ]]; then
                   engine=''${ jq -r --arg a "$association" '
                     first(.InstallationList[] | select(.AppName == "UE_\($a)") | .InstallLocation)
-                    // empty
                   ' ${lib.escapeShellArg engines}; }
                 fi
                 if [[ -z $engine && -f ${lib.escapeShellArg registrations} ]]; then
@@ -147,10 +144,6 @@
                 fi
                 ;;
             esac
-            if [[ -z $engine || ! -d $engine/Engine/Binaries || ! -d $engine/Engine/Build ]]; then
-              printf '%s: cannot resolve engine association %q in %s\n' "$cmd" "$association" "$project" >&2
-              exit 2
-            fi
           else
             engine=''${ jq -r --arg e ${lib.escapeShellArg engines} '
               [.InstallationList[] | select(.AppName | test("^UE_[0-9]+[.][0-9]+$"))]
@@ -158,6 +151,10 @@
               // error("\($e) lists no UE_<major>.<minor> engine")
               | .InstallLocation
             ' ${lib.escapeShellArg engines}; }
+          fi
+          if [[ -z $engine || ! -d $engine/Engine/Binaries || ! -d $engine/Engine/Build ]]; then
+            printf '%s: cannot resolve Unreal Engine installation (%s)\n' "$cmd" "''${engine:-missing}" >&2
+            exit 2
           fi
           exec "$engine/Engine/$rel" "$@"
         '';
@@ -231,15 +228,16 @@
       local.activationStamps.setUnrealEngineAutoUpdate.paths = [ (lib.escapeShellArg launcherPath) ];
       home.activation.setUnrealEngineAutoUpdate = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         launcher=${lib.escapeShellArg launcherPath}
-        if [[ -f $launcher ]]; then
-          if /usr/bin/pgrep -qf ${lib.escapeShellArg "${lib.escapeRegex config.local.applications.epic.path}/Contents/MacOS/"}; then
-            _stamp_write=0
-          elif grep -Eq ${lib.escapeShellArg "^(${autoUpdateKey})=False[[:space:]]*$"} "$launcher"; then
+        if [[ ! -f $launcher ]] || /usr/bin/pgrep -qf ${lib.escapeShellArg "${lib.escapeRegex config.local.applications.epic.path}/Contents/MacOS/"}; then
+          _stamp_write=0
+        else
+          _ini=""
+          IFS= read -rd "" _ini <"$launcher" || :
+          _re="(^|$'\n')"${lib.escapeShellArg autoUpdateKey}"=False[[:blank:]$'\r']*($|$'\n')"
+          if [[ $_ini =~ $_re ]]; then
             # shellcheck disable=SC2016
             run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?Rm)^(${autoUpdateKey})=False([ \\t]*)$"} '$1=True$2' "$launcher"
           fi
-        else
-          _stamp_write=0
         fi
       '';
     };

@@ -143,7 +143,6 @@ let
     };
     blender-daily-linux = {
       bundle = { };
-      stripRoot = true;
       mainProgram = "blender";
       # Alpha version string diverges from blender --version and headless Linux lacks X11/GL
       versionCheck = false;
@@ -155,7 +154,6 @@ let
         url = "https://builder.blender.org/download/daily/archive/?format=json&v=1";
         unpack = true;
         followPointer = true;
-        platforms.x86_64-linux = "linux.x86_64";
       };
     };
     blender-ext = {
@@ -168,7 +166,6 @@ let
       source = {
         kind = "github-tag";
         repo = "blender/blender";
-        tagPrefix = "v";
         tagRegex = "^v[0-9]+\\.[0-9]+\\.[0-9]+$";
         semverSort = true;
         assetUrl = "https://raw.githubusercontent.com/blender/blender/v{ver}/scripts/addons_core/bl_pkg/cli/blender_ext.py";
@@ -568,6 +565,7 @@ let
     nx-cache-server = {
       raw = true;
       mainProgram = "nx-cache-aws";
+      versionCheck = false;
       license = "asl20";
       description = "Nx remote cache server over S3-compatible object storage";
       source = {
@@ -699,7 +697,6 @@ let
       source = {
         kind = "github-tag";
         repo = "mcneel/rhino_sdk_cpp";
-        tagPrefix = "v";
         tagRegex = "^v9\\.2\\.[0-9]+\\.[0-9]+$";
         semverSort = true;
         unpack = true;
@@ -874,7 +871,6 @@ let
     };
     yak = {
       raw = true;
-      mainProgram = "yak";
       versionCheckArg = "version";
       license = "unfree";
       description = "Rhino package manager CLI";
@@ -901,27 +897,20 @@ let
       pin = "roslyn-codelens-mcp";
       commands = [ "roslyn-codelens-mcp" ];
     };
-    dotnet-counters = {
-      pin = "dotnet-counters";
-      commands = [ "dotnet-counters" ];
-      envOnly = true;
-    };
-    dotnet-dump = {
-      pin = "dotnet-dump";
-      commands = [ "dotnet-dump" ];
-      envOnly = true;
-    };
-    dotnet-stack = {
-      pin = "dotnet-stack";
-      commands = [ "dotnet-stack" ];
-      envOnly = true;
-    };
-    dotnet-trace = {
-      pin = "dotnet-trace";
-      commands = [ "dotnet-trace" ];
-      envOnly = true;
-    };
-  };
+  }
+  //
+    lib.genAttrs
+      [
+        "dotnet-counters"
+        "dotnet-dump"
+        "dotnet-stack"
+        "dotnet-trace"
+      ]
+      (name: {
+        pin = name;
+        commands = [ name ];
+        envOnly = true;
+      });
 
   # --- [EXTENSION_SOURCES] --------------------------------------------------------------
 

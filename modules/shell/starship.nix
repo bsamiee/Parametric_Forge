@@ -255,6 +255,7 @@ in
 
   local.wrappers.starship =
     {
+      config,
       formatFile,
       lib,
       pkgFor,
@@ -263,21 +264,26 @@ in
       ...
     }:
     let
-      devDir = if pkgs.stdenv.hostPlatform.isDarwin then "Developer" else "dev";
-      cfgFile = formatFile "toml" pkgs "starship.toml" (starshipSettingsOf devDir theme);
+      cfgFile = formatFile "toml" pkgs "starship.toml" (starshipSettingsOf config.devDir theme);
     in
     {
-      package = lib.mkDefault (pkgFor "starship");
-      envDefault = {
-        STARSHIP_CONFIG = cfgFile;
-        STARSHIP_LOG = "error";
+      options.devDir = lib.mkOption {
+        type = lib.types.str;
+        default = "dev";
       };
-      buildCommand.validateConfig = ''
-        ${lib.getExe pkgs.buildPackages.check-jsonschema} --force-filetype=toml \
-          --schemafile ${lib.escapeShellArg "${pkgs.starship.passthru.jsonschema.config}"} \
-          ${cfgFile}
-      '';
-      passthru.config = cfgFile;
+      config = {
+        package = lib.mkDefault (pkgFor "starship");
+        envDefault = {
+          STARSHIP_CONFIG = cfgFile;
+          STARSHIP_LOG = "error";
+        };
+        buildCommand.validateConfig = ''
+          ${lib.getExe pkgs.buildPackages.check-jsonschema} --force-filetype=toml \
+            --schemafile ${lib.escapeShellArg "${pkgs.starship.passthru.jsonschema.config}"} \
+            ${cfgFile}
+        '';
+        passthru.config = cfgFile;
+      };
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
@@ -297,16 +303,19 @@ in
 
       # --- [ZSH_INIT_SCRIPT]
 
-      starship = lib.getExe pkgs.wrapped.starship;
+      starshipPkg = pkgs.wrapped.starship.wrap {
+        devDir = lib.mkDefault (baseNameOf config.local.host.devRoot);
+      };
+      starship = lib.getExe starshipPkg;
       starshipInit =
         zshInit "starship-init"
           {
-            STARSHIP_CONFIG = pkgs.wrapped.starship.config;
+            STARSHIP_CONFIG = starshipPkg.config;
             STARSHIP_SHELL = "zsh";
           }
           ''
             export STARSHIP_CACHE=$TMPDIR
-            PATH="${pkgs.wrapped.starship}/bin:$PATH" ${starship} init zsh > $out/init.zsh
+            PATH="${starshipPkg}/bin:$PATH" ${starship} init zsh > $out/init.zsh
             substituteInPlace $out/init.zsh --replace-fail \
               'PROMPT2="$(${starship} prompt --continuation)"' \
               "PROMPT2=$(printf %q "$(${starship} prompt --continuation)")"
@@ -316,25 +325,33 @@ in
 
       # --- [PACKAGES]
 
-      home.packages = [ pkgs.wrapped.starship ];
+      home.packages = [ starshipPkg ];
 
       # --- [ZSH_INIT]
 
       programs.zsh.initContent = lib.mkMerge [
         (lib.mkOrder zshOrder.starship ''
-          if ${zshTermGuard}; then
+          ! ${zshTermGuard} || {
             source ${starshipInit}/init.zsh
             PROMPT='${"$"}{_starship_prompt}'
             RPROMPT=
             typeset -gi _starship_fd=0 _starship_in_line=0
             typeset -g _starship_prompt=
+            _starship_glyphs() {
+              _c='${colors.success}' _p='${pointer.insert}'
+              case ''${KEYMAP-}:''${STARSHIP_CMD_STATUS:-0} in
+                vicmd:*) _p='${pointer.normal}' ;;
+                *:0) ;;
+                *) _c='${colors.danger}' ;;
+              esac
+            }
             _starship_async_cancel() {
               _starship_in_line=0
-              if (( _starship_fd )); then
+              (( ! _starship_fd )) || {
                 zle -F "$_starship_fd"
                 exec {_starship_fd}<&-
                 _starship_fd=0
-              fi
+              }
             }
             _starship_async_cb() {
               local fd=$1 out=
@@ -349,12 +366,8 @@ in
             _starship_async_render() {
               _starship_async_cancel
               _starship_in_line=1
-              local _c='${colors.success}' _p='${pointer.insert}'
-              if [[ ''${KEYMAP-} == vicmd ]]; then
-                _p='${pointer.normal}'
-              elif (( ''${STARSHIP_CMD_STATUS:-0} )); then
-                _c='${colors.danger}'
-              fi
+              local _c _p
+              _starship_glyphs
               _starship_prompt="%F{${colors.accent}}%~%f"$'\n'"%B%F{$_c}$_p%f%b "
               exec {_starship_fd}< <(${starship} prompt --terminal-width="$COLUMNS" --keymap="''${KEYMAP:-}" --status="''${STARSHIP_CMD_STATUS:-}" --pipestatus="''${STARSHIP_PIPE_STATUS[*]:-}" --cmd-duration="''${STARSHIP_DURATION:-}" --jobs="$STARSHIP_JOBS_COUNT")
               zle -F "$_starship_fd" _starship_async_cb
@@ -366,28 +379,24 @@ in
             }
             add-zsh-hook precmd _starship_async_render
             add-zsh-hook preexec _starship_async_cancel
-          fi
+          }
         '')
 
         (lib.mkOrder zshOrder.transientPrompt ''
           # --- [TRANSIENT_PROMPT]
-          if ${zshTermGuard}; then
+          ! ${zshTermGuard} || {
             TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }
             _transient-prompt-apply() {
               zle || return 0
               _starship_async_cancel
-              local pointer=${pointer.insert} color='${colors.success}'
-              if [[ $KEYMAP == vicmd ]]; then
-                pointer=${pointer.normal}
-              elif (( ''${STARSHIP_CMD_STATUS:-0} )); then
-                color='${colors.danger}'
-              fi
-              local PROMPT="%F{${colors.muted}}%D{%H:%M}%f %B%F{$color}$pointer%f%b "
+              local _c _p
+              _starship_glyphs
+              local PROMPT="%F{${colors.muted}}%D{%H:%M}%f %B%F{$_c}$_p%f%b "
               zle .reset-prompt
             }
             autoload -Uz add-zle-hook-widget
             add-zle-hook-widget zle-line-finish _transient-prompt-apply
-          fi
+          }
         '')
       ];
     };

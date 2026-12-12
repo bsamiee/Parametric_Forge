@@ -190,6 +190,9 @@
     darwin =
       { pkgFor, pkgs, ... }:
       {
+
+        # --- [PACKAGES]
+
         home.packages = [
 
           # --- [3D_PRINTING]

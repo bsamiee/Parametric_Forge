@@ -26,6 +26,18 @@
 
   # Repository Python scripts run on this interpreter, the version ruff.toml and ty.toml target
   config._module.args.pythonFor = pkgs: pkgs.python315;
+  config.perSystem =
+    { system, ... }:
+    {
+      _module.args.pkgs = import inputs.nixpkgs {
+        inherit system;
+        overlays = [ self.overlays.default ] ++ config.local.extraOverlays;
+        config.allowUnfree = true;
+      };
+    };
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
   config.local.extraOverlays = lib.optionals (inputs ? deploy-rs && inputs.deploy-rs ? overlays) [
     (final: prev: {
       local = prev.local.overrideScope (
@@ -46,15 +58,6 @@
       );
     })
   ];
-  config.perSystem =
-    { system, ... }:
-    {
-      _module.args.pkgs = import inputs.nixpkgs {
-        inherit system;
-        overlays = [ self.overlays.default ] ++ config.local.extraOverlays;
-        config.allowUnfree = true;
-      };
-    };
 
   # --- [SYSTEMS] ------------------------------------------------------------------------
 

@@ -116,9 +116,6 @@ in
         pkgs,
         ...
       }:
-      let
-        flakeTypography = config.local.typography;
-      in
       {
 
         # --- [OPTIONS]
@@ -134,10 +131,10 @@ in
         config.fonts.fontconfig = {
           enable = true;
           defaultFonts = {
-            monospace = flakeTypography.chains.mono;
-            sansSerif = [ flakeTypography.roles.sans ] ++ flakeTypography.roles.scripts.sans;
-            serif = flakeTypography.roles.scripts.naskh;
-            emoji = [ flakeTypography.roles.emoji ];
+            monospace = typography.chains.mono;
+            sansSerif = [ typography.roles.sans ] ++ typography.roles.scripts.sans;
+            serif = typography.roles.scripts.naskh;
+            emoji = [ typography.roles.emoji ];
           };
         };
         # Each fontconfig build on macOS defaults to its own prefix, never XDG

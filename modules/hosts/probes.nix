@@ -10,7 +10,6 @@ let
 
   baseProbes = {
     vps = {
-      class = "nixos";
       system = "x86_64-linux";
       modalities = [
         "vps"
@@ -31,7 +30,6 @@ let
       builder.maxJobs = 1;
     };
     bare-metal = {
-      class = "nixos";
       system = "x86_64-linux";
       modalities = [ "bare-metal" ];
       roles = [ "workstation" ];
@@ -56,13 +54,11 @@ let
       ];
     };
     parallels = {
-      class = "nixos";
       system = "aarch64-linux";
       modalities = [ "vm-parallels" ];
       roles = [ "workstation" ];
     };
     qemu = {
-      class = "nixos";
       system = "aarch64-linux";
       modalities = [ "vm-qemu" ];
       roles = [ "workstation" ];
@@ -70,7 +66,6 @@ let
   }
   // lib.optionalAttrs (inputs ? nixos-wsl) {
     wsl = {
-      class = "nixos";
       system = "x86_64-linux";
       modalities = [ "wsl" ];
       roles = [ "workstation" ];
@@ -78,7 +73,6 @@ let
   }
   // lib.optionalAttrs (inputs ? nixos-apple-silicon) {
     apple-silicon = {
-      class = "nixos";
       system = "aarch64-linux";
       modalities = [ "apple-silicon" ];
       roles = [ "workstation" ];
@@ -94,6 +88,7 @@ in
     lib.mkMerge [
       probe
       {
+        class = lib.mkDefault "nixos";
         user = lib.head (lib.attrNames config.local.users);
         stateVersion = "27.05";
         # disko declares the file systems and GRUB devices of a VPS probe

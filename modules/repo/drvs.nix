@@ -31,49 +31,36 @@ let
   isEnabled = path: cfg: (lib.attrByPath path { } cfg).enable or false;
   hasEnabledAttrs =
     path: cfg: lib.any (v: v.enable or true) (lib.attrValues (lib.attrByPath path { } cfg));
-  serviceDetectors = {
-    atuin = isEnabled [
-      "services"
-      "atuin"
-    ];
-    docker = isEnabled [
-      "virtualisation"
-      "docker"
-    ];
-    github-runner = hasEnabledAttrs [
-      "services"
-      "github-runners"
-    ];
-    niks3 = isEnabled [
-      "services"
-      "niks3"
-    ];
-    niks3-auto-upload = isEnabled [
-      "services"
-      "niks3-auto-upload"
-    ];
-    nx-cache = cfg: cfg.systemd.services ? nx-cache;
-    openssh = isEnabled [
-      "services"
-      "openssh"
-    ];
-    postgresql = isEnabled [
-      "services"
-      "postgresql"
-    ];
-    rustfs = isEnabled [
-      "services"
-      "rustfs"
-    ];
-    tailscale = isEnabled [
-      "services"
-      "tailscale"
-    ];
-    traefik = isEnabled [
-      "services"
-      "traefik"
-    ];
-  };
+  serviceDetectors =
+    lib.genAttrs
+      [
+        "atuin"
+        "niks3"
+        "niks3-auto-upload"
+        "openssh"
+        "postgresql"
+        "rustfs"
+        "tailscale"
+        "traefik"
+      ]
+      (
+        name:
+        isEnabled [
+          "services"
+          name
+        ]
+      )
+    // {
+      docker = isEnabled [
+        "virtualisation"
+        "docker"
+      ];
+      github-runner = hasEnabledAttrs [
+        "services"
+        "github-runners"
+      ];
+      nx-cache = cfg: cfg.systemd.services ? nx-cache;
+    };
 
   # --- [INVENTORY] ----------------------------------------------------------------------
 
@@ -180,36 +167,40 @@ in
         inherit (network) domain github tailnet;
         backup = network.backup or null;
         services = lib.mapAttrs (_: s: {
-          inherit (s) host url;
-          health = s.health or null;
+          inherit (s) host url health;
         }) network.services;
         caches = lib.mapAttrs (_: c: {
-          inherit (c) host priority url;
-          readHost = c.readHost or null;
-          authRead = c.authRead or false;
-          workstationOnly = c.workstationOnly or false;
+          inherit (c)
+            host
+            priority
+            url
+            readHost
+            authRead
+            workstationOnly
+            ;
         }) network.caches;
       };
       users = lib.mapAttrs (_: u: {
         inherit (u) username flakeRepository flakeAlias;
         repositories = lib.mapAttrs (_: r: {
-          doppler = r.doppler or null;
-          ciCache = r.ciCache.enable or false;
-          gitEmail = r.gitEmail or null;
+          inherit (r) doppler gitEmail;
+          ciCache = r.ciCache.enable;
         }) u.repositories;
       }) users;
       applications = lib.mapAttrs (_: a: {
-        inherit (a) id;
-        path = a.path or null;
-        copyApp = a.copyApp or null;
-        cask = if builtins.isAttrs (a.cask or null) then a.cask.name else a.cask or null;
-        localCask = a.localCask or false;
-        greedy = a.greedy or false;
-        mas = a.mas or null;
-        bins = lib.attrNames (a.appBins or a.bins or { });
-        utis = a.utis or [ ];
-        extensions = a.extensions or [ ];
-        schemes = a.schemes or [ ];
+        inherit (a)
+          id
+          path
+          copyApp
+          localCask
+          greedy
+          mas
+          utis
+          extensions
+          schemes
+          ;
+        cask = if builtins.isAttrs a.cask then a.cask.name else a.cask;
+        bins = lib.attrNames a.appBins;
       }) (config.local.applications or { });
       packages = {
         local = localPackageNames;
@@ -220,8 +211,8 @@ in
       ci = {
         cacheUrl = network.caches.private.url;
         serverUrl = network.services.nix-cache.url;
-        authRead = network.caches.private.authRead or false;
-        runners = (config.local.ci or { }).runners or { };
+        inherit (network.caches.private) authRead;
+        inherit (config.local.ci) runners;
         hosts = lib.attrNames managedHosts;
       };
     };

@@ -65,13 +65,10 @@
 
       # --- [ZSH] ------------------------------------------------------------------------
 
-      programs.zsh = {
-        syntaxHighlighting.enable = false;
-        localVariables = {
-          ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE = 20;
-          ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE = fg roles.text.muted;
-          ZSH_AUTOSUGGEST_MANUAL_REBIND = 1;
-        };
+      programs.zsh.localVariables = {
+        ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE = 20;
+        ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE = fg roles.text.muted;
+        ZSH_AUTOSUGGEST_MANUAL_REBIND = 1;
       };
 
       # --- [DEFERRED_INIT] --------------------------------------------------------------
@@ -111,7 +108,6 @@
             ]
             ''
               source ${zshCompiled pkgs.zsh-syntax-highlighting}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
-              ZSH_HIGHLIGHT_HIGHLIGHTERS=(main)
               ${lib.concatMapAttrsStringSep "\n" (
                 k: v: "ZSH_HIGHLIGHT_STYLES[${lib.escapeShellArg k}]=${lib.escapeShellArg v}"
               ) highlightStyles}

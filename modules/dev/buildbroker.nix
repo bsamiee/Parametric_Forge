@@ -83,18 +83,16 @@
 
         # --- [CONFIG_FILES]
 
-        xdg.dataFile = lib.listToAttrs (
-          map (
-            tool:
-            lib.nameValuePair "buildbroker/bin/${tool}" {
-              executable = true;
-              force = true;
-              text = ''
-                #! /bin/sh
-                exec buildbroker run ${tool} "''${@}"
-              '';
-            }
-          ) cfg.wrappedTools
+        xdg.dataFile = lib.genAttrs' cfg.wrappedTools (
+          tool:
+          lib.nameValuePair "buildbroker/bin/${tool}" {
+            executable = true;
+            force = true;
+            text = ''
+              #! /bin/sh
+              exec ${buildbroker} run ${tool} "''${@}"
+            '';
+          }
         );
 
         # --- [LAUNCHD]

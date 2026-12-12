@@ -249,4 +249,4 @@ jobs:
               env:
                   NEEDS: ${{ toJSON(needs) }}
               run: |
-                  jq 'to_entries | map(select(.value.result | IN("success", "skipped") | not) | "::error title=Job did not pass::\(.key): \(.value.result)\n") | add // empty | halt_error(1)' <<<"$NEEDS"
+                  jq -r 'add(to_entries[] | select(.value.result | IN("success", "skipped") | not) | "::error title=Job did not pass::\(.key): \(.value.result)\n") | values | rtrimstr("\n") | ., ("" | halt_error(1))' <<<"$NEEDS"

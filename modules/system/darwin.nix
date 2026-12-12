@@ -1,4 +1,8 @@
-{ stampStatInit, ... }:
+{
+  mkDerived,
+  stampStatInit,
+  ...
+}:
 {
   flake.modules.darwin.base =
     {
@@ -8,8 +12,7 @@
       ...
     }:
     let
-      inherit (config.local) host user;
-      darwin = config.local.darwin;
+      inherit (config.local) darwin host user;
       inherit (darwin) volumes;
       tmpfsCfg = darwin.tmpfsScratch;
 
@@ -73,19 +76,17 @@
           open = ''
             ${v}_sig=${sig}
             ${v}_prev=""
-            [[ ! -f ${stamp} ]] || IFS= read -r ${v}_prev <${stamp} || true
+            [[ ! -f ${stamp} ]] || IFS= read -r ${v}_prev <${stamp} || :
             ${v}_run=0
             [[ ''$${v}_prev == "''$${v}_sig" ]] || ${v}_run=1
-            ${lib.optionalString (bypass != null) "if (( ${v}_run == 0 )) && ${bypass}; then ${v}_run=1; fi"}
+            ${lib.optionalString (bypass != null) "(( ${v}_run )) || ! ${bypass} || ${v}_run=1"}
             if (( ${v}_run )); then
           '';
           close = ''
               ${
                 if bypass != null then
                   ''
-                    if ! ${bypass}; then
-                      printf '%s\n' "${sig}" >${stamp}
-                    fi
+                    ${bypass} || printf '%s\n' "${sig}" >${stamp}
                   ''
                 else
                   ''printf '%s\n' "${sig}" >${stamp}''
@@ -214,6 +215,14 @@
         mount-tmpfs-scratch = tmpfsScratchScript;
       };
       bootDir = "/usr/local/libexec/darwin-boot";
+      mkBootDaemon = script: {
+        serviceConfig = {
+          ProgramArguments = [ "${bootDir}/${script}" ];
+          RunAtLoad = true;
+          StandardOutPath = "/var/log/${script}.log";
+          StandardErrorPath = "/var/log/${script}.log";
+        };
+      };
       libexecScripts =
         lib.mapAttrs' (name: drv: lib.nameValuePair "mount-volume-${name}" drv) volumeScripts
         // bootScripts;
@@ -331,15 +340,9 @@
             }
           );
         };
-        devCacheDir = lib.mkOption {
-          type = lib.types.nullOr lib.types.str;
-          readOnly = true;
-          default =
-            if config.local.darwin.volumes ? developer then
-              "${config.local.darwin.volumes.developer.mountPoint}/.cache"
-            else
-              null;
-        };
+        devCacheDir = mkDerived (lib.types.nullOr lib.types.str) (
+          lib.mapNullable (v: "${v.mountPoint}/.cache") (config.local.darwin.volumes.developer or null)
+        );
         sysctl = lib.mkOption {
           type = lib.types.attrsOf (lib.types.either lib.types.int lib.types.str);
           default = { };
@@ -483,11 +486,14 @@
         preActivation.text = lib.mkMerge [
           (lib.mkOrder 100 "${stampStatInit}${hasEntriesInit}")
           ''
-            [[ ! -e /usr/local/libexec/nix-store-mount ]] || /bin/rm -f -- /usr/local/libexec/nix-store-mount
+            /bin/rm -f -- /usr/local/libexec/nix-store-mount
             ${mkStampBlock {
               name = "darwin-boot";
               key = libexecScripts;
-              paths = [ (lib.escapeShellArg bootDir) ];
+              paths = [
+                (lib.escapeShellArg bootDir)
+              ]
+              ++ map (n: lib.escapeShellArg "${bootDir}/${n}") (lib.attrNames libexecScripts);
               body = ''
                 /usr/bin/install -d -m 0755 -o root -g wheel ${bootDir}
                 _boot_ng=0
@@ -594,9 +600,7 @@
         users.text = lib.mkMerge [
           (mkStampGate (usersStamp // { name = "users"; }))
           (lib.mkOrder 2010 ''
-            if (( _users_run )); then
-              /bin/cp -f /var/db/nix-darwin-users.stamp /var/db/nix-darwin-checks-users.stamp
-            fi
+            (( !_users_run )) || /bin/cp -f /var/db/nix-darwin-users.stamp /var/db/nix-darwin-checks-users.stamp
           '')
         ];
         applications.text = mkStampGate {
@@ -616,9 +620,7 @@
           })
           (lib.mkOrder 1550 (
             lib.optionalString darwin.acHighPowerMode ''
-              if [[ ''${ /usr/bin/pmset -g cap 2>/dev/null; } == *highpowermode* ]]; then
-                /usr/bin/pmset -c powermode 2
-              fi
+              [[ ''${ /usr/bin/pmset -g cap 2>/dev/null; } != *highpowermode* ]] || /usr/bin/pmset -c powermode 2
             ''
           ))
         ];
@@ -645,18 +647,17 @@
           })
           (lib.mkOrder 1270 ''
             /usr/bin/install -d -m 0755 -o root -g wheel /Library/Preferences/FeatureFlags ${lib.escapeShellArg featureFlagDir}
+            _ff_ae=0
+            shopt -q array_expand_once || { _ff_ae=1; shopt -s array_expand_once; }
             declare -A _ff_keep=(${
               lib.concatMapStringsSep " " (d: "[${lib.escapeShellArg "${d}.plist"}]=1") (
                 lib.attrNames featureFlagPlists
               )
             })
-            if [[ -f ${lib.escapeShellArg featureFlagManifest} ]]; then
-              while IFS= read -r _ff_old; do
-                if [[ -n $_ff_old && ! -v _ff_keep[$_ff_old] ]]; then
-                  /bin/rm -f -- ${lib.escapeShellArg featureFlagDir}/"$_ff_old"
-                fi
-              done <${lib.escapeShellArg featureFlagManifest}
-            fi
+            [[ ! -f ${lib.escapeShellArg featureFlagManifest} ]] || while IFS= read -r _ff_old; do
+              [[ -z $_ff_old || -v _ff_keep[$_ff_old] ]] || /bin/rm -f -- ${lib.escapeShellArg featureFlagDir}/"$_ff_old"
+            done <${lib.escapeShellArg featureFlagManifest}
+            (( !_ff_ae )) || shopt -u array_expand_once
             ${lib.concatMapAttrsStringSep "\n" (
               d: src:
               "/usr/bin/install -m 0644 -o root -g wheel ${src} ${lib.escapeShellArg "${featureFlagDir}/${d}.plist"}"
@@ -688,20 +689,8 @@
         ) volumes
         // {
           activate-system.script = lib.mkBefore "${stampStatInit}${hasEntriesInit}";
-          sysctl-tuning.serviceConfig = {
-            ProgramArguments = [ "${bootDir}/sysctl-tuning" ];
-            RunAtLoad = true;
-            StandardOutPath = "/var/log/sysctl-tuning.log";
-            StandardErrorPath = "/var/log/sysctl-tuning.log";
-          };
-          tmpfs-scratch = lib.mkIf tmpfsCfg.enable {
-            serviceConfig = {
-              ProgramArguments = [ "${bootDir}/mount-tmpfs-scratch" ];
-              RunAtLoad = true;
-              StandardOutPath = "/var/log/mount-tmpfs-scratch.log";
-              StandardErrorPath = "/var/log/mount-tmpfs-scratch.log";
-            };
-          };
+          sysctl-tuning = mkBootDaemon "sysctl-tuning";
+          tmpfs-scratch = lib.mkIf tmpfsCfg.enable (mkBootDaemon "mount-tmpfs-scratch");
         };
     };
 }

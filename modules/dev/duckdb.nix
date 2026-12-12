@@ -11,22 +11,34 @@ in
       ...
     }:
     let
+      inherit (lib) types;
       inherit (pkgs.stdenv.hostPlatform) isDarwin system;
+      cfg = config.local.duckdb;
 
       # --- [EXTENSIONS] -----------------------------------------------------------------
 
-      extensions = lib.mapAttrs (name: assets: {
-        path = "v${manifest.pins.duckdb.version}/${
-          manifest.packages.duckdb.source.extPlatforms.${system}
-        }/${name}.duckdb_extension";
-        gz = pkgs.fetchurl { inherit (assets.${system}) url hash; };
-      }) manifest.pins.duckdb.extensions;
-      duckdbExtensions = pkgs.runCommandLocal "duckdb-extensions" { } (
-        lib.concatMapAttrsStringSep "\n" (_: extension: ''
-          mkdir -p "$out/${dirOf extension.path}"
-          gzip -dc ${extension.gz} > "$out/${extension.path}"
-        '') extensions
-      );
+      pin = manifest.pins.duckdb;
+      dataDir = "${config.xdg.dataHome}/duckdb";
+      extDir = "v${pin.version}/${manifest.packages.duckdb.source.extPlatforms.${system}}";
+      duckdbExtensions = pkgs.runCommandLocal "duckdb-extensions" { } ''
+        mkdir -p "$out/${extDir}"
+        ${lib.concatMapAttrsStringSep "\n" (
+          n: a: ''gzip -dc ${pkgs.fetchurl a.${system}} > "$out/${extDir}/${n}.duckdb_extension"''
+        ) pin.extensions}
+      '';
+
+      # --- [BUILDERS] -------------------------------------------------------------------
+
+      ro =
+        type: default: text:
+        lib.mkOption {
+          readOnly = true;
+          inherit type default;
+          defaultText = lib.literalMD text;
+        };
+      opt = type: default: lib.mkOption { inherit type default; };
+      sql =
+        v: if builtins.isString v then "'${lib.replaceStrings [ "'" ] [ "''" ] v}'" else builtins.toJSON v;
     in
     {
 
@@ -34,55 +46,53 @@ in
 
       # Pinned extensions load only into the DuckDB build they were compiled for
       options.local.duckdb = {
-        package = lib.mkOption {
-          readOnly = true;
-          type = lib.types.package;
-          default = pkgs.local.duckdb;
-        };
-        sqliteScanner = lib.mkOption {
-          readOnly = true;
-          type = lib.types.str;
-          default = "${duckdbExtensions}/${extensions.sqlite_scanner.path}";
-        };
-        extensionSetupSql = lib.mkOption {
-          readOnly = true;
-          type = lib.types.str;
-          default = "SET extension_directories = ['${config.xdg.dataHome}/duckdb/extensions', '${duckdbExtensions}'];";
-        };
-        initSql = lib.mkOption {
-          type = lib.types.lines;
-          default = "";
-        };
+        package = ro types.package pkgs.local.duckdb "`pkgs.local.duckdb`";
+        sqliteScanner =
+          ro types.str "${duckdbExtensions}/${extDir}/sqlite_scanner.duckdb_extension"
+            "derived";
+        extensionSetupSql =
+          ro types.str "SET extension_directories = ['${dataDir}/extensions', '${duckdbExtensions}'];"
+            "derived";
+        loadExtensions = opt (types.listOf types.str) [ "spatial" ];
+        dotCommands = opt (types.listOf types.str) [
+          ".startup_text none"
+          ".auto_format on"
+          ".highlight_mode dark"
+        ];
+        settings = opt (types.attrsOf (types.either types.bool (types.either types.int types.str))) { };
+        initSql = opt types.lines "";
       };
+
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      config.local.duckdb.settings = lib.mapAttrs (_: lib.mkDefault) (
+        {
+          temp_directory = "${config.xdg.cacheHome}/duckdb";
+          secret_directory = "${dataDir}/stored_secrets";
+          max_temp_directory_size = if isDarwin then "64GiB" else "8GiB";
+          memory_limit = "50%";
+          external_file_cache_spill = true;
+          parquet_metadata_cache = true;
+          enable_http_metadata_cache = true;
+          progress_bar_time = 1000;
+        }
+        // lib.optionalAttrs (lib.elem "spatial" cfg.loadExtensions) { geometry_always_xy = true; }
+      );
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      config.home.packages = [ config.local.duckdb.package ];
+      config.home.packages = [ cfg.package ];
 
       # --- [DUCKDB] ---------------------------------------------------------------------
 
       config.home.sessionVariables.DUCKDB_HISTORY = "${config.xdg.stateHome}/duckdb_history";
-
-      # --- [DUCKDBRC] -------------------------------------------------------------------
-
       # Writable XDG dir at [0] takes ad-hoc INSTALL, read-only Nix store at [1] serves offline LOAD
-      config.home.file.".duckdbrc".text =
-        let
-          tempLimit = if isDarwin then "64GiB" else "8GiB";
-        in
-        ''
-          .startup_text none
-          .auto_format on
-          SET temp_directory = '${config.xdg.cacheHome}/duckdb';
-          SET secret_directory = '${config.xdg.dataHome}/duckdb/stored_secrets';
-          ${config.local.duckdb.extensionSetupSql}
-          SET max_temp_directory_size = '${tempLimit}';
-          SET memory_limit = '50%';
-          SET external_file_cache_spill = true;
-          SET progress_bar_time = 1000;
-          LOAD spatial;
-          SET geometry_always_xy = true;
-          ${config.local.duckdb.initSql}
-        '';
+      config.home.file.".duckdbrc".text = lib.concatLines (
+        cfg.dotCommands
+        ++ [ cfg.extensionSetupSql ]
+        ++ map (ext: "LOAD ${ext};") cfg.loadExtensions
+        ++ lib.mapAttrsToList (name: value: "SET ${name} = ${sql value};") cfg.settings
+        ++ lib.optional (cfg.initSql != "") cfg.initSql
+      );
     };
 }

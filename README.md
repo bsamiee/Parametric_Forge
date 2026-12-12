@@ -1,6 +1,6 @@
 # [PARAMETRIC_FORGE]
 
-Composable Nix library, package overlay, naked dev-environment framework, and multi-OS `nix-darwin`, NixOS, and Home Manager flake for `aarch64-darwin`, `aarch64-linux`, and `x86_64-linux` with hosts `macbook`, `sandbox`, `derby`, and `lucky`. Exports `overlays.{local,wrappers,default}`, `flakeModules.{default,envs,formatter}`, `lib.{versions,ciNixConf,ciPlan,ciSystems,ciEnvRoots,checkFlakeLock,drvPaths,inventory,nixosInventory,mkTreefmt,envs,oci,wrapperModules}`, `{nixos,darwin,home}Modules`, and `templates.{default,rust-polyglot,devshell}`.
+Composable Nix library, package overlay, naked dev-environment framework, and multi-OS `nix-darwin`, NixOS, and Home Manager flake for `aarch64-darwin`, `aarch64-linux`, and `x86_64-linux` with hosts `macbook`, `sandbox`, `derby`, and `lucky`. Exports `overlays.{local,wrappers,default}`, `flakeModules.{default,envs,formatter}`, `lib.{versions,ciNixConf,ciPlan,ciSystems,ciEnvRoots,checkFlakeLock,drvPaths,inventory,nixosInventory,mkTreefmt,envs,oci,mkNspawnContainer,wrapperModules}`, `{nixos,darwin,home}Modules`, and `templates.{default,rust-polyglot,devshell}`.
 
 ## [01]-[LAYOUT]
 
@@ -10,7 +10,7 @@ Composable Nix library, package overlay, naked dev-environment framework, and mu
 Parametric_Forge/
 ├── .github/
 │   ├── actions/setup-nix/         # Composite action: upstream Nix 2.36.0, auto-resolved niks3 substituter, push daemon, 0600 OIDC netrc
-│   ├── workflows/                 # build-cache.yml (flake checks, lock drift, cask lint, cache builds) and update-pins.yml
+│   ├── workflows/                 # build-cache.yml (flake checks, lock drift, cask lint, cache builds, VM tests) and update-pins.yml
 │   ├── cache.jq                   # Cache-miss planning with plan and build summaries
 │   ├── format.jq                  # Tables, IEC sizes, durations, and timestamps for cache.jq and pins.jq
 │   └── pins.jq                    # Pin move tables and filtered dix derivation deltas
@@ -19,15 +19,15 @@ Parametric_Forge/
 │   ├── _templates/                # Starter consumer flakes (default, rust-polyglot, devshell) auto-derived into flake.templates
 │   ├── apps/                      # Desktop apps and IDEs (adobe, blender/, f3d, libreoffice, parallels, unreal, vscode)
 │   ├── cli/                       # Cross-OS CLI tools and colocated local.wrappers.*
-│   ├── dev/                       # Toolchains (buildbroker, dotnet, duckdb, git, github, mise, node, packages, python) and envs/
+│   ├── dev/                       # Toolchains (buildbroker, containers, dotnet, duckdb, git, github, mise, node, packages, python) and envs/
 │   ├── hosts/                     # Orthogonal host schema (hosts), deploy/install (install), probes, macbook, sandbox, derby, lucky
 │   ├── macos/                     # macOS UX, Homebrew, local Casks/ tap (6 casks), applications, catalog, desktop, launchd, spotlight
 │   ├── media/                     # Media tools and colocated local.wrappers.*
 │   ├── packages/                  # Spliced overlay, wrappers, package outputs, manifest, pins.json, hammer, update-pins
-│   ├── repo/                      # Flat exports, checks, native treefmt formatter, CI plan, drvs/inventory, OCI builders, bench
-│   ├── services/                  # Fleet services (atuin, github-runner, niks3, nx-cache, rustfs, traefik)
+│   ├── repo/                      # Flat exports, checks, native treefmt formatter, CI plan, drvs/inventory, OCI builders, vm-tests, bench
+│   ├── services/                  # Fleet services (atuin, github-runner, niks3, nx-cache, postgresql, rustfs, traefik)
 │   ├── shell/                     # Zsh, Starship, fzf, carapace, zoxide
-│   ├── system/                    # OS and HM core (darwin, environment, home-manager, network, nix, nixos, redeploy, secrets, security, server, ssh, users, vm, vps)
+│   ├── system/                    # OS and HM core (darwin, environment, hardware, home-manager, network, nix, nixos, redeploy, secrets, security, server, ssh, systemd, users, vm, vps, workstation)
 │   ├── terminal/                  # Key chords, Karabiner, tmux, WezTerm, Zellij
 │   └── theme/                     # Flake-level Dracula theme tokens and typography
 ├── packages/                      # Source-built and patched derivations, uv-tools, npm-tools, and Crane zellij-statusbar crate
@@ -67,7 +67,7 @@ Systems run upstream Nix `2.36.0` (`pkgs.nixVersions.latest`, `channel.enable = 
 |  [01]   | `experimental-features`                                     | `nix-command`, `flakes`, `pipe-operators`, `blake3-hashes`, `fetch-closure` (`+auto-allocate-uids`, `+cgroups` on NixOS) |
 |  [02]   | `sandbox` / `trusted-users`                                 | `"relaxed"` / `@admin` on Darwin, `@wheel` on NixOS                     |
 |  [03]   | `max-jobs` / `cores`                                        | Per host (`4`/`0` `macbook`, `2`/`2` `sandbox`, `2`/`4` `derby`, `1`/`0` `lucky`) |
-|  [04]   | `min-free` / `max-free`                                     | `"10G"` / `"30G"` (`"2G"` / `"6G"` on `sandbox`)                        |
+|  [04]   | `min-free` / `max-free`                                     | `"10G"` / `"30G"` (`"512M"` / `"2G"` on `sandbox`)                      |
 |  [05]   | `http3` / `http-connections` / `max-substitution-jobs`      | `true` / `50` / `32`                                                    |
 |  [06]   | `stalled-download-timeout` / `max-silent-time` / `timeout`  | `30` / `1800` / `14400` on `role-server`                                |
 |  [07]   | `narinfo-cache-{negative,positive,meta}-ttl`                | `60` / `86400` / `86400`                                                |
@@ -85,7 +85,7 @@ Local packages live in spliced scope `pkgs.local` (`modules/packages/_overlay.ni
 
 ## [04]-[DEPLOY_AND_HOMEBREW]
 
-`redeploy` (`modules/system/redeploy.nix`) wraps `nh darwin` or `nh os`, serializes runs with `/usr/bin/lockf` (`flock` on Linux), cleans expired build roots via validated `angrr` before `nix store gc`, and deploys VPS hosts through `deploy-rs`:
+`redeploy` (`modules/system/redeploy.nix`) wraps `nh darwin` or `nh os`, serializes runs with `/usr/bin/lockf` (`flock` on Linux), cleans expired build roots via validated `angrr` before `harmonia-gc`, and deploys VPS hosts through `deploy-rs`:
 
 | [INDEX] | [COMMAND]                           | [ACTION]                                                                               |
 | :-----: | :---------------------------------- | :------------------------------------------------------------------------------------- |

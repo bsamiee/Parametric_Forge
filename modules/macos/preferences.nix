@@ -80,9 +80,12 @@
         WebKitDeveloperExtras = true;
       };
 
-      # --- [SEARCH_AND_AI] --------------------------------------------------------------
+      # --- [DEFAULTS] -------------------------------------------------------------------
 
       targets.darwin.defaults = {
+
+        # --- [SEARCH_AND_AI]
+
         "com.apple.Spotlight".EnabledPreferenceRules = [ "Custom.relatedContents" ];
         "com.apple.CloudSubscriptionFeatures.optIn"."auto_opt_in" = false;
         "com.apple.assistant.backedup"."Enable Offline Mode For Apple Intelligence" = true;
@@ -142,7 +145,10 @@
         "com.apple.LaunchServices".LSQuarantine = false;
         "com.apple.sharingd".DiscoverableMode = "Contacts Only";
         "com.apple.bird"."optimize-storage" = true;
-        "com.apple.desktopservices".DSDontWriteUSBStores = true;
+        "com.apple.desktopservices" = {
+          DSDontWriteNetworkStores = true;
+          DSDontWriteUSBStores = true;
+        };
         "com.apple.ImageCapture".disableHotPlug = true;
         "com.apple.AdLib".allowIdentifierForAdvertising = false;
       };
@@ -159,25 +165,18 @@
       home.activation = {
         setDarwinDefaults = lib.mkForce (
           lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            dry=0
-            [[ ! -v DRY_RUN ]] || dry=1
-            actions=''${ /usr/bin/osascript -l JavaScript ${./defaults.js} ${defaultsManifest} "$dry"; }
-            if [[ -n $actions ]]; then
-              while IFS=$'\t' read -r kind arg1 arg2 arg3 arg4; do
-                case $kind in
-                  write)
-                    plist=''${ /usr/bin/base64 -d <<<"$arg4"; }
-                    if [[ $arg1 == -currentHost ]]; then
-                      run /usr/bin/defaults -currentHost write "$arg2" "$arg3" "$plist"
-                    else
-                      run /usr/bin/defaults write "$arg2" "$arg3" "$plist"
-                    fi
-                    ;;
-                  restart) run /usr/bin/killall -q "$arg1" || : ;;
-                  *) ;;
-                esac
-              done <<<"$actions"
-            fi
+            actions=''${ /usr/bin/osascript -l JavaScript ${./defaults.js} ${defaultsManifest} "''${DRY_RUN+1}"; }
+            [[ -z $actions ]] || while IFS=$'\t' read -r kind arg1 arg2 arg3 arg4; do
+              case $kind in
+                write)
+                  plist=''${ /usr/bin/base64 -d <<<"$arg4"; }
+                  scope=()
+                  [[ $arg1 != -currentHost ]] || scope=(-currentHost)
+                  run /usr/bin/defaults "''${scope[@]}" write "$arg2" "$arg3" "$plist"
+                  ;;
+                restart) run /usr/bin/killall -q "$arg1" || : ;;
+              esac
+            done <<<"$actions"
           ''
         );
         screenCaptureApprovals = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

@@ -202,10 +202,10 @@ in
         # envfs automatically disables wsl.populateBin and forwards wsl.extraBin
         services.envfs.enable = lib.mkDefault true;
         # WSL manages /etc/resolv.conf directly
-        services.resolved.enable = false;
+        services.resolved.enable = lib.mkOverride 900 false;
         networking.useNetworkd = lib.mkOverride 900 false;
-        networking.nftables.enable = false;
-        zramSwap.enable = false;
+        networking.nftables.enable = lib.mkOverride 900 false;
+        zramSwap.enable = lib.mkOverride 900 false;
         services.openssh.enable = lib.mkOverride 900 false;
       };
   };

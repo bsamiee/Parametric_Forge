@@ -106,6 +106,7 @@
         let
           inherit (config.local) user;
           inherit (config.local.site) network;
+          hostKeyPath = "/var/lib/ssh/ssh_host_ed25519_key";
         in
         {
           imports = [ siteOptions ];
@@ -120,11 +121,11 @@
           };
           environment.etc = {
             "ssh/ssh_host_ed25519_key" = {
-              source = "/var/lib/ssh/ssh_host_ed25519_key";
+              source = hostKeyPath;
               mode = "direct-symlink";
             };
             "ssh/ssh_host_ed25519_key.pub" = {
-              source = "/var/lib/ssh/ssh_host_ed25519_key.pub";
+              source = "${hostKeyPath}.pub";
               mode = "direct-symlink";
             };
           };
@@ -134,7 +135,7 @@
           services.openssh = {
             hostKeys = lib.mkForce [
               {
-                path = "/var/lib/ssh/ssh_host_ed25519_key";
+                path = hostKeyPath;
                 type = "ed25519";
               }
             ];

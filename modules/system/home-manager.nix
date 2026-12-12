@@ -5,7 +5,7 @@ let
   # --- [STAMPS] -------------------------------------------------------------------------
 
   stampStatInit = ''
-    enable -f stat stat 2>/dev/null || :
+    enable -f stat stat
     # shellcheck disable=SC2329
     _stamp_stat() {
       local _out=$1 _p
@@ -86,21 +86,20 @@ in
           jqBin = lib.getExe pkgs.jq;
           pgrepBin =
             if pkgs.stdenv.hostPlatform.isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
-          jqCreate =
-            if cfg.expr != null then
-              "${jqBin} ${cfg.indent} -n --argjson path ${pathJson} --argjson patch ${patchJson} ${lib.escapeShellArg "({} | (${cfg.expr}))"}"
-            else
-              "${jqBin} ${cfg.indent} -n --argjson path ${pathJson} --argjson patch ${patchJson} 'setpath($path; $patch)'";
+          jqBase = "${jqBin} ${cfg.indent} --argjson path ${pathJson} --argjson patch ${patchJson}";
+          jqCreate = "${jqBase} -n ${
+            lib.escapeShellArg (if cfg.expr != null then "({} | (${cfg.expr}))" else "setpath($path; $patch)")
+          }";
           jqMerge =
             if cfg.expr != null then
               ''
-                select(length == 1) | .[0] | select(type == "object")
+                select(length == 1) | .[0] | objects
                 | . as $orig | (${cfg.expr}) | select(. != $orig)
               ''
             else
               ''
-                select(length == 1) | .[0] | select(type == "object" and ((getpath($path) // {}) | type) == "object")
-                | (getpath($path) // {}) as $old | select($old + $patch != $old) | setpath($path; $old + $patch)
+                select(length == 1) | .[0] | objects
+                | ((getpath($path) // {}) | objects) as $old | select($old + $patch != $old) | setpath($path; $old + $patch)
               '';
         in
         lib.hm.dag.entryAfter [ "writeBoundary" ] (wrapStamp {
@@ -111,73 +110,79 @@ in
             enable -f mktemp mktemp 2>/dev/null || :
             enable -f rm rm 2>/dev/null || :
             enable -f chmod chmod 2>/dev/null || :
-            ${lib.optionalString (cfg.mode == null) "enable -f stat stat 2>/dev/null || :"}
-            _file=${fileArg}
-            ${
-              lib.optionalString (cfg.exe != null) ''
+            _patch_json() {
+              local _file=${fileArg} _tmp="" _current _merged _jq_rc=0
+              trap 'rm -f -- "''${_tmp:-}"; trap - RETURN' RETURN
+              ${lib.optionalString (cfg.exe != null) ''
                 if ${pgrepBin} -qx ${lib.escapeShellArg cfg.exe}; then
                   _stamp_write=0
-                elif
-              ''
-            }${lib.optionalString (cfg.exe == null) "if"} [[ ! -f $_file ]]; then
-              ${
-                if cfg.create then
-                  ''
-                    if [[ -v DRY_RUN ]]; then
-                      printf 'create %s\n' "$_file"
-                    else
+                  return 0
+                fi
+              ''}
+              if [[ ! -f $_file ]]; then
+                ${
+                  if cfg.create then
+                    ''
+                      if [[ -v DRY_RUN ]]; then
+                        printf 'create %s\n' "$_file"
+                        return 0
+                      fi
                       [[ -d ''${_file%/*} ]] || install -d -m ${lib.escapeShellArg cfg.dirMode} -- "''${_file%/*}"
                       _tmp=''${ mktemp "$_file.XXXXXX"; }
-                      if ${jqCreate} >"$_tmp"; then
-                        ${lib.optionalString (cfg.mode != null) ''chmod -- ${lib.escapeShellArg cfg.mode} "$_tmp"''}
-                        mv -f -- "$_tmp" "$_file"
-                      else
-                        rm -f -- "$_tmp"
-                        exit 1
-                      fi
-                    fi
-                  ''
-                else
-                  "_stamp_write=0"
-              }
-            elif [[ ! -s $_file || ! -w $_file || -L $_file ]]; then
-              _stamp_write=0
-            else
-              _current=$(<"$_file")
-              _jq_rc=0
-              _merged=''${ ${jqBin} ${cfg.indent} -es --argjson path ${pathJson} --argjson patch ${patchJson} ${lib.escapeShellArg jqMerge} <<<"$_current"; } || _jq_rc=$?
-              if (( _jq_rc == 0 )); then
-                if [[ -v DRY_RUN ]]; then
-                  printf 'update %s\n' "$_file"
-                else
-                  _tmp=''${ mktemp "$_file.XXXXXX"; }
-                  printf '%s\n' "$_merged" >"$_tmp"
-                  ${
-                    if cfg.mode != null then
-                      ''chmod -- ${lib.escapeShellArg cfg.mode} "$_tmp"''
-                    else
-                      ''
-                        declare -A _st=()
-                        if stat -A _st -- "$_file" 2>/dev/null; then
-                          chmod -- "''${_st[perms]}" "$_tmp"
-                        fi
-                      ''
-                  }
-                  if [[ $(<"$_file") == "$_current" ]]${
-                    lib.optionalString (cfg.exe != null) " && ! ${pgrepBin} -qx ${lib.escapeShellArg cfg.exe}"
-                  }; then
-                    mv -f -- "$_tmp" "$_file"
+                      ${jqCreate} >"$_tmp" || { rm -f -- "$_tmp"; return 1; }
+                      ${lib.optionalString (
+                        cfg.mode != null
+                      ) ''chmod -- ${lib.escapeShellArg cfg.mode} "$_tmp" || { rm -f -- "$_tmp"; return 1; }''}
+                      mv -f -- "$_tmp" "$_file" || { rm -f -- "$_tmp"; return 1; }
+                    ''
                   else
-                    rm -f -- "$_tmp"
-                    _stamp_write=0
-                  fi
-                fi
-              elif (( _jq_rc != 4 )); then
+                    ''
+                      _stamp_write=0
+                    ''
+                }
+                return 0
+              fi
+              if [[ ! -s $_file || ! -w $_file || -L $_file ]]; then
+                _stamp_write=0
+                return 0
+              fi
+              _current=$(<"$_file")
+              _merged=''${ ${jqBase} -es ${lib.escapeShellArg jqMerge} <<<"$_current"; } || _jq_rc=$?
+              if (( _jq_rc == 4 )); then
+                return 0
+              elif (( _jq_rc != 0 )); then
                 printf 'jsonPatch-%s: jq failed (%d) on %s\n' ${lib.escapeShellArg name} "$_jq_rc" "$_file" >&2
                 _stamp_write=0
-                exit "$_jq_rc"
+                return "$_jq_rc"
               fi
-            fi
+              if [[ -v DRY_RUN ]]; then
+                printf 'update %s\n' "$_file"
+                return 0
+              fi
+              _tmp=''${ mktemp "$_file.XXXXXX"; }
+              printf '%s\n' "$_merged" >"$_tmp" || { rm -f -- "$_tmp"; return 1; }
+              ${
+                if cfg.mode != null then
+                  ''chmod -- ${lib.escapeShellArg cfg.mode} "$_tmp" || { rm -f -- "$_tmp"; return 1; }''
+                else
+                  ''
+                    local -A _st=()
+                    if stat -A _st -- "$_file" 2>/dev/null; then
+                      chmod -- "''${_st[perms]}" "$_tmp" || { rm -f -- "$_tmp"; return 1; }
+                    fi
+                  ''
+              }
+              if [[ $(<"$_file") == "$_current" ]]${
+                lib.optionalString (cfg.exe != null) " && ! ${pgrepBin} -qx ${lib.escapeShellArg cfg.exe}"
+              }; then
+                mv -f -- "$_tmp" "$_file" || { rm -f -- "$_tmp"; return 1; }
+              else
+                rm -f -- "$_tmp"
+                _stamp_write=0
+              fi
+            }
+            _patch_json
+            unset -f _patch_json
           '';
         });
     in
@@ -304,7 +309,7 @@ in
         pruneActivationStamps = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           if [[ ! -v DRY_RUN ]]; then
             (
-              shopt -s nullglob
+              shopt -s array_expand_once nullglob
               enable -f rm rm 2>/dev/null || :
               stamp_dir=${lib.escapeShellArg stampDir}
               declare -A _keep=(${

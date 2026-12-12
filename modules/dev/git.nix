@@ -23,9 +23,10 @@
           (lib.getBin pkgs.libxml2)
         ];
         text = ''
-          unzip -Z1 "$1" | LC_ALL=C sort | while IFS= read -r member; do
+          file=''${1:?usage: idml-text <file.idml>}
+          unzip -Z1 "$file" | LC_ALL=C sort | while IFS= read -r member; do
             printf '== %s\n' "$member"
-            [[ $member != *.xml ]] || unzip -p "$1" "$member" | xmllint --format -
+            [[ $member != *.xml ]] || unzip -p "$file" "$member" | xmllint --format -
           done
         '';
       };

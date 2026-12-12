@@ -204,8 +204,9 @@ impl StatusBar {
 
     #[must_use]
     pub fn pipe(&self, message: &PipeMessage, context: EventContext) -> Outcome {
-        let mut clients = self.clients.keys();
-        let sole = clients.next().copied().filter(|_| clients.next().is_none());
+        let sole = (self.clients.len() == 1)
+            .then(|| self.clients.first_key_value().map(|(&id, _)| id))
+            .flatten();
         let client = context
             .client_id
             .or(sole)
@@ -245,32 +246,35 @@ impl StatusBar {
         context: EventContext,
         mut change: impl FnMut(&mut Client) -> bool,
     ) -> RenderResponse {
-        let targets: Vec<ClientId> = context.client_id.map_or_else(
-            || self.clients.keys().copied().collect(),
-            |client_id| vec![client_id],
-        );
-        targets
-            .into_iter()
-            .fold(RenderResponse::Nothing, |render, client_id| {
+        match context.client_id {
+            Some(client_id) => {
                 if change(self.clients.entry(client_id).or_default()) {
-                    render.merge(RenderResponse::Client(client_id))
+                    RenderResponse::Client(client_id)
                 } else {
-                    render
+                    RenderResponse::Nothing
                 }
-            })
+            }
+            None => self
+                .clients
+                .iter_mut()
+                .filter_map(|(&client_id, client)| {
+                    change(client).then_some(RenderResponse::Client(client_id))
+                })
+                .fold(RenderResponse::Nothing, RenderResponse::merge),
+        }
     }
 
     fn expire(&mut self, now: Instant) -> Outcome {
-        let render = self.clients.iter_mut().fold(
-            RenderResponse::Nothing,
-            |render, (&client_id, client)| {
-                if client.hover.take_if(|hover| hover.until <= now).is_some() {
-                    render.merge(RenderResponse::Client(client_id))
-                } else {
-                    render
-                }
-            },
-        );
+        let render = self
+            .clients
+            .iter_mut()
+            .filter_map(|(&client_id, client)| {
+                client
+                    .hover
+                    .take_if(|hover| hover.until <= now)
+                    .map(|_| RenderResponse::Client(client_id))
+            })
+            .fold(RenderResponse::Nothing, RenderResponse::merge);
         let pending = self
             .clients
             .values()
@@ -329,24 +333,40 @@ impl StatusBar {
     // --- [POINTER]
 
     fn track_mouse(&mut self, mouse: Mouse, context: EventContext, now: Instant) -> Outcome {
-        let (Some(slot_id), Some(client_id), Mouse::LeftClick(_, column) | Mouse::Hover(_, column)) =
-            (context.slot_id, context.client_id, mouse)
-        else {
+        #[derive(Clone, Copy)]
+        enum PointerAction {
+            Click,
+            Hover,
+        }
+
+        let (Some(slot_id), Some(client_id)) = (context.slot_id, context.client_id) else {
             return Outcome::default();
+        };
+        let (action, column) = match mouse {
+            Mouse::LeftClick(_, column) => (PointerAction::Click, column),
+            Mouse::Hover(_, column) => (PointerAction::Hover, column),
+            Mouse::RightClick(..)
+            | Mouse::DoubleClick(..)
+            | Mouse::Hold(..)
+            | Mouse::Release(..)
+            | Mouse::ScrollUp(..)
+            | Mouse::ScrollDown(..)
+            | Mouse::ScrollLeft(..)
+            | Mouse::ScrollRight(..) => return Outcome::default(),
         };
         let hit = self
             .drawn
             .get(&(slot_id, client_id))
             .and_then(|line| line.at(column));
-        match (mouse, self.slots.get(&slot_id).copied()) {
-            (Mouse::LeftClick(..), _) => Outcome {
+        match (action, self.slots.get(&slot_id).copied()) {
+            (PointerAction::Click, Some(Bar::Top | Bar::Bottom) | None) => Outcome {
                 render: RenderResponse::Nothing,
                 effects: hit
                     .and_then(|hit| self.click(client_id, hit))
                     .into_iter()
                     .collect(),
             },
-            (Mouse::Hover(..), Some(Bar::Top)) => {
+            (PointerAction::Hover, Some(Bar::Top)) => {
                 let client = self.clients.entry(client_id).or_default();
                 let changed = client.hover.map(|hover| hover.hit) != hit;
                 client.hover = hit.map(|hit| Hover {
@@ -367,7 +387,7 @@ impl StatusBar {
                         .collect(),
                 }
             }
-            _ => Outcome::default(),
+            (PointerAction::Hover, Some(Bar::Bottom) | None) => Outcome::default(),
         }
     }
 

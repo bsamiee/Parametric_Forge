@@ -530,7 +530,7 @@
         command = ''
           dir=${lib.escapeShellArg "${home}/Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite/FileProviderLogs"}
           [[ -d $dir ]] || exit 0
-          fd --hidden --no-ignore --type f -e odlgz -e odlsent --changed-before 14d . "$dir" -X rm -f
+          fd --hidden --no-ignore --type f -e odlgz -e odlsent --changed-before 14d . "$dir" -X rm -f --
         '';
       };
 
@@ -541,7 +541,7 @@
           NSFixedPitchFont = "${lib.replaceStrings [ " " ] [ "" ] quicklookMono}-Regular";
           NSFixedPitchFontSize = 12;
         };
-        "${home}/Library/Preferences/org.sbarex.SourceCodeSyntaxHighlight" = {
+        "${home}/Library/Preferences/${applications.syntaxHighlight.id}" = {
           format = "html";
           "theme-dark" = "!${theme.name}";
           "theme-dark-color" = theme.roles.surface.base.hex;

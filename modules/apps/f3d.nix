@@ -14,7 +14,8 @@
   flake.modules.homeManager.darwin =
     { config, pkgs, ... }:
     let
-      inherit (config.local.theme) roles;
+      inherit (config.local) theme;
+      inherit (theme) roles;
     in
     {
 
@@ -24,14 +25,17 @@
         (pkgs.formats.json { }).generate "f3d-config.json"
           [
             {
-              options = {
-                background-color = roles.surface.base.hex;
-                grid-color = roles.text.subtle.hex;
-                backdrop-color = roles.surface.surface.hex;
-                font-color = roles.text.primary.hex;
-                ambient-occlusion = true;
-                grid-absolute = true;
-              };
+              options =
+                theme.hexOf {
+                  background-color = roles.surface.base;
+                  grid-color = roles.text.subtle;
+                  backdrop-color = roles.surface.surface;
+                  font-color = roles.text.primary;
+                }
+                // {
+                  ambient-occlusion = true;
+                  grid-absolute = true;
+                };
             }
             {
               match-type = "glob";

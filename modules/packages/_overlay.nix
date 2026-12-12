@@ -123,6 +123,7 @@ let
     let
       unpacked = row.source.unpack or false;
       raw = row.raw or false;
+      canComplete = row ? completion && final.stdenv.buildPlatform.canExecute final.stdenv.hostPlatform;
       dir = if unpacked then ''"$src"'' else ".";
       complete =
         shell:
@@ -132,17 +133,15 @@ let
     in
     {
       nativeBuildInputs =
-        lib.optional (row ? completion || row ? man) bp.installShellFiles
-        ++ lib.optional (row ? completion) bp.writableTmpDirAsHomeHook
+        lib.optional (canComplete || row ? man) bp.installShellFiles
+        ++ lib.optional canComplete bp.writableTmpDirAsHomeHook
         ++ lib.optional (!unpacked && lib.hasSuffix ".zip" row.source.asset or "") bp.unzip;
       install = lib.concatStringsSep "\n" (
         lib.mapAttrsToList (
           bin: path: ''install -Dm755 ${if raw then ''"$src"'' else "${dir}/${path}"} "$out/bin/${bin}"''
         ) (binsOf row)
         ++ map (page: "installManPage ${dir}/${page}") row.man or [ ]
-        ++
-          lib.optional (row ? completion)
-            "installShellCompletion --cmd ${row.mainProgram} ${complete "bash"} ${complete "fish"} ${complete "zsh"}"
+        ++ lib.optional canComplete "installShellCompletion --cmd ${row.mainProgram} ${complete "bash"} ${complete "fish"} ${complete "zsh"}"
       );
     }
     // lib.optionalAttrs (!unpacked && !raw) {
@@ -330,7 +329,6 @@ let
       enableCheck = (row.versionCheck or true) && row.mainProgram != null;
     in
     final.stdenvNoCC.mkDerivation (
-      _finalAttrs:
       removeAttrs recipe [
         "install"
         "preInstallCheck"

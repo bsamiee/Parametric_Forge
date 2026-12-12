@@ -13,6 +13,11 @@
   zstd,
 }:
 let
+  llvm = pkgs.llvmPackages_23;
+  shlib = stdenv.hostPlatform.extensions.sharedLibrary;
+
+  # --- [SOURCE] -------------------------------------------------------------------------
+
   version = "23.1.5";
   src = fetchFromGitHub {
     owner = "dotnet";
@@ -20,7 +25,9 @@ let
     tag = "v${version}";
     hash = "sha256-z206Yls9fe3Mk5OD1p+5C3Iq1C5BkQPqH6skCVqAZTs=";
   };
-  llvm = pkgs.llvmPackages_23;
+
+  # --- [LIBCLANGSHARP] ------------------------------------------------------------------
+
   llvmPrefix = pkgs.symlinkJoin {
     name = "clangsharp-llvm-${llvm23-sysroot.major}";
     paths = [
@@ -49,7 +56,6 @@ let
       "-DCMAKE_INSTALL_LIBDIR=lib"
     ];
   };
-  shlib = stdenv.hostPlatform.extensions.sharedLibrary;
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------

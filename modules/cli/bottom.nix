@@ -13,6 +13,8 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (theme) palette roles;
+      fg = c: { color = c.hex; };
+      hexList = map (c: c.hex);
       platform =
         if isDarwin then
           {
@@ -33,7 +35,7 @@
               "bridge.*"
               "ap1"
             ];
-            styles.memory.gpu_colors = map (c: c.hex) [
+            styles.memory.gpu_colors = hexList [
               palette.blue
               palette.purple
               palette.cyan
@@ -75,39 +77,47 @@
           retention = "5m";
         };
         styles = {
-          widgets = {
-            border_color = roles.focus.inactive.hex;
-            selected_border_color = roles.focus.active.hex;
-            widget_title.color = roles.accent.primary.hex;
-            text.color = roles.text.primary.hex;
-            selected_text = {
-              color = roles.text.inverse.hex;
-              bg_color = roles.focus.active.hex;
+          widgets =
+            theme.hexOf {
+              border_color = roles.focus.inactive;
+              selected_border_color = roles.focus.active;
+            }
+            // {
+              widget_title = fg roles.accent.primary;
+              text = fg roles.text.primary;
+              selected_text = theme.hexOf {
+                color = roles.text.inverse;
+                bg_color = roles.focus.active;
+              };
+              disabled_text = fg roles.text.muted;
             };
-            disabled_text.color = roles.text.muted.hex;
-          };
-          tables.headers = {
-            color = roles.accent.primary.hex;
+          tables.headers = fg roles.accent.primary // {
             bold = true;
           };
-          graphs = {
-            graph_color = roles.surface.selected.hex;
-            legend_text.color = roles.accent.primary.hex;
-          };
-          cpu = {
-            all_entry_color = roles.accent.primary.hex;
-            avg_entry_color = roles.accent.tertiary.hex;
-            cpu_core_colors = map (c: c.hex) [
-              palette.green
-              palette.cyan
-              palette.yellow
-              palette.orange
-              palette.pink
-              palette.purple
-              palette.red
-              palette.magenta
-            ];
-          };
+          graphs =
+            theme.hexOf {
+              graph_color = roles.surface.selected;
+            }
+            // {
+              legend_text = fg roles.accent.primary;
+            };
+          cpu =
+            theme.hexOf {
+              all_entry_color = roles.accent.primary;
+              avg_entry_color = roles.accent.tertiary;
+            }
+            // {
+              cpu_core_colors = hexList [
+                palette.green
+                palette.cyan
+                palette.yellow
+                palette.orange
+                palette.pink
+                palette.purple
+                palette.red
+                palette.magenta
+              ];
+            };
           memory = theme.hexOf {
             ram_color = roles.state.success;
             swap_color = roles.state.attention;

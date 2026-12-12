@@ -185,9 +185,7 @@ let
       ;
     hexOf = lib.mapAttrs (_: c: c.hex);
     bareOf = lib.mapAttrs (_: c: c.bare);
-    rgbOf = lib.mapAttrs (_: c: c.rgb);
     u32Of = lib.mapAttrs (_: c: c.u32);
-    sgrOf = lib.mapAttrs (_: c: c.sgr);
   };
 in
 {

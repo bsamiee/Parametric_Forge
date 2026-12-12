@@ -11,7 +11,7 @@
       ...
     }:
     let
-      inherit (theme) palette;
+      hex = theme.hexOf theme.palette;
     in
     {
       package = lib.mkDefault (pkgFor "tlrc");
@@ -24,22 +24,22 @@
         # Style tables reset unset bold/italic to false, not to tlrc's own default
         style = {
           title = {
-            color.hex = palette.magenta.hex;
+            color.hex = hex.magenta;
             bold = true;
           };
-          description.color.hex = palette.purple.hex;
-          bullet.color.hex = palette.green.hex;
-          example.color.hex = palette.cyan.hex;
+          description.color.hex = hex.purple;
+          bullet.color.hex = hex.green;
+          example.color.hex = hex.cyan;
           url = {
-            color.hex = palette.orange.hex;
+            color.hex = hex.orange;
             italic = true;
           };
           inline_code = {
-            color.hex = palette.yellow.hex;
+            color.hex = hex.yellow;
             italic = true;
           };
           placeholder = {
-            color.hex = palette.red.hex;
+            color.hex = hex.red;
             italic = true;
           };
         };

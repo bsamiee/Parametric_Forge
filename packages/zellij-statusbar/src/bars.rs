@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::LazyCell};
 
 use anstyle::Effects;
 use strum::{EnumString, VariantArray as _};
@@ -52,6 +52,30 @@ impl Bar {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabFold {
+    All,
+    FoldQuiet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoticeDetail {
+    IconOnly,
+    WithWord,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HintWords {
+    All,
+    KeptOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LayerLegend {
+    Show,
+    Hide,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
@@ -82,24 +106,19 @@ pub enum SlotError {
 
 fn top(config: &Config, attention: &Attention, client: ClientView<'_>, cols: usize) -> Line {
     let anchor = (cols / 2).saturating_sub(6);
-    let mut strip = tabs(config, client, false);
-    let mut alert = notice(config, attention, client, true);
-    let mut chips = counts(config, attention, client, 12);
-    Line::compose(&strip, &alert, &chips, cols, anchor)
-        .or_else(|| {
-            alert = notice(config, attention, client, false);
-            Line::compose(&strip, &alert, &chips, cols, anchor)
-        })
-        .or_else(|| {
-            chips = counts(config, attention, client, 3);
-            Line::compose(&strip, &alert, &chips, cols, anchor)
-        })
-        .or_else(|| {
-            strip = tabs(config, client, true);
-            Line::compose(&strip, &alert, &chips, cols, anchor)
-        })
+    let full_tabs = LazyCell::new(|| tabs(config, client, TabFold::All));
+    let fold_tabs = LazyCell::new(|| tabs(config, client, TabFold::FoldQuiet));
+    let word_alert = LazyCell::new(|| notice(config, attention, client, NoticeDetail::WithWord));
+    let icon_alert = LazyCell::new(|| notice(config, attention, client, NoticeDetail::IconOnly));
+    let full_chips = LazyCell::new(|| counts(config, attention, client, 12));
+    let tight_chips = LazyCell::new(|| counts(config, attention, client, 3));
+    Line::compose(&full_tabs, &word_alert, &full_chips, cols, anchor)
+        .or_else(|| Line::compose(&full_tabs, &icon_alert, &full_chips, cols, anchor))
+        .or_else(|| Line::compose(&full_tabs, &icon_alert, &tight_chips, cols, anchor))
+        .or_else(|| Line::compose(&fold_tabs, &icon_alert, &tight_chips, cols, anchor))
         .unwrap_or_else(|| {
-            strip.gap(1).append(&alert).gap(1).append(&chips);
+            let mut strip = (*fold_tabs).clone();
+            strip.gap(1).append(&icon_alert).gap(1).append(&tight_chips);
             strip
         })
         .clip(cols)
@@ -109,7 +128,7 @@ fn bottom(config: &Config, attention: &Attention, client: ClientView<'_>, cols: 
     let palette = &config.palette;
     let inner = cols.saturating_sub(2);
     let empty = Line::default();
-    let fit = |left: &Line, layers: bool, next_word: bool| {
+    let fit = |left: &Line, layers: LayerLegend, next_word: HintWords| {
         let room = inner.saturating_sub(left.width() + 2);
         let legend = legend(config, attention, client, room, layers, next_word);
         let mut right = Line::default();
@@ -119,16 +138,14 @@ fn bottom(config: &Config, attention: &Attention, client: ClientView<'_>, cols: 
         }
         Line::compose(left, &empty, &right, inner, 0)
     };
-    let mut left = hints(config, client.mode, true);
-    let band = fit(&left, true, true)
-        .or_else(|| fit(&left, false, true))
-        .or_else(|| {
-            left = hints(config, client.mode, false);
-            fit(&left, false, true)
-        })
-        .or_else(|| fit(&left, false, false))
-        .or_else(|| Line::compose(&left, &empty, &empty, inner, 0))
-        .unwrap_or(left)
+    let full_left = LazyCell::new(|| hints(config, client.mode, HintWords::All));
+    let compact_left = LazyCell::new(|| hints(config, client.mode, HintWords::KeptOnly));
+    let band = fit(&full_left, LayerLegend::Show, HintWords::All)
+        .or_else(|| fit(&full_left, LayerLegend::Hide, HintWords::All))
+        .or_else(|| fit(&compact_left, LayerLegend::Hide, HintWords::All))
+        .or_else(|| fit(&compact_left, LayerLegend::Hide, HintWords::KeptOnly))
+        .or_else(|| Line::compose(&compact_left, &empty, &empty, inner, 0))
+        .unwrap_or_else(|| (*compact_left).clone())
         .clip(inner)
         .background(palette.surface);
     let mut line = Line::default();
@@ -138,60 +155,71 @@ fn bottom(config: &Config, attention: &Attention, client: ClientView<'_>, cols: 
     line.clip(cols)
 }
 
-fn tabs(config: &Config, client: ClientView<'_>, fold: bool) -> Line {
+const fn tab_mark(tab: &TabInfo) -> Option<(&'static str, Effects)> {
+    match (tab.attention.counts.needs_you, tab.attention.counts.failed) {
+        (1.., _) => Some(("!", Effects::BLINK)),
+        (0, 1..) => Some(("x", Effects::new())),
+        (0, 0) => None,
+    }
+}
+
+fn tabs(config: &Config, client: ClientView<'_>, fold: TabFold) -> Line {
     let palette = &config.palette;
     let fill = palette.focus.bg_on(palette.inverse.fg());
     let dim = palette.focus.bg_on(palette.selected.fg());
     let mut line = Line::default();
     line.push(palette.focus.fg(), "▐").push(fill.bold(), " TAB");
-    let mut folded = false;
-    for tab in client.tabs {
-        let mark = match (tab.attention.counts.needs_you, tab.attention.counts.failed) {
-            (1.., _) => Some(("!", Effects::BLINK)),
-            (0, 1..) => Some(("x", Effects::new())),
-            (0, 0) => None,
-        };
-        if fold && !tab.active && mark.is_none() {
-            if !folded {
-                line.push(dim, " …");
-                folded = true;
-            }
-            continue;
+    let quiet = |tab: &TabInfo| !tab.active && tab_mark(tab).is_none();
+    for chunk in client
+        .tabs
+        .chunk_by(|a, b| fold == TabFold::FoldQuiet && quiet(a) && quiet(b))
+    {
+        if let [tab] = chunk
+            && (fold == TabFold::All || !quiet(tab))
+        {
+            let mark = tab_mark(tab);
+            let hit = Hit::Tab(tab.tab_id);
+            let hover = client.underline(hit);
+            let number = tab.position + 1;
+            line.push(fill, " ")
+                .hit(hit, |line| match (tab.active, mark) {
+                    (true, _) if client.mode == InputMode::RenameTab => {
+                        let name = if tab.name.is_empty() { "_" } else { &tab.name };
+                        line.push(fill.bold() | hover, format_args!("[{number} "))
+                            .push(fill | hover, name)
+                            .push(fill.bold() | hover, "]");
+                    }
+                    (true, _) => {
+                        line.push(fill.bold() | hover, format_args!("[{number}]"));
+                    }
+                    (false, Some((glyph, effect))) => {
+                        line.push(fill.bold() | hover, format_args!(" {number}"))
+                            .push(fill.bold() | hover | effect, glyph);
+                    }
+                    (false, None) => {
+                        line.push(dim | hover, format_args!(" {number} "));
+                    }
+                });
+        } else {
+            line.push(dim, " …");
         }
-        let hit = Hit::Tab(tab.tab_id);
-        let hover = client.underline(hit);
-        let number = tab.position + 1;
-        line.push(fill, " ")
-            .hit(hit, |line| match (tab.active, mark) {
-                (true, _) if client.mode == InputMode::RenameTab => {
-                    let name = if tab.name.is_empty() { "_" } else { &tab.name };
-                    line.push(fill.bold() | hover, format_args!("[{number} "))
-                        .push(fill | hover, name)
-                        .push(fill.bold() | hover, "]");
-                }
-                (true, _) => {
-                    line.push(fill.bold() | hover, format_args!("[{number}]"));
-                }
-                (false, Some((glyph, effect))) => {
-                    line.push(fill.bold() | hover, format_args!(" {number}"))
-                        .push(fill.bold() | hover | effect, glyph);
-                }
-                (false, None) => {
-                    line.push(dim | hover, format_args!(" {number} "));
-                }
-            });
     }
     line.push(fill, " ").push(palette.focus.fg(), "▌");
     line
 }
 
-fn notice(config: &Config, attention: &Attention, client: ClientView<'_>, word: bool) -> Line {
+fn notice(
+    config: &Config,
+    attention: &Attention,
+    client: ClientView<'_>,
+    detail: NoticeDetail,
+) -> Line {
     let mut line = Line::default();
     if let Some((_, ask)) = attention.asks().next() {
         let style = config.palette.need.fg().bold() | client.underline(Hit::Notice);
         line.hit(Hit::Notice, |line| {
             line.push(style.blink(), "!");
-            if word {
+            if detail == NoticeDetail::WithWord {
                 line.push(style, format_args!(" {}", config.asks.word(ask)));
             }
         });
@@ -241,7 +269,7 @@ fn counts(
     line
 }
 
-fn hints(config: &Config, mode: InputMode, labels: bool) -> Line {
+fn hints(config: &Config, mode: InputMode, words: HintWords) -> Line {
     let palette = &config.palette;
     let ribbon = config.ribbons.get(mode);
     let mut line = Line::default();
@@ -262,15 +290,15 @@ fn hints(config: &Config, mode: InputMode, labels: bool) -> Line {
         }
         for (at, entry) in group.hints.iter().enumerate() {
             line.gap(if at == 0 { 0 } else { 2 });
-            hint(&mut line, palette, entry, labels);
+            hint(&mut line, palette, entry, words);
         }
     }
     line
 }
 
-fn hint(line: &mut Line, palette: &Palette, entry: &Hint, labels: bool) {
+fn hint(line: &mut Line, palette: &Palette, entry: &Hint, words: HintWords) {
     line.push(palette.fg.fg().bold(), &entry.key);
-    if labels || entry.keep {
+    if words == HintWords::All || entry.keep {
         line.push(palette.muted.fg(), format_args!(" {}", entry.word));
     }
 }
@@ -280,8 +308,8 @@ fn legend(
     attention: &Attention,
     client: ClientView<'_>,
     room: usize,
-    layers: bool,
-    next_word: bool,
+    layers: LayerLegend,
+    next_word: HintWords,
 ) -> Line {
     let palette = &config.palette;
     let next = &config.next;
@@ -293,16 +321,16 @@ fn legend(
         line.gap(if line.width() == 0 { 0 } else { 4 })
             .push(next.layer.color.fg().bold(), &next.layer.mark)
             .push(palette.need.fg().bold(), format_args!(" {}", next.key));
-        if next_word {
+        if next_word == HintWords::All {
             line.push(palette.muted.fg(), format_args!(" {}", next.word));
         }
     }
     let lead = if line.width() == 0 { 0 } else { 4 };
     let tail = match (client.hover, layers, client.mode) {
-        (Some(hit), true, InputMode::Normal) => {
+        (Some(hit), LayerLegend::Show, InputMode::Normal) => {
             readout(config, attention, client, hit).clip(room.saturating_sub(line.width() + lead))
         }
-        (_, true, InputMode::Normal | InputMode::Locked) => {
+        (_, LayerLegend::Show, InputMode::Normal | InputMode::Locked) => {
             let mut marks = Line::default();
             for (index, layer) in config.legend.iter().enumerate() {
                 if index > 0 {

@@ -1,4 +1,5 @@
 {
+  aspects,
   launchdJob,
   siteOptions,
   ...
@@ -136,7 +137,9 @@ in
           show_whats_new = false;
           daemon = {
             enabled = true;
-            systemd_socket = isLinux;
+          }
+          // lib.optionalAttrs isLinux {
+            systemd_socket = true;
           };
           logs = {
             dir = config.logsDir;
@@ -232,12 +235,15 @@ in
           in
           pkgs.writeShellScript "atuin-owner-account" ''
             password="$CREDENTIALS_DIRECTORY/password"
-            ${server} admin user create --email ${owner}@users.noreply.github.com ${owner} <"$password" \
-              || ${server} admin user set-password ${owner} <"$password"
+            ${server} admin user create --email ${lib.escapeShellArg "${owner}@users.noreply.github.com"} ${lib.escapeShellArg owner} <"$password" \
+              || ${server} admin user set-password ${lib.escapeShellArg owner} <"$password"
           '';
       in
       {
-        imports = [ siteOptions ];
+        imports = [
+          aspects.nixos.systemd-hardening
+          siteOptions
+        ];
 
         # --- [OPTIONS]
 
@@ -286,6 +292,13 @@ in
           // lib.optionalAttrs (cfgAtuin.metricsPort != defaultMetricsPort) {
             ATUIN_METRICS__PORT = toString cfgAtuin.metricsPort;
           };
+          hardening = {
+            profile = "network";
+            dynamicUser = true;
+            memoryDenyWriteExecute = true;
+            privateTmp = "disconnected";
+            maxExposure = 40;
+          };
           serviceConfig = {
             LoadCredential = [ "password:${config.local.machineSecrets.secrets.atuin-password.path}" ];
             ExecStartPre = [ ownerAccount ];
@@ -316,7 +329,6 @@ in
           inherit (config.local.atuin) resumeCommands;
         };
         atuin = lib.getExe atuinPkg;
-        atuinFlags = [ ];
 
         # --- [ZSH_INIT_SCRIPT]
 
@@ -336,7 +348,7 @@ in
         '';
 
         atuinShellInit = zshInit "atuin-init" { } ''
-              HOME=$PWD ${atuin} init zsh ${lib.escapeShellArgs atuinFlags} > $out/init.zsh
+              HOME=$PWD ${atuin} init zsh > $out/init.zsh
               substituteInPlace $out/init.zsh \
                 --replace-fail \
                   'export ATUIN_SESSION=$(atuin uuid)' \

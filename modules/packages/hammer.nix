@@ -112,6 +112,7 @@
           pkgs.nixpkgs-hammering
         ];
         text = ''
+          shopt -s array_expand_once
           root=''${ git rev-parse --show-toplevel; }
           export HAMMER_ROOT=$root
 
@@ -144,19 +145,17 @@
             raw_json+=''${ "$@" 2> >(grep -Ev "^(got build log for '.*' from '.*'|evaluation warning: stdenv\.isDarwin is deprecated)" >&2); }$'\n'
           }
 
-          if ((''${#host[@]})); then run_hammer "''${base[@]}" "''${host[@]}"; fi
-          if ((''${#wasm[@]})); then
-            run_hammer "''${base[@]}" -e unnecessary-parallel-building -e build-tools-in-build-inputs -e meson-cmake -e missing-phase-hooks "''${wasm[@]}"
-          fi
+          ((!''${#host[@]})) || run_hammer "''${base[@]}" "''${host[@]}"
+          ((!''${#wasm[@]})) || run_hammer "''${base[@]}" -e unnecessary-parallel-building -e build-tools-in-build-inputs -e meson-cmake -e missing-phase-hooks "''${wasm[@]}"
 
           findings=''${
-            jq -rs --arg root "$root" '
-              add // {} | to_entries[] | .key as $pkg | .value[]
+            jq -rn --arg prefix "$root/" '
+              add(inputs) // {} | to_entries[] | .key as $pkg | .value[]
               | select(
                   (.name | IN("AttrPathNotFound", "EvalError", "license-missing"))
-                  or ((.locations | length > 0) and all(.locations[]; (.file // "") | startswith($root + "/")))
+                  or ((.locations | length > 0) and all(.locations[]; (.file // "") | startswith($prefix)))
                 )
-              | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($root + "/")):\(.line)") | join(", ")) — \(.msg | rtrim)"
+              | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($prefix)):\(.line)") | join(", ")) — \(.msg | rtrim)"
             ' <<<"$raw_json"
           }
 

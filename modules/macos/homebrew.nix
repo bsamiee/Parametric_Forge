@@ -12,7 +12,6 @@
       inherit (config.local.host) xdg;
       siteApps = config.local.site.applications;
       cfg = config.homebrew;
-      brew = config.local.homebrew;
 
       # --- [LOCAL_TAP] ------------------------------------------------------------------
 
@@ -34,7 +33,10 @@
         if lib.isAttrs a.cask then a.cask // { inherit name; } else name;
       casks = lib.mapAttrsToList (_: caskEntry) caskApps;
       greedyCasks =
-        caskApps |> lib.filterAttrs (_: a: a.greedy) |> lib.mapAttrsToList (_: a: baseNameOf (caskToken a));
+        caskApps
+        |> lib.attrValues
+        |> lib.filter (a: a.greedy)
+        |> map (a: baseNameOf (caskToken a));
       masApps =
         siteApps
         |> lib.filterAttrs (_: a: a.mas != null)
@@ -52,7 +54,7 @@
           pkgs.local.xcodes
         ];
         text = ''
-          flag=''${ curl -fsSL https://xcodereleases.com/data.json | jq -r 'max_by(._versionOrder).version.release | if has("release") then "--latest" else "--latest-prerelease" end'; }
+          flag=''${ curl -fsSL https://xcodereleases.com/data.json | jq -r 'max_by(._versionOrder).version.release | (select(has("release")) | "--latest") // "--latest-prerelease"'; }
           xcodes install "$flag" --experimental-unxip --empty-trash --select
           /usr/bin/xcodebuild -checkFirstLaunchStatus || sudo /usr/bin/xcodebuild -runFirstLaunch
           /usr/bin/xcrun metal --version >/dev/null 2>&1 || /usr/bin/xcodebuild -downloadComponent MetalToolchain
@@ -69,11 +71,6 @@
           type = lib.types.str;
           readOnly = true;
           default = "${cfg.prefix}/bin/brew";
-        };
-        cleanupDays = lib.mkOption {
-          type = lib.types.ints.positive;
-          readOnly = true;
-          default = 7;
         };
         xcodeLatest = lib.mkOption {
           type = lib.types.package;
@@ -135,7 +132,7 @@
             HOMEBREW_NO_UPGRADE_QUIT_CASKS = 1;
             HOMEBREW_AUTO_UPDATE_QUIET = 1;
             HOMEBREW_NO_PATH_SHADOW_CHECK = 1;
-            HOMEBREW_CLEANUP_MAX_AGE_DAYS = brew.cleanupDays;
+            HOMEBREW_CLEANUP_MAX_AGE_DAYS = 7;
             HOMEBREW_UPGRADE_GREEDY_CASKS = lib.concatStringsSep " " greedyCasks;
           };
         };
@@ -145,14 +142,14 @@
       config.system.activationScripts.homebrew.text = lib.mkMerge [
         (lib.mkOrder 400 ''
           tapDir=${lib.escapeShellArg tapDir}
-          if [[ ''${ /usr/bin/readlink "$tapDir"; } != /etc/${tapEtc} ]]; then
+          if [[ ! -L $tapDir || ''${ /usr/bin/readlink "$tapDir"; } != /etc/${tapEtc} ]]; then
             if [[ -L "$tapDir" ]]; then
               ${asUser} /bin/rm -- "$tapDir"
             elif [[ -e "$tapDir" ]]; then
               printf 'Refusing to replace unmanaged Homebrew tap: %s\n' "$tapDir" >&2
               exit 1
             fi
-            ${asUser} /bin/mkdir -p "''${tapDir%/*}"
+            [[ -d ''${tapDir%/*} ]] || ${asUser} /bin/mkdir -p "''${tapDir%/*}"
             ${asUser} /bin/ln -s /etc/${tapEtc} "$tapDir"
           fi
         '')
@@ -161,7 +158,7 @@
           key = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
           paths =
             map lib.escapeShellArg [
-              brew.bin
+              config.local.homebrew.bin
               "/Applications"
               "/Library/Receipts/InstallHistory.plist"
               "${cfg.prefix}/Caskroom"

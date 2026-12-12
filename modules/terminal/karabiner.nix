@@ -8,6 +8,7 @@
       ...
     }:
     let
+      target = "${config.xdg.configHome}/karabiner/karabiner.json";
 
       # --- [KARABINER_JSON] -------------------------------------------------------------
 
@@ -33,17 +34,14 @@
       # --- [STAGE_KARABINER_CONFIG] -----------------------------------------------------
 
       savedMerge = ''
-        if ($saved | length) != 1 or ($saved[0] | type) != "object"
-        then error("expected one Karabiner configuration object")
-        end
-        | $saved[0] as $saved
+        (($saved | select(length == 1)[0] | objects) // error("expected one Karabiner configuration object")) as $saved
         | $saved * .
         | .profiles |= (
             map(.name) as $names
             | map(.name as $name | (first($saved.profiles[]? | select(.name == $name)) // {}) * del(.selected))
             + [$saved.profiles[]? | select(IN(.name; $names[]) | not)]
           )
-        | if any(.profiles[]; .selected == true) then . else .profiles[0].selected = true end
+        | (select(any(.profiles[]; .selected == true) | not) | .profiles[0].selected) = true
       '';
       stage = pkgs.writeShellApplication {
         name = "stage-karabiner-config";
@@ -56,10 +54,10 @@
           enable -f mktemp mktemp 2>/dev/null || :
           enable -f rm rm 2>/dev/null || :
           enable -f chmod chmod 2>/dev/null || :
-          target=${lib.escapeShellArg "${config.xdg.configHome}/karabiner/karabiner.json"}
+          target=${lib.escapeShellArg target}
           [[ -d ''${target%/*} ]] || mkdir -p "''${target%/*}"
           tmp=''${ mktemp "$target.XXXXXX"; }
-          trap 'rm -f "$tmp"' EXIT
+          trap 'rm -f -- "$tmp"' EXIT
           if [[ ! -e "$target" && ! -L "$target" ]] || [[ -f "$target" && -r "$target" && ! -s "$target" ]]; then
             cp ${karabinerJson} "$tmp"
           elif [[ ! -f "$target" || ! -r "$target" ]] || ! jq -e --slurpfile saved "$target" ${lib.escapeShellArg savedMerge} ${karabinerJson} >"$tmp"; then
@@ -68,9 +66,9 @@
           fi
           # A symlink is replaced even when equal, since chmod would follow it into the read-only store
           if [[ -L $target ]] || ! cmp -s "$tmp" "$target"; then
-            mv "$tmp" "$target"
+            mv -f -- "$tmp" "$target"
           fi
-          chmod 600 "$target"
+          chmod -- 600 "$target"
         '';
       };
     in
@@ -79,7 +77,7 @@
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.activationStamps.ensureKarabinerConfig.paths = [
-        (lib.escapeShellArg "${config.xdg.configHome}/karabiner/karabiner.json")
+        (lib.escapeShellArg target)
       ];
 
       # --- [ACTIVATION] -----------------------------------------------------------------

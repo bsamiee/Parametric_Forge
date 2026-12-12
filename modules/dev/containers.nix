@@ -286,29 +286,18 @@ in
           enable -f rm rm 2>/dev/null || :
           sock=${lib.escapeShellArg "${colimaHome}/default/docker.sock"}
           state=${lib.escapeShellArg "${colimaHome}/idle-checks"}
-          if [[ ! -S $sock ]] || ! colima status >/dev/null 2>&1; then
-            rm -f -- "$state"
-            exit 0
-          fi
-          if ! running=''${ docker --host "unix://$sock" ps -q 2>/dev/null; }; then
-            exit 0
-          fi
-          if [[ -n $running ]]; then
-            rm -f -- "$state"
-            exit 0
-          fi
+          reset_exit() { rm -f -- "$state"; exit 0; }
+          [[ -S $sock ]] || reset_exit
+          colima status >/dev/null 2>&1 || reset_exit
+          running=''${ docker --host "unix://$sock" ps -q 2>/dev/null; } || exit 0
+          [[ -z $running ]] || reset_exit
           prev=0
-          if [[ -f $state ]]; then
-            IFS= read -r prev <"$state" || prev=0
-          fi
+          [[ ! -f $state ]] || IFS= read -r prev <"$state" || prev=0
           [[ $prev =~ ^[0-9]+$ ]] || prev=0
           checks=$(( prev + 1 ))
-          if (( checks < 6 )); then
-            printf '%d\n' "$checks" >"$state"
-            exit 0
-          fi
+          (( checks >= 6 )) || { printf '%d\n' "$checks" >"$state"; exit 0; }
           rm -f -- "$state"
-          colima stop
+          exec colima stop
         '';
       };
     in
@@ -408,9 +397,7 @@ in
       home.activation.containerApiserverSync = lib.mkIf isDarwin (
         lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           plist=${lib.escapeShellArg "${containerAppRoot}/apiserver/apiserver.plist"}
-          if [[ -f $plist ]] && ! /usr/bin/grep -qF ${lib.escapeShellArg "${containerPkg}"} "$plist"; then
-            run ${containerExe} system stop || true
-          fi
+          [[ ! -f $plist ]] || /usr/bin/grep -qF ${lib.escapeShellArg "${containerPkg}"} "$plist" || run ${containerExe} system stop || :
         ''
       );
       local.activationStamps.containerApiserverSync = lib.mkIf isDarwin {
@@ -424,23 +411,22 @@ in
           container = {
             tier = "deep";
             command = ''
-              if ${containerExe} system status >/dev/null 2>&1; then
-                if ids=''${ ${containerExe} ls --format json 2>/dev/null; } && [[ -n $ids ]]; then
-                  mapfile -t running < <(${jqExe} -r '.[] | select(.status == "running") | .configuration.id' <<<"$ids")
-                  (( ''${#running[@]} == 0 )) || ${containerExe} clean "''${running[@]}" >/dev/null 2>&1 || :
-                fi
-                ${containerExe} builder stop >/dev/null 2>&1 || :
-                ${containerExe} builder delete --force >/dev/null 2>&1 || :
-                ${containerExe} prune >/dev/null 2>&1 || :
-                ${containerExe} image prune --all >/dev/null 2>&1 || :
-                ${containerExe} volume prune >/dev/null 2>&1 || :
-                ${containerExe} network prune >/dev/null 2>&1 || :
-                if ids=''${ ${containerExe} ls --format json 2>/dev/null; } \
-                  && [[ -n $ids ]] \
-                  && ${jqExe} -e 'all(.status != "running")' <<<"$ids" >/dev/null 2>&1; then
-                  ${containerExe} system stop >/dev/null 2>&1 || :
-                fi
-              fi
+              ${containerExe} system status >/dev/null 2>&1 || exit 0
+              ids=''${ ${containerExe} ls --format json 2>/dev/null; } || ids=""
+              [[ -z $ids ]] || {
+                mapfile -t running < <(${jqExe} -r '.[] | select(.status == "running") | .configuration.id' <<<"$ids")
+                (( ! ''${#running[@]} )) || ${containerExe} clean "''${running[@]}" >/dev/null 2>&1 || :
+              }
+              ${containerExe} builder stop >/dev/null 2>&1 || :
+              ${containerExe} builder delete --force >/dev/null 2>&1 || :
+              ${containerExe} prune >/dev/null 2>&1 || :
+              ${containerExe} image prune --all >/dev/null 2>&1 || :
+              ${containerExe} volume prune >/dev/null 2>&1 || :
+              ${containerExe} network prune >/dev/null 2>&1 || :
+              ids=''${ ${containerExe} ls --format json 2>/dev/null; } || exit 0
+              [[ -n $ids ]] || exit 0
+              ${jqExe} -e 'all(.status != "running")' <<<"$ids" >/dev/null 2>&1 || exit 0
+              ${containerExe} system stop >/dev/null 2>&1 || :
             '';
           };
           tart = {
@@ -449,12 +435,9 @@ in
             command = ''
               export TART_HOME=${lib.escapeShellArg "${config.xdg.cacheHome}/tart"}
               ${tartExe} prune --gc --entries=caches --space-budget=40 >/dev/null 2>&1 || :
-              if vms=''${ ${tartExe} list --source local --format json 2>/dev/null; }; then
-                mapfile -t stale < <(${jqExe} -r '.[] | select((.Running | not) and (.Name | startswith("ephemeral-"))) | .Name' <<<"$vms")
-                for vm in "''${stale[@]}"; do
-                  ${tartExe} delete "$vm" >/dev/null 2>&1 || :
-                done
-              fi
+              vms=''${ ${tartExe} list --source local --format json 2>/dev/null; } || exit 0
+              mapfile -t stale < <(${jqExe} -r '.[] | select((.Running | not) and (.Name | startswith("ephemeral-"))) | .Name' <<<"$vms")
+              (( ! ''${#stale[@]} )) || ${tartExe} delete "''${stale[@]}" >/dev/null 2>&1 || :
             '';
           };
         }
@@ -464,7 +447,7 @@ in
             command = ''
               export COLIMA_HOME=${lib.escapeShellArg colimaHome}
               if ${colimaExe} status >/dev/null 2>&1; then
-                ${lib.getExe pkgs.docker-client} --host ${lib.escapeShellArg "unix://${colimaHome}/default/docker.sock"} system prune -f --volumes >/dev/null 2>&1 || :
+                ${lib.getExe pkgs.docker-client} --host ${lib.escapeShellArg "unix://${colimaHome}/default/docker.sock"} system prune -f >/dev/null 2>&1 || :
               else
                 ${colimaExe} prune --all --force >/dev/null 2>&1 || :
               fi

@@ -422,6 +422,7 @@ let
     in
     {
       inherit
+        editorCli
         layers
         modVocab
         modes

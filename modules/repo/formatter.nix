@@ -1,5 +1,8 @@
 { config, lib, ... }:
 let
+
+  # --- [FORMATTER] ----------------------------------------------------------------------
+
   root = ../..;
   formatSrc = lib.fileset.toSource {
     inherit root;
@@ -13,15 +16,13 @@ let
           f:
           f.name == ".envrc"
           || f.name == "pnpm-lock.yaml"
-          || lib.elem true (
-            map f.hasExt [
-              "diff"
-              "jq"
-              "lock"
-              "md"
-              "patch"
-            ]
-          )
+          || lib.any f.hasExt [
+            "diff"
+            "jq"
+            "lock"
+            "md"
+            "patch"
+          ]
         ) root)
         ../../modules/macos/Casks
       ]

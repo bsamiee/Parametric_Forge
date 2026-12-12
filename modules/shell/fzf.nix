@@ -13,7 +13,9 @@
 
       # --- [FD] -------------------------------------------------------------------------
 
-      fd = "${lib.getExe config.programs.fd.package} --hidden --follow";
+      fd = "${lib.getExe config.programs.fd.package} --hidden${
+        lib.optionalString (!pkgs.stdenv.hostPlatform.isDarwin) " --follow"
+      }";
       fdFiles = "${fd} --type f";
       fdDirs = "${fd} --type d";
 
@@ -93,7 +95,7 @@
           command = fdDirs;
           options = pathWidgetOptions ++ [
             "--border-label='[DIRECTORIES]'"
-            "--preview='${lib.getExe pkgs.wrapped.eza} --tree --level=2 --all --git-ignore --group-directories-first --color=always --icons=always -- {}'"
+            "--preview='${lib.getExe pkgs.wrapped.eza} --tree --level=2 --all --git-ignore --color=always --icons=always -- {}'"
           ];
         };
         historyWidget.command = "";
@@ -102,12 +104,12 @@
       # --- [DEFERRED_INIT] --------------------------------------------------------------
 
       local.zsh.deferred.fzf = lib.hm.dag.entryAfter [ "compinit" ] ''
-        if [[ -o zle && -t 0 ]]; then
+        [[ ! -o zle || ! -t 0 ]] || {
           source ${fzfShare}/key-bindings.zsh
           source ${fzfShare}/completion.zsh
           _fzf_compgen_path() { ${fd} -- . "$1" }
           _fzf_compgen_dir() { ${fdDirs} -- . "$1" }
-        fi
+        }
       '';
     };
 }

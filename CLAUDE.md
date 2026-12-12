@@ -9,16 +9,16 @@ Agent conventions, tool contracts, and verification commands for `Parametric_For
 | [INDEX] | [DIRECTORY]          | [OWNERSHIP]                                                                                                                            |
 | :-----: | :------------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
 |  [01]   | `modules/apps/`      | Desktop apps and IDEs (`adobe`, `blender/`, `f3d`, `libreoffice`, `parallels`, `unreal`, `vscode`)                                     |
-|  [02]   | `modules/cli/`       | Cross-OS CLI tools and colocated `local.wrappers.*` (`bat`, `bottom`, `doppler`, `eza`, `fastfetch`, `packages`, `procs`, `tlrc`, `trippy`) |
-|  [03]   | `modules/dev/`       | Toolchains (`buildbroker`, `dotnet`, `duckdb`, `git`, `github`, `mise`, `node`, `packages`, `python`) and `envs/{builders,direnv}`     |
+|  [02]   | `modules/cli/`       | Cross-OS CLI tools and colocated `local.wrappers.*` (`bat`, `bottom`, `doppler`, `eza`, `fastfetch`, `packages`, `procs`, `rclone`, `tlrc`, `trippy`) |
+|  [03]   | `modules/dev/`       | Toolchains (`buildbroker`, `containers`, `dotnet`, `duckdb`, `git`, `github`, `mise`, `node`, `packages`, `python`) and `envs/{builders,direnv}` |
 |  [04]   | `modules/hosts/`     | Orthogonal host schema (`hosts`), deploy/install (`install`), probes (`probes`), and hosts (`macbook`, `sandbox`, `derby`, `lucky`)    |
 |  [05]   | `modules/macos/`     | macOS UX, Homebrew, `Casks/` tap (6 local casks), `applications`, `catalog`, `desktop`, `launchd`, `preferences`, `spotlight`          |
 |  [06]   | `modules/media/`     | Media tools and colocated `local.wrappers.*` (`packages`, `svgo`, `video-sheets`, `whisper`)                                           |
 |  [07]   | `modules/packages/`  | Package set (`nixpkgs`, `packages`, `wrappers`, `hammer`, `update-pins.{nix,py}`, `_manifest`, `_overlay`, `pins.json`)                |
-|  [08]   | `modules/repo/`      | Flat flake outputs: `exports`, `checks`, `formatter`, `ci`, `drvs`, `oci`, `bench` with `bench.py`                                     |
-|  [09]   | `modules/services/`  | Fleet services (`atuin`, `github-runner`, `niks3`, `nx-cache`, `rustfs`, `traefik`)                                                    |
+|  [08]   | `modules/repo/`      | Flat flake outputs: `exports`, `checks`, `formatter`, `ci`, `drvs`, `oci`, `vm-tests`, `bench` with `bench.py`                         |
+|  [09]   | `modules/services/`  | Fleet services (`atuin`, `github-runner`, `niks3`, `nx-cache`, `postgresql`, `rustfs`, `traefik`)                                      |
 |  [10]   | `modules/shell/`     | Shell tools (`carapace`, `fzf`, `starship`, `zoxide`) and `zsh/{aliases,completion,plugins,zsh}`                                       |
-|  [11]   | `modules/system/`    | OS and HM core (`darwin`, `environment`, `home-manager`, `network`, `nix`, `nixos`, `redeploy`, `secrets`, `security`, `server`, `ssh`, `users`, `vm`, `vps`) |
+|  [11]   | `modules/system/`    | OS and HM core (`darwin`, `environment`, `hardware`, `home-manager`, `network`, `nix`, `nixos`, `redeploy`, `secrets`, `security`, `server`, `ssh`, `systemd`, `users`, `vm`, `vps`, `workstation`) |
 |  [12]   | `modules/terminal/`  | Key chords and terminals (`chords`, `karabiner`, `tmux`, `wezterm/`, `zellij/`)                                                        |
 |  [13]   | `modules/theme/`     | Flake-level theme tokens (`colors`) and typography (`fonts`)                                                                           |
 |  [14]   | `modules/_templates/` | Consumer flake templates (`default`, `rust-polyglot`, `devshell`), auto-derived into `flake.templates`                                 |
@@ -34,14 +34,14 @@ Structural rules:
 - Name files for the program or subject they configure, without class prefixes (`cli-`, `darwin-`) or banned stems (`common`, `utils`, `helpers`, `misc`, `drivers`, `types`, `core`, `profile`, `aspects`, `outputs`, `flake`, `meta`)
 - Paths stay within 4 segments under `modules/` and 5 segments repo-wide (only `packages/zellij-statusbar/.cargo/config.toml`), with zero `default.nix` and zero single-child directories outside `.cargo`
 - Run `git add` on new or deleted files before evaluating, formatting, or building, since flakes ignore untracked files
-- Typed flake-level state lives under `local.{network,users,hosts,probes,roles,ci,envs,devShells,manifest,theme,typography,zellij,wrappers}`
-- Typed configuration state lives under `local.{host,user,site,env,nix,ports,servicePorts}` and Darwin `local.homebrew`
-- Typed NixOS service state lives under `local.{routes,storage,runner}`
-- Typed Home Manager state lives under `local.{applications,copyAppsRoot,secrets,redeploy,maintenance,jsonPatches,duckdb,mise,agentEnv,zellij,typography,theme}`
-- Flake `_module.args`: `aspects`, `siteOptions`, `portOptions`, `mkDerived`, `mkHost`, `deploySshOpts`, `mkDeployNode`, `vzSystem`, `launchdJob`, `localPackageNames`, `localPkgDeps`, `pythonFor`, `mkEnvHook`, `mkRustToolchain`, `mkChords`
+- Typed flake-level state lives under `local.{adobe,applications,network,users,hosts,probes,roles,ci,envs,devShells,manifest,theme,typography,zellij,wrappers}`
+- Typed configuration state lives under `local.{host,user,site,nix,dotnet,ports,servicePorts}` and Darwin `local.{darwin,homebrew,spotlight,nix.storeUuid}`
+- Typed NixOS state lives under `local.{atuin,routes,storage,runners,postgresql,machineSecrets,docker,systemd,hardware,server,tailscale,vm,virtualisation,workstation}`
+- Typed Home Manager state lives under `local.{activationStamps,agentEnv,applications,atuin,buildbroker,cacheBase,carapace,copyAppsRoot,copyAppPackages,directories,duckdb,jsonPatches,mcpMuxer,mise,rclone,redeploy,resolvedEnv,secrets,shell,theme,typography,zellij,zsh}`
+- Flake `_module.args`: `aspects`, `siteOptions`, `portOptions`, `mkDerived`, `mkHost`, `deploySshOpts`, `mkDeployNode`, `stampStatInit`, `launchdJob`, `localPackageNames`, `localPkgDeps`, `pythonFor`, `mkEnvHook`, `mkRustToolchain`, `mkChords`
 - `perSystem` `_module.args`: `pkgs`, `localPackages`; `perSystem.options.local.apps` maps derivations into `apps`
-- Darwin `_module.args`: `mkStampGate`; Home Manager `_module.args`: `pkgFor`, `withStamp`, `mergeAppJson`, `unpackDebugpy`, `chords`, `zsh{Compiled,Init,Order,TermGuard}`
-- `local.hosts.<name>` uses orthogonal `class`, `system`, `modalities`, `roles`, `aspects`, `deploy`, `homeManager`, `stateVersion`, `user`, `os`, `hm`; `hosts.nix` derives `isDarwin`, `isVm`, `isVps`, `xdg`, `profileDir`, `sshUser`, `fqdn`, `address`, `addresses`, `secretItems`, `logDir`, and paths
+- Darwin `_module.args`: `mkStampGate`; Home Manager `_module.args`: `pkgFor`, `unpackDebugpy`, `chords`, `zsh{Compiled,Init,Order,TermGuard}`
+- `local.hosts.<name>` uses orthogonal `class`, `system`, `modalities`, `roles`, `aspects`, `deploy`, `homeManager`, `stateVersion`, `user`, `os`, `hm`; `hosts.nix` derives `isDarwin`, `xdg`, `profileDir`, `sshUser`, `fqdn`, `address`, `addresses`, `secretItems`, `logDir`, and paths
 - `builder` rows (`maxJobs`, `speedFactor`, `features`) populate workstation `nix.buildMachines` (including `nixos-test` and `uid-range` on NixOS peers); `cores` stays unset globally (`0`), with explicit caps only where needed (`derby` `4`, `sandbox` `2`)
 - `portOptions` (`modules/system/network.nix`) enforces a compile-time bijective port ledger via `local.ports` and `local.servicePorts`
 - `nixos.traefik` turns each `local.routes` row (including `subroutes`) into routers at `local.site.network.services.<name>.host`, with `paths` rows behind `allowlist`
@@ -191,16 +191,17 @@ Run every command standalone from repository root, never chained with `&&`:
 |  [22]   | Deploy VPS hosts through deploy-rs | `redeploy deploy [node...] [-- deploy args]`                                                   |
 |  [23]   | Reinstall a VPS host, wiping disk  | `redeploy install <host> [nixos-anywhere args]`                                                |
 
-`nix flake check` builds per-system checks across every system, plus `install-<host>` VM tests on `x86_64-linux`:
-- `actions-lint`: `jactionlint`, `zizmor`, `.github/*.jq` compile, and `--json-format` guard
-- `activation-scripts`: `bash -n` and 7-flag `shellcheck` over Darwin, HM-enabled NixOS, `nixStoreMount`, and NixOS `preSwitchChecks`
+`nix flake check` builds per-system checks across every system, Tier-1 Linux container tests (`test-{traefik-allowlist,machine-secrets}`), and Tier-2 KVM + install VM tests on `x86_64-linux` (`vm-test-{service-stack,deploy-rollback}`, `install-<host>`):
+- `actions-lint`: `jactionlint`, `zizmor`, `.github/*.jq` compile and unit checks, and `--json-format` guard
+- `activation-scripts`: `bash -n` and 7-flag `shellcheck` over Darwin, HM-enabled NixOS, `darwinVolumeMounts`, `darwinBootScripts`, and NixOS `preSwitchChecks`
 - `apps`: zero-realization `bash -n` and `shellcheck` over `local.apps` and `flakeModules.envs` setup apps
+- `atuin-init`: verifies `atuin` `pty-proxy init zsh` and `init zsh` patch targets
 - `closure-budget`: multi-surface narSize and SDK-cleanliness guard over `devShells.default`, `mkDevEnv`, and `zellij-statusbar`
 - `consumer-contract`: fleet-free `_overlay.nix`, `overlays.default`, `mkTreefmt`, standalone `wrapperModules`, `lib.envs`, and isolated Linux NixOS consumer proof
 - `deploy-schema`: zero-realization JSON Schema validation of `self.deploy` against `deploy-rs/interface.json`
 - `devShells`: zero-context `drvPath` oracle for every active devShell
-- `eval`: host toplevels, `probes`, context-free `nixosInventory`, fleet route bijection, `niks3Priority`, OS check isolation, and `osEvalTests`
-- `invariants`: `<300 ms` zero-OS-eval assertions (`testFlakeSchemaClean`, `testTemplateHygiene`, `testRepoHygiene`, `testNoHardcodedProductIds`, `testNoSiteClosureLeak`, `testFlakeLockHygiene`, `testInventoryContextFree`, `testChordsCollisions`, `testZellijTileParity`, `testLocalPackageHygiene`, `testOverlayTripwires`, `testSourceIsolation`, `testSetupNixNoRemovedFeatures`)
+- `eval`: hoisted host toplevels, `probes`, context-free `nixosInventory`, fleet route bijection, `niks3Priority`, OS check isolation, and `osEvalTests`
+- `invariants`: `<300 ms` zero-OS-eval assertions (`testFlakeSchemaClean`, `testTemplateHygiene`, `testRepoHygiene`, `testNoHardcodedProductIds`, `testNoSiteClosureLeak`, `testFlakeLockHygiene`, `testNiks3PinPrefixDisjoint`, `testInventoryContextFree`, `testChordsCollisions`, `testApplicationCatalog`, `testZellijTileParity`, `testLocalPackageHygiene`, `testOverlayTripwires`, `testRcloneNoStoreSecrets`, `testSourceIsolation`, `testSetupNixNoRemovedFeatures`)
 - `luacheck`, `nix-lint` (`statix`, `deadnix -W`, 2-pass `--store dummy://` Nix 2.36 parser lints, `--json-format` guard), `python-lint`, `tombi`, `treefmt`, `templates`, and `zellij-statusbar-{clippy,test}`
 
 ## [06]-[AGENT_TOOL_CONTRACTS]
@@ -215,5 +216,5 @@ Verified CLI and evaluation contracts for agents in this repository:
 - Iterate with `nix eval .#darwinConfigurations.macbook.config.<attr>`, `nix eval --json .#lib.inventory`, and `nix eval --json .#lib.drvPaths` in place of full rebuilds
 - `COMMA_PICKER` exits with candidates on stderr when stderr is no TTY, `TERM` is `dumb`, or any of `CI`, `CLAUDECODE`, `CODEX_CI`, `CODEX_SANDBOX`, `AGENT`, or `ANTIGRAVITY_AGENT` is set
 - `modules/system/nix.nix` sets `lint-url-literals` and `lint-short-path-literals` to `warn` locally and `fatal` in `ciNixConf.strictEval`
-- `redeploy clean` runs validated `angrr` (`osConfig.local.nix.angrrConfig`) before `nix store gc`
+- `redeploy clean` runs validated `angrr` (`osConfig.local.nix.angrrConfig`) before `harmonia-gc`
 - `redeploy rollback [gen]` calls `darwin-rebuild --rollback` or `--switch-generation`, and `nh os rollback` on NixOS

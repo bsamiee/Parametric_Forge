@@ -1,6 +1,7 @@
 {
   aspects,
   lib,
+  mkDerived,
   siteOptions,
   ...
 }:
@@ -18,9 +19,7 @@ let
     }:
     ''
       for delay in ${lib.concatMapStringsSep " " toString delays}; do
-        if ${cmd}; then
-          ${onSuccess}
-        fi
+        ! ${cmd} || ${onSuccess}
         err=$(<"$err_file")
         [[ -z $err ]] || printf '%s\n' "$err" >&2
         [[ ''${err,,} =~ (401|unauthorized|invalid[[:space:]]+.*token|rate[[:space:]_-]*limit|429|too[[:space:]]+many[[:space:]]+requests) ]] && ${onFail}
@@ -104,11 +103,7 @@ in
               default = "0400";
             };
             services = servicesOpt;
-            path = mkOption {
-              type = types.str;
-              readOnly = true;
-              default = "/run/secrets/${name}";
-            };
+            path = mkDerived types.str "/run/secrets/${name}";
           };
 
           envFile =
@@ -160,10 +155,12 @@ in
             ];
             text = ''
               umask 077
+              shopt -s array_expand_once
+              enable -f rm rm 2>/dev/null || :
+              enable -f mktemp mktemp 2>/dev/null || :
+              enable -f chmod chmod 2>/dev/null || :
               reload=0
-              if [[ ''${1-} == --reload ]]; then
-                reload=1
-              fi
+              [[ ''${1-} != --reload ]] || reload=1
               declare -A changed=() declared=()
               tmp_files=()
               trap 'rm -f -- "''${tmp_files[@]}"' EXIT
@@ -181,11 +178,11 @@ in
                 printf '%s' "$val" >"$tmp"
                 if [[ -f $dst ]] && cmp -s "$tmp" "$dst"; then
                   chown "$owner:$group" "$dst"
-                  chmod "$mode" "$dst"
+                  chmod -- "$mode" "$dst"
                   rm -f -- "$tmp"
                 else
                   chown "$owner:$group" "$tmp"
-                  chmod "$mode" "$tmp"
+                  chmod -- "$mode" "$tmp"
                   mv -fT -- "$tmp" "$dst"
                   for unit in "$@"; do changed[$unit]=1; done
                 fi
@@ -203,16 +200,14 @@ in
                 }
               '') entries}
               shopt -s nullglob dotglob
+              stale=()
               for existing in /run/secrets/*; do
                 base=''${existing##*/}
-                if [[ -f $existing && ! -v declared[$base] ]]; then
-                  rm -f -- "$existing"
-                fi
+                [[ ! -f $existing || -v declared[$base] ]] || stale+=("$existing")
               done
+              (( !''${#stale[@]} )) || rm -f -- "''${stale[@]}"
               # Restart dependents solely on ExecReload (never cold-boot ExecStart) to avoid racing concurrently starting units
-              if ((reload && ''${#changed[@]} > 0)); then
-                systemctl try-restart --no-block "''${!changed[@]}"
-              fi
+              (( !(reload && ''${#changed[@]}) )) || systemctl try-restart --no-block "''${!changed[@]}"
             '';
           };
 
@@ -250,31 +245,11 @@ in
           # --- [OPTIONS]
 
           options.local.machineSecrets = {
-            dir = mkOption {
-              type = types.str;
-              readOnly = true;
-              default = "/var/lib/secrets";
-            };
-            opServiceAccount = mkOption {
-              type = types.str;
-              readOnly = true;
-              default = "/var/lib/secrets/op-service-account";
-            };
-            tailscaleAuthKey = mkOption {
-              type = types.str;
-              readOnly = true;
-              default = "/var/lib/secrets/tailscale-auth-key";
-            };
-            rootPassword = mkOption {
-              type = types.str;
-              readOnly = true;
-              default = "/var/lib/secrets/root-password";
-            };
-            placeholder = mkOption {
-              type = types.attrsOf types.str;
-              readOnly = true;
-              default = secretPlaceholders;
-            };
+            dir = mkDerived types.str "/var/lib/secrets";
+            opServiceAccount = mkDerived types.str "/var/lib/secrets/op-service-account";
+            tailscaleAuthKey = mkDerived types.str "/var/lib/secrets/tailscale-auth-key";
+            rootPassword = mkDerived types.str "/var/lib/secrets/root-password";
+            placeholder = mkDerived (types.attrsOf types.str) secretPlaceholders;
             secrets = mkOption {
               type = types.attrsOf (
                 types.submodule (
@@ -373,7 +348,6 @@ in
                   serviceConfig = {
                     Type = "oneshot";
                     RemainAfterExit = true;
-                    PrivateTmp = true;
                     TimeoutStartSec = "45s";
                     LoadCredential = [ "sa-token:${cfg.opServiceAccount}" ];
                     Restart = "on-failure";
@@ -545,13 +519,28 @@ in
           [ "''${${stampName}:-}" = "@stamp@" ] || unset @unset_names@
           export ${stampName}="@stamp@"
         '';
+        rcloneEnvMap = {
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID = "R2_ACCESS_KEY_ID";
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY = "R2_SECRET_ACCESS_KEY";
+          RCLONE_CONFIG_B2_ACCOUNT = "BACKBLAZE_ACCESS_KEY_ID";
+          RCLONE_CONFIG_B2_KEY = "BACKBLAZE_SECRET_ACCESS_KEY";
+          RCLONE_CONFIG_STORAGE_ACCESS_KEY_ID = "RUSTFS_ACCESS_KEY";
+          RCLONE_CONFIG_STORAGE_SECRET_ACCESS_KEY = "RUSTFS_SECRET_KEY";
+        };
         cacheRowsText = ''
           single_line() {
-            [[ -n ''${!1:-} && ''${!1} != *[$'\n\r']* ]] || { echo "session-cache-rows: $1 is empty or multi-line" >&2; exit 1; }
+            [[ -n ''${!1:-} && ''${!1} != *[$'\n\r']* ]] || { printf 'session-cache-rows: %s is empty or multi-line\n' "$1" >&2; exit 1; }
+          }
+          export_line() {
+            # shellcheck disable=SC2016
+            printf '[ -n "''${%s:-}" ] || export %s=%q\n' "$1" "$1" "$2"
+          }
+          emit_rclone() {
+            single_line "$2"
+            export_line "$1" "''${!2}"
           }
           for name in ${lib.escapeShellArgs tokenNames}; do
-            # shellcheck disable=SC2016
-            printf '[ -n "''${%s:-}" ] || export %s=%q\n' "$name" "$name" "''${!name}"
+            export_line "$name" "''${!name}"
           done
           single_line NIX_CACHE_API_TOKEN
           single_line GITHUB_TOKEN
@@ -562,18 +551,9 @@ in
             ]
           } "$NIX_CACHE_API_TOKEN" >"$1"
           printf 'access-tokens = github.com=%s\n' "$GITHUB_TOKEN" >"$2"
-          for pair in \
-            RCLONE_CONFIG_R2_ACCESS_KEY_ID:R2_ACCESS_KEY_ID \
-            RCLONE_CONFIG_R2_SECRET_ACCESS_KEY:R2_SECRET_ACCESS_KEY \
-            RCLONE_CONFIG_B2_ACCOUNT:BACKBLAZE_ACCESS_KEY_ID \
-            RCLONE_CONFIG_B2_KEY:BACKBLAZE_SECRET_ACCESS_KEY \
-            RCLONE_CONFIG_STORAGE_ACCESS_KEY_ID:RUSTFS_ACCESS_KEY \
-            RCLONE_CONFIG_STORAGE_SECRET_ACCESS_KEY:RUSTFS_SECRET_KEY; do
-            dst=''${pair%%:*} src=''${pair#*:}
-            single_line "$src"
-            # shellcheck disable=SC2016
-            printf '[ -n "''${%s:-}" ] || export %s=%q\n' "$dst" "$dst" "''${!src}"
-          done >"$3"
+          {
+            ${lib.concatMapAttrsStringSep "\n  " (dst: src: "emit_rclone ${dst} ${src}") rcloneEnvMap}
+          } >"$3"
         '';
         manifestHash =
           {
@@ -615,6 +595,7 @@ in
           ];
           text = ''
             umask 077
+            shopt -s array_expand_once
             enable -f rm rm 2>/dev/null || :
             enable -f mktemp mktemp 2>/dev/null || :
             enable -f chmod chmod 2>/dev/null || :
@@ -691,14 +672,14 @@ in
                   retryMsg = ''printf 'secrets-refresh: op run failed; retrying in %ds\n' "$delay" >&2'';
                 }}
               }
-              run_op_batch || { echo "WARNING: op run failed; $cache_file keeps its previous tokens. After rotating the service-account token, run secrets-refresh --reauth." >&2; exit 1; }
+              run_op_batch || { printf 'WARNING: op run failed; %s keeps its previous tokens. After rotating the service-account token, run secrets-refresh --reauth.\n' "$cache_file" >&2; exit 1; }
 
               declare -A seen=(${lib.concatMapStringsSep " " (name: "[${name}]=1") tokenNames})
               if [[ -f $cache_file && -s $cache_file ]]; then
-                mapfile -t -n 1 first <"$cache_file"
-                read -ra previous <<<"''${first[0]##*|| unset }"
+                IFS= read -r first <"$cache_file" || first=""
+                read -ra previous <<<"''${first##*|| unset }"
                 for name in "''${previous[@]}"; do
-                  [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && seen[$name]=1
+                  [[ ! $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || seen[$name]=1
                 done
               fi
               mapfile -t unset_names < <(printf '%s\n' "''${!seen[@]}" | LC_ALL=C sort)
@@ -716,7 +697,7 @@ in
               commit_if_changed "$netrc_tmp" ${lib.escapeShellArg nixNetrc}
               commit_if_changed "$tokens_tmp" ${lib.escapeShellArg nixTokens}
               commit_if_changed "$rclone_tmp" ${lib.escapeShellArg rcloneEnv}
-              chmod 600 ${
+              chmod -- 600 ${
                 lib.escapeShellArgs [
                   nixNetrc
                   nixTokens
@@ -724,7 +705,7 @@ in
                 ]
               }
               commit_if_changed "$cache_tmp" "$cache_file"
-              chmod 600 "$cache_file"
+              chmod -- 600 "$cache_file"
             fi
 
             declare -A secret_files=(${
@@ -775,35 +756,16 @@ in
         # --- [OPTIONS]
 
         options.local.secrets = {
-          sessionCache = lib.mkOption {
-            type = lib.types.str;
-            readOnly = true;
-            default = opCache;
-          };
-          rcloneEnv = lib.mkOption {
-            type = lib.types.str;
-            readOnly = true;
-            default = rcloneEnv;
-          };
-          gamServiceAccount = lib.mkOption {
-            type = lib.types.str;
-            readOnly = true;
-            default = gamServiceAccount;
-          };
-          cacheNames = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            readOnly = true;
-            default = tokenNames ++ [ stampName ];
-          };
-          sshAgentSocket = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
-            readOnly = true;
-            default =
-              if isDarwin then
-                "${config.home.homeDirectory}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
-              else
-                null;
-          };
+          sessionCache = mkDerived lib.types.str opCache;
+          rcloneEnv = mkDerived lib.types.str rcloneEnv;
+          gamServiceAccount = mkDerived lib.types.str gamServiceAccount;
+          cacheNames = mkDerived (lib.types.listOf lib.types.str) (tokenNames ++ [ stampName ]);
+          sshAgentSocket = mkDerived (lib.types.nullOr lib.types.str) (
+            if isDarwin then
+              "${config.home.homeDirectory}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+            else
+              null
+          );
         };
 
         # --- [PACKAGES]
@@ -835,17 +797,24 @@ in
         config.home.activation.injectSecretsFromVault =
           lib.hm.dag.entryAfter ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
             ''
-              if [[ -f ${lib.escapeShellArg opCache} && -s ${lib.escapeShellArg opCache} \
-                && -f ${lib.escapeShellArg nixNetrc} && -s ${lib.escapeShellArg nixNetrc} \
-                && -f ${lib.escapeShellArg nixTokens} && -s ${lib.escapeShellArg nixTokens} \
-                && -f ${lib.escapeShellArg rcloneEnv} && -s ${lib.escapeShellArg rcloneEnv} \
-                && -f ${lib.escapeShellArg opManifest} && $(<${lib.escapeShellArg opManifest}) == ${lib.escapeShellArg manifestHash} ]]; then
+              _ready=1
+              for _p in ${
+                lib.escapeShellArgs [
+                  opCache
+                  nixNetrc
+                  nixTokens
+                  rcloneEnv
+                ]
+              }; do
+                [[ -f $_p && -s $_p ]] || { _ready=0; break; }
+              done
+              if (( _ready )) && [[ -f ${lib.escapeShellArg opManifest} && $(<${lib.escapeShellArg opManifest}) == ${lib.escapeShellArg manifestHash} ]]; then
                 for _f in ${lib.escapeShellArgs (lib.attrNames fileRows)}; do
-                  [[ -f $_f && -s $_f ]] || { verboseEcho "Restoring missing secret files from 1Password vault"; run ${lib.getExe secretsRefresh} --files-only || true; break; }
+                  [[ -f $_f && -s $_f ]] || { verboseEcho "Restoring missing secret files from 1Password vault"; run ${lib.getExe secretsRefresh} --files-only || :; break; }
                 done
               else
                 verboseEcho "Injecting secrets from 1Password vault"
-                run ${lib.getExe secretsRefresh} || true
+                run ${lib.getExe secretsRefresh} || :
               fi
             '';
 

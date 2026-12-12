@@ -1,4 +1,9 @@
-{ aspects, siteOptions, ... }:
+{
+  aspects,
+  mkDerived,
+  siteOptions,
+  ...
+}:
 {
   flake.modules.nixos.rustfs =
     {
@@ -21,12 +26,6 @@
 
       # --- [SCHEMA] ---------------------------------------------------------------------
 
-      derived =
-        type: default:
-        mkOption {
-          inherit type default;
-          readOnly = true;
-        };
       secretOf = account: key: "storage-${account}-${key}";
       bucketType = types.submodule {
         options = {
@@ -49,8 +48,8 @@
               type = types.listOf types.str;
               default = [ ];
             };
-            accessKeyFile = derived types.str secrets.${secretOf name "access-key"}.path;
-            secretKeyFile = derived types.str secrets.${secretOf name "secret-key"}.path;
+            accessKeyFile = mkDerived types.str secrets.${secretOf name "access-key"}.path;
+            secretKeyFile = mkDerived types.str secrets.${secretOf name "secret-key"}.path;
           };
         }
       );
@@ -100,8 +99,7 @@
           pkgs.rustfs-cli
         ];
         text = ''
-          credential() { jq -Rrj '@uri' <"$CREDENTIALS_DIRECTORY/$1"; }
-          RC_HOST_root="http://''${ credential access-key; }:''${ credential secret-key; }@${address}"
+          RC_HOST_root=''${ jq -nr --rawfile k "$CREDENTIALS_DIRECTORY/access-key" --rawfile s "$CREDENTIALS_DIRECTORY/secret-key" --arg addr ${lib.escapeShellArg address} '"http://\($k | sub("\r?\n$"; "") | @uri):\($s | sub("\r?\n$"; "") | @uri)@\($addr)"'; }
           export RC_HOST_root RC_CONFIG_DIR="$RUNTIME_DIRECTORY"
           ${lib.concatMapAttrsStringSep "\n" (bucket: rules: ''
             rc --quiet bucket create --ignore-existing root/${bucket}
@@ -130,8 +128,8 @@
       # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.storage = {
-        endpoint = derived types.str "http://${address}";
-        region = derived types.str "us-east-1";
+        endpoint = mkDerived types.str "http://${address}";
+        region = mkDerived types.str "us-east-1";
         buckets = mkOption {
           type = types.attrsOf bucketType;
           default = { };

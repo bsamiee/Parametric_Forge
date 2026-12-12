@@ -154,6 +154,9 @@ let
       kindSystems = lib.filter (lib.hasSuffix spec.suffix) flakeSystems;
       homeDir = lib.mapNullable (user: "${spec.homePrefix}/${user}") config.user;
       devRoot = lib.mapNullable (home: "${home}/${spec.devDir}") homeDir;
+      addresses = lib.optionals (config.uplink != null) (
+        map (cidr: lib.head (lib.splitString "/" cidr)) config.uplink.addresses
+      );
       scalarVersion = types.either types.int types.str;
       versionPair = types.submodule {
         options = {
@@ -288,22 +291,15 @@ let
         );
         shell = mkDerived types.str "/run/current-system/sw/bin/zsh";
         fqdn = mkDerived types.str "${name}.${network.tailnet.magicDnsSuffix}";
-        address = mkDerived (types.nullOr types.str) (
-          lib.mapNullable (uplink: lib.head (lib.splitString "/" (lib.head uplink.addresses))) config.uplink
-        );
-        addresses = mkDerived (types.listOf types.str) (
-          if config.uplink == null then
-            [ ]
-          else
-            map (cidr: lib.head (lib.splitString "/" cidr)) config.uplink.addresses
-        );
+        address = mkDerived (types.nullOr types.str) (lib.findFirst (_: true) null addresses);
+        addresses = mkDerived (types.listOf types.str) addresses;
         secretItems = mkDerived (types.attrsOf types.str) (
           lib.mapAttrs (_: suffix: "${lib.toUpper name}_${suffix}") {
             hostKey = "SSH_HOST_KEY/token";
             rootPassword = "ROOT_PASSWORD/password";
           }
         );
-        sshUser = mkDerived types.str (if config.user == null then "root" else config.user);
+        sshUser = mkDerived types.str (lib.defaultTo "root" config.user);
         logDir = mkDerived (types.nullOr types.str) (
           lib.mapNullable (home: lib.mapNullable (sub: "${home}/${sub}") spec.logSubdir) homeDir
         );

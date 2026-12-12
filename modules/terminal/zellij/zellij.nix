@@ -442,6 +442,7 @@ in
 
   config.flake.modules.homeManager.base =
     {
+      chords,
       config,
       lib,
       pkgs,
@@ -458,17 +459,11 @@ in
           "${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij"
         else
           "${config.xdg.cacheHome}/zellij";
+      permissionsFile = "${cacheDir}/permissions.kdl";
       legacyPluginPrefix = "${config.xdg.configHome}/zellij/plugins/";
 
       # --- [PACKAGE]
 
-      apps =
-        if (config.local.site.applications or { }) != { } then
-          config.local.site.applications
-        else
-          config.local.applications or { };
-      vscodeBins = apps.vscode.appBins or apps.vscode.bins or { };
-      editorCli = if vscodeBins != { } then lib.head (lib.attrNames vscodeBins) else "code-insiders";
       fleetPeers = lib.attrNames (
         lib.filterAttrs (_: p: p.class == "nixos" && lib.elem "server" p.roles) (
           removeAttrs (config.local.site.hosts or { }) [ host.name ]
@@ -476,7 +471,8 @@ in
       );
       zellijPkg = pkgs.wrapped.zellij.wrap {
         defaultShell = host.shell;
-        inherit editorCli fleetPeers;
+        inherit (chords) editorCli;
+        inherit fleetPeers;
         sshBin = lib.getExe' (lib.defaultTo pkgs.openssh config.programs.ssh.package) "ssh";
         postCommandDiscoveryHook = ''
           set -f; set -- $RESURRECT_COMMAND; case ''${1##*/}:$2:$# in claude:attach:3|claude:--resume:3) printf 'zellij-claude %s %s\n' "$2" "$3" ;; *) printf '%s\n' ${lib.escapeShellArg host.shell} ;; esac
@@ -495,10 +491,10 @@ in
         text = ''
           enable -f mktemp mktemp 2>/dev/null || :
           enable -f rm rm 2>/dev/null || :
-          file=${lib.escapeShellArg "${cacheDir}/permissions.kdl"}
+          file=${lib.escapeShellArg permissionsFile}
           [[ -d ''${file%/*} ]] || mkdir -p "''${file%/*}"
           tmp=''${ mktemp "$file.XXXXXX"; }
-          trap 'rm -f "$tmp"' EXIT
+          trap 'rm -f -- "$tmp"' EXIT
           python3 - "$file" ${lib.escapeShellArg legacyPluginPrefix} ${
             builtins.toJSON zellijPkg.pluginPermissions |> lib.escapeShellArg
           } >"$tmp" <<'PY'
@@ -512,11 +508,8 @@ in
           path = Path(sys.argv[1])
           legacy_prefix = sys.argv[2]
           required_map = json.loads(sys.argv[3])
-          store_re = re.compile(r"^/nix/store/[0-9a-z]{32}-zellij-config/plugins/[^/]+\.wasm$")
-          try:
-              original = path.read_text()
-          except FileNotFoundError:
-              original = ""
+          store_re = re.compile(r"^${lib.escapeRegex builtins.storeDir}/[0-9a-z]{32}-zellij-config/plugins/[^/]+\.wasm$")
+          original = path.read_text() if path.is_file() else ""
           document = kdl.parse(original)
           kept = [
               node
@@ -540,7 +533,7 @@ in
           print(document if changed else original, end="")
           PY
           if ! cmp -s "$file" "$tmp"; then
-            mv "$tmp" "$file"
+            mv -f -- "$tmp" "$file"
           fi
         '';
       };
@@ -564,13 +557,13 @@ in
         package = zellijPkg;
       };
       config.local.activationStamps.zellijPluginGrants.paths = [
-        (lib.escapeShellArg "${cacheDir}/permissions.kdl")
+        (lib.escapeShellArg permissionsFile)
       ];
       # Each server names its session dir by a startup UUID and holds it open while it runs
       config.local.redeploy.cleaners.zellij-sessions = {
         tier = "deep";
         command = ''
-          shopt -s nullglob
+          shopt -s array_expand_once nullglob
           zellij_cache=${lib.escapeShellArg cacheDir}
           [[ -d $zellij_cache ]] || exit 0
           declare -A zellij_live=()

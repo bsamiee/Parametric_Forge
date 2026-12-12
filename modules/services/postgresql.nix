@@ -33,6 +33,7 @@
       inherit (config.local.site) network;
       pg = config.services.postgresql;
       cfg = config.local.postgresql;
+      hasBtrfs = lib.any (fs: fs.fsType == "btrfs") (lib.attrValues config.fileSystems);
       usesIoUring = (pg.settings.io_method or "worker") == "io_uring";
 
       # --- [PROFILES]
@@ -97,23 +98,21 @@
 
       # --- [RESTIC_VERIFY]
 
-      # Runs via writeShellApplication outside systemd specifier parsing so %V stays %V
       resticVerify = pkgs.writeShellApplication {
         name = "restic-verify-postgresql";
         runtimeInputs = [
           pkgs.coreutils
-          pkgs.gnugrep
           config.services.restic.backups.postgresql.package
         ];
         text = ''
           # Deterministic 4-week full-pack sweep (slices 1/4..4/4 by ISO week) = 100% coverage every 28 days
-          week=''${ date +%V; }
+          printf -v week '%(%V)T' -1
           slice=$(( (10#$week - 1) % 4 + 1 ))/4
           restic check --read-data-subset="$slice"
 
-          # Zero-disk SIGPIPE-safe streaming restore proof: tail reads 100% of dump before grep checks trailer
+          # Zero-disk SIGPIPE-safe streaming restore proof: tail reads 100% of dump before matching trailer
           trailer=''${ restic dump latest /all.sql | tail -n 10; }
-          grep -Fq 'PostgreSQL database dump complete' <<<"$trailer"
+          [[ $trailer == *'PostgreSQL database dump complete'* ]]
         '';
       };
     in
@@ -171,7 +170,7 @@
         };
         nocow = mkOption {
           type = types.bool;
-          default = true;
+          default = hasBtrfs;
         };
         backup = {
           enable = mkOption {
@@ -295,6 +294,20 @@
             inherit (config.local.machineSecrets) secrets;
             placeholders = config.local.machineSecrets.placeholder;
             hostName = config.local.host.name or config.networking.hostName;
+            noRestartRestic =
+              lib.genAttrs
+                [
+                  "restic-backups-postgresql"
+                  "restic-verify-postgresql"
+                ]
+                (_: {
+                  restart = false;
+                });
+            resticHardening = {
+              profile = "oneshot";
+              memoryDenyWriteExecute = true;
+              maxExposure = 30;
+            };
           in
           {
 
@@ -309,19 +322,13 @@
                   ref = user.onePassword.ref "RESTIC_BACKUP_PASSWORD/password";
                   owner = "postgres";
                   group = "postgres";
-                  services = {
-                    restic-backups-postgresql.restart = false;
-                    restic-verify-postgresql.restart = false;
-                  };
+                  services = noRestartRestic;
                 };
               };
               templates."restic-pg.env" = {
                 owner = "postgres";
                 group = "postgres";
-                services = {
-                  restic-backups-postgresql.restart = false;
-                  restic-verify-postgresql.restart = false;
-                };
+                services = noRestartRestic;
                 content = ''
                   B2_ACCOUNT_ID=${placeholders.b2-account-id}
                   B2_ACCOUNT_KEY=${placeholders.b2-account-key}
@@ -361,11 +368,7 @@
             systemd.services.restic-backups-postgresql = {
               requires = [ "postgresql.target" ];
               after = [ "postgresql.target" ];
-              hardening = {
-                profile = "oneshot";
-                memoryDenyWriteExecute = true;
-                maxExposure = 30;
-              };
+              hardening = resticHardening;
             };
 
             systemd.services.restic-verify-postgresql =
@@ -391,11 +394,7 @@
                     CacheDirectoryMode
                     ;
                 };
-                hardening = {
-                  profile = "oneshot";
-                  memoryDenyWriteExecute = true;
-                  maxExposure = 30;
-                };
+                hardening = resticHardening;
               };
 
             systemd.timers.restic-verify-postgresql = {

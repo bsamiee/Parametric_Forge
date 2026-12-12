@@ -146,7 +146,7 @@
             typeset -U PATH path
             [[ -z ''${TERMINFO_DIRS-} ]] || export TERMINFO_DIRS=''${(j.:.)''${(us.:.)TERMINFO_DIRS}}
             ${lib.optionalString (pathEntries != [ ]) ''
-              if [[ ''${IN_NIX_SHELL-} != pure ]]; then
+              [[ ''${IN_NIX_SHELL-} == pure ]] || {
                 () {
                   local -a _desired=(${lib.escapeShellArgs pathEntries})
                   local -a _managed=(''${(s.:.)SESSION_PATH_MANAGED} $_desired)
@@ -154,7 +154,7 @@
                   path=(''${path[1,_i-1]} $_desired ''${''${path[_i,-1]}:|_managed})
                 }
                 export SESSION_PATH_MANAGED=${lib.escapeShellArg (lib.concatStringsSep ":" pathEntries)}
-              fi
+              }
             ''}
           '')
           (lib.mkOrder zshOrder.env.session ''
@@ -193,7 +193,7 @@
             ''
           ))
           (lib.mkOrder zshOrder.deferredLoader ''
-            if [[ -o zle ]]; then
+            [[ ! -o zle ]] || {
               _zsh-deferred-load() {
                 zle -F "$1"
                 exec {1}<&-
@@ -203,11 +203,11 @@
               }
               exec {__zsh_defer_fd}</dev/null
               zle -F "$__zsh_defer_fd" _zsh-deferred-load
-            fi
+            }
           '')
           (lib.mkOrder zshOrder.terminalMarks ''
             # --- [TERMINAL_MARKS]
-            if ${zshTermGuard}; then
+            ! ${zshTermGuard} || {
               typeset -gi _terminal_command=0
               _terminal-encode() {
                 local LC_ALL=C
@@ -232,7 +232,7 @@
               add-zsh-hook precmd _terminal-marks-precmd
               add-zsh-hook preexec _terminal-marks-preexec
               PROMPT=$'%{\e]133;A;k=i\a%}'$PROMPT$'%{\e]133;B\a%}'
-            fi
+            }
           '')
           (lib.mkOrder zshOrder.sessionEnvRefresh ''
             zmodload -F zsh/stat b:zstat 2>/dev/null || :
@@ -246,11 +246,11 @@
               _session_env_key=$_key
               [[ ''${1-} != init ]] || return 0
               source "$_file"
-              if (( $+functions[_df_sync] )) && [[ -n ''${_DF_ACTIVE_DIR-} || -n ''${DIRENV_DIR-} ]]; then
+              (( ! $+functions[_df_sync] )) || [[ -z ''${_DF_ACTIVE_DIR-} && -z ''${DIRENV_DIR-} ]] || {
                 _df_leave
                 unset _DF_ACTIVE_STAMP
                 _df_sync
-              fi
+              }
             }
             _session-env-refresh init
             add-zsh-hook precmd _session-env-refresh

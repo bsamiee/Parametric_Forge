@@ -84,10 +84,6 @@
         SidebarShowingiCloudDesktop = false;
       };
 
-      # --- [DESKTOP_SERVICES] -----------------------------------------------------------
-
-      targets.darwin.defaults."com.apple.desktopservices".DSDontWriteNetworkStores = true;
-
       # --- [TRACKPAD_AND_MOUSE] ---------------------------------------------------------
 
       targets.darwin.defaults."com.apple.AppleMultitouchTrackpad" = trackpad;

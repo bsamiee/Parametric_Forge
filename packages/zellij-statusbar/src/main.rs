@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, time::Instant};
+use std::{borrow::Cow, collections::BTreeMap, time::Instant};
 
 use statusbar::{Config, Effect, StatusBar};
 use zellij_tile::{
@@ -72,17 +72,20 @@ register_shared_plugin!(Plugin);
 
 impl ZellijSharedPlugin for Plugin {
     fn load(&mut self, configuration: BTreeMap<String, String>) {
-        let Some(raw) = configuration.get("settings") else {
-            eprintln!("statusbar: missing `settings` plugin configuration");
-            return;
-        };
-        match Config::from_json(raw) {
+        match configuration
+            .get("settings")
+            .ok_or(Cow::Borrowed("missing `settings` plugin configuration"))
+            .and_then(|raw| {
+                Config::from_json(raw).map_err(|error| {
+                    Cow::Owned(format!("failed to decode settings config: {error}"))
+                })
+            }) {
             Ok(config) => {
                 let bar = StatusBar::new(config);
                 execute(&bar, bar.load());
                 self.0 = Some(bar);
             }
-            Err(error) => eprintln!("statusbar: failed to decode settings config: {error}"),
+            Err(error) => eprintln!("statusbar: {error}"),
         }
     }
 

@@ -29,7 +29,7 @@ runs:
               installer-version: 2.36.0
               # Darwin Nix defaults to sandbox = false, so macOS runners take the relaxed sandbox the hosts build in
               extra-conf: |
-                  extra-experimental-features = pipe-operators blake3-hashes fetch-closure ${{ case(runner.os == 'Linux', 'auto-allocate-uids', '') }}
+                  extra-experimental-features = pipe-operators blake3-hashes fetch-closure ${{ case(runner.os == 'Linux', 'auto-allocate-uids cgroups', '') }}
                   always-allow-substitutes = true
                   max-jobs = auto
                   flake-registry =
@@ -82,10 +82,10 @@ runs:
                 local token netrc
                 token="$("${token_script[@]}" | jq -er .token)" || return
                 netrc="$(mktemp "$RUNNER_TEMP/netrc.XXXXXX")" || return
-                if ! printf 'machine %s\nlogin oidc\npassword %s\n' "$host" "$token" >"$netrc" || ! mv "$netrc" "$RUNNER_TEMP/netrc"; then
+                { printf 'machine %s\nlogin oidc\npassword %s\n' "$host" "$token" >"$netrc" && mv "$netrc" "$RUNNER_TEMP/netrc"; } || {
                   rm -f -- "$netrc"
                   return 1
-                fi
+                }
               }
               write_netrc
               while sleep 180; do

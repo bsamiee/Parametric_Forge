@@ -13,7 +13,8 @@
             pkgs.coreutils
           ];
           text = ''
-            enable -f fltexpr fltexpr 2>/dev/null || :
+            shopt -s nullglob
+            enable -f fltexpr fltexpr
             enable -f mktemp mktemp 2>/dev/null || :
             enable -f rm rm 2>/dev/null || :
             enable -f ln ln 2>/dev/null || :
@@ -24,17 +25,17 @@
             out=''${ realpath -m -- "''${2:?$usage}"; }
             out="''${out%/}/" threshold=''${3:-0.01} gap=''${4:-3} floor=''${5:-15}
             [[ $threshold =~ ^(0([.][0-9]*)?|1([.]0*)?)$ && $gap =~ ^[1-9][0-9]*$ && $floor =~ ^[1-9][0-9]*$ ]] || {
-              echo "$usage: threshold in [0, 1], gap and floor positive integers" >&2
+              printf '%s: threshold in [0, 1], gap and floor positive integers\n' "$usage" >&2
               exit 2
             }
             # Compare file identities so case-insensitive filesystems cannot bypass the guard.
             ancestor=$video
             while [[ -n $ancestor ]]; do
               for target in "$out"{all,keep,sheets,scores.txt}; do
-                if [[ $ancestor -ef $target ]]; then
-                  printf '%s\n' "input video lies in generated output paths: $video" >&2
+                [[ ! $ancestor -ef $target ]] || {
+                  printf 'input video lies in generated output paths: %s\n' "$video" >&2
                   exit 2
-                fi
+                }
               done
               ancestor=''${ancestor%/*}
             done

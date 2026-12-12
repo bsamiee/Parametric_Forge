@@ -1,17 +1,18 @@
 {
+  config,
   lib,
   pythonFor,
   self,
   ...
 }:
 let
+  flakeConfig = config;
 
-  # --- [CONFIGURATIONS] -----------------------------------------------------------------
+  # --- [HOSTS] --------------------------------------------------------------------------
 
-  configurations = {
-    darwin = self.darwinConfigurations;
-    nixos = self.nixosConfigurations;
-  };
+  managedHosts = lib.filterAttrs (
+    _: h: h.class == "darwin" || h.class == "nixos"
+  ) flakeConfig.local.hosts;
 in
 {
   perSystem =
@@ -25,20 +26,13 @@ in
       # --- [BENCH_HOST] -----------------------------------------------------------------
 
       benchHost =
-        lib.findFirst
-          (h: h.value.config.local.host.system == system && h.value.config.local.host.homeManager)
-          null
-          (
-            lib.concatLists (
-              lib.mapAttrsToList (
-                kind: cfgs:
-                lib.mapAttrsToList (name: value: {
-                  inherit kind name value;
-                }) cfgs
-              ) configurations
-            )
-          );
-      hm = benchHost.value.config.home-manager.users.${benchHost.value.config.local.host.user};
+        managedHosts |> lib.attrValues |> lib.findFirst (h: h.system == system && h.homeManager) null;
+      benchCfg =
+        if benchHost.class == "darwin" then
+          self.darwinConfigurations.${benchHost.name}
+        else
+          self.nixosConfigurations.${benchHost.name};
+      hm = benchCfg.config.home-manager.users.${benchHost.user};
 
       # --- [BENCH_SHELL_BUNDLE] ---------------------------------------------------------
 
@@ -85,13 +79,10 @@ in
           exec python3 ${./bench.py} --targets ${
             builtins.toFile "bench-eval-targets.json" (
               builtins.toJSON (
-                lib.concatMapAttrs (
-                  kind:
-                  lib.mapAttrs' (
-                    name: _:
-                    lib.nameValuePair "${kind}.${name}" ".#${kind}Configurations.${name}.config.system.build.toplevel.drvPath"
-                  )
-                ) configurations
+                lib.mapAttrs' (
+                  name: host:
+                  lib.nameValuePair "${host.class}.${name}" ".#${host.class}Configurations.${name}.config.system.build.toplevel.drvPath"
+                ) managedHosts
               )
             )
           } ${
@@ -100,7 +91,7 @@ in
                 "--shell-bundle"
                 "${benchShellBundle}"
                 "--host-target"
-                ".#${benchHost.kind}Configurations.${benchHost.name}.config.system.build.toplevel"
+                ".#${benchHost.class}Configurations.${benchHost.name}.config.system.build.toplevel"
               ]
             )
           } "$@"

@@ -195,32 +195,29 @@ impl Line {
 
     #[must_use]
     pub fn at(&self, column: usize) -> Option<Hit> {
-        let mut offset = 0;
-        let mut end = 0;
-        for (cluster, width) in graphemes::clusters(&self.text) {
-            end += width;
-            if column < end {
-                return self
-                    .hits
+        self.spans()
+            .find(|&(_, end_col)| column < end_col)
+            .and_then(|(offset, _)| {
+                self.hits
                     .iter()
-                    .find_map(|(range, hit)| range.contains(&offset).then_some(*hit));
-            }
-            offset += cluster.len();
-        }
-        None
+                    .find_map(|(range, hit)| range.contains(&offset).then_some(*hit))
+            })
+    }
+
+    fn spans(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        graphemes::clusters(&self.text).scan((0usize, 0usize), |(offset, col), (cluster, width)| {
+            let start_offset = *offset;
+            *offset += cluster.len();
+            *col += width;
+            Some((start_offset, *col))
+        })
     }
 
     fn column_at_or_after(&self, byte: usize) -> usize {
-        let mut offset = 0;
-        let mut column = 0;
-        for (cluster, width) in graphemes::clusters(&self.text) {
-            if offset >= byte {
-                break;
-            }
-            offset += cluster.len();
-            column += width;
-        }
-        column
+        self.spans()
+            .take_while(|&(offset, _)| offset < byte)
+            .last()
+            .map_or(0, |(_, end_col)| end_col)
     }
 
     #[must_use]

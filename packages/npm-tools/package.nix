@@ -15,6 +15,9 @@
 }:
 let
   inherit (stdenv.hostPlatform) isDarwin isLinux;
+
+  # --- [TOOLS] --------------------------------------------------------------------------
+
   node = lib.getExe nodejs_latest;
   jsonFormat = formats.json { };
   mermaidConfig = jsonFormat.generate "mermaid.json" { htmlLabels = false; };
@@ -98,6 +101,8 @@ let
       '';
     }
   ];
+
+  # --- [WRAPPER] ------------------------------------------------------------------------
 
   wrapTools =
     root: outDir:

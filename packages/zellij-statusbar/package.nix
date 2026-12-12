@@ -5,6 +5,9 @@
   wasmtime,
 }:
 let
+
+  # --- [CRANE] --------------------------------------------------------------------------
+
   cargo = lib.importTOML ./Cargo.toml;
   manifest = cargo.package;
   craneLib = mkCraneLib ./rust-toolchain.toml;

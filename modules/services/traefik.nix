@@ -69,29 +69,25 @@
           )
         ) route.subroutes
       ) routes;
+      mkService = port: {
+        loadBalancer.servers = [ { url = "http://127.0.0.1:${toString port}"; } ];
+      };
+      mkMiddleware =
+        key: allowlist:
+        lib.optionalAttrs (allowlist != [ ]) {
+          ${key}.ipAllowList.sourceRange = allowlist;
+        };
       services = lib.concatMapAttrs (
         name: route:
         {
-          ${name}.loadBalancer.servers = [ { url = "http://127.0.0.1:${toString route.port}"; } ];
+          ${name} = mkService route.port;
         }
-        // lib.mapAttrs' (
-          sub: sr:
-          lib.nameValuePair "${name}-${sub}" {
-            loadBalancer.servers = [ { url = "http://127.0.0.1:${toString sr.port}"; } ];
-          }
-        ) route.subroutes
+        // lib.mapAttrs' (sub: sr: lib.nameValuePair "${name}-${sub}" (mkService sr.port)) route.subroutes
       ) routes;
       middlewares = lib.concatMapAttrs (
         name: route:
-        lib.optionalAttrs (route.allowlist != [ ]) {
-          ${name}.ipAllowList.sourceRange = route.allowlist;
-        }
-        // lib.concatMapAttrs (
-          sub: sr:
-          lib.optionalAttrs (sr.allowlist != [ ]) {
-            "${name}-${sub}".ipAllowList.sourceRange = sr.allowlist;
-          }
-        ) route.subroutes
+        mkMiddleware name route.allowlist
+        // lib.concatMapAttrs (sub: sr: mkMiddleware "${name}-${sub}" sr.allowlist) route.subroutes
       ) routes;
     in
     {

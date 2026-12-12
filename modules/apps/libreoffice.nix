@@ -38,15 +38,12 @@
       home.activation.setLibreOfficePrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         dry_args=()
         [[ ! -v DRY_RUN ]] || dry_args=(--dry)
-        rc=0
         ${lib.getExe (pythonFor pkgs)} -I ${./libreoffice.py} \
           ${lib.escapeShellArg xcu} \
           ${lib.escapeShellArg (builtins.toJSON rows)} \
-          "''${dry_args[@]}" || rc=$?
-        case $rc in
-          0) ;;
+          "''${dry_args[@]}" || case $? in
           75) _stamp_write=0 ;;
-          *) exit "$rc" ;;
+          *) exit $? ;;
         esac
       '';
     };

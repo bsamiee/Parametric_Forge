@@ -6,7 +6,7 @@ ObjC.bindFunction("CFPreferencesCopyValue", ["id", ["id", "id", "id", "id"]]);
 ObjC.bindFunction("CFPreferencesSetValue", ["void", ["id", "id", "id", "id", "id"]]);
 ObjC.bindFunction("CFPreferencesSynchronize", ["bool", ["id", "id", "id"]]);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const kUser = $("kCFPreferencesCurrentUser");
 const kAnyHost = $("kCFPreferencesAnyHost");
@@ -15,12 +15,17 @@ const kAnyApp = $("kCFPreferencesAnyApplication");
 const home = ObjC.unwrap($.NSHomeDirectory());
 const fm = $.NSFileManager.defaultManager;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const raise = (error) => {
+    throw new Error(ObjC.unwrap(error.localizedDescription));
+};
+
 const resolveDomain = (domain) => {
     if (domain === "NSGlobalDomain") return { app: kAnyApp, isContainer: false };
     if (domain.startsWith("/")) return { app: $(domain), isContainer: false };
     const containerDomain = `${home}/Library/Containers/${domain}/Data/Library/Preferences/${domain}`;
-    if (fm.fileExistsAtPath(`${containerDomain}.plist`)) return { app: $(containerDomain), isContainer: true };
-    return { app: $(domain), isContainer: false };
+    return fm.fileExistsAtPath(`${containerDomain}.plist`) ? { app: $(containerDomain), isContainer: true } : { app: $(domain), isContainer: false };
 };
 
 const normalizeTile = (tile) => {
@@ -46,8 +51,38 @@ const valuesEqual = (domain, key, actual, desired) => {
 const serializePlistB64 = (value) => {
     const err = $();
     const data = $.NSPropertyListSerialization.dataWithPropertyListFormatOptionsError(value, $.NSPropertyListXMLFormat_v1_0, 0, err);
-    if (!data || data.isNil()) throw new Error("defaults: failed to serialize plist fragment");
+    if (!data || data.isNil())
+        err && !err.isNil()
+            ? raise(err)
+            : (() => {
+                  throw new Error("defaults: failed to serialize plist fragment");
+              })();
     return ObjC.unwrap(data.base64EncodedStringWithOptions(0));
+};
+
+const reconcileDomain = (domain, plistPath, host, scopeFlag, dryRun) => {
+    const { app, isContainer } = resolveDomain(domain);
+    const desiredDict = $.NSDictionary.dictionaryWithContentsOfFile(plistPath);
+    if (!desiredDict || desiredDict.isNil()) throw new Error(`defaults: unreadable plist ${plistPath}`);
+    const drifted = ObjC.deepUnwrap(desiredDict.allKeys)
+        .map((key) => {
+            const nsKey = $(key);
+            return [key, nsKey, desiredDict.objectForKey(nsKey)];
+        })
+        .filter(([key, nsKey, desired]) => !valuesEqual(domain, key, $.CFPreferencesCopyValue(nsKey, app, kUser, host), desired));
+    if (drifted.length === 0) return { changed: [], actions: [] };
+    if (dryRun) {
+        drifted.forEach(([key]) =>
+            $.NSFileHandle.fileHandleWithStandardError.writeData($(`update ${domain} ${key}\n`).dataUsingEncoding($.NSUTF8StringEncoding)),
+        );
+        return { changed: [], actions: [] };
+    }
+    const actions = isContainer
+        ? drifted.map(([key, , desired]) => `write\t${scopeFlag}\t${domain}\t${key}\t${serializePlistB64(desired)}`)
+        : (drifted.forEach(([, nsKey, desired]) => $.CFPreferencesSetValue(nsKey, desired, app, kUser, host)),
+          $.CFPreferencesSynchronize(app, kUser, host),
+          []);
+    return { changed: drifted.map(([key]) => [domain, key]), actions };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -55,45 +90,22 @@ const serializePlistB64 = (value) => {
 function run([manifestPath, dryRunFlag]) {
     const dryRun = dryRunFlag === "1";
     const error = $();
-    const manifest = JSON.parse(ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(manifestPath, $.NSUTF8StringEncoding, error)));
-    const changed = new Set();
-    const actions = [];
-
-    const applyScope = (entries, host, scopeFlag) =>
-        Object.entries(entries).forEach(([domain, plistPath]) => {
-            const { app, isContainer } = resolveDomain(domain);
-            const desiredDict = $.NSDictionary.dictionaryWithContentsOfFile(plistPath);
-            if (!desiredDict || desiredDict.isNil()) throw new Error(`defaults: unreadable plist ${plistPath}`);
-            const keys = ObjC.deepUnwrap(desiredDict.allKeys);
-            const drifted = keys.filter((key) => {
-                const desired = desiredDict.objectForKey($(key));
-                const actual = $.CFPreferencesCopyValue($(key), app, kUser, host);
-                return !valuesEqual(domain, key, actual, desired);
-            });
-            if (drifted.length === 0) return;
-            drifted.forEach((key) => {
-                changed.add(`${domain}:${key}`);
-                const desired = desiredDict.objectForKey($(key));
-                if (dryRun) {
-                    $.NSFileHandle.fileHandleWithStandardError.writeData($(`update ${domain} ${key}\n`).dataUsingEncoding($.NSUTF8StringEncoding));
-                } else if (isContainer) {
-                    actions.push(`write\t${scopeFlag}\t${domain}\t${key}\t${serializePlistB64(desired)}`);
-                } else {
-                    $.CFPreferencesSetValue($(key), desired, app, kUser, host);
-                }
-            });
-            if (!dryRun && !isContainer) {
-                $.CFPreferencesSynchronize(app, kUser, host);
-            }
-        });
-
-    applyScope(manifest.allHosts, kAnyHost, "all");
-    applyScope(manifest.currentHost, kCurrentHost, "-currentHost");
+    const raw = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(manifestPath, $.NSUTF8StringEncoding, error)) ?? raise(error);
+    const manifest = JSON.parse(raw);
+    const results = [
+        [manifest.allHosts, kAnyHost, "all"],
+        [manifest.currentHost, kCurrentHost, "-currentHost"],
+    ].flatMap(([entries, host, scopeFlag]) =>
+        Object.entries(entries).map(([domain, plistPath]) => reconcileDomain(domain, plistPath, host, scopeFlag, dryRun)),
+    );
     if (dryRun) return "";
 
-    Object.entries(manifest.readers)
-        .filter(([, triggers]) => triggers.some((t) => (t.includes(":") ? changed.has(t) : [...changed].some((c) => c.startsWith(`${t}:`)))))
-        .forEach(([proc]) => actions.push(`restart\t${proc}`));
+    const changedPairs = results.flatMap((r) => r.changed);
+    const changedKeys = new Set(changedPairs.map(([domain, key]) => `${domain}:${key}`));
+    const changedDomains = new Set(changedPairs.map(([domain]) => domain));
+    const restarts = Object.entries(manifest.readers)
+        .filter(([, triggers]) => triggers.some((t) => (t.includes(":") ? changedKeys.has(t) : changedDomains.has(t))))
+        .map(([proc]) => `restart\t${proc}`);
 
-    return actions.join("\n");
+    return [...results.flatMap((r) => r.actions), ...restarts].join("\n");
 }

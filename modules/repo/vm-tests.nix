@@ -3,6 +3,7 @@
   config,
   inputs,
   lib,
+  pythonFor,
   self,
   siteOptions,
   ...
@@ -18,48 +19,37 @@ in
     { pkgs, system, ... }:
     let
 
+      python = lib.getExe (pythonFor pkgs);
+
       # --- [MOCK_OP] --------------------------------------------------------------------
 
       mockOp = pkgs.writeScriptBin "op" ''
-        #!${lib.getExe pkgs.python315}
+        #!${python}
+        import itertools
         import os
+        from pathlib import Path
         import sys
 
         if not os.environ.get("OP_SERVICE_ACCOUNT_TOKEN"):
-            sys.stderr.write("401 unauthorized: missing OP_SERVICE_ACCOUNT_TOKEN\n")
-            sys.exit(1)
+            sys.exit("401 unauthorized: missing OP_SERVICE_ACCOUNT_TOKEN")
 
         args = sys.argv[1:]
-        if not args or args[0] != "run":
+        if not args or args[0] != "run" or "--" not in args:
             sys.stderr.write(f"mock-op: unsupported command: {args}\n")
             sys.exit(2)
 
-        env_file = None
-        cmd = []
-        i = 1
-        while i < len(args):
-            if args[i] == "--":
-                cmd = args[i + 1 :]
-                break
-            if args[i] == "--env-file" and i + 1 < len(args):
-                env_file = args[i + 1]
-                i += 2
-                continue
-            i += 1
-
+        sep = args.index("--")
+        flags, cmd = args[1:sep], args[sep + 1 :]
+        env_file = next((val for flag, val in itertools.pairwise(flags) if flag == "--env-file"), None)
         if not env_file or not cmd:
             sys.stderr.write("mock-op: missing --env-file or command\n")
             sys.exit(2)
 
-        env = dict(os.environ)
-        with open(env_file, encoding="utf-8") as fh:
-            for raw in fh:
-                line = raw.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, _ = line.split("=", 1)
-                env[key] = f"mock_{key.lower()}_value"
-
+        env = os.environ | {
+            key: f"mock_{key.lower()}_value"
+            for raw in Path(env_file).read_text(encoding="utf-8").splitlines()
+            if (line := raw.strip()) and not line.startswith("#") and (parts := line.partition("="))[1] and (key := parts[0])
+        }
         os.execvpe(cmd[0], cmd, env)
       '';
 
@@ -100,7 +90,7 @@ in
             qemu.forceAccel = true;
             defaults = {
               imports = [
-                "${self.inputs.nixpkgs}/nixos/modules/profiles/minimal.nix"
+                "${inputs.nixpkgs}/nixos/modules/profiles/minimal.nix"
                 commonSiteModule
               ];
               networking.useNetworkd = true;
@@ -149,12 +139,12 @@ in
               mock-backend = {
                 description = "Minimal HTTP backend for Traefik allowlist test";
                 wantedBy = [ "multi-user.target" ];
-                serviceConfig.ExecStart = "${lib.getExe pkgs.python315} -m http.server 8080 --bind 127.0.0.1";
+                serviceConfig.ExecStart = "${python} -m http.server 8080 --bind 127.0.0.1";
               };
               mock-metrics = {
                 description = "Minimal HTTP metrics backend for Traefik subroute allowlist test";
                 wantedBy = [ "multi-user.target" ];
-                serviceConfig.ExecStart = "${lib.getExe pkgs.python315} -m http.server 8081 --bind 127.0.0.1";
+                serviceConfig.ExecStart = "${python} -m http.server 8081 --bind 127.0.0.1";
               };
             };
           };
@@ -207,7 +197,7 @@ in
               serviceConfig = {
                 Type = "oneshot";
                 RemainAfterExit = true;
-                ExecStart = "${lib.getExe' pkgs.coreutils "true"}";
+                ExecStart = lib.getExe' pkgs.coreutils "true";
               };
             };
           };
@@ -342,6 +332,9 @@ in
               inputs.nixpkgs.lib.nixosSystem {
                 inherit system;
                 modules = [
+                  "${inputs.nixpkgs}/nixos/lib/testing/nixos-test-base.nix"
+                  "${inputs.nixpkgs}/nixos/modules/virtualisation/qemu-vm.nix"
+                  "${inputs.nixpkgs}/nixos/modules/profiles/minimal.nix"
                   { nixpkgs.pkgs = testPkgs; }
                   drillBase
                   {
@@ -349,6 +342,12 @@ in
                     fileSystems."/" = {
                       device = lib.mkDefault "/dev/vda";
                       fsType = lib.mkDefault "ext4";
+                    };
+                    virtualisation = {
+                      graphics = false;
+                      cores = 2;
+                      memorySize = lib.mkForce 1024;
+                      qemu.forceAccel = true;
                     };
                     environment.etc."drill-gen".text = lib.mkDefault "gen1";
                   }
@@ -397,7 +396,9 @@ in
             machine.wait_for_unit("sshd.service")
             machine.succeed("test -s /var/lib/ssh/ssh_host_ed25519_key")
             prof = "/nix/var/nix/profiles/system"
-            act = lambda g, extra="": f"{g}/activate-rs --no-emoji activate {g} --profile-path {prof} --temp-path /tmp --confirm-timeout 3 --auto-rollback {extra}"
+
+            def act(g, extra=""):
+                return f"{g}/activate-rs --no-emoji activate {g} --profile-path {prof} --temp-path /tmp --confirm-timeout 3 --auto-rollback {extra}"
 
             # 1. Clean live switch gen1 -> gen2 on nixos-init + immutable /etc
             machine.succeed(act("${gen1}"))

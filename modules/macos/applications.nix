@@ -130,13 +130,10 @@
       siteApps = config.local.site.applications;
       home = config.home.homeDirectory;
       copyAppsRoot = "${home}/${config.targets.darwin.copyApps.directory}";
-      resolvedPath = a: if a.copyApp != null then "${copyAppsRoot}/${a.copyApp}" else a.path;
-      resolveBin = p: rel: if lib.hasPrefix "/" rel then rel else "${p}/${rel}";
       hmApps = config.local.applications;
       rows = lib.attrValues hmApps;
       copiedApps =
         rows |> lib.filter (r: lib.hasPrefix "${copyAppsRoot}/" (toString r.path)) |> map (r: r.path);
-      jsonPatchApps = lib.filterAttrs (_: a: a.jsonPatch != null) siteApps;
 
       # --- [HANDLERS]
 
@@ -245,7 +242,7 @@
         |> lib.mapAttrs (
           _: a:
           let
-            p = resolvedPath a;
+            p = if a.copyApp != null then "${copyAppsRoot}/${a.copyApp}" else a.path;
           in
           {
             inherit (a)
@@ -255,7 +252,23 @@
               schemes
               ;
             path = p;
-            bins = lib.mapAttrs (_: resolveBin p) a.appBins;
+            bins = lib.mapAttrs (_: rel: if lib.hasPrefix "/" rel then rel else "${p}/${rel}") a.appBins;
+          }
+        );
+
+      config.local.jsonPatches =
+        siteApps
+        |> lib.filterAttrs (_: a: a.jsonPatch != null)
+        |> lib.mapAttrs (
+          _: a: {
+            inherit (a.jsonPatch)
+              exe
+              path
+              indent
+              create
+              patch
+              ;
+            file = "${home}/${a.jsonPatch.file}";
           }
         );
 
@@ -270,22 +283,22 @@
 
       config.targets.darwin.copyApps.enable = false;
       config.targets.darwin.defaults = lib.mkMerge (
-        lib.concatLists (
-          lib.mapAttrsToList (
-            _: a:
-            lib.optional (a.id != null && (a.sparkle || a.preventSleep || a.defaults != { })) {
-              ${a.id} =
-                lib.optionalAttrs a.sparkle {
-                  SUEnableAutomaticChecks = true;
-                  SUAutomaticallyUpdate = true;
-                }
-                // lib.optionalAttrs a.preventSleep { NSAppSleepDisabled = true; }
-                // a.defaults;
-            }
-            ++ lib.optional (a.extraDefaults != { }) (
-              lib.mapAttrs' (rel: val: lib.nameValuePair "${home}/${rel}" val) a.extraDefaults
-            )
-          ) siteApps
+        siteApps
+        |> lib.attrValues
+        |> lib.concatMap (
+          a:
+          lib.optional (a.id != null && (a.sparkle || a.preventSleep || a.defaults != { })) {
+            ${a.id} =
+              lib.optionalAttrs a.sparkle {
+                SUEnableAutomaticChecks = true;
+                SUAutomaticallyUpdate = true;
+              }
+              // lib.optionalAttrs a.preventSleep { NSAppSleepDisabled = true; }
+              // a.defaults;
+          }
+          ++ lib.optional (a.extraDefaults != { }) (
+            lib.mapAttrs' (rel: val: lib.nameValuePair "${home}/${rel}" val) a.extraDefaults
+          )
         )
       );
 
@@ -298,16 +311,6 @@
           force = true;
         }) a.staticFiles
       ) siteApps;
-      config.local.jsonPatches = lib.mapAttrs (_: a: {
-        inherit (a.jsonPatch)
-          exe
-          path
-          indent
-          create
-          patch
-          ;
-        file = "${home}/${a.jsonPatch.file}";
-      }) jsonPatchApps;
 
       # --- [ACTIVATION]
 
@@ -334,7 +337,7 @@
           lib.mkIf (config.local.copyAppPackages != [ ]) (
             lib.hm.dag.entryAfter [ "linkGeneration" ] ''
               target=${lib.escapeShellArg copyAppsRoot}
-              [[ -d $target ]] || /bin/mkdir -p "$target"
+              [[ -d $target ]] || run /bin/mkdir -p "$target"
               run ${lib.getExe pkgs.rsync} --recursive --checksum --perms --links --copy-unsafe-links --specials --delete --chmod=+w ${appsEnv}/Applications/ "$target"
             ''
           );

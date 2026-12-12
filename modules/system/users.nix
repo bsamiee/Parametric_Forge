@@ -1,4 +1,8 @@
-{ lib, ... }:
+{
+  lib,
+  mkDerived,
+  ...
+}:
 let
   inherit (lib) mkOption types;
 
@@ -8,11 +12,7 @@ let
     { name, config, ... }:
     {
       options = {
-        username = mkOption {
-          type = types.str;
-          default = name;
-          readOnly = true;
-        };
+        username = mkDerived types.str name;
         fullName = mkOption { type = types.str; };
         personalEmail = mkOption { type = types.str; };
         workEmail = mkOption { type = types.str; };
@@ -26,21 +26,16 @@ let
             default = "OP_SERVICE_ACCOUNT_TOKEN/token";
           };
           # Secret reference of an item path in the token vault
-          ref = mkOption {
-            type = types.functionTo types.str;
-            readOnly = true;
-            default = path: "op://${config.onePassword.tokenVault}/${path}";
-          };
+          ref = mkDerived (types.functionTo types.str) (
+            path: "op://${config.onePassword.tokenVault}/${path}"
+          );
         };
-        signingKey = mkOption {
-          type = types.str;
-          readOnly = true;
-          default =
-            config.sshPublicKey
-            |> lib.splitString " "
-            |> lib.take 2
-            |> lib.concatStringsSep " ";
-        };
+        signingKey = mkDerived types.str (
+          config.sshPublicKey
+          |> lib.splitString " "
+          |> lib.take 2
+          |> lib.concatStringsSep " "
+        );
         repositories = mkOption {
           type = types.attrsOf (
             types.submodule {

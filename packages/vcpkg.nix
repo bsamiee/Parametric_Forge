@@ -4,6 +4,9 @@
   stdenvNoCC,
 }:
 let
+
+  # --- [VCPKG_TOOL] ---------------------------------------------------------------------
+
   unwrappedTool = stdenvNoCC.mkDerivation {
     pname = "vcpkg-tool-unwrapped";
     inherit (pkgs.vcpkg-tool) version;

@@ -80,23 +80,21 @@
 
       # --- [RUNNER_USERS] ---------------------------------------------------------------
 
-      runnerUsers = lib.foldlAttrs (
-        acc: _: r:
-        let
-          prev = acc.${r.user} or { };
-          groups = lib.unique ((prev.extraGroups or [ ]) ++ lib.optional r.docker "docker");
-        in
-        acc
-        // {
-          ${r.user} = {
+      runnerUsers =
+        lib.attrValues cfg
+        |> lib.groupBy (r: r.user)
+        |> lib.mapAttrs (
+          user: rows:
+          let
+            uidRow = lib.findFirst (r: r.uid != null) null rows;
+          in
+          {
             isSystemUser = true;
-            group = r.user;
-            extraGroups = groups;
+            group = user;
+            extraGroups = lib.optionals (lib.any (r: r.docker) rows) [ "docker" ];
           }
-          // lib.optionalAttrs (r.uid != null) { inherit (r) uid; }
-          // lib.optionalAttrs (prev ? uid && r.uid == null) { inherit (prev) uid; };
-        }
-      ) { } cfg;
+          // lib.optionalAttrs (uidRow != null) { inherit (uidRow) uid; }
+        );
       runnerGroups = lib.mapAttrs (_: u: lib.optionalAttrs (u ? uid) { gid = u.uid; }) runnerUsers;
 
       # --- [SCRIPTS] --------------------------------------------------------------------
@@ -121,11 +119,11 @@
         text = ''
           booted=''${ readlink -f /run/booted-system/kernel; }
           current=''${ readlink -f /run/current-system/kernel; }
-          [[ $booted == "$current" ]] && exit 0
-          if pgrep -x Runner.Worker >/dev/null; then
+          [[ $booted != "$current" ]] || exit 0
+          ! pgrep -x Runner.Worker >/dev/null || {
             printf 'reboot deferred: Runner.Worker active\n'
             exit 0
-          fi
+          }
           exec systemctl reboot
         '';
       };
@@ -176,22 +174,15 @@
         # --- [SECRETS] ------------------------------------------------------------------
 
         local.machineSecrets.secrets =
-          lib.concatMapAttrs (
+          lib.mapAttrs' (
             name: r:
-            if r.githubApp == null then
-              {
-                "github-runner-${name}-token" = {
-                  ref = user.onePassword.ref r.tokenRef;
-                  services."github-runner-${name}".restart = false;
-                };
-              }
-            else
-              {
-                "github-runner-${name}-app-key" = {
-                  ref = user.onePassword.ref r.githubApp.privateKeyRef;
-                  services."github-runner-${name}".restart = false;
-                };
-              }
+            let
+              isApp = r.githubApp != null;
+            in
+            lib.nameValuePair "github-runner-${name}-${if isApp then "app-key" else "token"}" {
+              ref = user.onePassword.ref (if isApp then r.githubApp.privateKeyRef else r.tokenRef);
+              services."github-runner-${name}".restart = false;
+            }
           ) cfg
           // lib.mapAttrs' (
             name: r:

@@ -67,6 +67,9 @@
         );
       in
       {
+
+        # --- [PACKAGES]
+
         home.packages = [
 
           # --- [AGENTS]

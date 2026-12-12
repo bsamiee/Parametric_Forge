@@ -64,10 +64,10 @@
             "flows-chart-text-non-current-color"
             "settings-tab-text-color"
           ]
-          // {
-            frequency-chart-bar-color = roles.accent.structural.bare;
-            samples-chart-color = roles.accent.tertiary.bare;
-            samples-chart-lost-color = roles.state.danger.bare;
+          // theme.bareOf {
+            frequency-chart-bar-color = roles.accent.structural;
+            samples-chart-color = roles.accent.tertiary;
+            samples-chart-lost-color = roles.state.danger;
           };
       };
     in

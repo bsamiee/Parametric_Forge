@@ -33,7 +33,7 @@ let
   };
   flakeInputNames =
     removeAttrs inputs [ "self" ] |> lib.filterAttrs (_: lib.isType "flake") |> lib.attrNames;
-  # Upgrades Step A0's empty declarations stub, stripping self and flake-input /nix/store prefixes
+  # Strip /nix/store/<hash>-<name>/ prefixes so option docs stay commit-invariant
   stripStorePrefix =
     p:
     let
@@ -42,6 +42,7 @@ let
     in
     if m == null then s else builtins.head m;
   relDeclarations = map stripStorePrefix;
+  nixIndexFor = pkgs: import inputs.nix-index-database { inherit pkgs; };
 in
 {
 
@@ -151,19 +152,17 @@ in
         channel.enable = false;
         extraOptions = "!include ${secretFiles.tokens}";
         registry =
-          removeAttrs inputs [ "self" ]
-          |> lib.filterAttrs (n: v: lib.isType "flake" v && lib.elem n config.local.nix.registryInputs)
-          |> lib.mapAttrs (_: flake: { inherit flake; })
-          |> (
-            reg:
-            reg
-            // lib.optionalAttrs (host.flakeRoot != null && (user.flakeAlias or null) != null) {
-              ${user.flakeAlias}.to = {
-                type = "git";
-                url = "file://${host.flakeRoot}";
-              };
-            }
-          );
+          (
+            removeAttrs inputs [ "self" ]
+            |> lib.filterAttrs (n: v: lib.isType "flake" v && lib.elem n config.local.nix.registryInputs)
+            |> lib.mapAttrs (_: flake: { inherit flake; })
+          )
+          // lib.optionalAttrs (host.flakeRoot != null && (user.flakeAlias or null) != null) {
+            ${user.flakeAlias}.to = {
+              type = "git";
+              url = "file://${host.flakeRoot}";
+            };
+          };
         # Tailnet ACL excludes tag:server -> tag:server SSH; VMs and agent sandboxes build locally
         buildMachines = lib.optionals (!isVm && !isServer && !isAgentSandbox) (
           removeAttrs hosts [ host.name ]
@@ -220,7 +219,6 @@ in
           systemRetention =
             if tightDisk then
               {
-                keep-since = lib.mkDefault "3d";
                 keep-latest-n = lib.mkDefault 3;
                 keep-n-per-bucket = lib.mkDefault [
                   {
@@ -231,7 +229,6 @@ in
               }
             else
               {
-                keep-since = lib.mkDefault "3d";
                 keep-latest-n = lib.mkDefault 5;
                 keep-n-per-bucket = lib.mkDefault [
                   {
@@ -260,6 +257,7 @@ in
             system = {
               profile-paths = lib.mkDefault [ "/nix/var/nix/profiles/system" ];
               keep-current-system = lib.mkDefault true;
+              keep-since = lib.mkDefault "3d";
             }
             // systemRetention
             # /run/booted-system exists on Linux alone; angrr aborts on Darwin if enabled
@@ -480,7 +478,7 @@ in
         ...
       }:
       let
-        nixIndexPkgs = import inputs.nix-index-database { inherit pkgs; };
+        gitMinimal = lib.getExe pkgs.gitMinimal;
         commaPicker = pkgs.writeShellApplication {
           name = "comma-picker";
           text = ''
@@ -506,7 +504,7 @@ in
           nix-index-database.comma.enable = true;
           # Shares comma-with-db's 1.2 MiB small DB; priority 900 beats upstream mkDefault (1000) and yields to dev (100)
           nix-index = {
-            package = lib.mkOverride 900 nixIndexPkgs.nix-index-with-small-db;
+            package = lib.mkOverride 900 (nixIndexFor pkgs).nix-index-with-small-db;
             symlinkToCacheHome = false;
           };
           nix-your-shell.enable = true;
@@ -520,8 +518,7 @@ in
               shopt -s nullglob
               nix_cache=${lib.escapeShellArg "${config.xdg.cacheHome}/nix"}
               [[ -d $nix_cache ]] || exit 0
-              enable -f stat stat 2>/dev/null || :
-              enable -f rm rm 2>/dev/null || :
+              enable -f stat stat
               cutoff=$(( EPOCHSECONDS - 14 * 86400 ))
               declare -A st=()
               stale=()
@@ -534,7 +531,7 @@ in
                     newest=''${st[mtime]}
                   fi
                 done
-                (( newest >= cutoff )) || stale+=("$db" "$db-wal" "$db-shm")
+                (( newest == 0 || newest >= cutoff )) || stale+=("$db" "$db-wal" "$db-shm")
               done
               (( ''${#stale[@]} == 0 )) || rm -f -- "''${stale[@]}" || rc=$?
               # tarball-cache-v2 holds zero refs (never run git gc); compact via multi-pack-index only when >1 pack exists
@@ -543,9 +540,9 @@ in
                 packs=("$dir"/objects/pack/*.pack)
                 (( ''${#packs[@]} > 1 )) || continue
                 {
-                  ${lib.getExe pkgs.gitMinimal} -C "$dir" multi-pack-index write \
-                    && ${lib.getExe pkgs.gitMinimal} -C "$dir" multi-pack-index repack \
-                    && ${lib.getExe pkgs.gitMinimal} -C "$dir" multi-pack-index expire
+                  ${gitMinimal} -C "$dir" multi-pack-index write \
+                    && ${gitMinimal} -C "$dir" multi-pack-index repack \
+                    && ${gitMinimal} -C "$dir" multi-pack-index expire
                 } || rc=$?
               done
               rm -rf -- "$nix_cache/tarball-cache" || rc=$?
@@ -566,9 +563,6 @@ in
         pkgs,
         ...
       }:
-      let
-        nixIndexPkgs = import inputs.nix-index-database { inherit pkgs; };
-      in
       {
         home.packages = [
           pkgs.deadnix
@@ -583,7 +577,7 @@ in
           pkgs.statix
         ];
         programs = {
-          nix-index.package = nixIndexPkgs.nix-index-with-db;
+          nix-index.package = (nixIndexFor pkgs).nix-index-with-db;
           nix-init = {
             enable = true;
             settings.access-tokens."github.com".command = [

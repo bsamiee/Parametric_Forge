@@ -1,10 +1,12 @@
 {
   launchdJob,
   lib,
+  mkDerived,
   siteOptions,
   ...
 }:
 let
+  mkInternal = type: default: mkDerived type default // { internal = true; };
 
   # --- [RESOLVERS] ----------------------------------------------------------------------
 
@@ -18,12 +20,10 @@ let
       osBase =
         osConfig.environment.variables |> lib.filterAttrs (_: v: v != null) |> lib.mapAttrs (_: lib.toList);
       osProfile =
-        if osConfig.environment ? profileRelativeEnvVars then
-          lib.mapAttrs (
-            _: suffixes: lib.concatMap (p: map (s: "${p}${s}") suffixes) osConfig.environment.profiles
-          ) (removeAttrs osConfig.environment.profileRelativeEnvVars [ "PATH" ])
-        else
-          { };
+        removeAttrs (osConfig.environment.profileRelativeEnvVars or { }) [ "PATH" ]
+        |> lib.mapAttrs (
+          _: suffixes: lib.concatMap (p: map (s: "${p}${s}") suffixes) osConfig.environment.profiles
+        );
     in
     lib.zipAttrsWith (_: vals: lib.concatStringsSep ":" (lib.concatLists vals)) [
       osBase
@@ -251,8 +251,9 @@ in
 
           # --- [PATHS]
 
-          devCache = if isDarwin then (osConfig.local.darwin.devCacheDir or null) else null;
-          cacheBase = if devCache != null then devCache else xdg.cacheHome;
+          cacheBase = lib.defaultTo xdg.cacheHome (
+            if isDarwin then osConfig.local.darwin.devCacheDir or null else null
+          );
           claudeTmpfs =
             isDarwin
             && (osConfig.local.darwin.tmpfsScratch.enable or false)
@@ -353,35 +354,15 @@ in
           # --- [OPTIONS]
 
           options.local = {
-            cacheBase = lib.mkOption {
-              type = lib.types.str;
-              internal = true;
-              readOnly = true;
-              default = cacheBase;
-            };
+            cacheBase = mkInternal lib.types.str cacheBase;
             directories = lib.mkOption {
               type = lib.types.attrsOf (lib.types.listOf lib.types.str);
               default = { };
             };
-            resolvedEnv = lib.mkOption {
-              type = lib.types.attrsOf lib.types.str;
-              internal = true;
-              readOnly = true;
-              default = resolved;
-            };
+            resolvedEnv = mkInternal (lib.types.attrsOf lib.types.str) resolved;
             shell = {
-              nixProfiles = lib.mkOption {
-                type = lib.types.str;
-                internal = true;
-                readOnly = true;
-                default = nixProfiles;
-              };
-              pathEntries = lib.mkOption {
-                type = lib.types.listOf lib.types.str;
-                internal = true;
-                readOnly = true;
-                default = pathEntries;
-              };
+              nixProfiles = mkInternal lib.types.str nixProfiles;
+              pathEntries = mkInternal (lib.types.listOf lib.types.str) pathEntries;
               # Sole cross-shell PATH-prepend registry (supersedes deleted options.local.envs.priorityPath)
               prependPath = lib.mkOption {
                 type = lib.types.listOf lib.types.str;
@@ -392,24 +373,9 @@ in
                 type = lib.types.listOf lib.types.str;
                 default = [ ];
               };
-              sessionEnvZsh = lib.mkOption {
-                type = lib.types.str;
-                internal = true;
-                readOnly = true;
-                default = sessionEnvZshText;
-              };
-              sessionEnvSh = lib.mkOption {
-                type = lib.types.str;
-                internal = true;
-                readOnly = true;
-                default = sessionEnvShText;
-              };
-              sessionEnvPkg = lib.mkOption {
-                type = lib.types.package;
-                internal = true;
-                readOnly = true;
-                default = sessionEnvPkg;
-              };
+              sessionEnvZsh = mkInternal lib.types.str sessionEnvZshText;
+              sessionEnvSh = mkInternal lib.types.str sessionEnvShText;
+              sessionEnvPkg = mkInternal lib.types.package sessionEnvPkg;
             };
           };
 
@@ -537,13 +503,13 @@ in
             SSH_AUTH_SOCK = secrets.sshAgentSocket;
             NIX_PROFILES = nixProfiles;
           };
-          rowNames = pkgs.writeText "gui-env-names" (
-            lib.concatLines (lib.attrNames rows ++ secrets.cacheNames)
-          );
+          allRowNames = lib.attrNames rows ++ secrets.cacheNames;
+          rowNames = pkgs.writeText "gui-env-names" (lib.concatLines allRowNames);
           guiEnv = pkgs.writeShellApplication {
             name = "gui-env";
             excludeShellChecks = [ "SC1091" ];
             text = ''
+              shopt -s array_expand_once
               ledger=${lib.escapeShellArg "${config.xdg.stateHome}/gui-setenv/gui-env"}
               pairs=(${
                 rows
@@ -551,13 +517,18 @@ in
                   name: value: "${lib.escapeShellArg name} ${lib.escapeShellArg value}"
                 )
               })
+              declare -A keep=(${lib.concatMapStringsSep " " (k: "[${lib.escapeShellArg k}]=1") allRowNames})
               cleared=()
               unset ${lib.escapeShellArgs secrets.cacheNames}
               [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || . ${lib.escapeShellArg secrets.sessionCache}
               for k in ${lib.escapeShellArgs secrets.cacheNames}; do
                 if [[ -n ''${!k-} ]]; then pairs+=("$k" "''${!k}"); else cleared+=("$k"); fi
               done
-              mapfile -t -O "''${#cleared[@]}" cleared < <(/usr/bin/grep -vxF -f ${rowNames} "$ledger" 2>/dev/null || :)
+              if [[ -f $ledger ]]; then
+                while IFS= read -r k; do
+                  [[ -z $k || -v keep[$k] ]] || cleared+=("$k")
+                done <"$ledger"
+              fi
               /bin/launchctl setenv "''${pairs[@]}"
               (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
               [[ -d ''${ledger%/*} ]] || /bin/mkdir -p "''${ledger%/*}"

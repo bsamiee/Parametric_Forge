@@ -72,9 +72,7 @@
             if [[ -e /run/current-system ]]; then
               current=''${ ${lib.getExe' pkgs.coreutils "readlink"} -f /run/current-system; }
               incoming=''${ ${lib.getExe' pkgs.coreutils "readlink"} -f "$1"; }
-              if [[ $current != "$incoming" ]]; then
-                ${lib.getExe pkgs.dix} diff "$current" "$incoming" || true
-              fi
+              [[ $current == "$incoming" ]] || ${lib.getExe pkgs.dix} diff "$current" "$incoming" || :
             fi
           '';
           sshHostKeyPresent = lib.mkIf (config.services.openssh.enable && ed25519Key != null) ''
@@ -162,15 +160,15 @@
         time.timeZone = mkDefault "UTC";
         virtualisation.vmVariant.virtualisation.graphics = mkDefault false;
         programs.starship.enable = true;
-        environment.systemPackages = with pkgs; [
-          bat
-          bottom
-          dua
-          eza
-          fd
-          gitMinimal
-          jq
-          ripgrep
+        environment.systemPackages = [
+          pkgs.bat
+          pkgs.bottom
+          pkgs.dua
+          pkgs.eza
+          pkgs.fd
+          pkgs.gitMinimal
+          pkgs.jq
+          pkgs.ripgrep
         ];
 
         # --- [KERNEL_AND_NETWORK] -------------------------------------------------------

@@ -5,6 +5,9 @@
   pkgs,
 }:
 let
+
+  # --- [PATCH_ARG] ----------------------------------------------------------------------
+
   arg = text: lib.escapeShellArg (lib.removeSuffix "\n" text);
 in
 

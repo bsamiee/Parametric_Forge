@@ -56,6 +56,17 @@
         UMask = "0077";
       };
 
+      baseSyscalls = [
+        "@system-service"
+        "~@privileged"
+        "~@resources"
+      ];
+      netFamilies = [
+        "AF_INET"
+        "AF_INET6"
+        "AF_UNIX"
+      ];
+
       profileTable = {
         none = { };
         strict = baseStrict // {
@@ -63,50 +74,25 @@
           PrivateNetwork = true;
           PrivateUsers = true;
           RestrictAddressFamilies = [ "none" ];
-          SystemCallFilter = [
-            "@system-service"
-            "~@privileged"
-            "~@resources"
-          ];
+          SystemCallFilter = baseSyscalls;
         };
         network = baseStrict // {
           CapabilityBoundingSet = "";
           PrivateUsers = true;
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_UNIX"
-          ];
-          SystemCallFilter = [
-            "@system-service"
-            "~@privileged"
-            "~@resources"
-          ];
+          RestrictAddressFamilies = netFamilies;
+          SystemCallFilter = baseSyscalls;
         };
         bind-privileged = baseStrict // {
           AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
           CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
           PrivateUsers = false;
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_UNIX"
-            "AF_NETLINK"
-          ];
-          SystemCallFilter = [
-            "@system-service"
-            "~@privileged"
-            "~@resources"
-          ];
+          RestrictAddressFamilies = netFamilies ++ [ "AF_NETLINK" ];
+          SystemCallFilter = baseSyscalls;
         };
         oneshot = baseStrict // {
           CapabilityBoundingSet = "";
           PrivateUsers = true;
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_UNIX"
-          ];
+          RestrictAddressFamilies = netFamilies;
           SystemCallFilter = [
             "@system-service"
             "~@privileged"
@@ -125,7 +111,7 @@
           h = config.hardening;
           base = profileTable.${h.profile};
           syscalls = (base.SystemCallFilter or [ ]) ++ h.extraSyscalls;
-          caps = if h.capabilities != null then h.capabilities else base.CapabilityBoundingSet or "";
+          caps = lib.defaultTo (base.CapabilityBoundingSet or "") h.capabilities;
         in
         {
           options.hardening = {
@@ -238,6 +224,10 @@
         type = types.attrsOf (types.submodule hardeningModule);
       };
       options.local.systemd.securityAudit = mkDerived types.package auditScript;
+
+      # --- [PACKAGES]
+
+      config.environment.systemPackages = mkIf (auditedUnits != { }) [ auditScript ];
 
       # --- [SYSTEMD]
 

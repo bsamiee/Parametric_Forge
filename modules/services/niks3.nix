@@ -21,7 +21,7 @@
 
       name = "nix-cache";
       endpoint = network.services.${name};
-      private = network.caches.private;
+      inherit (network.caches) private;
       readHost = private.effectiveHost;
 
       # --- [OIDC] -----------------------------------------------------------------------

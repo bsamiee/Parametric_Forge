@@ -1,10 +1,12 @@
 """Startup module enabling Blender's developer tools, script auto-run, hardware video decoding, raytraced shadows, and experimental features."""
 
+from types import MappingProxyType
+
 import bpy
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-ENABLED = {
+ENABLED = MappingProxyType({
     "view": ("show_developer_ui", "show_tooltips_python"),
     "filepaths": ("use_scripts_auto_execute",),
     "system": ("use_rt_shadows", "use_hardware_video_decoding"),
@@ -25,7 +27,7 @@ ENABLED = {
         "use_video_decoding_debug",
         "use_recompute_usercount_on_save_debug",
     ),
-}
+})
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 

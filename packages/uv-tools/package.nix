@@ -13,6 +13,9 @@
 }:
 let
   inherit (stdenv.hostPlatform) isDarwin;
+
+  # --- [PYTHON_SET] ---------------------------------------------------------------------
+
   wheelStdenv =
     if isDarwin then
       stdenv.override {
@@ -79,6 +82,9 @@ let
     pythonSet.mkVirtualEnv name workspace.deps.default;
   headlessEnv = mkEnv "uv-tools-headless" ./headless;
   workstationEnv = mkEnv "uv-tools-workstation" ./workstation;
+
+  # --- [BINARIES] -----------------------------------------------------------------------
+
   headlessBins = [
     "mcp-proxy-for-aws"
     "mcp-proxy-for-aws-cli"

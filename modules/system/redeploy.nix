@@ -1,5 +1,6 @@
 {
   deploySshOpts,
+  mkDerived,
   siteOptions,
   ...
 }:
@@ -40,7 +41,7 @@
         fleetRowsJson = pkgs.writeText "redeploy-fleet.json" (
           builtins.toJSON (
             lib.mapAttrs (_: h: {
-              address = if h.address != null then h.address else h.fqdn;
+              address = lib.defaultTo h.fqdn h.address;
               groups = lib.unique (h.roles ++ h.modalities ++ h.aspects);
             }) fleetHosts
           )
@@ -163,7 +164,7 @@
         mkRebootCheck = target: ''
           reboot=false
           for item in kernel initrd kernel-modules; do
-            if [[ $(readlink -f "/run/booted-system/$item" 2>/dev/null || true) != "$(readlink -f "${target}/$item" 2>/dev/null || true)" ]]; then
+            if [[ ''${ readlink -f "/run/booted-system/$item" 2>/dev/null || :; } != "''${ readlink -f "${target}/$item" 2>/dev/null || :; }" ]]; then
               reboot=true
               break
             fi
@@ -175,33 +176,36 @@
           set -euo pipefail
           deep=$1 max_age_h=$2
           errs=()
-          ver=$(nixos-version)
-          failed_units=$(systemctl --failed --no-legend --plain | awk '{print $1}' | paste -sd, -)
+          ver=''${ nixos-version; }
+          failed_units=''${ systemctl --failed --no-legend --plain | awk 'NF { s = (s != "" ? s "," : "") $1 } END { print s }'; }
           [[ -z $failed_units ]] || errs+=("failed units: $failed_units")
           ${mkRebootCheck "/run/current-system"}
           if [[ -e /var/lib/secrets/op-service-account ]]; then
-            [[ $(systemctl is-active machine-secrets.service 2>/dev/null || true) == active ]] || errs+=("machine-secrets inactive")
+            systemctl is-active --quiet machine-secrets.service || errs+=("machine-secrets inactive")
             findmnt -no FSTYPE,OPTIONS /run/secrets 2>/dev/null | grep -qE '^tmpfs .*noswap' || errs+=("/run/secrets missing noswap tmpfs")
           fi
           for mp in / /nix; do
-            pct=$(df --output=pcent "$mp" 2>/dev/null | tail -n1 | tr -dc '0-9')
+            pct=''${ df --output=pcent "$mp" 2>/dev/null || :; }
+            pct=''${pct##*$'\n'}
+            pct=''${pct//[^0-9]/}
             [[ -z $pct ]] || (( pct < 90 )) || errs+=("$mp disk ''${pct}% >= 90%")
           done
           if systemctl is-active --quiet tailscaled.service && command -v tailscale >/dev/null 2>&1; then
-            if tailscale debug prefs 2>/dev/null | grep -Eq '"RelayServerPort":[[:space:]]*[1-9]'; then
-              tailscale debug peer-relay 2>/dev/null | grep -Eq '[0-9]+' || errs+=("peer_relay inactive")
+            if [[ ''${ tailscale debug prefs 2>/dev/null || :; } =~ \"RelayServerPort\":[[:space:]]*[1-9] ]]; then
+              [[ ''${ tailscale debug peer-relay 2>/dev/null || :; } == *[0-9]* ]] || errs+=("peer_relay inactive")
             fi
           fi
           if systemctl is-active --quiet postgresql.service; then
-            if pg_vals=$(run0 -u postgres psql -AtF $'\x1f' -c "SELECT current_setting('io_method'), current_setting('data_checksums'), current_setting('data_directory')" 2>/dev/null); then
+            if pg_vals=''${ run0 -u postgres psql -AtF $'\x1f' -c "SELECT current_setting('io_method'), current_setting('data_checksums'), current_setting('data_directory')" 2>/dev/null; }; then
               IFS=$'\x1f' read -r pg_io pg_csum pg_data <<<"$pg_vals"
               [[ $pg_io == io_uring ]] || errs+=("pg io_method != io_uring")
               [[ $pg_csum == on ]] || errs+=("pg data_checksums != on")
-              [[ -n $pg_data && $(lsattr -d "$pg_data" 2>/dev/null | awk '{print $1}') == *C* ]] || errs+=("pg data_directory missing +C")
+              pg_attrs=''${ lsattr -d "$pg_data" 2>/dev/null || :; }
+              [[ -n $pg_data && ''${pg_attrs%% *} == *C* ]] || errs+=("pg data_directory missing +C")
             else
               errs+=("pg_isready/psql failed")
             fi
-            pg_pid=$(systemctl show -p MainPID --value postgresql.service)
+            pg_pid=''${ systemctl show -p MainPID --value postgresql.service; }
             [[ -r /proc/$pg_pid/oom_score_adj && $(<"/proc/$pg_pid/oom_score_adj") == -900 ]] || errs+=("pg oom_score_adj != -900")
             has_restic_backup=0
             cur_unit="" cur_load="" cur_res=""
@@ -225,13 +229,13 @@
             check_unit
             if (( deep && has_restic_backup )); then
               snap_ok=1
-              snap_ts=$(run0 -u postgres restic-postgresql snapshots --latest 1 --json 2>/dev/null | jq -r '.[0].time // ""') \
+              snap_ts=''${ run0 -u postgres restic-postgresql --no-cache snapshots --latest 1 --json 2>/dev/null | jq -r '.[0].time // ""'; } \
                 || { errs+=("restic snapshots failed"); snap_ts=""; snap_ok=0; }
               if (( snap_ok )); then
                 if [[ -z $snap_ts ]]; then
                   errs+=("no restic snapshots")
                 else
-                  snap_epoch=$(date -d "$snap_ts" +%s 2>/dev/null || true)
+                  snap_epoch=''${ date -d "$snap_ts" +%s 2>/dev/null || :; }
                   if [[ -z $snap_epoch ]]; then
                     errs+=("invalid restic snapshot timestamp: $snap_ts")
                   else
@@ -246,10 +250,10 @@
             systemd-security-audit >/dev/null 2>&1 || errs+=("systemd-security-audit failed")
           fi
           detail=""
-          if (( ''${#errs[@]} > 0 )); then
+          (( !''${#errs[@]} )) || {
             printf -v detail '; %s' "''${errs[@]}"
             detail=''${detail#'; '}
-          fi
+          }
           printf '%s\x1f%s\x1f%s\n' "$ver" "$reboot" "$detail"
         '';
         healthRemoteScript = pkgs.writeText "redeploy-health-remote.sh" healthRemoteText;
@@ -303,10 +307,10 @@
                   *) extra+=("$arg") ;;
                 esac
               done
-              if (( help && (upgrade || force || no_clean) )); then
+              (( !(help && (upgrade || force || no_clean)) )) || {
                 printf '%s\n' "$usage"
                 exit 0
-              fi
+              }
               (( dry )) || acquire_lock
               if (( force && !dry )); then
                 ${lib.optionalString isDarwin "sudo /bin/rm -f /var/db/nix-darwin-*.stamp"}
@@ -326,13 +330,10 @@
                 fi
               fi
               ${lib.optionalString isDarwin ''
-                if (( upgrade )); then
-                  if (( dry )); then
-                    printf 'dry-run: skipping redeploy upgrade\n' >&2
-                  else
-                    run_upgrade
-                  fi
-                fi
+                case "$upgrade:$dry" in
+                  1:1) printf 'dry-run: skipping redeploy upgrade\n' >&2 ;;
+                  1:0) run_upgrade ;;
+                esac
               ''}
               exit "$status"
             '';
@@ -430,9 +431,7 @@
               if (( ''${#pos[@]} == 0 )); then
                 snap_dir=${lib.escapeShellArg snapDir}
                 snaps=()
-                if [[ -d $snap_dir ]]; then
-                  mapfile -t snaps < <(fd --exact-depth 1 --type f --extension json . "$snap_dir" | LC_ALL=C sort)
-                fi
+                [[ ! -d $snap_dir ]] || list_snaps "$snap_dir"
                 if (( ''${#snaps[@]} >= 2 )); then
                   exec dix diff "''${fmt_args[@]}" "''${extra[@]}" "''${snaps[-2]}" "''${snaps[-1]}"
                 fi
@@ -485,7 +484,7 @@
                 collect_darwin_telemetry() {
                   local maxvnodes num_vnodes somaxconn maxfiles_soft maxfiles_hard ac_powermode mount_out
                   local tmpfs_mounted=false tmpfs_used_mib=0
-                  local dev_cache_dir=${lib.escapeShellArg (if devCacheDir != null then devCacheDir else "")}
+                  local dev_cache_dir=${lib.escapeShellArg (lib.defaultTo "" devCacheDir)}
                   local dev_vol=${lib.escapeShellArg devVolumeMount}
                   local dev_cache_mounted=false
                   local buildbroker_running=false
@@ -506,17 +505,17 @@
                   [[ $somaxconn =~ ^[0-9]+$ ]] || somaxconn=0
 
                   read -r _ maxfiles_soft maxfiles_hard < <(/bin/launchctl limit maxfiles 2>/dev/null || printf 'maxfiles 0 0\n')
-                  ac_powermode=$(/usr/bin/pmset -g custom 2>/dev/null | /usr/bin/awk '
+                  ac_powermode=''${ /usr/bin/pmset -g custom 2>/dev/null | /usr/bin/awk '
                     /^AC Power:/ { ac = 1; next }
                     /^[A-Za-z]/ && !/^AC Power:/ { ac = 0 }
                     ac && $1 == "powermode" { print $2; exit }
-                  ')
+                  '; }
                   [[ -n $ac_powermode ]] || ac_powermode="unknown"
 
                   mount_out=''${ /sbin/mount 2>/dev/null || :; }
                   if [[ $mount_out == *" on $tmpfs_mp (tmpfs,"* ]]; then
                     tmpfs_mounted=true
-                    tmpfs_used_mib=$(/bin/df -m "$tmpfs_mp" 2>/dev/null | /usr/bin/awk 'NR==2 { print $3 + 0 }')
+                    tmpfs_used_mib=''${ /bin/df -m "$tmpfs_mp" 2>/dev/null | /usr/bin/awk 'NR==2 { print $3 + 0 }'; }
                     [[ $tmpfs_used_mib =~ ^[0-9]+$ ]] || tmpfs_used_mib=0
                   fi
 
@@ -528,7 +527,7 @@
                     buildbroker_running=true
                   fi
 
-                  tm_snapshots=$(/usr/bin/tmutil listlocalsnapshots / 2>/dev/null | /usr/bin/grep -c '^com\.apple\.TimeMachine\.' || true)
+                  tm_snapshots=''${ /usr/bin/tmutil listlocalsnapshots / 2>/dev/null | /usr/bin/grep -c '^com\.apple\.TimeMachine\.' || :; }
                   [[ $tm_snapshots =~ ^[0-9]+$ ]] || tm_snapshots=0
 
                   # Read-only scan of Google DriveFS quarantined uploads (zero hydration, NEVER auto-pruned)
@@ -562,7 +561,7 @@
                       maxfiles: { soft: ($maxfiles_soft | tonumber? // .), hard: ($maxfiles_hard | tonumber? // .) },
                       ac_powermode: ($ac_powermode | tonumber? // .),
                       tmpfs_scratch: { mount_point: $tmpfs_mount, mounted: $tmpfs_mounted, used_mib: $tmpfs_used_mib },
-                      dev_cache: { dir: (if $dev_cache_dir == "" then null else $dev_cache_dir end), mounted: $dev_cache_mounted },
+                      dev_cache: { dir: (($dev_cache_dir | select(length > 0)) // null), mounted: $dev_cache_mounted },
                       buildbroker_running: $buildbroker_running,
                       tm_local_snapshots: $tm_snapshots,
                       drivefs_canceled_uploads: { kib: $canceled_uploads_kb, gib: $canceled_uploads_gib }
@@ -585,7 +584,7 @@
                 ${
                   if isDarwin then
                     ''
-                      base_json=$(duckdb -no-init -no-agent -list -noheader -c "$sql")
+                      base_json=''${ duckdb -no-init -no-agent -list -noheader -c "$sql"; }
                       darwin_json="" canceled_kb=0 canceled_gib="0.00"
                       collect_darwin_telemetry
                       if (( canceled_kb > 0 )); then
@@ -653,7 +652,7 @@
               groups=()
               nix_args=()
               extra_ssh=""
-              dry_activate=0 boot_only=0 test_only=0 no_check=0
+              dry_activate=0 boot_only=0 test_only=0 no_check=""
               while (($#)); do
                 case $1 in
                   --) shift; nix_args=("$@"); break ;;
@@ -681,24 +680,17 @@
                 esac
               done
 
-              saved_ifs=$IFS
-              IFS=$'\x1f'
-              req_hosts="''${hosts[*]}"
-              req_groups="''${groups[*]}"
-              IFS=$saved_ifs
+              req_hosts=''${| join_us "''${hosts[@]}"; }
+              req_groups=''${| join_us "''${groups[@]}"; }
 
               mapfile -t resolved_lines < <(jq -r --arg req "$req_hosts" --arg grp "$req_groups" '
-                ($req | if . == "" then [] else split("\u001f") end) as $hs
-                | ($grp | if . == "" then [] else split("\u001f") | map(split(",")) | add | map(select(. != "")) end) as $gs
-                | . as $fleet
-                | ($hs | map(select(. as $h | $fleet | has($h) | not)) | unique) as $unknown
-                | (if ($unknown | length) > 0 then ["U\t" + ($unknown | join(", "))] else [] end)
-                + ($fleet | to_entries
-                    | map(select(($hs | length == 0) or (.key as $k | $hs | index($k) != null)))
-                    | map(select(($gs | length == 0) or ((.value.groups | map(. as $g | $gs | index($g) != null) | any))))
-                    | map("M\t\(.key)\t\(.value.address)")
-                  )
-                | .[]
+                ($req | split("\u001f") - [""]) as $hs
+                | [$grp | split("\u001f")[] | split(",")[] | select(. != "")] as $gs
+                | ($hs - keys | unique | select(length > 0) | "U\t\(join(", "))"),
+                  (to_entries[]
+                    | select($hs == [] or IN(.key; $hs[]))
+                    | select($gs == [] or IN(.value.groups[]; $gs[]))
+                    | "M\t\(.key)\t\(.value.address)")
               ' ${fleetRowsJson})
               wait "$!"
 
@@ -726,9 +718,7 @@
               fi
 
               ssh_opts=${lib.escapeShellArg deploySshBase}
-              if (( no_check )); then
-                ssh_opts+=" -o SendEnv=NIXOS_NO_CHECK"
-              fi
+              [[ -z $no_check ]] || ssh_opts+=" -o SendEnv=NIXOS_NO_CHECK"
               ssh_opts+=$extra_ssh
 
               deploy_cmd=(deploy --skip-checks "''${remote_build[@]}" --ssh-opts "$ssh_opts" "''${deploy_args[@]}" --targets "''${targets[@]}")
@@ -739,11 +729,7 @@
               [[ -d $log_dir ]] || mkdir -p -- "$log_dir"
               TZ=UTC printf -v log_ts '%(%Y%m%dT%H%M%SZ)T' -1
               log_file="$log_dir/$log_ts.log"
-              if (( no_check )); then
-                NIXOS_NO_CHECK=1 "''${deploy_cmd[@]}" 2>&1 | tee "$log_file"
-              else
-                "''${deploy_cmd[@]}" 2>&1 | tee "$log_file"
-              fi
+              env ''${no_check:+NIXOS_NO_CHECK=1} "''${deploy_cmd[@]}" 2>&1 | tee "$log_file"
 
               if (( !dry_activate && !test_only )); then
                 ssh_base=(${lib.escapeShellArgs deploySshOpts})
@@ -781,7 +767,7 @@
             args = "[--force-wipe] [--facter PATH] [--resume-key KEY] [--flake-ref REF] HOST [nixos-anywhere args]";
             body = ''
               (($#)) || bad_usage
-              exec nix run ${lib.escapeShellArg "${osConfig.programs.nh.flake}#install"} -- "$@"
+              exec nix run ${lib.escapeShellArg "${osConfig.programs.nh.flake}#install"} -- --flake-ref ${lib.escapeShellArg osConfig.programs.nh.flake} "$@"
             '';
           };
           health = {
@@ -812,27 +798,17 @@
               done
               [[ $backup_hours =~ ^[1-9][0-9]*$ ]] || bad_usage
 
-              req_hosts=""
-              if (( ''${#hosts[@]} > 0 )); then
-                saved_ifs=$IFS
-                IFS=$'\x1f'
-                req_hosts="''${hosts[*]}"
-                IFS=$saved_ifs
-              fi
+              req_hosts=''${| join_us "''${hosts[@]}"; }
 
               host_rows=()
               if (( ''${#hosts[@]} > 0 || !quick )); then
                 mapfile -t fleet_lines < <(jq -r --arg req "$req_hosts" --argjson want_hosts "$(( !quick ))" '
-                  ($req | if . == "" then [] else split("\u001f") end) as $hs
-                  | . as $fleet
-                  | ($hs | map(select(. as $h | $fleet | has($h) | not)) | unique) as $unknown
-                  | (if ($unknown | length) > 0 then ["U\t" + ($unknown | join(", "))] else [] end)
-                  + (if $want_hosts == 1 then
-                      $fleet | to_entries
-                      | map(select(($hs | length == 0) or (.key as $k | $hs | index($k) != null)))
-                      | map("H\t\(.key)\t\(.value.address)")
-                    else [] end)
-                  | .[]
+                  ($req | split("\u001f") - [""]) as $hs
+                  | ($hs - keys | unique | select(length > 0) | "U\t\(join(", "))"),
+                    (select($want_hosts == 1)
+                      | to_entries[]
+                      | select($hs == [] or IN(.key; $hs[]))
+                      | "H\t\(.key)\t\(.value.address)")
                 ' ${fleetRowsJson})
                 wait "$!"
                 for line in "''${fleet_lines[@]}"; do
@@ -855,47 +831,46 @@
 
               # Phase A: parallel HTTP/3 + auth + TLS probes (skipped on explicit [HOST...] unless --endpoints)
               if (( endpoints || ''${#hosts[@]} == 0 )); then
-                svc_rows=''${ jq -r '.[] | [.name, .host, .url, .path, (.status|tostring), (.authPath // "null"), (.authNetrcRelative // "null"), (.tailnetFqdn // "null"), (.minCertDays|tostring)] | join("\u001f")' ${serviceHealthJson}; }
+                svc_rows=''${ jq -r '.[] | [.name, .host, .url, .path, (.status|tostring), (.authPath // ""), (.authNetrcRelative // ""), (.tailnetFqdn // ""), (.minCertDays|tostring)] | join("\u001f")' ${serviceHealthJson}; }
                 idx=0
                 if [[ -n $svc_rows ]]; then
                   while IFS=$'\x1f' read -r svc host url path status auth_path auth_netrc tailnet_fqdn min_days; do
                     [[ -n $svc ]] || continue
                     idx=$(( idx + 1 ))
-                    out_file="$tmp_dir/01-svc-$(printf '%03d' "$idx")-$svc.json"
+                    printf -v out_file '%s/01-svc-%03d-%s.json' "$tmp_dir" "$idx" "$svc"
                     (
+                      probe_http() { curl --http3 -sS --max-time 10 -o /dev/null "$@" 2>/dev/null; }
                       connect_host=$host
                       connect_args=()
-                      if [[ $tailnet_fqdn != null ]]; then
+                      if [[ -n $tailnet_fqdn ]]; then
                         connect_host=$tailnet_fqdn
                         connect_args=(--connect-to "''${host}:443:''${tailnet_fqdn}:443")
                       fi
-                      probe_out=''${ curl --http3 "''${connect_args[@]}" -sS --max-time 10 -o /dev/null -w '%{http_code} %{http_version}' "''${url}''${path}" 2>/dev/null || printf '000 0'; }
-                      read -r code http_ver <<<"$probe_out"
-                      ok=true err=""
-                      if [[ $code == 000 && $tailnet_fqdn != null ]]; then
-                        ok=false; err="tailnet-unreachable"
-                      elif [[ $code != "$status" ]]; then
-                        ok=false; err="status $code != $status"
-                      fi
-                      if [[ $ok == true && $tailnet_fqdn != null ]]; then
-                        wan_code=''${ curl --http3 -sS --max-time 10 -o /dev/null -w '%{http_code}' "''${url}''${path}" 2>/dev/null || printf '000'; }
-                        [[ $wan_code == 403 ]] || { ok=false; err="wan status $wan_code != 403"; }
-                      fi
-                      if [[ $ok == true && $auth_path != null ]]; then
-                        unauth_code=''${ curl --http3 "''${connect_args[@]}" -sS --max-time 10 -o /dev/null -w '%{http_code}' "''${url}''${auth_path}" 2>/dev/null || printf '000'; }
-                        [[ $unauth_code == 401 ]] || { ok=false; err="unauth $auth_path status $unauth_code != 401"; }
-                        if [[ $ok == true && $auth_netrc != null && -r "$xdg_state/$auth_netrc" ]]; then
-                          auth_code=''${ curl --http3 "''${connect_args[@]}" --netrc-file "$xdg_state/$auth_netrc" -sS --max-time 10 -o /dev/null -w '%{http_code}' "''${url}''${auth_path}" 2>/dev/null || printf '000'; }
-                          [[ $auth_code == 200 ]] || { ok=false; err="auth $auth_path status $auth_code != 200"; }
+                      check_svc() {
+                        local code http_ver wan_code unauth_code auth_code
+                        read -r code http_ver <<<"''${ probe_http "''${connect_args[@]}" -w '%{http_code} %{http_version}' "''${url}''${path}" || printf '000 0'; }"
+                        [[ $code != 000 || -z $tailnet_fqdn ]] || { REPLY="tailnet-unreachable"; return 1; }
+                        [[ $code == "$status" ]] || { REPLY="status $code != $status"; return 1; }
+                        if [[ -n $tailnet_fqdn ]]; then
+                          wan_code=''${ probe_http -w '%{http_code}' "''${url}''${path}" || printf '000'; }
+                          [[ $wan_code == 403 ]] || { REPLY="wan status $wan_code != 403"; return 1; }
                         fi
-                      fi
-                      if [[ $ok == true ]]; then
+                        if [[ -n $auth_path ]]; then
+                          unauth_code=''${ probe_http "''${connect_args[@]}" -w '%{http_code}' "''${url}''${auth_path}" || printf '000'; }
+                          [[ $unauth_code == 401 ]] || { REPLY="unauth $auth_path status $unauth_code != 401"; return 1; }
+                          if [[ -n $auth_netrc && -r "$xdg_state/$auth_netrc" ]]; then
+                            auth_code=''${ probe_http "''${connect_args[@]}" --netrc-file "$xdg_state/$auth_netrc" -w '%{http_code}' "''${url}''${auth_path}" || printf '000'; }
+                            [[ $auth_code == 200 ]] || { REPLY="auth $auth_path status $auth_code != 200"; return 1; }
+                          fi
+                        fi
                         timeout 10 openssl s_client -servername "$host" -connect "''${connect_host}:443" </dev/null 2>/dev/null \
                           | openssl x509 -noout -checkend $(( min_days * 86400 )) >/dev/null 2>&1 \
-                          || { ok=false; err="TLS check failed or cert expires within ''${min_days}d"; }
-                      fi
-                      jq -cn --arg k "service:$svc" --argjson ok "$ok" \
-                        --arg detail "''${err:-HTTP/''${http_ver} ''${code}, TLS >= ''${min_days}d}" \
+                          || { REPLY="TLS check failed or cert expires within ''${min_days}d"; return 1; }
+                        REPLY="HTTP/''${http_ver} ''${code}, TLS >= ''${min_days}d"
+                      }
+                      ok=true
+                      check_svc || ok=false
+                      jq -cn --arg k "service:$svc" --argjson ok "$ok" --arg detail "$REPLY" \
                         '{check:$k,ok:$ok,reboot_needed:false,detail:$detail}' >"$out_file"
                     ) &
                     pids+=("$!")
@@ -909,7 +884,7 @@
                 for row in "''${host_rows[@]}"; do
                   IFS=$'\t' read -r h addr <<<"$row"
                   idx=$(( idx + 1 ))
-                  out_file="$tmp_dir/02-host-$(printf '%03d' "$idx")-$h.json"
+                  printf -v out_file '%s/02-host-%03d-%s.json' "$tmp_dir" "$idx" "$h"
                   (
                     probe=''${ ssh "''${ssh_base[@]}" "root@$addr" bash -s -- "$deep" "$backup_hours" < ${healthRemoteScript} 2>/dev/null; } \
                       || probe="unreachable"$'\x1f'"false"$'\x1f'"ssh failed"
@@ -939,16 +914,13 @@
               if (( json )); then
                 payload=''${ jq -cs '{ok: all(.[]; .ok), checks: .}' "''${probe_files[@]}"; }
                 printf '%s\n' "$payload"
-                [[ $payload == '{"ok":true,'* ]]
+                jq -e '.ok' >/dev/null <<<"$payload"
               else
                 report=''${ jq -sr '
-                  (if all(.[]; .ok) then "1" else "0" end),
+                  first((select(all(.[]; .ok)) | "1"), "0"),
                   ((map(.check | length) | max // 5) as $w
                   | .[]
-                  | (if .ok then "PASS" else "FAIL" end)
-                    + "  " + .check + (" " * ($w - (.check | length) + 2))
-                    + .detail
-                    + (if .reboot_needed then " [reboot]" else "" end))
+                  | "\(first((select(.ok) | "PASS"), "FAIL"))  \(.check)\(" " * ($w - (.check | length) + 2))\(.detail)\((select(.reboot_needed) | " [reboot]") // "")")
                 ' "''${probe_files[@]}"; }
                 all_ok=''${report%%$'\n'*}
                 printf '%s\n' "''${report#*$'\n'}"
@@ -990,6 +962,7 @@
 
         # --- [UPGRADE]
 
+        brewPruneJq = ''[(.formulae[] | [.tap // empty, .name]), (.casks[] | select(.version != "latest") | [.tap // empty, .token])] | map(join("/")) | unique[]'';
         darwinHelpers = ''
           brew() { ${lib.escapeShellArg osConfig.local.homebrew.bin} "$@"; }
 
@@ -997,10 +970,7 @@
             local info=''${1-}
             local -a brew_prune=()
             [[ -n $info ]] || info=''${ brew info --json=v2 --installed; }
-            mapfile -t brew_prune < <(jq -r '
-              [(.formulae[] | [.tap // empty, .name]), (.casks[] | select(.version != "latest") | [.tap // empty, .token])]
-              | map(join("/")) | unique[]
-            ' <<<"$info")
+            mapfile -t brew_prune < <(jq -r ${lib.escapeShellArg brewPruneJq} <<<"$info")
             wait "$!"
             (( ''${#brew_prune[@]} == 0 )) || brew cleanup --prune=all "''${brew_prune[@]}"
           }
@@ -1035,7 +1005,7 @@
 
           run_upgrade() {
             local info outdated pid ppid comm args exe app app_name running match_status
-            local -a stale_candidates=()
+            local -a stale_candidates=() brew_prune=()
             local -A ppid_of=() comm_pids=() comm_multi=() protected_pids=() running_apps=()
 
             brew update --quiet
@@ -1045,15 +1015,13 @@
             [[ -z $outdated ]] || sudo ${lib.getExe pkgs.mas} upgrade
 
             info=''${ brew info --json=v2 --installed; }
-            stale_candidates=()
-            brew_prune=()
             while IFS=$'\x1f' read -r tag val; do
               case $tag in
                 P) brew_prune+=("$val") ;;
                 A) stale_candidates+=("$val") ;;
               esac
             done < <(jq -r '
-              ([(.formulae[] | [.tap // empty, .name]), (.casks[] | select(.version != "latest") | [.tap // empty, .token])] | map(join("/")) | unique[] | "P\u001f" + .),
+              (${brewPruneJq} | "P\u001f" + .),
               (.casks[].artifacts[] | select(has("app")) | .target | strings | "A\u001f" + .)
             ' <<<"$info")
             wait "$!"
@@ -1089,7 +1057,8 @@
               [[ -v comm_multi[$comm] ]] && { printf 'skipping %s: more than one process runs it\n' "$app" >&2; continue; }
               pid=''${comm_pids[$comm]}
               running=''${| cdhash "$pid"; } || continue
-              if disk_has_cdhash "$running" "$app" "$comm"; then continue; else match_status=$?; fi
+              match_status=0
+              disk_has_cdhash "$running" "$app" "$comm" || match_status=$?
               ((match_status == 1)) || continue
               if [[ -v protected_pids[$pid] ]]; then
                 app_name=''${app##*/}
@@ -1158,9 +1127,10 @@
               ]
           );
           text = ''
+            shopt -s array_expand_once
             enable -f mktemp mktemp 2>/dev/null || :
             enable -f rm rm 2>/dev/null || :
-            enable -f realpath realpath 2>/dev/null || :
+            enable -f realpath realpath
             usage=${lib.escapeShellArg "usage: redeploy ${lib.concatMapAttrsStringSep " | " synopsis commands}"}
             argv=("$@")
             bad_usage() {
@@ -1186,6 +1156,16 @@
             clean_step() {
               "$@" || clean_failed "$?" "$*"
             }
+            join_us() {
+              local IFS=$'\x1f'
+              REPLY="$*"
+            }
+            list_snaps() {
+              local ng=0 GLOBSORT=name
+              shopt -q nullglob || { ng=1; shopt -s nullglob; }
+              snaps=("$1"/*.json)
+              (( !ng )) || shopt -u nullglob
+            }
             take_snapshot() {
               local snap_dir target=''${1-} tmp ts
               local -a snaps=()
@@ -1207,10 +1187,8 @@
                 rm -f -- "$tmp"
                 return 0
               fi
-              mapfile -t snaps < <(fd --exact-depth 1 --type f --extension json . "$snap_dir" | LC_ALL=C sort)
-              if (( ''${#snaps[@]} > 20 )); then
-                rm -f -- "''${snaps[@]:0:''${#snaps[@]}-20}"
-              fi
+              list_snaps "$snap_dir"
+              (( ''${#snaps[@]} <= 20 )) || rm -f -- "''${snaps[@]:0:''${#snaps[@]}-20}"
             }
             prune() {
               local days=$1 dir
@@ -1257,13 +1235,8 @@
               local mode=$1 dry=$2
               local -a root_args=(run --no-global-config --config ${osConfig.local.nix.angrrConfig} --no-prompt)
               local -a gc_args=(--keep-outputs=${keepOutputs} --keep-derivations=${keepDerivations})
-              if [[ $mode == switch ]]; then
-                gc_args+=(--no-vacuum --keep-recent 1d)
-              fi
-              if (( dry )); then
-                root_args+=(--dry-run)
-                gc_args+=(--dry-run)
-              fi
+              [[ $mode != switch ]] || gc_args+=(--no-vacuum --keep-recent 1d)
+              (( !dry )) || { root_args+=(--dry-run); gc_args+=(--dry-run); }
               clean_step sudo ${lib.getExe pkgs.angrr} "''${root_args[@]}"
               clean_step sudo ${lib.getExe' pkgs.harmonia "harmonia-gc"} "''${gc_args[@]}"
             }
@@ -1288,16 +1261,8 @@
         # --- [OPTIONS]
 
         options.local.redeploy = {
-          package = lib.mkOption {
-            type = lib.types.package;
-            readOnly = true;
-            default = redeploy;
-          };
-          canManageFleet = lib.mkOption {
-            type = lib.types.bool;
-            readOnly = true;
-            default = canManageFleet;
-          };
+          package = mkDerived lib.types.package redeploy;
+          canManageFleet = mkDerived lib.types.bool canManageFleet;
           cleaners = lib.mkOption {
             type = lib.types.attrsOf (
               lib.types.submodule {

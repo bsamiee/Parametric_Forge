@@ -30,22 +30,22 @@ in
       configFile = pkgs.writeText "update-pins-config.json" (
         builtins.toJSON {
           spec = manifest.sources;
-          pkgFlags = lib.mapAttrs (_: pkg: pkg.passthru.nixUpdate) nixUpdatePackages;
+          pkg_flags = lib.mapAttrs (_: pkg: pkg.passthru.nixUpdate) nixUpdatePackages;
           wave1 = waves.right;
           wave2 = (lib.toposort (a: b: lib.elem a nixUpdateDeps.${b}) waves.wrong).result;
           inherit (pkgs.stdenv.hostPlatform) system;
-          pinsFile = repoPath ./pins.json;
-          versionsFile = ".github/actions/nix-env/versions.json";
-          caskDir = repoPath ../macos/Casks;
-          packagesDir = repoPath ../../packages;
-          rustToolchain = repoPath ../../packages/zellij-statusbar/rust-toolchain.toml;
-          statusbarManifest = repoPath ../../packages/zellij-statusbar/Cargo.toml;
-          npmToolsDir = repoPath ../../packages/npm-tools;
-          uvToolsDirs = [
+          pins_file = repoPath ./pins.json;
+          versions_file = ".github/actions/nix-env/versions.json";
+          cask_dir = repoPath ../macos/Casks;
+          packages_dir = repoPath ../../packages;
+          rust_toolchain = repoPath ../../packages/zellij-statusbar/rust-toolchain.toml;
+          statusbar_manifest = repoPath ../../packages/zellij-statusbar/Cargo.toml;
+          npm_tools_dir = repoPath ../../packages/npm-tools;
+          uv_tools_dirs = [
             (repoPath ../../packages/uv-tools/headless)
             (repoPath ../../packages/uv-tools/workstation)
           ];
-          workstationPyproject = repoPath ../../packages/uv-tools/workstation/pyproject.toml;
+          workstation_pyproject = repoPath ../../packages/uv-tools/workstation/pyproject.toml;
         }
       );
       # Deliberately inherits host nix (and optional brew for --casks) from PATH without pinning a redundant Nix copy

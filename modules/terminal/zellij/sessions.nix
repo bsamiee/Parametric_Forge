@@ -73,7 +73,7 @@
             ) harnesses}
             *) printf '%s\n' ${lib.escapeShellArg usage} >&2; exit 2 ;;
           esac
-          [[ $harness == agy ]] && printf '{}\n'
+          [[ $harness != agy ]] || printf '{}\n'
           [[ -n ''${ZELLIJ_PANE_ID-} && -n ''${ZELLIJ_SESSION_NAME-} && -z ''${CLAUDE_JOB_DIR-} ]] || exit 0
           mapfile -d "" -t meta < <(jq --raw-output0 '((.hook_event_name // .hookEventName // ""), (.session_id // .conversationId // ""), (.cwd // ""), (.invocationNum // 0)) | tostring')
           ((''${#meta[@]} == 4)) || exit 0
@@ -96,7 +96,7 @@
           resume=''${resume//"{id}"/"$quoted_id"}
           safe_session=''${ZELLIJ_SESSION_NAME//\//_}
           stamp_dir="''${XDG_RUNTIME_DIR:-''${TMPDIR:-/tmp}}/zellij-resurrect/''${safe_session}"
-          mkdir -p -- "$stamp_dir"
+          [[ -d $stamp_dir ]] || mkdir -p -- "$stamp_dir"
           stamp="$stamp_dir/''${ZELLIJ_PANE_ID}.cmd"
           lock="$stamp_dir/''${ZELLIJ_PANE_ID}.lock"
           declare_pane() {

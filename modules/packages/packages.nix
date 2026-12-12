@@ -58,11 +58,9 @@ in
       }) config.local.apps;
 
       config.packages =
-        localPackages
-        // lib.optionalAttrs (pkgs.local ? deploy-rs && isAvailable pkgs.local.deploy-rs) {
-          inherit (pkgs.local) deploy-rs;
-        }
-        // (lib.getAttrs dotnetToolNames pkgs.local |> lib.filterAttrs (_: isAvailable))
-        // (lib.getAttrs transitiveDeps pkgs.local |> lib.filterAttrs (_: isAvailable));
+        lib.getAttrs (
+          transitiveDeps ++ dotnetToolNames ++ lib.optional (pkgs.local ? deploy-rs) "deploy-rs"
+        ) pkgs.local
+        |> lib.filterAttrs (_: isAvailable);
     };
 }

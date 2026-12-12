@@ -6,6 +6,9 @@
 }:
 let
   llvm = pkgs.llvmPackages_23;
+
+  # --- [VERSION] ------------------------------------------------------------------------
+
   major = lib.versions.major llvm.clang-unwrapped.version;
 in
 

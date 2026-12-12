@@ -3,33 +3,29 @@ include "format";
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 def store_name: split("/") | last;
-
 def narinfo: store_name[:32] + ".narinfo";
-
-def exists_request: {keys: [(.chains[].packages[], .hosts[]).outputs[] | narinfo]};
+def targets: .chains[].packages[], .hosts[];
+def exists_request: {keys: [targets.outputs[] | narinfo]};
 
 def misses($response; $package):
-    if $package != "" and all(.chains[].packages[], .hosts[]; .name != $package) then
-        "::error title=Unknown target::\($package) names no derived CI chain package or host\n" | halt_error(1)
-    end
-    | ($response.exists | INDEX(.)) as $narinfos
-    | def stored: all(.outputs[]; $narinfos[narinfo]);
-    def wanted: ($package == "" or .name == $package) and (stored | not);
-    {
-        cached: [.chains[].packages[], .hosts[] | select(stored)] | length,
-        total: [.chains[].packages[], .hosts[]] | length,
-        chains: .chains | map(.packages |= map(select(wanted)) | select(.packages != [])),
-        hosts: .hosts | map(select(wanted))
-    };
+    (select($package != "" and all(targets; .name != $package)) | "::error title=Unknown target::\($package) names no derived CI chain package or host\n" | halt_error(1)),
+    (($response.exists | INDEX(.)) as $narinfos | def stored: all(.outputs[]; $narinfos[narinfo]); def wanted: ($package == "" or .name == $package) and (stored | not);
+     {cached: add(0, (targets | select(stored) | 1)), total: add(0, (targets | 1)),
+      chains: (.chains | map(.packages |= map(select(wanted)) | select(.packages != []))), hosts: (.hosts | map(select(wanted)))});
 
 def misses_summary:
-    "### [CACHE_PLAN]\n\nniks3 held \(.cached) of \(.total) targets and renewed their retention, "
-        + if .chains == [] and .hosts == [] then "and no build job runs."
-          else "and build jobs build these targets:\n\n\([(.chains[] as $chain | $chain.packages[] | {job: "`\($chain.name)`", runner: "`\($chain.runner)`", target: "`\(.name)`"}), (.hosts[] | {job: "`host/\(.name)`", runner: "`\(.runner)`", target: (.installables | map("`\(.)`") | join(" "))})] | table({}))" end;
+    "### [CACHE_PLAN]", "",
+    ("niks3 held \(.cached) of \(.total) targets and renewed their retention, " as $lead
+        | [(.chains[] | {job: "`\(.name)`", runner: "`\(.runner)`", target: "`\(.packages[].name)`"}),
+           (.hosts[] | {job: "`host/\(.name)`", runner: "`\(.runner)`", target: (.installables | map("`\(.)`") | join(" "))})]
+        | (select(length > 0) | "\($lead)and build jobs build these targets:", "", table({})) // "\($lead)and no build job runs.");
 
 def build_summary($packages; $free; $seconds):
     .info as $valid
-    | [$packages[] | .name as $package | .outputs[] | store_name as $path
-        | {package: "`\($package)`", output: "`\($path[33:])`", closure_size: $valid[$path].closureSize}] as $outputs
-    | "### [BUILD]\n\nBuilt \([$outputs[] | select(.closure_size)] | length) of \($outputs | length) planned outputs in \($seconds | duration) for the niks3 push daemon, and `/nix` has \($free | iec) free:\n\n\($outputs | map({package, output, built: (if .closure_size then "Yes" else "No" end), closure_size: (.closure_size | if . then iec else "None" end)}) | table({closure_size: "-:"}))",
-      ([$packages[] | select(any(.outputs[]; $valid[store_name].closureSize == null)) | "::error title=Missing build::Planned output unavailable for \(.name)\n"] | add // empty | halt_error(1));
+    | (reduce ($packages[] | {name, path: (.outputs[] | store_name)}) as {$name, $path} ({built: 0, rows: [], missing: []};
+        $valid[$path].closureSize as $size
+        | .rows += [{package: "`\($name)`", output: "`\($path[33:])`", built: (($size | values | "Yes") // "No"), closure_size: (($size | values | iec) // "None")}]
+        | .built += (($size | values | 1) // 0) | .missing += [select($size == null) | $name])) as {$built, $rows, $missing}
+    | "### [BUILD]", "", "Built \($built) of \($rows | length) planned outputs in \($seconds | duration) for the niks3 push daemon, and `/nix` has \($free | iec) free:", "",
+      ($rows | table({closure_size: "-:"})),
+      (select($missing != []) | ($missing | unique | map("::error title=Missing build::Planned output unavailable for \(.)\n") | add) | halt_error(1));

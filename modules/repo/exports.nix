@@ -58,7 +58,7 @@ let
         name = "statix-fix";
         runtimeInputs = [ pkgs.statix ];
         text = ''
-          for file in "$@"; do
+          for file; do
             statix fix --config ${lib.escapeShellArg "${statixDir}/statix.toml"} "$file"
           done
         '';
@@ -271,7 +271,7 @@ let
       ],
     }:
     let
-      lock = builtins.fromJSON (builtins.readFile lockFile);
+      lock = lib.importJSON lockFile;
       inherit (lock) nodes;
       resolveTarget =
         target:
@@ -307,40 +307,41 @@ let
             );
         }
         |> map (x: x.key);
+      sourceKeyByType = {
+        github = node: "github:${lib.toLower node.locked.owner}/${lib.toLower node.locked.repo}";
+        tarball = node: "tarball:${node.original.url or node.locked.url}";
+      };
       nodeSourceKey =
         node:
-        if node.locked.type == "github" then
-          "github:${lib.toLower node.locked.owner}/${lib.toLower node.locked.repo}"
-        else if node.locked.type == "tarball" then
-          "tarball:${node.original.url or node.locked.url}"
-        else
-          "${node.locked.type}:${
+        (sourceKeyByType.${node.locked.type} or (
+          n:
+          "${n.locked.type}:${
             builtins.toJSON (
-              removeAttrs node.locked [
+              removeAttrs n.locked [
                 "lastModified"
                 "narHash"
                 "rev"
               ]
             )
-          }";
+          }"
+        )
+        )
+          node;
+      isGithubNixpkgs =
+        node:
+        node.locked.type == "github"
+        && lib.toLower (node.locked.owner or "") == "nixos"
+        && lib.toLower (node.locked.repo or "") == "nixpkgs";
       isNixpkgsNode =
         node:
-        (
-          node.locked.type == "github"
-          && lib.toLower (node.locked.owner or "") == "nixos"
-          && lib.toLower (node.locked.repo or "") == "nixpkgs"
-        )
+        isGithubNixpkgs node
         || (
           node.locked.type == "tarball"
           && builtins.match ".*nixos\\.org/(channels|releases/nixpkgs)/.*" (node.locked.url or "") != null
         );
       isTrustedNixpkgs =
         node:
-        (
-          node.locked.type == "github"
-          && lib.toLower (node.locked.owner or "") == "nixos"
-          && lib.toLower (node.locked.repo or "") == "nixpkgs"
-        )
+        isGithubNixpkgs node
         || (
           node.locked.type == "tarball"
           && lib.hasPrefix "https://releases.nixos.org/nixpkgs/" (node.locked.url or "")
@@ -370,7 +371,7 @@ let
     in
     {
       badVersion = lib.optional ((lock.version or 0) != 7) "expected lock version 7";
-      unreachableNodes = lib.filter (n: !lib.elem n reachable) (lib.attrNames nodes);
+      unreachableNodes = lib.subtractLists reachable (lib.attrNames nodes);
       impureNodes =
         nonRootLocked
         |> lib.filterAttrs (
@@ -422,17 +423,21 @@ let
         ) rows
       )
     );
+  flakeLibOption = {
+    key = "platform:options.flake.lib";
+    options.flake.lib = mkOption {
+      type = types.lazyAttrsOf types.raw;
+      default = { };
+    };
+  };
 in
 {
+  imports = [ flakeLibOption ];
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
   # Sole owner of custom flake.* outputs (never duplicated in hosts.nix or drvs.nix)
   options.flake = {
-    lib = mkOption {
-      type = types.lazyAttrsOf types.raw;
-      default = { };
-    };
     darwinConfigurations = mkOption {
       type = types.lazyAttrsOf types.raw;
       default = { };
@@ -455,6 +460,7 @@ in
       default = {
         key = "platform:flakeModules.default";
         imports = [
+          flakeLibOption
           config.flake.flakeModules.envs
           formatterFlakeModule
         ];

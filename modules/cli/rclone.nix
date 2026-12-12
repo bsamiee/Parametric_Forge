@@ -46,8 +46,6 @@ in
         wrapperImplementation = lib.mkIf (config.secretEnvFile != null) "shell";
         envDefault = {
           RCLONE_ASK_PASSWORD = "false";
-          RCLONE_USE_JSON_LOG = "true";
-          RCLONE_ONEDRIVE_DELTA = "true";
         }
         // lib.optionalAttrs (config.cacheDir != null) {
           RCLONE_CACHE_DIR = config.cacheDir;
@@ -96,9 +94,6 @@ in
             type = "sftp";
             # External ssh enforces /etc/ssh/ssh_known_hosts; omit restated/ignored known_hosts_file
             ssh = "${sshBin} root@${name}";
-            shell_type = "unix";
-            md5sum_command = "md5sum";
-            sha1sum_command = "sha1sum";
           }
         );
 
@@ -155,20 +150,27 @@ in
           mount_root=${lib.escapeShellArg mountRoot}
           ${lib.optionalString isDarwin "nfs_cache_dir=${lib.escapeShellArg nfsCacheDir}"}
           usage() { printf 'usage: rclone-mount <up [--ro] [--daemon]${lib.optionalString isDarwin " [--fskit]"} <remote[:path]> [dir] | down <target> | list>\n' >&2; }
+          mount_target() {
+            local s=''${1%:}
+            REPLY="$mount_root/''${s//[^A-Za-z0-9._-]/-}"
+          }
           sub=''${1:-}
           case $sub in
             -h | --help) usage; exit 0 ;;
             list | ls)
               while IFS= read -r line; do
-                [[ $line == *"$mount_root"* || $line == *fuse.rclone* ]] && printf '%s\n' "$line"
+                case $line in
+                  *"$mount_root"* | *fuse.rclone*) printf '%s\n' "$line" ;;
+                esac
               done < <(${if isDarwin then "/sbin/mount" else "mount"})
+              wait "$!"
               ;;
             down | umount)
               target=''${2:?missing mount target}
-              if [[ $target != /* ]]; then
-                target=''${target%:}
-                target="$mount_root/''${target//[^A-Za-z0-9._-]/-}"
-              fi
+              [[ $target == /* ]] || {
+                mount_target "$target"
+                target=$REPLY
+              }
               exec ${if isDarwin then "/sbin/umount" else "/run/wrappers/bin/fusermount3 -u"} -- "$target"
               ;;
             up | mount)
@@ -187,53 +189,50 @@ in
               done
               spec=''${1:?missing remote[:path]}
               [[ $spec == *:* ]] || spec="$spec:"
-              safe=''${spec%:}
-              safe=''${safe//[^A-Za-z0-9._-]/-}
-              mp=''${2:-$mount_root/$safe}
+              mount_target "$spec"
+              safe=''${REPLY##*/}
+              mp=''${2:-$REPLY}
               [[ -d $mp ]] || mkdir -p -- "$mp"
               ${
                 if isDarwin then
                   ''
-                    if (( fskit )); then
-                      # Opt-in macOS 27 FSKit backend (caveat: setxattr ENOSYS breaks Finder copies of xattr files)
-                      mount_args=(
-                        mount
-                        -o backend=fskit
-                        --volname "$safe"
-                        --vfs-cache-mode=full
-                        --vfs-cache-max-size=4G
-                        --vfs-cache-min-free-space=10G
-                        --noapplexattr
-                      )
-                    else
-                      [[ -d $nfs_cache_dir ]] || mkdir -p -- "$nfs_cache_dir"
-                      # Omit --volname (invalid on nfsmount) and restated dir-cache/poll/max-age defaults
-                      mount_args=(
-                        nfsmount
-                        --vfs-cache-mode=full
-                        --vfs-cache-max-size=4G
-                        --vfs-cache-min-free-space=10G
-                        --nfs-cache-type=disk
-                        --nfs-cache-dir="$nfs_cache_dir"
-                        --noapplexattr
-                      )
-                    fi
-                    if (( daemon )); then
-                      exec ${lib.getExe rclonePkg} "''${mount_args[@]}" "''${extra[@]}" -- "$spec" "$mp"
-                    fi
+                    vfs_args=(
+                      --vfs-cache-mode=full
+                      --vfs-cache-max-size=4G
+                      --vfs-cache-min-free-space=10G
+                      --noapplexattr
+                    )
+                    case $fskit in
+                      1)
+                        # Opt-in macOS 27 FSKit backend (caveat: setxattr ENOSYS breaks Finder copies of xattr files)
+                        mount_args=(mount -o backend=fskit --volname "$safe" "''${vfs_args[@]}")
+                        ;;
+                      0)
+                        [[ -d $nfs_cache_dir ]] || mkdir -p -- "$nfs_cache_dir"
+                        # Omit --volname (invalid on nfsmount) and restated dir-cache/poll/max-age defaults
+                        mount_args=(
+                          nfsmount
+                          "''${vfs_args[@]}"
+                          --nfs-cache-type=disk
+                          --nfs-cache-dir="$nfs_cache_dir"
+                        )
+                        ;;
+                    esac
+                    (( ! daemon )) || exec ${lib.getExe rclonePkg} "''${mount_args[@]}" "''${extra[@]}" -- "$spec" "$mp"
                     rclone_pid=""
                     cleanup() {
                       local rc=$?
                       trap - EXIT INT TERM
                       # Unmount NFS cleanly before terminating rclone to prevent Finder's interrupted-connection modal
                       /sbin/umount "$mp" 2>/dev/null || :
-                      if [[ -n $rclone_pid ]] && kill -0 "$rclone_pid" 2>/dev/null; then
+                      [[ -z $rclone_pid ]] || ! kill -0 "$rclone_pid" 2>/dev/null || {
                         kill -TERM "$rclone_pid" 2>/dev/null || :
                         wait "$rclone_pid" 2>/dev/null || :
-                      fi
-                      exit "$rc"
+                      }
+                      return "$rc"
                     }
-                    trap cleanup EXIT INT TERM
+                    trap cleanup EXIT
+                    trap 'exit $((128 + BASH_TRAPSIG))' INT TERM
                     ${lib.getExe rclonePkg} "''${mount_args[@]}" "''${extra[@]}" -- "$spec" "$mp" &
                     rclone_pid=$!
                     wait "$rclone_pid"
@@ -257,59 +256,32 @@ in
 
       # --- [CLOUD_TOOLS]
 
-      # Canonical cd -P guard preventing accidental FileProvider hydration via ~/OneDrive* / ~/* - Google Drive symlinks
+      # realpath -m guard preventing FileProvider hydration via ~/OneDrive* / ~/* - Google Drive symlinks
       cloudGuard = lib.optionalString isDarwin ''
-        if [[ ''${CLOUD_GUARD_ALLOW:-0} != 1 ]]; then
-          _cg_home=${lib.escapeShellArg config.home.homeDirectory}
-          _cg_resolve() {
-            local p=$1 tail="" dir parent
-            while [[ -n $p && ! -e $p && ! -L $p ]]; do
-              tail="/''${p##*/}$tail"
-              [[ $p == */* ]] || { p="."; break; }
-              p=''${p%/*}
-              [[ -n $p ]] || p="/"
-            done
-            if [[ -L $p && ! -d $p ]]; then
-              p=$(${lib.getExe' pkgs.coreutils "realpath"} -m -- "$p" 2>/dev/null) || return 1
-              REPLY="''${p%/}$tail"
-            elif [[ -d $p ]]; then
-              dir=$(cd -P -- "$p" 2>/dev/null && pwd -P) || return 1
-              REPLY="''${dir%/}$tail"
-            else
-              if [[ $p == */* ]]; then
-                parent=''${p%/*}
-                dir=$(cd -P -- "''${parent:-/}" 2>/dev/null && pwd -P) || return 1
-              else
-                dir=$(pwd -P)
-              fi
-              REPLY="''${dir%/}/''${p##*/}$tail"
-            fi
-          }
-          _cg_end_opts=0
-          for _cg_arg in "$@"; do
-            if (( ! _cg_end_opts )); then
-              if [[ $_cg_arg == -- ]]; then
-                _cg_end_opts=1
-                continue
-              elif [[ $_cg_arg == -* ]]; then
-                continue
-              fi
-            fi
-            [[ $_cg_arg == *:* && $_cg_arg != /* && $_cg_arg != ./* && $_cg_arg != ../* ]] && continue
-            if _cg_resolve "$_cg_arg"; then
-              case $REPLY in
+        case ''${CLOUD_GUARD_ALLOW:-0} in
+          1) ;;
+          *)
+            _cg_home=${lib.escapeShellArg config.home.homeDirectory}
+            _cg_end_opts=0
+            for _cg_arg in "$@"; do
+              case $_cg_end_opts:$_cg_arg in
+                0:--) _cg_end_opts=1; continue ;;
+                0:-*) continue ;;
+              esac
+              [[ $_cg_arg == *:* && $_cg_arg != /* && $_cg_arg != ./* && $_cg_arg != ../* ]] && continue
+              _cg_real=''${ ${lib.getExe' pkgs.coreutils "realpath"} -m -- "$_cg_arg" 2>/dev/null; } || continue
+              case $_cg_real in
                 "$_cg_home/Library/CloudStorage" | "$_cg_home/Library/CloudStorage/"* | \
                 "$_cg_home/Library/Mobile Documents" | "$_cg_home/Library/Mobile Documents/"*)
                   printf 'cloud-guard: refusing FileProvider path %s -> %s (set CLOUD_GUARD_ALLOW=1 to override)\n' \
-                    "$_cg_arg" "$REPLY" >&2
+                    "$_cg_arg" "$_cg_real" >&2
                   exit 2
                   ;;
               esac
-            fi
-          done
-          unset -f _cg_resolve
-          unset _cg_home _cg_end_opts _cg_arg REPLY
-        fi
+            done
+            unset _cg_home _cg_end_opts _cg_arg _cg_real
+            ;;
+        esac
       '';
 
       rsyncLocal = pkgs.writeShellApplication {
@@ -333,10 +305,10 @@ in
 
       # Evicts hydrated FileProvider items back to APFS dataless (0x40000060, 0 B allocated) on macOS 27
       cloudEvict = pkgs.writeShellScriptBin "cloud-evict" ''
-        if [ "$#" -eq 0 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
-          printf 'usage: cloud-evict <path> [path...]\n' >&2
-          if [ "$#" -eq 0 ]; then exit 2; else exit 0; fi
-        fi
+        case $#:''${1-} in
+          0:*) printf 'usage: cloud-evict <path> [path...]\n' >&2; exit 2 ;;
+          *:-h | *:--help) printf 'usage: cloud-evict <path> [path...]\n' >&2; exit 0 ;;
+        esac
         exec /usr/bin/osascript -l JavaScript - "$@" <<'JXA'
         ObjC.import("Foundation");
         ObjC.import("stdlib");

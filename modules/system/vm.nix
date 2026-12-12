@@ -27,8 +27,8 @@ let
         hostPkgs.jq
       ];
       text = ''
-        enable -f mktemp mktemp
-        enable -f rm rm
+        enable -f mktemp mktemp 2>/dev/null || :
+        enable -f rm rm 2>/dev/null || :
         cfg=$1
         shift
         port="''${VZVM_SSH_PORT:-''${SANDBOX_SSH_PORT:-}}"
@@ -40,19 +40,14 @@ let
             exit 2
           fi
           ws=""
-          if [[ -n $ws_raw ]]; then
-            # GNU realpath -e -- guards leading-dash paths; Bash loadable realpath lacks -e
-            ws=''${ realpath -e -- "$ws_raw"; }
-          fi
+          # GNU realpath -e -- guards leading-dash paths; Bash loadable realpath lacks -e
+          [[ -z $ws_raw ]] || ws=''${ realpath -e -- "$ws_raw"; }
           tmp=''${ mktemp "''${cfg}.XXXXXX"; }
           trap 'rm -f -- "''${tmp:-}"' EXIT
           jq --arg port "$port" --arg ws "$ws" --arg ro "$ws_ro" '
-            (if $port != "" then
-              .vsock.forwards |= map(if .vsockPort == 22 then .listen = "127.0.0.1:\($port)" else . end)
-            else . end)
-            | (if $ws != "" then
-                .shares = ((.shares // []) | map(select(.tag != "workspace"))) + [{ tag: "workspace", path: $ws, readOnly: ($ro == "1") }]
-              else . end)
+            (select($port != "") | .vsock.forwards[] | select(.vsockPort == 22)).listen = "127.0.0.1:\($port)"
+            | (select($ws != "") | .shares) |= ((. // []) | map(select(.tag != "workspace")))
+              + [{ tag: "workspace", path: $ws, readOnly: ($ro == "1") }]
           ' "$cfg" >"$tmp"
           mv -f "$tmp" "$cfg"
           trap - EXIT
@@ -112,8 +107,8 @@ let
         hydraPlatforms = [ ];
       };
       text = ''
-        enable -f mktemp mktemp
-        enable -f rm rm
+        enable -f mktemp mktemp 2>/dev/null || :
+        enable -f rm rm 2>/dev/null || :
         base_cache="''${XDG_CACHE_HOME:-$HOME/.cache}/vzvm"
         cache_dir="$base_cache/stores"
         store_name=${lib.escapeShellArg storeName}
@@ -127,7 +122,6 @@ let
               ephemeral_dir=""
               if [[ -n ''${VZVM_STATE_DIR:-} ]]; then
                 state_dir="$VZVM_STATE_DIR"
-                [[ -d $state_dir ]] || mkdir -p "$state_dir"
               elif [[ ''${VZVM_PERSIST_STATE:-''${SANDBOX_PERSIST_STATE:-0}} != 1 ]]; then
                 # Same APFS volume as cache_dir guarantees 0-byte clonefile(2) via /bin/cp -c
                 [[ -d $runs_dir ]] || mkdir -p "$runs_dir"
@@ -135,15 +129,14 @@ let
                 state_dir="$ephemeral_dir"
               else
                 state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/vzvm/${name}"
-                [[ -d $state_dir ]] || mkdir -p "$state_dir"
               fi
             ''
           else
             ''
               state_dir="''${VZVM_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/vzvm/${name}}"
-              [[ -d $state_dir ]] || mkdir -p "$state_dir"
             ''
         }
+        [[ -d $state_dir ]] || mkdir -p "$state_dir"
 
         if [[ ''${VZVM_SSH_PORT:-''${SANDBOX_SSH_PORT:-}} == auto ]]; then
           VZVM_SSH_PORT=''${ /usr/bin/perl -MSocket -e 'socket(my $s,PF_INET,SOCK_STREAM,0) or die $!; bind($s,pack_sockaddr_in(0,inet_aton("127.0.0.1"))) or die $!; print((unpack_sockaddr_in(getsockname($s)))[0])'; }
@@ -174,8 +167,8 @@ let
             cleanup() {
               trap - EXIT INT TERM
               if [[ -n $child ]] && kill -0 "$child" 2>/dev/null; then
-                kill -TERM "$child" 2>/dev/null || true
-                wait "$child" 2>/dev/null || true
+                kill -TERM "$child" 2>/dev/null || :
+                wait "$child" 2>/dev/null || :
               fi
               rm -rf -- "$ephemeral_dir"
             }
@@ -197,7 +190,7 @@ in
 
   # --- [DARWIN] -------------------------------------------------------------------------
 
-  flake.modules.darwin.linux-builder =
+  flake.modules.darwin.base =
     { pkgs, ... }:
     {
       # Override darwin-builder sizes rather than virtualisation.{memorySize,diskSize} for cache hits
@@ -238,16 +231,11 @@ in
       local.redeploy.cleaners.vzvm = {
         tier = "fast";
         unlessRunning = "vzvm";
+        prune."${config.xdg.cacheHome}/vzvm/runs" = 1;
         # Preserve stores/.lock so concurrent /usr/bin/lockf -k launches serialize on one inode
         command = ''
-          vz_cache=${lib.escapeShellArg "${config.xdg.cacheHome}/vzvm"}
-          if [[ -d "$vz_cache/stores" ]]; then
-            fd --no-ignore --type f --glob 'store-*.img' --changed-before 14d . "$vz_cache/stores" -X rm -f || :
-          fi
-          if [[ -d "$vz_cache/runs" ]]; then
-            fd --hidden --no-ignore --type f --changed-before 1d . "$vz_cache/runs" -X rm -f || :
-            fd --hidden --no-ignore --type d --type e . "$vz_cache/runs" -X rmdir 2>/dev/null || :
-          fi
+          stores=${lib.escapeShellArg "${config.xdg.cacheHome}/vzvm/stores"}
+          [[ ! -d $stores ]] || fd --no-ignore --type f --glob 'store-*.img' --changed-before 14d . "$stores" -X rm -f || :
         '';
       };
     };
@@ -480,20 +468,18 @@ in
             services.udev.extraRules = ''
               SUBSYSTEM=="vfio", OWNER="root", GROUP="kvm", MODE="0660"
             '';
-            security.pam.loginLimits = [
-              {
-                domain = "@kvm";
-                type = "soft";
-                item = "memlock";
-                value = "unlimited";
-              }
-              {
-                domain = "@kvm";
-                type = "hard";
-                item = "memlock";
-                value = "unlimited";
-              }
-            ];
+            security.pam.loginLimits =
+              map
+                (type: {
+                  inherit type;
+                  domain = "@kvm";
+                  item = "memlock";
+                  value = "unlimited";
+                })
+                [
+                  "soft"
+                  "hard"
+                ];
           })
         ];
       };

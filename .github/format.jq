@@ -1,31 +1,27 @@
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 def table($align):
-    (.[0] | keys_unsorted) as $keys
-    | [["[INDEX]", ($keys[] | "[\(ascii_upcase)]")], [":-:", ($keys[] | $align[.] // ":-")]]
-        + [to_entries[] | ["[\(.key + 1 | if . < 10 then "0\(.)" end)]", .value[$keys[]]]]
-    | [transpose[]
-            | map(tostring | split("|") | join("\\|"))
-            | (map(length) | max) as $width
-            | .[1] as $rule
-            | {":-": 0, ":-:": 0.5, "-:": 1}[$rule] as $shift
-            | .[1] = ($rule | split("-") | join("-" * ($width - ($rule | length) + 1)))
-            | map(($width - length) as $gap | ($gap * $shift | floor) as $left | " " * $left + . + " " * ($gap - $left))]
-    | transpose
-    | map("| \(join(" | ")) |")
-    | join("\n");
+    [(["[INDEX]", ":-:", (keys[] + 1 | tostring | "[\("0" * (2 - length) + .)]")],
+        ((.[0] // error({kind: "no_rows", $__loc__}) | keys_unsorted[]) as $key | ["[\($key | ascii_upcase)]", $align[$key] // ":-", .[][$key]]))
+        | map(tostring | split("|") | join("\\|"))
+        | (map(length) | max) as $width
+        | ({":-": 0, ":-:": 0.5, "-:": 1}[.[1]] // error({kind: "unknown_rule", rule: .[1], $__loc__})) as $shift
+        | .[1] |= (split("-") | join("-" * ($width - (add | length))))
+        | map(" " * (($width - length) * $shift | floor) + . | . + " " * ($width - length))]
+    | transpose[]
+    | "| \(join(" | ")) |";
 
 def iec:
-    if . < 1024 then "\(.) B"
-    else . as $bytes
-        | last(1, 2, 3 | select($bytes * 10 / pow(1024; . - 1) | round >= 10240)) as $exponent
-        | ($bytes * 10 / pow(1024; $exponent) | round) as $tenths
-        | "\($tenths / 10 | floor).\($tenths % 10) \(["B", "KiB", "MiB", "GiB"][$exponent])"
-    end;
+    first((["GiB", 3], ["MiB", 2], ["KiB", 1]) as [$unit, $exponent]
+        | . * 10 / pow(1024; $exponent)
+        | select(. * 1024 | round >= 10240)
+        | round
+        | "\(. / 10 | floor).\(. % 10) \($unit)") // "\(.) B";
+
+def epoch: sub("\\.[0-9]+"; "") | fromdate;
 
 def duration:
-    def zero_pad: if . < 10 then "0\(.)" end;
     round
-    | if . < 60 then "\(.)s"
-      elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | zero_pad)s"
-      else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | zero_pad)m" end;
+    | first(([86400, "d %Hh"], [3600, "h %Mm"], [60, "m %Ss"]) as [$unit, $format]
+        | select(. >= $unit)
+        | "\(. / $unit | floor)\(strftime($format))") // "\(.)s";

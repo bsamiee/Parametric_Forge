@@ -57,7 +57,7 @@ let
           if [[ -x $src && ! -d $src ]]; then
             "$src" >"$TMPDIR/$arch.tar"
             regctl image import "ocidir://$layout:$arch" "$TMPDIR/$arch.tar"
-            rm -f "$TMPDIR/$arch.tar"
+            rm -f -- "$TMPDIR/$arch.tar"
           else
             regctl image import "ocidir://$layout:$arch" "$src"
           fi
@@ -127,15 +127,7 @@ let
       group ? "users",
       extraContents ? [ ],
       extraNixConf ? "",
-      experimentalFeatures ? (
-        flakeConfig.flake.lib.ciNixConf.base."experimental-features" or [
-          "nix-command"
-          "flakes"
-          "pipe-operators"
-          "blake3-hashes"
-          "fetch-closure"
-        ]
-      ),
+      experimentalFeatures ? flakeConfig.flake.lib.ciNixConf.base."experimental-features",
       env ? [ ],
       cmd ? [ "/bin/sh" ],
       config ? { },

@@ -35,16 +35,8 @@ let
           type = types.nullOr types.str;
           default = null;
         };
-        effectiveHost = mkOption {
-          type = types.str;
-          readOnly = true;
-          default = if config.readHost != null then config.readHost else config.host;
-        };
-        url = mkOption {
-          type = types.str;
-          readOnly = true;
-          default = "https://${config.effectiveHost}?priority=${toString config.priority}";
-        };
+        effectiveHost = mkDerived types.str (lib.defaultTo config.host config.readHost);
+        url = mkDerived types.str "https://${config.effectiveHost}?priority=${toString config.priority}";
       };
     }
   );
@@ -56,16 +48,8 @@ let
     { name, config, ... }:
     {
       options = {
-        host = mkOption {
-          type = types.str;
-          readOnly = true;
-          default = "${name}.${network.domain}";
-        };
-        url = mkOption {
-          type = types.str;
-          readOnly = true;
-          default = "https://${config.host}";
-        };
+        host = mkDerived types.str "${name}.${network.domain}";
+        url = mkDerived types.str "https://${config.host}";
         health = mkOption {
           type = types.nullOr (
             types.submodule {
@@ -318,11 +302,7 @@ in
         inherit (config.services) tailscale;
         peerRelayActive = cfg.peerRelay.enable && cfg.peerRelay.port != null;
         formatEndpoint =
-          ip:
-          if lib.hasInfix ":" ip then
-            "[${ip}]:${toString cfg.peerRelay.port}"
-          else
-            "${ip}:${toString cfg.peerRelay.port}";
+          ip: "${if lib.hasInfix ":" ip then "[${ip}]" else ip}:${toString cfg.peerRelay.port}";
         staticEndpoints = map formatEndpoint hostAddresses;
       in
       {

@@ -96,17 +96,27 @@ in
 
         config.system.activationScripts.preActivation.text = ''
           /usr/bin/install -d -m 0755 -o root -g wheel ${launcherDir}
+          _launcher_ng=0
+          shopt -q nullglob || { _launcher_ng=1; shopt -s nullglob; }
           for launcher in ${launcherDir}/*; do
-            case ''${launcher##*/} in
-              ${lib.concatStringsSep "|" (lib.attrNames launchers)}) ;;
-              *) /bin/rm -f "$launcher" ;;
-            esac
+            ${
+              if launchers == { } then
+                ''/bin/rm -f -- "$launcher"''
+              else
+                ''
+                  case ''${launcher##*/} in
+                    ${lib.concatStringsSep "|" (map lib.escapeShellArg (lib.attrNames launchers))}) ;;
+                    *) /bin/rm -f -- "$launcher" ;;
+                  esac
+                ''
+            }
           done
+          (( !_launcher_ng )) || shopt -u nullglob
           ${
             launchers
             |> lib.mapAttrsToList (
               name: script:
-              "/usr/bin/cmp -s ${script} ${launcherDir}/${name} || /usr/bin/install -m 0755 -o root -g wheel ${script} ${launcherDir}/${name}"
+              "/usr/bin/cmp -s ${script} ${launcherDir}/${name} 2>/dev/null || /usr/bin/install -m 0755 -o root -g wheel ${script} ${launcherDir}/${name}"
             )
             |> lib.concatLines
           }
@@ -178,34 +188,37 @@ in
           };
         };
 
-        # --- [CONFIG]
+        # --- [DEFINITIONS]
 
-        config = lib.mkMerge [
-          {
-            local.directories."755" = [ "${host.logDir}/launchd" ];
-          }
-          (lib.mkIf cfg.enable {
-            launchd.agents.mcp-muxer = {
-              enable = true;
-              config = launchdJob {
-                name = "mcp-muxer";
-                argv = [
-                  cfg.bin
-                ]
-                ++ lib.optionals (cfg.idle != null) [
-                  "--idle"
-                  cfg.idle
-                ];
-                logDir = "${host.logDir}/launchd";
-                extra = {
-                  # PathState starts and maintains the agent solely when cfg.bin exists; omit speculative RunAtLoad
-                  ProcessType = "Adaptive";
-                  KeepAlive.PathState.${cfg.bin} = true;
-                };
-              };
+        config.local.directories."755" = [ "${host.logDir}/launchd" ];
+
+        # --- [LAUNCHD]
+
+        config.launchd.agents.mcp-muxer = lib.mkIf cfg.enable {
+          enable = true;
+          config = launchdJob {
+            name = "mcp-muxer";
+            argv = [
+              cfg.bin
+            ]
+            ++ lib.optionals (cfg.idle != null) [
+              "--idle"
+              cfg.idle
+            ];
+            logDir = "${host.logDir}/launchd";
+            extra = {
+              # PathState starts and maintains the agent solely when cfg.bin exists; omit speculative RunAtLoad
+              ProcessType = "Adaptive";
+              KeepAlive.PathState.${cfg.bin} = true;
             };
+          };
+        };
 
-            home.activation.cleanupLegacyLaunchAgents = lib.mkIf (cfg.legacyLabels != [ ]) (
+        # --- [ACTIVATION]
+
+        config.home.activation.cleanupLegacyLaunchAgents =
+          lib.mkIf (cfg.enable && cfg.legacyLabels != [ ])
+            (
               lib.hm.dag.entryBefore [ "setupLaunchAgents" ] (
                 lib.concatMapStringsSep "\n" (label: ''
                   legacy=${lib.escapeShellArg "${agentsDir}/${label}.plist"}
@@ -216,8 +229,6 @@ in
                 '') cfg.legacyLabels
               )
             );
-          })
-        ];
       };
   };
 }

@@ -91,8 +91,7 @@ impl Attention {
         items.sort_by_key(|item| (item.tab, item.id));
         let waiting: Vec<PaneId> = items
             .iter()
-            .filter(|item| matches!(item.status, Status::Asking(_)))
-            .map(|item| item.id)
+            .filter_map(|item| matches!(item.status, Status::Asking(_)).then_some(item.id))
             .collect();
         let asking = self
             .asking

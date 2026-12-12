@@ -34,6 +34,7 @@
       {
         # Two vCPUs serve the cache and Atuin; cap local build concurrency
         nix.settings.max-jobs = 1;
+        local.postgresql.vcpus = 2;
       }
     ];
   };

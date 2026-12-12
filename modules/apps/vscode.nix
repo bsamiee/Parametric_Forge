@@ -395,7 +395,6 @@ in
               inherit (pin) version;
               path = "${pkgs.fetchurl { inherit (pin) url hash; }}";
             }) vsix;
-            pruneExtensions = true;
           in
           lib.hm.dag.entryAfter [ "writeBoundary" ] ''
             code=${lib.escapeShellArg code-insiders}
@@ -410,37 +409,40 @@ in
                 --argjson rel ${lib.escapeShellArg (builtins.toJSON marketplace.release)} \
                 --argjson pre ${lib.escapeShellArg (builtins.toJSON marketplace.preRelease)} \
                 --argjson vsix ${lib.escapeShellArg (builtins.toJSON vsixSpec)} '
-                (($idx[0] // []) | map({key: (.identifier.id | ascii_downcase), value: {v: .version, pre: (.metadata.preRelease // .metadata.isPreReleaseVersion // false)}}) | from_entries) as $inst
+                ($idx[0] // [] | INDEX(.identifier.id | ascii_downcase)) as $inst
                 | (
-                    ($rel[] | select($inst[. | ascii_downcase] | not) | ["rel", .]),
-                    ($pre[] | select(($inst[. | ascii_downcase].pre // false) | not) | ["pre", .]),
-                    ($vsix | to_entries[] | select(($inst[.key | ascii_downcase].v // "") != .value.version) | ["vsix", .value.path])
+                    ($rel[] | select($inst[ascii_downcase] | not) | ["rel", .]),
+                    ($pre[] | select(($inst[ascii_downcase].metadata | .preRelease // .isPreReleaseVersion) | not) | ["pre", .]),
+                    ($vsix | to_entries[] | select($inst[.key | ascii_downcase].version != .value.version) | ["vsix", .value.path])
                   ) | @tsv
               '; }; then
                 printf 'vscode extensions: failed to plan installs\n' >&2
                 _stamp_write=0
               else
                 if [[ -n $install_plan ]]; then
-                  while IFS=$'\t' read -r kind arg; do
-                    case $kind in
-                      rel) rel+=(--install-extension "$arg") ;;
-                      pre) pre+=(--install-extension "$arg") ;;
-                      vsix) vsix+=("$arg") ;;
-                      *) ;;
+                  mapfile -t plan_rows <<<"$install_plan"
+                  for row in "''${plan_rows[@]}"; do
+                    case $row in
+                      $'rel\t'*) rel+=(--install-extension "''${row#*$'\t'}") ;;
+                      $'pre\t'*) pre+=(--install-extension "''${row#*$'\t'}") ;;
+                      $'vsix\t'*) vsix+=("''${row#*$'\t'}") ;;
                     esac
-                  done <<<"$install_plan"
+                  done
                 fi
                 (( ''${#rel[@]} == 0 )) || run "$code" "''${rel[@]}"
                 (( ''${#pre[@]} == 0 )) || run "$code" "''${pre[@]}" --pre-release --force
                 for arg in "''${vsix[@]}"; do run "$code" --install-extension "$arg" --force; done
 
                 # Skip Phase 2 pruning during DRY_RUN if Phase 1 had pending installs
-                if ${lib.boolToString pruneExtensions} && [[ -f $ext_json ]] && ! { [[ -v DRY_RUN ]] && (( ''${#rel[@]} + ''${#pre[@]} + ''${#vsix[@]} > 0 )); }; then
+                if [[ -f $ext_json ]] && ! { [[ -v DRY_RUN ]] && (( ''${#rel[@]} + ''${#pre[@]} + ''${#vsix[@]} > 0 )); }; then
                   pkg_files=()
                   if active_paths=''${ ${lib.getExe pkgs.jq} -r '.[] | (.location.path // empty) + "/package.json"' "$ext_json"; }; then
-                    while IFS= read -r p; do
-                      [[ ! -f $p ]] || pkg_files+=("$p")
-                    done <<<"$active_paths"
+                    if [[ -n $active_paths ]]; then
+                      mapfile -t pkg_candidates <<<"$active_paths"
+                      for p in "''${pkg_candidates[@]}"; do
+                        [[ ! -f $p ]] || pkg_files+=("$p")
+                      done
+                    fi
                     (( ''${#pkg_files[@]} )) || pkg_files=(/dev/null)
                     if rm_plan=''${ ${lib.getExe pkgs.jq} -rs --slurpfile idx "$ext_json" \
                       --argjson roots ${
@@ -450,13 +452,15 @@ in
                           )
                         )
                       } '
-                      (($idx[0] // []) | map(.identifier.id | ascii_downcase)) as $inst
-                      | (map(select(type == "object" and has("publisher") and has("name")) | {key: ((.publisher + "." + .name) | ascii_downcase), value: ((.extensionDependencies // []) + (.extensionPack // []) | map(ascii_downcase))}) | from_entries) as $deps
-                      | ({seen: [], next: $roots} | until((.next | length) == 0; .seen += .next | .seen as $s | .next = (([.next[] | $deps[.] // [] | .[]] | unique) - $s)) | .seen) as $keep
-                      | $inst[] | select(. as $k | ($keep | index($k)) | not)
+                      ($idx[0] // [] | map(.identifier.id | ascii_downcase)) as $inst
+                      | (map(objects | select(has("publisher") and has("name")))
+                        | INDEX("\(.publisher).\(.name)" | ascii_downcase)
+                        | map_values((.extensionDependencies // []) + (.extensionPack // []) | map(ascii_downcase))) as $deps
+                      | ([[], $roots] | until(last == []; [add, ([last[] | $deps[.][]?] | unique) - add]) | first) as $keep
+                      | ($inst - $keep)[] | "--uninstall-extension", .
                     ' "''${pkg_files[@]}"; }; then
                       rm_ids=()
-                      while IFS= read -r id; do [[ -z $id ]] || rm_ids+=(--uninstall-extension "$id"); done <<<"$rm_plan"
+                      [[ -z $rm_plan ]] || mapfile -t rm_ids <<<"$rm_plan"
                       (( ''${#rm_ids[@]} == 0 )) || run "$code" "''${rm_ids[@]}"
                     else
                       printf 'vscode extensions: failed to plan pruning\n' >&2

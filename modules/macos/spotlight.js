@@ -6,6 +6,9 @@ ObjC.bindFunction("_MDSetExclusion", ["int", ["id", "int"]]);
 ObjC.bindFunction("mkdir", ["int", ["string", "unsigned short"]]);
 ObjC.bindFunction("rmdir", ["int", ["string"]]);
 
+const home = ObjC.unwrap($.NSHomeDirectory());
+const fm = $.NSFileManager.defaultManager;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ancestors = (path) => [...path.matchAll(/\//g)].slice(1).map(({ index }) => path.slice(0, index));
@@ -15,7 +18,7 @@ const raise = (error) => {
 };
 
 const setExclusion = (path, excluded) => {
-    const missing = excluded ? [] : [...ancestors(path), path].filter((directory) => !$.NSFileManager.defaultManager.fileExistsAtPath(directory));
+    const missing = excluded ? [] : [...ancestors(path), path].filter((directory) => !fm.fileExistsAtPath(directory));
     const created = missing.filter((directory) => $.mkdir(directory, 0o700) === 0);
     const status = created.length === missing.length ? $._MDSetExclusion($(path), excluded) : "mkdir";
     created.toReversed().forEach((directory) => $.rmdir(directory));
@@ -26,7 +29,10 @@ const setExclusion = (path, excluded) => {
 
 function run([staticFile, dynamicFile, volume, stateFile, configurationPath]) {
     const error = $();
-    const readText = (file) => ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, error)) ?? raise(error);
+    const readText = (file) =>
+        file === "/dev/null" || file === ""
+            ? ""
+            : (ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, error)) ?? raise(error));
     const writeState = (paths) =>
         $(JSON.stringify(paths)).writeToFileAtomicallyEncodingError(stateFile, true, $.NSUTF8StringEncoding, error) || raise(error);
     const excludable = ([, path]) => {
@@ -45,9 +51,7 @@ function run([staticFile, dynamicFile, volume, stateFile, configurationPath]) {
     if (unsupportedDynamic.length > 0) {
         console.log(`spotlight-exclusions: skipped ${unsupportedDynamic.length} dynamic path(s) hitting MIG length limit`);
     }
-    const recorded = new Map(
-        canonicalPaths($.NSFileManager.defaultManager.fileExistsAtPath(stateFile) ? JSON.parse(readText(stateFile)) : []).filter(excludable),
-    );
+    const recorded = new Map(canonicalPaths(fm.fileExistsAtPath(stateFile) ? JSON.parse(readText(stateFile)) : []).filter(excludable));
     const configurationFile = $.NSURL.fileURLWithPath(configurationPath);
     const configuration = ObjC.deepUnwrap($.NSDictionary.dictionaryWithContentsOfURLError(configurationFile, error)) ?? raise(error);
     const stored = new Set((configuration.Exclusions ?? []).map((path) => path.normalize()));
