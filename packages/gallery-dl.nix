@@ -8,14 +8,14 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 mkPackageOverride (pkgs.gallery-dl.override { inherit yt-dlp; }) {
-  version = "1.32.22-unstable-2026-12-07";
+  version = "1.32.22-unstable-2026-12-11";
   src = fetchFromCodeberg {
     owner = "mikf";
     repo = "gallery-dl";
-    rev = "fc43580d54dcc0ae178b0968a7e2674c1f985710";
+    rev = "b246846c7cafce4914643ae799370885a1e1208d";
     # Codeberg's archive endpoint stalls without sending a byte, while git transfers answer
     forceFetchGit = true;
-    hash = "sha256-G64rY4k7939OgtqUPVSAaMOJgEGbQ0z7jeTp5/AWWOk=";
+    hash = "sha256-rqRTi2nJa3JBckXRjVmSPB9wq6FJgnJME5oaYqpR1Io=";
   };
   passthru.nixUpdate = [ "--version=branch" ];
 }

@@ -10,10 +10,10 @@
 
 mkPackageOverride (pkgs.yt-dlp.override { ffmpeg-headless = ffmpeg-full; }) (
   finalAttrs: old: {
-    version = "2026.12.07.232651";
+    version = "2026.12.10.232943";
     src = fetchzip {
       url = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/${finalAttrs.version}/yt-dlp.tar.gz";
-      hash = "sha256-7g1/e4VpW/6J4U/0CnK7NMZ3ekSlwWKmAkq5BYPjpWY=";
+      hash = "sha256-RHkR8Yi6ct2VI0aYGGg4HawUjKZRJsROETJcbEKoTX8=";
     };
     # The release tarball ships lazy extractors, man page, completions, and README.txt, which the wheel installs
     nativeBuildInputs = lib.subtractLists [ pkgs.installShellFiles pkgs.pandoc ] old.nativeBuildInputs;

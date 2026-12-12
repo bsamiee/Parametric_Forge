@@ -14,12 +14,12 @@ mkPackageOverride
   })
   (
     finalAttrs: old: {
-      version = "0.42.0-unstable-2026-12-06";
+      version = "0.42.0-unstable-2026-12-11";
       src = fetchFromGitHub {
         owner = "mpv-player";
         repo = "mpv";
-        rev = "afd386480c27e8556e9fdef503a9ca82ab754d4f";
-        hash = "sha256-NKsSHivE+sf2TQ4EMJLUhEXDrWt3xiD2R0kIP42SXUw=";
+        rev = "55de5f1627c4a1b308fb08d420a34d09798a34ec";
+        hash = "sha256-DHLtuyd3B8trpB4d3Y8MCSLan6bNVN2DvWZAngRafYw=";
       };
       postPatch = old.postPatch + "\necho ${finalAttrs.version} > MPV_VERSION\n";
       passthru = {
