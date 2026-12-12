@@ -8,7 +8,7 @@ Start with the [default template](modules/_templates/default/flake.nix) for a fl
 
 Define shared tool sets in `devEnvs.slices` and select them with `devEnvs.shells`. `flakeModules.default` imports the environment and formatter modules. Use `flakeModules.envs` for environments alone and `overlays.default` for the local packages and wrappers. [Environment module](modules/dev/envs/builders.nix) · [Flake exports](modules/repo/exports.nix)
 
-Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. Run `nix run .#<shell>-setup` when the project declares setup steps. In a managed shell, use `flakenv status` to see the selected project and `flakenv allow` to trust a new checkout. `flakenv exec -- <command>` uses the same directory selection for a single process. [CLI source](packages/flakenv/main.rs)
+Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. For a project with setup steps, run `dev-setup <step>…` in that shell or `nix run .#<shell>-setup -- <step>…` from outside it. Omit the steps to run them all. In a managed shell, use `flakenv status` to see the selected project and `flakenv allow` to trust a new checkout. `flakenv exec -- <command>` uses the same directory selection for a single process. [CLI source](packages/flakenv/main.rs)
 
 ## [02]-[HOSTS]
 

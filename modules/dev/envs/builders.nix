@@ -181,6 +181,7 @@ let
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      native = nativePrefix != null || uv ? compiler || uv ? sdk || uv ? deploymentTarget;
       cc = uv.compiler or pkgs.stdenv.cc;
       sdk = uv.sdk or null;
       deploymentTarget = uv.deploymentTarget or null;
@@ -209,14 +210,14 @@ let
       ];
       wrapPy =
         py:
-        if nativePrefix == null && uv == null then
+        if !native then
           py
         else
           (py.buildEnv.override {
             makeWrapperArgs = lib.optionals (nativePrefix != null) (map lib.escapeShellArg loaderArgs);
           }).overrideAttrs
             (old: lib.optionalAttrs (uv != null) { name = "${old.name}-${abi}"; });
-      interpreter = "${wrapPy primary}/bin/python${primary.pythonVersion}";
+      interpreter = wrapPy primary;
       versionedOnly =
         py:
         let
@@ -228,7 +229,8 @@ let
             path = "${wrapPy py}/${name}";
           }
         ];
-      uvPackage = pkgs.symlinkJoin {
+      uvPackage = if native then nativeUv else uv.package;
+      nativeUv = pkgs.symlinkJoin {
         name = "uv-native-${abi}";
         paths = [ uv.package ];
         nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
@@ -255,12 +257,20 @@ let
             "uvx"
           ];
       };
+      inherit (inputs.pyproject-nix.lib.pep508) evalMarkers mkEnviron parseMarkers;
+      target = mkEnviron primary;
+      sync =
+        uv != null
+        && (
+          !(uv ? environments) || lib.any (marker: evalMarkers target (parseMarkers marker)) uv.environments
+        );
       project = uv.project or ".";
-      venv = "${rootMarker}/${lib.optionalString (project != ".") "${project}/"}.venv";
+      venv = ".venv";
+      environment = "${rootMarker}/${lib.optionalString (project != ".") "${project}/"}${venv}";
     in
     {
       packages = [
-        (wrapPy primary)
+        interpreter
       ]
       ++ map versionedOnly secondary
       ++ lib.optional (uv != null) (lib.hiPrio uvPackage);
@@ -269,16 +279,18 @@ let
         UV_PYTHON_DOWNLOADS = "never";
         UV_PYTHON = null;
       }
-      // lib.optionalAttrs (uv != null) {
-        UV_CACHE_DIR = "${uv.cacheDir}/${abi}";
-        VIRTUAL_ENV.ifDir = venv;
-      }
-      // lib.optionalAttrs (uv != null && project != ".") { UV_PROJECT = "${rootMarker}/${project}"; };
-      path = lib.optional (uv != null) "${venv}/bin";
-      setup = lib.optional (uv != null) {
+      // lib.optionalAttrs (uv ? cacheDir) { UV_CACHE_DIR = "${uv.cacheDir}/${abi}"; }
+      // lib.optionalAttrs sync { VIRTUAL_ENV.ifDir = environment; }
+      // lib.optionalAttrs (sync && project != ".") { UV_PROJECT = "${rootMarker}/${project}"; };
+      path = lib.optional sync "${environment}/bin";
+      setup = lib.optional sync {
         name = uv.step or "uv";
         dir = project;
-        run = "UV_PROJECT_ENVIRONMENT=.venv ${lib.getExe' uvPackage "uv"} sync --project . --locked --no-active --all-packages --python ${lib.escapeShellArg interpreter}";
+        # Root the executable uv kept, even when two store outputs share the same hard link.
+        run = ''
+          UV_PROJECT_ENVIRONMENT=${venv} ${lib.getExe' uvPackage "uv"} sync --project . --locked --no-active --all-packages --python ${lib.getExe' interpreter "python${primary.pythonVersion}"}
+          nix build --out-link ${venv}/.nix ${venv}/bin/python
+        '';
       };
     };
 
@@ -707,7 +719,7 @@ let
           null
         else
           pkgs.writeShellApplication {
-            name = "${name}-setup";
+            name = "dev-setup";
             runtimeInputs = lib.sortOn packagePriority allPackages;
             text = ''
               shopt -s array_expand_once
@@ -725,6 +737,10 @@ let
                 esac
               done
               ${locateRoot}
+              case ''${_FLAKENV_NATIVE_ROOT:-''${_FLAKENV_ACTIVE_DIR-}} in
+                ""|"$__dev_root"|"$__dev_root#"*) ;;
+                *) printf 'setup: enter the development shell for %s first\n' "$__dev_root" >&2; exit 1 ;;
+              esac
               ${envInitScript}
               for _step in "''${_setup_plan[@]}"; do
                 [[ ! -v '_setup_done[$_step]' ]] || continue
