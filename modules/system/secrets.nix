@@ -434,7 +434,7 @@ in
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
         inherit (config.local) user;
         inherit (config.local.site.network.caches) private;
-        inherit (osConfig.local.nix) secretFiles;
+        inherit (osConfig.local.nix) enrollmentCache secretFiles;
         privateHost = private.effectiveHost;
 
         # --- [PATHS]
@@ -549,7 +549,11 @@ in
               private.login
             ]
           } "$NIX_CACHE_API_TOKEN" >"$1"
-          printf 'access-tokens = github.com=%s\n' "$GITHUB_TOKEN" >"$2"
+          printf '%s\n' "access-tokens = github.com=$GITHUB_TOKEN" ${
+            lib.optionalString (enrollmentCache != null) (
+              lib.escapeShellArg "extra-substituters = ${enrollmentCache}"
+            )
+          } >"$2"
           {
             ${lib.concatMapAttrsStringSep "\n  " (dst: src: "emit_rclone ${dst} ${src}") rcloneEnvMap}
           } >"$3"

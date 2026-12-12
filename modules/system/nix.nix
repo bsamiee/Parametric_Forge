@@ -138,6 +138,13 @@ in
       # --- [OPTIONS]
 
       options.local.nix = {
+        # A guest boots before its user enrolls the private cache.
+        enrollmentCache = mkDerived (lib.types.nullOr lib.types.str) (
+          if isVm && host.homeManager && (hostCaches.private.authRead or false) then
+            hostCaches.private.url
+          else
+            null
+        );
         secretFiles = mkDerived (lib.types.submodule {
           options = lib.genAttrs [
             "dir"
@@ -217,7 +224,8 @@ in
           warn-large-path-threshold = "64M";
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
-          substituters = lib.mapAttrsToList (_: cache: cache.url) hostCaches;
+          substituters =
+            lib.mapAttrsToList (_: cache: cache.url) hostCaches |> lib.remove config.local.nix.enrollmentCache;
           trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) hostCaches;
           netrc-file = secretFiles.netrc;
         };
