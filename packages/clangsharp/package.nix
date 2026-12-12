@@ -68,10 +68,13 @@ mkDotnetModule {
   nugetDeps = ./deps.json;
   dotnet-runtime = dotnet-sdk;
   env.DOTNET_EnableDiagnostics = "0";
+  # Keep parallel project builds in the launching process, including under the Nix sandbox.
+  env.MSBUILDUSESERVER = "0";
   dotnetFlags = [
+    "-mt"
+    "--disable-build-servers"
     "-p:PublishAot=false"
-  ]
-  ++ lib.optional stdenv.buildPlatform.isDarwin "--disable-build-servers";
+  ];
   executables = [ "ClangSharpPInvokeGenerator" ];
   runtimeDeps = [
     libClangSharp
