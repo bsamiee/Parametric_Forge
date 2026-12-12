@@ -29,7 +29,7 @@ runs:
               installer-version: 2.36.0
               # Darwin Nix defaults to sandbox = false, so macOS runners take the relaxed sandbox the hosts build in
               extra-conf: |
-                  extra-experimental-features = pipe-operators blake3-hashes fetch-closure
+                  extra-experimental-features = pipe-operators blake3-hashes fetch-closure ${{ case(runner.os == 'Linux', 'auto-allocate-uids', '') }}
                   always-allow-substitutes = true
                   max-jobs = auto
                   flake-registry =
@@ -48,6 +48,7 @@ runs:
                   min-free = 2147483648
                   max-free = 6442450944
                   ${{ case(runner.os == 'macOS', 'sandbox = relaxed', '') }}
+                  ${{ case(runner.os == 'Linux', 'auto-allocate-uids = true', '') }}
                   netrc-file = ${{ runner.temp }}/netrc
                   ${{ inputs.extra-conf }}
         - id: resolve

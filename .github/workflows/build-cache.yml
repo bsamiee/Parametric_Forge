@@ -215,9 +215,10 @@ jobs:
 
     vm-tests:
         name: Run KVM VM integration tests
-        if: *unscheduled
+        needs: [misses, build]
+        if: ${{ !cancelled() && !inputs.package && github.event_name != 'schedule' && needs.misses.result != 'failure' && needs.build.result != 'failure' }}
         runs-on: ubuntu-26.04
-        timeout-minutes: 10
+        timeout-minutes: 20
         permissions:
             contents: read
             id-token: write # exchanges for the niks3 OIDC token
