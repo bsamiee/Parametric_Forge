@@ -8,7 +8,7 @@ on:
         - cron: "0 5 * * 1"
           timezone: "America/Chicago"
     workflow_dispatch:
-        # --- [INPUTS] -------------------------------------------------------------------
+        # --- [INPUTS]
 
         inputs:
             flake:

@@ -12,7 +12,7 @@ on:
         branches:
             - main
     workflow_dispatch:
-        # --- [INPUTS] -------------------------------------------------------------------
+        # --- [INPUTS]
 
         inputs:
             package:
@@ -237,7 +237,7 @@ jobs:
 
     # --- [BUILD]
 
-    # nix-env starts the niks3-hook push daemon on non-PR runs to upload built closures continuously
+    # Action `nix-env` starts the niks3-hook push daemon on non-PR runs to upload built closures continuously
     build:
         name: Build (${{ matrix.name }})
         needs: misses
