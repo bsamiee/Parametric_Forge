@@ -75,14 +75,17 @@
       # --- [DEFINITIONS]
 
       # cargo -Zgc is unstable, so it runs on the newest nightly in its minimal profile
-      config.local.maintenance.tasks.cargo-gc = ''
-        ${
-          lib.getExe' (mkRustToolchain pkgs {
-            channel = "nightly";
-            profile = "minimal";
-          }) "cargo"
-        } -Zgc clean gc --max-src-age="7 days" || status=$?
-      '';
+      config.local.redeploy.cleaners.cargo-gc = {
+        tier = "deep";
+        command = ''
+          ${
+            lib.getExe' (mkRustToolchain pkgs {
+              channel = "nightly";
+              profile = "minimal";
+            }) "cargo"
+          } -Zgc clean gc --max-src-age="7 days"
+        '';
+      };
 
       # --- [PACKAGES]
 
@@ -92,13 +95,13 @@
 
       # Every shell leaves the env it inherited and enters the one its directory resolves to
       config.programs.zsh = {
-        envExtra = lib.mkOrder zshOrder.env.envs ''
+        envExtra = lib.mkOrder zshOrder.env.direnv ''
           source ${envHookFile}
           __env_leave
           __env_hook
         '';
 
-        initContent = lib.mkOrder zshOrder.envs ''
+        initContent = lib.mkOrder zshOrder.direnv ''
           autoload -Uz add-zsh-hook
           add-zsh-hook chpwd __env_hook
         '';

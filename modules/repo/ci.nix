@@ -117,8 +117,7 @@ let
 
   # --- [HOSTS] --------------------------------------------------------------------------
 
-  # Scoped strictly to deployable hosts (derby, lucky) so jobs.hosts never builds workstation llm-agents from source;
-  # all 4 managed hosts remain in reachabilityRoots and dix eval targets
+  # Scope jobs.hosts to deployable hosts so CI skips building workstation llm-agents; all 4 hosts stay in reachabilityRoots
   deployHosts = lib.filterAttrs (_: h: h.deploy) hosts;
   hostRows = lib.mapAttrsToList (
     name: host:

@@ -1,4 +1,16 @@
 {
+
+  # --- [CATALOG] ------------------------------------------------------------------------
+
+  local.applications.f3d = {
+    id = "app.f3d.F3D";
+    path = "/Applications/F3D.app";
+    cask = "f3d-app";
+    localCask = true;
+  };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
   flake.modules.homeManager.darwin =
     { config, pkgs, ... }:
     let

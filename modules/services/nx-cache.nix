@@ -1,3 +1,4 @@
+{ aspects, ... }:
 {
   flake.modules.nixos.nx-cache =
     {
@@ -8,26 +9,15 @@
     }:
     let
       inherit (config.local) user storage;
-      inherit (config.services.onepassword-secrets) secretPaths;
+      inherit (config.local.machineSecrets) templates;
+      placeholders = config.local.machineSecrets.placeholder;
 
       # --- [ENDPOINT] -------------------------------------------------------------------
 
       name = "nx-cache";
-      account = storage.accounts.${name};
-
-      # --- [SERVER] ---------------------------------------------------------------------
-
-      # The server reads credentials from variables alone, so they pass from systemd credentials at exec
-      server = pkgs.writeShellScript "nx-cache-server" ''
-        AWS_ACCESS_KEY_ID=$(<"$CREDENTIALS_DIRECTORY/access-key")
-        AWS_SECRET_ACCESS_KEY=$(<"$CREDENTIALS_DIRECTORY/secret-key")
-        SERVICE_ACCESS_TOKEN=$(<"$CREDENTIALS_DIRECTORY/service-token")
-        READ_ONLY_ACCESS_TOKEN=$(<"$CREDENTIALS_DIRECTORY/read-token")
-        export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY SERVICE_ACCESS_TOKEN READ_ONLY_ACCESS_TOKEN
-        exec ${lib.getExe pkgs.local.nx-cache-server}
-      '';
     in
     {
+      imports = [ aspects.nixos.systemd-hardening ];
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
@@ -45,18 +35,29 @@
         };
       };
 
-      # --- [OPNIX] ----------------------------------------------------------------------
+      # --- [SECRETS] --------------------------------------------------------------------
 
-      services.onepassword-secrets.secrets =
-        lib.mapAttrs
-          (_: item: {
-            reference = user.onePassword.ref item;
-            services = [ name ];
-          })
-          {
-            nxCacheServiceToken = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN/token";
-            nxCacheReadToken = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN/credential";
-          };
+      local.machineSecrets = {
+        secrets =
+          lib.mapAttrs
+            (_: item: {
+              ref = user.onePassword.ref item;
+              services = [ name ];
+            })
+            {
+              nx-cache-service-token = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN/token";
+              nx-cache-read-token = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN/credential";
+            };
+        templates."nx-cache.env" = {
+          services = [ name ];
+          content = ''
+            AWS_ACCESS_KEY_ID=${placeholders."storage-nx-cache-access-key"}
+            AWS_SECRET_ACCESS_KEY=${placeholders."storage-nx-cache-secret-key"}
+            SERVICE_ACCESS_TOKEN=${placeholders.nx-cache-service-token}
+            READ_ONLY_ACCESS_TOKEN=${placeholders.nx-cache-read-token}
+          '';
+        };
+      };
 
       # --- [NX_CACHE] -------------------------------------------------------------------
 
@@ -78,48 +79,18 @@
           S3_ENDPOINT_URL = storage.endpoint;
           AWS_REGION = storage.region;
         };
+        hardening = {
+          profile = "network";
+          dynamicUser = true;
+          memoryDenyWriteExecute = true;
+          privateTmp = "disconnected";
+          maxExposure = 20;
+        };
         serviceConfig = {
-          ExecStart = server;
+          ExecStart = lib.getExe pkgs.local.nx-cache-server;
+          EnvironmentFile = templates."nx-cache.env".path;
           Restart = "always";
           RestartSec = "10s";
-          DynamicUser = true;
-          LoadCredential = [
-            "access-key:${account.accessKeyFile}"
-            "secret-key:${account.secretKeyFile}"
-            "service-token:${secretPaths.nxCacheServiceToken}"
-            "read-token:${secretPaths.nxCacheReadToken}"
-          ];
-          CapabilityBoundingSet = "";
-          LockPersonality = true;
-          MemoryDenyWriteExecute = true;
-          NoNewPrivileges = true;
-          PrivateDevices = true;
-          PrivateTmp = true;
-          PrivateUsers = true;
-          ProcSubset = "pid";
-          ProtectClock = true;
-          ProtectControlGroups = true;
-          ProtectHome = true;
-          ProtectHostname = true;
-          ProtectKernelLogs = true;
-          ProtectKernelModules = true;
-          ProtectKernelTunables = true;
-          ProtectProc = "invisible";
-          ProtectSystem = "strict";
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_UNIX"
-          ];
-          RestrictNamespaces = true;
-          RestrictRealtime = true;
-          RestrictSUIDSGID = true;
-          SystemCallArchitectures = "native";
-          SystemCallFilter = [
-            "@system-service"
-            "~@privileged"
-          ];
-          UMask = "0077";
         };
       };
     };

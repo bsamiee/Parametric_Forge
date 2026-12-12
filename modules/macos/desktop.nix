@@ -25,8 +25,6 @@
         launchanim = false;
         mru-spaces = false;
         showAppExposeGestureEnabled = true;
-        showMissionControlGestureEnabled = true;
-        showDesktopGestureEnabled = true;
         wvous-tl-corner = 1;
         wvous-tr-corner = 1;
         wvous-bl-corner = 1;

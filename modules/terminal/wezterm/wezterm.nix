@@ -213,11 +213,12 @@
         quick_select_patterns = map (r: r.regex) quickSelectRows;
         quick_select_remove_styling = true;
         mux_enable_ssh_agent = false;
+        ssh_domains = [ ];
         command_palette_line_height = leading;
 
         color_scheme = theme.name;
         color_schemes.${theme.name} =
-          lib.mapAttrs (_: c: c.hex) {
+          theme.hexOf {
             foreground = roles.text.primary;
             background = roles.surface.base;
             # Low-contrast cells, composition, and unfocused windows skip reverse video and would draw WezTerm's built-in green

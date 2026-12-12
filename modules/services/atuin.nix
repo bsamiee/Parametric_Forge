@@ -1,5 +1,5 @@
 {
-  lib,
+  launchdJob,
   siteOptions,
   ...
 }:
@@ -7,13 +7,14 @@ let
 
   # --- [SETTINGS] -----------------------------------------------------------------------
 
+  defaultPort = 8888;
+  defaultMetricsPort = 9001;
   defaultResumeCommands = {
     claude = "claude --resume {id}";
     codex = "codex resume --no-daemon {id}";
     antigravity = "agy --remote-control --conversation={id}";
   };
 
-  # Site-free Atuin defaults shared by local.wrappers.atuin and Wave A Home Manager settings
   baseAtuinSettings = {
     output = {
       enabled = true;
@@ -94,7 +95,7 @@ let
     in
     {
       theme.name = theme.name;
-      colors = lib.mapAttrs (_: c: c.hex) {
+      colors = theme.hexOf {
         Base = roles.text.primary;
         Muted = roles.text.muted;
         Title = roles.accent.tertiary;
@@ -115,7 +116,7 @@ let
 in
 {
 
-  # --- [DEFINITIONS] --------------------------------------------------------------------
+  # --- [WRAPPERS] -----------------------------------------------------------------------
 
   local.wrappers.atuin =
     {
@@ -215,8 +216,8 @@ in
       let
         inherit (config.local) user;
         inherit (config.local.site) network;
-        inherit (config.services.onepassword-secrets) secretPaths;
         inherit (network.github) owner;
+        cfgAtuin = config.local.atuin;
 
         # --- [ENDPOINT]
 
@@ -238,34 +239,55 @@ in
       {
         imports = [ siteOptions ];
 
+        # --- [OPTIONS]
+
+        options.local.atuin = {
+          port = lib.mkOption {
+            type = lib.types.port;
+            default = defaultPort;
+          };
+          metricsPort = lib.mkOption {
+            type = lib.types.port;
+            default = defaultMetricsPort;
+          };
+        };
+
         # --- [DEFINITIONS]
 
-        local.routes.${name}.port = 8888;
+        config.local.routes.${name} = {
+          inherit (cfgAtuin) port;
+          subroutes.metrics = {
+            port = cfgAtuin.metricsPort;
+            paths = [ "/metrics" ];
+            allowlist = network.tailnet.cidrs;
+          };
+        };
 
-        # --- [OPNIX]
-
-        services.onepassword-secrets.secrets.atuinPassword = {
-          reference = user.onePassword.ref "ATUIN_PASSWORD/credential";
+        config.local.machineSecrets.secrets.atuin-password = {
+          ref = user.onePassword.ref "ATUIN_PASSWORD/credential";
           services = [ name ];
         };
 
         # --- [ATUIN]
 
-        services.atuin = {
+        config.services.atuin = {
           enable = true;
-          # The client's release, which the replaced container ran and whose migrations shaped the restored database
           package = pkgs.local.atuin;
-          inherit (config.local.routes.${name}) port;
-          database = {
-            createLocally = false;
-            uri = "sqlite:///var/lib/${name}/atuin.db";
-          };
+          inherit (cfgAtuin) port;
+          maxHistoryLength = 65536;
         };
-        systemd.services.${name} = {
-          environment.RUST_LOG = "warn,atuin_server=info";
+
+        config.systemd.services.${name} = {
+          environment = {
+            RUST_LOG = "warn,atuin_server=info";
+            ATUIN_TRUSTED_PROXIES = "127.0.0.1/32,::1/128";
+            ATUIN_METRICS__ENABLE = "true";
+          }
+          // lib.optionalAttrs (cfgAtuin.metricsPort != defaultMetricsPort) {
+            ATUIN_METRICS__PORT = toString cfgAtuin.metricsPort;
+          };
           serviceConfig = {
-            StateDirectory = name;
-            LoadCredential = [ "password:${secretPaths.atuinPassword}" ];
+            LoadCredential = [ "password:${config.local.machineSecrets.secrets.atuin-password.path}" ];
             ExecStartPre = [ ownerAccount ];
           };
         };
@@ -273,86 +295,148 @@ in
 
     # --- [HOME_MANAGER]
 
-    # Wave A retains zsh-init.patch-backed Home Manager setup; Phase 04 switches atomically to pkgs.wrapped.atuin.wrap
     homeManager.base =
       {
         config,
         lib,
-        pkgFor,
         pkgs,
         zshInit,
         zshOrder,
         ...
       }:
       let
-        inherit (config.local) theme;
-        inherit (config.local.site) network;
+        inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
+        inherit (config.local) host;
+
+        # --- [PACKAGE]
+
+        atuinPkg = pkgs.wrapped.atuin.wrap {
+          syncAddress = config.local.site.network.services.atuin.url;
+          logsDir = "${config.xdg.stateHome}/atuin/logs";
+          inherit (config.local.atuin) resumeCommands;
+        };
+        atuin = lib.getExe atuinPkg;
+        atuinFlags = [ ];
 
         # --- [ZSH_INIT_SCRIPT]
 
-        atuin = lib.getExe config.programs.atuin.package;
         atuinPtyProxyInit = zshInit "atuin-pty-proxy-init" { } ''
-          ${atuin} pty-proxy init zsh > $out/init.zsh
+                ${atuin} pty-proxy init zsh > $out/init.zsh
+                substituteInPlace $out/init.zsh --replace-fail \
+                  '  elif __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&' \
+                  '  elif [[ -n ''${ATUIN_PTY_PROXY_SOCKET-} ]] && () {
+              zmodload -F zsh/stat b:zstat 2>/dev/null || return 1
+              local -A _st
+              zstat -H _st -f 0 2>/dev/null && [[ $ATUIN_PTY_PROXY_SOCKET == */pty-proxy-''${_st[device]}-''${_st[rdev]}.sock && -S $ATUIN_PTY_PROXY_SOCKET ]]
+            }; then
+            __atuin_pty_proxy_owns_tty=1
+          elif [[ -n ''${ZSH_EXECUTION_STRING+x} ]]; then
+            __atuin_pty_proxy_owns_tty=0
+          elif __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&'
         '';
+
         atuinShellInit = zshInit "atuin-init" { } ''
-          mkdir config
-          ln -s ${config.xdg.configFile."atuin/config.toml".source} config/config.toml
-          HOME=$PWD ATUIN_CONFIG_DIR=$PWD/config ${atuin} init zsh ${lib.escapeShellArgs config.programs.atuin.flags} > $out/init.zsh
+              HOME=$PWD ${atuin} init zsh ${lib.escapeShellArgs atuinFlags} > $out/init.zsh
+              substituteInPlace $out/init.zsh \
+                --replace-fail \
+                  'export ATUIN_SESSION=$(atuin uuid)' \
+                  'printf -v ATUIN_SESSION "%012x7%03x%04x%03x%03x%03x%03x" $(( EPOCHREALTIME * 1000 )) $(( RANDOM & 0xfff )) $(( 0x8000 | (RANDOM & 0x3fff) )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff ))
+          export ATUIN_SESSION' \
+                --replace-fail \
+                  'if [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then' \
+                  'if [[ -t 0 && -t 1 ]] && [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then' \
+                --replace-fail \
+                  '(ATUIN_SHELL=zsh atuin __internal prepare-search-index >/dev/null 2>&1 &)' \
+                  ""
         '';
       in
       {
         imports = [ siteOptions ];
 
-        # --- [DEFINITIONS]
+        # --- [OPTIONS]
 
-        local.maintenance.tasks.atuin-logs = ''
-          prune 14 ${lib.escapeShellArg "${config.xdg.stateHome}/atuin/logs"}
-        '';
-
-        # --- [ATUIN]
-
-        home.sessionVariables.ATUIN_LOG = "error";
-
-        programs.atuin = {
-          enable = true;
-          package = pkgFor "atuin";
-          daemon = {
-            enable = true;
-            logLevel = "error";
-          };
-
-          settings = baseAtuinSettings // {
-            sync_address = network.atuin.url;
-            threads = baseAtuinSettings.threads // {
-              resume = defaultResumeCommands;
-            };
-            theme.name = theme.name;
-          };
-
-          themes.${theme.name} = themeOf theme;
+        options.local.atuin.resumeCommands = lib.mkOption {
+          type = lib.types.attrsOf lib.types.str;
+          default = defaultResumeCommands;
         };
+
+        # --- [USER_SERVICES]
+
+        config.systemd.user = lib.mkIf isLinux {
+          services.atuin-daemon = {
+            Unit = {
+              Description = "Atuin daemon";
+              Requires = [ "atuin-daemon.socket" ];
+            };
+            Install = {
+              Also = [ "atuin-daemon.socket" ];
+              WantedBy = [ "default.target" ];
+            };
+            Service = {
+              ExecStart = "${atuin} daemon start";
+              Restart = "on-failure";
+              RestartSteps = 3;
+              RestartMaxDelaySec = 6;
+            };
+          };
+          sockets.atuin-daemon = {
+            Unit.Description = "Atuin daemon socket";
+            Install.WantedBy = [ "sockets.target" ];
+            Socket = {
+              ListenStream = "%t/atuin.sock";
+              SocketMode = "0600";
+              RemoveOnStop = true;
+            };
+          };
+        };
+
+        # --- [PACKAGES]
+
+        config.home.packages = [ atuinPkg ];
 
         # --- [LAUNCHD]
 
-        launchd.agents.atuin-daemon = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
-          config = {
-            ProgramArguments = lib.mkAfter [ "--force" ];
-            ProcessType = lib.mkForce "Interactive";
+        config.launchd.agents.atuin-daemon = lib.mkIf isDarwin {
+          enable = true;
+          restartTriggers = [ atuinPkg.config ];
+          config = launchdJob {
+            name = "atuin-daemon";
+            argv = [
+              atuin
+              "daemon"
+              "start"
+              "--force"
+            ];
+            logDir = "${host.logDir}/launchd";
+            extra = {
+              KeepAlive = {
+                Crashed = true;
+                SuccessfulExit = false;
+              };
+              ProcessType = "Standard";
+              LowPriorityBackgroundIO = true;
+            };
           };
         };
 
         # --- [ZSH_INIT]
 
-        programs.zsh.envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
-          [[ ! -o interactive ]] || source ${atuinPtyProxyInit}/init.zsh
-        '';
+        config.programs.zsh = {
+          envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
+            [[ ! -o interactive || ''${TERM-} == dumb ]] || source ${atuinPtyProxyInit}/init.zsh
+          '';
 
-        programs.zsh.initContent = lib.mkOrder zshOrder.atuin ''
-          if [[ -o zle ]]; then
-            source ${atuinShellInit}/init.zsh
-            ZSH_AUTOSUGGEST_STRATEGY=(history)
-          fi
-        '';
+          initContent = lib.mkOrder zshOrder.atuin ''
+            [[ ! -o zle ]] || source ${atuinShellInit}/init.zsh
+          '';
+        };
+
+        config.local.zsh.deferred = {
+          atuin-autosuggest = lib.hm.dag.entryAfter [
+            "zsh-autosuggestions"
+          ] "ZSH_AUTOSUGGEST_STRATEGY=(history)";
+          atuin-index = lib.hm.dag.entryAnywhere "(ATUIN_SHELL=zsh ${atuin} __internal prepare-search-index >/dev/null 2>&1 &)";
+        };
       };
   };
 }

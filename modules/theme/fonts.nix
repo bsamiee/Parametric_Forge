@@ -41,6 +41,46 @@ let
   typography = {
     inherit roles chains surfaces;
   };
+
+  # --- [PACKAGES] -----------------------------------------------------------------------
+
+  fontPackages =
+    pkgs:
+    let
+      selectPaths =
+        package: paths:
+        (pkgs.linkFarm "${package.pname}-${package.version}" (
+          lib.genAttrs paths (path: "${package}/${path}")
+        )).overrideAttrs
+          (old: {
+            buildCommand = old.buildCommand + ''
+              for path in ${lib.escapeShellArgs paths}; do
+                [[ -e "$out/$path" ]] || { echo "${package.pname}: selected font path missing: $path" >&2; exit 1; }
+              done
+            '';
+          });
+    in
+    [
+      (selectPaths pkgs.geist-font (
+        map (name: "share/fonts/truetype/${name}[wght].ttf") [
+          "Geist"
+          "Geist-Italic"
+          "GeistMono"
+          "GeistMono-Italic"
+        ]
+      ))
+      pkgs.local.google-fonts-arabic
+      (selectPaths pkgs.noto-fonts (
+        map (name: "share/fonts/noto/${name}.ttf") [
+          "NotoNaskhArabic"
+          "NotoSansArabic"
+        ]
+      ))
+      pkgs.scheherazade-new
+      (selectPaths pkgs.nerd-fonts.symbols-only [
+        "share/fonts/truetype/NerdFonts/Symbols/SymbolsNerdFontMono-Regular.ttf"
+      ])
+    ];
 in
 {
 
@@ -52,106 +92,82 @@ in
     default = typography;
   };
 
-  # --- [HOME_MANAGER] -------------------------------------------------------------------
+  # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  config.flake.modules.homeManager.darwin =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    let
-      flakeTypography = config.local.typography;
+  config.flake.modules = {
 
-      # --- [PATHS]
+    # --- [DARWIN]
 
-      fontsConf = "${config.xdg.configHome}/fontconfig/fonts.conf";
-    in
-    {
+    darwin.base =
+      { pkgs, ... }:
+      {
 
-      # --- [OPTIONS]
+        # --- [FONTS]
 
-      options.local.typography = lib.mkOption {
-        readOnly = true;
-        type = lib.types.raw;
-        default = typography;
+        fonts.packages = fontPackages pkgs;
       };
 
-      # --- [PACKAGES]
+    # --- [HOME_MANAGER]
 
-      config.home.packages =
-        let
-          selectPaths =
-            package: paths:
-            (pkgs.linkFarm "${package.pname}-${package.version}" (
-              lib.genAttrs paths (path: "${package}/${path}")
-            )).overrideAttrs
-              (old: {
-                buildCommand = old.buildCommand + ''
-                  for path in ${lib.escapeShellArgs paths}; do
-                    [[ -e "$out/$path" ]] || { echo "${package.pname}: selected font path missing: $path" >&2; exit 1; }
-                  done
-                '';
-              });
-        in
-        [
-          (selectPaths pkgs.geist-font (
-            map (name: "share/fonts/truetype/${name}[wght].ttf") [
-              "Geist"
-              "Geist-Italic"
-              "GeistMono"
-              "GeistMono-Italic"
-            ]
-          ))
-          pkgs.local.google-fonts-arabic
-          (selectPaths pkgs.noto-fonts (
-            map (name: "share/fonts/noto/${name}.ttf") [
-              "NotoNaskhArabic"
-              "NotoSansArabic"
-            ]
-          ))
-          pkgs.scheherazade-new
-          (selectPaths pkgs.nerd-fonts.symbols-only [
-            "share/fonts/truetype/NerdFonts/Symbols/SymbolsNerdFontMono-Regular.ttf"
-          ])
-        ];
+    homeManager.darwin =
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
+      let
+        flakeTypography = config.local.typography;
+      in
+      {
 
-      # --- [FONTCONFIG]
+        # --- [OPTIONS]
 
-      config.fonts.fontconfig = {
-        enable = true;
-        defaultFonts = {
-          monospace = flakeTypography.chains.mono;
-          sansSerif = [ flakeTypography.roles.sans ] ++ flakeTypography.roles.scripts.sans;
-          serif = flakeTypography.roles.scripts.naskh;
-          emoji = [ flakeTypography.roles.emoji ];
+        options.local.typography = lib.mkOption {
+          readOnly = true;
+          type = lib.types.raw;
+          default = typography;
         };
-      };
-      # Each fontconfig build on macOS defaults to its own prefix, never XDG
-      config.home.sessionVariables.FONTCONFIG_FILE = fontsConf;
 
-      # --- [CONFIG_FILES]
+        # --- [FONTCONFIG]
 
-      config.home.file.${fontsConf}.source = (pkgs.formats.xml { }).generate "fonts.conf" {
-        fontconfig = {
-          include =
-            map
-              (path: {
-                "@ignore_missing" = "yes";
-                "#text" = path;
-              })
-              [
-                "${pkgs.fontconfig.out}/etc/fonts/fonts.conf"
-                "${pkgs.fontconfig.out}/etc/fonts/conf.d"
-              ];
-          dir = [
-            "/System/Library/Fonts"
-            "/Library/Fonts"
-            "${config.home.homeDirectory}/Library/Fonts"
-          ];
-          selectfont.rejectfont.glob = "${config.home.homeDirectory}/Library/Fonts/HomeManager/*";
+        config.fonts.fontconfig = {
+          enable = true;
+          defaultFonts = {
+            monospace = flakeTypography.chains.mono;
+            sansSerif = [ flakeTypography.roles.sans ] ++ flakeTypography.roles.scripts.sans;
+            serif = flakeTypography.roles.scripts.naskh;
+            emoji = [ flakeTypography.roles.emoji ];
+          };
         };
+        # Each fontconfig build on macOS defaults to its own prefix, never XDG
+        config.home.sessionVariables.FONTCONFIG_FILE = "${config.xdg.configHome}/fontconfig/fonts.conf";
+
+        # --- [CONFIG_FILES]
+
+        config.home.file."Library/Fonts/.home-manager-fonts-version".enable = lib.mkForce false;
+
+        config.xdg.configFile."fontconfig/fonts.conf".source =
+          (pkgs.formats.xml { }).generate "fonts.conf"
+            {
+              fontconfig = {
+                include =
+                  map
+                    (path: {
+                      "@ignore_missing" = "yes";
+                      "#text" = path;
+                    })
+                    [
+                      "${pkgs.fontconfig.out}/etc/fonts/fonts.conf"
+                      "${pkgs.fontconfig.out}/etc/fonts/conf.d"
+                    ];
+                dir = [
+                  "/System/Library/Fonts"
+                  "/Library/Fonts"
+                  "${config.home.homeDirectory}/Library/Fonts"
+                ];
+              };
+            };
       };
-    };
+  };
 }

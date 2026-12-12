@@ -48,20 +48,22 @@ let
     inherit expr;
     expected = if builtins.isAttrs expr then lib.mapAttrs (_: _: [ ]) expr else [ ];
   };
+  isSecretRcloneKey =
+    k:
+    k != "RCLONE_ASK_PASSWORD"
+    && builtins.match ".*(ACCESS_KEY|SECRET_ACCESS_KEY|_KEY|_ACCOUNT|TOKEN|PASSWORD)$" k != null;
   rawRoot = builtins.unsafeDiscardStringContext (toString self);
-  hasSourceLeak =
-    v:
-    if builtins.isString v then
-      lib.hasInfix rawRoot (builtins.unsafeDiscardStringContext v)
-    else if builtins.isPath v then
+  sourceLeakPredicates = {
+    string = v: lib.hasInfix rawRoot (builtins.unsafeDiscardStringContext v);
+    path =
+      v:
       let
         s = builtins.unsafeDiscardStringContext (toString v);
       in
-      s == rawRoot || (lib.hasPrefix "${rawRoot}/" s && lib.pathIsDirectory v)
-    else if builtins.isList v then
-      lib.any hasSourceLeak v
-    else
-      false;
+      s == rawRoot || (lib.hasPrefix "${rawRoot}/" s && lib.pathIsDirectory v);
+    list = lib.any hasSourceLeak;
+  };
+  hasSourceLeak = v: (sourceLeakPredicates.${builtins.typeOf v} or (_: false)) v;
   sourceLeaksIn =
     prefix: attrs:
     attrs
@@ -237,15 +239,12 @@ let
         hasSourceExt = p: lib.any (ext: lib.hasSuffix ext p) sourceExts;
         dataFiles = [
           "modules/system/users.nix"
-          "modules/system/network.nix"
           "modules/macos/catalog.nix"
-          "modules/packages/_manifest.nix"
           "modules/repo/checks.nix"
         ];
-        engineAllowlist = [ "modules/apps/unreal.nix" ];
-        # Temporary staging allowlist retired in Wave C-Prep (Phase 07) when github-runner.nix parameterizes onto options.local.runners
-        wavePending = [
-          "modules/services/github-runner.nix"
+        engineAllowlist = [
+          "modules/apps/unreal.nix"
+          "modules/packages/_manifest.nix"
         ];
         isHostData =
           p:
@@ -253,6 +252,7 @@ let
           && !lib.elem p [
             "modules/hosts/hosts.nix"
             "modules/hosts/install.nix"
+            "modules/hosts/probes.nix"
           ];
         codeFiles =
           (
@@ -265,7 +265,7 @@ let
             hasSourceExt p
             && baseNameOf p != "pnpm-lock.yaml"
             && !lib.hasPrefix ".github/actions/nix-env/dist/" p
-            && !lib.elem p (dataFiles ++ wavePending)
+            && !lib.elem p dataFiles
             && !isHostData p
           );
         productInfix = [
@@ -293,6 +293,7 @@ let
         exempt = [ "modules/dev/envs/builders.nix" ];
         # Files defining flake-level site options/hosts above flake.modules: scan the exported flake.modules body after splitting
         splitOnModules = [
+          "modules/system/hardware.nix"
           "modules/system/network.nix"
           "modules/system/users.nix"
           "modules/system/vm.nix"
@@ -335,9 +336,49 @@ let
       self.lib.checkFlakeLock {
         lockFile = root + "/flake.lock";
         allowedExtraNixpkgs = [ "llm-agents" ];
-        # Append "opnix" to bannedInputs atomically in Phase 07 (Wave C-Prep)
+        bannedInputs = [
+          "flake-compat"
+          "opnix"
+          "pyproject-build-systems"
+          "treefmt-nix"
+        ];
       }
     );
+
+    testNiks3PinPrefixDisjoint =
+      let
+        userOverlaps =
+          userName: u:
+          let
+            repos =
+              u.repositories
+              |> lib.filterAttrs (_: r: r.ciCache.enable)
+              |> lib.mapAttrsToList (
+                repoName: r: {
+                  repo = repoName;
+                  prefixes = map (lib.removeSuffix "*") ([ "${repoName}-*" ] ++ r.ciCache.extraPins);
+                }
+              );
+          in
+          lib.concatMap (
+            a:
+            lib.concatMap (
+              b:
+              lib.optionals (a.repo < b.repo) (
+                lib.concatMap (
+                  pa:
+                  lib.concatMap (
+                    pb:
+                    lib.optional (
+                      lib.hasPrefix pa pb || lib.hasPrefix pb pa
+                    ) "${userName}: ${a.repo}(${pa}*) overlaps ${b.repo}(${pb}*)"
+                  ) b.prefixes
+                ) a.prefixes
+              )
+            ) repos
+          ) repos;
+      in
+      expectEmpty (lib.concatLists (lib.mapAttrsToList userOverlaps flakeConfig.local.users));
 
     testInventoryContextFree =
       let
@@ -498,69 +539,98 @@ let
 
   hmEvalOf =
     cfg: cfg.options.home-manager.users.valueMeta.attrs.${cfg.config.local.host.user}.configuration;
+  hasHm = cfg: cfg.options ? home-manager && cfg.config.local.host.homeManager;
   isLocalDef = d: lib.hasPrefix rawRoot (builtins.unsafeDiscardStringContext d.file);
   localDefs = opt: lib.filter isLocalDef opt.definitionsWithLocations;
-  activationScripts =
+  hmScriptsOf =
     host: cfg:
     let
-      inherit (cfg.config.local.host) isDarwin homeManager;
+      hmActivation = (hmEvalOf cfg).options.home.activation;
+      rawHmEntries =
+        (lib.modules.mergeDefinitions hmActivation.loc hmActivation.type (localDefs hmActivation))
+        .optionalValue.value or { };
+      hmEntries = (hmActivation.apply or lib.id) rawHmEntries;
+    in
+    (lib.mapAttrsToList (
+      name: entry:
+      builtins.toFile "${host}-hm-${name}.sh" ''
+        # shellcheck shell=bash
+        run() { :; }
+        verboseEcho() { :; }
+        ${lib.optionalString (name != "stampStatInit") ''
+          # shellcheck disable=SC2329
+          _stamp_stat() { REPLY=""; }
+        ''}
+        DRY_RUN=""
+        newGenPath=""
+        : "$DRY_RUN" "$newGenPath"
+        ${builtins.unsafeDiscardStringContext entry.data}
+      ''
+    ) hmEntries)
+    ++ lib.mapAttrsToList (
+      name: text: builtins.toFile "${host}-redeploy-${name}.sh" (builtins.unsafeDiscardStringContext text)
+    ) ((hmEvalOf cfg).config.local.redeploy.package.passthru.remoteScripts or { });
+  darwinActivationScripts =
+    host: cfg:
+    let
       darwinTexts =
-        if !isDarwin then
-          { }
-        else
-          removeAttrs cfg.options.system.activationScripts.valueMeta.attrs [ "script" ]
-          |> lib.mapAttrs (_: a: a.configuration.options.text)
-          |> (texts: texts // { checks = cfg.options.system.checks.text; })
-          |> lib.mapAttrs (
-            _: opt: localDefs opt |> map (d: builtins.unsafeDiscardStringContext d.value) |> lib.concatLines
-          )
-          |> lib.filterAttrs (_: text: text != "");
-      hmEntries =
-        if !homeManager then
-          { }
-        else
-          let
-            hmActivation = (hmEvalOf cfg).options.home.activation;
-          in
-          (lib.modules.mergeDefinitions hmActivation.loc hmActivation.type (localDefs hmActivation))
-          .optionalValue.value or { };
-      fullScript =
-        if isDarwin then
-          cfg.config.system.activationScripts.script.text
-        else
-          cfg.config.system.activationScripts.script;
+        removeAttrs cfg.options.system.activationScripts.valueMeta.attrs [ "script" ]
+        |> lib.mapAttrs (_: a: a.configuration.options.text)
+        |> (texts: texts // { checks = cfg.options.system.checks.text; })
+        |> lib.mapAttrs (
+          _: opt: localDefs opt |> map (d: builtins.unsafeDiscardStringContext d.value) |> lib.concatLines
+        )
+        |> lib.filterAttrs (_: text: text != "");
     in
     {
       full = [
-        (builtins.toFile "${host}-activate.sh" (builtins.unsafeDiscardStringContext fullScript))
+        (builtins.toFile "${host}-activate.sh" (
+          builtins.unsafeDiscardStringContext cfg.config.system.activationScripts.script.text
+        ))
+        (builtins.toFile "${host}-activate-system.sh" (
+          builtins.unsafeDiscardStringContext cfg.config.launchd.daemons.activate-system.script
+        ))
       ];
       local =
         lib.mapAttrsToList (
           name: text:
           builtins.toFile "${host}-darwin-${name}.sh" ''
             # shellcheck shell=bash
-            _stamp_stat() { REPLY=""; }
+            ${lib.optionalString (name != "preActivation") ''
+              # shellcheck disable=SC2329
+              _stamp_stat() { REPLY=""; }
+              # shellcheck disable=SC2329
+              _has_entries() { return 1; }
+            ''}
             ${text}
           ''
         ) darwinTexts
+        ++ lib.optionals (hasHm cfg) (hmScriptsOf host cfg)
         ++ lib.mapAttrsToList (
-          name: entry:
-          builtins.toFile "${host}-hm-${name}.sh" ''
-            # shellcheck shell=bash
-            run() { :; }
-            verboseEcho() { :; }
-            _stamp_stat() { REPLY=""; }
-            DRY_RUN=""
-            : "$DRY_RUN"
-            ${builtins.unsafeDiscardStringContext entry.data}
-          ''
-        ) hmEntries
-        ++ lib.optional (isDarwin && cfg.config.system.build ? nixStoreMount) (
-          builtins.toFile "${host}-nix-store-mount.sh" (
-            builtins.unsafeDiscardStringContext cfg.config.system.build.nixStoreMount.text
-          )
-        );
+          name: drv: builtins.toFile "${host}-vol-${name}.sh" (builtins.unsafeDiscardStringContext drv.text)
+        ) (cfg.config.system.build.darwinVolumeMounts or { })
+        ++ lib.mapAttrsToList (
+          name: drv: builtins.toFile "${host}-boot-${name}.sh" (builtins.unsafeDiscardStringContext drv.text)
+        ) (cfg.config.system.build.darwinBootScripts or { });
+      posix = lib.optional (hasHm cfg) (
+        builtins.toFile "${host}-session-env.sh" (
+          builtins.unsafeDiscardStringContext (hmEvalOf cfg).config.local.shell.sessionEnvSh
+        )
+      );
     };
+  nixosHmActivationScripts = host: cfg: {
+    full = [
+      (builtins.toFile "${host}-activate.sh" (
+        builtins.unsafeDiscardStringContext cfg.config.system.activationScripts.script
+      ))
+    ];
+    local = hmScriptsOf host cfg;
+    posix = [
+      (builtins.toFile "${host}-session-env.sh" (
+        builtins.unsafeDiscardStringContext (hmEvalOf cfg).config.local.shell.sessionEnvSh
+      ))
+    ];
+  };
   nixosPreSwitch =
     lib.mapAttrsToList (
       host: cfg:
@@ -578,11 +648,19 @@ let
       ) entries
     ) self.nixosConfigurations
     |> lib.concatLists;
-  activationTargets =
-    self.darwinConfigurations
-    // lib.filterAttrs (_: c: c.config.local.host.homeManager) self.nixosConfigurations;
   scripts =
-    lib.mapAttrsToList activationScripts activationTargets |> lib.zipAttrsWith (_: lib.concatLists);
+    (
+      lib.mapAttrsToList darwinActivationScripts self.darwinConfigurations
+      ++ lib.mapAttrsToList nixosHmActivationScripts (lib.filterAttrs (_: hasHm) self.nixosConfigurations)
+      ++ [
+        {
+          full = [ ];
+          local = nixosPreSwitch;
+          posix = [ ];
+        }
+      ]
+    )
+    |> lib.zipAttrsWith (_: lib.concatLists);
 in
 {
   perSystem =
@@ -639,6 +717,9 @@ in
           )
           |> lib.mapAttrsToList (name: drv: "${name}: ${drv.passthru.tripwire.reason}")
         );
+        testRcloneNoStoreSecrets = expectEmpty (
+          lib.filter isSecretRcloneKey pkgs.wrapped.rclone.passthru.envKeys
+        );
         # Exclude OS/VM-evaluating checks so checks.invariants stays <300 ms zero-OS-eval
         testSourceIsolation =
           let
@@ -649,7 +730,11 @@ in
               "consumer-contract"
             ];
             fastChecks = lib.filterAttrs (
-              n: _: !lib.elem n osChecks && !lib.hasPrefix "install-" n
+              n: _:
+              !lib.elem n osChecks
+              && !lib.hasPrefix "install-" n
+              && !lib.hasPrefix "test-" n
+              && !lib.hasPrefix "vm-test-" n
             ) self'.checks;
           in
           expectEmpty (
@@ -831,8 +916,223 @@ in
               eval = evalDrv;
               inherit (self'.checks) activation-scripts consumer-contract;
             };
-            # Hoisted Wave B+C-Prep hook slot: downstream phases attach all OS/HM-evaluating assertions here at zero extra eval cost
-            osEvalTests = { };
+            # Wave B+C-Prep OS/HM-evaluating assertions executed at zero marginal eval cost
+            osEvalTests = {
+              testRcloneHmNoStoreSecrets = expectEmpty (
+                (self.darwinConfigurations // self.nixosConfigurations)
+                |> lib.filterAttrs (_: hasHm)
+                |> lib.mapAttrsToList (
+                  host: cfg:
+                  let
+                    hmCfg = (hmEvalOf cfg).config;
+                    leaks = lib.filter isSecretRcloneKey hmCfg.local.rclone.package.passthru.envKeys;
+                  in
+                  lib.optional (leaks != [ ]) "${host}: ${toString leaks}"
+                )
+                |> lib.concatLists
+              );
+
+              testDarwinCatalogEval =
+                let
+                  darwinHosts = lib.attrValues self.darwinConfigurations;
+                  hmHosts = lib.filter hasHm darwinHosts;
+                  dockTiles = lib.concatMap (
+                    cfg: (hmEvalOf cfg).config.targets.darwin.defaults."com.apple.dock".persistent-apps
+                  ) hmHosts;
+                  allSpotlightExclusions = lib.concatMap (cfg: cfg.config.local.spotlight.exclusions) darwinHosts;
+                  aiProfiles = lib.mapAttrsToList (host: cfg: {
+                    inherit host;
+                    text = cfg.config.environment.etc."mobileconfig/apple-intelligence-off.mobileconfig".text;
+                  }) self.darwinConfigurations;
+                in
+                expectEmpty {
+                  duplicateBins = lib.concatMap (
+                    cfg:
+                    duplicates (
+                      lib.concatMap (a: lib.attrNames a.bins) (lib.attrValues (hmEvalOf cfg).config.local.applications)
+                    )
+                  ) hmHosts;
+                  badDockTiles = lib.filter (
+                    t:
+                    !(
+                      builtins.isAttrs t
+                      && (
+                        lib.elem (t.tile-type or "") [
+                          "spacer-tile"
+                          "small-spacer-tile"
+                        ]
+                        || (
+                          builtins.isString (t.tile-data.file-data._CFURLString or null)
+                          && t.tile-data.file-data._CFURLString != ""
+                        )
+                      )
+                    )
+                  ) dockTiles;
+                  badSpotlightPaths = lib.filter (
+                    path:
+                    let
+                      sz = builtins.stringLength "/System/Volumes/Data${path}" + 1;
+                    in
+                    sz > 1024 || builtins.bitAnd sz 128 != 0
+                  ) allSpotlightExclusions;
+                  badMobileconfigAssetOverride =
+                    aiProfiles
+                    |> lib.filter (p: lib.hasInfix "DownloadServerBaseURLOverride-" p.text)
+                    |> map (p: "${p.host}: mobileconfig contains DownloadServerBaseURLOverride-");
+                };
+
+              testDarwinVolumes =
+                let
+                  uuidRe = "[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}";
+                  allVols = lib.concatLists (
+                    lib.mapAttrsToList (
+                      host: cfg:
+                      lib.mapAttrsToList (name: vol: vol // { inherit host name; }) cfg.config.local.darwin.volumes
+                    ) self.darwinConfigurations
+                  );
+                  allScripts = lib.concatLists (
+                    lib.mapAttrsToList (
+                      host: cfg:
+                      lib.mapAttrsToList (name: drv: {
+                        inherit host name;
+                        text = builtins.unsafeDiscardStringContext drv.text;
+                      }) (cfg.config.system.build.darwinVolumeMounts or { })
+                    ) self.darwinConfigurations
+                  );
+                in
+                expectEmpty {
+                  badUuids =
+                    allVols
+                    |> lib.filter (v: builtins.match uuidRe v.uuid == null)
+                    |> map (v: "${v.host}.${v.name}: ${v.uuid}");
+                  duplicateMountPoints = duplicates (map (v: "${v.host}:${v.mountPoint}") allVols);
+                  badNonSyntheticParent =
+                    allVols
+                    |> lib.filter (
+                      v:
+                      v.synthetic == null
+                      && (!lib.hasPrefix "/" v.mountPoint || v.mountPoint == "/" || dirOf v.mountPoint == "")
+                    )
+                    |> map (v: "${v.host}.${v.name}: ${v.mountPoint}");
+                  missingNoLogUnderUsers =
+                    allVols
+                    |> lib.filter (v: lib.hasPrefix "/Users/" v.mountPoint && !v.fseventsNoLog)
+                    |> map (v: "${v.host}.${v.name}: ${v.mountPoint} requires fseventsNoLog = true");
+                  bannedScriptPatterns =
+                    allScripts
+                    |> lib.filter (
+                      s:
+                      lib.hasInfix "/.fseventsd/ignore" s.text
+                      || lib.hasInfix "tmutil -v" s.text
+                      || lib.hasInfix "tmutil addexclusion -v" s.text
+                    )
+                    |> map (s: "${s.host}.${s.name}");
+                };
+
+              testDarwinChecksAfterOrder =
+                let
+                  allowed = f: lib.hasSuffix "/modules/users" f || lib.hasSuffix "/modules/system/applications.nix" f;
+                  checkHost =
+                    host: cfg:
+                    let
+                      files = map (
+                        d: builtins.unsafeDiscardStringContext d.file
+                      ) cfg.options.system.checks.text.definitionsWithLocations;
+                      gateIndices =
+                        lib.imap0 (i: f: if lib.hasInfix "/modules/system/darwin.nix" f then i else null) files
+                        |> lib.remove null;
+                      openIdx = lib.head gateIndices;
+                      closeIdx = lib.last gateIndices;
+                      inside = lib.imap0 (i: f: if i > openIdx && i < closeIdx then f else null) files |> lib.remove null;
+                    in
+                    {
+                      gateCount = lib.optional (
+                        builtins.length gateIndices != 2
+                      ) "${host}: expected 2 darwin.nix gate definitions, got ${toString (builtins.length gateIndices)}";
+                      unexpectedInsideGate = lib.optionals (builtins.length gateIndices == 2) (
+                        map (f: "${host}: ${f}") (lib.filter (f: !allowed f) inside)
+                      );
+                    };
+                in
+                expectEmpty (
+                  lib.zipAttrsWith (_: lib.concatLists) (lib.mapAttrsToList checkHost self.darwinConfigurations)
+                );
+
+              testDarwinLaunchdWait4Path = expectEmpty {
+                unwrappedStoreDaemons = lib.concatLists (
+                  lib.mapAttrsToList (
+                    host: cfg:
+                    cfg.config.launchd.daemons
+                    |> lib.filterAttrs (
+                      _: d:
+                      let
+                        argv = d.serviceConfig.ProgramArguments or [ ];
+                      in
+                      argv != [ ] && lib.hasPrefix "/nix/store/" (builtins.head argv)
+                    )
+                    |> lib.attrNames
+                    |> map (name: "${host}.${name}")
+                  ) self.darwinConfigurations
+                );
+              };
+
+              testNixosHardeningInvariants =
+                let
+                  nixosHosts = self.nixosConfigurations;
+                  hasCustomActivation =
+                    cfg:
+                    let
+                      opt = cfg.options.system.activationScripts;
+                      localScripts =
+                        (lib.modules.mergeDefinitions opt.loc opt.type (localDefs opt)).optionalValue.value or { };
+                    in
+                    cfg.config.system.nixos-init.enable && removeAttrs localScripts [ "script" ] != { };
+                  hardeningViolations =
+                    host: cfg:
+                    cfg.config.systemd.services
+                    |> lib.filterAttrs (_: s: (s.hardening.profile or "none") != "none")
+                    |> lib.mapAttrsToList (
+                      unit: s:
+                      let
+                        sc = s.serviceConfig;
+                      in
+                      lib.optional ((sc.ProtectSystem or "") != "strict") "${host}.${unit}: ProtectSystem != strict"
+                      ++ lib.optional (!(sc.NoNewPrivileges or false)) "${host}.${unit}: NoNewPrivileges != true"
+                      ++ lib.optional (
+                        (sc.SystemCallArchitectures or "") != "native"
+                      ) "${host}.${unit}: SystemCallArchitectures != native"
+                      ++ lib.optional (
+                        duplicates (lib.toList (sc.ReadWritePaths or [ ])) != [ ]
+                      ) "${host}.${unit}: duplicate ReadWritePaths"
+                      ++ lib.optional (
+                        duplicates (lib.toList (sc.SystemCallFilter or [ ])) != [ ]
+                      ) "${host}.${unit}: duplicate SystemCallFilter"
+                    )
+                    |> lib.flatten;
+                  serverViolations =
+                    host: cfg:
+                    let
+                      enabledWrappers = cfg.config.security.wrappers |> lib.filterAttrs (_: w: w.enable) |> lib.attrNames;
+                      bannedWrappers = lib.intersectLists enabledWrappers [
+                        "chsh"
+                        "fusermount3"
+                        "passwd"
+                        "sudo"
+                        "sudoedit"
+                      ];
+                    in
+                    lib.optionals (lib.elem "server" cfg.config.local.host.roles) (
+                      lib.optional (!cfg.config.system.tools.nixos-version.enable) "${host}: nixos-version disabled"
+                      ++ lib.optional cfg.config.security.sudo.enable "${host}: security.sudo enabled"
+                      ++ map (w: "${host}: unexpected SUID wrapper ${w}") bannedWrappers
+                    );
+                in
+                expectEmpty {
+                  nixosInitActivation = lib.attrNames (lib.filterAttrs (_: hasCustomActivation) nixosHosts);
+                  hardening = lib.flatten (lib.mapAttrsToList hardeningViolations nixosHosts);
+                  servers = lib.flatten (lib.mapAttrsToList serverViolations nixosHosts);
+                };
+            };
           in
           assert lib.assertMsg (!builtins.hasContext nixosInvJson) "nixosInventory carries store context";
           assert lib.assertMsg (
@@ -851,6 +1151,21 @@ in
           }) evalDrv;
         zellij-statusbar-clippy = pkgs.local.zellij-statusbar.tests.clippy;
         zellij-statusbar-test = pkgs.local.zellij-statusbar.tests.test;
+        atuin-init =
+          let
+            atuin = lib.getExe pkgs.wrapped.atuin;
+          in
+          mkCheck "atuin-init" [ ] ''
+            ${atuin} pty-proxy init zsh > "$TMPDIR/pty-proxy.zsh"
+            substituteInPlace "$TMPDIR/pty-proxy.zsh" --replace-fail \
+              '  elif __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&' \
+              '  elif [[ -n ''${ATUIN_PTY_PROXY_SOCKET-} ]]; then'
+            HOME="$TMPDIR" ${atuin} init zsh > "$TMPDIR/init.zsh"
+            substituteInPlace "$TMPDIR/init.zsh" \
+              --replace-fail 'export ATUIN_SESSION=$(atuin uuid)' 'export ATUIN_SESSION' \
+              --replace-fail 'if [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then' 'if [[ -t 0 && -t 1 ]]; then' \
+              --replace-fail '(ATUIN_SHELL=zsh atuin __internal prepare-search-index >/dev/null 2>&1 &)' ""
+          '';
         apps =
           let
             envSetupApps =
@@ -888,7 +1203,8 @@ in
         activation-scripts =
           let
             fullScripts = scripts.full or [ ];
-            localScripts = (scripts.local or [ ]) ++ nixosPreSwitch;
+            localScripts = scripts.local or [ ];
+            posixScripts = scripts.posix or [ ];
             shellcheckEnables = lib.concatStringsSep "," [
               "avoid-negated-conditions"
               "avoid-nullary-conditions"
@@ -907,7 +1223,12 @@ in
                 pkgs.shellcheck
                 pkgs.writableTmpDirAsHomeHook
               ];
-              inherit fullScripts localScripts shellcheckEnables;
+              inherit
+                fullScripts
+                localScripts
+                posixScripts
+                shellcheckEnables
+                ;
             }
             ''
               for script in "''${fullScripts[@]}" "''${localScripts[@]}"; do
@@ -916,6 +1237,10 @@ in
               if (( ''${#localScripts[@]} )); then
                 shellcheck --enable="$shellcheckEnables" "''${localScripts[@]}"
               fi
+              for script in "''${posixScripts[@]}"; do
+                sh -n "$script"
+                shellcheck -s sh "$script"
+              done
               touch "$out"
             '';
         consumer-contract =

@@ -44,6 +44,11 @@ in
           type = lib.types.str;
           default = "${duckdbExtensions}/${extensions.sqlite_scanner.path}";
         };
+        extensionSetupSql = lib.mkOption {
+          readOnly = true;
+          type = lib.types.str;
+          default = "SET extension_directories = ['${config.xdg.dataHome}/duckdb/extensions', '${duckdbExtensions}'];";
+        };
         initSql = lib.mkOption {
           type = lib.types.lines;
           default = "";
@@ -70,7 +75,7 @@ in
           .auto_format on
           SET temp_directory = '${config.xdg.cacheHome}/duckdb';
           SET secret_directory = '${config.xdg.dataHome}/duckdb/stored_secrets';
-          SET extension_directories = ['${config.xdg.dataHome}/duckdb/extensions', '${duckdbExtensions}'];
+          ${config.local.duckdb.extensionSetupSql}
           SET max_temp_directory_size = '${tempLimit}';
           SET memory_limit = '50%';
           SET external_file_cache_spill = true;

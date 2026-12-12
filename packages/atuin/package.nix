@@ -21,14 +21,9 @@ mkPackageOverride pkgs.atuin (
     };
     cargoHash = "sha256-+FSbJwlqCg8X6gUO16Qs1/cn1fzx8JD/8LUlJKVqx7c=";
     cargoBuildFeatures = lib.remove "clipboard" old.cargoBuildFeatures;
-    patches = [
-      ./threads-batch.patch
-      # Retained through Wave A; deleted atomically in Phase 04 when modules/services/atuin.nix ships 3-patch atuinShellInit
-      ./zsh-init.patch
-    ];
+    patches = [ ./threads-batch.patch ];
     postPatch = (old.postPatch or "") + ''
-      # Scale /api/v0/record Axum body cap by page_size (100) so multi-record pages never HTTP 413;
-      # replacing client-side 1 MiB chunking (sync-body-limit.patch) targets self-hosted pkgs.local.atuin servers exclusively
+      # Scale /api/v0/record Axum body cap by page_size (100) for self-hosted pkgs.local.atuin servers without HTTP 413
       substituteInPlace crates/atuin-server/src/router.rs \
         --replace-fail \
           '.route("/api/v0/record", post(handlers::v0::record::post))' \

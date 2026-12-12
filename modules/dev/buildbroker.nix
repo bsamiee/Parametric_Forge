@@ -5,7 +5,6 @@
       config,
       lib,
       pkgs,
-      zshOrder,
       ...
     }:
     let
@@ -64,10 +63,7 @@
 
         # --- [DEFINITIONS]
 
-        # Retained through Wave A; Phase 04 replaces local.agentEnv and programs.zsh below with local.shell.prependPath = [ buildbrokerBin ];
-        local.agentEnv = lib.mkAfter ''
-          PATH=${buildbrokerBin}:''${PATH//${lib.escape [ "/" ] buildbrokerBin}:/}
-        '';
+        local.shell.prependPath = [ buildbrokerBin ];
 
         # --- [PACKAGES]
 
@@ -123,20 +119,6 @@
               ProcessType = "Interactive";
             };
           };
-        };
-
-        # --- [ZSH_INIT]
-
-        # Retained through Wave A; deleted in Phase 04 once local.shell.prependPath lands
-        programs.zsh = {
-          envExtra = lib.mkOrder zshOrder.env.buildbroker ''
-            path=(${buildbrokerBin} $path)
-          '';
-
-          initContent = lib.mkOrder zshOrder.buildbroker ''
-            _buildbroker_path() { path=(${buildbrokerBin} $path) }
-            add-zsh-hook chpwd _buildbroker_path
-          '';
         };
       };
     };

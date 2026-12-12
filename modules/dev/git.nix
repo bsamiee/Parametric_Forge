@@ -65,18 +65,24 @@
             ".claude/agent-memory-local/"
             ".claude/settings.local.json"
             ".claude/worktrees/"
-            ".devenv/"
-            ".devenv.flake.nix"
-            "devenv.local.nix"
-            "devenv.local.yaml"
           ];
 
           attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
 
-          includes = lib.optional isDarwin {
-            condition = "worktree:${host.devRoot}/";
-            contents.core.fsmonitor = true;
-          };
+          includes =
+            lib.optional isDarwin {
+              condition = "worktree:${host.devRoot}/";
+              contents.core.fsmonitor = true;
+            }
+            ++ lib.pipe (user.repositories or { }) [
+              (lib.filterAttrs (_: repo: (repo.gitEmail or null) != null))
+              (lib.mapAttrsToList (
+                name: repo: {
+                  condition = "gitdir:${host.devRoot}/${name}/";
+                  contents.user.email = repo.gitEmail;
+                }
+              ))
+            ];
 
           signing = {
             key = "key::${user.signingKey}";
@@ -105,8 +111,9 @@
               manyFiles = true;
             };
 
-            index.threads = true;
             commitGraph.changedPaths = true;
+            transfer.fsckObjects = true;
+            fsck.zeroPaddedFilemode = "ignore";
 
             # Git 2.56.1 reverses the documented default reflog expiration periods
             gc = {
@@ -131,6 +138,8 @@
             diff = {
               algorithm = "histogram";
               colorMoved = "default";
+              mnemonicPrefix = true;
+              renames = "copies"; # Activates existing delta.file-copied-label
               submodule = "log";
             }
             // lib.mapAttrs (_: row: {
@@ -147,6 +156,7 @@
               writeCommitGraph = true;
               parallel = 0;
               followRemoteHEAD = "always";
+              fsck.zeroPaddedFilemode = "ignore";
             };
 
             submodule.fetchJobs = 0;
@@ -156,6 +166,7 @@
               autoSquash = true;
               autoStash = true;
               updateRefs = true;
+              missingCommitsCheck = "warn";
             };
 
             status.branch = true;

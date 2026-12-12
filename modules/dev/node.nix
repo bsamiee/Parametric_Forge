@@ -3,17 +3,18 @@
     {
       config,
       lib,
-      osConfig,
       pkgFor,
       pkgs,
       ...
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      inherit (config) xdg;
+      inherit (config.local) cacheBase;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      storeDir = "${config.xdg.dataHome}/pnpm/store";
+      storeDir = "${cacheBase}/pnpm/store";
 
       # --- [RUNTIME] --------------------------------------------------------------------
 
@@ -21,7 +22,8 @@
       pnpm = pkgFor "pnpm";
       jsonFormat = pkgs.formats.json { };
       pnpmEnv = {
-        PNPM_CONFIG_NPMRC_AUTH_FILE = "${config.xdg.configHome}/pnpm/nix-auth.ini";
+        PNPM_CONFIG_STORE_DIR = storeDir;
+        PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
         PNPM_CONFIG_UPDATE_NOTIFIER = "false";
       }
       // lib.optionalAttrs isDarwin {
@@ -34,7 +36,7 @@
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.jsonPatches.m365-config = {
-        file = "${config.xdg.configHome}/configstore/cli-m365-config.json";
+        file = "${xdg.configHome}/configstore/cli-m365-config.json";
         create = true;
         patch = {
           disableTelemetry = true;
@@ -44,17 +46,25 @@
         };
       };
 
-      local.maintenance.tasks = {
-        npm = ''
-          prune 14 ${lib.escapeShellArg osConfig.local.env.sharedEnv.npm_config_cache}
-        '';
-        pnpm = ''
-          prune 14 ${lib.escapeShellArg "${config.xdg.cacheHome}/pnpm"}
-          [[ ! -d ${lib.escapeShellArg storeDir} ]] || ${lib.getExe pnpm} store prune --reporter=silent || status=$?
-        '';
-        swc-native = ''
-          prune 14 ${lib.escapeShellArg config.xdg.cacheHome}/swc-native-*
-        '';
+      local.redeploy.cleaners = {
+        npm = {
+          tier = "fast";
+          prune."${cacheBase}/npm" = 14;
+        };
+        swc-native = {
+          tier = "fast";
+          command = ''
+            shopt -s nullglob
+            prune 14 ${lib.escapeShellArg xdg.cacheHome}/swc-native-*
+          '';
+        };
+        pnpm = {
+          tier = "deep";
+          prune."${xdg.cacheHome}/pnpm" = 14;
+          command = ''
+            [[ ! -d ${lib.escapeShellArg storeDir} ]] || PNPM_CONFIG_STORE_DIR=${lib.escapeShellArg storeDir} ${lib.getExe pnpm} store prune --reporter=silent
+          '';
+        };
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------
@@ -69,8 +79,13 @@
       # --- [NODE] -----------------------------------------------------------------------
 
       home.sessionVariables = pnpmEnv // {
-        NODE_REPL_HISTORY = "${config.xdg.stateHome}/node_repl_history";
-        PNPM_CONFIG_GLOBAL_BIN_DIR = config.xdg.binHome;
+        NODE_COMPILE_CACHE = "${cacheBase}/node";
+        NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
+        PNPM_CONFIG_GLOBAL_BIN_DIR = xdg.binHome;
+        npm_config_cache = "${cacheBase}/npm";
+        npm_config_logs_dir = "${xdg.stateHome}/npm/logs";
+        npm_config_userconfig = "${xdg.configHome}/npm/npmrc";
+        npm_config_init_module = "${xdg.configHome}/npm/npm-init.js";
       };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------

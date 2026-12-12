@@ -1,18 +1,17 @@
 {
   flake.modules.homeManager.base =
-    { config, lib, ... }:
+    { config, ... }:
     {
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.maintenance.tasks.gh = ''
-        prune 14 ${
-          lib.escapeShellArgs [
-            "${config.xdg.cacheHome}/gh"
-            "${config.xdg.cacheHome}/github-actions"
-          ]
-        }
-      '';
+      local.redeploy.cleaners.gh = {
+        tier = "fast";
+        prune = {
+          "${config.xdg.cacheHome}/gh" = 14;
+          "${config.xdg.cacheHome}/github-actions" = 14;
+        };
+      };
 
       # --- [GH] -------------------------------------------------------------------------
 

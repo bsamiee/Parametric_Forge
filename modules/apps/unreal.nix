@@ -1,4 +1,16 @@
 {
+
+  # --- [CATALOG] ------------------------------------------------------------------------
+
+  local.applications.epic = {
+    id = "com.epicgames.EpicGamesLauncher";
+    path = "/Applications/Epic Games Launcher.app";
+    cask = "epic-games";
+    spotlightExclude = [ "Library/Application Support/Epic" ];
+  };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
   flake.modules.homeManager.darwin =
     {
       config,
@@ -12,6 +24,8 @@
       # --- [PATHS] ----------------------------------------------------------------------
 
       support = "${config.home.homeDirectory}/Library/Application Support";
+      launcherPath = "${support}/Epic/EpicGamesLauncher/Saved/Config/MacEditor/GameUserSettings.ini";
+      autoUpdateKey = "ue:[^:]+:UE_[0-9]+\\.[0-9]+_AutoUpdate";
 
       # --- [UNREAL_ENGINE_CLI] ----------------------------------------------------------
 
@@ -31,13 +45,37 @@
       };
       engineDispatcher = pkgs.writeShellApplication {
         name = "unreal-engine-cli";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.crudini
-          pkgs.jq
-        ];
+        runtimeInputs = [ pkgs.jq ];
         text = ''
           shopt -s nullglob nocaseglob nocasematch
+          enable -f realpath realpath
+          read_ini_key() {
+            local file=$1 section=$2 key=$3 line cur="" k v
+            REPLY=""
+            while IFS= read -r line || [[ -n $line ]]; do
+              line=''${line%$'\r'}
+              if [[ $line =~ ^[[:space:]]*([#;]|$) ]]; then
+                continue
+              fi
+              if [[ $line =~ ^[[:space:]]*\[([^]]+)\][[:space:]]*$ ]]; then
+                cur=''${BASH_REMATCH[1]}
+                cur=''${cur#"''${cur%%[![:space:]]*}"}
+                cur=''${cur%"''${cur##*[![:space:]]}"}
+                continue
+              fi
+              [[ $cur == "$section" && $line == *=* ]] || continue
+              k=''${line%%=*}
+              v=''${line#*=}
+              k=''${k#"''${k%%[![:space:]]*}"}
+              k=''${k%"''${k##*[![:space:]]}"}
+              [[ $k == "$key" ]] || continue
+              v=''${v#"''${v%%[![:space:]]*}"}
+              v=''${v%"''${v##*[![:space:]]}"}
+              REPLY=$v
+              return 0
+            done <"$file"
+            return 1
+          }
           cmd=''${0##*/}
           case "$cmd" in
           ${lib.concatMapAttrsStringSep "\n" (
@@ -72,13 +110,13 @@
             done
           fi
           if [[ -n $project ]]; then
-            project=$(realpath -- "$project")
-            association=$(jq -r '.EngineAssociation | if type == "string" then . else "" end' "$project")
+            project=''${ realpath -- "$project"; }
+            association=''${ jq -r '.EngineAssociation | if type == "string" then . else "" end' "$project"; }
             association=''${association//\\//}
             engine=""
             case "$association" in
               "")
-                # Native projects omit the association and live within the engine tree.
+                # Native projects omit the association and live within the engine tree
                 folder=''${project%/*}
                 while :; do
                   if [[ -d $folder/Engine/Binaries && -d $folder/Engine/Build ]]; then
@@ -94,15 +132,17 @@
               */*) engine="''${project%/*}/$association" ;;
               *)
                 if [[ -f ${lib.escapeShellArg engines} ]]; then
-                  engine=$(jq -r --arg a "$association" '
+                  engine=''${ jq -r --arg a "$association" '
                     first(.InstallationList[] | select(.AppName == "UE_\($a)") | .InstallLocation)
                     // empty
-                  ' ${lib.escapeShellArg engines})
+                  ' ${lib.escapeShellArg engines}; }
                 fi
                 if [[ -z $engine && -f ${lib.escapeShellArg registrations} ]]; then
-                  engine=$(crudini --get ${lib.escapeShellArg registrations} Installations "$association" 2>/dev/null) || engine=""
+                  if read_ini_key ${lib.escapeShellArg registrations} Installations "$association"; then
+                    engine=$REPLY
+                  fi
                   if [[ $engine == \"* ]]; then
-                    engine=$(jq -Rr 'fromjson' <<<"$engine")
+                    engine=''${ jq -Rr 'fromjson' <<<"$engine"; }
                   fi
                 fi
                 ;;
@@ -124,13 +164,6 @@
       };
     in
     {
-
-      # --- [CATALOG] --------------------------------------------------------------------
-
-      local.applications.epic = {
-        id = "com.epicgames.EpicGamesLauncher";
-        path = "/Applications/Epic Games Launcher.app";
-      };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
@@ -193,19 +226,21 @@
               };
         };
 
-      # --- [LAUNCHER_AUTO_UPDATE] -------------------------------------------------------
+      # --- [ACTIVATION] -----------------------------------------------------------------
 
-      home.activation.setUnrealEngineAutoUpdate =
-        let
-          launcher = lib.escapeShellArg "${support}/Epic/EpicGamesLauncher/Saved/Config/MacEditor/GameUserSettings.ini";
-          autoUpdateKey = "ue:[^:]+:UE_[0-9]+\\.[0-9]+_AutoUpdate";
-        in
-        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          if [[ -f ${launcher} ]] && grep -Eq ${lib.escapeShellArg "^(${autoUpdateKey})=False[[:space:]]*$"} ${launcher} \
-            && ! /usr/bin/pgrep -qf ${lib.escapeShellArg "${lib.escapeRegex config.local.applications.epic.path}/Contents/MacOS/"}; then
+      local.activationStamps.setUnrealEngineAutoUpdate.paths = [ (lib.escapeShellArg launcherPath) ];
+      home.activation.setUnrealEngineAutoUpdate = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        launcher=${lib.escapeShellArg launcherPath}
+        if [[ -f $launcher ]]; then
+          if /usr/bin/pgrep -qf ${lib.escapeShellArg "${lib.escapeRegex config.local.applications.epic.path}/Contents/MacOS/"}; then
+            _stamp_write=0
+          elif grep -Eq ${lib.escapeShellArg "^(${autoUpdateKey})=False[[:space:]]*$"} "$launcher"; then
             # shellcheck disable=SC2016
-            run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?Rm)^(${autoUpdateKey})=False([ \\t]*)$"} '$1=True$2' ${launcher}
+            run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?Rm)^(${autoUpdateKey})=False([ \\t]*)$"} '$1=True$2' "$launcher"
           fi
-        '';
+        else
+          _stamp_write=0
+        fi
+      '';
     };
 }

@@ -5,11 +5,11 @@
       lib,
       pkgs,
       zshCompiled,
-      zshOrder,
       ...
     }:
     let
-      inherit (config.local.theme) roles;
+      inherit (config.local) theme;
+      inherit (theme) roles;
 
       # --- [FD] -------------------------------------------------------------------------
 
@@ -26,7 +26,15 @@
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
-      fzfShare = zshCompiled "${config.programs.fzf.package}/share/fzf";
+      fzfShare = zshCompiled {
+        src = "${config.programs.fzf.package}/share/fzf";
+        postCopy = ''
+          substituteInPlace "$out/key-bindings.zsh" \
+            --replace-fail "bindkey -M emacs '^T' fzf-file-widget" "bindkey -M emacs '^[f' fzf-file-widget" \
+            --replace-fail "bindkey -M vicmd '^T' fzf-file-widget" "" \
+            --replace-fail "bindkey -M viins '^T' fzf-file-widget" ""
+        '';
+      };
     in
     {
 
@@ -35,7 +43,7 @@
       programs.fzf = {
         enable = true;
         colors =
-          lib.mapAttrs (_: c: c.hex) {
+          theme.hexOf {
             fg = roles.text.primary;
             "fg+" = roles.text.inverse;
             bg = roles.surface.base;
@@ -91,13 +99,12 @@
         historyWidget.command = "";
       };
 
-      # --- [ZSH_INIT] -------------------------------------------------------------------
+      # --- [DEFERRED_INIT] --------------------------------------------------------------
 
-      programs.zsh.initContent = lib.mkOrder zshOrder.fzf ''
+      local.zsh.deferred.fzf = lib.hm.dag.entryAfter [ "compinit" ] ''
         if [[ -o zle && -t 0 ]]; then
           source ${fzfShare}/key-bindings.zsh
           source ${fzfShare}/completion.zsh
-          bindkey -M emacs '^[f' fzf-file-widget
           _fzf_compgen_path() { ${fd} -- . "$1" }
           _fzf_compgen_dir() { ${fdDirs} -- . "$1" }
         fi

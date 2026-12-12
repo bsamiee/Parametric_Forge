@@ -11,7 +11,7 @@
     generic.base =
       { config, lib, ... }:
       let
-        inherit (config.local.site) hosts;
+        inherit (config.local.site) hosts network;
       in
       {
         imports = [ siteOptions ];
@@ -28,18 +28,14 @@
             name
             peer.fqdn
           ]
-          ++ lib.optional (peer.address != null) peer.address;
+          ++ lib.optional (peer.address != null) "${name}.${network.domain}"
+          ++ peer.addresses;
           publicKey = peer.hostKey;
         }) (lib.filterAttrs (_: peer: peer.hostKey != null) hosts);
 
         # --- [REMOTE_LOGIN]
 
-        services.openssh = {
-          enable = lib.mkDefault true;
-          extraConfig = ''
-            AcceptEnv NIX_CONFIG
-          '';
-        };
+        services.openssh.enable = lib.mkDefault true;
       };
 
     # --- [DARWIN] -----------------------------------------------------------------------
@@ -56,6 +52,7 @@
         # --- [REMOTE_LOGIN]
 
         services.openssh.extraConfig = ''
+          AcceptEnv NIX_CONFIG
           AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") network.tailnet.cidrs}
           PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
         '';
@@ -63,17 +60,95 @@
 
     # --- [NIXOS] ------------------------------------------------------------------------
 
-    nixos.base =
-      { config, lib, ... }:
-      {
-        imports = [ portOptions ];
+    nixos = {
 
-        # --- [PORTS]
+      # --- [BASE]
 
-        local.ports = lib.mkIf config.services.openssh.enable (
-          lib.genAttrs (map toString config.services.openssh.ports) (p: "openssh-${p}")
-        );
-      };
+      base =
+        { config, lib, ... }:
+        {
+          imports = [ portOptions ];
+
+          # --- [OPENSSH]
+
+          services.openssh = {
+            authorizedKeysInHomedir = false;
+            settings = {
+              PasswordAuthentication = false;
+              KbdInteractiveAuthentication = false;
+              StreamLocalBindUnlink = true;
+              AcceptEnv = [
+                "NIX_CONFIG"
+                "NIXOS_NO_CHECK"
+              ];
+            };
+          };
+
+          # --- [PORTS]
+
+          local.ports = lib.mkIf config.services.openssh.enable (
+            lib.genAttrs (map toString config.services.openssh.ports) (p: "openssh-${p}")
+          );
+
+          # --- [OOM]
+
+          # Omit OOMScoreAdjust so forked SSH shells, activate-rs, and restic stay at score 0
+          systemd.services.sshd.serviceConfig = {
+            MemoryMin = lib.mkDefault "64M";
+            ManagedOOMPreference = lib.mkDefault "omit";
+          };
+        };
+
+      # --- [ROLE_SERVER]
+
+      role-server =
+        { config, lib, ... }:
+        let
+          inherit (config.local) user;
+          inherit (config.local.site) network;
+        in
+        {
+          imports = [ siteOptions ];
+
+          # --- [HOST_KEY]
+
+          # Isolate host keys outside /var/lib/secrets so sshd-keygen never widens secret dir permissions
+          systemd.tmpfiles.settings.ssh."/var/lib/ssh".d = {
+            mode = "0755";
+            user = "root";
+            group = "root";
+          };
+          environment.etc = {
+            "ssh/ssh_host_ed25519_key" = {
+              source = "/var/lib/ssh/ssh_host_ed25519_key";
+              mode = "direct-symlink";
+            };
+            "ssh/ssh_host_ed25519_key.pub" = {
+              source = "/var/lib/ssh/ssh_host_ed25519_key.pub";
+              mode = "direct-symlink";
+            };
+          };
+
+          # --- [OPENSSH]
+
+          services.openssh = {
+            hostKeys = lib.mkForce [
+              {
+                path = "/var/lib/ssh/ssh_host_ed25519_key";
+                type = "ed25519";
+              }
+            ];
+            settings.AllowUsers = [
+              "root"
+              user.username
+            ];
+            # sshd.nix omits PerSourcePenaltyExemptList from commaSeparated; exempt tailnet from default penalties
+            extraConfig = ''
+              PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
+            '';
+          };
+        };
+    };
 
     # --- [HOME_MANAGER] -----------------------------------------------------------------
 
@@ -86,7 +161,7 @@
       }:
       let
         inherit (config.local) host secrets user;
-        inherit (config.local.site) hosts;
+        inherit (config.local.site) hosts network;
 
         # --- [PATHS]
 
@@ -94,6 +169,51 @@
         sshDir = "${config.home.homeDirectory}/.ssh";
         socketDir = "${sshDir}/sockets";
         agentLink = "${sshDir}/agent.sock";
+
+        # --- [PEERS]
+
+        # Peers receive the agent holding the key: the local 1Password socket, else the forwarded one
+        agent = lib.mapNullable (socket: ''"${socket}"'') secrets.sshAgentSocket;
+        isLocalVm = peer: !peer.deploy && lib.any (lib.hasPrefix "vm-") peer.modalities;
+        sshPeers =
+          removeAttrs hosts [ host.name ]
+          |> lib.filterAttrs (
+            _: peer:
+            !isLocalVm peer || (host.isDarwin && lib.elem "vm-vz" peer.modalities && peer.sshPort != null)
+          );
+        peerBlocks = lib.concatMapAttrs (
+          name: peer:
+          if isLocalVm peer then
+            {
+              ${name} = {
+                User = peer.sshUser;
+                HostName = "127.0.0.1";
+                Port = peer.sshPort;
+                SendEnv = "NIX_CONFIG";
+                ForwardAgent = lib.defaultTo true agent;
+                StrictHostKeyChecking = "no";
+                UserKnownHostsFile = "/dev/null";
+              };
+            }
+          else
+            {
+              ${name} = {
+                header = "Host ${name} ${peer.fqdn}";
+                User = peer.sshUser;
+              };
+            }
+            // lib.optionalAttrs (peer.address != null) {
+              "${name}-direct" = {
+                header = "Host ${name}-direct ${name}.${network.domain} ${peer.address}";
+                HostName = peer.address;
+                User = "root";
+                ControlMaster = "no";
+                ControlPath = "none";
+                SendEnv = "NIX_CONFIG";
+              };
+            }
+        ) sshPeers;
+        tailnetCanonical = "Match canonical host *.${network.tailnet.magicDnsSuffix}";
       in
       {
         imports = [ siteOptions ];
@@ -107,62 +227,41 @@
 
         # --- [SSH]
 
-        programs.ssh =
-          let
-            # Peers receive the agent holding the key: the local 1Password socket, else the forwarded one
-            agent = lib.mapNullable (socket: ''"${socket}"'') secrets.sshAgentSocket;
-          in
-          {
-            enable = true;
-            enableDefaultConfig = false;
-            package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
-            settings = {
-              "github.com" = {
-                User = "git";
-                IdentitiesOnly = true;
-                IdentityFile = "${config.xdg.configHome}/${publicKey}";
-                BatchMode = true;
-              };
-              local-agent = lib.mkIf (agent != null) {
+        programs.ssh = {
+          enable = true;
+          enableDefaultConfig = false;
+          package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
+          settings = peerBlocks // {
+            "github.com" = {
+              User = "git";
+              IdentitiesOnly = true;
+              IdentityFile = "${config.xdg.configHome}/${publicKey}";
+              BatchMode = true;
+            };
+            ${tailnetCanonical} = lib.hm.dag.entryAfter (lib.attrNames peerBlocks) {
+              SendEnv = "NIX_CONFIG";
+              ForwardAgent = lib.defaultTo true agent;
+            };
+            local-agent = lib.mkIf (agent != null) (
+              lib.hm.dag.entryAfter [ tailnetCanonical ] {
                 header = ''Match host * exec "test -z \"$SSH_CONNECTION\""'';
                 IdentityAgent = agent;
-              };
-              "*" = {
-                StrictHostKeyChecking = "accept-new";
-                ConnectTimeout = 10;
-                ControlMaster = "auto";
-                ControlPath = "${socketDir}/%C";
-                ControlPersist = "10m";
-                ServerAliveInterval = 60;
-              };
-            }
-            // (
-              removeAttrs hosts [ host.name ]
-              # vm-vz alone forwards a host port to guest sshd
-              |> lib.filterAttrs (
-                _: peer: !peer.isVm || (host.isDarwin && lib.elem "vm-vz" peer.modalities && peer.sshPort != null)
-              )
-              |> lib.mapAttrs (
-                name: peer:
-                {
-                  User = peer.sshUser;
-                  SendEnv = "NIX_CONFIG";
-                  ForwardAgent = lib.defaultTo true agent;
-                }
-                // (
-                  if peer.isVm then
-                    {
-                      HostName = "127.0.0.1";
-                      Port = peer.sshPort;
-                      StrictHostKeyChecking = "no";
-                      UserKnownHostsFile = "/dev/null";
-                    }
-                  else
-                    { header = "Host ${name} ${peer.fqdn}"; }
-                )
-              )
+              }
             );
+            "*" = {
+              # Omit OpenSSH defaults CanonicalizeFallbackLocal, UpdateHostKeys, and ForwardAgent (locking no kills Pass 2)
+              CanonicalizeHostname = true;
+              CanonicalizeMaxDots = 0;
+              CanonicalDomains = [ network.tailnet.magicDnsSuffix ];
+              StrictHostKeyChecking = "accept-new";
+              ConnectTimeout = 10;
+              ControlMaster = "auto";
+              ControlPath = "${socketDir}/%C";
+              ControlPersist = "10m";
+              ServerAliveInterval = 60;
+            };
           };
+        };
         # Without a local agent, shells read the forwarded agent through a link each login repoints, which outlives its session
         home.sessionVariables = lib.mkIf (secrets.sshAgentSocket == null) { SSH_AUTH_SOCK = agentLink; };
 

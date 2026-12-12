@@ -215,11 +215,6 @@ let
           }
           // lib.optionalAttrs (!spec.managed) { default = null; }
         );
-        # Temporary Wave A bridge for legacy environment.nix sftpRemotes; retired in Wave B
-        rcloneSftp = mkOption {
-          type = types.bool;
-          default = false;
-        };
         uplink = mkOption {
           type = types.nullOr (
             types.submodule {
@@ -274,8 +269,6 @@ let
         hm = moduleList;
 
         isDarwin = mkDerived types.bool isDarwin;
-        isVm = mkDerived types.bool (lib.any (lib.hasPrefix "vm-") config.modalities);
-        isVps = mkDerived types.bool (lib.elem "vps" config.modalities);
         homeDir = mkDerived (types.nullOr types.str) homeDir;
         devRoot = mkDerived (types.nullOr types.str) devRoot;
         flakeRoot = mkDerived (types.nullOr types.str) (

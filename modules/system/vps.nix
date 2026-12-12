@@ -9,7 +9,7 @@
     # --- [VPS] --------------------------------------------------------------------------
 
     modality-vps =
-      { lib, ... }:
+      { config, lib, ... }:
       {
         imports = [
           aspects.nixos.secrets
@@ -45,14 +45,15 @@
                   content = {
                     type = "btrfs";
                     extraArgs = [ "-f" ];
-                    # btrfs applies compress and noatime filesystem-wide from the first mount
+                    # btrfs applies compress, noatime, and nodiscard filesystem-wide from the first mount
                     subvolumes =
                       lib.mapAttrs
                         (_: mountpoint: {
                           inherit mountpoint;
                           mountOptions = [
-                            "compress=zstd"
+                            "compress=zstd:1"
                             "noatime"
+                            "nodiscard"
                           ];
                         })
                         {
@@ -67,21 +68,75 @@
             };
           };
         };
-        # The install test reboots into the installed system and reads its store mount options
-        disko.tests.extraChecks = ''
-          machine.succeed("findmnt -no OPTIONS /nix | grep -q compress=zstd")
-        '';
+        disko.tests = {
+          extraConfig = lib.mkIf config.services.postgresql.enable {
+            local.postgresql.profile = "minimal";
+          };
+          extraChecks = ''
+            machine.succeed("findmnt -no OPTIONS /nix | grep -q 'compress=zstd:1'")
+            machine.succeed("findmnt -no OPTIONS /nix | grep -q 'nodiscard'")
+            machine.succeed("grep -qx 1 /sys/fs/btrfs/*/allocation/data/dynamic_reclaim")
+            machine.fail("systemctl is-enabled fstrim.timer")
+            machine.fail("touch /etc/.immutable-probe")
+            machine.succeed("${lib.getExe config.local.systemd.securityAudit}")
+            machine.succeed("nixos-version")
+            machine.succeed("sshd -T | grep -qx 'passwordauthentication no'")
+            machine.succeed("sshd -T | grep -qx 'kbdinteractiveauthentication no'")
+            machine.succeed("systemctl is-active systemd-resolved.service && test -L /etc/resolv.conf")
+            machine.succeed("oomctl && systemctl is-active systemd-oomd.service")
+            machine.succeed("grep -qx 'ManageForeignRoutingPolicyRules=false' /etc/systemd/networkd.conf")
+            machine.succeed("grep -qx 'ManageForeignRoutes=false' /etc/systemd/networkd.conf")
+            machine.succeed("grep -qx 'ManageForeignNextHops=false' /etc/systemd/networkd.conf")
+            machine.succeed("test -s /etc/systemd/dns-delegate.d/tailscale.dns-delegate")
+            machine.succeed("findmnt -no FSTYPE,OPTIONS /run/secrets | grep -qE '^tmpfs .*noswap'")
+            machine.succeed("systemctl is-active nix-daemon.socket")
+            machine.succeed("nix --version")
+            ${lib.optionalString config.services.postgresql.enable ''
+              machine.wait_for_unit("postgresql.target")
+              machine.succeed("lsattr -d ${config.services.postgresql.dataDir} | cut -d' ' -f1 | grep -q C")
+              machine.succeed("run0 -u postgres psql -Atc 'SHOW io_method' | grep -qx io_uring")
+              machine.succeed("run0 -u postgres psql -Atc 'SHOW data_checksums' | grep -qx on")
+              machine.succeed("run0 -u postgres psql -Atc 'SHOW wal_compression' | grep -qx zstd")
+              machine.succeed("run0 -u postgres psql -Atc 'SHOW jit' | grep -qx off")
+              machine.succeed("test -z \"$(run0 -u postgres psql -Atc 'SHOW listen_addresses')\"")
+              machine.succeed("run0 -u postgres psql -d postgres -Atc \"SELECT extname FROM pg_extension WHERE extname='pg_stat_statements'\" | grep -qx pg_stat_statements")
+              machine.succeed("run0 -u postgres psql -d template1 -Atc \"SELECT extname FROM pg_extension WHERE extname='pg_stat_statements'\" | grep -qx pg_stat_statements")
+              ${
+                let
+                  dbs = config.services.postgresql.ensureDatabases;
+                  role = lib.findFirst (d: config.users.users ? ${d}) (lib.elemAt dbs 0) dbs;
+                  otherDb = lib.findFirst (d: d != role) (lib.elemAt dbs 1) dbs;
+                in
+                lib.optionalString (lib.length dbs >= 2) ''
+                  machine.fail("run0 -u ${role} psql -d ${otherDb} -Atc 'SELECT 1'")
+                ''
+              }
+              machine.succeed("test \"$(cat /proc/$(systemctl show -p MainPID --value postgresql.service)/oom_score_adj)\" = -900")
+              machine.succeed("run0 -u postgres psql -Atc \"COPY (SELECT 1) TO PROGRAM 'test $(cat /proc/self/oom_score_adj) = 0'\"")
+            ''}
+            id1 = machine.succeed("cat /etc/machine-id").strip()
+            assert len(id1) == 32 and id1 != "uninitialized", f"invalid machine-id: {id1!r}"
+            assert machine.succeed("cat /var/lib/nixos/machine-id").strip() == id1
+            machine.reboot()
+            assert machine.succeed("cat /etc/machine-id").strip() == id1
+          '';
+        };
       };
 
     # --- [HOSTINGER] --------------------------------------------------------------------
 
     modality-vps-hostinger =
-      { lib, modulesPath, ... }:
+      { lib, pkgs, ... }:
       {
-        imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];
+        imports = [ aspects.nixos.modality-vm-qemu ];
 
-        # Virtio console 00:08.0 carries the guest agent channel the provider panel reads
-        services.qemuGuest.enable = true;
+        # Hostinger qemu-guest-agent owns TRIM; disable host fstrim.timer and supply guest-agent runtime tools
+        services.fstrim.enable = false;
+        systemd.services.qemu-guest-agent.path = [
+          pkgs.shadow
+          pkgs.util-linux
+          pkgs.procps
+        ];
 
         # SeaBIOS boots the EF02 partition, and the removable EFI copy survives a firmware switch to OVMF
         boot.loader.grub = {

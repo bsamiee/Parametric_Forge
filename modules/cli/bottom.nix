@@ -62,9 +62,9 @@
               "veth.*"
               "virbr.*"
             ];
-            styles.memory = {
-              cache_color = roles.state.info.hex;
-              zram_color = palette.yellow.hex;
+            styles.memory = theme.hexOf {
+              cache_color = roles.state.info;
+              zram_color = palette.yellow;
             };
           };
       settings = lib.recursiveUpdate {
@@ -108,20 +108,20 @@
               palette.magenta
             ];
           };
-          memory = {
-            ram_color = roles.state.success.hex;
-            swap_color = roles.state.attention.hex;
+          memory = theme.hexOf {
+            ram_color = roles.state.success;
+            swap_color = roles.state.attention;
           };
-          network = {
-            rx_color = roles.state.success.hex;
-            tx_color = roles.accent.tertiary.hex;
-            rx_total_color = roles.accent.primary.hex;
-            tx_total_color = roles.state.attention.hex;
+          network = theme.hexOf {
+            rx_color = roles.state.success;
+            tx_color = roles.accent.tertiary;
+            rx_total_color = roles.accent.primary;
+            tx_total_color = roles.state.attention;
           };
-          battery = {
-            high_battery_color = roles.state.success.hex;
-            medium_battery_color = roles.state.warning.hex;
-            low_battery_color = roles.state.danger.hex;
+          battery = theme.hexOf {
+            high_battery_color = roles.state.success;
+            medium_battery_color = roles.state.warning;
+            low_battery_color = roles.state.danger;
           };
         };
         processes = {

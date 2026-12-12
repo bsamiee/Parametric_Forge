@@ -115,8 +115,8 @@
 
       # --- [COMPLETION] -----------------------------------------------------------------
 
-      programs.zsh.initContent = ''
-        compdef '_as_if git worktree' gwt
-      '';
+      local.zsh.deferred.compdef = lib.hm.dag.entryAfter [
+        "compinit"
+      ] "compdef '_as_if git worktree' gwt";
     };
 }

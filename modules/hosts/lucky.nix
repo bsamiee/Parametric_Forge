@@ -2,6 +2,7 @@
 
   # --- [LUCKY] --------------------------------------------------------------------------
 
+  # Hostinger VPS 1196440
   local.hosts.lucky = {
     class = "nixos";
     system = "x86_64-linux";
@@ -17,7 +18,6 @@
     ];
     user = "bardiasamiee";
     stateVersion = "27.05";
-    rcloneSftp = true;
     uplink = {
       mac = "68:e8:d4:b7:51:98";
       addresses = [

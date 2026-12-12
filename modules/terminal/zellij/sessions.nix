@@ -9,8 +9,7 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) host;
-      # Retained through Wave A; Phase 04 switches solely this path to config.local.atuin.resumeCommands
-      inherit (config.programs.atuin.settings.threads) resume;
+      resume = config.local.atuin.resumeCommands;
 
       # --- [PATHS] ----------------------------------------------------------------------
 

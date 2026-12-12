@@ -19,7 +19,7 @@ in
 
         # --- [DOTNET]
 
-        withDotnet = !host.isVps;
+        withDotnet = host.homeManager;
         dotnetSdk = pkgs.local.dotnet-sdk;
         dotnetRoot = "${dotnetSdk}/share/dotnet";
         dotnetArch =
@@ -32,14 +32,14 @@ in
 
         # --- [OPTIONS]
 
-        options.local.env = {
-          dotnetSdk = lib.mkOption {
+        options.local.dotnet = {
+          sdk = lib.mkOption {
             type = lib.types.package;
             default = dotnetSdk;
             defaultText = lib.literalMD "`pkgs.local.dotnet-sdk`";
             readOnly = true;
           };
-          dotnetRoot = lib.mkOption {
+          root = lib.mkOption {
             type = lib.types.str;
             default = dotnetRoot;
             defaultText = lib.literalMD "`\${pkgs.local.dotnet-sdk}/share/dotnet`";
@@ -47,19 +47,18 @@ in
           };
         };
 
-        # --- [DEFINITIONS]
-
-        config.local.env.systemEnv = lib.optionalAttrs withDotnet {
-          DOTNET_ROOT = dotnetRoot;
-          DOTNET_CLI_TELEMETRY_OPTOUT = "1";
-          DOTNET_GENERATE_ASPNET_CERTIFICATE = "false";
-          DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = "false";
-        };
-
         # --- [ENVIRONMENT]
 
-        config.environment.etc."dotnet/install_location_${dotnetArch}" = lib.mkIf withDotnet {
-          text = "${dotnetRoot}\n";
+        config.environment = {
+          variables = lib.mkIf withDotnet {
+            DOTNET_ROOT = dotnetRoot;
+            DOTNET_CLI_TELEMETRY_OPTOUT = "1";
+            DOTNET_GENERATE_ASPNET_CERTIFICATE = "false";
+            DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = "false";
+          };
+          etc."dotnet/install_location_${dotnetArch}" = lib.mkIf withDotnet {
+            text = "${dotnetRoot}\n";
+          };
         };
       };
 
@@ -67,12 +66,16 @@ in
 
     homeManager.dev =
       {
+        config,
         lib,
+        osConfig,
         pkgs,
         ...
       }:
       let
-        dotnetSdk = pkgs.local.dotnet-sdk;
+        inherit (config) xdg;
+        inherit (config.local) cacheBase;
+        dotnetSdk = osConfig.local.dotnet.sdk;
         dotnetTools =
           manifest.tools.dotnet
           |> lib.filterAttrs (_: row: !(row.envOnly or false))
@@ -82,9 +85,10 @@ in
 
         # --- [DEFINITIONS]
 
-        local.maintenance.tasks.nuget = ''
-          ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null || status=$?
-        '';
+        local.redeploy.cleaners.nuget = {
+          tier = "deep";
+          command = "NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg "${cacheBase}/nuget/http-cache"} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
+        };
 
         # --- [PACKAGES]
 
@@ -95,6 +99,11 @@ in
         home.sessionVariables = {
           DOTNET_NOLOGO = "1";
           DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";
+          DOTNET_CLI_HOME = "${xdg.dataHome}/dotnet";
+          NUGET_PACKAGES = "${cacheBase}/nuget/packages";
+          NUGET_HTTP_CACHE_PATH = "${cacheBase}/nuget/http-cache";
+          NUGET_PLUGINS_CACHE_PATH = "${cacheBase}/nuget/plugins-cache";
+          NUGET_SCRATCH = "${cacheBase}/nuget/scratch";
         };
       };
   };

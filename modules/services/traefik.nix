@@ -1,4 +1,9 @@
-{ portOptions, siteOptions, ... }:
+{
+  aspects,
+  portOptions,
+  siteOptions,
+  ...
+}:
 {
   flake.modules.nixos.traefik =
     { config, lib, ... }:
@@ -91,6 +96,7 @@
     in
     {
       imports = [
+        aspects.nixos.systemd-hardening
         portOptions
         siteOptions
       ];
@@ -144,10 +150,7 @@
       config.services.traefik = {
         enable = lib.mkDefault true;
         staticConfigOptions = {
-          global = {
-            checkNewVersion = false;
-            sendAnonymousUsage = false;
-          };
+          global.checkNewVersion = false;
           entryPoints = {
             web = {
               address = ":${toString ports.web}";
@@ -188,6 +191,12 @@
       config.networking.firewall = lib.mkIf config.services.traefik.enable {
         allowedTCPPorts = lib.attrValues ports;
         allowedUDPPorts = [ ports.${secure} ];
+      };
+      config.systemd.services.traefik.hardening = {
+        profile = "bind-privileged";
+        memoryDenyWriteExecute = true;
+        privateTmp = "disconnected";
+        maxExposure = 30;
       };
     };
 }

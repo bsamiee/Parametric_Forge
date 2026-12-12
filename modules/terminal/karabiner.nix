@@ -53,8 +53,11 @@
           pkgs.jq
         ];
         text = ''
+          enable -f mktemp mktemp 2>/dev/null || :
+          enable -f rm rm 2>/dev/null || :
+          enable -f chmod chmod 2>/dev/null || :
           target=${lib.escapeShellArg "${config.xdg.configHome}/karabiner/karabiner.json"}
-          mkdir -p "''${target%/*}"
+          [[ -d ''${target%/*} ]] || mkdir -p "''${target%/*}"
           tmp=''${ mktemp "$target.XXXXXX"; }
           trap 'rm -f "$tmp"' EXIT
           if [[ ! -e "$target" && ! -L "$target" ]] || [[ -f "$target" && -r "$target" && ! -s "$target" ]]; then
@@ -72,6 +75,12 @@
       };
     in
     {
+
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.activationStamps.ensureKarabinerConfig.paths = [
+        (lib.escapeShellArg "${config.xdg.configHome}/karabiner/karabiner.json")
+      ];
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 

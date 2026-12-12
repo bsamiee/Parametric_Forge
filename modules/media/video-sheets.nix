@@ -13,12 +13,15 @@
             pkgs.coreutils
           ];
           text = ''
-            enable -f fltexpr fltexpr
+            enable -f fltexpr fltexpr 2>/dev/null || :
+            enable -f mktemp mktemp 2>/dev/null || :
+            enable -f rm rm 2>/dev/null || :
+            enable -f ln ln 2>/dev/null || :
 
             readonly usage="usage: video-sheets <video> <dir> [threshold] [gap] [floor]"
 
-            video=$(realpath -e -- "''${1:?$usage}")
-            out=$(realpath -m -- "''${2:?$usage}")
+            video=''${ realpath -e -- "''${1:?$usage}"; }
+            out=''${ realpath -m -- "''${2:?$usage}"; }
             out="''${out%/}/" threshold=''${3:-0.01} gap=''${4:-3} floor=''${5:-15}
             [[ $threshold =~ ^(0([.][0-9]*)?|1([.]0*)?)$ && $gap =~ ^[1-9][0-9]*$ && $floor =~ ^[1-9][0-9]*$ ]] || {
               echo "$usage: threshold in [0, 1], gap and floor positive integers" >&2
@@ -37,8 +40,8 @@
             done
 
             # Generate both passes separately so a failed conversion leaves prior outputs intact.
-            mkdir -p -- "$out"
-            work=$(mktemp -d -- "''${out}.video-sheets.XXXXXXXX")
+            [[ -d $out ]] || mkdir -p -- "$out"
+            work=''${ mktemp -d -- "''${out}.video-sheets.XXXXXXXX"; }
             trap 'rm -rf -- "$work"' EXIT
             cd -- "$work" || exit
             mkdir -- all keep sheets

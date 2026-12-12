@@ -100,13 +100,7 @@ let
     let
       nixosCfg = cfg.config;
       localCfg = nixosCfg.local;
-      runners =
-        localCfg.runners or (lib.optionalAttrs (localCfg ? runner) {
-          default = {
-            inherit (localCfg.runner) repository;
-            labels = [ "default" ];
-          };
-        });
+      runners = localCfg.runners or { };
     in
     {
       routes = lib.mapAttrs projectRoute (localCfg.routes or { });

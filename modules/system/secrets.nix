@@ -1,46 +1,451 @@
-{ inputs, siteOptions, ... }:
+{
+  aspects,
+  lib,
+  siteOptions,
+  ...
+}:
+let
+
+  # --- [OP_RETRY] -----------------------------------------------------------------------
+
+  mkOpRunRetry =
+    {
+      delays,
+      cmd,
+      onSuccess,
+      onFail,
+      retryMsg ? "",
+    }:
+    ''
+      for delay in ${lib.concatMapStringsSep " " toString delays}; do
+        if ${cmd}; then
+          ${onSuccess}
+        fi
+        err=$(<"$err_file")
+        [[ -z $err ]] || printf '%s\n' "$err" >&2
+        [[ ''${err,,} =~ (401|unauthorized|invalid[[:space:]]+.*token|rate[[:space:]_-]*limit|429|too[[:space:]]+many[[:space:]]+requests) ]] && ${onFail}
+        ((delay)) || ${onFail}
+        ${retryMsg}
+        sleep "$delay"
+      done
+    '';
+in
 {
   flake.modules = {
 
     # --- [NIXOS] ------------------------------------------------------------------------
 
-    nixos.secrets =
-      { config, lib, ... }:
-      let
-        inherit (config.local) user;
-        inherit (config.local.env) machineSecrets;
-        opnix = config.services.onepassword-secrets;
+    nixos = {
 
-        # --- [CONSUMERS]
+      # --- [BASE]
 
-        # Units name their secrets by list or by attribute set of restart settings
-        consumers = lib.unique (
-          lib.concatMap (row: if lib.isList row.services then row.services else lib.attrNames row.services) (
-            lib.attrValues opnix.secrets ++ lib.attrValues opnix.templates
-          )
-        );
-      in
-      {
-        imports = [ inputs.opnix.nixosModules.default ];
+      base = {
+        imports = [ aspects.nixos.secrets ];
+      };
 
-        # --- [OPNIX]
+      # --- [SECRETS]
 
-        services.onepassword-secrets = {
-          enable = opnix.secrets != { };
-          tokenFile = machineSecrets.opServiceAccount;
-          # opnix regroups the token to onepassword-secrets, which the user's own op reads need
-          users = [ user.username ];
-          # Its path watcher reruns opnix on each write opnix makes into the watched directory
-          systemdIntegration.changeDetection.enable = false;
+      secrets =
+        {
+          config,
+          lib,
+          pkgs,
+          ...
+        }:
+        let
+          inherit (lib) mkOption types;
+          isDeploy = config.local.host.deploy or true;
+          cfg = config.local.machineSecrets;
+          envVar = name: "SECRET_" + lib.toUpper (builtins.replaceStrings [ "-" "." ] [ "_" "_" ] name);
+          secretPlaceholders = lib.mapAttrs (name: _: "@@SECRET:${envVar name}@@") cfg.secrets;
+
+          # Eval-time split + Bash 5.3 ${| secret_var ...; } prevents double expansion and SC2154
+          renderParts =
+            content:
+            builtins.split "@@SECRET:([A-Z0-9_]+)@@" content
+            |> map (
+              part:
+              if builtins.isList part then
+                ''"''${| secret_var ${builtins.head part}; }"''
+              else
+                lib.escapeShellArg part
+            )
+            |> lib.concatStringsSep "";
+
+          serviceSubmodule = types.submodule {
+            options = {
+              restart = mkOption {
+                type = types.bool;
+                default = true;
+              };
+              requireToken = mkOption {
+                type = types.bool;
+                default = true;
+              };
+            };
+          };
+          servicesOpt = mkOption {
+            type = types.coercedTo (types.listOf types.str) (lib.flip lib.genAttrs (_: { })) (
+              types.attrsOf serviceSubmodule
+            );
+            default = { };
+          };
+          entryCommon = name: {
+            owner = mkOption {
+              type = types.str;
+              default = "root";
+            };
+            group = mkOption {
+              type = types.str;
+              default = "root";
+            };
+            mode = mkOption {
+              type = types.str;
+              default = "0400";
+            };
+            services = servicesOpt;
+            path = mkOption {
+              type = types.str;
+              readOnly = true;
+              default = "/run/secrets/${name}";
+            };
+          };
+
+          envFile =
+            cfg.secrets
+            |> lib.mapAttrsToList (name: row: "${envVar name}=${row.ref}")
+            |> lib.concatLines
+            |> pkgs.writeText "machine-secrets.env";
+
+          entries =
+            lib.mapAttrsToList (name: row: {
+              inherit (row)
+                path
+                owner
+                group
+                mode
+                services
+                ;
+              expr = ''"''${| secret_var ${envVar name}; }"'';
+            }) cfg.secrets
+            ++ lib.mapAttrsToList (_: row: {
+              inherit (row)
+                path
+                owner
+                group
+                mode
+                services
+                ;
+              expr = renderParts row.content;
+            }) cfg.templates;
+
+          consumerSpecs =
+            entries
+            |> lib.concatMap (
+              e:
+              lib.mapAttrsToList (unit: spec: {
+                inherit unit;
+                inherit (spec) requireToken;
+              }) e.services
+            )
+            |> lib.groupBy (r: r.unit)
+            |> lib.mapAttrs (_: rows: { requireToken = lib.any (r: r.requireToken) rows; });
+
+          renderScript = pkgs.writeShellApplication {
+            name = "machine-secrets-render";
+            runtimeInputs = [
+              pkgs.coreutils
+              pkgs.diffutils
+              pkgs.systemd
+            ];
+            text = ''
+              umask 077
+              reload=0
+              if [[ ''${1-} == --reload ]]; then
+                reload=1
+              fi
+              declare -A changed=() declared=()
+              tmp_files=()
+              trap 'rm -f -- "''${tmp_files[@]}"' EXIT
+              secret_var() {
+                local name=$1
+                [[ -v $name ]] || { printf 'machine-secrets: missing %s\n' "$name" >&2; exit 1; }
+                REPLY=''${!name}
+              }
+              write_secret() {
+                local dst=$1 owner=$2 group=$3 mode=$4 val=$5 tmp unit
+                shift 5
+                declared[''${dst##*/}]=1
+                tmp=''${ mktemp "''${dst}.XXXXXX"; }
+                tmp_files+=("$tmp")
+                printf '%s' "$val" >"$tmp"
+                if [[ -f $dst ]] && cmp -s "$tmp" "$dst"; then
+                  chown "$owner:$group" "$dst"
+                  chmod "$mode" "$dst"
+                  rm -f -- "$tmp"
+                else
+                  chown "$owner:$group" "$tmp"
+                  chmod "$mode" "$tmp"
+                  mv -fT -- "$tmp" "$dst"
+                  for unit in "$@"; do changed[$unit]=1; done
+                fi
+              }
+              ${lib.concatMapStringsSep "\n" (e: ''
+                write_secret ${
+                  lib.escapeShellArgs [
+                    e.path
+                    e.owner
+                    e.group
+                    e.mode
+                  ]
+                } ${e.expr} ${
+                  lib.escapeShellArgs (lib.filter (u: e.services.${u}.restart) (lib.attrNames e.services))
+                }
+              '') entries}
+              shopt -s nullglob dotglob
+              for existing in /run/secrets/*; do
+                base=''${existing##*/}
+                if [[ -f $existing && ! -v declared[$base] ]]; then
+                  rm -f -- "$existing"
+                fi
+              done
+              # Restart dependents solely on ExecReload (never cold-boot ExecStart) to avoid racing concurrently starting units
+              if ((reload && ''${#changed[@]} > 0)); then
+                systemctl try-restart --no-block "''${!changed[@]}"
+              fi
+            '';
+          };
+
+          runScript = pkgs.writeShellApplication {
+            name = "machine-secrets-run";
+            runtimeInputs = [
+              pkgs._1password-cli
+              pkgs.coreutils
+            ];
+            text = ''
+              tmp=''${TMPDIR:-/tmp}
+              export HOME=$tmp
+              cred_dir=''${CREDENTIALS_DIRECTORY:?}
+              OP_SERVICE_ACCOUNT_TOKEN=$(<"$cred_dir/sa-token")
+              export OP_SERVICE_ACCOUNT_TOKEN
+              err_file=''${ mktemp "$tmp/op-run.XXXXXX"; }
+              trap 'rm -f -- "$err_file"' EXIT
+              ${mkOpRunRetry {
+                delays = [
+                  2
+                  4
+                  8
+                  0
+                ];
+                cmd = ''op run --no-masking --env-file ${envFile} -- ${lib.getExe renderScript} "$@" 2>"$err_file"'';
+                onSuccess = "exit 0";
+                onFail = "exit 1";
+              }}
+            '';
+          };
+        in
+        {
+          imports = [ aspects.nixos.systemd-hardening ];
+
+          # --- [OPTIONS]
+
+          options.local.machineSecrets = {
+            dir = mkOption {
+              type = types.str;
+              readOnly = true;
+              default = "/var/lib/secrets";
+            };
+            opServiceAccount = mkOption {
+              type = types.str;
+              readOnly = true;
+              default = "/var/lib/secrets/op-service-account";
+            };
+            tailscaleAuthKey = mkOption {
+              type = types.str;
+              readOnly = true;
+              default = "/var/lib/secrets/tailscale-auth-key";
+            };
+            rootPassword = mkOption {
+              type = types.str;
+              readOnly = true;
+              default = "/var/lib/secrets/root-password";
+            };
+            placeholder = mkOption {
+              type = types.attrsOf types.str;
+              readOnly = true;
+              default = secretPlaceholders;
+            };
+            secrets = mkOption {
+              type = types.attrsOf (
+                types.submodule (
+                  { name, ... }:
+                  {
+                    options = entryCommon name // {
+                      ref = mkOption { type = types.str; };
+                    };
+                  }
+                )
+              );
+              default = { };
+            };
+            templates = mkOption {
+              type = types.attrsOf (
+                types.submodule (
+                  { name, ... }:
+                  {
+                    options = entryCommon name // {
+                      content = mkOption { type = types.str; };
+                    };
+                  }
+                )
+              );
+              default = { };
+            };
+          };
+
+          # --- [SECRETS_STORAGE]
+
+          config = lib.mkMerge [
+            {
+              systemd.tmpfiles.settings.secrets.${cfg.dir}.d = {
+                mode = if isDeploy then "0700" else "0750";
+                user = "root";
+                group = if isDeploy then "root" else "wheel";
+              };
+            }
+            (lib.mkIf (cfg.secrets != { }) {
+              systemd.mounts = [
+                {
+                  description = "Non-swappable tmpfs for 1Password machine secrets";
+                  what = "tmpfs";
+                  where = "/run/secrets";
+                  type = "tmpfs";
+                  options = lib.concatStringsSep "," (
+                    [
+                      "nodev"
+                      "nosuid"
+                      "noexec"
+                      "mode=0751"
+                      "size=16m"
+                    ]
+                    ++ lib.optional (!config.boot.isContainer) "noswap"
+                  );
+                  mountConfig.DirectoryMode = "0751";
+                  wantedBy = [ "local-fs.target" ];
+                  before = [ "machine-secrets.service" ];
+                }
+              ];
+
+              systemd.services = {
+                machine-secrets = {
+                  description = "Write 1Password machine secrets into noswap /run/secrets";
+                  wantedBy = [ "multi-user.target" ];
+                  after = [
+                    "run-secrets.mount"
+                    "network-online.target"
+                    "nss-lookup.target"
+                  ];
+                  requires = [ "run-secrets.mount" ];
+                  wants = [
+                    "network-online.target"
+                    "nss-lookup.target"
+                  ];
+                  before = [ "nix-daemon.service" ];
+                  # Reload in place so switch-to-configuration never cascades stop/restart to active jobs
+                  reloadIfChanged = true;
+                  unitConfig = {
+                    ConditionPathExists = [ cfg.opServiceAccount ];
+                    RequiresMountsFor = [ "/run/secrets" ];
+                  };
+                  hardening = {
+                    profile = "oneshot";
+                    privateUsers = false;
+                    capabilities = [
+                      "CAP_CHOWN"
+                      "CAP_FOWNER"
+                      "CAP_DAC_OVERRIDE"
+                    ];
+                    extraSyscalls = [ "@chown" ];
+                    readWritePaths = [ "/run/secrets" ];
+                    maxExposure = 45;
+                  };
+                  environment.TMPDIR = "/tmp";
+                  serviceConfig = {
+                    Type = "oneshot";
+                    RemainAfterExit = true;
+                    PrivateTmp = true;
+                    TimeoutStartSec = "45s";
+                    LoadCredential = [ "sa-token:${cfg.opServiceAccount}" ];
+                    Restart = "on-failure";
+                    RestartSec = "15s";
+                    RestartSteps = 5;
+                    RestartMaxDelaySec = "5min";
+                    ExecStart = lib.getExe runScript;
+                    ExecReload = "${lib.getExe runScript} --reload";
+                  };
+                };
+              }
+              // lib.mapAttrs (
+                _: spec:
+                {
+                  after = [ "machine-secrets.service" ];
+                }
+                // (
+                  if spec.requireToken then
+                    {
+                      requires = [ "machine-secrets.service" ];
+                      unitConfig.ConditionPathExists = [ cfg.opServiceAccount ];
+                    }
+                  else
+                    { wants = [ "machine-secrets.service" ]; }
+                )
+              ) consumerSpecs;
+            })
+          ];
         };
 
-        # --- [UNITS]
+      # --- [ROLE_SERVER]
 
-        # A system installed without the token, as the install test is, skips each consumer in place of failing it
-        systemd.services = lib.genAttrs consumers (_: {
-          unitConfig.ConditionPathExists = [ machineSecrets.opServiceAccount ];
-        });
-      };
+      role-server =
+        { config, ... }:
+        let
+          inherit (config.local) user;
+          inherit (config.local.site.network.caches) private;
+          placeholders = config.local.machineSecrets.placeholder;
+        in
+        {
+          imports = [ siteOptions ];
+
+          local.machineSecrets = {
+            secrets = {
+              nix-cache-api-token.ref = user.onePassword.ref "NIX_CACHE_API_TOKEN/token";
+              github-token.ref = user.onePassword.ref "GITHUB_TOKEN/token";
+            };
+            templates = {
+              nix-netrc = {
+                services.nix-daemon = {
+                  restart = false;
+                  requireToken = false;
+                };
+                content = ''
+                  machine ${private.effectiveHost}
+                  login ${private.login}
+                  password ${placeholders.nix-cache-api-token}
+                '';
+              };
+              "nix-tokens.conf" = {
+                services.nix-daemon = {
+                  restart = false;
+                  requireToken = false;
+                };
+                content = ''
+                  access-tokens = github.com=${placeholders.github-token}
+                '';
+              };
+            };
+          };
+        };
+    };
 
     # --- [HOME_MANAGER] -----------------------------------------------------------------
 
@@ -57,16 +462,19 @@
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
         inherit (config.local) user;
         inherit (config.local.site.network.caches) private;
-        inherit (osConfig.local.env) gam;
         inherit (osConfig.local.nix) secretFiles;
+        privateHost = private.effectiveHost;
 
         # --- [PATHS]
 
         opDir = secretFiles.dir;
         opCache = "${opDir}/session.sh";
         opManifest = "${opCache}.manifest";
+        rcloneEnv = "${opDir}/rclone.env";
         nixNetrc = secretFiles.netrc;
         nixTokens = secretFiles.tokens;
+        gamDir = "${config.xdg.configHome}/gam";
+        gamServiceAccount = "${gamDir}/oauth2service.json";
 
         # --- [SECRET_REFERENCES]
 
@@ -93,14 +501,8 @@
           OPENALEX_API_KEY = null;
           R2_ACCESS_KEY_ID = null;
           R2_SECRET_ACCESS_KEY = null;
-          R2_ENDPOINT = null;
-          RCLONE_CONFIG_R2_ACCESS_KEY_ID = "R2_ACCESS_KEY_ID/token";
-          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY = "R2_SECRET_ACCESS_KEY/token";
-          RCLONE_CONFIG_R2_ENDPOINT = "R2_ENDPOINT/token";
           TSCLI_OAUTH_CLIENT_ID = "TAILSCALE_OAUTH_CLIENT_ID/token";
           TSCLI_OAUTH_CLIENT_SECRET = "TAILSCALE_OAUTH_CLIENT_SECRET/credential";
-          RCLONE_CONFIG_B2_ACCOUNT = "BACKBLAZE_ACCESS_KEY_ID/token";
-          RCLONE_CONFIG_B2_KEY = "BACKBLAZE_SECRET_ACCESS_KEY/token";
           CLOUDFLARE_API_TOKEN = null;
           CLOUDFLARE_ACCOUNT_ID = null;
           AWS_ACCESS_KEY_ID = "AWS_ACCESS_KEY_ID/credential";
@@ -119,11 +521,15 @@
         };
         internalRows = {
           NIX_CACHE_API_TOKEN = null;
+          BACKBLAZE_ACCESS_KEY_ID = null;
+          BACKBLAZE_SECRET_ACCESS_KEY = null;
+          RUSTFS_ACCESS_KEY = null;
+          RUSTFS_SECRET_KEY = null;
         };
         fileRows = lib.mapAttrs (_: item: opRef "${item}/token") {
-          "${gam.dir}/oauth2.txt" = "GOOGLE_WORKSPACE_GAM_OAUTH2";
-          "${gam.dir}/client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
-          ${gam.serviceAccountFile} = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
+          "${gamDir}/oauth2.txt" = "GOOGLE_WORKSPACE_GAM_OAUTH2";
+          "${gamDir}/client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
+          ${gamServiceAccount} = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
         };
         tokenNames = lib.attrNames tokenRows ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
         tokenEnv =
@@ -141,7 +547,7 @@
         '';
         cacheRowsText = ''
           single_line() {
-            [[ ''${!1:-} && ''${!1} != *[$'\n\r']* ]] || { echo "session-cache-rows: $1 is empty or multi-line" >&2; exit 1; }
+            [[ -n ''${!1:-} && ''${!1} != *[$'\n\r']* ]] || { echo "session-cache-rows: $1 is empty or multi-line" >&2; exit 1; }
           }
           for name in ${lib.escapeShellArgs tokenNames}; do
             # shellcheck disable=SC2016
@@ -151,11 +557,23 @@
           single_line GITHUB_TOKEN
           printf 'machine %s\nlogin %s\npassword %s\n' ${
             lib.escapeShellArgs [
-              private.host
+              privateHost
               private.login
             ]
           } "$NIX_CACHE_API_TOKEN" >"$1"
           printf 'access-tokens = github.com=%s\n' "$GITHUB_TOKEN" >"$2"
+          for pair in \
+            RCLONE_CONFIG_R2_ACCESS_KEY_ID:R2_ACCESS_KEY_ID \
+            RCLONE_CONFIG_R2_SECRET_ACCESS_KEY:R2_SECRET_ACCESS_KEY \
+            RCLONE_CONFIG_B2_ACCOUNT:BACKBLAZE_ACCESS_KEY_ID \
+            RCLONE_CONFIG_B2_KEY:BACKBLAZE_SECRET_ACCESS_KEY \
+            RCLONE_CONFIG_STORAGE_ACCESS_KEY_ID:RUSTFS_ACCESS_KEY \
+            RCLONE_CONFIG_STORAGE_SECRET_ACCESS_KEY:RUSTFS_SECRET_KEY; do
+            dst=''${pair%%:*} src=''${pair#*:}
+            single_line "$src"
+            # shellcheck disable=SC2016
+            printf '[ -n "''${%s:-}" ] || export %s=%q\n' "$dst" "$dst" "''${!src}"
+          done >"$3"
         '';
         manifestHash =
           {
@@ -165,12 +583,14 @@
               tokenNames
               nixNetrc
               nixTokens
+              rcloneEnv
               cacheHeader
               cacheRowsText
+              privateHost
               ;
-            inherit (private) host login;
+            inherit (private) login;
             reference = serviceAccountRef;
-            cacheFormat = 2;
+            cacheFormat = 3;
           }
           |> builtins.toJSON
           |> builtins.hashString "sha256";
@@ -182,7 +602,7 @@
         # --- [SECRETS_REFRESH]
 
         opBin = lib.getExe pkgs._1password-cli;
-        serviceAccountFallback = osConfig.local.env.machineSecrets.opServiceAccount;
+        serviceAccountFallback = osConfig.local.machineSecrets.opServiceAccount;
         refreshFlags = {
           "--reauth" = "Re-authenticate 1Password service account token";
           "--files-only" = "Restore missing secret files only";
@@ -195,6 +615,9 @@
           ];
           text = ''
             umask 077
+            enable -f rm rm 2>/dev/null || :
+            enable -f mktemp mktemp 2>/dev/null || :
+            enable -f chmod chmod 2>/dev/null || :
             usage=${lib.escapeShellArg "usage: secrets-refresh ${lib.concatMapStringsSep " " (flag: "[${flag}]") (lib.attrNames refreshFlags)}"}
             reauth=0 files_only=0
             while (($#)); do
@@ -220,13 +643,6 @@
                     env -i HOME="$HOME" XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} TMPDIR="$op_tmp" \
                       ${opBin} read --force --out-file "$tmp" ${lib.escapeShellArg serviceAccountRef} >/dev/null \
                       && [[ -s $tmp ]] && mv -fT -- "$tmp" "$account_file"
-                  }
-                  replay_gui_env() {
-                    local label=${lib.escapeShellArg config.launchd.agents.gui-env.config.Label} job
-                    if job=''${ /bin/launchctl print "gui/$UID/$label" 2>/dev/null; } && [[ $job =~ $'\n'[[:space:]]*pid\ =\ ([0-9]+) ]]; then
-                      /usr/bin/caffeinate -w "''${BASH_REMATCH[1]}"
-                    fi
-                    /bin/launchctl kickstart "gui/$UID/$label"
                   }
                 ''
               else
@@ -259,18 +675,21 @@
             if ((!files_only)); then
               netrc_tmp=''${| mk_tmp ${lib.escapeShellArg nixNetrc}; }
               tokens_tmp=''${| mk_tmp ${lib.escapeShellArg nixTokens}; }
+              rclone_tmp=''${| mk_tmp ${lib.escapeShellArg rcloneEnv}; }
               run_op_batch() {
                 local delay err err_file
                 err_file=''${| mk_tmp "$cache_file.err"; } || return 1
-                for delay in 3 9 0; do
-                  body=''${ op_sa run --no-masking --env-file ${tokenEnv} -- ${lib.getExe cacheRows} "$netrc_tmp" "$tokens_tmp" 2>"$err_file"; } && return 0
-                  err=$(<"$err_file")
-                  [[ -z $err ]] || printf '%s\n' "$err" >&2
-                  [[ ''${err,,} =~ (401|unauthorized|invalid[[:space:]]+.*token|rate[[:space:]_-]*limit|429|too[[:space:]]+many[[:space:]]+requests) ]] && return 1
-                  ((delay)) || return 1
-                  printf 'secrets-refresh: op run failed; retrying in %ds\n' "$delay" >&2
-                  sleep "$delay"
-                done
+                ${mkOpRunRetry {
+                  delays = [
+                    3
+                    9
+                    0
+                  ];
+                  cmd = ''body=''${ op_sa run --no-masking --env-file ${tokenEnv} -- ${lib.getExe cacheRows} "$netrc_tmp" "$tokens_tmp" "$rclone_tmp" 2>"$err_file"; }'';
+                  onSuccess = "return 0";
+                  onFail = "return 1";
+                  retryMsg = ''printf 'secrets-refresh: op run failed; retrying in %ds\n' "$delay" >&2'';
+                }}
               }
               run_op_batch || { echo "WARNING: op run failed; $cache_file keeps its previous tokens. After rotating the service-account token, run secrets-refresh --reauth." >&2; exit 1; }
 
@@ -293,24 +712,19 @@
 
               cache_tmp=''${| mk_tmp "$cache_file"; }
               printf '%s\n' "$rendered" >"$cache_tmp"
-              ${lib.optionalString isDarwin ''
-                cache_changed=0
-                cmp -s "$cache_tmp" "$cache_file" || cache_changed=1
-              ''}
               rm -f -- ${lib.escapeShellArg opManifest}
               commit_if_changed "$netrc_tmp" ${lib.escapeShellArg nixNetrc}
               commit_if_changed "$tokens_tmp" ${lib.escapeShellArg nixTokens}
+              commit_if_changed "$rclone_tmp" ${lib.escapeShellArg rcloneEnv}
               chmod 600 ${
                 lib.escapeShellArgs [
                   nixNetrc
                   nixTokens
+                  rcloneEnv
                 ]
               }
               commit_if_changed "$cache_tmp" "$cache_file"
               chmod 600 "$cache_file"
-              ${lib.optionalString isDarwin ''
-                if ((cache_changed)); then replay_gui_env || true; fi
-              ''}
             fi
 
             declare -A secret_files=(${
@@ -366,6 +780,16 @@
             readOnly = true;
             default = opCache;
           };
+          rcloneEnv = lib.mkOption {
+            type = lib.types.str;
+            readOnly = true;
+            default = rcloneEnv;
+          };
+          gamServiceAccount = lib.mkOption {
+            type = lib.types.str;
+            readOnly = true;
+            default = gamServiceAccount;
+          };
           cacheNames = lib.mkOption {
             type = lib.types.listOf lib.types.str;
             readOnly = true;
@@ -382,18 +806,16 @@
           };
         };
 
-        # --- [DEFINITIONS]
-
-        config.local.maintenance.tasks.secrets-refresh = ''
-          ${lib.getExe secretsRefresh} || status=$?
-        '';
-
         # --- [PACKAGES]
 
         config.home.packages = [
           pkgs._1password-cli
           secretsRefresh
         ];
+
+        # --- [GAM]
+
+        config.home.sessionVariables.GAMCFGDIR = gamDir;
 
         # --- [SSH_AGENT]
 
@@ -416,6 +838,7 @@
               if [[ -f ${lib.escapeShellArg opCache} && -s ${lib.escapeShellArg opCache} \
                 && -f ${lib.escapeShellArg nixNetrc} && -s ${lib.escapeShellArg nixNetrc} \
                 && -f ${lib.escapeShellArg nixTokens} && -s ${lib.escapeShellArg nixTokens} \
+                && -f ${lib.escapeShellArg rcloneEnv} && -s ${lib.escapeShellArg rcloneEnv} \
                 && -f ${lib.escapeShellArg opManifest} && $(<${lib.escapeShellArg opManifest}) == ${lib.escapeShellArg manifestHash} ]]; then
                 for _f in ${lib.escapeShellArgs (lib.attrNames fileRows)}; do
                   [[ -f $_f && -s $_f ]] || { verboseEcho "Restoring missing secret files from 1Password vault"; run ${lib.getExe secretsRefresh} --files-only || true; break; }
@@ -439,7 +862,7 @@
             typeset -g _session_cache_stamp=$st[mtime]:$st[inode]
           }
           _session-cache-refresh init
-          add-zsh-hook precmd _session-cache-refresh
+          add-zsh-hook precmd _session_cache_refresh
         '';
 
         # --- [COMPLETION]

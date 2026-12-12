@@ -1,8 +1,35 @@
 { config, ... }:
 let
   inherit (config.local.manifest) pins;
+
+  # --- [STAMPS] -------------------------------------------------------------------------
+
+  stampStatInit = ''
+    enable -f stat stat 2>/dev/null || :
+    # shellcheck disable=SC2329
+    _stamp_stat() {
+      local _out=$1 _p
+      local -A _st=()
+      shift
+      for _p; do
+        if stat -A _st -- "$_p" 2>/dev/null; then
+          _out+="|''${_st[device]}:''${_st[inode]}:''${_st[mtime]}:''${_st[ctime]}:''${_st[size]}"
+        else
+          _out+="|-"
+        fi
+      done
+      REPLY=$_out
+    }
+  '';
 in
 {
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  _module.args = { inherit stampStatInit; };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
   flake.modules.homeManager.base =
     {
       config,
@@ -12,33 +39,40 @@ in
     }:
     let
 
+      # --- [PATHS] ----------------------------------------------------------------------
+
+      stampDir = "${config.xdg.stateHome}/activation";
+
       # --- [STAMP_GATE] -----------------------------------------------------------------
 
-      withStamp =
+      wrapStamp =
         {
-          name,
+          relName,
           paths,
+          key,
           body,
         }:
         let
-          stampFile = "${config.xdg.stateHome}/${name}.stamp";
+          stampFile = "${stampDir}/${relName}.stamp";
           stamp = lib.escapeShellArg stampFile;
-          sig =
-            lib.escapeShellArg (builtins.hashString "sha256" body)
-            + ''"''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf '|%d:%i:%y:%z:%s' -- ${lib.concatStringsSep " " paths} 2>/dev/null || true; }"'';
+          hashArg = lib.escapeShellArg (builtins.hashString "sha256" key);
+          pathArgs = lib.concatStringsSep " " paths;
         in
         ''
-          _sig=${sig}
+          _stamp_ng=0
+          shopt -q nullglob || { _stamp_ng=1; shopt -s nullglob; }
+          _sig=''${| _stamp_stat ${hashArg} ${pathArgs}; }
           _prev=""
-          [[ ! -f ${stamp} ]] || IFS= read -r _prev <${stamp} || true
+          [[ ! -f ${stamp} ]] || IFS= read -r _prev <${stamp} || :
           if [[ $_prev != "$_sig" ]]; then
             _stamp_write=1
             ${body}
             if (( _stamp_write )) && [[ ! -v DRY_RUN ]]; then
-              mkdir -p ${lib.escapeShellArg (dirOf stampFile)}
-              printf '%s\n' ${sig} >${stamp}
+              [[ -d ${lib.escapeShellArg (dirOf stampFile)} ]] || mkdir -p ${lib.escapeShellArg (dirOf stampFile)}
+              printf '%s\n' "''${| _stamp_stat ${hashArg} ${pathArgs}; }" >${stamp}
             fi
           fi
+          (( !_stamp_ng )) || shopt -u nullglob
         '';
 
       # --- [JSON_PATCHES] ---------------------------------------------------------------
@@ -50,6 +84,8 @@ in
           pathJson = lib.escapeShellArg (builtins.toJSON cfg.path);
           patchJson = lib.escapeShellArg (builtins.toJSON cfg.patch);
           jqBin = lib.getExe pkgs.jq;
+          pgrepBin =
+            if pkgs.stdenv.hostPlatform.isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
           jqCreate =
             if cfg.expr != null then
               "${jqBin} ${cfg.indent} -n --argjson path ${pathJson} --argjson patch ${patchJson} ${lib.escapeShellArg "({} | (${cfg.expr}))"}"
@@ -67,17 +103,19 @@ in
                 | (getpath($path) // {}) as $old | select($old + $patch != $old) | setpath($path; $old + $patch)
               '';
         in
-        lib.hm.dag.entryAfter [ "writeBoundary" ] (withStamp {
-          name = "activation/json/${name}";
+        lib.hm.dag.entryAfter [ "writeBoundary" ] (wrapStamp {
+          relName = "json/${name}";
           paths = [ fileArg ];
+          key = builtins.toJSON cfg;
           body = ''
             enable -f mktemp mktemp 2>/dev/null || :
             enable -f rm rm 2>/dev/null || :
             enable -f chmod chmod 2>/dev/null || :
+            ${lib.optionalString (cfg.mode == null) "enable -f stat stat 2>/dev/null || :"}
             _file=${fileArg}
             ${
               lib.optionalString (cfg.exe != null) ''
-                if /usr/bin/pgrep -qx ${lib.escapeShellArg cfg.exe}; then
+                if ${pgrepBin} -qx ${lib.escapeShellArg cfg.exe}; then
                   _stamp_write=0
                 elif
               ''
@@ -91,7 +129,7 @@ in
                       [[ -d ''${_file%/*} ]] || install -d -m ${lib.escapeShellArg cfg.dirMode} -- "''${_file%/*}"
                       _tmp=''${ mktemp "$_file.XXXXXX"; }
                       if ${jqCreate} >"$_tmp"; then
-                        ${lib.optionalString (cfg.mode != null) ''chmod ${lib.escapeShellArg cfg.mode} -- "$_tmp"''}
+                        ${lib.optionalString (cfg.mode != null) ''chmod -- ${lib.escapeShellArg cfg.mode} "$_tmp"''}
                         mv -f -- "$_tmp" "$_file"
                       else
                         rm -f -- "$_tmp"
@@ -113,11 +151,20 @@ in
                   printf 'update %s\n' "$_file"
                 else
                   _tmp=''${ mktemp "$_file.XXXXXX"; }
-                  cp -p -- "$_file" "$_tmp"
                   printf '%s\n' "$_merged" >"$_tmp"
-                  ${lib.optionalString (cfg.mode != null) ''chmod ${lib.escapeShellArg cfg.mode} -- "$_tmp"''}
+                  ${
+                    if cfg.mode != null then
+                      ''chmod -- ${lib.escapeShellArg cfg.mode} "$_tmp"''
+                    else
+                      ''
+                        declare -A _st=()
+                        if stat -A _st -- "$_file" 2>/dev/null; then
+                          chmod -- "''${_st[perms]}" "$_tmp"
+                        fi
+                      ''
+                  }
                   if [[ $(<"$_file") == "$_current" ]]${
-                    lib.optionalString (cfg.exe != null) " && ! /usr/bin/pgrep -qx ${lib.escapeShellArg cfg.exe}"
+                    lib.optionalString (cfg.exe != null) " && ! ${pgrepBin} -qx ${lib.escapeShellArg cfg.exe}"
                   }; then
                     mv -f -- "$_tmp" "$_file"
                   else
@@ -138,50 +185,92 @@ in
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
-      options.local.jsonPatches = lib.mkOption {
-        type = lib.types.attrsOf (
-          lib.types.submodule {
-            options = {
-              file = lib.mkOption { type = lib.types.str; };
-              exe = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-              create = lib.mkOption {
-                type = lib.types.bool;
-                default = false;
-              };
-              mode = lib.mkOption {
-                type = lib.types.nullOr (lib.types.strMatching "[0-7]{3,4}");
-                default = null;
-              };
-              dirMode = lib.mkOption {
-                type = lib.types.strMatching "[0-7]{3,4}";
-                default = "700";
-              };
-              path = lib.mkOption {
-                type = lib.types.listOf lib.types.str;
-                default = [ ];
-              };
-              indent = lib.mkOption {
-                type = lib.types.str;
-                default = "--indent 2";
-              };
-              expr = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-              patch = lib.mkOption { type = lib.types.anything; };
-            };
-          }
-        );
-        default = { };
+      options = {
+        local = {
+          activationStamps = lib.mkOption {
+            type = lib.types.attrsOf (
+              lib.types.submodule {
+                options = {
+                  paths = lib.mkOption {
+                    type = lib.types.listOf lib.types.str;
+                    default = [ ];
+                  };
+                  extraKey = lib.mkOption {
+                    type = lib.types.str;
+                    default = "";
+                  };
+                };
+              }
+            );
+            default = { };
+          };
+          jsonPatches = lib.mkOption {
+            type = lib.types.attrsOf (
+              lib.types.submodule {
+                options = {
+                  file = lib.mkOption { type = lib.types.str; };
+                  exe = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                  };
+                  create = lib.mkOption {
+                    type = lib.types.bool;
+                    default = false;
+                  };
+                  mode = lib.mkOption {
+                    type = lib.types.nullOr (lib.types.strMatching "[0-7]{3,4}");
+                    default = null;
+                  };
+                  dirMode = lib.mkOption {
+                    type = lib.types.strMatching "[0-7]{3,4}";
+                    default = "700";
+                  };
+                  path = lib.mkOption {
+                    type = lib.types.listOf lib.types.str;
+                    default = [ ];
+                  };
+                  indent = lib.mkOption {
+                    type = lib.types.str;
+                    default = "--indent 2";
+                  };
+                  expr = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                  };
+                  patch = lib.mkOption { type = lib.types.anything; };
+                };
+              }
+            );
+            default = { };
+          };
+        };
+
+        home.activation = lib.mkOption {
+          apply = lib.mapAttrs (
+            name: entry:
+            if config.local.activationStamps ? ${name} then
+              let
+                gate = config.local.activationStamps.${name};
+              in
+              entry
+              // {
+                after = lib.unique ((entry.after or [ ]) ++ [ "stampStatInit" ]);
+                data = wrapStamp {
+                  relName = name;
+                  inherit (gate) paths;
+                  key = "${entry.data}\n${gate.extraKey}";
+                  body = entry.data;
+                };
+              }
+            else
+              entry
+          );
+        };
       };
 
       # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
 
       config._module.args = {
-        inherit withStamp;
 
         # --- [PACKAGE_SELECTION]
 
@@ -193,43 +282,6 @@ in
             pkgs.local.${name}
           else
             pkgs.${name};
-
-        # --- [APP_JSON]
-
-        # Retained through Wave A until Wave B migrates catalog.nix onto local.jsonPatches
-        mergeAppJson =
-          {
-            file,
-            exe,
-            patch,
-            path ? [ ],
-            indent ? "--indent 2",
-          }:
-          lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            (
-              file=${lib.escapeShellArg file}
-              [[ -f $file && -s $file && -w $file && ! -L $file ]] || exit 0
-              /usr/bin/pgrep -qx ${lib.escapeShellArg exe} && exit 0
-              current=$(<"$file")
-              merged=$(${lib.getExe pkgs.jq} ${indent} -es \
-                --argjson path ${lib.escapeShellArg (builtins.toJSON path)} \
-                --argjson patch ${lib.escapeShellArg (builtins.toJSON patch)} '
-                  select(length == 1) | .[0] | select(type == "object" and (getpath($path) | type == "object"))
-                  | getpath($path) as $old | select($old + $patch != $old) | setpath($path; $old + $patch)
-                ' <<<"$current") || exit 0
-              if [[ -v DRY_RUN ]]; then
-                echo "update $file"
-                exit 0
-              fi
-              tmp=$(mktemp "$file.XXXXXX")
-              trap 'rm -f "$tmp"' EXIT
-              cp -p "$file" "$tmp"
-              printf '%s\n' "$merged" >"$tmp"
-              if [[ $(<"$file") == "$current" ]] && ! /usr/bin/pgrep -qx ${lib.escapeShellArg exe}; then
-                mv -f "$tmp" "$file"
-              fi
-            )
-          '';
 
         # --- [DEBUGPY]
 
@@ -246,7 +298,45 @@ in
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      config.home.activation = lib.mapAttrs' (
+      config.home.activation = {
+        stampStatInit = lib.hm.dag.entryBefore [ "writeBoundary" ] stampStatInit;
+
+        pruneActivationStamps = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          if [[ ! -v DRY_RUN ]]; then
+            (
+              shopt -s nullglob
+              enable -f rm rm 2>/dev/null || :
+              stamp_dir=${lib.escapeShellArg stampDir}
+              declare -A _keep=(${
+                (
+                  lib.attrNames config.local.activationStamps
+                  ++ map (n: "json/${n}") (lib.attrNames config.local.jsonPatches)
+                )
+                |> map (k: "[${lib.escapeShellArg k}]=1")
+                |> lib.concatStringsSep " "
+              })
+              for _f in "$stamp_dir"/*.stamp "$stamp_dir"/json/*.stamp; do
+                _rel=''${_f#"$stamp_dir/"}
+                _rel=''${_rel%.stamp}
+                [[ -v _keep[$_rel] ]] || rm -f -- "$_f"
+              done
+              rm -f -- ${
+                lib.escapeShellArgs [
+                  "${config.xdg.stateHome}/adobe-developer-prefs.stamp"
+                  "${config.xdg.stateHome}/acrobat-jsprefs.stamp"
+                  "${config.xdg.stateHome}/parallels-server.stamp"
+                  "${config.xdg.stateHome}/doppler/scopes.stamp"
+                ]
+              }
+              rmdir ${lib.escapeShellArg "${config.xdg.stateHome}/doppler"} 2>/dev/null || :
+              ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+                rm -rf -- ${lib.escapeShellArg "${config.home.homeDirectory}/Library/Fonts/HomeManager"}
+              ''}
+            )
+          fi
+        '';
+      }
+      // lib.mapAttrs' (
         name: cfg: lib.nameValuePair "jsonPatch-${name}" (mkJsonPatch name cfg)
       ) config.local.jsonPatches;
 

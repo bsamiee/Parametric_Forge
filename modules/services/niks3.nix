@@ -1,4 +1,9 @@
-{ inputs, siteOptions, ... }:
+{
+  aspects,
+  inputs,
+  siteOptions,
+  ...
+}:
 {
   flake.modules.nixos.niks3 =
     {
@@ -10,20 +15,55 @@
     let
       inherit (config.local) user;
       inherit (config.local.site) network;
-      inherit (config.services.onepassword-secrets) secretPaths;
+      inherit (config.local.machineSecrets) secrets;
 
       # --- [ENDPOINT] -------------------------------------------------------------------
 
       name = "nix-cache";
       endpoint = network.services.${name};
+      private = network.caches.private;
+      readHost = private.effectiveHost;
 
       # --- [OIDC] -----------------------------------------------------------------------
 
-      # The flake repository's CI fills the cache, and pull requests only read it
-      repositories = [ "${network.github.owner}/${user.flakeRepository}" ];
+      cacheRepos = lib.filterAttrs (_: repo: repo.ciCache.enable) user.repositories;
+      readProxyOn = config.services.niks3.readProxy.enable;
+      writeScopes = lib.optional readProxyOn "read" ++ [ "write" ];
+      pinRules = lib.mapAttrsToList (repoName: repo: {
+        boundClaims = {
+          repository = [ "${network.github.owner}/${repoName}" ];
+          ref = repo.ciCache.pinRefs;
+        };
+        scopes = writeScopes;
+        pins = [ "${repoName}-*" ] ++ repo.ciCache.extraPins;
+      }) cacheRepos;
+      branchWriteRules =
+        cacheRepos
+        |> lib.mapAttrsToList (
+          repoName: repo:
+          let
+            refs = lib.subtractLists repo.ciCache.pinRefs repo.ciCache.writeRefs;
+          in
+          lib.optional (refs != [ ]) {
+            boundClaims = {
+              repository = [ "${network.github.owner}/${repoName}" ];
+              ref = refs;
+            };
+            scopes = writeScopes;
+          }
+        )
+        |> lib.concatLists;
+      # Omit event_name so workflow_dispatch on non-main branches gets read access too
+      prReadRules = lib.optional readProxyOn {
+        boundClaims = {
+          repository = lib.mapAttrsToList (repoName: _: "${network.github.owner}/${repoName}") cacheRepos;
+        };
+        scopes = [ "read" ];
+      };
     in
     {
       imports = [
+        aspects.nixos.systemd-hardening
         inputs.niks3.nixosModules.niks3
         siteOptions
       ];
@@ -39,24 +79,23 @@
         allowlist = network.tailnet.cidrs;
       };
 
-      # --- [OPNIX] ----------------------------------------------------------------------
+      # --- [SECRETS] --------------------------------------------------------------------
 
-      services.onepassword-secrets.secrets =
+      local.machineSecrets.secrets =
         lib.mapAttrs
-          (_: item: {
-            reference = user.onePassword.ref item;
+          (_: ref: {
+            inherit ref;
             owner = config.services.niks3.user;
-            mode = "0400";
             services = [
               "niks3"
               "niks3-gc"
             ];
           })
           {
-            nixCacheApiToken = "NIX_CACHE_API_TOKEN/token";
-            nixCacheSigningKey = "NIX_CACHE_SIGNING_KEY/token";
-            nixCacheR2AccessKey = "NIX_CACHE_R2_ACCESS_KEY/credential";
-            nixCacheR2SecretKey = "NIX_CACHE_R2_SECRET_KEY/credential";
+            nix-cache-api-token = lib.mkDefault (user.onePassword.ref "NIX_CACHE_API_TOKEN/token");
+            niks3-signing-key = user.onePassword.ref "NIX_CACHE_SIGNING_KEY/token";
+            niks3-r2-access-key = user.onePassword.ref "NIX_CACHE_R2_ACCESS_KEY/credential";
+            niks3-r2-secret-key = user.onePassword.ref "NIX_CACHE_R2_SECRET_KEY/credential";
           };
 
       # --- [NIKS3] ----------------------------------------------------------------------
@@ -66,72 +105,47 @@
         package = pkgs.niks3;
         serverPackage = pkgs.niks3;
         httpAddr = "127.0.0.1:${toString config.local.routes.${name}.port}";
-        # Peer authentication over the local socket, so the database holds no password
-        database.connectionString = "postgres:///niks3?user=niks3&pool_max_conns=20&pool_min_conns=2&pool_max_conn_idle_time=5m";
+        # Peer authentication over Unix socket with pool sized for parallel CI upload bursts
+        database.connectionString = "postgres:///niks3?user=niks3&host=/run/postgresql&pool_max_conns=32&pool_min_conns=2&pool_max_conn_idle_time=5m";
         s3 = {
           endpoint = network.cloudflare.r2Endpoint;
           bucket = name;
           region = "auto";
-          accessKeyFile = secretPaths.nixCacheR2AccessKey;
-          secretKeyFile = secretPaths.nixCacheR2SecretKey;
+          accessKeyFile = secrets.niks3-r2-access-key.path;
+          secretKeyFile = secrets.niks3-r2-secret-key.path;
         };
-        apiTokenFile = secretPaths.nixCacheApiToken;
-        signKeyFiles = [ secretPaths.nixCacheSigningKey ];
-        cacheUrl = endpoint.url;
-        inherit (network.caches.private) priority;
+        apiTokenFile = secrets.nix-cache-api-token.path;
+        signKeyFiles = [ secrets.niks3-signing-key.path ];
+        cacheUrl = "https://${readHost}";
+        serverUrl = lib.mkIf (!private.authRead) endpoint.url;
+        inherit (private) priority;
         readProxy = {
-          enable = true;
-          redirectTTL = "15m";
+          enable = private.authRead;
+          redirectTTL = lib.mkIf private.authRead "15m";
         };
         # The R2 bucket's own lifecycle rule aborts stale multipart uploads
         abortIncompleteUploadsDays = 0;
         oidc.providers.github = {
           issuer = "https://token.actions.githubusercontent.com";
           audience = endpoint.url;
-          rules = [
-            {
-              boundClaims = {
-                repository = repositories;
-                ref = [
-                  "refs/heads/main"
-                  "refs/heads/update/*"
-                ];
-              };
-              scopes = [
-                "read"
-                "write"
-              ];
-            }
-            {
-              boundClaims = {
-                repository = repositories;
-                event_name = [ "pull_request" ];
-              };
-              scopes = [ "read" ];
-            }
-          ];
+          rules = pinRules ++ branchWriteRules ++ prReadRules;
         };
-        gc.olderThan = "720h";
+        gc.olderThan = "336h";
       };
 
-      # --- [POSTGRESQL] -----------------------------------------------------------------
-
-      services.postgresql = {
-        # The major version the replaced container's data directory holds, so its dump restores as is
-        package = pkgs.postgresql_19;
-        settings = {
-          shared_buffers = "256MB";
-          work_mem = "16MB";
-          maintenance_work_mem = "128MB";
-          wal_buffers = "16MB";
-          wal_compression = "on";
-          random_page_cost = 1.1;
-          effective_io_concurrency = 200;
-          io_max_workers = 4;
-          autovacuum_vacuum_scale_factor = 5.0e-2;
-          autovacuum_analyze_scale_factor = 2.0e-2;
-          shared_preload_libraries = [ "pg_stat_statements" ];
-          log_min_duration_statement = 500;
+      systemd.services = {
+        niks3 = {
+          serviceConfig.WatchdogSec = lib.mkForce "120s";
+          hardening = {
+            profile = "network";
+            memoryDenyWriteExecute = true;
+            maxExposure = 20;
+          };
+        };
+        niks3-gc.hardening = {
+          profile = "oneshot";
+          memoryDenyWriteExecute = true;
+          maxExposure = 20;
         };
       };
     };

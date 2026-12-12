@@ -2,6 +2,7 @@
 
   # --- [DERBY] --------------------------------------------------------------------------
 
+  # Hostinger VPS 2138272
   local.hosts.derby = {
     class = "nixos";
     system = "x86_64-linux";
@@ -18,7 +19,6 @@
     ];
     user = "bardiasamiee";
     stateVersion = "27.05";
-    rcloneSftp = true;
     uplink = {
       mac = "68:e8:d4:c5:b0:a0";
       addresses = [
@@ -38,19 +38,14 @@
     os = [
       {
         nix.settings.cores = 4;
-        # CI's Rust build cache, which the ci account reaches through the S3 API
-        local.storage = {
-          buckets.cargo = {
-            expireDays = 14;
-            abortDays = 1;
-          };
-          accounts.ci = {
-            buckets = [ "cargo" ];
-            accessKey = "RUSTFS_CI_ACCESS_KEY/credential";
-            secretKey = "RUSTFS_CI_SECRET_KEY/credential";
+        local.runners.unreal = {
+          repository = "Rasm";
+          uid = 1000;
+          prePull = {
+            registry = "ghcr.io";
+            tokenRef = "EPIC_GHCR_TOKEN/token";
           };
         };
-        local.runner.repository = "Rasm";
       }
     ];
   };

@@ -5,11 +5,11 @@
       lib,
       pkgs,
       zshInit,
-      zshOrder,
       ...
     }:
     let
-      inherit (config.local.theme) roles;
+      inherit (config.local) theme;
+      inherit (theme) roles;
 
       # --- [ENVIRONMENT] ----------------------------------------------------------------
 
@@ -79,7 +79,7 @@
       config.xdg.configFile = {
         "carapace/styles.json".source = (pkgs.formats.json { }).generate "carapace-styles.json" {
           carapace =
-            lib.mapAttrs (_: c: c.hex) {
+            theme.hexOf {
               Value = roles.text.primary;
               Description = roles.text.muted;
               Usage = roles.text.subtle;
@@ -133,9 +133,9 @@
         }
       ) config.local.carapace.specs;
 
-      # --- [ZSH_INIT] -------------------------------------------------------------------
+      # --- [DEFERRED_INIT] --------------------------------------------------------------
 
-      config.programs.zsh.initContent = lib.mkOrder zshOrder.carapace ''
+      config.local.zsh.deferred.carapace = lib.hm.dag.entryAfter [ "compinit" ] ''
         source ${carapaceInit}/init.zsh
       '';
     };

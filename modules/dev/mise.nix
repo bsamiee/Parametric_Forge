@@ -7,7 +7,6 @@
       {
         config,
         lib,
-        osConfig,
         pkgs,
         zshCompiled,
         zshOrder,
@@ -18,6 +17,9 @@
         # --- [PATHS]
 
         miseBin = lib.getExe config.programs.mise.package;
+        leadPattern = lib.concatStringsSep "|" (
+          lib.unique config.local.shell.prependPath ++ [ "/nix/store/*/(bin|sbin)" ]
+        );
 
         # --- [ZSH_GUARD]
 
@@ -29,7 +31,7 @@
               zmodload -F zsh/stat b:zstat
               _mise_hook() {
                 setopt local_options extended_glob
-                local -a lead=(''${path[1,''${path[(i)^(${osConfig.local.env.buildbrokerBin}|/nix/store/*/(bin|sbin))]}-1]})
+                local -a lead=(''${path[1,''${path[(i)^(${leadPattern})]}-1]})
                 local _mise_env
                 if _mise_env=$(${miseBin} hook-env --shell-pid $$ -s zsh "$@"); then
                   eval "$_mise_env" || print -u2 "mise: hook-env eval failed ($?)"
@@ -90,9 +92,10 @@
 
         # --- [DEFINITIONS]
 
-        config.local.maintenance.tasks.mise = ''
-          ${miseBin} cache clear || status=$?
-        '';
+        config.local.redeploy.cleaners.mise = {
+          tier = "deep";
+          command = "${miseBin} cache clear";
+        };
 
         # --- [MISE]
 
@@ -159,6 +162,9 @@
 
     dev =
       { config, lib, ... }:
+      let
+        prependPath = lib.unique config.local.shell.prependPath;
+      in
       {
 
         # --- [DEFINITIONS]
@@ -181,6 +187,18 @@
             eval "$(${lib.getExe config.programs.mise.package} hook-env -s bash)"
           fi
           unset -f __mise_project
+          ${lib.optionalString (prependPath != [ ]) ''
+            _pp_new=${lib.escapeShellArg (lib.concatStringsSep ":" prependPath)}
+            IFS=: read -ra _pp_parts <<<"$PATH"
+            for _pp_entry in "''${_pp_parts[@]}"; do
+              case $_pp_entry in
+                "" | ${lib.concatMapStringsSep " | " lib.escapeShellArg prependPath}) ;;
+                *) _pp_new+=":$_pp_entry" ;;
+              esac
+            done
+            PATH=$_pp_new
+            unset _pp_new _pp_parts _pp_entry
+          ''}
         '';
       };
   };

@@ -159,8 +159,8 @@ in
             reg
             // lib.optionalAttrs (host.flakeRoot != null && (user.flakeAlias or null) != null) {
               ${user.flakeAlias}.to = {
-                type = "path";
-                path = host.flakeRoot;
+                type = "git";
+                url = "file://${host.flakeRoot}";
               };
             }
           );
@@ -290,8 +290,7 @@ in
         enable = true;
         flake = lib.mkIf host.homeManager host.flakeRoot;
       };
-      # Wave A keeps local.env.systemEnv so sharedEnv and environment.variables stay intact; Wave B migrates to environment.variables
-      config.local.env.systemEnv = {
+      config.environment.variables = {
         NH_NO_CHECKS = "1";
       }
       // lib.optionalAttrs host.homeManager { NH_ELEVATION_STRATEGY = "passwordless"; };
@@ -303,41 +302,8 @@ in
     {
       config,
       lib,
-      pkgs,
       ...
     }:
-    let
-
-      # --- [PATHS]
-
-      mountBin = "/usr/local/libexec/nix-store-mount";
-
-      # --- [NIX_STORE_MOUNT]
-
-      inherit (config.local.nix) storeUuid;
-      hasNixStore = storeUuid != null;
-      nixStoreMount = pkgs.writeText "nix-store-mount" ''
-        #!/bin/sh
-        set -eu
-        [ ! -d /nix/store ] || exit 0
-        uuid=${lib.escapeShellArg storeUuid}
-        if [ ! -d /nix ]; then
-          /usr/bin/grep -qE '^nix([[:space:]]|$)' /etc/synthetic.conf 2>/dev/null || printf 'nix\n' >>/etc/synthetic.conf
-          /System/Library/Filesystems/apfs.fs/Contents/Resources/apfs.util -t || true
-        fi
-        if /sbin/mount | /usr/bin/grep -qF ' on /Volumes/Nix Store '; then
-          /usr/sbin/diskutil unmount force '/Volumes/Nix Store'
-        fi
-        if /usr/sbin/diskutil info "$uuid" | /usr/bin/grep -q 'Locked:.*Yes'; then
-          /usr/bin/security find-generic-password -s 'Nix Store' -a 'Nix Store' -w /Library/Keychains/System.keychain \
-            | /usr/sbin/diskutil apfs unlockVolume "$uuid" -nomount -stdinpassphrase
-        fi
-        /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,nodev,owners -mountPoint /nix "$uuid"
-        # nobrowse drops the volume from the sidebar alone, and Finder still lists /nix at the disk root
-        /usr/bin/chflags hidden /nix
-        [ -d /nix/store ]
-      '';
-    in
     {
 
       # --- [OPTIONS]
@@ -362,25 +328,19 @@ in
 
       # --- [STORE_VOLUME]
 
-      # Wave A retains nixStoreMount + launchd.daemons.darwin-store; Wave B replaces atomically with local.darwin.volumes.nix-store
-      config.system = lib.mkIf hasNixStore {
-        build = { inherit nixStoreMount; };
-        activationScripts.preActivation.text = ''
-          /usr/bin/cmp -s ${nixStoreMount} ${mountBin} 2>/dev/null \
-            || { /usr/bin/install -d -m 0755 -o root -g wheel ${dirOf mountBin} && /usr/bin/install -m 0755 -o root -g wheel ${nixStoreMount} ${mountBin}; }
-        '';
-      };
-      config.launchd.daemons.darwin-store = lib.mkIf hasNixStore {
-        serviceConfig =
-          let
-            log = "/var/log/nix-store-mount.log";
-          in
-          {
-            KeepAlive.SuccessfulExit = false;
-            ProgramArguments = [ mountBin ];
-            StandardOutPath = log;
-            StandardErrorPath = log;
-          };
+      config.local.darwin.volumes.nix-store = lib.mkIf (config.local.nix.storeUuid != null) {
+        uuid = config.local.nix.storeUuid;
+        mountPoint = "/nix";
+        synthetic = "nix";
+        nobrowse = true;
+        hide = true;
+        encrypted = {
+          service = "Nix Store";
+          account = "Nix Store";
+        };
+        sentinel = "/nix/store";
+        fseventsNoLog = false;
+        metadataNeverIndex = false;
       };
     };
 
@@ -517,7 +477,6 @@ in
         lib,
         pkgs,
         zshInit,
-        zshOrder,
         ...
       }:
       let
@@ -551,47 +510,49 @@ in
             symlinkToCacheHome = false;
           };
           nix-your-shell.enable = true;
-          # Wave B (Phase 04) moves this fragment to local.zsh.deferred.nix-your-shell
-          zsh.initContent = lib.mkOrder zshOrder.nixYourShell ''
-            source ${nixYourShellInit}/init.zsh
+        };
+        local.zsh.deferred.nix-your-shell = lib.hm.dag.entryAnywhere "source ${nixYourShellInit}/init.zsh";
+        local.redeploy.cleaners.nix-caches = {
+          tier = "deep";
+          # Subshell isolates nullglob, loadables, and locals when spliced inline by redeploy
+          command = ''
+            (
+              shopt -s nullglob
+              nix_cache=${lib.escapeShellArg "${config.xdg.cacheHome}/nix"}
+              [[ -d $nix_cache ]] || exit 0
+              enable -f stat stat 2>/dev/null || :
+              enable -f rm rm 2>/dev/null || :
+              cutoff=$(( EPOCHSECONDS - 14 * 86400 ))
+              declare -A st=()
+              stale=()
+              rc=0
+              for db in "$nix_cache"/eval-cache-v*/*.sqlite; do
+                newest=0
+                for f in "$db" "$db-wal" "$db-shm"; do
+                  [[ -f $f ]] || continue
+                  if stat -A st -- "$f" 2>/dev/null && (( st[mtime] > newest )); then
+                    newest=''${st[mtime]}
+                  fi
+                done
+                (( newest >= cutoff )) || stale+=("$db" "$db-wal" "$db-shm")
+              done
+              (( ''${#stale[@]} == 0 )) || rm -f -- "''${stale[@]}" || rc=$?
+              # tarball-cache-v2 holds zero refs (never run git gc); compact via multi-pack-index only when >1 pack exists
+              for dir in "$nix_cache"/tarball-cache-v*; do
+                [[ -d $dir/objects ]] || continue
+                packs=("$dir"/objects/pack/*.pack)
+                (( ''${#packs[@]} > 1 )) || continue
+                {
+                  ${lib.getExe pkgs.gitMinimal} -C "$dir" multi-pack-index write \
+                    && ${lib.getExe pkgs.gitMinimal} -C "$dir" multi-pack-index repack \
+                    && ${lib.getExe pkgs.gitMinimal} -C "$dir" multi-pack-index expire
+                } || rc=$?
+              done
+              rm -rf -- "$nix_cache/tarball-cache" || rc=$?
+              exit "$rc"
+            )
           '';
         };
-        # Wave B (Phase 04) migrates this task to local.redeploy.cleaners.nix-caches (tier = "deep")
-        local.maintenance.tasks.nix-caches = ''
-          (
-            shopt -s nullglob
-            nix_cache=${lib.escapeShellArg "${config.xdg.cacheHome}/nix"}
-            [[ -d $nix_cache ]] || exit 0
-            enable -f stat stat
-            enable -f rm rm
-            cutoff=$(( EPOCHSECONDS - 14 * 86400 ))
-            declare -A st=()
-            stale=()
-            rc=0
-            for db in "$nix_cache"/eval-cache-v*/*.sqlite; do
-              newest=0
-              for f in "$db" "$db-wal" "$db-shm"; do
-                [[ -f $f ]] || continue
-                if stat -A st -- "$f" 2>/dev/null && (( st[mtime] > newest )); then
-                  newest=''${st[mtime]}
-                fi
-              done
-              (( newest >= cutoff )) || stale+=("$db" "$db-wal" "$db-shm")
-            done
-            (( ''${#stale[@]} == 0 )) || rm -f -- "''${stale[@]}" || rc=$?
-            # tarball-cache-v2 holds zero refs/commits (never run git gc or --bitmap); compact via multi-pack-index
-            for dir in "$nix_cache"/tarball-cache-v*; do
-              packs=("$dir"/objects/pack/*.pack)
-              (( ''${#packs[@]} > 1 )) || continue
-              ${lib.getExe pkgs.gitMinimal} -C "$dir" multi-pack-index write \
-                && ${lib.getExe pkgs.gitMinimal} -C "$dir" multi-pack-index repack \
-                && ${lib.getExe pkgs.gitMinimal} -C "$dir" multi-pack-index expire \
-                || rc=$?
-            done
-            rm -rf -- "$nix_cache/tarball-cache" || rc=$?
-            exit "$rc"
-          ) || status=$?
-        '';
       };
 
     # --- [DEV]

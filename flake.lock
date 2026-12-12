@@ -273,30 +273,6 @@
         "url": "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst"
       }
     },
-    "opnix": {
-      "inputs": {
-        "flake-utils": [
-          "deploy-rs",
-          "utils"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1795279275,
-        "narHash": "sha256-Mple3GOJKmxb1UbxmIp1kDYFeLGBoIO1ijhm/ovhh2k=",
-        "owner": "brizzbuzz",
-        "repo": "opnix",
-        "rev": "fd281a0731ff1bc97a1e6b3abf381509c9b2a4f0",
-        "type": "github"
-      },
-      "original": {
-        "owner": "brizzbuzz",
-        "repo": "opnix",
-        "type": "github"
-      }
-    },
     "pyproject-nix": {
       "inputs": {
         "nixpkgs": [
@@ -331,7 +307,6 @@
         "nix-index-database": "nix-index-database",
         "nix-wrapper-modules": "nix-wrapper-modules",
         "nixpkgs": "nixpkgs_2",
-        "opnix": "opnix",
         "pyproject-nix": "pyproject-nix",
         "rust-overlay": "rust-overlay",
         "uv2nix": "uv2nix"

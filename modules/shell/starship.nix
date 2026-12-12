@@ -131,7 +131,6 @@ let
 
       git_status = {
         ignore_submodules = true;
-        use_git_executable = true;
         format = "([\\[ ](muted)$all_status$ahead_behind[\\]](muted) )";
         conflicted = "[${marks.conflict}$count ](bold ${roles.git.conflict.color.hex})";
         diverged = "[${marks.ahead}$ahead_count ${marks.behind}$behind_count ](${roles.git.diverged.color.hex})";
@@ -158,6 +157,7 @@ let
         symbol = " ";
         style = "attention";
         format = "[$symbol]($style)[($version)](subtle) ";
+        detect_extensions = [ ];
         detect_files = [
           "Cargo.toml"
           "rust-toolchain"
@@ -170,12 +170,19 @@ let
         style = "attention";
         version_format = "v\${major}.\${minor}";
         format = "[$symbol]($style)[($version(-$name))](subtle) ";
+        detect_extensions = [ ];
+        detect_files = [
+          "CMakeLists.txt"
+          "CMakePresets.json"
+          "compile_commands.json"
+        ];
       };
 
       zig = {
         symbol = "Zig ";
         style = "syntax";
         format = "[$symbol]($style)[($version)](subtle) ";
+        detect_extensions = [ ];
         detect_files = [ "build.zig.zon" ];
       };
 
@@ -184,6 +191,7 @@ let
         style = "syntax";
         version_format = "v\${major}.\${minor}";
         format = "[$symbol]($style)[($version)](subtle)[( \\($virtualenv\\))](subtle) ";
+        detect_extensions = [ ];
         detect_folders = [
           "__pycache__"
           ".venv"
@@ -200,6 +208,7 @@ let
         style = "success";
         not_capable_style = "danger";
         format = "[$symbol]($style)[($version)](subtle)( [requires $engines_version](danger)) ";
+        detect_extensions = [ ];
       };
 
       dotnet = {
@@ -207,6 +216,7 @@ let
         style = "structural";
         version_format = "v\${major}";
         format = "[$symbol]($style)[($version)( $tfm)](subtle) ";
+        detect_extensions = [ ];
         detect_files = [
           "global.json"
           "project.json"
@@ -314,7 +324,48 @@ in
         (lib.mkOrder zshOrder.starship ''
           if ${zshTermGuard}; then
             source ${starshipInit}/init.zsh
+            PROMPT='${"$"}{_starship_prompt}'
             RPROMPT=
+            typeset -gi _starship_fd=0 _starship_in_line=0
+            typeset -g _starship_prompt=
+            _starship_async_cancel() {
+              _starship_in_line=0
+              if (( _starship_fd )); then
+                zle -F "$_starship_fd"
+                exec {_starship_fd}<&-
+                _starship_fd=0
+              fi
+            }
+            _starship_async_cb() {
+              local fd=$1 out=
+              zle -F "$fd"
+              IFS= read -r -d "" -u "$fd" out || :
+              exec {fd}<&-
+              (( _starship_fd == fd )) && _starship_fd=0
+              (( _starship_in_line )) && [[ -n $out ]] || return 0
+              _starship_prompt=$out
+              zle && zle .reset-prompt
+            }
+            _starship_async_render() {
+              _starship_async_cancel
+              _starship_in_line=1
+              local _c='${colors.success}' _p='${pointer.insert}'
+              if [[ ''${KEYMAP-} == vicmd ]]; then
+                _p='${pointer.normal}'
+              elif (( ''${STARSHIP_CMD_STATUS:-0} )); then
+                _c='${colors.danger}'
+              fi
+              _starship_prompt="%F{${colors.accent}}%~%f"$'\n'"%B%F{$_c}$_p%f%b "
+              exec {_starship_fd}< <(${starship} prompt --terminal-width="$COLUMNS" --keymap="''${KEYMAP:-}" --status="''${STARSHIP_CMD_STATUS:-}" --pipestatus="''${STARSHIP_PIPE_STATUS[*]:-}" --cmd-duration="''${STARSHIP_DURATION:-}" --jobs="$STARSHIP_JOBS_COUNT")
+              zle -F "$_starship_fd" _starship_async_cb
+            }
+            # Re-render async prompt on vi-keymap switch so cached _starship_prompt reflects vimcmd_symbol
+            starship_zle-keymap-select() {
+              _starship_async_render
+              zle && zle .reset-prompt
+            }
+            add-zsh-hook precmd _starship_async_render
+            add-zsh-hook preexec _starship_async_cancel
           fi
         '')
 
@@ -324,6 +375,7 @@ in
             TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }
             _transient-prompt-apply() {
               zle || return 0
+              _starship_async_cancel
               local pointer=${pointer.insert} color='${colors.success}'
               if [[ $KEYMAP == vicmd ]]; then
                 pointer=${pointer.normal}

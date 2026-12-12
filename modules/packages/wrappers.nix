@@ -8,7 +8,7 @@ let
   flakeCfg = config;
   wlib = inputs.nix-wrapper-modules.lib;
 
-  # --- [BASE_MODULE] --------------------------------------------------------------------
+  # --- [WRAPPER_BASE] -------------------------------------------------------------------
 
   binaryBase =
     { pkgs, lib, ... }:

@@ -24,9 +24,20 @@ in
 
       # --- [BENCH_HOST] -----------------------------------------------------------------
 
-      benchHost = lib.findFirst (
-        h: h.value.config.local.host.system == system && h.value.config.local.host.homeManager
-      ) null (lib.concatMap lib.attrsToList (lib.attrValues configurations));
+      benchHost =
+        lib.findFirst
+          (h: h.value.config.local.host.system == system && h.value.config.local.host.homeManager)
+          null
+          (
+            lib.concatLists (
+              lib.mapAttrsToList (
+                kind: cfgs:
+                lib.mapAttrsToList (name: value: {
+                  inherit kind name value;
+                }) cfgs
+              ) configurations
+            )
+          );
       hm = benchHost.value.config.home-manager.users.${benchHost.value.config.local.host.user};
 
       # --- [BENCH_SHELL_BUNDLE] ---------------------------------------------------------
@@ -88,6 +99,8 @@ in
               lib.optionals (benchHost != null) [
                 "--shell-bundle"
                 "${benchShellBundle}"
+                "--host-target"
+                ".#${benchHost.kind}Configurations.${benchHost.name}.config.system.build.toplevel"
               ]
             )
           } "$@"

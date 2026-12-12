@@ -493,9 +493,11 @@ in
           ((pythonFor pkgs).withPackages (ps: [ ps.kdl-py ]))
         ];
         text = ''
+          enable -f mktemp mktemp 2>/dev/null || :
+          enable -f rm rm 2>/dev/null || :
           file=${lib.escapeShellArg "${cacheDir}/permissions.kdl"}
-          mkdir -p "''${file%/*}"
-          tmp=$(mktemp "$file.XXXXXX")
+          [[ -d ''${file%/*} ]] || mkdir -p "''${file%/*}"
+          tmp=''${ mktemp "$file.XXXXXX"; }
           trap 'rm -f "$tmp"' EXIT
           python3 - "$file" ${lib.escapeShellArg legacyPluginPrefix} ${
             builtins.toJSON zellijPkg.pluginPermissions |> lib.escapeShellArg
@@ -561,20 +563,31 @@ in
           ;
         package = zellijPkg;
       };
+      config.local.activationStamps.zellijPluginGrants.paths = [
+        (lib.escapeShellArg "${cacheDir}/permissions.kdl")
+      ];
       # Each server names its session dir by a startup UUID and holds it open while it runs
-      config.local.maintenance.tasks.zellij-sessions = ''
-        zellij_cache=${lib.escapeShellArg cacheDir}
-        declare -A zellij_live=()
-        while IFS= read -r zellij_open; do
-          [[ $zellij_open == "n$zellij_cache/"* ]] || continue
-          zellij_open=''${zellij_open#"n$zellij_cache/"}
-          zellij_live[''${zellij_open%%/*}]=1
-        done < <(${lib.getExe pkgs.lsof} -w -Fn -c zellij)
-        for dir in "$zellij_cache"/*; do
-          [[ ''${dir##*/} =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ && ! -v zellij_live[''${dir##*/}] && -d $dir && ! -L $dir && -z ''${ find "$dir" -mtime -14 -print -quit; } ]] || continue
-          rm -rf -- "$dir" || status=$?
-        done
-      '';
+      config.local.redeploy.cleaners.zellij-sessions = {
+        tier = "deep";
+        command = ''
+          shopt -s nullglob
+          zellij_cache=${lib.escapeShellArg cacheDir}
+          [[ -d $zellij_cache ]] || exit 0
+          declare -A zellij_live=()
+          while IFS= read -r zellij_open; do
+            [[ $zellij_open == "n$zellij_cache/"* ]] || continue
+            zellij_open=''${zellij_open#"n$zellij_cache/"}
+            zellij_live[''${zellij_open%%/*}]=1
+          done < <(${lib.getExe pkgs.lsof} -w -Fn -c zellij 2>/dev/null || :)
+          rc=0
+          for dir in "$zellij_cache"/*; do
+            [[ ''${dir##*/} =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ && ! -v zellij_live[''${dir##*/}] && -d $dir && ! -L $dir ]] || continue
+            [[ -z ''${ fd --hidden --no-ignore --changed-within 14d --max-results 1 . "$dir"; } ]] || continue
+            rm -rf -- "$dir" || rc=$?
+          done
+          exit "$rc"
+        '';
+      };
 
       # --- [PACKAGES]
 

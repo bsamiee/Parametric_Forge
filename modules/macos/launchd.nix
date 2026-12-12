@@ -116,14 +116,33 @@ in
     # --- [HOME_MANAGER]
 
     homeManager.darwin =
-      { config, lib, ... }:
+      {
+        config,
+        lib,
+        osConfig,
+        ...
+      }:
+      let
+        inherit (config.local) host;
+        inherit (config.local.site) network;
+        cfg = config.local.mcpMuxer;
+        agentsDir = "${config.home.homeDirectory}/Library/LaunchAgents";
+        agentBaseEnv = {
+          PATH = osConfig.environment.systemPath;
+          NIX_PROFILES = config.local.shell.nixProfiles;
+          XDG_CONFIG_HOME = config.xdg.configHome;
+          XDG_CACHE_HOME = config.xdg.cacheHome;
+          XDG_DATA_HOME = config.xdg.dataHome;
+          XDG_STATE_HOME = config.xdg.stateHome;
+          XDG_BIN_HOME = config.xdg.binHome;
+        };
+      in
       {
         imports = [ siteOptions ];
 
         # --- [OPTIONS]
 
-        # Every agent, Home Manager's own included, runs through a launcher named for it under the fleet's
-        # label prefix, so Login Items lists each by name in place of sh
+        # Every agent runs under the fleet's label prefix with static hash-free base env vars
         options.launchd.agents = lib.mkOption {
           type = lib.types.attrsOf (
             lib.types.submodule (
@@ -131,12 +150,74 @@ in
               {
                 config = {
                   waitForNixStore = lib.mkDefault false;
-                  config.Label = lib.mkOverride 900 "${config.local.site.network.reverseDns}.${name}";
+                  config = {
+                    Label = lib.mkOverride 900 "${network.reverseDns}.${name}";
+                    EnvironmentVariables = lib.mkIf (name != "gui-env") (lib.mapAttrs (_: lib.mkDefault) agentBaseEnv);
+                  };
                 };
               }
             )
           );
         };
+        options.local.mcpMuxer = {
+          enable = lib.mkEnableOption "stdio-to-HTTP MCP server multiplexer LaunchAgent" // {
+            default = true;
+          };
+          bin = lib.mkOption {
+            type = lib.types.str;
+            default = "${config.xdg.binHome}/mcp-muxer";
+          };
+          # null preserves upstream adaptive 300x start-cost idle timer (1m..2h)
+          idle = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+          };
+          legacyLabels = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+          };
+        };
+
+        # --- [CONFIG]
+
+        config = lib.mkMerge [
+          {
+            local.directories."755" = [ "${host.logDir}/launchd" ];
+          }
+          (lib.mkIf cfg.enable {
+            launchd.agents.mcp-muxer = {
+              enable = true;
+              config = launchdJob {
+                name = "mcp-muxer";
+                argv = [
+                  cfg.bin
+                ]
+                ++ lib.optionals (cfg.idle != null) [
+                  "--idle"
+                  cfg.idle
+                ];
+                logDir = "${host.logDir}/launchd";
+                extra = {
+                  # PathState starts and maintains the agent solely when cfg.bin exists; omit speculative RunAtLoad
+                  ProcessType = "Adaptive";
+                  KeepAlive.PathState.${cfg.bin} = true;
+                };
+              };
+            };
+
+            home.activation.cleanupLegacyLaunchAgents = lib.mkIf (cfg.legacyLabels != [ ]) (
+              lib.hm.dag.entryBefore [ "setupLaunchAgents" ] (
+                lib.concatMapStringsSep "\n" (label: ''
+                  legacy=${lib.escapeShellArg "${agentsDir}/${label}.plist"}
+                  if [[ -f $legacy || -L $legacy ]]; then
+                    run /bin/launchctl bootout --wait "gui/$UID/"${lib.escapeShellArg label} 2>/dev/null || :
+                    run /bin/rm -f -- "$legacy"
+                  fi
+                '') cfg.legacyLabels
+              )
+            );
+          })
+        ];
       };
   };
 }

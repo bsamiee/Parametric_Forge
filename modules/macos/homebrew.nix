@@ -1,3 +1,4 @@
+{ siteOptions, ... }:
 {
   flake.modules.darwin.base =
     {
@@ -8,7 +9,8 @@
       ...
     }:
     let
-      inherit (config.local.env) xdg;
+      inherit (config.local.host) xdg;
+      siteApps = config.local.site.applications;
       cfg = config.homebrew;
       brew = config.local.homebrew;
 
@@ -18,20 +20,47 @@
       tapEtc = "homebrew/tap";
       tapDir = "${cfg.prefix}/Library/Taps/${builtins.replaceStrings [ "/" ] [ "/homebrew-" ] tap}";
       asUser = "/usr/bin/sudo -u ${lib.escapeShellArg cfg.user} -H";
-      localCasks =
-        builtins.readDir ./Casks |> lib.attrNames |> map (file: "${tap}/${lib.removeSuffix ".rb" file}");
 
-      # --- [GREEDY_CASKS] ---------------------------------------------------------------
+      # --- [CATALOG] --------------------------------------------------------------------
 
-      greedyCasks = [
-        "wezterm@nightly"
-        "blender@daily"
-        "orcaslicer@nightly"
-        "karabiner-elements@beta"
-        "sf-symbols@beta"
-      ];
+      caskApps = lib.filterAttrs (_: a: a.cask != null) siteApps;
+      caskToken = a: if lib.isString a.cask then a.cask else a.cask.name;
+      caskEntry =
+        a:
+        let
+          rawName = caskToken a;
+          name = if a.localCask then "${tap}/${rawName}" else rawName;
+        in
+        if lib.isAttrs a.cask then a.cask // { inherit name; } else name;
+      casks = lib.mapAttrsToList (_: caskEntry) caskApps;
+      greedyCasks =
+        caskApps |> lib.filterAttrs (_: a: a.greedy) |> lib.mapAttrsToList (_: a: baseNameOf (caskToken a));
+      masApps =
+        siteApps
+        |> lib.filterAttrs (_: a: a.mas != null)
+        |> lib.mapAttrs' (_: a: lib.nameValuePair a.mas.name a.mas.id);
+
+      # --- [XCODE_LATEST] ---------------------------------------------------------------
+
+      # xcodes --latest skips prereleases and --latest-prerelease skips releases, so Xcode Releases' own order picks the flag
+      xcodeLatest = pkgs.writeShellApplication {
+        name = "xcode-latest";
+        runtimeInputs = [
+          pkgs.jq
+          pkgs.aria2
+          pkgs.curl
+          pkgs.local.xcodes
+        ];
+        text = ''
+          flag=''${ curl -fsSL https://xcodereleases.com/data.json | jq -r 'max_by(._versionOrder).version.release | if has("release") then "--latest" else "--latest-prerelease" end'; }
+          xcodes install "$flag" --experimental-unxip --empty-trash --select
+          /usr/bin/xcodebuild -checkFirstLaunchStatus || sudo /usr/bin/xcodebuild -runFirstLaunch
+          /usr/bin/xcrun metal --version >/dev/null 2>&1 || /usr/bin/xcodebuild -downloadComponent MetalToolchain
+        '';
+      };
     in
     {
+      imports = [ siteOptions ];
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
@@ -46,12 +75,20 @@
           readOnly = true;
           default = 7;
         };
+        xcodeLatest = lib.mkOption {
+          type = lib.types.package;
+          readOnly = true;
+          default = xcodeLatest;
+        };
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
       # Homebrew Bundle installs its own mas when none is on PATH
-      config.environment.systemPackages = [ pkgs.mas ];
+      config.environment.systemPackages = [
+        pkgs.mas
+        xcodeLatest
+      ];
 
       # --- [HOMEBREW] -------------------------------------------------------------------
 
@@ -65,116 +102,7 @@
           }
         ];
 
-        casks =
-          [
-
-            # --- [CORE_APPS]
-
-            "1password@nightly"
-            "cleanshot"
-            "wezterm@nightly"
-
-            # --- [UTILITIES]
-
-            "airbuddy"
-            "aldente"
-            "raycast"
-
-            # --- [BROWSERS]
-
-            "google-chrome"
-            "tor-browser@alpha"
-
-            # --- [NETWORK]
-
-            "tailscale-app"
-
-            # --- [COMMUNICATION]
-
-            "discord"
-            "microsoft-auto-update"
-            "microsoft-teams"
-            "superhuman"
-            "whatsapp"
-
-            # --- [CLOUD_STORAGE]
-
-            "google-drive"
-            "megasync"
-            "megacmd-app"
-            "onedrive"
-
-            # --- [DEVELOPMENT]
-
-            "antigravity"
-            "chatgpt"
-            "claude"
-            # The application catalog puts the bundle's own code-insiders on PATH
-            {
-              name = "visual-studio-code@insiders";
-              args.no_binaries = true;
-            }
-
-            # --- [MEDIA]
-
-            "spotify"
-
-            # --- [DOCUMENTS]
-
-            "calibre"
-            "libreoffice"
-            "microsoft-excel"
-            "microsoft-word"
-
-            # --- [QUICKLOOK_PLUGINS]
-
-            "syntax-highlight"
-            "qlmarkdown"
-            "betterzip"
-            "suspicious-package"
-
-            # --- [FONTS]
-
-            "font-new-york"
-            "font-sf-arabic"
-            "font-sf-compact"
-            "font-sf-mono"
-            "font-sf-pro"
-
-            # --- [GRAPHICS]
-
-            "epic-games"
-            "inkscape"
-
-            # --- [3D_PRINTING]
-
-            "bambu-studio@beta"
-            "orcaslicer@nightly"
-
-            # --- [VIRTUALIZATION]
-
-            "parallels"
-
-            # --- [INPUT_DEVICES]
-
-            "linearmouse@beta"
-          ]
-          ++ localCasks
-          |> map (
-            cask:
-            if lib.isString cask && lib.elem (baseNameOf cask) greedyCasks then
-              {
-                name = cask;
-                greedy = true;
-              }
-            else
-              cask
-          );
-
-        masApps = {
-          Developer = 640199958;
-          Drafts = 1435957248;
-        };
+        inherit casks masApps;
 
         onActivation = {
           cleanup = "uninstall";
@@ -203,6 +131,10 @@
             HOMEBREW_NO_UPDATE_REPORT_NEW = 1;
             HOMEBREW_NO_EMOJI = 1;
             HOMEBREW_NO_ASK = 1;
+            HOMEBREW_NO_INSTALL_CLEANUP = 1;
+            HOMEBREW_NO_UPGRADE_QUIT_CASKS = 1;
+            HOMEBREW_AUTO_UPDATE_QUIET = 1;
+            HOMEBREW_NO_PATH_SHADOW_CHECK = 1;
             HOMEBREW_CLEANUP_MAX_AGE_DAYS = brew.cleanupDays;
             HOMEBREW_UPGRADE_GREEDY_CASKS = lib.concatStringsSep " " greedyCasks;
           };
@@ -227,10 +159,11 @@
         (mkStampGate {
           name = "homebrew";
           key = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
-          bypass = ''! PATH="${cfg.prefix}/bin:${lib.makeBinPath [ pkgs.mas ]}:$PATH" ${asUser} --preserve-env=PATH ${lib.escapeShellArg brew.bin} bundle check --global --no-upgrade >/dev/null 2>&1'';
           paths =
             map lib.escapeShellArg [
               brew.bin
+              "/Applications"
+              "/Library/Receipts/InstallHistory.plist"
               "${cfg.prefix}/Caskroom"
               "${cfg.prefix}/Cellar"
               "${cfg.prefix}/Library/Taps"

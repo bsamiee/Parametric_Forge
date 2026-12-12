@@ -36,17 +36,17 @@
               "bar"
               "num-color"
             ];
-            color = {
-              green = roles.state.success.hex;
-              yellow = roles.state.warning.hex;
-              red = roles.state.danger.hex;
+            color = theme.hexOf {
+              green = roles.state.success;
+              yellow = roles.state.warning;
+              red = roles.state.danger;
             };
           };
-          color = {
-            keys = roles.accent.primary.hex;
-            title = roles.accent.tertiary.hex;
-            separator = roles.text.muted.hex;
-            output = roles.text.primary.hex;
+          color = theme.hexOf {
+            keys = roles.accent.primary;
+            title = roles.accent.tertiary;
+            separator = roles.text.muted;
+            output = roles.text.primary;
           };
         };
         logo = {

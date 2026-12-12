@@ -196,12 +196,12 @@ in
             description = user.fullName;
             shell = config.programs.zsh.package;
             extraGroups = [ "wheel" ];
-            linger = true;
+            linger = host.homeManager;
           };
           root = {
             openssh.authorizedKeys.keys = [ user.sshPublicKey ];
             # The provider console logs in with this install-placed hash when neither SSH path answers
-            hashedPasswordFile = lib.mkIf host.isVps config.local.env.machineSecrets.rootPassword;
+            hashedPasswordFile = lib.mkIf host.deploy config.local.machineSecrets.rootPassword;
           };
         };
       };

@@ -1,4 +1,19 @@
 {
+
+  # --- [CATALOG] ------------------------------------------------------------------------
+
+  local.applications.blender = {
+    id = "org.blenderfoundation.blender";
+    path = "/Applications/Blender.app";
+    cask = "blender@daily";
+    localCask = true;
+    greedy = true;
+    extensions = [ "blend" ];
+    spotlightExclude = [ "Library/Application Support/Blender" ];
+  };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
   flake.modules.homeManager.darwin =
     {
       config,
@@ -17,20 +32,23 @@
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       # A Blender process that exits without cleanup leaves its debug_endpoint.py records behind
-      local.maintenance.tasks = {
-        blender-debug = ''
-          if tmp=''${TMPDIR:-''${ /usr/bin/getconf DARWIN_USER_TEMP_DIR; }} && [[ -n $tmp ]]; then
+      local.redeploy.cleaners = {
+        blender-debug = {
+          tier = "fast";
+          command = ''
+            tmp=''${TMPDIR:-''${ /usr/bin/getconf DARWIN_USER_TEMP_DIR; }}
+            [[ -n $tmp && -d ''${tmp%/}/blender-debug ]] || exit 0
             while IFS= read -r file; do
               pid=''${file##*/}
-              kill -0 "''${pid%.*}" 2>/dev/null || rm -f -- "$file" || status=$?
-            done < <(find "''${tmp%/}/blender-debug" -maxdepth 1 -type f -mtime +1 -regex '.*/[0-9]+\.[a-z]+' 2>/dev/null)
-          else
-            status=$?
-          fi
-        '';
-        cycles = ''
-          /usr/bin/pgrep -qx Blender || prune 60 ${lib.escapeShellArg "${config.xdg.cacheHome}/cycles"}
-        '';
+              kill -0 "''${pid%.*}" 2>/dev/null || rm -f -- "$file"
+            done < <(fd --hidden --no-ignore --max-depth 1 --type f --changed-before 1d '^[0-9]+\.[a-z]+$' "''${tmp%/}/blender-debug")
+          '';
+        };
+        cycles = {
+          tier = "deep";
+          unlessRunning = "Blender";
+          prune.${"${config.xdg.cacheHome}/cycles"} = 60;
+        };
       };
 
       # --- [BLENDER] --------------------------------------------------------------------

@@ -1,3 +1,4 @@
+{ aspects, siteOptions, ... }:
 {
   flake.modules.nixos.rustfs =
     {
@@ -9,7 +10,9 @@
     let
       inherit (lib) mkOption types;
       inherit (config.local) user storage;
-      opnix = config.services.onepassword-secrets;
+      inherit (config.local.site) network;
+      inherit (config.local.machineSecrets) secrets templates;
+      placeholders = config.local.machineSecrets.placeholder;
 
       # --- [ENDPOINT] -------------------------------------------------------------------
 
@@ -24,8 +27,7 @@
           inherit type default;
           readOnly = true;
         };
-      # opnix names secrets in camel case alone
-      secretOf = account: key: lib.toCamelCase "storage-${account}-${key}";
+      secretOf = account: key: "storage-${account}-${key}";
       bucketType = types.submodule {
         options = {
           # Objects expire this many days after their upload
@@ -47,8 +49,8 @@
               type = types.listOf types.str;
               default = [ ];
             };
-            accessKeyFile = derived types.str opnix.secretPaths.${secretOf name "access-key"};
-            secretKeyFile = derived types.str opnix.secretPaths.${secretOf name "secret-key"};
+            accessKeyFile = derived types.str secrets.${secretOf name "access-key"}.path;
+            secretKeyFile = derived types.str secrets.${secretOf name "secret-key"}.path;
           };
         }
       );
@@ -99,7 +101,7 @@
         ];
         text = ''
           credential() { jq -Rrj '@uri' <"$CREDENTIALS_DIRECTORY/$1"; }
-          RC_HOST_root="http://$(credential access-key):$(credential secret-key)@${address}"
+          RC_HOST_root="http://''${ credential access-key; }:''${ credential secret-key; }@${address}"
           export RC_HOST_root RC_CONFIG_DIR="$RUNTIME_DIRECTORY"
           ${lib.concatMapAttrsStringSep "\n" (bucket: rules: ''
             rc --quiet bucket create --ignore-existing root/${bucket}
@@ -120,6 +122,10 @@
       };
     in
     {
+      imports = [
+        aspects.nixos.systemd-hardening
+        siteOptions
+      ];
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
@@ -139,27 +145,32 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      # The tailnet reaches the same port directly, since tailscale0 is a trusted firewall interface
-      config.local.routes.${name}.port = 7412;
+      config.local.routes.${name} = {
+        port = 7412;
+        allowlist = network.tailnet.cidrs;
+      };
+      config.networking.firewall.interfaces.${config.services.tailscale.interfaceName}.allowedTCPPorts =
+        lib.mkIf config.services.tailscale.enable
+          [ config.local.routes.${name}.port ];
 
-      # --- [OPNIX] ----------------------------------------------------------------------
+      # --- [SECRETS] --------------------------------------------------------------------
 
-      config.services.onepassword-secrets = {
+      config.local.machineSecrets = {
         secrets =
           lib.mapAttrs
             (_: item: {
-              reference = user.onePassword.ref item;
+              ref = user.onePassword.ref item;
               services = [ "rustfs-provision" ];
             })
             {
-              rustfsAccessKey = "RUSTFS_ACCESS_KEY/token";
-              rustfsSecretKey = "RUSTFS_SECRET_KEY/token";
+              rustfs-access-key = "RUSTFS_ACCESS_KEY/token";
+              rustfs-secret-key = "RUSTFS_SECRET_KEY/token";
             }
           // lib.concatMapAttrs (
             account: row:
             let
               secret = item: {
-                reference = user.onePassword.ref item;
+                ref = user.onePassword.ref item;
                 services = [ "rustfs-provision" ] ++ row.units;
               };
             in
@@ -168,11 +179,10 @@
               ${secretOf account "secret-key"} = secret row.secretKey;
             }
           ) storage.accounts;
-        templates.rustfsEnvironment = {
-          path = "rustfs.env";
+        templates."rustfs.env" = {
           content = ''
-            RUSTFS_ACCESS_KEY=${opnix.placeholder.rustfsAccessKey}
-            RUSTFS_SECRET_KEY=${opnix.placeholder.rustfsSecretKey}
+            RUSTFS_ACCESS_KEY=${placeholders.rustfs-access-key}
+            RUSTFS_SECRET_KEY=${placeholders.rustfs-secret-key}
           '';
           services = [ "rustfs" ];
         };
@@ -182,7 +192,7 @@
 
       config.services.rustfs = {
         enable = true;
-        environmentFile = opnix.templatePaths.rustfsEnvironment;
+        environmentFile = templates."rustfs.env".path;
         settings = {
           RUSTFS_ADDRESS = ":${toString config.local.routes.${name}.port}";
           RUSTFS_CONSOLE_ENABLE = "false";
@@ -190,44 +200,45 @@
           RUSTFS_OBS_LOG_DIRECTORY = "";
         };
       };
-      config.systemd.services.rustfs-provision = {
-        description = "RustFS buckets, lifecycle rules, and service accounts";
-        wantedBy = [ "multi-user.target" ];
-        after = [ "rustfs.service" ];
-        requires = [ "rustfs.service" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = lib.getExe provision;
-          Restart = "on-failure";
-          RestartSec = "30s";
-          DynamicUser = true;
-          RuntimeDirectory = "rustfs-provision";
-          LoadCredential = [
-            "access-key:${opnix.secretPaths.rustfsAccessKey}"
-            "secret-key:${opnix.secretPaths.rustfsSecretKey}"
-          ]
-          ++ lib.concatLists (
-            lib.mapAttrsToList (account: row: [
-              "${account}-access-key:${row.accessKeyFile}"
-              "${account}-secret-key:${row.secretKeyFile}"
-            ]) storage.accounts
-          );
-          CapabilityBoundingSet = "";
-          LockPersonality = true;
-          NoNewPrivileges = true;
-          PrivateDevices = true;
-          PrivateTmp = true;
-          PrivateUsers = true;
-          ProtectHome = true;
-          ProtectSystem = "strict";
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_UNIX"
-          ];
-          SystemCallArchitectures = "native";
-          SystemCallFilter = [ "@system-service" ];
+      config.systemd.services = {
+        rustfs = {
+          hardening = {
+            profile = "network";
+            memoryDenyWriteExecute = true;
+            readWritePaths = [ (toString config.services.rustfs.settings.RUSTFS_VOLUMES) ];
+            maxExposure = 25;
+          };
+          serviceConfig.OOMScoreAdjust = lib.mkForce 0;
+        };
+        rustfs-provision = {
+          description = "RustFS buckets, lifecycle rules, and service accounts";
+          wantedBy = [ "multi-user.target" ];
+          after = [ "rustfs.service" ];
+          requires = [ "rustfs.service" ];
+          hardening = {
+            profile = "oneshot";
+            dynamicUser = true;
+            privateTmp = "disconnected";
+            maxExposure = 20;
+          };
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = lib.getExe provision;
+            Restart = "on-failure";
+            RestartSec = "30s";
+            RuntimeDirectory = "rustfs-provision";
+            LoadCredential = [
+              "access-key:${secrets.rustfs-access-key.path}"
+              "secret-key:${secrets.rustfs-secret-key.path}"
+            ]
+            ++ lib.concatLists (
+              lib.mapAttrsToList (account: row: [
+                "${account}-access-key:${row.accessKeyFile}"
+                "${account}-secret-key:${row.secretKeyFile}"
+              ]) storage.accounts
+            );
+          };
         };
       };
     };

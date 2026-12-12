@@ -11,7 +11,6 @@
       inputs.nix-index-database.follows = "";
       inputs.disko.follows = "";
       inputs.deploy-rs.follows = "";
-      inputs.opnix.follows = "";
       inputs.niks3.follows = "";
       inputs.llm-agents.follows = "";
     };

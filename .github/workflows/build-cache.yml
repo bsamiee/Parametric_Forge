@@ -211,11 +211,34 @@ jobs:
                   INSTALLABLES: ${{ toJSON(matrix.installables) }}
               run: jq -r '.[]' <<<"$INSTALLABLES" | nix build --stdin --keep-going --print-build-logs --no-link
 
+    # --- [VM_TESTS]
+
+    vm-tests:
+        name: Run KVM VM integration tests
+        if: *unscheduled
+        runs-on: ubuntu-26.04
+        timeout-minutes: 10
+        permissions:
+            contents: read
+            id-token: write # exchanges for the niks3 OIDC token
+        steps:
+            - *checkout
+            - name: Setup Nix and niks3
+              uses: $/.github/actions/setup-nix
+              timeout-minutes: *net
+              with:
+                  niks3-url: ${{ case(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository), 'auto', '') }}
+            - name: Run Tier-2 KVM VM tests
+              run: >-
+                  nix build --keep-going --print-build-logs --no-link
+                  .#checks.x86_64-linux.vm-test-service-stack
+                  .#checks.x86_64-linux.vm-test-deploy-rollback
+
     # --- [GATE]
 
     gate:
         name: CI
-        needs: [misses, flake-check, casks, build, hosts]
+        needs: [misses, flake-check, casks, build, hosts, vm-tests]
         if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 5

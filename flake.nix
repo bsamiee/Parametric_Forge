@@ -43,13 +43,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # Retained through Wave A/B; retired atomically in Phase 07 with /run/secrets tmpfs
-    opnix = {
-      url = "github:brizzbuzz/opnix";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.flake-utils.follows = "deploy-rs/utils";
-    };
-
     niks3 = {
       url = "github:Mic92/niks3";
       inputs.nixpkgs.follows = "nixpkgs";

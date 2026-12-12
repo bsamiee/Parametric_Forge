@@ -155,87 +155,106 @@
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
-  flake.modules.homeManager.media =
-    {
-      pkgFor,
-      pkgs,
-      ...
-    }:
-    {
+  flake.modules.homeManager = {
 
-      # --- [PACKAGES]
+    # --- [MEDIA]
 
-      home.packages = [
+    media =
+      {
+        lib,
+        pkgFor,
+        pkgs,
+        ...
+      }:
+      {
 
-        # --- [FONT_TOOLS]
+        # --- [PACKAGES]
 
-        pkgs.local.diffenator3
-        (pkgFor "fontc")
-        pkgs.fontconfig
-        (pkgFor "fontforge")
-        pkgs.local.fontheight-cli
-        (pkgFor "fonttools")
-        pkgs.fribidi
-        pkgs.gftools
-        (pkgFor "harfbuzz").dev
-        pkgs.opentype-sanitizer
-        pkgs.wrapped.pango-view
-        pkgs.shaperglot-cli
-        pkgs.ttfautohint
+        home.packages = [
 
-        # --- [IMAGE]
+          # --- [FONT_TOOLS]
 
-        pkgs.chafa
-        pkgs.czkawka
-        pkgs.wrapped.exiftool
-        pkgs.wrapped.gallery-dl
-        pkgs.gifski
-        pkgs.imagemagickBig
-        pkgs.jpegli
-        pkgs.libjpeg_turbo
-        pkgs.librsvg
-        (pkgFor "opencolorio")
-        pkgs.openexr
-        (pkgFor "openimageio")
-        pkgs.oxipng
-        pkgs.potrace
-        pkgs.resvg
-        pkgs.ssimulacra2
-        pkgs.vips
-        pkgs.local.vl-convert
-        (pkgFor "vtracer")
+          (pkgFor "fontc")
+          pkgs.fontconfig
+          (pkgFor "fontforge")
+          pkgs.local.fontheight-cli
+          (pkgFor "fonttools")
+          pkgs.fribidi
+          pkgs.gftools
+          (pkgFor "harfbuzz").dev
+          pkgs.opentype-sanitizer
+          pkgs.wrapped.pango-view
+          pkgs.shaperglot-cli
+          pkgs.ttfautohint
 
-        # --- [VIDEO]
+          # --- [IMAGE]
 
-        pkgs.ab-av1
-        pkgs.asciinema
-        pkgs.asciinema-agg
-        (pkgFor "auto-editor")
-        pkgs.charm-freeze
-        (pkgFor "ffmpeg-full")
-        pkgs.gifsicle
-        pkgs.local.higgsfield
-        (pkgFor "manim")
-        pkgs.wrapped.mpv
-        pkgs.local.rive-cli
-        pkgs.vhs
-        pkgs.wrapped.yt-dlp
+          pkgs.chafa
+          pkgs.czkawka
+          pkgs.wrapped.exiftool
+          pkgs.wrapped.gallery-dl
+          pkgs.gifski
+          pkgs.imagemagickBig
+          pkgs.jpegli
+          pkgs.libjpeg_turbo
+          pkgs.librsvg
+          (pkgFor "opencolorio")
+          pkgs.openexr
+          (pkgFor "openimageio")
+          pkgs.oxipng
+          pkgs.potrace
+          pkgs.resvg
+          pkgs.ssimulacra2
+          pkgs.vips
+          pkgs.local.vl-convert
+          (pkgFor "vtracer")
 
-        # --- [DOCUMENTS]
+          # --- [VIDEO]
 
-        pkgs.graphviz
-        (pkgFor "mupdf")
-        (pkgFor "ocrmypdf")
-        pkgs.wrapped.pandoc
-        pkgs.pdfcpu
-        pkgs.qpdf
-        (pkgFor "tesseract")
-        pkgs.typst
-        (pkgFor "verapdf")
+          pkgs.ab-av1
+          pkgs.asciinema
+          pkgs.asciinema-agg
+          (pkgFor "auto-editor")
+          pkgs.charm-freeze
+          (pkgFor "ffmpeg-full")
+          pkgs.gifsicle
+          pkgs.local.higgsfield
+          (pkgFor "manim")
+          pkgs.wrapped.mpv
+          pkgs.vhs
+          pkgs.wrapped.yt-dlp
 
-        # --- [3D_FILES]
+          # --- [DOCUMENTS]
 
-        pkgs.assimp
-      ];
-    };
+          pkgs.graphviz
+          (pkgFor "mupdf")
+          (pkgFor "ocrmypdf")
+          pkgs.wrapped.pandoc
+          pkgs.pdfcpu
+          pkgs.qpdf
+          (pkgFor "tesseract")
+          pkgs.typst
+          (pkgFor "verapdf")
+
+          # --- [3D_FILES]
+
+          pkgs.assimp
+        ]
+        ++ lib.filter (lib.meta.availableOn pkgs.stdenv.hostPlatform) [
+          pkgs.local.diffenator3
+          pkgs.local.rive-cli
+        ];
+      };
+
+    # --- [DARWIN]
+
+    darwin =
+      { pkgs, ... }:
+      {
+
+        # --- [DEFINITIONS]
+
+        local.copyAppPackages = [ pkgs.wrapped.mpv ];
+      };
+  };
 }

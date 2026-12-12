@@ -24,7 +24,7 @@ const setExclusion = (path, excluded) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function run([desiredFile, volume, stateFile, configurationPath]) {
+function run([staticFile, dynamicFile, volume, stateFile, configurationPath]) {
     const error = $();
     const readText = (file) => ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, error)) ?? raise(error);
     const writeState = (paths) =>
@@ -34,11 +34,17 @@ function run([desiredFile, volume, stateFile, configurationPath]) {
         return volumePathSize <= 0x400 && (volumePathSize & 0x80) === 0;
     };
     const canonicalPaths = (paths) => paths.filter((path) => path !== "").map((path) => [path.normalize(), path]);
-    const listed = new Map(canonicalPaths(readText(desiredFile).split("\0")));
+    const staticListed = new Map(canonicalPaths(readText(staticFile).split("\0")));
+    const dynamicListed = new Map(canonicalPaths(readText(dynamicFile).split("\0")));
+    const listed = new Map([...dynamicListed, ...staticListed]);
     const requested = new Map([...listed].filter(excludable));
     const covered = (key) => ancestors(key).some((ancestor) => requested.has(ancestor));
     const desired = new Map([...requested].filter(([key]) => !covered(key)));
-    const unsupported = [...listed].filter(([key]) => !requested.has(key) && !covered(key));
+    const unsupportedStatic = [...staticListed].filter(([key]) => !requested.has(key) && !covered(key));
+    const unsupportedDynamic = [...dynamicListed].filter(([key]) => !requested.has(key) && !covered(key) && !staticListed.has(key));
+    if (unsupportedDynamic.length > 0) {
+        console.log(`spotlight-exclusions: skipped ${unsupportedDynamic.length} dynamic path(s) hitting MIG length limit`);
+    }
     const recorded = new Map(
         canonicalPaths($.NSFileManager.defaultManager.fileExistsAtPath(stateFile) ? JSON.parse(readText(stateFile)) : []).filter(excludable),
     );
@@ -55,6 +61,6 @@ function run([desiredFile, volume, stateFile, configurationPath]) {
             .filter(([, status]) => status !== 0),
     );
     writeState([...managed].filter(([key]) => owned.has(key) !== failures.has(key)).map(([, path]) => path));
-    const errors = [...failures].map(([key, status]) => [managed.get(key), status]).concat(unsupported.map(([, path]) => [path, "length"]));
+    const errors = [...failures].map(([key, status]) => [managed.get(key), status]).concat(unsupportedStatic.map(([, path]) => [path, "length"]));
     if (errors.length > 0) throw new Error(errors.map(([path, status]) => `spotlight-exclusions failed: ${path} | ${status}`).join("\n"));
 }

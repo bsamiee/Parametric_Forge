@@ -9,6 +9,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,24 @@ METRICS = frozendict(
 )
 EVAL = ("nix", "eval", "--raw", "--no-eval-cache", "--no-allow-import-from-derivation")
 TIMING = re.compile(r"^ (\S+) +- +(<1|[\d.]+)ms", re.MULTILINE)
+STRIP_ENV = frozenset({
+    "SESSION_ENV_STAMP",
+    "SESSION_ENV_NAMES",
+    "SESSION_PATH_MANAGED",
+    "CLAUDECODE",
+    "CODEX_SANDBOX",
+    "ANTIGRAVITY_AGENT",
+    "ATUIN_PTY_PROXY_ACTIVE",
+    "ATUIN_PTY_PROXY_SOCKET",
+    "ATUIN_SESSION",
+    "ATUIN_SHLVL",
+    "ATUIN_HISTORY_ID",
+    "DIRENV_DIR",
+    "DIRENV_FILE",
+    "DIRENV_DIFF",
+    "DIRENV_WATCHES",
+    "MISE_SHELL",
+})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -38,7 +57,7 @@ def _pty(argv: Sequence[str], /) -> tuple[str, ...]:
 
 
 def _shell(bundle: Path | None, /, *, runs: int, warmup: int, scratch: Path) -> dict[str, object]:
-    env = {name: value for name, value in os.environ.items() if name not in {"SESSION_ENV_STAMP", "SESSION_ENV_NAMES", "SESSION_PATH_MANAGED"}} | {
+    env = {name: value for name, value in os.environ.items() if name not in STRIP_ENV} | {
         "TERM": "xterm-256color",
         "STARSHIP_SHELL": "zsh",
     }
@@ -132,6 +151,38 @@ def _repository(*, check: bool) -> dict[str, object]:
     return measured
 
 
+def _parse_dry_count(stderr: str, singular: str, plural: str, verb: str) -> int:
+    match = re.search(rf"these (\d+) {re.escape(plural)} {re.escape(verb)}", stderr)
+    if match is not None:
+        return int(match.group(1))
+    return 1 if f"this {singular} {verb}" in stderr else 0
+
+
+def _redeploy(host_target: str, /) -> frozendict[str, float | int]:
+    started = time.perf_counter()
+    _run(("nix", "eval", "--raw", f"{host_target}.drvPath"))
+    eval_ms = round((time.perf_counter() - started) * 1e3, 2)
+    dry = subprocess.run(
+        ("nix", "build", "--dry-run", "--no-link", host_target),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=300,
+    )
+    built = _parse_dry_count(dry.stderr, "derivation", "derivations", "will be built")
+    fetched = _parse_dry_count(dry.stderr, "path", "paths", "will be fetched")
+    caches = json.loads(_run(("redeploy", "stats", "--json")).stdout)["caches"]
+    hits = sum(int(row["hits"]) for row in caches)
+    total = sum(int(row["hits"]) + int(row["misses"]) for row in caches)
+    return frozendict(
+        eval_toplevel_ms=eval_ms,
+        dry_run_to_build=built,
+        dry_run_to_fetch=fetched,
+        cache_hit_pct=round(100.0 * hits / total, 2) if total else 0.0,
+    )
+
+
 def _nix_meta() -> dict[str, object]:
     raw = json.loads(_run(("nix", "version", "--json")).stdout)
     libraries = raw.get("libraries", {})
@@ -161,9 +212,10 @@ def _numbers(tree: Mapping[str, object], /) -> dict[tuple[str, ...], float]:
 def main() -> int:
     """Run the selected suites, then print, save, and compare their report."""
     parser = argparse.ArgumentParser(prog="bench", description=__doc__)
-    parser.add_argument("--suite", choices=("all", "shell", "eval", "repo"), default="all")
+    parser.add_argument("--suite", choices=("all", "shell", "eval", "repo", "redeploy"), default="all")
     parser.add_argument("--targets", type=lambda path: json.loads(Path(path).read_text(encoding="utf-8")), required=True)
     parser.add_argument("--shell-bundle", type=Path)
+    parser.add_argument("--host-target")
     parser.add_argument("--runs", type=int, default=15)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--live", action="store_true")
@@ -175,6 +227,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.eval_profile not in {None, *args.targets}:
         parser.error(f"--eval-profile accepts {', '.join(args.targets)}")
+    if args.suite == "redeploy" and args.host_target is None:
+        parser.error("--suite redeploy requires --host-target")
     baseline = max(STATE.glob("*.json"), default=None) if args.compare == Path("latest") else args.compare
     if args.compare is not None and baseline is None:
         parser.error(f"--compare latest: no saved report in {STATE}")
@@ -193,6 +247,11 @@ def main() -> int:
                 "shell": lambda: _shell(None if args.live else args.shell_bundle, runs=args.runs, warmup=args.warmup, scratch=Path(folder)),
                 "eval": lambda: _evaluation(args.targets, profile=args.eval_profile, stamp=stamp, scratch=Path(folder)),
                 "repo": lambda: _repository(check=args.include_check),
+                **(
+                    {"redeploy": lambda: _redeploy(args.host_target)}
+                    if args.host_target is not None and (args.suite == "redeploy" or shutil.which("redeploy") is not None)
+                    else {}
+                ),
             }
             measured = {name: measure() for name, measure in suites.items() if args.suite in {"all", name}}
         nix_meta = _nix_meta() if args.suite in {"all", "eval"} else None

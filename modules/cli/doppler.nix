@@ -4,7 +4,6 @@
       config,
       lib,
       pkgs,
-      withStamp,
       ...
     }:
     let
@@ -17,7 +16,12 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.directories."700" = [ dopplerDir ];
+      local = {
+        directories."700" = [ dopplerDir ];
+        activationStamps.configureDopplerScopes.paths = [
+          (lib.escapeShellArg "${dopplerDir}/.doppler.yaml")
+        ];
+      };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
@@ -32,7 +36,6 @@
 
       home.activation.configureDopplerScopes =
         let
-          dopplerConfig = lib.escapeShellArg "${dopplerDir}/.doppler.yaml";
           dopplerScopes = lib.concatMapAttrs (
             repository: row:
             lib.optionalAttrs (row.doppler != null) {
@@ -40,14 +43,12 @@
             }
           ) config.local.user.repositories;
         in
-        lib.hm.dag.entryAfter [ "linkGeneration" ] (withStamp {
-          name = "doppler/scopes";
-          paths = [ dopplerConfig ];
-          body = lib.concatMapAttrsStringSep "\n" (scope: row: ''
+        lib.hm.dag.entryAfter [ "linkGeneration" ] (
+          lib.concatMapAttrsStringSep "\n" (scope: row: ''
             run ${lib.getExe pkgs.doppler} configure set \
               ${lib.escapeShellArgs (lib.mapAttrsToList (key: value: "${key}=${value}") row)} \
               --scope ${lib.escapeShellArg scope} --no-read-env --silent
-          '') dopplerScopes;
-        });
+          '') dopplerScopes
+        );
     };
 }
