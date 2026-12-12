@@ -5,12 +5,12 @@ import * as tc from "@actions/tool-cache";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, openSync, readdirSync, readFileSync, statfsSync } from "node:fs";
-import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { atomicWriteFile, type SidecarConfig, type SidecarOutput } from "./sidecar.js";
 
@@ -106,6 +106,11 @@ const SYSTEM_BY_HOST: Readonly<Record<string, NixSystem>> = {
     "linux/x64": "x86_64-linux",
     "linux/arm64": "aarch64-linux",
 };
+const ALIGN_SHIFT: Readonly<Record<":-" | ":-:" | "-:", number>> = {
+    ":-": 0,
+    ":-:": 0.5,
+    "-:": 1,
+};
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -148,12 +153,8 @@ const formatTable = (headers: readonly string[], aligns: readonly (":-" | ":-:" 
     const pad = (cell: string, width: number, align: ":-" | ":-:" | "-:"): string => {
         const safe = cell.replaceAll("|", "\\|");
         const gap = Math.max(0, width - safe.length);
-        if (align === "-:") return `${" ".repeat(gap)}${safe}`;
-        if (align === ":-:") {
-            const left = Math.floor(gap / 2);
-            return `${" ".repeat(left)}${safe}${" ".repeat(gap - left)}`;
-        }
-        return `${safe}${" ".repeat(gap)}`;
+        const left = Math.floor(gap * ALIGN_SHIFT[align]);
+        return `${" ".repeat(left)}${safe}${" ".repeat(gap - left)}`;
     };
     const renderRule = (align: ":-" | ":-:" | "-:", width: number): string => {
         const dashes = "-".repeat(Math.max(1, width - (align === ":-:" ? 2 : 1)));
@@ -627,7 +628,7 @@ const ensureNiks3 = async (versions: VersionsDoc, cacheMode: CacheMode): Promise
     }
 
     let cachedToolDir = tc.find("niks3", version);
-    if (cachedToolDir && existsSync(join(cachedToolDir, "niks3"))) {
+    if (cachedToolDir && existsSync(join(cachedToolDir, "niks3")) && existsSync(join(cachedToolDir, "niks3-hook"))) {
         return {
             niks3Bin: join(cachedToolDir, "niks3"),
             niks3HookBin: join(cachedToolDir, "niks3-hook"),
@@ -646,8 +647,8 @@ const ensureNiks3 = async (versions: VersionsDoc, cacheMode: CacheMode): Promise
     if (expectedHash) verifyFileSha256(archive, expectedHash);
     const extracted = await tc.extractTar(archive);
     await mkdir(cacheDir, { recursive: true });
-    await exec.exec("cp", [join(extracted, "niks3"), niks3Bin]);
-    await exec.exec("cp", [join(extracted, "niks3-hook"), niks3HookBin]);
+    await copyFile(join(extracted, "niks3"), niks3Bin);
+    await copyFile(join(extracted, "niks3-hook"), niks3HookBin);
     await chmod(niks3Bin, 0o755);
     await chmod(niks3HookBin, 0o755);
     cachedToolDir = await tc.cacheDir(cacheDir, "niks3", version);
@@ -926,7 +927,7 @@ const runMain = async (): Promise<void> => {
         netrcHost,
         oidcAudience,
     };
-    const sidecarScript = new URL("./sidecar.mjs", import.meta.url).pathname;
+    const sidecarScript = fileURLToPath(new URL("./sidecar.mjs", import.meta.url));
     const sidecar = spawn(process.execPath, [sidecarScript], {
         detached: true,
         stdio: "ignore",
@@ -949,8 +950,9 @@ const runMain = async (): Promise<void> => {
         hookDb = join(workDir, "hook-queue.db");
         hookWrapper = join(workDir, "post-build-hook.sh");
         hookLog = join(workDir, "hook.log");
+        const shQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
         await rm(hookSocket, { force: true });
-        await atomicWriteFile(hookWrapper, `#!/bin/sh\nexec ${JSON.stringify(niks3HookBin)} send --socket ${JSON.stringify(hookSocket)}\n`, 0o755);
+        await atomicWriteFile(hookWrapper, `#!/bin/sh\nexec ${shQuote(niks3HookBin)} send --socket ${shQuote(hookSocket)}\n`, 0o755);
         const logFd = openSync(hookLog, "a");
         const hookDaemon = spawn(
             niks3HookBin,

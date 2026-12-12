@@ -116,12 +116,7 @@ const asNumber = (value: unknown): number => (typeof value === "number" && Numbe
 
 const hostOf = (value: unknown): string => {
     const raw = asString(value);
-    if (!raw) return "unknown";
-    try {
-        return new URL(raw).host || "unknown";
-    } catch {
-        return "unknown";
-    }
+    return raw !== "" && URL.canParse(raw) ? new URL(raw).host || "unknown" : "unknown";
 };
 
 export const percentile = (samples: readonly number[], p: number): number => {

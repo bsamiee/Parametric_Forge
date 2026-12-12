@@ -65,9 +65,9 @@
           _df_d() { ${defaultCheck} || { _flakenv_save "$1"; export "$1=$2"; }; }
           _df_u() { _flakenv_save "$1"; unset "$1"; }
           _flakenv_leave() {
-            [[ -n "''${_FLAKENV_ACTIVE_DIR-}" ]] || return 0
+            [[ -n "''${_FLAKENV_ACTIVE_DIR-}" ]] || { unset FLAKENV_DID_FALLBACK; return 0; }
             eval "''${_FLAKENV_UNDO-}"
-            unset _FLAKENV_ACTIVE_DIR _FLAKENV_ACTIVE_STAMP _FLAKENV_ACTIVE_BIN _FLAKENV_UNDO _FLAKENV_SAVED
+            unset _FLAKENV_ACTIVE_DIR _FLAKENV_ACTIVE_STAMP _FLAKENV_ACTIVE_BIN _FLAKENV_UNDO _FLAKENV_SAVED FLAKENV_DID_FALLBACK
           }
           _flakenv_stamp() {
             local w=""
@@ -130,7 +130,8 @@
             _flakenv_fast_hit && { _FLAKENV_DENIED_DIR=""; return 0; }
             [[ "''${_FLAKENV_DENIED_DIR-}" == "$target" ]] && return 0
             _flakenv_leave
-            vars=$(env -u BASH_ENV "$_FLAKENV_BIN" export ${exportShell}) || rc=$?
+            vars=$(env -u BASH_ENV -u ENV "$_FLAKENV_BIN" export ${exportShell}) || rc=$?
+            unset FLAKENV_DID_FALLBACK
             if (( rc == 0 )) && _flakenv_fast_hit; then
               _FLAKENV_DENIED_DIR=""
               return 0

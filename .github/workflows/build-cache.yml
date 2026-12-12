@@ -74,8 +74,6 @@ jobs:
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   strict-eval: "true"
-                  eval-cache: "true"
-                  upload: "false"
             - id: misses
               name: Plan uncached packages, hosts, and devShell roots
               timeout-minutes: *net
@@ -121,8 +119,6 @@ jobs:
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   strict-eval: "true"
-                  eval-cache: "true"
-                  upload: "false"
             - name: Verify flake.lock has no drift
               run: |
                   nix flake lock --no-update-lock-file
@@ -134,7 +130,11 @@ jobs:
             - name: Summarize Tier-1 integration tests
               if: ${{ !cancelled() && steps.check.outcome != 'skipped' }}
               run: |
-                  mapfile -t outs < <(nix path-info --offline .#checks.aarch64-linux.test-traefik-allowlist .#checks.aarch64-linux.test-machine-secrets)
+                  outs=()
+                  for attr in .#checks.aarch64-linux.test-traefik-allowlist .#checks.aarch64-linux.test-machine-secrets; do
+                    out="$(nix path-info --offline "$attr" || true)"
+                    [[ -n $out ]] && outs+=("$out")
+                  done
                   python3 - "${outs[@]}" <<'PY' \
                     | jq -L .github -r 'include "format"; select(length > 0) | "### [INTEGRATION_TESTS]", "", table({duration: "-:"})' \
                     | tee -a "$GITHUB_STEP_SUMMARY"
@@ -195,8 +195,6 @@ jobs:
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   sandbox: "true"
-                  eval-cache: "true"
-                  upload: "false"
             - id: vm
               name: Run Tier-2 KVM VM tests
               run: |
@@ -281,7 +279,6 @@ jobs:
               with:
                   server-url: ${{ needs.misses.outputs.server_url }}
                   sandbox: "true"
-                  eval-cache: "true"
                   upload: ${{ github.event_name != 'pull_request' }}
                   upload-mode: hook
             - wait: reclaim
@@ -313,7 +310,7 @@ jobs:
     hosts:
         name: Host (${{ matrix.name }})
         needs: [misses, build]
-        if: ${{ !cancelled() && needs.misses.result == 'success' && needs.misses.outputs.hosts != '[]' && needs.build.result != 'failure' }}
+        if: ${{ !cancelled() && needs.misses.result == 'success' && needs.misses.outputs.hosts != '[]' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         permissions:
@@ -332,9 +329,7 @@ jobs:
               with:
                   server-url: ${{ needs.misses.outputs.server_url }}
                   sandbox: "true"
-                  eval-cache: "true"
                   upload: ${{ github.event_name != 'pull_request' }}
-                  upload-mode: post
                   pin-name: ${{ matrix.pinName }}
                   pin-out-path: ${{ matrix.pinOutput }}
             - name: Build host profile or devShell root
@@ -354,13 +349,16 @@ jobs:
                   old_pin="$(curl -fsS "${netrc_args[@]}" "${CACHE_URL%%\?*}/pins/$PIN_NAME" 2>/dev/null || true)"
                   if [[ -n $old_pin && $old_pin != "$PIN_OUTPUT" ]]; then
                     nix build --inputs-from . nixpkgs#dix --out-link "$RUNNER_TEMP/dix"
-                    nix path-info --store "$CACHE_URL" --recursive --json --json-format 2 "$old_pin" \
-                      | jq --arg path "$old_pin" '{version: 1, $path, closure: [.info | to_entries[] | {path: "/nix/store/\(.key)", narSize: .value.narSize}], selected: []}' \
-                      >"$RUNNER_TEMP/old.snapshot.json"
-                    "$RUNNER_TEMP/dix/bin/dix" snapshot "$PIN_OUTPUT" >"$RUNNER_TEMP/new.snapshot.json"
-                    "$RUNNER_TEMP/dix/bin/dix" diff --output=json "$RUNNER_TEMP/old.snapshot.json" "$RUNNER_TEMP/new.snapshot.json" \
-                      | jq -L .github -r --arg target "$TARGET_NAME" 'include "diagnostics"; dix_binary_delta($target)' \
-                      | tee -a "$GITHUB_STEP_SUMMARY"
+                    if nix path-info --store "$CACHE_URL" --recursive --json --json-format 2 "$old_pin" \
+                      | jq --arg path "$old_pin" '(.storeDir // "/nix/store") as $sd | {version: 1, $path, closure: [.info | to_entries[] | select(.value.narSize? != null) | {path: "\($sd)/\(.key)", narSize: .value.narSize}], selected: []}' \
+                      >"$RUNNER_TEMP/old.snapshot.json"; then
+                      "$RUNNER_TEMP/dix/bin/dix" snapshot "$PIN_OUTPUT" >"$RUNNER_TEMP/new.snapshot.json"
+                      "$RUNNER_TEMP/dix/bin/dix" diff --output=json "$RUNNER_TEMP/old.snapshot.json" "$RUNNER_TEMP/new.snapshot.json" \
+                        | jq -L .github -r --arg target "$TARGET_NAME" 'include "diagnostics"; dix_binary_delta($target)' \
+                        | tee -a "$GITHUB_STEP_SUMMARY"
+                    else
+                      printf '::warning title=Closure delta skipped::Unable to query remote closure for %s (%s)\n' "$PIN_NAME" "$old_pin"
+                    fi
                   fi
 
     # --- [TAG_ACTION]

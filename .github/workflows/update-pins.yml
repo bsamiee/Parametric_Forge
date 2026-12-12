@@ -61,9 +61,6 @@ jobs:
               timeout-minutes: *net
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
-                  strict-eval: "false"
-                  eval-cache: "true"
-                  upload: "false"
             - id: baseline
               name: Snapshot package versions and all 4 host derivations
               timeout-minutes: 10

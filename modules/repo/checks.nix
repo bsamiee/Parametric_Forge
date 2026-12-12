@@ -1099,12 +1099,13 @@ in
               zizmor --offline --min-severity medium "$TMPDIR/work/.github"
               (cd ${srcOf [ ../../.github ]} && GH_ACTIONS_LOCK_REPO_ROOT="$PWD" gh-actions-lock --verify-local)
 
-              # Offline esbuild rebuild-drift guard against committed nix-env/dist/{index,sidecar}.mjs
+              # Offline TypeScript typecheck & esbuild rebuild-drift guard against committed nix-env/dist/{index,sidecar}.mjs
               mkdir -p "$TMPDIR/nix-env-build"
-              cp -r "$TMPDIR/work/.github/actions/nix-env/src" "$TMPDIR/work/.github/actions/nix-env/package.json" "$TMPDIR/nix-env-build/"
+              cp -r "$TMPDIR/work/.github/actions/nix-env/src" "$TMPDIR/work/.github/actions/nix-env/package.json" "$TMPDIR/work/.github/actions/nix-env/tsconfig.json" "$TMPDIR/nix-env-build/"
               ln -s ${nixEnvNodeModules}/node_modules "$TMPDIR/nix-env-build/node_modules"
               (
                 cd "$TMPDIR/nix-env-build"
+                ./node_modules/.bin/tsc --noEmit
                 esbuild src/index.ts src/sidecar.ts --bundle --minify --preserve-symlinks --platform=node --target=node24 --format=esm \
                   --banner:js="import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" \
                   --outdir="$TMPDIR/rebuilt" --out-extension:.js=.mjs
