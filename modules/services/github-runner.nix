@@ -13,8 +13,6 @@
       inherit (config.local.site) network;
       inherit (config.local.machineSecrets) secrets;
       cfg = config.local.runners;
-      anyDocker = lib.any (r: r.docker) (lib.attrValues cfg);
-      activePrePulls = lib.filterAttrs (_: r: r.prePull != null && r.prePull.images != [ ]) cfg;
 
       # --- [SCHEMA] ---------------------------------------------------------------------
 
@@ -43,7 +41,7 @@
               type = types.nullOr (
                 types.submodule {
                   options = {
-                    id = mkOption { type = types.int; };
+                    id = mkOption { type = types.ints.positive; };
                     login = mkOption { type = types.str; };
                     privateKeyRef = mkOption { type = types.str; };
                   };
@@ -55,96 +53,14 @@
               type = types.nullOr types.str;
               default = if config.githubApp == null then "GITHUB_TOKEN/token" else null;
             };
-            prePull = mkOption {
-              type = types.nullOr (
-                types.submodule {
-                  options = {
-                    registry = mkOption { type = types.str; };
-                    tokenRef = mkOption { type = types.str; };
-                    images = mkOption {
-                      type = types.listOf types.str;
-                      default = [ ];
-                    };
-                    refreshCalendar = mkOption {
-                      type = types.nullOr types.str;
-                      default = null;
-                    };
-                  };
-                }
-              );
-              default = null;
-            };
           };
         }
       );
 
-      # --- [RUNNER_USERS] ---------------------------------------------------------------
-
-      runnerUsers =
-        lib.attrValues cfg
-        |> lib.groupBy (r: r.user)
-        |> lib.mapAttrs (
-          user: rows:
-          let
-            uidRow = lib.findFirst (r: r.uid != null) null rows;
-          in
-          {
-            isSystemUser = true;
-            group = user;
-            extraGroups = lib.optionals (lib.any (r: r.docker) rows) [ "docker" ];
-          }
-          // lib.optionalAttrs (uidRow != null) { inherit (uidRow) uid; }
-        );
-      runnerGroups = lib.mapAttrs (_: u: lib.optionalAttrs (u ? uid) { gid = u.uid; }) runnerUsers;
-
-      # --- [SCRIPTS] --------------------------------------------------------------------
-
-      drain = pkgs.writeShellApplication {
-        name = "github-runner-drain";
-        runtimeInputs = [ pkgs.procps ];
-        text = ''
-          status=0
-          pidwait -x Runner.Worker || status=$?
-          ((status <= 1))
-        '';
-      };
-
-      rebootWhenIdle = pkgs.writeShellApplication {
-        name = "reboot-when-idle";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.procps
-          pkgs.systemd
-        ];
-        text = ''
-          booted=''${ readlink -f /run/booted-system/kernel; }
-          current=''${ readlink -f /run/current-system/kernel; }
-          [[ $booted != "$current" ]] || exit 0
-          ! pgrep -x Runner.Worker >/dev/null || {
-            printf 'reboot deferred: Runner.Worker active\n'
-            exit 0
-          }
-          exec systemctl reboot
-        '';
-      };
-
-      mkPrePull =
-        name: r:
-        pkgs.writeShellApplication {
-          name = "github-runner-${name}-prepull";
-          runtimeInputs = [ config.virtualisation.docker.package ];
-          text = ''
-            export DOCKER_CONFIG="''${RUNTIME_DIRECTORY:?}"
-            docker login ${lib.escapeShellArg r.prePull.registry} \
-              --username ${lib.escapeShellArg network.github.owner} \
-              --password-stdin <"''${CREDENTIALS_DIRECTORY:?}/token"
-            ${lib.concatMapStringsSep "\n" (image: "docker pull ${lib.escapeShellArg image}") r.prePull.images}
-          '';
-        };
     in
     {
       imports = [
-        aspects.nixos.systemd-hardening
+        aspects.nixos.docker
         siteOptions
       ];
 
@@ -159,38 +75,37 @@
 
         # --- [USERS] --------------------------------------------------------------------
 
-        users = {
-          users = runnerUsers;
-          groups = runnerGroups;
-        };
+        users = lib.mkMerge (
+          lib.mapAttrsToList (_: r: {
+            users.${r.user} = {
+              isSystemUser = true;
+              group = r.user;
+              uid = mkIf (r.uid != null) r.uid;
+              extraGroups = lib.optional r.docker "docker";
+            };
+            groups.${r.user}.gid = mkIf (r.uid != null) r.uid;
+          }) cfg
+        );
 
         # --- [DOCKER] -------------------------------------------------------------------
 
-        local.docker = mkIf anyDocker {
+        virtualisation.docker = mkIf (lib.any (r: r.docker) (lib.attrValues cfg)) {
           enable = true;
-          role = "runner";
+          daemon.settings.live-restore = true;
         };
 
         # --- [SECRETS] ------------------------------------------------------------------
 
-        local.machineSecrets.secrets =
-          lib.mapAttrs' (
-            name: r:
-            let
-              isApp = r.githubApp != null;
-            in
-            lib.nameValuePair "github-runner-${name}-${if isApp then "app-key" else "token"}" {
-              ref = user.onePassword.ref (if isApp then r.githubApp.privateKeyRef else r.tokenRef);
-              services."github-runner-${name}".restart = false;
-            }
-          ) cfg
-          // lib.mapAttrs' (
-            name: r:
-            lib.nameValuePair "github-runner-${name}-registry-token" {
-              ref = user.onePassword.ref r.prePull.tokenRef;
-              services."github-runner-${name}-prepull".restart = false;
-            }
-          ) activePrePulls;
+        local.machineSecrets.secrets = lib.mapAttrs' (
+          name: r:
+          let
+            isApp = r.githubApp != null;
+          in
+          lib.nameValuePair "github-runner-${name}-${if isApp then "app-key" else "token"}" {
+            ref = user.onePassword.ref (if isApp then r.githubApp.privateKeyRef else r.tokenRef);
+            services."github-runner-${name}".restart = false;
+          }
+        ) cfg;
 
         # --- [GITHUB_RUNNER] ------------------------------------------------------------
 
@@ -202,8 +117,10 @@
           in
           {
             enable = true;
+            name = lib.mkDefault "${config.networking.hostName}-${name}";
             url = "https://github.com/${network.github.owner}/${r.repository}";
             tokenFile = mkIf (r.githubApp == null) secrets."${unit}-token".path;
+            tokenType = lib.mkDefault "access";
             githubApp = mkIf (r.githubApp != null) {
               inherit (r.githubApp) id login;
               privateKeyFile = secrets."${unit}-app-key".path;
@@ -216,91 +133,36 @@
             workDir = "${cache}/work";
             package = pkgs.local.github-runner;
             extraPackages = lib.optional r.docker config.virtualisation.docker.package;
-            extraEnvironment = {
-              RUNNER_TOOL_CACHE = "${cache}/tools";
-              inherit (config.environment.sessionVariables) NIX_LD NIX_LD_LIBRARY_PATH;
-            };
+            extraEnvironment =
+              builtins.intersectAttrs {
+                NIX_LD = null;
+                NIX_LD_LIBRARY_PATH = null;
+              } config.environment.sessionVariables
+              // {
+                RUNNER_TOOL_CACHE = "${cache}/tools";
+              };
             serviceOverrides = {
-              PrivateUsers = false;
+              PrivateUsers = mkIf r.docker false;
               # Explicit work/tools subdirs match workDir (BindPaths/WorkingDirectory) and RUNNER_TOOL_CACHE
               CacheDirectory = [
                 "${unit}/work"
                 "${unit}/tools"
               ];
-              ExecStop = lib.getExe drain;
-              TimeoutStopSec = "2h";
             };
           }
         ) cfg;
 
         # --- [SERVICES] -----------------------------------------------------------------
 
-        systemd.services =
-          lib.mapAttrs' (
-            name: _:
-            lib.nameValuePair "github-runner-${name}" {
-              restartIfChanged = false;
-              serviceConfig.OOMScoreAdjust = lib.mkDefault 500;
-            }
-          ) cfg
-          // lib.mapAttrs' (
-            name: r:
-            lib.nameValuePair "github-runner-${name}-prepull" {
-              description = "Pre-pull container images for GitHub runner ${name}";
-              after = [
-                "docker.service"
-                "network-online.target"
-              ];
-              requires = [ "docker.service" ];
-              wants = [ "network-online.target" ];
-              hardening = {
-                profile = "oneshot";
-                privateUsers = false;
-                maxExposure = 35;
-              };
-              serviceConfig = {
-                Type = "oneshot";
-                ExecStart = lib.getExe (mkPrePull name r);
-                Restart = "on-failure";
-                RestartSec = "5min";
-                RuntimeDirectory = "github-runner-${name}-prepull";
-                LoadCredential = [ "token:${secrets."github-runner-${name}-registry-token".path}" ];
-              };
-            }
-          ) activePrePulls
-          // {
-            reboot-when-idle = {
-              description = "Reboot runner host when kernel changed and no Runner.Worker is active";
-              serviceConfig = {
-                Type = "oneshot";
-                ExecStart = lib.getExe rebootWhenIdle;
-              };
-            };
-          };
-
-        systemd.timers =
-          lib.mapAttrs' (
-            name: r:
-            lib.nameValuePair "github-runner-${name}-prepull" {
-              wantedBy = [ "timers.target" ];
-              timerConfig = {
-                OnBootSec = "1min";
-                Persistent = true;
-              }
-              // lib.optionalAttrs (r.prePull.refreshCalendar != null) {
-                OnCalendar = r.prePull.refreshCalendar;
-              };
-            }
-          ) activePrePulls
-          // {
-            reboot-when-idle = {
-              wantedBy = [ "timers.target" ];
-              timerConfig = {
-                OnCalendar = "hourly";
-                Persistent = true;
-              };
-            };
-          };
+        systemd.services = lib.mapAttrs' (
+          name: r:
+          lib.nameValuePair "github-runner-${name}" {
+            after = lib.optional r.docker "docker.socket";
+            requires = lib.optional r.docker "docker.socket";
+            restartIfChanged = false;
+            serviceConfig.OOMScoreAdjust = lib.mkDefault 500;
+          }
+        ) cfg;
       };
     };
 }

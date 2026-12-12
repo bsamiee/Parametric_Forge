@@ -201,7 +201,7 @@ Run every command standalone from repository root, never chained with `&&`:
 |  [16]   | Upgrade Homebrew apps alone        | `redeploy upgrade`                                                                             |
 |  [17]   | Clean Nix, caches, and Homebrew    | `redeploy clean [--dry]`                                                                       |
 |  [18]   | Roll back, list, or diff           | `redeploy rollback [gen]`, `redeploy generations`, `redeploy diff`                             |
-|  [19]   | Check fleet health and backups     | `redeploy health [--json] [--quick] [--deep]`                                                  |
+|  [19]   | Check fleet health                 | `redeploy health [--json] [--quick]`                                                           |
 |  [20]   | Store and build statistics         | `redeploy stats`                                                                               |
 |  [21]   | Inspect configuration in REPL      | `redeploy repl`                                                                                |
 |  [22]   | Refresh 1Password cache and netrc  | `secrets-refresh [--reauth] [--files-only]`                                                    |

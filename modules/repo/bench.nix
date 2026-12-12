@@ -6,13 +6,9 @@
   ...
 }:
 let
-  flakeConfig = config;
-
   # --- [HOSTS] --------------------------------------------------------------------------
 
-  managedHosts = lib.filterAttrs (
-    _: h: h.class == "darwin" || h.class == "nixos"
-  ) flakeConfig.local.hosts;
+  managedHosts = lib.filterAttrs (_: h: h.class == "darwin" || h.class == "nixos") config.local.hosts;
 in
 {
   perSystem =
@@ -33,6 +29,12 @@ in
         else
           self.nixosConfigurations.${benchHost.name};
       hm = benchCfg.config.home-manager.users.${benchHost.user};
+      benchTarget =
+        host:
+        if host.class == "darwin" then
+          ".#darwinConfigurations.${host.name}.system"
+        else
+          ".#nixosConfigurations.${host.name}.config.system.build.toplevel";
 
       # --- [BENCH_SHELL_BUNDLE] ---------------------------------------------------------
 
@@ -61,12 +63,14 @@ in
 
       benchApp = pkgs.writeShellApplication {
         name = "bench";
-        meta.description = "Benchmark shell startup, cold Nix evaluation, and repository size, then save and compare reports";
+        meta.description = "Measure interactive shell, flakenv activation, Nix evaluation, deployment, and repository size";
         runtimeInputs = [
+          pkgs.coreutils
           pkgs.git
           pkgs.hyperfine
           pkgs.inferno
-          (pythonFor pkgs)
+          pkgs.local.flakenv
+          pkgs.nixVersions.latest
           pkgs.tokei
           pkgs.wrapped.starship
         ]
@@ -76,12 +80,11 @@ in
           (if benchHost == null then pkgs.zsh else hm.programs.zsh.package)
         ];
         text = ''
-          exec python3 ${./bench.py} --targets ${
+          exec ${lib.getExe (pythonFor pkgs)} ${./bench.py} --targets ${
             builtins.toFile "bench-eval-targets.json" (
               builtins.toJSON (
                 lib.mapAttrs' (
-                  name: host:
-                  lib.nameValuePair "${host.class}.${name}" ".#${host.class}Configurations.${name}.config.system.build.toplevel.drvPath"
+                  name: host: lib.nameValuePair "${host.class}.${name}" "${benchTarget host}.drvPath"
                 ) managedHosts
               )
             )
@@ -91,7 +94,7 @@ in
                 "--shell-bundle"
                 "${benchShellBundle}"
                 "--host-target"
-                ".#${benchHost.class}Configurations.${benchHost.name}.config.system.build.toplevel"
+                (benchTarget benchHost)
               ]
             )
           } "$@"

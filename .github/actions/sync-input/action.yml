@@ -1,0 +1,65 @@
+# --- [ACTION] ---------------------------------------------------------------------------
+
+name: Synchronize the flake and its Actions
+description: Refresh third-party actions or promote a single released revision across the input and workflows
+
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+inputs:
+    input:
+        description: Name of the root flake input that supplies these actions
+        required: true
+
+# --- [STEPS] ----------------------------------------------------------------------------
+
+runs:
+    using: composite
+    steps:
+        - name: Resolve workflow dependencies
+          shell: bash
+          env:
+              GH_TOKEN: ${{ github.token }}
+              INPUT: ${{ inputs.input }}
+              SOURCE: ${{ github.action_repository }}
+              TAG: ${{ github.event.client_payload.tag }}
+              REVISION: ${{ github.event.client_payload.revision }}
+          run: |
+              current="$(jq -er '
+                (.nodes[.nodes[.root].inputs[env.INPUT]].locked
+                 | select(.type == "github" and ("\(.owner)/\(.repo)" | ascii_downcase) == (env.SOURCE | ascii_downcase)).rev)
+                // error("The root input \(env.INPUT) does not reference \(env.SOURCE)")
+              ' flake.lock)"
+              references="$GITHUB_ACTION_PATH/references.rb"
+              if [[ $GITHUB_EVENT_NAME != repository_dispatch ]]; then
+                REVISION="$current" ruby "$references"
+                bash "$GITHUB_ACTION_PATH/update.sh" --apply --exclude-action "(?i)^${SOURCE//./[.]}/"
+                exit 0
+              fi
+
+              [[ $TAG =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ && $REVISION =~ ^[a-f0-9]{40}$ ]] || {
+                printf '::error::The dispatch must name a version tag and a 40-character commit SHA\n'
+                exit 2
+              }
+              draft="$(gh api "repos/$SOURCE/releases/tags/$TAG" --jq .draft)"
+              tagged="$(gh api "repos/$SOURCE/commits/refs%2Ftags%2F$TAG" --jq .sha)"
+              [[ $draft == false && $tagged == "$REVISION" ]] || {
+                printf '::error::The published tag did not resolve to the dispatched commit\n'
+                exit 1
+              }
+              relationship="$(gh api "repos/$SOURCE/compare/$current...$REVISION" --jq .status)"
+              case $relationship in
+                ahead|identical) ;;
+                behind)
+                  REVISION="$current" ruby "$references"
+                  printf 'Already past %s\n' "$TAG"
+                  exit 0 ;;
+                *) printf '::error::The published release does not descend from the locked input\n'; exit 1 ;;
+              esac
+              lock="$(mktemp ./.flake.lock.XXXXXX)"
+              trap 'rm -f "$lock"' EXIT
+              nix flake metadata --json --override-input "$INPUT" "github:$SOURCE/$REVISION" \
+                | jq -eS '.locks | select(.nodes[.nodes[.root].inputs[env.INPUT]].locked.rev == env.REVISION)' >"$lock"
+              ruby "$references" "$TAG"
+              gh-actions-lock --no-narrow
+              chmod 644 "$lock"
+              mv -f "$lock" flake.lock

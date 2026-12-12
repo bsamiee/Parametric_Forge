@@ -2,9 +2,10 @@ ObjC.import("Foundation");
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-ObjC.bindFunction("CFPreferencesCopyValue", ["id", ["id", "id", "id", "id"]]);
-ObjC.bindFunction("CFPreferencesSetValue", ["void", ["id", "id", "id", "id", "id"]]);
+ObjC.bindFunction("CFPreferencesCopyMultiple", ["id", ["id", "id", "id", "id"]]);
+ObjC.bindFunction("CFPreferencesSetMultiple", ["void", ["id", "id", "id", "id", "id"]]);
 ObjC.bindFunction("CFPreferencesSynchronize", ["bool", ["id", "id", "id"]]);
+ObjC.bindFunction("exit", ["void", ["int"]]);
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,34 +13,28 @@ const kUser = $("kCFPreferencesCurrentUser");
 const kAnyHost = $("kCFPreferencesAnyHost");
 const kCurrentHost = $("kCFPreferencesCurrentHost");
 const kAnyApp = $("kCFPreferencesAnyApplication");
-const home = ObjC.unwrap($.NSHomeDirectory());
-const fm = $.NSFileManager.defaultManager;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const raise = (error) => {
-    throw new Error(ObjC.unwrap(error.localizedDescription));
+const tilePath = (data) => {
+    const raw = (data?.["file-data"]?._CFURLString ?? "").replace(/^file:\/\//, "").replace(/\/$/, "");
+    return ObjC.unwrap($(raw).stringByRemovingPercentEncoding) ?? raw;
 };
 
-const resolveDomain = (domain) => {
-    if (domain === "NSGlobalDomain") return { app: kAnyApp, isContainer: false };
-    if (domain.startsWith("/")) return { app: $(domain), isContainer: false };
-    const containerDomain = `${home}/Library/Containers/${domain}/Data/Library/Preferences/${domain}`;
-    return fm.fileExistsAtPath(`${containerDomain}.plist`) ? { app: $(containerDomain), isContainer: true } : { app: $(domain), isContainer: false };
-};
-
-const normalizeTile = (tile) => {
-    const type = tile["tile-type"];
-    if (type === "spacer-tile" || type === "small-spacer-tile") return type;
-    const raw = tile["tile-data"]?.["file-data"]?.["_CFURLString"] ?? "";
-    const path = decodeURIComponent(raw.replace(/^file:\/\//, "").replace(/\/$/, ""));
-    return `${type === "directory-tile" ? "dir" : "file"}:${path}`;
+const tilesEqual = (actual, desired) => {
+    const actualData = actual["tile-data"];
+    const desiredData = desired["tile-data"];
+    return (
+        actual["tile-type"] === desired["tile-type"] &&
+        tilePath(actualData) === tilePath(desiredData) &&
+        ["arrangement", "displayas", "showas"].every((key) => desiredData?.[key] === undefined || actualData?.[key] === desiredData[key])
+    );
 };
 
 const dockEqual = (actual, desired) => {
     const a = actual && !actual.isNil() ? ObjC.deepUnwrap(actual) : null;
     const d = ObjC.deepUnwrap(desired);
-    return Array.isArray(a) && Array.isArray(d) && a.length === d.length && a.every((t, i) => normalizeTile(t) === normalizeTile(d[i]));
+    return Array.isArray(a) && Array.isArray(d) && a.length === d.length && a.every((t, i) => tilesEqual(t, d[i]));
 };
 
 const valuesEqual = (domain, key, actual, desired) => {
@@ -48,64 +43,47 @@ const valuesEqual = (domain, key, actual, desired) => {
     return Boolean(actual.isEqual(desired));
 };
 
-const serializePlistB64 = (value) => {
-    const err = $();
-    const data = $.NSPropertyListSerialization.dataWithPropertyListFormatOptionsError(value, $.NSPropertyListXMLFormat_v1_0, 0, err);
-    if (!data || data.isNil())
-        err && !err.isNil()
-            ? raise(err)
-            : (() => {
-                  throw new Error("defaults: failed to serialize plist fragment");
-              })();
-    return ObjC.unwrap(data.base64EncodedStringWithOptions(0));
-};
+const write = (handle, text) => handle.writeData($(text).dataUsingEncoding($.NSUTF8StringEncoding));
 
-const reconcileDomain = (domain, plistPath, host, scopeFlag, dryRun) => {
-    const { app, isContainer } = resolveDomain(domain);
-    const desiredDict = $.NSDictionary.dictionaryWithContentsOfFile(plistPath);
-    if (!desiredDict || desiredDict.isNil()) throw new Error(`defaults: unreadable plist ${plistPath}`);
-    const drifted = ObjC.deepUnwrap(desiredDict.allKeys)
-        .map((key) => {
-            const nsKey = $(key);
-            return [key, nsKey, desiredDict.objectForKey(nsKey)];
-        })
-        .filter(([key, nsKey, desired]) => !valuesEqual(domain, key, $.CFPreferencesCopyValue(nsKey, app, kUser, host), desired));
-    if (drifted.length === 0) return { changed: [], actions: [] };
+const reconcileDomain = (domain, desired, host, dryRun, initial) => {
+    const app = domain === "NSGlobalDomain" ? kAnyApp : $(domain);
+    const actual = $.CFPreferencesCopyMultiple(desired.allKeys, app, kUser, host);
+    const drifted = ObjC.deepUnwrap(desired.allKeys).filter((key) => {
+        const value = actual?.objectForKey(key);
+        return initial ? !value || value.isNil() : !valuesEqual(domain, key, value, desired.objectForKey(key));
+    });
+    if (drifted.length === 0) return {};
     if (dryRun) {
-        drifted.forEach(([key]) =>
-            $.NSFileHandle.fileHandleWithStandardError.writeData($(`update ${domain} ${key}\n`).dataUsingEncoding($.NSUTF8StringEncoding)),
-        );
-        return { changed: [], actions: [] };
+        write($.NSFileHandle.fileHandleWithStandardError, drifted.map((key) => `update ${domain} ${key}\n`).join(""));
+        return {};
     }
-    const actions = isContainer
-        ? drifted.map(([key, , desired]) => `write\t${scopeFlag}\t${domain}\t${key}\t${serializePlistB64(desired)}`)
-        : (drifted.forEach(([, nsKey, desired]) => $.CFPreferencesSetValue(nsKey, desired, app, kUser, host)),
-          $.CFPreferencesSynchronize(app, kUser, host),
-          []);
-    return { changed: drifted.map(([key]) => [domain, key]), actions };
+    const values = $.NSMutableDictionary.alloc.initWithCapacity(drifted.length);
+    drifted.forEach((key) => values.setObjectForKey(desired.objectForKey(key), key));
+    $.CFPreferencesSetMultiple(values, $.NSArray.array, app, kUser, host);
+    return $.CFPreferencesSynchronize(app, kUser, host)
+        ? { changed: [domain, ...drifted.map((key) => `${domain}:${key}`)] }
+        : { error: `defaults: failed to synchronize ${domain} (${ObjC.unwrap(host)})` };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function run([manifestPath, dryRunFlag]) {
+function run([manifestPath, dryRunFlag, initialFlag]) {
     const dryRun = dryRunFlag === "1";
-    const error = $();
-    const raw = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(manifestPath, $.NSUTF8StringEncoding, error)) ?? raise(error);
-    const manifest = JSON.parse(raw);
-    const results = [
-        [manifest.allHosts, kAnyHost, "all"],
-        [manifest.currentHost, kCurrentHost, "-currentHost"],
-    ].flatMap(([entries, host, scopeFlag]) =>
-        Object.entries(entries).map(([domain, plistPath]) => reconcileDomain(domain, plistPath, host, scopeFlag, dryRun)),
-    );
-    if (dryRun) return "";
-
-    const changedPairs = results.flatMap((r) => r.changed);
-    const changedKeys = new Set(changedPairs.map(([domain, key]) => `${domain}:${key}`));
-    const changedDomains = new Set(changedPairs.map(([domain]) => domain));
-    const restarts = Object.entries(manifest.readers)
-        .filter(([, triggers]) => triggers.some((t) => (t.includes(":") ? changedKeys.has(t) : changedDomains.has(t))))
-        .map(([proc]) => `restart\t${proc}`);
-
-    return [...results.flatMap((r) => r.actions), ...restarts].join("\n");
+    const manifest = $.NSDictionary.dictionaryWithContentsOfFile(manifestPath);
+    if (!manifest || manifest.isNil()) throw new Error(`defaults: unreadable plist ${manifestPath}`);
+    const scopes = [["allHosts", kAnyHost], ["currentHost", kCurrentHost], ...(initialFlag === "1" ? [["initialApps", kAnyHost, true]] : [])];
+    const results = scopes.flatMap(([scope, host, initial]) => {
+        const entries = manifest.objectForKey(scope);
+        return ObjC.deepUnwrap(entries.allKeys).map((domain) => reconcileDomain(domain, entries.objectForKey(domain), host, dryRun, initial));
+    });
+    const changed = new Set(results.flatMap((result) => result.changed ?? []));
+    const readers = Object.entries(ObjC.deepUnwrap(manifest.objectForKey("readers")))
+        .filter(([, triggers]) => triggers.some((trigger) => changed.has(trigger)))
+        .map(([process]) => process)
+        .join("\n");
+    const errors = results.flatMap((result) => (result.error ? [result.error] : []));
+    if (errors.length === 0) return readers;
+    write($.NSFileHandle.fileHandleWithStandardOutput, readers);
+    write($.NSFileHandle.fileHandleWithStandardError, `${errors.join("\n")}\n`);
+    $.exit(1);
 }

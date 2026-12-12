@@ -17,73 +17,114 @@ let
     system: packages:
     let
       platform = lib.systems.elaborate system;
-      depsByName = lib.mapAttrs (n: _: localPkgDeps packages n) packages;
       buildable = lib.mapAttrs (
-        n: p: lib.meta.availableOn platform p && lib.all (m: buildable.${m}) depsByName.${n}
+        name: pkg:
+        lib.meta.availableOn platform pkg
+        && lib.all (dependency: buildable.${dependency}) (localPkgDeps packages name)
       ) packages;
-      isCached = p: (p.meta.hydraPlatforms or null) != [ ] && p.allowSubstitutes or true;
-      available = lib.filterAttrs (n: p: buildable.${n} && isCached p) packages;
-      retainedDeps = lib.mapAttrs (
-        _: deps:
-        lib.concatMap (m: if available ? ${m} then [ m ] else retainedDeps.${m}) deps |> lib.uniqueStrings
-      ) depsByName;
+      available = lib.filterAttrs (
+        name: pkg:
+        buildable.${name} && (pkg.meta.hydraPlatforms or null) != [ ] && (pkg.allowSubstitutes or true)
+      ) packages;
     in
-    lib.mapAttrsToList (name: pkg: {
-      inherit name;
-      inherit (pkg) drvPath;
-      outputs = map (o: pkg.${o}.outPath) (pkg.meta.outputsToInstall or [ "out" ]);
-      deps = retainedDeps.${name};
-      weight = pkg.passthru.ciWeight or 2;
-    }) available;
+    lib.mapAttrsToList (
+      name: pkg:
+      let
+        outputs = pkg.meta.outputsToInstall or [ pkg.outputName ];
+      in
+      {
+        inherit name;
+        inherit (pkg) drvPath;
+        targets = map (output: {
+          installable = ".#packages.\"${system}\".\"${name}\"^${output}";
+          path = pkg.${output}.outPath;
+        }) outputs;
+      }
+    ) available;
 
   downstreamRepos =
-    (lib.head (lib.attrValues users)).repositories
-    |> lib.filterAttrs (name: repo: (repo.ciCache.enable or false) && name != pinPrefix)
-    |> lib.mapAttrsToList (name: _: "${network.github.owner}/${name}");
+    lib.attrValues users
+    |> lib.concatMap (
+      user: lib.attrNames (lib.filterAttrs (_: repo: repo.ciCache.enable) user.repositories)
+    )
+    |> lib.uniqueStrings
+    |> lib.filter (name: name != pinPrefix)
+    |> map (name: "${network.github.owner}/${name}");
 
   # --- [HOSTS] --------------------------------------------------------------------------
 
-  # Scope jobs.hosts to deployable hosts so CI skips building workstation llm-agents; all 4 hosts stay in reachabilityRoots
-  deployHosts = lib.filterAttrs (_: h: h.deploy) hosts;
-  hostRows = lib.mapAttrsToList (
-    name: host:
+  isEfiGuest =
+    host: host.class == "nixos" && host.launchHost != null && lib.elem "vm-efi" host.modalities;
+  target = drv: installable: pinName: {
+    inherit (drv) drvPath;
+    inherit installable pinName;
+    path = drv.outPath;
+  };
+  flakeRepositories =
+    lib.attrValues hosts
+    |> lib.filter (host: host.class != "external")
+    |> map (host: users.${host.user}.flakeRepository)
+    |> lib.uniqueStrings;
+  nixosRows = lib.mapAttrsToList (
+    name: os:
     let
-      nixosBuild = self.nixosConfigurations.${name}.config.system.build;
-      deployPath = self.deploy.nodes.${name}.profiles.system.path;
-      entries = [
-        {
-          installable = ".#deploy.nodes.${name}.profiles.system.path";
-          output = deployPath.outPath;
-        }
-      ]
-      ++
-        lib.concatMap
-          (
-            attr:
-            let
-              drv = nixosBuild.${attr} or null;
-            in
-            lib.optional (drv != null) {
-              installable = ".#nixosConfigurations.${name}.config.system.build.${attr}";
-              output = drv.outPath;
-            }
-          )
-          [
-            "diskoScript"
-            "installTest"
-          ];
+      host = hosts.${name};
+      systemTarget =
+        attr: role:
+        target os.config.system.build.${attr} ".#nixosConfigurations.${name}.config.system.build.${attr}"
+          "host-${name}-${role}";
+      iso = "${name}-iso";
     in
     {
       inherit name;
       inherit (host) system;
-      inherit (runners.${host.system}) runner;
-      pinName = "host-${name}";
-      pinOutput = deployPath.outPath;
-      timeout = 60;
-      installables = map (e: e.installable) entries;
-      outputs = map (e: e.output) entries;
+      targets = [
+        (systemTarget "toplevel" "nixos")
+      ]
+      ++ lib.optionals host.deploy [
+        (
+          (target self.deploy.nodes.${name}.profiles.system.path ".#deploy.nodes.${name}.profiles.system.path"
+            "host-${name}"
+          )
+          // {
+            closureDiff = true;
+          }
+        )
+        (systemTarget "diskoScript" "disko")
+      ]
+      ++ lib.optional (isEfiGuest host) (
+        target self.packages.${host.system}.${iso} ".#packages.${host.system}.${iso}" "host-${name}-iso"
+      );
     }
-  ) deployHosts;
+  ) self.nixosConfigurations;
+
+  darwinRows =
+    lib.mapAttrsToList (
+      name: host:
+      let
+        builder = host.config.nix.linux-builder;
+        guest = builder.package.nixosConfig;
+      in
+      [
+        {
+          inherit name;
+          inherit (hosts.${name}) system;
+          targets = [ (target host.system ".#darwinConfigurations.${name}.system" "host-${name}-darwin") ];
+        }
+      ]
+      ++ lib.optional builder.enable {
+        name = "${name}-linux-builder";
+        inherit (guest.nixpkgs.hostPlatform) system;
+        prerequisiteFor = name;
+        targets = [
+          (target guest.system.build.toplevel
+            ".#darwinConfigurations.${name}.config.nix.linux-builder.package.nixosConfig.system.build.toplevel"
+            "${pinPrefix}-linux-builder-${name}"
+          )
+        ];
+      }
+    ) self.darwinConfigurations
+    |> lib.concatLists;
 in
 {
 
@@ -95,28 +136,28 @@ in
         types.submodule {
           options = {
             runner = mkOption { type = types.str; };
-            maxBins = mkOption { type = types.ints.positive; };
           };
         }
       );
       default = {
         aarch64-darwin = {
           runner = "xcode-27";
-          maxBins = 5;
         };
         aarch64-linux = {
           runner = "ubuntu-26.04-arm";
-          maxBins = 3;
         };
         x86_64-linux = {
           runner = "ubuntu-26.04";
-          maxBins = 3;
         };
       };
     };
     pinPrefix = mkOption {
       type = types.str;
-      default = (lib.head (lib.attrValues users)).flakeRepository;
+      default =
+        if lib.length flakeRepositories == 1 then
+          lib.head flakeRepositories
+        else
+          throw "Set local.ci.pinPrefix when the configured hosts do not share one flake repository";
     };
     extraPackages = mkOption {
       type = types.listOf types.str;
@@ -145,8 +186,13 @@ in
         "mq"
         "oxfmt"
         "pnpm"
+        "pnpm_12"
+        "ruff"
         "ryl"
         "svg_to_ico"
+        "tombi"
+        "ty"
+        "uv"
         "vcpkg"
         "yak"
       ];
@@ -162,13 +208,16 @@ in
         { pkgs, self', ... }:
         let
           resolvePkg = n: pkgs.local.${n} or pkgs.${n} or null;
-          availableExtra =
-            extraPackages
-            |> map (n: {
-              name = "pkg-${n}";
-              path = resolvePkg n;
-            })
-            |> lib.filter (e: e.path != null && lib.meta.availableOn pkgs.stdenv.hostPlatform e.path);
+          availableExtra = lib.concatMap (
+            name:
+            let
+              pkg = resolvePkg name;
+            in
+            lib.optional (pkg != null && lib.meta.availableOn pkgs.stdenv.hostPlatform pkg) {
+              name = "pkg-${name}";
+              path = pkg;
+            }
+          ) extraPackages;
           shellEntries = lib.mapAttrsToList (name: env: {
             name = "shell-${name}";
             path = env.passthru.tools or env;
@@ -183,24 +232,25 @@ in
       serverUrl = network.services.nix-cache.url;
       authRead = network.caches.private.authRead;
       inherit downstreamRepos runners;
+      owner = network.github.owner;
       reachabilityRoots =
-        lib.mapAttrsToList (n: _: ".#darwinConfigurations.${n}.system") self.darwinConfigurations
-        ++ lib.mapAttrsToList (
-          n: _: ".#nixosConfigurations.${n}.config.system.build.toplevel"
-        ) self.nixosConfigurations
-        ++ map (s: ".#lib.ciEnvRoots.${s}") config.systems;
-      packages = lib.genAttrs config.systems (system: mkCacheablePackages system self.packages.${system});
-      hosts = hostRows;
-      devShellRoots = map (system: {
-        name = "${pinPrefix}-env-${system}";
-        inherit system;
-        inherit (runners.${system}) runner;
-        pinName = "${pinPrefix}-env-${system}";
-        pinOutput = self.lib.ciEnvRoots.${system}.outPath;
-        installables = [ ".#lib.ciEnvRoots.${system}" ];
-        outputs = [ self.lib.ciEnvRoots.${system}.outPath ];
-        timeout = 45;
-      }) config.systems;
+        self.lib.ciPlan.hosts ++ self.lib.ciPlan.devShellRoots
+        |> lib.concatMap (row: map (root: root.drvPath) row.targets)
+        |> lib.unique;
+      packages = lib.mapAttrs mkCacheablePackages (lib.getAttrs config.systems self.packages);
+      hosts = nixosRows ++ darwinRows;
+      devShellRoots = map (
+        system:
+        let
+          name = "${pinPrefix}-env-${system}";
+        in
+        {
+          inherit name system;
+          targets = [
+            (target self.lib.ciEnvRoots.${system} ".#lib.ciEnvRoots.${system}" name)
+          ];
+        }
+      ) config.systems;
     };
   };
 }

@@ -18,7 +18,6 @@ mkPackageOverride pkgs.wireshark-cli (
         "--url=https://gitlab.com/wireshark/wireshark"
         "--version-regex=^v([0-9]+\\.[0-9]+\\.[0-9]+)$"
       ];
-      ciWeight = 13;
     };
   }
 )

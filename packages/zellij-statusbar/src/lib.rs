@@ -95,6 +95,7 @@ impl StatusBar {
             Effect::RequestPermissions(self.config.permissions.clone()),
             Effect::Subscribe(vec![
                 EventType::ModeUpdate,
+                // Subscribing keeps the full keymap out of every ModeUpdate payload.
                 EventType::InitialKeybinds,
                 EventType::TabUpdate,
                 EventType::PaneUpdate,
@@ -150,8 +151,10 @@ impl StatusBar {
                 let session = info.session_name.as_deref().unwrap_or_default();
                 let render = self.refresh(context, |client| {
                     let changed = client.mode != info.mode || client.session != session;
-                    client.mode = info.mode;
-                    client.session.replace_range(.., session);
+                    if changed {
+                        client.mode = info.mode;
+                        client.session.replace_range(.., session);
+                    }
                     changed
                 });
                 let rebind = context
@@ -392,18 +395,30 @@ impl StatusBar {
     }
 
     fn click(&self, client_id: ClientId, hit: Hit) -> Option<Effect> {
-        let targets: Vec<PaneId> = match hit {
-            Hit::Notice => self.attention.asks().map(|(item, _)| item.id).collect(),
-            Hit::Count(count) => self.attention.counted(count).map(|item| item.id).collect(),
-            Hit::Tab(id) => return u64::try_from(id).ok().map(Effect::SwitchTab),
-            Hit::Session => return Some(Effect::ToggleSessionCard),
-        };
+        match hit {
+            Hit::Notice => {
+                self.cycle_panes(client_id, self.attention.asks().map(|(item, _)| item.id))
+            }
+            Hit::Count(count) => {
+                self.cycle_panes(client_id, self.attention.counted(count).map(|item| item.id))
+            }
+            Hit::Tab(id) => u64::try_from(id).ok().map(Effect::SwitchTab),
+            Hit::Session => Some(Effect::ToggleSessionCard),
+        }
+    }
+
+    fn cycle_panes(
+        &self,
+        client_id: ClientId,
+        mut targets: impl Iterator<Item = PaneId>,
+    ) -> Option<Effect> {
+        let first = targets.next()?;
         let next = self
             .focus
             .get(&client_id)
-            .and_then(|here| targets.iter().position(|target| target == here))
-            .map_or(0, |position| (position + 1) % targets.len());
-        targets.get(next).copied().map(Effect::FocusPane)
+            .filter(|&&here| here == first || targets.any(|id| id == here))
+            .and_then(|_| targets.next());
+        Some(Effect::FocusPane(next.unwrap_or(first)))
     }
 }
 

@@ -21,7 +21,6 @@ mkPackageOverride pkgs.fontforge (
       })
     ];
     passthru = {
-      ciWeight = 8;
       tripwire = {
         stillNeeded = pkgs.fontforge.version == "20251009";
         reason = "check fontforge patches on version > 20251009";

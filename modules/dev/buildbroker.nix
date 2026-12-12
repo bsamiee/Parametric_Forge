@@ -18,23 +18,40 @@
 
       # --- [BUILDBROKER_PACKAGE] --------------------------------------------------------
 
+      environment = {
+        BUILDBROKER_RUNTIME_DIR = runtimeDir;
+      }
+      // lib.optionalAttrs (cfg.jobs != null) {
+        BUILDBROKER_JOBS = toString cfg.jobs;
+      };
       buildbrokerPkg = pkgs.symlinkJoin {
         name = "buildbroker-wrapped";
         paths = [ pkgs.local.buildbroker ];
         nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
         postBuild = ''
-          wrapProgram "$out/bin/buildbroker" \
-            --set-default BUILDBROKER_RUNTIME_DIR ${lib.escapeShellArg runtimeDir} \
-            ${lib.concatMapStringsSep " " lib.escapeShellArg (
-              lib.optionals (cfg.jobs != null) [
+          wrapProgram "$out/bin/buildbroker" ${
+            lib.concatMapAttrsStringSep " " (
+              name: value:
+              lib.escapeShellArgs [
                 "--set-default"
-                "BUILDBROKER_JOBS"
-                (toString cfg.jobs)
+                name
+                value
               ]
-            )}
+            ) environment
+          }
         '';
       };
       buildbroker = lib.getExe' buildbrokerPkg "buildbroker";
+
+      # --- [WRAPPERS] -------------------------------------------------------------------
+
+      wrappers = pkgs.runCommandLocal "buildbroker-wrappers" { } ''
+        mkdir -p "$out"
+        export XDG_DATA_HOME="$out"
+        ${lib.concatMapStringsSep "\n" (
+          tool: "${lib.getExe pkgs.local.buildbroker} add-wrapper ${lib.escapeShellArg tool}"
+        ) cfg.wrappedTools}
+      '';
     in
     {
 
@@ -76,22 +93,15 @@
         # --- [BUILDBROKER]
 
         # tmp_cleaner deletes a running daemon's socket from the default directory in /tmp
-        home.sessionVariables = {
-          BUILDBROKER_RUNTIME_DIR = runtimeDir;
-        }
-        // lib.optionalAttrs (cfg.jobs != null) { BUILDBROKER_JOBS = toString cfg.jobs; };
+        home.sessionVariables = environment;
 
         # --- [CONFIG_FILES]
 
         xdg.dataFile = lib.genAttrs' cfg.wrappedTools (
           tool:
           lib.nameValuePair "buildbroker/bin/${tool}" {
-            executable = true;
             force = true;
-            text = ''
-              #! /bin/sh
-              exec ${buildbroker} run ${tool} "''${@}"
-            '';
+            source = "${wrappers}/buildbroker/bin/${tool}";
           }
         );
 
@@ -104,10 +114,6 @@
             argv = [
               buildbroker
               "start"
-            ]
-            ++ lib.optionals (cfg.jobs != null) [
-              "--jobs"
-              (toString cfg.jobs)
             ];
             logDir = "${host.logDir}/launchd";
             extra = {

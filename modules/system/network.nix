@@ -1,5 +1,4 @@
 {
-  config,
   lib,
   mkDerived,
   siteOptions,
@@ -7,9 +6,10 @@
 }:
 let
   inherit (lib) mkOption types;
-  inherit (config.local) network;
 
-  # --- [CACHE_SCHEMA] -------------------------------------------------------------------
+  # --- [NETWORK_SCHEMA] -----------------------------------------------------------------
+
+  # --- [CACHES]
 
   cacheType = types.submodule (
     { config, ... }:
@@ -35,58 +35,215 @@ let
           type = types.nullOr types.str;
           default = null;
         };
-        effectiveHost = mkDerived types.str (lib.defaultTo config.host config.readHost);
-        url = mkDerived types.str "https://${config.effectiveHost}?priority=${toString config.priority}";
+        effectiveHost = mkDerived types.str (lib.defaultTo config.host config.readHost) // {
+          defaultText = lib.literalMD "the read host, falling back to the origin host";
+        };
+        url =
+          mkDerived types.str "https://${config.effectiveHost}?priority=${toString config.priority}"
+          // {
+            defaultText = lib.literalMD "the effective HTTPS URL with its cache priority";
+          };
       };
     }
   );
 
-  # --- [SERVICE_SCHEMA] -----------------------------------------------------------------
+  # --- [SERVICES]
 
   # Public endpoint of a fleet service, which Traefik routes on the host serving it
-  serviceType = types.submodule (
-    { name, config, ... }:
-    {
-      options = {
-        host = mkDerived types.str "${name}.${network.domain}";
-        url = mkDerived types.str "https://${config.host}";
-        tailnetPort = mkOption {
-          type = types.nullOr types.port;
-          default = null;
+  serviceType =
+    network:
+    types.submodule (
+      { name, config, ... }:
+      {
+        options = {
+          host = mkOption {
+            type = types.str;
+            default = "${name}.${network.domain}";
+            defaultText = lib.literalMD "the service name under the site domain";
+          };
+          url = mkDerived types.str "https://${config.host}" // {
+            defaultText = lib.literalMD "the service host with the HTTPS scheme";
+          };
+          owner = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+          };
+          tailnetPort = mkOption {
+            type = types.nullOr types.port;
+            default = null;
+          };
+          tailnetAuthority =
+            mkDerived (types.nullOr types.str) (
+              let
+                tailnetHost = lib.defaultTo config.owner (config.health.tailnetHost or null);
+                inherit (network.tailnet) magicDnsSuffix;
+              in
+              if tailnetHost == null || config.tailnetPort == null || magicDnsSuffix == null then
+                null
+              else
+                "${tailnetHost}.${magicDnsSuffix}:${toString config.tailnetPort}"
+            )
+            // {
+              defaultText = lib.literalMD "the tailnet host and port when both are configured";
+            };
+          health = mkOption {
+            type = types.nullOr (
+              types.submodule {
+                options = {
+                  path = mkOption { type = types.str; };
+                  status = mkOption {
+                    type = types.ints.positive;
+                    default = 200;
+                  };
+                  authPath = mkOption {
+                    type = types.nullOr types.str;
+                    default = null;
+                  };
+                  authNetrcRelative = mkOption {
+                    type = types.nullOr types.str;
+                    default = null;
+                  };
+                  tailnetHost = mkOption {
+                    type = types.nullOr types.str;
+                    default = if config.tailnetPort != null then config.owner else null;
+                    defaultText = lib.literalMD "the service owner when a tailnet port is configured";
+                  };
+                  minCertDays = mkOption {
+                    type = types.ints.positive;
+                    default = 14;
+                  };
+                };
+              }
+            );
+            default = null;
+          };
         };
-        health = mkOption {
-          type = types.nullOr (
-            types.submodule {
-              options = {
-                path = mkOption { type = types.str; };
-                status = mkOption {
-                  type = types.ints.positive;
-                  default = 200;
-                };
-                authPath = mkOption {
-                  type = types.nullOr types.str;
-                  default = null;
-                };
-                authNetrcRelative = mkOption {
-                  type = types.nullOr types.str;
-                  default = null;
-                };
-                tailnetHost = mkOption {
-                  type = types.nullOr types.str;
-                  default = null;
-                };
-                minCertDays = mkOption {
-                  type = types.ints.positive;
-                  default = 14;
-                };
-              };
-            }
-          );
-          default = null;
+      }
+    );
+
+  # --- [NETWORK]
+
+  networkType = types.submodule (
+    { config, ... }:
+    {
+      freeformType = types.lazyAttrsOf types.anything;
+      options = {
+        reverseDns = mkOption { type = types.str; };
+        domain = mkOption { type = types.str; };
+        services = mkOption {
+          type = types.lazyAttrsOf (serviceType config);
+          default = { };
+        };
+        # GitHub account that owns every local.users repository
+        github.owner = mkOption { type = types.str; };
+        cloudflare = {
+          accountId = mkOption { type = types.str; };
+          r2Endpoint = mkDerived types.str "${config.cloudflare.accountId}.r2.cloudflarestorage.com" // {
+            defaultText = lib.literalMD "the Cloudflare R2 hostname for the configured account";
+          };
+        };
+        tailnet = {
+          magicDnsSuffix = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+          };
+          cidrs = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+          };
+          # The tailnet policy grants root Tailscale SSH on these tags
+          serverTags = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+          };
+          peerRelayPort = mkOption {
+            type = types.nullOr types.port;
+            default = null;
+          };
+          taildrive = {
+            enable = mkOption {
+              type = types.bool;
+              default = false;
+            };
+            name = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+            };
+          };
+        };
+        caches = mkOption {
+          type = types.lazyAttrsOf cacheType;
+          default = { };
         };
       };
     }
   );
+  networkOption = mkOption {
+    type = networkType;
+    default = { };
+  };
+
+  # --- [NETWORK_DEFAULTS] ---------------------------------------------------------------
+
+  networkDefaults =
+    { config, ... }:
+    let
+      inherit (lib) mkDefault;
+    in
+    {
+      reverseDns = mkDefault "dev.bsamiee";
+      domain = mkDefault "parametric-arsenal.cloud";
+      services = {
+        atuin = {
+          owner = mkDefault "lucky";
+          health.path = mkDefault "/healthz";
+        };
+        nix-cache = {
+          owner = mkDefault "lucky";
+          health = {
+            path = mkDefault "/readyz";
+            authPath = mkDefault (if config.caches.private.authRead then "/nix-cache-info" else null);
+            authNetrcRelative = mkDefault (if config.caches.private.authRead then "op/nix-netrc" else null);
+          };
+        };
+        nx-cache = {
+          owner = mkDefault "derby";
+          health.path = mkDefault "/health";
+        };
+        storage = {
+          owner = mkDefault "derby";
+          tailnetPort = mkDefault 7412;
+          health.path = mkDefault "/health/ready";
+        };
+      };
+      github.owner = mkDefault "bsamiee";
+      cloudflare.accountId = mkDefault "e04239eae80b99670a656ccd11e546c8";
+      tailnet = {
+        magicDnsSuffix = mkDefault "tailec0014.ts.net";
+        cidrs = mkDefault [
+          "100.64.0.0/10"
+          "fd7a:115c:a1e0::/48"
+        ];
+        serverTags = mkDefault [ "tag:server" ];
+        peerRelayPort = mkDefault 40000;
+      };
+      caches = {
+        private = {
+          host = mkDefault config.services.nix-cache.host;
+          authRead = mkDefault true;
+          # The name is part of the signing key's identity, independent of the serving address.
+          publicKey = mkDefault "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
+          login = mkDefault "niks3";
+          priority = mkDefault 45;
+        };
+        numtide = {
+          host = mkDefault "cache.numtide.com";
+          publicKey = mkDefault "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
+          priority = mkDefault 50;
+          workstationOnly = mkDefault true;
+        };
+      };
+    };
 
   # --- [PORT_OPTIONS] -------------------------------------------------------------------
 
@@ -127,123 +284,14 @@ in
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
-  options.local.network = mkOption {
+  options.local.network = networkOption // {
     readOnly = true;
-    type = types.submodule (
-      { config, ... }:
-      {
-        options = {
-          reverseDns = mkOption { type = types.str; };
-          domain = mkOption { type = types.str; };
-          services = mkOption { type = types.attrsOf serviceType; };
-          # GitHub account that owns every local.users repository
-          github.owner = mkOption { type = types.str; };
-          cloudflare = {
-            accountId = mkOption { type = types.str; };
-            r2Endpoint = mkDerived types.str "${config.cloudflare.accountId}.r2.cloudflarestorage.com";
-          };
-          backup.b2Bucket = mkOption {
-            type = types.nullOr types.str;
-            default = null;
-          };
-          tailnet = {
-            magicDnsSuffix = mkOption { type = types.str; };
-            cidrs = mkOption { type = types.listOf types.str; };
-            # The tailnet policy grants root Tailscale SSH on these tags
-            serverTags = mkOption { type = types.listOf types.str; };
-            peerRelayPort = mkOption {
-              type = types.nullOr types.port;
-              default = 40000;
-            };
-            taildrive = {
-              enable = mkOption {
-                type = types.bool;
-                default = false;
-              };
-              name = mkOption {
-                type = types.nullOr types.str;
-                default = null;
-              };
-            };
-          };
-          caches = mkOption { type = types.attrsOf cacheType; };
-        };
-      }
-    );
+    default = networkDefaults;
   };
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  config._module.args = { inherit portOptions; };
-
-  # --- [DEFINITIONS] --------------------------------------------------------------------
-
-  config.local.network =
-    let
-      inherit (network) services;
-    in
-    {
-
-      # --- [REVERSE_DNS]
-
-      reverseDns = "dev.bsamiee";
-
-      # --- [DOMAIN]
-
-      domain = "parametric-arsenal.cloud";
-      services = {
-        atuin.health.path = "/healthz";
-        nix-cache.health = {
-          path = "/readyz";
-          authPath = lib.mkIf network.caches.private.authRead "/nix-cache-info";
-          authNetrcRelative = lib.mkIf network.caches.private.authRead "op/nix-netrc";
-        };
-        nx-cache.health.path = "/health";
-        storage = {
-          tailnetPort = 7412;
-          health = {
-            path = "/health/ready";
-            tailnetHost = "derby";
-          };
-        };
-      };
-
-      # --- [ACCOUNTS]
-
-      github.owner = "bsamiee";
-      cloudflare.accountId = "e04239eae80b99670a656ccd11e546c8";
-      backup.b2Bucket = "parametric-arsenal-cloud-backup";
-
-      # --- [TAILNET]
-
-      tailnet = {
-        magicDnsSuffix = "tailec0014.ts.net";
-        cidrs = [
-          "100.64.0.0/10"
-          "fd7a:115c:a1e0::/48"
-        ];
-        serverTags = [ "tag:server" ];
-      };
-
-      # --- [CACHES]
-
-      caches = {
-        private = {
-          inherit (services.nix-cache) host;
-          # Fork 1B (default, 401-gated): readHost = null, authRead = true; Fork 1A (CDN): readHost = "cache.<domain>", authRead = false
-          authRead = true;
-          publicKey = "${services.nix-cache.host}-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
-          login = "niks3";
-          priority = 45;
-        };
-        numtide = {
-          host = "cache.numtide.com";
-          publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
-          priority = 50;
-          workstationOnly = true;
-        };
-      };
-    };
+  config._module.args = { inherit networkDefaults networkOption portOptions; };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 

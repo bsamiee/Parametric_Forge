@@ -1,3 +1,12 @@
+let
+
+  # --- [CLOUD_DIRECTORIES] -------------------------------------------------------------
+
+  cloudDirectories = [
+    "Library/CloudStorage"
+    "Library/Mobile Documents"
+  ];
+in
 {
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
@@ -38,12 +47,7 @@
         globs = [
           "!.git"
         ]
-        ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
-          "!Library/CloudStorage/**"
-          "!Library/Mobile Documents/**"
-          "!**/Library/CloudStorage/**"
-          "!**/Library/Mobile Documents/**"
-        ];
+        ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (map (dir: "!**/${dir}/**") cloudDirectories);
       in
       {
         package = lib.mkDefault (pkgFor "ripgrep");
@@ -172,12 +176,7 @@
           ignores = [
             ".git"
           ]
-          ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
-            "Library/CloudStorage/"
-            "Library/Mobile Documents/"
-            "**/Library/CloudStorage/"
-            "**/Library/Mobile Documents/"
-          ];
+          ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (map (dir: "**/${dir}/") cloudDirectories);
         };
 
         # --- [CONFIG_FILES]

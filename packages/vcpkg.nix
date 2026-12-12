@@ -1,31 +1,12 @@
 {
   makeBinaryWrapper,
   pkgs,
-  stdenvNoCC,
 }:
-let
-
-  # --- [VCPKG_TOOL] ---------------------------------------------------------------------
-
-  unwrappedTool = stdenvNoCC.mkDerivation {
-    pname = "vcpkg-tool-unwrapped";
-    inherit (pkgs.vcpkg-tool) version;
-    dontUnpack = true;
-    preferLocalBuild = true;
-    strictDeps = true;
-    disallowedReferences = [ pkgs.vcpkg-tool ];
-    installPhase = ''
-      runHook preInstall
-      install -Dm755 "${pkgs.vcpkg-tool}/bin/.vcpkg-wrapped" "$out/bin/vcpkg"
-      runHook postInstall
-    '';
-  };
-in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 (pkgs.vcpkg.override {
-  vcpkg-tool = unwrappedTool;
+  vcpkg-tool = pkgs.vcpkg-tool.override { doWrap = false; };
   makeWrapper = makeBinaryWrapper;
 }).overrideAttrs
   (

@@ -1,12 +1,29 @@
-{ lib, siteOptions, ... }:
 {
+  config,
+  lib,
+  siteOptions,
+  ...
+}:
+let
 
-  # --- [OPTIONS] ------------------------------------------------------------------------
+  # --- [APPLICATION_SCHEMA] -------------------------------------------------------------
 
-  options.local.applications = lib.mkOption {
+  handlerFields = [
+    "utis"
+    "extensions"
+    "schemes"
+  ];
+  handlerOptions = lib.genAttrs handlerFields (
+    _:
+    lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+    }
+  );
+  applicationOption = lib.mkOption {
     type = lib.types.attrsOf (
       lib.types.submodule {
-        options = {
+        options = handlerOptions // {
           id = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
@@ -47,18 +64,6 @@
             type = lib.types.attrsOf lib.types.str;
             default = { };
           };
-          utis = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [ ];
-          };
-          extensions = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [ ];
-          };
-          schemes = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [ ];
-          };
           sparkle = lib.mkOption {
             type = lib.types.bool;
             default = false;
@@ -71,42 +76,6 @@
             type = lib.types.attrsOf lib.types.anything;
             default = { };
           };
-          extraDefaults = lib.mkOption {
-            type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
-            default = { };
-          };
-          # Home-relative file path so flake-level rows remain host-independent
-          jsonPatch = lib.mkOption {
-            type = lib.types.nullOr (
-              lib.types.submodule {
-                options = {
-                  file = lib.mkOption { type = lib.types.str; };
-                  exe = lib.mkOption {
-                    type = lib.types.nullOr lib.types.str;
-                    default = null;
-                  };
-                  path = lib.mkOption {
-                    type = lib.types.listOf lib.types.str;
-                    default = [ ];
-                  };
-                  indent = lib.mkOption {
-                    type = lib.types.str;
-                    default = "--indent 2";
-                  };
-                  create = lib.mkOption {
-                    type = lib.types.bool;
-                    default = false;
-                  };
-                  patch = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
-                };
-              }
-            );
-            default = null;
-          };
-          staticFiles = lib.mkOption {
-            type = lib.types.attrsOf lib.types.str;
-            default = { };
-          };
           spotlightExclude = lib.mkOption {
             type = lib.types.listOf lib.types.str;
             default = [ ];
@@ -116,6 +85,29 @@
     );
     default = { };
   };
+
+  # --- [APPLICATION_DEFAULTS] -----------------------------------------------------------
+
+  fields = lib.mapAttrs (_: lib.mkDefault);
+  applicationDefaults = lib.mapAttrs (
+    _: app:
+    fields app
+    // {
+      appBins = fields app.appBins;
+      defaults = fields app.defaults;
+    }
+    // lib.optionalAttrs (app.mas != null) { mas = fields app.mas; }
+  ) config.local.applications;
+in
+{
+
+  # --- [OPTIONS] ------------------------------------------------------------------------
+
+  options.local.applications = applicationOption;
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  config._module.args = { inherit applicationDefaults applicationOption; };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
@@ -129,6 +121,7 @@
     let
       siteApps = config.local.site.applications;
       home = config.home.homeDirectory;
+      launchServices = "${home}/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist";
       copyAppsRoot = "${home}/${config.targets.darwin.copyApps.directory}";
       hmApps = config.local.applications;
       rows = lib.attrValues hmApps;
@@ -145,13 +138,10 @@
           map (uti: lib.nameValuePair uti r.id) r.utis
           ++ map (ext: lib.nameValuePair "extension:${ext}" r.id) r.extensions
         )
-        |> lib.listToAttrs
-        |> plist.generate "default-type-handlers.plist";
+        |> lib.listToAttrs;
       urlHandlers =
-        rows
-        |> lib.concatMap (r: map (scheme: lib.nameValuePair scheme r.id) r.schemes)
-        |> lib.listToAttrs
-        |> plist.generate "default-url-handlers.plist";
+        rows |> lib.concatMap (r: map (scheme: lib.nameValuePair scheme r.id) r.schemes) |> lib.listToAttrs;
+      handlers = lib.filterAttrs (_: row: lib.any (field: row.${field} != [ ]) handlerFields) hmApps;
 
       # --- [BUNDLED_CLI]
 
@@ -177,13 +167,46 @@
         name = "default-applications";
         runtimeInputs = [ pkgs.local.utiluti ];
         text = ''
-          ${lib.optionalString (copiedApps != [ ])
-            "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArgs copiedApps}"
+          mode=''${1-}
+          [[ $mode != --file-types ]] || shift
+
+          apply_handlers() {
+            local registered report
+            local -a args=()
+            [[ -z $2 ]] || args+=(--type-file "$2")
+            [[ $mode == --file-types || -z $3 ]] || args+=(--url-file "$3")
+            (( ''${#args[@]} )) || return 0
+            registered=''${ utiluti app for-id "$1"; } || return
+            [[ -d "''${registered%%$'\n'*}" ]] || { printf 'Skipping unregistered app %s\n' "$1" >&2; return 0; }
+            # utiluti manage reports row failures in its output and exits successfully.
+            report=''${ utiluti manage "''${args[@]}"; } &&
+              [[ $report != ERROR:* && $report != *$'\n'ERROR:* ]] && return 0
+            printf 'Could not apply handlers for %s\n%s\n' "$1" "$report" >&2
+            return 1
           }
-          if ! report=''${ utiluti manage --type-file ${typeHandlers} --url-file ${urlHandlers}; } || [[ $report == *ERROR:* ]]; then
-            printf '%s\n' "$report" >&2
-            exit 1
-          fi
+
+          (( $# )) || set -- ${lib.escapeShellArgs (lib.attrNames handlers)}
+          status=0
+          for app; do
+            case "$app" in
+              ${lib.concatMapAttrsStringSep "\n" (
+                name: row:
+                let
+                  file =
+                    kind: entries:
+                    let
+                      owned = lib.filterAttrs (_: id: id == row.id) entries;
+                    in
+                    lib.escapeShellArg (
+                      lib.optionalString (owned != { }) (toString (plist.generate "default-${name}-${kind}.plist" owned))
+                    );
+                in
+                "${lib.escapeShellArg name}) apply_handlers ${lib.escapeShellArg row.id} ${file "types" typeHandlers} ${file "urls" urlHandlers} || status=1 ;;"
+              ) handlers}
+              *) printf 'Unknown handler app: %s\n' "$app" >&2; exit 64 ;;
+            esac
+          done
+          exit "$status"
         '';
       };
     in
@@ -196,7 +219,7 @@
         applications = lib.mkOption {
           type = lib.types.attrsOf (
             lib.types.submodule {
-              options = {
+              options = handlerOptions // {
                 id = lib.mkOption { type = lib.types.str; };
                 path = lib.mkOption {
                   type = lib.types.nullOr lib.types.str;
@@ -206,21 +229,13 @@
                   type = lib.types.attrsOf lib.types.str;
                   default = { };
                 };
-                utis = lib.mkOption {
-                  type = lib.types.listOf lib.types.str;
-                  default = [ ];
-                };
-                extensions = lib.mkOption {
-                  type = lib.types.listOf lib.types.str;
-                  default = [ ];
-                };
-                schemes = lib.mkOption {
-                  type = lib.types.listOf lib.types.str;
-                  default = [ ];
-                };
               };
             }
           );
+          default = { };
+        };
+        applicationDefaults = lib.mkOption {
+          type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
           default = { };
         };
         copyAppsRoot = lib.mkOption {
@@ -244,31 +259,10 @@
           let
             p = if a.copyApp != null then "${copyAppsRoot}/${a.copyApp}" else a.path;
           in
-          {
-            inherit (a)
-              id
-              utis
-              extensions
-              schemes
-              ;
+          lib.getAttrs ([ "id" ] ++ handlerFields) a
+          // {
             path = p;
             bins = lib.mapAttrs (_: rel: if lib.hasPrefix "/" rel then rel else "${p}/${rel}") a.appBins;
-          }
-        );
-
-      config.local.jsonPatches =
-        siteApps
-        |> lib.filterAttrs (_: a: a.jsonPatch != null)
-        |> lib.mapAttrs (
-          _: a: {
-            inherit (a.jsonPatch)
-              exe
-              path
-              indent
-              create
-              patch
-              ;
-            file = "${home}/${a.jsonPatch.file}";
           }
         );
 
@@ -282,34 +276,18 @@
       # --- [DEFAULTS]
 
       config.targets.darwin.copyApps.enable = false;
-      config.targets.darwin.defaults = lib.mkMerge (
-        siteApps
-        |> lib.attrValues
-        |> lib.concatMap (
-          a:
-          lib.optional (a.id != null && (a.sparkle || a.preventSleep || a.defaults != { })) {
-            ${a.id} =
-              lib.optionalAttrs a.sparkle {
-                SUEnableAutomaticChecks = true;
-                SUAutomaticallyUpdate = true;
-              }
-              // lib.optionalAttrs a.preventSleep { NSAppSleepDisabled = true; }
-              // a.defaults;
-          }
-          ++ lib.optional (a.extraDefaults != { }) (
-            lib.mapAttrs' (rel: val: lib.nameValuePair "${home}/${rel}" val) a.extraDefaults
-          )
-        )
-      );
-
-      # --- [CONFIG_FILES]
-
-      config.home.file = lib.concatMapAttrs (
-        _: a:
-        lib.mapAttrs (_: text: {
-          inherit text;
-          force = true;
-        }) a.staticFiles
+      config.local.applicationDefaults = lib.concatMapAttrs (
+        _: app:
+        let
+          defaults =
+            lib.optionalAttrs app.sparkle {
+              SUEnableAutomaticChecks = true;
+              SUAutomaticallyUpdate = true;
+            }
+            // lib.optionalAttrs app.preventSleep { NSAppSleepDisabled = true; }
+            // app.defaults;
+        in
+        lib.optionalAttrs (app.id != null && defaults != { }) { ${app.id} = defaults; }
       ) siteApps;
 
       # --- [ACTIVATION]
@@ -318,12 +296,6 @@
         copyApps = lib.mkIf (config.local.copyAppPackages != [ ]) {
           paths = [ (lib.escapeShellArg copyAppsRoot) ];
         };
-        setDefaultApplications.paths = map lib.escapeShellArg (
-          copiedApps
-          ++ [
-            "${home}/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist"
-          ]
-        );
       };
       config.home.activation = {
         copyApps =
@@ -337,12 +309,18 @@
           lib.mkIf (config.local.copyAppPackages != [ ]) (
             lib.hm.dag.entryAfter [ "linkGeneration" ] ''
               target=${lib.escapeShellArg copyAppsRoot}
+              [[ ! -L $target ]] || { printf 'Refusing to copy apps through a symbolic directory: %s\n' "$target" >&2; exit 1; }
               [[ -d $target ]] || run /bin/mkdir -p "$target"
               run ${lib.getExe pkgs.rsync} --recursive --checksum --perms --links --copy-unsafe-links --specials --delete --chmod=+w ${appsEnv}/Applications/ "$target"
+              ${lib.concatMapStringsSep "\n" (path: ''
+                [[ ! -d ${lib.escapeShellArg path} ]] || run /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArg path}
+              '') copiedApps}
             ''
           );
         setDefaultApplications = lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ] ''
-          run ${lib.getExe defaultApplications}
+          # Existing profiles retain their Launch Services selections.
+          # Scheme changes can require an interactive system consent dialog.
+          [[ -v oldGenPath || -e ${lib.escapeShellArg launchServices} ]] || run ${lib.getExe defaultApplications} --file-types
         '';
       };
     };

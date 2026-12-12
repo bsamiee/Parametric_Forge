@@ -4,281 +4,430 @@ use std::fs::{self, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
+use std::process::{self, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
-// --- [CONSTANTS] -------------------------------------------------------------------------
+// --- [MODELS] ----------------------------------------------------------------------------
 
 static CASE_SEQ: AtomicU64 = AtomicU64::new(0);
 
-// --- [HELPERS] ---------------------------------------------------------------------------
-
-struct TempCase {
+struct Fixture {
     root: PathBuf,
+    nix: PathBuf,
 }
 
-impl TempCase {
-    fn new(tag: &str) -> io::Result<Self> {
+impl Fixture {
+    fn new() -> io::Result<Self> {
         let seq = CASE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("flakenv-exports-{tag}-{}-{seq}", process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root)?;
-        Ok(Self { root })
+        let root = std::env::temp_dir().join(format!("flakenv-exports-{}-{seq}", process::id()));
+        fs::create_dir_all(root.join("tools/bin"))?;
+        let nix = root.join("fake-nix");
+        fs::write(
+            &nix,
+            r#"#!/bin/sh
+if [ "${NIX_CONFIG-}" = invalid-line ]; then exit 70; fi
+case "$1" in
+  eval) cat route.json ;;
+  build) ln -s "$FLAKENV_TEST_PROFILE" "$3" ;;
+  print-dev-env) ln -sfn "$FLAKENV_TEST_PROFILE" "$7" && cat profile ;;
+  *) exit 2 ;;
+esac
+"#,
+        )?;
+        fs::set_permissions(&nix, Permissions::from_mode(0o755))?;
+        Ok(Self { root, nix })
     }
 
-    fn write_exec(&self, name: &str, body: &str) -> io::Result<PathBuf> {
-        let path = self.root.join(name);
-        fs::write(&path, body)?;
-        fs::set_permissions(&path, Permissions::from_mode(0o755))?;
-        Ok(path)
+    fn checkout(&self, name: &str, attr: &str) -> io::Result<PathBuf> {
+        let project = self.root.join(name);
+        fs::create_dir_all(&project)?;
+        fs::write(project.join("flake.nix"), "{ outputs = _: {}; }\n")?;
+        fs::write(project.join("flake.lock"), "{\"version\":7}\n")?;
+        fs::write(
+            project.join("route.json"),
+            json!({
+                "attr": attr,
+                "drv": "/nix/store/mock.drv",
+                "scope": { "prefix": "", "excluded": ["alternate"] },
+                "watches": ["watched.toml"],
+                "activation": {
+                    "version": 1,
+                    "profile": self.root.join("tools"),
+                    "derivation": "/nix/store/profile.drv",
+                    "path": ["@root@/.venv/bin"],
+                    "variables": {
+                        "CALLER_RESULT": { "command": "printf '%s' \"${CALLER_INPUT-}\"" },
+                        "EMPTY": { "default": "fallback" },
+                        "FORCED": "project",
+                        "PROJECT": "@root@",
+                        "UNSET": null,
+                        "VIRTUAL_ENV": { "ifDir": "@root@/.venv" }
+                    },
+                    "hook": "",
+                    "watches": ["manifest.toml"]
+                }
+            })
+            .to_string(),
+        )?;
+        Ok(project)
+    }
+
+    fn cmd(&self, cwd: &Path) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_flakenv"));
+        cmd.current_dir(cwd)
+            .env("HOME", self.root.join("home"))
+            .env("XDG_CACHE_HOME", self.root.join("cache"))
+            .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("FLAKENV_TRUSTED_PREFIXES", &self.root)
+            .env("FLAKENV_TEST_PROFILE", self.root.join("tools"))
+            .env("FLAKENV_PATH_PRIORITY", "/machine-priority")
+            .env("FLAKENV_NIX_BIN", &self.nix)
+            .env("FLAKENV_BASH_BIN", "bash")
+            .env("PATH", "/usr/bin:/bin")
+            .env_remove("FLAKENV_ANGRR_BIN")
+            .env_remove("_FLAKENV_STATE")
+            .env_remove("DIRENV_DIFF");
+        cmd
     }
 }
 
-impl Drop for TempCase {
+impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
 
-fn setup_fake_flake(case: &TempCase) -> io::Result<(PathBuf, PathBuf, PathBuf)> {
-    let proj = case.root.join("project");
-    let fake_store = case.root.join("store-env");
-    fs::create_dir_all(&proj)?;
-    fs::create_dir_all(fake_store.join("bin"))?;
-    fs::write(proj.join("flake.nix"), "{ outputs = _: {}; }\n")?;
-    fs::write(proj.join("flake.lock"), "{\"version\":7}\n")?;
-    fs::write(proj.join("watched.toml"), "v = 1\n")?;
-
-    let fail_flag = case.root.join("fail-nix");
-    let fake_nix = case.write_exec(
-        "fake-nix",
-        &format!(
-            "#!/bin/sh\n\
-             if [ \"$1\" = \"eval\" ]; then\n\
-               exit 1\n\
-             fi\n\
-             if [ \"$1\" = \"print-dev-env\" ]; then\n\
-               if [ -f '{fail}' ]; then\n\
-                 printf 'syntax error in flake.nix\\n' >&2\n\
-                 exit 1\n\
-               fi\n\
-               profile=\"\"\n\
-               while [ $# -gt 0 ]; do\n\
-                 if [ \"$1\" = \"--profile\" ]; then shift; profile=\"$1\"; fi\n\
-                 shift\n\
-               done\n\
-               ln -sfn '{store}' \"$profile\"\n\
-               cat <<'SCRIPT'\n\
-export PATH=\"{store}/bin:$PATH\"\n\
-export DEMO_VAR=\"hello-world\"\n\
-unset DROP_ME\n\
-_DEV_ENV_DEFAULTS[DEFAULT_KEY]=\"default-val\"\n\
-[[ -n ${{DEFAULT_KEY-}} ]] || export DEFAULT_KEY=\"default-val\"\n\
-watch_file \"$PWD/watched.toml\"\n\
-SCRIPT\n\
-               exit 0\n\
-             fi\n\
-             exit 1\n",
-            fail = fail_flag.display(),
-            store = fake_store.display(),
-        ),
-    )?;
-    Ok((proj, fake_nix, fail_flag))
+fn stdout(output: Output) -> io::Result<String> {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).map_err(io::Error::other)
 }
 
-fn base_cmd(case_dir: &Path, cwd: &Path, fake_nix: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_flakenv"));
-    cmd.current_dir(cwd)
-        .env("HOME", case_dir.join("home"))
-        .env("XDG_CACHE_HOME", case_dir.join("cache"))
-        .env("XDG_STATE_HOME", case_dir.join("state"))
-        .env("FLAKENV_TRUSTED_PREFIXES", case_dir)
-        .env("FLAKENV_NIX_BIN", fake_nix)
-        .env("FLAKENV_BASH_BIN", "bash")
-        .env_remove("FLAKENV_ANGRR_BIN")
-        .env_remove("DIRENV_DIR")
-        .env_remove("DIRENV_WATCHES")
-        .env_remove("DIRENV_DIFF");
-    cmd
+fn json_output(output: Output) -> io::Result<Value> {
+    serde_json::from_str(&stdout(output)?).map_err(io::Error::other)
 }
 
 // --- [TESTS] -----------------------------------------------------------------------------
 
 #[test]
-fn export_writes_private_fast_cache_and_preserves_defaults() -> io::Result<()> {
-    let case = TempCase::new("fast-cache")?;
-    let (proj, fake_nix, _) = setup_fake_flake(&case)?;
-
-    let out = base_cmd(&case.root, &proj, &fake_nix)
-        .env("DEFAULT_KEY", "caller-override")
-        .env("DROP_ME", "stale")
-        .args(["export", "zsh"])
-        .output()?;
-    assert!(
-        out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("export DEMO_VAR='hello-world';"));
-    assert!(stdout.contains("unset DROP_ME;"));
-    assert!(!stdout.contains("DEFAULT_KEY="));
-
-    let fast_dir = case.root.join("cache/flakenv/fast");
-    let dir_mode = fs::metadata(&fast_dir)?.permissions().mode() & 0o777;
-    assert_eq!(dir_mode, 0o700);
-
-    let env_files: Vec<PathBuf> = fs::read_dir(&fast_dir)?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "env"))
-        .collect();
-    assert_eq!(env_files.len(), 1);
-    let Some(first_env) = env_files.first() else {
-        return Err(io::Error::other("missing fast cache file"));
+fn shared_profile_rebases_every_caller_and_worktree() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let first = fixture.checkout("worktree-a", "default")?;
+    let second = fixture.checkout("worktree-b", "other")?;
+    let output = |cwd: &Path, caller, forced: Option<&str>, empty: Option<&str>| {
+        let mut cmd = fixture.cmd(cwd);
+        cmd.env("CALLER_INPUT", caller).env("UNSET", "before");
+        for (key, value) in [("FORCED", forced), ("EMPTY", empty)] {
+            if let Some(value) = value {
+                cmd.env(key, value);
+            } else {
+                cmd.env_remove(key);
+            }
+        }
+        json_output(cmd.args(["export", "json", "--clean"]).output()?)
     };
-    let file_mode = fs::metadata(first_env)?.permissions().mode() & 0o777;
-    assert_eq!(file_mode, 0o600);
-    let body = fs::read_to_string(first_env)?;
-    assert!(body.contains("_df_d 'DEFAULT_KEY' 'default-val'"));
-    assert!(body.contains("watched.toml"));
+    let first = fs::canonicalize(first)?;
+    let second = fs::canonicalize(second)?;
+    let initial = output(&first, "first", Some("project"), Some(""))?;
+    assert_eq!(
+        initial,
+        json!({
+            "CALLER_RESULT": "first",
+            "PATH": format!("/machine-priority:{}/.venv/bin:{}/tools/bin:/usr/bin:/bin",
+                first.display(), fixture.root.display()),
+            "PROJECT": first,
+            "UNSET": null,
+            "VIRTUAL_ENV": null
+        })
+    );
+    let warm = output(&first, "second", Some("caller"), None)?;
+    assert_eq!(
+        warm.get("CALLER_RESULT").and_then(Value::as_str),
+        Some("second")
+    );
+    assert_eq!(warm.get("FORCED").and_then(Value::as_str), Some("project"));
+    assert_eq!(warm.get("EMPTY").and_then(Value::as_str), Some("fallback"));
+    let other = output(&second, "third", None, None)?;
+    assert_eq!(other.get("PROJECT"), Some(&json!(second)));
+    assert_eq!(
+        other.get("CALLER_RESULT").and_then(Value::as_str),
+        Some("third")
+    );
+    let layouts = fixture.root.join("cache/flakenv/layouts");
+    assert_eq!(fs::read_dir(&layouts)?.count(), 2);
+    assert_eq!(fs::metadata(layouts)?.permissions().mode() & 0o777, 0o700);
     Ok(())
 }
 
 #[test]
-fn json_export_is_clean_and_idempotent_for_ide() -> io::Result<()> {
-    let case = TempCase::new("json")?;
-    let (proj, fake_nix, _) = setup_fake_flake(&case)?;
-
-    let first = base_cmd(&case.root, &proj, &fake_nix)
-        .env("DROP_ME", "stale")
-        .args(["export", "json", "--clean"])
+fn shell_restores_missing_and_empty_values_and_preserves_caller_path_edits() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let project = fixture.checkout("worktree", "default")?;
+    let outside = fixture.root.join("outside");
+    fs::create_dir(&outside)?;
+    fs::create_dir(project.join("alternate"))?;
+    fs::create_dir(project.join("sibling"))?;
+    let output = fixture
+        .cmd(&project)
+        .env("EMPTY", "")
+        .env("UNSET", "")
+        .env_remove("FORCED")
+        .args([
+            "exec",
+            "--",
+            "bash",
+            "--noprofile",
+            "--norc",
+            "-ec",
+            r#"
+            [ "$FORCED" = project ]
+            [ "${UNSET+x}" = "" ]
+            export PATH="/caller:$PATH"
+            mv route.json unavailable
+            cd sibling
+            [[ -z $(command "$FLAKENV_TEST_BIN" sync) ]]
+            cd ../alternate
+            if command "$FLAKENV_TEST_BIN" sync >/dev/null 2>&1; then exit 1; fi
+            cd "$FLAKENV_TEST_OUTSIDE"
+            eval "$(command "$FLAKENV_TEST_BIN" sync)"
+            printf '%s|%s|%s|%s\n' "${FORCED-absent}" "${EMPTY-absent}" "${UNSET-absent}" "$PATH"
+        "#,
+        ])
+        .env("FLAKENV_TEST_OUTSIDE", outside)
+        .env("FLAKENV_TEST_BIN", env!("CARGO_BIN_EXE_flakenv"))
+        .env_remove("BASH_ENV")
         .output()?;
-    assert!(first.status.success());
-    let parsed: Value = serde_json::from_slice(&first.stdout)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    assert_eq!(
-        parsed.get("DEMO_VAR").and_then(Value::as_str),
-        Some("hello-world")
-    );
-    assert_eq!(
-        parsed.get("DEFAULT_KEY").and_then(Value::as_str),
-        Some("default-val")
-    );
-    assert_eq!(parsed.get("DROP_ME"), Some(&Value::Null));
-    let dir_val = parsed
-        .get("DIRENV_DIR")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let watches_val = parsed
-        .get("DIRENV_WATCHES")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let diff_val = parsed
-        .get("DIRENV_DIFF")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    assert_ne!(dir_val, "");
-    assert_ne!(watches_val, "");
-    assert_ne!(diff_val, "");
-
-    // Re-running with identical DIRENV_DIR and DIRENV_WATCHES emits empty no-op stdout
-    let second = base_cmd(&case.root, &proj, &fake_nix)
-        .env("DIRENV_DIR", dir_val)
-        .env("DIRENV_WATCHES", watches_val)
-        .env("DIRENV_DIFF", diff_val)
-        .args(["export", "json"])
-        .output()?;
-    assert!(second.status.success());
-    assert_eq!(second.stdout, b"");
-
-    // Leaving directory emits unload diff restoring previous values
-    let outside = case.root.join("outside");
-    fs::create_dir_all(&outside)?;
-    let unload = base_cmd(&case.root, &outside, &fake_nix)
-        .env("DIRENV_DIR", dir_val)
-        .env("DIRENV_WATCHES", watches_val)
-        .env("DIRENV_DIFF", diff_val)
-        .args(["export", "json"])
-        .output()?;
-    assert!(unload.status.success());
-    let unload_val: Value = serde_json::from_slice(&unload.stdout)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    assert_eq!(unload_val.get("DEMO_VAR"), Some(&Value::Null));
-    assert_eq!(
-        unload_val.get("DROP_ME").and_then(Value::as_str),
-        Some("stale")
-    );
-    assert_eq!(unload_val.get("DIRENV_DIR"), Some(&Value::Null));
+    assert_eq!(stdout(output)?, "absent|||/caller:/usr/bin:/bin\n");
     Ok(())
 }
 
 #[test]
-fn fallback_uses_last_good_without_poisoning_fast_cache() -> io::Result<()> {
-    let case = TempCase::new("fallback")?;
-    let (proj, fake_nix, fail_flag) = setup_fake_flake(&case)?;
+fn route_evaluation_and_realization_use_the_restored_caller_environment() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let from = fixture.checkout("from", "default")?;
+    let to = fs::canonicalize(fixture.checkout("to", "other")?)?;
+    let route = from.join("route.json");
+    let mut descriptor: Value =
+        serde_json::from_slice(&fs::read(&route)?).map_err(io::Error::other)?;
+    let variables = descriptor
+        .pointer_mut("/activation/variables")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| io::Error::other("fixture activation has no variables"))?;
+    variables.insert("NIX_CONFIG".into(), json!("invalid-line"));
+    fs::write(
+        route,
+        serde_json::to_vec(&descriptor).map_err(io::Error::other)?,
+    )?;
 
-    // Warm build populates .last-good
-    let warm = base_cmd(&case.root, &proj, &fake_nix)
-        .args(["export", "zsh"])
+    let output = fixture
+        .cmd(&from)
+        .env("NIX_CONFIG", "caller")
+        .env_remove("BASH_ENV")
+        .args([
+            "exec",
+            "--",
+            "bash",
+            "-ec",
+            r#"[ "$NIX_CONFIG" = invalid-line ]; cd "$2"; "$1" export json --clean"#,
+            "--",
+            env!("CARGO_BIN_EXE_flakenv"),
+        ])
+        .arg(&to)
         .output()?;
-    assert!(warm.status.success());
-
-    // Break flake.nix and flip fake-nix to fail
-    fs::write(&fail_flag, "1")?;
-    fs::write(proj.join("flake.nix"), "{ broken = ; }\n")?;
-
-    let fallback = base_cmd(&case.root, &proj, &fake_nix)
-        .args(["export", "zsh"])
-        .output()?;
-    assert!(!fallback.status.success());
-    let stdout = String::from_utf8_lossy(&fallback.stdout);
-    assert!(stdout.contains("export FLAKENV_DID_FALLBACK='1';"));
-    assert!(stdout.contains("export DEMO_VAR='hello-world';"));
+    let patch = json_output(output)?;
+    assert_eq!(
+        (patch.get("NIX_CONFIG"), patch.get("PROJECT")),
+        (Some(&json!("caller")), Some(&json!(to)))
+    );
     Ok(())
 }
 
 #[test]
-fn hook_claude_emits_watch_paths_and_writes_env_file() -> io::Result<()> {
-    let case = TempCase::new("claude")?;
-    let (proj, fake_nix, _) = setup_fake_flake(&case)?;
-    let claude_env = case.root.join("claude.env");
+fn active_shell_observes_a_watched_directory_appearing_and_disappearing() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let project = fixture.checkout("worktree", "default")?;
+    let output = fixture
+        .cmd(&project)
+        .env_remove("VIRTUAL_ENV")
+        .env_remove("BASH_ENV")
+        .env("FLAKENV_TEST_BIN", env!("CARGO_BIN_EXE_flakenv"))
+        .args([
+            "exec",
+            "--",
+            "bash",
+            "--noprofile",
+            "--norc",
+            "-ec",
+            r#"
+            [[ -z ${VIRTUAL_ENV+x} ]]
+            mkdir .venv
+            eval "$(command "$FLAKENV_TEST_BIN" sync)"
+            [[ "$VIRTUAL_ENV" == "$PROJECT/.venv" ]]
+            rmdir .venv
+            eval "$(command "$FLAKENV_TEST_BIN" sync)"
+            [[ -z ${VIRTUAL_ENV+x} ]]
+            export CALLER_INPUT=reloaded
+            command "$FLAKENV_TEST_BIN" reload
+            eval "$(command "$FLAKENV_TEST_BIN" sync)"
+            [[ "$CALLER_RESULT" == reloaded ]]
+        "#,
+        ])
+        .output()?;
+    assert_eq!(stdout(output)?, "");
+    Ok(())
+}
 
-    let mut child = base_cmd(&case.root, &proj, &fake_nix)
-        .env("CLAUDE_ENV_FILE", &claude_env)
-        .args(["hook", "claude"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(b"{\"hook_event_name\":\"SessionStart\"}\n")?;
-    }
-    let out = child.wait_with_output()?;
-    assert!(out.status.success());
-    let parsed: Value = serde_json::from_slice(&out.stdout)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let hook_out = parsed
-        .get("hookSpecificOutput")
-        .ok_or_else(|| io::Error::other("hookSpecificOutput missing"))?;
+#[test]
+fn failed_evaluation_never_emits_a_previous_environment_and_retries() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let project = fixture.checkout("worktree", "default")?;
+    let mut cmd = fixture.cmd(&project);
+    cmd.args(["export", "json", "--clean"]);
+    assert!(cmd.output()?.status.success());
+    let route = project.join("route.json");
+    let valid = fs::read(&route)?;
+    fs::remove_file(&route)?;
+    let failed = cmd.output()?;
+    assert!(!failed.status.success());
+    assert_eq!(failed.stdout, b"");
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("could not resolve"));
+    fs::write(route, valid)?;
+    assert!(cmd.output()?.status.success());
+    let snapshot = fixture.root.join("snapshot");
+    fs::create_dir(&snapshot)?;
+    fs::write(snapshot.join("manifest.toml"), "evaluated")?;
+    fs::write(project.join("manifest.toml"), "edited")?;
+    let route = project.join("route.json");
+    let mut info: Map<String, Value> =
+        serde_json::from_slice(&fs::read(&route)?).map_err(io::Error::other)?;
+    info.insert("source".to_owned(), json!(snapshot));
+    fs::write(route, serde_json::to_vec(&info).map_err(io::Error::other)?)?;
+    let raced = cmd.output()?;
+    assert!(!raced.status.success());
+    assert_eq!(raced.stdout, b"");
+    assert!(String::from_utf8_lossy(&raced.stderr).contains("changed during activation"));
+    fs::write(project.join("manifest.toml"), "evaluated")?;
+    assert!(cmd.output()?.status.success());
+    Ok(())
+}
+
+#[test]
+fn failing_native_profile_hook_stops_capture() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let project = fixture.checkout("worktree", "default")?;
+    fs::write(
+        project.join("route.json"),
+        json!({
+            "attr": "default", "drv": null, "activation": null, "watches": []
+        })
+        .to_string(),
+    )?;
+    let profile = project.join("profile");
+    fs::write(
+        &profile,
+        "export PRECAPTURE=stale\nprintf 'hook failed\\n' >&2\nreturn 41\n",
+    )?;
+    let mut cmd = fixture.cmd(&project);
+    cmd.args(["export", "json", "--clean"]);
+    let output = cmd.output()?;
+    assert!(!output.status.success());
+    assert_eq!(output.stdout, b"");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("hook failed"));
+    fs::write(profile, "export PRECAPTURE=correct\n")?;
     assert_eq!(
-        hook_out.get("hookEventName").and_then(Value::as_str),
-        Some("SessionStart")
+        json_output(cmd.output()?)?.get("PRECAPTURE"),
+        Some(&json!("correct"))
     );
-    let watches = hook_out
-        .get("watchPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| io::Error::other("watchPaths missing"))?;
-    assert_ne!(watches.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn native_shell_is_kept_within_its_root_and_rebased_elsewhere() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let native = fs::canonicalize(fixture.checkout("native", "default")?)?;
+    let target = fs::canonicalize(fixture.checkout("another", "default")?)?;
+    let export = |cwd: &Path| {
+        let out = fixture
+            .cmd(cwd)
+            .env("IN_NIX_SHELL", "pure")
+            .env("_FLAKENV_NATIVE_ROOT", &native)
+            .env(
+                "_FLAKENV_NATIVE_STATE",
+                json!({
+                    "PATH": {"before": "/usr/bin:/bin", "after": "/native/bin:/usr/bin:/bin"},
+                    "NATIVE_VAR": {"before": null, "after": "native"}
+                })
+                .to_string(),
+            )
+            .env("PATH", "/native/bin:/usr/bin:/bin")
+            .env("NATIVE_VAR", "native")
+            .args(["export", "json", "--clean"])
+            .output()?;
+        json_output(out)
+    };
+    assert_eq!(export(&native)?, json!({}));
+    let crossed = export(&target)?;
+    assert_eq!(crossed.get("NATIVE_VAR"), Some(&Value::Null));
+    assert_eq!(crossed.get("IN_NIX_SHELL"), Some(&Value::Null));
+    assert_eq!(crossed.get("_FLAKENV_NATIVE_STATE"), Some(&Value::Null));
+    assert_eq!(crossed.get("PROJECT"), Some(&json!(target)));
     assert!(
-        watches
-            .iter()
-            .all(|v| !v.as_str().unwrap_or_default().ends_with(".touched"))
+        crossed
+            .get("PATH")
+            .and_then(Value::as_str)
+            .is_some_and(|path| !path.split(':').any(|part| part == "/native/bin"))
     );
-    let env_text = fs::read_to_string(&claude_env)?;
-    assert!(env_text.contains("export DEMO_VAR='hello-world';"));
+    Ok(())
+}
+
+#[test]
+fn claude_resolves_new_cwd_and_emits_empty_watch_set_outside_projects() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let project = fixture.checkout("worktree", "default")?;
+    let outside = fixture.root.join("outside");
+    fs::create_dir(&outside)?;
+    let env_file = fixture.root.join("claude-env.sh");
+    let hook = |cwd: &Path| -> io::Result<Value> {
+        let mut child = fixture
+            .cmd(&project)
+            .env("CLAUDE_ENV_FILE", &env_file)
+            .args(["hook", "claude"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(
+                json!({
+                    "hook_event_name": "CwdChanged", "cwd": project, "new_cwd": cwd
+                })
+                .to_string()
+                .as_bytes(),
+            )?;
+        }
+        json_output(child.wait_with_output()?)
+    };
+    let root = fs::canonicalize(&project)?;
+    assert_eq!(
+        hook(&project)?.pointer("/hookSpecificOutput/watchPaths"),
+        Some(&json!([
+            root.join("flake.lock"),
+            root.join("flake.nix"),
+            root.join("manifest.toml"),
+            root.join("watched.toml")
+        ]))
+    );
+    assert_eq!(
+        hook(&outside)?.pointer("/hookSpecificOutput/watchPaths"),
+        Some(&json!([]))
+    );
+    let script = fs::read_to_string(env_file)?;
+    assert!(script.contains(" sync)"));
+    assert!(!script.contains("export PATH="));
     Ok(())
 }

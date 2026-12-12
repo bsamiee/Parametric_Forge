@@ -33,6 +33,7 @@ let
       system = "x86_64-linux";
       modalities = [ "bare-metal" ];
       roles = [ "workstation" ];
+      aspects = [ "media" ];
       os = [
         {
           hardware.facter.report = {
@@ -85,14 +86,18 @@ in
 
   local.probes = lib.mapAttrs (
     _: probe:
+    let
+      isVps = lib.elem "vps" probe.modalities;
+      inherit (config.local.hosts) lucky sandbox;
+    in
     lib.mkMerge [
       probe
       {
         class = lib.mkDefault "nixos";
-        user = lib.head (lib.attrNames config.local.users);
+        user = if isVps then lucky.user else sandbox.user;
         stateVersion = "27.05";
         # disko declares the file systems and GRUB devices of a VPS probe
-        os = lib.optional (!lib.elem "vps" (probe.modalities or [ ])) {
+        os = lib.optional (!isVps) {
           fileSystems."/" = {
             device = lib.mkDefault "/dev/disk/by-label/nixos";
             fsType = lib.mkDefault "ext4";

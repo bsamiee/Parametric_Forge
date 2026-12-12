@@ -19,12 +19,18 @@ in
 
       pin = manifest.pins.duckdb;
       dataDir = "${config.xdg.dataHome}/duckdb";
+      defaultsPath = "duckdb/defaults.sql";
       extDir = "v${pin.version}/${manifest.packages.duckdb.source.extPlatforms.${system}}";
+      offlineExtensions = lib.getAttrs (lib.unique (
+        [ "sqlite_scanner" ]
+        ++ cfg.offlineExtensions
+        ++ lib.intersectLists cfg.loadExtensions (lib.attrNames pin.extensions)
+      )) pin.extensions;
       duckdbExtensions = pkgs.runCommandLocal "duckdb-extensions" { } ''
         mkdir -p "$out/${extDir}"
         ${lib.concatMapAttrsStringSep "\n" (
           n: a: ''gzip -dc ${pkgs.fetchurl a.${system}} > "$out/${extDir}/${n}.duckdb_extension"''
-        ) pin.extensions}
+        ) offlineExtensions}
       '';
 
       # --- [BUILDERS] -------------------------------------------------------------------
@@ -51,9 +57,14 @@ in
           ro types.str "${duckdbExtensions}/${extDir}/sqlite_scanner.duckdb_extension"
             "derived";
         extensionSetupSql =
-          ro types.str "SET extension_directories = ['${dataDir}/extensions', '${duckdbExtensions}'];"
+          ro types.str
+            "SET extension_directories = [${sql "${dataDir}/extensions"}, ${sql "${duckdbExtensions}"}];"
             "derived";
-        loadExtensions = opt (types.listOf types.str) [ "spatial" ];
+        offlineExtensions = opt (types.listOf (types.enum (lib.attrNames pin.extensions))) [ ];
+        loadExtensions = opt (types.listOf types.str) [
+          "excel"
+          "spatial"
+        ];
         dotCommands = opt (types.listOf types.str) [
           ".startup_text none"
           ".auto_format on"
@@ -87,12 +98,27 @@ in
 
       config.home.sessionVariables.DUCKDB_HISTORY = "${config.xdg.stateHome}/duckdb_history";
       # Writable XDG dir at [0] takes ad-hoc INSTALL, read-only Nix store at [1] serves offline LOAD
-      config.home.file.".duckdbrc".text = lib.concatLines (
+      config.xdg.configFile.${defaultsPath}.text = lib.concatLines (
         cfg.dotCommands
         ++ [ cfg.extensionSetupSql ]
         ++ map (ext: "LOAD ${ext};") cfg.loadExtensions
         ++ lib.mapAttrsToList (name: value: "SET ${name} = ${sql value};") cfg.settings
         ++ lib.optional (cfg.initSql != "") cfg.initSql
       );
+
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      config.home.activation.seedDuckDBPreferences =
+        let
+          rc = lib.escapeShellArg "${config.home.homeDirectory}/.duckdbrc";
+          defaults = pkgs.writeText "duckdbrc" ''
+            .read ${builtins.toJSON "${config.xdg.configHome}/${defaultsPath}"}
+          '';
+        in
+        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+          if [[ ! -e ${rc} && ! -L ${rc} ]]; then
+            run ${lib.getExe' pkgs.coreutils "cp"} --no-target-directory --update=none --no-preserve=mode -- ${defaults} ${rc}
+          fi
+        '';
     };
 }

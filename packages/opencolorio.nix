@@ -16,6 +16,5 @@ mkPackageOverride (pkgs.opencolorio.override { pythonBindings = false; }) (
       hash = "sha256-+EeQbu8739inUW6Az5TfDxajDzUZ1lmh7rgpBSHtp+U=";
     };
     postPatch = "";
-    passthru.ciWeight = 8;
   }
 )

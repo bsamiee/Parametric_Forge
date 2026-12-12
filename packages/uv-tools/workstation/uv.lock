@@ -228,8 +228,8 @@ wheels = [
 
 [[package]]
 name = "blender-mcp"
-version = "1.0.3"
-source = { git = "https://projects.blender.org/lab/blender_mcp.git?subdirectory=mcp&rev=2cea8d566dde07fbac28a61d698909d69724e853#2cea8d566dde07fbac28a61d698909d69724e853" }
+version = "1.0.2"
+source = { git = "https://projects.blender.org/lab/blender_mcp.git?subdirectory=mcp&rev=dbbf836ad4b1025f14a2b3b504c43903f39e0b04#dbbf836ad4b1025f14a2b3b504c43903f39e0b04" }
 dependencies = [
     { name = "docutils" },
     { name = "mcp", extra = ["cli"] },
@@ -515,7 +515,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.167.0"
+version = "0.168.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -526,9 +526,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/49/30/9373e95567a79f52586378b4465414ff3bd0459345e96040df6ae83552f2/fastapi-0.167.0.tar.gz", hash = "sha256:824ab1a0aaed21e2bfea98c9e4b77e673d5d75a26e7e2d61c599319b822cd432", size = 563190, upload-time = "2026-12-10T18:07:19.052Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/bd/f8baf322449c82a5482d7a14255fead0ce1f8466e7c609f905270c8a3f2c/fastapi-0.168.0.tar.gz", hash = "sha256:7f7f382445916c61eea70106ba4929099f661c17caf63f4e1d05e8013ec4e78d", size = 565019, upload-time = "2026-12-11T22:46:17.484Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fb/fa/540a57fbe350fd72845ba9a037643ae7d99152a8dbf62d31904a5b802d7e/fastapi-0.167.0-py3-none-any.whl", hash = "sha256:22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da", size = 161793, upload-time = "2026-12-10T18:07:17.745Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/0a/9fed16b3e438813648fab616ec85298f2b2293c6dc2fd489a3d31c7186b4/fastapi-0.168.0-py3-none-any.whl", hash = "sha256:9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98", size = 162023, upload-time = "2026-12-11T22:46:15.92Z" },
 ]
 
 [[package]]
@@ -632,7 +632,7 @@ woff = [
 
 [[package]]
 name = "foundrytools-cli"
-version = "3.1.0"
+version = "3.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "afdko" },
@@ -648,9 +648,9 @@ dependencies = [
     { name = "ufo2ft" },
     { name = "ufolib2" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ba/78/768013a664f867c9a22bc381c291722cc1f8a6cb4ae00225b7dd0aded396/foundrytools_cli-3.1.0.tar.gz", hash = "sha256:f2047fd8dd2e5bebb3505b60005a549b566f271a3276b0e72623d15e0a225262", size = 1534257, upload-time = "2026-12-11T17:27:07.623Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3d/64/2b6e0d9f5076683097e1f51ed11cb20e902a9aba6dcbd4c6e680204340c7/foundrytools_cli-3.2.0.tar.gz", hash = "sha256:f3213a7b9c076ac0341793ffecffd59dba1968b870014840b9be7cb9d157efd7", size = 507804, upload-time = "2026-12-12T10:52:17.75Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/aa/ce/f8015312e78c88a14ca29e0a24dfeb85df750990675b081f7208bd76f2c8/foundrytools_cli-3.1.0-py3-none-any.whl", hash = "sha256:b25fb425c92e91fede2f2188f45759a6e8d0ec9d156dcfedd096a71f74f583e2", size = 1577842, upload-time = "2026-12-11T17:27:06.257Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/42/a2a12e62ee20765e2f254e76de14cf670ca18e305c256c3f5d4b9a04cc72/foundrytools_cli-3.2.0-py3-none-any.whl", hash = "sha256:2895f4b7e7b2bfd89e22b0e76a45fc9d727d9b0beeee5b2001cd7b6e68ff82ff", size = 557015, upload-time = "2026-12-12T10:52:16.482Z" },
 ]
 
 [[package]]
@@ -2065,7 +2065,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "blender-asset-tracer" },
-    { name = "blender-mcp", git = "https://projects.blender.org/lab/blender_mcp.git?subdirectory=mcp&rev=2cea8d566dde07fbac28a61d698909d69724e853" },
+    { name = "blender-mcp", git = "https://projects.blender.org/lab/blender_mcp.git?subdirectory=mcp&rev=dbbf836ad4b1025f14a2b3b504c43903f39e0b04" },
     { name = "foundrytools-cli" },
     { name = "ifcopenshell" },
     { name = "ifcquery" },

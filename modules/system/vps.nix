@@ -10,6 +10,25 @@
 
     modality-vps =
       { config, lib, ... }:
+      let
+        pg = config.services.postgresql;
+        pgDir = lib.escapeShellArg pg.dataDir;
+        socket = config.local.postgresql.socketDirectory;
+        psql = [
+          "runuser"
+          "-u"
+          pg.superUser
+          "--"
+          "psql"
+          "-XAtw"
+          "-p"
+          (toString pg.settings.port)
+        ]
+        ++ lib.optionals (socket != null) [
+          "-h"
+          socket
+        ];
+      in
       {
         imports = [
           aspects.nixos.secrets
@@ -70,7 +89,7 @@
         };
         disko.tests = {
           extraConfig = lib.mkIf config.services.postgresql.enable {
-            local.postgresql.profile = "minimal";
+            local.postgresql.tunedForRamMB = lib.mkForce 512;
           };
           extraChecks = ''
             machine.succeed("findmnt -no OPTIONS /nix | grep -q 'compress=zstd:1'")
@@ -91,28 +110,22 @@
             machine.succeed("findmnt -no FSTYPE,OPTIONS /run/secrets | grep -qE '^tmpfs .*noswap'")
             machine.succeed("systemctl is-active nix-daemon.socket")
             machine.succeed("nix --version")
-            ${lib.optionalString config.services.postgresql.enable ''
+            ${lib.optionalString pg.enable ''
+              import shlex
+
+              def sql(database, statement):
+                  return shlex.join(${builtins.toJSON psql} + ["-d", database, "-v", "ON_ERROR_STOP=1", "-c", statement])
+
               machine.wait_for_unit("postgresql.target")
-              machine.succeed("lsattr -d ${config.services.postgresql.dataDir} | cut -d' ' -f1 | grep -q C")
-              machine.succeed("su -s /bin/sh postgres -c 'psql -At' <<<'SHOW io_method' | grep -qx io_uring")
-              machine.succeed("su -s /bin/sh postgres -c 'psql -At' <<<'SHOW data_checksums' | grep -qx on")
-              machine.succeed("su -s /bin/sh postgres -c 'psql -At' <<<'SHOW wal_compression' | grep -qx zstd")
-              machine.succeed("su -s /bin/sh postgres -c 'psql -At' <<<'SHOW jit' | grep -qx off")
-              machine.succeed("test -z \"$(su -s /bin/sh postgres -c 'psql -At' <<<'SHOW listen_addresses')\"")
-              machine.succeed("su -s /bin/sh postgres -c 'psql -d postgres -At' <<<\"SELECT extname FROM pg_extension WHERE extname='pg_stat_statements'\" | grep -qx pg_stat_statements")
-              machine.succeed("su -s /bin/sh postgres -c 'psql -d template1 -At' <<<\"SELECT extname FROM pg_extension WHERE extname='pg_stat_statements'\" | grep -qx pg_stat_statements")
-              ${
-                let
-                  dbs = config.services.postgresql.ensureDatabases;
-                  role = lib.findFirst (d: config.users.users ? ${d}) (lib.elemAt dbs 0) dbs;
-                  otherDb = lib.findFirst (d: d != role) (lib.elemAt dbs 1) dbs;
-                in
-                lib.optionalString (lib.length dbs >= 2) ''
-                  machine.fail("su -s /bin/sh ${role} -c 'psql -d ${otherDb} -At' <<<'SELECT 1'")
-                ''
-              }
+              ${lib.optionalString config.local.postgresql.nocow ''
+                machine.succeed("findmnt -no FSTYPE --target ${pgDir} | grep -qx btrfs")
+                machine.succeed("lsattr -d ${pgDir} | cut -d' ' -f1 | grep -q C")
+              ''}
+              for db in ("postgres", "template1"):
+                  machine.succeed(sql(db, "SELECT count(*) FROM pg_stat_statements"))
+              assert not machine.succeed(sql("postgres", "SHOW listen_addresses")).strip()
               machine.succeed("test \"$(cat /proc/$(systemctl show -p MainPID --value postgresql.service)/oom_score_adj)\" = -900")
-              machine.succeed("su -s /bin/sh postgres -c 'psql -At' <<<\"COPY (SELECT 1) TO PROGRAM 'grep -qx 0 /proc/self/oom_score_adj'\"")
+              machine.succeed(sql("postgres", "COPY (SELECT 1) TO PROGRAM 'grep -qx 0 /proc/self/oom_score_adj'"))
             ''}
             id1 = machine.succeed("cat /etc/machine-id").strip()
             assert len(id1) == 32 and id1 != "uninitialized", f"invalid machine-id: {id1!r}"

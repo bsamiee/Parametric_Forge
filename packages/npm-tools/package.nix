@@ -1,14 +1,14 @@
 {
   autoPatchelfHook,
-  bambuModel ? null,
   fetchPnpmDeps,
   formats,
   lib,
   makeBinaryWrapper,
   makeShellWrapper,
   nodejs_27,
-  pkgs,
+  nodejs-slim_27,
   playwright-driver,
+  pnpm_12,
   pnpmConfigHook,
   stdenv,
   stdenvNoCC,
@@ -85,10 +85,7 @@ let
       ];
     }
     { commands = [ "nexrender-cli" ]; }
-    {
-      commands = [ "bambu-printer-mcp" ];
-      env = lib.optionalAttrs (bambuModel != null) { BAMBU_MODEL = bambuModel; };
-    }
+    { commands = [ "bambu-printer-mcp" ]; }
     {
       commands = [ "hyperframes" ];
       env = {
@@ -145,6 +142,7 @@ in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "npm-tools";
   version = "0.1.0";
+  __structuredAttrs = true;
   outputs = [
     "out"
     "headless"
@@ -159,14 +157,17 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   };
   pnpmDeps = fetchPnpmDeps {
     inherit (finalAttrs) pname version src;
+    pnpm = pnpm_12 // {
+      nodejs-slim = nodejs-slim_27;
+    };
     fetcherVersion = 5;
-    hash = "sha256-SJen/H61dhHkZTCCOZp+Yc6JRmCXwdm0/NOcsze3UOI=";
+    hash = "sha256-f7rTXXEucsaVitNHnwBs2FWrWsrOJbdhBN+lrsCgJNw=";
   };
   strictDeps = true;
   nativeBuildInputs = [
     makeBinaryWrapper
     makeShellWrapper
-    pkgs.pnpm
+    pnpm_12
     pnpmConfigHook
   ]
   ++ lib.optional isLinux autoPatchelfHook;
@@ -174,9 +175,10 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   autoPatchelfIgnoreMissingDeps = lib.optional isLinux "*";
   env.PUPPETEER_SKIP_DOWNLOAD = "1";
   dontBuild = true;
-  preConfigure = ''
-    pnpmInstallFlags+=(--prod --config.prefer-symlinked-executables=true)
-  '';
+  pnpmInstallFlags = [
+    "--prod"
+    "--config.prefer-symlinked-executables=true"
+  ];
   installPhase = ''
     runHook preInstall
     mkdir -p "$out" "$headless/lib/npm-tools-headless" "$headless/bin"
@@ -195,11 +197,14 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     ''}
     runHook postInstall
   '';
-  passthru.ciWeight = 8;
   meta = {
     description = "Pure-Nix Node CLI tool bundle built from pnpm-lock.yaml";
     license = lib.licenses.mit;
-    platforms = lib.platforms.unix;
+    platforms = [
+      "aarch64-darwin"
+      "aarch64-linux"
+      "x86_64-linux"
+    ];
     outputsToInstall = [ "headless" ] ++ lib.optional isDarwin "out";
   };
 })

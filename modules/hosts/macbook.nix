@@ -6,6 +6,10 @@
     class = "darwin";
     system = "aarch64-darwin";
     roles = [ "workstation" ];
+    aspects = [
+      "linux-builder"
+      "media"
+    ];
     label = "Bardia's MacBook Pro";
     user = "bardiasamiee";
     stateVersion = {

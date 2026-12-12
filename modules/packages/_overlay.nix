@@ -7,7 +7,6 @@ let
 
   # --- [RUST_TOOLING] -------------------------------------------------------------------
 
-  rustBin = flakeInputs.rust-overlay.lib.mkRustBin { } bp;
   ideComponents = [
     "rust-analyzer"
     "rust-src"
@@ -15,36 +14,21 @@ let
     "rust-docs"
     "rust-docs-json"
   ];
-  parseToolchainSpec =
-    spec:
-    if builtins.isPath spec then
-      let
-        content = builtins.readFile spec;
-        legacy = builtins.match "([^\r\n]+)\r?\n?" content;
-      in
-      if legacy != null then { channel = builtins.head legacy; } else (fromTOML content).toolchain
-    else
-      spec;
   mkBuildToolchain =
     p: spec:
     let
       rb = flakeInputs.rust-overlay.lib.mkRustBin { } p;
-      parsed = parseToolchainSpec spec;
-      profile = parsed.profile or "default";
-      components =
-        lib.subtractLists ideComponents (parsed.components or [ ])
-        ++ lib.optional (profile == "default" && !lib.elem "clippy" (parsed.components or [ ])) "clippy";
     in
     rb.fromRustupToolchain (
-      parsed
+      spec
       // {
         profile = "minimal";
-        inherit components;
+        components = lib.subtractLists ideComponents spec.components;
       }
     );
   craneBase = (flakeInputs.crane.mkLib final).overrideScope (
-    _final: _prev: {
-      writeTOML = (bp.formats.toml { }).generate;
+    this: _: {
+      writeTOML = this.writeTOMLViaRemarshal;
     }
   );
   mkCraneLib = toolchainSpec: craneBase.overrideToolchain (p: mkBuildToolchain p toolchainSpec);
@@ -90,13 +74,11 @@ let
     buildDotnetModule = mkDotnetModule;
   };
   mkDotnetTool =
-    package: row:
+    pname: row:
     (mkDotnetGlobalTool {
-      pname = builtins.head row.commands;
-      inherit (row) version;
-      nugetName = package;
+      inherit pname;
+      inherit (row) nugetName version;
       nugetHash = row.hash;
-      executables = row.commands;
       dotnet-sdk = dotnetSdk;
       dotnet-runtime = dotnetSdk;
     }).overrideAttrs
@@ -104,9 +86,7 @@ let
         useDotnetFromEnv = false;
         passthru = removeAttrs (old.passthru or { }) [ "updateScript" ];
       });
-  dotnetTools = lib.mapAttrs' (
-    package: row: lib.nameValuePair (builtins.head row.commands) (mkDotnetTool package row)
-  ) manifest.tools.dotnet;
+  dotnetTools = lib.mapAttrs mkDotnetTool manifest.tools.dotnet;
 
   # Darwin sandbox omits /usr/share/icu; run .NET version checks in invariant mode during check only
   darwinDotnetCheck = lib.optionalAttrs isDarwin {
@@ -119,7 +99,10 @@ let
   fetch =
     row: asset:
     (if row.source.unpack or false then final.fetchzip else final.fetchurl) (
-      { inherit (asset) url hash; } // lib.optionalAttrs (row ? stripRoot) { inherit (row) stripRoot; }
+      {
+        inherit (asset) url hash;
+      }
+      // lib.optionalAttrs (row.source ? stripRoot) { inherit (row.source) stripRoot; }
     );
 
   binsOf = row: row.bin or { ${row.mainProgram} = row.mainProgram; };
@@ -271,6 +254,11 @@ let
         ];
       }
       // darwinDotnetCheck;
+    single-file-cli = cli manifest.packages.single-file-cli // {
+      # The Deno-compiled executable carries its module data alongside the runtime.
+      dontStrip = true;
+      dontPatchELF = true;
+    };
     sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${final.stdenv.hostPlatform.extensions.sharedLibrary}'';
     utiluti = {
       nativeBuildInputs = [
@@ -295,11 +283,13 @@ let
       '';
     };
     yak = {
-      nativeBuildInputs = [ bp.makeBinaryWrapper ];
+      nativeBuildInputs = [ bp.makeBinaryWrapper ] ++ lib.optional isDarwin bp.unzip;
+      dontUnpack = false;
+      sourceRoot = ".";
       install = ''
-        install -Dm755 "$src" "$out/libexec/yak/yak"
-        makeBinaryWrapper "$out/libexec/yak/yak" "$out/bin/yak" \
-          --set DOTNET_ROOT "${dotnetSdk}/share/dotnet"
+        install -Dm755 yak "$out/libexec/yak"
+        makeBinaryWrapper "$out/libexec/yak" "$out/bin/yak" \
+          --set DOTNET_ROOT "${final.dotnetCorePackages.runtime_10_0-bin}/share/dotnet"
       '';
     }
     // darwinDotnetCheck;
@@ -418,6 +408,7 @@ in
             lib.mapAttrs mkBinaryRelease manifest.packages
             // dotnetTools
             // {
+              docker-client = self.docker.override { clientOnly = true; };
               dotnet-sdk = dotnetSdk;
             }
             // lib.filesystem.packagesFromDirectoryRecursive {
@@ -427,7 +418,6 @@ in
                   mkCraneLib
                   mkDotnetModule
                   mkPackageOverride
-                  rustBin
                   ;
                 inherit (manifest) pins;
                 inherit (flakeInputs)

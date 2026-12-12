@@ -49,6 +49,8 @@
               sandboxProfile = ''(allow mach-lookup (global-name "com.apple.FSEvents"))'';
             }
             // {
+              # A failed dry activation must propagate the exit code without rolling back a live profile.
+              patches = (old.patches or [ ]) ++ [ ./deploy-rs.patch ];
               meta = old.meta // {
                 license = lib.licenses.mpl20;
               };

@@ -75,10 +75,16 @@
             yt-dlp = pkgFor "yt-dlp";
           }
         );
-        "mpv.conf".content = lib.optionalString isDarwin ''
-          hwdec=auto
-          profile=high-quality
-        '';
+        flags = {
+          "--input-conf".data = lib.mkIf (
+            config."mpv.input".content == ""
+            && config."mpv.input".path == config.constructFiles.generatedInput.path
+          ) (lib.mkForce null);
+          "--include".data = lib.mkIf (
+            config."mpv.conf".content == ""
+            && config."mpv.conf".path == config.constructFiles.generatedConfig.path
+          ) (lib.mkForce null);
+        };
         wrapperVariants = {
           umpv = {
             mirror = false;
@@ -149,7 +155,7 @@
             --progress-delta 10
           '';
         };
-        flags."--config-location" = config.constructFiles.config.path;
+        flags."--config-locations" = config.constructFiles.config.path;
       };
   };
 
@@ -249,12 +255,35 @@
     # --- [DARWIN]
 
     darwin =
-      { pkgs, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       {
 
         # --- [DEFINITIONS]
 
         local.copyAppPackages = [ pkgs.wrapped.mpv ];
+
+        # --- [ACTIVATION]
+
+        home.activation.seedMpvPreferences =
+          let
+            directory = "${config.xdg.configHome}/mpv";
+            file = lib.escapeShellArg "${directory}/mpv.conf";
+            defaults = pkgs.writeText "mpv.conf" ''
+              profile=high-quality
+              hwdec=auto
+            '';
+          in
+          lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+            if [[ ! -e ${file} && ! -L ${file} ]]; then
+              run mkdir -p -- ${lib.escapeShellArg directory}
+              run ${lib.getExe' pkgs.coreutils "cp"} --update=none --no-preserve=mode -- ${defaults} ${file}
+            fi
+          '';
       };
   };
 }

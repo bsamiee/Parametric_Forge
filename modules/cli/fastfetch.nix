@@ -1,9 +1,11 @@
+let
+  configFile = "fastfetch/config.jsonc";
+in
 {
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
   local.wrappers.fastfetch =
     {
-      formatFile,
       lib,
       pkgs,
       theme,
@@ -182,19 +184,54 @@
     in
     {
       package = lib.mkDefault pkgs.fastfetch-unwrapped;
-      env.XDG_CONFIG_HOME = pkgs.linkFarm "fastfetch-config" {
-        "fastfetch/config.jsonc" = formatFile "json" pkgs "config.jsonc" settings;
+      constructFiles.preferences = {
+        relPath = "etc/${configFile}";
+        format = "json";
+        value = settings;
       };
+      env.XDG_CONFIG_HOME = "${placeholder "out"}/etc";
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
   flake.modules.homeManager.base =
-    { pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      target = "${config.xdg.configHome}/${configFile}";
+    in
     {
 
-      # --- [PACKAGES]
+      # --- [FASTFETCH]
 
-      home.packages = [ pkgs.wrapped.fastfetch ];
+      programs.fastfetch = {
+        enable = true;
+        package = pkgs.fastfetch-unwrapped;
+      };
+
+      # --- [ACTIVATION]
+
+      home.activation.seedFastfetchPreferences =
+        lib.mkIf (config.programs.fastfetch.enable && config.programs.fastfetch.package != null)
+          (
+            lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+              (
+                target=${lib.escapeShellArg target}
+                [[ ! -e "$target" && ! -L "$target" ]] || exit 0
+                configPaths=$(XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} \
+                  ${lib.getExe config.programs.fastfetch.package} --list-config-paths)
+                while IFS= read -r dir; do
+                  dir=''${dir%" (*)"}
+                  [[ ! -f "''${dir}config.jsonc" && ! -f "''${dir}config.json5" ]] || exit 0
+                done <<< "$configPaths"
+                run mkdir -p -- "''${target%/*}"
+                run ${lib.getExe' pkgs.coreutils "cp"} --no-target-directory --update=none --no-preserve=mode -- ${pkgs.wrapped.fastfetch}/etc/${configFile} "$target"
+              )
+            ''
+          );
     };
 }

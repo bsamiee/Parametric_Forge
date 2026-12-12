@@ -70,8 +70,8 @@ let
         statixFix
         pkgs.nixf-diagnose
         pkgs.nixfmt
-        pkgs.ruff
-        pkgs.tombi
+        (pkgs.local.ruff or pkgs.ruff)
+        (pkgs.local.tombi or pkgs.tombi)
         pkgs.stylua
         (pkgs.local.oxfmt or pkgs.oxfmt)
       ]
@@ -272,43 +272,48 @@ let
     }:
     let
       lock = lib.importJSON lockFile;
-      inherit (lock) nodes;
-      resolveTarget =
-        target:
+      inherit (lock) nodes root;
+      inputAt = node: input: (nodes.${node}.inputs or { }).${input} or null;
+      resolve =
+        aliases: target:
         if builtins.isString target then
-          [ target ]
-        else if builtins.isList target && target != [ ] then
-          let
-            walk =
-              cur: segs:
-              if segs == [ ] then
-                [ cur ]
-              else
-                let
-                  next = (nodes.${cur}.inputs or { }).${builtins.head segs} or null;
-                in
-                if next == null then
-                  [ ]
-                else if builtins.isString next then
-                  walk next (builtins.tail segs)
-                else
-                  walk lock.root (next ++ builtins.tail segs);
-          in
-          walk lock.root target
+          target
+        else if builtins.isList target then
+          lib.foldl' (
+            node: input:
+            let
+              edge = [
+                node
+                input
+              ];
+            in
+            if node == null || lib.elem edge aliases then
+              null
+            else
+              resolve (aliases ++ [ edge ]) (inputAt node input)
+          ) root target
         else
-          [ ];
+          null;
+      targetOf = resolve [ ];
       reachable =
         builtins.genericClosure {
-          startSet = [ { key = lock.root; } ];
+          startSet = [ { key = root; } ];
           operator =
             { key }:
-            lib.concatMap (t: map (k: { key = k; }) (resolveTarget t)) (
-              lib.attrValues (nodes.${key}.inputs or { })
-            );
+            lib.attrValues (nodes.${key}.inputs or { })
+            |> map targetOf
+            |> lib.filter (node: node != null)
+            |> map (key: {
+              inherit key;
+            });
         }
         |> map (x: x.key);
       sourceKeyByType = {
-        github = node: "github:${lib.toLower node.locked.owner}/${lib.toLower node.locked.repo}";
+        github =
+          node:
+          "github:${lib.toLower node.locked.owner}/${lib.toLower node.locked.repo}"
+          + lib.optionalString (node.original ? ref) "/${node.original.ref}"
+          + lib.optionalString (node.locked ? dir) "?dir=${node.locked.dir}";
         tarball = node: "tarball:${node.original.url or node.locked.url}";
       };
       nodeSourceKey =
@@ -346,22 +351,13 @@ let
           node.locked.type == "tarball"
           && lib.hasPrefix "https://releases.nixos.org/nixpkgs/" (node.locked.url or "")
         );
-      nonRootLocked = lib.filterAttrs (n: node: n != lock.root && node ? locked) nodes;
-      rootNixpkgsNodes =
-        lib.optional (nodes.${lock.root}.inputs ? nixpkgs) nodes.${lock.root}.inputs.nixpkgs
-        |> lib.filter builtins.isString;
+      nonRootLocked = lib.filterAttrs (n: node: n != root && node ? locked) nodes;
+      rootNixpkgs = targetOf (inputAt root "nixpkgs");
       extraNixpkgsNodes =
-        lib.concatMap (
-          owner:
-          let
-            ownerNode = (nodes.${lock.root}.inputs or { }).${owner} or owner;
-            target =
-              if builtins.isString ownerNode then (nodes.${ownerNode}.inputs or { }).nixpkgs or null else null;
-          in
-          lib.optional (builtins.isString target) target
+        map (
+          owner: targetOf (inputAt (lib.defaultTo owner (targetOf (inputAt root owner))) "nixpkgs")
         ) allowedExtraNixpkgs
-        |> lib.filter (n: !lib.elem n rootNixpkgsNodes);
-      allowedNixpkgsNodes = rootNixpkgsNodes ++ extraNixpkgsNodes;
+        |> lib.filter (node: node != null && node != rootNixpkgs);
       dupKeys =
         removeAttrs nonRootLocked extraNixpkgsNodes
         |> lib.mapAttrsToList (_: nodeSourceKey)
@@ -385,7 +381,9 @@ let
       duplicateSources = dupKeys;
       extraNixpkgs =
         nonRootLocked
-        |> lib.filterAttrs (n: node: isNixpkgsNode node && !lib.elem n allowedNixpkgsNodes)
+        |> lib.filterAttrs (
+          n: node: isNixpkgsNode node && n != rootNixpkgs && !lib.elem n extraNixpkgsNodes
+        )
         |> lib.attrNames;
       untrustedNixpkgs =
         nonRootLocked
@@ -393,7 +391,17 @@ let
           n: node: (lib.hasPrefix "nixpkgs" n || isNixpkgsNode node) && !isTrustedNixpkgs node
         )
         |> lib.attrNames;
-      bannedInputs = lib.filter (n: nodes ? ${n}) bannedInputs;
+      bannedInputs = lib.filter (
+        name:
+        nodes ? ${name}
+        || lib.any (
+          node:
+          let
+            target = targetOf (inputAt node name);
+          in
+          target != null && target != root
+        ) (lib.attrNames nodes)
+      ) bannedInputs;
     };
 
   # --- [CI_SYSTEMS] ---------------------------------------------------------------------
@@ -423,20 +431,10 @@ let
         ) rows
       )
     );
-  flakeLibOption = {
-    key = "platform:options.flake.lib";
-    options.flake.lib = mkOption {
-      type = types.lazyAttrsOf types.raw;
-      default = { };
-    };
-  };
 in
 {
-  imports = [ flakeLibOption ];
-
   # --- [OPTIONS] ------------------------------------------------------------------------
 
-  # Sole owner of custom flake.* outputs (never duplicated in hosts.nix or drvs.nix)
   options.flake = {
     darwinConfigurations = mkOption {
       type = types.lazyAttrsOf types.raw;
@@ -460,7 +458,6 @@ in
       default = {
         key = "platform:flakeModules.default";
         imports = [
-          flakeLibOption
           config.flake.flakeModules.envs
           formatterFlakeModule
         ];
@@ -472,6 +469,6 @@ in
   config.processedFlake = (removeAttrs config.flake [ "modules" ]) // {
     nixosModules = aspects.nixos or { };
     darwinModules = aspects.darwin or { };
-    homeModules = aspects.homeManager or { };
+    homeModules = lib.filterAttrs (name: _: !lib.hasPrefix "role-" name) (aspects.homeManager or { });
   };
 }

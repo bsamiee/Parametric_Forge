@@ -20,7 +20,6 @@
 
       node = pkgs.nodejs_27;
       pnpm = pkgFor "pnpm";
-      jsonFormat = pkgs.formats.json { };
       pnpmEnv = {
         PNPM_CONFIG_STORE_DIR = storeDir;
         PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
@@ -34,17 +33,6 @@
     {
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
-
-      local.jsonPatches.m365-config = {
-        file = "${xdg.configHome}/configstore/cli-m365-config.json";
-        create = true;
-        patch = {
-          disableTelemetry = true;
-          printErrorsAsPlainText = false;
-          prompt = false;
-          showHelpOnFailure = false;
-        };
-      };
 
       local.redeploy.cleaners = {
         npm = {
@@ -79,6 +67,7 @@
       # --- [NODE] -----------------------------------------------------------------------
 
       home.sessionVariables = pnpmEnv // {
+        CLIMICROSOFT365_NOUPDATE = "1";
         NODE_COMPILE_CACHE = "${cacheBase}/node";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
         PNPM_CONFIG_GLOBAL_BIN_DIR = xdg.binHome;
@@ -90,13 +79,37 @@
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      xdg.configFile = {
-        "pnpm/nix-auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN?}\n";
+      xdg.configFile."pnpm/nix-auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN?}\n";
 
-        "cd4a/config.json".source = jsonFormat.generate "cd4a-config.json" {
-          usageStatistics = false;
-          performanceCrux = false;
-        };
-      };
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      home.activation.seedNodeToolPreferences = lib.hm.dag.entryAfter [ "linkGeneration" ] (
+        lib.concatMapAttrsStringSep "\n"
+          (
+            path: preferences:
+            let
+              file = lib.escapeShellArg "${xdg.configHome}/${path}";
+              defaults = (pkgs.formats.json { }).generate (baseNameOf path) preferences;
+            in
+            ''
+              if [[ ! -e ${file} && ! -L ${file} ]]; then
+                run mkdir -p -- ${lib.escapeShellArg "${xdg.configHome}/${dirOf path}"}
+              run ${lib.getExe' pkgs.coreutils "cp"} --no-target-directory --update=none --no-preserve=mode -- ${defaults} ${file}
+              fi
+            ''
+          )
+          {
+            "cd4a/config.json" = {
+              usageStatistics = false;
+              performanceCrux = false;
+            };
+            "configstore/cli-m365-config.json" = {
+              disableTelemetry = true;
+              printErrorsAsPlainText = false;
+              prompt = false;
+              showHelpOnFailure = false;
+            };
+          }
+      );
     };
 }

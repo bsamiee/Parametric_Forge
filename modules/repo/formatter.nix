@@ -8,15 +8,13 @@ let
     inherit root;
     fileset = lib.fileset.difference root (
       lib.fileset.unions [
-        # Keep ../../.editorconfig in formatSrc so stylua and oxfmt inside checks.treefmt read repo indent/line settings
+        # Keep .editorconfig in the formatter input for the tools that use it.
         ../../.gitattributes
         ../../.gitignore
         ../../LICENSE
         (lib.fileset.fileFilter (
           f:
-          f.name == ".envrc"
-          || f.name == "pnpm-lock.yaml"
-          || f.name == "package-lock.json"
+          f.name == "pnpm-lock.yaml"
           || lib.any f.hasExt [
             "diff"
             "jq"
@@ -25,20 +23,43 @@ let
             "patch"
           ]
         ) root)
-        ../../.github/actions/nix-env/dist
         ../../modules/macos/Casks
       ]
     );
   };
-  treefmtArgs = {
+  treefmtArgs = pkgs: {
     enableRustfmt = true;
+    extraRuntimeInputs = [
+      pkgs.rubyfmt
+      pkgs.shfmt
+    ];
+    extraFormatters.rubyfmt = {
+      command = "rubyfmt";
+      options = [
+        "--fail-fast"
+        "--in-place"
+      ];
+      stdin-options = [
+        "--stdin-filepath"
+        "$path"
+      ];
+      includes = [ "*.rb" ];
+    };
+    extraFormatters.shfmt = {
+      command = "shfmt";
+      options = [ "-w" ];
+      stdin-options = [
+        "--filename"
+        "$path"
+      ];
+      includes = [ "*.sh" ];
+    };
     statixDisabled = (lib.importTOML ../../statix.toml).disabled;
     excludes = [
       ".editorconfig"
       "*.jq"
       "*.md"
-      ".github/actions/nix-env/dist/*"
-      ".github/actions/nix-env/package-lock.json"
+      ".github/actions/nix-env/versions.json"
       ".github/workflows/actions.lock"
       "modules/macos/Casks/*.rb"
     ];
@@ -48,7 +69,7 @@ in
   perSystem =
     { pkgs, ... }:
     let
-      wrapper = config.flake.lib.mkTreefmt pkgs treefmtArgs;
+      wrapper = config.flake.lib.mkTreefmt pkgs (treefmtArgs pkgs);
     in
     {
 

@@ -7,7 +7,7 @@ let
 
   # --- [EXCLUSIONS] ---------------------------------------------------------------------
 
-  tmExcludedRelPaths = [
+  cachePaths = [
     "Library/Caches"
     ".cache"
     ".local/state"
@@ -38,7 +38,6 @@ in
         config,
         lib,
         pkgs,
-        mkStampGate,
         ...
       }:
       let
@@ -46,18 +45,15 @@ in
         inherit (config.local.site.network) reverseDns;
         inherit (host) homeDir devRoot logDir;
         siteApps = config.local.site.applications;
-        devVolumeIsolated = config.local.darwin.volumes ? developer;
 
         # --- [EXCLUSIONS]
 
         volume = "/System/Volumes/Data";
         stateFile = "/var/db/spotlight-exclusions/state.json";
-        appSupport = "${homeDir}/Library/Application Support";
         staticExclusions =
           map (path: "${homeDir}/${path}") (
-            tmExcludedRelPaths
+            cachePaths
             ++ [
-              "Library/Caches/SwiftPM"
               "Library/CloudStorage"
               "Library/Mobile Documents"
               "Library/Application Support/FileProvider"
@@ -76,8 +72,7 @@ in
           ++ lib.concatMap (a: map (p: "${homeDir}/${p}") (a.spotlightExclude or [ ])) (
             lib.attrValues siteApps
           );
-        hiddenDirectories = [
-          ".artifacts"
+        generatedDirectories = [
           ".build"
           ".cache"
           ".devenv"
@@ -95,8 +90,6 @@ in
           ".terraform"
           ".tmp"
           ".venv"
-        ];
-        generatedDirectories = [
           "__pycache__"
           "bin"
           "binaries"
@@ -109,7 +102,6 @@ in
           "node_modules"
           "obj"
           "out"
-          "research"
           "target"
         ];
         ciGlob =
@@ -125,7 +117,7 @@ in
             if lo != hi then "[${lo}${hi}]" else ch
           );
         pruneFlags = lib.cli.toCommandLineShellGNU { } {
-          exclude = map ciGlob (hiddenDirectories ++ generatedDirectories);
+          exclude = [ ".artifacts" ] ++ map ciGlob generatedDirectories;
         };
 
         # --- [SPOTLIGHT_EXCLUSIONS]
@@ -143,9 +135,7 @@ in
                   directory=''${relative%/}
                   [[ $directory != "$relative" ]] || continue
                   case "''${directory##*/}" in
-                    ${
-                      lib.concatStringsSep "|" (hiddenDirectories ++ generatedDirectories)
-                    }) printf '%s/%s\0' "$repository" "$directory" ;;
+                    ${lib.concatStringsSep "|" generatedDirectories}) printf '%s/%s\0' "$repository" "$directory" ;;
                   esac
                 done
             done
@@ -153,52 +143,48 @@ in
         };
         spotlightCommand = pkgs.writeShellApplication {
           name = "spotlight-exclusions";
-          runtimeInputs = [ pkgs.coreutils ] ++ lib.optional (!devVolumeIsolated) pkgs.fd;
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.fd
+          ];
           text = ''
-            ${lib.optionalString (!devVolumeIsolated) "shopt -s nullglob"}
-            scratch=''${ mktemp -d; }
+            state_dir=${lib.escapeShellArg (dirOf stateFile)}
+            [[ -d $state_dir ]] || /usr/bin/install -d -m 0700 -o root -g wheel "$state_dir"
+            [[ ! -L $state_dir ]]
+            exec 9>>"$state_dir/lock"
+            /usr/bin/lockf -t 30 9
+
+            scratch=$(mktemp -d)
             static="$scratch/static"
+            dynamic="$scratch/dynamic"
             configuration="$scratch/volume.plist"
             trap 'rm -rf -- "$scratch"' EXIT
+            printf '%s\0' ${lib.escapeShellArgs (lib.unique config.local.spotlight.exclusions)} >"$static"
+
+            volume=${lib.escapeShellArg volume}
+            devRoot=${lib.escapeShellArg devRoot}
+            volume_device=$(/usr/bin/stat -f %d "$volume")
+            scan=unavailable
             {
-              for directory in ${lib.escapeShellArgs (lib.unique config.local.spotlight.exclusions)}; do
-                [[ ! -d $directory ]] || printf '%s\0' "$directory"
-              done
-            } >"$static"
-            ${lib.optionalString (!devVolumeIsolated) ''
-              dynamic="$scratch/dynamic"
-              scanErrors="$scratch/fd-errors"
-              devRoot=${lib.escapeShellArg devRoot}
-              if [[ ! -d $devRoot || ! -r $devRoot || ! -x $devRoot ]]; then
-                printf 'spotlight-exclusions: development root unavailable: %s\n' "$devRoot" >&2
-                exit 1
-              fi
-              {
-                for directory in "$devRoot"/*/node_modules/; do
-                  [[ -L ''${directory%/} ]] || printf '%s\0' "''${directory%/}"
-                done
-                devDirs=("$devRoot"/*/)
-                for repository in "''${devDirs[@]%/}"; do
-                  directory=${lib.escapeShellArg appSupport}/''${repository##*/}
-                  [[ ! -d $directory ]] || printf '%s\0' "$directory"
-                done
-                if (( ''${#devDirs[@]} )); then
-                  if ! fd --show-errors --hidden --no-ignore --prune --glob .git --type directory --type file --print0 \
-                    ${pruneFlags} \
-                    "''${devDirs[@]}" 2>"$scanErrors" \
-                    | /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} || [[ -s $scanErrors ]]; then
+              if [[ -d $devRoot && ! -L $devRoot && -r $devRoot && -x $devRoot ]]; then
+                dev_device=$(/usr/bin/stat -f %d "$devRoot")
+                if [[ $dev_device == "$volume_device" ]]; then
+                  scanErrors="$scratch/fd-errors"
+                  if fd --show-errors --hidden --no-ignore --one-file-system --prune --glob .git --type directory --type file --print0 \
+                    ${pruneFlags} -- "$devRoot" 2>"$scanErrors" \
+                    | /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} && [[ ! -s $scanErrors ]]; then
+                    scan=complete
+                  else
                     cat "$scanErrors" >&2
-                    exit 1
+                    scan=failed
                   fi
                 fi
-              } >"$dynamic"
-            ''}
-            /usr/bin/mdutil -P ${lib.escapeShellArg volume} >"$configuration"
-            state_dir=${lib.escapeShellArg (dirOf stateFile)}
-            [[ -d $state_dir ]] || mkdir -p "$state_dir"
-            /usr/bin/osascript -l JavaScript ${./spotlight.js} "$static" ${
-              if devVolumeIsolated then "/dev/null" else ''"$dynamic"''
-            } ${lib.escapeShellArg volume} ${lib.escapeShellArg stateFile} "$configuration"
+              fi
+            } >"$dynamic"
+
+            /usr/bin/mdutil -P "$volume" >"$configuration"
+            /usr/bin/osascript -l JavaScript ${./spotlight.js} "$static" "$dynamic" "$volume" ${lib.escapeShellArg stateFile} "$configuration" "$scan"
+            [[ $scan != failed ]]
           '';
         };
       in
@@ -220,26 +206,9 @@ in
 
         config.environment.systemPackages = [ spotlightCommand ];
 
-        # --- [ACTIVATION]
-
-        config.system.activationScripts.postActivation.text = lib.mkIf devVolumeIsolated (
-          lib.mkMerge [
-            (mkStampGate {
-              name = "spotlight-exclusions";
-              key = lib.unique config.local.spotlight.exclusions;
-              paths = [ (lib.escapeShellArg stateFile) ];
-              order = {
-                open = 1300;
-                close = 1320;
-              };
-            })
-            (lib.mkOrder 1310 "${lib.getExe spotlightCommand}")
-          ]
-        );
-
         # --- [LAUNCHD]
 
-        config.launchd.daemons.spotlight-exclusions = lib.mkIf (!devVolumeIsolated) {
+        config.launchd.daemons.spotlight-exclusions = {
           command = lib.escapeShellArg (lib.getExe spotlightCommand);
           serviceConfig = launchdJob {
             name = "spotlight-exclusions";
@@ -250,38 +219,14 @@ in
               RunAtLoad = true;
               WatchPaths = [
                 devRoot
-                "/Applications"
               ];
               ThrottleInterval = 300;
-              StartCalendarInterval = {
-                Hour = 4;
-                Minute = 15;
-              };
+              StartInterval = 6 * 60 * 60;
               Nice = 15;
             };
           };
         };
       };
 
-    # --- [HOME_MANAGER]
-
-    homeManager.darwin =
-      { config, lib, ... }:
-      let
-        tmExcludePaths = map (p: "${config.home.homeDirectory}/${p}") tmExcludedRelPaths;
-      in
-      {
-
-        # --- [ACTIVATION]
-
-        local.activationStamps.tmExclusions.paths = map lib.escapeShellArg tmExcludePaths;
-        home.activation.tmExclusions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          for _dir in ${lib.escapeShellArgs tmExcludePaths}; do
-            if [[ -d $_dir ]] && ! /usr/bin/xattr -p com.apple.metadata:com_apple_backup_excludeItem "$_dir" >/dev/null 2>&1; then
-              run /usr/bin/tmutil addexclusion "$_dir"
-            fi
-          done
-        '';
-      };
   };
 }

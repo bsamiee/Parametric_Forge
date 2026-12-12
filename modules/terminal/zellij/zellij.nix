@@ -191,6 +191,36 @@ in
         (bar aliases.bottom)
       ];
       defaultLayout.layout.default_tab_template._children = chromeNodes;
+      terminal = {
+        pane = { };
+      };
+      flowing = {
+        pane.children = { };
+      };
+      stacked.pane = {
+        _props.stacked = true;
+        children = { };
+      };
+      column = tail: {
+        pane = {
+          _props.split_direction = "vertical";
+          _children = [
+            terminal
+            tail
+          ];
+        };
+      };
+      tiledLayout = name: variants: {
+        swap_tiled_layout = {
+          _props = { inherit name; };
+          _children = map ({ limit, panes }: {
+            ui = {
+              _props = limit;
+              _children = panes;
+            };
+          }) variants;
+        };
+      };
       swapLayout._children = [
         {
           tab_template = {
@@ -198,87 +228,35 @@ in
             _children = chromeNodes;
           };
         }
-        {
-          swap_tiled_layout = {
-            _props.name = "vertical";
-            _children = [
-              {
-                ui = {
-                  _props.max_panes = 5;
-                  pane = {
-                    _props.split_direction = "vertical";
-                    _children = [
-                      { pane = { }; }
-                      { pane.children = { }; }
-                    ];
-                  };
-                };
-              }
-              {
-                ui = {
-                  _props.min_panes = 6;
-                  pane = {
-                    _props.split_direction = "vertical";
-                    _children = [
-                      { pane = { }; }
-                      {
-                        pane = {
-                          _props.stacked = true;
-                          children = { };
-                        };
-                      }
-                    ];
-                  };
-                };
-              }
+        (tiledLayout "vertical" [
+          {
+            limit.max_panes = 5;
+            panes = [ (column flowing) ];
+          }
+          {
+            limit.min_panes = 6;
+            panes = [ (column stacked) ];
+          }
+        ])
+        (tiledLayout "horizontal" [
+          {
+            limit.max_panes = 4;
+            panes = [
+              terminal
+              terminal
             ];
-          };
-        }
-        {
-          swap_tiled_layout = {
-            _props.name = "horizontal";
-            _children = [
-              {
-                ui = {
-                  _props.max_panes = 4;
-                  _children = [
-                    { pane = { }; }
-                    { pane = { }; }
-                  ];
-                };
-              }
-              {
-                ui = {
-                  _props.min_panes = 5;
-                  pane = {
-                    _props.split_direction = "vertical";
-                    _children = [
-                      { pane = { }; }
-                      {
-                        pane = {
-                          _props.stacked = true;
-                          children = { };
-                        };
-                      }
-                    ];
-                  };
-                };
-              }
-            ];
-          };
-        }
-        {
-          swap_tiled_layout = {
-            _props.name = "stacked";
-            ui = {
-              _props.min_panes = 3;
-              pane = {
-                _props.stacked = true;
-                children = { };
-              };
-            };
-          };
-        }
+          }
+          {
+            limit.min_panes = 5;
+            panes = [ (column stacked) ];
+          }
+        ])
+        (tiledLayout "stacked" [
+          {
+            limit.min_panes = 3;
+            panes = [ stacked ];
+          }
+        ])
         {
           swap_floating_layout = {
             _props.name = "enlarged";

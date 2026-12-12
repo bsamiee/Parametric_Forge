@@ -117,6 +117,7 @@
 
       local.zsh.deferred.compdef = lib.hm.dag.entryAfter [
         "compinit"
+        "carapace"
       ] "compdef '_as_if git worktree' gwt";
     };
 }

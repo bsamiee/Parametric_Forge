@@ -54,7 +54,10 @@
           pkgs.local.xcodes
         ];
         text = ''
-          flag=''${ curl -fsSL https://xcodereleases.com/data.json | jq -r 'max_by(._versionOrder).version.release | (select(has("release")) | "--latest") // "--latest-prerelease"'; }
+          flag=''${ curl -fsSL https://xcodereleases.com/data.json | jq -er '
+            max_by(._versionOrder) | objects | .version.release | objects |
+            if has("release") then "--latest" else "--latest-prerelease" end
+          '; }
           xcodes install "$flag" --experimental-unxip --empty-trash --select
           /usr/bin/xcodebuild -checkFirstLaunchStatus || sudo /usr/bin/xcodebuild -runFirstLaunch
           /usr/bin/xcrun metal --version >/dev/null 2>&1 || /usr/bin/xcodebuild -downloadComponent MetalToolchain
@@ -143,14 +146,12 @@
         (lib.mkOrder 400 ''
           tapDir=${lib.escapeShellArg tapDir}
           if [[ ! -L $tapDir || ''${ /usr/bin/readlink "$tapDir"; } != /etc/${tapEtc} ]]; then
-            if [[ -L "$tapDir" ]]; then
-              ${asUser} /bin/rm -- "$tapDir"
-            elif [[ -e "$tapDir" ]]; then
+            if [[ -e $tapDir || -L $tapDir ]]; then
               printf 'Refusing to replace unmanaged Homebrew tap: %s\n' "$tapDir" >&2
               exit 1
             fi
             [[ -d ''${tapDir%/*} ]] || ${asUser} /bin/mkdir -p "''${tapDir%/*}"
-            ${asUser} /bin/ln -s /etc/${tapEtc} "$tapDir"
+            ${asUser} ${lib.getExe' pkgs.coreutils "ln"} -sT /etc/${tapEtc} "$tapDir"
           fi
         '')
         (mkStampGate {
@@ -159,6 +160,8 @@
           paths =
             map lib.escapeShellArg [
               config.local.homebrew.bin
+              "/etc/homebrew/brew.env"
+              "${tapDir}/Casks"
               "/Applications"
               "/Library/Receipts/InstallHistory.plist"
               "${cfg.prefix}/Caskroom"

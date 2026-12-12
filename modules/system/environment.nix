@@ -251,13 +251,7 @@ in
 
           # --- [PATHS]
 
-          cacheBase = lib.defaultTo xdg.cacheHome (
-            if isDarwin then osConfig.local.darwin.devCacheDir or null else null
-          );
-          claudeTmpfs =
-            isDarwin
-            && (osConfig.local.darwin.tmpfsScratch.enable or false)
-            && (osConfig.local.darwin.tmpfsScratch.claudeSubdir or true);
+          cacheBase = xdg.cacheHome;
           nixProfiles =
             osConfig.environment.profiles
             |> lib.reverseList
@@ -464,8 +458,6 @@ in
             PULUMI_HOME = "${xdg.dataHome}/pulumi";
             MCP_REMOTE_CONFIG_DIR = "${xdg.stateHome}/mcp-auth";
             PKL_CACHE_DIR = "${xdg.cacheHome}/pkl";
-            # Demand-paged tmpfs solely for Claude Code (NEVER override global TMPDIR or nix-daemon.tempDir)
-            CLAUDE_CODE_TMPDIR = lib.mkIf claudeTmpfs "${osConfig.local.darwin.tmpfsScratch.mountPoint}/claude";
           };
           config.systemd.user.sessionVariables = lib.mkIf isLinux (
             lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v)) resolved

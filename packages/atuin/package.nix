@@ -15,34 +15,57 @@ in
 
 mkPackageOverride pkgs.atuin (
   finalAttrs: old: {
-    version = "18.27.0";
+    version = "18.28.0";
     src = fetchFromGitHub {
       owner = "atuinsh";
       repo = "atuin";
       tag = "v${finalAttrs.version}";
-      hash = "sha256-EtPCr5eTN3iHDosE2iGyjSWT0IaanJk82mneF1Xz5VQ=";
+      hash = "sha256-J2AeVX58Sfl0WgbAJMfhv7OL3vPsF46LpvTyKqZ6KL0=";
     };
-    cargoHash = "sha256-+FSbJwlqCg8X6gUO16Qs1/cn1fzx8JD/8LUlJKVqx7c=";
+    cargoHash = "sha256-jStFR1P+qEoUj1ibrV0f6yn1j9zptkEq57o0EORx7dU=";
     cargoBuildFeatures = lib.remove "clipboard" old.cargoBuildFeatures;
     patches = [ ./threads-batch.patch ];
     postPatch = (old.postPatch or "") + ''
-      # Scale /api/v0/record Axum body cap by page_size (100) for self-hosted pkgs.local.atuin servers without HTTP 413
+      # Allow a page of 100 tagged, encrypted 64 KiB payloads and keep the JSON buffer bounded.
       substituteInPlace crates/atuin-server/src/router.rs \
         --replace-fail \
           '.route("/api/v0/record", post(handlers::v0::record::post))' \
           ${arg ''
             .route(
                 "/api/v0/record",
-                post(handlers::v0::record::post).layer(match settings.max_record_size.as_u64() {
-                    0 => axum::extract::DefaultBodyLimit::disable(),
-                    max => axum::extract::DefaultBodyLimit::max(
-                        usize::try_from(max.saturating_mul(100)).unwrap_or(usize::MAX),
-                    ),
-                }),
+                post(handlers::v0::record::post)
+                    .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
             )
           ''}
 
-      # Delete PTY proxy socket on SIGHUP/SIGTERM (required by Zsh zstat fast-path)
+      # Retry oversized pages in order. The server's ordinary record size check still applies.
+      substituteInPlace crates/atuin-client/src/api_client.rs \
+        --replace-fail \
+          ${arg ''
+            ${"        "}let resp = self.client.post(url).json(records).with_extension(Replay::Safe).send().await?;
+                    handle_resp_error(resp).await?;
+
+                    Ok(())
+          ''} \
+          ${arg ''
+            ${"        "}let mut remaining = records;
+                    let mut batch_size = records.len();
+                    loop {
+                        let (batch, rest) = remaining.split_at(batch_size.min(remaining.len()));
+                        let resp = self.client.post(url.clone()).json(batch).with_extension(Replay::Safe).send().await?;
+                        if resp.status() == StatusCode::PAYLOAD_TOO_LARGE && batch.len() > 1 {
+                            batch_size = batch.len().div_ceil(2);
+                            continue;
+                        }
+                        handle_resp_error(resp).await?;
+                        if rest.is_empty() {
+                            return Ok(());
+                        }
+                        remaining = rest;
+                    }
+          ''}
+
+      # Restore the terminal and release the socket when the proxy receives a stop signal.
       substituteInPlace crates/atuin-pty-proxy/src/runtime.rs \
         --replace-fail \
           '    let mut sigchld = signal(SignalKind::child())?;' \
@@ -74,17 +97,17 @@ mkPackageOverride pkgs.atuin (
                         sigchld.recv().await;
                     };
                     let _ = output.await;
-                    Ok::<_, Error>(process_exit_code(status.exit_code()))
+                    Ok(process_exit_code(status.exit_code()))
                 };
-                let code = tokio::select! {
-                    code = finished => code?,
-                    _ = sighup.recv() => 128 + libc::SIGHUP,
-                    _ = sigterm.recv() => 128 + libc::SIGTERM,
+                let status = tokio::select! {
+                    status = finished => status,
+                    _ = sighup.recv() => Ok(128 + libc::SIGHUP),
+                    _ = sigterm.recv() => Ok(128 + libc::SIGTERM),
                 };
 
                 let _ = terminal::disable_raw_mode();
-                drop(socket_path); // delete the socket
-                Ok(code)
+                drop(socket_path);
+                status
           ''}
 
       # Preserve tool call inputs while omitting bulky outputs
@@ -146,6 +169,5 @@ mkPackageOverride pkgs.atuin (
           '            Self::Payloads => {' \
           '            Self::Inputs | Self::Payloads => {'
     '';
-    passthru.ciWeight = 26;
   }
 )

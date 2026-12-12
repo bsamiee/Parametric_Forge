@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use strum::{Display, EnumDiscriminants, VariantArray};
 use zellij_tile::prelude::{
@@ -62,7 +62,7 @@ impl Item {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Attention {
     items: Vec<Item>,
-    asking: Vec<PaneId>,
+    asking: Vec<usize>,
     terminals: BTreeSet<PaneId>,
     focused: BTreeSet<PaneId>,
 }
@@ -89,20 +89,21 @@ impl Attention {
             items.extend(status(pane).map(|status| Item { id, tab, status }));
         }
         items.sort_by_key(|item| (item.tab, item.id));
-        let waiting: Vec<PaneId> = items
-            .iter()
-            .filter_map(|item| matches!(item.status, Status::Asking(_)).then_some(item.id))
+        let ranks: HashMap<_, _> = self
+            .asks()
+            .enumerate()
+            .map(|(rank, (item, _))| (item.id, rank))
             .collect();
-        let asking = self
-            .asking
+        let mut asking: Vec<_> = items
             .iter()
-            .filter(|id| waiting.contains(id))
-            .chain(waiting.iter().filter(|id| !self.asking.contains(id)))
-            .copied()
+            .enumerate()
+            .filter(|(_, item)| matches!(item.status, Status::Asking(_)))
+            .map(|(index, item)| (ranks.get(&item.id).copied().unwrap_or(usize::MAX), index))
             .collect();
+        asking.sort_unstable();
         Self {
             items,
-            asking,
+            asking: asking.into_iter().map(|(_, index)| index).collect(),
             terminals,
             focused,
         }
@@ -126,18 +127,46 @@ impl Attention {
     }
 
     pub fn asks(&self) -> impl Iterator<Item = (&Item, Ask)> {
-        self.asking.iter().filter_map(|id| {
-            self.items.iter().find_map(|item| match item.status {
-                Status::Asking(ask) if item.id == *id => Some((item, ask)),
-                Status::Asking(_) | Status::Counted(_) => None,
+        self.asking
+            .iter()
+            .filter_map(|&index| match self.items.get(index) {
+                Some(
+                    item @ Item {
+                        status: Status::Asking(ask),
+                        ..
+                    },
+                ) => Some((item, *ask)),
+                Some(Item {
+                    status: Status::Counted(_),
+                    ..
+                })
+                | None => None,
             })
-        })
     }
 
     pub fn counted(&self, count: Count) -> impl Iterator<Item = &Item> {
         self.items.iter().filter(move |item| {
             matches!(&item.status, Status::Counted(counted) if Count::from(counted) == count)
         })
+    }
+
+    pub(crate) fn totals(&self) -> impl Iterator<Item = (Count, usize)> {
+        use strum::VariantArray as _;
+
+        let mut totals = [0; Count::VARIANTS.len()];
+        for counted in self.items.iter().filter_map(|item| match &item.status {
+            Status::Counted(counted) => Some(Count::from(counted)),
+            Status::Asking(_) => None,
+        }) {
+            if let Some(total) = totals.get_mut(counted as usize) {
+                *total += 1;
+            }
+        }
+        Count::VARIANTS
+            .iter()
+            .copied()
+            .zip(totals)
+            .filter(|&(_, total)| total != 0)
     }
 }
 
@@ -149,8 +178,10 @@ fn status(pane: &PaneInfo) -> Option<Status> {
         clippy::redundant_closure_for_method_calls,
         reason = "ProgramStatusRecord is not re-exported by zellij_tile::prelude"
     )]
-    let agent = pane.nested_session_name.is_none()
-        && pane.program_status.iter().any(|record| record.is_root());
+    let agent = || {
+        pane.nested_session_name.is_none()
+            && pane.program_status.iter().any(|record| record.is_root())
+    };
     match (attention.is_muted(), attention.status, attention.source) {
         (true, ..) => None,
         (_, AttentionStatus::NeedsYou, source) => Some(Status::Asking(Ask {
@@ -160,7 +191,7 @@ fn status(pane: &PaneInfo) -> Option<Status> {
         (_, AttentionStatus::Failed, _) => {
             Some(Status::Counted(Counted::Failed { label: label(pane) }))
         }
-        (_, AttentionStatus::Working, Some(AttentionSource::ProgramStatus)) if agent => {
+        (_, AttentionStatus::Working, Some(AttentionSource::ProgramStatus)) if agent() => {
             Some(Status::Counted(Counted::Working))
         }
         (
@@ -172,7 +203,7 @@ fn status(pane: &PaneInfo) -> Option<Status> {
                 | AttentionSource::CommandPane,
             ),
         ) => Some(Status::Counted(Counted::Command { label: label(pane) })),
-        (_, AttentionStatus::Idle, _) if agent => Some(Status::Counted(Counted::Idle)),
+        (_, AttentionStatus::Idle, _) if agent() => Some(Status::Counted(Counted::Idle)),
         _ => None,
     }
 }

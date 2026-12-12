@@ -290,6 +290,14 @@
           local config = wezterm.config_builder()
           config:set_strict_mode(true)
           ${settings |> lib.mapAttrs' (k: lib.nameValuePair "config.${k}") |> toLua { asBindings = true; }}
+          -- User-owned overrides return an ordinary WezTerm configuration table.
+          local user_config = package.searchpath("overrides", wezterm.home_dir .. "/.wezterm/?.lua")
+          if user_config then
+              wezterm.add_to_config_reload_watch_list(user_config)
+              for key, value in pairs(assert(loadfile(user_config))()) do
+                  config[key] = value
+              end
+          end
           require("events").apply_to_config(config, ${toLua { } eventOptions})
           return config
         '';

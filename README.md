@@ -102,7 +102,7 @@ Local packages live in spliced scope `pkgs.local` (`modules/packages/_overlay.ni
 |  [06]   | `redeploy rollback [gen]`                   | Rolls back, or switches to generation `gen`                                            |
 |  [07]   | `redeploy generations`                      | Lists system generations                                                               |
 |  [08]   | `redeploy diff [args]`                      | Runs `dix last`, or `dix diff` given store paths                                       |
-|  [09]   | `redeploy health [--json\|--quick\|--deep]` | Probes fleet endpoints, TLS expiry, units, secrets, PostgreSQL, and restic backups     |
+|  [09]   | `redeploy health [--json\|--quick]`         | Probes fleet endpoints, TLS expiry, units, secrets and PostgreSQL                      |
 |  [10]   | `redeploy stats`                            | Queries Nix store database, `rom` build timings, and Darwin telemetry through DuckDB   |
 |  [11]   | `redeploy deploy [node...] [-- args]`       | Deploys VPS nodes through `deploy-rs` (`--remote-build` default, `--local` overrides)  |
 |  [12]   | `redeploy install <host> [args]`            | Reinstalls a VPS through `nixos-anywhere`, wiping its disk                             |

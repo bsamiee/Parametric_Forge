@@ -1,4 +1,5 @@
 {
+  config,
   inputs,
   lib,
   mkDerived,
@@ -9,30 +10,47 @@ let
 
   # --- [SHARED_SETTINGS] ----------------------------------------------------------------
 
-  # Pure JSON-serializable non-default values shared by generic.base and flake.lib.ciNixConf.base
   sharedNixSettings = {
     experimental-features = [
       "nix-command"
       "flakes"
       "pipe-operators"
-      "blake3-hashes"
-      "fetch-closure"
     ];
     flake-registry = "";
     http3 = true;
-    http-connections = 50;
-    max-substitution-jobs = 32;
+    # Expire idle cache transfers promptly.
     stalled-download-timeout = 30;
     narinfo-cache-negative-ttl = 60;
-    # 24h cap bounds stale SQLite rows against 336h daily niks3 GC
+    # Recheck cached path metadata daily as unpinned cache objects expire.
     narinfo-cache-positive-ttl = 86400;
-    # 1d cap propagates substituter priority changes without week-long cache lag
-    narinfo-cache-meta-ttl = 86400;
-    fallback = true;
     warn-dirty = false;
   };
-  flakeInputNames =
-    removeAttrs inputs [ "self" ] |> lib.filterAttrs (_: lib.isType "flake") |> lib.attrNames;
+
+  # Hosted workers realize the same agent binaries as the workstations.
+  publicCaches = lib.attrValues config.local.network.caches |> lib.filter (cache: !cache.authRead);
+
+  # --- [BUILD_FEATURES] -----------------------------------------------------------------
+
+  buildFeatures =
+    host:
+    lib.unique (
+      (host.builder.features or [
+        "benchmark"
+        "big-parallel"
+      ]
+      )
+      ++ lib.optionals (host.class == "nixos") [
+        "nixos-test"
+        "uid-range"
+      ]
+    );
+
+  # --- [REGISTRY] -----------------------------------------------------------------------
+
+  registryFlakes = lib.filterAttrs (_: lib.isType "flake") (removeAttrs inputs [ "self" ]);
+
+  # --- [OPTIONS_DOC] --------------------------------------------------------------------
+
   # Strip /nix/store/<hash>-<name>/ prefixes so option docs stay commit-invariant
   stripStorePrefix =
     p:
@@ -42,6 +60,9 @@ let
     in
     if m == null then s else builtins.head m;
   relDeclarations = map stripStorePrefix;
+
+  # --- [NIX_INDEX] ----------------------------------------------------------------------
+
   nixIndexFor = pkgs: import inputs.nix-index-database { inherit pkgs; };
 in
 {
@@ -52,10 +73,9 @@ in
     base = sharedNixSettings // {
       # CI-only: lets runners substitute pinned linkFarm/mkNakedShell/toplevel wrappers without fetching stdenv
       always-allow-substitutes = true;
+      extra-substituters = map (cache: cache.url) publicCaches;
+      extra-trusted-public-keys = map (cache: cache.publicKey) publicCaches;
       max-jobs = "auto";
-      fsync-metadata = false;
-      tarball-ttl = 604800;
-      filetransfer-retry-attempts = 8;
       min-free = 2 * 1024 * 1024 * 1024;
       max-free = 6 * 1024 * 1024 * 1024;
     };
@@ -84,8 +104,11 @@ in
       isServer = lib.elem "server" host.roles;
       isVm = lib.any (lib.hasPrefix "vm-") host.modalities;
       isAgentSandbox = lib.elem "agent-sandbox" host.roles;
+      # These Home Manager roles import the dev aspect that consumes llm-agents binaries.
       hostCaches = lib.filterAttrs (
-        _: cache: !(isServer && (cache.workstationOnly or false))
+        _: cache:
+        !(cache.workstationOnly or false)
+        || (host.homeManager && (isAgentSandbox || lib.elem "workstation" host.roles))
       ) network.caches;
 
       # --- [PATHS]
@@ -97,13 +120,6 @@ in
         tokens = "${secretDir}/nix-tokens.conf";
       };
 
-      # --- [ANGRR_CONFIG]
-
-      angrrRaw = (pkgs.formats.toml { }).generate "angrr-policy.toml" config.local.nix.angrr;
-      # runCommand keeps angrrConfig substitutable across arches; --no-global-config blocks Darwin sandbox leaks
-      angrrConfig = pkgs.runCommand "angrr-config.toml" { } ''
-        ${lib.getExe pkgs.angrr} validate --no-global-config --config ${angrrRaw} > "$out"
-      '';
     in
     {
       imports = [ siteOptions ];
@@ -119,14 +135,12 @@ in
           ] (_: lib.mkOption { type = lib.types.str; });
         }) secretFiles;
         registryInputs = lib.mkOption {
-          type = lib.types.listOf (lib.types.enum flakeInputNames);
+          type = lib.types.listOf (lib.types.enum (lib.attrNames registryFlakes));
           default = [ "nixpkgs" ];
         };
-        angrr = lib.mkOption {
-          inherit (pkgs.formats.toml { }) type;
-          default = { };
+        angrrConfig = mkDerived lib.types.path config.environment.etc."angrr/config.toml".source // {
+          defaultText = lib.literalMD "the installed, validated Angrr configuration";
         };
-        angrrConfig = mkDerived lib.types.package angrrConfig;
         # internal/visible=false prevent self-recursion; hosts.nix identity sets defaultText on local.{host,user}
         optionsDoc = lib.mkOption {
           internal = true;
@@ -151,40 +165,29 @@ in
         package = pkgs.nixVersions.latest;
         channel.enable = false;
         extraOptions = "!include ${secretFiles.tokens}";
-        registry =
-          (
-            removeAttrs inputs [ "self" ]
-            |> lib.filterAttrs (n: v: lib.isType "flake" v && lib.elem n config.local.nix.registryInputs)
-            |> lib.mapAttrs (_: flake: { inherit flake; })
+        registry = lib.mkIf (!isServer) (
+          lib.mapAttrs (_: flake: { inherit flake; }) (
+            lib.getAttrs config.local.nix.registryInputs registryFlakes
           )
           // lib.optionalAttrs (host.flakeRoot != null && (user.flakeAlias or null) != null) {
             ${user.flakeAlias}.to = {
               type = "git";
               url = "file://${host.flakeRoot}";
             };
-          };
+          }
+        );
         # Tailnet ACL excludes tag:server -> tag:server SSH; VMs and agent sandboxes build locally
         buildMachines = lib.optionals (!isVm && !isServer && !isAgentSandbox) (
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (_: peer: peer.builder != null)
           |> lib.mapAttrsToList (
-            _: peer:
-            {
+            _: peer: {
               hostName = peer.fqdn;
               inherit (peer) sshUser;
               systems = [ peer.system ];
               protocol = "ssh-ng";
-              inherit (peer.builder) maxJobs;
-              supportedFeatures = lib.unique (
-                peer.builder.features
-                ++ lib.optionals (peer.class == "nixos") [
-                  "nixos-test"
-                  "uid-range"
-                ]
-              );
-            }
-            // lib.optionalAttrs ((peer.builder.speedFactor or null) != null) {
-              inherit (peer.builder) speedFactor;
+              inherit (peer.builder) maxJobs speedFactor;
+              supportedFeatures = buildFeatures peer;
             }
           )
         );
@@ -198,10 +201,6 @@ in
           keep-outputs = lib.mkDefault ((!isServer && !isVm) || host.builder != null);
           max-silent-time = 1800;
           builders-use-substitutes = true;
-          keep-going = true;
-          show-trace = true;
-          log-lines = 100;
-          trace-import-from-derivation = true;
           warn-large-path-threshold = "64M";
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
@@ -215,22 +214,40 @@ in
 
       config.local.nix.angrr =
         let
-          tightDisk = isVm || isServer;
-          systemRetention =
-            if tightDisk then
+          defaults = lib.mapAttrs (_: lib.mkDefault);
+          retention = {
+            keep-since = "3d";
+            keep-latest-n = 3;
+            keep-n-per-bucket = [
               {
-                keep-latest-n = lib.mkDefault 3;
-                keep-n-per-bucket = lib.mkDefault [
-                  {
-                    bucket-window = "7d";
-                    bucket-amount = 2;
-                  }
-                ];
+                bucket-window = "7d";
+                bucket-amount = 2;
               }
-            else
-              {
-                keep-latest-n = lib.mkDefault 5;
-                keep-n-per-bucket = lib.mkDefault [
+            ];
+          };
+        in
+        {
+          temporary-root-policies = {
+            result = {
+              path-regex = lib.mkDefault "/result(-[^/]+)?$";
+              period = lib.mkDefault "3d";
+            };
+            flakenv = {
+              path-regex = lib.mkDefault "/flakenv/(layouts/)?[^/]+/(gcroot(-[0-9]+-link)?$|inputs/)";
+              period = lib.mkDefault "14d";
+            };
+          };
+          profile-policies = {
+            system = defaults (
+              retention
+              // {
+                profile-paths = [ "/nix/var/nix/profiles/system" ];
+                keep-current-system = true;
+              }
+              // lib.optionalAttrs (!isDarwin) { keep-booted-system = true; }
+              // lib.optionalAttrs (!isVm && !isServer) {
+                keep-latest-n = 5;
+                keep-n-per-bucket = [
                   {
                     bucket-window = "1d";
                     bucket-amount = 7;
@@ -240,47 +257,19 @@ in
                     bucket-amount = 4;
                   }
                 ];
-              };
-        in
-        {
-          temporary-root-policies = {
-            result = {
-              path-regex = lib.mkDefault "/result(-[^/]+)?$";
-              period = lib.mkDefault "3d";
-            };
-            flakenv = {
-              path-regex = lib.mkDefault "/flakenv/(layouts/)?[^/]+/(gcroot|inputs/)";
-              period = lib.mkDefault "14d";
-            };
-          };
-          profile-policies = {
-            system = {
-              profile-paths = lib.mkDefault [ "/nix/var/nix/profiles/system" ];
-              keep-current-system = lib.mkDefault true;
-              keep-since = lib.mkDefault "3d";
-            }
-            // systemRetention
-            # /run/booted-system exists on Linux alone; angrr aborts on Darwin if enabled
-            // lib.optionalAttrs (!isDarwin) { keep-booted-system = lib.mkDefault true; };
-            user = {
-              profile-paths = lib.mkDefault [
-                "~/.local/state/nix/profiles/profile"
-                "/nix/var/nix/profiles/per-user/root/profile"
-              ];
-              keep-since = lib.mkDefault "3d";
-              keep-latest-n = lib.mkDefault 3;
-              keep-n-per-bucket = lib.mkDefault [
-                {
-                  bucket-window = "7d";
-                  bucket-amount = 2;
-                }
-              ];
-            };
+              }
+            );
+            user = defaults (
+              retention
+              // {
+                profile-paths = [
+                  "~/.local/state/nix/profiles/profile"
+                  "/nix/var/nix/profiles/per-user/root/profile"
+                ];
+              }
+            );
           };
         };
-      config.environment.systemPackages = [ pkgs.angrr ];
-      # Priority 900 beats nix-darwin write-text.nix mkDefault (1000) while yielding to NixOS services.angrr (100)
-      config.environment.etc."angrr/config.toml".source = lib.mkOverride 900 angrrConfig;
 
       # --- [NH]
 
@@ -300,8 +289,13 @@ in
     {
       config,
       lib,
+      pkgs,
       ...
     }:
+    let
+      toml = pkgs.formats.toml { };
+      angrrRaw = toml.generate "angrr-policy.toml" config.local.nix.angrr;
+    in
     {
 
       # --- [OPTIONS]
@@ -312,6 +306,17 @@ in
         );
         default = null;
       };
+      options.local.nix.angrr = lib.mkOption {
+        inherit (toml) type;
+        default = { };
+      };
+
+      # --- [ANGRR]
+
+      config.environment.systemPackages = [ pkgs.angrr ];
+      config.environment.etc."angrr/config.toml".source = pkgs.runCommand "angrr-config.toml" { } ''
+        ${lib.getExe pkgs.angrr} validate --no-global-config --config ${angrrRaw} > "$out"
+      '';
 
       # --- [DAEMON]
 
@@ -337,8 +342,6 @@ in
           account = "Nix Store";
         };
         sentinel = "/nix/store";
-        fseventsNoLog = false;
-        metadataNeverIndex = false;
       };
     };
 
@@ -352,31 +355,23 @@ in
       {
         config,
         lib,
-        pkgs,
+        options,
         ...
       }:
       let
-        inherit (config.local.host) builder modalities;
-        hasKvm =
-          (builder != null && lib.elem "kvm" builder.features)
-          || lib.elem "bare-metal" modalities
-          || (config.virtualisation.vz.nestedVirtualization or false);
-        gccArchFeatures = lib.optionals (pkgs.stdenv.hostPlatform ? gcc.arch) (
-          [ "gccarch-${pkgs.stdenv.hostPlatform.gcc.arch}" ]
-          ++ map (x: "gccarch-${x}") (
-            lib.systems.architectures.inferiors.${pkgs.stdenv.hostPlatform.gcc.arch} or [ ]
-          )
-        );
-        baseFeatures =
-          if builder != null then
-            builder.features
-          else
-            [
-              "benchmark"
-              "big-parallel"
-            ];
+        inherit (config.local) host;
+        inherit (config.services) angrr;
+        upstreamFeatures =
+          (options.nix.settings.type.getSubOptions [
+            "nix"
+            "settings"
+          ]).system-features.default;
       in
       {
+        imports = [
+          (lib.mkAliasOptionModule [ "local" "nix" "angrr" ] [ "services" "angrr" "settings" ])
+        ];
+
         nix = {
           buildLogRetention = "30d";
           settings = {
@@ -387,19 +382,15 @@ in
             trusted-users = [ "@wheel" ];
             auto-allocate-uids = true;
             use-cgroups = true;
-            # NixOS merges kvm unconditionally; derive host-truthful features, keeping nixos-test/uid-range/gccarch-*
+            # NixOS adds kvm unconditionally. Keep its platform-derived CPU features.
             system-features = lib.mkForce (
               lib.unique (
-                baseFeatures
-                ++ [
-                  "nixos-test"
-                  "uid-range"
-                ]
-                ++ lib.optional hasKvm "kvm"
-                ++ gccArchFeatures
+                buildFeatures host
+                ++ lib.filter (lib.hasPrefix "gccarch-") upstreamFeatures
+                ++ lib.optional (config.virtualisation.vz.nestedVirtualization or false) "kvm"
               )
             );
-            max-jobs = lib.mkIf (builder != null) builder.maxJobs;
+            max-jobs = lib.mkIf (host.builder != null) host.builder.maxJobs;
           };
         };
         # Upstream nix-daemon.service leaves Delegate= empty; cgroup controllers require true
@@ -407,7 +398,11 @@ in
           Delegate = true;
           OOMScoreAdjust = lib.mkDefault 250;
         };
-        services.angrr.configFile = config.local.nix.angrrConfig;
+        # The service installs its validated settings when enabled. Interactive cleanup also uses them.
+        environment = lib.mkIf (!angrr.enable) {
+          etc."angrr/config.toml".source = angrr.configFile;
+          systemPackages = [ angrr.package ];
+        };
       };
 
     # --- [ROLE_SERVER]
@@ -429,7 +424,6 @@ in
         };
         environment.systemPackages = [ pkgs.dix ];
         nix = {
-          registry = lib.mkForce { };
           daemonCPUSchedPolicy = "batch";
           daemonIOSchedClass = "idle";
           settings.timeout = lib.mkDefault 14400;
@@ -447,15 +441,12 @@ in
             ensureFree = lib.mkIf isBuilder "20%";
           };
         };
-        systemd.services = {
-          angrr = {
-            wantedBy = [ "harmonia-gc.service" ];
-            before = [ "harmonia-gc.service" ];
-          };
-          harmonia-gc.serviceConfig = {
+        systemd.services.harmonia-gc = lib.mkIf config.services.harmonia.gc.enable {
+          requires = [ "angrr.service" ];
+          after = [ "angrr.service" ];
+          serviceConfig = {
             CPUSchedulingPolicy = "batch";
             IOSchedulingClass = "idle";
-            Restart = "on-failure";
           };
         };
       };
@@ -476,7 +467,6 @@ in
         ...
       }:
       let
-        gitMinimal = lib.getExe pkgs.gitMinimal;
         commaPicker = pkgs.writeShellApplication {
           name = "comma-picker";
           text = ''
@@ -508,46 +498,6 @@ in
           nix-your-shell.enable = true;
         };
         local.zsh.deferred.nix-your-shell = lib.hm.dag.entryAnywhere "source ${nixYourShellInit}/init.zsh";
-        local.redeploy.cleaners.nix-caches = {
-          tier = "deep";
-          # Subshell isolates nullglob, loadables, and locals when spliced inline by redeploy
-          command = ''
-            (
-              shopt -s nullglob
-              nix_cache=${lib.escapeShellArg "${config.xdg.cacheHome}/nix"}
-              [[ -d $nix_cache ]] || exit 0
-              enable -f stat stat
-              cutoff=$(( EPOCHSECONDS - 14 * 86400 ))
-              declare -A st=()
-              stale=()
-              rc=0
-              for db in "$nix_cache"/eval-cache-v*/*.sqlite; do
-                newest=0
-                for f in "$db" "$db-wal" "$db-shm"; do
-                  [[ -f $f ]] || continue
-                  if stat -A st -- "$f" 2>/dev/null && (( st[mtime] > newest )); then
-                    newest=''${st[mtime]}
-                  fi
-                done
-                (( newest == 0 || newest >= cutoff )) || stale+=("$db" "$db-wal" "$db-shm")
-              done
-              (( ''${#stale[@]} == 0 )) || rm -f -- "''${stale[@]}" || rc=$?
-              # tarball-cache-v2 holds zero refs (never run git gc); compact via multi-pack-index only when >1 pack exists
-              for dir in "$nix_cache"/tarball-cache-v*; do
-                [[ -d $dir/objects ]] || continue
-                packs=("$dir"/objects/pack/*.pack)
-                (( ''${#packs[@]} > 1 )) || continue
-                {
-                  ${gitMinimal} -C "$dir" multi-pack-index write \
-                    && ${gitMinimal} -C "$dir" multi-pack-index repack \
-                    && ${gitMinimal} -C "$dir" multi-pack-index expire
-                } || rc=$?
-              done
-              rm -rf -- "$nix_cache/tarball-cache" || rc=$?
-              exit "$rc"
-            )
-          '';
-        };
       };
 
     # --- [DEV]

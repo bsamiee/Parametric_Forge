@@ -49,6 +49,7 @@ in
 
     darwin.base =
       {
+        bootStoreGuard,
         config,
         lib,
         pkgs,
@@ -63,16 +64,16 @@ in
 
         # --- [LAUNCHERS]
 
+        launcherText = name: command: ''
+          #!/bin/sh
+          /bin/wait4path /nix/store && ${
+            lib.optionalString (name == "activate-system") bootStoreGuard
+          }exec ${command}
+        '';
         launchers =
           config.launchd.daemons
           |> lib.filterAttrs (_: daemon: daemon.command != "")
-          |> lib.mapAttrs (
-            name: daemon:
-            pkgs.writeScript name ''
-              #!/bin/sh
-              /bin/wait4path /nix/store && exec ${daemon.command}
-            ''
-          );
+          |> lib.mapAttrs (name: daemon: pkgs.writeScript name (launcherText name daemon.command));
       in
       {
 
@@ -85,7 +86,13 @@ in
               { name, config, ... }:
               {
                 config.serviceConfig.ProgramArguments = lib.mkIf (config.command != "") (
-                  lib.mkForce [ "${launcherDir}/${name}" ]
+                  lib.mkForce (
+                    [ "${launcherDir}/${name}" ]
+                    # The boot activation job updates /run/current-system. Leave it for the next boot.
+                    ++ lib.optional (name != "activate-system") (
+                      builtins.hashString "sha256" (launcherText name config.command)
+                    )
+                  )
                 );
               }
             )
@@ -95,28 +102,12 @@ in
         # --- [ACTIVATION]
 
         config.system.activationScripts.preActivation.text = ''
-          /usr/bin/install -d -m 0755 -o root -g wheel ${launcherDir}
-          _launcher_ng=0
-          shopt -q nullglob || { _launcher_ng=1; shopt -s nullglob; }
-          for launcher in ${launcherDir}/*; do
-            ${
-              if launchers == { } then
-                ''/bin/rm -f -- "$launcher"''
-              else
-                ''
-                  case ''${launcher##*/} in
-                    ${lib.concatStringsSep "|" (map lib.escapeShellArg (lib.attrNames launchers))}) ;;
-                    *) /bin/rm -f -- "$launcher" ;;
-                  esac
-                ''
-            }
-          done
-          (( !_launcher_ng )) || shopt -u nullglob
+          [[ -d ${launcherDir} ]] || /usr/bin/install -d -m 0755 -o root -g wheel ${launcherDir}
           ${
             launchers
             |> lib.mapAttrsToList (
               name: script:
-              "/usr/bin/cmp -s ${script} ${launcherDir}/${name} 2>/dev/null || /usr/bin/install -m 0755 -o root -g wheel ${script} ${launcherDir}/${name}"
+              "/usr/bin/install -CS -m 0755 -o root -g wheel ${script} ${lib.escapeShellArg "${launcherDir}/${name}"}"
             )
             |> lib.concatLines
           }
@@ -156,10 +147,10 @@ in
         options.launchd.agents = lib.mkOption {
           type = lib.types.attrsOf (
             lib.types.submodule (
-              { name, ... }:
+              { name, config, ... }:
               {
                 config = {
-                  waitForNixStore = lib.mkDefault false;
+                  waitForNixStore = lib.mkDefault (config.domain == "user");
                   config = {
                     Label = lib.mkOverride 900 "${network.reverseDns}.${name}";
                     EnvironmentVariables = lib.mkIf (name != "gui-env") (lib.mapAttrs (_: lib.mkDefault) agentBaseEnv);

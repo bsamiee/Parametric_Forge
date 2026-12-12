@@ -55,7 +55,7 @@ let
             ++ lib.filter (v: v.enable or true) (lib.attrValues (args.config.wrapperVariants or { }));
           in
           assert lib.all assertBinarySafe checkedConfigs;
-          pkgs.buildPackages.callPackage wlib.makeWrapper.wrapAll (args // { inherit pkgs; })
+          wlib.makeWrapper.wrapAll (args // { inherit (pkgs.buildPackages) callPackage; })
         );
       };
     };

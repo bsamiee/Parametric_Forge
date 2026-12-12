@@ -1,7 +1,12 @@
 # --- [TEXT] -----------------------------------------------------------------------------
 
 * text=auto eol=lf
+# Unified diffs prefix blank lines and Go's indented context with a literal space.
+packages/*.patch whitespace=-blank-at-eol,-space-before-tab
 
 # --- [GENERATED] ------------------------------------------------------------------------
 
+.github/actions/nix-env/versions.json linguist-generated=true
+.github/workflows/actions.lock linguist-generated=true
+modules/packages/pins.json linguist-generated=true
 packages/npm-tools/pnpm-lock.yaml linguist-generated=true

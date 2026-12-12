@@ -127,10 +127,6 @@
               type = types.bool;
               default = false;
             };
-            privatePids = mkOption {
-              type = types.bool;
-              default = false;
-            };
             privateTmp = mkOption {
               type = types.nullOr (
                 types.enum [
@@ -147,10 +143,6 @@
             };
             capabilities = mkOption {
               type = types.nullOr (types.either types.str (types.listOf types.str));
-              default = null;
-            };
-            addressFamilies = mkOption {
-              type = types.nullOr (types.listOf types.str);
               default = null;
             };
             extraSyscalls = mkOption {
@@ -176,12 +168,8 @@
               }
               // lib.optionalAttrs h.dynamicUser { DynamicUser = true; }
               // lib.optionalAttrs h.memoryDenyWriteExecute { MemoryDenyWriteExecute = true; }
-              // lib.optionalAttrs h.privatePids { PrivatePIDs = true; }
               // lib.optionalAttrs (h.privateTmp != null) { PrivateTmp = h.privateTmp; }
               // lib.optionalAttrs (h.privateUsers != null) { PrivateUsers = h.privateUsers; }
-              // lib.optionalAttrs (h.addressFamilies != null) {
-                RestrictAddressFamilies = h.addressFamilies;
-              }
             ))
             // lib.optionalAttrs (h.readWritePaths != [ ]) {
               ReadWritePaths = h.readWritePaths;
@@ -193,25 +181,26 @@
 
       auditedUnits =
         config.systemd.services
-        |> lib.filterAttrs (_: svc: (svc.hardening.maxExposure or null) != null)
+        |> lib.filterAttrs (_: svc: svc.enable && svc.hardening.maxExposure != null)
         |> lib.mapAttrs (_: svc: svc.hardening.maxExposure);
-
-      unitRows = lib.concatMapAttrsStringSep "\n" (u: l: "${u}\t${toString l}") auditedUnits;
 
       auditScript = pkgs.writeShellApplication {
         name = "systemd-security-audit";
         runtimeInputs = [ config.systemd.package ];
         text = ''
           status=0
-          while IFS=$'\t' read -r unit limit; do
-            [[ -n $unit ]] || continue
-            systemctl cat "$unit.service" >/dev/null 2>&1 || continue
-            if ! out=''${ systemd-analyze security --no-pager --threshold="$limit" "$unit.service" 2>&1; }; then
-              printf 'FAIL %s.service exceeded threshold %d.%d (%s/100)\n%s\n' \
-                "$unit" "$(( limit / 10 ))" "$(( limit % 10 ))" "$limit" "$out" >&2
-              status=1
-            fi
-          done <<<${lib.escapeShellArg unitRows}
+          ${lib.concatMapAttrsStringSep "\n" (
+            limit: units:
+            let
+              services = lib.escapeShellArgs (map (unit: "${unit}.service") units);
+            in
+            ''
+              out=''${ systemd-analyze security --no-pager --threshold=${limit} ${services} 2>&1; } || {
+                printf 'Systemd security audit failed at threshold %s/100\n%s\n' ${limit} "$out" >&2
+                status=1
+              }
+            ''
+          ) (lib.groupBy (unit: toString auditedUnits.${unit}) (lib.attrNames auditedUnits))}
           exit "$status"
         '';
       };

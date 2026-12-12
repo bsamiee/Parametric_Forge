@@ -1,3 +1,4 @@
+{ pythonFor, ... }:
 {
   flake.modules.homeManager.base =
     {
@@ -15,19 +16,25 @@
 
       # --- [IDML_TEXT] ------------------------------------------------------------------
 
-      idmlText = pkgs.writeShellApplication {
+      idmlText = pkgs.writeTextFile {
         name = "idml-text";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.unzip
-          (lib.getBin pkgs.libxml2)
-        ];
+        destination = "/bin/idml-text";
+        executable = true;
         text = ''
-          file=''${1:?usage: idml-text <file.idml>}
-          unzip -Z1 "$file" | LC_ALL=C sort | while IFS= read -r member; do
-            printf '== %s\n' "$member"
-            [[ $member != *.xml ]] || unzip -p "$file" "$member" | xmllint --format -
-          done
+          #!${lib.getExe (pythonFor pkgs)}
+          from argparse import ArgumentParser
+          from operator import attrgetter
+          from subprocess import run
+          from zipfile import ZipFile
+
+          parser = ArgumentParser(description="Report an IDML package as text for Git diff.")
+          parser.add_argument("package")
+          with ZipFile(parser.parse_args().package) as package:
+              for member in sorted(package.infolist(), key=attrgetter("filename")):
+                  print(f"== {member.filename}", flush=True)
+                  if member.filename.endswith(".xml"):
+                      run(("${lib.getExe' pkgs.libxml2 "xmllint"}", "--format", "-"),
+                          input=package.read(member), check=True)
         '';
       };
     in
@@ -52,7 +59,7 @@
             };
             idml = {
               glob = "*.idml";
-              command = lib.getExe idmlText;
+              command = lib.getExe' idmlText "idml-text";
             };
           };
         in

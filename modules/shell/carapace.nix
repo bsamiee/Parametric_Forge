@@ -1,4 +1,20 @@
 {
+
+  # --- [WRAPPERS] -----------------------------------------------------------------------
+
+  local.wrappers.carapace =
+    { lib, pkgFor, ... }:
+    {
+      package = lib.mkDefault (pkgFor "carapace");
+      envDefault = {
+        CARAPACE_HIDDEN = "1";
+        CARAPACE_LENIENT = "1";
+        CARAPACE_MATCH = "1";
+      };
+    };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
   flake.modules.homeManager.base =
     {
       config,
@@ -11,36 +27,33 @@
       inherit (config.local) theme;
       inherit (theme) roles;
 
-      # --- [ENVIRONMENT] ----------------------------------------------------------------
-
-      carapaceVars = {
-        CARAPACE_BUILTINS = "zsh";
-        # Zoxide owns cd completion.
-        CARAPACE_EXCLUDES = "cd";
-        CARAPACE_HIDDEN = "1";
-        CARAPACE_LENIENT = "1";
-        CARAPACE_MATCH = "1";
-      };
-
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
       carapace = lib.getExe config.programs.carapace.finalPackage;
       carapaceInit =
         zshInit "carapace-init"
-          (
-            carapaceVars
-            // {
-              CARAPACE_ENV = "0";
-              XDG_CONFIG_HOME =
-                config.xdg.configFile
-                |> lib.filterAttrs (
-                  name: file: file.enable && builtins.match "carapace/(choices|specs)/.+" name != null
-                )
-                |> lib.mapAttrs (_: file: file.source)
-                |> pkgs.linkFarm "carapace-config";
-            }
-          )
+          {
+            CARAPACE_BUILTINS = "zsh";
+            CARAPACE_ENV = "0";
+            # Zoxide owns cd in Zsh.
+            CARAPACE_EXCLUDES = "cd";
+            XDG_CONFIG_HOME =
+              config.xdg.configFile
+              |> lib.filterAttrs (
+                name: file: file.enable && builtins.match "carapace/(choices|specs)/.+" name != null
+              )
+              |> lib.mapAttrs (_: file: file.source)
+              |> pkgs.linkFarm "carapace-config";
+          }
           ''
+            export XDG_CACHE_HOME="$TMPDIR"
+            shopt -s nullglob
+            specs=("$XDG_CONFIG_HOME"/carapace/specs/*.yaml)
+            if (( ''${#specs[@]} )); then
+              ${carapace} --schema > "$TMPDIR/carapace-schema.json"
+              ${lib.getExe pkgs.buildPackages.check-jsonschema} \
+                --schemafile "$TMPDIR/carapace-schema.json" "''${specs[@]}"
+            fi
             ${carapace} _carapace zsh | awk '
               /^export PATH=/ { next }
               /^compdef _carapace_completer / {
@@ -70,9 +83,10 @@
 
       # --- [CARAPACE] -------------------------------------------------------------------
 
-      config.programs.carapace.enable = true;
-
-      config.home.sessionVariables = carapaceVars;
+      config.programs.carapace = {
+        enable = true;
+        package = pkgs.wrapped.carapace;
+      };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 

@@ -43,18 +43,10 @@
           };
           overlays = overlays ++ [
             (final: prev: {
-              stdenvNoCC = prev.stdenvNoCC // {
-                mkDerivation =
-                  args:
-                  let
-                    real = prev.stdenvNoCC.mkDerivation args;
-                    checked = final.stdenv.mkDerivation args;
-                  in
-                  real
-                  // prev.lib.optionalAttrs (checked ? __nixpkgs-hammering-state) {
-                    inherit (checked) __nixpkgs-hammering-state;
-                  };
-              };
+              # Apply Hammer's stdenv hooks to the same builder that will create the package.
+              stdenvNoCC = (prev.lib.composeManyExtensions overlays final (prev // {
+                stdenv = prev.stdenvNoCC;
+              })).stdenv or prev.stdenvNoCC;
             })
             (
               _final: prev:
@@ -138,25 +130,21 @@
             esac
           done
 
-          raw_json=""
           base=(nixpkgs-hammer -f ${hammerEntry} --json -e maintainers-missing -e no-build-output -e explicit-phases)
 
-          run_hammer() {
-            raw_json+=''${ "$@" 2> >(grep -Ev "^(got build log for '.*' from '.*'|evaluation warning: stdenv\.isDarwin is deprecated)" >&2); }$'\n'
-          }
-
-          ((!''${#host[@]})) || run_hammer "''${base[@]}" "''${host[@]}"
-          ((!''${#wasm[@]})) || run_hammer "''${base[@]}" -e unnecessary-parallel-building -e build-tools-in-build-inputs -e meson-cmake -e missing-phase-hooks "''${wasm[@]}"
-
           findings=''${
-            jq -rn --arg prefix "$root/" '
+            {
+              { ((!''${#host[@]})) || "''${base[@]}" "''${host[@]}"; } &&
+                { ((!''${#wasm[@]})) || "''${base[@]}" -e unnecessary-parallel-building -e build-tools-in-build-inputs -e meson-cmake -e missing-phase-hooks "''${wasm[@]}"; }
+            } 2> >(grep -Ev "^(got build log for '.*' from '.*'|evaluation warning: stdenv\.isDarwin is deprecated)" >&2) |
+              jq -rn --arg prefix "$root/" '
               add(inputs) // {} | to_entries[] | .key as $pkg | .value[]
               | select(
                   (.name | IN("AttrPathNotFound", "EvalError", "license-missing"))
                   or ((.locations | length > 0) and all(.locations[]; (.file // "") | startswith($prefix)))
                 )
               | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($prefix)):\(.line)") | join(", ")) — \(.msg | rtrim)"
-            ' <<<"$raw_json"
+              '
           }
 
           [[ -z $findings ]] || { printf '%s\n' "$findings" >&2; exit 1; }

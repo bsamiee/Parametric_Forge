@@ -92,7 +92,7 @@
 
           # --- [OOM]
 
-          # Omit OOMScoreAdjust so forked SSH shells, activate-rs, and restic stay at score 0
+          # Omit OOMScoreAdjust so forked SSH shells and activate-rs stay at score 0
           systemd.services.sshd.serviceConfig = {
             MemoryMin = lib.mkDefault "64M";
             ManagedOOMPreference = lib.mkDefault "omit";
@@ -179,8 +179,7 @@
         sshPeers =
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (
-            _: peer:
-            !isLocalVm peer || (host.isDarwin && lib.elem "vm-vz" peer.modalities && peer.sshPort != null)
+            _: peer: !isLocalVm peer || ((peer.launchHost or null) == host.name && peer.sshPort != null)
           );
         peerBlocks = lib.concatMapAttrs (
           name: peer:
@@ -214,7 +213,8 @@
               };
             }
         ) sshPeers;
-        tailnetCanonical = "Match canonical host *.${network.tailnet.magicDnsSuffix}";
+        inherit (network.tailnet) magicDnsSuffix;
+        tailnetCanonical = lib.optional (magicDnsSuffix != null) "Match canonical host *.${magicDnsSuffix}";
       in
       {
         imports = [ siteOptions ];
@@ -232,36 +232,42 @@
           enable = true;
           enableDefaultConfig = false;
           package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
-          settings = peerBlocks // {
-            "github.com" = {
-              User = "git";
-              IdentitiesOnly = true;
-              IdentityFile = "${config.xdg.configHome}/${publicKey}";
-              BatchMode = true;
-            };
-            ${tailnetCanonical} = lib.hm.dag.entryAfter (lib.attrNames peerBlocks) {
-              SendEnv = "NIX_CONFIG";
-              ForwardAgent = lib.defaultTo true agent;
-            };
-            local-agent = lib.mkIf (agent != null) (
-              lib.hm.dag.entryAfter [ tailnetCanonical ] {
-                header = ''Match host * exec "test -z \"$SSH_CONNECTION\""'';
-                IdentityAgent = agent;
+          settings =
+            peerBlocks
+            // lib.genAttrs tailnetCanonical (
+              _:
+              lib.hm.dag.entryAfter (lib.attrNames peerBlocks) {
+                SendEnv = "NIX_CONFIG";
+                ForwardAgent = lib.defaultTo true agent;
               }
-            );
-            "*" = {
-              # Omit OpenSSH defaults CanonicalizeFallbackLocal, UpdateHostKeys, and ForwardAgent (locking no kills Pass 2)
-              CanonicalizeHostname = true;
-              CanonicalizeMaxDots = 0;
-              CanonicalDomains = [ network.tailnet.magicDnsSuffix ];
-              StrictHostKeyChecking = "accept-new";
-              ConnectTimeout = 10;
-              ControlMaster = "auto";
-              ControlPath = "${socketDir}/%C";
-              ControlPersist = "10m";
-              ServerAliveInterval = 60;
+            )
+            // {
+              "github.com" = {
+                User = "git";
+                IdentitiesOnly = true;
+                IdentityFile = "${config.xdg.configHome}/${publicKey}";
+                BatchMode = true;
+              };
+              local-agent = lib.mkIf (agent != null) (
+                lib.hm.dag.entryAfter tailnetCanonical {
+                  header = ''Match host * exec "test -z \"$SSH_CONNECTION\""'';
+                  IdentityAgent = agent;
+                }
+              );
+              "*" = {
+                StrictHostKeyChecking = "accept-new";
+                ConnectTimeout = 10;
+                ControlMaster = "auto";
+                ControlPath = "${socketDir}/%C";
+                ControlPersist = "10m";
+                ServerAliveInterval = 60;
+              }
+              // lib.optionalAttrs (magicDnsSuffix != null) {
+                CanonicalizeHostname = true;
+                CanonicalizeMaxDots = 0;
+                CanonicalDomains = [ magicDnsSuffix ];
+              };
             };
-          };
         };
         # Without a local agent, shells read the forwarded agent through a link each login repoints, which outlives its session
         home.sessionVariables = lib.mkIf (secrets.sshAgentSocket == null) { SSH_AUTH_SOCK = agentLink; };

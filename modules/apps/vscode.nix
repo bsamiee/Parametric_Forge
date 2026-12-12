@@ -1,6 +1,9 @@
 { config, inputs, ... }:
 let
   inherit (config.local.manifest) pins;
+  name = "Visual Studio Code - Insiders";
+  nameShort = "Code - Insiders";
+  userDataDirectory = "Library/Application Support/${nameShort}";
 in
 {
 
@@ -8,7 +11,7 @@ in
 
   local.applications.vscode = {
     id = "com.microsoft.VSCodeInsiders";
-    path = "/Applications/Visual Studio Code - Insiders.app";
+    path = "/Applications/${name}.app";
     # The application catalog puts the bundle's own code-insiders on PATH
     cask = {
       name = "visual-studio-code@insiders";
@@ -76,7 +79,7 @@ in
     ];
     schemes = [ "vscode-insiders" ];
     preventSleep = true;
-    spotlightExclude = [ "Library/Application Support/Code - Insiders" ];
+    spotlightExclude = [ userDataDirectory ];
   };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
@@ -85,6 +88,7 @@ in
     {
       config,
       lib,
+      osConfig,
       pkgs,
       ...
     }:
@@ -97,6 +101,7 @@ in
       dataFolderName = ".vscode-insiders";
       extensionsDir = "${config.home.homeDirectory}/${dataFolderName}/extensions";
       extensionsFile = "${extensionsDir}/extensions.json";
+      userDataDir = "${config.home.homeDirectory}/${userDataDirectory}";
       devDir = baseNameOf config.local.host.devRoot;
 
       # --- [APPEARANCE] -----------------------------------------------------------------
@@ -132,23 +137,21 @@ in
         "uv.lock"
       ];
 
-      # --- [MARKETPLACE] ----------------------------------------------------------------
+      # --- [EXTENSIONS] -----------------------------------------------------------------
 
       # Dependencies install with their dependents, as the .NET runtime does with C#
-      marketplace = {
+      extensionSpec = {
         release = [
           "astral-sh.ty"
           "charliermarsh.ruff"
           "ctcuff.font-preview"
           "eugenebokhan.metal-analyzer"
           "evondev.dracula-high-contrast"
-          "hverlin.mise-vscode"
           "jnoortheen.nix-ide"
           "jq-syntax-highlighting.jq-syntax-highlighting"
           "justinwme.swiftlint-vsx"
           "llvm-vs-code-extensions.vscode-clangd"
           "mads-hartmann.bash-ide-vscode"
-          "mkhl.direnv"
           "ms-vscode.hexeditor"
           "oxc.oxc-vscode"
           "pkief.material-icon-theme"
@@ -162,11 +165,190 @@ in
           "ms-vscode.cmake-tools"
           "redhat.vscode-yaml"
         ];
+        vsix."pkl.pkl-vscode" = {
+          inherit (pins.pkl-vscode) version;
+          path = pkgs.fetchurl { inherit (pins.pkl-vscode) url hash; };
+        };
       };
 
-      # --- [VSIX] -----------------------------------------------------------------------
+      # --- [PREFERENCES] ----------------------------------------------------------------
 
-      vsix."pkl.pkl-vscode" = pins.pkl-vscode;
+      json = pkgs.formats.json { };
+      tools = {
+        dotnet = osConfig.local.dotnet.root;
+        java = lib.getExe' pkgs.temurin-jre-bin-27 "java";
+        nixd = lib.getExe pkgs.nixd;
+        nixfmt = lib.getExe pkgs.nixfmt;
+        nixpkgs = inputs.nixpkgs.outPath;
+        pkl = lib.getExe pkgs.pkl;
+      };
+      toolPaths = lib.mapAttrs (name: _: "${config.xdg.dataHome}/vscode/tools/${name}") tools;
+      argvDefaults = json.generate "vscode-argv-defaults.json" {
+        "enable-crash-reporter" = false;
+        "remote-debugging-port" = "9223";
+      };
+      settingsDefaults = json.generate "vscode-user-defaults.json" {
+
+        # --- [APPEARANCE]
+
+        "workbench.colorTheme" = colorTheme;
+        "workbench.colorCustomizations"."[${colorTheme}]" = {
+          "editorError.background" = "${theme.roles.state.danger.hex}33";
+          "editorOverviewRuler.errorForeground" = theme.roles.state.danger.hex;
+          "editorOverviewRuler.warningForeground" = theme.roles.state.warning.hex;
+          "editorWarning.background" = "${theme.roles.state.warning.hex}26";
+          "editorWarning.foreground" = theme.roles.state.warning.hex;
+        };
+        "workbench.iconTheme" = "material-icon-theme";
+        "material-icon-theme.files.associations" = {
+          "Cargo.toml" = "rust";
+          "clippy.toml" = "rust";
+          "rust-toolchain.toml" = "rust";
+          "rustfmt.toml" = "rust";
+          "Directory.Build.props" = "visualstudio";
+          "Directory.Build.targets" = "visualstudio";
+          "Directory.Packages.props" = "nuget";
+        };
+        "material-icon-theme.folders.associations".".artifacts" = "dist";
+        "editor.fontFamily" = fontFamily;
+        "terminal.integrated.fontFamily" = fontFamily;
+        "debug.console.fontFamily" = fontFamily;
+
+        # --- [EDITOR]
+
+        "editor.accessibilitySupport" = "off";
+        "editor.codeLens" = false;
+        "editor.dirtyDiff.useDiffPackage" = true;
+        "editor.experimental.preferTreeSitter.css" = true;
+        "editor.experimental.preferTreeSitter.ini" = true;
+        "editor.experimental.preferTreeSitter.regex" = true;
+        "editor.experimental.preferTreeSitter.typescript" = true;
+        "editor.glyphMargin" = false;
+        "editor.lightbulb.enabled" = "off";
+        "editor.minimalEdits.useDiffPackage" = true;
+        # Labels the minimap with section dividers, underlining a top-level one
+        "editor.minimap.markSectionHeaderRegex" =
+          ''(?:--- |<!-- )\[(?<label>[A-Z0-9_]+)\](?<separator> [-─]+)?'';
+        "editor.renderWhitespace" = "trailing";
+        "editor.textMateWebAssembly" = true;
+        "problems.showCurrentInStatus" = true;
+        "terminal.integrated.enablePersistentSessions" = false;
+
+        # --- [EXPLORER]
+
+        "explorer.compactFolders" = false;
+        "explorer.confirmDelete" = false;
+        "explorer.confirmDragAndDrop" = false;
+        "explorer.fileNesting.enabled" = true;
+        "explorer.fileNesting.expand" = false;
+        "explorer.fileNesting.patterns" = {
+          ".gitignore" = ".gitattributes";
+          "CLAUDE.md" = "AGENTS.md";
+          "Cargo.toml" = "Cargo.lock, rust-toolchain.toml, rustfmt.toml, clippy.toml";
+          "Directory.Build.props" =
+            "Directory.Build.targets, Directory.Packages.props, global.json, NuGet.config";
+          "README.md" = "LICENSE";
+          "flake.nix" = "flake.lock";
+          "package.json" = "bun.lock, pnpm-lock.yaml, pnpm-workspace.yaml";
+          "pyproject.toml" = "uv.lock";
+        };
+
+        # --- [FILES]
+
+        "files.readonlyFromPermissions" = true;
+        "files.readonlyInclude" = lib.genAttrs lockfiles (_: true);
+        "files.watcherExclude" = lib.genAttrs transientTrees (_: true);
+        "search.exclude" = lib.genAttrs transientTrees (_: true);
+        "search.experimental.useIgnoreFilesInFindFiles" = true;
+        "search.followSymlinks" = false;
+        # Scoped to projects, so a Markdown prompt a terminal opens through EDITOR stays editable text, as do diffs
+        "workbench.diffEditorAssociations"."**/${devDir}/**/*.md" = "default";
+        "workbench.editorAssociations"."**/${devDir}/**/*.md" = "vscode.markdown.preview.editor";
+
+        # --- [GIT]
+
+        "git.blame.statusBarItem.template" = "\${subject} (\${authorDateAgo})";
+
+        # --- [PRIVACY]
+
+        "chat.agentHost.ahpJsonlLoggingEnabled" = false;
+        "chat.disableAIFeatures" = true;
+        "extensions.ignoreRecommendations" = true;
+        "json.schemaDownload.trustedDomains"."*" = true;
+        "security.workspace.trust.enabled" = false;
+        "telemetry.telemetryLevel" = "off";
+
+        # --- [UPDATES]
+
+        "update.restartWhenIdle" = true;
+
+        # --- [TOML]
+
+        # Use the formatter from the same extension that supplies TOML diagnostics.
+        "[toml]"."editor.defaultFormatter" = "tombi-toml.tombi";
+
+        # --- [NIX]
+
+        "nix.enableLanguageServer" = true;
+        "nix.serverPath" = toolPaths.nixd;
+        "nix.serverSettings".nixd = {
+          formatting.command = [ toolPaths.nixfmt ];
+          nixpkgs.expr = "import ${builtins.toJSON toolPaths.nixpkgs} { }";
+        };
+
+        # --- [PYTHON]
+
+        "ruff.showSyntaxErrors" = false;
+
+        # --- [SHELL]
+
+        # Open files keep their analysis and shellcheck, and no workspace walk runs
+        "bashIde.backgroundAnalysisMaxFiles" = 0;
+
+        # --- [TYPESCRIPT]
+
+        "js/ts.experimental.useTsgo" = true;
+        # Its auto value on Insiders checks every file twice to log diagnostics that differ between runs
+        "js/ts.server.trackFlakyDiagnostics" = "never";
+
+        # --- [CPP]
+
+        "clangd.arguments" = [
+          "--pch-storage=disk"
+          "--background-index=false"
+          "-j=4"
+        ];
+
+        # --- [DOTNET]
+
+        "csharp.inlayHints.enableInlayHintsForImplicitObjectCreation" = true;
+        "csharp.inlayHints.enableInlayHintsForImplicitVariableTypes" = true;
+        "csharp.inlayHints.enableInlayHintsForLambdaParameterTypes" = true;
+        "csharp.inlayHints.enableInlayHintsForTypes" = true;
+        "dotnet.codeLens.enableReferencesCodeLens" = false;
+        "dotnet.codeLens.enableTestsCodeLens" = false;
+        "dotnet.enableXamlTools" = false;
+        "dotnet.inlayHints.enableInlayHintsForIndexerParameters" = true;
+        "dotnet.inlayHints.enableInlayHintsForLiteralParameters" = true;
+        "dotnet.inlayHints.enableInlayHintsForObjectCreationParameters" = true;
+        "dotnet.inlayHints.enableInlayHintsForOtherParameters" = true;
+        "dotnet.inlayHints.enableInlayHintsForParameters" = true;
+        "dotnet.inlayHints.suppressInlayHintsForParametersThatDifferOnlyBySuffix" = true;
+        "dotnet.inlayHints.suppressInlayHintsForParametersThatMatchArgumentName" = true;
+        "dotnet.inlayHints.suppressInlayHintsForParametersThatMatchMethodIntent" = true;
+        "dotnetAcquisitionExtension.enableLanguageModelTools" = false;
+        "dotnetAcquisitionExtension.sharedExistingDotnetPath" = "${toolPaths.dotnet}/dotnet";
+
+        # --- [CMAKE]
+
+        # Machine scope, so VS Code ignores it in workspace settings
+        "cmake.languageServerOnlyMode" = true;
+
+        # --- [PKL]
+
+        "pkl.cli.path" = toolPaths.pkl;
+        "pkl.lsp.java.path" = toolPaths.java;
+      };
 
       # --- [CODE_WAIT] ------------------------------------------------------------------
 
@@ -179,10 +361,8 @@ in
             "programs"
             "vscode-insiders"
           ];
-          name = "Visual Studio Code - Insiders";
           packageName = "vscode";
-          nameShort = "Code - Insiders";
-          inherit dataFolderName;
+          inherit name nameShort dataFolderName;
         })
       ];
 
@@ -195,289 +375,80 @@ in
       programs.vscode-insiders = {
         enable = true;
         package = null;
-        argvSettings = {
-          "enable-crash-reporter" = false;
-          "js-flags" = "--max-old-space-size=4096";
-          "remote-debugging-port" = "9223";
-        };
-        profiles.default.userSettings = {
-
-          # --- [APPEARANCE]
-
-          "workbench.colorTheme" = colorTheme;
-          "workbench.colorCustomizations"."[${colorTheme}]" = {
-            "editorError.background" = "${theme.roles.state.danger.hex}33";
-            "editorOverviewRuler.errorForeground" = theme.roles.state.danger.hex;
-            "editorOverviewRuler.warningForeground" = theme.roles.state.warning.hex;
-            "editorWarning.background" = "${theme.roles.state.warning.hex}26";
-            "editorWarning.foreground" = theme.roles.state.warning.hex;
-          };
-          "workbench.iconTheme" = "material-icon-theme";
-          "material-icon-theme.files.associations" = {
-            "Cargo.toml" = "rust";
-            "clippy.toml" = "rust";
-            "rust-toolchain.toml" = "rust";
-            "rustfmt.toml" = "rust";
-            "Directory.Build.props" = "visualstudio";
-            "Directory.Build.targets" = "visualstudio";
-            "Directory.Packages.props" = "nuget";
-          };
-          "material-icon-theme.folders.associations".".artifacts" = "dist";
-          "editor.fontFamily" = fontFamily;
-          "terminal.integrated.fontFamily" = fontFamily;
-          "debug.console.fontFamily" = fontFamily;
-
-          # --- [EDITOR]
-
-          "editor.accessibilitySupport" = "off";
-          "editor.codeLens" = false;
-          "editor.dirtyDiff.useDiffPackage" = true;
-          "editor.experimental.preferTreeSitter.css" = true;
-          "editor.experimental.preferTreeSitter.ini" = true;
-          "editor.experimental.preferTreeSitter.regex" = true;
-          "editor.experimental.preferTreeSitter.typescript" = true;
-          "editor.glyphMargin" = false;
-          "editor.lightbulb.enabled" = "off";
-          "editor.minimalEdits.useDiffPackage" = true;
-          # Labels the minimap with section dividers, underlining a top-level one
-          "editor.minimap.markSectionHeaderRegex" =
-            ''(?:--- |<!-- )\[(?<label>[A-Z0-9_]+)\](?<separator> [-─]+)?'';
-          "editor.renderWhitespace" = "trailing";
-          "editor.textMateWebAssembly" = true;
-          "problems.showCurrentInStatus" = true;
-          "terminal.integrated.enablePersistentSessions" = false;
-
-          # --- [EXPLORER]
-
-          "explorer.compactFolders" = false;
-          "explorer.confirmDelete" = false;
-          "explorer.confirmDragAndDrop" = false;
-          "explorer.fileNesting.enabled" = true;
-          "explorer.fileNesting.expand" = false;
-          "explorer.fileNesting.patterns" = {
-            ".gitignore" = ".gitattributes";
-            "CLAUDE.md" = "AGENTS.md";
-            "Cargo.toml" = "Cargo.lock, rust-toolchain.toml, rustfmt.toml, clippy.toml";
-            "Directory.Build.props" =
-              "Directory.Build.targets, Directory.Packages.props, global.json, NuGet.config";
-            "README.md" = "LICENSE";
-            "flake.nix" = "flake.lock";
-            "package.json" = "bun.lock, pnpm-lock.yaml, pnpm-workspace.yaml";
-            "pyproject.toml" = "uv.lock";
-          };
-
-          # --- [FILES]
-
-          "files.readonlyFromPermissions" = true;
-          "files.readonlyInclude" = lib.genAttrs lockfiles (_: true);
-          "files.watcherExclude" = lib.genAttrs transientTrees (_: true);
-          "search.exclude" = lib.genAttrs transientTrees (_: true);
-          "search.experimental.useIgnoreFilesInFindFiles" = true;
-          "search.followSymlinks" = false;
-          # Scoped to projects, so a Markdown prompt a terminal opens through EDITOR stays editable text, as do diffs
-          "workbench.diffEditorAssociations"."**/${devDir}/**/*.md" = "default";
-          "workbench.editorAssociations"."**/${devDir}/**/*.md" = "vscode.markdown.preview.editor";
-
-          # --- [GIT]
-
-          "git.blame.statusBarItem.template" = "\${subject} (\${authorDateAgo})";
-
-          # --- [PRIVACY]
-
-          "chat.agentHost.ahpJsonlLoggingEnabled" = false;
-          "chat.disableAIFeatures" = true;
-          "extensions.ignoreRecommendations" = true;
-          "json.schemaDownload.trustedDomains"."*" = true;
-          "security.workspace.trust.enabled" = false;
-          "telemetry.telemetryLevel" = "off";
-
-          # --- [UPDATES]
-
-          "update.restartWhenIdle" = true;
-
-          # --- [TOML]
-
-          # oxc-vscode also formats TOML, and tombi's string tokens would paint over the languages mise-vscode injects into strings
-          "[toml]"."editor.defaultFormatter" = "tombi-toml.tombi";
-          "tombi.semanticTokens.strings.enabled" = false;
-
-          # --- [NIX]
-
-          "nix.enableLanguageServer" = true;
-          "nix.serverPath" = lib.getExe pkgs.nixd;
-          "nix.serverSettings".nixd = {
-            formatting.command = [ (lib.getExe pkgs.nixfmt) ];
-            nixpkgs.expr = "import ${inputs.nixpkgs} { }";
-          };
-
-          # --- [PYTHON]
-
-          "ruff.showSyntaxErrors" = false;
-
-          # --- [SHELL]
-
-          # Open files keep their analysis and shellcheck, and no workspace walk runs
-          "bashIde.backgroundAnalysisMaxFiles" = 0;
-
-          # --- [TYPESCRIPT]
-
-          "js/ts.experimental.useTsgo" = true;
-          # Its auto value on Insiders checks every file twice to log diagnostics that differ between runs
-          "js/ts.server.trackFlakyDiagnostics" = "never";
-
-          # --- [CPP]
-
-          "clangd.arguments" = [
-            "--pch-storage=disk"
-            "--background-index=false"
-            "-j=4"
-          ];
-
-          # --- [DOTNET]
-
-          "csharp.inlayHints.enableInlayHintsForImplicitObjectCreation" = true;
-          "csharp.inlayHints.enableInlayHintsForImplicitVariableTypes" = true;
-          "csharp.inlayHints.enableInlayHintsForLambdaParameterTypes" = true;
-          "csharp.inlayHints.enableInlayHintsForTypes" = true;
-          "dotnet.codeLens.enableReferencesCodeLens" = false;
-          "dotnet.codeLens.enableTestsCodeLens" = false;
-          "dotnet.enableXamlTools" = false;
-          "dotnet.inlayHints.enableInlayHintsForIndexerParameters" = true;
-          "dotnet.inlayHints.enableInlayHintsForLiteralParameters" = true;
-          "dotnet.inlayHints.enableInlayHintsForObjectCreationParameters" = true;
-          "dotnet.inlayHints.enableInlayHintsForOtherParameters" = true;
-          "dotnet.inlayHints.enableInlayHintsForParameters" = true;
-          "dotnet.inlayHints.suppressInlayHintsForParametersThatDifferOnlyBySuffix" = true;
-          "dotnet.inlayHints.suppressInlayHintsForParametersThatMatchArgumentName" = true;
-          "dotnet.inlayHints.suppressInlayHintsForParametersThatMatchMethodIntent" = true;
-          "dotnetAcquisitionExtension.enableLanguageModelTools" = false;
-          # The system DOTNET_ROOT names the Nix SDK, so the language server would otherwise load projects with it
-          "dotnetAcquisitionExtension.sharedExistingDotnetPath" =
-            "${config.programs.mise.globalConfig.settings.dotnet.dotnet_root}/dotnet";
-
-          # --- [CMAKE]
-
-          # Machine scope, so VS Code ignores it in workspace settings
-          "cmake.languageServerOnlyMode" = true;
-
-          # --- [DIRENV]
-
-          "direnv.path.executable" = lib.getExe pkgs.local.flakenv;
-          "direnv.restart.automatic" = true;
-
-          # --- [MISE]
-
-          # Each focus or edit of a mise config runs mise outdated over the network
-          "mise.showOutdatedToolGutterDecorations" = false;
-
-          # --- [PKL]
-
-          "pkl.cli.path" = lib.getExe pkgs.pkl;
-          "pkl.lsp.java.path" = lib.getExe' pkgs.temurin-jre-bin-27 "java";
-        };
+        profiles.default.mutableUserSettings = true;
       };
       home.sessionVariables = {
         EDITOR = lib.getExe codeWait;
         VISUAL = lib.getExe codeWait;
       };
 
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      xdg.dataFile = lib.mapAttrs' (
+        name: source: lib.nameValuePair "vscode/tools/${name}" { inherit source; }
+      ) tools;
+
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      local.activationStamps.installVSCodeExtensions.paths = map lib.escapeShellArg [
-        extensionsFile
-        extensionsDir
-        code-insiders
-      ];
+      # Keep user edits and deletions after initial creation, even when defaults change.
+      local.activationStamps.seedVSCodePreferences.key = "vscode-initial-preferences";
+      local.activationStamps.installVSCodeExtensions = { };
       home.activation = {
+        seedVSCodePreferences = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+          seedVSCodePreference() (
+            local target=$1 staging
+            [[ ! -e $target && ! -L $target ]] || return 0
+            [[ ! -v DRY_RUN ]] || { printf 'seed %s\n' "$target"; return 0; }
+            mkdir -p -- "''${target%/*}"
+            staging=''${ mktemp -- "$target.XXXXXX"; }
+            trap 'rm -f -- "$staging"' EXIT
+            cat -- "$2" >"$staging"
+            ln -T -- "$staging" "$target" || [[ -e $target || -L $target ]]
+          )
+          ${lib.concatMapAttrsStringSep "\n"
+            (
+              target: source:
+              "seedVSCodePreference ${
+                lib.escapeShellArgs [
+                  target
+                  source
+                ]
+              }"
+            )
+            {
+              "${userDataDir}/User/settings.json" = settingsDefaults;
+              "${config.home.homeDirectory}/${dataFolderName}/argv.json" = argvDefaults;
+            }
+          }
+          unset -f seedVSCodePreference
+        '';
         vscode-insidersProfiles = lib.mkIf (
           removeAttrs config.programs.vscode-insiders.profiles [ "default" ] == { }
         ) (lib.mkForce (lib.hm.dag.entryAfter [ "writeBoundary" ] ""));
-        # Two-phase active-index reconciler reading .location.path from extensions.json after installs
-        installVSCodeExtensions =
-          let
-            vsixSpec = lib.mapAttrs (_: pin: {
-              inherit (pin) version;
-              path = "${pkgs.fetchurl { inherit (pin) url hash; }}";
-            }) vsix;
-          in
-          lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            code=${lib.escapeShellArg code-insiders}
-            ext_json=${lib.escapeShellArg extensionsFile}
-            if [[ ! -x $code ]]; then
-              _stamp_write=0
-            else
-              idx_arg=(--argjson idx '[[]]')
-              [[ ! -f $ext_json ]] || idx_arg=(--slurpfile idx "$ext_json")
-              rel=() pre=() vsix=()
-              if ! install_plan=''${ ${lib.getExe pkgs.jq} -rn "''${idx_arg[@]}" \
-                --argjson rel ${lib.escapeShellArg (builtins.toJSON marketplace.release)} \
-                --argjson pre ${lib.escapeShellArg (builtins.toJSON marketplace.preRelease)} \
-                --argjson vsix ${lib.escapeShellArg (builtins.toJSON vsixSpec)} '
-                ($idx[0] // [] | INDEX(.identifier.id | ascii_downcase)) as $inst
-                | (
-                    ($rel[] | select($inst[ascii_downcase] | not) | ["rel", .]),
-                    ($pre[] | select(($inst[ascii_downcase].metadata | .preRelease // .isPreReleaseVersion) | not) | ["pre", .]),
-                    ($vsix | to_entries[] | select($inst[.key | ascii_downcase].version != .value.version) | ["vsix", .value.path])
-                  ) | @tsv
-              '; }; then
-                printf 'vscode extensions: failed to plan installs\n' >&2
-                _stamp_write=0
-              else
-                if [[ -n $install_plan ]]; then
-                  mapfile -t plan_rows <<<"$install_plan"
-                  for row in "''${plan_rows[@]}"; do
-                    case $row in
-                      $'rel\t'*) rel+=(--install-extension "''${row#*$'\t'}") ;;
-                      $'pre\t'*) pre+=(--install-extension "''${row#*$'\t'}") ;;
-                      $'vsix\t'*) vsix+=("''${row#*$'\t'}") ;;
-                    esac
-                  done
-                fi
-                (( ''${#rel[@]} == 0 )) || run "$code" "''${rel[@]}"
-                (( ''${#pre[@]} == 0 )) || run "$code" "''${pre[@]}" --pre-release --force
-                for arg in "''${vsix[@]}"; do run "$code" --install-extension "$arg" --force; done
-
-                # Skip Phase 2 pruning during DRY_RUN if Phase 1 had pending installs
-                if [[ -f $ext_json ]] && ! { [[ -v DRY_RUN ]] && (( ''${#rel[@]} + ''${#pre[@]} + ''${#vsix[@]} > 0 )); }; then
-                  pkg_files=()
-                  if active_paths=''${ ${lib.getExe pkgs.jq} -r '.[] | (.location.path // empty) + "/package.json"' "$ext_json"; }; then
-                    if [[ -n $active_paths ]]; then
-                      mapfile -t pkg_candidates <<<"$active_paths"
-                      for p in "''${pkg_candidates[@]}"; do
-                        [[ ! -f $p ]] || pkg_files+=("$p")
-                      done
-                    fi
-                    (( ''${#pkg_files[@]} )) || pkg_files=(/dev/null)
-                    if rm_plan=''${ ${lib.getExe pkgs.jq} -rs --slurpfile idx "$ext_json" \
-                      --argjson roots ${
-                        lib.escapeShellArg (
-                          builtins.toJSON (
-                            map lib.toLower (marketplace.release ++ marketplace.preRelease ++ lib.attrNames vsix)
-                          )
-                        )
-                      } '
-                      ($idx[0] // [] | map(.identifier.id | ascii_downcase)) as $inst
-                      | (map(objects | select(has("publisher") and has("name")))
-                        | INDEX("\(.publisher).\(.name)" | ascii_downcase)
-                        | map_values((.extensionDependencies // []) + (.extensionPack // []) | map(ascii_downcase))) as $deps
-                      | ([[], $roots] | until(last == []; [add, ([last[] | $deps[.][]?] | unique) - add]) | first) as $keep
-                      | ($inst - $keep)[] | "--uninstall-extension", .
-                    ' "''${pkg_files[@]}"; }; then
-                      rm_ids=()
-                      [[ -z $rm_plan ]] || mapfile -t rm_ids <<<"$rm_plan"
-                      (( ''${#rm_ids[@]} == 0 )) || run "$code" "''${rm_ids[@]}"
-                    else
-                      printf 'vscode extensions: failed to plan pruning\n' >&2
-                      _stamp_write=0
-                    fi
-                  else
-                    printf 'vscode extensions: unreadable %s\n' "$ext_json" >&2
-                    _stamp_write=0
-                  fi
-                fi
-              fi
-            fi
-          '';
+        installVSCodeExtensions = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] ''
+          provisionVSCodeExtensions() {
+            local cli=${lib.escapeShellArg code-insiders}
+            local index=${lib.escapeShellArg extensionsFile}
+            local -a code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"
+              --user-data-dir ${lib.escapeShellArg userDataDir}
+              --extensions-dir ${lib.escapeShellArg extensionsDir})
+            local -a args=()
+            [[ ! -v DRY_RUN ]] || return 0
+            [[ -x $cli ]] || return
+            [[ -e $index || -L $index ]] || index=${pkgs.writeText "empty-extension-index.json" "[]"}
+            mapfile -d "" -t args < <(
+              ${lib.getExe pkgs.jq} -n --raw-output0 --argjson desired ${lib.escapeShellArg (builtins.toJSON extensionSpec)} \
+                -f ${./vscode-extensions.jq} "$index"
+            )
+            wait "$!" || return
+            local releaseCount=''${args[0]}
+            # The CLI requests prereleases for the entire Marketplace batch.
+            (( releaseCount == 0 )) || run "''${code[@]}" --force "''${args[@]:1:releaseCount}" || return
+            (( ''${#args[@]} == releaseCount + 1 )) || run "''${code[@]}" --force --pre-release "''${args[@]:releaseCount+1}"
+          }
+          provisionVSCodeExtensions || _stamp_write=0
+          unset -f provisionVSCodeExtensions
+        '';
       };
     };
 }

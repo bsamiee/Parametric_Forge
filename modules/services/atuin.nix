@@ -8,7 +8,6 @@ let
 
   # --- [SETTINGS] -----------------------------------------------------------------------
 
-  defaultPort = 8888;
   defaultMetricsPort = 9001;
   defaultResumeCommands = {
     claude = "claude --resume {id}";
@@ -17,6 +16,7 @@ let
   };
 
   baseAtuinSettings = {
+    pty_proxy.enabled = true;
     output = {
       enabled = true;
       max_disk_usage = "10GiB";
@@ -199,7 +199,10 @@ in
         buildCommand.validateConfig = lib.mkIf (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
           HOME="$TMPDIR" ATUIN_CONFIG_DIR=${atuinConfigDir} ${lib.getExe config.package} config check
         '';
-        passthru.config = atuinConfigFile;
+        passthru = {
+          config = atuinConfigFile;
+          theme = atuinThemeFile;
+        };
       };
     };
 
@@ -221,6 +224,8 @@ in
         inherit (config.local.site) network;
         inherit (network.github) owner;
         cfgAtuin = config.local.atuin;
+        inherit (config.services) atuin postgresql;
+        inherit (config.local.postgresql) socketDirectory;
 
         # --- [ENDPOINT]
 
@@ -241,27 +246,28 @@ in
       in
       {
         imports = [
+          aspects.nixos.postgresql
+          aspects.nixos.routes
           aspects.nixos.systemd-hardening
           siteOptions
         ];
 
         # --- [OPTIONS]
 
-        options.local.atuin = {
-          port = lib.mkOption {
-            type = lib.types.port;
-            default = defaultPort;
-          };
-          metricsPort = lib.mkOption {
-            type = lib.types.port;
-            default = defaultMetricsPort;
-          };
+        options.local.atuin.metricsPort = lib.mkOption {
+          type = lib.types.port;
+          default = defaultMetricsPort;
         };
 
         # --- [DEFINITIONS]
 
+        config.local.ports = {
+          ${toString atuin.port} = name;
+          ${toString cfgAtuin.metricsPort} = "${name}.metrics";
+        };
+
         config.local.routes.${name} = {
-          inherit (cfgAtuin) port;
+          address = atuin.host;
           subroutes.metrics = {
             port = cfgAtuin.metricsPort;
             paths = [ "/metrics" ];
@@ -279,8 +285,15 @@ in
         config.services.atuin = {
           enable = true;
           package = pkgs.local.atuin;
-          inherit (cfgAtuin) port;
           maxHistoryLength = 65536;
+          database.uri = lib.mkDefault (
+            if !atuin.database.createLocally then
+              null
+            else if socketDirectory == null then
+              throw "Atuin's local database requires a PostgreSQL socket directory"
+            else
+              "postgresql:///atuin?host=${lib.escapeURL socketDirectory}&port=${toString postgresql.settings.port}"
+          );
         };
 
         config.systemd.services.${name} = {
@@ -294,14 +307,16 @@ in
           };
           hardening = {
             profile = "network";
-            dynamicUser = true;
-            memoryDenyWriteExecute = true;
             privateTmp = "disconnected";
             maxExposure = 40;
           };
           serviceConfig = {
             LoadCredential = [ "password:${config.local.machineSecrets.secrets.atuin-password.path}" ];
             ExecStartPre = [ ownerAccount ];
+            Restart = "on-failure";
+            RestartSec = "5s";
+            RestartSteps = 4;
+            RestartMaxDelaySec = "1min";
           };
         };
       };
@@ -313,6 +328,7 @@ in
         config,
         lib,
         pkgs,
+        zshHasEditor,
         zshInit,
         zshOrder,
         ...
@@ -333,33 +349,15 @@ in
         # --- [ZSH_INIT_SCRIPT]
 
         atuinPtyProxyInit = zshInit "atuin-pty-proxy-init" { } ''
-                ${atuin} pty-proxy init zsh > $out/init.zsh
-                substituteInPlace $out/init.zsh --replace-fail \
-                  '  elif __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&' \
-                  '  elif [[ -n ''${ATUIN_PTY_PROXY_SOCKET-} ]] && () {
-              zmodload -F zsh/stat b:zstat 2>/dev/null || return 1
-              local -A _st
-              zstat -H _st -f 0 2>/dev/null && [[ $ATUIN_PTY_PROXY_SOCKET == */pty-proxy-''${_st[device]}-''${_st[rdev]}.sock && -S $ATUIN_PTY_PROXY_SOCKET ]]
-            }; then
-            __atuin_pty_proxy_owns_tty=1
-          elif [[ -n ''${ZSH_EXECUTION_STRING+x} ]]; then
-            __atuin_pty_proxy_owns_tty=0
-          elif __atuin_pty_proxy_answer=$(atuin __internal pty-proxy-active 2>/dev/null) &&'
+          ${atuin} pty-proxy init zsh > $out/init.zsh
         '';
 
         atuinShellInit = zshInit "atuin-init" { } ''
-              HOME=$PWD ${atuin} init zsh > $out/init.zsh
-              substituteInPlace $out/init.zsh \
-                --replace-fail \
-                  'export ATUIN_SESSION=$(atuin uuid)' \
-                  'printf -v ATUIN_SESSION "%012x7%03x%04x%03x%03x%03x%03x" $(( EPOCHREALTIME * 1000 )) $(( RANDOM & 0xfff )) $(( 0x8000 | (RANDOM & 0x3fff) )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff )) $(( RANDOM & 0xfff ))
-          export ATUIN_SESSION' \
-                --replace-fail \
-                  'if [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then' \
-                  'if [[ -t 0 && -t 1 ]] && [[ -z ''${__atuin_pty_proxy_owns_tty-} ]] && [[ -n ''${ATUIN_PTY_PROXY_ACTIVE-} ]]; then' \
-                --replace-fail \
-                  '(ATUIN_SHELL=zsh atuin __internal prepare-search-index >/dev/null 2>&1 &)' \
-                  ""
+          HOME="$TMPDIR" ATUIN_PTY_PROXY__ENABLED=false ${atuin} init zsh > $out/init.zsh
+          substituteInPlace $out/init.zsh \
+            --replace-fail \
+              '(ATUIN_SHELL=zsh atuin __internal prepare-search-index >/dev/null 2>&1 &)' \
+              ""
         '';
       in
       {
@@ -371,7 +369,6 @@ in
           type = lib.types.attrsOf lib.types.str;
           default = defaultResumeCommands;
         };
-
         # --- [USER_SERVICES]
 
         config.systemd.user = lib.mkIf isLinux {
@@ -406,6 +403,10 @@ in
 
         config.home.packages = [ atuinPkg ];
 
+        # --- [CONFIG_FILES]
+
+        config.home.file.".atuin/themes/${config.local.theme.name}.toml".source = atuinPkg.theme;
+
         # --- [LAUNCHD]
 
         config.launchd.agents.atuin-daemon = lib.mkIf isDarwin {
@@ -439,16 +440,16 @@ in
           '';
 
           initContent = lib.mkOrder zshOrder.atuin ''
-            [[ ! -o zle ]] || source ${atuinShellInit}/init.zsh
+            if ${zshHasEditor}; then
+              source ${atuinShellInit}/init.zsh
+              ZSH_AUTOSUGGEST_STRATEGY=(history)
+            fi
           '';
         };
 
-        config.local.zsh.deferred = {
-          atuin-autosuggest = lib.hm.dag.entryAfter [
-            "zsh-autosuggestions"
-          ] "ZSH_AUTOSUGGEST_STRATEGY=(history)";
-          atuin-index = lib.hm.dag.entryAnywhere "(ATUIN_SHELL=zsh ${atuin} __internal prepare-search-index >/dev/null 2>&1 &)";
-        };
+        config.local.zsh.deferred.atuin-index = lib.hm.dag.entryAnywhere ''
+          ATUIN_SHELL=zsh ${atuin} __internal prepare-search-index >/dev/null 2>&1 &!
+        '';
       };
   };
 }

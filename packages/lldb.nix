@@ -21,7 +21,6 @@ if stdenv.hostPlatform.isDarwin then
         substituteInPlace tools/driver/CMakeLists.txt --replace-fail 'set(LLVM_CODESIGNING_IDENTITY "-")' ""
       '';
       passthru = {
-        ciWeight = 40;
         tripwire = {
           stillNeeded = lldb.version == "23.1.5";
           reason = "check lldb Darwin codesign patch on version > 23.1.5";

@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+require_main() {
+    local current
+    current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+    [[ $current == "$GITHUB_SHA" ]] || {
+        printf '::error::Main is %s. Promotion requires current main at %s.\n' "$current" "$GITHUB_SHA" >&2
+        return 1
+    }
+}
+
+# Release runs on ubuntu-slim without the Bash 5.3 and jq tool shell.
+if [[ ${1:?Expected plan, build, pin or require-main} == require-main ]]; then
+    require_main
+    exit
+fi
+
+shopt -s inherit_errexit
+work=${ mktemp -d "${RUNNER_TEMP:?}/cache.XXXXXX";}
+trap 'rm -rf -- "$work"' EXIT
+plan="$RUNNER_TEMP/cache-plan.json"
+
+curl_cache=(curl --silent --show-error --retry 3 --retry-max-time 45 --max-time 20)
+
+query_closures() {
+    local -a auth
+    local token
+    read -r -a auth <<<"${AUTH_TOKEN_SCRIPT:?}"
+    token=${ "${auth[@]}" | jq -er '.token | strings | select(test("^[A-Za-z0-9_.-]+$"))';}
+    "${curl_cache[@]}" --fail --json "@$1" --header @- --output "$work/hits" \
+        --write-out '%{stderr}Niks3 closure query HTTP %{http_code} in %{time_total}s\n' \
+        "${NIKS3_SERVER_URL%/}/api/closures/exists" <<<"Authorization: Bearer $token"
+}
+
+verify_roots() {
+    [[ -s $1 ]] || return 0
+    local key
+    key=${ jq -er '.cachePublicKey | strings | select(length > 0)' "$plan";}
+    # Query fresh narinfos even if an earlier build recorded a cache miss.
+    nix store verify --store "${CACHE_URL:?}" --stdin --no-contents --sigs-needed 1 \
+        --option trusted-public-keys "$key" --option narinfo-cache-negative-ttl 0 <"$1"
+}
+
+read_pin() {
+    local status base=${CACHE_URL%%\?*}
+    status=${ "${curl_cache[@]}" \
+        ${NETRC_PATH:+--netrc-file "$NETRC_PATH"} --output "$work/pin" --write-out '%{http_code}' \
+        "${base%/}/pins/$1";}
+    case $status in
+        200) REPLY=$(<"$work/pin") ;;
+        404) REPLY= ;;
+        *)
+            printf '::error::Cache pin %s returned HTTP %s\n' "$1" "$status" >&2; return 1
+            ;;
+    esac
+}
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+# shellcheck disable=SC2016
+case $1 in
+    plan)
+        time nix eval --json --no-update-lock-file .#lib.ciPlan >"$work/config"
+        { [[ -n ${PACKAGE:-} ]] || time jq -er '.reachabilityRoots[]' "$work/config" | nix-store --query --requisites --stdin; } >"$work/reachable"
+        jq -L .github -ec --rawfile reachable "$work/reachable" '
+            include "cache";
+            pick(.cachePublicKey, .owner, .downstreamRepos, .runners)
+            + {targets: targets($reachable; env.PACKAGE // "")}
+        ' "$work/config" >"$work/selection"
+        jq -L .github -ec 'include "cache"; closure_request(.targets[].path)' "$work/selection" >"$work/request"
+        query_closures "$work/request"
+        jq -L .github -ec '
+            include "cache";
+            closure_hits(input) as $hits | input | .runners as $runners
+            | pick(.cachePublicKey, .owner, .downstreamRepos) + {revision: env.GITHUB_SHA}
+            + (.targets | cache_plan($runners; $hits))
+        ' "$work/request" "$work/hits" "$work/selection" >"$plan"
+        jq -r '.cached[]' "$plan" >"$work/roots"
+        verify_roots "$work/roots"
+        jq -r '
+            "bootstrap=\(.bootstrap | length > 0)", "matrix=\(.matrix | map({system, runner}) | tojson)", "owner=\(.owner)",
+            "downstream=\(.downstreamRepos | map(split("/")[-1]) | tojson)"
+        ' "$plan" >>"$GITHUB_OUTPUT"
+        jq -r '
+            "Verified \(.cached | length) existing cache roots. \(.bootstrap | length) prerequisites and \(add(0, (.matrix[].targets | length))) native roots need delivery.",
+            (.matrix[] | "- \(.system): \(.targets | length) roots")
+        ' "$plan" | tee -a "$GITHUB_STEP_SUMMARY"
+        ;;
+    build)
+        jq -L .github -ec '
+            include "cache";
+            checked_plan | (select(env.CACHE_SYSTEM == null) | .bootstrap) // (.matrix[] | select(.system == env.CACHE_SYSTEM).targets)
+        ' "$plan" >"$work/targets"
+        time jq -er '.[]' "$work/targets" | nix build --stdin --keep-going --print-build-logs --no-update-lock-file \
+            --out-link "$work/result" --json | jq -L .github -er '
+                include "cache";
+                keys as $expected | input | checked_outputs($expected)[]
+            ' "$work/targets" - >"$work/built"
+        time "${NIKS3_BIN:?}" push --stdin --auth-token-script "${AUTH_TOKEN_SCRIPT:?}" <"$work/built"
+        jq -L .github -Rse 'include "cache"; closure_request(lines)' "$work/built" >"$work/request"
+        query_closures "$work/request"
+        jq -L .github -e '
+            include "cache";
+            .keys - closure_hits(input) | select(. == []) // error("Missing remote closures: " + join(", "))
+        ' "$work/request" "$work/hits" >/dev/null
+        verify_roots "$work/built"
+        printf 'Realized, submitted and verified %d cache roots.\n' "${ wc -l <"$work/built";}" | tee -a "$GITHUB_STEP_SUMMARY"
+        ;;
+    pin)
+        require_main
+        remote=(--auth-token-script "${AUTH_TOKEN_SCRIPT:?}")
+        "${NIKS3_BIN:?}" pins list --json "${remote[@]}" >"$work/previous"
+        jq -L .github -er '
+            include "cache";
+            checked_plan | .pins | pin_history(input)
+            | .[] | [.name, .path, (.previous // "-"), (.closureDiff // false)] | @tsv
+        ' "$plan" "$work/previous" >"$work/pins"
+        while IFS=$'\t' read -r name path previous closure_diff; do
+            if [[ $previous == "$path" ]]; then
+                actual=${|read_pin "$name";}
+                [[ $actual != "$path" ]] || continue
+            fi
+            delta=
+            if [[ $closure_diff == true && $previous != - && $previous != "$path" ]] &&
+                ! delta=${ nix store diff-closures --store "$CACHE_URL" "$previous" "$path";}; then
+                printf '::warning::Unable to compare previous closure of %s\n' "$name"
+                delta=
+            fi
+            require_main
+            # The server acknowledges creation only after writing the pin and committing it to the database.
+            "$NIKS3_BIN" pins create "${remote[@]}" "$name" "$path"
+            actual=${|read_pin "$name";}
+            [[ $actual == "$path" ]] || {
+                printf '::error::Cache pin %s returned %s, expected %s\n' "$name" "$actual" "$path" >&2
+                exit 1
+            }
+            [[ -z $delta ]] || printf '\n### %s closure changes\n\n    %s\n' "$name" "${delta//$'\n'/$'\n    '}" >>"$GITHUB_STEP_SUMMARY"
+        done <"$work/pins"
+        require_main
+        printf 'Verified %d durable cache pins for %s.\n' "${ wc -l <"$work/pins";}" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        ;;
+    *)
+        printf 'Unknown cache operation: %s\n' "$1" >&2; exit 2
+        ;;
+esac

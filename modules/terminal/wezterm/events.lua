@@ -25,7 +25,7 @@ local function apply_to_config(config, options)
         end
     end)
 
-    config.default_prog = spawn_command(config.default_workspace).args
+    config.default_prog = config.default_prog or spawn_command(config.default_workspace).args
 
     -- --- [ZELLIJ]
 
@@ -74,7 +74,11 @@ local function apply_to_config(config, options)
             found:gui_window():focus()
             return
         end
-        local _, pane, window = wezterm.mux.spawn_window({ args = command.args, width = command.float.width, height = command.float.height })
+        local _, pane, window = wezterm.mux.spawn_window({
+            args = command.args,
+            width = command.float.width,
+            height = command.float.height,
+        })
         wezterm.GLOBAL.float_windows[tostring(window:window_id())] = command.id
         window:set_title(command.id)
         configure_float(window:gui_window(), pane, command.float)
@@ -108,10 +112,13 @@ local function apply_to_config(config, options)
             show_float(command)
         end)
         floats[command.id] = command.float
+        if command.destructive then
+            action = act.Confirmation({ message = "Run " .. command.label .. "?", action = action })
+        end
         table.insert(palette, {
             brief = command.label,
             icon = "md_dock_window",
-            action = command.destructive and act.Confirmation({ message = "Run " .. command.label .. "?", action = action }) or action,
+            action = action,
         })
     end
     for _, pattern in ipairs(options.quick_select) do
@@ -132,63 +139,111 @@ local function apply_to_config(config, options)
 
     -- --- [ATTENTION]
 
-    local backoff, logged, workspace_count = {}, {}, 0
+    local backoff, logged = {}, {}
+
+    local function needs_you(pane)
+        local attention = pane.attention
+        return not pane.is_plugin and attention.status == "NeedsYou" and not attention.muted and not attention.seen
+    end
+
+    local function is_blurred(windows)
+        for _, gui in ipairs(windows) do
+            if gui:is_focused() then
+                return false
+            end
+        end
+        return true
+    end
 
     local function notify(window, session, pane)
         local asks, attention, detail = options.asks, pane.attention, pane.attention.detail
-        local kind = asks.kinds[detail.kind] or (detail.body and detail.title) or asks.sources[attention.source] or asks.other
+        local notification = detail.body and detail.title
+        local kind = asks.kinds[detail.kind] or notification or asks.sources[attention.source] or asks.other
         local text = detail.body or (attention.text ~= "" and attention.text)
         local place = string.format("%s · tab %d", session, pane.tab_position + 1)
         window:toast_notification(kind .. " · " .. pane.title, text and place .. " · " .. text or place)
     end
 
-    local function poll_session(window, session, previous)
+    local function poll_session(window, session)
         if (backoff[session] or 0) > 0 then
             backoff[session] = backoff[session] - 1
-            return previous
+            return
         end
         local ok, panes = pcall(list_panes, session)
         if not ok then
             local message = string.format("zellij list-panes %s: %s", session, panes)
             backoff[session] = 15
-            if not logged[message] then
-                logged[message] = true
+            if logged[session] ~= message then
+                logged[session] = message
                 wezterm.log_error(message)
             end
-            return previous
+            return
         end
+        if not is_blurred(wezterm.gui.gui_windows()) then
+            return
+        end
+        logged[session] = nil
+        local previous = wezterm.GLOBAL.attention[session] or { notified = {} }
         local current, newest = { notified = {} }, nil
         for _, pane in ipairs(panes) do
-            local attention, id = pane.attention, tostring(pane.id)
-            local asking = not pane.is_plugin and attention.status == "NeedsYou" and not attention.muted and not attention.seen
-            local unseen = asking and previous.notified[id] ~= attention.since_ms
-            if asking then
-                current.notified[id] = attention.since_ms
+            if needs_you(pane) then
+                local id, since = tostring(pane.id), pane.attention.since_ms
+                current.notified[id] = since
                 if previous.focus == id then
                     current.focus = id
                 end
-            end
-            if unseen then
-                notify(window, session, pane)
-            end
-            if unseen and (not newest or attention.since_ms > newest.attention.since_ms) then
-                newest = pane
+                if previous.notified[id] ~= since then
+                    notify(window, session, pane)
+                    if not newest or since > newest.attention.since_ms then
+                        newest = pane
+                    end
+                end
             end
         end
         current.focus = newest and tostring(newest.id) or current.focus
-        return current
+        wezterm.GLOBAL.attention[session] = current
     end
 
     local function poll_attention(window)
         local workspaces = wezterm.mux.get_workspace_names()
-        if workspace_count ~= #workspaces then
-            backoff, workspace_count = {}, #workspaces
-        end
-        local previous, current = wezterm.GLOBAL.attention or {}, {}
+        local previous, retained = wezterm.GLOBAL.attention or {}, {}
         for _, session in ipairs(workspaces) do
-            current[session] = poll_session(window, session, previous[session] or { notified = {} })
+            retained[session] = previous[session]
         end
-        wezterm.GLOBAL.attention = current
+        wezterm.GLOBAL.attention = retained
+        for _, session in ipairs(workspaces) do
+            if not is_blurred(wezterm.gui.gui_windows()) then
+                return
+            end
+            poll_session(window, session)
+        end
+    end
+
+    local function focus_attention(window)
+        local session = window:active_workspace()
+        local records = wezterm.GLOBAL.attention or {}
+        local record = records[session]
+        if not record or not record.focus then
+            return
+        end
+        local ok, panes = pcall(list_panes, session)
+        if not ok or not window:is_focused() or window:active_workspace() ~= session then
+            return
+        end
+        local id = record.focus
+        local since = record.notified[id]
+        for _, pane in ipairs(panes) do
+            if tostring(pane.id) == id and pane.attention.since_ms == since and needs_you(pane) then
+                if not zellij_action(session, "focus-pane-id", id) then
+                    return
+                end
+                break
+            end
+        end
+        local current = wezterm.GLOBAL.attention[session]
+        if current and current.focus == id and current.notified[id] == since then
+            wezterm.GLOBAL.attention[session].focus = nil
+        end
     end
 
     -- --- [EVENTS]
@@ -217,28 +272,14 @@ local function apply_to_config(config, options)
         end,
         ["update-status"] = function(window)
             local windows = wezterm.gui.gui_windows()
-            if not windows[1] or windows[1]:window_id() ~= window:window_id() then
-                return
+            if windows[1] and windows[1]:window_id() == window:window_id() and is_blurred(windows) then
+                poll_attention(window)
             end
-            for _, gui in ipairs(windows) do
-                if gui:is_focused() then
-                    return
-                end
-            end
-            poll_attention(window)
         end,
         ["window-focus-changed"] = function(window)
-            backoff = {}
-            local session = window:active_workspace()
-            local record = (wezterm.GLOBAL.attention or {})[session]
-            if
-                window:is_focused()
-                and not float_id(window:window_id())
-                and record
-                and record.focus
-                and zellij_action(session, "focus-pane-id", record.focus)
-            then
-                record.focus = nil
+            if window:is_focused() and not float_id(window:window_id()) then
+                backoff = {}
+                focus_attention(window)
             end
         end,
         ["spawn-window"] = function(window)
@@ -251,11 +292,21 @@ local function apply_to_config(config, options)
                     table.insert(choices, { id = name, label = name })
                 end
             end
-            window:perform_action(act.InputSelector({ title = "workspaces", fuzzy = true, choices = choices, action = switch_to_workspace }), pane)
+            local selector = act.InputSelector({
+                title = "workspaces",
+                fuzzy = true,
+                choices = choices,
+                action = switch_to_workspace,
+            })
+            window:perform_action(selector, pane)
         end,
         ["workspace-new"] = function(window, pane)
             window:perform_action(
-                act.PromptInputLine({ description = "New workspace name:", prompt = "workspace ❯ ", action = switch_to_workspace }),
+                act.PromptInputLine({
+                    description = "New workspace name:",
+                    prompt = "workspace ❯ ",
+                    action = switch_to_workspace,
+                }),
                 pane
             )
         end,

@@ -1,9 +1,10 @@
 // --- [IMPORTS] ---------------------------------------------------------------------------
 
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, OpenOptions, Permissions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -72,16 +73,8 @@ impl StorageDirs {
         self.state_root.join("allow")
     }
 
-    pub(crate) fn routes_dir(&self) -> PathBuf {
-        self.cache_root.join("routes")
-    }
-
     pub(crate) fn layouts_dir(&self) -> PathBuf {
         self.cache_root.join("layouts")
-    }
-
-    pub(crate) fn fast_dir(&self) -> PathBuf {
-        self.cache_root.join("fast")
     }
 }
 
@@ -132,7 +125,11 @@ pub(crate) fn hash_flake_inputs(root: &Path) -> Result<String, TrustError> {
 }
 
 pub(crate) fn ensure_dir_private(dir: &Path) -> Result<(), TrustError> {
-    fs::create_dir_all(dir).map_err(io_err(dir))?;
+    fs::DirBuilder::new()
+        .mode(DIR_MODE_PRIVATE)
+        .recursive(true)
+        .create(dir)
+        .map_err(io_err(dir))?;
     fs::set_permissions(dir, Permissions::from_mode(DIR_MODE_PRIVATE)).map_err(io_err(dir))
 }
 
@@ -192,9 +189,7 @@ where
         .open(lock_path)
         .map_err(io_err(lock_path))?;
     lock_file.lock().map_err(io_err(lock_path))?;
-    let outcome = action();
-    let _ = File::unlock(&lock_file);
-    outcome
+    action()
 }
 
 pub(crate) fn parse_trusted_prefixes(raw: Option<&str>) -> Vec<PathBuf> {
@@ -213,7 +208,7 @@ pub(crate) fn matches_trusted_prefix(root: &Path, prefixes: &[PathBuf]) -> bool 
 
 fn root_entry_key(root: &Path) -> String {
     let canonical = canonical_or_self(root);
-    sha256_hex(&[canonical.to_string_lossy().as_bytes()])
+    sha256_hex(&[canonical.as_os_str().as_bytes()])
 }
 
 pub(crate) fn evaluate_trust(
@@ -247,12 +242,13 @@ fn write_trust_marker(
 ) -> Result<(), TrustError> {
     let key = root_entry_key(root);
     let allow_dir = dirs.allow_dir();
-    ensure_dir_private(&allow_dir)?;
-    remove_if_exists(&allow_dir.join(format!("{key}.{drop_ext}")))?;
-    write_atomic_private(
-        &allow_dir.join(format!("{key}.{keep_ext}")),
-        body.as_bytes(),
-    )
+    with_file_lock(&allow_dir.join(format!("{key}.lock")), || {
+        write_atomic_private(
+            &allow_dir.join(format!("{key}.{keep_ext}")),
+            body.as_bytes(),
+        )?;
+        remove_if_exists(&allow_dir.join(format!("{key}.{drop_ext}")))
+    })
 }
 
 pub(crate) fn allow_root(

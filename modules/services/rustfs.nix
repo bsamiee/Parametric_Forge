@@ -22,7 +22,10 @@
       # --- [ENDPOINT] -------------------------------------------------------------------
 
       name = "storage";
-      address = "127.0.0.1:${toString config.local.routes.${name}.port}";
+      tailnetPort = network.services.${name}.tailnetPort or null;
+      tailnet = config.services.tailscale.enable && tailnetPort != null;
+      port = lib.defaultTo 9000 tailnetPort;
+      address = "127.0.0.1:${toString port}";
 
       # --- [SCHEMA] ---------------------------------------------------------------------
 
@@ -56,6 +59,7 @@
 
       # --- [PROVISION] ------------------------------------------------------------------
 
+      provisionEnabled = storage.buckets != { };
       lifecycle =
         bucket: rules:
         pkgs.writeText "${bucket}-lifecycle.json" (
@@ -101,26 +105,32 @@
         text = ''
           RC_HOST_root=''${ jq -nr --rawfile k "$CREDENTIALS_DIRECTORY/access-key" --rawfile s "$CREDENTIALS_DIRECTORY/secret-key" --arg addr ${lib.escapeShellArg address} '"http://\($k | sub("\r?\n$"; "") | @uri):\($s | sub("\r?\n$"; "") | @uri)@\($addr)"'; }
           export RC_HOST_root RC_CONFIG_DIR="$RUNTIME_DIRECTORY"
+          service_account() {
+            local account=$1 policy=$2 access secret result status
+            access=$(<"$CREDENTIALS_DIRECTORY/$account-access-key")
+            secret=$(<"$CREDENTIALS_DIRECTORY/$account-secret-key")
+            result=''${ rc --quiet admin service-account update root "$access" --secret-key "$secret" --name "$account" --policy "$policy" 2>&1; } || {
+              status=$?
+              case $status in
+                5) rc --quiet admin service-account create root "$access" "$secret" --name "$account" --policy "$policy" ;;
+                *) printf '%s\n' "$result" >&2; return "$status" ;;
+              esac
+            } >/dev/null
+          }
+
           ${lib.concatMapAttrsStringSep "\n" (bucket: rules: ''
-            rc --quiet bucket create --ignore-existing root/${bucket}
-            rc --quiet bucket lifecycle rule import root/${bucket} ${lifecycle bucket rules}
+            rc --quiet bucket create --ignore-existing ${lib.escapeShellArg "root/${bucket}"}
+            rc --quiet bucket lifecycle rule import ${lib.escapeShellArg "root/${bucket}"} ${lifecycle bucket rules}
           '') storage.buckets}
           ${lib.concatMapAttrsStringSep "\n" (account: row: ''
-            access=$(<"$CREDENTIALS_DIRECTORY/${account}-access-key")
-            secret=$(<"$CREDENTIALS_DIRECTORY/${account}-secret-key")
-            status=0
-            rc --quiet admin service-account info root "$access" >/dev/null || status=$?
-            case $status in
-              0) rc --quiet admin service-account update root "$access" --secret-key "$secret" --policy ${policy account row.buckets} ;;
-              5) rc --quiet admin service-account create root "$access" "$secret" --name ${account} --policy ${policy account row.buckets} ;;
-              *) exit "$status" ;;
-            esac
+            service_account ${lib.escapeShellArg account} ${policy account row.buckets}
           '') storage.accounts}
         '';
       };
     in
     {
       imports = [
+        aspects.nixos.routes
         aspects.nixos.systemd-hardening
         siteOptions
       ];
@@ -143,13 +153,13 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      config.local.routes.${name} = {
-        port = network.services.${name}.tailnetPort;
+      config.local.ports.${toString port} = name;
+      config.local.routes.${name} = lib.mkIf (network.services ? ${name}) {
         allowlist = network.tailnet.cidrs;
       };
       config.networking.firewall.interfaces.${config.services.tailscale.interfaceName}.allowedTCPPorts =
-        lib.mkIf config.services.tailscale.enable
-          [ config.local.routes.${name}.port ];
+        lib.mkIf tailnet
+          [ port ];
 
       # --- [SECRETS] --------------------------------------------------------------------
 
@@ -158,7 +168,7 @@
           lib.mapAttrs
             (_: item: {
               ref = user.onePassword.ref item;
-              services = [ "rustfs-provision" ];
+              services = lib.optional provisionEnabled "rustfs-provision";
             })
             {
               rustfs-access-key = "RUSTFS_ACCESS_KEY/token";
@@ -192,7 +202,7 @@
         enable = true;
         environmentFile = templates."rustfs.env".path;
         settings = {
-          RUSTFS_ADDRESS = ":${toString config.local.routes.${name}.port}";
+          RUSTFS_ADDRESS = if tailnet then ":${toString port}" else address;
           RUSTFS_CONSOLE_ENABLE = "false";
           # Logs go to standard output and on to the journal
           RUSTFS_OBS_LOG_DIRECTORY = "";
@@ -208,11 +218,12 @@
           };
           serviceConfig.OOMScoreAdjust = lib.mkForce 0;
         };
-        rustfs-provision = {
+        rustfs-provision = lib.mkIf provisionEnabled {
           description = "RustFS buckets, lifecycle rules, and service accounts";
           wantedBy = [ "multi-user.target" ];
           after = [ "rustfs.service" ];
           requires = [ "rustfs.service" ];
+          partOf = [ "rustfs.service" ];
           hardening = {
             profile = "oneshot";
             dynamicUser = true;
@@ -224,6 +235,7 @@
             RemainAfterExit = true;
             ExecStart = lib.getExe provision;
             Restart = "on-failure";
+            RestartMode = "direct";
             RestartSec = "30s";
             RuntimeDirectory = "rustfs-provision";
             LoadCredential = [

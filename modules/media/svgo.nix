@@ -22,9 +22,11 @@
                 removeHiddenElems = false;
                 cleanupIds = false;
                 collapseGroups = false;
+                removeDesc = false;
                 removeEditorsNSData = false;
                 removeMetadata = false;
                 removeEmptyAttrs = false;
+                removeEmptyContainers = false;
                 removeUnknownsAndDefaults.keepRoleAttr = true;
                 convertShapeToPath = false;
                 cleanupNumericValues.convertToPx = false;

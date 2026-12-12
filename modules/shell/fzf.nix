@@ -28,15 +28,7 @@
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
-      fzfShare = zshCompiled {
-        src = "${config.programs.fzf.package}/share/fzf";
-        postCopy = ''
-          substituteInPlace "$out/key-bindings.zsh" \
-            --replace-fail "bindkey -M emacs '^T' fzf-file-widget" "bindkey -M emacs '^[f' fzf-file-widget" \
-            --replace-fail "bindkey -M vicmd '^T' fzf-file-widget" "" \
-            --replace-fail "bindkey -M viins '^T' fzf-file-widget" ""
-        '';
-      };
+      fzfShare = zshCompiled "${config.programs.fzf.package}/share/fzf";
     in
     {
 
@@ -104,12 +96,12 @@
       # --- [DEFERRED_INIT] --------------------------------------------------------------
 
       local.zsh.deferred.fzf = lib.hm.dag.entryAfter [ "compinit" ] ''
-        [[ ! -o zle || ! -t 0 ]] || {
-          source ${fzfShare}/key-bindings.zsh
-          source ${fzfShare}/completion.zsh
-          _fzf_compgen_path() { ${fd} -- . "$1" }
-          _fzf_compgen_dir() { ${fdDirs} -- . "$1" }
-        }
+        FZF_CTRL_T_COMMAND= source ${fzfShare}/key-bindings.zsh
+        zle -N fzf-file-widget
+        bindkey -M emacs '^[f' fzf-file-widget
+        source ${fzfShare}/completion.zsh
+        _fzf_compgen_path() { ${fd} -- . "$1" }
+        _fzf_compgen_dir() { ${fdDirs} -- . "$1" }
       '';
     };
 }

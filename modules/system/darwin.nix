@@ -1,5 +1,4 @@
 {
-  mkDerived,
   stampStatInit,
   ...
 }:
@@ -52,13 +51,10 @@
               }
             );
         };
-        paths = [ "/var/db/dslocal/nodes/Default/users" ];
+        paths = map (
+          name: lib.escapeShellArg "/var/db/dslocal/nodes/Default/users/${name}.plist"
+        ) config.users.knownUsers;
       };
-      etcParentDirs =
-        config.environment.etc
-        |> lib.filterAttrs (_: f: f.enable)
-        |> lib.mapAttrsToList (_: f: dirOf "/etc/${f.target}")
-        |> lib.unique;
       stampSpec =
         {
           name,
@@ -109,16 +105,6 @@
           (lib.mkOrder order.open spec.open)
           (lib.mkOrder order.close spec.close)
         ];
-      mkStampBlock =
-        { body, ... }@args:
-        let
-          spec = stampSpec (removeAttrs args [ "body" ]);
-        in
-        ''
-          ${spec.open}
-          ${body}
-          ${spec.close}
-        '';
 
       # --- [BOOT_SCRIPTS] ---------------------------------------------------------------
 
@@ -127,42 +113,36 @@
       mkVolumeMount =
         name: vol:
         let
-          alreadyMounted =
-            if vol.sentinel != null then
-              "[ ! -d ${lib.escapeShellArg vol.sentinel} ] || exit 0"
-            else
-              ''if /sbin/mount | /usr/bin/grep -qF " on $mp ("; then exit 0; fi'';
           ensureMountPoint =
             if vol.synthetic != null then
               ''
-                if [ ! -d "$mp" ]; then
-                  /usr/bin/grep -qE ${lib.escapeShellArg "^${vol.synthetic}([[:space:]]|$)"} /etc/synthetic.conf 2>/dev/null \
-                    || printf '%s\n' ${lib.escapeShellArg vol.synthetic} >>/etc/synthetic.conf
-                  /System/Library/Filesystems/apfs.fs/Contents/Resources/apfs.util -t || true
-                fi
+                [ -d "$mp" ] || fail "missing synthetic mount point $mp (see /etc/synthetic.conf)"
               ''
             else
               ''
-                parent=''${mp%/*}
-                /bin/wait4path "''${parent:-/}"
-                [ -d "$mp" ] || /bin/mkdir -p "$mp"
+                [ -d "$parent" ] || fail "mount point parent unavailable: $parent"
+                [ -d "$mp" ] || /bin/mkdir -m 0755 "$mp"
               '';
           unlockBlock = lib.optionalString (vol.encrypted != null) ''
-            if /usr/sbin/diskutil info "$uuid" | /usr/bin/grep -q 'Locked:.*Yes'; then
+            if [ "$(volume_field Locked)" = true ]; then
               /usr/bin/security find-generic-password -s ${lib.escapeShellArg vol.encrypted.service} -a ${lib.escapeShellArg vol.encrypted.account} -w /Library/Keychains/System.keychain \
                 | /usr/sbin/diskutil apfs unlockVolume "$uuid" -nomount -stdinpassphrase
             fi
           '';
           hideBlock = lib.optionalString vol.hide ''
-            /usr/bin/chflags hidden "$mp"
+            case ",$(/usr/bin/stat -f %Sf "$mp")," in
+              *,hidden,*) ;;
+              *) /usr/bin/chflags hidden "$mp" ;;
+            esac
           '';
           noLogBlock = lib.optionalString vol.fseventsNoLog ''
-            [ -d "$mp/.fseventsd" ] || /bin/mkdir -p "$mp/.fseventsd"
+            [ ! -L "$mp/.fseventsd" ] || fail "refusing symbolic FSEvents directory on $mp"
+            [ -d "$mp/.fseventsd" ] || /bin/mkdir -m 0700 "$mp/.fseventsd"
             /bin/chmod 0700 "$mp/.fseventsd"
-            [ -f "$mp/.fseventsd/no_log" ] || : >"$mp/.fseventsd/no_log"
+            ensure_marker "$mp/.fseventsd/no_log"
           '';
           neverIndexBlock = lib.optionalString vol.metadataNeverIndex ''
-            [ -f "$mp/.metadata_never_index" ] || : >"$mp/.metadata_never_index"
+            ensure_marker "$mp/.metadata_never_index"
           '';
           ownerBlock = lib.optionalString (vol.owner != null) ''
             current_owner=$(/usr/bin/stat -f '%Su:%Sg' "$mp")
@@ -170,7 +150,7 @@
               || /usr/sbin/chown ${lib.escapeShellArg "${vol.owner}:${vol.group}"} "$mp"
           '';
           postCheck = lib.optionalString (vol.sentinel != null) ''
-            [ -d ${lib.escapeShellArg vol.sentinel} ]
+            [ -d ${lib.escapeShellArg vol.sentinel} ] || fail "expected directory unavailable on $mp:" ${lib.escapeShellArg vol.sentinel}
           '';
         in
         # Runs before /nix/store mounts; strictly POSIX /bin/sh + host binaries; zero tmutil -v
@@ -178,16 +158,57 @@
           #!/bin/sh
           set -eu
           mp=${lib.escapeShellArg vol.mountPoint}
-          uuid=${lib.escapeShellArg vol.uuid}
-          ${alreadyMounted}
-          ${ensureMountPoint}
-          current_mp=$(/usr/sbin/diskutil info -plist "$uuid" 2>/dev/null | /usr/bin/plutil -extract MountPoint raw - 2>/dev/null || true)
-          if [ -n "$current_mp" ] && [ "$current_mp" != "$mp" ]; then
-            /usr/sbin/diskutil unmount force "$uuid"
+          uuid=${lib.escapeShellArg (lib.toUpper vol.uuid)}
+          parent=${lib.escapeShellArg (dirOf vol.mountPoint)}
+
+          fail() { printf '%s\n' "mount-volume-${name}: $*" >&2; exit 1; }
+          volume_field() {
+            printf '%s\n' "$info" | /usr/bin/plutil -extract "$1" raw - 2>/dev/null
+          }
+          read_volume() {
+            info=$(/usr/sbin/diskutil info -plist "$1") || fail "cannot inspect $1 for APFS volume $uuid"
+            [ "$(volume_field VolumeUUID)" = "$uuid" ] && [ "$(volume_field FilesystemType)" = apfs ] \
+              || fail "diskutil did not return APFS volume $uuid"
+            current_mp=$(volume_field MountPoint) || current_mp=""
+          }
+          verify_mounted() {
+            read_volume "$mp"
+            [ "$current_mp" = "$mp" ] || fail "expected $uuid mounted at $mp, found: ''${current_mp:-unmounted}"
+            ${postCheck}
+          }
+          ${lib.optionalString (vol.fseventsNoLog || vol.metadataNeverIndex) ''
+            ensure_marker() {
+              [ ! -L "$1" ] || fail "refusing symbolic marker $1"
+              [ -f "$1" ] && return 0
+              [ ! -e "$1" ] || fail "refusing non-file marker $1"
+              (set -C; : >"$1")
+            }
+          ''}
+
+          if [ "''${1-}" = --verify-mounted ]; then
+            verify_mounted
+            exit 0
           fi
-          ${unlockBlock}/usr/sbin/diskutil mount ${lib.optionalString vol.nobrowse "nobrowse "}-mountOptions ${lib.escapeShellArg (lib.concatStringsSep "," vol.mountOptions)} -mountPoint "$mp" "$uuid"
-          ${hideBlock}${noLogBlock}${neverIndexBlock}${ownerBlock}${postCheck}'';
+          read_volume "$uuid"
+          if [ "$current_mp" != "$mp" ]; then
+            [ -z "$current_mp" ] || fail "$uuid already mounted at $current_mp"
+            ${ensureMountPoint}
+            [ "$(cd -- "$mp" && /bin/pwd -P)" = "$mp" ] || fail "mount point is not a physical path: $mp"
+            target_device=$(/usr/bin/stat -f %d "$mp")
+            parent_device=$(/usr/bin/stat -f %d "$parent")
+            [ "$target_device" = "$parent_device" ] || fail "another filesystem is mounted at $mp"
+            for entry in "$mp"/* "$mp"/.[!.]* "$mp"/..?*; do
+              if [ -e "$entry" ] || [ -L "$entry" ]; then fail "mount point is not empty: $mp"; fi
+            done
+            ${unlockBlock}
+            /usr/sbin/diskutil mount ${lib.optionalString vol.nobrowse "nobrowse "}-mountOptions ${lib.escapeShellArg (lib.concatStringsSep "," vol.mountOptions)} -mountPoint "$mp" "$uuid"
+          fi
+          verify_mounted
+          ${hideBlock}${noLogBlock}${neverIndexBlock}${ownerBlock}'';
       volumeScripts = lib.mapAttrs mkVolumeMount volumes;
+      verifyStoreMount = lib.optionalString (
+        volumeScripts ? nix-store
+      ) "/bin/sh ${volumeScripts.nix-store} --verify-mounted || exit $?";
       sysctlTuningScript = pkgs.writeText "sysctl-tuning" ''
         #!/bin/sh
         set -eu
@@ -198,10 +219,25 @@
         #!/bin/sh
         set -eu
         mp=${lib.escapeShellArg tmpfsCfg.mountPoint}
-        if ! /sbin/mount | /usr/bin/grep -qF " on $mp (tmpfs,"; then
-          [ -d "$mp" ] || /bin/mkdir -p "$mp"
-          /sbin/mount_tmpfs -e -s ${lib.escapeShellArg tmpfsCfg.size} -o noatime,nobrowse "$mp"
-        fi
+        mounted=$(/sbin/mount)
+        case "$mounted" in
+          *" on $mp (tmpfs,"*) ;;
+          *" on $mp ("*)
+            printf 'mount-tmpfs-scratch: another filesystem is mounted at %s\n' "$mp" >&2
+            exit 1
+            ;;
+          *)
+            [ -d "$mp" ] || /bin/mkdir -m 0755 "$mp"
+            [ "$(cd -- "$mp" && /bin/pwd -P)" = "$mp" ] || exit 1
+            for entry in "$mp"/* "$mp"/.[!.]* "$mp"/..?*; do
+              if [ -e "$entry" ] || [ -L "$entry" ]; then
+                printf 'mount-tmpfs-scratch: mount point is not empty: %s\n' "$mp" >&2
+                exit 1
+              fi
+            done
+            /sbin/mount_tmpfs -e -s ${lib.escapeShellArg tmpfsCfg.size} -o noatime,nobrowse "$mp"
+            ;;
+        esac
         ${lib.optionalString tmpfsCfg.claudeSubdir ''
           [ -d "$mp/claude" ] || /bin/mkdir -p "$mp/claude"
           /usr/sbin/chown ${lib.escapeShellArg "${user.username}:staff"} "$mp/claude"
@@ -215,59 +251,30 @@
         mount-tmpfs-scratch = tmpfsScratchScript;
       };
       bootDir = "/usr/local/libexec/darwin-boot";
-      mkBootDaemon = script: {
-        serviceConfig = {
-          ProgramArguments = [ "${bootDir}/${script}" ];
-          RunAtLoad = true;
-          StandardOutPath = "/var/log/${script}.log";
-          StandardErrorPath = "/var/log/${script}.log";
-        };
-      };
-      libexecScripts =
-        lib.mapAttrs' (name: drv: lib.nameValuePair "mount-volume-${name}" drv) volumeScripts
-        // bootScripts;
+      # Preserve generation 431's helper outside bootDir and replace its daemon by label.
+      bootJobs =
+        lib.mapAttrs' (
+          binary: source:
+          lib.nameValuePair (if binary == "mount-tmpfs-scratch" then "tmpfs-scratch" else binary) {
+            inherit binary source;
+            RunAtLoad = true;
+          }
+        ) bootScripts
+        // lib.mapAttrs' (
+          name: source:
+          lib.nameValuePair (if name == "nix-store" then "darwin-store" else "volume-${name}") (
+            {
+              inherit source;
+              binary = "mount-volume-${name}";
+              KeepAlive.SuccessfulExit = false;
+            }
+            // lib.optionalAttrs (name == "nix-store") { Label = "org.nixos.darwin-store"; }
+          )
+        ) volumeScripts;
+      bootStoreGuard = lib.optionalString (
+        bootJobs ? darwin-store
+      ) "${bootDir}/${bootJobs.darwin-store.binary} --verify-mounted && ";
 
-      # --- [FEATURE_FLAGS] --------------------------------------------------------------
-
-      plistFormat = pkgs.formats.plist { };
-      featureFlagDir = "/Library/Preferences/FeatureFlags/Domain";
-      featureFlagManifest = "/var/db/nix-darwin-feature-flags.list";
-      featureFlagPlists = lib.mapAttrs (domain: flags: plistFormat.generate "${domain}.plist" flags) {
-        IntelligenceFlow = {
-          Campo.Enabled = false;
-          IntelligenceFlow.Enabled = false;
-          Linwood.Enabled = false;
-        };
-        GenerativeLearningPlatform = {
-          PlatformDaemons.Enabled = false;
-          ObservationIndexing.Enabled = false;
-          MailIndexing.Enabled = false;
-        };
-        Tamale.DaemonEnabled.Enabled = false;
-        Spotlight = {
-          EmbeddingDonation.Enabled = false;
-          EmbeddingImport.Enabled = false;
-          FullTextFileEmbedding.Enabled = false;
-          GenerativeSearch.Enabled = false;
-          GenerativeSearchMail.Enabled = false;
-          VectorIndex.Enabled = false;
-          PersonalAnswersSiri.Enabled = false;
-          PersonalAnswersSpotlightUI.Enabled = false;
-        };
-        SpotlightKnowledge = {
-          SpotlightKnowledgePipelineGLPEmbeddings.Enabled = false;
-          SpotlightKnowledgePipelineGLPIndexing.Enabled = false;
-          SpotlightKnowledgePipelineGLPMailAttachments.Enabled = false;
-        };
-        GenerativeModels = {
-          GenerativeModelsAvailability.Enabled = false;
-          PQAIndexingReadiness.Enabled = false;
-        };
-        PrivateCloudCompute = {
-          vaultConfiguration.Enabled = false;
-          featureUsageAnalyzer.Enabled = false;
-        };
-      };
     in
     {
 
@@ -330,19 +337,16 @@
                 };
                 fseventsNoLog = lib.mkOption {
                   type = lib.types.bool;
-                  default = true;
+                  default = false;
                 };
                 metadataNeverIndex = lib.mkOption {
                   type = lib.types.bool;
-                  default = true;
+                  default = false;
                 };
               };
             }
           );
         };
-        devCacheDir = mkDerived (lib.types.nullOr lib.types.str) (
-          lib.mapNullable (v: "${v.mountPoint}/.cache") (config.local.darwin.volumes.developer or null)
-        );
         sysctl = lib.mkOption {
           type = lib.types.attrsOf (lib.types.either lib.types.int lib.types.str);
           default = { };
@@ -358,9 +362,7 @@
           };
         };
         tmpfsScratch = {
-          enable = lib.mkEnableOption "demand-paged tmpfs scratch mount" // {
-            default = true;
-          };
+          enable = lib.mkEnableOption "demand-paged tmpfs scratch mount";
           mountPoint = lib.mkOption {
             type = lib.types.str;
             default = "/private/var/tmp/scratch";
@@ -382,7 +384,7 @@
 
       # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
 
-      config._module.args = { inherit mkStampGate; };
+      config._module.args = { inherit bootStoreGuard mkStampGate; };
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
@@ -484,51 +486,20 @@
       );
       config.system.activationScripts = {
         preActivation.text = lib.mkMerge [
+          (lib.mkOrder 90 verifyStoreMount)
           (lib.mkOrder 100 "${stampStatInit}${hasEntriesInit}")
-          ''
-            /bin/rm -f -- /usr/local/libexec/nix-store-mount
-            ${mkStampBlock {
-              name = "darwin-boot";
-              key = libexecScripts;
-              paths = [
-                (lib.escapeShellArg bootDir)
-              ]
-              ++ map (n: lib.escapeShellArg "${bootDir}/${n}") (lib.attrNames libexecScripts);
-              body = ''
-                /usr/bin/install -d -m 0755 -o root -g wheel ${bootDir}
-                _boot_ng=0
-                shopt -q nullglob || { _boot_ng=1; shopt -s nullglob; }
-                for _boot_script in ${bootDir}/*; do
-                  case ''${_boot_script##*/} in
-                    ${lib.concatStringsSep "|" (map lib.escapeShellArg (lib.attrNames libexecScripts))}) ;;
-                    *) /bin/rm -f -- "$_boot_script" ;;
-                  esac
-                done
-                (( !_boot_ng )) || shopt -u nullglob
-                ${lib.concatMapStringsSep "\n" (
-                  scriptName:
-                  let
-                    src = libexecScripts.${scriptName};
-                    bin = "${bootDir}/${scriptName}";
-                  in
-                  ''
-                    /usr/bin/cmp -s ${src} ${lib.escapeShellArg bin} 2>/dev/null \
-                      || /usr/bin/install -m 0755 -o root -g wheel ${src} ${lib.escapeShellArg bin}
-                  ''
-                ) (lib.attrNames libexecScripts)}
-              '';
-            }}
-          ''
+          (lib.mkOrder 200 ''
+            [[ -d ${bootDir} ]] || /usr/bin/install -d -m 0755 -o root -g wheel ${bootDir}
+            ${lib.concatMapStringsSep "\n" (
+              job:
+              "/usr/bin/install -CS -m 0755 -o root -g wheel ${job.source} ${lib.escapeShellArg "${bootDir}/${job.binary}"}"
+            ) (lib.attrValues bootJobs)}
+          '')
         ];
         fonts.text = mkStampGate {
           name = "fonts";
           key = "${config.system.build.fonts}";
           paths = [ (lib.escapeShellArg "/Library/Fonts/Nix Fonts") ];
-        };
-        etc.text = mkStampGate {
-          name = "etc";
-          key = "${config.system.build.etc}";
-          paths = map lib.escapeShellArg ([ "/etc/static" ] ++ etcParentDirs);
         };
         groups.text = mkStampGate {
           name = "groups";
@@ -536,7 +507,9 @@
             inherit (config.users) knownGroups;
             groups = lib.filterAttrs (_: g: lib.elem g.name config.users.knownGroups) config.users.groups;
           };
-          paths = [ "/var/db/dslocal/nodes/Default/groups" ];
+          paths = map (
+            name: lib.escapeShellArg "/var/db/dslocal/nodes/Default/groups/${name}.plist"
+          ) config.users.knownGroups;
         };
         networking.text = mkStampGate {
           name = "networking";
@@ -624,73 +597,34 @@
             ''
           ))
         ];
-        postActivation.text = lib.mkMerge [
-          (mkStampBlock {
-            name = "tailspin";
-            key = "enabled";
-            paths = [ "/var/db/tailspin_config.plist" ];
-            body = ''
-              [[ ''${ /usr/bin/tailspin info 2>&1; } != *'tailspin has been disabled'* ]] || /usr/bin/tailspin enable >/dev/null
-            '';
-          })
-          (mkStampGate {
-            name = "feature-flags";
-            key = featureFlagPlists;
-            paths = [
-              (lib.escapeShellArg featureFlagManifest)
-            ]
-            ++ map (d: lib.escapeShellArg "${featureFlagDir}/${d}.plist") (lib.attrNames featureFlagPlists);
-            order = {
-              open = 1260;
-              close = 1280;
-            };
-          })
-          (lib.mkOrder 1270 ''
-            /usr/bin/install -d -m 0755 -o root -g wheel /Library/Preferences/FeatureFlags ${lib.escapeShellArg featureFlagDir}
-            _ff_ae=0
-            shopt -q array_expand_once || { _ff_ae=1; shopt -s array_expand_once; }
-            declare -A _ff_keep=(${
-              lib.concatMapStringsSep " " (d: "[${lib.escapeShellArg "${d}.plist"}]=1") (
-                lib.attrNames featureFlagPlists
-              )
-            })
-            [[ ! -f ${lib.escapeShellArg featureFlagManifest} ]] || while IFS= read -r _ff_old; do
-              [[ -z $_ff_old || -v _ff_keep[$_ff_old] ]] || /bin/rm -f -- ${lib.escapeShellArg featureFlagDir}/"$_ff_old"
-            done <${lib.escapeShellArg featureFlagManifest}
-            (( !_ff_ae )) || shopt -u array_expand_once
-            ${lib.concatMapAttrsStringSep "\n" (
-              d: src:
-              "/usr/bin/install -m 0644 -o root -g wheel ${src} ${lib.escapeShellArg "${featureFlagDir}/${d}.plist"}"
-            ) featureFlagPlists}
-            printf '%s\n' ${
-              lib.escapeShellArgs (map (d: "${d}.plist") (lib.attrNames featureFlagPlists))
-            } >${lib.escapeShellArg featureFlagManifest}
-          '')
-        ];
       };
 
       # --- [LAUNCHD] --------------------------------------------------------------------
 
       config.launchd.daemons =
-        lib.mapAttrs' (
-          name: _:
+        lib.mapAttrs (
+          _: job:
           let
-            bin = "${bootDir}/mount-volume-${name}";
-            log = "/var/log/mount-volume-${name}.log";
+            log = "/var/log/${job.binary}.log";
           in
-          lib.nameValuePair "volume-${name}" {
-            serviceConfig = {
-              KeepAlive.SuccessfulExit = false;
-              ProgramArguments = [ bin ];
-              StandardOutPath = log;
-              StandardErrorPath = log;
-            };
+          {
+            serviceConfig =
+              removeAttrs job [
+                "binary"
+                "source"
+              ]
+              // {
+                ProgramArguments = [
+                  "${bootDir}/${job.binary}"
+                  (builtins.hashString "sha256" job.source.text)
+                ];
+                StandardOutPath = log;
+                StandardErrorPath = log;
+              };
           }
-        ) volumes
+        ) bootJobs
         // {
           activate-system.script = lib.mkBefore "${stampStatInit}${hasEntriesInit}";
-          sysctl-tuning = mkBootDaemon "sysctl-tuning";
-          tmpfs-scratch = lib.mkIf tmpfsCfg.enable (mkBootDaemon "mount-tmpfs-scratch");
         };
     };
 }

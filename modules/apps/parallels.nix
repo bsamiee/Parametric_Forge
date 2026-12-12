@@ -1,9 +1,8 @@
-{ siteOptions, ... }:
 {
 
   # --- [CATALOG] ------------------------------------------------------------------------
 
-  # Leave appBins empty so /usr/local/bin/prl* symlinks stay owned by inittool2 for parallels_wrapper
+  # The cask runs Parallels' installer, which owns the service and CLI links.
   local.applications.parallels = {
     id = "com.parallels.desktop.console";
     path = "/Applications/Parallels Desktop.app";
@@ -12,93 +11,7 @@
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  flake.modules = {
-
-    # --- [DARWIN]
-
-    darwin.base =
-      {
-        config,
-        lib,
-        mkStampGate,
-        ...
-      }:
-      let
-        app = config.local.site.applications.parallels.path;
-        appArg = lib.escapeShellArg app;
-        inittoolArg = lib.escapeShellArg "${app}/Contents/MacOS/inittool2";
-      in
-      {
-        imports = [ siteOptions ];
-
-        # --- [ACTIVATION]
-
-        system.activationScripts.postActivation.text = lib.mkMerge [
-          (mkStampGate {
-            name = "parallels-init";
-            key = app;
-            paths = map lib.escapeShellArg [
-              "${app}/Contents/Info.plist"
-              "/Library/Preferences/Parallels/parallels-desktop.loc"
-              "/usr/local/bin/prlctl"
-            ];
-            order = {
-              open = 1200;
-              close = 1220;
-            };
-          })
-          (lib.mkOrder 1210 ''
-            if [[ -x ${inittoolArg} ]]; then
-              ${inittoolArg} check -b ${appArg} >/dev/null 2>&1 \
-                || ${inittoolArg} init -b ${appArg}
-            fi
-          '')
-        ];
-      };
-
-    # --- [HOME_MANAGER]
-
-    homeManager.darwin =
-      {
-        config,
-        lib,
-        pkgs,
-        ...
-      }:
-      let
-        prlsrvctl = lib.escapeShellArg "${config.local.applications.parallels.path}/Contents/MacOS/prlsrvctl";
-      in
-      {
-
-        # --- [PACKAGES]
-
-        home.packages = [ pkgs.local.pdfm-mcp ];
-
-        # --- [DEFAULTS]
-
-        targets.darwin.defaults."com.parallels.Parallels Desktop" = {
-          "Application preferences.Check for updates" = 2;
-          "Application preferences.Download updates automatically" = 1;
-          "ProductPromo.ForcePromoOff" = 1;
-          "WelcomeScreenPromo.PromoOff" = 1;
-        };
-
-        # --- [ACTIVATION]
-
-        local.activationStamps.setParallelsServer.paths = [
-          (lib.escapeShellArg "/Library/Preferences/Parallels/dispatcher.desktop.xml")
-        ];
-        home.activation.setParallelsServer = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          if [[ -x ${prlsrvctl} ]] && /usr/bin/pgrep -qx prl_disp_service \
-            && info=''${ ${prlsrvctl} info --json 2>/dev/null; } \
-            && state=''${ ${lib.getExe pkgs.jq} -er 'objects | [(.["Verbose log"] == "on"), (.["CEP mechanism"] == "off")] | @tsv' <<<"$info" 2>/dev/null; }; then
-            IFS=$'\t' read -r verbose cep <<<"$state"
-            [[ $verbose == true ]] || run ${prlsrvctl} set --verbose-log on
-            [[ $cep == true ]] || run ${prlsrvctl} set --cep off
-          else
-            _stamp_write=0
-          fi
-        '';
-      };
+  flake.modules.homeManager.darwin = { pkgs, ... }: {
+    home.packages = [ pkgs.local.pdfm-mcp ];
   };
 }

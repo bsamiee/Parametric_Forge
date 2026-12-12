@@ -10,7 +10,9 @@ let
 
   cargo = lib.importTOML ./Cargo.toml;
   manifest = cargo.package;
-  craneLib = mkCraneLib ./rust-toolchain.toml;
+  inherit (lib.importTOML ./rust-toolchain.toml) toolchain;
+  target = (lib.importTOML ./.cargo/config.toml).build.target;
+  craneLib = mkCraneLib toolchain;
   wasmtimeRun = "${lib.getExe wasmtime} run -C cache=n";
 
   sourceOf =
@@ -38,7 +40,7 @@ let
     src = buildSrc;
     inherit cargoVendorDir;
     strictDeps = true;
-    CARGO_BUILD_TARGET = "wasm32-wasip1";
+    CARGO_BUILD_TARGET = target;
     CARGO_TARGET_WASM32_WASIP1_RUNNER = wasmtimeRun;
     # Constant across buildDepsOnly/buildPackage/clippy/test on Darwin & GHA Linux (never $NIX_BUILD_TOP)
     CARGO_BUILD_RUSTFLAGS = "--remap-path-prefix=${cargoVendorDir}=/vendor";
@@ -59,7 +61,6 @@ craneLib.buildPackage (
     ];
     nativeBuildInputs = [ binaryen ];
     postInstall = ''
-      ${wasmtimeRun} "$out/bin/settings-check.wasm" < ${./tests/fixture.json}
       install -Dm644 "$out/bin/settings-check.wasm" "$check/bin/settings-check.wasm"
       rm "$out/bin/settings-check.wasm"
       wasm-opt -Oz "$out/bin/${manifest.name}.wasm" -o "$out/bin/${manifest.name}.wasm"
@@ -69,7 +70,6 @@ craneLib.buildPackage (
     '';
     passthru = {
       inherit cargoArtifacts;
-      ciWeight = 8;
       tests = {
         clippy = craneLib.cargoClippy (
           commonArgs
@@ -87,6 +87,9 @@ craneLib.buildPackage (
             src = checkSrc;
             doInstallCargoArtifacts = false;
             cargoTestExtraArgs = "--tests";
+            postCheck = ''
+              ${wasmtimeRun} "target/${target}/$CARGO_PROFILE/settings-check.wasm" < tests/fixture.json
+            '';
           }
         );
       };

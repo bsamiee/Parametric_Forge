@@ -81,6 +81,8 @@
               "zstyle"
               "carapace"
               "fzf"
+              "compdef"
+              "zoxide"
             ]
             ''
               source ${zshCompiled pkgs.zsh-fzf-tab}/share/fzf-tab/fzf-tab.plugin.zsh
@@ -103,7 +105,6 @@
               "fzf"
               "fzf-tab"
               "zsh-autosuggestions"
-              "atuin-autosuggest"
               "atuin-index"
             ]
             ''

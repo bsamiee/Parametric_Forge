@@ -11,19 +11,20 @@ let
 
   # --- [SHELL_RENDERERS] ----------------------------------------------------------------
 
-  rootFunction = ''
+  locateRoot = ''
     __dev_env_root() {
       __dev_root=$1
-      while :; do
-        [[ -e "$__dev_root/.git" ]] && return 0
-        [[ -n $__dev_root ]] || return 1
+      while [[ "$__dev_root" != / ]]; do
+        [[ -f "$__dev_root/flake.nix" && -f "$__dev_root/flake.lock" ]] && return 0
         __dev_root=''${__dev_root%/*}
+        __dev_root=''${__dev_root:-/}
       done
+      [[ -f /flake.nix && -f /flake.lock ]]
     }
-    __dev_default() {
-      [[ -z ''${DIRENV_IN_ENVRC-} ]] || _DEV_ENV_DEFAULTS[$1]=$2
-      [[ -n ''${!1-} ]] || export "$1=$2"
-    }
+    __dev_cwd=$(pwd -P) || exit "$?"
+    __dev_env_root "$__dev_cwd" || __dev_root=$__dev_cwd
+    unset __dev_cwd
+    unset -f __dev_env_root
   '';
   atRoot = lib.replaceStrings [ rootMarker ] [ "\${__dev_root}" ];
   expandNativeStr =
@@ -46,6 +47,12 @@ let
     }
     .${builtins.typeOf value} or value;
   escapeDoubleQuoted = s: atRoot (lib.escape [ "\\" "\"" "$" "`" ] s);
+  runAtRoot = target: command: ''
+    ${target}=$(
+      cd -- "''${__dev_root}" || exit "$?"
+      ${lib.replaceStrings [ rootMarker ] [ ''"''${__dev_root}"'' ] command}
+    ) || exit "$?"
+  '';
   varKind =
     value:
     {
@@ -61,23 +68,22 @@ let
   varRenderers = {
     unset = name: _: "unset ${name}";
     string = name: value: ''export ${name}="${escapeDoubleQuoted value}"'';
-    command =
-      name: value:
-      let
-        cmd = lib.replaceStrings [ rootMarker ] [ ''"$__dev_root"'' ] value.command;
-      in
-      ''
-        __dev_val=''${ ${cmd}; }
-        export ${name}="$__dev_val"
-        unset __dev_val'';
-    default = name: value: ''__dev_default ${name} "${escapeDoubleQuoted value.default}"'';
+    command = name: value: ''
+      ${runAtRoot "__dev_val" value.command}
+      export ${name}="''${__dev_val}"
+      unset __dev_val'';
+    default = name: value: ''[[ -v ${name} ]] || export ${name}="${escapeDoubleQuoted value.default}"'';
     ifDir =
       name: value:
       let
-        dir = escapeDoubleQuoted value.ifDir;
+        dir = escapeDoubleQuoted (
+          if lib.hasPrefix "/" value.ifDir || lib.hasPrefix rootMarker value.ifDir then
+            value.ifDir
+          else
+            "${rootMarker}/${value.ifDir}"
+        );
       in
       ''
-        [[ -z ''${DIRENV_IN_ENVRC-} ]] || watch_file "${dir}"
         if [[ -d "${dir}" ]]; then
           export ${name}="${dir}"
         else
@@ -86,23 +92,48 @@ let
     invalid = name: _: throw "flake.lib.envs.mkDevEnv: unsupported variable spec for ${name}";
   };
   renderVar = name: value: varRenderers.${varKind value} name value;
-  pathRenderers = {
-    string = value: ''"${escapeDoubleQuoted value}"'';
-    set =
-      value:
-      if value ? command then
-        ''"''${ ${lib.replaceStrings [ rootMarker ] [ ''"$__dev_root"'' ] value.command}; }"''
-      else
-        throw "flake.lib.envs.mkDevEnv: unsupported path spec";
-  };
-  renderPathEntry = value: pathRenderers.${builtins.typeOf value} value;
+  pinHostPath = ''
+    if [[ -n ''${FLAKENV_PATH_PRIORITY-} ]]; then
+      __dev_path=":''${PATH-}:"
+      IFS=: read -ra __dev_priority <<<"''${FLAKENV_PATH_PRIORITY}"
+      for __dev_entry in "''${__dev_priority[@]}"; do
+        while [[ "''${__dev_path}" == *":''${__dev_entry}:"* ]]; do
+          __dev_path=''${__dev_path//":''${__dev_entry}:"/:}
+        done
+      done
+      __dev_path=''${__dev_path#:}
+      __dev_path=''${__dev_path%:}
+      export PATH="''${FLAKENV_PATH_PRIORITY}''${__dev_path:+:''${__dev_path}}"
+      unset __dev_path __dev_entry __dev_priority
+    fi
+  '';
 
   # --- [BUILDERS] -----------------------------------------------------------------------
 
-  applyOverride = base: patch: base // (if builtins.isFunction patch then patch base else patch);
-  resolvePackages = pkgs: extra: if builtins.isFunction extra then extra pkgs else extra;
+  envOverrides = pkgs: build: spec: {
+    inherit spec;
+    withPackages =
+      extra:
+      build (
+        spec // { packages = spec.packages ++ (if builtins.isFunction extra then extra pkgs else extra); }
+      );
+    overrideEnv = patch: build (spec // (if builtins.isFunction patch then patch spec else patch));
+  };
 
   mkDotnetSdk = pkgs: pkgs.local.dotnet-sdk;
+  packagePriority = pkg: pkg.meta.priority or lib.meta.defaultPriority;
+
+  selectPython =
+    requires: interpreters:
+    let
+      inherit (inputs.pyproject-nix.lib.pep440) comparators parseVersion parseVersionConds;
+      conditions = parseVersionConds requires;
+      matches =
+        python:
+        lib.all ({ op, version }: comparators.${op} (parseVersion python.version) version) conditions;
+    in
+    lib.findFirst matches (throw "No configured Python satisfies requires-python = ${requires}")
+      interpreters;
 
   mkNativePrefix =
     pkgs: libs:
@@ -146,50 +177,108 @@ let
       primary,
       secondary ? [ ],
       nativePrefix ? null,
+      uv ? null,
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      loaderArgs =
-        if isDarwin then
-          [
-            "--prefix"
-            "DYLD_FALLBACK_LIBRARY_PATH"
-            ":"
-            "${nativePrefix}/lib"
-            "--suffix"
-            "DYLD_FALLBACK_LIBRARY_PATH"
-            ":"
-            "/usr/local/lib:/lib:/usr/lib"
-          ]
-        else
-          [
-            "--prefix"
-            "LD_LIBRARY_PATH"
-            ":"
-            "${nativePrefix}/lib"
-          ];
+      cc = uv.compiler or pkgs.stdenv.cc;
+      sdk = uv.sdk or null;
+      deploymentTarget = uv.deploymentTarget or null;
+      # A source-built wheel can retain store paths from its compiler and native libraries.
+      abi = builtins.substring 0 24 (
+        builtins.hashString "sha256" (
+          builtins.toJSON {
+            inherit nativePrefix sdk deploymentTarget;
+            compiler = toString cc;
+            pythons = map toString ([ primary ] ++ secondary);
+          }
+        )
+      );
+      loader = if isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH";
+      loaderArgs = [
+        "--prefix"
+        loader
+        ":"
+        "${nativePrefix}/lib"
+      ]
+      ++ lib.optionals isDarwin [
+        "--suffix"
+        loader
+        ":"
+        "/usr/local/lib:/lib:/usr/lib"
+      ];
       wrapPy =
         py:
-        if nativePrefix == null then
+        if nativePrefix == null && uv == null then
           py
         else
-          py.buildEnv.override { makeWrapperArgs = map lib.escapeShellArg loaderArgs; };
+          (py.buildEnv.override {
+            makeWrapperArgs = lib.optionals (nativePrefix != null) (map lib.escapeShellArg loaderArgs);
+          }).overrideAttrs
+            (old: lib.optionalAttrs (uv != null) { name = "${old.name}-${abi}"; });
+      interpreter = "${wrapPy primary}/bin/python${primary.pythonVersion}";
       versionedOnly =
         py:
         let
-          wrapped = wrapPy py;
+          name = "bin/python${py.pythonVersion}";
         in
-        pkgs.runCommandLocal "python-${py.pythonVersion}-versioned" { } ''
-          mkdir -p "$out/bin"
-          ln -s "${wrapped}/bin/python${py.pythonVersion}" "$out/bin/python${py.pythonVersion}"
-        '';
+        pkgs.linkFarm "python-${py.pythonVersion}-versioned" [
+          {
+            inherit name;
+            path = "${wrapPy py}/${name}";
+          }
+        ];
+      uvPackage = pkgs.symlinkJoin {
+        name = "uv-native-${abi}";
+        paths = [ uv.package ];
+        nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+        postBuild =
+          let
+            buildVariables = {
+              CC = lib.getExe' cc "${cc.targetPrefix}cc";
+              CXX = lib.getExe' cc "${cc.targetPrefix}c++";
+            }
+            // lib.optionalAttrs (sdk != null) { SDKROOT = sdk; }
+            // lib.optionalAttrs (deploymentTarget != null) { MACOSX_DEPLOYMENT_TARGET = deploymentTarget; };
+            args = lib.escapeShellArgs (
+              lib.concatLists (
+                lib.mapAttrsToList (name: value: [
+                  "--set"
+                  name
+                  value
+                ]) buildVariables
+              )
+            );
+          in
+          lib.concatMapStringsSep "\n" (exe: ''wrapProgram "$out/bin/${exe}" ${args}'') [
+            "uv"
+            "uvx"
+          ];
+      };
+      project = uv.project or ".";
+      venv = "${rootMarker}/${lib.optionalString (project != ".") "${project}/"}.venv";
     in
     {
-      packages = [ (wrapPy primary) ] ++ map versionedOnly secondary;
+      packages = [
+        (wrapPy primary)
+      ]
+      ++ map versionedOnly secondary
+      ++ lib.optional (uv != null) (lib.hiPrio uvPackage);
       variables = {
         UV_PYTHON_PREFERENCE = "only-system";
         UV_PYTHON_DOWNLOADS = "never";
         UV_PYTHON = null;
+      }
+      // lib.optionalAttrs (uv != null) {
+        UV_CACHE_DIR = "${uv.cacheDir}/${abi}";
+        VIRTUAL_ENV.ifDir = venv;
+      }
+      // lib.optionalAttrs (uv != null && project != ".") { UV_PROJECT = "${rootMarker}/${project}"; };
+      path = lib.optional (uv != null) "${venv}/bin";
+      setup = lib.optional (uv != null) {
+        name = uv.step or "uv";
+        dir = project;
+        run = "UV_PROJECT_ENVIRONMENT=.venv ${lib.getExe' uvPackage "uv"} sync --project . --locked --no-active --all-packages --python ${lib.escapeShellArg interpreter}";
       };
     };
 
@@ -213,244 +302,136 @@ let
   mkRustToolchains =
     pkgs: spec:
     let
-      hostTriple = pkgs.stdenv.hostPlatform.rust.rustcTarget;
+      host = pkgs.stdenv.hostPlatform.rust.rustcTarget;
+      rustBin = inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages;
       specs = if builtins.isAttrs spec && spec ? default then spec else { default = spec; };
-      readSpec =
-        s:
-        {
-          path =
-            p:
+      toml = (pkgs.formats.toml { }).generate;
+      rows = lib.mapAttrs (
+        _: input:
+        let
+          selection =
+            if lib.isPath input then
+              let
+                contents = builtins.readFile input;
+                legacy = builtins.match "([^\r\n]+)\r?\n?" contents;
+              in
+              if legacy == null then (fromTOML contents).toolchain else { channel = lib.head legacy; }
+            else
+              input;
+          inherit (selection) channel;
+          name = if lib.hasSuffix "-${host}" channel then channel else "${channel}-${host}";
+          manifest = rustBin._internal.selectManifest { inherit channel; };
+          selected = mkRustToolchain pkgs selection;
+          matchesTarget =
+            target: target == "*" || target == host || lib.elem target (selection.targets or [ ]);
+          packages = lib.mapAttrs (
+            _: pkg: pkg // { target = lib.mapAttrs (_: target: target // { available = true; }) pkg.target; }
+          ) manifest.pkg;
+          components = lib.concatLists (
+            lib.mapAttrsToList (
+              pkg: entry:
+              map (target: { inherit pkg target; }) (lib.filter matchesTarget (lib.attrNames entry.target))
+            ) (removeAttrs packages [ "rust" ])
+          );
+          dist = rustBin._internal.toolchainFromManifest manifest;
+          installed = lib.filter (
+            component:
             let
-              content = builtins.readFile p;
-              legacy = builtins.match "([^\r\n]+)\r?\n?" content;
+              target = if component.target == "*" then host else component.target;
             in
-            if legacy != null then { channel = builtins.head legacy; } else (fromTOML content).toolchain;
-          set = lib.id;
-        }
-        .${builtins.typeOf s}
-        s;
-      parsed = lib.mapAttrs (_: readSpec) specs;
-      toolchains = lib.mapAttrs (_: mkRustToolchain pkgs) specs;
-      channels = lib.mapAttrs (_: p: "${p.channel}-${hostTriple}") parsed;
-      aliases = [ "default" ] ++ lib.remove "default" (lib.attrNames specs);
-      extras = removeAttrs toolchains [ "default" ];
-      profileComponents = {
-        minimal = [
-          "rustc"
-          "cargo"
-          "rust-std"
-        ];
-        default = [
-          "rustc"
-          "cargo"
-          "rust-std"
-          "clippy"
-          "rustfmt"
-        ];
-        complete = [
-          "rustc"
-          "cargo"
-          "rust-std"
-          "clippy"
-          "rustfmt"
-          "rust-src"
-          "rust-analyzer"
-          "llvm-tools"
-          "miri"
-        ];
-      };
-      componentsListOf =
-        p:
-        lib.unique (
-          (profileComponents.${p.profile or "default"} or profileComponents.default) ++ (p.components or [ ])
-        );
-      hasComponent = comp: p: lib.elem comp (componentsListOf p);
-      formatComponent =
-        c: if c == "rust-src" then "${c} (installed)" else "${c}-${hostTriple} (installed)";
-      componentsOf = p: lib.concatMapStringsSep "\n" formatComponent (componentsListOf p);
-      keyMap = lib.listToAttrs (
-        lib.concatMap (
-          alias:
-          let
-            val = {
-              dir = "${toolchains.${alias}}";
-              name = channels.${alias};
-              components = componentsOf parsed.${alias};
+            lib.elem "${dist._components.${target}.${component.pkg}}" selected.paths
+          ) components;
+          description = toml "multirust-channel-manifest.toml" {
+            manifest-version = "2";
+            inherit (manifest) date renames profiles;
+            pkg = packages // {
+              rust = packages.rust // {
+                target = packages.rust.target // {
+                  ${host} = packages.rust.target.${host} // {
+                    extensions = lib.subtractLists packages.rust.target.${host}.components components;
+                  };
+                };
+              };
             };
-          in
-          map (k: lib.nameValuePair k val) (
-            lib.unique [
-              alias
-              parsed.${alias}.channel
-              channels.${alias}
-            ]
-          )
-        ) aliases
+          };
+          state = toml "multirust-config.toml" {
+            config_version = "1";
+            components = installed;
+          };
+          # rustup reads the same immutable distribution and selected components Nix installs.
+          toolchain = pkgs.symlinkJoin {
+            name = "rustup-${name}";
+            paths = [ selected ];
+            postBuild = ''
+              ln -s ${description} "$out/lib/rustlib/multirust-channel-manifest.toml"
+              ln -s ${state} "$out/lib/rustlib/multirust-config.toml"
+            '';
+          };
+        in
+        {
+          inherit name toolchain;
+          has = pkg: lib.any (component: component.pkg == pkg) installed;
+        }
+      ) specs;
+      rustupHome = pkgs.linkFarm "rustup-home" (
+        [
+          {
+            name = "settings.toml";
+            path = toml "settings.toml" {
+              version = "12";
+              default_toolchain = rows.default.name;
+              auto_self_update = "disable";
+            };
+          }
+        ]
+        ++ lib.mapAttrsToList (_: row: {
+          name = "toolchains/${row.name}";
+          path = row.toolchain;
+        }) rows
       );
-      mkAssoc = varName: field: ''
-        declare -Ar ${varName}=(
-          ${lib.concatMapAttrsStringSep "\n  " (
-            k: v: "[${lib.escapeShellArg k}]=${lib.escapeShellArg v.${field}}"
-          ) keyMap}
-        )
-      '';
-      rustupFacade = pkgs.writeShellApplication {
-        name = "rustup";
-        text = ''
-          shopt -s array_expand_once
-          ${mkAssoc "_tc_dir" "dir"}
-          ${mkAssoc "_tc_name" "name"}
-          ${mkAssoc "_tc_components" "components"}
-          declare -ar _tc_order=(${lib.escapeShellArgs aliases})
-          tc_key=''${RUSTUP_TOOLCHAIN:-default}
-          tc_source=default
-          [[ -z ''${RUSTUP_TOOLCHAIN-} ]] || tc_source="environment override by RUSTUP_TOOLCHAIN"
-          if [[ ''${1-} == +* ]]; then
-            tc_key=''${1#+}
-            tc_source="overridden by +toolchain on the command line"
-            shift
-          fi
-          case ''${1-} in
-            show)
-              case ''${2-} in
-                active-toolchain)
-                  name=''${_tc_name[$tc_key]:-}
-                  [[ -n $name ]] || { printf 'rustup facade: unknown toolchain %s\n' "$tc_key" >&2; exit 1; }
-                  printf '%s (%s)\n' "$name" "$tc_source"
-                  ;;
-                home) printf '%s\n' "''${RUSTUP_HOME:-$HOME/.rustup}" ;;
-                *) printf 'rustup facade: unsupported show subcommand: %s\n' "''${2-}" >&2; exit 2 ;;
-              esac
-              ;;
-            toolchain)
-              case ''${2-} in
-                list)
-                  shift 2
-                  quiet=0 verbose=0
-                  for arg in "$@"; do
-                    case $arg in
-                      -q | --quiet) quiet=1 ;;
-                      -v | --verbose) verbose=1 ;;
-                      *) ;;
-                    esac
-                  done
-                  for k in "''${_tc_order[@]}"; do
-                    name=''${_tc_name[$k]}
-                    suffix=""
-                    ((quiet)) || [[ $k != default ]] || suffix=" (default)"
-                    if ((verbose)); then
-                      printf '%s%s\t%s\n' "$name" "$suffix" "''${_tc_dir[$k]}"
-                    else
-                      printf '%s%s\n' "$name" "$suffix"
-                    fi
-                  done
-                  ;;
-                *) printf 'rustup facade: mutations disabled (edit rust-toolchain.toml)\n' >&2; exit 2 ;;
-              esac
-              ;;
-            component)
-              case ''${2-} in
-                list)
-                  shift 2
-                  while (($#)); do
-                    case $1 in
-                      --installed) ;;
-                      --toolchain) shift; tc_key=''${1:?missing toolchain} ;;
-                      --toolchain=*) tc_key=''${1#--toolchain=} ;;
-                      -*) printf 'rustup facade: unsupported component list option: %s\n' "$1" >&2; exit 2 ;;
-                      *) ;;
-                    esac
-                    shift
-                  done
-                  comps=''${_tc_components[$tc_key]:-}
-                  [[ -n $comps ]] || { printf 'rustup facade: unknown toolchain %s\n' "$tc_key" >&2; exit 1; }
-                  printf '%s\n' "$comps"
-                  ;;
-                *) printf 'rustup facade: mutations disabled (edit rust-toolchain.toml)\n' >&2; exit 2 ;;
-              esac
-              ;;
-            which)
-              shift
-              bin=""
-              while (($#)); do
-                case $1 in
-                  --toolchain) shift; tc_key=''${1:?missing toolchain} ;;
-                  --toolchain=*) tc_key=''${1#--toolchain=} ;;
-                  -*) printf 'rustup facade: unsupported which option: %s\n' "$1" >&2; exit 2 ;;
-                  *) bin=$1 ;;
-                esac
-                shift
-              done
-              dir=''${_tc_dir[$tc_key]:-}
-              [[ -n $bin && -n $dir && -x "$dir/bin/$bin" ]] || {
-                printf 'rustup facade: %s not found in %s\n' "''${bin:-<empty>}" "$tc_key" >&2
-                exit 1
-              }
-              printf '%s/bin/%s\n' "$dir" "$bin"
-              ;;
-            run)
-              shift
-              [[ ''${1-} != --install ]] || shift
-              tc_key=''${1:?missing toolchain}
-              shift
-              dir=''${_tc_dir[$tc_key]:-}
-              [[ -n $dir ]] || { printf 'rustup facade: unknown toolchain %s\n' "$tc_key" >&2; exit 1; }
-              export RUSTUP_TOOLCHAIN="''${_tc_name[$tc_key]}" PATH="$dir/bin:$PATH"
-              exec "$@"
-              ;;
-            --version | -V) printf 'rustup 1.28.2 (nix-facade)\n' ;;
-            *) printf 'rustup facade: read-only Nix toolchain (refused: %s)\n' "$*" >&2; exit 2 ;;
-          esac
-        '';
-      };
-      extraVars = lib.concatMapAttrs (
-        alias: drv:
+    in
+    {
+      packages = [
+        pkgs.rustup
+        (lib.lowPrio rows.default.toolchain)
+      ];
+      variables = {
+        RUSTUP_HOME = "${rustupHome}";
+        RUSTUP_AUTO_INSTALL = "0";
+        RUST_SRC_PATH =
+          if rows.default.has "rust-src" then
+            "${rows.default.toolchain}/lib/rustlib/src/rust/library"
+          else
+            null;
+      }
+      // lib.concatMapAttrs (
+        alias: row:
         let
           upper = lib.toUpper (lib.replaceStrings [ "-" ] [ "_" ] alias);
         in
         {
-          "RUSTC_${upper}" = "${drv}/bin/rustc";
+          "RUSTC_${upper}" = "${row.toolchain}/bin/rustc";
         }
-        // lib.optionalAttrs (hasComponent "clippy" parsed.${alias}) {
-          "CLIPPY_DRIVER_${upper}" = "${drv}/bin/clippy-driver";
+        // lib.optionalAttrs (row.has "clippy-preview") {
+          "CLIPPY_DRIVER_${upper}" = "${row.toolchain}/bin/clippy-driver";
         }
-      ) extras;
-    in
-    {
-      packages = [
-        toolchains.default
-        rustupFacade
-      ];
-      variables = {
-        RUST_SRC_PATH =
-          if hasComponent "rust-src" parsed.default then
-            "${toolchains.default}/lib/rustlib/src/rust/library"
-          else
-            null;
-      }
-      // extraVars;
-      inherit toolchains rustupFacade;
+      ) (removeAttrs rows [ "default" ]);
+      toolchains = lib.mapAttrs (_: row: row.toolchain) rows;
     };
 
   fetchRustcSource =
     pkgs:
     { date, hash }:
-    pkgs.stdenvNoCC.mkDerivation {
-      pname = "rustc-nightly-src";
-      version = date;
+    let
       src = pkgs.fetchurl {
         url = "https://static.rust-lang.org/dist/${date}/rustc-nightly-src.tar.xz";
         inherit hash;
       };
-      dontConfigure = true;
-      dontBuild = true;
-      dontFixup = true;
-      installPhase = ''
-        mkdir -p "$out"
-        cp -a . "$out/"
-        rm -rf "$out/src/llvm-project"
-      '';
-    };
+    in
+    pkgs.runCommand "rustc-nightly-${date}-src" { nativeBuildInputs = [ pkgs.xz ]; } ''
+      mkdir -p "$out"
+      tar -xf ${src} -C "$out" --strip-components=1 --exclude='*/src/llvm-project'
+    '';
 
   mkTreeSitterGrammars =
     pkgs:
@@ -460,33 +441,34 @@ let
       custom ? { },
       nodejs ? pkgs.nodejs_27,
     }:
-    pkgs.runCommand name
-      {
-        nativeBuildInputs = lib.optionals (custom != { }) [
-          pkgs.tree-sitter
-          nodejs
-          pkgs.stdenv.cc
-        ];
-      }
-      ''
-        export HOME="$TMPDIR"
-        mkdir -p "$out/share/ast-grep"
-        ${lib.concatMapAttrsStringSep "\n" (
-          lang: drv: ''ln -s ${lib.escapeShellArg "${drv}/parser"} "$out/share/ast-grep/${lang}.so"''
-        ) prebuilt}
-        ${lib.concatMapAttrsStringSep "\n" (lang: spec: ''
-          work="$TMPDIR/ts-${lang}"
-          cp -r ${spec.src} "$work"
-          chmod -R u+w "$work"
+    let
+      compile =
+        language: spec:
+        let
+          upstream = pkgs.tree-sitter.grammars."tree-sitter-${language}";
+        in
+        (pkgs.tree-sitter.buildGrammar {
+          inherit language;
+          version = spec.version or upstream.version;
+          src = spec.src or upstream.src;
+        }).overrideAttrs
           (
-            cd "$work"
-            ${lib.optionalString (spec ? grammarJs) ''
-              tree-sitter generate -o src ${lib.escapeShellArg spec.grammarJs}
-            ''}
-            tree-sitter build -o "$out/share/ast-grep/${lang}.so" .
-          )
-        '') custom}
-      '';
+            old:
+            lib.optionalAttrs (spec ? grammarJs) {
+              nativeBuildInputs = old.nativeBuildInputs ++ [
+                pkgs.tree-sitter
+                nodejs
+              ];
+              preBuild = "tree-sitter generate -o src ${lib.escapeShellArg spec.grammarJs}";
+            }
+          );
+    in
+    pkgs.linkFarm name (
+      lib.mapAttrsToList (language: grammar: {
+        name = "share/ast-grep/${language}.so";
+        path = "${grammar}/parser";
+      }) (prebuilt // lib.mapAttrs compile custom)
+    );
 
   mkNakedShell =
     pkgs:
@@ -496,12 +478,14 @@ let
       shellHook ? "",
       meta ? { },
       passthru ? { },
+      activation ? null,
     }:
     let
       spec = {
         inherit
           name
           packages
+          activation
           shellHook
           meta
           passthru
@@ -512,38 +496,42 @@ let
       rm = lib.getExe' pkgs.coreutils "rm";
       profile = pkgs.buildEnv {
         name = "${name}-env";
-        paths = packages;
+        # Prefer the first declared provider among packages with the same priority.
+        paths = lib.imap0 (
+          index: package: lib.setPrio (packagePriority package * (lib.length packages + 1) + index) package
+        ) (lib.unique packages);
         pathsToLink = [
           "/bin"
           "/share"
         ];
-        ignoreCollisions = true;
+        derivationArgs.allowSubstitutes = true;
+        # Keep the store paths in variable and hook values reachable from the profile's GC root.
+        postBuild = lib.optionalString (activation != null) ''
+          printf '%s\n' ${lib.escapeShellArg (builtins.toJSON activation)} > "$out/.flakenv-activation.json"
+        '';
       };
       nakedStdenv = pkgs.writeTextFile {
         name = "naked-stdenv";
         destination = "/setup";
         text = ''
           : ''${outputs:=out}
-          runHook() { eval "$shellHook"; unset runHook; }
+          runHook() { unset -f runHook; eval "$shellHook"; }
         '';
       };
-      fullPassthru = {
-        inherit spec;
-        withPackages =
-          extra:
-          mkNakedShell pkgs (
-            spec
-            // {
-              packages = packages ++ resolvePackages pkgs extra;
-            }
-          );
-        overrideEnv = patch: mkNakedShell pkgs (applyOverride spec patch);
-      }
-      // passthru
-      // {
-        inherit profile;
-        tools = profile;
-      };
+      fullPassthru =
+        envOverrides pkgs (mkNakedShell pkgs) spec
+        // passthru
+        // lib.optionalAttrs (activation != null) {
+          flakenvActivation = activation // {
+            version = 1;
+            profile = "${profile}";
+            derivation = profile.drvPath;
+          };
+        }
+        // {
+          inherit profile;
+          tools = profile;
+        };
     in
     (builtins.derivation {
       inherit name;
@@ -556,12 +544,12 @@ let
       stdenv = nakedStdenv;
       shellHook = ''
         if [[ -z ''${DIRENV_IN_ENVRC-} ]]; then
-          if [[ -n ''${NIX_BUILD_TOP-} && $NIX_BUILD_TOP == */nix-shell.* ]]; then
+          if [[ -n ''${NIX_BUILD_TOP-} && ''${NIX_BUILD_TOP} == */nix-shell.* ]]; then
             _dev_tmp=''${NIX_BUILD_TOP%/*}
             _dev_tmp=''${_dev_tmp%/}
-            [[ ! -d $NIX_BUILD_TOP ]] || ${rm} -rf "$NIX_BUILD_TOP"
+            [[ ! -d ''${NIX_BUILD_TOP} ]] || ${rm} -rf "''${NIX_BUILD_TOP}"
             unset NIX_BUILD_TOP TEMP TEMPDIR TMP
-            if [[ -n $_dev_tmp && -d $_dev_tmp ]]; then export TMPDIR="$_dev_tmp"; else unset TMPDIR; fi
+            if [[ -n ''${_dev_tmp} && -d ''${_dev_tmp} ]]; then export TMPDIR="''${_dev_tmp}"; else unset TMPDIR; fi
             unset _dev_tmp
           else
             unset NIX_BUILD_TOP TEMP TEMPDIR TMP
@@ -569,11 +557,11 @@ let
           [[ ''${SHELL-} != /noshell && ''${SHELL-} != /sbin/nologin ]] || export SHELL=${lib.escapeShellArg bash}
         fi
         unset NIX_BUILD_CORES NIX_STORE builder name out shellHook stdenv system dontAddDisableDepTrack outputs
-        PATH="''${PATH:+:$PATH:}"
+        PATH="''${PATH:+:''${PATH}:}"
         PATH=''${PATH//:\/path-not-set:/:}
         PATH=''${PATH#:}
         PATH=''${PATH%:}
-        export PATH="${profile}/bin''${PATH:+:$PATH}"
+        export PATH="${profile}/bin''${PATH:+:''${PATH}}"
         ${shellHook}
       '';
     })
@@ -633,114 +621,159 @@ let
             }
           );
       rustResult = if rust == null then emptyResult else mkRustToolchains pkgs rust;
-      allPackages = packages ++ (native.packages or [ ]) ++ pythonResult.packages ++ rustResult.packages;
+      allPackages = lib.unique (
+        lib.remove (python.uv.package or null) packages
+        ++ (native.packages or [ ])
+        ++ pythonResult.packages
+        ++ rustResult.packages
+      );
       mergedVars =
         (native.variables or { })
         // pythonResult.variables
         // rustResult.variables
         // (lib.mapAttrs (_: expandNativeVal nativePrefix) variables);
-      expandedPath = map (expandNativeVal nativePrefix) path;
-      pathPrefix = lib.concatStringsSep ":" (map renderPathEntry expandedPath);
-      watchScript = lib.optionalString (watchFiles != [ ]) ''
-        if [[ -n ''${DIRENV_IN_ENVRC-} ]]; then
-          watch_file ${
-            lib.concatMapStringsSep " " (f: ''"${escapeDoubleQuoted "${rootMarker}/${f}"}"'') (
-              lib.unique watchFiles
+      expandedPath = map (expandNativeVal nativePrefix) ((pythonResult.path or [ ]) ++ path);
+      varScript = lib.concatLines (lib.mapAttrsToList renderVar mergedVars);
+      steps = setup ++ (pythonResult.setup or [ ]);
+      stepNames = lib.unique (map (step: step.name) steps);
+      stepsByName = lib.mapAttrs (
+        _:
+        lib.foldl' (
+          prev: next:
+          if prev ? steps && next ? steps then next // { steps = prev.steps ++ next.steps; } else next
+        ) { }
+      ) (lib.groupBy (step: step.name) steps);
+      leaves = lib.filter (name: stepsByName.${name} ? run) stepNames;
+      expandStep =
+        ancestors: step:
+        let
+          row = stepsByName.${step} or (throw "${name}: unknown setup step ${step}");
+        in
+        if lib.elem step ancestors then
+          throw "${name}: cyclic setup: ${lib.concatStringsSep " -> " (ancestors ++ [ step ])}"
+        else if row ? steps then
+          lib.concatMap (expandStep (ancestors ++ [ step ])) row.steps
+        else
+          [ step ];
+      envInitScript = ''
+        ${lib.optionalString (expandedPath != [ ]) ''
+          __dev_path=""
+          ${lib.concatMapStringsSep "\n" (
+            entry:
+            (
+              if builtins.isString entry then
+                ''__dev_entry="${escapeDoubleQuoted entry}"''
+              else
+                runAtRoot "__dev_entry" entry.command
             )
-          }
+            + ''
+
+              [[ -z "$__dev_entry" ]] || __dev_path+="''${__dev_path:+:}$__dev_entry"
+            ''
+          ) expandedPath}
+          [[ -z ''${__dev_path} ]] || export PATH="''${__dev_path}''${PATH:+:''${PATH}}"
+          unset __dev_path __dev_entry
+        ''}
+        ${pinHostPath}
+        ${varScript}
+      '';
+      nativeKeys = lib.remove "PATH" (lib.attrNames mergedVars);
+      captureVars = lib.concatMapStringsSep " " (key: ''"''${${key}+x}" "''${${key}-}"'') nativeKeys;
+      nativeBefore = ''
+        if [[ -n ''${NIX_GCROOT-} ]]; then
+          __dev_before=(x "''${nix_saved_PATH-}" ${captureVars})
         fi
       '';
-      varScript = lib.concatLines (lib.mapAttrsToList renderVar mergedVars);
-      mergeSetupStep =
-        prev: next:
-        if prev ? steps && next ? steps then
-          prev // next // { steps = lib.unique (prev.steps ++ next.steps); }
-        else
-          next;
-      uniqueSetup =
-        let
-          byName = lib.foldl' (
-            acc: s:
-            acc
-            // {
-              ${s.name} = if acc ? ${s.name} then mergeSetupStep acc.${s.name} s else s;
-            }
-          ) { } setup;
-        in
-        map (n: byName.${n}) (lib.unique (map (s: s.name) setup));
-      defaultSteps = lib.filter (s: !(s ? steps)) uniqueSetup;
-      envInitScript = ''
-        ${rootFunction}
-        __dev_env_root "$PWD" || __dev_root=$PWD
-        ${varScript}
-        ${lib.optionalString (expandedPath != [ ]) ''export PATH=${pathPrefix}:"$PATH"''}
+      nativeAfter = ''
+        if [[ -n ''${NIX_GCROOT-} ]]; then
+          _FLAKENV_NATIVE_ROOT=$__dev_root
+          _FLAKENV_NATIVE_STATE=$(${lib.getExe pkgs.jq} -cn \
+            --argjson keys ${lib.escapeShellArg (builtins.toJSON ([ "PATH" ] ++ nativeKeys))} --args '
+            def value($i): if .[$i] == "x" then .[$i + 1] else null end;
+            $ARGS.positional as $values | ($keys | length * 2) as $offset
+            | $keys | to_entries | map(
+                .key as $i | {
+                  key: .value,
+                  value: ($values | {before: value(2 * $i), after: value($offset + 2 * $i)})
+                })
+            | from_entries
+          ' -- "''${__dev_before[@]}" "''${PATH+x}" "''${PATH-}" ${captureVars}) || exit "$?"
+          export _FLAKENV_NATIVE_ROOT _FLAKENV_NATIVE_STATE
+          unset __dev_before
+        fi
       '';
       setupApp =
-        if uniqueSetup == [ ] then
+        if stepNames == [ ] then
           null
         else
           pkgs.writeShellApplication {
             name = "${name}-setup";
-            runtimeInputs = allPackages;
+            runtimeInputs = lib.sortOn packagePriority allPackages;
             text = ''
-              ${envInitScript}
-              _run_step() {
-                case $1 in
-                  ${lib.concatMapStrings (
-                    step:
-                    if step ? steps then
-                      ''
-                        ${lib.escapeShellArg step.name})
-                          ${
-                            if step.steps == [ ] then
-                              ":"
-                            else
-                              lib.concatMapStringsSep "\n          " (sub: "_run_step ${lib.escapeShellArg sub}") step.steps
-                          }
-                          ;;
-                      ''
-                    else
-                      ''
-                        ${lib.escapeShellArg step.name})
-                          (cd "${escapeDoubleQuoted "${rootMarker}/${step.dir or "."}"}" && ${atRoot (expandNativeStr nativePrefix step.run)})
-                          ;;
-                      ''
-                  ) uniqueSetup}
-                  *) printf 'setup: unknown step %s\n' "$1" >&2; exit 2 ;;
-                esac
-              }
+              shopt -s array_expand_once
+              declare -A _setup_done=()
+              _setup_plan=()
               if (( $# == 0 )); then
-                set -- ${lib.escapeShellArgs (map (step: step.name) defaultSteps)}
+                set -- ${lib.escapeShellArgs leaves}
               fi
               for _step in "$@"; do
-                _run_step "$_step"
+                case $_step in
+                  ${lib.concatMapStringsSep "\n" (step: ''
+                    ${lib.escapeShellArg step}) _setup_plan+=(${lib.escapeShellArgs (expandStep [ ] step)}) ;;
+                  '') stepNames}
+                  *) printf 'setup: unknown step %s\n' "$_step" >&2; exit 2 ;;
+                esac
+              done
+              ${locateRoot}
+              ${envInitScript}
+              for _step in "''${_setup_plan[@]}"; do
+                [[ ! -v '_setup_done[$_step]' ]] || continue
+                _setup_done[$_step]=1
+                case $_step in
+                  ${lib.concatMapStrings (
+                    step:
+                    let
+                      row = stepsByName.${step};
+                    in
+                    ''
+                      ${lib.escapeShellArg step})
+                        (
+                          cd -- "${escapeDoubleQuoted "${rootMarker}/${row.dir or "."}"}" || exit "$?"
+                          ${atRoot (expandNativeStr nativePrefix row.run)}
+                        )
+                        ;;
+                    ''
+                  ) leaves}
+                esac
               done
             '';
           };
       shellHook = ''
+        ${locateRoot}
+        ${nativeBefore}
         ${envInitScript}
-        ${watchScript}
         ${extraShellHook}
+        ${lib.optionalString (mergedVars ? PATH || extraShellHook != "") pinHostPath}
+        ${nativeAfter}
         unset __dev_root
-        unset -f __dev_env_root __dev_default
       '';
     in
     mkNakedShell pkgs {
       inherit name shellHook meta;
-      packages = allPackages ++ lib.optional (setupApp != null) setupApp;
-      passthru = passthru // {
-        inherit spec nativePrefix;
-        setup = setupApp;
-        withPackages =
-          extra:
-          mkDevEnv pkgs (
-            spec
-            // {
-              packages = packages ++ resolvePackages pkgs extra;
-            }
-          );
-        overrideEnv = patch: mkDevEnv pkgs (applyOverride spec patch);
+      activation = {
+        path = expandedPath;
+        variables = mergedVars;
+        hook = extraShellHook;
+        watches = lib.unique watchFiles;
       };
+      packages = allPackages ++ lib.optional (setupApp != null) setupApp;
+      passthru =
+        passthru
+        // envOverrides pkgs (mkDevEnv pkgs) spec
+        // {
+          inherit nativePrefix;
+          setup = setupApp;
+        };
     };
 
   composeEnvSlices =
@@ -762,38 +795,19 @@ let
           a // b
         else
           b;
-      combined =
-        lib.foldl'
-          (acc: s: {
-            packages = acc.packages ++ (s.packages or [ ]);
-            nativeLibs = acc.nativeLibs ++ (s.nativeLibs or [ ]);
-            python = mergePython acc.python (s.python or null);
-            rust = mergeRust acc.rust (s.rust or null);
-            path = (s.path or [ ]) ++ acc.path;
-            variables = acc.variables // (s.variables or { });
-            watchFiles = acc.watchFiles ++ (s.watchFiles or [ ]);
-            setup = acc.setup ++ (s.setup or [ ]);
-            extraShellHook = lib.concatStringsSep "\n" (
-              lib.filter (x: x != "") [
-                acc.extraShellHook
-                (s.extraShellHook or "")
-              ]
-            );
-          })
-          {
-            packages = [ ];
-            nativeLibs = [ ];
-            python = null;
-            rust = null;
-            path = [ ];
-            variables = { };
-            watchFiles = [ ];
-            setup = [ ];
-            extraShellHook = "";
-          }
-          slices;
+      values = key: lib.concatMap (slice: lib.optional (slice ? ${key}) slice.${key}) slices;
     in
-    mkDevEnv pkgs (combined // { inherit name; });
+    mkDevEnv pkgs (
+      lib.genAttrs [ "packages" "nativeLibs" "watchFiles" "setup" ] (key: lib.concatLists (values key))
+      // {
+        inherit name;
+        python = lib.foldl' mergePython null (values "python");
+        rust = lib.foldl' mergeRust null (values "rust");
+        variables = lib.mergeAttrsList (values "variables");
+        path = lib.concatLists (lib.reverseList (values "path"));
+        extraShellHook = lib.concatLines (lib.filter (hook: hook != "") (values "extraShellHook"));
+      }
+    );
 
   mkCiReproApp =
     pkgs:
@@ -803,7 +817,7 @@ let
         slice=''${1:?usage: ci-repro <devShell-attr> [--] <command...>}
         shift
         [[ ''${1-} != -- ]] || shift
-        exec nix develop --ignore-env \
+        exec nix develop --no-update-lock-file --ignore-env \
           -k HOME -k USER -k TERM -k TMPDIR \
           -k XDG_CACHE_HOME -k XDG_CONFIG_HOME -k XDG_DATA_HOME -k XDG_STATE_HOME \
           -k NIX_SSL_CERT_FILE -k SSL_CERT_FILE \
@@ -814,115 +828,93 @@ let
       '';
     };
 
-  fromManifests =
-    pkgs: rootDir:
-    let
-      manifestFiles = [
-        "rust-toolchain.toml"
-        "pyproject.toml"
-        "uv.lock"
-        "package.json"
-        "global.json"
-        "go.mod"
-        "CMakePresets.json"
-      ];
-      found = lib.genAttrs manifestFiles (
-        name:
-        let
-          p = rootDir + "/${name}";
-        in
-        if builtins.pathExists p then p else null
-      );
-      pyprojectSpec =
-        if found."pyproject.toml" == null then
-          {
-            python = null;
-            packages = [ ];
-          }
-        else
-          let
-            pp = fromTOML (builtins.readFile found."pyproject.toml");
-            reqPy = pp.project.requires-python or null;
-            pep = inputs.pyproject-nix.lib.pep440;
-            matched =
-              if reqPy == null then
-                pkgs.python315
-              else
-                let
-                  matching = inputs.pyproject-nix.lib.util.filterPythonInterpreters {
-                    requires-python = pep.parseVersionConds reqPy;
-                    inherit (pkgs) pythonInterpreters;
-                  };
-                  # Filter out prerelease Nix python builds (e.g. python316 = 3.16.0a1)
-                  stable = lib.filter (
-                    py:
-                    let
-                      parsed = pep.parseVersion py.version;
-                    in
-                    (parsed.pre or null) == null && (parsed.dev or null) == null
-                  ) matching;
-                in
-                if stable == [ ] then pkgs.python315 else lib.last stable;
-          in
-          {
-            python.primary = matched;
-            packages = [ pkgs.uv ];
-          };
-      nodeSpec =
-        if found."package.json" == null then
-          {
-            packages = [ ];
-            variables = { };
-          }
-        else
-          let
-            pj = builtins.fromJSON (builtins.readFile found."package.json");
-            nodeConstraint = pj.engines.node or "";
-            hasPnpm = lib.hasPrefix "pnpm@" (pj.packageManager or "");
-            wantsNode27 =
-              nodeConstraint == "" || lib.hasInfix ">=27" nodeConstraint || lib.hasInfix "27." nodeConstraint;
-            nodePkg = if wantsNode27 then pkgs.nodejs_27 else pkgs.nodejs_24;
-          in
-          {
-            packages =
-              lib.optional (nodeConstraint != "" || hasPnpm) nodePkg ++ lib.optional hasPnpm pkgs.local.pnpm;
-            variables = lib.optionalAttrs hasPnpm {
-              pnpm_config_manage_package_manager_versions = "false";
-            };
-          };
-    in
-    {
-      watchFiles = lib.filter (name: found.${name} != null) manifestFiles;
-      rust = found."rust-toolchain.toml";
-      inherit (pyprojectSpec) python;
-      inherit (nodeSpec) variables;
-      packages =
-        pyprojectSpec.packages
-        ++ nodeSpec.packages
-        ++ lib.optional (found."global.json" != null) (mkDotnetSdk pkgs)
-        ++ lib.optional (found."go.mod" != null) pkgs.go
-        ++ lib.optionals (found."CMakePresets.json" != null) [
-          pkgs.cmake
-          pkgs.ninja
-        ];
-    };
-
   # --- [FLAKE_MODULE] -------------------------------------------------------------------
 
-  normalizeShellSpec =
-    v:
-    if builtins.isList v then
-      {
-        slices = v;
-        systems = null;
-      }
-    else
-      v;
-
-  shellActiveOn = s: spec: spec.systems == null || lib.elem s spec.systems;
+  option = type: default: mkOption { inherit type default; };
+  relativePath = types.addCheck types.str (
+    path: path != "" && !lib.hasPrefix "/" path && !(lib.elem ".." (lib.splitString "/" path))
+  );
+  operation =
+    keys:
+    types.addCheck (types.attrsOf types.str) (
+      value: lib.elem (builtins.attrNames value) (map lib.singleton keys)
+    );
+  setupStep = types.addCheck (types.attrsOf (types.either types.str (types.listOf types.str))) (
+    step:
+    lib.elem (builtins.attrNames step) [
+      [
+        "name"
+        "run"
+      ]
+      [
+        "dir"
+        "name"
+        "run"
+      ]
+      [
+        "name"
+        "steps"
+      ]
+    ]
+    && builtins.isString step.name
+    && step.name != ""
+    && (if step ? run then builtins.isString step.run else builtins.isList step.steps)
+    && (!(step ? dir) || relativePath.check step.dir)
+  );
+  namedSetup = types.attrsOf (
+    types.either types.str (types.either (types.listOf types.str) (types.attrsOf types.str))
+  );
+  namedSteps = lib.mapAttrsToList (
+    name: value:
+    {
+      inherit name;
+    }
+    // {
+      string.run = value;
+      list.steps = value;
+      set = value;
+    }
+    .${builtins.typeOf value}
+  );
+  slice = types.submodule {
+    options = {
+      packages = option (types.listOf types.package) [ ];
+      nativeLibs = option (types.listOf types.package) [ ];
+      python = option (types.nullOr (types.attrsOf types.raw)) null;
+      rust = option (types.nullOr (types.either types.path (types.attrsOf types.raw))) null;
+      path = option (types.listOf (types.either types.str (operation [ "command" ]))) [ ];
+      variables = mkOption {
+        type = types.attrsOf (
+          types.nullOr (
+            types.either types.str (operation [
+              "default"
+              "command"
+              "ifDir"
+            ])
+          )
+        );
+        default = { };
+        apply = lib.mapAttrs (
+          name: value:
+          if builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null then
+            value
+          else
+            throw "devEnvs: invalid variable name ${name}"
+        );
+      };
+      watchFiles = option (types.listOf relativePath) [ ];
+      setup = option (types.coercedTo namedSetup namedSteps (types.listOf setupStep)) [ ];
+      extraShellHook = option types.lines "";
+    };
+  };
 
   envsFlakeModule =
-    { config, flake-parts-lib, ... }:
+    {
+      config,
+      flake-parts-lib,
+      self,
+      ...
+    }:
     let
       topConfig = config;
     in
@@ -931,21 +923,12 @@ let
       imports = [
         {
           key = "platform:options.flake.lib";
-          options.flake.lib = mkOption {
-            type = types.lazyAttrsOf types.raw;
-            default = { };
-          };
+          options.flake.lib = option (types.lazyAttrsOf types.raw) { };
         }
       ];
       options.devEnvs = {
-        routes = mkOption {
-          type = types.attrsOf (types.listOf types.str);
-          default = { };
-        };
-        routeWatches = mkOption {
-          type = types.listOf types.str;
-          default = [ ];
-        };
+        routes = option (types.attrsOf (types.listOf relativePath)) { };
+        routeWatches = option (types.listOf relativePath) [ ];
       };
       options.perSystem = flake-parts-lib.mkPerSystemOption (
         {
@@ -956,43 +939,27 @@ let
         }:
         let
           sliceNameType = types.enum (lib.attrNames config.devEnvs.slices);
-          shellSpecType = types.either (types.listOf sliceNameType) (
+          shellSpecType = types.coercedTo (types.listOf sliceNameType) (slices: { inherit slices; }) (
             types.submodule {
               options = {
                 slices = mkOption { type = types.listOf sliceNameType; };
-                systems = mkOption {
-                  type = types.nullOr (types.listOf types.str);
-                  default = null;
-                };
+                systems = option (types.nullOr (types.listOf types.str)) null;
               };
             }
           );
         in
         {
           options.devEnvs = {
-            slices = mkOption {
-              type = types.lazyAttrsOf (types.attrsOf types.anything);
-              default = { };
-            };
-            shells = mkOption {
-              type = types.lazyAttrsOf shellSpecType;
-              default = { };
-            };
-            enableCiRepro = mkOption {
-              type = types.bool;
-              default = true;
-            };
-            enableCheck = mkOption {
-              type = types.bool;
-              default = true;
-            };
+            slices = option (types.lazyAttrsOf slice) { };
+            shells = option (types.lazyAttrsOf shellSpecType) { };
+            enableCiRepro = option types.bool true;
+            enableCheck = option types.bool true;
           };
           config =
             let
-              activeSpecs =
-                config.devEnvs.shells
-                |> lib.mapAttrs (_: normalizeShellSpec)
-                |> lib.filterAttrs (_: shellActiveOn system);
+              activeSpecs = lib.filterAttrs (
+                _: spec: spec.systems == null || lib.elem system spec.systems
+              ) config.devEnvs.shells;
               built = lib.mapAttrs (
                 name: spec: composeEnvSlices pkgs name (map (s: config.devEnvs.slices.${s}) spec.slices)
               ) activeSpecs;
@@ -1036,6 +1003,7 @@ let
       config.flake.lib.devEnvRoutes = {
         inherit (topConfig.devEnvs) routes;
         route_watches = topConfig.devEnvs.routeWatches;
+        source = self.outPath;
       };
     };
 
@@ -1052,9 +1020,7 @@ in
   options.local.devShells = mkOption {
     type = types.attrsOf (types.listOf types.str);
     readOnly = true;
-    default = lib.genAttrs config.systems (
-      s: lib.attrNames (lib.filterAttrs (_: v: shellActiveOn s (normalizeShellSpec v)) declaredShells)
-    );
+    default = lib.genAttrs config.systems (_: lib.attrNames declaredShells);
   };
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
@@ -1076,7 +1042,6 @@ in
     inherit
       composeEnvSlices
       fetchRustcSource
-      fromManifests
       mkCiReproApp
       mkDevEnv
       mkDotnetSdk
@@ -1086,6 +1051,7 @@ in
       mkRustToolchain
       mkRustToolchains
       mkTreeSitterGrammars
+      selectPython
       ;
   };
 
@@ -1104,7 +1070,7 @@ in
             pkgs.nix-tree
             pkgs.nixpkgs-hammering
             pkgs.shellcheck
-            pkgs.ty
+            pkgs.local.ty
             pkgs.zizmor
           ];
           zellij-statusbar = {

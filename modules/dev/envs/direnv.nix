@@ -24,9 +24,7 @@
       # --- [PATHS] ----------------------------------------------------------------------
 
       flakenvBin = lib.getExe pkgs.local.flakenv;
-      angrrBin = lib.getExe pkgs.angrr;
       layoutRoot = "${config.xdg.cacheHome}/flakenv/layouts";
-      fastRoot = "${config.xdg.cacheHome}/flakenv/fast";
       profileEnvDir = "${config.home.profileDirectory}/etc/profile.d";
       sessionEnvSh = "${profileEnvDir}/session-env.sh";
       agentEnvSh = "${profileEnvDir}/agent-env.sh";
@@ -35,174 +33,40 @@
       codexConfigFile = "${homeDir}/.codex/config.toml";
       yqBin = lib.getExe pkgs.yq-go;
 
-      # --- [HOOK_HELPERS] ---------------------------------------------------------------
+      # --- [HOOKS] ----------------------------------------------------------------------
 
-      mkHookCore =
-        {
-          exportShell,
-          saveBranch,
-          defaultCheck,
-          pathPrepend,
-          fastGuard,
-          statCmd,
-          findTargetStmt,
-          statLocals,
-        }:
-        ''
-          _FLAKENV_ROOT=${lib.escapeShellArg fastRoot}
-          _FLAKENV_BIN=${lib.escapeShellArg flakenvBin}
-          _FLAKENV_ANGRR=${lib.escapeShellArg angrrBin}
-          _FLAKENV_DENIED_DIR=""
-          _flakenv_save() {
-            local k=$1
-            [[ " ''${_FLAKENV_SAVED-} " == *" $k "* ]] && return 0
-            _FLAKENV_SAVED+="''${_FLAKENV_SAVED:+ }$k"
-            # Clean unset restore avoids mkhl.direnv "" empty-string leaks
-            ${saveBranch}
-          }
-          _df_p() { _flakenv_save PATH; ${pathPrepend}; export _FLAKENV_ACTIVE_BIN="$1"; }
-          _df_e() { _flakenv_save "$1"; export "$1=$2"; }
-          _df_d() { ${defaultCheck} || { _flakenv_save "$1"; export "$1=$2"; }; }
-          _df_u() { _flakenv_save "$1"; unset "$1"; }
-          _flakenv_leave() {
-            [[ -n "''${_FLAKENV_ACTIVE_DIR-}" ]] || { unset FLAKENV_DID_FALLBACK; return 0; }
-            eval "''${_FLAKENV_UNDO-}"
-            unset _FLAKENV_ACTIVE_DIR _FLAKENV_ACTIVE_STAMP _FLAKENV_ACTIVE_BIN _FLAKENV_UNDO _FLAKENV_SAVED FLAKENV_DID_FALLBACK
-          }
-          _flakenv_stamp() {
-            local w=""
-            ${statLocals}
-            REPLY=""
-            for w in "$@"; do
-              if ${statCmd} st -- "$w" 2>/dev/null; then REPLY+="''${st[mtime]}:''${st[inode]}:''${st[size]}|"; else REPLY+="missing|"; fi
-            done
-          }
-          _flakenv_resolve_fast() {
-            local rel=$1 f=$2 _df_rs="" _df_attr="" REPLY=""
-            local -a _df_rw=()
-            ${fastGuard} || return 1
-            # shellcheck disable=SC1090
-            source "$f"
-            _flakenv_stamp "''${_df_rw[@]}"
-            [[ "$REPLY" == "$_df_rs" ]] || return 1
-            _df_route "$rel"
-            [[ -n "$_df_attr" ]] || return 1
-            _flakenv_attr="$_df_attr"
-          }
-          _flakenv_try_fast() {
-            local target=$1 f=$2 _df_l="" _df_s="" REPLY=""
-            local -a _df_w=()
-            ${fastGuard} || return 1
-            # shellcheck disable=SC1090
-            source "$f"
-            _flakenv_stamp "''${_df_w[@]}"
-            [[ "$REPLY" == "$_df_s" ]] || return 1
-            if [[ -n "$_df_l" && -d "$_df_l" ]] && (( EPOCHSECONDS - ''${_FLAKENV_TOUCH_CHK[$_df_l]:-0} > 3600 )); then
-              _FLAKENV_TOUCH_CHK[$_df_l]=$EPOCHSECONDS
-              local -A _tst=()
-              if ! ${statCmd} _tst -- "$_df_l/.touched" 2>/dev/null || (( EPOCHSECONDS - _tst[mtime] > 86400 )); then
-                ( ( exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; "$_FLAKENV_ANGRR" touch --silent "$_df_l" && : >"$_df_l/.touched" ) </dev/null >/dev/null 2>&1 & )
-              fi
-            fi
-            # Verify $PATH still retains active env bin prefix (catches Codex snapshot / path scrubs)
-            if [[ "''${_FLAKENV_ACTIVE_DIR-}" == "$target" && "''${_FLAKENV_ACTIVE_STAMP-}" == "$REPLY" ]]; then
-              [[ -z "''${_FLAKENV_ACTIVE_BIN-}" || ":$PATH:" == *":$_FLAKENV_ACTIVE_BIN:"* ]] && return 0
-            fi
-            _flakenv_leave
-            _FLAKENV_UNDO="" _FLAKENV_SAVED=""
-            _df_enter
-            export _FLAKENV_ACTIVE_DIR="$target" _FLAKENV_ACTIVE_STAMP="$REPLY" _FLAKENV_UNDO _FLAKENV_SAVED
-          }
-          _flakenv_fast_hit() {
-            _flakenv_resolve_fast "$rel" "$rf" && _flakenv_try_fast "$target#$_flakenv_attr" "$_FLAKENV_ROOT/$enc@$_flakenv_attr.env"
-          }
-          _flakenv_sync_core() {
-            local target="" rel="" enc="" rf="" _flakenv_attr="" vars="" rc=0
-            ${findTargetStmt}
-            if [[ -z "$target" ]]; then
-              _FLAKENV_DENIED_DIR=""
-              _flakenv_leave
-              return 0
-            fi
-            enc=''${target//\%/%%}
-            enc=''${enc//\//%}
-            rf="$_FLAKENV_ROOT/$enc.routes"
-            _flakenv_fast_hit && { _FLAKENV_DENIED_DIR=""; return 0; }
-            [[ "''${_FLAKENV_DENIED_DIR-}" == "$target" ]] && return 0
-            _flakenv_leave
-            vars=$(env -u BASH_ENV -u ENV "$_FLAKENV_BIN" export ${exportShell}) || rc=$?
-            unset FLAKENV_DID_FALLBACK
-            if (( rc == 0 )) && _flakenv_fast_hit; then
-              _FLAKENV_DENIED_DIR=""
-              return 0
-            fi
-            if (( rc != 0 )); then
-              [[ -z "$vars" ]] || eval "$vars"
-              [[ -n "''${FLAKENV_DID_FALLBACK-}" ]] || _FLAKENV_DENIED_DIR="$target"
-              return "$rc"
-            fi
-            _FLAKENV_DENIED_DIR=""
-            [[ -z "$vars" ]] || eval "$vars"
-          }
-          _flakenv_sync() {
-            [[ -z "''${DIRENV_IN_ENVRC-}" && -z "''${DIRENV_DISABLE-}" && -z "''${_FLAKENV_IN_HOOK-}" ]] || return 0
-            [[ -z "''${IN_NIX_SHELL-}" || -n "''${_FLAKENV_ACTIVE_DIR-}" ]] || return 0
-            local _FLAKENV_IN_HOOK=1 _rc=0
-            _flakenv_sync_core || _rc=$?
-            ${lib.optionalString (prependPath != [ ]) "_flakenv_pin_priority"}
-            return "$_rc"
-          }
-          flakenv() {
-            local _rc=0
-            command "$_FLAKENV_BIN" "$@" || _rc=$?
-            case "''${1-}" in
-              allow | deny | reload)
-                _FLAKENV_DENIED_DIR=""
-                unset _FLAKENV_ACTIVE_STAMP
-                _flakenv_sync || :
-                ;;
-            esac
-            return "$_rc"
-          }
-        '';
-
-      # --- [ZSH_FAST_PATH] --------------------------------------------------------------
-
-      zshHookText = ''
-        typeset -gA _FLAKENV_TOUCH_CHK=()
-        ${lib.optionalString (prependPath != [ ]) ''
-          _flakenv_pin_priority() {
-            local -a _prio=(${lib.escapeShellArgs prependPath})
-            path=($_prio ''${path:|_prio})
-          }
-        ''}
-        ${mkHookCore {
-          exportShell = "zsh";
-          saveBranch = ''if (( ''${(P)+k} )); then _FLAKENV_UNDO+="export $k=''${(qqP)k}; "; else _FLAKENV_UNDO+="unset $k; "; fi'';
-          defaultCheck = ''[[ -n "''${(P)1-}" ]]'';
-          pathPrepend = ''path=("$@" $path)'';
-          fastGuard = ''[[ -r "$f" ]]'';
-          statLocals = "zmodload -F zsh/stat b:zstat\nzmodload zsh/datetime\nlocal -A st";
-          statCmd = "zstat -H";
-          findTargetStmt = ''
-            local pwd_p=''${PWD:P} d=''${PWD:P}
-            while [[ "$d" != / && "$d" != "$HOME" ]]; do
-              if [[ -f "$d/flake.nix" && -f "$d/flake.lock" ]] || [[ -f "$d/.envrc" ]]; then target="$d"; break; fi
-              d=''${d:h}
-            done
-            [[ -z "$target" ]] || { rel=''${pwd_p#"$target"}; rel=''${rel#/}; }
-          '';
-        }}
-        # Self-contained for Codex snapshot capture (typeset -f) with literal zstat load inside
-        chpwd() {
-          zmodload -F zsh/stat b:zstat
-          _FLAKENV_DENIED_DIR=""
-          _flakenv_sync
+      hook = ''
+        _flakenv_run() {
+          local _patch _rc=0
+          _patch=$(command ${lib.escapeShellArg flakenvBin} sync "$@") || _rc=$?
+          [[ -z "$_patch" ]] || eval "$_patch"
+          return "$_rc"
+        }
+        _flakenv_leave() { _flakenv_run --leave; }
+        _flakenv_sync() {
+          [[ -z "''${DIRENV_IN_ENVRC-}''${DIRENV_DISABLE-}''${IN_NIX_SHELL-}" ]] || return 0
+          [[ -n "''${HOME-}" || ( -n "''${XDG_CACHE_HOME-}" && -n "''${XDG_STATE_HOME-}" ) ]] || return 0
+          _flakenv_run "$@"
+        }
+        flakenv() {
+          command ${lib.escapeShellArg flakenvBin} "$@" || return $?
+          case "''${1-}" in
+            allow | deny | reload) _flakenv_sync --force ;;
+          esac
         }
       '';
-      zshFast = zshCompiled (
+
+      zshHookText = ''
+        ${hook}
+        autoload -Uz add-zsh-hook
+        # Keep the result of a successful cd independent of activation status.
+        _flakenv_chpwd() { _flakenv_sync || :; }
+        add-zsh-hook chpwd _flakenv_chpwd
+      '';
+
+      zshHook = zshCompiled (
         pkgs.writeTextFile {
-          name = "flakenv-fast-zsh";
+          name = "flakenv-zsh";
           destination = "/init.zsh";
           text = zshHookText;
         }
@@ -212,66 +76,40 @@
 
       agentEnvShText = ''
         # shellcheck shell=sh
-        if [ -z "''${DIRENV_IN_ENVRC-}" ] && [ -z "''${_DF_IN_AGENT_ENV-}" ] && { [ "''${_DF_LOADED_PID-}" != "$$" ] || [ "''${_DF_LOADED_PWD-}" != "$PWD" ]; }; then
+        if [ -n "''${BASH_VERSION-}" ] && [ -z "''${DIRENV_IN_ENVRC-}''${_DF_IN_AGENT_ENV-}''${IN_NIX_SHELL-}''${NIX_GCROOT-}" ]; then
           export _DF_IN_AGENT_ENV=1
-          _df_old_ses=''${SESSION_ENV_STAMP-}
+          # shellcheck disable=SC2034
+          _df_session_before=''${SESSION_ENV_STAMP-}
           # shellcheck disable=SC1091
           if [ -r ${lib.escapeShellArg sessionEnvSh} ]; then . ${lib.escapeShellArg sessionEnvSh}; fi
-          if [ -n "$_df_old_ses" ] && [ "$_df_old_ses" != "''${SESSION_ENV_STAMP-}" ]; then unset _FLAKENV_ACTIVE_STAMP; fi
-          unset _df_old_ses
-          case ''${BASH_VERSION-} in
-            [5-9].* | [1-9][0-9]*.*)
-              # shellcheck disable=SC1091
-              if [ -r ${lib.escapeShellArg agentEnvBash5Sh} ]; then . ${lib.escapeShellArg agentEnvBash5Sh}; fi
-              ;;
-          esac
-          _DF_LOADED_PID=$$ _DF_LOADED_PWD=$PWD
-          unset _DF_IN_AGENT_ENV
+          # shellcheck disable=SC1091
+          if [ -r ${lib.escapeShellArg agentEnvBash5Sh} ]; then . ${lib.escapeShellArg agentEnvBash5Sh}; fi
+          unset _DF_IN_AGENT_ENV _df_session_before
         fi
       '';
 
       agentEnvBash5ShText = ''
         # shellcheck shell=bash
-        if enable -f stat stat 2>/dev/null; then _FLAKENV_HAS_STAT=1; else _FLAKENV_HAS_STAT=0; fi
-        declare -A _FLAKENV_TOUCH_CHK=()
-        ${lib.optionalString (prependPath != [ ]) ''
-          _flakenv_pin_priority() {
-            local -a _prio=(${lib.escapeShellArgs prependPath})
-            local p="''${PATH:+:$PATH:}" d="" prefix=""
-            for d in "''${_prio[@]}"; do
-              while [[ "$p" == *":$d:"* ]]; do p=''${p//":$d:"/:}; done
-              prefix+="''${prefix:+:}$d"
-            done
-            p=''${p#:}; p=''${p%:}
-            export PATH="$prefix''${p:+:$p}"
-          }
-        ''}
-        ${mkHookCore {
-          exportShell = "bash";
-          saveBranch = ''if [[ -v $k ]]; then _FLAKENV_UNDO+="export $k=''${!k@Q}; "; else _FLAKENV_UNDO+="unset $k; "; fi'';
-          defaultCheck = ''[[ -n "''${!1-}" ]]'';
-          pathPrepend = ''local IFS=:; export PATH="$*''${PATH:+:$PATH}"'';
-          fastGuard = ''(( _FLAKENV_HAS_STAT )) && [[ -r "$f" ]]'';
-          statLocals = "local -A st=()";
-          statCmd = "stat -A";
-          findTargetStmt = ''
-            local pwd_p="" d=""
-            pwd_p=$(pwd -P)
-            d="$pwd_p"
-            while [[ -n "$d" && "$d" != "''${HOME-}" && "$d" != / ]]; do
-              if [[ -f "$d/flake.nix" && -f "$d/flake.lock" ]] || [[ -f "$d/.envrc" ]]; then target="$d"; break; fi
-              d=''${d%/*}
-            done
-            [[ -z "$target" ]] || { rel=''${pwd_p#"$target"}; rel=''${rel#/}; }
-          '';
-        }}
-        cd() { builtin cd "$@" || return; _FLAKENV_DENIED_DIR=""; _flakenv_sync || :; }
-        pushd() { builtin pushd "$@" || return; _FLAKENV_DENIED_DIR=""; _flakenv_sync || :; }
-        popd() { builtin popd "$@" || return; _FLAKENV_DENIED_DIR=""; _flakenv_sync || :; }
+        ${hook}
+        _flakenv_bash_sync() {
+          _flakenv_sync "$@" || :
+          case ''${BASH_VERSION-} in
+            [5-9].* | [1-9][0-9]*.*)
+              :
+              ${config.local.agentEnv}
+              ;;
+          esac
+        }
+        cd() { builtin cd "$@" || return; _flakenv_bash_sync; }
+        pushd() { builtin pushd "$@" || return; _flakenv_bash_sync; }
+        popd() { builtin popd "$@" || return; _flakenv_bash_sync; }
         # shellcheck disable=SC1091
         if [[ -r ${lib.escapeShellArg sessionCache} ]]; then source ${lib.escapeShellArg sessionCache}; fi
-        _flakenv_sync || :
-        ${config.local.agentEnv}
+        if [[ -n ''${_FLAKENV_ACTIVE_DIR-} && ''${SESSION_ENV_STAMP-} != "''${_df_session_before-}" ]]; then
+          _flakenv_bash_sync --force
+        else
+          _flakenv_bash_sync
+        fi
       '';
 
       agentEnvScripts = pkgs.runCommandLocal "agent-env-profile-d" { } ''
@@ -288,7 +126,7 @@
         envs = {
           trustedPrefixes = lib.mkOption {
             type = lib.types.listOf lib.types.str;
-            default = [ "/" ];
+            default = trustedDirs;
           };
           cacheRetentionDays = lib.mkOption {
             type = lib.types.ints.positive;
@@ -325,10 +163,6 @@
               }) "cargo"
             } -Zgc clean gc --max-src-age="7 days"
           '';
-        };
-        flakenv-fast = {
-          tier = "fast";
-          prune.${fastRoot} = envs.cacheRetentionDays;
         };
         flakenv-layouts = {
           tier = "deep";
@@ -402,6 +236,7 @@
       config.home.sessionVariables = {
         BASH_ENV = agentEnvSh;
         FLAKENV_TRUSTED_PREFIXES = lib.concatStringsSep ":" envs.trustedPrefixes;
+        FLAKENV_PATH_PRIORITY = lib.concatStringsSep ":" prependPath;
       };
 
       # --- [ACTIVATION] -----------------------------------------------------------------
@@ -411,14 +246,12 @@
           codexSet = lib.concatStringsSep " | " (
             [
               "del(.shell_environment_policy.set.BASH_ENV)"
-              ".features.shell_snapshot = false"
             ]
             ++ map (d: ''.projects[${builtins.toJSON d}].trust_level = "trusted"'') trustedDirs
           );
           codexCheck = lib.concatStringsSep " and " (
             [
               "(.shell_environment_policy.set | has(\"BASH_ENV\") | not)"
-              "(.features.shell_snapshot == false)"
             ]
             ++ map (d: "(.projects[${builtins.toJSON d}].trust_level == \"trusted\")") trustedDirs
           );
@@ -465,11 +298,11 @@
 
       config.programs.zsh = {
         envExtra = lib.mkOrder zshOrder.env.direnv ''
-          source ${zshFast}/init.zsh
-          _flakenv_sync
+          source ${zshHook}/init.zsh
+          _flakenv_sync || :
         '';
         initContent = lib.mkOrder zshOrder.direnv ''
-          add-zsh-hook precmd _flakenv_sync
+          add-zsh-hook precmd _flakenv_chpwd
         '';
       };
     };

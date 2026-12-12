@@ -29,7 +29,6 @@ mkPackageOverride (pkgs.github-runner.override { inherit nodeRuntimes; }) (
         cp -r ${node} "$out/lib/externals/node24"
       '';
     passthru = {
-      ciWeight = 6;
       tripwire = {
         stillNeeded = pkgs.github-runner.version == "2.338.2";
         reason = "check github-runner node24 fix on version > 2.338.2";

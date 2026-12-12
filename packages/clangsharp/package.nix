@@ -80,7 +80,6 @@ mkDotnetModule {
   '';
   passthru = {
     inherit libClangSharp;
-    ciWeight = 8;
     nixUpdate = [ "--version-regex=^v(23\\.[0-9.]+)$" ];
   };
   meta = {

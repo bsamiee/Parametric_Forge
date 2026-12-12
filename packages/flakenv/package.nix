@@ -3,8 +3,9 @@
   bashInteractive,
   craneLib,
   direnv,
+  gitMinimal,
   lib,
-  makeBinaryWrapper,
+  nixVersions,
 }:
 let
 
@@ -48,16 +49,15 @@ craneLib.buildPackage (
   // {
     inherit cargoArtifacts;
     doCheck = false;
-    nativeBuildInputs = [ makeBinaryWrapper ];
-    postInstall = ''
-      wrapProgram "$out/bin/flakenv" \
-        --set FLAKENV_ANGRR_BIN ${lib.escapeShellArg (lib.getExe angrr)} \
-        --set FLAKENV_BASH_BIN ${lib.escapeShellArg (lib.getExe bashInteractive)} \
-        --set FLAKENV_DIRENV_BIN ${lib.escapeShellArg (lib.getExe direnv)}
-    '';
+    env = {
+      FLAKENV_ANGRR_BIN = lib.getExe angrr;
+      FLAKENV_BASH_BIN = lib.getExe bashInteractive;
+      FLAKENV_DIRENV_BIN = lib.getExe direnv;
+      FLAKENV_GIT_BIN = lib.getExe gitMinimal;
+      FLAKENV_NIX_BIN = lib.getExe nixVersions.latest;
+    };
     passthru = {
       inherit cargoArtifacts;
-      ciWeight = 6;
       tests = {
         clippy = craneLib.cargoClippy (
           commonArgs

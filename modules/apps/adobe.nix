@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  siteOptions,
   ...
 }:
 let
@@ -140,227 +139,51 @@ in
     # --- [DARWIN]
 
     darwin.base =
-      { config, lib, ... }:
+      { lib, pkgs, ... }:
       let
-        siteApps = config.local.site.applications;
-        aeDir = dirOf siteApps.afterEffects.path;
-        aiDir = dirOf siteApps.illustrator.path;
-
-        # --- [ENSURE_FILE]
-
-        ensureFile =
-          {
-            path,
-            content,
-            gate ? null,
-          }:
-          let
-            file = lib.escapeShellArg path;
-            text = lib.escapeShellArg content;
-            guard = lib.optionalString (gate != null) "[[ ! -d ${lib.escapeShellArg gate} ]] || ";
-          in
-          ''
-            ${guard}{
-              _cur=""
-              [[ ! -f ${file} ]] || IFS= read -rd "" _cur <${file} || :
-              [[ -f ${file} && $_cur == ${text}$'\n' ]] || { [[ -d ${lib.escapeShellArg (dirOf path)} ]] || /bin/mkdir -p ${lib.escapeShellArg (dirOf path)}; printf '%s\n' ${text} >${file}; }
-            }
-          '';
+        developer = "/Library/Application Support/Adobe/UXP/Developer";
+        settings = lib.escapeShellArg "${developer}/settings.json";
+        defaults = (pkgs.formats.json { }).generate "uxp-developer-settings.json" { developer = true; };
       in
       {
-        imports = [ siteOptions ];
 
         # --- [DEVELOPER_MODE]
 
-        system.activationScripts.postActivation.text = lib.concatMapStrings ensureFile [
-          {
-            path = "/Library/Application Support/Adobe/UXP/Developer/settings.json";
-            content = builtins.toJSON { developer = true; };
-          }
-          {
-            path = "${aiDir}/AIFeatures.cfg";
-            content = lib.concatStringsSep "\n" [
-              ''<?xml version="1.0" encoding="utf-8"?>''
-              "<Features>"
-              ''<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>''
-              ''<Feature name="UXPPluginRuntimeGroupFor3P" enabled="1" configurableInRelease="1"/>''
-              "</Features>"
-            ];
-            gate = aiDir;
-          }
-          {
-            # Adobe names the support folder without the "Adobe " prefix its /Applications folder carries
-            path = "/Library/Application Support/Adobe/${lib.removePrefix "Adobe " (baseNameOf aeDir)}/developer-mode";
-            content = "";
-            gate = aeDir;
-          }
-        ];
+        # UXP Developer Tool documents this machine-level bootstrap file.
+        system.activationScripts.postActivation.text = ''
+          if [[ ! -e ${settings} && ! -L ${settings} ]]; then
+            /bin/mkdir -p ${lib.escapeShellArg developer}
+            ${lib.getExe' pkgs.coreutils "cp"} --update=none --no-preserve=mode -- ${defaults} ${settings}
+          fi
+        '';
       };
 
     # --- [HOME_MANAGER]
 
     homeManager.darwin =
-      {
-        config,
-        lib,
-        pkgs,
-        ...
-      }:
+      { config, lib, ... }:
       let
-        apps = config.local.applications;
-        preferences = "${config.home.homeDirectory}/Library/Preferences";
-        appLine = lib.removePrefix "Adobe After Effects " (baseNameOf (dirOf apps.afterEffects.path));
-
-        # --- [PATHS]
-
-        sd = lib.getExe pkgs.sd;
-        aePrefsGlob = ''${lib.escapeShellArg "${preferences}/Adobe"}/After\ Effects*/*/Adobe\ After\ Effects\ *\ Prefs.txt'';
-        pproPrefsGlob = "${lib.escapeShellArg "${config.home.homeDirectory}/Documents/Adobe/Premiere Pro ${appLine}"}/*/Profile-*/${lib.escapeShellArg "Adobe Premiere Pro ${appLine} Prefs"}";
-        aiPrefsGlob = ''${lib.escapeShellArg preferences}/Adobe\ Illustrator\ */*/Adobe\ Illustrator\ Prefs'';
-        acrobatPlist = "${preferences}/${apps.acrobat.id}.plist";
-
-        # --- [DVA_DEBUG_ROWS]
-
-        dvaFlag = "1\t";
-        dvaBool = "true\tfalse";
-        dvaDebugRows = {
-          "After Effects ${appLine}" = {
-            exe = "After Effects";
-            rows = {
-              "dvaappsupport.feature.AE.MCPServer" = dvaFlag;
-              "dvaappsupport.feature.AE.UXPPlugins" = dvaFlag;
-              "FE.TestBetaMenu" = dvaBool;
-            };
-          };
-          "Premiere Pro ${appLine}" = {
-            exe = "Adobe Premiere Pro";
-            rows = {
-              "dvaappsupport.feature.PPro.MCP.EnableMCPServer" = dvaFlag;
-              "FE.TestBetaMenu" = dvaBool;
-              "ThirdPartyUseStage" = dvaBool;
-              "UIF.ForceEnableDebugMenu" = dvaBool;
-            };
-          };
-          "Adobe Media Encoder ${appLine}" = {
-            exe = "Adobe Media Encoder";
-            rows = {
-              "dvaappsupport.feature.AME.MCP.EnableMCPServer" = dvaFlag;
-              "FE.TestBetaMenu" = dvaBool;
-              "UIF.ForceEnableDebugMenu" = dvaBool;
-            };
-          };
-        };
-        dvaDebugGlob = app: ''${lib.escapeShellArg "${preferences}/Adobe/${app}"}/*/Debug\ Database.txt'';
-
-        # --- [PREFERENCE_REWRITES]
-
-        unlessRunning = pattern: body: ''
-          if /usr/bin/pgrep -qf ${lib.escapeShellArg pattern}; then
-            _stamp_write=0
-          else
-            ${body}
-          fi
-        '';
-        replaceInFiles = glob: pairs: ''
-          for f in ${glob}; do
-            _content=""
-            IFS= read -rd "" _content <"$f" || :
-            ${lib.concatMapAttrsStringSep "\n" (
-              from: to:
-              "[[ $_content != *${lib.escapeShellArg from}* ]] || run ${sd} -F ${lib.escapeShellArg from} ${lib.escapeShellArg to} \"$f\""
-            ) pairs}
-          done
-        '';
-        illustratorBundle = baseNameOf apps.illustrator.path;
+        inherit (config.local.applications.acrobat) id;
+        plist = lib.escapeShellArg "${config.home.homeDirectory}/Library/Preferences/${id}.plist";
       in
       {
 
-        # --- [CONFIG_FILES]
-
-        home.file."${preferences}/Adobe Photoshop ${appLine} Settings/PSUserConfig.txt" = {
-          text = "WarnRunningScripts 0\nWarnDeepLinkPluginContact 0\n";
-          force = true;
-        };
-
         # --- [ACTIVATION]
 
-        local.activationStamps = {
-          setAdobeDeveloperPrefs.paths = [
-            aePrefsGlob
-            pproPrefsGlob
-            aiPrefsGlob
-          ]
-          ++ map dvaDebugGlob (lib.attrNames dvaDebugRows);
-          setAcrobatJsPrefs.paths = [ (lib.escapeShellArg acrobatPlist) ];
-        };
-        home.activation = {
-          setAdobeDeveloperPrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            ${unlessRunning "\\.app/Contents/MacOS/After Effects" ''
-              for f in ${aePrefsGlob}; do
-                _content=""
-                IFS= read -rd "" _content <"$f" || :
-                [[ $_content != *'"Pref_SCRIPTING_FILE_NETWORK_SECURITY" = "0"'* ]] \
-                  || run ${sd} -F '"Pref_SCRIPTING_FILE_NETWORK_SECURITY" = "0"' '"Pref_SCRIPTING_FILE_NETWORK_SECURITY" = "1"' "$f"
-                if [[ $_content == *'"Pref_WARN_WHEN_RUNNING_SCRIPTS" = 01'* ]]; then
-                  run ${sd} -F '"Pref_WARN_WHEN_RUNNING_SCRIPTS" = 01' '"Pref_WARN_WHEN_RUNNING_SCRIPTS" = 00' "$f"
-                elif [[ $_content != *'"Pref_WARN_WHEN_RUNNING_SCRIPTS"'* ]]; then
-                  run ${sd} -F "[\"Main Pref Section v2\"]"$'\r' "[\"Main Pref Section v2\"]"$'\r\t"Pref_WARN_WHEN_RUNNING_SCRIPTS" = 00\r' "$f"
-                fi
-              done
-            ''}
-            ${unlessRunning "\\.app/Contents/MacOS/(${lib.concatMapStringsSep "|" (app: lib.escapeRegex app.exe) (lib.attrValues dvaDebugRows)}) ${lib.escapeRegex appLine}" ''
-              ${lib.concatMapAttrsStringSep "\n" (app: dva: ''
-                for f in ${dvaDebugGlob app}; do
-                  _content=""
-                  IFS= read -rd "" _content <"$f" || :
-                  _content=$'\n'$_content$'\n'
-                  ${lib.concatMapAttrsStringSep "\n" (key: value: ''
-                    if [[ $_content != *$'\n'${lib.escapeShellArg "${key}\t${value}"}$'\n'* ]]; then
-                      run ${sd} -A ${lib.escapeShellArg "(?m)^${lib.escapeRegex key}\\t[^\\n]*\\n?"} "" "$f"
-                      [[ -v DRY_RUN ]] || printf '%s\n' ${lib.escapeShellArg "${key}\t${value}"} >>"$f"
-                    fi
-                  '') dva.rows}
-                done
-              '') dvaDebugRows}
-              ${replaceInFiles pproPrefsGlob {
-                "<HSL.Prefs.McpEnabled>false<" = "<HSL.Prefs.McpEnabled>true<";
-                "<HSL.Prefs.McpAuthenticationEnabled>1<" = "<HSL.Prefs.McpAuthenticationEnabled>0<";
-              }}
-            ''}
-            ${unlessRunning
-              (lib.escapeRegex "${illustratorBundle}/Contents/MacOS/${lib.removeSuffix ".app" illustratorBundle}")
-              (
-                replaceInFiles aiPrefsGlob {
-                  "/AllowVSCodeDebuggerConnections 0" = "/AllowVSCodeDebuggerConnections 1";
-                }
-              )
-            }
-          '';
-          setAcrobatJsPrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            enable -f mktemp mktemp 2>/dev/null || :
-            enable -f rm rm 2>/dev/null || :
-            acrobat_plist=${lib.escapeShellArg acrobatPlist}
-            if [[ ! -f $acrobat_plist ]] || /usr/bin/pgrep -qx AdobeAcrobat; then
-              _stamp_write=0
-            else
-              (
-                acrobat=''${ mktemp; }
-                trap 'rm -f -- "$acrobat"' EXIT
-                /usr/bin/defaults export ${lib.escapeShellArg apps.acrobat.id} "$acrobat"
-                changed=0
-                if /usr/bin/plutil -type DC "$acrobat" &>/dev/null; then
-                  for key in EnableDebugger ConsoleInput EnableMenuItems; do
-                    [[ ''${ /usr/bin/plutil -extract "DC.JSPrefs.$key" json -o - "$acrobat" 2>/dev/null; } != '[0,true]' ]] || continue
-                    /usr/bin/plutil -type DC.JSPrefs "$acrobat" &>/dev/null || /usr/bin/plutil -insert DC.JSPrefs -dictionary "$acrobat"
-                    /usr/bin/plutil -replace "DC.JSPrefs.$key" -json '[0,true]' "$acrobat"
-                    changed=1
-                  done
-                fi
-                (( ! changed )) || run /usr/bin/defaults import ${lib.escapeShellArg apps.acrobat.id} "$acrobat"
-              )
-            fi
-          '';
-        };
+        local.activationStamps.seedAcrobatJsPrefs.key = id;
+        home.activation.seedAcrobatJsPrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          if [[ -f ${plist} ]] && ! /usr/bin/pgrep -qx AdobeAcrobat; then
+            acrobat_status=0
+            run /usr/bin/osascript -l JavaScript ${./adobe-acrobat.js} ${lib.escapeShellArg id} || acrobat_status=$?
+            case $acrobat_status in
+              0) ;;
+              75) _stamp_write=0 ;;
+              *) exit "$acrobat_status" ;;
+            esac
+          else
+            _stamp_write=0
+          fi
+        '';
       };
   };
 }

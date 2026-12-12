@@ -22,7 +22,7 @@ mkPackageOverride
     withOpengl = false;
   })
   (
-    _: old: {
+    finalAttrs: old: {
       patches = lib.filter (patch: (patch.name or "") != "openapv-1.1-compat.patch") old.patches;
       configureFlags = lib.remove "--disable-opengl" old.configureFlags;
       passthru = {
@@ -30,10 +30,9 @@ mkPackageOverride
           "--override-filename=packages/ffmpeg-full.nix"
           "--version-regex=^n([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$"
         ];
-        ciWeight = 17;
         tripwire = {
-          stillNeeded = lib.versionOlder pkgs.ffmpeg-full.version "9.1";
-          reason = "nixpkgs ffmpeg-full reached ${pkgs.ffmpeg-full.version} (CVE-2026-125202 fixed in 9.1)";
+          stillNeeded = lib.versionOlder pkgs.ffmpeg-full.version finalAttrs.version;
+          reason = "retire the local source after nixpkgs ffmpeg-full reached ${pkgs.ffmpeg-full.version}";
         };
       };
     }

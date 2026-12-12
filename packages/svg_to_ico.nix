@@ -15,10 +15,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   };
   cargoHash = "sha256-zNHpEyISPn3SGBK0LFmkfYgnzziiXG5D+gKRHHdKwCI=";
   doCheck = false;
-  passthru = {
-    ciWeight = 4;
-    nixUpdate = [ ];
-  };
+  passthru.nixUpdate = [ ];
   meta = {
     description = "Convert SVG images into multi-resolution ICO icons";
     homepage = "https://github.com/Ortham/svg_to_ico";

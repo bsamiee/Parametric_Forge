@@ -124,7 +124,7 @@ impl Line {
             let slack = free.checked_sub(center_width.checked_add(2)?)?;
             anchor
                 .checked_sub(left_width)
-                .filter(|lead| *lead >= 1 && lead + center_width < free)
+                .filter(|lead| (1..=slack + 1).contains(lead))
                 .unwrap_or(slack / 2 + 1)
         };
         let mut line = left.clone();

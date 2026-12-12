@@ -1,5 +1,6 @@
 {
   config,
+  deployHealthOf,
   lib,
   localPackageNames,
   mkDeployNode,
@@ -51,10 +52,7 @@ let
         ]
       )
     // {
-      docker = isEnabled [
-        "virtualisation"
-        "docker"
-      ];
+      docker = cfg: cfg.virtualisation.docker.enable || cfg.virtualisation.docker.rootless.enable;
       github-runner = hasEnabledAttrs [
         "services"
         "github-runners"
@@ -65,21 +63,23 @@ let
   # --- [INVENTORY] ----------------------------------------------------------------------
 
   projectRoute =
-    name: r:
+    siteNetwork: name: r:
     let
-      allowlist = r.allowlist or [ ];
-      paths = r.paths or [ ];
+      inherit (r) allowlist paths;
+      tailnetCidrs = siteNetwork.tailnet.cidrs;
     in
     {
-      host = (network.services.${name} or { }).host or null;
+      inherit (siteNetwork.services.${name}) host;
       inherit (r) port;
       inherit paths allowlist;
-      tailnetOnly = paths == [ ] && allowlist != [ ];
-      subroutes = lib.mapAttrs (_: sr: {
-        inherit (sr) port;
-        paths = sr.paths or [ ];
-        allowlist = sr.allowlist or [ ];
-      }) (r.subroutes or { });
+      # With no path split, every subrouter inherits the base allowlist.
+      tailnetOnly =
+        paths == [ ]
+        && tailnetCidrs != [ ]
+        &&
+          lib.sort builtins.lessThan (lib.unique allowlist)
+          == lib.sort builtins.lessThan (lib.unique tailnetCidrs);
+      subroutes = lib.mapAttrs (_: sr: { inherit (sr) port paths allowlist; }) r.subroutes;
     };
 
   nixosHostInventory =
@@ -90,7 +90,9 @@ let
       runners = localCfg.runners or { };
     in
     {
-      routes = lib.mapAttrs projectRoute (localCfg.routes or { });
+      routes = lib.optionalAttrs nixosCfg.services.traefik.enable (
+        lib.mapAttrs (projectRoute localCfg.site.network) localCfg.routes
+      );
       storage = lib.mapNullable (s: {
         buckets = lib.mapAttrs (_: b: {
           expireDays = b.expireDays or null;
@@ -102,10 +104,8 @@ let
         inherit (r) repository;
         labels = r.labels or [ ];
         docker = r.docker or true;
-        prePullImages = if (r.prePull or null) != null then r.prePull.images or [ ] else [ ];
       }) runners;
       services = lib.attrNames (lib.filterAttrs (_: pred: pred nixosCfg) serviceDetectors);
-      backups = lib.attrNames (nixosCfg.services.restic.backups or { });
       oidcPinRepos =
         (nixosCfg.services.niks3.oidc.providers.github.rules or [ ])
         |> lib.filter (r: (r.pins or [ ]) != [ ])
@@ -122,13 +122,12 @@ let
       ports = localCfg.ports or { };
       niks3Priority =
         if nixosCfg.services.niks3.enable or false then nixosCfg.services.niks3.priority or null else null;
-    };
+    }
+    // lib.optionalAttrs localCfg.host.deploy { deploymentHealth = deployHealthOf nixosCfg; };
 
   managedHosts = lib.filterAttrs (_: h: h.class == "darwin" || h.class == "nixos") hosts;
 in
 {
-  # options.flake.lib is declared solely in modules/repo/exports.nix
-
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config.flake.lib = {
@@ -161,13 +160,21 @@ in
           addresses
           stateVersion
           builder
+          launchHost
+          sshPort
           ;
       }) hosts;
       network = {
         inherit (network) domain github tailnet;
-        backup = network.backup or null;
         services = lib.mapAttrs (_: s: {
-          inherit (s) host url health;
+          inherit (s)
+            host
+            url
+            health
+            owner
+            tailnetPort
+            tailnetAuthority
+            ;
         }) network.services;
         caches = lib.mapAttrs (_: c: {
           inherit (c)

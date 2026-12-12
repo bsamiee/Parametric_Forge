@@ -1,8 +1,8 @@
 # --- [CASK] -----------------------------------------------------------------------------
 
 cask "vmrv2" do
-  version "1.8.6"
-  sha256 "5d1f15dacc54a9b7a570ad31866e2c7f0513eb96fb1051affdb24f47505cc629"
+  version "1.8.8"
+  sha256 "0670949e914d411bcdc2964fb02103b674b5082424cdffb1e36d65209ee56d47"
 
   url "https://github.com/ggarra13/mrv2/releases/download/v#{version}/vmrv2-v#{version}-Darwin-arm64.dmg"
   name "vmrv2"

@@ -3,6 +3,7 @@
   config,
   inputs,
   lib,
+  networkDefaults,
   pythonFor,
   self,
   siteOptions,
@@ -25,7 +26,7 @@ in
 
       mockOp = pkgs.writeScriptBin "op" ''
         #!${python}
-        import itertools
+        import argparse
         import os
         from pathlib import Path
         import sys
@@ -33,21 +34,20 @@ in
         if not os.environ.get("OP_SERVICE_ACCOUNT_TOKEN"):
             sys.exit("401 unauthorized: missing OP_SERVICE_ACCOUNT_TOKEN")
 
-        args = sys.argv[1:]
-        if not args or args[0] != "run" or "--" not in args:
-            sys.stderr.write(f"mock-op: unsupported command: {args}\n")
-            sys.exit(2)
-
-        sep = args.index("--")
-        flags, cmd = args[1:sep], args[sep + 1 :]
-        env_file = next((val for flag, val in itertools.pairwise(flags) if flag == "--env-file"), None)
-        if not env_file or not cmd:
-            sys.stderr.write("mock-op: missing --env-file or command\n")
-            sys.exit(2)
+        parser = argparse.ArgumentParser(prog="op", allow_abbrev=False)
+        parser.add_argument("operation", choices=("run",))
+        parser.add_argument("--env-file", required=True, type=Path)
+        parser.add_argument("--no-masking", action="store_true")
+        argv = sys.argv[1:]
+        sep = argv.index("--") if "--" in argv else len(argv)
+        args = parser.parse_args(argv[:sep])
+        cmd = argv[sep + 1 :]
+        if not cmd:
+            parser.error("missing command after --")
 
         env = os.environ | {
             key: f"mock_{key.lower()}_value"
-            for raw in Path(env_file).read_text(encoding="utf-8").splitlines()
+            for raw in args.env_file.read_text(encoding="utf-8").splitlines()
             if (line := raw.strip()) and not line.startswith("#") and (parts := line.partition("="))[1] and (key := parts[0])
         }
         os.execvpe(cmd[0], cmd, env)
@@ -63,7 +63,8 @@ in
         options.local.user = lib.mkOption { type = lib.types.raw; };
         config = {
           local.site = {
-            inherit (flakeConfig.local) network users hosts;
+            network = networkDefaults;
+            inherit (flakeConfig.local) users hosts;
             applications = flakeConfig.local.applications or { };
           };
           local.user = lib.head (lib.attrValues flakeConfig.local.users);
@@ -114,34 +115,37 @@ in
 
       test-traefik-allowlist =
         let
-          host = flakeConfig.local.network.services.atuin.host;
+          host = "demo.example.test";
+          allowedClient = "100.64.0.10";
+          backend = pkgs.writeTextDir "index.html" "application backend";
+          metrics = pkgs.writeTextDir "metrics" "metrics backend";
         in
         mkTest {
           name = "test-traefik-allowlist";
           containers.server = {
             imports = [
-              self.nixosModules.systemd-hardening
               self.nixosModules.traefik
               traefikTestOverrides
             ];
-            local.routes.atuin = {
-              port = 8080;
-              subroutes.metrics = {
-                port = 8081;
-                paths = [ "/metrics" ];
-                allowlist = flakeConfig.local.network.tailnet.cidrs;
-              };
+            local.site.network.services.demo.host = host;
+            local.routes.demo.subroutes.metrics = {
+              paths = [ "/metrics" ];
+              allowlist = [ "${allowedClient}/32" ];
+            };
+            local.ports = {
+              "8080" = "demo";
+              "8081" = "demo.metrics";
             };
             systemd.services = {
               mock-backend = {
                 description = "Minimal HTTP backend for Traefik allowlist test";
                 wantedBy = [ "multi-user.target" ];
-                serviceConfig.ExecStart = "${python} -m http.server 8080 --bind 127.0.0.1";
+                serviceConfig.ExecStart = "${python} -m http.server 8080 --bind 127.0.0.1 --directory ${backend}";
               };
               mock-metrics = {
                 description = "Minimal HTTP metrics backend for Traefik subroute allowlist test";
                 wantedBy = [ "multi-user.target" ];
-                serviceConfig.ExecStart = "${python} -m http.server 8081 --bind 127.0.0.1";
+                serviceConfig.ExecStart = "${python} -m http.server 8081 --bind 127.0.0.1 --directory ${metrics}";
               };
             };
           };
@@ -155,21 +159,21 @@ in
             server.wait_for_open_port(8081)
 
             server.wait_until_succeeds(
-                "code=$(curl -s -o /dev/null -w '%{http_code}' --resolve '${host}:80:127.0.0.1' 'http://${host}/') && [ \"$code\" = 301 -o \"$code\" = 308 ]",
+                "curl -sS -o /dev/null -w '%{http_code}' --resolve '${host}:80:127.0.0.1' 'http://${host}/' | grep -Ex '30[18]'",
                 timeout=30,
             )
 
             server.wait_until_succeeds(
-                "test \"$(curl -sk -o /dev/null -w '%{http_code}' --resolve '${host}:443:127.0.0.1' 'https://${host}/')\" = 200",
+                "test \"$(curl -fsk --resolve '${host}:443:127.0.0.1' 'https://${host}/')\" = 'application backend'",
                 timeout=30,
             )
 
             denied_code = server.succeed("curl -sk -o /dev/null -w '%{http_code}' --resolve '${host}:443:127.0.0.1' 'https://${host}/metrics'").strip()
             assert denied_code == "403", f"expected 403 on /metrics from loopback, got {denied_code}"
 
-            server.succeed("ip addr add 100.64.0.10/32 dev lo")
-            allowed_code = server.succeed("curl -sk -o /dev/null -w '%{http_code}' --resolve '${host}:443:127.0.0.1' --interface 100.64.0.10 'https://${host}/metrics'").strip()
-            assert allowed_code in ("200", "404"), f"expected 200/404 on /metrics from tailnet IP, got {allowed_code}"
+            server.succeed("ip addr add ${allowedClient}/32 dev lo")
+            body = server.succeed("curl -fsk --resolve '${host}:443:127.0.0.1' --interface ${allowedClient} 'https://${host}/metrics'").strip()
+            assert body == "metrics backend", body
           '';
         };
 
@@ -178,10 +182,7 @@ in
         containers.machine =
           { config, ... }:
           {
-            imports = [
-              self.nixosModules.systemd-hardening
-              self.nixosModules.secrets
-            ];
+            imports = [ self.nixosModules.secrets ];
             local.machineSecrets = {
               secrets.api-token = {
                 ref = "op://Test/API/token";
@@ -234,28 +235,45 @@ in
         name = "vm-test-service-stack";
         nodes.server = {
           imports = [
-            self.nixosModules.systemd-hardening
             self.nixosModules.secrets
             self.nixosModules.traefik
             traefikTestOverrides
+            self.nixosModules.docker
             self.nixosModules.postgresql
             self.nixosModules.atuin
-            self.nixosModules.rustfs
             self.nixosModules.nx-cache
           ];
           networking.nftables.enable = true;
+          virtualisation.docker = {
+            enable = true;
+            rootless.enable = true;
+          };
           local.postgresql = {
-            profile = "minimal";
-            backup.enable = false;
+            tunedForRamMB = 1024;
+            peerIsolation = true;
           };
           users = {
-            users.otherdb = {
-              isSystemUser = true;
-              group = "otherdb";
+            users = {
+              docker-test = {
+                isNormalUser = true;
+                uid = 1200;
+              };
+              otherdb = {
+                isSystemUser = true;
+                group = "otherdb";
+              };
             };
             groups.otherdb = { };
           };
           services.postgresql = {
+            dataDir = "/var/lib/pg-test";
+            settings = {
+              listen_addresses = lib.mkForce "";
+              max_connections = "16";
+              port = 55432;
+              unix_socket_directories = ''"/run/pg test,extra", /run/pg-test'';
+              io_method = "io_uring";
+            };
             ensureDatabases = [ "otherdb" ];
             ensureUsers = [
               {
@@ -266,15 +284,46 @@ in
           };
           systemd.tmpfiles.rules = [
             "f /var/lib/secrets/op-service-account 0400 root root - ops_test_token"
+            ''d "/run/pg test,extra" 0755 postgres postgres - -''
+            "d /run/pg-test 0755 postgres postgres - -"
+            "d /var/lib/pg-test 0700 postgres postgres - -"
           ];
         };
         testScript =
           { nodes, ... }:
           let
             ports = nodes.server.local.servicePorts;
-            pgPort = toString (nodes.server.services.postgresql.settings.port or 5432);
+            pgPort = toString nodes.server.services.postgresql.settings.port;
+            pgSocket = nodes.server.local.postgresql.socketDirectory;
+            dockerUser = "docker-test";
+            dockerRuntime = "/run/user/${toString nodes.server.users.users.${dockerUser}.uid}";
+            dockerImage = pkgs.dockerTools.buildLayeredImage {
+              name = "http-fixture";
+              tag = "test";
+              contents = [ pkgs.busybox ];
+              extraCommands = ''
+                mkdir www
+                printf '%s\n' 'Docker bridge' >www/index.html
+              '';
+              config.Cmd = [
+                "/bin/busybox"
+                "httpd"
+                "-f"
+                "-p"
+                "8080"
+                "-h"
+                "/www"
+              ];
+            };
           in
           ''
+            import json
+            import shlex
+
+            def sql(user, database, statement):
+                return shlex.join(["runuser", "-u", user, "--", "psql", "-h", ${builtins.toJSON pgSocket},
+                                   "-p", "${pgPort}", "-d", database, "-XAtwc", statement])
+
             server.wait_for_unit("multi-user.target")
             server.wait_for_unit("machine-secrets.service")
             server.wait_for_unit("postgresql.target")
@@ -285,20 +334,61 @@ in
             server.wait_for_unit("traefik.service")
 
             server.succeed("findmnt -no FSTYPE,OPTIONS /run/secrets | grep -qE '^tmpfs .*noswap'")
-            pg_ver = int(server.succeed("su -s /bin/sh postgres -c 'psql -Atc \"SHOW server_version_num\"'").strip())
-            assert pg_ver >= 190000, f"expected PG 19+, got {pg_ver}"
-            server.succeed("su -s /bin/sh postgres -c 'psql -Atc \"SHOW io_method\"' | grep -qx io_uring")
-            server.succeed("su -s /bin/sh postgres -c 'psql -Atc \"SHOW data_checksums\"' | grep -qx on")
-            server.fail("su -s /bin/sh otherdb -c 'psql -d atuin -Atc \"SELECT 1\"'")
+            server.succeed("test -S '/run/pg test,extra/.s.PGSQL.${pgPort}'")
+            pg_ver = int(server.succeed(sql("postgres", "postgres", "SHOW server_version_num")).strip())
+            assert pg_ver // 10000 == 19, f"expected PG 19, got {pg_ver}"
+            assert server.succeed(sql("postgres", "postgres", "SHOW io_method")).strip() == "io_uring"
+            assert server.succeed(sql("postgres", "postgres", "SHOW data_checksums")).strip() == "on"
+            assert server.succeed(sql("postgres", "postgres", "SHOW work_mem")).strip() == "8MB"
+            assert server.succeed(sql("atuin", "atuin", "SELECT current_user")).strip() == "atuin"
+            assert server.succeed(sql("otherdb", "otherdb", "SELECT current_user")).strip() == "otherdb"
+            server.fail(sql("atuin", "otherdb", "SELECT 1"), sql("otherdb", "atuin", "SELECT 1"))
 
             assert server.succeed("curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${toString ports.atuin}/healthz").strip() == "200"
             assert server.succeed("curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${toString ports.storage}/health/ready").strip() == "200"
             assert server.succeed("curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${toString ports.nx-cache}/health").strip() == "200"
+            cache = "http://127.0.0.1:${toString ports.nx-cache}/v1/cache/318788506985000932"
+            writer = "Authorization: Bearer mock_secret_nx_cache_service_token_value"
+            reader = "Authorization: Bearer mock_secret_nx_cache_read_token_value"
+            server.succeed(f"curl -fsS -H '{writer}' -X PUT --data-binary 'cached artifact' '{cache}'")
+            server.succeed("systemctl restart rustfs.service")
+            server.wait_for_unit("rustfs-provision.service")
+            server.wait_for_unit("nx-cache.service")
+            assert server.succeed(f"curl -fsS -H '{reader}' '{cache}'").strip() == "cached artifact"
+            denied = server.succeed(f"curl -sS -o /dev/null -w '%{{http_code}}' -H '{reader}' -X PUT --data-binary 'read only' '{cache}1'")
+            assert denied == "403", denied
+
+            server.succeed("docker load --input ${dockerImage}")
+            server.succeed("docker run --detach --publish 127.0.0.1:8082:8080 ${dockerImage.imageName}:${dockerImage.imageTag}")
+            server.wait_until_succeeds("curl -fsS http://127.0.0.1:8082/ | grep -qx 'Docker bridge'")
+            server.succeed("systemctl reload nftables.service")
+            server.succeed("curl -fsS http://127.0.0.1:8082/ | grep -qx 'Docker bridge'")
+            server.succeed("loginctl enable-linger ${dockerUser}")
+            user = "sudo -u ${dockerUser} env XDG_RUNTIME_DIR=${dockerRuntime}"
+            rootless = f"{user} DOCKER_HOST=unix://${dockerRuntime}/docker.sock docker"
+            server.wait_until_succeeds(f"{user} systemctl --user is-active docker.service")
+            security = json.loads(server.succeed(rootless + " info --format '{{json .SecurityOptions}}'"))
+            assert "name=rootless" in security, security
+            server.succeed(f"{rootless} load --input ${dockerImage}")
+            output = server.succeed(
+                f"{rootless} run --rm --memory 128m --pids-limit 32 --entrypoint /bin/busybox "
+                "${dockerImage.imageName}:${dockerImage.imageTag} cat /www/index.html "
+                "/sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max"
+            ).splitlines()
+            assert output == ["Docker bridge", "134217728", "32"], output
             server.wait_for_open_port(443)
 
-            ruleset = server.succeed("nft list ruleset")
-            assert "443" in ruleset, f"expected port 443 in nft ruleset: {ruleset}"
-            assert "${pgPort}" not in ruleset, f"unexpected port ${pgPort} in nft ruleset: {ruleset}"
+            ruleset = json.loads(server.succeed("nft -jn list chain inet nixos-fw input-allow"))
+            tcp_ports = [
+                port
+                for entry in ruleset["nftables"]
+                for expr in entry.get("rule", {}).get("expr", ())
+                if (match := expr.get("match")) and match["left"] == {"payload": {"protocol": "tcp", "field": "dport"}}
+                for right in (match["right"],)
+                for port in (right.get("set", ()) if isinstance(right, dict) else (right,))
+            ]
+            assert 443 in tcp_ports and ${pgPort} not in tcp_ports, tcp_ports
+            assert not server.succeed("ss -H -ltn 'sport = :${pgPort}'").strip()
 
             server.succeed("${lib.getExe nodes.server.local.systemd.securityAudit}")
           '';

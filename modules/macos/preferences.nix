@@ -1,28 +1,22 @@
-{ pythonFor, ... }:
 {
   flake.modules.homeManager.darwin =
     {
       config,
       lib,
-      osConfig,
       pkgs,
       ...
     }:
     let
       apps = config.local.applications;
-      home = config.home.homeDirectory;
-      devCache = osConfig.local.darwin.devCacheDir or null;
 
       # --- [DEFAULTS_MANIFEST] ----------------------------------------------------------
 
       cleanDefaults =
         attrs: lib.filterAttrs (_: v: v != { }) (lib.mapAttrs (_: lib.filterAttrs (_: v: v != null)) attrs);
-      toPlistMap = lib.mapAttrs (
-        domain: attrs: pkgs.writeText "${domain}.plist" (lib.generators.toPlist { escape = true; } attrs)
-      );
-      defaultsManifest = (pkgs.formats.json { }).generate "darwin-defaults-manifest.json" {
-        allHosts = toPlistMap (cleanDefaults config.targets.darwin.defaults);
-        currentHost = toPlistMap (cleanDefaults config.targets.darwin.currentHostDefaults);
+      defaultsManifest = (pkgs.formats.plist { }).generate "darwin-defaults.plist" {
+        allHosts = cleanDefaults config.targets.darwin.defaults;
+        currentHost = cleanDefaults config.targets.darwin.currentHostDefaults;
+        initialApps = cleanDefaults config.local.applicationDefaults;
         readers = {
           Dock = [
             "com.apple.dock"
@@ -77,7 +71,6 @@
         NSUseAnimatedFocusRing = false;
         "com.apple.springing.delay" = 0.25;
         "com.apple.sound.beep.sound" = "/System/Library/Sounds/Tink.aiff";
-        WebKitDeveloperExtras = true;
       };
 
       # --- [DEFAULTS] -------------------------------------------------------------------
@@ -88,7 +81,6 @@
 
         "com.apple.Spotlight".EnabledPreferenceRules = [ "Custom.relatedContents" ];
         "com.apple.CloudSubscriptionFeatures.optIn"."auto_opt_in" = false;
-        "com.apple.assistant.backedup"."Enable Offline Mode For Apple Intelligence" = true;
         "com.apple.assistant.support" = {
           "Assistant Enabled" = false;
           "Search Queries Data Sharing Status" = 2;
@@ -112,29 +104,6 @@
           ];
         };
         "com.apple.SocialLayer".SharedWithYouEnabled = false;
-        "com.apple.Safari" = {
-          SuppressSearchSuggestions = true;
-          UniversalSearchEnabled = false;
-          AllowRemoteAutomation = true;
-          IncludeDevelopMenu = true;
-        };
-
-        # --- [DEVELOPER_TOOLS]
-
-        "com.apple.dt.Xcode" = {
-          DVTTextEditorTrimTrailingWhitespace = true;
-          ShowBuildOperationDuration = true;
-          IDEBuildingContinueBuildingAfterErrors = true;
-          IDEBuildOperationMaxNumberOfConcurrentCompileTasks = 12;
-          IDEPackageOnlyUseVersionsFromResolvedFile = true;
-          IDESkipMacroFingerprintValidation = true;
-          IDESkipPackagePluginFingerprintValidatation = true;
-        }
-        // lib.optionalAttrs (devCache != null) {
-          IDECustomDerivedDataLocation = "${devCache}/xcode/DerivedData";
-          IDECustomCompilationCacheLocation = "${devCache}/xcode/CompilationCache";
-        };
-        "org.swift.swift-build".CompilationCachingDiskSizeLimit = "4G";
         "com.apple.CrashReporter" = {
           DialogType = "none";
           UseUNC = true;
@@ -144,7 +113,6 @@
 
         "com.apple.LaunchServices".LSQuarantine = false;
         "com.apple.sharingd".DiscoverableMode = "Contacts Only";
-        "com.apple.bird"."optimize-storage" = true;
         "com.apple.desktopservices" = {
           DSDontWriteNetworkStores = true;
           DSDontWriteUSBStores = true;
@@ -159,29 +127,19 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      local.activationStamps.screenCaptureApprovals.paths = [
-        (lib.escapeShellArg "${home}/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist")
-      ];
-      home.activation = {
-        setDarwinDefaults = lib.mkForce (
-          lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            actions=''${ /usr/bin/osascript -l JavaScript ${./defaults.js} ${defaultsManifest} "''${DRY_RUN+1}"; }
-            [[ -z $actions ]] || while IFS=$'\t' read -r kind arg1 arg2 arg3 arg4; do
-              case $kind in
-                write)
-                  plist=''${ /usr/bin/base64 -d <<<"$arg4"; }
-                  scope=()
-                  [[ $arg1 != -currentHost ]] || scope=(-currentHost)
-                  run /usr/bin/defaults "''${scope[@]}" write "$arg2" "$arg3" "$plist"
-                  ;;
-                restart) run /usr/bin/killall -q "$arg1" || : ;;
-              esac
-            done <<<"$actions"
-          ''
-        );
-        screenCaptureApprovals = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          run ${lib.getExe (pythonFor pkgs)} -I ${./screen-capture-approvals.py}
-        '';
-      };
+      home.activation.setDarwinDefaults = lib.mkForce (
+        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          (
+            initial=0 status=0
+            [[ -v oldGenPath ]] || initial=1
+            readers=''${ /usr/bin/osascript -l JavaScript ${./defaults.js} ${defaultsManifest} "''${DRY_RUN+1}" "$initial"; } || status=$?
+            if [[ -n $readers ]]; then
+              mapfile -t readers_to_restart <<<"$readers"
+              run /usr/bin/killall -q "''${readers_to_restart[@]}" || :
+            fi
+            exit "$status"
+          )
+        ''
+      );
     };
 }

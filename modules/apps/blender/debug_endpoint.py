@@ -9,11 +9,6 @@ import sys
 import tempfile
 import threading
 
-if (modules := str(Path(__file__).parents[1] / "modules")) not in sys.path:
-    sys.path.insert(0, modules)
-
-import debugpy
-
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 RECORD = Path(tempfile.gettempdir(), "blender-debug", str(os.getpid()))
@@ -23,16 +18,21 @@ ARMED = previous if isinstance(previous := globals().get("ARMED"), threading.Eve
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def listen(port: int, /) -> None:
+def listen(port: int | None, /) -> None:
     """Opens the endpoint on a loopback port and records the bound port."""
+    # Delay debugger import until a client requests it. Blender still embeds Python 3.13.
+    import debugpy  # ruff: ignore[import-outside-top-level]
+
     debugpy.configure(subProcess=False)
-    RECORD.with_suffix(".port").write_text(str(debugpy.listen(port)[1]), encoding="utf-8")
+    RECORD.with_suffix(".port").write_text(str(debugpy.listen(("127.0.0.1", port or 0))[1]), encoding="utf-8")
+    if port is not None:
+        debugpy.wait_for_client()
 
 
 def watch(reader: int, /) -> None:
     """Opens the endpoint at the first SIGUSR2 dump, as an idle event loop runs no Python signal handler."""
-    os.read(reader, 1)
-    listen(0)
+    if os.read(reader, 1):
+        listen(None)
 
 
 def release() -> None:
@@ -46,7 +46,7 @@ def release() -> None:
 
 def register() -> None:
     """Arms the dumps and the SIGUSR2 endpoint, then holds a `BLENDER_DEBUGPY_PORT` launch until a client attaches."""
-    if ARMED.is_set():
+    if sys.platform != "darwin" or ARMED.is_set():
         return
     RECORD.parent.mkdir(parents=True, exist_ok=True)
     arming = RECORD.with_suffix(".arming")
@@ -55,17 +55,14 @@ def register() -> None:
     port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")
     atexit.register(release)
     faulthandler.enable(stacks)
-    # Blender runs here on Darwin alone, yet ty checks every platform and narrows these POSIX members only through hasattr
-    if hasattr(faulthandler, "register") and hasattr(signal, "SIGUSR1") and hasattr(signal, "SIGUSR2"):
-        faulthandler.register(signal.SIGUSR1, stacks)
-        if port:
-            signal.signal(signal.SIGUSR2, signal.SIG_IGN)
-        else:
-            reader, writer = os.pipe()
-            os.set_blocking(writer, False)
-            faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
-            threading.Thread(target=watch, args=(reader,), daemon=True).start()
+    faulthandler.register(signal.SIGUSR1, stacks)
+    if port:
+        signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+    else:
+        reader, writer = os.pipe()
+        os.set_blocking(writer, False)
+        faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
+        threading.Thread(target=watch, args=(reader,), daemon=True).start()
     arming.replace(RECORD.with_suffix(".stacks"))
     if port:
         listen(int(port))
-        debugpy.wait_for_client()

@@ -7,9 +7,7 @@
       ...
     }:
     let
-      inherit (config.local) secrets;
-      inherit (config.local.shell) pathEntries sessionEnvZsh;
-      prependPath = lib.unique config.local.shell.prependPath;
+      inherit (config.local.shell) pathEntries sessionEnvPkg sessionEnvZsh;
       inherit (config.lib.zsh) dotDirRel;
 
       # --- [INIT_ORDER] -----------------------------------------------------------------
@@ -19,44 +17,38 @@
           path = 500;
           atuinPtyProxy = 600;
           session = 1000;
+          sessionCache = 1010;
           direnv = 1050;
           mise = 1100;
-          prependPath = 1150;
         };
         dumbGuard = 100;
         fpathPreinit = 400;
         keys = 535;
         zoxide = 851;
         atuin = 1005;
+        sessionEnvRefresh = 1010;
+        sessionCacheRefresh = 1015;
         direnv = 1025;
-        prependPath = 1027;
         mise = 1030;
         starship = 1050;
         deferredLoader = 1400;
         transientPrompt = 1500;
         terminalMarks = 1900;
-        sessionEnvRefresh = 1940;
-        sessionCacheRefresh = 1950;
       };
 
       # --- [TERM_GUARD] -----------------------------------------------------------------
 
-      zshTermGuard = "[[ -o zle && -t 1 && -n $TERM && $TERM != (dumb|linux) && -z \${CLAUDECODE-}\${CODEX_SANDBOX-}\${ANTIGRAVITY_AGENT-} ]]";
+      zshHasEditor = "[[ -o zle && -t 0 && -t 1 ]]";
+      zshTermGuard = "${zshHasEditor} && [[ -n \${TERM-} && $TERM != (dumb|linux) && -z \${CLAUDECODE-}\${CODEX_SANDBOX-}\${ANTIGRAVITY_AGENT-} ]]";
 
       # --- [WORDCODE] -------------------------------------------------------------------
 
       zshBin = lib.getExe config.programs.zsh.package;
       zshCompiled =
-        arg:
-        let
-          isSpec = builtins.isAttrs arg && !(lib.isDerivation arg);
-          src = if isSpec then arg.src else arg;
-          postCopy = if isSpec then arg.postCopy or "" else "";
-        in
+        src:
         pkgs.runCommandLocal "${src.name or (baseNameOf (toString src))}-zwc" { } ''
           cp -RL ${src} $out
           chmod -R u+w $out
-          ${postCopy}
           ${zshBin} -f -c 'for f in $1/**/*.zsh(N.); do zcompile -- "$f" || exit; done' _ $out
         '';
       zshInit =
@@ -97,6 +89,7 @@
       config._module.args = {
         inherit
           zshCompiled
+          zshHasEditor
           zshInit
           zshOrder
           zshTermGuard
@@ -159,13 +152,8 @@
           '')
           (lib.mkOrder zshOrder.env.session ''
             ${sessionEnvZsh}
-            [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || source ${lib.escapeShellArg secrets.sessionCache}
+            [[ ! -o interactive ]] || typeset -g _session_env_source=${sessionEnvPkg}/etc/profile.d/session-env.zsh
           '')
-          (lib.mkIf (prependPath != [ ]) (
-            lib.mkOrder zshOrder.env.prependPath ''
-              path=(${lib.escapeShellArgs prependPath} $path)
-            ''
-          ))
         ];
 
         # --- [INIT_CONTENT]
@@ -186,14 +174,8 @@
             bindkey -M emacs '^[[5~' beginning-of-buffer-or-history
             bindkey -M emacs '^[[6~' end-of-buffer-or-history
           '')
-          (lib.mkIf (prependPath != [ ]) (
-            lib.mkOrder zshOrder.prependPath ''
-              _shell_prepend_path() { path=(${lib.escapeShellArgs prependPath} $path); }
-              add-zsh-hook chpwd _shell_prepend_path
-            ''
-          ))
           (lib.mkOrder zshOrder.deferredLoader ''
-            [[ ! -o zle ]] || {
+            if ${zshHasEditor}; then
               _zsh-deferred-load() {
                 zle -F "$1"
                 exec {1}<&-
@@ -203,11 +185,11 @@
               }
               exec {__zsh_defer_fd}</dev/null
               zle -F "$__zsh_defer_fd" _zsh-deferred-load
-            }
+            fi
           '')
           (lib.mkOrder zshOrder.terminalMarks ''
             # --- [TERMINAL_MARKS]
-            ! ${zshTermGuard} || {
+            if ${zshTermGuard}; then
               typeset -gi _terminal_command=0
               _terminal-encode() {
                 local LC_ALL=C
@@ -232,28 +214,32 @@
               add-zsh-hook precmd _terminal-marks-precmd
               add-zsh-hook preexec _terminal-marks-preexec
               PROMPT=$'%{\e]133;A;k=i\a%}'$PROMPT$'%{\e]133;B\a%}'
-            }
+            fi
           '')
           (lib.mkOrder zshOrder.sessionEnvRefresh ''
-            zmodload -F zsh/stat b:zstat 2>/dev/null || :
-            typeset -g _session_env_key=
-            _session-env-refresh() {
-              local -A _st
-              local _file=${lib.escapeShellArg sessionEnvFile} _key
-              zstat -H _st -- "$_file" 2>/dev/null || return 0
-              _key="''${_st[inode]}:''${_st[mtime]}"
-              [[ $_key != "$_session_env_key" ]] || return 0
-              _session_env_key=$_key
-              [[ ''${1-} != init ]] || return 0
-              source "$_file"
-              (( ! $+functions[_flakenv_sync] )) || [[ -z ''${_FLAKENV_ACTIVE_DIR-} ]] || {
-                _flakenv_leave
-                unset _FLAKENV_ACTIVE_STAMP
-                _flakenv_sync
+            if (( $+builtins[zstat] )) || zmodload -F zsh/stat b:zstat 2>/dev/null; then
+              () {
+                local -A _st
+                # Seed from the generation embedded in .zshenv, even during a profile switch.
+                typeset -g _session_env_key=
+                if zstat -H _st -- "$_session_env_source" 2>/dev/null; then
+                  _session_env_key="$_st[device]:$_st[inode]:$_st[mtime]"
+                fi
               }
-            }
-            _session-env-refresh init
-            add-zsh-hook precmd _session-env-refresh
+              _session-env-refresh() {
+                local -A _st
+                local _file=${lib.escapeShellArg sessionEnvFile} _key
+                zstat -H _st -- "$_file" 2>/dev/null || return 0
+                _key="$_st[device]:$_st[inode]:$_st[mtime]"
+                [[ $_key != "$_session_env_key" ]] || return 0
+                if (( $+functions[_flakenv_leave] )) && [[ -n ''${_FLAKENV_ACTIVE_DIR-} ]]; then
+                  _flakenv_leave || return 0
+                fi
+                source "$_file" && _session_env_key=$_key
+                return 0
+              }
+              add-zsh-hook precmd _session-env-refresh
+            fi
           '')
         ];
       };

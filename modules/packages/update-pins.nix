@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   lib,
   localPkgDeps,
   pythonFor,
@@ -23,22 +24,22 @@ in
       nixUpdateDeps = lib.mapAttrs (name: _: localPkgDeps nixUpdatePackages name) nixUpdatePackages;
       waves = lib.partition (name: nixUpdateDeps.${name} == [ ]) (lib.attrNames nixUpdatePackages);
       repoPath = path: lib.removePrefix "./" (lib.path.removePrefix ../.. path);
-      pythonEnv = (pythonFor pkgs).withPackages (ps: [
-        ps.httpx
-        ps.h2
-      ]);
       configFile = pkgs.writeText "update-pins-config.json" (
         builtins.toJSON {
           spec = manifest.sources;
           pkg_flags = lib.mapAttrs (_: pkg: pkg.passthru.nixUpdate) nixUpdatePackages;
-          wave1 = waves.right;
-          wave2 = (lib.toposort (a: b: lib.elem a nixUpdateDeps.${b}) waves.wrong).result;
+          package_waves = [
+            waves.right
+          ]
+          ++ map lib.singleton (lib.toposort (a: b: lib.elem a nixUpdateDeps.${b}) waves.wrong).result;
           inherit (pkgs.stdenv.hostPlatform) system;
+          nixpkgs = inputs.nixpkgs.outPath;
           pins_file = repoPath ./pins.json;
           versions_file = ".github/actions/nix-env/versions.json";
           cask_dir = repoPath ../macos/Casks;
           packages_dir = repoPath ../../packages;
           rust_toolchain = repoPath ../../packages/zellij-statusbar/rust-toolchain.toml;
+          zellij_recipe = repoPath ../../packages/zellij-unwrapped.nix;
           statusbar_manifest = repoPath ../../packages/zellij-statusbar/Cargo.toml;
           npm_tools_dir = repoPath ../../packages/npm-tools;
           uv_tools_dirs = [
@@ -53,6 +54,7 @@ in
         name = "update-pins";
         meta.description = "Update flake inputs, binary/runtime pins, pnpm/uv tool locks, nix-update packages, actions, and local Homebrew casks";
         runtimeInputs = [
+          pkgs.bash
           pkgs.cargo
           pkgs.coreutils
           pkgs.gh
@@ -60,12 +62,14 @@ in
           pkgs.git
           pkgs.jactionlint
           pkgs.nix-update
-          pkgs.pnpm
+          pkgs.nurl
+          pkgs.local.pnpm_12
           pkgs.rustc
-          pkgs.uv
+          pkgs.local.uv
+          pkgs.yq-go
         ];
         text = ''
-          exec ${lib.getExe pythonEnv} ${./update-pins.py} --config ${configFile} "$@"
+          exec ${lib.getExe (pythonFor pkgs)} ${./update-pins.py} --config ${configFile} "$@"
         '';
       };
     in

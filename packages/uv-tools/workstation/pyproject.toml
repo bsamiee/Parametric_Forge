@@ -28,7 +28,7 @@ dependencies = [
 environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [tool.uv.sources]
-blender-mcp = { git = "https://projects.blender.org/lab/blender_mcp.git", rev = "2cea8d566dde07fbac28a61d698909d69724e853", subdirectory = "mcp" }
+blender-mcp = { git = "https://projects.blender.org/lab/blender_mcp.git", subdirectory = "mcp", rev = "dbbf836ad4b1025f14a2b3b504c43903f39e0b04" }
 
 [tool.uv.extra-build-dependencies]
 blender-mcp = ["setuptools"]

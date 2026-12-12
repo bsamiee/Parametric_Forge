@@ -1,19 +1,22 @@
-"""Benchmarks shell startup, cold Nix evaluation, and repository size, then saves and compares reports."""
+"""Measure the shell, flakenv, deployment, Nix evaluation and repository size."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from enum import StrEnum
 from functools import partial
-from itertools import starmap
+from itertools import groupby, starmap
+from operator import itemgetter
 import os
 from pathlib import Path, PurePosixPath
 import sys
-from typing import Any
+from typing import Any, TextIO
 lazy import argparse
 lazy import datetime
 lazy import json
+lazy import math
 lazy import re
+lazy import select
 lazy import shlex
-lazy import shutil
+lazy import statistics
 lazy import subprocess
 lazy import tempfile
 lazy import time
@@ -22,7 +25,7 @@ lazy import time
 
 
 class _Suite(StrEnum):
-    ALL, SHELL, EVAL, REPO, REDEPLOY = "all", "shell", "eval", "repo", "redeploy"
+    ALL, SHELL, FLAKENV, EVAL, REPO, REDEPLOY = "all", "shell", "flakenv", "eval", "repo", "redeploy"
 
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -33,19 +36,38 @@ METRICS = frozendict(
     {"time_wall_clock": ("wall_ms", 1e3), "time_cpu": ("cpu_ms", 1e3), "memory_peak_resident": ("rss_mib", 1 / MIB)}
     | {"instructions": ("instructions", 1), "cpu_cycles": ("cpu_cycles", 1)}
 )
-EVAL = ("nix", "eval", "--raw", "--no-eval-cache", "--no-allow-import-from-derivation")
+EVAL = ("nix", "eval", "--raw", "--no-eval-cache", "--no-allow-import-from-derivation", "--no-update-lock-file")
 STRIP_ENV = (
-    frozenset({"SESSION_ENV_STAMP", "SESSION_ENV_NAMES", "SESSION_PATH_MANAGED", "CLAUDECODE", "CODEX_SANDBOX", "ANTIGRAVITY_AGENT", "MISE_SHELL"})
+    frozenset({"SESSION_ENV_STAMP", "SESSION_ENV_NAMES", "SESSION_PATH_MANAGED", "CLAUDECODE", "CODEX_SANDBOX", "ANTIGRAVITY_AGENT"})
     | {"ATUIN_PTY_PROXY_ACTIVE", "ATUIN_PTY_PROXY_SOCKET", "ATUIN_SESSION", "ATUIN_SHLVL", "ATUIN_HISTORY_ID"}
-    | {"DIRENV_DIR", "DIRENV_FILE", "DIRENV_DIFF", "DIRENV_WATCHES"}
+    | {"IN_NIX_SHELL", "NIX_GCROOT", "DIRENV_DIR", "DIRENV_FILE", "DIRENV_DIFF", "DIRENV_WATCHES"}
 )
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _run(argv: Sequence[str], /, **kw: Any) -> subprocess.CompletedProcess[Any]:
-    kw.setdefault("timeout", 60)
-    return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=kw.pop("stdout", subprocess.PIPE), text=True, check=kw.pop("check", True), **kw)
+def _run(
+    argv: Sequence[str],
+    /,
+    *,
+    env: Mapping[str, str] | None = None,
+    stdout: TextIO | None = None,
+    stderr: int | None = None,
+    check: bool = True,
+    timeout: int = 60,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if stdout is None else stdout,
+        stderr=stderr,
+        env=env,
+        cwd=cwd,
+        text=True,
+        check=check,
+        timeout=timeout,
+    )
 
 
 def _read_json(path: str | Path, /) -> Any:
@@ -67,16 +89,57 @@ def _stage_bundle(bundle: Path, scratch: Path, /) -> frozendict[str, str]:
     return frozendict(ZDOTDIR=str(zdotdir), STARSHIP_CONFIG=starship)
 
 
+def _interactive_sample(env: Mapping[str, str], completion_prefix: Path, /) -> frozendict[str, float]:
+    started = time.perf_counter()
+    with subprocess.Popen(_pty(("zsh", "-i")), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as shell:
+        if shell.stdin is None or shell.stdout is None:
+            raise RuntimeError("cannot connect to the interactive shell")
+        writer, terminal = shell.stdin.fileno(), shell.stdout.fileno()
+
+        def observed(label: str, marker: bytes, keys: bytes = b"") -> float:
+            since = time.perf_counter() if keys else started
+            if keys:
+                os.write(writer, keys)
+            deadline = since + 15
+            pending = b""
+            while (remaining := deadline - time.perf_counter()) > 0 and select.select([terminal], [], [], remaining)[0]:
+                data = os.read(terminal, 8192)
+                if not data:
+                    break
+                pending += data
+                if marker in pending:
+                    return (time.perf_counter() - since) * 1e3
+                pending = pending[-len(marker) :]
+            raise TimeoutError(f"interactive zsh did not complete {label}")
+
+        try:
+            prefix = shlex.quote(str(completion_prefix)).encode()
+            prompt = observed("initial prompt", b"\x1b[?2004h")
+            edit = observed("first edit", b"bench-edit-probe", b"bench-edit-probe")
+            tab = observed("first Tab completion", b"target", b"\x15cd " + prefix + b"\t")
+            redraw = observed("redraw", b"\x1b[2J", b"\x0c")
+            command = observed("Enter", b"\x1ebench-enter\x1f", b"\x15printf '\\036bench-enter\\037\\n'\r")
+            return frozendict(launch_to_prompt=prompt, first_edit=edit, first_tab=tab, redraw=redraw, enter=command)
+        finally:
+            shell.kill()
+
+
 def _shell(bundle: Path | None, /, *, runs: int, warmup: int, scratch: Path) -> frozendict[str, object]:
-    base = {k: v for k, v in os.environ.items() if k not in STRIP_ENV} | {"TERM": "xterm-256color", "STARSHIP_SHELL": "zsh"}
+    base = _shell_environment() | {"TERM": "xterm-256color", "STARSHIP_SHELL": "zsh"}
     env = base | ({} if bundle is None else _stage_bundle(bundle, scratch))
     if "starship" not in _run(_pty(("zsh", "-i", "-c", 'print -r -- "$PROMPT"')), env=env).stdout:
         raise SystemExit("bench: interactive zsh left PROMPT without starship")
-    cmds = {"zsh_noninteractive": ("zsh", "-c", ":"), "zsh_interactive_pty": _pty(("zsh", "-i", "-c", "exit"))}
-    cmds["starship_prompt"] = ("starship", "prompt", "--status=0", "--cmd-duration=0", "--jobs=0")
+    cmds = {
+        "zsh_noninteractive": ("zsh", "-c", ":"),
+        "zsh_interactive_pty": _pty(("zsh", "-i", "-c", "exit")),
+        "starship_prompt": ("starship", "prompt"),
+    }
     hf = ("hyperfine", f"--warmup={warmup}", f"--runs={runs}", f"--export-json={(export := scratch / 'hyperfine.json')}")
-    _run((*hf, *(x for n, a in cmds.items() for x in ("--command-name", n, shlex.join(a)))), env=env, timeout=3600)
-    rows = ((r["name"], r["summary"]) for r in _read_json(export)["results"])
+    _run((*hf, *(*("--command-name", name, shlex.join(argv)) for name, argv in cmds.items())), env=env, timeout=3600)
+    hyperfine = _read_json(export)
+    if hyperfine.get("schema_version") != 2:
+        raise ValueError("Hyperfine JSON schema changed. Expected version 2")
+    rows = ((r["name"], r["summary"]) for r in hyperfine["results"])
     res = {
         str(n): {
             k: {t: None if (v := sm[m][t]) is None else round(v * sc, 4) for t in ("median", "mean", "stddev")}
@@ -87,7 +150,45 @@ def _shell(bundle: Path | None, /, *, runs: int, warmup: int, scratch: Path) -> 
     }
     timings = re.findall(r"^ (\S+) +- +(<1|[\d.]+)ms", _run(("starship", "timings"), env=env).stdout, re.MULTILINE)
     meta = {"source": "live" if bundle is None else "candidate-flake", "bundle_path": None if bundle is None else str(bundle)}
-    return frozendict(meta | res | {"starship_timings": {m: 0.5 if raw == "<1" else float(raw) for m, raw in timings}})
+    (scratch / "bench-tab-target").mkdir()
+    samples = tuple(_interactive_sample(env, scratch / "bench-tab-") for _ in range(warmup + runs))[warmup:]
+    interactive = {phase: _timing_summary(sample[phase] for sample in samples) for phase in samples[0]}
+    return frozendict(
+        meta | res | {"starship_timings": {m: 0.5 if raw == "<1" else float(raw) for m, raw in timings}, "interactive_pty": interactive}
+    )
+
+
+def _shell_environment() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if key not in STRIP_ENV and not key.startswith(("_FLAKENV_", "_DF_"))}
+
+
+def _timed[T](operation: Callable[[], T], /) -> tuple[float, T]:
+    started = time.perf_counter()
+    result = operation()
+    return (time.perf_counter() - started) * 1e3, result
+
+
+def _flakenv(root: Path, scratch: Path, /, *, runs: int, warmup: int) -> frozendict[str, object]:
+    cache, state = scratch / "flakenv-cache", scratch / "flakenv-state"
+    env = _shell_environment() | {
+        "XDG_CACHE_HOME": str(cache),
+        "XDG_STATE_HOME": str(state),
+        "FLAKENV_TRUSTED_PREFIXES": "",
+    }
+    execute = partial(_run, env=env, cwd=root, timeout=3600)
+    _run(("flakenv", "allow", str(root)), env=env, cwd=root)
+    command = ("flakenv", "exec", "--", "true")
+    cold, _ = _timed(partial(execute, command))
+    samples = tuple(_timed(partial(execute, command))[0] for _ in range(warmup + runs))
+    status = dict(line.split(": ", 1) for line in execute(("flakenv", "status")).stdout.splitlines() if ": " in line)
+    if status.get("trust") != "Allowed" or status.get("gcroot_alive") != "true":
+        raise ValueError(f"flakenv did not activate a live layout for {root}")
+    return frozendict(
+        dev_shell=status["attr"],
+        cold_layout_ms=round(cold, 3),
+        warm_layout=_timing_summary(iter(samples[warmup:])),
+        cache_scope="temporary XDG layout; host Nix store reused",
+    )
 
 
 def _measure_eval(name: str, ref: str, scratch: Path, /) -> frozendict[str, object]:
@@ -119,28 +220,64 @@ def _repository(*, check: bool) -> frozendict[str, object]:
     roots = sorted({p[0] for p in paths if len(p) > 1 and not p[0].startswith(".")})
     langs = json.loads(_run(("tokei", "--output", "json", "--hidden", "--no-ignore", "--", *loc)).stdout) if loc else {"Total": {"code": 0}}
     t0 = time.perf_counter()
-    passed = _run(("nix", "flake", "check"), stderr=subprocess.DEVNULL, check=False, timeout=3600).returncode == 0 if check else None
+    passed = _run(("nix", "flake", "check", "--no-update-lock-file"), check=False, timeout=3600).returncode == 0 if check else None
     extra = {} if passed is None else {"flake_check": {"passed": passed, "wall_s": round(time.perf_counter() - t0, 3)}}
     base = {"non_dot_root_dirs": roots, "non_dot_root_dir_count": len(roots), "tracked_files": len(paths)}
     rest = {"max_path_segments": max(map(len, paths), default=0), "loc_code": {lg.lower(): c["code"] for lg, c in langs.items() if lg != "Total"}}
     return frozendict(base | rest | {"loc_total_code": langs["Total"]["code"]} | extra)
 
 
-def _parse_dry_count(stderr: str, singular: str, plural: str, verb: str, /) -> int:
-    hit = re.search(rf"these (\d+) {re.escape(plural)} {re.escape(verb)}", stderr)
-    return int(f"this {singular} {verb}" in stderr) if hit is None else int(hit.group(1))
-
-
-def _redeploy(host_target: str, /) -> frozendict[str, float | int]:
-    started = time.perf_counter()
-    _run(("nix", "eval", "--raw", f"{host_target}.drvPath"))
-    eval_ms = round((time.perf_counter() - started) * 1e3, 2)
-    err = _run(("nix", "build", "--dry-run", "--no-link", host_target), stderr=subprocess.PIPE, timeout=300).stderr
-    caches = json.loads(_run(("redeploy", "stats", "--json")).stdout)["caches"]
-    hits, total = sum(int(r["hits"]) for r in caches), sum(int(r["hits"]) + int(r["misses"]) for r in caches)
-    b, f = _parse_dry_count(err, "derivation", "derivations", "will be built"), _parse_dry_count(err, "path", "paths", "will be fetched")
+def _dry_plan(stderr: str, /) -> frozendict[str, str | int | None]:
+    build = re.search(r"^(?:this derivation|these (\d+) derivations) will be built:$", stderr, re.MULTILINE)
+    fetch = re.search(r"^(?:this path|these (\d+) paths) will be fetched \((.+) download, (.+) unpacked\):$", stderr, re.MULTILINE)
+    if "don't know how to build" in stderr or (
+        build is None and fetch is None and any(line.strip() and not line.startswith("warning: ") for line in stderr.splitlines())
+    ):
+        raise ValueError(f"unsupported Nix dry-run output:\n{stderr}")
     return frozendict(
-        eval_toplevel_ms=eval_ms, dry_run_to_build=b, dry_run_to_fetch=f, cache_hit_pct=round(100.0 * hits / total, 2) if total else 0.0
+        dry_run_to_build=0 if build is None else int(build[1] or 1),
+        dry_run_to_fetch=0 if fetch is None else int(fetch[1] or 1),
+        planned_download=None if fetch is None else fetch[2],
+        planned_unpacked=None if fetch is None else fetch[3],
+    )
+
+
+def _redeploy(host_target: str, /, *, realise: bool) -> frozendict[str, float | str | None]:
+    eval_ms, evaluation = _timed(partial(_run, (*EVAL, f"{host_target}.drvPath")))
+    drv_path = evaluation.stdout.strip()
+    build = ("nix", "build", "--no-link", f"{drv_path}^out")
+    dry_run_ms, plan = _timed(
+        partial(_run, (*build, "--dry-run", "--log-format", "raw"), env=os.environ | {"LC_ALL": "C"}, stderr=subprocess.PIPE, timeout=300)
+    )
+    report = frozendict(eval_toplevel_ms=round(eval_ms, 2), dry_run_ms=round(dry_run_ms, 2), drv_path=drv_path) | _dry_plan(plan.stderr)
+    if not realise:
+        return report
+    realise_ms, built = _timed(partial(_run, (*build, "--print-out-paths"), timeout=3600))
+    match built.stdout.splitlines():
+        case [out_path] if out_path.startswith("/nix/store/"):
+            return report | {"realise_ms": round(realise_ms, 2), "out_path": out_path}
+        case _:
+            raise ValueError(f"Nix did not return one realized store path for {drv_path}")
+
+
+def _timing_summary(samples: Iterator[float], /) -> frozendict[str, float | int]:
+    values = sorted(samples)
+    return frozendict(samples=len(values), median_ms=round(statistics.median(values), 3), p90_ms=round(values[math.ceil(0.9 * len(values)) - 1], 3))
+
+
+def _redeploy_log(log: Path, /) -> frozendict[str, object]:
+    content = log.read_text(encoding="utf-8", errors="replace")
+    timings = re.findall(r"\bredeploy timing ([\w.-]+) ([a-z_]+) ([0-9]+(?:\.[0-9]+)?)$", content, re.MULTILINE)
+    result = re.search(r"^redeploy result ([a-z-]+) ([0-9]+)$", content, re.MULTILINE)
+    if not timings and result is None:
+        raise ValueError(f"no redeploy timings in {log}")
+    return frozendict(
+        source=str(log),
+        hosts={
+            host: {phase: _timing_summary(float(seconds) * 1e3 for _, _, seconds in rows) for phase, rows in groupby(group, key=itemgetter(1))}
+            for host, group in groupby(sorted(timings), key=itemgetter(0))
+        },
+        result=None if result is None else {"mode": result[1], "exit_status": int(result[2])},
     )
 
 
@@ -158,14 +295,12 @@ def _leaves(tree: object, /, *path: str) -> Iterator[tuple[tuple[str, ...], obje
 
 
 def _numbers(tree: Mapping[str, object], /) -> frozendict[tuple[str, ...], float]:
-    out: dict[tuple[str, ...], float] = {}
-    for path, value in _leaves(tree):
-        match value:
-            case bool():
-                pass
-            case int() | float():
-                out[path] = float(value)
-    return frozendict(out)
+    if not isinstance(tree, Mapping):
+        raise TypeError("expected a report object")
+    metrics = frozendict((path, float(value)) for path, value in _leaves(tree) if isinstance(value, int | float) and not isinstance(value, bool))
+    if any(not math.isfinite(value) for value in metrics.values()):
+        raise ValueError("report contains nonfinite measurements")
+    return metrics
 
 
 def _compare(baseline: Path, before: Mapping[tuple[str, ...], float], report: Mapping[str, object], /) -> frozendict[str, object]:
@@ -182,9 +317,13 @@ def _compare(baseline: Path, before: Mapping[tuple[str, ...], float], report: Ma
 
 def _save(label: str, stamp: str, report: Mapping[str, object], /) -> Path:
     STATE.mkdir(parents=True, exist_ok=True)
-    path = STATE / f"{stamp}-{re.sub(r'[^A-Za-z0-9._-]+', '-', label).strip('-') or 'snapshot'}.json"
-    path.write_text(f"{json.dumps(report, indent=2)}\n", encoding="utf-8")
-    return path
+    label = re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip("-") or "snapshot"
+    with tempfile.NamedTemporaryFile(dir=STATE, prefix=".report-", delete_on_close=False, mode="w", encoding="utf-8") as output:
+        output.write(f"{json.dumps(report, indent=2, allow_nan=False)}\n")
+        output.close()
+        path = STATE / f"{stamp}-{label}-{Path(output.name).name.removeprefix('.report-')}.json"
+        os.link(output.name, path)
+        return path
 
 
 def _fmt_leaf(path: tuple[str, ...], value: object, /) -> str:
@@ -205,6 +344,8 @@ def main() -> int:
     parser.add_argument("--targets", type=_read_json, required=True)
     parser.add_argument("--shell-bundle", type=Path)
     parser.add_argument("--compare", type=Path)
+    parser.add_argument("--redeploy-log", type=Path, help="Read wall timings from a redeploy run log")
+    parser.add_argument("--realise", action="store_true", help="Realise the exact redeploy derivation after measuring the plan")
     for flag in ("--host-target", "--eval-profile", "--save"):
         parser.add_argument(flag)
     for flag, default in (("--runs", 15), ("--warmup", 3)):
@@ -212,39 +353,54 @@ def main() -> int:
     for flag in ("--live", "--include-check", "--json"):
         parser.add_argument(flag, action="store_true")
     args = parser.parse_args()
-    baseline = max(STATE.glob("*.json"), default=None) if args.compare == Path("latest") else (args.compare and args.compare.expanduser())
+    baseline = (
+        max(STATE.glob("*.json"), key=lambda path: (path.stat().st_mtime_ns, path.name), default=None)
+        if args.compare == Path("latest")
+        else (args.compare and args.compare.expanduser())
+    )
     errs = (
         (args.eval_profile not in {None, *args.targets}, f"--eval-profile accepts {', '.join(args.targets)}"),
-        (args.suite == _Suite.REDEPLOY and args.host_target is None, "--suite redeploy requires --host-target"),
+        (
+            args.suite == _Suite.REDEPLOY and args.host_target is None and args.redeploy_log is None,
+            "--suite redeploy requires a host target or --redeploy-log",
+        ),
+        (args.realise and (args.host_target is None or args.suite not in {_Suite.REDEPLOY, _Suite.ALL}), "--realise requires the redeploy suite"),
+        (
+            args.suite in {_Suite.ALL, _Suite.SHELL, _Suite.FLAKENV} and (args.runs < 2 or args.warmup < 0),
+            "--runs must be at least 2 and --warmup must be nonnegative",
+        ),
         (args.compare is not None and baseline is None, f"--compare latest: no saved report in {STATE}"),
     )
-    for msg in (m for bad, m in errs if bad):
-        parser.error(msg)
+    if (message := next((message for bad, message in errs if bad), None)) is not None:
+        parser.error(message)
     try:
         before = None if baseline is None else _numbers(_read_json(baseline))
     except (OSError, ValueError, TypeError) as error:
         parser.error(f"--compare: {error}")
     stamp = f"{(now := datetime.datetime.now(datetime.UTC)):%Y%m%dT%H%M%SZ}"
     try:
+        recorded = {} if args.redeploy_log is None else {"redeploy_run": _redeploy_log(args.redeploy_log.expanduser())}
         root, sha = _run(("git", "rev-parse", "--show-toplevel", "--short=10", "HEAD")).stdout.removesuffix("\n").rsplit("\n", 1)
         os.chdir(root)
         os.environ["PWD"] = root
         with tempfile.TemporaryDirectory() as folder:
             sc = Path(folder)
-            suites = {
-                _Suite.SHELL: partial(_shell, None if args.live else args.shell_bundle, runs=args.runs, warmup=args.warmup, scratch=sc),
-                _Suite.EVAL: partial(_evaluation, args.targets, profile=args.eval_profile, stamp=stamp, scratch=sc),
-                _Suite.REPO: partial(_repository, check=args.include_check),
-            }
-            if args.host_target is not None and (args.suite == _Suite.REDEPLOY or shutil.which("redeploy") is not None):
-                suites[_Suite.REDEPLOY] = partial(_redeploy, args.host_target)
-            measured = {name: measure() for name, measure in suites.items() if args.suite in {_Suite.ALL, name}}
-        nix = json.loads(_run(("nix", "version", "--json")).stdout) if args.suite in {_Suite.ALL, _Suite.EVAL} else None
+            suites = (
+                (_Suite.SHELL, partial(_shell, None if args.live else args.shell_bundle, runs=args.runs, warmup=args.warmup, scratch=sc)),
+                (_Suite.FLAKENV, partial(_flakenv, Path(root), sc, runs=args.runs, warmup=args.warmup)),
+                (_Suite.EVAL, partial(_evaluation, args.targets, profile=args.eval_profile, stamp=stamp, scratch=sc)),
+                (_Suite.REPO, partial(_repository, check=args.include_check)),
+                *(() if args.host_target is None else ((_Suite.REDEPLOY, partial(_redeploy, args.host_target, realise=args.realise)),)),
+            )
+            measured = {name: measure() for name, measure in suites if args.suite in {_Suite.ALL, name}}
+        nix = json.loads(_run(("nix", "version", "--json")).stdout) if args.suite in {_Suite.ALL, _Suite.EVAL, _Suite.REDEPLOY} else None
         libs = {k: v for k, v in nix.get("libraries", {}).items() if k in {"libcurl", "libgc", "libsqlite3"}} if nix else {}
         nix_meta = {"nix": {"version": nix["version"], "libraries": libs}} if nix else {}
-    except (OSError, subprocess.SubprocessError) as error:
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f"bench: {error}{f'\n{error.stderr.rstrip()}' if error.stderr else ''}") from None
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         raise SystemExit(f"bench: {error}") from None
-    base_report = frozendict({"timestamp": f"{now:%Y-%m-%dT%H:%M:%SZ}", "git_sha": sha, "suite": args.suite} | nix_meta | measured)
+    base_report = frozendict({"timestamp": f"{now:%Y-%m-%dT%H:%M:%SZ}", "git_sha": sha, "suite": args.suite} | nix_meta | measured | recorded)
     report = base_report if before is None or baseline is None else base_report | {"compare": _compare(baseline, before, base_report)}
     output = report | {"saved_to": str(_save(args.save, stamp, report))} if args.save else report
     sys.stdout.write(f"{json.dumps(output, indent=2)}\n" if args.json else "".join(starmap(_fmt_leaf, _leaves(output))))

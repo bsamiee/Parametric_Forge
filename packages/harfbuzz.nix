@@ -28,6 +28,5 @@ mkPackageOverride
       meta = old.meta // {
         pkgConfigModules = old.meta.pkgConfigModules ++ [ "harfbuzz-gpu" ];
       };
-      passthru.ciWeight = 8;
     }
   )

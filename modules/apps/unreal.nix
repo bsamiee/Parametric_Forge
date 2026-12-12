@@ -1,3 +1,4 @@
+{ pythonFor, ... }:
 {
 
   # --- [CATALOG] ------------------------------------------------------------------------
@@ -24,8 +25,7 @@
       # --- [PATHS] ----------------------------------------------------------------------
 
       support = "${config.home.homeDirectory}/Library/Application Support";
-      launcherPath = "${support}/Epic/EpicGamesLauncher/Saved/Config/MacEditor/GameUserSettings.ini";
-      autoUpdateKey = "ue:[^:]+:UE_[0-9]+\\.[0-9]+_AutoUpdate";
+      pythonModules = "${config.xdg.dataHome}/unreal/python";
 
       # --- [UNREAL_ENGINE_CLI] ----------------------------------------------------------
 
@@ -43,120 +43,99 @@
         RunUAT = "Build/BatchFiles/RunUAT.sh";
         RunUBT = "Build/BatchFiles/RunUBT.sh";
       };
-      engineDispatcher = pkgs.writeShellApplication {
+      engineDispatcher = pkgs.writeTextFile {
         name = "unreal-engine-cli";
-        runtimeInputs = [ pkgs.jq ];
+        destination = "/bin/unreal-engine-cli";
+        executable = true;
         text = ''
-          shopt -s extglob nullglob nocaseglob nocasematch
-          enable -f realpath realpath
-          read_ini_key() {
-            local file=$1 section=$2 key=$3 line cur="" k v
-            REPLY=""
-            while IFS= read -r line || [[ -n $line ]]; do
-              line=''${line%$'\r'}
-              [[ ! $line =~ ^[[:space:]]*([#;]|$) ]] || continue
-              if [[ $line =~ ^[[:space:]]*\[([^]]+)\][[:space:]]*$ ]]; then
-                cur=''${BASH_REMATCH[1]}
-                cur=''${cur##+([[:space:]])}
-                cur=''${cur%%+([[:space:]])}
-                continue
-              fi
-              [[ $cur == "$section" && $line == *=* ]] || continue
-              k=''${line%%=*}
-              k=''${k##+([[:space:]])}
-              k=''${k%%+([[:space:]])}
-              [[ $k == "$key" ]] || continue
-              v=''${line#*=}
-              v=''${v##+([[:space:]])}
-              v=''${v%%+([[:space:]])}
-              REPLY=$v
-              return 0
-            done <"$file"
-            return 1
-          }
-          cmd=''${0##*/}
-          case "$cmd" in
-          ${lib.concatMapAttrsStringSep "\n" (
-            name: rel: "  ${lib.escapeShellArg name}) rel=${lib.escapeShellArg rel} ;;"
-          ) engineBins}
-            *)
-              printf 'unreal-engine-cli: unknown command: %s\n' "$cmd" >&2
-              exit 2
-              ;;
-          esac
-          project=""
-          for arg in "$@"; do
-            case "$arg" in
-              -project=*.uproject) candidate=''${arg#*=} ;;
-              -*) continue ;;
-              *.uproject) candidate=$arg ;;
-              *) continue ;;
-            esac
-            [[ -f $candidate ]] || { printf '%s: project file missing: %s\n' "$cmd" "$candidate" >&2; exit 2; }
-            [[ -z $project || $project -ef $candidate ]] || { printf '%s: conflicting project arguments\n' "$cmd" >&2; exit 2; }
-            project=$candidate
-          done
-          if [[ -z $project ]]; then
-            folder=$PWD
-            while :; do
-              files=("$folder"/*.uproject)
-              ((''${#files[@]} <= 1)) || { printf '%s: multiple project files in %s\n' "$cmd" "$folder" >&2; exit 2; }
-              ((''${#files[@]})) && { project=''${files[0]}; break; }
-              [[ $folder == / ]] && break
-              folder=''${folder%/*}
-              folder=''${folder:-/}
-            done
-          fi
-          if [[ -n $project ]]; then
-            project=''${ realpath -- "$project"; }
-            association=''${ jq -r '(.EngineAssociation | strings) // ""' "$project"; }
-            association=''${association//\\//}
-            engine=""
-            case "$association" in
-              "")
-                # Native projects omit the association and live within the engine tree
-                folder=''${project%/*}
-                while :; do
-                  if [[ -d $folder/Engine/Binaries && -d $folder/Engine/Build ]]; then
-                    engine=$folder
-                    break
-                  fi
-                  [[ $folder == / ]] && break
-                  folder=''${folder%/*}
-                  folder=''${folder:-/}
-                done
-                ;;
-              /*) engine=$association ;;
-              */*) engine="''${project%/*}/$association" ;;
-              *)
-                if [[ -f ${lib.escapeShellArg engines} ]]; then
-                  engine=''${ jq -r --arg a "$association" '
-                    first(.InstallationList[] | select(.AppName == "UE_\($a)") | .InstallLocation)
-                  ' ${lib.escapeShellArg engines}; }
-                fi
-                if [[ -z $engine && -f ${lib.escapeShellArg registrations} ]]; then
-                  if read_ini_key ${lib.escapeShellArg registrations} Installations "$association"; then
-                    engine=$REPLY
-                  fi
-                  if [[ $engine == \"* ]]; then
-                    engine=''${ jq -Rr 'fromjson' <<<"$engine"; }
-                  fi
-                fi
-                ;;
-            esac
-          else
-            engine=''${ jq -r --arg e ${lib.escapeShellArg engines} '
-              [.InstallationList[] | select(.AppName | test("^UE_[0-9]+[.][0-9]+$"))]
-              | max_by(.AppName[3:] | split(".") | map(tonumber))
-              // error("\($e) lists no UE_<major>.<minor> engine")
-              | .InstallLocation
-            ' ${lib.escapeShellArg engines}; }
-          fi
-          if [[ -z $engine || ! -d $engine/Engine/Binaries || ! -d $engine/Engine/Build ]]; then
-            printf '%s: cannot resolve Unreal Engine installation (%s)\n' "$cmd" "''${engine:-missing}" >&2
-            exit 2
-          fi
-          exec "$engine/Engine/$rel" "$@"
+          #!${lib.getExe (pythonFor pkgs)}
+          from configparser import ConfigParser, Error as ConfigError
+          from json import loads
+          from os import execv
+          from pathlib import Path
+          from re import fullmatch
+          from sys import argv
+
+          BINS = loads(${builtins.toJSON (builtins.toJSON engineBins)})
+          LAUNCHER = Path(${builtins.toJSON engines})
+          REGISTRATIONS = Path(${builtins.toJSON registrations})
+
+          # --- [OPERATIONS] ------------------------------------------------------------
+
+          def project_at(directory: Path, /) -> Path | None:
+              projects = tuple(directory.glob("*.uproject", case_sensitive=False))
+              if len(projects) > 1:
+                  raise ValueError(f"multiple project files in {directory}")
+              return next(iter(projects), None)
+
+
+          def find_project(arguments: list[str], /) -> Path | None:
+              explicit = tuple(
+                  Path(candidate).resolve(strict=True)
+                  for argument in arguments
+                  for candidate in (
+                      argument.partition("=")[2] if argument.lower().startswith("-project=")
+                      else "" if argument.startswith("-") else argument,
+                  )
+                  if Path(candidate).suffix.lower() == ".uproject"
+              )
+              if explicit:
+                  project = explicit[0]
+                  if not project.is_file() or not all(project.samefile(other) for other in explicit):
+                      raise ValueError("conflicting or invalid project arguments")
+                  return project
+              cwd = Path.cwd()
+              return next((project for folder in (cwd, *cwd.parents) if (project := project_at(folder))), None)
+
+
+          def engine_root(folder: Path, /) -> bool:
+              return (folder / "Engine/Binaries").is_dir() and (folder / "Engine/Build").is_dir()
+
+
+          def registered_engine(association: str, /) -> str | None:
+              config = ConfigParser(interpolation=None, strict=False)
+              config.read(REGISTRATIONS, encoding="utf-8-sig")
+              value = next((
+                  config[section].get(association) for section in config.sections()
+                  if section.lower() == "installations"
+              ), None)
+              return (loads(value) if value.startswith('"') else value) if value else None
+
+
+          def launcher_installations() -> list[dict[str, str]]:
+              return loads(LAUNCHER.read_text(encoding="utf-8-sig"))["InstallationList"] if LAUNCHER.is_file() else []
+
+
+          def find_engine(project: Path | None, /) -> Path | None:
+              if project is None:
+                  match = max(
+                      ((tuple(map(int, version.groups())), row["InstallLocation"])
+                       for row in launcher_installations() if (version := fullmatch(r"UE_(\d+)\.(\d+)", row["AppName"]))),
+                      default=None,
+                  )
+                  return Path(match[1]) if match else None
+              association = loads(project.read_text(encoding="utf-8-sig")).get("EngineAssociation")
+              if not isinstance(association, str) or not association:
+                  return next((folder for folder in project.parents if engine_root(folder)), None)
+              association = association.replace("\\", "/")
+              if "/" in association:
+                  return project.parent / association
+              at = next((row["InstallLocation"] for row in launcher_installations() if row["AppName"] == f"UE_{association}"), None)
+              return Path(location) if (location := at or registered_engine(association)) else None
+
+
+          # --- [COMPOSITION] -----------------------------------------------------------
+
+          command = Path(argv[0]).name
+          try:
+              project = find_project(argv[1:])
+              engine = find_engine(project)
+              if engine is None or not engine_root(engine):
+                  raise ValueError(f"cannot resolve Unreal Engine installation ({engine or 'missing'})")
+              executable = engine / "Engine" / BINS[command]
+              execv(executable, [str(executable), *argv[1:]])
+          except (ConfigError, OSError, ValueError, KeyError) as error:
+              raise SystemExit(f"{command}: {error}") from None
         '';
       };
     in
@@ -167,78 +146,60 @@
       home.packages = [
         (
           engineBins
-          |> lib.mapAttrs' (name: _: lib.nameValuePair "bin/${name}" (lib.getExe engineDispatcher))
+          |> lib.mapAttrs' (
+            name: _: lib.nameValuePair "bin/${name}" (lib.getExe' engineDispatcher "unreal-engine-cli")
+          )
           |> pkgs.linkFarm "unreal-engine-cli-bins"
         )
       ];
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      home.file =
+      xdg.dataFile."unreal/python".source = unpackDebugpy "unreal-debugpy";
+
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      home.activation.seedUnrealPreferences =
         let
           userConfig = {
-            UserEngine = {
-              "/Script/PythonScriptPlugin.PythonScriptPluginSettings" = {
-                bRemoteExecution = true;
-                "+AdditionalPaths" = ''(Path="${unpackDebugpy "unreal-debugpy"}")'';
-              };
-              "Core.Log" = {
-                LogPython = "Verbose";
-                LogPythonRemoteExecution = "Verbose";
-                LogModelContextProtocol = "Verbose";
-                LogRemoteControl = "Verbose";
-              };
-            };
-            UserEditorPerProjectUserSettings = {
-              "/Script/PythonScriptPlugin.PythonScriptPluginUserSettings" = {
-                bDeveloperMode = true;
-                bEnableContentBrowserIntegration = true;
-                TypeHintingMode = "TypeChecker";
-              };
-              "/Script/ModelContextProtocolEngine.ModelContextProtocolSettings".bAutoStartServer = true;
-            };
+            UserEngine."/Script/PythonScriptPlugin.PythonScriptPluginSettings"."+AdditionalPaths" =
+              ''(Path="${pythonModules}")'';
             UserEditorSettings = {
               "/Script/UnrealEd.CrashReportsPrivacySettings".bSendUnattendedBugReports = false;
               "/Script/UnrealEd.AnalyticsPrivacySettings".bSendUsageData = false;
             };
           };
-        in
-        lib.mapAttrs' (
-          name: sections:
-          lib.nameValuePair "${support}/Epic/Unreal Engine/Engine/Config/${name}.ini" {
-            text = lib.generators.toINI { } sections;
-          }
-        ) userConfig
-        // {
-          "${support}/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml".source =
-            (pkgs.formats.xml { }).generate "BuildConfiguration.xml"
-              {
-                Configuration = {
-                  "@xmlns" = "https://www.unrealengine.com/BuildConfiguration";
-                  BuildConfiguration = {
-                    bAllowUBAExecutor = false;
-                    bUseDSYMFiles = true;
+          defaults =
+            lib.mapAttrs' (
+              name: sections:
+              lib.nameValuePair "${support}/Epic/Unreal Engine/Engine/Config/${name}.ini" (
+                pkgs.writeText "${name}.ini" (lib.generators.toINI { } sections)
+              )
+            ) userConfig
+            // {
+              "${config.home.homeDirectory}/.config/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml" =
+                (pkgs.formats.xml { }).generate "BuildConfiguration.xml"
+                  {
+                    Configuration = {
+                      "@xmlns" = "https://www.unrealengine.com/BuildConfiguration";
+                      BuildConfiguration.bUseDSYMFiles = true;
+                    };
                   };
-                };
-              };
-        };
-
-      # --- [ACTIVATION] -----------------------------------------------------------------
-
-      local.activationStamps.setUnrealEngineAutoUpdate.paths = [ (lib.escapeShellArg launcherPath) ];
-      home.activation.setUnrealEngineAutoUpdate = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        launcher=${lib.escapeShellArg launcherPath}
-        if [[ ! -f $launcher ]] || /usr/bin/pgrep -qf ${lib.escapeShellArg "${lib.escapeRegex config.local.applications.epic.path}/Contents/MacOS/"}; then
-          _stamp_write=0
-        else
-          _ini=""
-          IFS= read -rd "" _ini <"$launcher" || :
-          _re="(^|$'\n')"${lib.escapeShellArg autoUpdateKey}"=False[[:blank:]$'\r']*($|$'\n')"
-          if [[ $_ini =~ $_re ]]; then
-            # shellcheck disable=SC2016
-            run ${lib.getExe pkgs.sd} ${lib.escapeShellArg "(?Rm)^(${autoUpdateKey})=False([ \\t]*)$"} '$1=True$2' "$launcher"
-          fi
-        fi
-      '';
+            };
+        in
+        lib.hm.dag.entryAfter [ "linkGeneration" ] (
+          lib.concatMapAttrsStringSep "\n" (
+            path: source:
+            let
+              file = lib.escapeShellArg path;
+            in
+            ''
+              if [[ ! -e ${file} && ! -L ${file} ]]; then
+                run mkdir -p -- ${lib.escapeShellArg (dirOf path)}
+                run ${lib.getExe' pkgs.coreutils "cp"} --update=none --no-preserve=mode -- ${source} ${file}
+              fi
+            ''
+          ) defaults
+        );
     };
 }

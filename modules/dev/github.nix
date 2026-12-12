@@ -1,6 +1,16 @@
 {
   flake.modules.homeManager.base =
-    { config, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      settings = config.xdg.configFile."gh/config.yml";
+      configDir = "${config.xdg.configHome}/gh";
+      configFile = "${configDir}/config.yml";
+    in
     {
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
@@ -26,5 +36,21 @@
           spinner = "disabled";
         };
       };
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      xdg.configFile."gh/config.yml".enable = false;
+
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      # Use Home Manager's generated settings as defaults for gh config set.
+      home.activation.seedGhPreferences = lib.mkIf config.programs.gh.enable (
+        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+          if [[ ! -e ${lib.escapeShellArg configFile} && ! -L ${lib.escapeShellArg configFile} ]]; then
+            run mkdir -p -- ${lib.escapeShellArg configDir}
+            run ${lib.getExe' pkgs.coreutils "cp"} --no-target-directory --update=none --no-preserve=mode -- ${settings.source} ${lib.escapeShellArg configFile}
+          fi
+        ''
+      );
     };
 }

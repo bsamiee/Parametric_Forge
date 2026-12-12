@@ -15,7 +15,6 @@ let
     known.${name}.override.__functionArgs or { }
     |> lib.attrNames
     |> lib.filter (arg: arg != name && known ? ${arg} && lib.isDerivation known.${arg});
-  dotnetToolNames = lib.mapAttrsToList (_: row: builtins.head row.commands) manifest.tools.dotnet;
 in
 {
 
@@ -59,7 +58,9 @@ in
 
       config.packages =
         lib.getAttrs (
-          transitiveDeps ++ dotnetToolNames ++ lib.optional (pkgs.local ? deploy-rs) "deploy-rs"
+          transitiveDeps
+          ++ lib.attrNames manifest.tools.dotnet
+          ++ lib.optional (pkgs.local ? deploy-rs) "deploy-rs"
         ) pkgs.local
         |> lib.filterAttrs (_: isAvailable);
     };

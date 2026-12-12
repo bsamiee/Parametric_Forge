@@ -86,104 +86,99 @@ in
           jqBin = lib.getExe pkgs.jq;
           pgrepBin =
             if pkgs.stdenv.hostPlatform.isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
-          jqBase = "${jqBin} ${cfg.indent} --argjson path ${pathJson} --argjson patch ${patchJson}";
-          jqCreate = "${jqBase} -n ${
-            lib.escapeShellArg (if cfg.expr != null then "({} | (${cfg.expr}))" else "setpath($path; $patch)")
-          }";
-          jqMerge =
+          copyMetadata = if pkgs.stdenv.hostPlatform.isDarwin then "/bin/cp -p" else "cp --preserve=all";
+          jqPatch =
             if cfg.expr != null then
-              ''
-                select(length == 1) | .[0] | objects
-                | . as $orig | (${cfg.expr}) | select(. != $orig)
-              ''
+              cfg.expr
             else
               ''
-                select(length == 1) | .[0] | objects
-                | ((getpath($path) // {}) | objects) as $old | select($old + $patch != $old) | setpath($path; $old + $patch)
+                (getpath($path) | if . == null then {} else . end) as $target
+                | if ($target | type) != "object" then error("expected an object at the patch path")
+                  else setpath($path; $target + $patch) end
               '';
+          jqApply = lib.escapeShellArg ''
+            if length != 1 or (.[0] | type) != "object" then error("expected one JSON object") else .[0] end
+            | . as $original
+            | [(${jqPatch})] as $result
+            | if ($result | length) != 1 or ($result[0] | type) != "object"
+              then error("patch must produce one JSON object") else $result[0] end
+            | if $creating or . != $original then . else null end
+          '';
+          appRunning = lib.optionalString (cfg.exe != null) "${pgrepBin} -qx ${lib.escapeShellArg cfg.exe}";
+          body = ''
+            _patch_json() (
+              local file=${fileArg} creating=false before original result rc=0 tmp
+              _patch_source_unchanged() {
+                local current=""
+                [[ ! -L $file && $before == "''${| _stamp_stat "" "$file"; }" ]] \
+                  && ! IFS= read -r -d "" current <"$file" && [[ $current == "$original" ]]
+              }
+              ${lib.optionalString (cfg.exe != null) "if ${appRunning}; then return 75; fi"}
+              if [[ -L $file ]]; then return 75; fi
+              if [[ -f $file && -s $file && -w $file ]]; then
+                before=''${| _stamp_stat "" "$file"; }
+                if IFS= read -r -d "" original <"$file"; then
+                  printf 'jsonPatch-%s: embedded NUL in %s\n' ${lib.escapeShellArg name} "$file" >&2
+                  return 1
+                fi
+              ${lib.optionalString cfg.create ''
+                elif [[ ! -e $file ]]; then
+                  original='{}'
+                  creating=true
+              ''}
+              else
+                return 75
+              fi
+
+              result=''${ ${jqBin} ${cfg.indent} -s --argjson path ${pathJson} --argjson patch ${patchJson} \
+                --argjson creating "$creating" ${jqApply} <<<"$original"; } || rc=$?
+
+              [[ $creating == true ]] || _patch_source_unchanged || return 75
+              if (( rc )); then
+                printf 'jsonPatch-%s: jq failed (%d) on %s\n' ${lib.escapeShellArg name} "$rc" "$file" >&2
+                return "$rc"
+              fi
+              [[ $result != null ]] || return 0
+              if [[ -v DRY_RUN ]]; then
+                if [[ $creating == true ]]; then printf 'create %s\n' "$file"; else printf 'update %s\n' "$file"; fi
+                return 0
+              fi
+
+              if [[ ! -d ''${file%/*} ]]; then
+                install -d -m ${lib.escapeShellArg cfg.dirMode} -- "''${file%/*}" || return
+              fi
+              tmp=$(mktemp -- "$file.XXXXXX") || return
+              trap 'rm -f -- "$tmp"' EXIT
+              [[ $creating == true ]] || ${copyMetadata} -- "$file" "$tmp" || return
+              printf '%s\n' "$result" >"$tmp" || return
+              ${lib.optionalString (
+                cfg.mode != null
+              ) ''chmod -- ${lib.escapeShellArg cfg.mode} "$tmp" || return''}
+              ${lib.optionalString (cfg.exe != null) "if ${appRunning}; then return 75; fi"}
+              if [[ $creating == true ]]; then
+                if [[ -e $file || -L $file ]]; then return 75; fi
+                if ln -T -- "$tmp" "$file"; then return 0; fi
+                if [[ -e $file || -L $file ]]; then return 75; fi
+                return 1
+              fi
+              _patch_source_unchanged || return 75
+              mv -fT -- "$tmp" "$file"
+            )
+            _patch_rc=0
+            _patch_json || _patch_rc=$?
+            unset -f _patch_json
+            case "$_patch_rc" in
+              0) ;;
+              75) _stamp_write=0 ;;
+              *) exit "$_patch_rc" ;;
+            esac
+          '';
         in
         lib.hm.dag.entryAfter [ "writeBoundary" ] (wrapStamp {
           relName = "json/${name}";
           paths = [ fileArg ];
-          key = builtins.toJSON cfg;
-          body = ''
-            enable -f mktemp mktemp 2>/dev/null || :
-            enable -f rm rm 2>/dev/null || :
-            enable -f chmod chmod 2>/dev/null || :
-            _patch_json() {
-              local _file=${fileArg} _tmp="" _current _merged _jq_rc=0
-              trap 'rm -f -- "''${_tmp:-}"; trap - RETURN' RETURN
-              ${lib.optionalString (cfg.exe != null) ''
-                if ${pgrepBin} -qx ${lib.escapeShellArg cfg.exe}; then
-                  _stamp_write=0
-                  return 0
-                fi
-              ''}
-              if [[ ! -f $_file ]]; then
-                ${
-                  if cfg.create then
-                    ''
-                      if [[ -v DRY_RUN ]]; then
-                        printf 'create %s\n' "$_file"
-                        return 0
-                      fi
-                      [[ -d ''${_file%/*} ]] || install -d -m ${lib.escapeShellArg cfg.dirMode} -- "''${_file%/*}"
-                      _tmp=''${ mktemp "$_file.XXXXXX"; }
-                      ${jqCreate} >"$_tmp" || { rm -f -- "$_tmp"; return 1; }
-                      ${lib.optionalString (
-                        cfg.mode != null
-                      ) ''chmod -- ${lib.escapeShellArg cfg.mode} "$_tmp" || { rm -f -- "$_tmp"; return 1; }''}
-                      mv -f -- "$_tmp" "$_file" || { rm -f -- "$_tmp"; return 1; }
-                    ''
-                  else
-                    ''
-                      _stamp_write=0
-                    ''
-                }
-                return 0
-              fi
-              if [[ ! -s $_file || ! -w $_file || -L $_file ]]; then
-                _stamp_write=0
-                return 0
-              fi
-              _current=$(<"$_file")
-              _merged=''${ ${jqBase} -es ${lib.escapeShellArg jqMerge} <<<"$_current"; } || _jq_rc=$?
-              if (( _jq_rc == 4 )); then
-                return 0
-              elif (( _jq_rc != 0 )); then
-                printf 'jsonPatch-%s: jq failed (%d) on %s\n' ${lib.escapeShellArg name} "$_jq_rc" "$_file" >&2
-                _stamp_write=0
-                return "$_jq_rc"
-              fi
-              if [[ -v DRY_RUN ]]; then
-                printf 'update %s\n' "$_file"
-                return 0
-              fi
-              _tmp=''${ mktemp "$_file.XXXXXX"; }
-              printf '%s\n' "$_merged" >"$_tmp" || { rm -f -- "$_tmp"; return 1; }
-              ${
-                if cfg.mode != null then
-                  ''chmod -- ${lib.escapeShellArg cfg.mode} "$_tmp" || { rm -f -- "$_tmp"; return 1; }''
-                else
-                  ''
-                    local -A _st=()
-                    if stat -A _st -- "$_file" 2>/dev/null; then
-                      chmod -- "''${_st[perms]}" "$_tmp" || { rm -f -- "$_tmp"; return 1; }
-                    fi
-                  ''
-              }
-              if [[ $(<"$_file") == "$_current" ]]${
-                lib.optionalString (cfg.exe != null) " && ! ${pgrepBin} -qx ${lib.escapeShellArg cfg.exe}"
-              }; then
-                mv -f -- "$_tmp" "$_file" || { rm -f -- "$_tmp"; return 1; }
-              else
-                rm -f -- "$_tmp"
-                _stamp_write=0
-              fi
-            }
-            _patch_json
-            unset -f _patch_json
-          '';
+          key = body;
+          inherit body;
         });
     in
     {
@@ -199,6 +194,11 @@ in
                   paths = lib.mkOption {
                     type = lib.types.listOf lib.types.str;
                     default = [ ];
+                  };
+                  key = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = "Desired state whose changes rerun activation. Defaults to the activation script.";
                   };
                   extraKey = lib.mkOption {
                     type = lib.types.str;
@@ -263,7 +263,7 @@ in
                 data = wrapStamp {
                   relName = name;
                   inherit (gate) paths;
-                  key = "${entry.data}\n${gate.extraKey}";
+                  key = "${if gate.key == null then entry.data else gate.key}\n${gate.extraKey}";
                   body = entry.data;
                 };
               }
@@ -333,10 +333,8 @@ in
                   "${config.xdg.stateHome}/doppler/scopes.stamp"
                 ]
               }
-              rmdir ${lib.escapeShellArg "${config.xdg.stateHome}/doppler"} 2>/dev/null || :
-              ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
-                rm -rf -- ${lib.escapeShellArg "${config.home.homeDirectory}/Library/Fonts/HomeManager"}
-              ''}
+              legacy_doppler=${lib.escapeShellArg "${config.xdg.stateHome}/doppler"}
+              [[ ! -d $legacy_doppler ]] || rmdir -- "$legacy_doppler" 2>/dev/null || :
             )
           fi
         '';

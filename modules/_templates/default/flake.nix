@@ -1,5 +1,5 @@
 {
-  description = "Minimal consumer flake using shared overlay, naked devShell, and direnv";
+  description = "Minimal consumer flake with a shared overlay and a locked devShell";
 
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";

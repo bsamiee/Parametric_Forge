@@ -12,6 +12,10 @@
       inherit (config) xdg;
       inherit (config.local) cacheBase;
 
+      # --- [PATHS] ----------------------------------------------------------------------
+
+      uvCache = "${cacheBase}/uv";
+
       # --- [PYTHON_APPS] ----------------------------------------------------------------
 
       ps = pkgs.python3Packages;
@@ -28,15 +32,15 @@
 
       local.redeploy.cleaners.uv = {
         tier = "deep";
-        command = "UV_CACHE_DIR=${lib.escapeShellArg "${cacheBase}/uv"} ${lib.getExe config.programs.uv.package} cache prune";
+        command = "${lib.getExe config.programs.uv.package} cache prune --cache-dir ${lib.escapeShellArg uvCache}";
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
         (pythonFor pkgs)
-        pkgs.ruff
-        pkgs.ty
+        pkgs.local.ruff
+        pkgs.local.ty
         (toApp ps.trafilatura)
         (if isDarwin then pkgs.local.uv-tools else pkgs.local.uv-tools.headless)
       ]
@@ -53,11 +57,14 @@
       # --- [UV] -------------------------------------------------------------------------
 
       home.sessionVariables = {
-        UV_CACHE_DIR = "${cacheBase}/uv";
+        UV_CACHE_DIR = uvCache;
         RUFF_CACHE_DIR = "${xdg.cacheHome}/ruff";
         PYTHON_HISTORY = "${xdg.stateHome}/python/history";
       };
 
-      programs.uv.enable = true;
+      programs.uv = {
+        enable = true;
+        package = pkgs.local.uv;
+      };
     };
 }

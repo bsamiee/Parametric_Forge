@@ -45,25 +45,22 @@
 
         # Native installs update themselves in place, so a launcher per agent holds the QoS clamp every process it starts inherits
         agentLaunchers = lib.optional isDarwin (
-          pkgs.runCommandLocal "agent-launchers"
-            {
-              __structuredAttrs = true;
-              nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
-              agents = {
-                agy = "${config.xdg.binHome}/agy";
-                claude = "${config.xdg.binHome}/claude";
-                codex = "${config.xdg.binHome}/codex";
-              };
+          pkgs.runCommandLocal "agent-launchers" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
+            mkdir -p "$out/bin"
+            # taskpolicy sits outside the store, absent from the build sandbox
+            assertExecutable() { :; }
+            ${lib.concatMapStringsSep "\n"
+              (name: ''
+                makeBinaryWrapper /usr/sbin/taskpolicy "$out/bin/${name}" \
+                  --add-flag -c --add-flag utility --add-flag ${lib.escapeShellArg "${config.xdg.binHome}/${name}"}
+              '')
+              [
+                "agy"
+                "claude"
+                "codex"
+              ]
             }
-            ''
-              mkdir -p "$out/bin"
-              # taskpolicy sits outside the store, absent from the build sandbox
-              assertExecutable() { :; }
-              for name in "''${!agents[@]}"; do
-                makeBinaryWrapper /usr/sbin/taskpolicy "$out/bin/$name" \
-                  --add-flag -c --add-flag utility --add-flag "''${agents[$name]}"
-              done
-            ''
+          ''
         );
       in
       {
@@ -86,10 +83,6 @@
           pkgs.pkl
           pkgs.zig
 
-          # --- [DOCS_AND_SLIDES]
-
-          pkgs.slidev-cli
-
           # --- [PROFILING_AND_DEBUGGING]
 
           pkgs.hyperfine
@@ -99,7 +92,6 @@
 
           # --- [LINTERS]
 
-          pkgs.actionlint
           pkgs.ast-grep
           pkgs.editorconfig-checker
           (pkgFor "hk")
@@ -107,17 +99,13 @@
           pkgs.luajitPackages.luacheck
           pkgs.shellcheck
           pkgs.shfmt
-          pkgs.tombi
+          pkgs.local.tombi
           pkgs.zizmor
 
           # --- [BINARY_INSPECTION]
 
           pkgs.fq
 
-          # --- [GIS]
-
-          (pkgFor "gdal")
-          pkgs.pdal
         ]
         ++ agentLaunchers
         ++ lib.optionals isDarwin [
@@ -145,6 +133,21 @@
           llmAgents.antigravity-cli
           llmAgents.claude-code
           llmAgents.codex
+        ];
+      };
+
+    # --- [WORKSTATION] ------------------------------------------------------------------
+
+    role-workstation =
+      { pkgFor, pkgs, ... }:
+      {
+
+        # --- [PACKAGES]
+
+        home.packages = [
+          pkgs.slidev-cli
+          (pkgFor "gdal")
+          pkgs.pdal
         ];
       };
   };

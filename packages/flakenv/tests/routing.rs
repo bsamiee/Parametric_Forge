@@ -68,6 +68,10 @@ fn skips_flake_without_lockfile() -> io::Result<()> {
         .output()?;
     assert!(out.status.success());
     assert_eq!(out.stdout, b"");
+    let json = flakenv_cmd(&case.root, &proj)
+        .args(["export", "json", "--clean"])
+        .output()?;
+    assert_eq!(json.stdout, b"{}\n");
     assert!(!proj.join("flake.lock").exists());
     Ok(())
 }
@@ -78,10 +82,12 @@ fn delegates_envrc_to_direnv_fallback() -> io::Result<()> {
     let proj = case.root.join("third-party");
     fs::create_dir_all(&proj)?;
     fs::write(proj.join(".envrc"), "export FROM_ENVRC=1\n")?;
+    fs::write(proj.join("flake.nix"), "{ outputs = _: {}; }\n")?;
+    fs::write(proj.join("flake.lock"), "{\"version\":7}\n")?;
 
     let fake_direnv = case.write_exec(
         "fake-direnv",
-        "#!/bin/sh\nprintf 'DIRENV_FALLBACK:%s\\n' \"$*\"\n",
+        "#!/bin/sh\nprintf '{\"FROM_ENVRC\":\"1\"}\\n'\n",
     )?;
 
     let out = flakenv_cmd(&case.root, &proj)
@@ -90,67 +96,45 @@ fn delegates_envrc_to_direnv_fallback() -> io::Result<()> {
         .output()?;
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("DIRENV_FALLBACK:export zsh"));
+    assert_eq!(stdout, "export FROM_ENVRC='1';\n");
     Ok(())
 }
 
 #[test]
-fn routes_subdirectories_and_invalidates_on_route_watch() -> io::Result<()> {
+fn routes_follow_the_current_worktree_inputs() -> io::Result<()> {
     let case = TempCase::new("routes")?;
     let proj = case.root.join("mono");
     let sub = proj.join("libs/py/sub");
     fs::create_dir_all(&sub)?;
     fs::write(proj.join("flake.nix"), "{ outputs = _: {}; }\n")?;
     fs::write(proj.join("flake.lock"), "{\"version\":7}\n")?;
-    fs::write(
-        proj.join("libs/py/pyproject.toml"),
-        "members = [\"libs/py/sub\"]\n",
-    )?;
-
-    let eval_log = case.root.join("eval.log");
+    let watcher = proj.join("libs/py/route");
+    fs::write(&watcher, "one")?;
     let fake_nix = case.write_exec(
         "fake-nix",
-        &format!(
-            "#!/bin/sh\n\
-             if [ \"$1\" = \"eval\" ]; then\n\
-               printf 'eval\\n' >> '{}'\n\
-               printf '{{\"routes\":{{\"sub\":[\"libs/py/sub\"],\"default\":[\".\"]}},\"route_watches\":[\"libs/py/pyproject.toml\"]}}'\n\
-               exit 0\n\
-             fi\n\
-             exit 1\n",
-            eval_log.display()
-        ),
+        "#!/bin/sh\n[ \"$1\" = eval ] || exit 2\nprintf '{\"attr\":\"%s\",\"drv\":null,\"watches\":[\"libs/py/route\"],\"activation\":null}\\n' \"$(cat libs/py/route)\"\n",
     )?;
-
-    let first = flakenv_cmd(&case.root, &sub)
-        .env("FLAKENV_NIX_BIN", &fake_nix)
-        .arg("status")
-        .output()?;
+    let inspect = || {
+        flakenv_cmd(&case.root, &sub)
+            .env("FLAKENV_NIX_BIN", &fake_nix)
+            .arg("status")
+            .output()
+    };
+    let first = inspect()?;
     assert!(first.status.success());
-    let first_out = String::from_utf8_lossy(&first.stdout);
-    assert!(first_out.contains("attr: sub"));
-
-    // Second call uses cached routes.tsv without re-running nix eval
-    let second = flakenv_cmd(&case.root, &sub)
-        .env("FLAKENV_NIX_BIN", &fake_nix)
-        .arg("status")
-        .output()?;
+    assert!(
+        String::from_utf8_lossy(&first.stdout)
+            .lines()
+            .any(|line| line == "attr: one")
+    );
+    fs::write(&watcher, "two")?;
+    let second = inspect()?;
     assert!(second.status.success());
-    let evals_before = fs::read_to_string(&eval_log)?.lines().count();
-    assert_eq!(evals_before, 1);
-
-    // Mutating route_watches invalidates routes.tsv and re-runs nix eval
-    fs::write(
-        proj.join("libs/py/pyproject.toml"),
-        "members = [\"libs/py/sub\", \"libs/py/other\"]\n",
-    )?;
-    let third = flakenv_cmd(&case.root, &sub)
-        .env("FLAKENV_NIX_BIN", &fake_nix)
-        .arg("status")
-        .output()?;
-    assert!(third.status.success());
-    let evals_after = fs::read_to_string(&eval_log)?.lines().count();
-    assert_eq!(evals_after, 2);
+    assert!(
+        String::from_utf8_lossy(&second.stdout)
+            .lines()
+            .any(|line| line == "attr: two")
+    );
     Ok(())
 }
 
@@ -181,7 +165,8 @@ fn deny_overrides_trusted_prefixes_and_allow_restores() -> io::Result<()> {
         .output()?;
     assert!(allow.status.success());
 
-    let fake_nix = case.write_exec("fake-nix", "#!/bin/sh\nexit 1\n")?;
+    let fake_nix = case.write_exec("fake-nix",
+        "#!/bin/sh\nprintf '{\"attr\":\"default\",\"drv\":null,\"watches\":[],\"activation\":null}\\n'\n")?;
     let status = flakenv_cmd(&case.root, &proj)
         .env("FLAKENV_TRUSTED_PREFIXES", "/")
         .env("FLAKENV_NIX_BIN", &fake_nix)

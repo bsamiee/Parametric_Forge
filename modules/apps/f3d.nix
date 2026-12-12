@@ -12,7 +12,12 @@
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
   flake.modules.homeManager.darwin =
-    { config, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       inherit (config.local) theme;
       inherit (theme) roles;
@@ -21,9 +26,10 @@
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      home.file."Library/Application Support/f3d/config.json".source =
-        (pkgs.formats.json { }).generate "f3d-config.json"
-          [
+      home.activation.seedF3DPreferences =
+        let
+          directory = "${config.home.homeDirectory}/Library/Application Support/f3d";
+          defaults = (pkgs.formats.json { }).generate "f3d-config.json" [
             {
               options =
                 theme.hexOf {
@@ -56,5 +62,13 @@
               };
             }
           ];
+        in
+        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+          f3dConfigDir=${lib.escapeShellArg directory}
+          if [[ ! -e $f3dConfigDir/config.json && ! -L $f3dConfigDir/config.json && ! -e $f3dConfigDir/config.d && ! -L $f3dConfigDir/config.d ]]; then
+            run mkdir -p -- "$f3dConfigDir"
+            run ${lib.getExe' pkgs.coreutils "cp"} --update=none --no-preserve=mode -- ${defaults} "$f3dConfigDir/config.json"
+          fi
+        '';
     };
 }

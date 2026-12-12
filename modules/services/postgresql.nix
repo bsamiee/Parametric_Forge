@@ -1,16 +1,13 @@
 {
   aspects,
   portOptions,
-  siteOptions,
   ...
 }:
 {
 
   # --- [BASE] ---------------------------------------------------------------------------
 
-  flake.modules.nixos.base = {
-    imports = [ aspects.nixos.postgresql ];
-  };
+  flake.modules.nixos.base.imports = [ aspects.nixos.postgresql ];
 
   # --- [POSTGRESQL] ---------------------------------------------------------------------
 
@@ -25,388 +22,176 @@
       inherit (lib)
         mkDefault
         mkIf
-        mkMerge
         mkOption
         types
         ;
-      isDeploy = config.local.host.deploy or false;
-      inherit (config.local.site) network;
       pg = config.services.postgresql;
       cfg = config.local.postgresql;
-      hasBtrfs = lib.any (fs: fs.fsType == "btrfs") (lib.attrValues config.fileSystems);
-      usesIoUring = (pg.settings.io_method or "worker") == "io_uring";
 
-      # --- [PROFILES]
+      # --- [SOCKET]
 
-      profileSpec =
-        {
-          oltp = {
-            cacheNum = 5;
-            cacheDen = 8;
-            workDiv = 8;
-            workCap = 64;
-            maintDiv = 32;
-            workerMult = 1;
-            parallelDiv = 2;
-            maxWal = "2GB";
-            minWal = "512MB";
-          };
-          mixed = {
-            cacheNum = 5;
-            cacheDen = 8;
-            workDiv = 6;
-            workCap = 128;
-            maintDiv = 32;
-            workerMult = 1;
-            parallelDiv = 2;
-            maxWal = "2GB";
-            minWal = "512MB";
-          };
-          warehouse = {
-            cacheNum = 3;
-            cacheDen = 4;
-            workDiv = 4;
-            workCap = 256;
-            maintDiv = 16;
-            workerMult = 2;
-            parallelDiv = 1;
-            maxWal = "4GB";
-            minWal = "1GB";
-          };
-          minimal = {
-            cacheNum = 1;
-            cacheDen = 1;
-            workDiv = 8;
-            workCap = 64;
-            maintDiv = 32;
-            workerMult = 1;
-            parallelDiv = 2;
-            maxWal = "512MB";
-            minWal = "128MB";
-          };
-        }
-        .${cfg.profile};
-      sharedBuffersMB = lib.max 64 (cfg.tunedForRamMB / 4);
-      effectiveCacheMB = lib.max 128 ((cfg.tunedForRamMB * profileSpec.cacheNum) / profileSpec.cacheDen);
-      maintenanceWorkMemMB = lib.min 2048 (lib.max 64 (cfg.tunedForRamMB / profileSpec.maintDiv));
-      workMemMB = lib.max 4 (
-        lib.min profileSpec.workCap (cfg.tunedForRamMB / (cfg.maxConnections * profileSpec.workDiv))
-      );
-      maxWorkerProcesses = lib.max 4 (cfg.vcpus * profileSpec.workerMult);
-      maxParallelWorkers = lib.max 1 (cfg.vcpus / profileSpec.parallelDiv);
-      maxParallelPerOp = lib.max 1 (maxParallelWorkers / 2);
-
-      # --- [RESTIC_VERIFY]
-
-      resticVerify = pkgs.writeShellApplication {
-        name = "restic-verify-postgresql";
-        runtimeInputs = [
-          pkgs.coreutils
-          config.services.restic.backups.postgresql.package
-        ];
-        text = ''
-          # Deterministic 4-week full-pack sweep (slices 1/4..4/4 by ISO week) = 100% coverage every 28 days
-          printf -v week '%(%V)T' -1
-          slice=$(( (10#$week - 1) % 4 + 1 ))/4
-          restic check --read-data-subset="$slice"
-
-          # Zero-disk SIGPIPE-safe streaming restore proof: tail reads 100% of dump before matching trailer
-          trailer=''${ restic dump latest /all.sql | tail -n 10; }
-          [[ $trailer == *'PostgreSQL database dump complete'* ]]
-        '';
-      };
+      defaultSocket = "/run/postgresql";
+      socketDirectories =
+        map
+          (
+            fields:
+            let
+              quoted = lib.elemAt fields 0;
+            in
+            if quoted != null then
+              lib.replaceStrings [ ''""'' ] [ ''"'' ] quoted
+            else
+              lib.trim (lib.elemAt fields 3)
+          )
+          (
+            lib.filter builtins.isList (
+              builtins.split ''[[:space:]]*"(([^"]|"")*)"[[:space:]]*(,|$)|([^,]+)(,|$)'' (
+                pg.settings.unix_socket_directories or defaultSocket
+              )
+            )
+          );
+      # libpq and pgx treat commas in a host value as separators.
+      usableSocket = path: !lib.hasInfix "," path;
+      setupHost = lib.defaultTo (lib.findFirst (
+        path: lib.hasPrefix "@" path && usableSocket path
+      ) null socketDirectories) cfg.socketDirectory;
     in
     {
-      imports = [
-        aspects.nixos.systemd-hardening
-        portOptions
-        siteOptions
-      ];
+      imports = [ portOptions ];
 
       # --- [OPTIONS]
 
-      options.local.postgresql = {
-        profile = mkOption {
-          type = types.enum [
-            "oltp"
-            "mixed"
-            "warehouse"
-            "minimal"
-          ];
-          default = "oltp";
-        };
-        tunedForRamMB = mkOption {
-          type = types.ints.positive;
-          default = if cfg.profile == "minimal" then 512 else 8192;
-        };
-        vcpus = mkOption {
-          type = types.ints.positive;
-          default = if cfg.profile == "minimal" then 2 else 4;
-        };
-        maxConnections = mkOption {
-          type = types.ints.positive;
-          default = if cfg.profile == "minimal" then 32 else 64;
-        };
-        ioMethod = mkOption {
-          type = types.enum [
-            "io_uring"
-            "worker"
-            "sync"
-          ];
-          default = "io_uring";
-        };
-        walCompression = mkOption {
-          type = types.enum [
-            "zstd"
-            "lz4"
-            "pglz"
-            "off"
-          ];
-          default = "zstd";
-        };
-        parallelAutovacuumWorkers = mkOption {
-          type = types.ints.positive;
-          default = if cfg.profile == "minimal" then 1 else 2;
-        };
-        nocow = mkOption {
-          type = types.bool;
-          default = hasBtrfs;
-        };
-        backup = {
-          enable = mkOption {
-            type = types.bool;
-            default = isDeploy && (network.backup.b2Bucket or null) != null;
-          };
-          calendar = mkOption {
-            type = types.str;
-            default = "*-*-* 02:30:00";
-          };
-          verifyCalendar = mkOption {
-            type = types.str;
-            default = "Sun 03:30";
-          };
-        };
+      options.services.postgresql.settings = mkOption {
+        type = types.submodule (
+          { config, ... }: {
+            options = {
+              max_connections = mkOption {
+                type = types.nullOr (
+                  types.coercedTo (types.strMatching "[1-9][0-9]*") lib.toInt types.ints.positive
+                );
+                default = null;
+                description = "PostgreSQL connection limit, used to size working memory when a memory budget is set.";
+              };
+              work_mem = mkOption {
+                type = types.nullOr (types.either types.ints.positive types.str);
+                default =
+                  let
+                    ram = cfg.tunedForRamMB;
+                    connections = lib.defaultTo 100 config.max_connections;
+                  in
+                  # Several plan nodes can allocate work_mem in each active connection.
+                  if ram == null then
+                    null
+                  else
+                    "${toString (lib.min 65536 (lib.max 64 (ram * 1024 / (connections * 8))))}kB";
+                description = "Memory per query operation, sized from the optional memory budget and connection limit by default.";
+              };
+            };
+          }
+        );
       };
 
-      config = mkIf pg.enable (mkMerge [
-        {
+      options.local.postgresql = {
+        tunedForRamMB = mkOption {
+          type = types.nullOr types.ints.positive;
+          default = null;
+          description = "Memory in MiB available to PostgreSQL and its filesystem cache. Null keeps PostgreSQL's memory defaults.";
+        };
+        vcpus = mkOption {
+          type = types.nullOr types.ints.positive;
+          default = null;
+          description = "Logical CPUs available to PostgreSQL. Null keeps PostgreSQL's parallel worker defaults.";
+        };
+        socketDirectory = mkOption {
+          type = types.nullOr types.str;
+          default = lib.findFirst (path: lib.hasPrefix "/" path && usableSocket path) null socketDirectories;
+          readOnly = true;
+          description = "First filesystem socket directory usable by local PostgreSQL clients.";
+        };
+        peerIsolation = lib.mkEnableOption "peer access restricted to the database named for the Unix user";
+        nocow = lib.mkEnableOption "NOCOW inheritance on the PostgreSQL data directory";
+      };
 
-          # --- [POSTGRESQL]
+      config = mkIf pg.enable {
+        # --- [DEFINITIONS]
 
-          local.ports = lib.optionalAttrs ((pg.settings.listen_addresses or "localhost") != "") {
-            ${toString (pg.settings.port or 5432)} = "postgresql";
-          };
+        local.ports = lib.optionalAttrs (pg.settings.listen_addresses != "") {
+          ${toString pg.settings.port} = "postgresql";
+        };
+        system.switch.inhibitors.postgresqlMajor = lib.versions.major pg.package.version;
 
-          services.postgresql = {
-            # Priority 900 beats nixpkgs mkDefault (1000) postgresql_18 while allowing host overrides (100)
-            package = lib.mkOverride 900 pkgs.postgresql_19;
-            # Strict per-DB peer isolation over Unix socket; overrides niks3.nix's `local all niks3 peer`
-            authentication = lib.mkForce ''
-              local all      postgres peer map=postgres
-              local sameuser all      peer
-            '';
-            initialScript = pkgs.writeText "pg-init.sql" ''
+        # --- [POSTGRESQL]
+
+        services.postgresql = {
+          package = lib.mkOverride 900 pkgs.postgresql_19;
+          authentication = mkIf cfg.peerIsolation (
+            lib.mkOrder 1400 ''
+              local all      ${pg.superUser} peer map=postgres
+              local sameuser all peer
+              local all      all reject
+            ''
+          );
+          initialScript = mkDefault (
+            pkgs.writeText "pg-init.sql" ''
+              \set ON_ERROR_STOP on
               CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
               \connect template1
               CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
-            '';
-            settings = {
-              # Beat nixpkgs priority-100 "localhost" while yielding cleanly to enableTCPIP = true and explicit host overrides
-              listen_addresses = mkIf (!pg.enableTCPIP) (lib.mkOverride 90 "");
-              max_connections = mkDefault cfg.maxConnections;
-              shared_buffers = mkDefault "${toString sharedBuffersMB}MB";
-              effective_cache_size = mkDefault "${toString effectiveCacheMB}MB";
-              work_mem = mkDefault "${toString workMemMB}MB";
-              maintenance_work_mem = mkDefault "${toString maintenanceWorkMemMB}MB";
-              max_worker_processes = mkDefault maxWorkerProcesses;
-              max_parallel_workers = mkDefault maxParallelWorkers;
-              max_parallel_workers_per_gather = mkDefault maxParallelPerOp;
-              max_parallel_maintenance_workers = mkDefault maxParallelPerOp;
-              io_method = mkDefault cfg.ioMethod;
-              # Coalesce adjacent NVMe/virtio-scsi io_uring streams (PG 19 default 128kB for both)
-              io_max_combine_limit = mkDefault "512kB";
-              io_combine_limit = mkDefault "256kB";
-              effective_io_concurrency = mkDefault 200;
-              maintenance_io_concurrency = mkDefault 100;
-              random_page_cost = mkDefault 1.1;
-              wal_compression = mkDefault cfg.walCompression;
-              checkpoint_timeout = mkDefault "15min";
-              max_wal_size = mkDefault profileSpec.maxWal;
-              min_wal_size = mkDefault profileSpec.minWal;
-              autovacuum_worker_slots = mkDefault (lib.max 4 (cfg.parallelAutovacuumWorkers * 2));
-              autovacuum_max_workers = mkDefault cfg.parallelAutovacuumWorkers;
-              autovacuum_naptime = mkDefault "30s";
-              autovacuum_vacuum_scale_factor = mkDefault 5.0e-2;
-              autovacuum_analyze_scale_factor = mkDefault 2.0e-2;
-              autovacuum_vacuum_cost_limit = mkDefault 400;
-              idle_in_transaction_session_timeout = mkDefault "5min";
-              # Bound lock pileups across migrations/GC without aborting streaming pg_dumpall
-              lock_timeout = mkDefault "30s";
+            ''
+          );
+          settings = lib.mkMerge [
+            {
               shared_preload_libraries = [ "pg_stat_statements" ];
+              log_line_prefix = mkDefault "user=%u db=%d app=%a [%p] ";
+              log_lock_waits = mkDefault true;
               track_io_timing = mkDefault true;
               track_wal_io_timing = mkDefault true;
-              # Drop PG's redundant %m timestamp under journald; add multi-tenant attribution
-              log_line_prefix = mkDefault "user=%u db=%d app=%a [%p] ";
-              log_min_duration_statement = mkDefault 500;
-              log_lock_waits = mkDefault true;
-              log_temp_files = mkDefault 0;
-              log_autovacuum_min_duration = mkDefault "1s";
-            };
-          };
+            }
+            (mkIf (cfg.tunedForRamMB != null) (
+              let
+                ram = cfg.tunedForRamMB;
+              in
+              {
+                shared_buffers = mkDefault "${toString (lib.max 1 (ram / 4))}MB";
+                effective_cache_size = mkDefault "${toString (lib.max 1 (ram * 3 / 4))}MB";
+                autovacuum_work_mem = mkIf (ram < 2048) (mkDefault "${toString (lib.max 1 (ram / 32))}MB");
+              }
+            ))
+            (mkIf (cfg.vcpus != null) {
+              max_parallel_workers = mkDefault (lib.min 8 (cfg.vcpus / 2));
+            })
+          ];
+        };
 
-          # Block live switch across PostgreSQL major versions alone
-          system.switch.inhibitors.postgresqlMajor = lib.versions.major pg.package.version;
-
-          # --- [OOM_AND_IO_URING]
-
-          systemd.services.postgresql = {
-            # Shield postmaster while resetting forked client backends to killable score 0
+        systemd.services = {
+          postgresql = {
             environment = {
               PG_OOM_ADJUST_FILE = "/proc/self/oom_score_adj";
               PG_OOM_ADJUST_VALUE = "0";
             };
-            serviceConfig = mkMerge [
-              {
-                OOMScoreAdjust = -900;
-                ManagedOOMPreference = mkDefault "avoid";
-              }
-              (mkIf usesIoUring { LimitMEMLOCK = "infinity"; })
-            ];
+            serviceConfig = {
+              OOMScoreAdjust = -900;
+              ManagedOOMPreference = mkDefault "avoid";
+              LimitMEMLOCK = mkIf ((pg.settings.io_method or null) == "io_uring") "infinity";
+              ReadWritePaths = map (path: lib.replaceStrings [ "%" ] [ "%%" ] (builtins.toJSON path)) (
+                lib.filter (path: lib.hasPrefix "/" path && path != defaultSocket) socketDirectories
+              );
+            };
           };
-        }
-        (mkIf cfg.nocow {
+          postgresql-setup.environment.PGHOST = mkIf (setupHost != null) (mkDefault setupHost);
+        };
 
-          # --- [BTRFS_NOCOW]
+        # --- [STORAGE]
 
-          environment.systemPackages = [ pkgs.e2fsprogs ];
-          systemd.tmpfiles.settings."10-postgresql-nocow"."/var/lib/postgresql" = {
-            d = {
-              user = "postgres";
-              group = "postgres";
-              mode = "0750";
-            };
-            h.argument = "+C";
+        environment.systemPackages = mkIf cfg.nocow [ pkgs.e2fsprogs ];
+        systemd.tmpfiles.settings."10-postgresql-nocow".${pg.dataDir} = mkIf cfg.nocow {
+          d = {
+            user = ":postgres";
+            group = ":postgres";
+            mode = ":0700";
           };
-        })
-        (mkIf cfg.backup.enable (
-          let
-            inherit (config.local) user;
-            inherit (config.local.machineSecrets) secrets;
-            placeholders = config.local.machineSecrets.placeholder;
-            hostName = config.local.host.name or config.networking.hostName;
-            noRestartRestic =
-              lib.genAttrs
-                [
-                  "restic-backups-postgresql"
-                  "restic-verify-postgresql"
-                ]
-                (_: {
-                  restart = false;
-                });
-            resticHardening = {
-              profile = "oneshot";
-              memoryDenyWriteExecute = true;
-              maxExposure = 30;
-            };
-          in
-          {
-
-            # --- [OFFSITE_BACKUP]
-
-            local.machineSecrets = {
-              secrets = {
-                b2-account-id.ref = user.onePassword.ref "BACKBLAZE_ACCESS_KEY_ID/token";
-                b2-account-key.ref = user.onePassword.ref "BACKBLAZE_SECRET_ACCESS_KEY/token";
-                # Passed via RESTIC_PASSWORD_FILE so restic.nix Bash `source` never interprets password metacharacters
-                restic-password = {
-                  ref = user.onePassword.ref "RESTIC_BACKUP_PASSWORD/password";
-                  owner = "postgres";
-                  group = "postgres";
-                  services = noRestartRestic;
-                };
-              };
-              templates."restic-pg.env" = {
-                owner = "postgres";
-                group = "postgres";
-                services = noRestartRestic;
-                content = ''
-                  B2_ACCOUNT_ID=${placeholders.b2-account-id}
-                  B2_ACCOUNT_KEY=${placeholders.b2-account-key}
-                '';
-              };
-            };
-
-            services.restic.backups.postgresql = {
-              user = "postgres";
-              initialize = true;
-              repository = "b2:${network.backup.b2Bucket}:${hostName}/postgresql";
-              passwordFile = secrets.restic-password.path;
-              environmentFile = config.local.machineSecrets.templates."restic-pg.env".path;
-              command = [
-                "${lib.getExe' pg.finalPackage "pg_dumpall"}"
-                "--clean"
-                "--if-exists"
-              ];
-              extraBackupArgs = [
-                "--stdin-filename"
-                "all.sql"
-                "--tag"
-                "postgresql"
-              ];
-              pruneOpts = [
-                "--keep-daily 14"
-                "--keep-weekly 4"
-                "--keep-monthly 6"
-              ];
-              timerConfig = {
-                OnCalendar = cfg.backup.calendar;
-                RandomizedDelaySec = "15m";
-                Persistent = true;
-              };
-            };
-
-            systemd.services.restic-backups-postgresql = {
-              requires = [ "postgresql.target" ];
-              after = [ "postgresql.target" ];
-              hardening = resticHardening;
-            };
-
-            systemd.services.restic-verify-postgresql =
-              let
-                backupUnit = config.systemd.services.restic-backups-postgresql;
-              in
-              {
-                description = "Verify PostgreSQL Restic repository integrity and latest SQL dump";
-                wants = [ "network-online.target" ];
-                after = [
-                  "network-online.target"
-                  "restic-backups-postgresql.service"
-                ];
-                # Strip systemd-synthesized PATH (restic.nix adds ssh) so it never collides with this unit's own PATH
-                environment = removeAttrs backupUnit.environment [ "PATH" ];
-                serviceConfig = {
-                  Type = "oneshot";
-                  ExecStart = lib.getExe resticVerify;
-                  inherit (backupUnit.serviceConfig)
-                    User
-                    EnvironmentFile
-                    CacheDirectory
-                    CacheDirectoryMode
-                    ;
-                };
-                hardening = resticHardening;
-              };
-
-            systemd.timers.restic-verify-postgresql = {
-              wantedBy = [ "timers.target" ];
-              timerConfig = {
-                OnCalendar = cfg.backup.verifyCalendar;
-                RandomizedDelaySec = "30m";
-                Persistent = true;
-              };
-            };
-          }
-        ))
-      ]);
+          h.argument = "+C";
+        };
+      };
     };
 }

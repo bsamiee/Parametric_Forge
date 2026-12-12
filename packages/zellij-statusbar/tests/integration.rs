@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
 use anstyle::{Effects, RgbColor, Style};
 use proptest::prelude::*;
@@ -12,10 +15,11 @@ use strum::IntoEnumIterator;
 use zellij_tile::{
     graphemes,
     prelude::{
-        AttentionSource, AttentionStatus, BlockedKind, ClientInfo, Event, EventContext, EventType,
-        InputMode, KeyWithModifier, ModeInfo, Mouse, PaneId, PaneInfo, PaneManifest,
-        PermissionStatus, PermissionType, PipeMessage, PipeSource, PluginCommand, RenderResponse,
-        Slot, SlotId, SlotKind, TabInfo, actions::Action,
+        AttentionCounts, AttentionSource, AttentionStatus, BlockedKind, ClientId, ClientInfo,
+        Event, EventContext, EventType, InputMode, KeyWithModifier, ModeInfo, Mouse, MuteScope,
+        PaneAttention, PaneId, PaneInfo, PaneManifest, PermissionStatus, PermissionType,
+        PipeMessage, PipeSource, PluginCommand, RenderResponse, Slot, SlotId, SlotKind,
+        TabAttention, TabInfo, actions::Action,
     },
     shim::{DecodeError, Message, plugin_api::plugin_command::ProtobufPluginCommand},
 };
@@ -36,6 +40,8 @@ enum Failure {
     Color(#[from] ColorError),
     #[error("no {hit:?} in {line:?}")]
     MissingHit { hit: Hit, line: String },
+    #[error("settings fixture has no object at {0:?}")]
+    FixturePath(String),
     #[error("compose refused {cols} columns")]
     Compose { cols: usize },
     #[error("slot {slot} drew nothing")]
@@ -57,7 +63,7 @@ fn fixture_json() -> Result<Value, serde_json::Error> {
 }
 
 fn fixture() -> Result<Config, serde_json::Error> {
-    serde_json::from_str(FIXTURE)
+    Config::from_json(FIXTURE)
 }
 
 fn slot(id: SlotId, role: Option<&str>, kind: SlotKind) -> Slot {
@@ -72,16 +78,21 @@ fn slot(id: SlotId, role: Option<&str>, kind: SlotKind) -> Slot {
 }
 
 fn tab(position: usize, name: &str, active: bool, needs_you: usize, failed: usize) -> TabInfo {
-    let mut tab = TabInfo {
+    TabInfo {
         position,
         tab_id: position,
         name: name.to_owned(),
         active,
+        attention: TabAttention {
+            counts: AttentionCounts {
+                needs_you,
+                failed,
+                ..AttentionCounts::default()
+            },
+            ..TabAttention::default()
+        },
         ..TabInfo::default()
-    };
-    tab.attention.counts.needs_you = needs_you;
-    tab.attention.counts.failed = failed;
-    tab
+    }
 }
 
 fn quiet(id: u32, is_focused: bool) -> PaneInfo {
@@ -93,35 +104,65 @@ fn quiet(id: u32, is_focused: bool) -> PaneInfo {
     }
 }
 
-fn merge(base: &mut Value, patch: &Value) {
-    if let (Some(base), Some(patch)) = (base.as_object_mut(), patch.as_object()) {
-        for (key, value) in patch {
-            match base.get_mut(key) {
-                Some(existing) if existing.is_object() && value.is_object() => {
-                    merge(existing, value);
-                }
-                _ => {
-                    base.insert(key.clone(), value.clone());
-                }
-            }
-        }
+fn with_status(status: AttentionStatus, source: Option<AttentionSource>) -> PaneInfo {
+    PaneInfo {
+        attention: PaneAttention {
+            status,
+            source,
+            ..PaneAttention::default()
+        },
+        ..PaneInfo::default()
     }
 }
 
-fn pane(patch: &Value) -> Result<PaneInfo, serde_json::Error> {
-    let mut value = serde_json::to_value(PaneInfo::default())?;
-    merge(&mut value, patch);
-    serde_json::from_value(value)
+fn needs_you(id: u32, kind: BlockedKind, source: Option<AttentionSource>) -> PaneInfo {
+    let mut pane = PaneInfo {
+        id,
+        ..with_status(AttentionStatus::NeedsYou, source)
+    };
+    pane.attention.detail.kind = Some(kind);
+    pane
 }
 
-fn asking(id: u32) -> Result<PaneInfo, serde_json::Error> {
-    pane(&json!({ "id": id, "attention": { "status": "NeedsYou", "source": "Bell" } }))
+fn asking(id: u32) -> PaneInfo {
+    PaneInfo {
+        id,
+        ..with_status(AttentionStatus::NeedsYou, Some(AttentionSource::Bell))
+    }
+}
+
+fn agent(status: AttentionStatus, child: Option<&str>) -> PaneInfo {
+    let mut pane = with_status(status, Some(AttentionSource::ProgramStatus));
+    pane.program_status.resize_with(1, Default::default);
+    if let Some(record) = pane.program_status.first_mut() {
+        record.id = child.map(str::to_owned);
+    }
+    pane
+}
+
+fn muted(status: AttentionStatus, scope: MuteScope) -> PaneInfo {
+    PaneInfo {
+        attention: PaneAttention {
+            status,
+            muted: Some(scope),
+            ..PaneAttention::default()
+        },
+        ..PaneInfo::default()
+    }
 }
 
 fn manifest(tabs: Vec<(usize, Vec<PaneInfo>)>) -> PaneManifest {
     PaneManifest {
         panes: tabs.into_iter().collect(),
     }
+}
+
+fn pane_update(panes: Vec<PaneInfo>) -> Event {
+    Event::PaneUpdate(manifest(vec![(0, panes)]))
+}
+
+fn client_focus(client: ClientId, pane: PaneId) -> Event {
+    Event::ListClients(vec![ClientInfo::new(client, pane, String::new(), true)])
 }
 
 fn mode(mode: InputMode) -> Event {
@@ -132,8 +173,28 @@ fn mode(mode: InputMode) -> Event {
     })
 }
 
-const fn at(slot_id: Option<SlotId>, client_id: Option<u32>) -> EventContext {
+const fn at(slot_id: Option<SlotId>, client_id: Option<ClientId>) -> EventContext {
     EventContext { slot_id, client_id }
+}
+
+fn timeline(bar: &mut StatusBar) -> impl FnMut(u64, EventContext, Event) -> Outcome + '_ {
+    let start = Instant::now();
+    move |seconds, context, event| bar.update(event, context, start + Duration::from_secs(seconds))
+}
+
+fn outcome<const N: usize>(render: RenderResponse, effects: [Effect; N]) -> Outcome {
+    Outcome {
+        render,
+        effects: Vec::from(effects),
+    }
+}
+
+fn highlight_panes(highlight: &[u32], unhighlight: &[u32]) -> Effect {
+    let terminals = |ids: &[u32]| ids.iter().copied().map(PaneId::Terminal).collect();
+    Effect::HighlightPanes {
+        highlight: terminals(highlight),
+        unhighlight: terminals(unhighlight),
+    }
 }
 
 fn key(text: &'static str) -> Result<KeyWithModifier, Failure> {
@@ -142,6 +203,29 @@ fn key(text: &'static str) -> Result<KeyWithModifier, Failure> {
             text,
             reason: error.to_string(),
         })
+}
+
+const fn view(tabs: &[TabInfo], mode: InputMode) -> ClientView<'_> {
+    ClientView {
+        mode,
+        session: "dev",
+        tabs,
+        hover: None,
+    }
+}
+
+fn styled(style: Style, value: &str) -> Line {
+    let mut line = Line::default();
+    line.push(style, value);
+    line
+}
+
+fn hit_line(hit: Hit, style: Style, value: &str) -> Line {
+    let mut line = Line::default();
+    line.hit(hit, |line| {
+        line.push(style, value);
+    });
+    line
 }
 
 fn plain(line: &Line) -> String {
@@ -185,61 +269,58 @@ fn strip_sgr(ansi: &str) -> String {
     out
 }
 
-fn unicode_text() -> impl Strategy<Value = String> {
-    prop::collection::vec(
-        prop::sample::select(vec![
-            "a",
-            "Z",
-            " ",
-            "می\u{200C}خواهم",
-            "ا\u{0654}ب\u{064E}",
-            "日",
-            "本",
-            "👨\u{200D}👩\u{200D}👧",
-            "❤\u{FE0F}",
-            "\x1b",
-            "\x07",
-            "\u{2028}",
-        ]),
-        0..20,
-    )
-    .prop_map(|parts| parts.concat())
+fn text_generated(controls: bool, max_parts: usize) -> impl Strategy<Value = String> {
+    let glyphs = [
+        "a",
+        "Z",
+        " ",
+        "می\u{200C}خواهم",
+        "ا\u{0654}ب\u{064E}",
+        "日",
+        "本",
+        "👨\u{200D}👩\u{200D}👧",
+        "❤\u{FE0F}",
+    ];
+    let alphabet: Vec<_> = glyphs
+        .into_iter()
+        .chain(
+            ["\x1b", "\x07", "\u{2028}"]
+                .into_iter()
+                .filter(move |_| controls),
+        )
+        .collect();
+    prop::collection::vec(prop::sample::select(alphabet), 0..max_parts)
+        .prop_map(|parts| parts.concat())
 }
 
-fn clean_segment() -> impl Strategy<Value = String> {
-    prop::collection::vec(
-        prop::sample::select(vec![
-            "a",
-            "x",
-            " ",
-            "می\u{200C}خواهم",
-            "ا\u{0654}",
-            "日",
-            "👨\u{200D}👩\u{200D}👧",
-            "❤\u{FE0F}",
-        ]),
-        0..10,
-    )
-    .prop_map(|parts| parts.concat())
+fn styled_segments(segments: &[String]) -> Line {
+    let mut line = Line::default();
+    for (index, segment) in segments.iter().enumerate() {
+        let style = Style::new() | Effects::new().set(Effects::BOLD, !index.is_multiple_of(2));
+        line.hit(Hit::Tab(index), |line| {
+            line.push(style, segment);
+        });
+    }
+    line
 }
 
-fn alert_state() -> Result<(Config, [TabInfo; 2], Attention), Failure> {
-    let asking = pane(&json!({
-        "id": 10,
-        "attention": { "status": "NeedsYou", "detail": { "kind": "Permission" } }
-    }))?;
-    let failed = pane(&json!({
-        "id": 11,
-        "title": "zsh",
-        "attention": { "status": "Failed" },
-        "command_state": {
-            "last": { "result": "Failed", "ended_ms": 1, "command": { "text": "cargo check", "source": "Shell" } }
-        }
-    }))?;
+fn alert_state() -> Result<([TabInfo; 2], Attention), Failure> {
+    let failed = PaneInfo {
+        id: 11,
+        title: "zsh".to_owned(),
+        command_state: serde_json::from_value(json!({
+            "phase": "Finished",
+            "last": { "result": "Failed", "ended_ms": 1, "command": { "text": "cargo check", "source": "Shell" } },
+            "reports_markers": false
+        }))?,
+        ..with_status(AttentionStatus::Failed, None)
+    };
     Ok((
-        fixture()?,
         [tab(0, "Tab #1", true, 0, 0), tab(1, "build", false, 1, 1)],
-        Attention::default().update(&manifest(vec![(1, vec![asking, failed])])),
+        Attention::default().update(&manifest(vec![(
+            1,
+            vec![needs_you(10, BlockedKind::Permission, None), failed],
+        )])),
     ))
 }
 
@@ -267,13 +348,8 @@ fn shorten_cuts_whole_graphemes_and_strips_controls(
 fn two_hits() -> Result<(Line, Style), ColorError> {
     let red = Color24::try_from(0x00FF_0000)?.fg();
     let blue = Color24::try_from(0x0000_00FF)?.fg();
-    let mut line = Line::default();
-    line.hit(Hit::Tab(0), |line| {
-        line.push(red, "ab");
-    })
-    .hit(Hit::Notice, |line| {
-        line.push(blue, "日本語");
-    });
+    let mut line = hit_line(Hit::Tab(0), red, "ab");
+    line.append(&hit_line(Hit::Notice, blue, "日本語"));
     Ok((line, blue))
 }
 
@@ -318,9 +394,7 @@ fn line_clip_keeps_grapheme_clusters_whole(
     #[case] cols: usize,
     #[case] want: &str,
 ) {
-    let mut line = Line::default();
-    line.push(Style::new(), text);
-    let clipped = line.clip(cols);
+    let clipped = styled(Style::new(), text).clip(cols);
     assert_eq!(
         (plain(&clipped).as_str(), clipped.width()),
         (want, cols),
@@ -367,18 +441,9 @@ fn appending_lines_gives_a_merged_grapheme_to_its_first_hit(
     #[case] cluster: &str,
     #[case] style: Style,
 ) {
-    let mut line = Line::default();
-    line.hit(Hit::Tab(41), |line| {
-        line.push(Style::new(), first);
-    });
-    let mut suffix = Line::default();
-    suffix
-        .hit(Hit::Notice, |line| {
-            line.push(style, second);
-        })
-        .hit(Hit::Session, |line| {
-            line.push(style, "xy");
-        });
+    let mut line = hit_line(Hit::Tab(41), Style::new(), first);
+    let mut suffix = hit_line(Hit::Notice, style, second);
+    suffix.append(&hit_line(Hit::Session, style, "xy"));
     line.append(&suffix);
     assert_eq!(
         (plain(&line), line.width(), line.hits().collect::<Vec<_>>()),
@@ -412,13 +477,8 @@ fn appending_lines_gives_a_merged_grapheme_to_its_first_hit(
 
 #[test]
 fn line_text_strips_controls_that_would_break_single_row_geometry() {
-    let mut line = Line::default();
-    line.hit(Hit::Session, |line| {
-        line.push(Style::new(), "dev\n\x07\u{2028}session");
-    })
-    .hit(Hit::Notice, |line| {
-        line.push(Style::new(), "!");
-    });
+    let mut line = hit_line(Hit::Session, Style::new(), "dev\n\x07\u{2028}session");
+    line.append(&hit_line(Hit::Notice, Style::new(), "!"));
     assert_eq!(
         (plain(&line), line.width(), line.at(10)),
         ("devsession!".to_owned(), 11, Some(Hit::Notice))
@@ -428,18 +488,9 @@ fn line_text_strips_controls_that_would_break_single_row_geometry() {
 #[test]
 fn compose_anchors_centers_translates_hits_and_refuses_overflow() -> Result<(), Failure> {
     let empty = Line::default();
-    let mut left = Line::default();
-    left.hit(Hit::Tab(0), |line| {
-        line.push(Style::new(), "LEFT");
-    });
-    let mut center = Line::default();
-    center.hit(Hit::Notice, |line| {
-        line.push(Style::new(), "! ask");
-    });
-    let mut right = Line::default();
-    right.hit(Hit::Session, |line| {
-        line.push(Style::new(), "RIGHT");
-    });
+    let left = hit_line(Hit::Tab(0), Style::new(), "LEFT");
+    let center = hit_line(Hit::Notice, Style::new(), "! ask");
+    let right = hit_line(Hit::Session, Style::new(), "RIGHT");
     let anchored =
         Line::compose(&left, &center, &right, 24, 8).ok_or(Failure::Compose { cols: 24 })?;
     assert_eq!(
@@ -452,13 +503,15 @@ fn compose_anchors_centers_translates_hits_and_refuses_overflow() -> Result<(), 
         (24, Some(Hit::Tab(0)), Some(Hit::Notice), Some(Hit::Session)),
         "center starts at anchor column 8"
     );
-    let centered =
-        Line::compose(&left, &center, &right, 24, 2).ok_or(Failure::Compose { cols: 24 })?;
-    assert_eq!(
-        centered.at(9),
-        Some(Hit::Notice),
-        "anchor inside the left part centers in the slack"
-    );
+    for anchor in [2, usize::MAX] {
+        let centered = Line::compose(&left, &center, &right, 24, anchor)
+            .ok_or(Failure::Compose { cols: 24 })?;
+        assert_eq!(
+            centered.at(9),
+            Some(Hit::Notice),
+            "out-of-range anchor {anchor}"
+        );
+    }
     let exact = Line::compose(&left, &empty, &right, 9, 0).ok_or(Failure::Compose { cols: 9 })?;
     assert_eq!(
         (plain(&exact).as_str(), exact.at(4)),
@@ -475,16 +528,14 @@ fn compose_anchors_centers_translates_hits_and_refuses_overflow() -> Result<(), 
 
 #[test]
 fn compose_refuses_overflow_when_adjacent_components_form_a_wider_grapheme() {
-    let mut left = Line::default();
-    left.push(Style::new(), "❤");
-    let mut right = Line::default();
-    right.push(Style::new(), "\u{FE0F}");
+    let left = styled(Style::new(), "❤");
+    let right = styled(Style::new(), "\u{FE0F}");
     assert_eq!(Line::compose(&left, &Line::default(), &right, 1, 0), None);
 }
 
 #[proptest::property_test]
 fn shorten_never_exceeds_cols_and_is_valid_grapheme_prefix(
-    #[strategy = unicode_text()] text: String,
+    #[strategy = text_generated(true, 20)] text: String,
     #[strategy = 0_usize..=64] cols: usize,
 ) {
     let clean = graphemes::strip_control_characters(&text);
@@ -508,21 +559,10 @@ fn shorten_never_exceeds_cols_and_is_valid_grapheme_prefix(
 
 #[proptest::property_test]
 fn line_clip_never_exceeds_cols_and_hits_stay_in_bounds(
-    #[strategy = prop::collection::vec(clean_segment(), 0..6)] segments: Vec<String>,
+    #[strategy = prop::collection::vec(text_generated(false, 10), 0..6)] segments: Vec<String>,
     #[strategy = 0_usize..=80] cols: usize,
 ) {
-    let mut line = Line::default();
-    for (index, segment) in segments.iter().enumerate() {
-        let style = if index % 2 == 0 {
-            Style::new()
-        } else {
-            Style::new().bold()
-        };
-        line.hit(Hit::Tab(index), |line| {
-            line.push(style, segment);
-        });
-    }
-    let clipped = line.clip(cols);
+    let clipped = styled_segments(&segments).clip(cols);
     prop_assert!(clipped.width() <= cols, "{segments:?} at {cols}");
     prop_assert_eq!(
         graphemes::display_width(&plain(&clipped)),
@@ -541,17 +581,9 @@ fn line_clip_never_exceeds_cols_and_hits_stay_in_bounds(
 
 #[proptest::property_test]
 fn line_ansi_resets_and_preserves_plain_text(
-    #[strategy = prop::collection::vec(clean_segment(), 0..6)] segments: Vec<String>,
+    #[strategy = prop::collection::vec(text_generated(false, 10), 0..6)] segments: Vec<String>,
 ) {
-    let mut line = Line::default();
-    for (index, segment) in segments.iter().enumerate() {
-        let style = if index % 2 == 0 {
-            Style::new()
-        } else {
-            Style::new().bold()
-        };
-        line.push(style, segment);
-    }
+    let line = styled_segments(&segments);
     let rendered = line.ansi().to_string();
     prop_assert!(rendered.ends_with("\x1b[0m"), "{rendered:?}");
     prop_assert_eq!(strip_sgr(&rendered), plain(&line));
@@ -632,12 +664,14 @@ fn config_refuses_malformed_documents(
     #[case] want: String,
 ) -> Result<(), Failure> {
     let mut document = fixture_json()?;
-    if let Some(object) = document.pointer_mut(parent).and_then(Value::as_object_mut) {
-        let _ = match value {
-            Some(value) => object.insert(field.to_owned(), value),
-            None => object.remove(field),
-        };
-    }
+    let object = document
+        .pointer_mut(parent)
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| Failure::FixturePath(parent.to_owned()))?;
+    let _ = match value {
+        Some(value) => object.insert(field.to_owned(), value),
+        None => object.remove(field),
+    };
     assert_eq!(
         serde_json::from_value::<Config>(document)
             .map_err(|error| error.to_string())
@@ -715,147 +749,98 @@ fn next_rebinds_chord_in_each_mode_and_key_in_session() -> Result<(), Failure> {
 // --- [ATTENTION]
 
 #[rstest]
-#[case::plugin_ignored(
-    json!({ "is_plugin": true, "attention": { "status": "NeedsYou", "source": "Bell" } }),
-    None
+#[case::plugin(PaneInfo { is_plugin: true, ..asking(0) }, None)]
+#[case::muted_pane(muted(AttentionStatus::NeedsYou, MuteScope::Pane), None)]
+#[case::muted_tab(muted(AttentionStatus::Failed, MuteScope::Tab), None)]
+#[case::muted_session(muted(AttentionStatus::Failed, MuteScope::Session), None)]
+#[case::needs_you(
+    needs_you(0, BlockedKind::Question, Some(AttentionSource::Notification)),
+    Some(Status::Asking(Ask { kind: Some(BlockedKind::Question), source: Some(AttentionSource::Notification) }))
 )]
-#[case::muted_pane_ignored(
-    json!({ "attention": { "status": "NeedsYou", "muted": "Pane" } }),
-    None
-)]
-#[case::muted_tab_ignored(json!({ "attention": { "status": "Failed", "muted": "Tab" } }), None)]
-#[case::muted_session_ignored(
-    json!({ "attention": { "status": "Failed", "muted": "Session" } }),
-    None
-)]
-#[case::needs_you_captures_kind_and_source(
-    json!({
-        "attention": {
-            "status": "NeedsYou",
-            "source": "Notification",
-            "detail": { "kind": "Question" }
-        }
-    }),
-    Some(Status::Asking(Ask {
-        kind: Some(BlockedKind::Question),
-        source: Some(AttentionSource::Notification),
-    }))
-)]
-#[case::failed(json!({ "attention": { "status": "Failed" } }), Some(Status::Counted(Counted::Failed { label: String::new() })))]
+#[case::failed(with_status(AttentionStatus::Failed, None), Some(Status::Counted(Counted::Failed { label: String::new() })))]
 #[case::working_root_agent(
-    json!({
-        "attention": { "status": "Working", "source": "ProgramStatus" },
-        "program_status": [{ "id": null, "state": "Working", "updated_ms": 1 }]
-    }),
+    agent(AttentionStatus::Working, None),
     Some(Status::Counted(Counted::Working))
 )]
-#[case::working_nested_session_ignored(
-    json!({
-        "nested_session_name": "inner",
-        "attention": { "status": "Working", "source": "ProgramStatus" },
-        "program_status": [{ "id": null, "state": "Working", "updated_ms": 1 }]
-    }),
+#[case::working_nested_session(
+    PaneInfo { nested_session_name: Some("inner".to_owned()), ..agent(AttentionStatus::Working, None) },
     None
 )]
-#[case::working_non_root_program_ignored(
-    json!({
-        "attention": { "status": "Working", "source": "ProgramStatus" },
-        "program_status": [{ "id": "subtask", "state": "Working", "updated_ms": 1 }]
-    }),
-    None
-)]
+#[case::working_non_root_program(agent(AttentionStatus::Working, Some("subtask")), None)]
 #[case::working_shell_command(
-    json!({ "attention": { "status": "Working", "source": "ShellCommand" } }),
+    with_status(AttentionStatus::Working, Some(AttentionSource::ShellCommand)),
     Some(Status::Counted(Counted::Command { label: String::new() }))
 )]
 #[case::working_foreground_process(
-    json!({ "attention": { "status": "Working", "source": "ForegroundProcess" } }),
+    with_status(AttentionStatus::Working, Some(AttentionSource::ForegroundProcess)),
     Some(Status::Counted(Counted::Command { label: String::new() }))
 )]
 #[case::working_command_pane(
-    json!({ "attention": { "status": "Working", "source": "CommandPane" } }),
+    with_status(AttentionStatus::Working, Some(AttentionSource::CommandPane)),
     Some(Status::Counted(Counted::Command { label: String::new() }))
 )]
-#[case::working_bell_ignored(
-    json!({ "attention": { "status": "Working", "source": "Bell" } }),
+#[case::working_bell(
+    with_status(AttentionStatus::Working, Some(AttentionSource::Bell)),
     None
 )]
 #[case::idle_root_agent(
-    json!({
-        "attention": { "status": "Idle" },
-        "program_status": [{ "id": null, "state": "Idle", "updated_ms": 1 }]
-    }),
+    agent(AttentionStatus::Idle, None),
     Some(Status::Counted(Counted::Idle))
 )]
-#[case::idle_non_agent_ignored(json!({ "attention": { "status": "Idle" } }), None)]
-fn pane_status_partitions(
-    #[case] patch: Value,
-    #[case] want: Option<Status>,
-) -> Result<(), Failure> {
-    let attention = Attention::default().update(&manifest(vec![(0, vec![pane(&patch)?])]));
+#[case::idle_non_agent(with_status(AttentionStatus::Idle, None), None)]
+fn pane_status_partitions(#[case] pane: PaneInfo, #[case] want: Option<Status>) {
+    let attention = Attention::default().update(&manifest(vec![(0, vec![pane])]));
     assert_eq!(
         attention.items().first().map(|item| &item.status),
-        want.as_ref(),
-        "{patch}"
+        want.as_ref()
     );
-    Ok(())
 }
 
 #[rstest]
 #[case::running_wins(
-    json!({
-        "title": "shell",
-        "attention": { "status": "Failed" },
-        "command_state": {
-            "running": { "command": { "text": "cargo test", "source": "Shell" }, "started_ms": 1 },
-            "last": { "result": "Failed", "ended_ms": 1, "command": { "text": "old cmd", "source": "Shell" } }
-        }
-    }),
+    json!({ "command": { "text": "cargo test", "source": "Shell" }, "started_ms": 1 }),
+    json!({ "result": "Failed", "ended_ms": 1, "command": { "text": "old command", "source": "Shell" } }),
     "cargo test"
 )]
 #[case::last_over_title(
-    json!({
-        "title": "shell",
-        "attention": { "status": "Failed" },
-        "command_state": {
-            "last": { "result": "Failed", "ended_ms": 1, "command": { "text": "nix build", "source": "Shell" } }
-        }
-    }),
+    Value::Null,
+    json!({ "result": "Failed", "ended_ms": 1, "command": { "text": "nix build", "source": "Shell" } }),
     "nix build"
 )]
-#[case::title_fallback_and_truncate(
-    json!({ "title": "012345678901234567890123456789", "attention": { "status": "Failed" } }),
-    "01234567890123456789012…"
-)]
+#[case::title_fallback_and_truncate(Value::Null, Value::Null, "01234567890123456789012…")]
 fn failed_label_prefers_running_then_last_command_then_title(
-    #[case] patch: Value,
+    #[case] running: Value,
+    #[case] last: Value,
     #[case] want: &str,
 ) -> Result<(), Failure> {
-    let attention = Attention::default().update(&manifest(vec![(0, vec![pane(&patch)?])]));
+    let failed = PaneInfo {
+        title: "012345678901234567890123456789".to_owned(),
+        command_state: serde_json::from_value(json!({
+            "phase": "Unknown", "running": running, "last": last, "reports_markers": false
+        }))?,
+        ..with_status(AttentionStatus::Failed, None)
+    };
+    let attention = Attention::default().update(&manifest(vec![(0, vec![failed])]));
     assert_eq!(
         attention.items().first().map(|item| &item.status),
         Some(&Status::Counted(Counted::Failed {
             label: want.to_owned()
-        })),
-        "{patch}"
+        }))
     );
     Ok(())
 }
 
 #[test]
-fn asks_keep_arrival_order_and_append_simultaneous_asks_by_tab_and_pane() -> Result<(), Failure> {
+fn asks_keep_arrival_order_and_append_simultaneous_asks_by_tab_and_pane() {
     let order = |attention: &Attention| -> Vec<PaneId> {
         attention.asks().map(|(item, _)| item.id).collect()
     };
-    let first = Attention::default().update(&manifest(vec![(1, vec![asking(10)?])]));
-    let second = first.update(&manifest(vec![
-        (0, vec![asking(2)?]),
-        (1, vec![asking(10)?]),
-    ]));
-    let third = second.update(&manifest(vec![(0, vec![asking(2)?])]));
+    let first = Attention::default().update(&manifest(vec![(1, vec![asking(10)])]));
+    let second = first.update(&manifest(vec![(0, vec![asking(2)]), (1, vec![asking(10)])]));
+    let third = second.update(&manifest(vec![(0, vec![asking(2)])]));
     let fourth = third.update(&manifest(vec![
-        (0, vec![asking(2)?, asking(3)?]),
-        (1, vec![asking(5)?]),
+        (0, vec![asking(2), asking(3)]),
+        (1, vec![asking(5)]),
     ]));
     assert_eq!(
         [order(&first), order(&second), order(&third), order(&fourth)],
@@ -871,7 +856,6 @@ fn asks_keep_arrival_order_and_append_simultaneous_asks_by_tab_and_pane() -> Res
         ],
         "10 asks, 2 asks on an earlier tab, 10 clears, 5 and 3 ask at once"
     );
-    Ok(())
 }
 
 // --- [BARS]
@@ -894,10 +878,8 @@ fn top_bar_session_chip(
 ) -> Result<(), Failure> {
     let tabs = [tab(0, "main", true, 0, 0)];
     let view = ClientView {
-        mode,
         session,
-        tabs: &tabs,
-        hover: None,
+        ..view(&tabs, mode)
     };
     let line = Bar::Top.draw(&fixture()?, &Attention::default(), view, cols);
     assert_eq!(
@@ -920,12 +902,7 @@ fn top_bar_renames_active_tab_inline(
     #[case] want: &str,
 ) -> Result<(), Failure> {
     let tabs = [tab(0, name, true, 0, 0)];
-    let view = ClientView {
-        mode,
-        session: "main",
-        tabs: &tabs,
-        hover: None,
-    };
+    let view = view(&tabs, mode);
     let line = Bar::Top.draw(&fixture()?, &Attention::default(), view, 80);
     assert_eq!(
         plain(&line)
@@ -955,16 +932,13 @@ fn top_bar_drops_detail_as_columns_shrink(
         tab(2, "t3", false, 0, 0),
         tab(3, "t4", false, 1, 0),
     ];
-    let question = pane(&json!({
-        "id": 7,
-        "attention": { "status": "NeedsYou", "detail": { "kind": "Question" } }
-    }))?;
-    let attention = Attention::default().update(&manifest(vec![(3, vec![question])]));
+    let attention = Attention::default().update(&manifest(vec![(
+        3,
+        vec![needs_you(7, BlockedKind::Question, None)],
+    )]));
     let view = ClientView {
-        mode: InputMode::Normal,
         session: "my-long-session",
-        tabs: &tabs,
-        hover: None,
+        ..view(&tabs, InputMode::Normal)
     };
     let line = Bar::Top.draw(&fixture()?, &attention, view, cols);
     let text = plain(&line);
@@ -997,10 +971,8 @@ fn top_bar_marks_alerting_tabs_and_folds_quiet_ones_once() -> Result<(), Failure
         tab(4, "e", false, 0, 1),
     ];
     let view = |session| ClientView {
-        mode: InputMode::Normal,
         session,
-        tabs: &tabs,
-        hover: None,
+        ..view(&tabs, InputMode::Normal)
     };
     let wide = Bar::Top.draw(&config, &Attention::default(), view("work"), 100);
     let blinking = |glyph: &str| {
@@ -1040,12 +1012,11 @@ fn top_bar_marks_alerting_tabs_and_folds_quiet_ones_once() -> Result<(), Failure
 #[case::session(Hit::Session, "session dev · 2 tabs · 2 panes")]
 #[case::notice(Hit::Notice, "permission · tab 2")]
 fn bottom_bar_reads_out_hovered_hit(#[case] hit: Hit, #[case] want: &str) -> Result<(), Failure> {
-    let (config, tabs, attention) = alert_state()?;
+    let (tabs, attention) = alert_state()?;
+    let config = fixture()?;
     let view = ClientView {
-        mode: InputMode::Normal,
-        session: "dev",
-        tabs: &tabs,
         hover: Some(hit),
+        ..view(&tabs, InputMode::Normal)
     };
     let text = plain(&Bar::Bottom.draw(&config, &attention, view, 140));
     assert!(
@@ -1057,13 +1028,12 @@ fn bottom_bar_reads_out_hovered_hit(#[case] hit: Hit, #[case] want: &str) -> Res
 
 #[test]
 fn bottom_bar_shows_legend_next_key_and_done_by_mode() -> Result<(), Failure> {
-    let (config, tabs, attention) = alert_state()?;
+    let (tabs, attention) = alert_state()?;
+    let config = fixture()?;
     let draw = |mode, hover, cols| {
         let view = ClientView {
-            mode,
-            session: "dev",
-            tabs: &tabs,
             hover,
+            ..view(&tabs, mode)
         };
         plain(&Bar::Bottom.draw(&config, &attention, view, cols))
     };
@@ -1103,20 +1073,13 @@ fn bottom_bar_shows_legend_next_key_and_done_by_mode() -> Result<(), Failure> {
 
 #[test]
 fn bottom_bar_reads_done_and_next_words_from_settings() -> Result<(), Failure> {
-    let (_, tabs, attention) = alert_state()?;
-    let mut document = fixture_json()?;
-    merge(
-        &mut document,
-        &json!({ "next": { "word": "jump" }, "done": { "key": "↵", "word": "ok" } }),
-    );
-    let config: Config = serde_json::from_value(document)?;
+    let (tabs, attention) = alert_state()?;
+    let mut config = fixture()?;
+    config.next.word = "jump".to_owned();
+    config.done.key = "↵".to_owned();
+    config.done.word = "ok".to_owned();
     let draw = |mode| {
-        let view = ClientView {
-            mode,
-            session: "dev",
-            tabs: &tabs,
-            hover: None,
-        };
+        let view = view(&tabs, mode);
         plain(&Bar::Bottom.draw(&config, &attention, view, 140))
     };
     let (normal, pane) = (draw(InputMode::Normal), draw(InputMode::Pane));
@@ -1139,26 +1102,14 @@ fn bottom_bar_drops_the_done_word_only_when_not_kept(
     #[case] keep: bool,
     #[case] bare: bool,
 ) -> Result<(), Failure> {
-    let mut document = fixture_json()?;
-    merge(&mut document, &json!({ "done": { "keep": keep } }));
-    let config: Config = serde_json::from_value(document)?;
+    let mut config = fixture()?;
+    config.done.keep = keep;
     let tabs = [tab(0, "main", true, 0, 0)];
-    let view = ClientView {
-        mode: InputMode::Pane,
-        session: "dev",
-        tabs: &tabs,
-        hover: None,
-    };
-    let lines: Vec<String> = (0..=60)
+    let view = view(&tabs, InputMode::Pane);
+    let observed = (0..=60)
         .map(|cols| plain(&Bar::Bottom.draw(&config, &Attention::default(), view, cols)))
-        .collect();
-    assert_eq!(
-        lines
-            .iter()
-            .any(|line| line.contains('⏎') && !line.contains("⏎ done")),
-        bare,
-        "keep={keep}: {lines:?}"
-    );
+        .find(|line| line.contains('⏎') && !line.contains("⏎ done"));
+    assert_eq!(observed.is_some(), bare, "keep={keep}: {observed:?}");
     Ok(())
 }
 
@@ -1171,26 +1122,22 @@ fn bottom_bar_sets_a_shown_legend_one_column_off_the_hints_and_the_edge(
     #[case] asks: bool,
     #[case] head: &str,
 ) -> Result<(), Failure> {
-    let (config, tabs, alerts) = alert_state()?;
+    let (tabs, alerts) = alert_state()?;
+    let config = fixture()?;
     let attention = if asks { alerts } else { Attention::default() };
-    let view = ClientView {
-        mode,
-        session: "dev",
-        tabs: &tabs,
-        hover: None,
-    };
-    let crowded: Vec<(usize, String)> = (0..=140)
-        .map(|cols| {
-            let text = plain(&Bar::Bottom.draw(&config, &attention, view, cols));
-            (cols, text)
-        })
-        .filter(|(_, text)| {
+    let view = view(&tabs, mode);
+    let draw = |cols| plain(&Bar::Bottom.draw(&config, &attention, view, cols));
+    let wide = draw(140);
+    assert!(wide.contains(head), "{mode:?}: {wide}");
+    assert_eq!(
+        (0..=140).map(|cols| (cols, draw(cols))).find(|(_, text)| {
             text.split_once(head).is_some_and(|(hints, legend)| {
                 !hints.ends_with(' ') || !legend.ends_with(" ▌") || legend.ends_with("  ▌")
             })
-        })
-        .collect();
-    assert_eq!(crowded, Vec::new(), "{mode:?} asks={asks}");
+        }),
+        None,
+        "{mode:?} asks={asks}"
+    );
     Ok(())
 }
 
@@ -1203,12 +1150,7 @@ fn bottom_bar_reserves_no_column_for_an_absent_legend(
 ) -> Result<(), Failure> {
     let config = fixture()?;
     let tabs = [tab(0, "main", true, 0, 0)];
-    let view = ClientView {
-        mode,
-        session: "dev",
-        tabs: &tabs,
-        hover: None,
-    };
+    let view = view(&tabs, mode);
     let narrowest = (0..=140)
         .map(|cols| plain(&Bar::Bottom.draw(&config, &Attention::default(), view, cols)))
         .find(|text| text.contains(last))
@@ -1225,29 +1167,29 @@ fn bottom_bar_reserves_no_column_for_an_absent_legend(
 fn bars_never_exceed_cols_in_any_mode(
     #[strategy = prop::sample::select(InputMode::iter().collect::<Vec<_>>())] mode: InputMode,
     #[strategy = 0_usize..=200] cols: usize,
-    #[strategy = clean_segment()] session: String,
+    #[strategy = text_generated(false, 10)] session: String,
     #[strategy = any::<bool>()] hovered: bool,
 ) {
-    let config = fixture().map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let question = pane(&json!({
-        "id": 9,
-        "attention": { "status": "NeedsYou", "detail": { "kind": "Question" } }
-    }))
-    .map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let attention = Attention::default().update(&manifest(vec![(1, vec![question])]));
+    static CONFIG: LazyLock<Result<Config, serde_json::Error>> = LazyLock::new(fixture);
+    let config = CONFIG
+        .as_ref()
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let attention = Attention::default().update(&manifest(vec![(
+        1,
+        vec![needs_you(9, BlockedKind::Question, None)],
+    )]));
     let tabs = [
         tab(0, "main", true, 0, 0),
         tab(1, "می\u{200C}خواهم", false, 1, 0),
         tab(2, "tests", false, 0, 1),
     ];
     let view = ClientView {
-        mode,
         session: &session,
-        tabs: &tabs,
         hover: hovered.then_some(Hit::Notice),
+        ..view(&tabs, mode)
     };
     let widths =
-        [Bar::Top, Bar::Bottom].map(|bar| bar.draw(&config, &attention, view, cols).width());
+        [Bar::Top, Bar::Bottom].map(|bar| bar.draw(config, &attention, view, cols).width());
     prop_assert!(
         widths.iter().all(|width| *width <= cols),
         "widths {widths:?} > {cols} in {mode:?}"
@@ -1306,35 +1248,21 @@ fn slots_without_a_valid_role_draw_nothing() -> Result<(), Failure> {
 }
 
 #[rstest]
-#[case::working_agent(
-    json!({
-        "attention": { "status": "Working", "source": "ProgramStatus" },
-        "program_status": [{ "id": null, "state": "Working", "updated_ms": 1 }]
-    }),
-    Outcome::default()
-)]
-#[case::asking(json!({ "attention": { "status": "NeedsYou", "source": "Bell" } }), Outcome::default())]
-#[case::failed(
-    json!({ "attention": { "status": "Failed" } }),
-    Outcome { render: RenderResponse::All, effects: vec![Effect::ListClients] }
-)]
+#[case::agent(agent(AttentionStatus::Working, None), Outcome::default())]
+#[case::asking(asking(0), Outcome::default())]
+#[case::failed(with_status(AttentionStatus::Failed, None), outcome(RenderResponse::All, [Effect::ListClients]))]
 fn pane_retitles_redraw_only_where_a_readout_shows_the_label(
-    #[case] patch: Value,
+    #[case] pane: PaneInfo,
     #[case] want: Outcome,
 ) -> Result<(), Failure> {
     let mut bar = StatusBar::new(fixture()?);
-    let t0 = Instant::now();
-    let titled = |title: &str| -> Result<PaneManifest, serde_json::Error> {
-        let mut retitled = pane(&patch)?;
-        retitled.title = title.to_owned();
-        Ok(manifest(vec![(0, vec![retitled])]))
+    let mut send = timeline(&mut bar);
+    let _ = send(0, at(None, None), pane_update(vec![pane.clone()]));
+    let renamed = PaneInfo {
+        title: "second".to_owned(),
+        ..pane
     };
-    let _ = bar.update(Event::PaneUpdate(titled("first")?), at(None, None), t0);
-    assert_eq!(
-        bar.update(Event::PaneUpdate(titled("second")?), at(None, None), t0),
-        want,
-        "{patch}"
-    );
+    assert_eq!(send(1, at(None, None), pane_update(vec![renamed])), want);
     Ok(())
 }
 
@@ -1345,13 +1273,7 @@ fn pane_updates_redraw_on_attention_changes_and_list_clients_on_focus_moves() ->
     let t0 = Instant::now();
     let mut failed = quiet(2, false);
     failed.attention.status = AttentionStatus::Failed;
-    let mut update = |panes| {
-        bar.update(
-            Event::PaneUpdate(manifest(vec![(0, panes)])),
-            at(None, None),
-            t0,
-        )
-    };
+    let mut update = |panes| bar.update(pane_update(panes), at(None, None), t0);
     let outcomes = [
         update(vec![quiet(1, true), quiet(2, false)]),
         update(vec![quiet(1, true), quiet(2, false)]),
@@ -1361,25 +1283,13 @@ fn pane_updates_redraw_on_attention_changes_and_list_clients_on_focus_moves() ->
     assert_eq!(
         outcomes,
         [
-            Outcome {
-                render: RenderResponse::All,
-                effects: vec![
-                    Effect::HighlightPanes {
-                        highlight: Vec::new(),
-                        unhighlight: vec![PaneId::Terminal(1), PaneId::Terminal(2)],
-                    },
-                    Effect::ListClients,
-                ],
-            },
+            outcome(
+                RenderResponse::All,
+                [highlight_panes(&[], &[1, 2]), Effect::ListClients]
+            ),
             Outcome::default(),
-            Outcome {
-                render: RenderResponse::Nothing,
-                effects: vec![Effect::ListClients],
-            },
-            Outcome {
-                render: RenderResponse::All,
-                effects: vec![Effect::ListClients],
-            },
+            outcome(RenderResponse::Nothing, [Effect::ListClients]),
+            outcome(RenderResponse::All, [Effect::ListClients]),
         ],
         "first update, same panes, focus move, pane 2 fails"
     );
@@ -1390,18 +1300,14 @@ fn pane_updates_redraw_on_attention_changes_and_list_clients_on_focus_moves() ->
 fn pipe_focuses_next_ask_for_named_or_sole_client() -> Result<(), Failure> {
     let mut bar = StatusBar::new(fixture()?);
     let t0 = Instant::now();
-    let _ = bar.update(
-        Event::PaneUpdate(manifest(vec![(0, vec![asking(10)?])])),
-        at(None, None),
-        t0,
-    );
+    let _ = bar.update(pane_update(vec![asking(10)]), at(None, None), t0);
     let _ = bar.update(mode(InputMode::Normal), at(None, Some(1)), t0);
     let next = PipeMessage::new(PipeSource::Keybind, "next", &None, &None, false);
     let other = PipeMessage::new(PipeSource::Keybind, "other", &None, &None, false);
-    let focus = Outcome {
-        render: RenderResponse::Nothing,
-        effects: vec![Effect::FocusPane(PaneId::Terminal(10))],
-    };
+    let focus = outcome(
+        RenderResponse::Nothing,
+        [Effect::FocusPane(PaneId::Terminal(10))],
+    );
     assert_eq!(
         [
             bar.pipe(&other, at(None, Some(1))),
@@ -1430,7 +1336,7 @@ fn click_cycles_away_from_focused_and_dispatches_tab_and_session() -> Result<(),
         "pane slots turn unselectable"
     );
     let _ = bar.update(
-        Event::PaneUpdate(manifest(vec![(0, vec![asking(10)?, asking(20)?])])),
+        pane_update(vec![asking(10), asking(20)]),
         at(None, None),
         t0,
     );
@@ -1439,35 +1345,12 @@ fn click_cycles_away_from_focused_and_dispatches_tab_and_session() -> Result<(),
         at(None, Some(1)),
         t0,
     );
-    let _ = bar.update(
-        Event::ListClients(vec![ClientInfo::new(
-            1,
-            PaneId::Terminal(10),
-            String::new(),
-            true,
-        )]),
-        at(None, None),
-        t0,
-    );
+    let _ = bar.update(client_focus(1, PaneId::Terminal(10)), at(None, None), t0);
     let line = bar
         .render(100, 1, 1)
         .cloned()
         .ok_or(Failure::Undrawn { slot: 1 })?;
-    let mut click = |hit| -> Result<Outcome, Failure> {
-        let column = hit_column(&line, hit)?;
-        Ok(bar.update(
-            Event::Mouse(Mouse::LeftClick(0, column)),
-            at(Some(1), Some(1)),
-            t0,
-        ))
-    };
-    let away = click(Hit::Notice)?;
-    let _ = bar.update(
-        Event::PaneUpdate(manifest(vec![(0, vec![asking(10)?])])),
-        at(None, None),
-        t0,
-    );
-    let mut click = |hit| -> Result<Vec<Effect>, Failure> {
+    let click = |bar: &mut StatusBar, hit| -> Result<Vec<Effect>, Failure> {
         let column = hit_column(&line, hit)?;
         Ok(bar
             .update(
@@ -1477,12 +1360,14 @@ fn click_cycles_away_from_focused_and_dispatches_tab_and_session() -> Result<(),
             )
             .effects)
     };
+    let away = click(&mut bar, Hit::Notice)?;
+    let _ = bar.update(pane_update(vec![asking(10)]), at(None, None), t0);
     assert_eq!(
         (
-            away.effects,
-            click(Hit::Notice)?,
-            click(Hit::Tab(0))?,
-            click(Hit::Session)?
+            away,
+            click(&mut bar, Hit::Notice)?,
+            click(&mut bar, Hit::Tab(0))?,
+            click(&mut bar, Hit::Session)?
         ),
         (
             vec![Effect::FocusPane(PaneId::Terminal(20))],
@@ -1507,17 +1392,12 @@ fn click_cycles_through_every_target_in_focus_order(
     let _ = bar.slot_added(&slot(1, Some("top"), SlotKind::Pane))?;
     let panes = [10, 20, 30]
         .into_iter()
-        .map(|id| {
-            let mut pane = quiet(id, false);
-            pane.attention.status = status;
-            pane
+        .map(|id| PaneInfo {
+            id,
+            ..with_status(status, None)
         })
         .collect();
-    let _ = bar.update(
-        Event::PaneUpdate(manifest(vec![(0, panes)])),
-        at(None, None),
-        t0,
-    );
+    let _ = bar.update(pane_update(panes), at(None, None), t0);
     let column = hit_column(
         bar.render(100, 1, 1).ok_or(Failure::Undrawn { slot: 1 })?,
         hit,
@@ -1530,11 +1410,7 @@ fn click_cycles_through_every_target_in_focus_order(
         );
         let focus = PaneId::Terminal(id);
         assert_eq!(outcome.effects, [Effect::FocusPane(focus)], "{hit:?}");
-        let _ = bar.update(
-            Event::ListClients(vec![ClientInfo::new(1, focus, String::new(), true)]),
-            at(None, None),
-            t0,
-        );
+        let _ = bar.update(client_focus(1, focus), at(None, None), t0);
     }
     Ok(())
 }
@@ -1596,61 +1472,30 @@ fn stable_tab_switch_uses_the_native_plugin_command_contract() -> Result<(), Fai
 fn highlights_follow_focus_and_return_on_disconnect() -> Result<(), Failure> {
     let mut bar = StatusBar::new(fixture()?);
     let t0 = Instant::now();
-    let mut asks = asking(2)?;
+    let mut asks = asking(2);
     let first = bar.update(
-        Event::PaneUpdate(manifest(vec![(0, vec![quiet(1, true), asks.clone()])])),
+        pane_update(vec![quiet(1, true), asks.clone()]),
         at(None, None),
         t0,
     );
     asks.is_focused = true;
-    let moved = bar.update(
-        Event::PaneUpdate(manifest(vec![(0, vec![quiet(1, false), asks])])),
-        at(None, None),
-        t0,
-    );
-    let focused = bar.update(
-        Event::ListClients(vec![ClientInfo::new(
-            7,
-            PaneId::Terminal(2),
-            String::new(),
-            true,
-        )]),
-        at(None, None),
-        t0,
-    );
+    let moved = bar.update(pane_update(vec![quiet(1, false), asks]), at(None, None), t0);
+    let focused = bar.update(client_focus(7, PaneId::Terminal(2)), at(None, None), t0);
     assert_eq!(
         [first, moved, focused],
         [
-            Outcome {
-                render: RenderResponse::All,
-                effects: vec![
-                    Effect::HighlightPanes {
-                        highlight: vec![PaneId::Terminal(2)],
-                        unhighlight: vec![PaneId::Terminal(1)],
-                    },
-                    Effect::ListClients,
-                ],
-            },
-            Outcome {
-                render: RenderResponse::Nothing,
-                effects: vec![Effect::ListClients],
-            },
-            Outcome {
-                render: RenderResponse::Nothing,
-                effects: vec![Effect::HighlightPanes {
-                    highlight: Vec::new(),
-                    unhighlight: vec![PaneId::Terminal(2)],
-                }],
-            },
+            outcome(
+                RenderResponse::All,
+                [highlight_panes(&[2], &[1]), Effect::ListClients]
+            ),
+            outcome(RenderResponse::Nothing, [Effect::ListClients]),
+            outcome(RenderResponse::Nothing, [highlight_panes(&[], &[2])]),
         ],
         "asking pane 2 lights up, focus moves without redraw, client 7 focusing it unlights it"
     );
     assert_eq!(
         bar.client_disconnected(7),
-        Some(Effect::HighlightPanes {
-            highlight: vec![PaneId::Terminal(2)],
-            unhighlight: Vec::new(),
-        }),
+        Some(highlight_panes(&[2], &[])),
         "client 7 leaving lights pane 2 again"
     );
     Ok(())
@@ -1659,14 +1504,13 @@ fn highlights_follow_focus_and_return_on_disconnect() -> Result<(), Failure> {
 #[test]
 fn hover_timers_expire_per_client() -> Result<(), Failure> {
     let mut bar = StatusBar::new(fixture()?);
-    let t0 = Instant::now();
     let _ = bar.slot_added(&slot(1, Some("top"), SlotKind::Pane))?;
     let _ = bar.slot_added(&slot(2, Some("bottom"), SlotKind::Pane))?;
     for client in [1, 2] {
         let _ = bar.update(
             Event::TabUpdate(vec![tab(0, "main", true, 0, 0)]),
             at(None, Some(client)),
-            t0,
+            Instant::now(),
         );
     }
     let first = hit_column(
@@ -1678,53 +1522,30 @@ fn hover_timers_expire_per_client() -> Result<(), Failure> {
         Hit::Tab(0),
     )?;
     let _ = bar.render(100, 2, 1);
+    let hover = |column| Event::Mouse(Mouse::Hover(0, column));
+    let global = at(None, None);
+    let mut send = timeline(&mut bar);
     let outcomes = [
-        bar.update(
-            Event::Mouse(Mouse::Hover(0, first)),
-            at(Some(1), Some(1)),
-            t0,
-        ),
-        bar.update(
-            Event::Mouse(Mouse::Hover(0, first)),
-            at(Some(2), Some(1)),
-            t0 + Duration::from_secs(1),
-        ),
-        bar.update(
-            Event::Mouse(Mouse::Hover(0, second)),
-            at(Some(1), Some(2)),
-            t0 + Duration::from_secs(4),
-        ),
-        bar.update(
-            Event::Timer(10.0),
-            at(None, None),
-            t0 + Duration::from_secs(10),
-        ),
-        bar.update(
-            Event::Timer(4.0),
-            at(None, None),
-            t0 + Duration::from_secs(14),
-        ),
+        send(0, at(Some(1), Some(1)), hover(first)),
+        send(1, at(Some(2), Some(1)), hover(first)),
+        send(4, at(Some(1), Some(2)), hover(second)),
+        send(10, global, Event::Timer(10.0)),
+        send(14, global, Event::Timer(4.0)),
     ];
     assert_eq!(
         outcomes,
         [
-            Outcome {
-                render: RenderResponse::Client(1),
-                effects: vec![Effect::SetTimeout(Duration::from_secs(10))],
-            },
+            outcome(
+                RenderResponse::Client(1),
+                [Effect::SetTimeout(Duration::from_secs(10))]
+            ),
             Outcome::default(),
-            Outcome {
-                render: RenderResponse::Client(2),
-                effects: Vec::new(),
-            },
-            Outcome {
-                render: RenderResponse::Client(1),
-                effects: vec![Effect::SetTimeout(Duration::from_secs(4))],
-            },
-            Outcome {
-                render: RenderResponse::Client(2),
-                effects: Vec::new(),
-            },
+            outcome(RenderResponse::Client(2), []),
+            outcome(
+                RenderResponse::Client(1),
+                [Effect::SetTimeout(Duration::from_secs(4))]
+            ),
+            outcome(RenderResponse::Client(2), []),
         ],
         "top hover at 0s, bottom hover ignored, client 2 at 4s, expiries at 10s and 14s"
     );
@@ -1734,76 +1555,46 @@ fn hover_timers_expire_per_client() -> Result<(), Failure> {
 #[test]
 fn clearing_and_reentering_hover_reuses_the_pending_timer() -> Result<(), Failure> {
     let mut bar = StatusBar::new(fixture()?);
-    let t0 = Instant::now();
     let _ = bar.slot_added(&slot(1, Some("top"), SlotKind::Pane))?;
     let _ = bar.update(
         Event::TabUpdate(vec![tab(0, "main", true, 0, 0)]),
         at(None, Some(1)),
-        t0,
+        Instant::now(),
     );
     let column = hit_column(
         bar.render(100, 1, 1).ok_or(Failure::Undrawn { slot: 1 })?,
         Hit::Tab(0),
     )?;
+    let hover = |column| Event::Mouse(Mouse::Hover(0, column));
+    let top = at(Some(1), Some(1));
+    let global = at(None, None);
+    let mut send = timeline(&mut bar);
     let outcomes = [
-        bar.update(
-            Event::Mouse(Mouse::Hover(0, column)),
-            at(Some(1), Some(1)),
-            t0,
-        ),
-        bar.update(
-            Event::Mouse(Mouse::Hover(0, 0)),
-            at(Some(1), Some(1)),
-            t0 + Duration::from_secs(1),
-        ),
-        bar.update(
-            Event::Mouse(Mouse::Hover(0, column)),
-            at(Some(1), Some(1)),
-            t0 + Duration::from_secs(2),
-        ),
-        bar.update(
-            Event::Timer(10.0),
-            at(None, None),
-            t0 + Duration::from_secs(10),
-        ),
-        bar.update(
-            Event::Timer(2.0),
-            at(None, None),
-            t0 + Duration::from_secs(12),
-        ),
-        bar.update(
-            Event::Mouse(Mouse::Hover(0, column)),
-            at(Some(1), Some(1)),
-            t0 + Duration::from_secs(13),
-        ),
+        send(0, top, hover(column)),
+        send(1, top, hover(0)),
+        send(2, top, hover(column)),
+        send(10, global, Event::Timer(10.0)),
+        send(12, global, Event::Timer(2.0)),
+        send(13, top, hover(column)),
     ];
     assert_eq!(
         outcomes,
         [
-            Outcome {
-                render: RenderResponse::Client(1),
-                effects: vec![Effect::SetTimeout(Duration::from_secs(10))],
-            },
-            Outcome {
-                render: RenderResponse::Client(1),
-                effects: Vec::new(),
-            },
-            Outcome {
-                render: RenderResponse::Client(1),
-                effects: Vec::new(),
-            },
-            Outcome {
-                render: RenderResponse::Nothing,
-                effects: vec![Effect::SetTimeout(Duration::from_secs(2))],
-            },
-            Outcome {
-                render: RenderResponse::Client(1),
-                effects: Vec::new(),
-            },
-            Outcome {
-                render: RenderResponse::Client(1),
-                effects: vec![Effect::SetTimeout(Duration::from_secs(10))],
-            },
+            outcome(
+                RenderResponse::Client(1),
+                [Effect::SetTimeout(Duration::from_secs(10))]
+            ),
+            outcome(RenderResponse::Client(1), []),
+            outcome(RenderResponse::Client(1), []),
+            outcome(
+                RenderResponse::Nothing,
+                [Effect::SetTimeout(Duration::from_secs(2))]
+            ),
+            outcome(RenderResponse::Client(1), []),
+            outcome(
+                RenderResponse::Client(1),
+                [Effect::SetTimeout(Duration::from_secs(10))]
+            ),
         ]
     );
     Ok(())
@@ -1813,10 +1604,7 @@ fn clearing_and_reentering_hover_reuses_the_pending_timer() -> Result<(), Failur
 fn keys_rebind_once_per_client_after_permission() -> Result<(), Failure> {
     let mut bar = StatusBar::new(fixture()?);
     let t0 = Instant::now();
-    let rebind = |render| Outcome {
-        render,
-        effects: vec![Effect::RebindNextKeys],
-    };
+    let rebind = |render| outcome(render, [Effect::RebindNextKeys]);
     let before = bar.update(mode(InputMode::Normal), at(None, Some(1)), t0);
     let granted = bar.update(
         Event::PermissionRequestResult(PermissionStatus::Granted),
@@ -1830,10 +1618,7 @@ fn keys_rebind_once_per_client_after_permission() -> Result<(), Failure> {
     assert_eq!(
         [before, granted, first, again, returned],
         [
-            Outcome {
-                render: RenderResponse::Client(1),
-                effects: Vec::new(),
-            },
+            outcome(RenderResponse::Client(1), []),
             rebind(RenderResponse::Nothing),
             rebind(RenderResponse::Nothing),
             Outcome::default(),

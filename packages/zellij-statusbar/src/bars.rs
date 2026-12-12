@@ -1,7 +1,7 @@
 use std::{borrow::Cow, cell::LazyCell};
 
 use anstyle::Effects;
-use strum::{EnumString, VariantArray as _};
+use strum::EnumString;
 use thiserror::Error;
 use zellij_tile::prelude::{InputMode, Slot, TabInfo};
 
@@ -110,8 +110,10 @@ fn top(config: &Config, attention: &Attention, client: ClientView<'_>, cols: usi
     let fold_tabs = LazyCell::new(|| tabs(config, client, TabFold::FoldQuiet));
     let word_alert = LazyCell::new(|| notice(config, attention, client, NoticeDetail::WithWord));
     let icon_alert = LazyCell::new(|| notice(config, attention, client, NoticeDetail::IconOnly));
-    let full_chips = LazyCell::new(|| counts(config, attention, client, 12));
-    let tight_chips = LazyCell::new(|| counts(config, attention, client, 3));
+    let full_counts = counts(config, attention, client);
+    let chips = |cols| with_session(config, client, full_counts.clone(), cols);
+    let full_chips = LazyCell::new(|| chips(12));
+    let tight_chips = LazyCell::new(|| chips(3));
     Line::compose(&full_tabs, &word_alert, &full_chips, cols, anchor)
         .or_else(|| Line::compose(&full_tabs, &icon_alert, &full_chips, cols, anchor))
         .or_else(|| Line::compose(&full_tabs, &icon_alert, &tight_chips, cols, anchor))
@@ -227,19 +229,12 @@ fn notice(
     line
 }
 
-fn counts(
-    config: &Config,
-    attention: &Attention,
-    client: ClientView<'_>,
-    session_cols: usize,
-) -> Line {
+fn counts(config: &Config, attention: &Attention, client: ClientView<'_>) -> Line {
     let palette = &config.palette;
     let mut line = Line::default();
-    for &count in Count::VARIANTS {
-        let total = attention.counted(count).count();
-        if total == 0 {
-            continue;
-        }
+    let mut totals = attention.totals().peekable();
+    let has_counts = totals.peek().is_some();
+    for (count, total) in totals {
         let tone = palette.tone(count);
         let style = tone.fg() | client.underline(Hit::Count(count));
         let glyph = match count {
@@ -252,13 +247,18 @@ fn counts(
         })
         .gap(2);
     }
-    if line.width() > 0 {
+    if has_counts {
         line.gap(2);
     }
+    line
+}
+
+fn with_session(config: &Config, client: ClientView<'_>, mut line: Line, cols: usize) -> Line {
+    let palette = &config.palette;
     let name = match (client.mode, client.session) {
         (InputMode::RenameSession, "") => Cow::Borrowed("_"),
         (InputMode::RenameSession, session) => Cow::Borrowed(session),
-        (_, session) => Cow::Owned(shorten(&session.to_uppercase(), session_cols).into_owned()),
+        (_, session) => Cow::Owned(shorten(&session.to_uppercase(), cols).into_owned()),
     };
     let chip = palette.session.bg_on(palette.inverse.fg()).bold() | client.underline(Hit::Session);
     line.push(palette.session.fg(), "▐")

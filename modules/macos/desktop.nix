@@ -44,9 +44,10 @@
           "claude"
           "superhuman"
           "messages"
+          "figma"
           "indesign"
-          "photoshop"
           "illustrator"
+          "photoshop"
           "acrobat"
           "epic"
         ];

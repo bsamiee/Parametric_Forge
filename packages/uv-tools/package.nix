@@ -141,11 +141,14 @@ stdenvNoCC.mkDerivation {
     ''}
     runHook postInstall
   '';
-  passthru.ciWeight = 6;
   meta = {
     description = "Pure-Nix Python CLI bundle built from uv.lock via uv2nix";
     license = lib.licenses.mit;
-    platforms = lib.platforms.unix;
+    platforms = [
+      "aarch64-darwin"
+      "aarch64-linux"
+      "x86_64-linux"
+    ];
     outputsToInstall = [ "headless" ] ++ lib.optional isDarwin "out";
   };
 }

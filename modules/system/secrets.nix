@@ -819,19 +819,44 @@ in
 
         # --- [ZSH_INIT]
 
-        config.programs.zsh.initContent = lib.mkOrder zshOrder.sessionCacheRefresh ''
-          # --- [SESSION_CACHE_REFRESH]
-          autoload -Uz add-zsh-hook
-          zmodload -F zsh/stat b:zstat
-          _session-cache-refresh() {
-            local -A st
-            zstat -H st -- ${lib.escapeShellArg opCache} 2>/dev/null && [[ $st[mtime]:$st[inode] != $_session_cache_stamp ]] || return 0
-            [[ $1 == init ]] || source ${lib.escapeShellArg opCache}
-            typeset -g _session_cache_stamp=$st[mtime]:$st[inode]
-          }
-          _session-cache-refresh init
-          add-zsh-hook precmd _session_cache_refresh
-        '';
+        config.programs.zsh = {
+          envExtra = lib.mkOrder zshOrder.env.sessionCache ''
+            _session-cache-load() {
+              if [[ -n $1 ]]; then
+                source ${lib.escapeShellArg opCache}
+              elif [[ -n ''${${stampName}-} ]]; then
+                unset ${lib.escapeShellArgs config.local.secrets.cacheNames}
+              fi
+            }
+            if [[ -o interactive ]] && zmodload -F zsh/stat b:zstat 2>/dev/null; then
+              typeset -g _session_cache_key=unloaded
+              _session-cache-refresh() {
+                local -A st
+                local key=
+                if zstat -H st -- ${lib.escapeShellArg opCache} 2>/dev/null; then
+                  key="$st[device]:$st[inode]:$st[mtime]"
+                fi
+                [[ $key != "$_session_cache_key" ]] || return 0
+                if (( $+functions[_flakenv_leave] )) && [[ -n ''${_FLAKENV_ACTIVE_DIR-} ]]; then
+                  _flakenv_leave || return 0
+                fi
+                _session-cache-load "$key" && _session_cache_key=$key
+                return 0
+              }
+              _session-cache-refresh
+            else
+              if [[ -r ${lib.escapeShellArg opCache} ]]; then
+                _session-cache-load present
+              else
+                _session-cache-load ""
+              fi
+              unfunction _session-cache-load
+            fi
+          '';
+          initContent = lib.mkOrder zshOrder.sessionCacheRefresh ''
+            (( ! $+functions[_session-cache-refresh] )) || add-zsh-hook precmd _session-cache-refresh
+          '';
+        };
 
         # --- [COMPLETION]
 

@@ -16,10 +16,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   cargoHash = "sha256-bhi7x2k1qELcc7NE+QfaJXJsfj0ZMF6PunwngN1HgOY=";
   buildFeatures = [ "unstable" ];
   doCheck = false;
-  passthru = {
-    ciWeight = 12;
-    nixUpdate = [ ];
-  };
+  passthru.nixUpdate = [ ];
   meta = {
     description = "ICU4X data generator CLI for Unicode locale and segmenter data";
     homepage = "https://github.com/unicode-org/icu4x";

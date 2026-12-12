@@ -27,7 +27,6 @@ mkPackageOverride
           "--version=branch"
           "--version-regex=^v(.*)$"
         ];
-        ciWeight = 10;
       };
     }
   )

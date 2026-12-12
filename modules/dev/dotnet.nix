@@ -76,10 +76,18 @@ in
         inherit (config) xdg;
         inherit (config.local) cacheBase;
         dotnetSdk = osConfig.local.dotnet.sdk;
+
+        # --- [NUGET]
+
+        nugetCache = "${cacheBase}/nuget";
+        nugetHttpCache = "${nugetCache}/http-cache";
+
+        # --- [DOTNET_TOOLS]
+
         dotnetTools =
           manifest.tools.dotnet
           |> lib.filterAttrs (_: row: !(row.envOnly or false))
-          |> lib.mapAttrsToList (_: row: pkgs.local.${builtins.head row.commands});
+          |> lib.mapAttrsToList (name: _: pkgs.local.${name});
       in
       {
 
@@ -87,7 +95,7 @@ in
 
         local.redeploy.cleaners.nuget = {
           tier = "deep";
-          command = "NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg "${cacheBase}/nuget/http-cache"} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
+          command = "NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
         };
 
         # --- [PACKAGES]
@@ -100,10 +108,10 @@ in
           DOTNET_NOLOGO = "1";
           DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";
           DOTNET_CLI_HOME = "${xdg.dataHome}/dotnet";
-          NUGET_PACKAGES = "${cacheBase}/nuget/packages";
-          NUGET_HTTP_CACHE_PATH = "${cacheBase}/nuget/http-cache";
-          NUGET_PLUGINS_CACHE_PATH = "${cacheBase}/nuget/plugins-cache";
-          NUGET_SCRATCH = "${cacheBase}/nuget/scratch";
+          NUGET_PACKAGES = "${nugetCache}/packages";
+          NUGET_HTTP_CACHE_PATH = nugetHttpCache;
+          NUGET_PLUGINS_CACHE_PATH = "${nugetCache}/plugins-cache";
+          NUGET_SCRATCH = "${nugetCache}/scratch";
         };
       };
   };

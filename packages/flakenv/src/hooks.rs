@@ -2,362 +2,215 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::OpenOptions;
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use flate2::Compression;
-use flate2::read::ZlibDecoder;
-use flate2::write::ZlibEncoder;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use thiserror::Error;
 
-use crate::cache::EnvDiff;
-use crate::router::{shell_quote, stat_stamp};
-use crate::trust::{TrustError, io_err};
-
-// --- [ERRORS] ----------------------------------------------------------------------------
-
-#[derive(Debug, Error)]
-pub(crate) enum HookError {
-    #[error(transparent)]
-    Trust(#[from] TrustError),
-    #[error("JSON serialization failure: {0}")]
-    Json(#[from] serde_json::Error),
-}
+use crate::cache::shell_identifier;
+use crate::router::{Route, Scope, Watch, shell_quote};
 
 // --- [MODELS] ----------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExportFormat {
-    Zsh,
-    Bash,
-    Json,
-}
+pub(crate) type Env = BTreeMap<String, String>;
+pub(crate) type Patch = BTreeMap<String, Option<String>>;
+pub(crate) const STATE: &str = "_FLAKENV_STATE";
+pub(crate) const ACTIVE_DIR: &str = "_FLAKENV_ACTIVE_DIR";
+pub(crate) const NATIVE_ROOT: &str = "_FLAKENV_NATIVE_ROOT";
+pub(crate) const NATIVE_STATE: &str = "_FLAKENV_NATIVE_STATE";
 
-impl ExportFormat {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Zsh => "zsh",
-            Self::Bash => "bash",
-            Self::Json => "json",
-        }
-    }
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Layer {
+    pub(crate) cwd: PathBuf,
+    pub(crate) root: PathBuf,
+    pub(crate) attr: String,
+    scope: Option<Scope>,
+    pub(crate) watches: Vec<Watch>,
+    pub(crate) layout: PathBuf,
+    changes: Changes,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct DirenvDiffPayload {
-    #[serde(rename = "p")]
-    prev: BTreeMap<String, Option<String>>,
-    #[serde(rename = "n")]
-    next: BTreeMap<String, Option<String>>,
+#[serde(transparent)]
+pub(crate) struct Changes(BTreeMap<String, Change>);
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Change {
+    before: Option<String>,
+    after: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Default)]
-struct ClaudeHookInput {
-    #[serde(default)]
-    hook_event_name: Option<String>,
-    #[serde(default)]
-    cwd: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct ClaudeHookOutput {
-    #[serde(rename = "hookSpecificOutput")]
-    hook_specific_output: ClaudeHookSpecific,
-}
-
-#[derive(Debug, Serialize)]
-struct ClaudeHookSpecific {
-    #[serde(rename = "hookEventName")]
-    hook_event_name: String,
-    #[serde(rename = "watchPaths")]
-    watch_paths: Vec<String>,
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ClaudeInput {
+    pub(crate) hook_event_name: Option<String>,
+    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) new_cwd: Option<PathBuf>,
 }
 
 // --- [OPERATIONS] ------------------------------------------------------------------------
 
-pub(crate) fn compute_effective_changes(
-    diff: &EnvDiff,
-    before_env: &BTreeMap<String, String>,
-) -> BTreeMap<String, Option<String>> {
-    let mut changes: BTreeMap<String, Option<String>> = BTreeMap::new();
-
-    if !diff.added_path.is_empty() {
-        let joined = diff.added_path.join(":");
-        let full = before_env
-            .get("PATH")
-            .filter(|p| !p.is_empty())
-            .map_or_else(|| joined.clone(), |p| format!("{joined}:{p}"));
-        changes.insert("PATH".to_owned(), Some(full));
-    } else if let Some(ref ovr) = diff.path_override {
-        changes.insert("PATH".to_owned(), Some(ovr.clone()));
-    }
-
-    changes.extend(
-        diff.exports
-            .iter()
-            .map(|(k, v)| (k.clone(), Some(v.clone()))),
-    );
-    changes.extend(
-        diff.defaults
-            .iter()
-            .filter(|(k, _)| before_env.get(*k).is_none_or(String::is_empty))
-            .map(|(k, v)| (k.clone(), Some(v.clone()))),
-    );
-    changes.extend(diff.unsets.iter().map(|k| (k.clone(), None)));
-    if diff.did_fallback {
-        changes.insert("FLAKENV_DID_FALLBACK".to_owned(), Some("1".to_owned()));
-    }
-
-    changes
+pub(crate) fn command_in(program: &str, cwd: &Path, env: &Env) -> Command {
+    let mut command = Command::new(program);
+    command.current_dir(cwd).env_clear().envs(env);
+    command
 }
 
-pub(crate) fn render_shell_exports(
-    diff: &EnvDiff,
-    before_env: &BTreeMap<String, String>,
-) -> String {
-    let changes = compute_effective_changes(diff, before_env);
-    let mut out = String::new();
-    for (key, value) in changes {
+impl Layer {
+    pub(crate) fn new(
+        cwd: PathBuf,
+        root: PathBuf,
+        route: Route,
+        watches: Vec<Watch>,
+        layout: PathBuf,
+        before: &Env,
+        after: &Env,
+    ) -> Self {
+        let changes = Changes(
+            diff(before, after)
+                .into_iter()
+                .map(|(key, value)| {
+                    let previous = before.get(&key).cloned();
+                    (
+                        key,
+                        Change {
+                            before: previous,
+                            after: value,
+                        },
+                    )
+                })
+                .collect(),
+        );
+        Self {
+            cwd,
+            root,
+            attr: route.attr,
+            scope: route.scope,
+            watches,
+            layout,
+            changes,
+        }
+    }
+
+    pub(crate) fn covers(&self, cwd: &Path) -> bool {
+        self.scope.as_ref().map_or(self.cwd == cwd, |scope| {
+            cwd.strip_prefix(&self.root)
+                .is_ok_and(|relative| scope.contains(relative))
+        })
+    }
+
+    pub(crate) fn owns_path_in(&self, env: &Env) -> bool {
+        let Some(change) = self.changes.0.get("PATH") else {
+            return true;
+        };
+        let current = env.get("PATH").map_or("", String::as_str);
+        change
+            .path_additions()
+            .all(|part| current.split(':').any(|path| path == part))
+    }
+
+    pub(crate) fn undo(&self, env: &mut Env) {
+        self.changes.undo(env);
+    }
+}
+
+impl Change {
+    fn path_additions(&self) -> impl Iterator<Item = &str> {
+        let before = self.before.as_deref().unwrap_or_default();
+        self.after
+            .iter()
+            .flat_map(|path| path.split(':'))
+            .filter(move |part| !before.split(':').any(|path| path == *part))
+    }
+}
+
+impl Changes {
+    pub(crate) fn undo(&self, env: &mut Env) {
+        for (key, change) in &self.0 {
+            if env.get(key) == change.after.as_ref() {
+                apply_value(env, key, change.before.clone());
+            } else if key == "PATH"
+                && let Some(current) = env.get(key)
+            {
+                let owned = change
+                    .path_additions()
+                    .collect::<std::collections::BTreeSet<_>>();
+                let restored = current
+                    .split(':')
+                    .filter(|path| !owned.contains(path))
+                    .collect::<Vec<_>>();
+                if restored.len() != current.split(':').count() {
+                    apply_value(env, key, (!restored.is_empty()).then(|| restored.join(":")));
+                }
+            }
+        }
+    }
+}
+
+fn apply_value(env: &mut Env, key: &str, value: Option<String>) {
+    match value {
+        Some(value) => {
+            env.insert(key.to_owned(), value);
+        }
+        None => {
+            env.remove(key);
+        }
+    }
+}
+
+pub(crate) fn apply(env: &mut Env, patch: Patch) {
+    for (key, value) in patch {
+        apply_value(env, &key, value);
+    }
+}
+
+pub(crate) fn diff(before: &Env, after: &Env) -> Patch {
+    before
+        .keys()
+        .filter(|key| !after.contains_key(*key))
+        .map(|key| (key.clone(), None))
+        .chain(
+            after
+                .iter()
+                .filter(|(key, value)| before.get(*key) != Some(*value))
+                .map(|(key, value)| (key.clone(), Some(value.clone()))),
+        )
+        .collect()
+}
+
+pub(crate) fn render_shell(patch: &Patch) -> String {
+    let mut script = String::new();
+    for (key, value) in patch.iter().filter(|(key, _)| shell_identifier(key)) {
         match value {
-            Some(val) => {
-                let _ = writeln!(out, "export {key}={};", shell_quote(&val));
+            Some(value) => {
+                let _ = writeln!(script, "export {key}={};", shell_quote(value));
             }
             None => {
-                let _ = writeln!(out, "unset {key};");
+                let _ = writeln!(script, "unset {key};");
             }
         }
     }
-    out
+    script
 }
 
-pub(crate) fn encode_watches(watches: &[PathBuf]) -> String {
-    let mut raw = String::new();
-    for path in watches {
-        if path.file_name().is_some_and(|n| n == ".touched") {
-            continue;
-        }
-        let _ = writeln!(raw, "{}\t{}", path.display(), stat_stamp(path));
-    }
-    compress_b64(raw.as_bytes()).unwrap_or_default()
-}
-
-pub(crate) fn watches_match(encoded: &str, watches: &[PathBuf]) -> bool {
-    !encoded.is_empty() && encoded == encode_watches(watches)
-}
-
-fn encode_direnv_diff(
-    before_env: &BTreeMap<String, String>,
-    changes: &BTreeMap<String, Option<String>>,
-) -> String {
-    let prev = changes
-        .keys()
-        .map(|k| (k.clone(), before_env.get(k).cloned()))
-        .collect();
-    let payload = DirenvDiffPayload {
-        prev,
-        next: changes.clone(),
-    };
-    serde_json::to_vec(&payload)
-        .ok()
-        .and_then(|bytes| compress_b64(&bytes))
-        .unwrap_or_default()
-}
-
-fn decode_direnv_diff(encoded: &str) -> Option<DirenvDiffPayload> {
-    let compressed = URL_SAFE_NO_PAD.decode(encoded).ok()?;
-    let mut decoder = ZlibDecoder::new(compressed.as_slice());
-    let mut json_bytes = Vec::new();
-    decoder.read_to_end(&mut json_bytes).ok()?;
-    serde_json::from_slice(&json_bytes).ok()
-}
-
-fn compress_b64(bytes: &[u8]) -> Option<String> {
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(bytes).ok()?;
-    let compressed = encoder.finish().ok()?;
-    Some(URL_SAFE_NO_PAD.encode(compressed))
-}
-
-fn serialize_direnv_obj(
-    vars: impl IntoIterator<Item = (String, Option<String>)>,
-    dir: Option<String>,
-    watches: Option<String>,
-    diff: Option<String>,
-) -> Result<Option<String>, HookError> {
-    let mut obj: Map<String, Value> = vars
-        .into_iter()
-        .map(|(k, v)| (k, v.map_or(Value::Null, Value::String)))
-        .collect();
-    for (k, v) in [
-        ("DIRENV_DIR", dir),
-        ("DIRENV_WATCHES", watches),
-        ("DIRENV_DIFF", diff),
-    ] {
-        obj.insert(k.to_owned(), v.map_or(Value::Null, Value::String));
-    }
-    Ok(Some(serde_json::to_string(&Value::Object(obj))?))
-}
-
-pub(crate) fn render_json_export(
-    clean: bool,
-    root: Option<&Path>,
-    diff: Option<&EnvDiff>,
-    before_env: &BTreeMap<String, String>,
-) -> Result<Option<String>, HookError> {
-    let Some(root_path) = root else {
-        // Unload previously loaded direnv diff when leaving a project directory
-        if !clean
-            && let Some(prev_diff) = before_env
-                .get("DIRENV_DIFF")
-                .and_then(|s| decode_direnv_diff(s))
-        {
-            return serialize_direnv_obj(prev_diff.prev, None, None, None);
-        }
-        return Ok(None);
-    };
-
-    let Some(env_diff) = diff else {
-        return Ok(None);
-    };
-
-    let dir_tag = format!("-{}", root_path.display());
-    if !clean
-        && !env_diff.did_fallback
-        && before_env.get("DIRENV_DIR").map(String::as_str) == Some(dir_tag.as_str())
-        && before_env
-            .get("DIRENV_WATCHES")
-            .is_some_and(|w| watches_match(w, &env_diff.watches))
-    {
-        return Ok(None);
-    }
-
-    let changes = compute_effective_changes(env_diff, before_env);
-    if changes.is_empty()
-        && before_env.get("DIRENV_DIR").map(String::as_str) == Some(dir_tag.as_str())
-    {
-        return Ok(None);
-    }
-
-    let watches = encode_watches(&env_diff.watches);
-    let direnv_diff = encode_direnv_diff(before_env, &changes);
-    serialize_direnv_obj(changes, Some(dir_tag), Some(watches), Some(direnv_diff))
-}
-
-pub(crate) fn parse_claude_input(raw: &str) -> (String, Option<PathBuf>) {
-    let parsed: ClaudeHookInput = serde_json::from_str(raw).unwrap_or_default();
-    let event = parsed
-        .hook_event_name
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "SessionStart".to_owned());
-    let cwd = parsed.cwd.filter(|s| !s.is_empty()).map(PathBuf::from);
-    (event, cwd)
-}
-
-pub(crate) fn render_claude_output(
-    event_name: String,
-    diff: &EnvDiff,
-    before_env: &BTreeMap<String, String>,
-    claude_env_file: Option<&Path>,
-) -> Result<String, HookError> {
-    if let Some(env_file) = claude_env_file {
-        let exports = render_shell_exports(diff, before_env);
-        if !exports.is_empty() {
-            if let Some(parent) = env_file.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let mut file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(env_file)
-                .map_err(io_err(env_file))?;
-            file.write_all(exports.as_bytes())
-                .map_err(io_err(env_file))?;
-        }
-    }
-
-    let watch_paths = diff
-        .watches
-        .iter()
-        .filter(|p| p.file_name().is_none_or(|n| n != ".touched"))
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
-
-    let payload = ClaudeHookOutput {
-        hook_specific_output: ClaudeHookSpecific {
-            hook_event_name: event_name,
-            watch_paths,
-        },
-    };
-    Ok(serde_json::to_string(&payload)?)
-}
-
-// --- [TESTS] -----------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use super::*;
-
-    fn sample_diff() -> EnvDiff {
-        EnvDiff {
-            added_path: vec!["/nix/store/abc/bin".to_owned()],
-            path_override: None,
-            exports: BTreeMap::from([("FOO".to_owned(), "bar".to_owned())]),
-            defaults: BTreeMap::from([("DEF_VAR".to_owned(), "fallback".to_owned())]),
-            unsets: BTreeSet::from(["UV_PYTHON".to_owned()]),
-            watches: vec![
-                PathBuf::from("/tmp/ws/flake.nix"),
-                PathBuf::from("/tmp/ws/.touched"),
-            ],
-            layout_dir: PathBuf::from("/tmp/layout"),
-            did_fallback: false,
-        }
-    }
-
-    #[test]
-    fn defaults_respect_caller_preset_values() {
-        let diff = sample_diff();
-        let before = BTreeMap::from([
-            ("PATH".to_owned(), "/usr/bin".to_owned()),
-            ("DEF_VAR".to_owned(), "caller".to_owned()),
-        ]);
-        let changes = compute_effective_changes(&diff, &before);
-        assert!(!changes.contains_key("DEF_VAR"));
-        assert_eq!(changes.get("FOO"), Some(&Some("bar".to_owned())));
-        assert_eq!(changes.get("UV_PYTHON"), Some(&None));
-    }
-
-    #[test]
-    fn json_export_excludes_touched_and_emits_direnv_diff() -> Result<(), HookError> {
-        let diff = sample_diff();
-        let before = BTreeMap::from([("PATH".to_owned(), "/usr/bin".to_owned())]);
-        let rendered = render_json_export(false, Some(Path::new("/tmp/ws")), Some(&diff), &before)?
-            .unwrap_or_default();
-        let parsed: Value = serde_json::from_str(&rendered)?;
-        assert_eq!(parsed.get("FOO").and_then(Value::as_str), Some("bar"));
-        assert_eq!(parsed.get("UV_PYTHON"), Some(&Value::Null));
-        assert!(parsed.get("DIRENV_DIFF").is_some_and(Value::is_string));
-        assert_eq!(
-            parsed.get("DIRENV_DIR").and_then(Value::as_str),
-            Some("-/tmp/ws")
-        );
-
-        let watches_b64 = parsed
-            .get("DIRENV_WATCHES")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let decoded = URL_SAFE_NO_PAD.decode(watches_b64).unwrap_or_default();
-        let mut z = ZlibDecoder::new(decoded.as_slice());
-        let mut text = String::new();
-        let _ = z.read_to_string(&mut text);
-        assert!(!text.contains(".touched"));
-        assert!(text.contains("flake.nix"));
-        Ok(())
-    }
+pub(crate) fn append_claude(path: &Path, executable: &Path) -> io::Result<()> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    let executable = shell_quote(&executable.to_string_lossy());
+    let preamble = format!(
+        concat!(
+            "if [ -z \"${{IN_NIX_SHELL-}}${{DIRENV_DISABLE-}}\" ] && ! command -v _flakenv_sync >/dev/null 2>&1; then\n",
+            "  _flakenv_patch=$(command {} sync) || :\n",
+            "  eval \"$_flakenv_patch\"\n",
+            "  unset _flakenv_patch\n",
+            "fi\n",
+        ),
+        executable
+    );
+    file.write_all(preamble.as_bytes())
 }

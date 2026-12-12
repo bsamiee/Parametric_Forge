@@ -3,6 +3,7 @@
     {
       config,
       lib,
+      pkgFor,
       pkgs,
       zshInit,
       zshOrder,
@@ -13,8 +14,7 @@
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
-      # Linux already resolves $XDG_DATA_HOME/zoxide, macOS defaults to ~/Library/Application Support
-      zoxideVars = lib.optionalAttrs isDarwin { _ZO_DATA_DIR = "${config.xdg.dataHome}/zoxide"; } // {
+      zoxideVars = {
         _ZO_RESOLVE_SYMLINKS = "1";
         _ZO_EXCLUDE_DIRS = lib.concatStringsSep ":" (
           [ config.home.homeDirectory ]
@@ -51,13 +51,30 @@
 
       programs.zoxide = {
         enable = true;
+        package = pkgFor "zoxide";
         options = [ "--cmd=cd" ];
       };
+
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      home.activation.migrateZoxide = lib.mkIf isDarwin (
+        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          # Old managed generations used XDG for db.zo as well as db.txt.
+          zoxideDir=${lib.escapeShellArg "${config.xdg.dataHome}/zoxide"}
+          if [[ -f "$zoxideDir/db.zo" && ! -e "$zoxideDir/db.txt" ]]; then
+            run env _ZO_DATA_DIR="$zoxideDir" ${lib.getExe config.programs.zoxide.package} query --list >/dev/null
+          fi
+        ''
+      );
 
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
       programs.zsh.initContent = lib.mkOrder zshOrder.zoxide ''
         source ${zoxideInit}/init.zsh
+      '';
+
+      local.zsh.deferred.zoxide = lib.hm.dag.entryAfter [ "compinit" ] ''
+        compdef __zoxide_z_complete cd
       '';
     };
 }

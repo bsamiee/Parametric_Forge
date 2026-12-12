@@ -36,17 +36,17 @@
       speedFactor = 2;
     };
     os = [
-      {
-        nix.settings.cores = 4;
-        local.runners.unreal = {
-          repository = "Rasm";
-          uid = 1000;
-          prePull = {
-            registry = "ghcr.io";
-            tokenRef = "EPIC_GHCR_TOKEN/token";
+      (
+        { config, ... }:
+        {
+          nix.settings.cores = 4;
+          services.github-runners.unreal.name = config.networking.hostName;
+          local.runners.unreal = {
+            repository = "Rasm";
+            uid = 1000;
           };
-        };
-      }
+        }
+      )
     ];
   };
 }

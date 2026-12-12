@@ -1,0 +1,29 @@
+--- a/pkg/networks/usernet/gvproxy.go
++++ b/pkg/networks/usernet/gvproxy.go
+@@ -177,17 +177,19 @@
+ 	go func() {
+ 		err := acceptloop.Serve(ctx, listener, func(conn net.Conn) {
+ 			files, err := fd.Get(conn.(*net.UnixConn), 1, []string{"client"})
+-			if err != nil {
+-				logrus.Error("Failed to get FD via socket", err)
+-			}
+-
+-			if len(files) != 1 {
+-				logrus.Error("Invalid number of fd in response", err)
++			conn.Close()
++			if err != nil || len(files) != 1 {
++				for _, file := range files {
++					file.Close()
++				}
++				logrus.WithError(err).WithField("count", len(files)).Error("Expected one FD via socket")
++				return
+ 			}
+ 			fileConn, err := net.FileConn(files[0])
++			files[0].Close()
+ 			if err != nil {
+ 				logrus.Error("Error in FD Socket", err)
++				return
+ 			}
+-			files[0].Close()
+ 
+ 			err = vn.AcceptBess(ctx, &UDPFileConn{Conn: fileConn})

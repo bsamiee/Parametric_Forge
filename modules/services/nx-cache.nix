@@ -15,13 +15,22 @@
       # --- [ENDPOINT] -------------------------------------------------------------------
 
       name = "nx-cache";
+      listener = config.systemd.services.${name}.environment;
+      port = lib.toInt listener.PORT;
     in
     {
-      imports = [ aspects.nixos.systemd-hardening ];
+      imports = [
+        aspects.nixos.routes
+        aspects.nixos.rustfs
+        aspects.nixos.systemd-hardening
+      ];
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.routes.${name}.port = 3000;
+      local.ports.${toString port} = name;
+      local.routes.${name} = lib.mkIf (config.local.site.network.services ? ${name}) {
+        address = listener.BIND_ADDRESS;
+      };
       local.storage = {
         buckets.${name} = {
           expireDays = 30;
@@ -51,8 +60,8 @@
         templates."nx-cache.env" = {
           services = [ name ];
           content = ''
-            AWS_ACCESS_KEY_ID=${placeholders."storage-nx-cache-access-key"}
-            AWS_SECRET_ACCESS_KEY=${placeholders."storage-nx-cache-secret-key"}
+            AWS_ACCESS_KEY_ID=${placeholders."storage-${name}-access-key"}
+            AWS_SECRET_ACCESS_KEY=${placeholders."storage-${name}-secret-key"}
             SERVICE_ACCESS_TOKEN=${placeholders.nx-cache-service-token}
             READ_ONLY_ACCESS_TOKEN=${placeholders.nx-cache-read-token}
           '';
@@ -68,13 +77,12 @@
           "network-online.target"
           "rustfs-provision.service"
         ];
-        wants = [
-          "network-online.target"
-          "rustfs-provision.service"
-        ];
+        wants = [ "network-online.target" ];
+        requires = [ "rustfs-provision.service" ];
+        partOf = [ "rustfs-provision.service" ];
         environment = {
-          BIND_ADDRESS = "127.0.0.1";
-          PORT = toString config.local.routes.${name}.port;
+          BIND_ADDRESS = lib.mkDefault "127.0.0.1";
+          PORT = lib.mkDefault "3000";
           S3_BUCKET_NAME = name;
           S3_ENDPOINT_URL = storage.endpoint;
           AWS_REGION = storage.region;

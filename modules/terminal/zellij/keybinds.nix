@@ -132,6 +132,8 @@ let
       ++ hintFirst "1-9" "jump" (map (i: row [ (toString i) ] [ { GoToTab = i; } ]) (lib.range 1 9))
       ++ [
         (hintAs "⇥" "toggle" (row [ "Tab" ] [ { ToggleTab = { }; } ]))
+        (hintAs "s S" "layout" (row [ "s" ] [ { NextSwapLayout = { }; } ]))
+        (row [ "Shift s" ] [ { PreviousSwapLayout = { }; } ])
         (hint "mute" (back [ "u" ] { MuteTab = { }; }))
       ];
     };

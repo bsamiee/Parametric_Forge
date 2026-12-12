@@ -279,7 +279,7 @@ in
         };
         buildCommand.validateConfig = ''
           ${lib.getExe pkgs.buildPackages.check-jsonschema} --force-filetype=toml \
-            --schemafile ${lib.escapeShellArg "${pkgs.starship.passthru.jsonschema.config}"} \
+            --schemafile ${lib.escapeShellArg "${config.package.jsonschema.config}"} \
             ${cfgFile}
         '';
         passthru.config = cfgFile;
@@ -331,11 +331,11 @@ in
 
       programs.zsh.initContent = lib.mkMerge [
         (lib.mkOrder zshOrder.starship ''
-          ! ${zshTermGuard} || {
+          if ${zshTermGuard}; then
             source ${starshipInit}/init.zsh
             PROMPT='${"$"}{_starship_prompt}'
             RPROMPT=
-            typeset -gi _starship_fd=0 _starship_in_line=0
+            typeset -gi _starship_fd=0
             typeset -g _starship_prompt=
             _starship_glyphs() {
               _c='${colors.success}' _p='${pointer.insert}'
@@ -346,7 +346,6 @@ in
               esac
             }
             _starship_async_cancel() {
-              _starship_in_line=0
               (( ! _starship_fd )) || {
                 zle -F "$_starship_fd"
                 exec {_starship_fd}<&-
@@ -355,17 +354,17 @@ in
             }
             _starship_async_cb() {
               local fd=$1 out=
+              (( _starship_fd == fd )) || return 0
               zle -F "$fd"
               IFS= read -r -d "" -u "$fd" out || :
               exec {fd}<&-
-              (( _starship_fd == fd )) && _starship_fd=0
-              (( _starship_in_line )) && [[ -n $out ]] || return 0
+              _starship_fd=0
+              [[ -n $out ]] || return 0
               _starship_prompt=$out
               zle && zle .reset-prompt
             }
             _starship_async_render() {
               _starship_async_cancel
-              _starship_in_line=1
               local _c _p
               _starship_glyphs
               _starship_prompt="%F{${colors.accent}}%~%f"$'\n'"%B%F{$_c}$_p%f%b "
@@ -379,12 +378,12 @@ in
             }
             add-zsh-hook precmd _starship_async_render
             add-zsh-hook preexec _starship_async_cancel
-          }
+          fi
         '')
 
         (lib.mkOrder zshOrder.transientPrompt ''
           # --- [TRANSIENT_PROMPT]
-          ! ${zshTermGuard} || {
+          if ${zshTermGuard}; then
             TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }
             _transient-prompt-apply() {
               zle || return 0
@@ -396,7 +395,7 @@ in
             }
             autoload -Uz add-zle-hook-widget
             add-zle-hook-widget zle-line-finish _transient-prompt-apply
-          }
+          fi
         '')
       ];
     };
