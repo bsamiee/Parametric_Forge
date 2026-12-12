@@ -116,7 +116,7 @@ jobs:
         needs: plan
         if: &full ${{ !cancelled() && !inputs.package && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
         runs-on: ${{ matrix.runner }}
-        timeout-minutes: ${{ case(contains(fromJSON(needs.plan.outputs.matrix || '[]').*.system, matrix.system), 120, matrix.timeout) }}
+        timeout-minutes: &budget ${{ case(!contains(fromJSON(needs.plan.outputs.matrix || '[]').*.system, matrix.system), matrix.timeout, endsWith(matrix.system, '-darwin'), 240, 120) }}
         env:
             VERIFY: "true"
             CACHE_SYSTEM: ${{ matrix.system }}
@@ -210,7 +210,7 @@ jobs:
         needs: plan
         if: ${{ needs.plan.outputs.matrix != '[]' && (inputs.package != '' || startsWith(github.ref, 'refs/heads/update/')) }}
         runs-on: ${{ matrix.runner }}
-        timeout-minutes: 90
+        timeout-minutes: *budget
         env:
             CACHE_SYSTEM: ${{ matrix.system }}
             DELIVER: "true"

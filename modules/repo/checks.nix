@@ -882,6 +882,7 @@ in
               pkgs.gh-actions-lock
               pkgs.jactionlint
               pkgs.jq
+              pkgs.nodejs_27
               pkgs.shellcheck
               pkgs.yq-go
               pkgs.zizmor
