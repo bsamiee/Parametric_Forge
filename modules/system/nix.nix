@@ -248,8 +248,8 @@ in
               path-regex = lib.mkDefault "/result(-[^/]+)?$";
               period = lib.mkDefault "3d";
             };
-            direnv = {
-              path-regex = lib.mkDefault "/(\\.direnv|direnv/layouts)/";
+            flakenv = {
+              path-regex = lib.mkDefault "/flakenv/(layouts/)?[^/]+/(gcroot|inputs/)";
               period = lib.mkDefault "14d";
             };
           };
@@ -408,8 +408,6 @@ in
           OOMScoreAdjust = lib.mkDefault 250;
         };
         services.angrr.configFile = config.local.nix.angrrConfig;
-        # Disable upstream whole-$PWD angrr.sh injection; envs direnv touches $(direnv_layout_dir) alone
-        programs.direnv.angrr.enable = false;
       };
 
     # --- [ROLE_SERVER]

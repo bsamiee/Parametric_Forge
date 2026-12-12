@@ -562,6 +562,26 @@ let
         platforms = targets.rust;
       };
     };
+    niks3-cli = {
+      bin = {
+        niks3 = "niks3";
+        niks3-hook = "niks3-hook";
+      };
+      mainProgram = "niks3";
+      versionCheck = false;
+      license = "mit";
+      description = "Client and post-build upload hook for the niks3 Nix binary cache";
+      source = {
+        kind = "github";
+        repo = "Mic92/niks3";
+        asset = "niks3_{plat}.tar.gz";
+        platforms = {
+          aarch64-darwin = "Darwin_arm64";
+          x86_64-linux = "Linux_x86_64";
+          aarch64-linux = "Linux_arm64";
+        };
+      };
+    };
     nx-cache-server = {
       raw = true;
       mainProgram = "nx-cache-aws";
@@ -948,16 +968,6 @@ let
       platforms = {
         x86_64-linux = "linux-x64";
         aarch64-linux = "linux-arm64";
-      };
-    };
-    niks3-cli = {
-      kind = "github";
-      repo = "Mic92/niks3";
-      asset = "niks3_{plat}.tar.gz";
-      platforms = {
-        aarch64-darwin = "Darwin_arm64";
-        x86_64-linux = "Linux_x86_64";
-        aarch64-linux = "Linux_arm64";
       };
     };
     extendscript-debug = {

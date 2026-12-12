@@ -1,0 +1,83 @@
+# --- [ACTION] ---------------------------------------------------------------------------
+
+name: Nix environment and binary cache
+description: >-
+    Installs Nix with CI defaults, discovers niks3 cache configuration, captures
+    JSON-log telemetry in a detached sidecar, realizes an optional devShell, and
+    uploads and pins built closures in post
+
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+inputs:
+    install:
+        description: Installation mode (auto, multi-user, single-user, or skip)
+        default: auto
+    sandbox:
+        description: Enable Nix build sandboxing (relaxed on macOS, multi-user on Linux)
+        default: "false"
+    strict-eval:
+        description: Append strict CI evaluation lints from versions.json.nixConf.strictEval
+        default: "false"
+    dev-shell:
+        description: Optional flake devShell installable to realize and export into the job environment
+        default: ""
+    server-url:
+        description: niks3 server URL for /api/cache-config discovery, OIDC reads, uploads, and pinning
+        default: ""
+    cache-url:
+        description: Optional substituter URL override (defaults to /api/cache-config substituter_url)
+        default: ""
+    cache-public-key:
+        description: Optional cache public key override (defaults to /api/cache-config public_keys)
+        default: ""
+    auth-read:
+        description: Authenticate cache reads via OIDC netrc (auto probes HEAD /nix-cache-info, true, or false)
+        default: auto
+    github-token:
+        description: GitHub token written to 0600 tokens.conf for authenticated flake fetches
+        default: ${{ github.token }}
+    upload:
+        description: Upload newly built store paths to niks3 ("true" or "false")
+        default: "false"
+    upload-mode:
+        description: Upload strategy when upload is true (post streams diff in post, hook runs niks3-hook daemon)
+        default: post
+    pin-name:
+        description: Optional niks3 GC pin name updated atomically on refs/heads/main after upload
+        default: ""
+    pin-out-path:
+        description: Optional store path to pin (defaults to realized dev-shell-out-path)
+        default: ""
+    eval-cache:
+        description: Restore and save ~/.cache/nix via GitHub Actions cache honoring ACTIONS_CACHE_MODE
+        default: "true"
+    extra-conf:
+        description: Additional nix.conf lines appended to the session layer
+        default: ""
+
+# --- [OUTPUTS] --------------------------------------------------------------------------
+
+outputs:
+    cache-url:
+        description: Resolved binary cache substituter URL
+    netrc-path:
+        description: Path to the 0600 refreshed OIDC netrc file, or empty when unauthenticated
+    niks3-bin:
+        description: Path to the cached niks3 CLI binary, or empty when unused
+    auth-token-script:
+        description: Command string invoking the OIDC token fetcher for niks3
+    dev-shell-out-path:
+        description: Realized store path of dev-shell, or empty when unset
+    eval-cache-hit:
+        description: Whether the Nix eval cache was restored ("true" or "false")
+    telemetry-json:
+        description: Path where the post step writes the NixTelemetry JSON document
+
+# --- [RUNS] -----------------------------------------------------------------------------
+
+# Runner 2.338.2 caps JavaScript actions at node24 (actions/runner#4871), distinct from pkgs.nodejs_27 repo toolchains
+runs:
+    using: node24
+    main: dist/index.mjs
+    post: dist/index.mjs
+    post-if: always()

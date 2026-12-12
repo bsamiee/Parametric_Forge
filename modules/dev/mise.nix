@@ -58,6 +58,13 @@
                 REPLY="$PWD|''${(j:,:)watched}|''${(j:,:)st}|''${(j:,:)ino}"
               }
               _mise_guarded_hook() {
+                if [[ -n ''${_FLAKENV_ACTIVE_DIR-} || -n ''${IN_NIX_SHELL-} ]]; then
+                  if [[ -n ''${__MISE_SESSION-} ]]; then
+                    _mise_hook "$@"
+                    unset __MISE_SESSION __MISE_DIFF __MISE_WATCH_STAMP __MISE_WATCH_ENV
+                  fi
+                  return 0
+                fi
                 local REPLY
                 _mise_watch_stamp
                 if [[ -z $REPLY ]]; then
@@ -91,6 +98,8 @@
         };
 
         # --- [DEFINITIONS]
+
+        config.local.shell.scrubPathPatterns = [ "${config.xdg.dataHome}/mise/shims" ];
 
         config.local.redeploy.cleaners.mise = {
           tier = "deep";
@@ -171,34 +180,36 @@
 
         # Agent shells run hook-env below a mise config and once more after leaving its project
         local.agentEnv = ''
-          __mise_project() {
-            local dir=$PWD f
-            while [[ -n $dir && $dir != "$HOME" ]]; do
-              for f in ${
-                lib.concatMapStringsSep " " (glob: ''"$dir"/${glob}'') config.local.mise.configGlobs
-              }; do
-                [[ -e $f ]] && return 0
+          if [[ -z "''${_FLAKENV_ACTIVE_DIR-}" ]]; then
+            __mise_project() {
+              local dir="$PWD" f
+              while [[ -n "$dir" && "$dir" != "''${HOME-}" ]]; do
+                for f in ${
+                  lib.concatMapStringsSep " " (glob: ''"$dir"/${glob}'') config.local.mise.configGlobs
+                }; do
+                  [[ -e "$f" ]] && return 0
+                done
+                dir=''${dir%/*}
               done
-              dir=''${dir%/*}
-            done
-            return 1
-          }
-          if [[ -n ''${__MISE_SESSION-} ]] || __mise_project; then
-            eval "$(${lib.getExe config.programs.mise.package} hook-env -s bash)"
+              return 1
+            }
+            if [[ -n "''${__MISE_SESSION-}" ]] || __mise_project; then
+              eval "$(${lib.getExe config.programs.mise.package} hook-env -s bash)"
+            fi
+            unset -f __mise_project
+            ${lib.optionalString (prependPath != [ ]) ''
+              _pp_new=${lib.escapeShellArg (lib.concatStringsSep ":" prependPath)}
+              IFS=: read -ra _pp_parts <<<"$PATH"
+              for _pp_entry in "''${_pp_parts[@]}"; do
+                case "$_pp_entry" in
+                  "" | ${lib.concatMapStringsSep " | " lib.escapeShellArg prependPath}) ;;
+                  *) _pp_new+=":$_pp_entry" ;;
+                esac
+              done
+              PATH="$_pp_new"
+              unset _pp_new _pp_parts _pp_entry
+            ''}
           fi
-          unset -f __mise_project
-          ${lib.optionalString (prependPath != [ ]) ''
-            _pp_new=${lib.escapeShellArg (lib.concatStringsSep ":" prependPath)}
-            IFS=: read -ra _pp_parts <<<"$PATH"
-            for _pp_entry in "''${_pp_parts[@]}"; do
-              case $_pp_entry in
-                "" | ${lib.concatMapStringsSep " | " lib.escapeShellArg prependPath}) ;;
-                *) _pp_new+=":$_pp_entry" ;;
-              esac
-            done
-            PATH=$_pp_new
-            unset _pp_new _pp_parts _pp_entry
-          ''}
         '';
       };
   };

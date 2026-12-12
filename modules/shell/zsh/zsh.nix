@@ -246,10 +246,10 @@
               _session_env_key=$_key
               [[ ''${1-} != init ]] || return 0
               source "$_file"
-              (( ! $+functions[_df_sync] )) || [[ -z ''${_DF_ACTIVE_DIR-} && -z ''${DIRENV_DIR-} ]] || {
-                _df_leave
-                unset _DF_ACTIVE_STAMP
-                _df_sync
+              (( ! $+functions[_flakenv_sync] )) || [[ -z ''${_FLAKENV_ACTIVE_DIR-} ]] || {
+                _flakenv_leave
+                unset _FLAKENV_ACTIVE_STAMP
+                _flakenv_sync
               }
             }
             _session-env-refresh init

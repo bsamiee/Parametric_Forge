@@ -21,7 +21,6 @@
         "davidanson.vscode-markdownlint",
         "github.vscode-github-actions",
         "jeff-hykin.better-nix-syntax",
-        "mkhl.direnv",
         "ricardofrantz.pdf-preview-next",
         "tamasfe.even-better-toml",
         "timonwong.shellcheck"

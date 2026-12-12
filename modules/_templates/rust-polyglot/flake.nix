@@ -66,7 +66,7 @@
                 watchFiles = [ "rust-toolchain.toml" ];
               };
               polyglot.packages = [
-                pkgs.nodejs_latest
+                pkgs.nodejs_27
                 pkgs.python315
                 pkgs.uv
               ];

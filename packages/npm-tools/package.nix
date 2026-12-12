@@ -6,7 +6,7 @@
   lib,
   makeBinaryWrapper,
   makeShellWrapper,
-  nodejs_latest,
+  nodejs_27,
   pkgs,
   playwright-driver,
   pnpmConfigHook,
@@ -18,7 +18,7 @@ let
 
   # --- [TOOLS] --------------------------------------------------------------------------
 
-  node = lib.getExe nodejs_latest;
+  node = lib.getExe nodejs_27;
   jsonFormat = formats.json { };
   mermaidConfig = jsonFormat.generate "mermaid.json" { htmlLabels = false; };
 
@@ -170,7 +170,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     pnpmConfigHook
   ]
   ++ lib.optional isLinux autoPatchelfHook;
-  buildInputs = [ nodejs_latest ] ++ lib.optional isLinux stdenv.cc.cc.lib;
+  buildInputs = [ nodejs_27 ] ++ lib.optional isLinux stdenv.cc.cc.lib;
   autoPatchelfIgnoreMissingDeps = lib.optional isLinux "*";
   env.PUPPETEER_SKIP_DOWNLOAD = "1";
   dontBuild = true;

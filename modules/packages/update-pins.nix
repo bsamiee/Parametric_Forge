@@ -56,6 +56,7 @@ in
           pkgs.cargo
           pkgs.coreutils
           pkgs.gh
+          pkgs.gh-actions-lock
           pkgs.git
           pkgs.jactionlint
           pkgs.nix-update

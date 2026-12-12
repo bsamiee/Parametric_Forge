@@ -1,0 +1,71 @@
+{
+    "niks3": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-heTgFIGfJhWqXduN0rNCd610GpBs/+5XE6lhTVzmjSI=",
+                "url": "https://github.com/Mic92/niks3/releases/download/v1.19.0/niks3_Darwin_arm64.tar.gz"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-8GvSv0ZwwpfPIuCkQoH1O3t1MltkpZGKcVkSfDXQaMM=",
+                "url": "https://github.com/Mic92/niks3/releases/download/v1.19.0/niks3_Linux_arm64.tar.gz"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-XhNCTQ9U1L8mpphXU5MpvIs94Uq1Pt6Wf1JzZfxkmTs=",
+                "url": "https://github.com/Mic92/niks3/releases/download/v1.19.0/niks3_Linux_x86_64.tar.gz"
+            }
+        },
+        "hashMode": "flat",
+        "version": "1.19.0"
+    },
+    "nixConf": {
+        "base": {
+            "always-allow-substitutes": true,
+            "experimental-features": ["nix-command", "flakes", "pipe-operators", "blake3-hashes", "fetch-closure"],
+            "fallback": true,
+            "filetransfer-retry-attempts": 8,
+            "flake-registry": "",
+            "fsync-metadata": false,
+            "http-connections": 50,
+            "http3": true,
+            "max-free": 6442450944,
+            "max-jobs": "auto",
+            "max-substitution-jobs": 32,
+            "min-free": 2147483648,
+            "narinfo-cache-meta-ttl": 86400,
+            "narinfo-cache-negative-ttl": 60,
+            "narinfo-cache-positive-ttl": 86400,
+            "stalled-download-timeout": 30,
+            "tarball-ttl": 604800,
+            "warn-dirty": false
+        },
+        "strictEval": {
+            "abort-on-warn": true,
+            "allow-import-from-derivation": false,
+            "lint-short-path-literals": "fatal",
+            "lint-url-literals": "fatal"
+        }
+    },
+    "nixInstaller": {
+        "aarch64-darwin": {
+            "sha256": "ccb2ba98a044ec0725ae197206595ab25d2821a7680557203f763e2f19e3aac2",
+            "url": "https://releases.nixos.org/nix/nix-2.36.0/nix-installer-aarch64-darwin"
+        },
+        "aarch64-linux": {
+            "sha256": "ef11bf8a12d3d62b7cb89a2f2f667b7ec9a44cd5f8c0ceb859b824207338a059",
+            "url": "https://releases.nixos.org/nix/nix-2.36.0/nix-installer-aarch64-linux"
+        },
+        "x86_64-linux": {
+            "sha256": "650457665d09a3d06574656a10b870505ebd157faff00c62829927043414f88d",
+            "url": "https://releases.nixos.org/nix/nix-2.36.0/nix-installer-x86_64-linux"
+        }
+    },
+    "nixTarballs": {
+        "aarch64-darwin": {
+            "sha256": "0e1cadd91de1580f1c5c34d9004b65c6465f0eba055a33c203c305bf68c1e765",
+            "url": "https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-aarch64-darwin.tar.xz"
+        }
+    },
+    "nixVersion": "2.36.0",
+    "rustOverlayStable": "1.100.1",
+    "rustcVersion": "1.99.1"
+}

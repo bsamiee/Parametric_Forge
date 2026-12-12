@@ -205,7 +205,7 @@ let
         mkdir -p "$out/libexec/chrome-devtools-mcp"
         tar -xzf "$src" -C "$out/libexec/chrome-devtools-mcp" --strip-components=1
         for cmd in chrome-devtools chrome-devtools-mcp; do
-          makeBinaryWrapper ${lib.getExe final.nodejs_latest} "$out/bin/$cmd" \
+          makeBinaryWrapper ${lib.getExe final.nodejs_27} "$out/bin/$cmd" \
             --set-default CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS 1 \
             --add-flag "$out/libexec/chrome-devtools-mcp/out/Default/gen/src/bin/$cmd.js"
         done
@@ -400,6 +400,7 @@ in
             }
             // lib.filesystem.packagesFromDirectoryRecursive {
               callPackage = self.newScope {
+                craneLib = craneBase;
                 inherit
                   mkCraneLib
                   mkDotnetModule

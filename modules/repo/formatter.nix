@@ -16,6 +16,7 @@ let
           f:
           f.name == ".envrc"
           || f.name == "pnpm-lock.yaml"
+          || f.name == "package-lock.json"
           || lib.any f.hasExt [
             "diff"
             "jq"
@@ -24,6 +25,7 @@ let
             "patch"
           ]
         ) root)
+        ../../.github/actions/nix-env/dist
         ../../modules/macos/Casks
       ]
     );
@@ -35,6 +37,9 @@ let
       ".editorconfig"
       "*.jq"
       "*.md"
+      ".github/actions/nix-env/dist/*"
+      ".github/actions/nix-env/package-lock.json"
+      ".github/workflows/actions.lock"
       "modules/macos/Casks/*.rb"
     ];
   };

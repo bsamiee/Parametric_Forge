@@ -98,7 +98,6 @@ in
       extensionsDir = "${config.home.homeDirectory}/${dataFolderName}/extensions";
       extensionsFile = "${extensionsDir}/extensions.json";
       devDir = baseNameOf config.local.host.devRoot;
-      miseInstalls = "${config.xdg.dataHome}/mise/installs";
 
       # --- [APPEARANCE] -----------------------------------------------------------------
 
@@ -149,6 +148,7 @@ in
           "justinwme.swiftlint-vsx"
           "llvm-vs-code-extensions.vscode-clangd"
           "mads-hartmann.bash-ide-vscode"
+          "mkhl.direnv"
           "ms-vscode.hexeditor"
           "oxc.oxc-vscode"
           "pkief.material-icon-theme"
@@ -360,6 +360,11 @@ in
           # Machine scope, so VS Code ignores it in workspace settings
           "cmake.languageServerOnlyMode" = true;
 
+          # --- [DIRENV]
+
+          "direnv.path.executable" = lib.getExe pkgs.local.flakenv;
+          "direnv.restart.automatic" = true;
+
           # --- [MISE]
 
           # Each focus or edit of a mise config runs mise outdated over the network
@@ -367,9 +372,8 @@ in
 
           # --- [PKL]
 
-          # Dock-launched VS Code sees no mise shims, so the Pkl CLI and its language server's JDK resolve through mise installs
-          "pkl.cli.path" = "${miseInstalls}/pkl/latest/pkl";
-          "pkl.lsp.java.path" = "${miseInstalls}/java/latest/bin/java";
+          "pkl.cli.path" = lib.getExe pkgs.pkl;
+          "pkl.lsp.java.path" = lib.getExe' pkgs.temurin-jre-bin-27 "java";
         };
       };
       home.sessionVariables = {

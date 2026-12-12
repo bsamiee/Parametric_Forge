@@ -18,7 +18,7 @@
 
       # --- [RUNTIME] --------------------------------------------------------------------
 
-      node = pkgs.nodejs_latest;
+      node = pkgs.nodejs_27;
       pnpm = pkgFor "pnpm";
       jsonFormat = pkgs.formats.json { };
       pnpmEnv = {

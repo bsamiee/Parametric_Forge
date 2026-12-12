@@ -46,7 +46,7 @@ MODE_HELP = frozendict({
     Mode.PINS: "update manifest pins in pins.json",
     Mode.TOOLS: "update pnpm-lock.yaml, npm-tools hash, and uv.lock files",
     Mode.PACKAGES: "update packages/ recipes via nix-update",
-    Mode.ACTIONS: "update GitHub Actions pins via jactionlint",
+    Mode.ACTIONS: "update GitHub Actions pins via jactionlint and gh-actions-lock",
     Mode.CASKS: "update local Homebrew casks",
 })
 HTTP_TIMEOUT = 60.0
@@ -593,9 +593,15 @@ async def update_packages(cfg: Config, pattern: re.Pattern[str], selected: Seque
 
 
 async def update_actions(cfg: Config, /, *, dry_run: bool) -> tuple[str, ...]:
-    """Runs jactionlint update --apply/--diff --freeze."""
+    """Runs jactionlint update --apply/--diff --freeze and refreshes actions.lock."""
     sys.stdout.write("==> jactionlint update\n")
-    return await checked("actions", run_inherit("jactionlint", "update", "--diff" if dry_run else "--apply", "--freeze", cwd=cfg.root), quiet=True)
+    action_err = await checked(
+        "actions", run_inherit("jactionlint", "update", "--diff" if dry_run else "--apply", "--freeze", cwd=cfg.root), quiet=True
+    )
+    if dry_run:
+        return action_err
+    sys.stdout.write("==> gh-actions-lock --no-narrow\n")
+    return (*action_err, *(await checked("actions-lock", run_inherit("gh-actions-lock", "--no-narrow", cwd=cfg.root), quiet=True)))
 
 
 async def _update_one_cask(cfg: Config, resolver: Resolver, token: str, cur_ver: str, latest: str, /, *, dry_run: bool) -> tuple[str | None, bool]:

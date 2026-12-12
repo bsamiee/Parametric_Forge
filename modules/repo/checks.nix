@@ -133,7 +133,7 @@ let
               |> lib.sort builtins.lessThan;
           in
           {
-            missingEnvrc = lib.optional (!builtins.pathExists (tmpl.path + "/.envrc")) name;
+            strayEnvrc = lib.optional (builtins.pathExists (tmpl.path + "/.envrc")) name;
             strayLock = lib.optional (builtins.pathExists (tmpl.path + "/flake.lock")) name;
             stubMismatch = lib.optional (
               stubbed != expectedFleetStubs
@@ -200,6 +200,9 @@ let
           ]
         ) "got ${toString nonDotRootDirs}";
         defaultNix = lib.filter (p: baseNameOf p == "default.nix") allFiles;
+        strayEnvrc =
+          lib.filter (p: baseNameOf p == ".envrc") allFiles
+          ++ lib.optional (builtins.pathExists (root + "/.envrc")) ".envrc";
         nestedFlakeLocks = lib.filter (p: baseNameOf p == "flake.lock") allFiles;
         nestedFlakeNix = lib.filter (
           p: baseNameOf p == "flake.nix" && !lib.hasPrefix "modules/_templates/" p
@@ -289,8 +292,6 @@ let
 
     testNoSiteClosureLeak =
       let
-        # builders.nix reads flake-level users strictly outside flakeModules.envs (defines no flake.modules)
-        exempt = [ "modules/dev/envs/builders.nix" ];
         # Files defining flake-level site options/hosts above flake.modules: scan the exported flake.modules body after splitting
         splitOnModules = [
           "modules/system/hardware.nix"
@@ -327,7 +328,6 @@ let
             && !lib.hasPrefix "modules/_" p
             && !lib.hasPrefix "modules/hosts/" p
             && !lib.hasPrefix "modules/repo/" p
-            && !lib.elem p exempt
           );
       in
       expectEmpty (lib.filter hasLeak scanned);
@@ -510,25 +510,11 @@ let
           |> lib.attrNames;
       };
   }
-  // lib.optionalAttrs (builtins.pathExists ../../.github/actions/nix-env/versions.json) {
+  // {
     testCiNixConfParity = {
       expr = self.lib.ciNixConf;
       expected = (lib.importJSON ../../.github/actions/nix-env/versions.json).nixConf;
     };
-  }
-  // lib.optionalAttrs (builtins.pathExists ../../.github/actions/setup-nix/action.yml) {
-    testSetupNixNoRemovedFeatures = expectEmpty (
-      lib.filter (tok: lib.hasInfix tok (builtins.readFile ../../.github/actions/setup-nix/action.yml)) [
-        "parse-toml-timestamps"
-        "ca-derivations"
-        "lazy-trees"
-        "download-buffer-size"
-        "nar-buffer-size"
-        "connect-timeout"
-        "accept-flake-config"
-        "auto-optimise-store"
-      ]
-    );
   };
 
   # --- [ACTIVATION_SCRIPTS] -------------------------------------------------------------
@@ -565,7 +551,31 @@ let
     ) hmEntries)
     ++ lib.mapAttrsToList (
       name: text: builtins.toFile "${host}-redeploy-${name}.sh" (builtins.unsafeDiscardStringContext text)
-    ) ((hmEvalOf cfg).config.local.redeploy.package.passthru.remoteScripts or { });
+    ) ((hmEvalOf cfg).config.local.redeploy.package.passthru.remoteScripts or { })
+    ++ lib.optional ((hmEvalOf cfg).config.local.envs.scripts.agentEnvBash5Sh or null != null) (
+      builtins.toFile "${host}-agent-env-bash5.sh" (
+        builtins.unsafeDiscardStringContext (hmEvalOf cfg).config.local.envs.scripts.agentEnvBash5Sh
+      )
+    );
+  hmPosixScriptsOf =
+    host: cfg:
+    [
+      (builtins.toFile "${host}-session-env.sh" (
+        builtins.unsafeDiscardStringContext (hmEvalOf cfg).config.local.shell.sessionEnvSh
+      ))
+    ]
+    ++ lib.optional ((hmEvalOf cfg).config.local.envs.scripts.agentEnvSh or null != null) (
+      builtins.toFile "${host}-agent-env.sh" (
+        builtins.unsafeDiscardStringContext (hmEvalOf cfg).config.local.envs.scripts.agentEnvSh
+      )
+    );
+  hmZshScriptsOf =
+    host: cfg:
+    lib.optional ((hmEvalOf cfg).config.local.envs.scripts.zshHook or null != null) (
+      builtins.toFile "${host}-flakenv-hook.zsh" (
+        builtins.unsafeDiscardStringContext (hmEvalOf cfg).config.local.envs.scripts.zshHook
+      )
+    );
   darwinActivationScripts =
     host: cfg:
     let
@@ -608,11 +618,8 @@ let
         ++ lib.mapAttrsToList (
           name: drv: builtins.toFile "${host}-boot-${name}.sh" (builtins.unsafeDiscardStringContext drv.text)
         ) (cfg.config.system.build.darwinBootScripts or { });
-      posix = lib.optional (hasHm cfg) (
-        builtins.toFile "${host}-session-env.sh" (
-          builtins.unsafeDiscardStringContext (hmEvalOf cfg).config.local.shell.sessionEnvSh
-        )
-      );
+      posix = lib.optionals (hasHm cfg) (hmPosixScriptsOf host cfg);
+      zsh = lib.optionals (hasHm cfg) (hmZshScriptsOf host cfg);
     };
   nixosHmActivationScripts = host: cfg: {
     full = [
@@ -621,11 +628,8 @@ let
       ))
     ];
     local = hmScriptsOf host cfg;
-    posix = [
-      (builtins.toFile "${host}-session-env.sh" (
-        builtins.unsafeDiscardStringContext (hmEvalOf cfg).config.local.shell.sessionEnvSh
-      ))
-    ];
+    posix = hmPosixScriptsOf host cfg;
+    zsh = hmZshScriptsOf host cfg;
   };
   nixosPreSwitch =
     lib.mapAttrsToList (
@@ -653,6 +657,7 @@ let
           full = [ ];
           local = nixosPreSwitch;
           posix = [ ];
+          zsh = [ ];
         }
       ]
     )
@@ -1065,17 +1070,49 @@ in
               ${noBarePathInfoJson "nix-lint" nixSources}
             '';
         actions-lint =
+          let
+            nixEnvNpmRoot = lib.fileset.toSource {
+              root = ../../.github/actions/nix-env;
+              fileset = lib.fileset.unions [
+                ../../.github/actions/nix-env/package.json
+                ../../.github/actions/nix-env/package-lock.json
+              ];
+            };
+            nixEnvNodeModules = pkgs.importNpmLock.buildNodeModules {
+              npmRoot = nixEnvNpmRoot;
+              nodejs = pkgs.nodejs_24;
+            };
+          in
           mkCheck "actions-lint"
             [
+              pkgs.esbuild
+              pkgs.gh-actions-lock
               pkgs.jactionlint
-              pkgs.zizmor
               pkgs.jq
+              pkgs.nodejs_24
+              pkgs.zizmor
             ]
             ''
               mkdir -p "$TMPDIR/work/.git"
               ln -s ${srcOf [ ../../.github ]}/.github "$TMPDIR/work/.github"
               (cd "$TMPDIR/work" && jactionlint --profile pedantic --strict-exit --no-online --shellcheck=${lib.getExe pkgs.shellcheck})
               zizmor --offline --min-severity medium "$TMPDIR/work/.github"
+              (cd ${srcOf [ ../../.github ]} && GH_ACTIONS_LOCK_REPO_ROOT="$PWD" gh-actions-lock --verify-local)
+
+              # Offline esbuild rebuild-drift guard against committed nix-env/dist/{index,sidecar}.mjs
+              mkdir -p "$TMPDIR/nix-env-build"
+              cp -r "$TMPDIR/work/.github/actions/nix-env/src" "$TMPDIR/work/.github/actions/nix-env/package.json" "$TMPDIR/nix-env-build/"
+              ln -s ${nixEnvNodeModules}/node_modules "$TMPDIR/nix-env-build/node_modules"
+              (
+                cd "$TMPDIR/nix-env-build"
+                esbuild src/index.ts src/sidecar.ts --bundle --preserve-symlinks --platform=node --target=node24 --format=esm \
+                  --banner:js="import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" \
+                  --outdir="$TMPDIR/rebuilt" --out-extension:.js=.mjs
+              )
+              diff -u "$TMPDIR/work/.github/actions/nix-env/dist/index.mjs" "$TMPDIR/rebuilt/index.mjs"
+              diff -u "$TMPDIR/work/.github/actions/nix-env/dist/sidecar.mjs" "$TMPDIR/rebuilt/sidecar.mjs"
+
+              # format.jq unit assertions
               jq -L "$TMPDIR/work/.github" -ne 'include "format";
                 ([ {name: "a", size: 100}, {name: "b|c", size: 2048} ] | [table({size: "-:"})] | length == 4)
                   and (0 | iec) == "0 B"
@@ -1084,38 +1121,183 @@ in
                   and (90000 | duration) == "1d 01h"
                   and ((try ([] | table({})) catch .kind) == "no_rows")
                   and ((try ([{a: 1}] | table({a: "bad"})) catch .kind) == "unknown_rule")' >/dev/null
+
+              # cache.jq unit assertions (reachability, connected-component toposort, LPT bins, merged hosts + cached_pins)
               jq -L "$TMPDIR/work/.github" -ne 'include "cache";
-                {chains:[{name:"linux",runner:"ubuntu-26.04",packages:[
-                  {name:"hit",outputs:["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-hit"]},
-                  {name:"miss",outputs:["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-miss"]}
-                ]}],
-                 hosts:[{name:"vps",runner:"ubuntu-26.04",installables:[".#deploy.nodes.vps.profiles.system.path"],outputs:["/nix/store/cccccccccccccccccccccccccccccccc-vps"]}]}
-                | (exists_request == {keys:["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.narinfo","cccccccccccccccccccccccccccccccc.narinfo"]})
-                  and (misses({exists:["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"]}; "") ==
-                    {cached:1,total:3,chains:[{name:"linux",runner:"ubuntu-26.04",packages:[{name:"miss",outputs:["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-miss"]}]}],
-                     hosts:[{name:"vps",runner:"ubuntu-26.04",installables:[".#deploy.nodes.vps.profiles.system.path"],outputs:["/nix/store/cccccccccccccccccccccccccccccccc-vps"]}]})
-                  and (misses({exists:["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"]}; "") | [misses_summary] | length == 8)
-                  and (misses({exists:["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.narinfo","cccccccccccccccccccccccccccccccc.narinfo"]}; "") | [misses_summary] | length == 3)
-                  and (misses({exists:[]}; "vps") | .chains == [] and (.hosts | map(.name)) == ["vps"])
-                  and ({info:{"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-miss":{closureSize:2048}}} | [build_summary([{name:"miss",outputs:["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-miss"]}]; 4096; 65)] | length == 7)' >/dev/null
-              jq -L "$TMPDIR/work/.github" -ne 'include "pins";
+                {
+                  runners: {"x86_64-linux": {runner: "ubuntu-26.04", maxBins: 2}},
+                  packages: {"x86_64-linux": [
+                    {name: "base", drvPath: "/nix/store/1.drv", outputs: ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-base"], deps: [], weight: 4},
+                    {name: "app", drvPath: "/nix/store/2.drv", outputs: ["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-app"], deps: ["base"], weight: 10},
+                    {name: "solo", drvPath: "/nix/store/3.drv", outputs: ["/nix/store/cccccccccccccccccccccccccccccccc-solo"], deps: [], weight: 6},
+                    {name: "unreached", drvPath: "/nix/store/4.drv", outputs: ["/nix/store/dddddddddddddddddddddddddddddddd-unreached"], deps: [], weight: 2}
+                  ]},
+                  hosts: [{name: "vps", system: "x86_64-linux", runner: "ubuntu-26.04", pinName: "host-vps", pinOutput: "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-vps", installables: [".#deploy.nodes.vps.profiles.system.path"], outputs: ["/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-vps"], timeout: 60}],
+                  devShellRoots: [{name: "env-x64", system: "x86_64-linux", runner: "ubuntu-26.04", pinName: "env-x64", pinOutput: "/nix/store/ffffffffffffffffffffffffffffffff-env", installables: [".#lib.ciEnvRoots.x86_64-linux"], outputs: ["/nix/store/ffffffffffffffffffffffffffffffff-env"], timeout: 45}]
+                }
+                | (exists_request(["/nix/store/1.drv","/nix/store/2.drv","/nix/store/3.drv"]) | .keys | length == 5)
+                  and (misses({exists: ["ffffffffffffffffffffffffffffffff.narinfo"]}; ["/nix/store/1.drv","/nix/store/2.drv","/nix/store/3.drv"]; "")
+                    | .cached == 1 and .total == 5
+                      and (.matrix | length == 2)
+                      and (.matrix[0].packages | map(.name) == ["base", "app"])
+                      and (.matrix[1].packages | map(.name) == ["solo"])
+                      and (.hosts | map(.name) == ["vps"])
+                      and (.cached_pins == [{pinName: "env-x64", pinOutput: "/nix/store/ffffffffffffffffffffffffffffffff-env"}]))
+                  and (misses({exists: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.narinfo","cccccccccccccccccccccccccccccccc.narinfo","eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.narinfo","ffffffffffffffffffffffffffffffff.narinfo"]}; ["/nix/store/1.drv","/nix/store/2.drv","/nix/store/3.drv"]; "") | [misses_summary] | length == 3)
+                  and (misses({exists: []}; ["/nix/store/1.drv"]; "vps") | .matrix == [] and (.hosts | map(.name) == ["vps"]))
+                  and ({info: {"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-app": {closureSize: 2048}}} | [build_summary([{name: "app", outputs: ["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-app"]}]; 4096; 65)] | length == 7)' >/dev/null
+
+              # diagnostics.jq unit assertions (gate, cache_io, signed_iec, dix 3.0.0 changed, flake_lock, action_lock, stale, cache_prune)
+              jq -L "$TMPDIR/work/.github" -ne 'include "diagnostics";
+                (1024 | signed_iec) == "+1.0 KiB"
+                  and (-2048 | signed_iec) == "-2.0 KiB"
+                  and (0 | signed_iec) == "0 B"
+                  and ({a: {result: "success"}, b: {result: "skipped"}} | [gate_summary("https://github.com"; "o/r"; "42")] | length == 8)
+                  and ([{name: "pnpm", op: "restore", outcome: "hit", bytes: 4096, ms: 1500}] | [cache_io_summary(8192; "/nix")] | length == 7)
+                  and ({host: "host1", diff: {paths: {old: 10, new: 11, added: 1, removed: 0}, diffs: [
+                    {kind: "version", name: "nix", status: "upgraded", versions: [{kind: "changed", old: {name: "2.35"}, new: {name: "2.36"}}]},
+                    {kind: "version", name: "foo.patch", status: "upgraded", versions: [{kind: "changed", old: {name: "1"}, new: {name: "2"}}]},
+                    {kind: "version", name: "bar", status: "upgraded", versions: [{kind: "changed", old: {name: "bar.tar.gz"}, new: {name: "bar2.tar.gz"}}]}
+                  ]}} | ([dix_drv_diff] | join("\n")) | contains("`nix`") and (contains("foo.patch") | not) and (contains("`bar`") | not))
+                  and ({size_old: 1000, size_new: 3097152, paths: {old: 1, new: 2, added: 1, removed: 0}, diffs: [
+                    {kind: "version", name: "big", status: "upgraded", size_old: 1000, size_new: 3097152, size_delta: 3096152, versions: [{kind: "changed", old: {name: "1.0"}, new: {name: "2.0"}}]}
+                  ]} | ([dix_binary_delta("host-derby")] | join("\n")) | contains("[CLOSURE_DELTA]") and contains("Largest closure size movers"))
+                  and ([
+                    {nodes: {root: {inputs: {nixpkgs: "nixpkgs"}}, nixpkgs: {locked: {type: "tarball", url: "https://releases.nixos.org/nixpkgs/nixpkgs-1/nixexprs.tar.xz", rev: "1111111111111111111111111111111111111111", lastModified: 1796000000}}, dep: {locked: {type: "github", owner: "o", repo: "r", rev: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", lastModified: 1796000000}}}},
+                    {nodes: {root: {inputs: {nixpkgs: "nixpkgs"}}, nixpkgs: {locked: {type: "tarball", url: "https://releases.nixos.org/nixpkgs/nixpkgs-2/nixexprs.tar.xz", rev: "2222222222222222222222222222222222222222", lastModified: 1796864000}}, dep: {locked: {type: "github", owner: "o", repo: "r", rev: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", lastModified: 1796864000}}}}
+                  ] | [flake_lock_updates] | length == 2 and any(.[]; .change | contains("NixOS/nixpkgs/compare/")))
+                  and ([
+                    null,
+                    {"o/r/.github/actions/nix-env@v1.0.0": {commit: "sha1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "o/no-commit@v1": {}}
+                  ] | [action_lock_updates] | length == 2)
+                  and ([
+                    {"o/r/.github/actions/nix-env@v1.0.0": {ref: "v1.0.0", commit: "sha1-1111111111111111111111111111111111111111"}},
+                    {"o/r/.github/actions/nix-env@v1.1.0": {ref: "v1.1.0", commit: "sha1-2222222222222222222222222222222222222222"}}
+                  ] | [action_lock_updates] | .[0].change | contains("https://github.com/o/r/compare/1111111111111111111111111111111111111111...2222222222222222222222222222222222222222"))
+                  and ({nodes: {root: {inputs: {}}, old: {locked: {lastModified: 1700000000}}}} | stale_lock_inputs(1797000000; 30) | length == 1)
+                  and ([{actions_caches: [
+                    {id: 1, key: "nix-eval-v1-aaaaaaaa", ref: "refs/heads/main", version: "v1", created_at: "2026-12-01T00:00:00Z", last_accessed_at: "2026-12-01T00:00:00Z", size_in_bytes: 1024},
+                    {id: 2, key: "nix-eval-v1-bbbbbbbb", ref: "refs/heads/main", version: "v1", created_at: "2026-12-02T00:00:00Z", last_accessed_at: "2026-12-02T00:00:00Z", size_in_bytes: 2048}
+                  ]}] | cache_prune_families | (length == 1 and .[0].deleted[0].id == 1) and ([cache_prune_summary("refs/heads/main"; 1796256000)] | join("\n") | contains("Deleted 1 superseded entries")))' >/dev/null
+
+              # Verify gate_errors emits ::error:: to stdout, 0 bytes to stderr, and exits 1
+              set +e
+              jq -L "$TMPDIR/work/.github" -r 'include "diagnostics"; gate_errors' \
+                <<<'{"build":{"result":"failure"}}' >"$TMPDIR/gate.out" 2>"$TMPDIR/gate.err"
+              gate_rc=$?
+              set -e
+              [[ $gate_rc -eq 1 ]]
+              grep -q '^::error title=Job did not pass::build: failure$' "$TMPDIR/gate.out"
+              [[ ! -s "$TMPDIR/gate.err" ]]
+
+              # pins.jq unit assertions (tool locks, 6 local casks incl. sf-symbols@beta.rb, truncation)
+              jq -L "$TMPDIR/work/.github" -ne 'include "diagnostics"; include "pins";
                 {run:"https://example.test/1",commit:"`abc`",
-                 lock:[{nodes:{root:{inputs:{nixpkgs:"nixpkgs"}},nixpkgs:{locked:{rev:"1111111111111111111111111111111111111111",lastModified:1796000000}}}},
-                       {nodes:{root:{inputs:{nixpkgs:"nixpkgs"}},nixpkgs:{locked:{rev:"2222222222222222222222222222222222222222",lastModified:1797000000}}}}],
+                 lock:[{nodes:{root:{inputs:{nixpkgs:"nixpkgs"}},nixpkgs:{locked:{type:"github",owner:"NixOS",repo:"nixpkgs",rev:"1111111111111111111111111111111111111111",lastModified:1796000000}}}},
+                       {nodes:{root:{inputs:{nixpkgs:"nixpkgs"}},nixpkgs:{locked:{type:"github",owner:"NixOS",repo:"nixpkgs",rev:"2222222222222222222222222222222222222222",lastModified:1797000000}}}}],
+                 actions:[{"a/b@v1":{ref:"v1",commit:"sha1-1111111111111111111111111111111111111111"}},{"a/b@v2":{ref:"v2",commit:"sha1-2222222222222222222222222222222222222222"}}],
                  packages:[{a:"1.0"},{a:"2.0"}],releases:[{r:{version:"1"}},{r:{version:"2"}}],
-                 casks:"HEAD:modules/macos/Casks/f3d-app.rb:  version \"1\"\ntree:modules/macos/Casks/f3d-app.rb:  version \"2\"",
-                 actions:"HEAD:.github/workflows/build-cache.yml: uses: a/b@1 # v1\ntree:.github/workflows/build-cache.yml: uses: a/b@2 # v2",
+                 uvHeadless:[{ruff:"0.1"},{ruff:"0.2"}],uvWorkstation:[{httpx:"0.27"},{httpx:"0.28"}],pnpmLock:[{oxlint:"1.0"},{oxlint:"1.1"}],
+                 casks:"HEAD:modules/macos/Casks/sf-symbols@beta.rb:  version \"1\"\ntree:modules/macos/Casks/sf-symbols@beta.rb:  version \"2\"",
                  files:"flake.lock\n",
                  dix:[{host:"macbook",diff:{paths:{old:1,new:2,added:1,removed:0},
                        diffs:[{kind:"version",name:"nix",status:"upgraded",versions:[{kind:"changed",old:{name:"2.35"},new:{name:"2.36"}}]}]}}]}
-                | ([pull_request_body] | join("\n")) | contains("`2.35`") and contains("`2.36`") and contains("`f3d-app`")' >/dev/null
-              jq -L "$TMPDIR/work/.github" -ne 'include "pins";
+                | ([pull_request_body(flake_lock_updates; action_lock_updates; dix_drv_diff)] | join("\n")) | contains("`2.35`") and contains("`2.36`") and contains("`sf-symbols@beta`") and contains("Python tool") and contains("Node tool")' >/dev/null
+              jq -L "$TMPDIR/work/.github" -ne 'include "diagnostics"; include "pins";
                 {run:"https://example.test/2",commit:"`def`",
-                 lock:[{nodes:{root:{inputs:{}}}},{nodes:{root:{inputs:{}}}}],packages:[{},{}],releases:[{},{}],casks:"",actions:"",
+                 lock:[{nodes:{root:{inputs:{}}}},{nodes:{root:{inputs:{}}}}],actions:[{},{}],packages:[{},{}],releases:[{},{}],
+                 uvHeadless:[{},{}],uvWorkstation:[{},{}],pnpmLock:[{},{}],casks:"",
                  files:"flake.lock\n\n",
                  dix:[{host:"macbook",diff:{paths:{old:1,new:45,added:44,removed:0},
                        diffs:[range(42) | {kind:"version",name:"pkg-\(.)",status:"upgraded",versions:[{kind:"changed",old:{name:"1.0"},new:{name:"2.0"}}]}]}}]}
-                | ([pull_request_body] | join("\n")) | contains("changed `flake.lock`") and contains("_Showing first 40 of 42")' >/dev/null
+                | ([pull_request_body(flake_lock_updates; action_lock_updates; dix_drv_diff)] | join("\n")) | contains("changed `flake.lock`") and contains("_Showing first 40 of 42")' >/dev/null
+
+              # Node 24 nix-env unit tests
+              node --input-type=module - "$TMPDIR/work/.github/actions/nix-env/dist" <<'EOF'
+              import assert from "node:assert/strict";
+              import { pathToFileURL } from "node:url";
+
+              const distDir = process.argv[2];
+              const sidecar = await import(pathToFileURL(`''${distDir}/sidecar.mjs`).href);
+              const idx = await import(pathToFileURL(`''${distDir}/index.mjs`).href);
+
+              // (a) 64-bit ActivityId preservation via ES2025 context.source
+              const rec = sidecar.parseNixRecord('{"action":"start","id":9007199254740993123,"parent":9007199254740993122,"type":105,"fields":["/nix/store/abc-x.drv"]}');
+              assert.equal(rec.id, "9007199254740993123");
+              assert.equal(rec.parent, "9007199254740993122");
+
+              // (b) --json-format 2 basename key normalization + cache.nixos.org-1: & substitutedPaths exclusion
+              const parsedInfo = idx.parsePathInfoJson(JSON.stringify({
+                version: 2,
+                storeDir: "/nix/store",
+                info: {
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-upstream": { narSize: 100, signatures: ["cache.nixos.org-1:abc"] },
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-subbed": { narSize: 200, signatures: [] },
+                  "cccccccccccccccccccccccccccccccc-local": { narSize: 300, signatures: [] },
+                },
+              }));
+              const localOnly = idx.filterLocalOnlyPaths(
+                [
+                  "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-upstream",
+                  "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-subbed",
+                  "/nix/store/cccccccccccccccccccccccccccccccc-local",
+                  "/nix/store/dddddddddddddddddddddddddddddddd-skip.drv",
+                ],
+                parsedInfo,
+                new Set(["/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-subbed"]),
+              );
+              assert.deepEqual(localOnly, ["/nix/store/cccccccccccccccccccccccccccccccc-local"]);
+
+              // (c) Fork-PR gate: authRead=true without OIDC omits netrc-file AND extra-substituters
+              const forkConf = idx.buildSessionNixConf({
+                cacheUrl: "https://nix-cache.example.test?priority=45",
+                cachePublicKeys: ["nix-cache.example.test-1:abc="],
+                authRead: true,
+                hasOidc: false,
+                netrcPath: "/tmp/netrc",
+                socketPath: "/tmp/log.sock",
+                upload: false,
+                uploadMode: "post",
+                hookWrapper: "",
+                strictEval: false,
+                strictEvalSettings: {},
+                extraConf: "",
+              });
+              assert.equal(forkConf.includes("netrc-file"), false);
+              assert.equal(forkConf.includes("extra-substituters"), false);
+              assert.equal(forkConf.includes("extra-trusted-public-keys"), false);
+
+              // (d) renderNixTelemetry renders [NIX_TELEMETRY], FOD annotations, and ANSI-stripped failure logs <= 900_000 bytes
+              const rendered = idx.renderNixTelemetry(
+                {
+                  nix_version: "2.36.0",
+                  substituters: { "cache.nixos.org": { hits: 3, bytes: 4096, p50_ms: 12, p90_ms: 25 } },
+                  download_bytes: 4096,
+                  narinfo_p50_ms: 12,
+                  narinfo_p90_ms: 25,
+                  builds: [{ drv: "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-broken.drv", status: "failed", ms: 5000 }],
+                  hash_mismatches: [{ drv: "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-fod.drv", specified: "sha256-aaa", got: "sha256-bbb" }],
+                  pushed_count: 1,
+                  pushed_bytes: 512,
+                  push_seconds: 2,
+                  peak_rss_bytes: 1048576,
+                  free_bytes: 1073741824,
+                },
+                { "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-broken.drv": `\x1b[31mboom\x1b[0m ''${"x".repeat(950_000)}` },
+              );
+              assert.equal(rendered.markdown.includes("### [NIX_TELEMETRY]"), true);
+              assert.equal(rendered.annotations[0], "::error title=Hash mismatch (fod.drv)::specified sha256-aaa, got sha256-bbb");
+              assert.equal(rendered.markdown.includes("\x1b["), false);
+              assert.equal(rendered.markdown.includes("boom"), true);
+              assert.ok(Buffer.byteLength(rendered.markdown, "utf8") <= 900_000);
+
+              // (e) niks3 argv omits restated --max-concurrent-uploads 30
+              const pushArgs = idx.buildNiks3PushArgs({ serverUrl: "https://cache.test", authTokenScript: "node tok.mjs", stdin: true });
+              const hookArgs = idx.buildNiks3HookServeArgs({ serverUrl: "https://cache.test", authTokenScript: "node tok.mjs", socketPath: "/tmp/h.sock", dbPath: "/tmp/h.db" });
+              assert.equal(pushArgs.includes("--max-concurrent-uploads"), false);
+              assert.equal(hookArgs.includes("--max-concurrent-uploads"), false);
+              EOF
+
               ${noBarePathInfoJson "actions-lint" ''"$TMPDIR/work/.github"''}
             '';
         python-lint =
@@ -1234,6 +1416,7 @@ in
             fullScripts = scripts.full or [ ];
             localScripts = scripts.local or [ ];
             posixScripts = scripts.posix or [ ];
+            zshScripts = scripts.zsh or [ ];
             shellcheckEnables = lib.concatStringsSep "," [
               "avoid-negated-conditions"
               "avoid-nullary-conditions"
@@ -1251,11 +1434,13 @@ in
               nativeBuildInputs = [
                 pkgs.shellcheck
                 pkgs.writableTmpDirAsHomeHook
+                pkgs.zsh
               ];
               inherit
                 fullScripts
                 localScripts
                 posixScripts
+                zshScripts
                 shellcheckEnables
                 ;
             }
@@ -1272,6 +1457,9 @@ in
               if (( ''${#posixScripts[@]} )); then
                 shellcheck -s sh "''${posixScripts[@]}"
               fi
+              for script in "''${zshScripts[@]}"; do
+                zsh -n "$script"
+              done
               touch "$out"
             '';
         consumer-contract =
@@ -1478,6 +1666,10 @@ in
           pkgs.writeText "templates-${system}.json" (
             builtins.toJSON (lib.mapAttrs evalTemplate self.templates)
           );
+      }
+      // lib.optionalAttrs (localPackages ? flakenv) {
+        flakenv-clippy = pkgs.local.flakenv.tests.clippy;
+        flakenv-test = pkgs.local.flakenv.tests.test;
       };
     };
 }

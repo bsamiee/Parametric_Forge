@@ -11,16 +11,17 @@ on:
     pull_request:
         branches:
             - main
-    schedule:
-        - cron: "0 6 * * 1"
-          timezone: "America/Chicago"
     workflow_dispatch:
         # --- [INPUTS] -------------------------------------------------------------------
 
         inputs:
             package:
-                description: packages.<system> attribute or VPS host to build alone in place of flake checks and every uncached target
+                description: packages.<system> attribute or host/env target to build alone in place of flake checks and every uncached target
                 type: string
+            dispatch_actions:
+                description: Force tag-action release creation and downstream update-actions dispatch on workflow_dispatch
+                type: boolean
+                default: false
 
 # Pull request runs cancel older runs of their pull request, reruns and pushes take a group of their own
 concurrency:
@@ -43,13 +44,15 @@ jobs:
         name: Plan cache misses
         if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || inputs.package }}
         runs-on: ubuntu-26.04-arm
-        timeout-minutes: 10
+        timeout-minutes: 8
         permissions:
             contents: read
             id-token: write # exchanges for the niks3 OIDC token
         outputs:
+            server_url: ${{ steps.misses.outputs.server_url }}
             matrix: ${{ steps.misses.outputs.matrix }}
             hosts: ${{ steps.misses.outputs.hosts }}
+            downstream_repos: ${{ steps.misses.outputs.downstream_repos }}
         steps:
             - name: Reject dispatch outside niks3 branches
               if: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/update/') }}
@@ -64,56 +67,169 @@ jobs:
               timeout-minutes: &net 5
               with:
                   persist-credentials: false
-            - name: Setup Nix
-              uses: $/.github/actions/setup-nix
+            - id: nix
+              name: Setup Nix environment
+              uses: $/.github/actions/nix-env
               timeout-minutes: *net
+              with:
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  strict-eval: "true"
+                  eval-cache: "true"
+                  upload: "false"
             - id: misses
-              name: Plan uncached chains
+              name: Plan uncached packages, hosts, and devShell roots
               timeout-minutes: *net
               env:
                   PACKAGE: ${{ inputs.package }}
+                  NIKS3_BIN: ${{ steps.nix.outputs.niks3-bin }}
+                  AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
               run: |
-                  ci_plan="$(nix eval --read-only --json .#lib.ciPlan)"
+                  ci_plan="$(nix eval --json .#lib.ciPlan)"
+                  mapfile -t roots < <(jq -r '.reachabilityRoots[]' <<<"$ci_plan")
+                  reachable="$(nix path-info --derivation --recursive "${roots[@]}" | jq -Rsc 'split("\n") | map(select(endswith(".drv")))')"
+                  [[ "$reachable" != "[]" ]] || { printf '::error title=Empty reachability closure::nix path-info returned zero .drv paths\n'; exit 1; }
                   niks3_url="$(jq -er .serverUrl <<<"$ci_plan")"
                   oidc_token="$(curl -fsS --retry 3 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" --url-query "audience=$niks3_url" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)"
-                  response="$(jq -L .github -c 'include "cache"; exists_request' <<<"$ci_plan" | curl -fsS --retry 3 --json @- --oauth2-bearer "$oidc_token" "$niks3_url/api/closures/exists")"
-                  misses="$(jq -L .github -c --argjson response "$response" --arg package "$PACKAGE" 'include "cache"; misses($response; $package)' <<<"$ci_plan")"
-                  jq -r '"matrix=\(.chains | tojson)", "hosts=\(.hosts | tojson)"' <<<"$misses" >>"$GITHUB_OUTPUT"
+                  response="$(jq -L .github -c --argjson reachable "$reachable" --arg package "$PACKAGE" 'include "cache"; exists_request($reachable; $package)' <<<"$ci_plan" | curl -fsS --retry 3 --json @- --oauth2-bearer "$oidc_token" "$niks3_url/api/closures/exists")"
+                  misses="$(jq -L .github -c --argjson response "$response" --argjson reachable "$reachable" --arg package "$PACKAGE" 'include "cache"; misses($response; $reachable; $package)' <<<"$ci_plan")"
+                  if [[ "$GITHUB_REF" == "refs/heads/main" && -n "$NIKS3_BIN" && -n "$AUTH_TOKEN_SCRIPT" ]]; then
+                    jq -r '.cached_pins[] | "\(.pinName)\t\(.pinOutput)"' <<<"$misses" \
+                      | while IFS=$'\t' read -r pin_name pin_output; do
+                        "$NIKS3_BIN" pins create --server-url "$niks3_url" --auth-token-script "$AUTH_TOKEN_SCRIPT" "$pin_name" "$pin_output"
+                      done
+                  fi
+                  jq -r --arg url "$niks3_url" --argjson downstream "$(jq -c '.downstreamRepos' <<<"$ci_plan")" \
+                    '"server_url=\($url)", "matrix=\(.matrix | tojson)", "hosts=\(.hosts | tojson)", "downstream_repos=\($downstream | tojson)"' \
+                    <<<"$misses" >>"$GITHUB_OUTPUT"
                   jq -L .github -r 'include "cache"; misses_summary' <<<"$misses" | tee -a "$GITHUB_STEP_SUMMARY"
 
     # --- [FLAKE_CHECK]
 
     flake-check:
         name: Run flake checks
-        # Scheduled runs renew niks3 retention alone, since the push run of their commit already checked and linted it
-        if: &unscheduled ${{ !inputs.package && github.event_name != 'schedule' }}
+        if: &full_run ${{ !inputs.package }}
         runs-on: ubuntu-26.04-arm
-        timeout-minutes: 15
+        timeout-minutes: 10
         permissions:
             contents: read
             id-token: write # exchanges for the niks3 OIDC token
         steps:
             - *checkout
-            - name: Setup Nix and niks3
-              uses: $/.github/actions/setup-nix
+            - name: Setup Nix environment
+              uses: $/.github/actions/nix-env
               timeout-minutes: *net
               with:
-                  niks3-url: ${{ case(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository), 'auto', '') }}
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  strict-eval: "true"
+                  eval-cache: "true"
+                  upload: "false"
             - name: Verify flake.lock has no drift
               run: |
                   nix flake lock --no-update-lock-file
                   git diff --exit-code flake.lock
-            # --all-systems evaluates every system but builds only the checks of this aarch64-linux runner
-            - name: Run flake checks
+            # --all-systems evaluates every system and runs Tier-1 aarch64-linux container checks natively
+            - id: check
+              name: Run flake checks
               run: nix flake check --all-systems --keep-going --print-build-logs
+            - name: Summarize Tier-1 integration tests
+              if: ${{ !cancelled() && steps.check.outcome != 'skipped' }}
+              run: |
+                  mapfile -t outs < <(nix path-info --offline .#checks.aarch64-linux.test-traefik-allowlist .#checks.aarch64-linux.test-machine-secrets)
+                  python3 - "${outs[@]}" <<'PY' \
+                    | jq -L .github -r 'include "format"; select(length > 0) | "### [INTEGRATION_TESTS]", "", table({duration: "-:"})' \
+                    | tee -a "$GITHUB_STEP_SUMMARY"
+                  import json, pathlib, sys, xml.etree.ElementTree as ET
+                  rows = []
+                  for out in sys.argv[1:]:
+                      xml_path = pathlib.Path(out) / "junit.xml"
+                      if not xml_path.is_file():
+                          continue
+                      root = ET.parse(xml_path).getroot()
+                      for case in root.iter("testcase"):
+                          status = "FAIL" if case.find("failure") is not None or case.find("error") is not None else "SKIP" if case.find("skipped") is not None else "PASS"
+                          rows.append({"suite": f"`{case.attrib.get('classname', pathlib.Path(out).name)}`", "test": f"`{case.attrib.get('name', 'default')}`", "status": f"`{status}`", "duration": f"{float(case.attrib.get('time', '0')):.2f}s"})
+                  print(json.dumps(rows))
+                  PY
+            - name: Diff all 4 host closure derivations
+              if: ${{ github.event_name == 'pull_request' }}
+              env:
+                  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  ALL_HOST_DRVS: "f: (builtins.mapAttrs (_: c: c.system.drvPath) (f.darwinConfigurations or {})) // (builtins.mapAttrs (_: c: c.config.system.build.toplevel.drvPath) (f.nixosConfigurations or {}))"
+              run: |
+                  nix build --inputs-from . nixpkgs#dix --out-link "$RUNNER_TEMP/dix"
+                  git fetch --no-tags --depth=1 origin "$BASE_SHA"
+                  if ! base_drvs="$(nix eval --json "git+file://$PWD?rev=$BASE_SHA#" --apply "$ALL_HOST_DRVS")"; then
+                    printf '::notice title=Closure diff skipped::Base revision %s could not be evaluated against current schema\n' "${BASE_SHA:0:7}"
+                    exit 0
+                  fi
+                  head_drvs="$(nix eval --json "git+file://$PWD#" --apply "$ALL_HOST_DRVS")"
+                  diffs="$RUNNER_TEMP/pr-host-diffs.md"
+                  : >"$diffs"
+                  jq -nr --argjson base "$base_drvs" --argjson head "$head_drvs" \
+                    '($base + $head | keys[]) as $h | select($base[$h] != null and $head[$h] != null and $base[$h] != $head[$h]) | "\($h)\t\($base[$h])\t\($head[$h])"' \
+                    | while IFS=$'\t' read -r host base_drv head_drv; do
+                      "$RUNNER_TEMP/dix/bin/dix" snapshot "$base_drv" >"$RUNNER_TEMP/$host.old.snapshot.json"
+                      "$RUNNER_TEMP/dix/bin/dix" snapshot "$head_drv" >"$RUNNER_TEMP/$host.new.snapshot.json"
+                      "$RUNNER_TEMP/dix/bin/dix" diff --output=json "$RUNNER_TEMP/$host.old.snapshot.json" "$RUNNER_TEMP/$host.new.snapshot.json" \
+                        | jq -L .github -r --arg host "$host" 'include "diagnostics"; {$host, diff: .} | dix_drv_diff' >>"$diffs"
+                    done
+                  if [[ -s $diffs ]]; then
+                    { printf '### [CLOSURE_DIFF]\n'; cat "$diffs"; } | tee -a "$GITHUB_STEP_SUMMARY"
+                  fi
+
+    # --- [VM_TESTS]
+
+    vm-tests:
+        name: Run KVM VM integration tests
+        if: *full_run
+        runs-on: ubuntu-26.04
+        timeout-minutes: 10
+        permissions:
+            contents: read
+            id-token: write # exchanges for the niks3 OIDC token
+        steps:
+            - *checkout
+            - name: Setup Nix environment
+              uses: $/.github/actions/nix-env
+              timeout-minutes: *net
+              with:
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  sandbox: "true"
+                  eval-cache: "true"
+                  upload: "false"
+            - id: vm
+              name: Run Tier-2 KVM VM tests
+              run: |
+                  nix build --keep-going --print-build-logs --no-link --print-out-paths \
+                    .#checks.x86_64-linux.vm-test-service-stack \
+                    .#checks.x86_64-linux.vm-test-deploy-rollback >"$RUNNER_TEMP/vm-outs.txt"
+            - name: Summarize Tier-2 KVM JUnit results
+              if: ${{ !cancelled() && steps.vm.outcome != 'skipped' }}
+              run: |
+                  mapfile -t outs <"$RUNNER_TEMP/vm-outs.txt"
+                  python3 - "${outs[@]}" <<'PY' \
+                    | jq -L .github -r 'include "format"; select(length > 0) | "### [INTEGRATION_TESTS]", "", table({duration: "-:"})' \
+                    | tee -a "$GITHUB_STEP_SUMMARY"
+                  import json, pathlib, sys, xml.etree.ElementTree as ET
+                  rows = []
+                  for out in sys.argv[1:]:
+                      xml_path = pathlib.Path(out) / "junit.xml"
+                      if not xml_path.is_file():
+                          continue
+                      root = ET.parse(xml_path).getroot()
+                      for case in root.iter("testcase"):
+                          status = "FAIL" if case.find("failure") is not None or case.find("error") is not None else "SKIP" if case.find("skipped") is not None else "PASS"
+                          rows.append({"suite": f"`{case.attrib.get('classname', pathlib.Path(out).name)}`", "test": f"`{case.attrib.get('name', 'default')}`", "status": f"`{status}`", "duration": f"{float(case.attrib.get('time', '0')):.2f}s"})
+                  print(json.dumps(rows))
+                  PY
 
     # --- [CASKS]
 
     casks:
         name: Lint local Homebrew casks
-        if: *unscheduled
+        if: *full_run
         runs-on: xcode-27
-        timeout-minutes: 14
+        timeout-minutes: 8
         permissions:
             contents: read
         steps:
@@ -123,7 +239,7 @@ jobs:
 
     # --- [BUILD]
 
-    # No step pushes, the niks3 push daemon that setup-nix starts uploads each build
+    # nix-env starts the niks3-hook push daemon on non-PR runs to upload built closures continuously
     build:
         name: Build (${{ matrix.name }})
         needs: misses
@@ -159,16 +275,25 @@ jobs:
                   if ((${#inactive[@]})); then
                     printf '%s\0' "${inactive[@]}" | sudo xargs -0 -n 1 -P 0 rm -rf
                   fi
-            - name: Setup Nix and niks3
-              uses: $/.github/actions/setup-nix
+            - name: Setup Nix environment
+              uses: $/.github/actions/nix-env
               timeout-minutes: *net
               with:
-                  niks3-url: auto
+                  server-url: ${{ needs.misses.outputs.server_url }}
+                  sandbox: "true"
+                  eval-cache: "true"
+                  upload: ${{ github.event_name != 'pull_request' }}
+                  upload-mode: hook
             - wait: reclaim
             - id: build
               name: Build packages
               run: |
-                  trap 'printf "seconds=%d\n" "$SECONDS" >>"$GITHUB_OUTPUT"' EXIT
+                  t0="$(node -e 'console.log(Date.now())')"
+                  emit_seconds() {
+                    local dt_ms=$(( $(node -e 'console.log(Date.now())') - t0 ))
+                    printf 'seconds=%d\n' "$(( (dt_ms + 500) / 1000 ))" >>"$GITHUB_OUTPUT"
+                  }
+                  trap emit_seconds EXIT
                   jq -r --arg system "$SYSTEM" '.[] | ".#packages.\($system).\(.name)"' <<<"$PACKAGES" \
                     | nix build --stdin --keep-going --quiet --print-build-logs --out-link "$RUNNER_TEMP/build-result" --max-jobs "$MAX_JOBS"
             - name: Summarize built closures
@@ -176,7 +301,7 @@ jobs:
               env:
                   BUILD_SECONDS: ${{ steps.build.outputs.seconds }}
               run: |
-                  free_bytes="$(python3 -c 'import shutil; print(shutil.disk_usage("/nix").free)')"
+                  free_bytes="$(node -e 'const s = require("node:fs").statfsSync(process.argv[1]); console.log(s.bavail * s.bsize)' /nix)"
                   jq -r '.[].outputs[]' <<<"$PACKAGES" \
                     | nix path-info --stdin --offline --json --json-format 2 --closure-size \
                     | jq -L .github -r --argjson packages "$PACKAGES" --argjson free "$free_bytes" --argjson seconds "$BUILD_SECONDS" \
@@ -184,7 +309,7 @@ jobs:
 
     # --- [HOSTS]
 
-    # Host closures substitute the local packages the build job uploads, so each host starts after it
+    # Host and devShell closures substitute packages uploaded by build, then compute zero-download deltas before post: moves the pin
     hosts:
         name: Host (${{ matrix.name }})
         needs: [misses, build]
@@ -200,53 +325,149 @@ jobs:
                 include: ${{ fromJSON(needs.misses.outputs.hosts) }}
         steps:
             - *checkout
-            # nix-installer-action adds the kvm system feature where the runner exposes /dev/kvm, which install tests need
-            - name: Setup Nix and niks3
-              uses: $/.github/actions/setup-nix
+            - id: nix
+              name: Setup Nix environment
+              uses: $/.github/actions/nix-env
               timeout-minutes: *net
               with:
-                  niks3-url: auto
-            - name: Build deploy profile and install test
+                  server-url: ${{ needs.misses.outputs.server_url }}
+                  sandbox: "true"
+                  eval-cache: "true"
+                  upload: ${{ github.event_name != 'pull_request' }}
+                  upload-mode: post
+                  pin-name: ${{ matrix.pinName }}
+                  pin-out-path: ${{ matrix.pinOutput }}
+            - name: Build host profile or devShell root
               env:
                   INSTALLABLES: ${{ toJSON(matrix.installables) }}
               run: jq -r '.[]' <<<"$INSTALLABLES" | nix build --stdin --keep-going --print-build-logs --no-link
+            - name: Report realized closure binary delta
+              env:
+                  CACHE_URL: ${{ steps.nix.outputs.cache-url }}
+                  NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
+                  PIN_NAME: ${{ matrix.pinName }}
+                  PIN_OUTPUT: ${{ matrix.pinOutput }}
+                  TARGET_NAME: ${{ matrix.name }}
+              run: |
+                  netrc_args=()
+                  [[ -n "${NETRC_PATH:-}" && -f "$NETRC_PATH" ]] && netrc_args=(--netrc-file "$NETRC_PATH")
+                  old_pin="$(curl -fsS "${netrc_args[@]}" "${CACHE_URL%%\?*}/pins/$PIN_NAME" 2>/dev/null || true)"
+                  if [[ -n $old_pin && $old_pin != "$PIN_OUTPUT" ]]; then
+                    nix build --inputs-from . nixpkgs#dix --out-link "$RUNNER_TEMP/dix"
+                    nix path-info --store "$CACHE_URL" --recursive --json --json-format 2 "$old_pin" \
+                      | jq --arg path "$old_pin" '{version: 1, $path, closure: [.info | to_entries[] | {path: "/nix/store/\(.key)", narSize: .value.narSize}], selected: []}' \
+                      >"$RUNNER_TEMP/old.snapshot.json"
+                    "$RUNNER_TEMP/dix/bin/dix" snapshot "$PIN_OUTPUT" >"$RUNNER_TEMP/new.snapshot.json"
+                    "$RUNNER_TEMP/dix/bin/dix" diff --output=json "$RUNNER_TEMP/old.snapshot.json" "$RUNNER_TEMP/new.snapshot.json" \
+                      | jq -L .github -r --arg target "$TARGET_NAME" 'include "diagnostics"; dix_binary_delta($target)' \
+                      | tee -a "$GITHUB_STEP_SUMMARY"
+                  fi
 
-    # --- [VM_TESTS]
+    # --- [TAG_ACTION]
 
-    vm-tests:
-        name: Run KVM VM integration tests
-        needs: [misses, build]
-        if: ${{ !cancelled() && !inputs.package && github.event_name != 'schedule' && needs.misses.result != 'failure' && needs.build.result != 'failure' }}
-        runs-on: ubuntu-26.04
-        timeout-minutes: 20
+    tag-action:
+        name: Tag action release and notify consumers
+        needs: [misses, flake-check, vm-tests, build, hosts]
+        if: >-
+            ${{ !cancelled()
+            && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.dispatch_actions))
+            && needs.misses.result == 'success'
+            && needs.flake-check.result == 'success'
+            && needs.vm-tests.result == 'success'
+            && (needs.build.result == 'success' || needs.build.result == 'skipped')
+            && (needs.hosts.result == 'success' || needs.hosts.result == 'skipped') }}
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
+        environment:
+            name: pins
+            deployment: false
         permissions:
             contents: read
-            id-token: write # exchanges for the niks3 OIDC token
         steps:
-            - *checkout
-            - name: Setup Nix and niks3
-              uses: $/.github/actions/setup-nix
+            - name: Check out repository history
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               timeout-minutes: *net
               with:
-                  niks3-url: ${{ case(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/update/') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository), 'auto', '') }}
-            - name: Run Tier-2 KVM VM tests
-              run: >-
-                  nix build --keep-going --print-build-logs --no-link
-                  .#checks.x86_64-linux.vm-test-service-stack
-                  .#checks.x86_64-linux.vm-test-deploy-rollback
+                  fetch-depth: 0
+                  filter: blob:none
+                  fetch-tags: true
+                  persist-credentials: false
+            - id: plan
+              name: Resolve next action release tag
+              env:
+                  DISPATCH_ACTIONS: ${{ github.event_name == 'workflow_dispatch' && inputs.dispatch_actions }}
+                  DOWNSTREAM_REPOS: ${{ needs.misses.outputs.downstream_repos }}
+              run: |
+                  latest_tag="$(git tag -l 'v1.*.0' --sort=-v:refname | head -n 1)"
+                  changed=false
+                  if [[ -z "$latest_tag" ]]; then
+                    next="v1.0.0"
+                    changed=true
+                  elif ! git diff --quiet "$latest_tag" HEAD -- .github/actions/nix-env .github/format.jq .github/diagnostics.jq; then
+                    minor="${latest_tag#v1.}"
+                    minor="${minor%.0}"
+                    next="v1.$((minor + 1)).0"
+                    changed=true
+                  elif [[ "$DISPATCH_ACTIONS" == "true" ]]; then
+                    next="$latest_tag"
+                    changed=true
+                  else
+                    next="$latest_tag"
+                  fi
+                  repo_names="$(jq -r --arg self "${GITHUB_REPOSITORY#*/}" '([$self] + map(split("/") | last)) | unique | join(",")' <<<"$DOWNSTREAM_REPOS")"
+                  {
+                    printf 'should_dispatch=%s\n' "$changed"
+                    printf 'next_tag=%s\n' "$next"
+                    printf 'repositories=%s\n' "$repo_names"
+                  } >>"$GITHUB_OUTPUT"
+            - id: app-token
+              name: Create pins App token
+              if: ${{ steps.plan.outputs.should_dispatch == 'true' }}
+              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              timeout-minutes: *net
+              with:
+                  client-id: ${{ secrets.PINS_APP_CLIENT_ID }}
+                  private-key: ${{ secrets.PINS_APP_PRIVATE_KEY }}
+                  owner: ${{ github.repository_owner }}
+                  repositories: ${{ steps.plan.outputs.repositories }}
+                  permission-contents: write
+            - name: Create release and dispatch downstream action updates
+              if: ${{ steps.plan.outputs.should_dispatch == 'true' }}
+              env:
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
+                  NEXT_TAG: ${{ steps.plan.outputs.next_tag }}
+                  DOWNSTREAM_REPOS: ${{ needs.misses.outputs.downstream_repos }}
+              run: |
+                  gh release view "$NEXT_TAG" >/dev/null 2>&1 || gh release create "$NEXT_TAG" --target "$GITHUB_SHA" --generate-notes
+                  jq -r '.[]' <<<"$DOWNSTREAM_REPOS" | while IFS= read -r repo; do
+                    gh api "repos/$repo/dispatches" -f event_type=update-actions -f "client_payload[tag]=$NEXT_TAG"
+                  done
+                  printf '### [ACTION_RELEASE]\n\nPublished %s and dispatched %s to downstream repositories.\n' "\`$NEXT_TAG\`" "\`update-actions\`" | tee -a "$GITHUB_STEP_SUMMARY"
 
     # --- [GATE]
 
     gate:
         name: CI
-        needs: [misses, flake-check, casks, build, hosts, vm-tests]
+        needs: [misses, flake-check, vm-tests, casks, build, hosts, tag-action]
         if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 5
-        permissions: {}
+        permissions:
+            contents: read
         steps:
-            - name: Require every job to pass or skip
+            - name: Check out jq modules
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              timeout-minutes: *net
+              with:
+                  sparse-checkout: |
+                      .github/format.jq
+                      .github/diagnostics.jq
+                  sparse-checkout-cone-mode: false
+                  persist-credentials: false
+            - name: Summarize upstream jobs and require pass or skip
               env:
                   NEEDS: ${{ toJSON(needs) }}
               run: |
-                  jq -r 'add(to_entries[] | select(.value.result | IN("success", "skipped") | not) | "::error title=Job did not pass::\(.key): \(.value.result)\n") | values | rtrimstr("\n") | ., ("" | halt_error(1))' <<<"$NEEDS"
+                  jq -L .github -r --arg server "$GITHUB_SERVER_URL" --arg repo "$GITHUB_REPOSITORY" --arg run_id "$GITHUB_RUN_ID" \
+                    'include "diagnostics"; gate_summary($server; $repo; $run_id)' <<<"$NEEDS" | tee -a "$GITHUB_STEP_SUMMARY"
+                  jq -L .github -r 'include "diagnostics"; gate_errors' <<<"$NEEDS"

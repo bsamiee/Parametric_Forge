@@ -6,7 +6,7 @@
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-mkPackageOverride (pkgs.svgo.override { nodejs = pkgs.nodejs_latest; }) (
+mkPackageOverride (pkgs.svgo.override { nodejs = pkgs.nodejs_27; }) (
   _: old: {
     patches = (old.patches or [ ]) ++ [
       (fetchpatch2 {

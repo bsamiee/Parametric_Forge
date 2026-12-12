@@ -1,0 +1,26 @@
+# --- [JACTIONLINT] ----------------------------------------------------------------------
+
+profile: pedantic
+online: true
+
+# --- [RULES] ----------------------------------------------------------------------------
+
+rules:
+    self-hosted-runner: { allow: [ubuntu-*, xcode-*], pull-request-only: true }
+    timeout-too-long: { max: 120 }
+
+# --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
+
+self-hosted-runner:
+    labels: [ubuntu-slim, ubuntu-26.04, ubuntu-26.04-arm, xcode-27]
+    strict-labels: true
+
+# --- [SHELLCHECK] -----------------------------------------------------------------------
+
+shellcheck:
+    reenable: [SC2043, SC2050, SC2157, SC2194]
+
+# --- [UPDATE] ---------------------------------------------------------------------------
+
+update:
+    freeze: true

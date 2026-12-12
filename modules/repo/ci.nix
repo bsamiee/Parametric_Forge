@@ -28,95 +28,18 @@ let
         lib.concatMap (m: if available ? ${m} then [ m ] else retainedDeps.${m}) deps |> lib.uniqueStrings
       ) depsByName;
     in
-    lib.mapAttrs (name: p: {
+    lib.mapAttrsToList (name: pkg: {
       inherit name;
-      weight = p.passthru.ciWeight or 2;
+      inherit (pkg) drvPath;
+      outputs = map (o: pkg.${o}.outPath) (pkg.meta.outputsToInstall or [ "out" ]);
       deps = retainedDeps.${name};
-      outputs = map (o: p.${o}.outPath) (p.meta.outputsToInstall or [ "out" ]);
+      weight = pkg.passthru.ciWeight or 2;
     }) available;
 
-  # --- [CHAINS] -------------------------------------------------------------------------
-
-  mkCiChains =
-    system: cacheable:
-    let
-      inherit (runners.${system}) runner maxBins;
-      inherit (lib.systems.elaborate system) isDarwin;
-      names = lib.attrNames cacheable;
-      depsOf = n: cacheable.${n}.deps;
-      weightOf = n: cacheable.${n}.weight;
-      neighbors = lib.genAttrs names (n: depsOf n ++ lib.filter (m: lib.elem n (depsOf m)) names);
-      componentOf =
-        n:
-        builtins.genericClosure {
-          startSet = [ { key = n; } ];
-          operator = { key }: map (key: { inherit key; }) neighbors.${key};
-        }
-        |> map (c: c.key);
-      components =
-        names
-        |> lib.groupBy (n: lib.foldl' lib.min n (componentOf n))
-        |> lib.mapAttrsToList (
-          _: members: {
-            topo = (lib.toposort (a: b: lib.elem a (depsOf b)) members).result;
-            weight = lib.foldl' (sum: m: sum + weightOf m) 0 members;
-          }
-        )
-        |> lib.sortOn (component: [
-          (-component.weight)
-          (lib.head component.topo)
-        ]);
-      bins =
-        lib.foldl'
-          (
-            bins: comp:
-            let
-              minWeight = lib.foldl' lib.min (lib.head bins).weight (map (bin: bin.weight) bins);
-              lightest = lib.lists.findFirstIndex (bin: bin.weight == minWeight) 0 bins;
-              bin = lib.elemAt bins lightest;
-            in
-            lib.lists.replaceElemAt bins lightest {
-              packages = bin.packages ++ comp.topo;
-              weight = bin.weight + comp.weight;
-            }
-          )
-          (lib.replicate (lib.min maxBins (lib.length components)) {
-            packages = [ ];
-            weight = 0;
-          })
-          components;
-    in
-    map (
-      bin:
-      let
-        count = lib.length bin.packages;
-        maxWeight = lib.foldl' lib.max 0 (map weightOf bin.packages);
-      in
-      {
-        name = "${if isDarwin then "darwin" else system}/${lib.head bin.packages}${
-          lib.optionalString (count > 1) "+${toString (count - 1)}"
-        }";
-        inherit system runner;
-        inherit (bin) weight;
-        max_jobs =
-          if count == 1 || maxWeight >= 20 then
-            1
-          else if maxWeight >= 8 then
-            2
-          else
-            3;
-        reclaim = isDarwin && maxWeight >= 20;
-        timeout = lib.min 90 (bin.weight + 25);
-        packages = map (p: {
-          name = p;
-          inherit (cacheable.${p}) outputs;
-        }) bin.packages;
-      }
-    ) bins;
-
-  cacheableBySystem = lib.genAttrs config.systems (
-    system: mkCacheablePackages system self.packages.${system}
-  );
+  downstreamRepos =
+    (lib.head (lib.attrValues users)).repositories
+    |> lib.filterAttrs (name: repo: (repo.ciCache.enable or false) && name != pinPrefix)
+    |> lib.mapAttrsToList (name: _: "${network.github.owner}/${name}");
 
   # --- [HOSTS] --------------------------------------------------------------------------
 
@@ -177,10 +100,9 @@ in
         }
       );
       default = {
-        # Retained at 7 in Wave A (matching live ci.nix); Phase 09 lowers to 5 alongside the xcode-27 5-slot concurrency cap
         aarch64-darwin = {
           runner = "xcode-27";
-          maxBins = 7;
+          maxBins = 5;
         };
         aarch64-linux = {
           runner = "ubuntu-26.04-arm";
@@ -198,7 +120,35 @@ in
     };
     extraPackages = mkOption {
       type = types.listOf types.str;
-      default = [ ];
+      default = [
+        "blender-daily-linux"
+        "blender-ext"
+        "cargo-dylint"
+        "cargo-nextest"
+        "cargo-zigbuild"
+        "clangsharp"
+        "codelldb"
+        "deploy-rs"
+        "dncdbg"
+        "dotnet-counters"
+        "dotnet-dump"
+        "dotnet-stack"
+        "dotnet-trace"
+        "extendscript-debug"
+        "fontspector"
+        "ghidra"
+        "icu4x-datagen"
+        "javac-plugins"
+        "jscpd"
+        "llvm23-sysroot"
+        "mq"
+        "oxfmt"
+        "pnpm"
+        "ryl"
+        "svg_to_ico"
+        "vcpkg"
+        "yak"
+      ];
     };
   };
 
@@ -231,22 +181,21 @@ in
       cachePublicKey = network.caches.private.publicKey;
       serverUrl = network.services.nix-cache.url;
       authRead = network.caches.private.authRead;
-      inherit runners;
+      inherit downstreamRepos runners;
       reachabilityRoots =
         lib.mapAttrsToList (n: _: ".#darwinConfigurations.${n}.system") self.darwinConfigurations
         ++ lib.mapAttrsToList (
           n: _: ".#nixosConfigurations.${n}.config.system.build.toplevel"
         ) self.nixosConfigurations
         ++ map (s: ".#lib.ciEnvRoots.${s}") config.systems;
-      # Retained alongside packages/hosts/devShellRoots so live .github/cache.jq stays green until Phase 09 retires chains
-      chains = lib.concatMap (system: mkCiChains system cacheableBySystem.${system}) config.systems;
-      packages = cacheableBySystem;
+      packages = lib.genAttrs config.systems (system: mkCacheablePackages system self.packages.${system});
       hosts = hostRows;
       devShellRoots = map (system: {
         name = "${pinPrefix}-env-${system}";
         inherit system;
         inherit (runners.${system}) runner;
         pinName = "${pinPrefix}-env-${system}";
+        pinOutput = self.lib.ciEnvRoots.${system}.outPath;
         installables = [ ".#lib.ciEnvRoots.${system}" ];
         outputs = [ self.lib.ciEnvRoots.${system}.outPath ];
         timeout = 45;

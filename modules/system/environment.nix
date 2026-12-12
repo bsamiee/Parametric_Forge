@@ -434,7 +434,8 @@ in
             REGCTL_CONFIG = "${xdg.configHome}/regctl/config.json";
             NOTEBOOKLM_HOME = "${xdg.dataHome}/notebooklm";
             COPILOT_HOME = "${xdg.dataHome}/copilot";
-            # Non-secret Cloudflare R2 endpoint (zero 1Password lookup)
+            # Non-secret service endpoints (zero 1Password lookup)
+            NX_SELF_HOSTED_REMOTE_CACHE_SERVER = config.local.site.network.services.nx-cache.url;
             R2_ENDPOINT = "https://${config.local.site.network.cloudflare.r2Endpoint}";
 
             # --- [IMAGE]

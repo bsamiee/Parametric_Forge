@@ -233,7 +233,7 @@ let
   # --- [TEMPLATES] ----------------------------------------------------------------------
 
   welcomeTexts = {
-    default = "Update platform input URL in flake.nix, run `nix flake lock`, then `direnv allow`.";
+    default = "Update platform input URL in flake.nix, run `nix flake lock`, then `flakenv allow`.";
     rust-polyglot = "Edit devEnvs.slices and devEnvs.shells in flake.nix, then run `nix flake check`.";
   };
   templates =

@@ -487,6 +487,7 @@ in
           CLIMICROSOFT365_TENANT = null;
           MICROSOFT_AGENT_CERTIFICATE = null;
           NODE_AUTH_TOKEN = null;
+          NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN = null;
           CARGO_REGISTRY_TOKEN = null;
           XCODES_USERNAME = "APPLE_ID/credential";
           XCODES_PASSWORD = "APPLE_ID_PASSWORD/password";

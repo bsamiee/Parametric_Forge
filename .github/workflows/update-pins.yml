@@ -12,7 +12,7 @@ on:
 
         inputs:
             flake:
-                description: Updates flake.lock inputs ahead of action, package, release, and cask pins
+                description: Updates flake.lock inputs ahead of action, package, release, tool, and cask pins
                 type: boolean
                 default: true
             dry-run:
@@ -42,12 +42,13 @@ jobs:
         timeout-minutes: 45
         permissions:
             contents: read
+            id-token: write # exchanges for the niks3 OIDC token
         outputs:
             changed: ${{ steps.changes.outputs.changed }}
         env:
             GITHUB_TOKEN: ${{ github.token }}
             PACKAGE_VERSIONS: "builtins.mapAttrs (_: p: p.version or null)"
-            DARWIN_DRVS: "builtins.mapAttrs (_: c: c.system.drvPath)"
+            ALL_HOST_DRVS: "f: (builtins.mapAttrs (_: c: c.system.drvPath) (f.darwinConfigurations or {})) // (builtins.mapAttrs (_: c: c.config.system.build.toplevel.drvPath) (f.nixosConfigurations or {}))"
         steps:
             - &checkout
               name: Check out repository
@@ -55,26 +56,30 @@ jobs:
               timeout-minutes: &net 5
               with:
                   persist-credentials: false
-            - name: Setup Nix
-              uses: $/.github/actions/setup-nix
+            - name: Setup Nix environment
+              uses: $/.github/actions/nix-env
               timeout-minutes: *net
               with:
-                  extra-conf: ""
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  strict-eval: "false"
+                  eval-cache: "true"
+                  upload: "false"
             - id: baseline
-              name: Snapshot package versions and Darwin derivations
+              name: Snapshot package versions and all 4 host derivations
               timeout-minutes: 10
               run: |
                   nix build --inputs-from . nixpkgs#dix --out-link "$RUNNER_TEMP/dix"
+                  nix build --inputs-from . nixpkgs#yq-go --out-link "$RUNNER_TEMP/yq"
                   nix eval --json .#packages.aarch64-darwin --apply "$PACKAGE_VERSIONS" >"$RUNNER_TEMP/versions.json"
-                  nix eval --json .#darwinConfigurations --apply "$DARWIN_DRVS" | jq -r 'to_entries[] | "\(.key)\t\(.value)"' \
-                    | while IFS=$'\t' read -r host drv; do "$RUNNER_TEMP/dix/bin/dix" snapshot "$drv" >"$RUNNER_TEMP/darwin-$host.old.json"; done
-            - name: Update flake inputs and action, package, release, and cask pins
+                  nix eval --json .# --apply "$ALL_HOST_DRVS" | jq -r 'to_entries[] | "\(.key)\t\(.value)"' \
+                    | while IFS=$'\t' read -r host drv; do "$RUNNER_TEMP/dix/bin/dix" snapshot "$drv" >"$RUNNER_TEMP/host-$host.old.snapshot.json"; done
+            - name: Update flake inputs and action, package, release, tool, and cask pins
               timeout-minutes: 35
               env:
                   UPDATE_FLAKE: ${{ github.event_name == 'schedule' || inputs.flake }}
                   HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
               run: |
-                  args=(--actions --packages --pins --casks)
+                  args=(--actions --packages --pins --tools --casks)
                   [[ $UPDATE_FLAKE == true ]] && args+=(--flake)
                   nix run .#update-pins -- "${args[@]}"
             - name: Format repository
@@ -94,31 +99,46 @@ jobs:
               timeout-minutes: 10
               run: |
                   pins="$RUNNER_TEMP/pins"
+                  yq="$RUNNER_TEMP/yq/bin/yq"
                   commit="[\`${GITHUB_SHA:0:7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) on \`$GITHUB_REF_NAME\`"
                   mkdir -p "$pins"
                   git add --all
                   git diff --cached --binary >"$pins/pins.patch"
+                  stale="$(jq -L .github -r 'include "format"; import "diagnostics" as diag; diag::stale_lock_inputs(now; 30) | select(length > 0) | "### [STALE_INPUTS]", "", table({age: "-:"})' flake.lock)"
+                  if [[ -n $stale ]]; then
+                    printf '%s\n' "$stale" | tee -a "$GITHUB_STEP_SUMMARY"
+                  fi
                   if [[ ! -s $pins/pins.patch ]]; then
                     printf '### [UPDATE_PINS]\n\nNo pins moved from %s.\n' "$commit" | tee -a "$GITHUB_STEP_SUMMARY"
                     exit 0
                   fi
                   nix eval --json .#packages.aarch64-darwin --apply "$PACKAGE_VERSIONS" >>"$RUNNER_TEMP/versions.json"
-                  nix eval --json .#darwinConfigurations --apply "$DARWIN_DRVS" | jq -r 'to_entries[] | "\(.key)\t\(.value)"' \
+                  nix eval --json .# --apply "$ALL_HOST_DRVS" | jq -r 'to_entries[] | "\(.key)\t\(.value)"' \
                     | while IFS=$'\t' read -r host drv; do
-                      "$RUNNER_TEMP/dix/bin/dix" snapshot "$drv" >"$RUNNER_TEMP/darwin-$host.new.json"
-                      "$RUNNER_TEMP/dix/bin/dix" diff --output=json "$RUNNER_TEMP/darwin-$host.old.json" "$RUNNER_TEMP/darwin-$host.new.json" \
+                      "$RUNNER_TEMP/dix/bin/dix" snapshot "$drv" >"$RUNNER_TEMP/host-$host.new.snapshot.json"
+                      "$RUNNER_TEMP/dix/bin/dix" diff --output=json "$RUNNER_TEMP/host-$host.old.snapshot.json" "$RUNNER_TEMP/host-$host.new.snapshot.json" \
                         | jq -c --arg host "$host" '{$host, diff: .}'
-                    done >"$RUNNER_TEMP/darwin.diff.json"
+                    done >"$RUNNER_TEMP/hosts.diff.json"
+                  uv_q='[.package[] | {key: .name, value: .version}] | from_entries'
+                  pnpm_q='(.importers.".".dependencies // {}) * (.importers.".".devDependencies // {}) | with_entries(.value = .value.version)'
+                  slurp_lock() {
+                    local fmt=$1 query=$2 path=$3
+                    git show "HEAD:$path" 2>/dev/null | "$yq" -p "$fmt" -o json "$query" || printf '{}\n'
+                    "$yq" -p "$fmt" -o json "$query" "$path"
+                  }
                   tree="$(git write-tree)"
                   jq -L .github -nr --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --arg commit "$commit" \
-                      --slurpfile dix "$RUNNER_TEMP/darwin.diff.json" \
+                      --slurpfile dix "$RUNNER_TEMP/hosts.diff.json" \
                       --slurpfile lock <(git show HEAD:flake.lock :flake.lock) \
+                      --slurpfile actions <(slurp_lock yaml '.dependencies // {}' .github/workflows/actions.lock) \
                       --slurpfile releases <(git show HEAD:modules/packages/pins.json :modules/packages/pins.json) \
                       --slurpfile packages "$RUNNER_TEMP/versions.json" \
+                      --slurpfile uvHeadless <(slurp_lock toml "$uv_q" packages/uv-tools/headless/uv.lock) \
+                      --slurpfile uvWorkstation <(slurp_lock toml "$uv_q" packages/uv-tools/workstation/uv.lock) \
+                      --slurpfile pnpmLock <(slurp_lock yaml "$pnpm_q" packages/npm-tools/pnpm-lock.yaml) \
                       --rawfile casks <(git grep -F 'version "' HEAD "$tree" -- modules/macos/Casks) \
-                      --rawfile actions <(git grep -F 'uses: ' HEAD "$tree" -- .github/workflows .github/actions) \
                       --rawfile files <(git diff --cached --name-only) \
-                      'include "pins"; $ARGS.named | pull_request_body' >"$pins/body.md"
+                      'include "diagnostics"; include "pins"; $ARGS.named | pull_request_body(flake_lock_updates; action_lock_updates; dix_drv_diff)' >"$pins/body.md"
                   printf 'changed=true\n' >>"$GITHUB_OUTPUT"
                   printf '### [UPDATE_PINS]\n\n%s\n' "$(<"$pins/body.md")" | tee -a "$GITHUB_STEP_SUMMARY"
             - name: Upload pin changes
@@ -184,3 +204,35 @@ jobs:
                     state=Opened
                   fi
                   printf '### [PULL_REQUEST]\n\n%s [#%s](%s) at %s.\n' "$state" "${pr_url##*/}" "$pr_url" "\`$(git rev-parse --short HEAD)\`" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    # --- [PRUNE_CACHES]
+
+    prune-caches:
+        name: Prune superseded Actions caches
+        if: ${{ github.event_name == 'schedule' || !inputs.dry-run }}
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
+        permissions:
+            actions: write # deletes superseded cache entries
+            contents: read
+        steps:
+            - name: Check out jq modules
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              timeout-minutes: *net
+              with:
+                  sparse-checkout: |
+                      .github/format.jq
+                      .github/diagnostics.jq
+                  sparse-checkout-cone-mode: false
+                  persist-credentials: false
+            - name: Delete superseded cache entries and summarize
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+              run: |
+                  gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
+                    | jq -L .github 'include "diagnostics"; cache_prune_families' >"$RUNNER_TEMP/families.json"
+                  jq -r '"::group::Delete \([.[].deleted[]] | length) superseded entries", (.[].deleted[] | .key), "::endgroup::"' "$RUNNER_TEMP/families.json"
+                  jq -r '.[].deleted[].id' "$RUNNER_TEMP/families.json" | xargs -r -n 1 -P 4 gh cache delete
+                  jq -L .github -r --arg ref "$GITHUB_REF" 'include "diagnostics"; cache_prune_summary($ref; now)' "$RUNNER_TEMP/families.json" \
+                    | tee -a "$GITHUB_STEP_SUMMARY"
