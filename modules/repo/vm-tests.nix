@@ -415,7 +415,7 @@ in
             prof = "/nix/var/nix/profiles/system"
 
             def act(g, extra=""):
-                return f"{g}/activate-rs --no-emoji activate {g} --profile-path {prof} --temp-path /tmp --confirm-timeout 3 --auto-rollback {extra}"
+                return f"{g}/activate-rs --no-emoji activate {g} --profile-path {prof} --temp-path /tmp --confirm-timeout 3 --auto-rollback {extra} 2>&1"
 
             # 1. Clean live switch gen1 -> gen2 on nixos-init + immutable /etc
             machine.succeed(act("${gen1}"))
