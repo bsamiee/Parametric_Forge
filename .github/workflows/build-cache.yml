@@ -157,7 +157,7 @@ jobs:
               name: Select missing delivery roots
               env:
                   PACKAGE: ${{ inputs.package }}
-                  AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
+                  NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
                   CACHE_URL: ${{ steps.nix.outputs.cache-url }}
               run: nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash .github/cache.sh plan
             - name: Deliver missing Linux prerequisites for Darwin
@@ -166,6 +166,7 @@ jobs:
                   NIKS3_BIN: ${{ steps.nix.outputs.niks3-bin }}
                   AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
                   CACHE_URL: ${{ steps.nix.outputs.cache-url }}
+                  NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
               run: &deliver nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash .github/cache.sh build
             - name: Upload the revision's delivery and retention plan
               id: artifact

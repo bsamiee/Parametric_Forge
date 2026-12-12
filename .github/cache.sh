@@ -23,16 +23,12 @@ work=${ mktemp -d "${RUNNER_TEMP:?}/cache.XXXXXX";}
 trap 'rm -rf -- "$work"' EXIT
 plan="$RUNNER_TEMP/cache-plan.json"
 
-curl_cache=(curl --silent --show-error --retry 3 --retry-max-time 45 --max-time 20)
+curl_cache=(curl --netrc-file "${NETRC_PATH:?}" --silent --show-error --retry 3 --retry-max-time 45 --max-time 20)
 
 query_closures() {
-    local -a auth
-    local token
-    read -r -a auth <<<"${AUTH_TOKEN_SCRIPT:?}"
-    token=${ "${auth[@]}" | jq -er '.token | strings | select(test("^[A-Za-z0-9_.-]+$"))';}
-    "${curl_cache[@]}" --fail --json "@$1" --header @- --output "$work/hits" \
+    "${curl_cache[@]}" --fail --json "@$1" --output "$work/hits" \
         --write-out '%{stderr}Niks3 closure query HTTP %{http_code} in %{time_total}s\n' \
-        "${NIKS3_SERVER_URL%/}/api/closures/exists" <<<"Authorization: Bearer $token"
+        "${NIKS3_SERVER_URL%/}/api/closures/exists"
 }
 
 verify_roots() {
@@ -46,9 +42,7 @@ verify_roots() {
 
 read_pin() {
     local status base=${CACHE_URL%%\?*}
-    status=${ "${curl_cache[@]}" \
-        ${NETRC_PATH:+--netrc-file "$NETRC_PATH"} --output "$work/pin" --write-out '%{http_code}' \
-        "${base%/}/pins/$1";}
+    status=${ "${curl_cache[@]}" --output "$work/pin" --write-out '%{http_code}' "${base%/}/pins/$1";}
     case $status in
         200) REPLY=$(<"$work/pin") ;;
         404) REPLY= ;;
