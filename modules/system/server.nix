@@ -113,10 +113,8 @@
               where = "/sysroot/etc/machine-id";
               type = "none";
               options = "bind";
-              requires = [
-                "sysroot-etc.mount"
-                "systemd-tmpfiles-setup-sysroot.service"
-              ];
+              requires = [ "sysroot-etc.mount" ];
+              wants = [ "systemd-tmpfiles-setup-sysroot.service" ];
               after = [
                 "sysroot-etc.mount"
                 "systemd-tmpfiles-setup-sysroot.service"

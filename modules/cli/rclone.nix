@@ -90,10 +90,10 @@ in
           name: peer: name != host.name && peer.class == "nixos" && lib.elem "server" peer.roles
         )
         |> lib.mapAttrs (
-          name: _: {
+          name: peer: {
             type = "sftp";
             # External ssh enforces /etc/ssh/ssh_known_hosts; omit restated/ignored known_hosts_file
-            ssh = "${sshBin} root@${name}";
+            ssh = "${sshBin} ${peer.sshUser}@${name}";
           }
         );
 

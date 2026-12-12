@@ -163,7 +163,7 @@
             };
             ${secure} = {
               address = ":${toString ports.${secure}}";
-              http.tls = lib.optionalAttrs cfg.acme { certResolver = "acme"; };
+              http.tls = if cfg.acme then { certResolver = "acme"; } else { options = "default"; };
               http3 = { };
               transport.respondingTimeouts.readTimeout = "30m";
             };

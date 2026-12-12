@@ -342,6 +342,7 @@ in
                   { nixpkgs.pkgs = testPkgs; }
                   drillBase
                   {
+                    system.switch.enable = lib.mkForce true;
                     boot.loader.grub.enable = lib.mkForce false;
                     fileSystems."/" = {
                       device = lib.mkDefault "/dev/vda";
