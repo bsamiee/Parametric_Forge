@@ -45,11 +45,14 @@
           pathPrepend,
           fastGuard,
           statCmd,
-          findRootBlock,
           findTargetStmt,
           statLocals,
         }:
         ''
+          _FLAKENV_ROOT=${lib.escapeShellArg fastRoot}
+          _FLAKENV_BIN=${lib.escapeShellArg flakenvBin}
+          _FLAKENV_ANGRR=${lib.escapeShellArg angrrBin}
+          _FLAKENV_DENIED_DIR=""
           _flakenv_save() {
             local k=$1
             [[ " ''${_FLAKENV_SAVED-} " == *" $k "* ]] && return 0
@@ -71,11 +74,7 @@
             ${statLocals}
             REPLY=""
             for w in "$@"; do
-              if ${statCmd} st -- "$w" 2>/dev/null; then
-                REPLY+="''${st[mtime]}:''${st[inode]}:''${st[size]}|"
-              else
-                REPLY+="missing|"
-              fi
+              if ${statCmd} st -- "$w" 2>/dev/null; then REPLY+="''${st[mtime]}:''${st[inode]}:''${st[size]}|"; else REPLY+="missing|"; fi
             done
           }
           _flakenv_resolve_fast() {
@@ -114,9 +113,11 @@
             _df_enter
             export _FLAKENV_ACTIVE_DIR="$target" _FLAKENV_ACTIVE_STAMP="$REPLY" _FLAKENV_UNDO _FLAKENV_SAVED
           }
-          ${findRootBlock}
+          _flakenv_fast_hit() {
+            _flakenv_resolve_fast "$rel" "$rf" && _flakenv_try_fast "$target#$_flakenv_attr" "$_FLAKENV_ROOT/$enc@$_flakenv_attr.env"
+          }
           _flakenv_sync_core() {
-            local target="" rel="" enc="" rf="" f="" _flakenv_attr="" vars="" rc=0
+            local target="" rel="" enc="" rf="" _flakenv_attr="" vars="" rc=0
             ${findTargetStmt}
             if [[ -z "$target" ]]; then
               _FLAKENV_DENIED_DIR=""
@@ -126,19 +127,13 @@
             enc=''${target//\%/%%}
             enc=''${enc//\//%}
             rf="$_FLAKENV_ROOT/$enc.routes"
-            if _flakenv_resolve_fast "$rel" "$rf"; then
-              f="$_FLAKENV_ROOT/$enc@$_flakenv_attr.env"
-              _flakenv_try_fast "$target#$_flakenv_attr" "$f" && { _FLAKENV_DENIED_DIR=""; return 0; }
-            fi
+            _flakenv_fast_hit && { _FLAKENV_DENIED_DIR=""; return 0; }
             [[ "''${_FLAKENV_DENIED_DIR-}" == "$target" ]] && return 0
             _flakenv_leave
             vars=$(env -u BASH_ENV "$_FLAKENV_BIN" export ${exportShell}) || rc=$?
-            if (( rc == 0 )) && _flakenv_resolve_fast "$rel" "$rf"; then
-              f="$_FLAKENV_ROOT/$enc@$_flakenv_attr.env"
-              if _flakenv_try_fast "$target#$_flakenv_attr" "$f"; then
-                _FLAKENV_DENIED_DIR=""
-                return 0
-              fi
+            if (( rc == 0 )) && _flakenv_fast_hit; then
+              _FLAKENV_DENIED_DIR=""
+              return 0
             fi
             if (( rc != 0 )); then
               [[ -z "$vars" ]] || eval "$vars"
@@ -173,10 +168,6 @@
       # --- [ZSH_FAST_PATH] --------------------------------------------------------------
 
       zshHookText = ''
-        typeset -g _FLAKENV_ROOT=${lib.escapeShellArg fastRoot}
-        typeset -g _FLAKENV_BIN=${lib.escapeShellArg flakenvBin}
-        typeset -g _FLAKENV_ANGRR=${lib.escapeShellArg angrrBin}
-        typeset -g _FLAKENV_DENIED_DIR=""
         typeset -gA _FLAKENV_TOUCH_CHK=()
         ${lib.optionalString (prependPath != [ ]) ''
           _flakenv_pin_priority() {
@@ -192,17 +183,13 @@
           fastGuard = ''[[ -r "$f" ]]'';
           statLocals = "zmodload -F zsh/stat b:zstat\nzmodload zsh/datetime\nlocal -A st";
           statCmd = "zstat -H";
-          findRootBlock = "";
           findTargetStmt = ''
             local pwd_p=''${PWD:P} d=''${PWD:P}
             while [[ "$d" != / && "$d" != "$HOME" ]]; do
               if [[ -f "$d/flake.nix" && -f "$d/flake.lock" ]] || [[ -f "$d/.envrc" ]]; then target="$d"; break; fi
               d=''${d:h}
             done
-            if [[ -n "$target" ]]; then
-              rel=''${pwd_p#"$target"}
-              rel=''${rel#/}
-            fi
+            [[ -z "$target" ]] || { rel=''${pwd_p#"$target"}; rel=''${rel#/}; }
           '';
         }}
         # Self-contained for Codex snapshot capture (typeset -f) with literal zstat load inside
@@ -224,59 +211,37 @@
 
       agentEnvShText = ''
         # shellcheck shell=sh
-        if [ -z "''${DIRENV_IN_ENVRC-}" ] && [ -z "''${_DF_IN_AGENT_ENV-}" ]; then
-          if [ "''${_DF_LOADED_PID-}" != "$$" ] || [ "''${_DF_LOADED_PWD-}" != "$PWD" ]; then
-            export _DF_IN_AGENT_ENV=1
-            _df_old_ses=''${SESSION_ENV_STAMP-}
-            if [ -r ${lib.escapeShellArg sessionEnvSh} ]; then
+        if [ -z "''${DIRENV_IN_ENVRC-}" ] && [ -z "''${_DF_IN_AGENT_ENV-}" ] && { [ "''${_DF_LOADED_PID-}" != "$$" ] || [ "''${_DF_LOADED_PWD-}" != "$PWD" ]; }; then
+          export _DF_IN_AGENT_ENV=1
+          _df_old_ses=''${SESSION_ENV_STAMP-}
+          # shellcheck disable=SC1091
+          if [ -r ${lib.escapeShellArg sessionEnvSh} ]; then . ${lib.escapeShellArg sessionEnvSh}; fi
+          if [ -n "$_df_old_ses" ] && [ "$_df_old_ses" != "''${SESSION_ENV_STAMP-}" ]; then unset _FLAKENV_ACTIVE_STAMP; fi
+          unset _df_old_ses
+          case ''${BASH_VERSION-} in
+            [5-9].* | [1-9][0-9]*.*)
               # shellcheck disable=SC1091
-              . ${lib.escapeShellArg sessionEnvSh}
-            fi
-            if [ -n "$_df_old_ses" ] && [ "$_df_old_ses" != "''${SESSION_ENV_STAMP-}" ]; then
-              unset _FLAKENV_ACTIVE_STAMP
-            fi
-            unset _df_old_ses
-            if [ -n "''${BASH_VERSION-}" ]; then
-              case ''${BASH_VERSION%%.*} in
-                [5-9]|[1-9][0-9]*)
-                  if [ -r ${lib.escapeShellArg agentEnvBash5Sh} ]; then
-                    # shellcheck disable=SC1091
-                    . ${lib.escapeShellArg agentEnvBash5Sh}
-                  fi
-                  ;;
-              esac
-            fi
-            _DF_LOADED_PID=$$
-            _DF_LOADED_PWD=$PWD
-            unset _DF_IN_AGENT_ENV
-          fi
+              if [ -r ${lib.escapeShellArg agentEnvBash5Sh} ]; then . ${lib.escapeShellArg agentEnvBash5Sh}; fi
+              ;;
+          esac
+          _DF_LOADED_PID=$$ _DF_LOADED_PWD=$PWD
+          unset _DF_IN_AGENT_ENV
         fi
       '';
 
       agentEnvBash5ShText = ''
         # shellcheck shell=bash
-        _FLAKENV_HAS_STAT=0
-        if enable -f stat stat 2>/dev/null; then
-          _FLAKENV_HAS_STAT=1
-        fi
-        _FLAKENV_ROOT=${lib.escapeShellArg fastRoot}
-        _FLAKENV_BIN=${lib.escapeShellArg flakenvBin}
-        _FLAKENV_ANGRR=${lib.escapeShellArg angrrBin}
-        _FLAKENV_DENIED_DIR=""
-        _FLAKENV_REL=""
+        if enable -f stat stat 2>/dev/null; then _FLAKENV_HAS_STAT=1; else _FLAKENV_HAS_STAT=0; fi
         declare -A _FLAKENV_TOUCH_CHK=()
         ${lib.optionalString (prependPath != [ ]) ''
           _flakenv_pin_priority() {
             local -a _prio=(${lib.escapeShellArgs prependPath})
             local p="''${PATH:+:$PATH:}" d="" prefix=""
             for d in "''${_prio[@]}"; do
-              while [[ "$p" == *":$d:"* ]]; do
-                p=''${p//":$d:"/:}
-              done
+              while [[ "$p" == *":$d:"* ]]; do p=''${p//":$d:"/:}; done
               prefix+="''${prefix:+:}$d"
             done
-            p=''${p#:}
-            p=''${p%:}
+            p=''${p#:}; p=''${p%:}
             export PATH="$prefix''${p:+:$p}"
           }
         ''}
@@ -288,34 +253,22 @@
           fastGuard = ''(( _FLAKENV_HAS_STAT )) && [[ -r "$f" ]]'';
           statLocals = "local -A st=()";
           statCmd = "stat -A";
-          findRootBlock = ''
-            _flakenv_find_root() {
-              local pwd_p="" d=""
-              pwd_p=''${ pwd -P; }
-              d="$pwd_p"
-              while [[ -n "$d" && "$d" != "''${HOME-}" && "$d" != / ]]; do
-                if [[ -f "$d/flake.nix" && -f "$d/flake.lock" ]] || [[ -f "$d/.envrc" ]]; then
-                  REPLY="$d"
-                  _FLAKENV_REL=''${pwd_p#"$d"}
-                  _FLAKENV_REL=''${_FLAKENV_REL#/}
-                  return 0
-                fi
-                d=''${d%/*}
-              done
-              REPLY=""
-              _FLAKENV_REL=""
-              return 1
-            }
+          findTargetStmt = ''
+            local pwd_p="" d=""
+            pwd_p=''${ pwd -P; }
+            d="$pwd_p"
+            while [[ -n "$d" && "$d" != "''${HOME-}" && "$d" != / ]]; do
+              if [[ -f "$d/flake.nix" && -f "$d/flake.lock" ]] || [[ -f "$d/.envrc" ]]; then target="$d"; break; fi
+              d=''${d%/*}
+            done
+            [[ -z "$target" ]] || { rel=''${pwd_p#"$target"}; rel=''${rel#/}; }
           '';
-          findTargetStmt = ''local REPLY=""; if _flakenv_find_root; then target="$REPLY"; rel="$_FLAKENV_REL"; fi'';
         }}
         cd() { builtin cd "$@" || return; _FLAKENV_DENIED_DIR=""; _flakenv_sync || :; }
         pushd() { builtin pushd "$@" || return; _FLAKENV_DENIED_DIR=""; _flakenv_sync || :; }
         popd() { builtin popd "$@" || return; _FLAKENV_DENIED_DIR=""; _flakenv_sync || :; }
-        if [[ -r ${lib.escapeShellArg sessionCache} ]]; then
-          # shellcheck disable=SC1091
-          source ${lib.escapeShellArg sessionCache}
-        fi
+        # shellcheck disable=SC1091
+        if [[ -r ${lib.escapeShellArg sessionCache} ]]; then source ${lib.escapeShellArg sessionCache}; fi
         _flakenv_sync || :
         ${config.local.agentEnv}
       '';
@@ -386,9 +339,7 @@
               declare -a _stale=()
               for _d in ${lib.escapeShellArg layoutRoot}/*/; do
                 [[ -d "$_d" && ! -L "''${_d}gcroot" ]] || continue
-                if stat -A _st -- "$_d" 2>/dev/null && (( EPOCHSECONDS - _st[mtime] > 3600 )); then
-                  _stale+=("$_d")
-                fi
+                ! stat -A _st -- "$_d" 2>/dev/null || (( EPOCHSECONDS - _st[mtime] <= 3600 )) || _stale+=("$_d")
               done
               (( ''${#_stale[@]} == 0 )) || rm -rf -- "''${_stale[@]}"
             )
@@ -454,64 +405,60 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      config.home.activation.codexConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        enable -f mktemp mktemp 2>/dev/null || :
-        enable -f rm rm 2>/dev/null || :
-        _file=${lib.escapeShellArg codexConfigFile}
-        _yq_expr=${
-          lib.escapeShellArg (
-            lib.concatStringsSep " | " (
-              [
-                "del(.shell_environment_policy.set.BASH_ENV)"
-                ".features.shell_snapshot = false"
-              ]
-              ++ map (d: ''.projects[${builtins.toJSON d}].trust_level = "trusted"'') trustedDirs
-            )
-          )
-        }
-        if [[ -f "$_file" ]]; then
-          if [[ ! -w "$_file" || -L "$_file" ]]; then
-            _stamp_write=0
-          elif ! ${yqBin} -p toml -o json -e ${
-            lib.escapeShellArg (
-              lib.concatStringsSep " and " (
-                [
-                  "(.shell_environment_policy.set | has(\"BASH_ENV\") | not)"
-                  "(.features.shell_snapshot == false)"
-                ]
-                ++ map (d: "(.projects[${builtins.toJSON d}].trust_level == \"trusted\")") trustedDirs
-              )
-            )
-          } "$_file" >/dev/null 2>&1; then
-            if [[ -v DRY_RUN ]]; then
-              printf 'update %s\n' "$_file"
-            else
-              _current=$(<"$_file")
-              _tmp=''${ mktemp "$_file.XXXXXX"; }
-              cp -p -- "$_file" "$_tmp"
-              if ${yqBin} -p toml -o toml "$_yq_expr" "$_file" >"$_tmp" \
-                 && [[ $(<"$_file") == "$_current" ]]; then
-                mv -f -- "$_tmp" "$_file"
+      config.home.activation.codexConfig =
+        let
+          codexSet = lib.concatStringsSep " | " (
+            [
+              "del(.shell_environment_policy.set.BASH_ENV)"
+              ".features.shell_snapshot = false"
+            ]
+            ++ map (d: ''.projects[${builtins.toJSON d}].trust_level = "trusted"'') trustedDirs
+          );
+          codexCheck = lib.concatStringsSep " and " (
+            [
+              "(.shell_environment_policy.set | has(\"BASH_ENV\") | not)"
+              "(.features.shell_snapshot == false)"
+            ]
+            ++ map (d: "(.projects[${builtins.toJSON d}].trust_level == \"trusted\")") trustedDirs
+          );
+        in
+        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          enable -f mktemp mktemp 2>/dev/null || :
+          enable -f rm rm 2>/dev/null || :
+          _file=${lib.escapeShellArg codexConfigFile}
+          _yq_expr=${lib.escapeShellArg codexSet}
+          if [[ -f "$_file" ]]; then
+            if [[ ! -w "$_file" || -L "$_file" ]]; then
+              _stamp_write=0
+            elif ! ${yqBin} -p toml -o json -e ${lib.escapeShellArg codexCheck} "$_file" >/dev/null 2>&1; then
+              if [[ -v DRY_RUN ]]; then
+                printf 'update %s\n' "$_file"
               else
-                rm -f -- "$_tmp"
-                _stamp_write=0
+                _current=$(<"$_file")
+                _tmp=''${ mktemp "$_file.XXXXXX"; }
+                cp -p -- "$_file" "$_tmp"
+                if ${yqBin} -p toml -o toml "$_yq_expr" "$_file" >"$_tmp" && [[ $(<"$_file") == "$_current" ]]; then
+                  mv -f -- "$_tmp" "$_file"
+                else
+                  rm -f -- "$_tmp"
+                  _stamp_write=0
+                fi
               fi
             fi
-          fi
-        elif [[ -v DRY_RUN ]]; then
-          printf 'create %s\n' "$_file"
-        else
-          [[ -d "''${_file%/*}" ]] || install -d -m 700 -- "''${_file%/*}"
-          _tmp=''${ mktemp "$_file.XXXXXX"; }
-          if ${yqBin} -n -o toml "$_yq_expr" >"$_tmp"; then
-            chmod 600 -- "$_tmp"
-            mv -f -- "$_tmp" "$_file"
+          elif [[ -v DRY_RUN ]]; then
+            printf 'create %s\n' "$_file"
           else
-            rm -f -- "$_tmp"
-            exit 1
+            [[ -d "''${_file%/*}" ]] || install -d -m 700 -- "''${_file%/*}"
+            _tmp=''${ mktemp "$_file.XXXXXX"; }
+            if ${yqBin} -n -o toml "$_yq_expr" >"$_tmp"; then
+              chmod 600 -- "$_tmp"
+              mv -f -- "$_tmp" "$_file"
+            else
+              rm -f -- "$_tmp"
+              exit 1
+            fi
           fi
-        fi
-      '';
+        '';
 
       # --- [ZSH_INIT] -------------------------------------------------------------------
 

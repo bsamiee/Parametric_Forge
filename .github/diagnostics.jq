@@ -116,8 +116,8 @@ def action_lock_updates:
         | map({
             key: .[0].repo,
             value: {
-              refs: (map(.ref) | map(select(length > 0)) | unique | join(", ")),
-              shas: (map(.sha) | map(select(length > 0)) | unique)
+              refs: (map(.ref | select(length > 0)) | unique | join(", ")),
+              shas: (map(.sha | select(length > 0)) | unique)
             }
           })
         | from_entries;

@@ -96,6 +96,12 @@ export const RESULT = {
     SET_EXPECTED: 106,
 } as const;
 
+const HOST_FIELD_BY_ACTIVITY: Readonly<Record<number, number>> = {
+    [ACTIVITY.FILE_TRANSFER]: 0,
+    [ACTIVITY.SUBSTITUTE]: 1,
+    [ACTIVITY.QUERY_PATH_INFO]: 1,
+};
+
 const DRV_IN_MSG_RE = /'(\/nix\/store\/[^']+\.drv)'/;
 const STORE_PATH_IN_MSG_RE = /'(\/nix\/store\/[^']+)'/g;
 const HASH_MISMATCH_RE = /hash mismatch in fixed-output derivation '([^']+)':[\s\S]*?specified:\s*(\S+)[\s\S]*?got:\s*(\S+)/;
@@ -180,12 +186,8 @@ export const ingestRecord = (state: TelemetryState, connId: number, record: NixL
     if (record.action === "start" && key !== undefined && record.type !== undefined) {
         const parentKey = record.parent !== undefined && record.parent !== "0" ? `${connId}:${record.parent}` : undefined;
         const type = record.type;
-        const host =
-            type === ACTIVITY.FILE_TRANSFER
-                ? hostOf(fields[0])
-                : type === ACTIVITY.SUBSTITUTE || type === ACTIVITY.QUERY_PATH_INFO
-                  ? hostOf(fields[1])
-                  : "unknown";
+        const hostField = HOST_FIELD_BY_ACTIVITY[type];
+        const host = hostField !== undefined ? hostOf(fields[hostField]) : "unknown";
         state.active.set(key, {
             type,
             parentKey,
@@ -218,41 +220,44 @@ export const ingestRecord = (state: TelemetryState, connId: number, record: NixL
         state.active.delete(key);
         if (!activity) return;
 
-        if (activity.type === ACTIVITY.FILE_TRANSFER) {
-            if (activity.maxBytes > 0) {
-                addMapNumber(state.hostBytes, activity.host, activity.maxBytes);
-                state.downloadBytes += activity.maxBytes;
+        switch (activity.type) {
+            case ACTIVITY.FILE_TRANSFER: {
+                if (activity.maxBytes > 0) {
+                    addMapNumber(state.hostBytes, activity.host, activity.maxBytes);
+                    state.downloadBytes += activity.maxBytes;
+                }
+                const sub = findAncestorSubstitute(state, activity.parentKey);
+                if (sub && sub.storePath !== "" && !state.failedStorePaths.has(sub.storePath)) {
+                    sub.confirmed = true;
+                }
+                return;
             }
-            const sub = findAncestorSubstitute(state, activity.parentKey);
-            if (sub && sub.storePath !== "" && !state.failedStorePaths.has(sub.storePath)) {
-                sub.confirmed = true;
+            case ACTIVITY.SUBSTITUTE: {
+                if (activity.confirmed && activity.storePath !== "" && !state.failedStorePaths.has(activity.storePath)) {
+                    addMapNumber(state.hostHits, activity.host, 1);
+                    state.substitutedPaths.add(activity.storePath);
+                }
+                return;
             }
-            return;
-        }
-
-        if (activity.type === ACTIVITY.SUBSTITUTE) {
-            if (activity.confirmed && activity.storePath !== "" && !state.failedStorePaths.has(activity.storePath)) {
-                addMapNumber(state.hostHits, activity.host, 1);
-                state.substitutedPaths.add(activity.storePath);
+            case ACTIVITY.QUERY_PATH_INFO: {
+                const elapsed = Math.max(0, nowMs - activity.startMs);
+                pushMapSample(state.hostNarinfoMs, activity.host, elapsed);
+                state.allNarinfoMs.push(elapsed);
+                return;
             }
-            return;
+            case ACTIVITY.BUILD: {
+                if (activity.drv !== "") {
+                    state.builds.push({
+                        drv: activity.drv,
+                        status: state.failedDrvs.has(activity.drv) ? "failed" : "ok",
+                        ms: Math.max(0, nowMs - activity.startMs),
+                    });
+                }
+                return;
+            }
+            default:
+                return;
         }
-
-        if (activity.type === ACTIVITY.QUERY_PATH_INFO) {
-            const elapsed = Math.max(0, nowMs - activity.startMs);
-            pushMapSample(state.hostNarinfoMs, activity.host, elapsed);
-            state.allNarinfoMs.push(elapsed);
-            return;
-        }
-
-        if (activity.type === ACTIVITY.BUILD && activity.drv !== "") {
-            state.builds.push({
-                drv: activity.drv,
-                status: state.failedDrvs.has(activity.drv) ? "failed" : "ok",
-                ms: Math.max(0, nowMs - activity.startMs),
-            });
-        }
-        return;
     }
 
     if (record.action === "msg") {
@@ -317,7 +322,7 @@ export const finalizeTelemetry = (state: TelemetryState): SidecarOutput => {
 
 // --- [SERVICES] -------------------------------------------------------------------------
 
-const atomicWriteFile = async (path: string, content: string, mode: number): Promise<void> => {
+export const atomicWriteFile = async (path: string, content: string, mode: number): Promise<void> => {
     await mkdir(dirname(path), { recursive: true });
     const tmp = `${path}.tmp.${process.pid}.${Date.now()}`;
     await writeFile(tmp, content, { encoding: "utf8", mode });
@@ -370,30 +375,23 @@ const runSidecar = async (): Promise<void> => {
 
     const server: Server = createServer((socket) => {
         const connId = ++connCounter;
+        const tryIngest = (line: string): void => {
+            if (!line.trim()) return;
+            try {
+                ingestRecord(state, connId, parseNixRecord(line));
+            } catch {
+                // Ignore partial or malformed log frames
+            }
+        };
         let buffer = "";
         socket.setEncoding("utf8");
         socket.on("data", (chunk: string) => {
             buffer += chunk;
             const lines = buffer.split("\n");
             buffer = lines.pop() ?? "";
-            for (const line of lines) {
-                if (!line.trim()) continue;
-                try {
-                    ingestRecord(state, connId, parseNixRecord(line));
-                } catch {
-                    // Ignore partial or malformed log frames
-                }
-            }
+            for (const line of lines) tryIngest(line);
         });
-        socket.on("end", () => {
-            if (buffer.trim()) {
-                try {
-                    ingestRecord(state, connId, parseNixRecord(buffer));
-                } catch {
-                    // Ignore trailing partial line
-                }
-            }
-        });
+        socket.on("end", () => tryIngest(buffer));
     });
 
     await new Promise<void>((resolve, reject) => {
@@ -405,8 +403,9 @@ const runSidecar = async (): Promise<void> => {
     });
     await chmod(config.socketPath, 0o666);
 
+    const hasNetrcConfig = Boolean(config.netrcPath && config.netrcHost && config.oidcAudience);
     const scheduleNetrcRefresh = (delayMs: number): void => {
-        if (shuttingDown || !config.netrcPath || !config.netrcHost || !config.oidcAudience) return;
+        if (shuttingDown || !hasNetrcConfig) return;
         refreshTimer = setTimeout(async () => {
             try {
                 await writeOidcNetrc(config.netrcPath, config.netrcHost, config.oidcAudience);
@@ -417,7 +416,7 @@ const runSidecar = async (): Promise<void> => {
         }, delayMs);
     };
 
-    if (config.netrcPath && config.netrcHost && config.oidcAudience) {
+    if (hasNetrcConfig) {
         await writeOidcNetrc(config.netrcPath, config.netrcHost, config.oidcAudience);
         scheduleNetrcRefresh(NETRC_REFRESH_MS);
     }

@@ -17,17 +17,14 @@ use thiserror::Error;
 
 use crate::cache::EnvDiff;
 use crate::router::{shell_quote, stat_stamp};
+use crate::trust::{TrustError, io_err};
 
 // --- [ERRORS] ----------------------------------------------------------------------------
 
 #[derive(Debug, Error)]
 pub(crate) enum HookError {
-    #[error("I/O failure at {path}: {source}")]
-    Io {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
+    #[error(transparent)]
+    Trust(#[from] TrustError),
     #[error("JSON serialization failure: {0}")]
     Json(#[from] serde_json::Error),
 }
@@ -39,6 +36,16 @@ pub(crate) enum ExportFormat {
     Zsh,
     Bash,
     Json,
+}
+
+impl ExportFormat {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Zsh => "zsh",
+            Self::Bash => "bash",
+            Self::Json => "json",
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -90,17 +97,18 @@ pub(crate) fn compute_effective_changes(
         changes.insert("PATH".to_owned(), Some(ovr.clone()));
     }
 
-    for (k, v) in &diff.exports {
-        changes.insert(k.clone(), Some(v.clone()));
-    }
-    for (k, v) in &diff.defaults {
-        if before_env.get(k).is_none_or(String::is_empty) {
-            changes.insert(k.clone(), Some(v.clone()));
-        }
-    }
-    for k in &diff.unsets {
-        changes.insert(k.clone(), None);
-    }
+    changes.extend(
+        diff.exports
+            .iter()
+            .map(|(k, v)| (k.clone(), Some(v.clone()))),
+    );
+    changes.extend(
+        diff.defaults
+            .iter()
+            .filter(|(k, _)| before_env.get(*k).is_none_or(String::is_empty))
+            .map(|(k, v)| (k.clone(), Some(v.clone()))),
+    );
+    changes.extend(diff.unsets.iter().map(|k| (k.clone(), None)));
     if diff.did_fallback {
         changes.insert("FLAKENV_DID_FALLBACK".to_owned(), Some("1".to_owned()));
     }
@@ -175,6 +183,26 @@ fn compress_b64(bytes: &[u8]) -> Option<String> {
     Some(URL_SAFE_NO_PAD.encode(compressed))
 }
 
+fn serialize_direnv_obj(
+    vars: impl IntoIterator<Item = (String, Option<String>)>,
+    dir: Option<String>,
+    watches: Option<String>,
+    diff: Option<String>,
+) -> Result<Option<String>, HookError> {
+    let mut obj: Map<String, Value> = vars
+        .into_iter()
+        .map(|(k, v)| (k, v.map_or(Value::Null, Value::String)))
+        .collect();
+    for (k, v) in [
+        ("DIRENV_DIR", dir),
+        ("DIRENV_WATCHES", watches),
+        ("DIRENV_DIFF", diff),
+    ] {
+        obj.insert(k.to_owned(), v.map_or(Value::Null, Value::String));
+    }
+    Ok(Some(serde_json::to_string(&Value::Object(obj))?))
+}
+
 pub(crate) fn render_json_export(
     clean: bool,
     root: Option<&Path>,
@@ -188,14 +216,7 @@ pub(crate) fn render_json_export(
                 .get("DIRENV_DIFF")
                 .and_then(|s| decode_direnv_diff(s))
         {
-            let mut obj = Map::new();
-            for (k, v) in prev_diff.prev {
-                obj.insert(k, v.map_or(Value::Null, Value::String));
-            }
-            obj.insert("DIRENV_DIR".to_owned(), Value::Null);
-            obj.insert("DIRENV_WATCHES".to_owned(), Value::Null);
-            obj.insert("DIRENV_DIFF".to_owned(), Value::Null);
-            return Ok(Some(serde_json::to_string(&Value::Object(obj))?));
+            return serialize_direnv_obj(prev_diff.prev, None, None, None);
         }
         return Ok(None);
     };
@@ -222,23 +243,9 @@ pub(crate) fn render_json_export(
         return Ok(None);
     }
 
-    let mut obj = Map::new();
-    for (k, v) in &changes {
-        obj.insert(
-            k.clone(),
-            v.as_ref().map_or(Value::Null, |s| Value::String(s.clone())),
-        );
-    }
-    obj.insert("DIRENV_DIR".to_owned(), Value::String(dir_tag));
-    obj.insert(
-        "DIRENV_WATCHES".to_owned(),
-        Value::String(encode_watches(&env_diff.watches)),
-    );
-    obj.insert(
-        "DIRENV_DIFF".to_owned(),
-        Value::String(encode_direnv_diff(before_env, &changes)),
-    );
-    Ok(Some(serde_json::to_string(&Value::Object(obj))?))
+    let watches = encode_watches(&env_diff.watches);
+    let direnv_diff = encode_direnv_diff(before_env, &changes);
+    serialize_direnv_obj(changes, Some(dir_tag), Some(watches), Some(direnv_diff))
 }
 
 pub(crate) fn parse_claude_input(raw: &str) -> (String, Option<PathBuf>) {
@@ -267,15 +274,9 @@ pub(crate) fn render_claude_output(
                 .create(true)
                 .append(true)
                 .open(env_file)
-                .map_err(|source| HookError::Io {
-                    path: env_file.to_path_buf(),
-                    source,
-                })?;
+                .map_err(io_err(env_file))?;
             file.write_all(exports.as_bytes())
-                .map_err(|source| HookError::Io {
-                    path: env_file.to_path_buf(),
-                    source,
-                })?;
+                .map_err(io_err(env_file))?;
         }
     }
 

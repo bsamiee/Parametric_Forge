@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions, Permissions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -56,14 +56,11 @@ impl StorageDirs {
             explicit
                 .filter(|val| !val.is_empty())
                 .map(PathBuf::from)
-                .map_or_else(
-                    || {
-                        home.filter(|val| !val.is_empty())
-                            .map(|dir| Path::new(dir).join(suffix))
-                            .ok_or(TrustError::MissingHome)
-                    },
-                    Ok,
-                )
+                .or_else(|| {
+                    home.filter(|val| !val.is_empty())
+                        .map(|dir| Path::new(dir).join(suffix))
+                })
+                .ok_or(TrustError::MissingHome)
         };
         Ok(Self {
             cache_root: resolve_dir(xdg_cache, ".cache")?.join("flakenv"),
@@ -90,6 +87,27 @@ impl StorageDirs {
 
 // --- [OPERATIONS] ------------------------------------------------------------------------
 
+pub(crate) fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> TrustError + '_ {
+    move |source| TrustError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+pub(crate) fn canonical_or_self(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+pub(crate) fn remove_if_exists(path: &Path) -> Result<(), TrustError> {
+    match fs::remove_file(path) {
+        Err(source) if source.kind() != ErrorKind::NotFound => Err(TrustError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn sha256_hex(chunks: &[&[u8]]) -> String {
     let digest = chunks
         .iter()
@@ -108,31 +126,30 @@ pub(crate) fn sha256_hex(chunks: &[&[u8]]) -> String {
 pub(crate) fn hash_flake_inputs(root: &Path) -> Result<String, TrustError> {
     let flake_nix = root.join("flake.nix");
     let flake_lock = root.join("flake.lock");
-    let nix_bytes = fs::read(&flake_nix).map_err(|source| TrustError::Io {
-        path: flake_nix,
-        source,
-    })?;
-    let lock_bytes = fs::read(&flake_lock).map_err(|source| TrustError::Io {
-        path: flake_lock,
-        source,
-    })?;
+    let nix_bytes = fs::read(&flake_nix).map_err(io_err(&flake_nix))?;
+    let lock_bytes = fs::read(&flake_lock).map_err(io_err(&flake_lock))?;
     Ok(sha256_hex(&[&nix_bytes, b"\0", &lock_bytes]))
 }
 
 pub(crate) fn ensure_dir_private(dir: &Path) -> Result<(), TrustError> {
-    fs::create_dir_all(dir).map_err(|source| TrustError::Io {
-        path: dir.to_path_buf(),
-        source,
-    })?;
-    fs::set_permissions(dir, Permissions::from_mode(DIR_MODE_PRIVATE)).map_err(|source| {
-        TrustError::Io {
-            path: dir.to_path_buf(),
-            source,
-        }
-    })
+    fs::create_dir_all(dir).map_err(io_err(dir))?;
+    fs::set_permissions(dir, Permissions::from_mode(DIR_MODE_PRIVATE)).map_err(io_err(dir))
 }
 
 pub(crate) fn write_atomic_private(path: &Path, content: &[u8]) -> Result<(), TrustError> {
+    fn cleanup_err<'a>(
+        tmp: &'a Path,
+        err_path: &'a Path,
+    ) -> impl FnOnce(std::io::Error) -> TrustError + 'a {
+        move |source| {
+            let _ = fs::remove_file(tmp);
+            TrustError::Io {
+                path: err_path.to_path_buf(),
+                source,
+            }
+        }
+    }
+
     if let Some(parent) = path.parent() {
         ensure_dir_private(parent)?;
     }
@@ -143,7 +160,7 @@ pub(crate) fn write_atomic_private(path: &Path, content: &[u8]) -> Result<(), Tr
         .map_or_else(|| "tmp".to_owned(), |n| n.to_string_lossy().into_owned());
     let tmp_path = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
 
-    let write_res = OpenOptions::new()
+    OpenOptions::new()
         .create_new(true)
         .write(true)
         .mode(FILE_MODE_PRIVATE)
@@ -151,30 +168,11 @@ pub(crate) fn write_atomic_private(path: &Path, content: &[u8]) -> Result<(), Tr
         .and_then(|mut file| {
             file.write_all(content)?;
             file.sync_all()
-        });
-    if let Err(source) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(TrustError::Io {
-            path: tmp_path,
-            source,
-        });
-    }
-    fs::set_permissions(&tmp_path, Permissions::from_mode(FILE_MODE_PRIVATE)).map_err(
-        |source| {
-            let _ = fs::remove_file(&tmp_path);
-            TrustError::Io {
-                path: tmp_path.clone(),
-                source,
-            }
-        },
-    )?;
-    fs::rename(&tmp_path, path).map_err(|source| {
-        let _ = fs::remove_file(&tmp_path);
-        TrustError::Io {
-            path: path.to_path_buf(),
-            source,
-        }
-    })
+        })
+        .map_err(cleanup_err(&tmp_path, &tmp_path))?;
+    fs::set_permissions(&tmp_path, Permissions::from_mode(FILE_MODE_PRIVATE))
+        .map_err(cleanup_err(&tmp_path, &tmp_path))?;
+    fs::rename(&tmp_path, path).map_err(cleanup_err(&tmp_path, path))
 }
 
 pub(crate) fn with_file_lock<T, E, F>(lock_path: &Path, action: F) -> Result<T, E>
@@ -192,18 +190,8 @@ where
         .truncate(false)
         .mode(FILE_MODE_PRIVATE)
         .open(lock_path)
-        .map_err(|source| {
-            E::from(TrustError::Io {
-                path: lock_path.to_path_buf(),
-                source,
-            })
-        })?;
-    lock_file.lock().map_err(|source| {
-        E::from(TrustError::Io {
-            path: lock_path.to_path_buf(),
-            source,
-        })
-    })?;
+        .map_err(io_err(lock_path))?;
+    lock_file.lock().map_err(io_err(lock_path))?;
     let outcome = action();
     let _ = File::unlock(&lock_file);
     outcome
@@ -218,14 +206,13 @@ pub(crate) fn parse_trusted_prefixes(raw: Option<&str>) -> Vec<PathBuf> {
 }
 
 pub(crate) fn matches_trusted_prefix(root: &Path, prefixes: &[PathBuf]) -> bool {
-    prefixes.iter().any(|prefix| {
-        let canonical_prefix = fs::canonicalize(prefix).unwrap_or_else(|_| prefix.clone());
-        root.starts_with(prefix) || root.starts_with(&canonical_prefix)
-    })
+    prefixes
+        .iter()
+        .any(|prefix| root.starts_with(prefix) || root.starts_with(canonical_or_self(prefix)))
 }
 
 fn root_entry_key(root: &Path) -> String {
-    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical = canonical_or_self(root);
     sha256_hex(&[canonical.to_string_lossy().as_bytes()])
 }
 
@@ -235,7 +222,7 @@ pub(crate) fn evaluate_trust(
     content_hash: &str,
     trusted_prefixes: &[PathBuf],
 ) -> TrustState {
-    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical = canonical_or_self(root);
     let key = root_entry_key(&canonical);
     let allow_dir = dirs.allow_dir();
     if allow_dir.join(format!("{key}.deny")).is_file() {
@@ -251,40 +238,47 @@ pub(crate) fn evaluate_trust(
     }
 }
 
+fn write_trust_marker(
+    dirs: &StorageDirs,
+    root: &Path,
+    keep_ext: &str,
+    drop_ext: &str,
+    body: &str,
+) -> Result<(), TrustError> {
+    let key = root_entry_key(root);
+    let allow_dir = dirs.allow_dir();
+    ensure_dir_private(&allow_dir)?;
+    remove_if_exists(&allow_dir.join(format!("{key}.{drop_ext}")))?;
+    write_atomic_private(
+        &allow_dir.join(format!("{key}.{keep_ext}")),
+        body.as_bytes(),
+    )
+}
+
 pub(crate) fn allow_root(
     dirs: &StorageDirs,
     root: &Path,
     content_hash: &str,
 ) -> Result<(), TrustError> {
-    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let key = root_entry_key(&canonical);
-    let allow_dir = dirs.allow_dir();
-    ensure_dir_private(&allow_dir)?;
-    let deny_file = allow_dir.join(format!("{key}.deny"));
-    if deny_file.exists() {
-        fs::remove_file(&deny_file).map_err(|source| TrustError::Io {
-            path: deny_file,
-            source,
-        })?;
-    }
-    let body = format!("{content_hash}\n{}\n", canonical.display());
-    write_atomic_private(&allow_dir.join(format!("{key}.allow")), body.as_bytes())
+    let canonical = canonical_or_self(root);
+    write_trust_marker(
+        dirs,
+        &canonical,
+        "allow",
+        "deny",
+        &format!("{content_hash}\n{}\n", canonical.display()),
+    )
 }
 
 pub(crate) fn deny_root(dirs: &StorageDirs, root: &Path) -> Result<(), TrustError> {
-    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let key = root_entry_key(&canonical);
-    let allow_dir = dirs.allow_dir();
-    ensure_dir_private(&allow_dir)?;
-    let allow_file = allow_dir.join(format!("{key}.allow"));
-    if allow_file.exists() {
-        fs::remove_file(&allow_file).map_err(|source| TrustError::Io {
-            path: allow_file,
-            source,
-        })?;
-    }
-    let body = format!("{}\n", canonical.display());
-    write_atomic_private(&allow_dir.join(format!("{key}.deny")), body.as_bytes())
+    let canonical = canonical_or_self(root);
+    write_trust_marker(
+        dirs,
+        &canonical,
+        "deny",
+        "allow",
+        &format!("{}\n", canonical.display()),
+    )
 }
 
 // --- [TESTS] -----------------------------------------------------------------------------

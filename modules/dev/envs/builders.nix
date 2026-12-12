@@ -41,7 +41,6 @@ let
       sub = expandNativeStr nativePrefix;
     in
     {
-      "null" = value;
       string = sub value;
       set = lib.mapAttrs (_: v: if builtins.isString v then sub v else v) value;
     }
@@ -235,20 +234,6 @@ let
       channels = lib.mapAttrs (_: p: "${p.channel}-${hostTriple}") parsed;
       aliases = [ "default" ] ++ lib.remove "default" (lib.attrNames specs);
       extras = removeAttrs toolchains [ "default" ];
-      hasComponent =
-        comp: p:
-        let
-          profile = p.profile or "default";
-        in
-        profile == "complete"
-        || (
-          profile == "default"
-          && lib.elem comp [
-            "clippy"
-            "rustfmt"
-          ]
-        )
-        || lib.elem comp (p.components or [ ]);
       profileComponents = {
         minimal = [
           "rustc"
@@ -274,15 +259,15 @@ let
           "miri"
         ];
       };
+      componentsListOf =
+        p:
+        lib.unique (
+          (profileComponents.${p.profile or "default"} or profileComponents.default) ++ (p.components or [ ])
+        );
+      hasComponent = comp: p: lib.elem comp (componentsListOf p);
       formatComponent =
         c: if c == "rust-src" then "${c} (installed)" else "${c}-${hostTriple} (installed)";
-      componentsOf =
-        p:
-        lib.concatMapStringsSep "\n" formatComponent (
-          lib.unique (
-            (profileComponents.${p.profile or "default"} or profileComponents.default) ++ (p.components or [ ])
-          )
-        );
+      componentsOf = p: lib.concatMapStringsSep "\n" formatComponent (componentsListOf p);
       keyMap = lib.listToAttrs (
         lib.concatMap (
           alias:
@@ -302,25 +287,20 @@ let
           )
         ) aliases
       );
+      mkAssoc = varName: field: ''
+        declare -Ar ${varName}=(
+          ${lib.concatMapAttrsStringSep "\n  " (
+            k: v: "[${lib.escapeShellArg k}]=${lib.escapeShellArg v.${field}}"
+          ) keyMap}
+        )
+      '';
       rustupFacade = pkgs.writeShellApplication {
         name = "rustup";
         text = ''
           shopt -s array_expand_once
-          declare -Ar _tc_dir=(
-            ${lib.concatMapAttrsStringSep "\n            " (
-              k: v: "[${lib.escapeShellArg k}]=${lib.escapeShellArg v.dir}"
-            ) keyMap}
-          )
-          declare -Ar _tc_name=(
-            ${lib.concatMapAttrsStringSep "\n            " (
-              k: v: "[${lib.escapeShellArg k}]=${lib.escapeShellArg v.name}"
-            ) keyMap}
-          )
-          declare -Ar _tc_components=(
-            ${lib.concatMapAttrsStringSep "\n            " (
-              k: v: "[${lib.escapeShellArg k}]=${lib.escapeShellArg v.components}"
-            ) keyMap}
-          )
+          ${mkAssoc "_tc_dir" "dir"}
+          ${mkAssoc "_tc_name" "name"}
+          ${mkAssoc "_tc_components" "components"}
           declare -ar _tc_order=(${lib.escapeShellArgs aliases})
           tc_key=''${RUSTUP_TOOLCHAIN:-default}
           tc_source=default
@@ -356,16 +336,12 @@ let
                   done
                   for k in "''${_tc_order[@]}"; do
                     name=''${_tc_name[$k]}
-                    if ((quiet)); then
-                      printf '%s\n' "$name"
-                    elif ((verbose)); then
-                      suffix=""
-                      [[ $k != default ]] || suffix=" (default)"
+                    suffix=""
+                    ((quiet)) || [[ $k != default ]] || suffix=" (default)"
+                    if ((verbose)); then
                       printf '%s%s\t%s\n' "$name" "$suffix" "''${_tc_dir[$k]}"
-                    elif [[ $k == default ]]; then
-                      printf '%s (default)\n' "$name"
                     else
-                      printf '%s\n' "$name"
+                      printf '%s%s\n' "$name" "$suffix"
                     fi
                   done
                   ;;
@@ -642,12 +618,13 @@ let
       };
       native = lib.optionalAttrs (nativeLibs != [ ]) (mkNativePrefix pkgs nativeLibs);
       nativePrefix = native.prefix or null;
+      emptyResult = {
+        packages = [ ];
+        variables = { };
+      };
       pythonResult =
         if python == null then
-          {
-            packages = [ ];
-            variables = { };
-          }
+          emptyResult
         else
           mkPythonPair pkgs (
             python
@@ -655,14 +632,7 @@ let
               nativePrefix = python.nativePrefix or nativePrefix;
             }
           );
-      rustResult =
-        if rust == null then
-          {
-            packages = [ ];
-            variables = { };
-          }
-        else
-          mkRustToolchains pkgs rust;
+      rustResult = if rust == null then emptyResult else mkRustToolchains pkgs rust;
       allPackages = packages ++ (native.packages or [ ]) ++ pythonResult.packages ++ rustResult.packages;
       mergedVars =
         (native.variables or { })
@@ -699,6 +669,12 @@ let
         in
         map (n: byName.${n}) (lib.unique (map (s: s.name) setup));
       defaultSteps = lib.filter (s: !(s ? steps)) uniqueSetup;
+      envInitScript = ''
+        ${rootFunction}
+        __dev_env_root "$PWD" || __dev_root=$PWD
+        ${varScript}
+        ${lib.optionalString (expandedPath != [ ]) ''export PATH=${pathPrefix}:"$PATH"''}
+      '';
       setupApp =
         if uniqueSetup == [ ] then
           null
@@ -707,10 +683,7 @@ let
             name = "${name}-setup";
             runtimeInputs = allPackages;
             text = ''
-              ${rootFunction}
-              __dev_env_root "$PWD" || __dev_root=$PWD
-              ${varScript}
-              ${lib.optionalString (expandedPath != [ ]) ''export PATH=${pathPrefix}:"$PATH"''}
+              ${envInitScript}
               _run_step() {
                 case $1 in
                   ${lib.concatMapStrings (
@@ -745,11 +718,8 @@ let
             '';
           };
       shellHook = ''
-        ${rootFunction}
-        __dev_env_root "$PWD" || __dev_root=$PWD
+        ${envInitScript}
         ${watchScript}
-        ${varScript}
-        ${lib.optionalString (expandedPath != [ ]) ''export PATH=${pathPrefix}:"$PATH"''}
         ${extraShellHook}
         unset __dev_root
         unset -f __dev_env_root __dev_default
@@ -847,26 +817,31 @@ let
   fromManifests =
     pkgs: rootDir:
     let
-      readIf =
+      manifestFiles = [
+        "rust-toolchain.toml"
+        "pyproject.toml"
+        "uv.lock"
+        "package.json"
+        "global.json"
+        "go.mod"
+        "CMakePresets.json"
+      ];
+      found = lib.genAttrs manifestFiles (
         name:
         let
           p = rootDir + "/${name}";
         in
-        if builtins.pathExists p then p else null;
-      rustFile = readIf "rust-toolchain.toml";
-      pyprojectFile = readIf "pyproject.toml";
-      uvLockFile = readIf "uv.lock";
-      pkgJsonFile = readIf "package.json";
-      globalJsonFile = readIf "global.json";
-      goModFile = readIf "go.mod";
-      cmakePresetsFile = readIf "CMakePresets.json";
-
+        if builtins.pathExists p then p else null
+      );
       pyprojectSpec =
-        if pyprojectFile == null then
-          null
+        if found."pyproject.toml" == null then
+          {
+            python = null;
+            packages = [ ];
+          }
         else
           let
-            pp = fromTOML (builtins.readFile pyprojectFile);
+            pp = fromTOML (builtins.readFile found."pyproject.toml");
             reqPy = pp.project.requires-python or null;
             pep = inputs.pyproject-nix.lib.pep440;
             matched =
@@ -893,16 +868,17 @@ let
             python.primary = matched;
             packages = [ pkgs.uv ];
           };
-
       nodeSpec =
-        if pkgJsonFile == null then
-          null
+        if found."package.json" == null then
+          {
+            packages = [ ];
+            variables = { };
+          }
         else
           let
-            pj = builtins.fromJSON (builtins.readFile pkgJsonFile);
+            pj = builtins.fromJSON (builtins.readFile found."package.json");
             nodeConstraint = pj.engines.node or "";
-            pkgMgr = pj.packageManager or "";
-            hasPnpm = lib.hasPrefix "pnpm@" pkgMgr;
+            hasPnpm = lib.hasPrefix "pnpm@" (pj.packageManager or "");
             wantsNode27 =
               nodeConstraint == "" || lib.hasInfix ">=27" nodeConstraint || lib.hasInfix "27." nodeConstraint;
             nodePkg = if wantsNode27 then pkgs.nodejs_27 else pkgs.nodejs_24;
@@ -914,30 +890,21 @@ let
               pnpm_config_manage_package_manager_versions = "false";
             };
           };
-
-      watchFiles =
-        lib.optional (rustFile != null) "rust-toolchain.toml"
-        ++ lib.optional (pyprojectFile != null) "pyproject.toml"
-        ++ lib.optional (uvLockFile != null) "uv.lock"
-        ++ lib.optional (pkgJsonFile != null) "package.json"
-        ++ lib.optional (globalJsonFile != null) "global.json"
-        ++ lib.optional (goModFile != null) "go.mod"
-        ++ lib.optional (cmakePresetsFile != null) "CMakePresets.json";
     in
     {
-      inherit watchFiles;
-      rust = rustFile;
-      python = if pyprojectSpec != null then pyprojectSpec.python else null;
+      watchFiles = lib.filter (name: found.${name} != null) manifestFiles;
+      rust = found."rust-toolchain.toml";
+      inherit (pyprojectSpec) python;
+      inherit (nodeSpec) variables;
       packages =
-        (if pyprojectSpec != null then pyprojectSpec.packages else [ ])
-        ++ (if nodeSpec != null then nodeSpec.packages else [ ])
-        ++ lib.optional (globalJsonFile != null) (mkDotnetSdk pkgs)
-        ++ lib.optional (goModFile != null) pkgs.go
-        ++ lib.optionals (cmakePresetsFile != null) [
+        pyprojectSpec.packages
+        ++ nodeSpec.packages
+        ++ lib.optional (found."global.json" != null) (mkDotnetSdk pkgs)
+        ++ lib.optional (found."go.mod" != null) pkgs.go
+        ++ lib.optionals (found."CMakePresets.json" != null) [
           pkgs.cmake
           pkgs.ninja
         ];
-      variables = if nodeSpec != null then nodeSpec.variables else { };
     };
 
   # --- [FLAKE_MODULE] -------------------------------------------------------------------

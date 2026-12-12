@@ -1105,7 +1105,7 @@ in
               ln -s ${nixEnvNodeModules}/node_modules "$TMPDIR/nix-env-build/node_modules"
               (
                 cd "$TMPDIR/nix-env-build"
-                esbuild src/index.ts src/sidecar.ts --bundle --preserve-symlinks --platform=node --target=node24 --format=esm \
+                esbuild src/index.ts src/sidecar.ts --bundle --minify --preserve-symlinks --platform=node --target=node24 --format=esm \
                   --banner:js="import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" \
                   --outdir="$TMPDIR/rebuilt" --out-extension:.js=.mjs
               )

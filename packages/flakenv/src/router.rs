@@ -11,7 +11,8 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::trust::{
-    StorageDirs, TrustError, ensure_dir_private, sha256_hex, with_file_lock, write_atomic_private,
+    StorageDirs, TrustError, canonical_or_self, ensure_dir_private, io_err, sha256_hex,
+    with_file_lock, write_atomic_private,
 };
 
 // --- [ERRORS] ----------------------------------------------------------------------------
@@ -20,12 +21,6 @@ use crate::trust::{
 pub(crate) enum RouterError {
     #[error(transparent)]
     Trust(#[from] TrustError),
-    #[error("I/O failure at {path}: {source}")]
-    Io {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
     #[error("failed to execute {program}: {source}")]
     Spawn {
         program: String,
@@ -54,6 +49,18 @@ pub(crate) struct RouteIndex {
     pub(crate) route_watches: Vec<PathBuf>,
 }
 
+impl RouteIndex {
+    fn default_only() -> Self {
+        Self {
+            routes: vec![RouteEntry {
+                attr: "default".to_owned(),
+                prefix: ".".to_owned(),
+            }],
+            route_watches: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct RawDevEnvRoutes {
     #[serde(default)]
@@ -65,8 +72,8 @@ struct RawDevEnvRoutes {
 // --- [OPERATIONS] ------------------------------------------------------------------------
 
 pub(crate) fn discover_root(cwd: &Path, home: Option<&Path>) -> Option<RootKind> {
-    let canonical_cwd = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    let canonical_home = home.map(|h| fs::canonicalize(h).unwrap_or_else(|_| h.to_path_buf()));
+    let canonical_cwd = canonical_or_self(cwd);
+    let canonical_home = home.map(canonical_or_self);
 
     std::iter::successors(Some(canonical_cwd.as_path()), |dir| dir.parent())
         .take_while(|dir| {
@@ -107,7 +114,7 @@ pub(crate) fn sanitize_slug(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
                 ch
             } else {
                 '_'
@@ -122,7 +129,7 @@ pub(crate) fn sanitize_slug(name: &str) -> String {
 }
 
 pub(crate) fn git_common_slug(root: &Path) -> String {
-    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical = canonical_or_self(root);
     let common_repo = resolve_git_common_repo(&canonical).unwrap_or(canonical);
     let label = common_repo.file_name().map_or_else(
         || "repo".to_owned(),
@@ -138,32 +145,18 @@ fn resolve_git_common_repo(root: &Path) -> Option<PathBuf> {
     if dot_git.is_dir() {
         return Some(root.to_path_buf());
     }
-    if !dot_git.is_file() {
-        return None;
-    }
     let text = fs::read_to_string(&dot_git).ok()?;
     let gitdir_raw = text.lines().next()?.strip_prefix("gitdir:")?.trim();
-    let gitdir = {
-        let candidate = Path::new(gitdir_raw);
-        if candidate.is_absolute() {
-            candidate.to_path_buf()
-        } else {
-            root.join(candidate)
-        }
-    };
-    let gitdir = fs::canonicalize(&gitdir).unwrap_or(gitdir);
-    let commondir_file = gitdir.join("commondir");
-    let common_git = if let Ok(rel) = fs::read_to_string(&commondir_file) {
-        let trimmed = rel.trim();
-        let joined = gitdir.join(trimmed);
-        fs::canonicalize(&joined).unwrap_or(joined)
-    } else {
-        gitdir
-            .ancestors()
-            .find(|anc| anc.file_name().is_some_and(|n| n == ".git"))
-            .map(Path::to_path_buf)
-            .unwrap_or(gitdir)
-    };
+    let gitdir = canonical_or_self(&root.join(gitdir_raw));
+    let common_git = fs::read_to_string(gitdir.join("commondir")).map_or_else(
+        |_| {
+            gitdir
+                .ancestors()
+                .find(|anc| anc.file_name().is_some_and(|n| n == ".git"))
+                .map_or_else(|| gitdir.clone(), Path::to_path_buf)
+        },
+        |rel| canonical_or_self(&gitdir.join(rel.trim())),
+    );
     common_git.parent().map(Path::to_path_buf)
 }
 
@@ -191,8 +184,8 @@ fn sort_routes(mut routes: Vec<RouteEntry>) -> Vec<RouteEntry> {
 }
 
 pub(crate) fn resolve_attr(root: &Path, cwd: &Path, index: &RouteIndex) -> String {
-    let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let canonical_cwd = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let canonical_root = canonical_or_self(root);
+    let canonical_cwd = canonical_or_self(cwd);
     let rel = canonical_cwd
         .strip_prefix(&canonical_root)
         .ok()
@@ -267,26 +260,24 @@ pub(crate) fn load_route_index(
     let slug = git_common_slug(root);
     let short_hash = base_hash.get(..16).unwrap_or(base_hash);
     let cache_path = routes_dir.join(format!("{slug}-{short_hash}.tsv"));
+    let try_cached = || {
+        (!force_reload)
+            .then(|| fs::read_to_string(&cache_path).ok())
+            .flatten()
+            .and_then(|text| parse_routes_tsv(root, &text))
+    };
 
-    if !force_reload
-        && let Ok(text) = fs::read_to_string(&cache_path)
-        && let Some(index) = parse_routes_tsv(root, &text)
-    {
+    if let Some(index) = try_cached() {
         return Ok(index);
     }
 
     let lock_path = routes_dir.join(format!("{slug}.lock"));
     with_file_lock(&lock_path, || {
-        if !force_reload
-            && let Ok(text) = fs::read_to_string(&cache_path)
-            && let Some(index) = parse_routes_tsv(root, &text)
-        {
+        if let Some(index) = try_cached() {
             return Ok(index);
         }
-
         let index = eval_flake_routes(nix_bin, root)?;
-        let serialized = format_routes_tsv(root, &index);
-        write_atomic_private(&cache_path, serialized.as_bytes())?;
+        write_atomic_private(&cache_path, format_routes_tsv(root, &index).as_bytes())?;
         Ok(index)
     })
 }
@@ -309,25 +300,14 @@ fn eval_flake_routes(nix_bin: &str, root: &Path) -> Result<RouteIndex, RouterErr
             source,
         })?;
 
-    if !output.status.success() {
-        // Negative-cache flakes that omit flake.lib.devEnvRoutes
-        return Ok(RouteIndex {
-            routes: vec![RouteEntry {
-                attr: "default".to_owned(),
-                prefix: ".".to_owned(),
-            }],
-            route_watches: Vec::new(),
-        });
-    }
-
-    let Ok(parsed) = serde_json::from_slice::<RawDevEnvRoutes>(&output.stdout) else {
-        return Ok(RouteIndex {
-            routes: vec![RouteEntry {
-                attr: "default".to_owned(),
-                prefix: ".".to_owned(),
-            }],
-            route_watches: Vec::new(),
-        });
+    // Negative-cache flakes that omit or emit invalid flake.lib.devEnvRoutes
+    let Some(parsed) = output
+        .status
+        .success()
+        .then(|| serde_json::from_slice::<RawDevEnvRoutes>(&output.stdout).ok())
+        .flatten()
+    else {
+        return Ok(RouteIndex::default_only());
     };
 
     let mut routes: Vec<RouteEntry> = parsed
@@ -341,10 +321,7 @@ fn eval_flake_routes(nix_bin: &str, root: &Path) -> Result<RouteIndex, RouterErr
         })
         .collect();
     if routes.is_empty() {
-        routes.push(RouteEntry {
-            attr: "default".to_owned(),
-            prefix: ".".to_owned(),
-        });
+        routes = RouteIndex::default_only().routes;
     }
 
     let mut route_watches: Vec<PathBuf> = parsed
@@ -365,6 +342,22 @@ pub(crate) fn shell_quote(raw: &str) -> String {
     format!("'{}'", raw.replace('\'', "'\\''"))
 }
 
+pub(crate) fn join_quoted_strs<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
+    items
+        .into_iter()
+        .map(shell_quote)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(crate) fn join_quoted_paths(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| shell_quote(&p.to_string_lossy()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(crate) fn write_fast_routes(
     dirs: &StorageDirs,
     root: &Path,
@@ -380,18 +373,11 @@ pub(crate) fn write_fast_routes(
     watches.sort();
     watches.dedup();
 
-    let mut script = String::new();
-    let _ = write!(script, "_df_rw=(");
-    for (idx, w) in watches.iter().enumerate() {
-        if idx > 0 {
-            script.push(' ');
-        }
-        script.push_str(&shell_quote(&w.to_string_lossy()));
-    }
-    let _ = writeln!(script, ")");
-    let _ = writeln!(script, "_df_rs={}", shell_quote(&combined_stamp(&watches)));
-    let _ = writeln!(script, "_df_route() {{");
-    let _ = writeln!(script, "  case $1 in");
+    let mut script = format!(
+        "_df_rw=({})\n_df_rs={}\n_df_route() {{\n  case $1 in\n",
+        join_quoted_paths(&watches),
+        shell_quote(&combined_stamp(&watches))
+    );
     let mut has_default_arm = false;
     for entry in &index.routes {
         if entry.prefix == "." {
@@ -409,8 +395,7 @@ pub(crate) fn write_fast_routes(
     if !has_default_arm {
         let _ = writeln!(script, "    *) _df_attr='default' ;;");
     }
-    let _ = writeln!(script, "  esac");
-    let _ = writeln!(script, "}}");
+    let _ = writeln!(script, "  esac\n}}");
 
     write_atomic_private(&path, script.as_bytes())?;
     Ok(path)
@@ -427,10 +412,7 @@ pub(crate) fn purge_fast_cache_for_root(
     let enc = encode_path_key(root);
     let route_file = format!("{enc}.routes");
     let env_prefix = format!("{enc}@");
-    let entries = fs::read_dir(&fast_dir).map_err(|source| RouterError::Io {
-        path: fast_dir.clone(),
-        source,
-    })?;
+    let entries = fs::read_dir(&fast_dir).map_err(io_err(&fast_dir))?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name == route_file

@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::router::{
-    RouterError, combined_stamp, encode_path_key, git_common_slug, shell_quote, stat_stamp,
+    RouterError, combined_stamp, encode_path_key, git_common_slug, join_quoted_paths,
+    join_quoted_strs, shell_quote, stat_stamp,
 };
 use crate::trust::{
-    StorageDirs, TrustError, ensure_dir_private, sha256_hex, with_file_lock, write_atomic_private,
+    StorageDirs, TrustError, ensure_dir_private, remove_if_exists, sha256_hex, with_file_lock,
+    write_atomic_private,
 };
 
 // --- [CONSTANTS] -------------------------------------------------------------------------
@@ -63,43 +65,23 @@ const IGNORED_ENV_KEYS: &[&str] = &[
 const ISOLATED_RUNNER: &str = r#"
 enable -f mktemp mktemp 2>/dev/null || :
 declare -A _DEV_ENV_DEFAULTS=()
-declare -a _FLAKENV_WATCH_FILES=()
-declare -a _FLAKENV_WATCH_DIRS=()
-watch_file() {
-  local p
-  for p in "$@"; do
-    _FLAKENV_WATCH_FILES+=("$p")
-  done
-}
-watch_dir() {
-  local p
-  for p in "$@"; do
-    _FLAKENV_WATCH_DIRS+=("$p")
-  done
-}
-_flakenv_had_tmpdir=${TMPDIR+1}; _flakenv_orig_tmpdir=${TMPDIR-}
-_flakenv_had_temp=${TEMP+1}; _flakenv_orig_temp=${TEMP-}
-_flakenv_had_tempdir=${TEMPDIR+1}; _flakenv_orig_tempdir=${TEMPDIR-}
-_flakenv_had_tmp=${TMP+1}; _flakenv_orig_tmp=${TMP-}
-_flakenv_had_shell=${SHELL+1}; _flakenv_orig_shell=${SHELL-}
-_flakenv_had_oldpwd=${OLDPWD+1}; _flakenv_orig_oldpwd=${OLDPWD-}
-_flakenv_had_in_nix=${IN_NIX_SHELL+1}; _flakenv_orig_in_nix=${IN_NIX_SHELL-}
+declare -a _FLAKENV_WATCH_FILES=() _FLAKENV_WATCH_DIRS=()
+watch_file() { _FLAKENV_WATCH_FILES+=("$@"); }
+watch_dir() { _FLAKENV_WATCH_DIRS+=("$@"); }
+declare -a _flakenv_restore_keys=(TMPDIR TEMP TEMPDIR TMP SHELL OLDPWD IN_NIX_SHELL)
+declare -A _flakenv_had=() _flakenv_orig=()
+for _k in "${_flakenv_restore_keys[@]}"; do
+  [[ -v $_k ]] && { _flakenv_had[$_k]=1; _flakenv_orig[$_k]=${!_k}; }
+done
 
 source "$1" >&2
 
 _flakenv_tmp_top=${NIX_BUILD_TOP-}
-unset NIX_BUILD_TOP
-if [[ -n $_flakenv_had_tmpdir ]]; then export TMPDIR="$_flakenv_orig_tmpdir"; else unset TMPDIR; fi
-if [[ -n $_flakenv_had_temp ]]; then export TEMP="$_flakenv_orig_temp"; else unset TEMP; fi
-if [[ -n $_flakenv_had_tempdir ]]; then export TEMPDIR="$_flakenv_orig_tempdir"; else unset TEMPDIR; fi
-if [[ -n $_flakenv_had_tmp ]]; then export TMP="$_flakenv_orig_tmp"; else unset TMP; fi
-if [[ -n $_flakenv_had_shell ]]; then export SHELL="$_flakenv_orig_shell"; else unset SHELL; fi
-if [[ -n $_flakenv_had_oldpwd ]]; then export OLDPWD="$_flakenv_orig_oldpwd"; else unset OLDPWD; fi
-if [[ -n $_flakenv_had_in_nix ]]; then export IN_NIX_SHELL="$_flakenv_orig_in_nix"; else unset IN_NIX_SHELL; fi
-unset DIRENV_IN_ENVRC _flakenv_had_tmpdir _flakenv_orig_tmpdir _flakenv_had_temp _flakenv_orig_temp \
-  _flakenv_had_tempdir _flakenv_orig_tempdir _flakenv_had_tmp _flakenv_orig_tmp \
-  _flakenv_had_shell _flakenv_orig_shell _flakenv_had_oldpwd _flakenv_orig_oldpwd \
-  _flakenv_had_in_nix _flakenv_orig_in_nix
+unset NIX_BUILD_TOP DIRENV_IN_ENVRC
+for _k in "${_flakenv_restore_keys[@]}"; do
+  if [[ -v _flakenv_had[$_k] ]]; then export "$_k=${_flakenv_orig[$_k]}"; else unset "$_k"; fi
+done
+unset _k _flakenv_restore_keys _flakenv_had _flakenv_orig
 
 [[ -z $_flakenv_tmp_top ]] || printf 'T\0%s\0' "$_flakenv_tmp_top"
 while IFS= read -r _k; do
@@ -125,12 +107,6 @@ pub(crate) enum CacheError {
     Trust(#[from] TrustError),
     #[error(transparent)]
     Router(#[from] RouterError),
-    #[error("I/O failure at {path}: {source}")]
-    Io {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
     #[error("failed to execute {program}: {source}")]
     Spawn {
         program: String,
@@ -333,35 +309,33 @@ fn evaluate_profile(
         capture.env.get("PATH").map(String::as_str),
     );
 
-    let mut exports = BTreeMap::new();
-    for (key, val) in &capture.env {
-        if key == "PATH"
-            || is_ignored_key(key)
-            || capture.defaults.contains_key(key)
-            || before_env.get(key) == Some(val)
-        {
-            continue;
-        }
-        exports.insert(key.clone(), val.clone());
-    }
+    let exports: BTreeMap<String, String> = capture
+        .env
+        .iter()
+        .filter(|(key, val)| {
+            key.as_str() != "PATH"
+                && !is_ignored_key(key)
+                && !capture.defaults.contains_key(*key)
+                && before_env.get(*key) != Some(*val)
+        })
+        .map(|(key, val)| (key.clone(), val.clone()))
+        .collect();
 
-    let mut unsets = BTreeSet::new();
-    for key in before_env.keys() {
-        if key == "PATH" || is_ignored_key(key) || capture.defaults.contains_key(key) {
-            continue;
-        }
-        if !capture.env.contains_key(key) {
-            unsets.insert(key.clone());
-        }
-    }
-    for key in explicit_unsets {
-        if !capture.env.contains_key(&key)
-            && !exports.contains_key(&key)
-            && !capture.defaults.contains_key(&key)
-        {
-            unsets.insert(key);
-        }
-    }
+    let unsets: BTreeSet<String> = before_env
+        .keys()
+        .filter(|key| {
+            key.as_str() != "PATH"
+                && !is_ignored_key(key)
+                && !capture.defaults.contains_key(*key)
+                && !capture.env.contains_key(*key)
+        })
+        .cloned()
+        .chain(explicit_unsets.into_iter().filter(|key| {
+            !capture.env.contains_key(key)
+                && !exports.contains_key(key)
+                && !capture.defaults.contains_key(key)
+        }))
+        .collect();
 
     let mut watches = vec![
         cfg.root.join("flake.nix"),
@@ -437,47 +411,33 @@ fn parse_runner_capture(bytes: &[u8]) -> RunnerCapture {
     let mut nix_build_top = None;
 
     let mut fields = bytes.split(|&b| b == 0);
+    let next_str = |iter: &mut dyn Iterator<Item = &[u8]>| {
+        iter.next().map(|b| String::from_utf8_lossy(b).into_owned())
+    };
     while let Some(tag) = fields.next() {
         match tag {
-            b"E" => {
-                if let (Some(k), Some(v)) = (fields.next(), fields.next()) {
-                    env.insert(
-                        String::from_utf8_lossy(k).into_owned(),
-                        String::from_utf8_lossy(v).into_owned(),
-                    );
+            b"E" | b"D" => {
+                if let Some(k) = next_str(&mut fields)
+                    && let Some(v) = next_str(&mut fields)
+                {
+                    let target = if tag == b"E" { &mut env } else { &mut defaults };
+                    target.insert(k, v);
                 }
             }
-            b"D" => {
-                if let (Some(k), Some(v)) = (fields.next(), fields.next()) {
-                    defaults.insert(
-                        String::from_utf8_lossy(k).into_owned(),
-                        String::from_utf8_lossy(v).into_owned(),
-                    );
-                }
-            }
-            b"F" => {
-                if let Some(p) = fields.next() {
-                    let s = String::from_utf8_lossy(p);
-                    if !s.is_empty() {
-                        watch_files.push(PathBuf::from(s.as_ref()));
-                    }
-                }
-            }
-            b"R" => {
-                if let Some(p) = fields.next() {
-                    let s = String::from_utf8_lossy(p);
-                    if !s.is_empty() {
-                        watch_dirs.push(PathBuf::from(s.as_ref()));
-                    }
+            b"F" | b"R" => {
+                if let Some(s) = next_str(&mut fields).filter(|s| !s.is_empty()) {
+                    let target = if tag == b"F" {
+                        &mut watch_files
+                    } else {
+                        &mut watch_dirs
+                    };
+                    target.push(PathBuf::from(s));
                 }
             }
             b"T" => {
-                if let Some(p) = fields.next() {
-                    let s = String::from_utf8_lossy(p);
-                    if !s.is_empty() {
-                        nix_build_top = Some(PathBuf::from(s.as_ref()));
-                    }
-                }
+                nix_build_top = next_str(&mut fields)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from);
             }
             _ => {}
         }
@@ -530,31 +490,27 @@ fn is_valid_env_ident(raw: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+fn split_path(raw: &str) -> Vec<String> {
+    raw.split(':')
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 fn diff_path(before: Option<&str>, after: Option<&str>) -> (Vec<String>, Option<String>) {
     let Some(after_val) = after else {
         return (Vec::new(), None);
     };
     let before_val = before.unwrap_or_default();
     if after_val == before_val {
-        return (Vec::new(), None);
+        (Vec::new(), None)
+    } else if before_val.is_empty() {
+        (split_path(after_val), None)
+    } else if let Some(prefix) = after_val.strip_suffix(&format!(":{before_val}")) {
+        (split_path(prefix), None)
+    } else {
+        (Vec::new(), Some(after_val.to_owned()))
     }
-    if before_val.is_empty() {
-        let entries = after_val
-            .split(':')
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
-        return (entries, None);
-    }
-    if let Some(prefix) = after_val.strip_suffix(&format!(":{before_val}")) {
-        let entries = prefix
-            .split(':')
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
-        return (entries, None);
-    }
-    (Vec::new(), Some(after_val.to_owned()))
 }
 
 fn save_last_good(
@@ -586,33 +542,18 @@ pub(crate) fn write_fast_env(
     let enc = encode_path_key(root);
     let path = fast_dir.join(format!("{enc}@{attr}.env"));
 
-    let mut script = String::new();
-    let _ = writeln!(
-        script,
-        "_df_l={}",
-        shell_quote(&diff.layout_dir.to_string_lossy())
-    );
-    let _ = write!(script, "_df_w=(");
-    for (idx, watch) in diff.watches.iter().enumerate() {
-        if idx > 0 {
-            script.push(' ');
-        }
-        script.push_str(&shell_quote(&watch.to_string_lossy()));
-    }
-    let _ = writeln!(script, ")");
-    let _ = writeln!(
-        script,
-        "_df_s={}",
+    let mut script = format!(
+        "_df_l={}\n_df_w=({})\n_df_s={}\n_df_enter() {{\n",
+        shell_quote(&diff.layout_dir.to_string_lossy()),
+        join_quoted_paths(&diff.watches),
         shell_quote(&combined_stamp(&diff.watches))
     );
-    let _ = writeln!(script, "_df_enter() {{");
     if !diff.added_path.is_empty() {
-        let _ = write!(script, "  _df_p");
-        for entry in &diff.added_path {
-            script.push(' ');
-            script.push_str(&shell_quote(entry));
-        }
-        script.push('\n');
+        let _ = writeln!(
+            script,
+            "  _df_p {}",
+            join_quoted_strs(diff.added_path.iter().map(String::as_str))
+        );
     } else if let Some(ref full_path) = diff.path_override {
         let _ = writeln!(script, "  _df_e PATH {}", shell_quote(full_path));
     }
@@ -654,13 +595,7 @@ pub(crate) fn invalidate_layout(
     base_hash: &str,
 ) -> Result<(), CacheError> {
     let layout_dir = layout_dir_for(dirs, root, attr, base_hash);
-    let rc_path = layout_dir.join("profile.rc");
-    if rc_path.exists() {
-        fs::remove_file(&rc_path).map_err(|source| CacheError::Io {
-            path: rc_path,
-            source,
-        })?;
-    }
+    remove_if_exists(&layout_dir.join("profile.rc"))?;
     Ok(())
 }
 

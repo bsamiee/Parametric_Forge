@@ -18,14 +18,14 @@ use clap::{Parser, Subcommand, ValueEnum};
 use thiserror::Error;
 
 use crate::cache::{
-    BuildConfig, CacheError, compute_env, gcroot_alive, invalidate_layout, layout_dir_for,
+    BuildConfig, CacheError, EnvDiff, compute_env, gcroot_alive, invalidate_layout, layout_dir_for,
 };
 use crate::hooks::{
     ExportFormat, HookError, parse_claude_input, render_claude_output, render_json_export,
     render_shell_exports,
 };
 use crate::router::{
-    RootKind, RouterError, discover_root, load_route_index, purge_fast_cache_for_root,
+    RootKind, RouteIndex, RouterError, discover_root, load_route_index, purge_fast_cache_for_root,
     resolve_attr, write_fast_routes,
 };
 use crate::trust::{
@@ -144,30 +144,22 @@ struct RuntimeEnv {
 impl RuntimeEnv {
     fn from_process() -> Result<Self, CliError> {
         let vars: BTreeMap<String, String> = env::vars().collect();
-        let get = |k: &str| vars.get(k).map(String::as_str);
-        let dirs = StorageDirs::resolve(get("XDG_CACHE_HOME"), get("XDG_STATE_HOME"), get("HOME"))?;
+        let non_empty = |k: &str| vars.get(k).map(String::as_str).filter(|v| !v.is_empty());
+        let bin_or = |k: &str, default: &str| non_empty(k).unwrap_or(default).to_owned();
+        let dirs = StorageDirs::resolve(
+            non_empty("XDG_CACHE_HOME"),
+            non_empty("XDG_STATE_HOME"),
+            non_empty("HOME"),
+        )?;
         Ok(Self {
             dirs,
-            home: get("HOME").filter(|h| !h.is_empty()).map(PathBuf::from),
-            trusted_prefixes: parse_trusted_prefixes(get("FLAKENV_TRUSTED_PREFIXES")),
-            nix_bin: get("FLAKENV_NIX_BIN")
-                .filter(|v| !v.is_empty())
-                .unwrap_or("nix")
-                .to_owned(),
-            bash_bin: get("FLAKENV_BASH_BIN")
-                .filter(|v| !v.is_empty())
-                .unwrap_or("bash")
-                .to_owned(),
-            direnv_bin: get("FLAKENV_DIRENV_BIN")
-                .filter(|v| !v.is_empty())
-                .unwrap_or("direnv")
-                .to_owned(),
-            angrr_bin: get("FLAKENV_ANGRR_BIN")
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned),
-            claude_env_file: get("CLAUDE_ENV_FILE")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from),
+            home: non_empty("HOME").map(PathBuf::from),
+            trusted_prefixes: parse_trusted_prefixes(non_empty("FLAKENV_TRUSTED_PREFIXES")),
+            nix_bin: bin_or("FLAKENV_NIX_BIN", "nix"),
+            bash_bin: bin_or("FLAKENV_BASH_BIN", "bash"),
+            direnv_bin: bin_or("FLAKENV_DIRENV_BIN", "direnv"),
+            angrr_bin: non_empty("FLAKENV_ANGRR_BIN").map(str::to_owned),
+            claude_env_file: non_empty("CLAUDE_ENV_FILE").map(PathBuf::from),
             vars,
         })
     }
@@ -196,6 +188,47 @@ fn exec_direnv(rt: &RuntimeEnv, args: &[&str]) -> CliError {
     }
 }
 
+fn resolve_route(
+    rt: &RuntimeEnv,
+    root: &Path,
+    cwd: &Path,
+    force_reload: bool,
+) -> Result<(String, RouteIndex, String), CliError> {
+    let base_hash = hash_flake_inputs(root)?;
+    let idx = load_route_index(&rt.dirs, &rt.nix_bin, root, &base_hash, force_reload)?;
+    let attr = resolve_attr(root, cwd, &idx);
+    Ok((base_hash, idx, attr))
+}
+
+fn compute_trusted_env(
+    rt: &RuntimeEnv,
+    root: &Path,
+    cwd: &Path,
+    before: &BTreeMap<String, String>,
+) -> Result<EnvDiff, CliError> {
+    let base_hash = hash_flake_inputs(root)?;
+    if evaluate_trust(&rt.dirs, root, &base_hash, &rt.trusted_prefixes) != TrustState::Allowed {
+        return Err(CliError::Blocked {
+            root: root.to_path_buf(),
+        });
+    }
+    let route_index = load_route_index(&rt.dirs, &rt.nix_bin, root, &base_hash, false)?;
+    let _ = write_fast_routes(&rt.dirs, root, &route_index)?;
+    let attr = resolve_attr(root, cwd, &route_index);
+    let cfg = BuildConfig {
+        dirs: &rt.dirs,
+        nix_bin: &rt.nix_bin,
+        bash_bin: &rt.bash_bin,
+        angrr_bin: rt.angrr_bin.as_deref(),
+        root,
+        attr: &attr,
+        base_hash: &base_hash,
+        route_watches: &route_index.route_watches,
+        force_reload: false,
+    };
+    Ok(compute_env(&cfg, before)?)
+}
+
 fn handle_export(rt: &RuntimeEnv, format: ExportFormat, clean: bool) -> Result<ExitCode, CliError> {
     let cwd = env::current_dir().map_err(CliError::CurrentDir)?;
     let before = rt.cleaned_vars(clean);
@@ -209,39 +242,9 @@ fn handle_export(rt: &RuntimeEnv, format: ExportFormat, clean: bool) -> Result<E
             }
             Ok(ExitCode::SUCCESS)
         }
-        Some(RootKind::Envrc(_)) => {
-            let shell_arg = match format {
-                ExportFormat::Zsh => "zsh",
-                ExportFormat::Bash => "bash",
-                ExportFormat::Json => "json",
-            };
-            Err(exec_direnv(rt, &["export", shell_arg]))
-        }
+        Some(RootKind::Envrc(_)) => Err(exec_direnv(rt, &["export", format.as_str()])),
         Some(RootKind::Flake(root)) => {
-            let base_hash = hash_flake_inputs(&root)?;
-            if evaluate_trust(&rt.dirs, &root, &base_hash, &rt.trusted_prefixes)
-                != TrustState::Allowed
-            {
-                return Err(CliError::Blocked { root });
-            }
-
-            let route_index = load_route_index(&rt.dirs, &rt.nix_bin, &root, &base_hash, false)?;
-            let _ = write_fast_routes(&rt.dirs, &root, &route_index)?;
-            let attr = resolve_attr(&root, &cwd, &route_index);
-
-            let cfg = BuildConfig {
-                dirs: &rt.dirs,
-                nix_bin: &rt.nix_bin,
-                bash_bin: &rt.bash_bin,
-                angrr_bin: rt.angrr_bin.as_deref(),
-                root: &root,
-                attr: &attr,
-                base_hash: &base_hash,
-                route_watches: &route_index.route_watches,
-                force_reload: false,
-            };
-            let diff = compute_env(&cfg, &before)?;
-
+            let diff = compute_trusted_env(rt, &root, &cwd, &before)?;
             match format {
                 ExportFormat::Zsh | ExportFormat::Bash => {
                     let rendered = render_shell_exports(&diff, &before);
@@ -257,7 +260,6 @@ fn handle_export(rt: &RuntimeEnv, format: ExportFormat, clean: bool) -> Result<E
                     }
                 }
             }
-
             Ok(if diff.did_fallback {
                 ExitCode::FAILURE
             } else {
@@ -281,28 +283,15 @@ fn handle_hook_claude(rt: &RuntimeEnv) -> Result<ExitCode, CliError> {
         return Ok(ExitCode::SUCCESS);
     };
 
-    let base_hash = hash_flake_inputs(&root)?;
-    if evaluate_trust(&rt.dirs, &root, &base_hash, &rt.trusted_prefixes) != TrustState::Allowed {
-        println!("{{}}");
-        return Ok(ExitCode::SUCCESS);
-    }
-
-    let route_index = load_route_index(&rt.dirs, &rt.nix_bin, &root, &base_hash, false)?;
-    let _ = write_fast_routes(&rt.dirs, &root, &route_index)?;
-    let attr = resolve_attr(&root, &cwd, &route_index);
     let before = rt.cleaned_vars(true);
-    let cfg = BuildConfig {
-        dirs: &rt.dirs,
-        nix_bin: &rt.nix_bin,
-        bash_bin: &rt.bash_bin,
-        angrr_bin: rt.angrr_bin.as_deref(),
-        root: &root,
-        attr: &attr,
-        base_hash: &base_hash,
-        route_watches: &route_index.route_watches,
-        force_reload: false,
+    let diff = match compute_trusted_env(rt, &root, &cwd, &before) {
+        Ok(diff) => diff,
+        Err(CliError::Blocked { .. }) => {
+            println!("{{}}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        Err(err) => return Err(err),
     };
-    let diff = compute_env(&cfg, &before)?;
     let out = render_claude_output(event_name, &diff, &before, rt.claude_env_file.as_deref())?;
     println!("{out}");
     Ok(ExitCode::SUCCESS)
@@ -318,9 +307,7 @@ fn handle_shell(
         Some(r) => r,
         None => match discover_root(&cwd, rt.home.as_deref()) {
             Some(RootKind::Flake(root)) => {
-                let base_hash = hash_flake_inputs(&root)?;
-                let idx = load_route_index(&rt.dirs, &rt.nix_bin, &root, &base_hash, false)?;
-                let attr = resolve_attr(&root, &cwd, &idx);
+                let (_, _, attr) = resolve_route(rt, &root, &cwd, false)?;
                 format!("{}#{attr}", root.display())
             }
             _ => ".#default".to_owned(),
@@ -385,9 +372,7 @@ fn handle_reload(rt: &RuntimeEnv) -> Result<ExitCode, CliError> {
     let cwd = env::current_dir().map_err(CliError::CurrentDir)?;
     match discover_root(&cwd, rt.home.as_deref()) {
         Some(RootKind::Flake(root)) => {
-            let base_hash = hash_flake_inputs(&root)?;
-            let idx = load_route_index(&rt.dirs, &rt.nix_bin, &root, &base_hash, true)?;
-            let attr = resolve_attr(&root, &cwd, &idx);
+            let (base_hash, _, attr) = resolve_route(rt, &root, &cwd, true)?;
             purge_fast_cache_for_root(&rt.dirs, &root)?;
             invalidate_layout(&rt.dirs, &root, &attr, &base_hash)?;
             Ok(ExitCode::SUCCESS)
@@ -409,10 +394,8 @@ fn handle_status(rt: &RuntimeEnv) -> Result<ExitCode, CliError> {
             Err(exec_direnv(rt, &["status"]))
         }
         Some(RootKind::Flake(root)) => {
-            let base_hash = hash_flake_inputs(&root)?;
+            let (base_hash, _, attr) = resolve_route(rt, &root, &cwd, false)?;
             let trust = evaluate_trust(&rt.dirs, &root, &base_hash, &rt.trusted_prefixes);
-            let idx = load_route_index(&rt.dirs, &rt.nix_bin, &root, &base_hash, false)?;
-            let attr = resolve_attr(&root, &cwd, &idx);
             let layout = layout_dir_for(&rt.dirs, &root, &attr, &base_hash);
             println!("root: {}", root.display());
             println!("attr: {attr}");

@@ -5,14 +5,14 @@ import * as tc from "@actions/tool-cache";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, openSync, readdirSync, readFileSync, statfsSync } from "node:fs";
-import { chmod, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import type { BuildRecord, HashMismatchRecord, SidecarConfig, SidecarOutput, SubstituterStats } from "./sidecar.js";
+import { atomicWriteFile, type SidecarConfig, type SidecarOutput } from "./sidecar.js";
 
 // --- [TYPES] ----------------------------------------------------------------------------
 
@@ -21,6 +21,8 @@ type CacheMode = "none" | "read" | "read-write";
 type InstallMode = "auto" | "multi-user" | "single-user" | "skip";
 type AuthReadMode = "auto" | "true" | "false";
 type UploadMode = "post" | "hook";
+
+type NixConfMap = Readonly<Record<string, string | number | boolean | readonly string[]>>;
 
 interface AssetPin {
     readonly url: string;
@@ -33,8 +35,8 @@ interface VersionsDoc {
     readonly rustcVersion: string;
     readonly rustOverlayStable: string;
     readonly nixConf: {
-        readonly base: Readonly<Record<string, string | number | boolean | readonly string[]>>;
-        readonly strictEval: Readonly<Record<string, string | number | boolean | readonly string[]>>;
+        readonly base: NixConfMap;
+        readonly strictEval: NixConfMap;
     };
     readonly niks3: {
         readonly version: string;
@@ -55,14 +57,8 @@ export interface PathInfoEntry {
     readonly signatures?: readonly string[];
 }
 
-export interface NixTelemetry {
+export interface NixTelemetry extends Omit<SidecarOutput, "substituted_paths"> {
     readonly nix_version: string;
-    readonly substituters: Readonly<Record<string, SubstituterStats>>;
-    readonly download_bytes: number;
-    readonly narinfo_p50_ms: number;
-    readonly narinfo_p90_ms: number;
-    readonly builds: readonly BuildRecord[];
-    readonly hash_mismatches: readonly HashMismatchRecord[];
     readonly pushed_count: number;
     readonly pushed_bytes: number;
     readonly push_seconds: number;
@@ -81,7 +77,7 @@ export interface SessionConfOptions {
     readonly uploadMode: UploadMode;
     readonly hookWrapper: string;
     readonly strictEval: boolean;
-    readonly strictEvalSettings: Readonly<Record<string, string | number | boolean | readonly string[]>>;
+    readonly strictEvalSettings: NixConfMap;
     readonly extraConf: string;
 }
 
@@ -100,21 +96,31 @@ const HOOK_HEARTBEAT_MS = 30_000;
 const CACHE_CONFIG_RETRY_MS = [1_000, 2_000, 4_000] as const;
 const DEV_SHELL_RETRY_MS = [15_000, 30_000] as const;
 const NIX_DEFAULT_BIN = "/nix/var/nix/profiles/default/bin";
+const IEC_UNITS = [
+    ["GiB", 1024 ** 3],
+    ["MiB", 1024 ** 2],
+    ["KiB", 1024],
+] as const;
+const SYSTEM_BY_HOST: Readonly<Record<string, NixSystem>> = {
+    "darwin/arm64": "aarch64-darwin",
+    "linux/x64": "x86_64-linux",
+    "linux/arm64": "aarch64-linux",
+};
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
 const loadVersions = (): VersionsDoc => JSON.parse(readFileSync(new URL("../versions.json", import.meta.url), "utf8")) as VersionsDoc;
 
 const nixSystem = (): NixSystem => {
-    if (process.platform === "darwin" && process.arch === "arm64") return "aarch64-darwin";
-    if (process.platform === "linux" && process.arch === "x64") return "x86_64-linux";
-    if (process.platform === "linux" && process.arch === "arm64") return "aarch64-linux";
-    throw new Error(`Unsupported platform: ${process.platform}/${process.arch}`);
+    const key = `${process.platform}/${process.arch}`;
+    const sys = SYSTEM_BY_HOST[key];
+    if (!sys) throw new Error(`Unsupported platform: ${key}`);
+    return sys;
 };
 
 const formatConfValue = (value: string | number | boolean | readonly string[]): string => (Array.isArray(value) ? value.join(" ") : String(value));
 
-const formatConfMap = (settings: Readonly<Record<string, string | number | boolean | readonly string[]>>): readonly string[] =>
+const formatConfMap = (settings: NixConfMap): readonly string[] =>
     Object.entries(settings)
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([key, value]) => `${key} = ${formatConfValue(value)}`);
@@ -125,12 +131,7 @@ const shortStoreName = (storePath: string): string => {
 };
 
 const formatIec = (bytes: number): string => {
-    const units = [
-        ["GiB", 1024 ** 3],
-        ["MiB", 1024 ** 2],
-        ["KiB", 1024],
-    ] as const;
-    const match = units.find(([, factor]) => bytes >= factor);
+    const match = IEC_UNITS.find(([, factor]) => bytes >= factor);
     return match ? `${(bytes / match[1]).toFixed(1)} ${match[0]}` : `${Math.round(bytes)} B`;
 };
 
@@ -219,7 +220,7 @@ export const buildNiks3PushArgs = (opts: {
     readonly stdin?: boolean;
     readonly pinName?: string;
     readonly path?: string;
-}): readonly string[] => [
+}): string[] => [
     "push",
     "--server-url",
     opts.serverUrl,
@@ -235,7 +236,7 @@ export const buildNiks3HookServeArgs = (opts: {
     readonly authTokenScript: string;
     readonly socketPath: string;
     readonly dbPath: string;
-}): readonly string[] => [
+}): string[] => [
     "serve",
     "--server-url",
     opts.serverUrl,
@@ -365,12 +366,12 @@ export const renderNixTelemetry = (telemetry: NixTelemetry, failureLogs: Readonl
 
 // --- [SERVICES] -------------------------------------------------------------------------
 
-const atomicWriteFile = async (path: string, content: string, mode: number): Promise<void> => {
-    await mkdir(dirname(path), { recursive: true });
-    const tmp = `${path}.tmp.${process.pid}.${Date.now()}`;
-    await writeFile(tmp, content, { encoding: "utf8", mode });
-    await chmod(tmp, mode);
-    await rename(tmp, path);
+const waitForPath = async (target: string, timeoutMs: number, intervalMs = 100): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs;
+    while (!existsSync(target) && Date.now() < deadline) {
+        await delay(intervalMs);
+    }
+    return existsSync(target);
 };
 
 const verifyFileSha256 = (filePath: string, expected: string): void => {
@@ -381,6 +382,25 @@ const verifyFileSha256 = (filePath: string, expected: string): void => {
     if (actual !== expected) {
         throw new Error(`SHA-256 mismatch for ${filePath}: expected ${expected}, got ${actual}`);
     }
+};
+
+const cachedToolFile = async (toolName: string, version: string, fileName: string, spec: AssetPin, mode?: number): Promise<string> => {
+    let cachedDir = tc.find(toolName, version);
+    if (!cachedDir) {
+        const downloaded = await tc.downloadTool(spec.url);
+        const expected = spec.hash ?? spec.sha256;
+        if (expected) verifyFileSha256(downloaded, expected);
+        if (mode !== undefined) await chmod(downloaded, mode);
+        cachedDir = await tc.cacheFile(downloaded, fileName, toolName, version);
+    }
+    return join(cachedDir, fileName);
+};
+
+const waitBeforeRetry = async (attempt: number, retryAfterSec?: number): Promise<void> => {
+    const backoff = CACHE_CONFIG_RETRY_MS[attempt];
+    if (backoff === undefined) return;
+    const waitMs = retryAfterSec !== undefined && Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : backoff;
+    await delay(waitMs);
 };
 
 const discoverCacheConfig = async (
@@ -397,6 +417,7 @@ const discoverCacheConfig = async (
     let lastError: unknown;
 
     for (let attempt = 0; attempt <= CACHE_CONFIG_RETRY_MS.length; attempt += 1) {
+        let retryAfterSec: number | undefined;
         try {
             const res = await fetch(endpoint, {
                 headers: { Accept: "application/json" },
@@ -404,26 +425,18 @@ const discoverCacheConfig = async (
             });
             if (res.ok) {
                 const body = (await res.json()) as CacheDiscoveryConfig;
-                const cacheUrl = cacheUrlOverride || body.substituter_url;
-                const cachePublicKeys = cacheKeyOverride ? [cacheKeyOverride] : body.public_keys;
                 return {
-                    cacheUrl,
-                    cachePublicKeys,
+                    cacheUrl: cacheUrlOverride || body.substituter_url,
+                    cachePublicKeys: cacheKeyOverride ? [cacheKeyOverride] : body.public_keys,
                     oidcAudience: body.oidc_audience ?? serverUrl,
                 };
             }
-            const retryAfter = Number(res.headers.get("retry-after") ?? "");
+            retryAfterSec = Number(res.headers.get("retry-after") ?? "");
             lastError = new Error(`GET ${endpoint} returned HTTP ${res.status}`);
-            if (attempt < CACHE_CONFIG_RETRY_MS.length) {
-                const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : (CACHE_CONFIG_RETRY_MS[attempt] ?? 1000);
-                await delay(waitMs);
-            }
         } catch (err) {
             lastError = err;
-            if (attempt < CACHE_CONFIG_RETRY_MS.length) {
-                await delay(CACHE_CONFIG_RETRY_MS[attempt] ?? 1000);
-            }
         }
+        await waitBeforeRetry(attempt, retryAfterSec);
     }
 
     if (cacheUrlOverride && cacheKeyOverride) {
@@ -451,14 +464,11 @@ const probeAuthRead = async (cacheUrl: string, mode: AuthReadMode): Promise<bool
     throw new Error(`HEAD ${base}/nix-cache-info returned unexpected HTTP ${res.status}`);
 };
 
-const findOnPath = (binary: string): string => {
-    const dirs = [...(process.env.PATH ?? "").split(":"), NIX_DEFAULT_BIN, join(homedir(), ".nix-profile/bin")].filter(Boolean);
-    for (const dir of dirs) {
-        const candidate = join(dir, binary);
-        if (existsSync(candidate)) return candidate;
-    }
-    return "";
-};
+const findOnPath = (binary: string): string =>
+    [...(process.env.PATH ?? "").split(":"), NIX_DEFAULT_BIN, join(homedir(), ".nix-profile/bin")]
+        .filter(Boolean)
+        .map((dir) => join(dir, binary))
+        .find((candidate) => existsSync(candidate)) ?? "";
 
 const isSystemdActive = (): boolean => {
     if (process.platform !== "linux" || !existsSync("/run/systemd/system")) return false;
@@ -509,16 +519,7 @@ const installMultiUserNix = async (
     systemdActive: boolean,
     enableCgroups: boolean,
 ): Promise<void> => {
-    const spec = versions.nixInstaller[sys];
-    const toolName = `nix-installer-${sys}`;
-    let cachedDir = tc.find(toolName, versions.nixVersion);
-    if (!cachedDir) {
-        const downloaded = await tc.downloadTool(spec.url);
-        if (spec.sha256) verifyFileSha256(downloaded, spec.sha256);
-        await chmod(downloaded, 0o755);
-        cachedDir = await tc.cacheFile(downloaded, "nix-installer", toolName, versions.nixVersion);
-    }
-    const installerBin = join(cachedDir, "nix-installer");
+    const installerBin = await cachedToolFile(`nix-installer-${sys}`, versions.nixVersion, "nix-installer", versions.nixInstaller[sys], 0o755);
     const platformArg = process.platform === "darwin" ? "macos" : "linux";
     const initArgs = process.platform === "linux" && !systemdActive ? ["--init", "none"] : [];
 
@@ -538,10 +539,7 @@ const installMultiUserNix = async (
             stdio: "ignore",
         });
         daemon.unref();
-        for (let i = 0; i < 50; i += 1) {
-            if (existsSync("/nix/var/nix/daemon-socket/socket")) break;
-            await delay(100);
-        }
+        await waitForPath("/nix/var/nix/daemon-socket/socket", 5_000);
     }
     core.addPath(NIX_DEFAULT_BIN);
 };
@@ -550,13 +548,7 @@ const installSingleUserDarwinNix = async (versions: VersionsDoc, sysConfPath: st
     const spec = versions.nixTarballs["aarch64-darwin"];
     if (!spec) throw new Error("Missing aarch64-darwin tarball pin in versions.json");
 
-    const toolName = "nix-tarball-aarch64-darwin";
-    let cachedDir = tc.find(toolName, versions.nixVersion);
-    if (!cachedDir) {
-        const downloaded = await tc.downloadTool(spec.url);
-        if (spec.sha256) verifyFileSha256(downloaded, spec.sha256);
-        cachedDir = await tc.cacheFile(downloaded, "nix.tar.xz", toolName, versions.nixVersion);
-    }
+    const tarballPath = await cachedToolFile("nix-tarball-aarch64-darwin", versions.nixVersion, "nix.tar.xz", spec);
 
     const user = userInfo().username;
     const nixRoot = "/Users/Shared/nix";
@@ -575,7 +567,7 @@ const installSingleUserDarwinNix = async (versions: VersionsDoc, sysConfPath: st
 
     const extractDir = join(process.env.RUNNER_TEMP ?? "/tmp", `nix-unpack-${process.pid}`);
     await mkdir(extractDir, { recursive: true });
-    await exec.exec("tar", ["-xJf", join(cachedDir, "nix.tar.xz"), "--strip-components=1", "-C", extractDir]);
+    await exec.exec("tar", ["-xJf", tarballPath, "--strip-components=1", "-C", extractDir]);
     await exec.exec("sh", [join(extractDir, "install"), "--no-daemon"]);
     await exec.exec("sudo", ["cp", sysConfPath, "/etc/nix/nix.conf"]);
     await rm(extractDir, { recursive: true, force: true });
@@ -917,6 +909,8 @@ const runMain = async (): Promise<void> => {
         authTokenScript = await writeOidcTokenScript(join(workDir, "fetch-oidc-token.mjs"), oidcAudience);
     }
 
+    const canUpload = upload && hasOidc && serverUrl !== "";
+
     // Spawn detached JSON-log & netrc refresh sidecar
     const socketPath = shortSocketPath(workDir, "log.sock");
     const rawTelemetryFile = join(workDir, "raw-telemetry.json");
@@ -940,11 +934,7 @@ const runMain = async (): Promise<void> => {
     });
     sidecar.unref();
 
-    for (let i = 0; i < 150; i += 1) {
-        if (existsSync(readyFile)) break;
-        await delay(100);
-    }
-    if (!existsSync(readyFile)) {
+    if (!(await waitForPath(readyFile, 15_000))) {
         throw new Error("nix-env telemetry sidecar failed to become ready within 15s");
     }
 
@@ -954,7 +944,7 @@ const runMain = async (): Promise<void> => {
     let hookDb = "";
     let hookWrapper = "";
     let hookLog = "";
-    if (upload && uploadMode === "hook" && hasOidc && serverUrl !== "" && niks3HookBin !== "") {
+    if (canUpload && uploadMode === "hook" && niks3HookBin !== "") {
         hookSocket = shortSocketPath(workDir, "hook.sock");
         hookDb = join(workDir, "hook-queue.db");
         hookWrapper = join(workDir, "post-build-hook.sh");
@@ -964,24 +954,18 @@ const runMain = async (): Promise<void> => {
         const logFd = openSync(hookLog, "a");
         const hookDaemon = spawn(
             niks3HookBin,
-            [
-                ...buildNiks3HookServeArgs({
-                    serverUrl,
-                    authTokenScript,
-                    socketPath: hookSocket,
-                    dbPath: hookDb,
-                }),
-            ],
+            buildNiks3HookServeArgs({
+                serverUrl,
+                authTokenScript,
+                socketPath: hookSocket,
+                dbPath: hookDb,
+            }),
             { detached: true, stdio: ["ignore", logFd, logFd] },
         );
         hookDaemon.unref();
         hookPid = hookDaemon.pid ?? 0;
 
-        for (let i = 0; i < 50; i += 1) {
-            if (existsSync(hookSocket)) break;
-            await delay(100);
-        }
-        if (!existsSync(hookSocket)) {
+        if (!(await waitForPath(hookSocket, 5_000))) {
             throw new Error("niks3-hook daemon failed to bind socket within 5s");
         }
     }
@@ -1003,7 +987,7 @@ const runMain = async (): Promise<void> => {
             hasOidc,
             netrcPath,
             socketPath,
-            upload: upload && hasOidc && serverUrl !== "",
+            upload: canUpload,
             uploadMode,
             hookWrapper,
             strictEval,
@@ -1014,8 +998,7 @@ const runMain = async (): Promise<void> => {
     );
 
     const existingUserConfs = (process.env.NIX_USER_CONF_FILES ?? "").split(":").filter(Boolean);
-    const nextUserConfs = [tokensConfPath, sessionConfPath, ...existingUserConfs].filter(Boolean);
-    const joinedUserConfs = nextUserConfs.join(":");
+    const joinedUserConfs = [tokensConfPath, sessionConfPath, ...existingUserConfs].filter(Boolean).join(":");
     process.env.NIX_USER_CONF_FILES = joinedUserConfs;
     core.exportVariable("NIX_USER_CONF_FILES", joinedUserConfs);
 
@@ -1027,40 +1010,51 @@ const runMain = async (): Promise<void> => {
     const devShellOutPath = devShell !== "" ? await realizeDevShell(devShell) : "";
 
     // Emit all outputs in main: (GitHub Actions ignores post: outputs)
-    core.setOutput("cache-url", cacheUrl);
-    core.setOutput("netrc-path", netrcPath);
-    core.setOutput("niks3-bin", niks3Bin);
-    core.setOutput("auth-token-script", authTokenScript);
-    core.setOutput("dev-shell-out-path", devShellOutPath);
-    core.setOutput("eval-cache-hit", String(evalCacheHit));
-    core.setOutput("telemetry-json", telemetryFile);
+    for (const [key, value] of Object.entries({
+        "cache-url": cacheUrl,
+        "netrc-path": netrcPath,
+        "niks3-bin": niks3Bin,
+        "auth-token-script": authTokenScript,
+        "dev-shell-out-path": devShellOutPath,
+        "eval-cache-hit": evalCacheHit,
+        "telemetry-json": telemetryFile,
+    })) {
+        core.setOutput(key, String(value));
+    }
 
     // Persist state for post:
-    core.saveState("isPost", "true");
-    core.saveState("sidecarPid", String(sidecar.pid ?? 0));
-    core.saveState("socketPath", socketPath);
-    core.saveState("rawTelemetryFile", rawTelemetryFile);
-    core.saveState("telemetryFile", telemetryFile);
-    core.saveState("netrcPath", netrcPath);
-    core.saveState("tokensConfPath", tokensConfPath);
-    core.saveState("storeBeforeFile", storeBeforeFile);
-    core.saveState("serverUrl", serverUrl);
-    core.saveState("niks3Bin", niks3Bin);
-    core.saveState("authTokenScript", authTokenScript);
-    core.saveState("upload", String(upload));
-    core.saveState("uploadMode", uploadMode);
-    core.saveState("pinName", pinName);
-    core.saveState("pinOutPath", pinOutPath || devShellOutPath);
-    core.saveState("evalCache", String(evalCache));
-    core.saveState("evalCacheKey", evalCacheKey);
-    core.saveState("hookPid", String(hookPid));
-    core.saveState("hookSocket", hookSocket);
-    core.saveState("hookDb", hookDb);
-    core.saveState("hookWrapper", hookWrapper);
-    core.saveState("hookLog", hookLog);
+    for (const [key, value] of Object.entries({
+        isPost: true,
+        sidecarPid: sidecar.pid ?? 0,
+        socketPath,
+        rawTelemetryFile,
+        telemetryFile,
+        netrcPath,
+        tokensConfPath,
+        storeBeforeFile,
+        serverUrl,
+        niks3Bin,
+        authTokenScript,
+        upload,
+        uploadMode,
+        pinName,
+        pinOutPath: pinOutPath || devShellOutPath,
+        evalCache,
+        evalCacheKey,
+        hookPid,
+        hookSocket,
+        hookDb,
+        hookWrapper,
+        hookLog,
+    })) {
+        core.saveState(key, String(value));
+    }
 };
 
 // --- [POST] -----------------------------------------------------------------------------
+
+const sumNarSize = (paths: readonly string[], pathInfo: Readonly<Record<string, PathInfoEntry>>): number =>
+    paths.reduce((acc, p) => acc + (pathInfo[p]?.narSize ?? 0), 0);
 
 const runPost = async (): Promise<void> => {
     const sidecarPid = Number(core.getState("sidecarPid") || "0");
@@ -1158,7 +1152,7 @@ const runPost = async (): Promise<void> => {
         const pathInfo = queryPathInfoOffline(candidatePaths);
         const localPaths = filterLocalOnlyPaths(candidatePaths, pathInfo, substitutedPaths);
         pushedCount = localPaths.length;
-        pushedBytes = localPaths.reduce((acc, p) => acc + (pathInfo[p]?.narSize ?? 0), 0);
+        pushedBytes = sumNarSize(localPaths, pathInfo);
     } else if (upload && uploadMode === "post" && hasOidc && serverUrl !== "" && niks3Bin !== "" && candidatePaths.length > 0) {
         const pathInfo = queryPathInfoOffline(candidatePaths);
         const localOnlyPaths = filterLocalOnlyPaths(candidatePaths, pathInfo, substitutedPaths);
@@ -1166,13 +1160,11 @@ const runPost = async (): Promise<void> => {
             const pushStart = Date.now();
             const result = await exec.getExecOutput(
                 niks3Bin,
-                [
-                    ...buildNiks3PushArgs({
-                        serverUrl,
-                        authTokenScript,
-                        stdin: true,
-                    }),
-                ],
+                buildNiks3PushArgs({
+                    serverUrl,
+                    authTokenScript,
+                    stdin: true,
+                }),
                 {
                     input: Buffer.from(`${localOnlyPaths.join("\n")}\n`),
                     ignoreReturnCode: true,
@@ -1200,7 +1192,7 @@ const runPost = async (): Promise<void> => {
                 }
             }
             pushedCount = pushedPaths.length;
-            pushedBytes = pushedPaths.reduce((acc, p) => acc + (pathInfo[p]?.narSize ?? 0), 0);
+            pushedBytes = sumNarSize(pushedPaths, pathInfo);
         }
     }
 
@@ -1214,14 +1206,15 @@ const runPost = async (): Promise<void> => {
         niks3Bin !== "" &&
         existsSync(pinOutPath)
     ) {
-        await exec.exec(niks3Bin, [
-            ...buildNiks3PushArgs({
+        await exec.exec(
+            niks3Bin,
+            buildNiks3PushArgs({
                 serverUrl,
                 authTokenScript,
                 pinName,
                 path: pinOutPath,
             }),
-        ]);
+        );
     }
 
     // Prepare and save ~/.cache/nix on refs/heads/main
