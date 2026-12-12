@@ -104,10 +104,7 @@ pub(crate) fn remove_if_exists(path: &Path) -> Result<(), TrustError> {
 pub(crate) fn sha256_hex(chunks: &[&[u8]]) -> String {
     let digest = chunks
         .iter()
-        .fold(Sha256::new(), |mut hasher, chunk| {
-            hasher.update(chunk);
-            hasher
-        })
+        .fold(Sha256::new(), Digest::chain_update)
         .finalize();
     let mut out = String::with_capacity(digest.len() * 2);
     for byte in digest {

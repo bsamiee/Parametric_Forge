@@ -19,10 +19,10 @@ use thiserror::Error;
 
 use crate::cache::{Active, CacheError, Target, internal};
 use crate::hooks::{
-    ACTIVE_DIR, Changes, ClaudeInput, Env, Layer, NATIVE_ROOT, NATIVE_STATE, Patch, STATE,
+    ACTIVE_DIR, Changes, ClaudeInput, Env, GC_ROOT, Layer, NATIVE_ROOT, NATIVE_STATE, Patch, STATE,
     command_in,
 };
-use crate::router::{RootKind, Route, RouterError, Watch, discover_root, source_watches};
+use crate::router::{RootKind, Route, RouterError, discover_root};
 use crate::trust::{
     StorageDirs, TrustError, TrustState, allow_root, canonical_or_self, deny_root, evaluate_trust,
     hash_flake_inputs, parse_trusted_prefixes,
@@ -111,6 +111,8 @@ enum Action {
     },
     /// Rebuild the current activation.
     Reload,
+    /// Reclaim idle layouts whose Nix roots have expired.
+    Prune,
     /// Trust the locked flake at or above a path.
     Allow { path: Option<PathBuf> },
     /// Block the locked flake at or above a path.
@@ -213,6 +215,7 @@ impl Runtime {
         }
         env.remove(STATE);
         env.remove(ACTIVE_DIR);
+        env.remove(GC_ROOT);
         env
     }
 
@@ -251,24 +254,6 @@ impl Runtime {
         Ok(base)
     }
 
-    fn resolve(
-        &self,
-        root: &Path,
-        cwd: &Path,
-        choice: Option<&str>,
-        base: &Env,
-    ) -> Result<Route, CliError> {
-        Ok(router::resolve(
-            &self.nix,
-            root,
-            cwd,
-            &self.system,
-            choice,
-            base,
-            &self.dirs.cache_root,
-        )?)
-    }
-
     fn target<'a>(&'a self, root: &'a Path, route: &'a Route) -> Target<'a> {
         Target {
             dirs: &self.dirs,
@@ -287,7 +272,6 @@ impl Runtime {
         cwd: &Path,
         choice: Option<&str>,
         base: &Env,
-        shell: bool,
     ) -> Result<(Route, Active), CliError> {
         let hash = hash_flake_inputs(root)?;
         if evaluate_trust(&self.dirs, root, &hash, &self.trusted) != TrustState::Allowed {
@@ -295,22 +279,16 @@ impl Runtime {
                 root: root.to_path_buf(),
             });
         }
-        let mut watches: Vec<_> = if shell {
-            source_watches(root, &self.git, base)
-                .into_iter()
-                .map(Watch::new)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let route = self.resolve(root, cwd, choice, base)?;
-        let explicit = route.watches(root)?;
-        watches.extend(explicit.iter().cloned().map(Watch::new));
-        if !route.snapshot_is_current(root, &explicit) {
-            return Err(CliError::Changed(root.to_path_buf()));
-        }
-        let active = self.target(root, &route).compute(base, watches)?;
-        if active.watches.iter().any(|watch| !watch.is_current())
+        let mut route = router::resolve(self, root, cwd, choice, base, false)?;
+        let watches = std::mem::take(&mut route.inputs);
+        let mut active = self.target(root, &route).compute(base, watches)?;
+        if active
+            .watches
+            .iter_mut()
+            .any(|watch| !watch.refresh(root, &self.git, base))
+            || route.fingerprint.as_ref().is_some_and(|expected| {
+                router::fingerprint(&self.nix, root, base).as_ref() != Some(expected)
+            })
             || hash_flake_inputs(root)? != hash
             || evaluate_trust(&self.dirs, root, &hash, &self.trusted) != TrustState::Allowed
         {
@@ -341,7 +319,7 @@ impl Runtime {
             }
             Some(RootKind::Flake(root)) => {
                 self.leave_direnv(&mut base)?;
-                let (route, active) = self.activate(&root, cwd, choice, &base, launch)?;
+                let (route, active) = self.activate(&root, cwd, choice, &base)?;
                 let unsets = active.unsets.iter().cloned().collect();
                 let env = if launch {
                     Self::track(cwd, root, route, active, &base)?
@@ -370,6 +348,7 @@ impl Runtime {
                         && matches!(
                             key.as_str(),
                             ACTIVE_DIR
+                                | GC_ROOT
                                 | STATE
                                 | NATIVE_ROOT
                                 | NATIVE_STATE
@@ -403,6 +382,15 @@ impl Runtime {
             ACTIVE_DIR.to_owned(),
             format!("{}#{}", layer.root.display(), layer.attr),
         );
+        vars.insert(
+            GC_ROOT.to_owned(),
+            layer
+                .layout
+                .join("gcroot")
+                .canonicalize()?
+                .to_string_lossy()
+                .into_owned(),
+        );
         vars.insert(STATE.to_owned(), serde_json::to_string(&layer)?);
         Ok(vars)
     }
@@ -414,28 +402,28 @@ impl Runtime {
         {
             return Ok(());
         }
+        let mut clean = self.base();
         if let Some(RootKind::Flake(root)) = &target
             && !force
             && let Some(layer) = &self.layer
             && layer.root == *root
             && layer.covers(cwd)
             && layer.owns_path_in(&self.env)
-            && layer.watches.iter().all(Watch::is_current)
+            && let Ok(_lease) = cache::lease(&self.dirs)
+            && layer.source_is_current(self, &clean)
             && hash_flake_inputs(root).is_ok_and(|hash| {
                 evaluate_trust(&self.dirs, root, &hash, &self.trusted) == TrustState::Allowed
             })
-            && layer.source_is_current(&self.nix, || self.base())
         {
             cache::touch(self.angrr.as_deref(), &layer.layout);
             return Ok(());
         }
-        let mut clean = self.base();
         let result = match target {
             Some(RootKind::Envrc(_)) => self
                 .direnv(cwd, &clean)
                 .map(|patch| hooks::apply(&mut clean, patch)),
             Some(RootKind::Flake(root)) => self.leave_direnv(&mut clean).and_then(|()| match self
-                .activate(&root, cwd, None, &clean, true)
+                .activate(&root, cwd, None, &clean)
             {
                 Ok((route, active)) => {
                     clean = Self::track(cwd, root, route, active, &clean)?;
@@ -475,15 +463,15 @@ impl Runtime {
                 == TrustState::Allowed
         {
             let base = self.neutral()?;
-            watches = self.resolve(&root, &cwd, None, &base)?.watches(&root)?;
-            watches.extend(
-                source_watches(&root, &self.git, &base)
-                    .into_iter()
-                    .filter(|path| {
-                        path.strip_prefix(&root)
-                            .is_ok_and(|relative| !relative.starts_with(".git"))
-                    }),
-            );
+            watches = router::resolve(self, &root, &cwd, None, &base, false)?
+                .inputs
+                .into_iter()
+                .map(|watch| watch.path)
+                .filter(|path| {
+                    path.strip_prefix(&root)
+                        .is_ok_and(|relative| !relative.starts_with(".git"))
+                })
+                .collect();
             watches.sort();
             watches.dedup();
         }
@@ -529,7 +517,7 @@ impl Runtime {
             Some(target) => target,
             None => match self.root(cwd) {
                 Some(RootKind::Flake(root)) => {
-                    let route = self.resolve(&root, cwd, None, &base)?;
+                    let route = router::resolve(self, &root, cwd, None, &base, false)?;
                     format!("{}#{}", root.display(), route.attr)
                 }
                 None | Some(RootKind::Envrc(_)) => ".".to_owned(),
@@ -580,7 +568,8 @@ impl Runtime {
                     println!("root: {}\ntrust: {state:?}", root.display());
                     return Ok(());
                 }
-                let route = self.resolve(&root, cwd, None, &self.neutral()?)?;
+                let base = self.neutral()?;
+                let route = router::resolve(self, &root, cwd, None, &base, reload)?;
                 let target = self.target(&root, &route);
                 if reload {
                     target.invalidate()?;
@@ -637,6 +626,7 @@ fn run() -> Result<(), CliError> {
         } => runtime.claude(&cwd),
         Action::Shell { flake_ref, command } => runtime.shell(&cwd, flake_ref, &command),
         Action::Reload => runtime.inspect(&cwd, true),
+        Action::Prune => cache::prune(&runtime.dirs).map_err(Into::into),
         Action::Status => runtime.inspect(&cwd, false),
         Action::Allow { path } => runtime.trust(&cwd, path.as_deref(), true),
         Action::Deny { path } => runtime.trust(&cwd, path.as_deref(), false),

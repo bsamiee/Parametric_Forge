@@ -1029,6 +1029,7 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
+  config.devEnvs.routeWatches = [ "modules/packages/pins.json" ];
   config.devEnvs.routes = {
     zellij-statusbar = [ "packages/zellij-statusbar" ];
     default = [ "." ];

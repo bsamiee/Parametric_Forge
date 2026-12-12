@@ -1,5 +1,6 @@
 // --- [IMPORTS] ---------------------------------------------------------------------------
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -54,21 +55,18 @@ pub(crate) struct Route {
     pub(crate) drv: Option<String>,
     pub(crate) activation: Option<Activation>,
     pub(crate) scope: Option<Scope>,
-    pub(crate) source: Option<PathBuf>,
+    #[serde(skip_serializing)]
+    snapshot: Option<BTreeMap<PathBuf, Option<String>>>,
     watches: Vec<PathBuf>,
-    #[serde(skip)]
+    #[serde(default)]
+    pub(crate) inputs: Vec<Watch>,
+    pub(crate) context: Option<PathBuf>,
     pub(crate) fingerprint: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct FlakeMetadata {
     fingerprint: String,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-struct CachedRoutes<P, R> {
-    fingerprint: String,
-    routes: Vec<(P, R)>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -95,45 +93,47 @@ impl Route {
                 .is_none_or(|activation| Path::new(&activation.derivation).is_file())
     }
 
-    pub(crate) fn watches(&self, root: &Path) -> Result<Vec<PathBuf>, RouterError> {
+    fn watches(&self, root: &Path) -> Result<Vec<Watch>, RouterError> {
         self.watches
             .iter()
             .chain(self.activation.iter().flat_map(|a| &a.watches))
             .map(|path| {
-                if path.components().all(|part| {
+                if !path.components().all(|part| {
                     matches!(
                         part,
                         std::path::Component::Normal(_) | std::path::Component::CurDir
                     )
                 }) {
-                    Ok(root.join(path))
-                } else {
-                    Err(RouterError::Watch(path.clone()))
+                    return Err(RouterError::Watch(path.clone()));
                 }
+                let watch = Watch::new(root.join(path));
+                if let Some(snapshot) = &self.snapshot {
+                    let matches = match snapshot.get(path).map(Option::as_deref) {
+                        Some(None) => watch.path.try_exists().is_ok_and(|exists| !exists),
+                        Some(Some("directory")) => watch.path.is_dir(),
+                        Some(Some("symlink")) => watch.path.is_symlink(),
+                        Some(Some(hash)) => {
+                            fs::read(&watch.path).is_ok_and(|bytes| sha256_hex(&[&bytes]) == hash)
+                        }
+                        None => false,
+                    };
+                    if !matches {
+                        return Err(RouterError::Changed(root.to_owned()));
+                    }
+                }
+                Ok(watch)
             })
             .collect()
-    }
-
-    pub(crate) fn snapshot_is_current(&self, root: &Path, watches: &[PathBuf]) -> bool {
-        self.source.as_ref().is_none_or(|snapshot| {
-            watches.iter().all(|path| {
-                let Ok(relative) = path.strip_prefix(root) else {
-                    return false;
-                };
-                let expected = snapshot.join(relative);
-                !expected.is_file()
-                    || fs::read(expected)
-                        .is_ok_and(|snapshot| fs::read(path).is_ok_and(|bytes| bytes == snapshot))
-            })
-        })
     }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Watch {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     stamp: Option<[i64; 4]>,
     identity: Option<(u64, u64)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracked: Option<String>,
 }
 
 impl Watch {
@@ -141,6 +141,7 @@ impl Watch {
         let meta = fs::metadata(&path).ok();
         Self {
             path,
+            tracked: None,
             stamp: meta.as_ref().map(|meta| {
                 [
                     meta.mtime(),
@@ -156,6 +157,23 @@ impl Watch {
     pub(crate) fn is_current(&self) -> bool {
         let current = Self::new(self.path.clone());
         current.stamp == self.stamp && current.identity == self.identity
+    }
+
+    // A refresh only changes the index stamp when the same files still enter the flake.
+    pub(crate) fn refresh(&mut self, root: &Path, git: &str, env: &Env) -> bool {
+        if self.is_current() {
+            return true;
+        }
+        let Some(expected) = &self.tracked else {
+            return false;
+        };
+        let next = Self::new(self.path.clone());
+        if tracked_files(root, git, env).is_none_or(|names| sha256_hex(&[&names]) != *expected) {
+            return false;
+        }
+        self.stamp = next.stamp;
+        self.identity = next.identity;
+        true
     }
 }
 
@@ -176,23 +194,16 @@ pub(crate) fn discover_root(cwd: &Path, home: Option<&Path>) -> Option<RootKind>
         })
 }
 
-pub(crate) fn resolve(
-    nix: &str,
+pub(super) fn route_cache(
+    runtime: &crate::Runtime,
     root: &Path,
-    cwd: &Path,
-    system: &str,
     choice: Option<&str>,
     env: &Env,
-    cache: &Path,
-) -> Result<Route, RouterError> {
-    let evaluate = || evaluate(nix, root, cwd, system, choice, env);
+) -> Option<PathBuf> {
+    let nix = &runtime.nix;
     if !Path::new(nix).is_absolute() {
-        return evaluate();
+        return None;
     }
-    let Some(source) = fingerprint(nix, root, env) else {
-        return evaluate();
-    };
-    let nix_path = canonical_or_self(Path::new(nix));
     let settings: Vec<_> = env
         .iter()
         .filter(|(key, _)| {
@@ -201,69 +212,126 @@ pub(crate) fn resolve(
                 || matches!(key.as_str(), "HOME" | "XDG_CONFIG_HOME")
         })
         .collect();
-    let Ok(key) = serde_json::to_vec(&(root, system, choice, nix_path, settings)) else {
-        return evaluate();
+    let nix_path = canonical_or_self(Path::new(nix));
+    let Ok(key) = serde_json::to_vec(&(
+        root,
+        &runtime.system,
+        choice,
+        nix_path,
+        &runtime.git,
+        &runtime.priority,
+        settings,
+    )) else {
+        return None;
     };
-    let cache = cache.join("routes-v1").join(sha256_hex(&[&key]));
-    let entry = cache.with_extension("json");
-    let relative = cwd.strip_prefix(root).unwrap_or_else(|_| Path::new(""));
-    let covers = |previous: &Path, route: &Route| {
+    Some(
+        runtime
+            .dirs
+            .cache_root
+            .join("routes-v4")
+            .join(sha256_hex(&[&key])),
+    )
+}
+
+pub(crate) fn resolve(
+    runtime: &crate::Runtime,
+    root: &Path,
+    cwd: &Path,
+    choice: Option<&str>,
+    env: &Env,
+    reload: bool,
+) -> Result<Route, RouterError> {
+    let nix = &runtime.nix;
+    let relative = cwd.strip_prefix(root).unwrap_or(cwd);
+    let current = std::cell::OnceCell::new();
+    let source = || current.get_or_init(|| fingerprint(nix, root, env));
+    let covers = |route: &Route| {
         choice.is_some()
             || route
                 .scope
                 .as_ref()
-                .map_or_else(|| previous == relative, |scope| scope.contains(relative))
+                .is_some_and(|scope| scope.contains(relative))
     };
+    let cache = route_cache(runtime, root, choice, env);
+    let unchanged = |input: &mut Watch| input.refresh(root, &runtime.git, env);
+    let resolve = || {
+        let mut inputs = source_watches(root, &runtime.git, env);
+        let before = source();
+        let mut route = evaluate(nix, root, cwd, &runtime.system, choice, env)?;
+        inputs.extend(route.watches(root)?);
+        let managed = route.snapshot.is_some()
+            && route.activation.is_some()
+            && inputs.iter().any(|input| input.tracked.is_some());
+        if !managed {
+            if &fingerprint(nix, root, env) != before {
+                return Err(RouterError::Changed(root.to_owned()));
+            }
+            route.fingerprint.clone_from(before);
+        }
+        if !inputs.iter_mut().all(unchanged) {
+            return Err(RouterError::Changed(root.to_owned()));
+        }
+        route.inputs = inputs;
+        if managed || route.fingerprint.is_some() {
+            route.context.clone_from(&cache);
+        }
+        Ok(route)
+    };
+    let Some(ref cache) = cache else {
+        return resolve();
+    };
+    let entry = cache.with_extension("json");
     let read = || {
         fs::read(&entry)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<CachedRoutes<PathBuf, Route>>(&bytes).ok())
-            .filter(|cached| cached.fingerprint == source)
-            .map_or_else(Vec::new, |cached| cached.routes)
+            .and_then(|bytes| serde_json::from_slice::<Vec<Route>>(&bytes).ok())
+            .unwrap_or_default()
     };
-    let take = |routes: &mut Vec<(PathBuf, Route)>| {
+    let take = |routes: &mut Vec<Route>, refresh: bool| {
         routes
-            .extract_if(.., |(previous, route)| {
-                covers(previous, route) && route.derivations_are_available()
+            .extract_if(.., |route| {
+                covers(route)
+                    && route.context.as_ref() == Some(cache)
+                    && route.derivations_are_available()
+                    && route
+                        .fingerprint
+                        .as_ref()
+                        .is_none_or(|value| Some(value) == source().as_ref())
+                    && (if refresh {
+                        route.inputs.iter_mut().all(unchanged)
+                    } else {
+                        route.inputs.iter().all(Watch::is_current)
+                    })
             })
             .next()
-            .map(|(_, route)| Route {
-                fingerprint: Some(source.clone()),
-                ..route
-            })
     };
-    if let Some(route) = take(&mut read()) {
+    if !reload && let Some(route) = take(&mut read(), false) {
         return Ok(route);
     }
-    // Reuse the observed fingerprint when another process evaluated the same snapshot.
+    // Only the first caller evaluates a new route. No caller's environment is persisted.
     with_file_lock(&cache.with_extension("lock"), || {
+        if reload {
+            crate::trust::remove_if_exists(&entry)?;
+        }
         let mut routes = read();
-        if let Some(route) = take(&mut routes) {
+        if let Some(route) = take(&mut routes, false) {
             return Ok(route);
         }
-        let mut route = evaluate()?;
-        if fingerprint(nix, root, env).as_ref() != Some(&source) {
-            return Err(RouterError::Changed(root.to_path_buf()));
-        }
-        route.fingerprint = Some(source.clone());
-        if route.derivations_are_available() {
-            let cached = CachedRoutes {
-                fingerprint: source.clone(),
-                routes: routes
-                    .iter()
-                    .filter(|(previous, old)| !covers(previous, old))
-                    .map(|(previous, old)| (previous.as_path(), old))
-                    .chain(std::iter::once((relative, &route)))
-                    .collect(),
-            };
-            if let Ok(bytes) = serde_json::to_vec(&cached) {
+        let route = take(&mut routes, true).map_or_else(resolve, Ok)?;
+        if covers(&route) && route.context.is_some() && route.derivations_are_available() {
+            let updated = routes
+                .iter()
+                .filter(|old| !covers(old))
+                .chain([&route])
+                .collect::<Vec<_>>();
+            if let Ok(bytes) = serde_json::to_vec(&updated) {
                 let _ = write_atomic_private(&entry, &bytes);
             }
         }
         Ok(route)
     })
     .or_else(|error| match error {
-        RouterError::Storage(_) => evaluate(),
+        RouterError::Storage(_) => resolve(),
         other => Err(other),
     })
 }
@@ -325,18 +393,27 @@ fn evaluate(
           selected = if ranked == [] then {{ attr = "default"; prefix = "."; }} else builtins.head ranked;
           attr = if chosen == null then selected.attr else chosen;
           shell = outputs.devShells.${{system}}.${{attr}} or null;
+          activation = if shell == null then null else shell.flakenvActivation or null;
+          watches = index.route_watches or [];
+          # Returning the store path forces a second read and copy of the entire worktree.
+          snapshot = path: let file = index.source + "/" + path; in {{
+            name = path;
+            value = if !builtins.pathExists file then null else
+              let kind = builtins.readFileType file;
+              in if kind == "regular" then builtins.hashFile "sha256" file else kind;
+          }};
         in {{
-          inherit attr;
-          source = index.source or null;
+          inherit attr activation watches;
+          snapshot = if index ? source && activation != null
+            then builtins.listToAttrs (map snapshot (watches ++ activation.watches))
+            else null;
           scope = if chosen != null then null else {{
             prefix = if selected.prefix == "." then "" else selected.prefix;
             excluded = map (row: row.prefix) (builtins.filter
               (row: row.attr != attr && row.prefix != selected.prefix && covers selected.prefix row.prefix)
               entries);
           }};
-          watches = index.route_watches or [];
           drv = if shell == null then null else shell.drvPath;
-          activation = if shell == null then null else shell.flakenvActivation or null;
         }}"#
     );
     let output = command_in(nix, root, env)
@@ -372,11 +449,27 @@ pub(crate) fn shell_quote(raw: &str) -> String {
     format!("'{}'", raw.replace('\'', "'\\''"))
 }
 
-pub(crate) fn source_watches(root: &Path, git: &str, env: &Env) -> Vec<PathBuf> {
+fn tracked_files(root: &Path, git: &str, env: &Env) -> Option<Vec<u8>> {
+    let files = command_in(git, root, env)
+        .args(["ls-files", "-z", "--cached"])
+        .output()
+        .ok()?;
+    files.status.success().then_some(files.stdout)
+}
+
+fn source_watches(root: &Path, git: &str, env: &Env) -> Vec<Watch> {
+    let mut index = None;
     let mut paths = vec![root.join("flake.nix"), root.join("flake.lock")];
     let dot_git = root.join(".git");
     if !dot_git.is_dir() {
-        paths.push(dot_git);
+        paths.push(dot_git.clone());
+    }
+    if !dot_git.exists()
+        || ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]
+            .iter()
+            .any(|key| env.contains_key(*key))
+    {
+        return paths.into_iter().map(Watch::new).collect();
     }
     let tracked = command_in(git, root, env)
         .args([
@@ -393,17 +486,18 @@ pub(crate) fn source_watches(root: &Path, git: &str, env: &Env) -> Vec<PathBuf> 
             "--git-common-dir",
         ])
         .output();
-    if let Ok(index) = tracked
-        && index.status.success()
+    if let Ok(git_paths) = tracked
+        && git_paths.status.success()
     {
-        let mut git_paths = index
+        let mut git_paths = git_paths
             .stdout
             .strip_suffix(b"\n")
-            .unwrap_or(&index.stdout)
+            .unwrap_or(&git_paths.stdout)
             .split(|&byte| byte == b'\n')
             .map(|path| Path::new(std::ffi::OsStr::from_bytes(path)));
         if let Some(head) = git_paths.next() {
             paths.push(head.to_path_buf());
+            index = git_paths.next().map(|path| Watch::new(path.to_owned()));
             let common = git_paths.next_back();
             paths.extend(git_paths.map(Path::to_path_buf));
             if let Some(common) = common
@@ -414,19 +508,20 @@ pub(crate) fn source_watches(root: &Path, git: &str, env: &Env) -> Vec<PathBuf> 
                 paths.push(common.join(std::ffi::OsStr::from_bytes(reference)));
             }
         }
-        if let Ok(files) = command_in(git, root, env)
-            .args(["ls-files", "-z", "--", "*.nix", "*toolchain.toml"])
-            .output()
-            && files.status.success()
-        {
+        if let Some(files) = tracked_files(root, git, env) {
+            // Git can refresh the index without changing which files enter the flake.
+            if let Some(ref mut index) = index
+                && index.identity.is_some()
+            {
+                index.tracked = Some(sha256_hex(&[&files]));
+            }
             paths.extend(
                 files
-                    .stdout
                     .split(|&byte| byte == 0)
-                    .filter(|p| !p.is_empty())
+                    .filter(|path| path.ends_with(b".nix") || path.ends_with(b"toolchain.toml"))
                     .map(|path| root.join(std::ffi::OsStr::from_bytes(path))),
             );
         }
     }
-    paths
+    paths.into_iter().map(Watch::new).chain(index).collect()
 }

@@ -23,8 +23,8 @@
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      flakenvBin = lib.getExe pkgs.local.flakenv;
-      layoutRoot = "${config.xdg.cacheHome}/flakenv/layouts";
+      # Open shells follow the selected generation after the previous one is collected.
+      flakenvBin = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
       profileEnvDir = "${config.home.profileDirectory}/etc/profile.d";
       sessionEnvSh = "${sessionEnvPkg}/etc/profile.d/session-env.sh";
       agentEnvSh = "${profileEnvDir}/agent-env.sh";
@@ -34,19 +34,28 @@
 
       # --- [HOOKS] ----------------------------------------------------------------------
 
+      # Both Codex and Claude run plugin hooks in the project's cwd using the host toolchain.
+      skipActivation = "\${DIRENV_IN_ENVRC-}\${DIRENV_DISABLE-}\${IN_NIX_SHELL-}\${CLAUDE_PLUGIN_ROOT-}";
       staleLayer =
         "[[ -n \${_FLAKENV_ACTIVE_DIR-}\${DIRENV_DIFF-} && \${SESSION_ENV_STAMP-} != ${sessionEnvStamp} &&"
-        + " -z \${DIRENV_IN_ENVRC-}\${DIRENV_DISABLE-}\${IN_NIX_SHELL-} ]]";
+        + " -z ${skipActivation} ]]";
       hook = ''
         _flakenv_run() {
           local _patch _rc=0
           _patch=$(command ${lib.escapeShellArg flakenvBin} sync "$@") || _rc=$?
-          [[ -z "$_patch" ]] || eval "$_patch"
+          [[ -n $_patch ]] || return "$_rc"
+          eval "$_patch"
+          # Both collectors follow open store descriptors, even after the layout expires.
+          if [[ -n ''${_flakenv_fd-} ]]; then
+            exec {_flakenv_fd}<&-
+            unset _flakenv_fd
+          fi
+          if [[ -e ''${_FLAKENV_GCROOT-} ]]; then exec {_flakenv_fd}<"$_FLAKENV_GCROOT"; fi
           return "$_rc"
         }
         _flakenv_leave() { _flakenv_run --leave; }
         _flakenv_sync() {
-          [[ -z "''${DIRENV_IN_ENVRC-}''${DIRENV_DISABLE-}''${IN_NIX_SHELL-}" ]] || return 0
+          [[ -z "${skipActivation}" ]] || return 0
           [[ -n "''${HOME-}" || ( -n "''${XDG_CACHE_HOME-}" && -n "''${XDG_STATE_HOME-}" ) ]] || return 0
           _flakenv_run "$@"
         }
@@ -136,19 +145,7 @@
         };
         flakenv-layouts = {
           tier = "deep";
-          command = ''
-            (
-              shopt -s nullglob
-              enable -f stat stat 2>/dev/null || :
-              declare -A _st=()
-              declare -a _stale=()
-              for _d in ${lib.escapeShellArg layoutRoot}/*/; do
-                [[ -d "$_d" && ! -L "''${_d}gcroot" ]] || continue
-                ! stat -A _st -- "$_d" 2>/dev/null || (( EPOCHSECONDS - _st[mtime] <= 3600 )) || _stale+=("$_d")
-              done
-              (( ''${#_stale[@]} == 0 )) || rm -rf -- "''${_stale[@]}"
-            )
-          '';
+          command = "${lib.getExe pkgs.local.flakenv} prune";
         };
       };
 

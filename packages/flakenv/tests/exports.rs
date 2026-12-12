@@ -59,6 +59,7 @@ esac
     fn checkout(&self, name: &str, attr: &str) -> io::Result<PathBuf> {
         let project = self.root.join(name);
         fs::create_dir_all(&project)?;
+        fs::write(project.join("fingerprint"), "initial")?;
         fs::write(project.join("flake.nix"), "{ outputs = _: {}; }\n")?;
         fs::write(project.join("flake.lock"), "{\"version\":7}\n")?;
         fs::write(
@@ -67,7 +68,7 @@ esac
                 "attr": attr,
                 "drv": "/nix/store/mock.drv",
                 "scope": { "prefix": "", "excluded": ["alternate"] },
-                "source": project,
+                "snapshot": { "watched.toml": null, "manifest.toml": null },
                 "watches": ["watched.toml"],
                 "activation": {
                     "version": 1,
@@ -309,7 +310,7 @@ fn active_shell_observes_implicit_flake_inputs_without_a_watch_contract() -> io:
     let route_file = project.join("route.json");
     let mut route: Map<String, Value> =
         serde_json::from_slice(&fs::read(&route_file)?).map_err(io::Error::other)?;
-    route.remove("source");
+    route.remove("snapshot");
     fs::write(
         &route_file,
         serde_json::to_vec(&route).map_err(io::Error::other)?,
@@ -323,7 +324,6 @@ fn active_shell_observes_implicit_flake_inputs_without_a_watch_contract() -> io:
         project.join("route.next"),
         serde_json::to_vec(&route).map_err(io::Error::other)?,
     )?;
-    fs::write(project.join("fingerprint"), "initial")?;
 
     let output = fixture
         .cmd(&project)
@@ -366,19 +366,21 @@ fn failed_evaluation_never_emits_a_previous_environment_and_retries() -> io::Res
     assert!(String::from_utf8_lossy(&failed.stderr).contains("could not resolve"));
     fs::write(route, valid)?;
     assert!(cmd.output()?.status.success());
-    let snapshot = fixture.root.join("snapshot");
-    fs::create_dir(&snapshot)?;
-    fs::write(snapshot.join("manifest.toml"), "evaluated")?;
     fs::write(project.join("manifest.toml"), "edited")?;
     let route = project.join("route.json");
     let mut info: Map<String, Value> =
         serde_json::from_slice(&fs::read(&route)?).map_err(io::Error::other)?;
-    info.insert("source".to_owned(), json!(snapshot));
+    // Nix hashFile "sha256" for the original contents, "evaluated".
+    let digest = "e255d11c7ad7a1c7badd38a0f46779596cf1fec4d64d96dfcfd1a5b61a9b2ddb";
+    info.insert(
+        "snapshot".to_owned(),
+        json!({ "watched.toml": null, "manifest.toml": digest }),
+    );
     fs::write(route, serde_json::to_vec(&info).map_err(io::Error::other)?)?;
     let raced = cmd.output()?;
     assert!(!raced.status.success());
     assert_eq!(raced.stdout, b"");
-    assert!(String::from_utf8_lossy(&raced.stderr).contains("changed during activation"));
+    assert!(String::from_utf8_lossy(&raced.stderr).contains("changed during evaluation"));
     fs::write(project.join("manifest.toml"), "evaluated")?;
     assert!(cmd.output()?.status.success());
     Ok(())

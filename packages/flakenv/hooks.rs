@@ -11,13 +11,14 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::shell_identifier;
-use crate::router::{Route, Scope, Watch, fingerprint, shell_quote};
+use crate::router::{Route, Scope, Watch, fingerprint, route_cache, shell_quote};
 
 // --- [MODELS] ----------------------------------------------------------------------------
 
 pub(crate) type Env = BTreeMap<String, String>;
 pub(crate) type Patch = BTreeMap<String, Option<String>>;
 pub(crate) const STATE: &str = "_FLAKENV_STATE";
+pub(crate) const GC_ROOT: &str = "_FLAKENV_GCROOT";
 pub(crate) const ACTIVE_DIR: &str = "_FLAKENV_ACTIVE_DIR";
 pub(crate) const NATIVE_ROOT: &str = "_FLAKENV_NATIVE_ROOT";
 pub(crate) const NATIVE_STATE: &str = "_FLAKENV_NATIVE_STATE";
@@ -30,14 +31,9 @@ pub(crate) struct Layer {
     scope: Option<Scope>,
     pub(crate) watches: Vec<Watch>,
     pub(crate) layout: PathBuf,
-    source: Option<Source>,
+    context: Option<PathBuf>,
+    fingerprint: Option<String>,
     changes: Changes,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-enum Source {
-    Watched,
-    Fingerprint(String),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -97,23 +93,20 @@ impl Layer {
             scope: route.scope,
             watches,
             layout,
-            source: if route.source.is_some() && route.activation.is_some() {
-                Some(Source::Watched)
-            } else {
-                route.fingerprint.map(Source::Fingerprint)
-            },
+            context: route.context,
+            fingerprint: route.fingerprint,
             changes,
         }
     }
 
-    pub(crate) fn source_is_current(&self, nix: &str, env: impl FnOnce() -> Env) -> bool {
-        match &self.source {
-            Some(Source::Watched) => true,
-            Some(Source::Fingerprint(expected)) => {
-                fingerprint(nix, &self.root, &env()).as_ref() == Some(expected)
-            }
-            None => false,
-        }
+    pub(crate) fn source_is_current(&self, runtime: &crate::Runtime, env: &Env) -> bool {
+        let choice = self.scope.is_none().then_some(self.attr.as_str());
+        self.context.is_some()
+            && self.context == route_cache(runtime, &self.root, choice, env)
+            && self.watches.iter().all(Watch::is_current)
+            && self.fingerprint.as_ref().is_none_or(|expected| {
+                fingerprint(&runtime.nix, &self.root, env).as_ref() == Some(expected)
+            })
     }
 
     pub(crate) fn covers(&self, cwd: &Path) -> bool {

@@ -31,7 +31,63 @@ let
       writeTOML = this.writeTOMLViaRemarshal;
     }
   );
-  mkCraneLib = toolchainSpec: craneBase.overrideToolchain (p: mkBuildToolchain p toolchainSpec);
+  mkCrate =
+    {
+      root,
+      toolchain ? null,
+      cargo ? { },
+      test ? { },
+      package,
+    }:
+    let
+      crate = (lib.importTOML (root + "/Cargo.toml")).package;
+      crane = lib.defaultTo craneBase (
+        lib.mapNullable (spec: craneBase.overrideToolchain (p: mkBuildToolchain p spec)) toolchain
+      );
+      tests = root + "/tests";
+      sources = lib.fileset.difference (crane.fileset.commonCargoSources root) tests;
+      src = lib.fileset.toSource {
+        inherit root;
+        fileset = sources;
+      };
+      cargoVendorDir = crane.vendorCargoDeps { inherit src; };
+      build = cargo // {
+        pname = crate.name;
+        inherit (crate) version;
+        inherit src cargoVendorDir;
+        strictDeps = true;
+        # Keep dependency fingerprints stable between builds, Clippy and tests.
+        CARGO_BUILD_RUSTFLAGS = "--remap-path-prefix=${cargoVendorDir}=/vendor";
+      };
+      cargoArtifacts = crane.buildDepsOnly build;
+      check = build // {
+        inherit cargoArtifacts;
+        src = lib.fileset.toSource {
+          inherit root;
+          fileset = lib.fileset.union sources tests;
+        };
+        doInstallCargoArtifacts = false;
+      };
+    in
+    crane.buildPackage (
+      build
+      // package
+      // {
+        inherit cargoArtifacts;
+        doCheck = false;
+        passthru = {
+          inherit cargoArtifacts;
+          tests = {
+            clippy = crane.cargoClippy (check // { cargoClippyExtraArgs = "--all-targets -- -D warnings"; });
+            test = crane.cargoTest (check // test);
+          };
+        };
+        meta = {
+          license = lib.getLicenseFromSpdxId crate.license;
+        }
+        // package.meta;
+      }
+    );
 
   # --- [OVERRIDES] ----------------------------------------------------------------------
 
@@ -192,6 +248,9 @@ let
         installShellCompletion --cmd btm --bash completion/btm.bash --fish completion/btm.fish --zsh completion/_btm
       '';
     };
+    cargo-dylint = cli manifest.packages.cargo-dylint // {
+      buildInputs = lib.optional isLinux final.zlib;
+    };
     chrome-devtools-mcp = {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
       install = ''
@@ -205,6 +264,22 @@ let
       '';
     };
     curl-impersonate.install = ''install -Dm755 -t "$out/bin" "$src"/curl*'';
+    dncdbg = {
+      nativeBuildInputs = [ bp.makeBinaryWrapper ] ++ lib.optional isDarwin bp.unzip;
+      dontUnpack = false;
+      sourceRoot = "dncdbg";
+      install = ''
+        install -Dm755 -t "$out/libexec" dncdbg
+        install -Dm644 -t "$out/libexec" libdbgshim${final.stdenv.hostPlatform.extensions.sharedLibrary}
+        makeBinaryWrapper "$out/libexec/dncdbg" "$out/bin/dncdbg"
+      '';
+    };
+    fontspector = cli manifest.packages.fontspector // {
+      buildInputs = lib.optionals isLinux [
+        final.openssl
+        final.zlib
+      ];
+    };
     pandoc.install = ''
       cp -a "$src/." "$out"
       chmod -R u+w "$out"
@@ -264,6 +339,10 @@ let
       dontPatchELF = true;
     };
     sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${final.stdenv.hostPlatform.extensions.sharedLibrary}'';
+    ty = cli manifest.packages.ty // {
+      # GNU strip corrupts the upstream Linux release before completion generation.
+      dontStrip = isLinux;
+    };
     utiluti = {
       nativeBuildInputs = [
         bp.xar
@@ -290,6 +369,8 @@ let
       nativeBuildInputs = [ bp.makeBinaryWrapper ] ++ lib.optional isDarwin bp.unzip;
       dontUnpack = false;
       sourceRoot = ".";
+      # The .NET single-file payload follows the executable.
+      dontStrip = true;
       install = ''
         install -Dm755 yak "$out/libexec/yak"
         makeBinaryWrapper "$out/libexec/yak" "$out/bin/yak" \
@@ -298,6 +379,36 @@ let
     }
     // darwinDotnetCheck;
     blender-daily-linux = bundle "blender-daily-linux" manifest.packages.blender-daily-linux // {
+      buildInputs = with final; [
+        zlib
+        alsa-lib
+        level-zero
+        libdrm
+        libglvnd
+        libice
+        libjack2
+        libpulseaudio
+        libsm
+        libuuid
+        libx11
+        libxcursor
+        libxext
+        libxfixes
+        libxi
+        libxkbcommon
+        libxrandr
+        libxrender
+        libxt
+        ncurses
+        udev
+      ];
+      # SDL probes PowerVR and Steam. Open Image Denoise loads HIP and CUDA on demand.
+      autoPatchelfIgnoreMissingDeps = [
+        "libGLES_CM.so.1"
+        "libamdhip64.so.7"
+        "libcuda.so.1"
+        "libsteam_api.so"
+      ];
       passthru.buildHash = lib.last (lib.splitString "." manifest.packages.blender-daily-linux.version);
     };
     codelldb = {
@@ -417,13 +528,12 @@ in
             }
             // lib.filesystem.packagesFromDirectoryRecursive {
               callPackage = self.newScope {
-                craneLib = craneBase;
                 # fetchPnpmDeps builds its SQLite normalizer with npm from nodejs-slim.
                 pnpm_12 = self.pnpm_12 // {
                   nodejs-slim = final.nodejs-slim_26;
                 };
                 inherit
-                  mkCraneLib
+                  mkCrate
                   mkDotnetModule
                   mkPackageOverride
                   ;

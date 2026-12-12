@@ -1,11 +1,11 @@
 // --- [IMPORTS] ---------------------------------------------------------------------------
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -13,8 +13,8 @@ use thiserror::Error;
 use crate::hooks::{Env, command_in};
 use crate::router::{Route, Watch};
 use crate::trust::{
-    StorageDirs, TrustError, ensure_dir_private, remove_if_exists, sha256_hex, with_file_lock,
-    write_atomic_private,
+    StorageDirs, TrustError, ensure_dir_private, io_err, remove_if_exists, sha256_hex,
+    with_file_lock, write_atomic_private,
 };
 
 // --- [CONSTANTS] -------------------------------------------------------------------------
@@ -137,7 +137,7 @@ pub(crate) enum CacheError {
     Spawn {
         program: String,
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     #[error("{operation} failed for {attr}: {stderr}")]
     Command {
@@ -190,6 +190,43 @@ pub(crate) fn prepend_path<'a>(
         .filter(|path| seen.insert(*path))
         .collect::<Vec<_>>();
     (!joined.is_empty()).then(|| joined.join(":"))
+}
+
+// The parent stays in place even when an expired layout and its build lock disappear.
+pub(crate) fn prune(dirs: &StorageDirs) -> io::Result<()> {
+    let root = dirs.layouts_dir();
+    if !root.try_exists()? {
+        return Ok(());
+    }
+    let guard = fs::File::open(&root)?;
+    match guard.try_lock() {
+        Err(fs::TryLockError::WouldBlock) => return Ok(()),
+        Err(fs::TryLockError::Error(error)) => return Err(error),
+        Ok(()) => {}
+    }
+    let cutoff = SystemTime::now() - Duration::from_hours(1);
+    fs::read_dir(root)?.try_for_each(|entry| {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir()
+            && entry.metadata()?.modified()? < cutoff
+            && path.join("build.lock").is_file()
+            && !path.join("gcroot").try_exists()?
+        {
+            fs::remove_dir_all(path)?;
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn lease(dirs: &StorageDirs) -> Result<fs::File, TrustError> {
+    let dir = dirs.layouts_dir();
+    if !dir.is_dir() {
+        ensure_dir_private(&dir)?;
+    }
+    let file = fs::File::open(&dir).map_err(io_err(&dir))?;
+    file.lock_shared().map_err(io_err(&dir))?;
+    Ok(file)
 }
 
 impl Target<'_> {
@@ -270,7 +307,7 @@ impl Target<'_> {
         })
     }
 
-    fn profile_text(&self, layout: &Path, env: &Env) -> Result<PathBuf, CacheError> {
+    fn apply_profile(&self, layout: &Path, env: &mut Env) -> Result<(), CacheError> {
         let rc = layout.join("profile.rc");
         with_file_lock(&layout.join("build.lock"), || {
             if self.route.drv.is_none() || !rc.is_file() || !layout.join("gcroot").exists() {
@@ -301,7 +338,7 @@ impl Target<'_> {
                 )?;
                 write_atomic_private(&rc, &bytes)?;
             }
-            Ok(rc)
+            self.hook(RUN_HOOK, &rc, env)
         })
     }
 
@@ -326,8 +363,8 @@ impl Target<'_> {
     ) -> Result<Active, CacheError> {
         let mut env = before.clone();
         let mut unsets = BTreeSet::new();
+        let _lease = lease(self.dirs)?;
         let layout = self.layout();
-        ensure_dir_private(&layout)?;
         if let Some(activation) = &self.route.activation {
             if activation.version != 1 {
                 return Err(CacheError::Version(activation.version));
@@ -382,8 +419,7 @@ impl Target<'_> {
             }
             watches.push(Watch::new(bin));
         } else {
-            let rc = self.profile_text(&layout, before)?;
-            self.hook(RUN_HOOK, &rc, &mut env)?;
+            self.apply_profile(&layout, &mut env)?;
         }
         if !self.priority.is_empty() {
             let path = prepend_path(
@@ -405,6 +441,7 @@ impl Target<'_> {
     }
 
     pub(crate) fn invalidate(&self) -> Result<(), CacheError> {
+        let _lease = lease(self.dirs)?;
         let layout = self.layout();
         with_file_lock(&layout.join("build.lock"), || {
             remove_if_exists(&layout.join("profile.rc"))?;

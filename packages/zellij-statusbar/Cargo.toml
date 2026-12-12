@@ -9,13 +9,17 @@ publish = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+[lib]
+path = "lib.rs"
+
 [[bin]]
 name = "statusbar"
+path = "main.rs"
 test = false
 
 [[bin]]
 name = "settings-check"
-path = "src/settings_check.rs"
+path = "settings_check.rs"
 test = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
