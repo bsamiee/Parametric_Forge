@@ -82,6 +82,7 @@
     lib.versions = withSystem (lib.head config.systems) (
       { pkgs, ... }:
       {
+        hk = pkgs.local.hk.version;
         nix = pkgs.nixVersions.latest.version;
         rustc = pkgs.rustc.version;
         rustOverlayStable = (inputs.rust-overlay.lib.mkRustBin { } pkgs).stable.latest._version;

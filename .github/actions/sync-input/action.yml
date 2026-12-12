@@ -59,7 +59,7 @@ runs:
               trap 'rm -f "$lock"' EXIT
               nix flake metadata --json --override-input "$INPUT" "github:$SOURCE/$REVISION" \
                 | jq -eS '.locks | select(.nodes[.nodes[.root].inputs[env.INPUT]].locked.rev == env.REVISION)' >"$lock"
-              ruby "$references" "$TAG"
-              gh-actions-lock --no-narrow
               chmod 644 "$lock"
               mv -f "$lock" flake.lock
+              ruby "$references" "$TAG"
+              gh-actions-lock --no-narrow

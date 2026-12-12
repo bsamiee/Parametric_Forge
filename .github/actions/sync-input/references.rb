@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "open3"
 require "psych"
 
 # --- [REFERENCES] -----------------------------------------------------------------------
@@ -51,7 +52,7 @@ changes = Dir[".github/workflows/*.{yml,yaml}", ".github/actions/**/action.{yml,
     end
 
     if (ending = /\A[ \t]*(?:\#[ \t]*([^\r\n]*))?(\r?\n)?\z/.match(tail))
-      note = ending[1].to_s.rstrip.sub(/\Av\d+(?:\.\d+){0,2}(?:[-+][\w.+-]+)?(?:[ \t]+|\z)/, "")
+      note = ending[1].to_s.rstrip.sub(/\A(?:main|v\d+(?:\.\d+){0,2}(?:[-+][\w.+-]+)?)(?:[ \t]+|\z)/, "")
       tail = " # #{[tag, note].reject(&:empty?).join(" ")}#{ending[2]}"
     end
 
@@ -62,4 +63,19 @@ changes = Dir[".github/workflows/*.{yml,yaml}", ".github/actions/**/action.{yml,
 end
 
 abort("No shared action or workflow references matched") if changes.empty?
-changes.each { |path, original, updated| File.write(path, updated) if original != updated }
+
+# pkl-lsp needs package URLs for both hk modules. Read the winning lock even after a stale dispatch.
+hooks = Dir[".config/hk.pkl"].map do |path|
+  original = File.read(path)
+  package = %r{^(?:amends|import) "package://github\.com/jdx/hk/releases/download/v\K[^/"]+/hk@[^#/"]+(?=#/(Config|Builtins)\.pkl")}
+  unless original.scan(package).map(&:last).sort == %w[Builtins Config]
+    abort("#{path}: expected one Config and one Builtins import")
+  end
+
+  ref = "#{ENV.fetch("INPUT")}#lib.versions.hk"
+  version, status = Open3.capture2("nix", "eval", "--no-update-lock-file", "--inputs-from", ".", "--raw", ref)
+  abort("#{path}: cannot resolve the locked hk version") unless status.success? && !version.empty?
+  [path, original, original.gsub(package, "#{version}/hk@#{version}")]
+end
+
+(changes + hooks).each { |path, original, updated| File.write(path, updated) if original != updated }
