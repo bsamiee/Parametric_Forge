@@ -6,7 +6,6 @@
   makeBinaryWrapper,
   makeShellWrapper,
   nodejs_27,
-  nodejs-slim_27,
   playwright-driver,
   pnpm_12,
   pnpmConfigHook,
@@ -50,10 +49,6 @@ let
       xdg = ''
         export AWWWARDS_CACHE_DIR="''${AWWWARDS_CACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/awwwards-mcp}"
       '';
-    }
-    {
-      commands = [ "cf" ];
-      env.CF_SEND_TELEMETRY = "false";
     }
     {
       commands = [ "ctx7" ];
@@ -157,11 +152,9 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   };
   pnpmDeps = fetchPnpmDeps {
     inherit (finalAttrs) pname version src;
-    pnpm = pnpm_12 // {
-      nodejs-slim = nodejs-slim_27;
-    };
+    pnpm = pnpm_12;
     fetcherVersion = 5;
-    hash = "sha256-f7rTXXEucsaVitNHnwBs2FWrWsrOJbdhBN+lrsCgJNw=";
+    hash = "sha256-3T7R3XbEs01s9C6lSGXKmJys+shvgeKYL6vYne4KJUg=";
   };
   strictDeps = true;
   nativeBuildInputs = [

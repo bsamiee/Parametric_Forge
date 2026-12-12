@@ -130,8 +130,12 @@ let
           bin: path: ''install -Dm755 ${if raw then ''"$src"'' else "${dir}/${path}"} "$out/bin/${bin}"''
         ) (binsOf row)
         ++ map (page: "installManPage ${dir}/${page}") row.man or [ ]
-        ++ lib.optional canComplete "installShellCompletion --cmd ${row.mainProgram} ${complete "bash"} ${complete "fish"} ${complete "zsh"}"
       );
+    }
+    // lib.optionalAttrs canComplete {
+      # Linux release binaries can run only after autoPatchelfHook has fixed their interpreter.
+      postPhases = [ "completionPhase" ];
+      completionPhase = "installShellCompletion --cmd ${row.mainProgram} ${complete "bash"} ${complete "fish"} ${complete "zsh"}";
     }
     // lib.optionalAttrs (!unpacked && !raw) {
       dontUnpack = false;
@@ -414,6 +418,10 @@ in
             // lib.filesystem.packagesFromDirectoryRecursive {
               callPackage = self.newScope {
                 craneLib = craneBase;
+                # fetchPnpmDeps builds its SQLite normalizer with npm from nodejs-slim.
+                pnpm_12 = self.pnpm_12 // {
+                  nodejs-slim = final.nodejs-slim_26;
+                };
                 inherit
                   mkCraneLib
                   mkDotnetModule

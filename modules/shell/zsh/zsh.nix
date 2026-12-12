@@ -176,15 +176,14 @@
           '')
           (lib.mkOrder zshOrder.deferredLoader ''
             if ${zshHasEditor}; then
+              autoload -Uz add-zle-hook-widget
               _zsh-deferred-load() {
-                zle -F "$1"
-                exec {1}<&-
-                unset __zsh_defer_fd
+                add-zle-hook-widget -d line-init _zsh-deferred-load
+                zle -D _zsh-deferred-load
                 unfunction _zsh-deferred-load
                 source ${deferredInit}/init.zsh
               }
-              exec {__zsh_defer_fd}</dev/null
-              zle -F "$__zsh_defer_fd" _zsh-deferred-load
+              add-zle-hook-widget line-init _zsh-deferred-load
             fi
           '')
           (lib.mkOrder zshOrder.terminalMarks ''

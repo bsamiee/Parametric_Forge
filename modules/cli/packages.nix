@@ -2,12 +2,16 @@ let
 
   # --- [CLOUD_DIRECTORIES] -------------------------------------------------------------
 
-  cloudDirectories = [
+  fileProviderDirectories = [
     "Library/CloudStorage"
     "Library/Mobile Documents"
   ];
 in
 {
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  _module.args = { inherit fileProviderDirectories; };
+
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
   local.wrappers = {
@@ -47,7 +51,9 @@ in
         globs = [
           "!.git"
         ]
-        ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (map (dir: "!**/${dir}/**") cloudDirectories);
+        ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (
+          map (dir: "!**/${dir}/**") fileProviderDirectories
+        );
       in
       {
         package = lib.mkDefault (pkgFor "ripgrep");
@@ -176,7 +182,9 @@ in
           ignores = [
             ".git"
           ]
-          ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (map (dir: "**/${dir}/") cloudDirectories);
+          ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (
+            map (dir: "**/${dir}/") fileProviderDirectories
+          );
         };
 
         # --- [CONFIG_FILES]

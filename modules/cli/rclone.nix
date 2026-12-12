@@ -1,4 +1,9 @@
-{ lib, siteOptions, ... }:
+{
+  fileProviderDirectories,
+  lib,
+  siteOptions,
+  ...
+}:
 let
 
   # --- [REMOTE_ENV] ---------------------------------------------------------------------
@@ -81,17 +86,25 @@ in
       cacheDir = "${config.xdg.cacheHome}/rclone";
       cloudRoots =
         lib.concatMap
-          (
-            prefix:
-            map (name: "${prefix}${config.home.homeDirectory}/Library/${name}") [
-              "CloudStorage"
-              "Mobile Documents"
-            ]
-          )
+          (prefix: map (dir: "${prefix}${config.home.homeDirectory}/${dir}") fileProviderDirectories)
           [
             ""
             "/System/Volumes/Data"
           ];
+
+      # --- [FILE_PROVIDER]
+
+      guardCloudPath = lib.optionalString isDarwin ''
+        guard_cloud_path() {
+          [[ ''${CLOUD_GUARD_ALLOW:-0} != 1 ]] || return 0
+          local -l path=$1 root
+          for root in ${lib.escapeShellArgs cloudRoots}; do
+            [[ $path == "$root" || $path == "$root/"* ]] || continue
+            printf 'cloud-guard: refusing FileProvider path %q (set CLOUD_GUARD_ALLOW=1 to override)\n' "$1" >&2
+            return 2
+          done
+        }
+      '';
 
       # --- [REMOTES]
 
@@ -187,7 +200,6 @@ in
         name = "rclone-mount";
         runtimeInputs = [
           pkgs.coreutils
-          pkgs.daemonize
           pkgs.findutils
           pkgs.flock
           pkgs.jq
@@ -203,10 +215,11 @@ in
 
           usage() {
             printf '%s\n' 'usage: rclone-mount up [--ro] [--daemon]${lib.optionalString isDarwin " [--fskit]"} <remote[:path]> [dir]' \
-              '       rclone-mount down <remote[:path]|mountpoint>' '       rclone-mount list'
+              '       rclone-mount down <remote[:path]|mountpoint>' '       rclone-mount list [--json]'
           }
           fail() { printf 'rclone-mount: %s\n' "$1" >&2; return "''${2:-1}"; }
-          hash() { sha256sum < <(printf '%s' "$1") | cut -d ' ' -f 1; }
+          spec_of() { REPLY=$1; [[ $REPLY == *:* ]] || REPLY+=:; }
+          hash() { printf '%s' "$1" | sha256sum | IFS=' ' read -r REPLY _; }
           mount_id() {
             ${
               if isDarwin then
@@ -218,45 +231,46 @@ in
                 ''
             }
           }
-          ${lib.optionalString isDarwin ''
-            guard_cloud() {
-              local path=$1 root
-              local -a roots=(${lib.escapeShellArgs cloudRoots})
-              [[ ''${CLOUD_GUARD_ALLOW:-0} == 1 ]] && return 0
-              for root in "''${roots[@]}"; do
-                [[ ''${path,,} != "''${root,,}" && ''${path,,} != "''${root,,}/"* ]] ||
-                  fail "FileProvider path $path; set CLOUD_GUARD_ALLOW=1 to override" || return
-              done
-            }
-          ''}
+          ${guardCloudPath}
 
-          # A stopped daemon releases its advisory lock, even if it left a mount behind.
-          active() {
-            local -a records=("$cache"/mount-state/*/mount.json)
+          unmounted() {
+            local observed
+            observed=''${ mount_id "$1"; } || return
+            [[ ! $observed ]] || fail "mountpoint already in use: $1"
+          }
+
+          # The kernel can retain a mount after its owner exits.
+          mounted() {
+            local row observed status
             local -a fields
-            local row target id slot observed
-            for row in "''${records[@]}"; do
-              slot=''${row%/*}
-              flock -n -E 75 "$slot/lock" true && continue
-              [[ $? == 75 ]] || return
+            for row in "$cache"/mount-state/*/mount.json; do
               jq --raw-output0 '.target, .id' "$row" | mapfile -d "" -t fields || return
-              target=''${fields[0]} id=''${fields[1]}
-              observed=$(mount_id "$target") || return
-              [[ $id != "$observed" ]] || cat -- "$row" || return
+              observed=''${ mount_id "''${fields[0]}"; } || return
+              [[ $observed == "''${fields[1]}" ]] || continue
+              status=orphaned
+              flock -n -E 75 "''${row%/*}/lock" true || case $? in
+                75) status=mounted ;;
+                *) return ;;
+              esac
+              jq -c --arg state "$status" '. + {$state}' "$row" || return
             done
           }
+
           down() {
             local query=$1 path spec observed expected=''${2-}
             local -a selected
             realpath --zero --canonicalize-missing --no-symlinks -- "$query" | IFS= read -r -d "" path || return
-            spec=$query
-            [[ $spec == *:* ]] || spec+=:
-            spec=$(hash "$spec") || return
-            active | jq -es --raw-output0 --arg path "$path" --arg spec "$spec" --arg expected "$expected" '
-              [.[] | select((.target == $path or .spec == $spec) and ($expected == "" or .id == $expected))]
-              | if length == 1 then (.[0] | .target, .id) else error("expected one active managed mount; use list and its mountpoint") end
+            spec=''${| spec_of "$query"; }
+            spec=''${| hash "$spec"; } || return
+            mounted | jq -es --raw-output0 --arg path "$path" --arg spec "$spec" --arg expected "$expected" '
+              [.[] | select(
+                (.target == $path or .requested == $path or .spec == $spec)
+                and ($expected == "" or .id == $expected)
+              )]
+              | ((select(length == 1) | first | .target, .id)
+                 // error("expected one managed mount; use list and its mountpoint"))
             ' | mapfile -d "" -t selected || return
-            observed=$(mount_id "''${selected[0]}") || return
+            observed=''${ mount_id "''${selected[0]}"; } || return
             [[ $observed == "''${selected[1]}" ]] || fail "mount identity changed at ''${selected[0]}" || return
             ${if isDarwin then "/sbin/umount" else "/run/wrappers/bin/fusermount3 -u"} -- "''${selected[0]}"
           }
@@ -268,20 +282,24 @@ in
 
           case ''${1-} in
             -h | --help) usage; exit ;;
-            up | mount | down | umount | list | ls) sub=$1; shift ;;
-            *) usage >&2; exit 2 ;;
-          esac
-          case $sub in
+            up | mount) shift ;;
             list | ls)
-              (($# == 0)) || { usage >&2; exit 2; }
+              shift
+              case $#:''${1-} in
+                0:) format='sort_by(.target)[] | "\(.name) on \(.target)\({orphaned: " (orphaned)"}[.state] // "")"' ;;
+                1:--json) format='sort_by(.target)' ;;
+                *) usage >&2; exit 2 ;;
+              esac
               lock_mounts
-              active | jq -rs 'sort_by(.target)[] | "\(.name) on \(.target)"'
+              mounted | jq -rs "$format"
               exit ;;
             down | umount)
+              shift
               (($# == 1)) || { usage >&2; exit 2; }
               lock_mounts
               down "$1"
               exit ;;
+            *) usage >&2; exit 2 ;;
           esac
 
           mode=rw background="" mount=${if isDarwin then "nfsmount" else "mount"}
@@ -298,95 +316,104 @@ in
             shift
           done
           (($# >= 1 && $# <= 2)) || { usage >&2; exit 2; }
-          spec=$1
-          [[ $spec == *:* ]] || spec+=:
-          spec_id=$(hash "$spec")
+          spec=''${| spec_of "$1"; }
+          spec_id=''${| hash "$spec"; }
           name=''${spec#:}
           name=''${name%%[:,]*}
           safe=''${name//[^a-zA-Z0-9._-]/-}
           leaf="''${safe:0:40}~''${spec_id:0:16}"
           [[ $spec =~ ^[a-z0-9][a-z0-9._-]{0,39}:$ ]] && leaf=''${spec%:}
-          realpath --zero --canonicalize-missing -- "''${2:-$cache/mounts/$leaf}" | IFS= read -r -d "" target
-          ${lib.optionalString isDarwin ''guard_cloud "$target"''}
-          backend=$("$rclone" backend features -- "$spec")
-          if jq -e '.Features.IsLocal' <<<"$backend" >/dev/null; then
-            local_root=$(jq -er '.Root' <<<"$backend")
-            realpath --zero --canonicalize-missing -- "$local_root" | IFS= read -r -d "" local_root
-            ${lib.optionalString isDarwin ''guard_cloud "$local_root"''}
+          operand=''${2:-$cache/mounts/$leaf}
+          realpath --zero --no-symlinks --canonicalize-missing -- "$operand" | IFS= read -r -d "" requested
+          unmounted "$requested"
+          realpath --zero --canonicalize-missing -- "$operand" | IFS= read -r -d "" target
+          ${lib.optionalString isDarwin ''guard_cloud_path "$target"''}
+          startup_timeout=60
+          timeout "$startup_timeout" "$rclone" backend features -- "$spec" |
+            jq -e --raw-output0 '
+              (.Name | select(type == "string" and test("^[^/]+$")) // error("missing filesystem name")),
+              ((select(.Features.IsLocal) | .Root) // "")
+            ' | mapfile -d "" -t backend || fail "cannot inspect the filesystem for $name" "$?"
+          if [[ ''${backend[1]} ]]; then
+            realpath --zero --canonicalize-missing -- "''${backend[1]}" | IFS= read -r -d "" local_root
+            ${lib.optionalString isDarwin ''guard_cloud_path "$local_root"''}
             [[ ''${target%/}/ != "''${local_root%/}/"* && ''${local_root%/}/ != "''${target%/}/"* ]] ||
               fail "the local source and mountpoint overlap: $local_root and $target"
           fi
 
           lock_mounts
-          existing=$(mount_id "$target")
-          [[ ! $existing ]] || { fail "mountpoint already in use: $target"; exit; }
+          unmounted "$target"
           mkdir -p -- "$target"
           ${lib.optionalString isDarwin ''
             target=$(/bin/realpath "$target" && printf '\1')
             target=''${target%$'\n\1'}
-            guard_cloud "$target"
-            existing=$(mount_id "$target")
-            [[ ! $existing ]] || { fail "mountpoint already in use: $target"; exit; }
+            guard_cloud_path "$target"
           ''}
-          empty=$(find "$target" -mindepth 1 -maxdepth 1 -printf . -quit)
-          [[ ! $empty ]] || { fail "mountpoint is not empty: $target"; exit; }
-
           # rclone's cache uses the resolved Fs.Name(), including for alias backends.
-          key=$(jq -er '.Name | select(test("^[^/]+$"))' <<<"$backend")
-          slot="$cache/mount-state/$mode-$key"
+          slot="$cache/mount-state/$mode-''${backend[0]}"
           mkdir -p -- "$slot"
+          exec {owner}>"$slot/lock" {mountpoint}<"$target"
+          flock -n "$owner" || fail "the VFS cache for $name is already in use"
+          flock -n "$mountpoint" || fail "mountpoint is starting or in use: $target"
+          unmounted "$target"
+          empty=''${ find "$target" -mindepth 1 -maxdepth 1 -printf . -quit; }
+          [[ ! $empty ]] || fail "mountpoint is not empty: $target"
+          if [[ -f $slot/mount.json ]]; then
+            jq --raw-output0 '.target, .id' "$slot/mount.json" | mapfile -d "" -t previous
+            observed=''${ mount_id "''${previous[0]}"; }
+            [[ $observed != "''${previous[1]}" ]] || fail "unmount ''${previous[0]} before reusing the VFS cache for $name"
+          fi
           args=("$mount" --daemon=false --vfs-cache-mode=full --vfs-cache-max-size=4G --vfs-cache-min-free-space=10G)
           cache_path=$cache
-          if [[ $mode == ro ]]; then
-            cache_path+=/read-only
-            args+=(--read-only)
-          fi
+          [[ $mode == rw ]] || { cache_path+=/read-only; args+=(--read-only); }
           ${lib.optionalString isDarwin ''
-            case $mount in
-              mount) args+=(-o backend=fskit --volname "$safe") ;;
-              nfsmount) args+=(--nfs-cache-type=disk); [[ $mode != ro ]] || args+=(-o ro) ;;
+            case $mount:$mode in
+              mount:*) args+=(-o backend=fskit --volname "$safe") ;;
+              nfsmount:ro) args+=(-o ro) ;;
             esac
           ''}
           args+=("--cache-dir=$cache_path" -- "$spec" "$target")
 
+          # The process retains both locks in its own group while other mount operations proceed.
           interrupted=
           trap 'interrupted=$((128 + BASH_TRAPSIG))' INT TERM HUP
+          set -m
           if [[ $background ]]; then
-            daemonize -c "$PWD" -l "$slot/lock" -e "$slot/mount.log" "$rclone" "''${args[@]}" {gate}>&-
+            "$rclone" "''${args[@]}" {gate}>&- </dev/null >"$slot/mount.log" 2>&1 &
           else
-            exec {owner}>"$slot/lock"
-            flock -n "$owner" || { fail "the VFS cache for $name is already in use"; exit; }
-            # A separate process group lets the caller handle terminal interrupts via regular unmount.
-            set -m
             "$rclone" "''${args[@]}" {gate}>&- &
-            child=$!
-            set +m
-            exec {owner}>&-
           fi
-          # rclone's daemon wait is a fixed delay on Darwin. Observe the kernel mount directly.
-          id=$(mount_id "$target")
-          while [[ ! $id ]]; do
-            if flock -w .1 -E 75 "$slot/lock" true; then
-              [[ $background ]] || wait "$child"
-              fail "rclone exited before mounting $target''${background:+; see $slot/mount.log}"
-              exit
-            elif [[ $? != 75 ]]; then
-              exit 1
+          child=$!
+          set +m
+          exec {owner}>&- {mountpoint}>&-
+          flock -u "$gate"
+
+          deadline=$((BASH_MONOSECONDS + startup_timeout))
+          while id=''${ mount_id "$target"; } && [[ ! $id ]]; do
+            if [[ $interrupted ]] || (( BASH_MONOSECONDS >= deadline )); then
+              kill -TERM %+ 2>/dev/null || :
+              [[ $interrupted ]] || fail "mount timed out: $target''${background:+; see $slot/mount.log}" 75
+              exit "$interrupted"
             fi
-            id=$(mount_id "$target")
+            flock -w .1 -E 75 "$slot/lock" true || case $? in 75) continue ;; *) exit ;; esac
+            status=1
+            wait "$child" || status=$?
+            fail "rclone exited before mounting $target''${background:+; see $slot/mount.log}" "$status"
           done
-          [[ $id != *$'\n'* ]] || { fail "cannot identify the mount at $target"; exit; }
-          flock -n -E 75 "$slot/lock" true && { fail "rclone exited while mounting $target"; exit; }
-          [[ $? == 75 ]] || exit 1
-          jq -n --arg target "$target" --arg spec "$spec_id" --arg name "''${name:-rclone}" --arg id "$id" \
-            '$ARGS.named' >"$slot/mount.tmp"
+          [[ $id && $id != *$'\n'* ]] || fail "cannot identify the mount at $target"
+          flock "$gate"
+          jq -n --arg target "$target" --arg requested "$requested" --arg spec "$spec_id" \
+            --arg name "''${name:-rclone}" --arg id "$id" '$ARGS.named' >"$slot/mount.tmp"
           mv -f -- "$slot/mount.tmp" "$slot/mount.json"
           if [[ $interrupted ]]; then
             down "$target" "$id"
             exit "$interrupted"
           fi
           flock -u "$gate"
-          [[ ! $background ]] || exit 0
+          if [[ $background ]]; then
+            disown "$child"
+            exit 0
+          fi
           trap '
             flock "$gate"
             if down "$target" "$id"; then interrupted=$((128 + BASH_TRAPSIG)); fi
@@ -404,8 +431,9 @@ in
       # --- [CLOUD_TOOLS]
 
       cloudGuard = lib.optionalString isDarwin ''
+        ${guardCloudPath}
+
         if [[ ''${CLOUD_GUARD_ALLOW:-0} != 1 ]]; then
-          roots=(${lib.escapeShellArgs cloudRoots})
           # Absolute rsync filters protect provider directories below broader operands.
           filters+=(
             ${lib.escapeShellArgs (
@@ -424,31 +452,21 @@ in
             )}
           )
           after_options=0
-          shopt -s nocasematch
           for arg in "$@"; do
             if (( ! after_options )); then
-              case $arg in
-                --) after_options=1; continue ;;
-                --copy-links | --copy-dirlinks | --copy-unsafe-links | --keep-dirlinks)
-                  printf 'cloud-guard: following symlinks needs CLOUD_GUARD_ALLOW=1\n' >&2
-                  exit 2 ;;
-                --*) continue ;;
-                -*) if [[ $arg =~ ^-[^fBeTM@-]*[LkK] ]]; then
-                      printf 'cloud-guard: following symlinks needs CLOUD_GUARD_ALLOW=1\n' >&2
-                      exit 2
-                    fi
-                    continue ;;
-              esac
+              [[ $arg != -- ]] || { after_options=1; continue; }
+              if [[ $arg == --@(copy-links|copy-dirlinks|copy-unsafe-links|keep-dirlinks) ||
+                    $arg =~ ^-[^fBeTM@-]*[LkK] ]]; then
+                printf 'cloud-guard: following symlinks needs CLOUD_GUARD_ALLOW=1\n' >&2
+                exit 2
+              fi
+              [[ $arg != -* ]] || continue
             fi
             # Rsync interprets a colon before the first slash as a remote separator.
             [[ $arg == *:* && ''${arg%%:*} != */* ]] && continue
-            real=$(${lib.getExe' pkgs.coreutils "realpath"} -m -- "$arg")
-            for root in "''${roots[@]}"; do
-              if [[ $real == "$root" || $real == "$root/"* ]]; then
-                printf 'cloud-guard: refusing FileProvider path %q (set CLOUD_GUARD_ALLOW=1 to override)\n' "$arg" >&2
-                exit 2
-              fi
-            done
+            ${lib.getExe' pkgs.coreutils "realpath"} --zero --canonicalize-missing -- "$arg" |
+              IFS= read -r -d "" real
+            guard_cloud_path "$real"
           done
         fi
       '';
@@ -460,19 +478,20 @@ in
             pkgs.writeShellApplication {
               inherit name;
               text = ''
+                ${lib.optionalString isDarwin "shopt -s lastpipe"}
                 filters=()
                 ${cloudGuard}
+                [[ ! -t 1 ]] || filters+=(--info=progress2)
                 export RSYNC_RSH="''${RSYNC_RSH:-${sshBin}}"
                 export RSYNC_PARTIAL_DIR="''${RSYNC_PARTIAL_DIR-.rsync-partial}"
-                exec ${lib.getExe pkgs.rsync} ${flags} --checksum-choice=xxh3 --info=progress2 \
-                  --partial "''${filters[@]}" "$@"
+                exec ${lib.getExe pkgs.rsync} ${flags} --partial "''${filters[@]}" "$@"
               '';
             }
           )
           {
             rsync-local = if isDarwin then "-aHAXNS" else "-aHAXS";
             # Linux and macOS don't share an ACL format. Each receives xattrs its filesystem supports.
-            rsync-vps = "-aHXS --compress-choice=zstd";
+            rsync-vps = "-aHXSz";
           };
 
       cloudEvict = pkgs.writeShellScriptBin "cloud-evict" ''
@@ -559,7 +578,8 @@ in
           {
             name = "list";
             aliases = [ "ls" ];
-            description = "List active rclone mounts";
+            description = "List managed rclone mounts";
+            flags."--json" = "Print mount records as JSON";
           }
         ];
       };

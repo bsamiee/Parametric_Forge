@@ -1,13 +1,15 @@
 {
   fetchFromGitLab,
+  lib,
   mkPackageOverride,
   pkgs,
+  stdenv,
 }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 mkPackageOverride pkgs.wireshark-cli (
-  finalAttrs: _: {
+  finalAttrs: old: {
     version = "5.0.0";
     src = fetchFromGitLab {
       owner = "wireshark";
@@ -15,6 +17,10 @@ mkPackageOverride pkgs.wireshark-cli (
       tag = "v${finalAttrs.version}";
       hash = "sha256-pEd+KOsxbu4/YmHMr3ohAYjh0Rzhe7/160LDf/+gxQ0=";
     };
+    # The unbundled macOS CLI resolves dictionaries and plugins under the project name.
+    cmakeFlags =
+      old.cmakeFlags
+      ++ lib.optional stdenv.hostPlatform.isDarwin (lib.cmakeBool "ENABLE_SEPARATE_PROJECT_NAME" true);
     passthru.nixUpdate = [
       "--version=unstable"
       # rc0 marks the start of development and can predate the latest release.

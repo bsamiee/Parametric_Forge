@@ -35,8 +35,8 @@
           {
             CARAPACE_BUILTINS = "zsh";
             CARAPACE_ENV = "0";
-            # Zoxide owns cd in Zsh.
-            CARAPACE_EXCLUDES = "cd";
+            # Zoxide and the Cloudflare CLI ship their own Zsh completers.
+            CARAPACE_EXCLUDES = "cd,cf,cloudflare";
             XDG_CONFIG_HOME =
               config.xdg.configFile
               |> lib.filterAttrs (
@@ -133,9 +133,6 @@
           "tscli"
           "yq"
         ] (_: "cobra")
-        // {
-          cf = "yargs";
-        }
         |> lib.mapAttrs' (
           name: variant: lib.nameValuePair "carapace/choices/${name}" { text = "${name}/${variant}@bridge"; }
         )

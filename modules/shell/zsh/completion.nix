@@ -19,7 +19,7 @@
       compPaths = pkgs.buildEnv {
         name = "zsh-comp-paths";
         paths = [
-          pkgs.zsh-completions
+          (lib.lowPrio pkgs.zsh-completions)
         ]
         ++ lib.filter (
           p:

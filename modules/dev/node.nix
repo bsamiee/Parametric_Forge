@@ -60,6 +60,7 @@
       home.packages = [
         node
         pnpm
+        pkgs.local.cf
         pkgs.local.chrome-devtools-mcp
         (if isDarwin then pkgs.local.npm-tools else pkgs.local.npm-tools.headless)
       ];
@@ -67,6 +68,7 @@
       # --- [NODE] -----------------------------------------------------------------------
 
       home.sessionVariables = pnpmEnv // {
+        CF_SEND_TELEMETRY = "false";
         CLIMICROSOFT365_NOUPDATE = "1";
         NODE_COMPILE_CACHE = "${cacheBase}/node";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
@@ -94,7 +96,7 @@
             ''
               if [[ ! -e ${file} && ! -L ${file} ]]; then
                 run mkdir -p -- ${lib.escapeShellArg "${xdg.configHome}/${dirOf path}"}
-              run ${lib.getExe' pkgs.coreutils "cp"} --no-target-directory --update=none --no-preserve=mode -- ${defaults} ${file}
+                run ${lib.getExe' pkgs.coreutils "cp"} --no-target-directory --update=none --no-preserve=mode -- ${defaults} ${file}
               fi
             ''
           )

@@ -568,11 +568,7 @@ def update_lock(path: Path, /) -> Generator[None]:
     """Serialize writers through the directory that survives pin replacement."""
     directory = os.open(path.parent, os.O_RDONLY)
     try:
-        match fcntl:
-            case object(flock=flock, LOCK_EX=lock_ex):
-                flock(directory, lock_ex)
-            case _:
-                raise OSError("Updating pins requires POSIX file locking")
+        fcntl.flock(directory, fcntl.LOCK_EX)
         yield
     finally:
         os.close(directory)
@@ -600,15 +596,11 @@ async def _run_process(
         stdout, stderr = await asyncio.wait_for(asyncio.shield(io), timeout=SUBPROCESS_TIMEOUT)
     except (TimeoutError, asyncio.CancelledError) as error:
         with suppress(ProcessLookupError):
-            match os, signal:
-                case object(killpg=kill_group), object(SIGKILL=kill):
-                    # Let EXIT traps restore lockfiles before terminating unresponsive descendants.
-                    kill_group(proc.pid, signal.SIGTERM)
-                    _, pending = await asyncio.wait((io,), timeout=5)
-                    if pending:
-                        kill_group(proc.pid, kill)
-                case _:
-                    proc.kill()
+            # Let EXIT traps restore lockfiles before terminating unresponsive descendants.
+            os.killpg(proc.pid, signal.SIGTERM)
+            _, pending = await asyncio.wait((io,), timeout=5)
+            if pending:
+                os.killpg(proc.pid, signal.SIGKILL)
         await io
         if isinstance(error, TimeoutError):
             raise subprocess.TimeoutExpired(command, SUBPROCESS_TIMEOUT) from error

@@ -7,6 +7,7 @@
   networkDefaults,
   networkOption,
   self,
+  vmLaunchers,
   withSystem,
   ...
 }:
@@ -254,14 +255,30 @@ let
           default = null;
         };
         launchHost = mkOption {
-          type = types.nullOr (
-            types.enum (lib.attrNames (lib.filterAttrs (_: h: h.class == "darwin") hosts))
-          );
+          type =
+            let
+              launchHosts = lib.filterAttrs (_: host: vmLaunchers ? ${host.system}) hosts;
+            in
+            types.addCheck (types.nullOr (types.enum (lib.attrNames launchHosts))) (
+              launcher:
+              launcher == null
+              ||
+                lib.assertMsg
+                  (
+                    config.class == "nixos"
+                    && lib.any (
+                      modality: (vmLaunchers.${launchHosts.${launcher}.system}.${modality} or null) == config.system
+                    ) config.modalities
+                  )
+                  "host ${name}: ${launcher} has no launcher for ${config.system} with modalities ${toString config.modalities}"
+            );
           default = null;
+          description = "Host that supplies a managed launcher for this VM.";
         };
         sshPort = mkOption {
-          type = types.nullOr types.port;
+          type = types.nullOr (types.addCheck types.port (port: port > 0));
           default = null;
+          description = "Default host TCP port for VZ SSH forwarding.";
         };
         os = moduleList;
         hm = moduleList;
@@ -374,9 +391,6 @@ let
       lib.length bootModalities <= 1
       && (!lib.elem "vps-hostinger" host.modalities || lib.elem "vps" bootModalities)
     ) "host ${host.name}: incompatible boot modalities: ${toString host.modalities}";
-    assert lib.assertMsg (
-      host.launchHost == null || lib.any (lib.hasPrefix "vm-") bootModalities
-    ) "host ${host.name}: launchHost requires a VM modality";
     assert lib.assertMsg (
       host.sshPort == null || (host.launchHost != null && lib.elem "vm-vz" bootModalities)
     ) "host ${host.name}: sshPort requires a vm-vz launchHost";

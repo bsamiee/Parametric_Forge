@@ -10,14 +10,20 @@ let
 
   # --- [HOSTS] --------------------------------------------------------------------------
 
-  # Upstream vz-vm.nix asserts this host platform
+  # Upstream vz-vm.nix asserts this host platform.
   vzSystem = "aarch64-darwin";
-  vzHosts = lib.filterAttrs (
-    _: h: h.class == "nixos" && h.launchHost != null && lib.elem "vm-vz" h.modalities
-  ) config.local.hosts;
-  efiGuests = lib.filterAttrs (
-    _: h: h.class == "nixos" && h.launchHost != null && lib.elem "vm-efi" h.modalities
-  ) config.local.hosts;
+  vmLaunchers.${vzSystem} = lib.genAttrs [ "vm-vz" "vm-efi" ] (_: "aarch64-linux");
+  guestsFor =
+    modality:
+    lib.filterAttrs (
+      _: host: host.class == "nixos" && lib.elem modality host.modalities
+    ) config.local.hosts;
+  launched = lib.filterAttrs (_: host: host.launchHost != null);
+  vzHosts = launched (guestsFor "vm-vz");
+  efiGuests = guestsFor "vm-efi";
+  tartGuests = launched efiGuests;
+  # systemd-ssh-generator listens on the guest's AF_VSOCK port 22.
+  sshVsockPort = 22;
 
   # --- [EFI_INSTALLER] ------------------------------------------------------------------
 
@@ -41,12 +47,16 @@ let
           target.system.build.nixos-install
         ];
         text = ''
-          mode=install
+          usage() {
+            printf 'Usage: sudo install-${guest.name} [--fresh-only|--reuse-layout] [/dev/DISK]\n'
+          }
           case ''${1:-} in
+            -h | --help) usage; exit ;;
             --fresh-only | --reuse-layout) mode=$1; shift ;;
+            *) mode=install ;;
           esac
           if (( EUID != 0 || $# > 1 )); then
-            printf 'Usage: sudo install-${guest.name} [--fresh-only|--reuse-layout] [/dev/DISK]\n' >&2
+            usage >&2
             exit 2
           fi
           disk=''${
@@ -59,7 +69,8 @@ let
             printf 'Select one writable disk with lsblk and pass its path explicitly.\n' >&2
             exit 2
           fi
-          if [[ $(lsblk --nodeps --noheadings --raw --output TYPE,RO -- "$disk") != "disk 0" ]]; then
+          disk_type=''${ lsblk --nodeps --noheadings --raw --output TYPE,RO -- "$disk"; }
+          if [[ $disk_type != "disk 0" ]]; then
             printf 'Select an entire writable disk with lsblk: %s\n' "$disk" >&2
             exit 2
           fi
@@ -67,7 +78,8 @@ let
           flock --nonblock "$install_lock"
 
           mount_root=${lib.escapeShellArg rootMountPoint}
-          if mountpoint -q -- "$mount_root" || [[ -n $(lsblk -nr -o MOUNTPOINTS -- "$disk" | tr -d '[:space:]') ]]; then
+          mounts=''${ lsblk --noheadings --raw --output MOUNTPOINTS -- "$disk"; }
+          if mountpoint -q -- "$mount_root" || [[ $mounts == *[![:space:]]* ]]; then
             printf 'Unmount %s and mounted partitions of %s before installing.\n' "$mount_root" "$disk" >&2
             exit 1
           fi
@@ -79,7 +91,9 @@ let
             if [[ -n $install_device ]]; then rm -f -- "$install_device"; fi
             if mountpoint -q -- "$mount_root"; then umount --recursive -- "$mount_root"; fi
           ' EXIT
-          if [[ -z $signatures && $(lsblk -nr -o TYPE -- "$disk") == disk ]]; then
+          contents=""
+          [[ -n $signatures ]] || contents=''${ lsblk --noheadings --raw --output TYPE -- "$disk"; }
+          if [[ $contents == disk ]]; then
             if [[ $mode == --reuse-layout ]]; then
               printf 'Recovery requires existing partitions on %s.\n' "$disk" >&2
               exit 1
@@ -98,7 +112,9 @@ let
             exit 1
           else
             for part in "''${partitions[@]}"; do
-              if [[ ! -b $part || $(lsblk -ndo PKNAME -- "$part") != "''${disk##*/}" ]]; then
+              parent=""
+              [[ ! -b $part ]] || parent=''${ lsblk --nodeps --noheadings --output PKNAME -- "$part"; }
+              if [[ $parent != "''${disk##*/}" ]]; then
                 printf 'Refusing to format %s with existing signatures (%s).\n' "$disk" "$signatures" >&2
                 exit 1
               fi
@@ -130,7 +146,7 @@ let
                   };
                   path = [ target.nixpkgs.pkgs.util-linux ];
                   script = ''
-                    handoff="$RUNTIME_DIRECTORY"
+                    handoff="''${RUNTIME_DIRECTORY:?}"
                     mount -t virtiofs -o nosuid,nodev,noexec ${installShare} "$handoff" 2>/dev/null || exit 0
                     trap 'umount -- "$handoff"' EXIT
                     [[ -f $handoff/request ]] || exit 0
@@ -156,9 +172,7 @@ let
 
   # --- [TART_INSTALLER] ------------------------------------------------------------------
 
-  tartEnvironment = ''
-    export TART_HOME="''${TART_HOME:-''${XDG_STATE_HOME:-$HOME/.local/state}/tart}"
-  '';
+  tartEnvironment = ''export TART_HOME="''${TART_HOME:-''${XDG_STATE_HOME:-$HOME/.local/state}/tart}"'';
 
   mkTartInstaller =
     pkgs: guest:
@@ -179,8 +193,11 @@ let
         ${tartEnvironment}
         name=${lib.escapeShellArg name}
         iso=${lib.escapeShellArg "${image}/${image.passthru.filePath}:ro"}
-        mode=manual
+        usage() {
+          printf 'Usage: install-%s [--unattended | --recover [Tart run options] | Tart run options]\n' "$name"
+        }
         case ''${1:-} in
+          -h | --help) usage; exit ;;
           --recover)
             mode=recover
             shift
@@ -191,11 +208,12 @@ let
             ;;
           --unattended)
             if (( $# != 1 )); then
-              printf 'Usage: install-%s --unattended\n' "$name" >&2
+              usage >&2
               exit 2
             fi
             mode=unattended
             ;;
+          *) mode=manual ;;
         esac
         if [[ $mode != recover ]]; then
           tart create "$name" --linux --disk-format asif --disk-size ${toString resources.diskGB}
@@ -217,10 +235,9 @@ let
           exit
         fi
         if [[ $mode == recover ]]; then
-          printf 'Select the attached ISO in the EFI boot menu. At the installer console run: sudo install-%s --reuse-layout\n' "$name" >&2
-        else
-          printf 'At the installer console run: sudo install-%s\n' "$name" >&2
+          printf 'Select the attached ISO in the EFI boot menu.\n' >&2
         fi
+        printf 'At the installer console run: sudo install-%s\n' "$name" >&2
         exec tart run "$name" --disk "$iso" "$@"
       '';
     };
@@ -275,10 +292,11 @@ let
           fi
           tmp=''${ mktemp "''${cfg}.XXXXXX"; }
           trap 'rm -f -- "$tmp"' EXIT
-          jq --arg port "$port" --arg ws "$ws" --arg ro "$ws_ro" '
-            (select($port != "") | .vsock.forwards[] | select(.vsockPort == 22)).listen = "127.0.0.1:\($port | tonumber)"
-            | (select($ws != "") | .shares) |= ((. // []) | map(select(.tag != "workspace")))
-              + [{ tag: "workspace", path: $ws, readOnly: ($ro == "1") }]
+          jq --arg port "$port" --arg ws "$ws" --arg ro "$ws_ro" --argjson sshPort ${toString sshVsockPort} '
+            (select($port != "") | .vsock.forwards) |=
+              (map(select(.vsockPort != $sshPort)) + [{vsockPort: $sshPort, listen: "127.0.0.1:\($port | tonumber)"}])
+            | (select($ws != "") | .shares) |=
+              (map(select(.tag != "workspace")) + [{tag: "workspace", path: $ws, readOnly: ($ro == "1")}])
           ' "$cfg" >"$tmp"
           mv -f "$tmp" "$cfg"
           trap - EXIT
@@ -404,6 +422,10 @@ let
 in
 {
 
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  _module.args = { inherit vmLaunchers; };
+
   # --- [DARWIN] -------------------------------------------------------------------------
 
   flake.modules.darwin.linux-builder =
@@ -422,7 +444,8 @@ in
           cores = 4;
           darwin-builder = {
             memorySize = 8192;
-            diskSize = 30720;
+            # A cold workstation build exhausted 30 GiB and collected inputs still in use.
+            diskSize = 64 * 1024;
           };
           vz = {
             idleTimeout = 300;
@@ -443,23 +466,16 @@ in
     }:
     {
       # Resolve the guest address at each new connection while retaining its SSH host key.
-      programs.ssh.settings =
-        lib.mapAttrs
-          (name: guest: {
-            User = guest.sshUser;
-            CanonicalizeHostname = "no";
-            ConnectTimeout = 20;
-            ProxyCommand = lib.concatStringsSep " " [
-              "export TART_HOME=\${TART_HOME:-${lib.escapeShellArg "${config.xdg.stateHome}/tart"}};"
-              "ip=$(${lib.getExe pkgs.local.tart} ip ${lib.escapeShellArg name} --wait 10)"
-              ''&& exec /usr/bin/nc "$ip" %p''
-            ];
-          })
-          (
-            lib.filterAttrs (
-              _: guest: guest.launchHost == config.local.host.name && guest.system == "aarch64-linux"
-            ) efiGuests
-          );
+      programs.ssh.settings = lib.mapAttrs (name: guest: {
+        User = guest.sshUser;
+        CanonicalizeHostname = "no";
+        ConnectTimeout = 20;
+        ProxyCommand = lib.concatStringsSep " " [
+          "${tartEnvironment};"
+          "ip=$(${lib.getExe pkgs.local.tart} ip ${lib.escapeShellArg name} --wait 10)"
+          ''&& exec /usr/bin/nc "$ip" %p''
+        ];
+      }) (lib.filterAttrs (_: guest: guest.launchHost == config.local.host.name) tartGuests);
 
       local.redeploy.cleaners.vzvm = lib.mkIf (vzHosts != { }) {
         tier = "fast";
@@ -519,7 +535,7 @@ in
             diskImage = lib.mkIf config.local.vm.ephemeral (lib.mkDefault null);
             forwardPorts = lib.optional (sshPort != null) {
               host.port = sshPort;
-              guest.port = 22;
+              guest.port = sshVsockPort;
             };
           };
         };
@@ -868,7 +884,7 @@ in
         // lib.concatMapAttrs (name: guest: {
           "install-${name}" = mkTartInstaller pkgs guest;
           "vm-${name}" = mkTartRunner pkgs name;
-        }) (lib.filterAttrs (_: guest: guest.system == "aarch64-linux") efiGuests)
+        }) tartGuests
       );
     };
 }
