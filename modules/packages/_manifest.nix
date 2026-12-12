@@ -921,6 +921,11 @@ let
       pin = "roslyn-codelens-mcp";
       commands = [ "roslyn-codelens-mcp" ];
     };
+    "ilspycmd.any" = {
+      pin = "ilspycmd";
+      commands = [ "ilspycmd" ];
+      envOnly = true;
+    };
   }
   //
     lib.genAttrs

@@ -138,6 +138,7 @@ in
         "fontspector"
         "ghidra"
         "icu4x-datagen"
+        "ilspycmd"
         "javac-plugins"
         "jscpd"
         "llvm23-sysroot"

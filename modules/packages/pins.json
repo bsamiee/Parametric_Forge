@@ -667,6 +667,12 @@
         "hashMode": "nar",
         "version": "0.9.0post1"
     },
+    "ilspycmd": {
+        "hash": "sha256-XEyljhzie89/wbO3Ov35fkCnEyZH5Z9dhXfE0GBWY8Q=",
+        "hashMode": "flat",
+        "url": "https://api.nuget.org/v3-flatcontainer/ilspycmd.any/11.3.0.10298/ilspycmd.any.11.3.0.10298.nupkg",
+        "version": "11.3.0.10298"
+    },
     "jscpd": {
         "assets": {
             "aarch64-darwin": {
