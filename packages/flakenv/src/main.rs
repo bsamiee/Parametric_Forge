@@ -265,6 +265,7 @@ impl Runtime {
             &self.system,
             choice,
             base,
+            &self.dirs.cache_root,
         )?)
     }
 
@@ -423,6 +424,7 @@ impl Runtime {
             && hash_flake_inputs(root).is_ok_and(|hash| {
                 evaluate_trust(&self.dirs, root, &hash, &self.trusted) == TrustState::Allowed
             })
+            && layer.source_is_current(&self.nix, || self.base())
         {
             cache::touch(self.angrr.as_deref(), &layer.layout);
             return Ok(());

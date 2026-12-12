@@ -4,7 +4,7 @@ use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{self, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // --- [CONSTANTS] -------------------------------------------------------------------------
@@ -135,6 +135,73 @@ fn routes_follow_the_current_worktree_inputs() -> io::Result<()> {
             .lines()
             .any(|line| line == "attr: two")
     );
+    Ok(())
+}
+
+#[test]
+fn shares_only_available_routes_for_the_same_nix_fingerprint() -> io::Result<()> {
+    let case = TempCase::new("fingerprint")?;
+    let proj = case.root.join("mono");
+    let sibling = proj.join("sibling");
+    fs::create_dir_all(&sibling)?;
+    fs::write(proj.join("flake.nix"), "{ outputs = _: {}; }\n")?;
+    fs::write(proj.join("flake.lock"), "{\"version\":7}\n")?;
+    let fingerprint = proj.join("fingerprint");
+    let drv = proj.join("shell.drv");
+    let evaluations = proj.join("evaluations");
+    fs::write(&fingerprint, "first")?;
+    let fake_nix = case.write_exec(
+        "fake-nix",
+        r#"#!/bin/sh
+case "$1" in
+  flake)
+    printf 'metadata\n' >> metadata
+    printf '{"fingerprint":"%s"}\n' "$(cat fingerprint)"
+    ;;
+  eval)
+    printf 'eval\n' >> evaluations
+    touch shell.drv
+    printf '{"attr":"%s","drv":"%s","watches":[],"scope":{"prefix":"","excluded":[]}}\n' \
+      "$(cat fingerprint)" "$PWD/shell.drv"
+    ;;
+  *) exit 2 ;;
+esac
+"#,
+    )?;
+    let inspect = |cwd: &Path| {
+        let mut command = flakenv_cmd(&case.root, cwd);
+        command.env("FLAKENV_NIX_BIN", &fake_nix).arg("status");
+        command
+    };
+    let children = [&proj, &sibling, &proj, &sibling]
+        .into_iter()
+        .map(|cwd| {
+            inspect(cwd)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    for child in children {
+        let output = child.wait_with_output()?;
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("attr: first"));
+    }
+    assert_eq!(fs::read_to_string(&evaluations)?.lines().count(), 1);
+    assert_eq!(
+        fs::read_to_string(proj.join("metadata"))?.lines().count(),
+        5
+    );
+
+    fs::write(fingerprint, "updated")?;
+    let updated = inspect(&sibling).output()?;
+    assert!(updated.status.success());
+    assert!(String::from_utf8_lossy(&updated.stdout).contains("attr: updated"));
+    assert_eq!(fs::read_to_string(&evaluations)?.lines().count(), 2);
+
+    fs::remove_file(drv)?;
+    assert!(inspect(&proj).output()?.status.success());
+    assert_eq!(fs::read_to_string(&evaluations)?.lines().count(), 3);
     Ok(())
 }
 

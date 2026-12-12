@@ -234,11 +234,12 @@ def _dry_plan(stderr: str, /) -> frozendict[str, str | int | None]:
         build is None and fetch is None and any(line.strip() and not line.startswith("warning: ") for line in stderr.splitlines())
     ):
         raise ValueError(f"unsupported Nix dry-run output:\n{stderr}")
+    count, download, unpacked = ("0", None, None) if fetch is None else fetch.groups("1")
     return frozendict(
         dry_run_to_build=0 if build is None else int(build[1] or 1),
-        dry_run_to_fetch=0 if fetch is None else int(fetch[1] or 1),
-        planned_download=None if fetch is None else fetch[2],
-        planned_unpacked=None if fetch is None else fetch[3],
+        dry_run_to_fetch=int(count),
+        planned_download=download,
+        planned_unpacked=unpacked,
     )
 
 

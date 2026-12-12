@@ -10,12 +10,16 @@ use thiserror::Error;
 
 use crate::cache::Activation;
 use crate::hooks::{Env, command_in};
-use crate::trust::canonical_or_self;
+use crate::trust::{
+    TrustError, canonical_or_self, sha256_hex, with_file_lock, write_atomic_private,
+};
 
 // --- [ERRORS] ----------------------------------------------------------------------------
 
 #[derive(Debug, Error)]
 pub(crate) enum RouterError {
+    #[error(transparent)]
+    Storage(#[from] TrustError),
     #[error("cannot run {program}: {source}")]
     Spawn {
         program: String,
@@ -32,6 +36,8 @@ pub(crate) enum RouterError {
     },
     #[error("expected a worktree-relative watch path, got {0}")]
     Watch(PathBuf),
+    #[error("flake inputs changed during evaluation of {0}")]
+    Changed(PathBuf),
 }
 
 // --- [MODELS] ----------------------------------------------------------------------------
@@ -42,14 +48,27 @@ pub(crate) enum RootKind {
     Envrc(PathBuf),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Route {
     pub(crate) attr: String,
     pub(crate) drv: Option<String>,
     pub(crate) activation: Option<Activation>,
     pub(crate) scope: Option<Scope>,
-    source: Option<PathBuf>,
+    pub(crate) source: Option<PathBuf>,
     watches: Vec<PathBuf>,
+    #[serde(skip)]
+    pub(crate) fingerprint: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FlakeMetadata {
+    fingerprint: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct CachedRoutes<P, R> {
+    fingerprint: String,
+    routes: Vec<(P, R)>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -66,6 +85,16 @@ impl Scope {
 }
 
 impl Route {
+    fn derivations_are_available(&self) -> bool {
+        self.drv
+            .as_deref()
+            .is_some_and(|drv| Path::new(drv).is_file())
+            && self
+                .activation
+                .as_ref()
+                .is_none_or(|activation| Path::new(&activation.derivation).is_file())
+    }
+
     pub(crate) fn watches(&self, root: &Path) -> Result<Vec<PathBuf>, RouterError> {
         self.watches
             .iter()
@@ -148,6 +177,109 @@ pub(crate) fn discover_root(cwd: &Path, home: Option<&Path>) -> Option<RootKind>
 }
 
 pub(crate) fn resolve(
+    nix: &str,
+    root: &Path,
+    cwd: &Path,
+    system: &str,
+    choice: Option<&str>,
+    env: &Env,
+    cache: &Path,
+) -> Result<Route, RouterError> {
+    let evaluate = || evaluate(nix, root, cwd, system, choice, env);
+    if !Path::new(nix).is_absolute() {
+        return evaluate();
+    }
+    let Some(source) = fingerprint(nix, root, env) else {
+        return evaluate();
+    };
+    let nix_path = canonical_or_self(Path::new(nix));
+    let settings: Vec<_> = env
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("NIX_")
+                || key.starts_with("GIT_")
+                || matches!(key.as_str(), "HOME" | "XDG_CONFIG_HOME")
+        })
+        .collect();
+    let Ok(key) = serde_json::to_vec(&(root, system, choice, nix_path, settings)) else {
+        return evaluate();
+    };
+    let cache = cache.join("routes-v1").join(sha256_hex(&[&key]));
+    let entry = cache.with_extension("json");
+    let relative = cwd.strip_prefix(root).unwrap_or_else(|_| Path::new(""));
+    let covers = |previous: &Path, route: &Route| {
+        choice.is_some()
+            || route
+                .scope
+                .as_ref()
+                .map_or_else(|| previous == relative, |scope| scope.contains(relative))
+    };
+    let read = || {
+        fs::read(&entry)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<CachedRoutes<PathBuf, Route>>(&bytes).ok())
+            .filter(|cached| cached.fingerprint == source)
+            .map_or_else(Vec::new, |cached| cached.routes)
+    };
+    let take = |routes: &mut Vec<(PathBuf, Route)>| {
+        routes
+            .extract_if(.., |(previous, route)| {
+                covers(previous, route) && route.derivations_are_available()
+            })
+            .next()
+            .map(|(_, route)| Route {
+                fingerprint: Some(source.clone()),
+                ..route
+            })
+    };
+    if let Some(route) = take(&mut read()) {
+        return Ok(route);
+    }
+    // Reuse the observed fingerprint when another process evaluated the same snapshot.
+    with_file_lock(&cache.with_extension("lock"), || {
+        let mut routes = read();
+        if let Some(route) = take(&mut routes) {
+            return Ok(route);
+        }
+        let mut route = evaluate()?;
+        if fingerprint(nix, root, env).as_ref() != Some(&source) {
+            return Err(RouterError::Changed(root.to_path_buf()));
+        }
+        route.fingerprint = Some(source.clone());
+        if route.derivations_are_available() {
+            let cached = CachedRoutes {
+                fingerprint: source.clone(),
+                routes: routes
+                    .iter()
+                    .filter(|(previous, old)| !covers(previous, old))
+                    .map(|(previous, old)| (previous.as_path(), old))
+                    .chain(std::iter::once((relative, &route)))
+                    .collect(),
+            };
+            if let Ok(bytes) = serde_json::to_vec(&cached) {
+                let _ = write_atomic_private(&entry, &bytes);
+            }
+        }
+        Ok(route)
+    })
+    .or_else(|error| match error {
+        RouterError::Storage(_) => evaluate(),
+        other => Err(other),
+    })
+}
+
+pub(crate) fn fingerprint(nix: &str, root: &Path, env: &Env) -> Option<String> {
+    let output = command_in(nix, root, env)
+        .args(["flake", "metadata", "--json", "--no-update-lock-file", "."])
+        .output()
+        .ok()?;
+    output.status.success().then_some(())?;
+    serde_json::from_slice::<FlakeMetadata>(&output.stdout)
+        .ok()
+        .map(|metadata| metadata.fingerprint)
+}
+
+fn evaluate(
     nix: &str,
     root: &Path,
     cwd: &Path,
@@ -242,15 +374,46 @@ pub(crate) fn shell_quote(raw: &str) -> String {
 
 pub(crate) fn source_watches(root: &Path, git: &str, env: &Env) -> Vec<PathBuf> {
     let mut paths = vec![root.join("flake.nix"), root.join("flake.lock")];
+    let dot_git = root.join(".git");
+    if !dot_git.is_dir() {
+        paths.push(dot_git);
+    }
     let tracked = command_in(git, root, env)
-        .args(["rev-parse", "--path-format=absolute", "--git-path", "index"])
+        .args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "HEAD",
+            "--git-path",
+            "index",
+            "--git-path",
+            "packed-refs",
+            "--git-path",
+            "reftable/tables.list",
+            "--git-common-dir",
+        ])
         .output();
     if let Ok(index) = tracked
         && index.status.success()
     {
-        paths.push(PathBuf::from(
-            String::from_utf8_lossy(&index.stdout).trim_end(),
-        ));
+        let mut git_paths = index
+            .stdout
+            .strip_suffix(b"\n")
+            .unwrap_or(&index.stdout)
+            .split(|&byte| byte == b'\n')
+            .map(|path| Path::new(std::ffi::OsStr::from_bytes(path)));
+        if let Some(head) = git_paths.next() {
+            paths.push(head.to_path_buf());
+            let common = git_paths.next_back();
+            paths.extend(git_paths.map(Path::to_path_buf));
+            if let Some(common) = common
+                && let Ok(head) = fs::read(head)
+                && let Some(reference) = head.strip_prefix(b"ref: ")
+            {
+                let reference = reference.strip_suffix(b"\n").unwrap_or(reference);
+                paths.push(common.join(std::ffi::OsStr::from_bytes(reference)));
+            }
+        }
         if let Ok(files) = command_in(git, root, env)
             .args(["ls-files", "-z", "--", "*.nix", "*toolchain.toml"])
             .output()

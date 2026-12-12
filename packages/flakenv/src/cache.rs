@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::hooks::{Env, command_in};
@@ -76,25 +76,25 @@ const SHELL_VARS: &[&str] = &[
 
 // --- [MODELS] ----------------------------------------------------------------------------
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Activation {
     version: u32,
     profile: PathBuf,
-    derivation: String,
+    pub(crate) derivation: String,
     path: Vec<Value>,
     variables: BTreeMap<String, Variable>,
     hook: String,
     pub(crate) watches: Vec<PathBuf>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 enum Value {
     Literal(String),
     Command { command: String },
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 enum Variable {
     Value(Value),

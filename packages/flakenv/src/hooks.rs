@@ -11,7 +11,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::shell_identifier;
-use crate::router::{Route, Scope, Watch, shell_quote};
+use crate::router::{Route, Scope, Watch, fingerprint, shell_quote};
 
 // --- [MODELS] ----------------------------------------------------------------------------
 
@@ -30,7 +30,14 @@ pub(crate) struct Layer {
     scope: Option<Scope>,
     pub(crate) watches: Vec<Watch>,
     pub(crate) layout: PathBuf,
+    source: Option<Source>,
     changes: Changes,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+enum Source {
+    Watched,
+    Fingerprint(String),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -90,7 +97,22 @@ impl Layer {
             scope: route.scope,
             watches,
             layout,
+            source: if route.source.is_some() && route.activation.is_some() {
+                Some(Source::Watched)
+            } else {
+                route.fingerprint.map(Source::Fingerprint)
+            },
             changes,
+        }
+    }
+
+    pub(crate) fn source_is_current(&self, nix: &str, env: impl FnOnce() -> Env) -> bool {
+        match &self.source {
+            Some(Source::Watched) => true,
+            Some(Source::Fingerprint(expected)) => {
+                fingerprint(nix, &self.root, &env()).as_ref() == Some(expected)
+            }
+            None => false,
         }
     }
 

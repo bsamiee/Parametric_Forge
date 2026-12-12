@@ -1,5 +1,7 @@
 // --- [IMPORTS] ---------------------------------------------------------------------------
 
+use std::collections::BTreeSet;
+use std::env;
 use std::fs::{self, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -16,19 +18,29 @@ static CASE_SEQ: AtomicU64 = AtomicU64::new(0);
 struct Fixture {
     root: PathBuf,
     nix: PathBuf,
+    caller_path: String,
 }
 
 impl Fixture {
     fn new() -> io::Result<Self> {
         let seq = CASE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("flakenv-exports-{}-{seq}", process::id()));
+        let root = env::temp_dir().join(format!("flakenv-exports-{}-{seq}", process::id()));
         fs::create_dir_all(root.join("tools/bin"))?;
+        let caller_path = env::var("PATH")
+            .map_err(io::Error::other)?
+            .split(':')
+            .filter(|path| path.starts_with('/'))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(":");
         let nix = root.join("fake-nix");
         fs::write(
             &nix,
             r#"#!/bin/sh
 if [ "${NIX_CONFIG-}" = invalid-line ]; then exit 70; fi
 case "$1" in
+  flake) test -f fingerprint && printf '{"fingerprint":"%s"}\n' "$(cat fingerprint)" ;;
   eval) cat route.json ;;
   build) ln -s "$FLAKENV_TEST_PROFILE" "$3" ;;
   print-dev-env) ln -sfn "$FLAKENV_TEST_PROFILE" "$7" && cat profile ;;
@@ -37,7 +49,11 @@ esac
 "#,
         )?;
         fs::set_permissions(&nix, Permissions::from_mode(0o755))?;
-        Ok(Self { root, nix })
+        Ok(Self {
+            root,
+            nix,
+            caller_path,
+        })
     }
 
     fn checkout(&self, name: &str, attr: &str) -> io::Result<PathBuf> {
@@ -51,6 +67,7 @@ esac
                 "attr": attr,
                 "drv": "/nix/store/mock.drv",
                 "scope": { "prefix": "", "excluded": ["alternate"] },
+                "source": project,
                 "watches": ["watched.toml"],
                 "activation": {
                     "version": 1,
@@ -85,7 +102,7 @@ esac
             .env("FLAKENV_PATH_PRIORITY", "/machine-priority")
             .env("FLAKENV_NIX_BIN", &self.nix)
             .env("FLAKENV_BASH_BIN", "bash")
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", &self.caller_path)
             .env_remove("FLAKENV_ANGRR_BIN")
             .env_remove("_FLAKENV_STATE")
             .env_remove("DIRENV_DIFF");
@@ -138,8 +155,8 @@ fn shared_profile_rebases_every_caller_and_worktree() -> io::Result<()> {
         initial,
         json!({
             "CALLER_RESULT": "first",
-            "PATH": format!("/machine-priority:{}/.venv/bin:{}/tools/bin:/usr/bin:/bin",
-                first.display(), fixture.root.display()),
+            "PATH": format!("/machine-priority:{}/.venv/bin:{}/tools/bin:{}",
+                first.display(), fixture.root.display(), fixture.caller_path),
             "PROJECT": first,
             "UNSET": null,
             "VIRTUAL_ENV": null
@@ -202,7 +219,10 @@ fn shell_restores_missing_and_empty_values_and_preserves_caller_path_edits() -> 
         .env("FLAKENV_TEST_BIN", env!("CARGO_BIN_EXE_flakenv"))
         .env_remove("BASH_ENV")
         .output()?;
-    assert_eq!(stdout(output)?, "absent|||/caller:/usr/bin:/bin\n");
+    assert_eq!(
+        stdout(output)?,
+        format!("absent|||/caller:{}\n", fixture.caller_path)
+    );
     Ok(())
 }
 
@@ -283,6 +303,54 @@ fn active_shell_observes_a_watched_directory_appearing_and_disappearing() -> io:
 }
 
 #[test]
+fn active_shell_observes_implicit_flake_inputs_without_a_watch_contract() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let project = fixture.checkout("worktree", "default")?;
+    let route_file = project.join("route.json");
+    let mut route: Map<String, Value> =
+        serde_json::from_slice(&fs::read(&route_file)?).map_err(io::Error::other)?;
+    route.remove("source");
+    fs::write(
+        &route_file,
+        serde_json::to_vec(&route).map_err(io::Error::other)?,
+    )?;
+    let mut route = Value::Object(route);
+    let forced = route
+        .pointer_mut("/activation/variables/FORCED")
+        .ok_or_else(|| io::Error::other("fixture activation has no FORCED variable"))?;
+    *forced = json!("new");
+    fs::write(
+        project.join("route.next"),
+        serde_json::to_vec(&route).map_err(io::Error::other)?,
+    )?;
+    fs::write(project.join("fingerprint"), "initial")?;
+
+    let output = fixture
+        .cmd(&project)
+        .env_remove("BASH_ENV")
+        .args([
+            "exec",
+            "--",
+            "bash",
+            "-ec",
+            r#"
+            [ "$FORCED" = project ]
+            [ -z "$("$1" sync)" ]
+            mv route.next route.json
+            printf changed > fingerprint
+            patch=$("$1" sync)
+            eval "$patch"
+            [ "$FORCED" = new ]
+        "#,
+            "--",
+            env!("CARGO_BIN_EXE_flakenv"),
+        ])
+        .output()?;
+    assert_eq!(stdout(output)?, "");
+    Ok(())
+}
+
+#[test]
 fn failed_evaluation_never_emits_a_previous_environment_and_retries() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let project = fixture.checkout("worktree", "default")?;
@@ -351,6 +419,7 @@ fn native_shell_is_kept_within_its_root_and_rebased_elsewhere() -> io::Result<()
     let fixture = Fixture::new()?;
     let native = fs::canonicalize(fixture.checkout("native", "default")?)?;
     let target = fs::canonicalize(fixture.checkout("another", "default")?)?;
+    let native_path = format!("/native/bin:{}", fixture.caller_path);
     let export = |cwd: &Path| {
         let out = fixture
             .cmd(cwd)
@@ -359,12 +428,12 @@ fn native_shell_is_kept_within_its_root_and_rebased_elsewhere() -> io::Result<()
             .env(
                 "_FLAKENV_NATIVE_STATE",
                 json!({
-                    "PATH": {"before": "/usr/bin:/bin", "after": "/native/bin:/usr/bin:/bin"},
+                    "PATH": {"before": fixture.caller_path, "after": native_path},
                     "NATIVE_VAR": {"before": null, "after": "native"}
                 })
                 .to_string(),
             )
-            .env("PATH", "/native/bin:/usr/bin:/bin")
+            .env("PATH", &native_path)
             .env("NATIVE_VAR", "native")
             .args(["export", "json", "--clean"])
             .output()?;
