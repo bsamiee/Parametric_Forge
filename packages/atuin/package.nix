@@ -24,9 +24,15 @@ mkPackageOverride pkgs.atuin (
     };
     cargoHash = "sha256-jStFR1P+qEoUj1ibrV0f6yn1j9zptkEq57o0EORx7dU=";
     cargoBuildFeatures = lib.remove "clipboard" old.cargoBuildFeatures;
-    patches = [ ./threads-batch.patch ];
+    patches = [
+      ./threads-batch.patch
+      ./transcript-discovery.patch
+    ];
     postPatch = (old.postPatch or "") + ''
-      # Allow a page of 100 tagged, encrypted 64 KiB payloads and keep the JSON buffer bounded.
+      substituteInPlace crates/atuin-daemon/src/{disk_budget,session_capture/engine/mod}.rs \
+        --replace-fail '.fetch_update(' '.try_update('
+
+      # A single encrypted record must fit with its JSON envelope even after a page is split.
       substituteInPlace crates/atuin-server/src/router.rs \
         --replace-fail \
           '.route("/api/v0/record", post(handlers::v0::record::post))' \
@@ -34,7 +40,11 @@ mkPackageOverride pkgs.atuin (
             .route(
                 "/api/v0/record",
                 post(handlers::v0::record::post)
-                    .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+                    .layer(axum::extract::DefaultBodyLimit::max(
+                        usize::try_from(settings.max_record_size.as_u64())
+                            .unwrap_or(usize::MAX)
+                            .saturating_add(1024 * 1024),
+                    )),
             )
           ''}
 

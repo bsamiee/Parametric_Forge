@@ -1,352 +1,350 @@
-diff --git a/crates/atuin-client/src/ai_session/database.rs b/crates/atuin-client/src/ai_session/database.rs
-index 61614d18..1aa8e826 100644
---- a/crates/atuin-client/src/ai_session/database.rs
-+++ b/crates/atuin-client/src/ai_session/database.rs
-@@ -712,18 +712,34 @@ impl AiSessionDatabase {
-         session: &HarnessSession,
-         checkpoint: Checkpoint,
-     ) -> Result<(), DbError> {
--        db::query(
--            "INSERT OR REPLACE INTO checkpoints (harness, session_id, \"offset\", digest) VALUES \
--             (?, ?, ?, ?)",
--        )
--        .bind(session.harness as i64)
--        .bind(session.session.as_ref())
--        // Both are kept bit for bit: a checkpoint may use every bit of either (opencode's packs
--        // two places into `at`, its top bit set).
--        .bind(checkpoint.at.cast_signed())
--        .bind(checkpoint.digest.cast_signed())
--        .execute(self.db.pool())
--        .await?;
-+        self.set_checkpoints(&[(session.clone(), checkpoint)]).await
-+    }
-+
-+    /// [`Self::set_checkpoint`] for each of `checkpoints`, in one transaction: capture stores a
-+    /// batch of rows from many sessions at once, and checkpoints each of them with one commit.
-+    pub async fn set_checkpoints(
-+        &self,
-+        checkpoints: &[(HarnessSession, Checkpoint)],
-+    ) -> Result<(), DbError> {
-+        if checkpoints.is_empty() {
-+            return Ok(());
-+        }
-+        let mut tx = self.db.pool().begin_with("BEGIN IMMEDIATE").await?;
-+        for (session, checkpoint) in checkpoints {
-+            db::query(
-+                "INSERT OR REPLACE INTO checkpoints (harness, session_id, \"offset\", digest) \
-+                 VALUES (?, ?, ?, ?)",
-+            )
-+            .bind(session.harness as i64)
-+            .bind(session.session.as_ref())
-+            // Both are kept bit for bit: a checkpoint may use every bit of either (opencode's
-+            // packs two places into `at`, its top bit set).
-+            .bind(checkpoint.at.cast_signed())
-+            .bind(checkpoint.digest.cast_signed())
-+            .execute(&mut *tx)
-+            .await?;
-+        }
-+        tx.commit().await?;
- 
-         Ok(())
-     }
-diff --git a/crates/atuin-daemon/src/session_capture/engine/mod.rs b/crates/atuin-daemon/src/session_capture/engine/mod.rs
-index b013ae8f..fb0f8bbb 100644
 --- a/crates/atuin-daemon/src/session_capture/engine/mod.rs
 +++ b/crates/atuin-daemon/src/session_capture/engine/mod.rs
-@@ -46,6 +46,17 @@ const UNTIMED_GRACE: Duration = Duration::from_secs(5);
+@@ -12,5 +12,5 @@
+ };
+ use atuin_common::harnesstools::session::{
+-    AnyMessage, CaptureError, Checkpoint, RuntimeError, SessionEvent, SessionId, TitleChange,
++    AnyMessage, CaptureError, Checkpoint, Content, RuntimeError, SessionEvent, SessionId, TitleChange,
+ };
+ use atuin_common::sync::BlockingPool;
+@@ -23,5 +23,5 @@
+ use super::hooks::WarmStep;
+ use super::message_enricher::{MessageEnricher, SYNTHETIC};
+-use super::{AppendError, CaptureLocks, Sink, StoreState};
++use super::{AppendError, CaptureLocks, Sink, StoreState, ToolCapture};
+ 
+ /// Backoff bounds for retrying a harness listener. One whose session directory does not exist yet
+@@ -45,4 +45,9 @@
  /// sessions keep coming, when none is waiting to be handled (see [`UNTIMED_GRACE`]).
  const UNTIMED_GRACE_BUSY: u32 = 12;
- 
-+/// How long the rows of a line read wait for the lines read after it, across every session of
-+/// the harness, to be stored with them: one append of the batch (a transaction of the record
-+/// store, one of the sidecar, one move of the watermark) and one write of its checkpoints, in
-+/// place of one of each per line. The watcher looks at a transcript written lately at least
-+/// this often, so a batch holds what every busy session wrote meanwhile; search and the tail
-+/// see a row within it.
++
++/// Commit on the first deadline, row count or estimated payload budget, at a line boundary.
 +const BATCH_WINDOW: Duration = Duration::from_secs(2);
-+
-+/// The most rows a batch holds: one this full is stored at once (a backlog read in).
 +const BATCH_ROWS: usize = 256;
-+
++const BATCH_BYTES: usize = 1024 * 1024;
+ 
  pub struct SessionCaptureEngine {
-     listeners: Vec<JoinHandle<()>>,
- }
-@@ -184,6 +195,11 @@ async fn capture(
-     // content's first line may end past where the old content was read to).
+@@ -175,4 +180,5 @@
      // ponytail: kept for every session seen, as `events()` keeps its handles.
      let mut reads: HashMap<SessionId, u32> = HashMap::new();
-+    // Rows read and not stored yet (see [`BATCH_WINDOW`]). Stored before anything reads a
-+    // session's stored rows back (a warm-up) or appends rows of its own (see [`hold`]), so the
-+    // sidecar is never read short of a row captured before, nor a session's rows stored out of
-+    // order.
 +    let mut batch = Batch::default();
  
      loop {
-         // When a session's rows waiting for a timestamp may be stored with capture time.
-@@ -191,6 +207,7 @@ async fn capture(
-         let due_of =
+@@ -182,7 +188,11 @@
              move |seen: Instant| (quiet_from + grace).min(seen + grace * UNTIMED_GRACE_BUSY);
          let due = untimed.values().map(|(seen, _)| due_of(*seen)).min();
-+        let flush_at = batch.due();
++        let deadline = batch.due;
          tokio::select! {
-             // A line already read goes first, as it may give them their timestamp.
+-            // A line already read goes first, as it may give them their timestamp.
              biased;
-@@ -214,11 +231,13 @@ async fn capture(
++            () = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
++                batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
++            }
++            // A line already read goes before the quiet timer, as it may give rows their timestamp.
+             ev = events.next() => {
+                 let Some(ev) = ev else { break };
+@@ -203,15 +213,24 @@
+                     }
                      let read = reads.insert(session.clone(), checkpoint.generation);
++                    let restarted_read = read.is_some_and(|read| read != checkpoint.generation);
++                    if (opened.is_some() || restarted_read) && batch.pending.contains(&session) {
++                        batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
++                    }
                      if let Some(from) = opened {
                          let start = Start::of(from, checkpoint);
-+                        flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
                          // A new read retries whatever a failed append lost.
                          stuck.remove(&session);
-                         untimed.remove(&session);
+-                        untimed.remove(&session);
++                        if untimed.remove(&session).is_some() {
++                            hold(sink, &mut held, &session, enricher.finish(&session)).await;
++                        }
                          warm(sink, &mut enricher, &session, start).await;
-                     } else if read.is_some_and(|read| read != checkpoint.generation) {
-+                        flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
+-                    } else if read.is_some_and(|read| read != checkpoint.generation) {
++                    } else if restarted_read {
                          restarted(sink, &mut enricher, &mut stuck, &mut held, &mut untimed, &session)
                              .await;
                      }
-@@ -230,7 +249,7 @@ async fn capture(
-                         return;
+                     let rows = enricher.capture(&session, &message);
++                    if !rows.is_empty() || enricher.has_untimed(&session) {
++                        batch.mark(sink, &enricher, &session).await;
++                    }
+                     if rows.is_empty() {
+                         if enricher.has_untimed(&session) {
+@@ -221,5 +240,9 @@
                      }
                      untimed.remove(&session);
 -                    store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
-+                    batch.push(session.clone(), rows, checkpoint);
++                    if batch.pending.contains(&session) {
++                        batch.push(sink, session.clone(), rows, checkpoint);
++                    } else {
++                        store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
++                    }
                  };
                  if let Err(panic) = AssertUnwindSafe(line).catch_unwind().await {
-                     tracing::error!(
-@@ -242,12 +261,18 @@ async fn capture(
-                     // Its bookkeeping may be half set up (not warmed yet, or half captured): set
-                     // up again from what the sidecar holds of the session, whichever read of its
+@@ -234,8 +257,12 @@
                      // transcript this is, as the lines after this one follow what is stored. Rows
--                    // waiting for a timestamp are stored first, as on a restart.
-+                    // waiting for a timestamp are stored first, as on a restart, after the rows
-+                    // read before them.
-+                    flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
+                     // waiting for a timestamp are stored first, as on a restart.
++                    batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
                      untimed.remove(&session);
                      let rows = enricher.finish(&session);
                      hold(sink, &mut held, &session, rows).await;
                      warm(sink, &mut enricher, &session, Start::Resumed).await;
-                 }
-+                // Lines read go first, so a busy capture stores its batch here once it is due.
-+                if batch.ready() {
-+                    flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
 +                }
++                if batch.full() {
++                    batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
+                 }
              }
-             () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
-                 let now = Instant::now();
-@@ -256,11 +281,91 @@ async fn capture(
-                 for session in quiet {
+@@ -247,8 +274,95 @@
                      let Some((_, checkpoint)) = untimed.remove(&session) else { continue };
                      let rows = enricher.finish(&session);
 -                    store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
-+                    batch.push(session, rows, checkpoint);
-                 }
-+                flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
+-                }
+-            }
+-        }
++                    if !batch.pending.contains(&session) {
++                        store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
++                        continue;
++                    }
++                    batch.push(sink, session, rows, checkpoint);
++                    if batch.full() {
++                        batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
++                    }
++                }
++                batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
 +            }
-+            () = tokio::time::sleep_until(flush_at.unwrap_or_else(Instant::now)), if flush_at.is_some() => {
-+                flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
-             }
-         }
-     }
-+    flush(sink, &enricher, &mut stuck, &mut held, &mut batch).await;
++        }
++    }
++    batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
 +}
 +
-+/// Lines read whose rows are not stored yet: their rows in the order read, and each line's
-+/// session, how many of the rows it made and the checkpoint just past it.
++/// One durable replay point per unfinished session. A crash after projection but
++/// before checkpointing must recount synthetic IDs from the start, not from the tail.
 +#[derive(Default)]
 +struct Batch {
 +    rows: Vec<Message>,
 +    lines: Vec<(SessionId, usize, Checkpoint)>,
-+    /// When its first line was read.
-+    since: Option<Instant>,
++    pending: HashSet<SessionId>,
++    bytes: usize,
++    due: Option<Instant>,
 +}
 +
 +impl Batch {
-+    fn push(&mut self, session: SessionId, rows: Vec<Message>, checkpoint: Checkpoint) {
-+        self.since.get_or_insert_with(Instant::now);
-+        self.lines.push((session, rows.len(), checkpoint));
++    async fn mark(&mut self, sink: &Sink, enricher: &MessageEnricher, id: &SessionId) {
++        if !self.pending.contains(id) {
++            match sink.sidecar.set_checkpoint(&enricher.handle(id), Checkpoint::REPLAY).await {
++                Ok(()) => { self.pending.insert(id.clone()); }
++                Err(e) => tracing::warn!(?e, "replay marker unavailable; using individual capture"),
++            }
++        }
++    }
++
++    fn full(&self) -> bool {
++        self.rows.len() >= BATCH_ROWS || self.bytes >= BATCH_BYTES
++    }
++
++    fn push(&mut self, sink: &Sink, id: SessionId, mut rows: Vec<Message>, at: Checkpoint) {
++        // IDs include original content. Discard omitted payloads before buffering or cloning.
++        for row in &mut rows {
++            row.content.retain_mut(|block| {
++                match block {
++                    Content::ToolResult(result) if sink.tools.output() == ToolCapture::Names => {
++                        result.output = serde_json::Value::Null;
++                    }
++                    Content::Reasoning(_) => *block = Content::ReasoningSummary { tokens: None },
++                    Content::Other(_) | Content::Unknown(_) => return false,
++                    _ => {}
++                }
++                true
++            });
++        }
++        self.bytes += BATCH_BYTES - rows.iter().fold(BATCH_BYTES, super::remaining_bytes);
++        self.due.get_or_insert_with(|| Instant::now() + BATCH_WINDOW);
++        self.lines.push((id, rows.len(), at));
 +        self.rows.extend(rows);
 +    }
 +
-+    /// When it is stored, however many lines come meanwhile: [`BATCH_WINDOW`] after its first.
-+    fn due(&self) -> Option<Instant> {
-+        self.since.map(|since| since + BATCH_WINDOW)
-+    }
-+
-+    /// Whether it is stored now: due, or holding [`BATCH_ROWS`].
-+    fn ready(&self) -> bool {
-+        self.rows.len() >= BATCH_ROWS || self.due().is_some_and(|due| due <= Instant::now())
-+    }
-+}
-+
-+/// [`store`] each of `batch`'s lines, emptying it: every row in one append, then each session
-+/// checkpointed just past its last line, all in one write, unless an append of it failed
-+/// ([`store`]'s `stuck`).
-+///
-+/// Should the append fail, each line is stored again on its own, as [`store`] does, so a failure
-+/// holds back only the checkpoints of the sessions whose rows it lost: the dedup gate passes
-+/// over what the failed append stored. A session holding rows no read can bring back ([`Held`])
-+/// has them retried before its new rows, so a batch with one is stored line by line too.
-+async fn flush(
-+    sink: &Sink,
-+    enricher: &MessageEnricher,
-+    stuck: &mut HashSet<SessionId>,
-+    held: &mut Held,
-+    batch: &mut Batch,
-+) {
-+    let Batch { rows, lines, .. } = std::mem::take(batch);
-+    let one_by_one = if lines.iter().any(|(session, ..)| held.contains_key(session)) {
-+        true
-+    } else if rows.is_empty() {
-+        false
-+    } else if let Err(e) = append_rows(sink, &rows).await {
-+        tracing::warn!(?e, "failed to capture a batch of ai-session messages; storing each line");
-+        true
-+    } else {
-+        false
-+    };
-+    if one_by_one {
-+        let mut rows = rows.into_iter();
-+        for (session, count, checkpoint) in lines {
-+            let line = rows.by_ref().take(count).collect();
-+            store(sink, enricher, stuck, held, &session, line, checkpoint).await;
++    async fn flush(
++        &mut self,
++        sink: &Sink,
++        enricher: &MessageEnricher,
++        stuck: &mut HashSet<SessionId>,
++        held: &mut Held,
++        untimed: &HashMap<SessionId, (Instant, Checkpoint)>,
++    ) {
++        self.due = None;
++        self.bytes = 0;
++        let rows = std::mem::take(&mut self.rows);
++        let lines = std::mem::take(&mut self.lines);
++        let last: HashMap<_, _> = lines.iter().map(|(id, _, at)| (id, *at)).collect();
++        // Retry a refused batch through the ordinary per-message path. It waits for a
++        // rebuilding store and holds failures separately, without retiring REPLAY mid-batch.
++        if last.keys().any(|id| held.contains_key(*id))
++            || (!rows.is_empty() && sink.append_live(rows.clone()).await.is_err())
++        {
++            let mut rows = rows.into_iter();
++            for (id, count, _) in &lines {
++                hold(sink, held, id, rows.by_ref().take(*count).collect()).await;
++            }
 +        }
-+        return;
-+    }
-+    // A session's lines come in the order of its read, so its last checkpoint is its furthest.
-+    let last: HashMap<SessionId, Checkpoint> =
-+        lines.into_iter().map(|(session, _, checkpoint)| (session, checkpoint)).collect();
-+    let checkpoints: Vec<_> = last
-+        .into_iter()
-+        .filter(|(session, _)| !stuck.contains(session))
-+        .map(|(session, checkpoint)| (enricher.handle(&session), checkpoint))
-+        .collect();
-+    if let Err(e) = sink.sidecar.set_checkpoints(&checkpoints).await {
-+        tracing::warn!(?e, "failed to record ai-session checkpoints");
-+    }
- }
- 
- /// The read of `session` started over from the beginning of its transcript, which was replaced
-@@ -322,7 +427,7 @@ async fn hold(sink: &Sink, held: &mut Held, session: &SessionId, rows: Vec<Messa
- /// append failed, or the session holds rows no read can bring back ([`Held`]), which are retried
- /// first.
- ///
--/// A row refused because the store is unavailable (see [`Sink::append`]) pauses the listener
-+/// A row refused because the store is unavailable (see [`Sink::append_live`]) pauses the listener
- /// until the store is ready again (a rebuild succeeding), then is retried, so the line is neither
- /// lost nor checkpointed past meanwhile. Should the store stay unavailable, a restart re-reads it
- /// from the checkpoint.
-@@ -347,19 +452,24 @@ pub(super) async fn store(
-     if stuck.contains(session) || held.contains_key(session) {
-         return;
-     }
--    // ponytail: one checkpoint write per row; batch per session on idle if it shows up in
--    // profiles.
-     if let Err(e) = sink.sidecar.set_checkpoint(&enricher.handle(session), checkpoint).await {
-         tracing::warn!(?e, "failed to record ai-session checkpoint");
++        for (id, at) in last {
++            if !untimed.contains_key(id) && !held.contains_key(id) {
++                store(sink, enricher, stuck, held, id, Vec::new(), at).await;
++                self.pending.remove(id);
++            }
++        }
      }
  }
- 
--/// Append `msg`, waiting (not retrying hot) for the store to be ready whenever it is refused as
--/// unavailable. Gives up only if the store's state can no longer change (the facade is gone).
-+/// Append `msg` ([`append_rows`]).
- pub(super) async fn append(sink: &Sink, msg: Message) -> Result<Appended, AppendError> {
-+    let appended = append_rows(sink, std::slice::from_ref(&msg)).await?;
-+    Ok(appended[0])
-+}
-+
-+/// Append `rows` in order, their records pushed in one transaction and projected in another,
-+/// waiting (not retrying hot) for the store to be ready whenever it is refused as unavailable.
-+/// Gives up only if the store's state can no longer change (the facade is gone).
-+async fn append_rows(sink: &Sink, rows: &[Message]) -> Result<Vec<Appended>, AppendError> {
-     let mut state = sink.state.clone();
-     loop {
--        match sink.append(msg.clone()).await {
-+        match sink.append_live(rows.to_vec()).await {
-             Err(AppendError::Unavailable) => {
-                 tracing::debug!("ai-session store unavailable; capture paused until it is ready");
-                 if state.wait_for(|state| *state == StoreState::Ready).await.is_err() {
-diff --git a/crates/atuin-daemon/src/session_capture/mod.rs b/crates/atuin-daemon/src/session_capture/mod.rs
-index 918deb3c..eb9c2a91 100644
+@@ -392,5 +506,7 @@
+     pub(super) fn of(from: Option<Checkpoint>, first: Checkpoint) -> Self {
+         match from {
+-            Some(from) if first.generation == 0 && first.at > from.at => Self::Resumed,
++            Some(from) if from != Checkpoint::REPLAY && first.generation == 0 && first.at > from.at => {
++                Self::Resumed
++            }
+             _ => Self::Beginning,
+         }
 --- a/crates/atuin-daemon/src/session_capture/mod.rs
 +++ b/crates/atuin-daemon/src/session_capture/mod.rs
-@@ -95,7 +95,7 @@ pub enum RebuildError {
- 
- /// Capture's locks, as [`Sink::lock_ready`] takes them: the record being pushed or pushed but
- /// not projected yet, and the sidecar's local projection lock. Owned, so a capture can hand them
--/// to the task that finishes it (see [`Sink::append`]).
-+/// to the task that finishes it (see [`Sink::append_live`]).
- type CaptureLocks =
-     (tokio::sync::OwnedMutexGuard<Arc<[Message]>>, tokio::sync::OwnedMutexGuard<()>);
- 
-@@ -204,7 +204,17 @@ impl Sink {
-         self.tools != ToolCapture::Names
-     }
- 
--    /// Persist and project `msg`, unless its logical message is already projected.
-+    /// [`Self::append_live`] of `msg` alone.
-+    #[cfg(test)]
-+    pub(crate) async fn append(&self, msg: Message) -> Result<Appended, AppendError> {
-+        let appended = self.append_live(vec![msg]).await?;
-+        Ok(appended[0])
-+    }
+@@ -439,4 +439,11 @@
+             stored.entry(&msg.session).or_default().push(&msg.source_id);
+         }
++        let mut reset = ResetPolicy {
++            calls: &self.unsafe_calls,
++            sessions: match self.tools {
++                ToolCapture::Names => HashSet::new(),
++                _ => stored.keys().map(|&id| id.clone()).collect(),
++            },
++        };
+         let mut seen = HashSet::new();
+         for (session, source_ids) in stored {
+@@ -452,4 +459,5 @@
+             .unzip();
+         if new.is_empty() {
++            reset.sessions.clear();
+             return Ok(appended);
+         }
+@@ -518,4 +526,5 @@
+         }
+         let pushed = self.records.push_all(&new).await?;
++        reset.sessions.clear();
+         #[cfg(feature = "octavo")]
+         upload.start();
+@@ -692,4 +701,24 @@
+     /// Where each session runs, as its last row to say did.
+     cwds: HashMap<HarnessSession, PathBuf>,
++}
 +
-+    /// Persist and project each of `msgs`, in order, unless its logical message is already
-+    /// projected, as [`Self::append_all`] does, for rows captured as they happen, which an
-+    /// import's aren't: each thread one written since capture started is stored new in may be
-+    /// shared.
-     ///
-     /// Only while the store is [`StoreState::Ready`]: this waits out a rebuild, and refuses with
-     /// [`AppendError::Unavailable`] (writing nothing) while the store is unavailable, as the
-@@ -213,17 +223,10 @@ impl Sink {
-     /// Cancel-safe: dropped while it waits for the store or its locks, it has written nothing;
-     /// once it has them, the rest (capture policy, dedup check, push and projection) runs to the
-     /// end in a task of its own, which dropping this does not stop. (Stopped between its push and
--    /// its projection, the record would be in the record store but neither projected nor
--    /// pending, so the next capture of the line would find it missing from the sidecar and push
--    /// it again; stopped once policy forgot a credential command waiting for its output, the
-+    /// its projection, the records would be in the record store but neither projected nor
-+    /// pending, so the next capture of the lines would find them missing from the sidecar and push
-+    /// them again; stopped once policy forgot a credential command waiting for its output, the
-     /// output appended again would be kept.)
--    pub(crate) async fn append(&self, msg: Message) -> Result<Appended, AppendError> {
--        let appended = self.append_live(vec![msg]).await?;
--        Ok(appended[0])
--    }
--
--    /// [`Self::append_all`] for rows captured as they happen, which an import's aren't: each thread
--    /// one written since capture started is stored new in may be shared.
-     pub(crate) async fn append_live(
-         &self,
-         msgs: Vec<Message>,
-@@ -231,7 +234,7 @@ impl Sink {
-         self.append_from(Origin::Live, msgs).await
-     }
- 
--    /// [`Self::append`] each of `msgs`, in order (each session's lines as they come): their
-+    /// [`Self::append_live`] each of `msgs`, in order (each session's lines as they come): their
-     /// records pushed in one transaction and projected in another, as an import needs to be
-     /// quick. Returns what became of each.
-     pub(crate) async fn append_all(
-@@ -811,8 +814,8 @@ pub(crate) enum StoreState {
-     /// The sidecar holds every record: capture (when enabled) and import are running.
-     Ready,
-     /// Opening or reprojecting the store failed; capture and import are refused (see
--    /// [`Sink::append`]) until restart, or, once startup recovery had succeeded, until a rebuild
--    /// succeeds.
-+    /// [`Sink::append_live`]) until restart, or, once startup recovery had succeeded, until a
-+    /// rebuild succeeds.
-     Unavailable,
++/// A failed push can leave a prefix stored. Forget tentative policy state while still under
++/// the capture locks; the next append repairs the projection before rewarming these sessions.
++struct ResetPolicy<'a> {
++    calls: &'a parking_lot::Mutex<UnsafeCalls>,
++    sessions: HashSet<HarnessSession>,
++}
++
++impl Drop for ResetPolicy<'_> {
++    fn drop(&mut self) {
++        if !self.sessions.is_empty() {
++            let mut calls = self.calls.lock();
++            calls.pending.retain(|(session, _)| !self.sessions.contains(session));
++            for session in &self.sessions {
++                calls.warmed.remove(session);
++                calls.cwds.remove(session);
++            }
++        }
++    }
  }
  
-@@ -1055,8 +1058,8 @@ impl AiHarnessSessionCapture {
-         // unavailable by the time this looks.) From then on it follows the setting
-         // ([`Self::set_capture`]), so turning it on or off takes effect without a restart.
-         // Stopping aborts the listeners mid-read, as a restart does: an append runs to the end on
--        // its own (see [`Sink::append`]), and the checkpoint never passes a line not stored, so
--        // turning capture back on reads again whatever was not. Rows a listener holds in memory
-+        // its own (see [`Sink::append_live`]), and the checkpoint never passes a line not stored,
-+        // so turning capture back on reads again whatever was not. Rows a listener holds in memory
-         // for a transcript replaced under it ([`engine::Held`]) go with it, as on a restart.
-         // On from the start, capture starts from when the daemon did, not once the store is
-         // ready: a session written while it recovers is new (see [`SessionCaptureEngine::spawn`]).
+@@ -717,4 +746,8 @@
+ /// the thread's own allocator arena holds on to memory, tens of megabytes across a busy ingest.
+ fn bulky(msg: &Message) -> bool {
++    remaining_bytes(BULKY, msg) == 0
++}
++
++fn remaining_bytes(mut left: usize, msg: &Message) -> usize {
+     fn size(value: &serde_json::Value, left: &mut usize) {
+         match value {
+@@ -732,5 +765,4 @@
+         }
+     }
+-    let mut left = BULKY;
+     for block in &msg.content {
+         match block {
+@@ -750,8 +782,8 @@
+         }
+         if left == 0 {
+-            return true;
+-        }
+-    }
+-    false
++            break;
++        }
++    }
++    left
+ }
+ 
+--- a/crates/atuin-daemon/src/session_capture/message_enricher.rs
++++ b/crates/atuin-daemon/src/session_capture/message_enricher.rs
+@@ -6,5 +6,5 @@
+ use atuin_common::harnesstools::continuation;
+ pub(super) use atuin_common::harnesstools::session::synthetic::SYNTHETIC;
+-use atuin_common::harnesstools::session::synthetic::{self, content_hash};
++use atuin_common::harnesstools::session::synthetic;
+ use atuin_common::harnesstools::session::{
+     AnyMessage, Content, Message as HarnessMessage, ParentKind, SessionId, TitleChange, TitleSource,
+@@ -218,5 +218,5 @@
+         match m.id() {
+             Some(id) => SourceId::from(String::from(id)),
+-            None => synthetic_id(content_hash(session, m), 0),
++            None => synthetic_id(synthetic::content_hash(session, m), 0),
+         }
+     }
+@@ -264,5 +264,5 @@
+         Some(id) => SourceId::from(String::from(id)),
+         None => {
+-            let hash = content_hash(session, m);
++            let hash = synthetic::hash_with_content(session, m, &content);
+             let ordinal = state.occurrences.entry(hash).or_insert(0);
+             let id = synthetic_id(hash, *ordinal);
+--- a/crates/atuin-common/src/harnesstools/session/synthetic.rs
++++ b/crates/atuin-common/src/harnesstools/session/synthetic.rs
+@@ -15,9 +15,18 @@
+ /// in any of it (two usage records written in one millisecond) never share an id.
+ pub fn content_hash<M: Message + ?Sized>(session: &SessionId, m: &M) -> u64 {
++    hash_with_content(session, m, &m.content())
++}
++
++/// Use the same bytes when the caller has already decoded the content.
++pub fn hash_with_content<M: Message + ?Sized>(
++    session: &SessionId,
++    m: &M,
++    content: &[super::Content],
++) -> u64 {
+     let canonical = serde_json::json!([
+         session.as_ref(),
+         m.timestamp().map(Timestamp::as_nanosecond).map(|ns| ns.to_string()),
+         m.role(),
+-        m.content(),
++        content,
+         m.title(),
+         m.model(),
+--- a/crates/atuin-common/src/harnesstools/session/mod.rs
++++ b/crates/atuin-common/src/harnesstools/session/mod.rs
+@@ -278,5 +278,7 @@
+                             let messages = changed
+                                 .filter_map(std::future::ready)
+-                                .flat_map(|(session, from)| session.messages_from(from));
++                                .flat_map(|(session, from)| {
++                                    session.messages_from(from.filter(|&at| at != Checkpoint::REPLAY))
++                                });
+                             let (tagged, handle) = futures::stream::abortable(
+                                 messages.map(move |item| (tag.clone(), item)),
+--- a/crates/atuin-common/src/harnesstools/session/checkpoint.rs
++++ b/crates/atuin-common/src/harnesstools/session/checkpoint.rs
+@@ -36,4 +36,7 @@
+ 
+ impl Checkpoint {
++    /// Capture started a write. Reopen even an idle source and recount from its beginning.
++    pub const REPLAY: Self = Self { at: 0, digest: 0, generation: 0 };
++
+     /// A checkpoint just past `item`, found at `at`.
+     #[must_use]

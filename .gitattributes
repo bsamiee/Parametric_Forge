@@ -2,7 +2,7 @@
 
 * text=auto eol=lf
 # Unified diffs prefix blank lines and Go's indented context with a literal space.
-packages/*.patch whitespace=-blank-at-eol,-space-before-tab
+*.patch whitespace=-blank-at-eol,-space-before-tab
 
 # --- [GENERATED] ------------------------------------------------------------------------
 

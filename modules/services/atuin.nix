@@ -304,6 +304,8 @@ in
               lib.mkForce (lib.replaceString "%" "%%" atuin.database.uri)
             );
             RUST_LOG = "warn,atuin_server=info";
+            # A 32 MiB transcript line can expand when encrypted and encoded.
+            ATUIN_MAX_RECORD_SIZE = "64MiB";
             ATUIN_TRUSTED_PROXIES = "127.0.0.1/32,::1/128";
             ATUIN_METRICS__ENABLE = "true";
           }
@@ -451,10 +453,6 @@ in
             fi
           '';
         };
-
-        config.local.zsh.deferred.atuin-index = lib.hm.dag.entryAnywhere ''
-          ATUIN_SHELL=zsh ${atuin} __internal prepare-search-index >/dev/null 2>&1 &!
-        '';
       };
   };
 }

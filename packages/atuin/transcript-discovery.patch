@@ -1,0 +1,162 @@
+--- a/crates/atuin-common/src/fs/tree_watcher/builder.rs
++++ b/crates/atuin-common/src/fs/tree_watcher/builder.rs
+@@ -129,4 +129,13 @@
+     /// Start watching `root`, yielding each regular file the [`filter`](Self::filter) accepts.
+     pub fn watch(self, root: impl AsRef<Path>) -> Result<TreeWatcher, TreeWatcherError> {
++        self.watch_subtrees(root, None)
++    }
++
++    /// Select the directories to descend into, relative to the watch root.
++    pub(crate) fn watch_subtrees(
++        self,
++        root: impl AsRef<Path>,
++        descend: Option<fn(&Path) -> bool>,
++    ) -> Result<TreeWatcher, TreeWatcherError> {
+         let root = AbsPathBuf::canonicalize(root)?.into_path_buf();
+         if !root.is_dir() {
+@@ -155,5 +164,6 @@
+         let tracker = FileTracker::new(self.filter, found);
+         let pool = BlockingPool::new(self.max_workers.into());
+-        let walk = WalkPoller::new(pool.clone(), root, self.recursive);
++        let mut walk = WalkPoller::new(pool.clone(), root, self.recursive);
++        walk.descend = descend;
+         let stat = StatPoller::new(pool, self.hot_window);
+         let poller = TreeWatcherPoller::new(walk, stat, tracker);
+--- a/crates/atuin-common/src/fs/tree_watcher/walk.rs
++++ b/crates/atuin-common/src/fs/tree_watcher/walk.rs
+@@ -18,8 +18,10 @@
+ 
+ /// Walks the whole tree on the periodic scan, reconciling the tracker against what it finds.
++#[derive(Clone)]
+ pub struct WalkPoller {
+     pool: BlockingPool,
+     root: PathBuf,
+     recursive: bool,
++    pub(super) descend: Option<fn(&Path) -> bool>,
+ }
+ 
+@@ -30,4 +32,5 @@
+             root,
+             recursive,
++            descend: None,
+         }
+     }
+@@ -44,7 +47,9 @@
+         F: Fn(&Path) -> bool,
+     {
+-        let root = self.root.clone();
+-        let recursive = self.recursive;
+-        let walk = self.pool.run(move || Self::scan(&root, recursive)).await.unwrap_or_default();
++        let walk = self.clone();
++        let walk = self.pool
++            .run(move || Self::scan(&walk.root, |dir| walk.includes(dir)))
++            .await
++            .unwrap_or_default();
+         if walk.complete_dirs.is_empty() {
+             tracing::warn!("tree watcher scan read no directories; skipping prune this pass");
+@@ -64,5 +69,6 @@
+         F: Fn(&Path) -> bool,
+     {
+-        if dirs.is_empty() || !self.recursive {
++        dirs.retain(|dir| self.includes(dir));
++        if dirs.is_empty() {
+             return;
+         }
+@@ -70,5 +76,8 @@
+         dirs.sort();
+         dirs.dedup_by(|inner, outer| inner.starts_with(&**outer));
+-        let walks = self.pool.run(move || dirs.iter().map(|dir| Self::scan(dir, true)).collect());
++        let walk = self.clone();
++        let walks = self.pool.run(move || {
++            dirs.iter().map(|dir| Self::scan(dir, |sub| walk.includes(sub))).collect()
++        });
+         let walks: Vec<WalkResult> = walks.await.unwrap_or_default();
+         for (path, fingerprint) in walks.into_iter().flat_map(|walk| walk.entries) {
+@@ -77,20 +86,20 @@
+     }
+ 
++    fn includes(&self, dir: &Path) -> bool {
++        self.recursive && self.descend.is_none_or(|accept| dir.strip_prefix(&self.root).is_ok_and(accept))
++    }
++
+     /// Walk `root` best-effort, returning every readable entry plus the set of directories that
+     /// were fully read without error.
+-    fn scan(root: &Path, recursive: bool) -> WalkResult {
++    fn scan(root: &Path, descend: impl Fn(&Path) -> bool) -> WalkResult {
+         let mut pending: Vec<Arc<Path>> = vec![Arc::from(root)];
+         let listings = std::iter::from_fn(move || {
+             let dir = pending.pop()?;
+             let children = Self::read_children(&dir);
+-            if recursive {
+-                pending.extend(
+-                    children
+-                        .iter()
+-                        .flatten()
+-                        .filter(|(_, fingerprint)| matches!(fingerprint, PathFingerprint::Dir))
+-                        .map(|(path, _)| Arc::clone(path)),
+-                );
+-            }
++            pending.extend(
++                children.iter().flatten()
++                    .filter(|(path, kind)| matches!(kind, PathFingerprint::Dir) && descend(path))
++                    .map(|(path, _)| Arc::clone(path)),
++            );
+             Some((dir, children))
+         });
+@@ -160,5 +169,5 @@
+         std::fs::write(dir.path().join("sub/b"), b"x").unwrap();
+ 
+-        let walk = WalkPoller::scan(dir.path(), recursive);
++        let walk = WalkPoller::scan(dir.path(), |_| recursive);
+         assert!(walk.complete_dirs.contains(dir.path()));
+         let map = scanned_kinds(&walk.entries, dir.path());
+@@ -176,5 +185,5 @@
+         std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).unwrap();
+ 
+-        let walk = WalkPoller::scan(dir.path(), true);
++        let walk = WalkPoller::scan(dir.path(), |_| true);
+         assert!(walk.complete_dirs.contains(dir.path()));
+         let map = scanned_kinds(&walk.entries, dir.path());
+@@ -186,5 +195,5 @@
+     #[rstest]
+     fn scan_reports_incomplete_on_unreadable_root() {
+-        let walk = WalkPoller::scan(Path::new("/this/does/not/exist/anywhere"), true);
++        let walk = WalkPoller::scan(Path::new("/this/does/not/exist/anywhere"), |_| true);
+         assert!(walk.entries.is_empty());
+         assert!(walk.complete_dirs.is_empty());
+--- a/crates/atuin-common/src/harnesstools/antigravity/session.rs
++++ b/crates/atuin-common/src/harnesstools/antigravity/session.rs
+@@ -62,4 +62,6 @@
+ use crate::sync::BlockingPool;
+ 
++const LOGS: &str = ".system_generated/logs";
++
+ /// The transcript capture reads, with every field whole.
+ pub(crate) const TRANSCRIPT_FILE: &str = "transcript_full.jsonl";
+@@ -75,5 +77,5 @@
+ /// Conversation `id`'s transcript under the brain directory `root`.
+ pub(crate) fn transcript_path(root: &Path, id: &str) -> PathBuf {
+-    root.to_path_buf().joined(id).joined(".system_generated").joined("logs").joined(TRANSCRIPT_FILE)
++    root.to_path_buf().joined(id).joined(LOGS).joined(TRANSCRIPT_FILE)
+ }
+ 
+@@ -96,6 +98,7 @@
+     let mut parts = path.strip_prefix(root).ok()?.components();
+     let id = parts.next()?.as_os_str().to_str()?;
+-    let rest: Vec<_> = parts.map(|part| part.as_os_str()).collect();
+-    let session_file = rest == [".system_generated", "logs", TRANSCRIPT_FILE] || rest == [SIDECAR];
++    let rest = parts.as_path();
++    let session_file = rest == Path::new(SIDECAR)
++        || rest.strip_prefix(LOGS).is_ok_and(|file| file == Path::new(TRANSCRIPT_FILE));
+     (resume::is_plain_name(id) && session_file).then(|| SessionId::from(id.to_owned()))
+ }
+@@ -208,5 +211,8 @@
+             let files = TreeWatcher::builder()
+                 .filter(move |path| session_of(&filter_root, path).is_some())
+-                .watch(&root);
++                .watch_subtrees(&root, Some(|dir| {
++                    let mut path = dir.components();
++                    path.next().is_none() || Path::new(LOGS).starts_with(path.as_path())
++                }));
+             let files = match files {
+                 Ok(files) => files,
