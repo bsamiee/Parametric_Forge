@@ -56,8 +56,8 @@
 
       # --- [GLOBAL_DOMAIN] --------------------------------------------------------------
 
+      local.applicationDefaults.NSGlobalDomain.AppleShowAllExtensions = true;
       targets.darwin.defaults.NSGlobalDomain = {
-        AppleShowAllExtensions = true;
         AppleInterfaceStyle = "Dark";
         AppleIconAppearanceTheme = "RegularDark";
         AppleICUForce24HourTime = true;

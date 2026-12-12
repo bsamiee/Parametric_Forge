@@ -67,7 +67,11 @@ mkDotnetModule {
   projectFile = "sources/ClangSharpPInvokeGenerator/ClangSharpPInvokeGenerator.csproj";
   nugetDeps = ./deps.json;
   dotnet-runtime = dotnet-sdk;
-  dotnetFlags = [ "-p:PublishAot=false" ];
+  env.DOTNET_EnableDiagnostics = "0";
+  dotnetFlags = [
+    "-p:PublishAot=false"
+  ]
+  ++ lib.optional stdenv.buildPlatform.isDarwin "--disable-build-servers";
   executables = [ "ClangSharpPInvokeGenerator" ];
   runtimeDeps = [
     libClangSharp

@@ -165,11 +165,13 @@ in
           "ms-vscode.cmake-tools"
           "redhat.vscode-yaml"
         ];
-        vsix."pkl.pkl-vscode" = {
-          inherit (pins.pkl-vscode) version;
-          path = pkgs.fetchurl { inherit (pins.pkl-vscode) url hash; };
-        };
       };
+      pklExtension = {
+        id = "pkl.pkl-vscode";
+        inherit (pins.pkl-vscode) version;
+        path = pkgs.fetchurl { inherit (pins.pkl-vscode) url hash; };
+      };
+      pklReceipt = "${config.xdg.stateHome}/vscode/pkl-vscode.json";
 
       # --- [PREFERENCES] ----------------------------------------------------------------
 
@@ -183,11 +185,21 @@ in
         pkl = lib.getExe pkgs.pkl;
       };
       toolPaths = lib.mapAttrs (name: _: "${config.xdg.dataHome}/vscode/tools/${name}") tools;
+      machineSettings = {
+        "nix.serverPath" = toolPaths.nixd;
+        "nix.serverSettings".nixd = {
+          formatting.command = [ toolPaths.nixfmt ];
+          nixpkgs.expr = "import ${builtins.toJSON toolPaths.nixpkgs} { }";
+        };
+        "dotnetAcquisitionExtension.sharedExistingDotnetPath" = "${toolPaths.dotnet}/dotnet";
+        "pkl.cli.path" = toolPaths.pkl;
+        "pkl.lsp.java.path" = toolPaths.java;
+      };
       argvDefaults = json.generate "vscode-argv-defaults.json" {
         "enable-crash-reporter" = false;
         "remote-debugging-port" = "9223";
       };
-      settingsDefaults = json.generate "vscode-user-defaults.json" {
+      settings = {
 
         # --- [APPEARANCE]
 
@@ -276,6 +288,7 @@ in
         "extensions.ignoreRecommendations" = true;
         "json.schemaDownload.trustedDomains"."*" = true;
         "security.workspace.trust.enabled" = false;
+        "settingsSync.ignoredSettings" = builtins.attrNames machineSettings;
         "telemetry.telemetryLevel" = "off";
 
         # --- [UPDATES]
@@ -290,11 +303,6 @@ in
         # --- [NIX]
 
         "nix.enableLanguageServer" = true;
-        "nix.serverPath" = toolPaths.nixd;
-        "nix.serverSettings".nixd = {
-          formatting.command = [ toolPaths.nixfmt ];
-          nixpkgs.expr = "import ${builtins.toJSON toolPaths.nixpkgs} { }";
-        };
 
         # --- [PYTHON]
 
@@ -337,18 +345,13 @@ in
         "dotnet.inlayHints.suppressInlayHintsForParametersThatMatchArgumentName" = true;
         "dotnet.inlayHints.suppressInlayHintsForParametersThatMatchMethodIntent" = true;
         "dotnetAcquisitionExtension.enableLanguageModelTools" = false;
-        "dotnetAcquisitionExtension.sharedExistingDotnetPath" = "${toolPaths.dotnet}/dotnet";
 
         # --- [CMAKE]
 
         # Machine scope, so VS Code ignores it in workspace settings
         "cmake.languageServerOnlyMode" = true;
-
-        # --- [PKL]
-
-        "pkl.cli.path" = toolPaths.pkl;
-        "pkl.lsp.java.path" = toolPaths.java;
       };
+      settingsDefaults = json.generate "vscode-user-defaults.json" (machineSettings // settings);
 
       # --- [CODE_WAIT] ------------------------------------------------------------------
 
@@ -426,26 +429,44 @@ in
           removeAttrs config.programs.vscode-insiders.profiles [ "default" ] == { }
         ) (lib.mkForce (lib.hm.dag.entryAfter [ "writeBoundary" ] ""));
         installVSCodeExtensions = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] ''
-          provisionVSCodeExtensions() {
+          provisionVSCodeExtensions() (
             local cli=${lib.escapeShellArg code-insiders}
             local index=${lib.escapeShellArg extensionsFile}
+            local receipt=${lib.escapeShellArg pklReceipt}
+            local stamp=${lib.escapeShellArg "${config.xdg.stateHome}/activation/installVSCodeExtensions.stamp"}
             local -a code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"
               --user-data-dir ${lib.escapeShellArg userDataDir}
               --extensions-dir ${lib.escapeShellArg extensionsDir})
+            local -a selector=(${lib.getExe pkgs.jq} -n
+              --argjson desired ${lib.escapeShellArg (builtins.toJSON extensionSpec)}
+              --argjson pin ${lib.escapeShellArg (builtins.toJSON pklExtension)})
             local -a args=()
+            local bootstrap=false prior=/dev/null staging
             [[ ! -v DRY_RUN ]] || return 0
             [[ -x $cli ]] || return
+            # The previous successful bootstrap also covers deliberate uninstalls.
+            [[ -e $stamp ]] || bootstrap=true
+            [[ ! -e $receipt ]] || prior=$receipt
             [[ -e $index || -L $index ]] || index=${pkgs.writeText "empty-extension-index.json" "[]"}
             mapfile -d "" -t args < <(
-              ${lib.getExe pkgs.jq} -n --raw-output0 --argjson desired ${lib.escapeShellArg (builtins.toJSON extensionSpec)} \
-                -f ${./vscode-extensions.jq} "$index"
+              "''${selector[@]}" --raw-output0 --argjson bootstrap "$bootstrap" --slurpfile prior "$prior" \
+                --argjson captureReceipt false -f ${./vscode-extensions.jq} "$index"
             )
             wait "$!" || return
-            local releaseCount=''${args[0]}
+            local pin=''${args[0]} releaseCount=''${args[1]}
+            if [[ -n $pin ]]; then
+              run "''${code[@]}" --install-extension "$pin" || return
+              mkdir -p -- "''${receipt%/*}" || return
+              staging=''${ mktemp -- "$receipt.XXXXXX"; } || return
+              trap 'rm -f -- "$staging"' EXIT
+              "''${selector[@]}" -ec --argjson captureReceipt true -f ${./vscode-extensions.jq} \
+                ${lib.escapeShellArg extensionsFile} >"$staging" || return
+              mv -T -- "$staging" "$receipt" || return
+            fi
             # The CLI requests prereleases for the entire Marketplace batch.
-            (( releaseCount == 0 )) || run "''${code[@]}" --force "''${args[@]:1:releaseCount}" || return
-            (( ''${#args[@]} == releaseCount + 1 )) || run "''${code[@]}" --force --pre-release "''${args[@]:releaseCount+1}"
-          }
+            (( releaseCount == 0 )) || run "''${code[@]}" "''${args[@]:2:releaseCount}" || return
+            (( ''${#args[@]} == releaseCount + 2 )) || run "''${code[@]}" --pre-release "''${args[@]:releaseCount+2}"
+          )
           provisionVSCodeExtensions || _stamp_write=0
           unset -f provisionVSCodeExtensions
         '';

@@ -14,6 +14,7 @@
     };
     cleanshot = {
       id = "pl.maketheweb.cleanshotx";
+      path = "/Applications/CleanShot X.app";
       cask = "cleanshot";
     };
     wezterm = {
@@ -31,10 +32,12 @@
 
     airbuddy = {
       id = "codes.rambo.AirBuddy";
+      path = "/Applications/AirBuddy.app";
       cask = "airbuddy";
     };
     aldente = {
       id = "com.apphousekitchen.aldente-pro";
+      path = "/Applications/AlDente.app";
       cask = "aldente";
     };
     raycast = {
@@ -57,7 +60,11 @@
       schemes = [ "http" ];
       spotlightExclude = [ "Library/Application Support/Google" ];
     };
-    torBrowser.cask = "tor-browser@alpha";
+    torBrowser = {
+      id = "org.torproject.torbrowseralpha";
+      path = "/Applications/Tor Browser Alpha.app";
+      cask = "tor-browser@alpha";
+    };
 
     # --- [NETWORK]
 
@@ -77,13 +84,18 @@
     };
     microsoftAutoUpdate = {
       id = "com.microsoft.autoupdate2";
+      path = "/Library/Application Support/Microsoft/MAU2.0/Microsoft AutoUpdate.app";
       cask = "microsoft-auto-update";
       defaults = {
         ChannelName = "Beta";
         SendAllTelemetryEnabled = false;
       };
     };
-    microsoftTeams.cask = "microsoft-teams";
+    microsoftTeams = {
+      id = "com.microsoft.teams2";
+      path = "/Applications/Microsoft Teams.app";
+      cask = "microsoft-teams";
+    };
     superhuman = {
       id = "com.superhuman.electron";
       path = "/Applications/Superhuman.app";
@@ -95,7 +107,11 @@
         "Library/Application Support/Superhuman/Service Worker"
       ];
     };
-    whatsapp.cask = "whatsapp";
+    whatsapp = {
+      id = "net.whatsapp.WhatsApp";
+      path = "/Applications/WhatsApp.app";
+      cask = "whatsapp";
+    };
 
     # --- [CLOUD_STORAGE]
 
@@ -236,15 +252,18 @@
 
     calibre = {
       id = "net.kovidgoyal.calibre";
+      path = "/Applications/calibre.app";
       cask = "calibre";
       extensions = [ "epub" ];
     };
     microsoftExcel = {
       id = "com.microsoft.Excel";
+      path = "/Applications/Microsoft Excel.app";
       cask = "microsoft-excel";
     };
     microsoftWord = {
       id = "com.microsoft.Word";
+      path = "/Applications/Microsoft Word.app";
       cask = "microsoft-word";
     };
 
@@ -252,14 +271,17 @@
 
     syntaxHighlight = {
       id = "org.sbarex.SourceCodeSyntaxHighlight";
+      path = "/Applications/Syntax Highlight.app";
       cask = "syntax-highlight";
     };
     qlmarkdown = {
       id = "org.sbarex.QLMarkdown";
+      path = "/Applications/QLMarkdown.app";
       cask = "qlmarkdown";
     };
     betterzip = {
       id = "com.macitbetter.betterzip";
+      path = "/Applications/BetterZip.app";
       cask = "betterzip";
       extensions = [
         "war"
@@ -269,6 +291,7 @@
     };
     suspiciousPackage = {
       id = "com.mothersruin.SuspiciousPackageApp";
+      path = "/Applications/Suspicious Package.app";
       cask = "suspicious-package";
     };
 
@@ -350,6 +373,7 @@
     };
     linearMouse = {
       id = "com.lujjjh.LinearMouse";
+      path = "/Applications/LinearMouse.app";
       cask = "linearmouse@beta";
     };
 

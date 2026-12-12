@@ -183,7 +183,7 @@ let
       blender-daily-linux = {
         bundle = { };
         mainProgram = "blender";
-        # Alpha version string diverges from blender --version and headless Linux lacks X11/GL
+        # Blender prints its alpha version and commit on separate lines.
         versionCheck = false;
         license = "gpl3Plus";
         description = "Blender daily alpha release for headless Linux CI";
@@ -316,12 +316,10 @@ let
         };
       };
       dncdbg = {
-        bundle = { };
         license = "mit";
-        description = "Managed .NET Core debugger with MI and DAP support";
+        description = "Managed .NET debugger with Debug Adapter Protocol support";
         source = {
           repo = "viewizard/dncdbg";
-          unpack = true;
           asset = "dncdbg-{ver}-{plat}";
           platforms = {
             aarch64-darwin = "macos-arm64.zip";

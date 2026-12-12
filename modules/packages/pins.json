@@ -218,19 +218,19 @@
     "dncdbg": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-qDQH+7UbRL73yhAxmhdb2D9tlhAkvj6PWcuG7N1DZnA=",
+                "hash": "sha256-58E3hi8sv/0sLF4Kfha1GJsTywa5BhzleMWL0iP/f7k=",
                 "url": "https://github.com/viewizard/dncdbg/releases/download/v1.4.0/dncdbg-1.4.0-macos-arm64.zip"
             },
             "aarch64-linux": {
-                "hash": "sha256-EkI8wt8nqBkSuEe/ZBtuCWr0xHVerbVUDRzE8TwUcfU=",
+                "hash": "sha256-2Emi0BEmeAxwDT5Q2cC5Lx+++vC5ujkKKZ5VfmpFHOA=",
                 "url": "https://github.com/viewizard/dncdbg/releases/download/v1.4.0/dncdbg-1.4.0-linux-arm64.tar.gz"
             },
             "x86_64-linux": {
-                "hash": "sha256-towY83bfAwRnd/09VOREGlKors4tu+dKXAdQFO0hW+U=",
+                "hash": "sha256-yEtzJWrTCOjvGSN9wrvDSPY63vEzEP6fwaTX5Hevuec=",
                 "url": "https://github.com/viewizard/dncdbg/releases/download/v1.4.0/dncdbg-1.4.0-linux-x64.tar.gz"
             }
         },
-        "hashMode": "nar",
+        "hashMode": "flat",
         "version": "1.4.0"
     },
     "doctl": {

@@ -95,7 +95,7 @@ in
 
         local.redeploy.cleaners.nuget = {
           tier = "deep";
-          command = "NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
+          command = "DOTNET_EnableDiagnostics=0 NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
         };
 
         # --- [PACKAGES]
@@ -112,6 +112,10 @@ in
           NUGET_HTTP_CACHE_PATH = nugetHttpCache;
           NUGET_PLUGINS_CACHE_PATH = "${nugetCache}/plugins-cache";
           NUGET_SCRATCH = "${nugetCache}/scratch";
+        }
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          # Reused MSBuild nodes can leave orphaned processes and sockets on macOS.
+          MSBUILDDISABLENODEREUSE = lib.mkDefault "1";
         };
       };
   };

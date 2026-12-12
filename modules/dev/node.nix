@@ -48,9 +48,11 @@
         };
         pnpm = {
           tier = "deep";
-          prune."${xdg.cacheHome}/pnpm" = 14;
           command = ''
-            [[ ! -d ${lib.escapeShellArg storeDir} ]] || PNPM_CONFIG_STORE_DIR=${lib.escapeShellArg storeDir} ${lib.getExe pnpm} store prune --reporter=silent
+            [[ ! -d ${lib.escapeShellArg storeDir} ]] || (
+              cd ${lib.escapeShellArg xdg.cacheHome}
+              PNPM_CONFIG_STORE_DIR=${lib.escapeShellArg storeDir} ${lib.getExe pnpm} store prune --reporter=append-only
+            )
           '';
         };
       };

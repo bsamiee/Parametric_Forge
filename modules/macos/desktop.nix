@@ -66,7 +66,7 @@
 
       # --- [FINDER] ---------------------------------------------------------------------
 
-      targets.darwin.defaults."com.apple.finder" = {
+      local.applicationDefaults."com.apple.finder" = {
         ShowMountedServersOnDesktop = true;
         FXDefaultSearchScope = "SCcf";
         FXPreferredViewStyle = "Nlsv";
@@ -79,10 +79,7 @@
         FXEnableExtensionChangeWarning = false;
         FXRemoveOldTrashItems = true;
         _FXSortFoldersFirstOnDesktop = true;
-        _FXEnableColumnAutoSizing = true;
         ShowRecentTags = false;
-        FavoriteTagNames = [ ];
-        SidebarShowingiCloudDesktop = false;
       };
 
       # --- [TRACKPAD_AND_MOUSE] ---------------------------------------------------------
