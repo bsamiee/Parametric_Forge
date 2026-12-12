@@ -167,6 +167,7 @@
           pkgs.gitMinimal
           pkgs.jq
           pkgs.ripgrep
+          pkgs.rsync
         ];
 
         # --- [KERNEL_AND_NETWORK] -------------------------------------------------------

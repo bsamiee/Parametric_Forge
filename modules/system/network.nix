@@ -50,6 +50,10 @@ let
       options = {
         host = mkDerived types.str "${name}.${network.domain}";
         url = mkDerived types.str "https://${config.host}";
+        tailnetPort = mkOption {
+          type = types.nullOr types.port;
+          default = null;
+        };
         health = mkOption {
           type = types.nullOr (
             types.submodule {
@@ -195,9 +199,12 @@ in
           authNetrcRelative = lib.mkIf network.caches.private.authRead "op/nix-netrc";
         };
         nx-cache.health.path = "/health";
-        storage.health = {
-          path = "/health/ready";
-          tailnetHost = "derby";
+        storage = {
+          tailnetPort = 7412;
+          health = {
+            path = "/health/ready";
+            tailnetHost = "derby";
+          };
         };
       };
 

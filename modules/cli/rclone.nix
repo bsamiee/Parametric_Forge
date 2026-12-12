@@ -111,15 +111,24 @@ in
           service_account_file = secrets.gamServiceAccount;
         };
       }
-      // lib.optionalAttrs (network.services ? storage) {
-        storage = {
-          type = "s3";
-          provider = "Other";
-          region = "us-east-1";
-          # Omit restated force_path_style (provider = "Other" defaults to path-style)
-          endpoint = network.services.storage.url;
-        };
-      }
+      // lib.optionalAttrs (network.services ? storage) (
+        let
+          svc = network.services.storage;
+        in
+        {
+          storage = {
+            type = "s3";
+            provider = "Other";
+            region = "us-east-1";
+            # Omit restated force_path_style (provider = "Other" defaults to path-style)
+            endpoint =
+              if (svc.health.tailnetHost or null) != null && (svc.tailnetPort or null) != null then
+                "http://${hosts.${svc.health.tailnetHost}.fqdn}:${toString svc.tailnetPort}"
+              else
+                svc.url;
+          };
+        }
+      )
       //
         lib.optionalAttrs
           ((network.tailnet.taildrive.enable or false) && (network.tailnet.taildrive.name or null) != null)

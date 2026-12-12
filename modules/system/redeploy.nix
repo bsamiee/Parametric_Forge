@@ -192,11 +192,11 @@
           done
           if systemctl is-active --quiet tailscaled.service && command -v tailscale >/dev/null 2>&1; then
             if [[ ''${ tailscale debug prefs 2>/dev/null || :; } =~ \"RelayServerPort\":[[:space:]]*[1-9] ]]; then
-              [[ ''${ tailscale debug peer-relay 2>/dev/null || :; } == *[0-9]* ]] || errs+=("peer_relay inactive")
+              [[ ''${ tailscale debug peer-relay-sessions 2>/dev/null || :; } == *[0-9]* ]] || errs+=("peer_relay inactive")
             fi
           fi
           if systemctl is-active --quiet postgresql.service; then
-            if pg_vals=''${ run0 -u postgres psql -AtF $'\x1f' -c "SELECT current_setting('io_method'), current_setting('data_checksums'), current_setting('data_directory')" 2>/dev/null; }; then
+            if pg_vals=''${ run0 --pipe -u postgres psql -AtF $'\x1f' -c "SELECT current_setting('io_method'), current_setting('data_checksums'), current_setting('data_directory')" 2>/dev/null; }; then
               IFS=$'\x1f' read -r pg_io pg_csum pg_data <<<"$pg_vals"
               [[ $pg_io == io_uring ]] || errs+=("pg io_method != io_uring")
               [[ $pg_csum == on ]] || errs+=("pg data_checksums != on")
@@ -229,7 +229,7 @@
             check_unit
             if (( deep && has_restic_backup )); then
               snap_ok=1
-              snap_ts=''${ run0 -u postgres restic-postgresql --no-cache snapshots --latest 1 --json 2>/dev/null | jq -r '.[0].time // ""'; } \
+              snap_ts=''${ run0 --pipe -u postgres restic-postgresql --no-cache snapshots --latest 1 --json 2>/dev/null | jq -r '.[0].time // ""'; } \
                 || { errs+=("restic snapshots failed"); snap_ts=""; snap_ok=0; }
               if (( snap_ok )); then
                 if [[ -z $snap_ts ]]; then

@@ -144,7 +144,7 @@
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       config.local.routes.${name} = {
-        port = 7412;
+        port = network.services.${name}.tailnetPort;
         allowlist = network.tailnet.cidrs;
       };
       config.networking.firewall.interfaces.${config.services.tailscale.interfaceName}.allowedTCPPorts =
