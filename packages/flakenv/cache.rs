@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
@@ -19,21 +19,16 @@ use crate::trust::{
 
 // --- [CONSTANTS] -------------------------------------------------------------------------
 
-const RUN_HOOK: &str = r#"
+const RUN_PROFILE: &str = r#"
 watch_file() { :; }
 watch_dir() { :; }
-if [[ -n $1 ]]; then
-  _flakenv_old_top=${NIX_BUILD_TOP-}
-  trap '
-    if [[ ${NIX_BUILD_TOP-} == */nix-shell.* && $NIX_BUILD_TOP != "$_flakenv_old_top" ]]; then
-      command rmdir -- "$NIX_BUILD_TOP" 2>/dev/null || :
-    fi
-  ' EXIT
-  source "$1" >&2
-fi
-while IFS= read -r name; do
-  printf '%s=%s\0' "$name" "${!name}"
-done < <(compgen -e)
+_flakenv_old_top=${NIX_BUILD_TOP-}
+trap '
+  if [[ ${NIX_BUILD_TOP-} == */nix-shell.* && $NIX_BUILD_TOP != "$_flakenv_old_top" ]]; then
+    command rmdir -- "$NIX_BUILD_TOP" 2>/dev/null || :
+  fi
+' EXIT
+source /dev/fd/3 3<&0 </dev/null >&2
 "#;
 
 const SHELL_VARS: &[&str] = &[
@@ -145,6 +140,8 @@ pub(crate) enum CacheError {
         attr: String,
         stderr: String,
     },
+    #[error("shell hook exited before exporting the environment: {0}")]
+    MissingEnvironment(String),
     #[error("unsupported environment descriptor version {0}")]
     Version(u32),
     #[error("invalid exported variable name {0}")]
@@ -245,13 +242,13 @@ impl Target<'_> {
         &self,
         command: &mut Command,
         operation: &'static str,
-    ) -> Result<Vec<u8>, CacheError> {
+    ) -> Result<Output, CacheError> {
         let output = command.output().map_err(|source| CacheError::Spawn {
             program: command.get_program().to_string_lossy().into_owned(),
             source,
         })?;
         if output.status.success() {
-            Ok(output.stdout)
+            Ok(output)
         } else {
             Err(CacheError::Command {
                 operation,
@@ -282,8 +279,8 @@ impl Target<'_> {
             Value::Command { command } => {
                 let script = command.replace("@root@", &crate::router::shell_quote(&root));
                 let output = self.command(&mut self.bash(&script, env), "variable command")?;
-                let text =
-                    String::from_utf8(output).map_err(|_| CacheError::Text("variable command"))?;
+                let text = String::from_utf8(output.stdout)
+                    .map_err(|_| CacheError::Text("variable command"))?;
                 Ok(text.trim_end_matches('\n').to_owned())
             }
         }
@@ -309,7 +306,7 @@ impl Target<'_> {
 
     fn apply_profile(&self, layout: &Path, env: &mut Env) -> Result<(), CacheError> {
         let rc = layout.join("profile.rc");
-        with_file_lock(&layout.join("build.lock"), || {
+        let profile = with_file_lock(&layout.join("build.lock"), || -> Result<_, CacheError> {
             if self.route.drv.is_none() || !rc.is_file() || !layout.join("gcroot").exists() {
                 let args_prefix = [
                     "print-dev-env",
@@ -329,24 +326,34 @@ impl Target<'_> {
                     },
                     |drv| format!("{drv}^out"),
                 );
-                let bytes = self.command(
+                let output = self.command(
                     command_in(self.nix, self.root, env)
                         .args(args_prefix)
                         .arg(layout.join("gcroot"))
                         .arg(installable),
                     "nix print-dev-env",
                 )?;
-                write_atomic_private(&rc, &bytes)?;
+                write_atomic_private(&rc, &output.stdout)?;
             }
-            self.hook(RUN_HOOK, &rc, env)
-        })
+            // An open file keeps this revision alive across concurrent reloads.
+            Ok(fs::File::open(&rc).map_err(io_err(&rc))?)
+        })?;
+        self.hook(RUN_PROFILE, profile.into(), env)
     }
 
-    fn hook(&self, script: &str, arg: &Path, env: &mut Env) -> Result<(), CacheError> {
-        let output = self.command(self.bash(script, env).arg(arg), "shell hook")?;
-        let text = String::from_utf8(output).map_err(|_| CacheError::Text("shell hook"))?;
+    fn hook(&self, script: &str, input: Stdio, env: &mut Env) -> Result<(), CacheError> {
+        let dump = crate::router::shell_quote(option_env!("FLAKENV_ENV_BIN").unwrap_or("env"));
+        let script = format!("{script}\ncommand {dump} -0");
+        let output = self.command(self.bash(&script, env).stdin(input), "shell hook")?;
+        let text = String::from_utf8(output.stdout).map_err(|_| CacheError::Text("shell hook"))?;
         let captured: BTreeMap<_, _> = text
-            .split_terminator('\0')
+            .strip_suffix('\0')
+            .ok_or_else(|| {
+                CacheError::MissingEnvironment(
+                    String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                )
+            })?
+            .split('\0')
             .filter_map(|entry| entry.split_once('='))
             .filter(|(key, _)| legacy(key))
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
@@ -414,8 +421,8 @@ impl Target<'_> {
                 }
             }
             if !activation.hook.is_empty() {
-                let script = format!("{{\n{}\n}} >&2\n{RUN_HOOK}", activation.hook);
-                self.hook(&script, Path::new(""), &mut env)?;
+                let script = format!("{{\n{}\n}} >&2", activation.hook);
+                self.hook(&script, Stdio::null(), &mut env)?;
             }
             watches.push(Watch::new(bin));
         } else {

@@ -26,12 +26,11 @@ impl Fixture {
         let seq = CASE_SEQ.fetch_add(1, Ordering::Relaxed);
         let root = env::temp_dir().join(format!("flakenv-exports-{}-{seq}", process::id()));
         fs::create_dir_all(root.join("tools/bin"))?;
+        let mut seen = BTreeSet::new();
         let caller_path = env::var("PATH")
             .map_err(io::Error::other)?
             .split(':')
-            .filter(|path| path.starts_with('/'))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
+            .filter(|path| path.starts_with('/') && seen.insert(*path))
             .collect::<Vec<_>>()
             .join(":");
         let nix = root.join("fake-nix");
@@ -42,6 +41,7 @@ if [ "${NIX_CONFIG-}" = invalid-line ]; then exit 70; fi
 case "$1" in
   flake) test -f fingerprint && printf '{"fingerprint":"%s"}\n' "$(cat fingerprint)" ;;
   eval) cat route.json ;;
+  develop) printf '%s\n' "$(pwd -P)" "$3" ;;
   build) ln -s "$FLAKENV_TEST_PROFILE" "$3" ;;
   print-dev-env) ln -sfn "$FLAKENV_TEST_PROFILE" "$7" && cat profile ;;
   *) exit 2 ;;
@@ -408,6 +408,11 @@ fn failing_native_profile_hook_stops_capture() -> io::Result<()> {
     assert!(!output.status.success());
     assert_eq!(output.stdout, b"");
     assert!(String::from_utf8_lossy(&output.stderr).contains("hook failed"));
+    fs::write(&profile, "echo stopped >&2\nexit 0\n")?;
+    let incomplete = cmd.output()?;
+    assert!(!incomplete.status.success());
+    assert_eq!(incomplete.stdout, b"");
+    assert!(String::from_utf8_lossy(&incomplete.stderr).contains("stopped"));
     fs::write(profile, "export PRECAPTURE=correct\n")?;
     assert_eq!(
         json_output(cmd.output()?)?.get("PRECAPTURE"),
@@ -421,6 +426,11 @@ fn native_shell_is_kept_within_its_root_and_rebased_elsewhere() -> io::Result<()
     let fixture = Fixture::new()?;
     let native = fs::canonicalize(fixture.checkout("native", "default")?)?;
     let target = fs::canonicalize(fixture.checkout("another", "default")?)?;
+    let shell = fixture
+        .cmd(&target)
+        .args(["shell", "../native#default"])
+        .output()?;
+    assert_eq!(stdout(shell)?, format!("{}\n.#default\n", native.display()));
     let native_path = format!("/native/bin:{}", fixture.caller_path);
     let export = |cwd: &Path| {
         let out = fixture

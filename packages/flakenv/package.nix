@@ -1,6 +1,7 @@
 {
   angrr,
   bashInteractive,
+  coreutils,
   direnv,
   gitMinimal,
   lib,
@@ -12,7 +13,7 @@
 
 mkCrate {
   root = ./.;
-  test.nativeCheckInputs = [ bashInteractive ];
+  cargo.FLAKENV_ENV_BIN = lib.getExe' coreutils "env";
   package = {
     env = {
       FLAKENV_ANGRR_BIN = lib.getExe angrr;

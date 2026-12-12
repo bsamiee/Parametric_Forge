@@ -487,9 +487,7 @@ impl Runtime {
         Ok(())
     }
 
-    fn exec(&self, program: &OsString, args: &[OsString], next: &Env) -> CliError {
-        let mut cmd = Command::new(program);
-        cmd.args(args);
+    fn exec(&self, cmd: &mut Command, next: &Env) -> CliError {
         for (key, value) in hooks::diff(&self.env, next) {
             match value {
                 Some(value) => {
@@ -501,7 +499,7 @@ impl Runtime {
             }
         }
         CliError::Exec {
-            program: program.to_string_lossy().into_owned(),
+            program: cmd.get_program().to_string_lossy().into_owned(),
             source: cmd.exec(),
         }
     }
@@ -513,8 +511,23 @@ impl Runtime {
         command: &[OsString],
     ) -> Result<(), CliError> {
         let base = self.neutral()?;
+        let mut nix = Command::new(&self.nix);
         let flake_ref = match flake_ref {
-            Some(target) => target,
+            Some(target) => {
+                let (location, suffix) =
+                    target.split_at(target.find(['?', '#']).unwrap_or(target.len()));
+                let (scheme, path) = location
+                    .strip_prefix("path:")
+                    .map_or(("", location), |path| ("path:", path));
+                let dir = Path::new(path);
+                if dir.is_absolute() || dir.starts_with(".") || dir.starts_with("..") {
+                    let root = dir.canonicalize()?;
+                    nix.current_dir(&root).env("PWD", &root);
+                    format!("{scheme}.{suffix}")
+                } else {
+                    target
+                }
+            }
             None => match self.root(cwd) {
                 Some(RootKind::Flake(root)) => {
                     let route = router::resolve(self, &root, cwd, None, &base, false)?;
@@ -523,16 +536,11 @@ impl Runtime {
                 None | Some(RootKind::Envrc(_)) => ".".to_owned(),
             },
         };
-        let mut args = vec![
-            OsString::from("develop"),
-            "--no-write-lock-file".into(),
-            flake_ref.into(),
-        ];
+        nix.args(["develop", "--no-write-lock-file", &flake_ref]);
         if !command.is_empty() {
-            args.push("--command".into());
-            args.extend_from_slice(command);
+            nix.arg("--command").args(command);
         }
-        Err(self.exec(&OsString::from(&self.nix), &args, &base))
+        Err(self.exec(&mut nix, &base))
     }
 
     fn trust(&self, cwd: &Path, path: Option<&Path>, allow: bool) -> Result<(), CliError> {
@@ -548,8 +556,9 @@ impl Runtime {
             }
             Some(RootKind::Flake(root)) => Ok(deny_root(&self.dirs, &root)?),
             Some(RootKind::Envrc(root)) => Err(self.exec(
-                &OsString::from(&self.direnv),
-                &[if allow { "allow" } else { "deny" }.into(), root.into()],
+                Command::new(&self.direnv)
+                    .arg(if allow { "allow" } else { "deny" })
+                    .arg(root),
                 &self.env,
             )),
             None => Err(CliError::NoFlake(search.to_path_buf())),
@@ -586,8 +595,7 @@ impl Runtime {
                 Ok(())
             }
             Some(RootKind::Envrc(_)) => Err(self.exec(
-                &OsString::from(&self.direnv),
-                &[if reload { "reload" } else { "status" }.into()],
+                Command::new(&self.direnv).arg(if reload { "reload" } else { "status" }),
                 &self.env,
             )),
             None if reload => Err(CliError::NoFlake(cwd.to_path_buf())),
@@ -619,7 +627,7 @@ fn run() -> Result<(), CliError> {
                 return Ok(());
             };
             let (env, _) = runtime.project(&cwd, dev_shell.as_deref(), true)?;
-            Err(runtime.exec(program, args, &env))
+            Err(runtime.exec(Command::new(program).args(args), &env))
         }
         Action::Hook {
             target: HookTarget::Claude,
