@@ -7,6 +7,19 @@
     in
     {
 
+      # --- [BOOTLOADER] -----------------------------------------------------------------
+
+      # Each limit counts the selected generation. A zero slice would retain all of them.
+      boot.loader =
+        let
+          current = mkDefault 1;
+        in
+        {
+          grub.configurationLimit = current;
+          systemd-boot.configurationLimit = current;
+          limine.maxGenerations = current;
+        };
+
       # --- [MEMORY] ---------------------------------------------------------------------
 
       # systemd.oomd.enable defaults to true in nixpkgs 27.05pre with CONFIG_PSI enabled

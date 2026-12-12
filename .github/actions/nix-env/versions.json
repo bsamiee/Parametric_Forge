@@ -20,7 +20,6 @@
             "min-free": 2147483648,
             "narinfo-cache-negative-ttl": 60,
             "narinfo-cache-positive-ttl": 86400,
-            "stalled-download-timeout": 30,
             "warn-dirty": false
         },
         "strictEval": {

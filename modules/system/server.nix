@@ -177,10 +177,6 @@
           "tcp_bbr"
         ];
         boot.tmp.cleanOnBoot = true;
-        boot.loader = {
-          systemd-boot.configurationLimit = mkDefault 5;
-          grub.configurationLimit = mkDefault 5;
-        };
         # RPF stays delegated to networking.firewall.checkReversePath (default "loose", Tailscale-safe)
         boot.kernel.sysctl = lib.mapAttrs (_: lib.mkOverride 900) {
           "net.core.default_qdisc" = "fq";

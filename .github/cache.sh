@@ -13,8 +13,13 @@ require_main() {
 }
 
 # Release runs on ubuntu-slim without the Bash 5.3 and jq tool shell.
-if [[ ${1:?Expected plan, build, pin or require-main} == require-main ]]; then
+if [[ ${1:?Expected plan, build, pin or require-tag} == require-tag ]]; then
     require_main
+    revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs%2Ftags%2F${TAG:?}" --jq .sha)
+    [[ $revision == "$GITHUB_SHA" ]] || {
+        printf '::error::Tag %s points to %s. Expected %s.\n' "$TAG" "$revision" "$GITHUB_SHA" >&2
+        exit 1
+    }
     exit
 fi
 
@@ -89,10 +94,11 @@ case $1 in
             checked_plan | (select(env.CACHE_SYSTEM == null) | .bootstrap) // (.matrix[] | select(.system == env.CACHE_SYSTEM).targets)
         ' "$plan" >"$work/targets"
         time jq -er '.[]' "$work/targets" | nix build --stdin --keep-going --print-build-logs --no-update-lock-file \
-            --out-link "$work/result" --json | jq -L .github -er '
-                include "cache";
-                keys as $expected | input | checked_outputs($expected)[]
-            ' "$work/targets" - >"$work/built"
+            --out-link "$work/result" --json >"$work/outputs"
+        jq -L .github -er '
+            include "cache";
+            keys as $expected | input | checked_outputs($expected)[]
+        ' "$work/targets" "$work/outputs" >"$work/built"
         time "${NIKS3_BIN:?}" push --stdin --auth-token-script "${AUTH_TOKEN_SCRIPT:?}" <"$work/built"
         jq -L .github -Rse 'include "cache"; closure_request(lines)' "$work/built" >"$work/request"
         query_closures "$work/request"

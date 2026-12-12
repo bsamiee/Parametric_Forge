@@ -883,6 +883,7 @@ in
               pkgs.jactionlint
               pkgs.jq
               pkgs.shellcheck
+              pkgs.yq-go
               pkgs.zizmor
             ]
             ''
@@ -894,6 +895,9 @@ in
               GH_ACTIONS_LOCK_REPO_ROOT="$PWD" gh-actions-lock --verify-local
               shellcheck .github/*.sh .github/actions/*/*.sh
               jq -L .github -n 'include "cache"; empty'
+              yq -o=json '.jobs.verify.strategy.matrix.include' .github/workflows/build-cache.yml \
+                | jq -e --argjson runners ${lib.escapeShellArg (builtins.toJSON self.lib.ciPlan.runners)} \
+                    'map({key: .system, value: {runner}}) | sort_by(.key) == ($runners | to_entries | sort_by(.key))'
             '';
         python-lint =
           let

@@ -42,16 +42,19 @@
 
         # --- [PATHS]
 
+        systemProfile = "/nix/var/nix/profiles/system";
+        activeSystems = [
+          systemProfile
+        ]
+        ++ lib.optionals (!isDarwin) (
+          map (name: "${systemProfile}/specialisation/${name}") (lib.attrNames osConfig.specialisation)
+        );
         stateDir = "${config.xdg.stateHome}/redeploy";
         deployLogDir = "${stateDir}/deploy-runs";
         hmStampDir = "${config.xdg.stateHome}/activation";
         nixCacheDb = "${config.xdg.cacheHome}/nix/binary-cache-v8.sqlite";
         romCsv = "${config.xdg.stateHome}/rom/build-reports-v1.csv";
-        tmpfsMount = osConfig.local.darwin.tmpfsScratch.mountPoint or "/private/var/tmp/scratch";
-        devVolumeMount = osConfig.local.darwin.volumes.developer.mountPoint or "";
         driveFsCanceledDir = "${config.home.homeDirectory}/Library/Application Support/Google/DriveFS/canceled_uploads";
-        keepOutputs = lib.boolToString (osConfig.nix.settings.keep-outputs or false);
-        keepDerivations = lib.boolToString (osConfig.nix.settings.keep-derivations or true);
         pgrepBin = if isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
         darwinRebuild = lib.getExe osConfig.system.build.darwin-rebuild;
 
@@ -65,7 +68,7 @@
         renderCleaner = name: c: ''
           ${lib.escapeShellArg name})
             ${lib.optionalString (c.unlessRunning != null) ''
-              if ${pgrepBin} -qx ${lib.escapeShellArg c.unlessRunning}; then return 0; fi
+              ${pgrepBin} -qx ${lib.escapeShellArg c.unlessRunning} && return 0
             ''}
             ${lib.concatMapAttrsStringSep "\n" (
               dir: days: "prune ${toString days} ${lib.escapeShellArg dir}"
@@ -82,39 +85,32 @@
 
         # --- [STATS_SQL]
 
-        romBuilds = ''
-          CREATE OR REPLACE TEMPORARY MACRO read_rom_builds(file := '${
-            lib.replaceStrings [ "'" ] [ "''" ] romCsv
-          }') AS TABLE
-          FROM read_csv(file, header = true, auto_detect = false, columns = {
-            'hostname': 'VARCHAR',
-            'derivation_name': 'VARCHAR',
-            'utc_time': 'TIMESTAMPTZ',
-            'build_seconds': 'UBIGINT'
-          });
-        '';
+        sqlString = value: "'${lib.replaceStrings [ "'" ] [ "''" ] value}'";
         storeSql = ''
           SELECT count(*) AS store_paths,
                  count(*) FILTER (WHERE vp.narSize IS NULL) AS unknown_nar_sizes,
-                 count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM nixdb.Refs r WHERE r.reference = vp.id)) AS root_or_orphan_paths,
+                 count(*) FILTER (WHERE NOT EXISTS (FROM nixdb.Refs r WHERE r.reference = vp.id)) AS paths_without_referrers,
                  round(coalesce(sum(vp.narSize), 0) / 1073741824.0, 2) AS known_nar_gib,
                  round(coalesce(max(vp.narSize), 0) / 1048576.0, 1) AS largest_nar_mib
           FROM nixdb.ValidPaths vp
         '';
+        # Nix retains one narinfo observation per cache and path hash, including expired rows.
         cacheSql = ''
           SELECT bc.url, bc.priority,
-                 count(n.hashPart) FILTER (WHERE n.present = 1) AS hits,
-                 count(n.hashPart) FILTER (WHERE n.present = 0) AS misses,
-                 round(100.0 * count(n.hashPart) FILTER (WHERE n.present = 1) / nullif(count(n.hashPart), 0), 2) AS hit_pct
+                 count(*) FILTER (n.present = 1) AS narinfo_present_rows,
+                 count(*) FILTER (n.present = 0) AS narinfo_absent_rows
           FROM nix_cache.BinaryCaches bc
           LEFT JOIN nix_cache.NARs n ON n.cache = bc.id
-          GROUP BY bc.url, bc.priority
+          GROUP BY ALL
           ORDER BY bc.priority, bc.url
         '';
         topPathsSql = ''
-          SELECT substring(path FROM 45) AS name, round(narSize / 1048576.0, 1) AS nar_mib
-          FROM nixdb.ValidPaths WHERE narSize IS NOT NULL
-          ORDER BY narSize DESC, path LIMIT 10
+          SELECT regexp_replace(parse_filename(path), '^[0-9abcdfghijklmnpqrsvwxyz]{32}-', ${sqlString ""}) AS name,
+                 round(narSize / 1048576.0, 1) AS nar_mib
+          FROM (
+            SELECT path, narSize FROM nixdb.ValidPaths WHERE narSize IS NOT NULL
+            ORDER BY narSize DESC, path LIMIT 10
+          )
         '';
         romSql = ''
           SELECT hostname, derivation_name,
@@ -122,7 +118,9 @@
                  round(quantile_cont(build_seconds, 0.9), 1) AS p90_s,
                  round(avg(build_seconds), 1) AS avg_s, count(*) AS samples,
                  sum(build_seconds) AS total_s, max(utc_time) AT TIME ZONE 'UTC' AS last_built_utc
-          FROM read_rom_builds()
+          FROM read_csv(${sqlString romCsv}, header = true, auto_detect = false, columns = {
+            'hostname': 'VARCHAR', 'derivation_name': 'VARCHAR', 'utc_time': 'TIMESTAMPTZ', 'build_seconds': 'UBIGINT'
+          })
           GROUP BY hostname, derivation_name
           ORDER BY max_s DESC, total_s DESC, hostname, derivation_name LIMIT 10
         '';
@@ -135,7 +133,7 @@
           {
             name = "caches";
             query = cacheSql;
-            setup = "ATTACH getenv('NIX_CACHE_STATS_DB') AS nix_cache (TYPE sqlite, READ_ONLY);";
+            setup = "ATTACH ${sqlString nixCacheDb} AS nix_cache (TYPE sqlite, READ_ONLY);";
             file = nixCacheDb;
           }
           {
@@ -145,7 +143,6 @@
           {
             name = "top_local_builds";
             query = romSql;
-            setup = romBuilds;
             file = romCsv;
           }
         ];
@@ -160,8 +157,11 @@
           let
             addQuery = ''
               sql+=${lib.escapeShellArg "${setup}\nCREATE TEMP MACRO stats_${name}() AS TABLE (${query});\n"}
-              tables+=(stats_${name})
-              fields+=${lib.escapeShellArg "'${name}': (SELECT ${result} FROM stats_${name}() row),"}
+              if (( json )); then
+                output+=${lib.escapeShellArg "'${name}': (SELECT ${result} FROM stats_${name}() row),"}
+              else
+                output+=${lib.escapeShellArg "FROM stats_${name}();\n"}
+              fi
             '';
           in
           if file == null then
@@ -170,8 +170,8 @@
             ''
               if [[ -s ${lib.escapeShellArg file} ]]; then
                 ${addQuery}
-              else
-                fields+="'${name}': [],"
+              elif (( json )); then
+                output+="'${name}': [],"
               fi
             '';
 
@@ -188,26 +188,34 @@
           # shellcheck shell=bash
           set -euo pipefail
           errs=()
-          mapfile -d "" -t checks < <(jq --raw-output0 '
-            (.units | (arrays | select(length > 0) | join("\n")) // error("required units missing")),
-            (.serviceAccount // ""), (.secretFiles | join("\n")),
-            ((.postgresql | objects | [.major, .port, .socket, .io, .dataDirectory, .nocow, (.oom // "-")] | join("\u001f")) // "")
-          ' <<<"$1")
+          mapfile -d "" -t checks < <(
+            systemctl list-units --no-pager --output=json --state=active,reloading,refreshing,failed |
+              jq --raw-output0 --argjson spec "$1" '
+                ($spec.units | (arrays | select(length > 0)) // error("required units missing")) as $required
+                | ([.[] | select(.active == "failed") | .unit] | join(",")),
+                  ($required - [.[] | select(.active | IN("active", "reloading", "refreshing")) | .unit] | join("\n")),
+                  (any($required[]; . == "tailscaled.service") | tostring),
+                  ($spec.serviceAccount // ""), ($spec.secretFiles | join("\n")),
+                  (($spec.postgresql | objects
+                    | [.major, .port, .socket, .io, .dataDirectory, .nocow, (.oom // "-"),
+                       (.unixUser // "postgres"), (.superUser // "postgres")] | join("\u001f")) // "")
+              '
+          )
           wait "$!"
-          unit_list=''${checks[0]} account=''${checks[1]} pg_spec=''${checks[3]}
+          failed_units=''${checks[0]} account=''${checks[3]} pg_spec=''${checks[5]}
           ver=''${ nixos-version; }
-          failed_units=''${ systemctl --failed --no-legend --plain | awk 'NF { s = (s != "" ? s "," : "") $1 } END { print s }'; }
           [[ -z $failed_units ]] || errs+=("failed units: $failed_units")
           ${mkRebootCheck "/run/current-system"}
+          # list-units reports canonical names. Query unresolved required names individually for aliases.
           while IFS= read -r unit; do
-            systemctl is-active --quiet "$unit" || errs+=("$unit inactive")
-          done <<<"$unit_list"
+            [[ -z $unit ]] || systemctl is-active --quiet -- "$unit" || errs+=("$unit inactive")
+          done <<<"''${checks[1]}"
           if [[ -n $account ]]; then
             [[ -s $account ]] || errs+=("machine service account missing")
             findmnt -n -M /run/secrets -t tmpfs -O noswap >/dev/null || errs+=("/run/secrets missing noswap tmpfs")
             while IFS= read -r file; do
               [[ -z $file || -f $file ]] || errs+=("secret file missing: $file")
-            done <<<"''${checks[2]}"
+            done <<<"''${checks[4]}"
           fi
           for mp in / /nix; do
             pct=''${ df --output=pcent "$mp" 2>/dev/null; } || { errs+=("cannot read disk usage for $mp"); continue; }
@@ -219,12 +227,12 @@
               errs+=("$mp disk ''${pct}% >= 90%")
             fi
           done
-          if [[ $'\n'$unit_list$'\n' == *$'\ntailscaled.service\n'* ]]; then
+          if [[ ''${checks[2]} == true ]]; then
             tailscale status --json | jq -e '.BackendState == "Running"' >/dev/null || errs+=("Tailscale is disconnected")
           fi
           if [[ -n $pg_spec ]]; then
-            IFS=$'\x1f' read -r major port socket io data nocow oom <<<"$pg_spec"
-            if pg_vals=''${ run0 --pipe -u postgres psql -X -w -h "$socket" -p "$port" -AtF $'\x1f' -d postgres -v ON_ERROR_STOP=1 \
+            IFS=$'\x1f' read -r major port socket io data nocow oom pg_user pg_role <<<"$pg_spec"
+            if pg_vals=''${ run0 --pipe -u "$pg_user" psql -X -w -U "$pg_role" -h "$socket" -p "$port" -AtF $'\x1f' -d postgres -v ON_ERROR_STOP=1 \
                 -c "SELECT current_setting('server_version_num')::integer / 10000, current_setting('io_method'), current_setting('data_checksums'), current_setting('data_directory')" 2>/dev/null; }; then
               IFS=$'\x1f' read -r pg_major pg_io pg_csum pg_data <<<"$pg_vals"
               [[ $pg_major == "$major" ]] || errs+=("pg major $pg_major != $major")
@@ -256,14 +264,15 @@
         # --- [FLEET_COMMANDS]
 
         fleetHelpers = ''
-          pin_candidate() {
-            local meta source
+          with_candidate() (
+            local ref=$1 callback=$2 candidate_root pinned_ref pinned_hash meta source
             candidate_root=''${ mktemp -d; }
             trap 'rm -rf -- "$candidate_root"' EXIT
-            meta=''${ nix flake prefetch --json --no-update-lock-file --out-link "$candidate_root/source" "$1"; }
+            meta=''${ timed fleet candidate_prefetch nix flake prefetch --json --no-update-lock-file --out-link "$candidate_root/source" "$ref"; }
             source=''${ jq -er '["path:\(.storePath)?narHash=\(.hash | @uri)", .hash] | @tsv' <<<"$meta"; }
-            IFS=$'\t' read -r candidate source_hash <<<"$source"
-          }
+            IFS=$'\t' read -r pinned_ref pinned_hash <<<"$source"
+            "$callback" "$pinned_ref" "$pinned_hash"
+          )
 
           read_inventory() {
             nix eval --no-update-lock-file --json "$1#lib.inventory" --apply 'i: { inherit (i) hosts; inherit (i.network) services; }'
@@ -338,9 +347,9 @@
           }
 
           run_health() (
-            local selection=$1 specs=$2 tmp i check pid status
+            local selection=$1 specs=$2 tmp i kind name payload status body
             shift 2
-            local -a plan=() probes=() records=() args=()
+            local -a plan=() probe_pids=() records=() args=()
             mapfile -d "" -t plan < <(jq --raw-output0 \
               --argjson selected "$selection" --argjson specs "$specs" --argjson endpoints "$endpoints" --argjson quick "$quick" '
               . as $inventory
@@ -377,14 +386,16 @@
                     ;;
                 esac
               ) >"$tmp/$i" &
-              probes+=("$! $kind:$name")
+              probe_pids+=("$!")
             done
-            for i in "''${!probes[@]}"; do
-              IFS=" " read -r pid check <<<"''${probes[i]}"
+            for i in "''${!probe_pids[@]}"; do
+              IFS=$'\x1f' read -r kind name _ <<<"''${plan[i]}"
               status=0
-              wait "$pid" || status=$?
-              args+=(--rawfile "$i" "$tmp/$i")
-              records+=("$check" "$status")
+              wait "''${probe_pids[i]}" || status=$?
+              body=$tmp/$i
+              [[ -r $body ]] || body=/dev/null
+              args+=(--rawfile "$i" "$body")
+              records+=("$kind:$name" "$status")
             done
             jq -ncr --argjson json "$json" "''${args[@]}" '
               def row($check; $status; $body):
@@ -408,6 +419,15 @@
             ' --args "''${records[@]}" </dev/null
           )
 
+          run_health_command() {
+            local candidate=$1 inventory selected specs='{}'
+            inventory=''${ read_inventory "$candidate"; }
+            selected=''${ select_hosts "" "''${hosts[@]}"; } || bad_usage
+            (( !quick && ''${#hosts[@]} )) || endpoints=1
+            (( quick )) || specs=''${ read_health "$candidate" "$selected"; } || specs='{}'
+            run_health "$selected" "$specs" ${lib.escapeShellArgs deploySshOpts}
+          }
+
           observe_system() {
             local address=$1 mode=$2 result store='/nix/store/[^[:space:]]+'
             shift 2
@@ -421,7 +441,8 @@
           }
 
           deploy_one() (
-            local host=$1 node profile expected address before after old_profile old_active old_booted ssh_string specs
+            local host=$1 candidate=$2 source_hash=$3
+            local node profile expected address before after old_profile old_active old_booted ssh_string specs
             local next_profile next_active next_booted reboot lease_pid lease_in lease_out greeting deploy_status=0
             local quick=1
             local -a deploy_args=(--skip-checks --no-emoji --no-demarcate-output)
@@ -465,7 +486,7 @@
               printf 'redeploy: cannot acquire remote lock for %s\n' "$host" >&2
               return 1
             fi
-            before=''${ observe_system "$address" "$mode" "''${ssh_base[@]}"; }
+            before=''${ timed "$host" generation_before observe_system "$address" "$mode" "''${ssh_base[@]}"; }
             IFS=$'\t' read -r old_profile old_active old_booted _ <<<"$before"
             printf 'redeploy: %s %s source=%s build=%s\n' "$host" "$mode" "$source_hash" "$build"
             printf 'redeploy: prior profile=%s active=%s booted=%s\n' "$old_profile" "$old_active" "$old_booted"
@@ -475,7 +496,7 @@
               after=$before
               quick=0
             else
-              local -a build_args=("''${nix_args[@]}" --no-update-lock-file)
+              local -a build_args=(--log-format internal-json "''${nix_args[@]}" --no-update-lock-file)
               [[ $build != substitute ]] || build_args+=(--option always-allow-substitutes true --option max-jobs 0 --option builders "")
               timed "$host" deploy_rs deploy "''${deploy_args[@]}" --ssh-opts "$ssh_string" "$candidate#$host.system" -- "''${build_args[@]}" || deploy_status=$?
               after=''${ timed "$host" generation observe_system "$address" "$mode" "''${ssh_base[@]}"; } || {
@@ -503,19 +524,25 @@
             fi
             [[ $mode == switch ]] || return 0
             # The activation already checked local readiness. A no-op has no activator.
-            (( !quick )) || jq -e --arg host "$host" 'any(.services[]; .owner == $host and .health != null)' >/dev/null <<<"$inventory" || return 0
-            local one endpoints=1 json=0
-            one=''${ jq -c --arg host "$host" 'map(select(.name == $host))' <<<"$selected"; }
-            specs=''${ jq -c --arg host "$host" '{($host):.health}' <<<"$node"; }
-            timed "$host" post_promotion_health run_health "$one" "$specs" "''${ssh_base[@]}"
+            if (( !quick )) || jq -e --arg host "$host" 'any(.services[]; .owner == $host and .health != null)' >/dev/null <<<"$inventory"; then
+              local one endpoints=1 json=0
+              one=''${ jq -c --arg host "$host" 'map(select(.name == $host))' <<<"$selected"; }
+              specs=''${ jq -c --arg host "$host" '{($host):.health}' <<<"$node"; }
+              timed "$host" post_promotion_health run_health "$one" "$specs" "''${ssh_base[@]}"
+            fi
+            ssh "''${ssh_base[@]}" "$address" 'bash -s -- nix' < ${profileHistoryScript}
           )
 
           run_deploy() {
-            local host names
-            names=''${ jq -er '.[].name' <<<"$selected"; }
-            while IFS= read -r host; do
-              deploy_one "$host"
-            done <<<"$names"
+            local candidate=$1 source_hash=$2 inventory selected host
+            local -a targets=()
+            inventory=''${ timed fleet inventory read_inventory "$candidate"; }
+            selected=''${ select_hosts "$groups" "''${hosts[@]}"; } || bad_usage
+            mapfile -t targets < <(jq -er '.[].name' <<<"$selected")
+            wait "$!"
+            for host in "''${targets[@]}"; do
+              deploy_one "$host" "$candidate" "$source_hash"
+            done
           }
         '';
 
@@ -530,7 +557,6 @@
               --) break ;;
             esac
           done
-          [[ -z ''${NH_TARGET_HOST:-} ]] || fleet_only
           acquire_lock
           ${nhRun name}
         '';
@@ -574,9 +600,11 @@
                 fi
                 case $arg in
                   ${lib.optionalString isDarwin "--upgrade) upgrade=1 ;;"}
+                  ${lib.optionalString (
+                    !isDarwin
+                  ) "--continue-on-activation-failure | --continue-on-activation-failure=*) bad_usage ;;"}
                   --force) force=1 ;;
                   --clean) clean=1 ;;
-                  --no-clean) clean=0 ;;
                   -n | --dry) dry=1 extra+=("$arg") ;;
                   -h | --help) printf '%s\n' "$usage"; exit 0 ;;
                   --target-host | --target-host=*) fleet_only ;;
@@ -584,77 +612,52 @@
                   *) extra+=("$arg") ;;
                 esac
               done
-              ${lib.optionalString (!isDarwin) "[[ -z \${NH_TARGET_HOST:-} ]] || fleet_only"}
               (( dry )) || acquire_lock
               if (( force && !dry )); then
                 ${lib.optionalString isDarwin "sudo /bin/rm -f /var/db/nix-darwin-*.stamp"}
                 rm -rf -- ${lib.escapeShellArg hmStampDir}
               fi
-              before=""
-              realpath -q -a before /run/current-system 2>/dev/null || :
+              ${lib.optionalString (!isDarwin) "unset NH_CONTINUE_ON_ACTIVATION_FAILURE"}
               timed local nh_switch nh ${if isDarwin then "darwin" else "os"} switch "''${extra[@]}"
-              after=""
-              realpath -q -a after /run/current-system 2>/dev/null || :
-              if (( !dry )) && [[ $before != "$after" ]]; then
-                printf 'redeploy: activated %s\n' "$after" >&2
-                if (( clean )); then
-                  timed local switch_gc run_gc switch 0
-                  run_cleaners fast
-                fi
-              fi
-              ${lib.optionalString isDarwin ''
-                case "$upgrade:$dry" in
-                  1:1) printf 'dry-run: skipping redeploy upgrade\n' >&2 ;;
-                  1:0) run_upgrade ;;
-                esac
-              ''}
+              (( !dry )) || exit 0
+              [[ ${
+                lib.concatMapStringsSep " || " (
+                  path: "/run/current-system -ef ${lib.escapeShellArg path}"
+                ) activeSystems
+              } ]] || {
+                printf 'redeploy: selected system is not active, leaving generation history untouched\n' >&2
+                exit 1
+              }
+              case $clean in
+                0) retire_roots profiles ;;
+                1) timed local switch_gc run_gc --no-vacuum; run_cleaners fast ;;
+              esac
+              ${lib.optionalString isDarwin "(( !upgrade )) || run_upgrade"}
               exit "$status"
             '';
           };
           clean = {
-            description = "Remove expired build roots, old generations, and unused store paths and caches";
-            args = "[-n|--dry] [--optimise]";
-            flags = dryFlag // {
-              "--optimise" = "Run nix store optimise after garbage collection";
-            };
+            description = "Remove all older generations, collect unused paths, optimise store links, and clean tool caches";
+            args = "[-n|--dry]";
+            flags = dryFlag;
             body = ''
-              dry=0 optimise=0 status=0
-              while (($#)); do
-                case $1 in
-                  -n | --dry) dry=1; shift ;;
-                  --optimise) optimise=1; shift ;;
-                  -h | --help) printf '%s\n' "$usage"; exit 0 ;;
-                  *) bad_usage ;;
-                esac
-              done
-              (( dry )) || acquire_lock
-              clean_dry=$dry
-              timed local clean_gc run_gc clean "$dry"
+              case $#:''${1-} in
+                0:) acquire_lock ;;
+                1:-n | 1:--dry) clean_dry=1 ;;
+                *) bad_usage ;;
+              esac
+              status=0
+              timed local clean_gc run_gc
               run_cleaners fast
               run_cleaners deep
               ${lib.optionalString isDarwin ''
-                autoremove=(--quiet --dry-run)
-                cleanup=(-s -sn)
-                reports=(-delete -print)
-                clean_step brew autoremove "''${autoremove[dry]}"
-                clean_step brew_cleanup_stale
-                clean_step brew cleanup "''${cleanup[dry]}"
-                [[ ! -d /Library/Logs/DiagnosticReports ]] \
-                  || clean_step sudo /usr/bin/find /Library/Logs/DiagnosticReports -type f -mtime +14 "''${reports[dry]}"
+                clean_step brew autoremove "''${preview[@]}"
+                clean_step brew cleanup -s --prune=all "''${preview[@]}"
               ''}
-              if (( dry )); then
-                ${lib.optionalString isDarwin ''
-                  printf 'Would purge reclaimable APFS space on /System/Volumes/Data\n'
-                ''}
-                (( !optimise )) || printf 'Would optimise the Nix store\n'
-              else
-                ${lib.optionalString isDarwin ''
-                  clean_step sudo /System/Library/Filesystems/apfs.fs/Contents/Resources/apfs.util -P -minsize 0 /System/Volumes/Data
-                ''}
-                if (( optimise )); then
-                  clean_step sudo ${lib.getExe' osConfig.nix.package "nix"} store optimise
-                fi
-              fi
+              case $clean_dry in
+                1) printf 'Would optimise the Nix store\n' ;;
+                0) clean_step sudo ${lib.getExe' osConfig.nix.package "nix"} --log-format bar store optimise ;;
+              esac
               exit "$status"
             '';
           };
@@ -672,9 +675,8 @@
                   selected=''${ select_hosts "" "$host"; } || bad_usage
                   addr=''${ jq -er '.[0].address' <<<"$selected"; }
                   ssh_base=(${lib.escapeShellArgs deploySshOpts})
-                  remote_cmd=(flock -n -E 75 /run/lock/nixos-deploy.lock nh os rollback -R)
-                  (($# == 0)) || remote_cmd+=(--to "$1")
-                  exec ssh "''${ssh_base[@]}" "root@$addr" "''${remote_cmd[@]}"
+                  printf -v remote_cmd '%q ' flock -n -E 75 /run/lock/nixos-deploy.lock bash -c "$(<${rollbackRemoteScript})" bash "$@"
+                  exec ssh "''${ssh_base[@]}" "root@$addr" "$remote_cmd"
                 fi
               ''}
               (($# == 0)) || [[ $# == 1 && $1 =~ ^[0-9]+$ ]] || bad_usage
@@ -701,34 +703,26 @@
             };
             commands = lib.mapAttrsToList (name: description: { inherit name description; }) dixCommands;
             body = ''
-              fmt_args=() dix_args=()
-              mode="" positionals=0
+              format=() args=()
               for arg; do
                 case $arg in
-                  --json) fmt_args=(--output=json); continue ;;
-                  --last) mode=last; continue ;;
-                  ${lib.concatStringsSep " | " (lib.attrNames dixCommands)})
-                    if [[ -z $mode ]] && (( !positionals )); then mode=$arg; continue; fi
-                    ;;&
-                  -h | --help)
-                    if [[ -z $mode ]]; then printf '%s\n' "$usage"; exit 0; fi
-                    ;;
-                  -*) ;;
-                  *) (( ++positionals )) ;;
+                  --json) format=(--output=json) ;;
+                  *) args+=("$arg") ;;
                 esac
-                dix_args+=("$arg")
               done
-              case $mode:$positionals in
-                :0) mode=last ;;
-                :2) mode="diff" ;;
-                :*) bad_usage ;;
+              set -- "''${args[@]}"
+              case ''${1-} in
+                --last) mode=last; shift ;;
+                ${lib.concatStringsSep " | " (lib.attrNames dixCommands)}) mode=$1; shift ;;
+                "" | -*) mode=last ;;
+                *) mode="diff" ;;
               esac
-              [[ $mode != snapshot ]] || fmt_args=()
-              exec dix "$mode" "''${fmt_args[@]}" "''${dix_args[@]}"
+              [[ $mode != snapshot ]] || format=()
+              exec dix "$mode" "''${format[@]}" "$@"
             '';
           };
           stats = {
-            description = "Show Nix store, binary cache, rom build, and host telemetry statistics";
+            description = "Show store sizes, cached path records, and local build timings";
             args = "[--json]";
             flags."--json" = "Emit single JSON object";
             body = ''
@@ -740,92 +734,28 @@
                 *) bad_usage ;;
               esac
               sql=${lib.escapeShellArg ''
-                ${config.local.duckdb.extensionSetupSql}
-                LOAD '${config.local.duckdb.sqliteScanner}';
+                LOAD ${sqlString config.local.duckdb.sqliteScanner};
                 ATTACH '/nix/var/nix/db/db.sqlite' AS nixdb (TYPE sqlite, READ_ONLY);
               ''}
-              export NIX_CACHE_STATS_DB=${lib.escapeShellArg nixCacheDb}
-              tables=() fields=""
+              output=""
               ${lib.concatMapStringsSep "\n" renderStatsQuery statsQueries}
+              duckdb_args=(-no-init -no-agent -bail)
+              if (( json )); then
+                duckdb_args+=(-list -noheader)
+                sql+="SELECT to_json({''${output%,}});"
+              else
+                duckdb_args+=(-markdown)
+                sql+=$output
+              fi
               ${lib.optionalString isDarwin ''
-                tmpfs_mp=${lib.escapeShellArg tmpfsMount}
-                dev_vol=${lib.escapeShellArg devVolumeMount}
-                canceled_dir=${lib.escapeShellArg driveFsCanceledDir}
-                mounts=''${ /sbin/mount; }
-                tmpfs_mounted=false dev_cache_mounted=false buildbroker_running=false tmpfs_used_mib=0 canceled_kb=0
-                if [[ $mounts == *" on $tmpfs_mp (tmpfs,"* ]]; then
-                  tmpfs_mounted=true
-                  tmpfs_used_mib=''${ /bin/df -m "$tmpfs_mp" | /usr/bin/awk 'NR == 2 {print $3}'; }
-                fi
-                [[ -z $dev_vol || $mounts != *" on $dev_vol ("* ]] || dev_cache_mounted=true
-                if /usr/bin/pgrep -qx buildbroker; then buildbroker_running=true; fi
-                sysctls=''${ /usr/sbin/sysctl -n kern.maxvnodes kern.num_vnodes kern.ipc.somaxconn; }
-                limits=''${ /bin/launchctl limit maxfiles; }
-                pmset=''${ /usr/bin/pmset -g custom; }
-                snapshots=''${ /usr/bin/tmutil listlocalsnapshots / 2>/dev/null || :; }
-                if [[ -d $canceled_dir ]]; then
-                  canceled=''${ /usr/bin/du -sk "$canceled_dir"; }
-                  read -r canceled_kb _ <<<"$canceled"
-                fi
-                darwin_json=''${ jq -cn \
-                  --arg sysctls "$sysctls" --arg limits "$limits" --arg pmset "$pmset" --arg snapshots "$snapshots" \
-                  --arg tmpfs_mount "$tmpfs_mp" --argjson tmpfs_mounted "$tmpfs_mounted" --argjson tmpfs_used_mib "$tmpfs_used_mib" \
-                  --arg dev_cache_dir "$dev_vol" --argjson dev_cache_mounted "$dev_cache_mounted" \
-                  --argjson buildbroker_running "$buildbroker_running" --argjson canceled_uploads_kb "$canceled_kb" '
-                    ($sysctls | split("\n") | map(tonumber) | .[0:3]) as [$vnodes, $used, $connections]
-                    | ($limits | [scan("\\S+")] | .[1:]) as [$soft, $hard]
-                    | {
-                      sysctl: {kern_maxvnodes:$vnodes, kern_num_vnodes:$used, kern_ipc_somaxconn:$connections},
-                      maxfiles: {soft:($soft | tonumber? // .), hard:($hard | tonumber? // .)},
-                      ac_powermode: ($pmset | split("\nAC Power:\n")[1] // "" | capture("(?m)^\\s+powermode\\s+(?<mode>\\d+)") | .mode | tonumber) // "unknown",
-                      tmpfs_scratch: {mount_point:$tmpfs_mount, mounted:$tmpfs_mounted, used_mib:$tmpfs_used_mib},
-                      dev_cache: {dir:(($dev_cache_dir | select(length > 0)) // null), mounted:$dev_cache_mounted},
-                      $buildbroker_running,
-                      tm_local_snapshots: ($snapshots | [splits("\n") | select(startswith("com.apple.TimeMachine."))] | length),
-                      drivefs_canceled_uploads: {kib:$canceled_uploads_kb, gib:($canceled_uploads_kb * 100 / 1048576 | round / 100)}
-                    }
-                  '; }
-                if (( canceled_kb > 0 )); then
-                  printf 'warning: Google DriveFS canceled_uploads holds %s KiB of quarantined unuploaded files at %s\n' \
-                    "$canceled_kb" "$canceled_dir" >&2
+                # Unsent Drive files are user data and must never enter a cleaner.
+                canceled=${lib.escapeShellArg driveFsCanceledDir}
+                if [[ -d $canceled ]]; then
+                  size=''${ /usr/bin/du -sh "$canceled"; }
+                  printf 'Pending uploads excluded from cleanup: %s\n' "$size" >&2
                 fi
               ''}
-              if (( json )); then
-                sql+="SELECT to_json({''${fields%,}});"
-                ${
-                  if isDarwin then
-                    ''
-                      base_json=''${ duckdb -no-init -no-agent -list -noheader -c "$sql"; }
-                      exec jq -c --argjson darwin "$darwin_json" '. + {darwin: $darwin}' <<<"$base_json"
-                    ''
-                  else
-                    ''exec duckdb -no-init -no-agent -list -noheader -c "$sql"''
-                }
-              fi
-              printf -v statements 'FROM %s();\n' "''${tables[@]}"
-              sql+=$statements
-              ${
-                if isDarwin then
-                  ''
-                    duckdb -no-init -no-agent -markdown -c "$sql"
-                    printf '\n### [DARWIN_TELEMETRY]\n\n'
-                    jq -r '
-                      "| metric | value |",
-                      "| :--- | :--- |",
-                      "| kern.maxvnodes | \(.sysctl.kern_maxvnodes) (in use: \(.sysctl.kern_num_vnodes)) |",
-                      "| kern.ipc.somaxconn | \(.sysctl.kern_ipc_somaxconn) |",
-                      "| launchctl maxfiles | \(.maxfiles.soft) / \(.maxfiles.hard) |",
-                      "| pmset AC powermode | \(.ac_powermode) |",
-                      "| tmpfs scratch | \(.tmpfs_scratch.mount_point) (mounted: \(.tmpfs_scratch.mounted), used: \(.tmpfs_scratch.used_mib) MiB) |",
-                      "| Developer volume | \(.dev_cache.dir // "unset") (mounted: \(.dev_cache.mounted)) |",
-                      "| buildbroker | running: \(.buildbroker_running) |",
-                      "| TM local snapshots | \(.tm_local_snapshots) |",
-                      "| DriveFS canceled_uploads | \(.drivefs_canceled_uploads.gib) GiB |"
-                    ' <<<"$darwin_json"
-                  ''
-                else
-                  ''exec duckdb -no-init -no-agent -markdown -c "$sql"''
-              }
+              exec duckdb "''${duckdb_args[@]}" -c "$sql"
             '';
           };
         }
@@ -887,10 +817,6 @@
               done
 
               acquire_lock
-              export REDEPLOY_TIMINGS=1
-              pin_candidate "$ref"
-              inventory=''${ read_inventory "$candidate"; }
-              selected=''${ select_hosts "$groups" "''${hosts[@]}"; } || bad_usage
               log_dir=${lib.escapeShellArg deployLogDir}
               mkdir -p -- "$log_dir"
               TZ=UTC printf -v log_ts '%(%Y%m%dT%H%M%SZ)T' -1
@@ -898,8 +824,9 @@
               printf 'redeploy deploy: log %s\n' "$log_file" >&2
               {
                 trap 'printf "redeploy result %s %s\n" "$mode" "$?"' EXIT
-                run_deploy
-              } 2>&1 | tee "$log_file"
+                export REDEPLOY_TIMINGS=1
+                with_candidate "$ref" run_deploy
+              } 2>&1 | tee --output-error=warn "$log_file" | ${lib.getExe pkgs.rom}
             '';
           };
           install = {
@@ -936,22 +863,17 @@
                   *) hosts+=("$1"); shift ;;
                 esac
               done
-              candidate=${fleetRef}
-              (( quick )) || pin_candidate "$candidate"
-              ssh_base=(${lib.escapeShellArgs deploySshOpts})
-              inventory=''${ read_inventory "$candidate"; }
-              selected=''${ select_hosts "" "''${hosts[@]}"; } || bad_usage
-              (( !quick )) || endpoints=1
-              (( ''${#hosts[@]} )) || endpoints=1
-              specs='{}'
-              (( quick )) || specs=''${ read_health "$candidate" "$selected"; } || specs='{}'
-              run_health "$selected" "$specs" "''${ssh_base[@]}"
+              if (( quick )); then
+                run_health_command ${fleetRef}
+              else
+                with_candidate ${fleetRef} run_health_command
+              fi
             '';
           };
         }
         // lib.optionalAttrs isDarwin {
           upgrade = {
-            description = "Upgrade Homebrew packages and relaunch updated apps";
+            description = "Upgrade Homebrew packages, App Store apps, and Xcode";
             body = ''
               (($# == 0)) || bad_usage
               acquire_lock
@@ -982,147 +904,129 @@
 
         # --- [UPGRADE]
 
-        brewPruneJq = ''[(.formulae[] | [.tap // empty, .name]), (.casks[] | select(.version != "latest") | [.tap // empty, .token])] | map(join("/")) | unique[]'';
-        darwinHelpers = ''
-          brew() { ${lib.escapeShellArg osConfig.local.homebrew.bin} "$@"; }
+        darwinHelpers =
+          let
+            casks =
+              config.local.site.applications
+              |> lib.filterAttrs (_: app: app.path != null && app.cask != null)
+              |> lib.mapAttrs' (_: app: lib.nameValuePair app.path (baseNameOf (app.cask.name or app.cask)));
+          in
+          ''
+            brew() { ${lib.escapeShellArg osConfig.local.homebrew.bin} "$@"; }
 
-          brew_cleanup_stale() {
-            local info=''${1-}
-            local -a brew_prune=()
-            [[ -n $info ]] || info=''${ brew info --json=v2 --installed; } || return
-            mapfile -t brew_prune < <(jq -r ${lib.escapeShellArg brewPruneJq} <<<"$info")
-            wait "$!" || return
-            local -a preview=()
-            (( !clean_dry )) || preview+=(--dry-run)
-            (( ''${#brew_prune[@]} == 0 )) || brew cleanup "''${preview[@]}" --prune=all "''${brew_prune[@]}"
-          }
-
-          cdhash() {
-            local out re=$'(^|\n)(CDHash=[^\n]+)'
-            out=''${ /usr/bin/codesign -dvvv "$@" 2>&1; } || return 1
-            [[ $out =~ $re ]] || return 1
-            REPLY=''${BASH_REMATCH[2]}
-          }
-
-          disk_has_cdhash() {
-            local expected=$1 app=$2 executable=$3 arch hash archs
-            local -a arches=()
-            archs=''${ /usr/bin/lipo -archs "$executable" 2>/dev/null; } || return 2
-            read -r -a arches <<< "$archs"
-            ((''${#arches[@]})) || return 2
-            for arch in "''${arches[@]}"; do
-              hash=''${| cdhash --architecture "$arch" "$app"; } || return 2
-              [[ $hash == "$expected" ]] && return 0
-            done
-            return 1
-          }
-
-          mark_ancestors() {
-            local cur=$1
-            while ((cur > 1)) && [[ ! -v protected_pids[$cur] ]]; do
-              protected_pids[$cur]=1
-              cur=''${ppid_of[$cur]:-0}
-            done
-          }
-
-          run_upgrade() {
-            local info outdated pid ppid comm args exe app app_name running match_status
-            local -a stale_candidates=()
-            local -A ppid_of=() comm_pids=() comm_multi=() protected_pids=() running_apps=()
-
-            brew update --quiet
-            brew bundle install --global --no-upgrade
-            brew upgrade
-            outdated=''${ mas outdated; }
-            [[ -z $outdated ]] || sudo ${lib.getExe pkgs.mas} upgrade
-
-            info=''${ brew info --json=v2 --installed; }
-            brew_cleanup_stale "$info"
-            mapfile -t stale_candidates < <(jq -r '[.casks[].artifacts[] | select(has("app")) | .target | strings] | unique[]' <<<"$info")
-            wait "$!"
-
-            while read -r pid ppid comm; do
-              [[ -n $pid && -n $comm ]] || continue
-              ppid_of[$pid]=$ppid
-              [[ -v comm_pids[$comm] ]] && comm_multi[$comm]=1 || comm_pids[$comm]=$pid
-              if [[ $comm == */Contents/MacOS/* ]]; then
-                running_apps[''${comm%%/Contents/MacOS/*}]=1
-              fi
-            done < <(/bin/ps -axo pid=,ppid=,comm=)
-            wait "$!"
-
-            mark_ancestors "$$"
-            [[ ''${WEZTERM_UNIX_SOCKET:-} =~ gui-sock-([0-9]+)$ ]] && mark_ancestors "''${BASH_REMATCH[1]}"
-            if [[ -n ''${ZELLIJ_SESSION_NAME:-} ]]; then
-              while read -r pid ppid args; do
-                exe=''${args%% *}
-                if ((ppid > 1)) && [[ ($exe == zellij || $exe == */zellij) && $args != *--server* && " $args " == *" $ZELLIJ_SESSION_NAME "* ]]; then
-                  mark_ancestors "$pid"
-                fi
-              done < <(/bin/ps -axo pid=,ppid=,args=)
+            run_upgrade() {
+              local updates installed running
+              local -a ready
+              brew update --quiet
+              brew upgrade --formula
+              # Homebrew’s --no-quit still replaces open bundles and runs service uninstall steps.
+              updates=''${ brew outdated --cask --json=v2; }
+              installed=''${ brew info --installed --cask --json=v2; }
+              running=''${ /bin/ps -Aww -o comm=; }
+              mapfile -t ready < <(
+                jq -rs --arg running "$running" --argjson casks ${lib.escapeShellArg (builtins.toJSON casks)} '
+                  def app_only:
+                    (keys - ["app","binary","command_wrapper","target","zap","preflight_steps","uninstall"] == [])
+                    and all(.uninstall[]?; keys == ["quit"])
+                    and all(.preflight_steps[]?.steps[]; .type == "set_permissions");
+                  ($running | split("\n") | map(split(".app/")[0] + ".app")) as $open |
+                  [.[0].casks[] | select(.pinned | not) | .name] as $updates |
+                  [.[1].casks[] | select(all(.artifacts[]; app_only)) |
+                    [.artifacts[] | select(.app) | .target] as [$path, $extra] |
+                    select($path and ($extra == null) and ($casks[$path] == .token) and ($open | index($path) == null)) |
+                    .token] as $eligible |
+                  ($updates - $eligible) as $deferred |
+                  ($deferred | select(length > 0) | "Deferred open or service-managed casks — \(join(", "))\n" | stderr | empty),
+                  ($updates - $deferred)[]
+                ' <<<"$updates $installed"
+              )
               wait "$!"
-            fi
-
-            for app in "''${stale_candidates[@]}"; do
-              [[ -n $app && -v running_apps[$app] ]] || continue
-              exe=''${ /usr/bin/plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist" 2>/dev/null; } || continue
-              comm="$app/Contents/MacOS/$exe"
-              [[ -v comm_pids[$comm] ]] || continue
-              [[ -v comm_multi[$comm] ]] && { printf 'skipping %s: more than one process runs it\n' "$app" >&2; continue; }
-              pid=''${comm_pids[$comm]}
-              running=''${| cdhash "$pid"; } || continue
-              match_status=0
-              disk_has_cdhash "$running" "$app" "$comm" || match_status=$?
-              ((match_status == 1)) || continue
-              if [[ -v protected_pids[$pid] ]]; then
-                app_name=''${app##*/}
-                printf 'notice: %s (pid %s) was upgraded and hosts this session; restart it manually when ready\n' "$app_name" "$pid" >&2
-                /usr/bin/osascript \
-                  -e 'on run argv' \
-                  -e 'display notification (item 1 of argv) with title "redeploy upgrade"' \
-                  -e 'end run' \
-                  "$app_name was upgraded; restart it manually when ready." >/dev/null 2>&1 || true
-                continue
-              fi
-              printf 'restarting %s: its running code no longer matches its bundle\n' "$app" >&2
-              (
-                trap "" HUP
-                /usr/bin/osascript -e 'on run argv' -e 'quit application (item 1 of argv)' -e 'end run' "$app" \
-                  && timeout 30 /usr/bin/caffeinate -w "$pid" \
-                  && /usr/bin/open -g "$app"
-              ) </dev/null &>/dev/null &
-            done
-
-            brew cleanup -s
-            ${lib.getExe osConfig.local.homebrew.xcodeLatest}
-          }
-        '';
+              (( ''${#ready[@]} == 0 )) || brew upgrade --cask --skip-cask-deps "''${ready[@]}"
+              sudo ${lib.getExe pkgs.mas} upgrade
+              brew cleanup -s
+              ${lib.getExe osConfig.local.homebrew.xcodeLatest}
+            }
+          '';
 
         # --- [REDEPLOY]
 
+        profileHistoryText = ''
+          # shellcheck shell=bash
+          set -euo pipefail
+          shopt -s nullglob
+          profiles=${lib.escapeShellArg (dirOf systemProfile)}
+          nix=$1
+          shift
+          for profile in "$profiles"/* "$profiles"/system-profiles/* "$profiles"/per-user/*/* \
+            "$HOME"/.local/state/nix/profiles/* "''${XDG_STATE_HOME:-$HOME/.local/state}"/nix/profiles/* \
+            "''${XDG_CACHE_HOME:-$HOME/.cache}"/flakenv/layouts/*/gcroot; do
+            [[ -L $profile && -e $profile && $profile != *-link ]] || continue
+            generations=("$profile"-[0-9]*-link)
+            (( ''${#generations[@]} > 1 )) || continue
+            selected=$(readlink "$profile")
+            [[ $selected == "''${profile##*/}"-+([0-9])-link || $selected == "$profile"-+([0-9])-link ]] || {
+              printf 'redeploy: invalid generation link %s -> %s\n' "$profile" "$selected" >&2
+              exit 1
+            }
+            "$nix" profile wipe-history --profile "$profile" "$@"
+            # A boot menu limited to one item may still point at a newer, rolled-back system.
+            if [[ $# == 0 && $profile == "$profiles/system" && -x $profile/bin/switch-to-configuration ]]; then
+              newest=$(printf '%s\n' "''${generations[@]}" | sort -V | tail -n 1)
+              [[ ''${newest##*/} == "''${selected##*/}" ]] || "$profile/bin/switch-to-configuration" boot
+            fi
+          done
+        '';
+        profileHistoryScript = pkgs.writeText "redeploy-profiles.sh" profileHistoryText;
+        readSystemState = ''
+          read_system_state() {
+            profile=''${ readlink -e ${systemProfile}; } || return
+            active=''${ readlink -e /run/current-system; } || return
+            booted=''${ readlink -e /run/booted-system; }
+          }
+        '';
         rebootCheckText = ''
           # shellcheck shell=bash
           set -euo pipefail
-          profile=''${ readlink -e /nix/var/nix/profiles/system; }
-          active=''${ readlink -e /run/current-system; }
-          booted=''${ readlink -e /run/booted-system; }
+          ${readSystemState}
+          read_system_state
           target=$active
           [[ $1 != boot ]] || target=$profile
           ${mkRebootCheck "$target"}
           printf '%s\t%s\t%s\t%s\n' "$profile" "$active" "$booted" "$reboot"
         '';
         rebootCheckScript = pkgs.writeText "redeploy-reboot-check.sh" rebootCheckText;
+        rollbackRemoteText = ''
+          # shellcheck shell=bash
+          set -euo pipefail
+          ${readSystemState}
+
+          receipt() {
+            read_system_state || return
+            printf 'redeploy rollback: %s profile=%s active=%s booted=%s\n' "$1" "$profile" "$active" "$booted"
+          }
+          receipt prior || printf 'redeploy rollback: could not read prior generation state\n' >&2
+          args=()
+          (($# == 0)) || args=(--to "$1")
+          status=0
+          nh os rollback -R "''${args[@]}" || status=$?
+          receipt resulting || {
+            printf 'redeploy rollback: could not read resulting generation state (rollback status %d)\n' "$status" >&2
+            (( status )) || status=1
+          }
+          exit "$status"
+        '';
+        rollbackRemoteScript = pkgs.writeText "redeploy-rollback-remote.sh" rollbackRemoteText;
 
         redeploy = pkgs.writeShellApplication {
           name = "redeploy";
           passthru.remoteScripts = {
             health = healthRemoteText;
+            profiles = profileHistoryText;
             reboot-check = rebootCheckText;
+            rollback = rollbackRemoteText;
           };
           runtimeInputs = [
             osConfig.programs.nh.package
-            pkgs.angrr
-            pkgs.harmonia
             pkgs.dix
             config.programs.fd.package
             pkgs.coreutils
@@ -1136,23 +1040,14 @@
             pkgs.curl
             pkgs.openssl
           ]
-          ++ (
-            if isDarwin then
-              [ pkgs.mas ]
-            else
-              [
-                pkgs.procps
-                pkgs.util-linux
-              ]
-          );
+          ++ lib.optionals (!isDarwin) [ pkgs.util-linux ];
           text = ''
+            export NH_ROM="''${NH_ROM:-1}"
             shopt -s array_expand_once
-            enable -f mktemp mktemp 2>/dev/null || :
-            enable -f rm rm 2>/dev/null || :
-            enable -f realpath realpath
             usage=${lib.escapeShellArg "usage: redeploy ${lib.concatMapAttrsStringSep " | " synopsis commands}"}
             argv=("$@")
             clean_dry=0
+            preview=()
             bad_usage() {
               printf '%s\n' "$usage" >&2
               exit 2
@@ -1201,15 +1096,12 @@
             }
             run_cleaner() {
               local name=$1
-              set -- "$clean_dry"
               case $name in
                 ${lib.concatMapAttrsStringSep "\n" renderCleaner cleaners}
               esac
             }
             wait_cleaner() {
-              if wait "$1"; then :; else
-                clean_failed "$?" "cleaner $2"
-              fi
+              wait "$1" || clean_failed "$?" "cleaner $2"
             }
             run_cleaners() {
               local tier=$1 name pid
@@ -1224,17 +1116,22 @@
               done
               for pid in "''${!jobs[@]}"; do wait_cleaner "$pid" "''${jobs[$pid]}"; done
             }
+            retire_roots() (
+              local layouts=${lib.escapeShellArg "${config.xdg.cacheHome}/flakenv/layouts"}
+              if [[ -d $layouts ]]; then
+                exec {lease}<"$layouts" || return
+                ${if isDarwin then "/usr/bin/lockf" else "flock"} "$lease" || return
+              fi
+              sudo -H XDG_STATE_HOME=${lib.escapeShellArg config.xdg.stateHome} XDG_CACHE_HOME=${lib.escapeShellArg config.xdg.cacheHome} \
+                ${pkgs.runtimeShell} ${profileHistoryScript} ${lib.getExe' osConfig.nix.package "nix"} "''${preview[@]}" || return
+              [[ $1 == profiles ]] || sudo ${lib.getExe pkgs.angrr} run --no-global-config \
+                --config ${osConfig.local.nix.angrrConfig} --no-prompt "''${preview[@]}"
+            )
             run_gc() {
-              local mode=$1 dry=$2
-              local -a root_args=(run --no-global-config --config ${osConfig.local.nix.angrrConfig} --no-prompt)
-              local -a gc_args=(--keep-outputs=${keepOutputs} --keep-derivations=${keepDerivations})
-              [[ $mode != switch ]] || gc_args+=(--no-vacuum --keep-recent 1d)
-              (( !dry )) || { root_args+=(--dry-run); gc_args+=(--dry-run); }
-              sudo ${lib.getExe pkgs.angrr} "''${root_args[@]}" || {
-                clean_failed "$?" 'angrr retention'
-                return
-              }
-              clean_step sudo ${lib.getExe' pkgs.harmonia "harmonia-gc"} "''${gc_args[@]}"
+              (( !clean_dry )) || preview=(--dry-run)
+              retire_roots all || { clean_failed "$?" 'root retirement'; return; }
+              sudo ${lib.getExe' pkgs.harmonia "harmonia-gc"} \
+                "''${preview[@]}" "$@" | tail -n 1 || clean_failed "$?" harmonia-gc
             }
             ${lib.optionalString isDarwin darwinHelpers}
             ${lib.optionalString canManageFleet fleetHelpers}
@@ -1262,7 +1159,6 @@
 
         options.local.redeploy = {
           package = mkDerived lib.types.package redeploy;
-          canManageFleet = mkDerived lib.types.bool canManageFleet;
           cleaners = lib.mkOption {
             type = lib.types.attrsOf (
               lib.types.submodule {
@@ -1295,7 +1191,7 @@
 
         # --- [DEFINITIONS]
 
-        config.local.duckdb.initSql = romBuilds;
+        config.local.redeploy.cleaners.deploy-logs.prune.${deployLogDir} = 14;
 
         # --- [PACKAGES]
 
@@ -1340,30 +1236,13 @@
 
         # --- [DEFINITIONS]
 
-        local.redeploy.cleaners = {
-          derived-data = {
-            tier = "deep";
-            unlessRunning = "Xcode";
-            command = ''
-              shopt -s nullglob
-              prune 7 ${lib.escapeShellArg "${config.home.homeDirectory}/Library/Developer/Xcode/DerivedData"}/{ModuleCache.noindex,SDKExplicitPrecompiledModules,CMAKE_TRY_COMPILE-*,CompilerIdCXX-*}
-            '';
-          };
-          diagnostic-reports = {
-            tier = "deep";
-            prune."${config.home.homeDirectory}/Library/Logs/DiagnosticReports" = 14;
-          };
-          logs = {
-            tier = "fast";
-            command = ''
-              logs=${lib.escapeShellArg config.local.host.logDir}
-              if [[ -d $logs ]]; then
-                fd --hidden --no-ignore --type f --changed-before 14d . "$logs" -X rm -f
-                fd --hidden --no-ignore --type f --size +50m --changed-before 7d . "$logs" -X rm -f
-                fd --hidden --no-ignore --type d --type e --min-depth 2 . "$logs" -X rmdir 2>/dev/null || :
-              fi
-            '';
-          };
+        local.redeploy.cleaners.derived-data = {
+          tier = "deep";
+          unlessRunning = "Xcode";
+          command = ''
+            shopt -s nullglob
+            prune 7 ${lib.escapeShellArg "${config.home.homeDirectory}/Library/Developer/Xcode/DerivedData"}/{ModuleCache.noindex,SDKExplicitPrecompiledModules,CMAKE_TRY_COMPILE-*,CompilerIdCXX-*}
+          '';
         };
       };
   };

@@ -33,97 +33,6 @@ env:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
-    # --- [VERIFY]
-
-    verify:
-        name: Verify ${{ matrix.system }}
-        if: &full ${{ !cancelled() && !inputs.package && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
-        runs-on: ${{ matrix.runner }}
-        timeout-minutes: ${{ matrix.timeout }}
-        permissions:
-            contents: read
-            id-token: write # authenticates private cache reads
-        strategy:
-            fail-fast: false
-            matrix:
-                include:
-                    - { system: aarch64-linux, runner: ubuntu-26.04-arm, timeout: 30, all-systems: true }
-                    - { system: x86_64-linux, runner: ubuntu-26.04, timeout: 60, kvm: true }
-                    - { system: aarch64-darwin, runner: xcode-27, timeout: 45 }
-        steps:
-            - &checkout
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              timeout-minutes: &network 5
-              with:
-                  persist-credentials: false
-                  fetch-depth: ${{ case(runner.os == 'macOS' && github.event_name == 'pull_request', 2, 1) }}
-            - name: Lint casks on Darwin
-              id: casks
-              if: ${{ runner.os == 'macOS' }}
-              background: true
-              run: |
-                  if [[ $GITHUB_EVENT_NAME != pull_request ]] || ! git diff --quiet HEAD^1 -- modules/macos/Casks; then
-                    brew style modules/macos/Casks/*.rb
-                  fi
-            - &setup
-              id: nix
-              name: Set up Nix and Niks3
-              uses: $/.github/actions/nix-env
-              timeout-minutes: *network
-              with:
-                  server-url: ${{ env.NIKS3_SERVER_URL }}
-                  strict-eval: "true"
-            - name: Verify that the Nix installer exposed KVM
-              if: ${{ matrix.kvm }}
-              run: "[[ -c /dev/kvm && -w /dev/kvm ]]"
-            - name: Delegate cgroups to Nix for container checks
-              if: ${{ runner.os == 'Linux' }}
-              run: |
-                  sudo install -d /run/systemd/system/nix-daemon.service.d
-                  printf '[Service]\nDelegate=yes\n' \
-                    | sudo tee /run/systemd/system/nix-daemon.service.d/test-cgroups.conf >/dev/null
-                  printf 'extra-experimental-features = auto-allocate-uids cgroups\nauto-allocate-uids = true\n' \
-                    | sudo tee -a /etc/nix/nix.conf >/dev/null
-                  sudo systemctl daemon-reload
-                  sudo systemctl restart nix-daemon.service
-            - name: Evaluate all systems and verify native ARM checks
-              if: ${{ matrix.all-systems }}
-              run: |
-                  nix flake check --all-systems --no-update-lock-file --keep-going \
-                    --print-build-logs --out-link "$RUNNER_TEMP/check-result"
-            - name: Realize the native check outputs
-              if: ${{ !matrix.all-systems }}
-              env:
-                  SYSTEM: ${{ matrix.system }}
-              run: |
-                  nix eval --raw --no-update-lock-file ".#checks.$SYSTEM" --apply \
-                    'checks: builtins.concatStringsSep "\n" (map (drv: drv.drvPath + "^*") (builtins.attrValues checks))' \
-                    | nix build --stdin --keep-going --print-build-logs --out-link "$RUNNER_TEMP/check-result"
-            - name: Retain NixOS test reports
-              if: ${{ !cancelled() && runner.os == 'Linux' }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              timeout-minutes: *network
-              with:
-                  name: nixos-tests-${{ matrix.system }}
-                  path: ${{ runner.temp }}/check-result*/junit.xml
-                  if-no-files-found: ${{ case(job.status == 'success', 'error', 'warn') }}
-                  retention-days: 7
-                  overwrite: true
-            - wait: casks
-
-    # --- [GATE]
-
-    gate:
-        name: CI
-        needs: verify
-        if: *full
-        runs-on: ubuntu-slim
-        timeout-minutes: 1
-        steps:
-            - name: Require all native checks to pass
-              if: ${{ needs.verify.result != 'success' }}
-              run: exit 1
-
     # --- [PLAN]
 
     plan:
@@ -151,8 +60,27 @@ jobs:
                   if [[ -n $TAG && ( $GITHUB_REF != refs/heads/main || -n $PACKAGE || ! $TAG =~ ^v1\.[0-9]+\.0$ ) ]]; then
                     printf '::error::Release requires a v1.MINOR.0 tag and a full build on main.\n'; exit 1
                   fi
-            - *checkout
-            - *setup
+            - &checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              timeout-minutes: &network 5
+              with:
+                  persist-credentials: false
+                  fetch-depth: ${{ case(runner.os == 'macOS' && github.event_name == 'pull_request', 2, 1) }}
+            - &tag
+              name: Verify the release tag and main revision
+              if: ${{ inputs.action_tag != '' }}
+              env: &release
+                  GH_TOKEN: ${{ github.token }}
+                  TAG: ${{ inputs.action_tag }}
+              run: bash .github/cache.sh require-tag
+            - &setup
+              id: nix
+              name: Set up Nix and Niks3
+              uses: $/.github/actions/nix-env
+              timeout-minutes: *network
+              with:
+                  server-url: ${{ env.NIKS3_SERVER_URL }}
+                  strict-eval: "true"
             - id: plan
               name: Select missing delivery roots
               env:
@@ -177,38 +105,80 @@ jobs:
                   path: ${{ runner.temp }}/cache-plan.json
                   if-no-files-found: error
                   retention-days: 30
+            - name: Require the exact artifact for all downloads
+              if: ${{ !steps.artifact.outputs.artifact-id }}
+              run: exit 1
 
-    # --- [BUILD]
+    # --- [VERIFY]
 
-    build:
-        name: Deliver ${{ matrix.system }}
+    verify:
+        name: Verify ${{ matrix.system }}
         needs: plan
-        if: ${{ needs.plan.outputs.matrix != '[]' }}
+        if: &full ${{ !cancelled() && !inputs.package && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
         runs-on: ${{ matrix.runner }}
-        timeout-minutes: 90
+        timeout-minutes: ${{ case(contains(fromJSON(needs.plan.outputs.matrix || '[]').*.system, matrix.system), 120, matrix.timeout) }}
         env:
+            VERIFY: "true"
             CACHE_SYSTEM: ${{ matrix.system }}
+            DELIVER: >-
+                ${{ needs.plan.result == 'success' && needs.plan.outputs.artifact != ''
+                && contains(fromJSON(needs.plan.outputs.matrix || '[]').*.system, matrix.system) }}
         permissions:
             contents: read
-            id-token: write # authorizes upload and verification of selected roots
+            id-token: write # authenticates private reads and selected deliveries
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.plan.outputs.matrix) }}
-        steps:
+                include:
+                    - { system: aarch64-linux, runner: ubuntu-26.04-arm, timeout: 30, all-systems: true }
+                    - { system: x86_64-linux, runner: ubuntu-26.04, timeout: 60 }
+                    - { system: aarch64-darwin, runner: xcode-27, timeout: 45 }
+        steps: &native
             - *checkout
             - &download-plan
               name: Download the revision plan
               id: cache-plan
+              if: ${{ env.DELIVER == 'true' }}
               background: true
               uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               timeout-minutes: *network
               with:
                   artifact-ids: ${{ needs.plan.outputs.artifact }}
                   path: ${{ runner.temp }}
+            - name: Lint casks on Darwin
+              if: ${{ env.VERIFY == 'true' && runner.os == 'macOS' }}
+              background: true
+              run: |
+                  if [[ $GITHUB_EVENT_NAME != pull_request ]] || ! git diff --quiet HEAD^1 -- modules/macos/Casks; then
+                    brew style modules/macos/Casks/*.rb
+                  fi
             - *setup
+            - name: Delegate cgroups to Nix for container checks
+              if: ${{ env.VERIFY == 'true' && runner.os == 'Linux' }}
+              run: |
+                  sudo install -d /run/systemd/system/nix-daemon.service.d
+                  printf '[Service]\nDelegate=yes\n' \
+                    | sudo tee /run/systemd/system/nix-daemon.service.d/test-cgroups.conf >/dev/null
+                  printf 'extra-experimental-features = auto-allocate-uids cgroups\nauto-allocate-uids = true\n' \
+                    | sudo tee -a /etc/nix/nix.conf >/dev/null
+                  sudo systemctl daemon-reload
+                  sudo systemctl restart nix-daemon.service
+            - name: Evaluate all systems and verify native ARM checks
+              if: ${{ matrix.all-systems }}
+              background: true
+              run: |
+                  nix flake check --all-systems --no-update-lock-file --keep-going \
+                    --print-build-logs --out-link "$RUNNER_TEMP/check-result"
+            - name: Realize the native check outputs
+              if: ${{ env.VERIFY == 'true' && !matrix.all-systems }}
+              background: true
+              run: |
+                  [[ $CACHE_SYSTEM != x86_64-linux || ( -c /dev/kvm && -w /dev/kvm ) ]]
+                  nix eval --raw --no-update-lock-file ".#checks.$CACHE_SYSTEM" --apply \
+                    'checks: builtins.concatStringsSep "\n" (map (drv: drv.drvPath + "^*") (builtins.attrValues checks))' \
+                    | nix build --stdin --keep-going --print-build-logs --out-link "$RUNNER_TEMP/check-result"
             - name: Reclaim inactive Xcode bundles on low disk space
-              if: ${{ runner.os == 'macOS' }}
+              if: ${{ runner.os == 'macOS' && env.DELIVER == 'true' }}
               run: |
                   available="$(df -Pk /nix | awk 'NR == 2 {print $4}')"
                   if (( available < 40 * 1024 * 1024 )); then
@@ -217,19 +187,68 @@ jobs:
                       ! -path "${active%/Contents/Developer}" -exec sudo rm -rf -- {} +
                   fi
             - wait: cache-plan
-            - name: Realize and verify the native delivery roots
+            - name: Deliver and verify the selected cache roots
+              if: ${{ env.DELIVER == 'true' }}
               env: *delivery
               run: *deliver
+            - wait-all:
+            - name: Retain NixOS test reports
+              if: ${{ !cancelled() && env.VERIFY == 'true' && runner.os == 'Linux' }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              timeout-minutes: *network
+              with:
+                  name: nixos-tests-${{ matrix.system }}
+                  path: ${{ runner.temp }}/check-result*/junit.xml
+                  if-no-files-found: ${{ case(job.status == 'success', 'error', 'warn') }}
+                  retention-days: 7
+                  overwrite: true
+
+    # --- [BUILD]
+
+    build:
+        name: Deliver ${{ matrix.system }}
+        needs: plan
+        if: ${{ needs.plan.outputs.matrix != '[]' && (inputs.package != '' || startsWith(github.ref, 'refs/heads/update/')) }}
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 90
+        env:
+            CACHE_SYSTEM: ${{ matrix.system }}
+            DELIVER: "true"
+        permissions:
+            contents: read
+            id-token: write # authorizes upload and verification of selected roots
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+        steps: *native
+
+    # --- [GATE]
+
+    gate:
+        name: CI
+        needs: [plan, verify]
+        if: *full
+        runs-on: ubuntu-slim
+        timeout-minutes: 1
+        steps:
+            - name: Require all native checks to pass
+              if: >-
+                  ${{ needs.verify.result != 'success' ||
+                  case(github.event_name == 'pull_request', needs.plan.result != 'skipped',
+                  needs.plan.result != 'success' || needs.plan.outputs.artifact == '') }}
+              run: exit 1
 
     # --- [PROMOTE]
 
     promote:
         name: Promote main cache pins
-        needs: [gate, plan, build]
+        needs: [gate, plan]
+        env:
+            DELIVER: "true"
         if: >-
             ${{ !cancelled() && github.ref == 'refs/heads/main'
-            && needs.gate.result == 'success' && needs.plan.result == 'success'
-            && case(needs.plan.outputs.matrix == '[]', needs.build.result == 'skipped', needs.build.result == 'success') }}
+            && needs.gate.result == 'success' && needs.plan.result == 'success' }}
         runs-on: ubuntu-26.04-arm
         timeout-minutes: 15
         concurrency: &promotion
@@ -268,26 +287,16 @@ jobs:
             contents: write # publishes the explicitly requested release
         steps:
             - *checkout
-            - name: Release the requested tag at the verified SHA
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ inputs.action_tag }}
+            - *tag
+            - name: Publish the existing tag
+              env: *release
               run: |
-                  verify_tag() {
-                    revision="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs%2Ftags%2F$TAG" --jq .sha)"
-                    [[ $revision == "$GITHUB_SHA" ]] || {
-                      printf '::error::Tag %s points to %s. Expected %s.\n' "$TAG" "$revision" "$GITHUB_SHA" >&2
-                      return 1
-                    }
-                  }
-                  verify_tag
-                  bash .github/cache.sh require-main
                   if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"; then
                     if [[ $draft == true ]]; then gh release edit "$TAG" --draft=false; fi
                   else
                     gh release create "$TAG" --verify-tag --generate-notes
                   fi
-                  verify_tag
+            - *tag
 
     # --- [DISPATCH]
 

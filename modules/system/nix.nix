@@ -18,8 +18,6 @@ let
     ];
     flake-registry = "";
     http3 = true;
-    # Expire idle cache transfers promptly.
-    stalled-download-timeout = 30;
     narinfo-cache-negative-ttl = 60;
     # Recheck cached path metadata daily as unpinned cache objects expire.
     narinfo-cache-positive-ttl = 86400;
@@ -28,6 +26,20 @@ let
 
   # Hosted workers realize the same agent binaries as the workstations.
   publicCaches = lib.attrValues config.local.network.caches |> lib.filter (cache: !cache.authRead);
+
+  # --- [ANGRR] --------------------------------------------------------------------------
+
+  # Redeploy retires profile history after activation. Angrr expires temporary build roots.
+  temporaryRoots = {
+    result = {
+      path-regex = "/result(-[^/]+)?$";
+      period = "3d";
+    };
+    flakenv = {
+      path-regex = "/flakenv/(layouts/)?[^/]+/(gcroot(-[0-9]+-link)?$|inputs/)";
+      period = "14d";
+    };
+  };
 
   # --- [BUILD_FEATURES] -----------------------------------------------------------------
 
@@ -100,7 +112,6 @@ in
     let
       inherit (config.local) host user;
       inherit (config.local.site) network hosts;
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       isServer = lib.elem "server" host.roles;
       isVm = lib.any (lib.hasPrefix "vm-") host.modalities;
       isAgentSandbox = lib.elem "agent-sandbox" host.roles;
@@ -193,6 +204,8 @@ in
         );
         distributedBuilds = lib.mkDefault (config.nix.buildMachines != [ ]);
         settings = sharedNixSettings // {
+          # Hosted cold builds need Nix's longer transfer window for large NARs.
+          stalled-download-timeout = 30;
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
           min-free = lib.mkDefault "10G";
@@ -209,67 +222,6 @@ in
           netrc-file = secretFiles.netrc;
         };
       };
-
-      # --- [ANGRR]
-
-      config.local.nix.angrr =
-        let
-          defaults = lib.mapAttrs (_: lib.mkDefault);
-          retention = {
-            keep-since = "3d";
-            keep-latest-n = 3;
-            keep-n-per-bucket = [
-              {
-                bucket-window = "7d";
-                bucket-amount = 2;
-              }
-            ];
-          };
-        in
-        {
-          temporary-root-policies = {
-            result = {
-              path-regex = lib.mkDefault "/result(-[^/]+)?$";
-              period = lib.mkDefault "3d";
-            };
-            flakenv = {
-              path-regex = lib.mkDefault "/flakenv/(layouts/)?[^/]+/(gcroot(-[0-9]+-link)?$|inputs/)";
-              period = lib.mkDefault "14d";
-            };
-          };
-          profile-policies = {
-            system = defaults (
-              retention
-              // {
-                profile-paths = [ "/nix/var/nix/profiles/system" ];
-                keep-current-system = true;
-              }
-              // lib.optionalAttrs (!isDarwin) { keep-booted-system = true; }
-              // lib.optionalAttrs (!isVm && !isServer) {
-                keep-latest-n = 5;
-                keep-n-per-bucket = [
-                  {
-                    bucket-window = "1d";
-                    bucket-amount = 7;
-                  }
-                  {
-                    bucket-window = "7d";
-                    bucket-amount = 4;
-                  }
-                ];
-              }
-            );
-            user = defaults (
-              retention
-              // {
-                profile-paths = [
-                  "~/.local/state/nix/profiles/profile"
-                  "/nix/var/nix/profiles/per-user/root/profile"
-                ];
-              }
-            );
-          };
-        };
 
       # --- [NH]
 
@@ -294,7 +246,7 @@ in
     }:
     let
       toml = pkgs.formats.toml { };
-      angrrRaw = toml.generate "angrr-policy.toml" config.local.nix.angrr;
+      angrrRaw = toml.generate "angrr-policy.toml" { temporary-root-policies = temporaryRoots; };
     in
     {
 
@@ -306,10 +258,6 @@ in
         );
         default = null;
       };
-      options.local.nix.angrr = lib.mkOption {
-        inherit (toml) type;
-        default = { };
-      };
 
       # --- [ANGRR]
 
@@ -320,13 +268,9 @@ in
 
       # --- [DAEMON]
 
-      config.nix = {
-        # Inherit upstream daemonProcessType ("Standard") so builds do not preempt foreground agents
-        daemonIOLowPriority = true;
-        settings = {
-          trusted-users = [ "@admin" ];
-          sandbox = "relaxed";
-        };
+      config.nix.settings = {
+        trusted-users = [ "@admin" ];
+        sandbox = "relaxed";
       };
 
       # --- [STORE_VOLUME]
@@ -368,10 +312,6 @@ in
           ]).system-features.default;
       in
       {
-        imports = [
-          (lib.mkAliasOptionModule [ "local" "nix" "angrr" ] [ "services" "angrr" "settings" ])
-        ];
-
         nix = {
           buildLogRetention = "30d";
           settings = {
@@ -398,6 +338,7 @@ in
           Delegate = true;
           OOMScoreAdjust = lib.mkDefault 250;
         };
+        services.angrr.settings.temporary-root-policies = temporaryRoots;
         # The service installs its validated settings when enabled. Interactive cleanup also uses them.
         environment = lib.mkIf (!angrr.enable) {
           etc."angrr/config.toml".source = angrr.configFile;
@@ -436,7 +377,6 @@ in
             # Builders guard free space hourly without VACUUM WAL stalls; non-builders sweep weekly + compact DB
             dates = if isBuilder then "hourly" else "Sun 04:00";
             randomizedDelaySec = if isBuilder then "10m" else "30m";
-            keepRecent = "1d";
             noVacuum = lib.mkIf isBuilder true;
             ensureFree = lib.mkIf isBuilder "20%";
           };

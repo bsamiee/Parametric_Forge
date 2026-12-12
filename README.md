@@ -8,7 +8,7 @@ Start with the [default template](modules/_templates/default/flake.nix) for a fl
 
 Define shared tool sets in `devEnvs.slices` and select them with `devEnvs.shells`. `flakeModules.default` imports the environment and formatter modules. Use `flakeModules.envs` for environments alone and `overlays.default` for the local packages and wrappers. [Environment module](modules/dev/envs/builders.nix) · [Flake exports](modules/repo/exports.nix)
 
-Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. Run `nix run .#<shell>-setup` when the project declares setup steps. In a managed shell, use `flakenv status` to see the selected project and `flakenv allow` to trust a new checkout. `flakenv exec -- <command>` uses the same directory selection for a single process. [CLI source](packages/flakenv/src/main.rs)
+Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. Run `nix run .#<shell>-setup` when the project declares setup steps. In a managed shell, use `flakenv status` to see the selected project and `flakenv allow` to trust a new checkout. `flakenv exec -- <command>` uses the same directory selection for a single process. [CLI source](packages/flakenv/main.rs)
 
 ## [02]-[HOSTS]
 
@@ -20,7 +20,7 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 |  [04]   | [`derby`](modules/hosts/derby.nix)             | Storage and CI              | `nixosConfigurations.derby`    |
 |  [05]   | [`lucky`](modules/hosts/lucky.nix)             | Shell history and Nix cache | `nixosConfigurations.lucky`    |
 
-Use `nix run .#install-workstation` to initialize the Tart guest before its first launch. The guest can also be installed manually from the `workstation-iso` package on an architecture-matched EFI hypervisor. [VM and installer module](modules/system/vm.nix)
+Run `nix run .#install-workstation -- --unattended` to create a fresh Tart guest. Start it with `nix run .#vm-workstation`, then use `ssh workstation` over its local VM socket. For a stopped guest, `nix run .#install-workstation -- --recover` opens the installer console. The `workstation-iso` package also boots on a matching EFI hypervisor. [VM and installer module](modules/system/vm.nix)
 
 Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Lucky serves Atuin and the authenticated Niks3 binary cache, with PostgreSQL for both. Derby serves Nx Cache and RustFS and runs the dedicated GitHub Actions runner. [Inventory](modules/repo/drvs.nix) · [Endpoints and substituters](modules/system/network.nix)
 
@@ -55,14 +55,16 @@ Use `redeploy <command> --help` for options on the managed host. [Command defini
 |  [06]   | `redeploy clean`                       | Apply the cleanup                            |
 |  [07]   | `redeploy generations`                 | List local system generations                |
 |  [08]   | `redeploy diff`                        | Compare system generations                   |
-|  [09]   | `redeploy rollback [generation]`       | Select a previous local generation           |
+|  [09]   | `redeploy rollback [generation]`       | Select a retained local generation           |
 |  [10]   | `redeploy deploy --flake-ref REF HOST` | Deploy a locked candidate through deploy-rs  |
 |  [11]   | `redeploy health [HOST]`               | Check service readiness                      |
 |  [12]   | `redeploy install HOST`                | Install or resume a VPS                      |
 |  [13]   | `redeploy repl`                        | Inspect the local host configuration         |
 |  [14]   | `redeploy stats`                       | Inspect store and build statistics           |
 
-Run `redeploy switch --clean` to clean after a changed generation. Fleet deployment uses substitution by default. Use `--local` to allow the operator's Nix builders or `--target-build` to allow a build on the destination. Use `redeploy rollback HOST [generation]` from a fleet management host for remote rollback. VPS installation can repartition the target disk. [Deploy command](modules/system/redeploy.nix) · [Installer](modules/hosts/install.nix)
+A successful switch keeps only the selected generation. `redeploy switch --clean` also collects unused store paths and runs the fast cleaners. `redeploy clean` includes the full cache cleanup and store optimization. A rollback requires a generation that still exists. To restore an earlier configuration after cleanup, deploy its Git revision.
+
+Fleet deployments use binary substitutes by default. Use `--local` to let the operator’s builders compile missing paths or `--target-build` to compile on the destination. `redeploy rollback HOST [generation]` selects a retained remote generation. VPS installation can repartition the target disk. [Deploy command](modules/system/redeploy.nix) · [Installer](modules/hosts/install.nix)
 
 ## [05]-[CONTRIBUTING]
 
