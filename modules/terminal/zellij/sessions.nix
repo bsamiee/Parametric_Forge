@@ -13,23 +13,13 @@
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      zellijPkg = config.local.zellij.package;
-      zellij = lib.getExe zellijPkg;
+      zellij = lib.getExe config.local.zellij.package;
       ps = if isDarwin then "/bin/ps" else lib.getExe' pkgs.procps "ps";
       lockCmd =
         if isDarwin then
           ''/usr/bin/lockf -k "$lock"''
         else
           ''${lib.getExe' pkgs.util-linux "flock"} "$lock"'';
-
-      # --- [ZELLIJ_SESSION_ATTACH] ------------------------------------------------------
-
-      sessionAttach = pkgs.writeShellApplication {
-        name = "zellij-session-attach";
-        text = ''
-          exec ${zellij} attach --create "$@"
-        '';
-      };
 
       # --- [ZELLIJ_AGENT_RESUME] --------------------------------------------------------
 
@@ -171,10 +161,6 @@
       };
     in
     {
-
-      # --- [DEFINITIONS] ----------------------------------------------------------------
-
-      local.zellij.attachPackage = sessionAttach;
 
       # --- [PACKAGES] -------------------------------------------------------------------
 

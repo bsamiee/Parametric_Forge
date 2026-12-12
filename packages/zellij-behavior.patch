@@ -254,3 +254,83 @@
                          .or_else(|| get_layout_dir(find_default_config_dir()));
                      // validate the layout file before sending it to the target session
                      let layout_source_name = layout_path.display().to_string();
+--- a/zellij-utils/src/session_serialization.rs
++++ b/zellij-utils/src/session_serialization.rs
+@@ -300,6 +300,15 @@
+                 Some(run_plugin.location.display()),
+                 Some(run_plugin.configuration.clone()),
+             ),
++            // Config-local plugins move with each generation. Save only the alias and pane overrides.
++            RunPluginOrAlias::Alias(alias)
++                if matches!(
++                    alias.run_plugin.as_ref().map(|plugin| &plugin.location),
++                    Some(crate::input::layout::RunPluginLocation::File(path))
++                        if std::env::var_os(crate::consts::ZELLIJ_CONFIG_DIR_ENV)
++                            .is_some_and(|dir| path.starts_with(dir))
++                ) =>
++                (Some(alias.name.clone()), alias.configuration.clone()),
+             RunPluginOrAlias::Alias(plugin_alias) => {
+                 // in this case, the aliases should already be populated by the RunPlugins they
+                 // translate to - if they are not, the alias either does not exist or this is some
+--- a/zellij-server/src/session_layout_metadata.rs
++++ b/zellij-server/src/session_layout_metadata.rs
+@@ -365,6 +365,12 @@
+         let mut update_cmd_in_pane_metadata = |pane_layout_metadata: &mut PaneLayoutMetadata| {
+             if let PaneId::Plugin(id) = pane_layout_metadata.id {
+                 if let Some(run_plugin) = plugin_ids_to_run_plugins.remove(&id) {
+-                    pane_layout_metadata.run =
+-                        Some(Run::Plugin(RunPluginOrAlias::RunPlugin(run_plugin)));
++                    // Preserve an invocation's alias and its overrides until serialization.
++                    match &mut pane_layout_metadata.run {
++                        Some(Run::Plugin(RunPluginOrAlias::Alias(alias)))
++                            if alias.run_plugin.as_ref().is_none_or(|original| original == &run_plugin) => {
++                            alias.run_plugin = Some(run_plugin);
++                        },
++                        run => *run = Some(Run::Plugin(RunPluginOrAlias::RunPlugin(run_plugin))),
++                    }
+                 }
+--- a/zellij-server/src/pty.rs
++++ b/zellij-server/src/pty.rs
+@@ -2030,4 +2030,5 @@
+                 self.terminal_foreground_cmds.remove(&id);
+                 self.terminals_with_shell_cwd.remove(&id);
++                self.terminals_with_prompt_markers.remove(&id);
+                 self.resurrect_commands.remove(&id);
+                 self.origin_pane_ids.remove(&id);
+@@ -2239,8 +2240,19 @@
+             .unwrap_or_default();
+ 
++        session_layout_metadata.update_default_shell(default_shell_from(&self.pane_env));
++        let shell = session_layout_metadata.default_shell.as_ref().and_then(|p| p.to_str());
+         for terminal_id in terminal_ids {
+             let process_id = self.id_to_child_pid.get(&terminal_id);
+-            let cwd = process_id.and_then(|pid| pids_to_cwds.get(pid));
+-            let cmd_sysinfo = process_id.and_then(|pid| pids_to_cmds.get(pid));
++            let cwd = self.terminal_cwds.get(&terminal_id)
++                .filter(|_| self.terminals_with_shell_cwd.contains(&terminal_id))
++                .or_else(|| process_id.and_then(|pid| pids_to_cwds.get(pid)));
++            // A proxy starts before the first prompt. Preserve the pane's invocation
++            // so its transport never becomes a suspended user command.
++            let cmd_sysinfo = process_id
++                .filter(|_| !self.terminals_with_prompt_markers.contains(&terminal_id))
++                .and_then(|pid| pids_to_cmds.get(pid))
++                .filter(|cmd| !cmd.windows(2).any(|pair| {
++                    pair[0] == "--shell" && Some(pair[1].as_str()) == shell
++                }));
+             let cmd_foreground = foreground_cmds.get(&terminal_id);
+             if let Some(cmd) = cmd_foreground {
+@@ -2261,5 +2273,4 @@
+             }
+         }
+-        session_layout_metadata.update_default_shell(default_shell_from(&self.pane_env));
+         session_layout_metadata.update_terminal_commands(terminal_ids_to_commands);
+         session_layout_metadata.update_terminal_cwds(terminal_ids_to_cwds);
+--- a/zellij-server/src/panes/terminal_pane.rs
++++ b/zellij-server/src/panes/terminal_pane.rs
+@@ -1923,5 +1923,5 @@
+             // Drop to shell in the same working directory as the command was run
+             let working_dir = run_command.cwd.clone();
+-            self.is_held = None;
++            self.invoked_with = None;
+             self.grid.reset_terminal_state();
+             self.set_should_render(true);

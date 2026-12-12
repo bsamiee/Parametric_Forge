@@ -12,6 +12,7 @@
 mkPackageOverride
   (pkgs.zellij-unwrapped.override {
     withTerminal = false;
+    withWebServer = false;
   })
   (
     finalAttrs: old:

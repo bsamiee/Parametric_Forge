@@ -1,4 +1,30 @@
+let
+  startupDir = "etc/profile.d/zsh";
+in
 {
+  # --- [SYSTEM] -------------------------------------------------------------------------
+
+  flake.modules.generic.base =
+    { config, lib, ... }:
+    let
+      inherit (config.local) host;
+    in
+    {
+      programs.zsh = {
+        enableCompletion = false;
+        promptInit = "";
+        # Resolve the profile once. A child shell must pick up its own generation.
+        shellInit = lib.optionalString host.homeManager ''
+          if (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} && ( -z ''${ZDOTDIR-} || $ZDOTDIR == ${lib.escapeShellArg "${host.xdg.configHome}/zsh"} ) ]]; then
+            typeset +x ZDOTDIR=${lib.escapeShellArg "${host.profileDir}/${startupDir}"}
+            ZDOTDIR=$ZDOTDIR:A
+          fi
+        '';
+      };
+    };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
   flake.modules.homeManager.base =
     {
       config,
@@ -57,6 +83,16 @@
           ${cmd}
           ${zshBin} -f -c 'zcompile -- $1' _ $out/init.zsh
         '';
+
+      # --- [STARTUP] --------------------------------------------------------------------
+
+      startup = pkgs.runCommandLocal "zsh-startup" { } ''
+        mkdir "$out"
+        cd "$out"
+        cp ${pkgs.writeText "zshenv" config.programs.zsh.envExtra} .zshenv
+        cp ${pkgs.writeText "zshrc" config.programs.zsh.initContent} .zshrc
+        ${zshBin} -f -c 'zcompile .zshenv && zcompile .zshrc'
+      '';
 
       # --- [DEFERRED_INIT] --------------------------------------------------------------
 
@@ -235,24 +271,17 @@
 
       config.home.shell.enableShellIntegration = false;
 
+      # Keep startup out of home.packages, which supplies its own completion paths.
+      config.home.extraProfileCommands = ''
+        ln -s ${startup} "$out/${startupDir}"
+      '';
       config.home.file = {
         ".zshenv".enable = false;
-        "${dotDirRel}/.zshenv".text = lib.mkForce ''
-          export ZDOTDIR=${lib.escapeShellArg config.programs.zsh.dotDir}
-          ${config.programs.zsh.envExtra}
-        '';
         "${dotDirRel}/.zprofile".enable = false;
         ".hushlogin" = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin { text = ""; };
       }
-      // lib.genAttrs' [ ".zshenv" ".zshrc" ] (
-        name:
-        lib.nameValuePair "${dotDirRel}/${name}.zwc" {
-          source = pkgs.runCommandLocal "zsh${name}.zwc" { } ''
-            cp ${config.home.file."${dotDirRel}/${name}".source} ${name}
-            ${zshBin} -f -c 'zcompile -- $1' _ ${name}
-            mv ${name}.zwc $out
-          '';
-        }
+      // lib.genAttrs' [ ".zshenv" ".zshenv.zwc" ".zshrc" ".zshrc.zwc" ] (
+        name: lib.nameValuePair "${dotDirRel}/${name}" { source = "${startup}/${name}"; }
       );
     };
 }

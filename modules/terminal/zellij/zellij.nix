@@ -128,6 +128,7 @@ in
           ];
         };
       };
+      pluginPaths = lib.mapAttrs (name: _: "plugins/${name}.wasm") plugins;
       cell = base: background: e0: e1: {
         inherit base background;
         emphasis_0 = e0;
@@ -345,12 +346,12 @@ in
         };
         keybinds = zellij.mkKeybinds chords;
         plugins = {
-          ${aliases.forgot}._props.location = "file:@configDir@/plugins/zellij_forgot.wasm";
+          ${aliases.forgot}._props.location = "file:$ZELLIJ_CONFIG_DIR/${pluginPaths.zellij_forgot}";
         }
         // lib.genAttrs' [ "top" "bottom" ] (
           role:
           lib.nameValuePair aliases.${role} {
-            _props.location = "file:@configDir@/plugins/statusbar.wasm";
+            _props.location = "file:$ZELLIJ_CONFIG_DIR/${pluginPaths.statusbar}";
             inherit role;
             settings = statusbar.settingsJson;
           }
@@ -359,24 +360,20 @@ in
       // lib.optionalAttrs isDarwin {
         # WezTerm's attention poller toasts local sessions, Linux hosts pass notifications to the outer terminal
         host_notification_protocol = "off";
-      }
-      // lib.optionalAttrs (config.postCommandDiscoveryHook != null) {
-        post_command_discovery_hook = config.postCommandDiscoveryHook;
       };
-      configDir = pkgs.runCommand "zellij-config" { } ''
-        mkdir -p "$out/layouts" "$out/themes" "$out/plugins"
-        ln -s ${plugins.statusbar.source} "$out/plugins/statusbar.wasm"
-        ln -s ${plugins.zellij_forgot.source} "$out/plugins/zellij_forgot.wasm"
-        cp ${pkgs.writeText "theme.kdl" (toKdl themeDoc)} "$out/themes/${theme.name}.kdl"
-        cp ${pkgs.writeText "default.kdl" (toKdl defaultLayout)} "$out/layouts/default.kdl"
-        cp ${pkgs.writeText "default.swap.kdl" (toKdl swapLayout)} "$out/layouts/default.swap.kdl"
-        cp ${pkgs.writeText "dev.kdl" (toKdl devLayout)} "$out/layouts/dev.kdl"
-        ${lib.optionalString (config.fleetPeers != [ ]) ''
-          cp ${pkgs.writeText "fleet.kdl" (toKdl fleetLayout)} "$out/layouts/fleet.kdl"
-        ''}
-        substitute ${pkgs.writeText "config.kdl" (toKdl configDoc)} "$out/config.kdl" \
-          --replace-fail "@configDir@" "$out"
-      '';
+      configDir = pkgs.linkFarm "zellij-config" (
+        lib.mapAttrs' (name: plugin: lib.nameValuePair pluginPaths.${name} plugin.source) plugins
+        // lib.mapAttrs (path: doc: pkgs.writeText (baseNameOf path) (toKdl doc)) (
+          {
+            "config.kdl" = configDoc;
+            "themes/${theme.name}.kdl" = themeDoc;
+            "layouts/default.kdl" = defaultLayout;
+            "layouts/default.swap.kdl" = swapLayout;
+            "layouts/dev.kdl" = devLayout;
+          }
+          // lib.optionalAttrs (config.fleetPeers != [ ]) { "layouts/fleet.kdl" = fleetLayout; }
+        )
+      );
     in
     {
       options = {
@@ -387,10 +384,6 @@ in
         editorCli = lib.mkOption {
           type = lib.types.str;
           default = "code-insiders";
-        };
-        postCommandDiscoveryHook = lib.mkOption {
-          type = lib.types.nullOr lib.types.str;
-          default = null;
         };
         fleetPeers = lib.mkOption {
           type = lib.types.listOf lib.types.str;
@@ -403,15 +396,13 @@ in
       };
       config = {
         package = lib.mkDefault (pkgFor "zellij-unwrapped");
-        envDefault.ZELLIJ_CONFIG_DIR = configDir;
+        envDefault.ZELLIJ_CONFIG_DIR = lib.mkDefault configDir;
         passthru = {
           inherit configDir;
-          pluginPermissions = {
-            "${builtins.unsafeDiscardStringContext configDir}/plugins/statusbar.wasm" =
-              plugins.statusbar.permissions;
-            "${builtins.unsafeDiscardStringContext configDir}/plugins/zellij_forgot.wasm" =
-              plugins.zellij_forgot.permissions;
-          };
+          pluginPermissions = lib.mapAttrs' (
+            name: plugin:
+            lib.nameValuePair "${builtins.unsafeDiscardStringContext (toString config.envDefault.ZELLIJ_CONFIG_DIR.data)}/${pluginPaths.${name}}" plugin.permissions
+          ) plugins;
         };
       };
     };
@@ -438,7 +429,7 @@ in
         else
           "${config.xdg.cacheHome}/zellij";
       permissionsFile = "${cacheDir}/permissions.kdl";
-      legacyPluginPrefix = "${config.xdg.configHome}/zellij/plugins/";
+      settingsDir = "${config.xdg.configHome}/zellij";
 
       # --- [PACKAGE]
 
@@ -448,13 +439,10 @@ in
         )
       );
       zellijPkg = pkgs.wrapped.zellij.wrap {
+        envDefault.ZELLIJ_CONFIG_DIR = settingsDir;
         defaultShell = host.shell;
         inherit (chords) editorCli;
         inherit fleetPeers;
-        sshBin = lib.getExe' (lib.defaultTo pkgs.openssh config.programs.ssh.package) "ssh";
-        postCommandDiscoveryHook = ''
-          set -f; set -- $RESURRECT_COMMAND; case ''${1##*/}:$2:$# in claude:attach:3|claude:--resume:3) printf 'zellij-claude %s %s\n' "$2" "$3" ;; *) printf '%s\n' ${lib.escapeShellArg host.shell} ;; esac
-        '';
       };
 
       # --- [ZELLIJ_PLUGIN_GRANTS]
@@ -467,43 +455,30 @@ in
           ((pythonFor pkgs).withPackages (ps: [ ps.kdl-py ]))
         ];
         text = ''
-          enable -f mktemp mktemp 2>/dev/null || :
-          enable -f rm rm 2>/dev/null || :
           file=${lib.escapeShellArg permissionsFile}
           [[ -d ''${file%/*} ]] || mkdir -p "''${file%/*}"
           tmp=''${ mktemp "$file.XXXXXX"; }
           trap 'rm -f -- "$tmp"' EXIT
-          python3 - "$file" ${lib.escapeShellArg legacyPluginPrefix} ${
+          python3 - "$file" ${
             builtins.toJSON zellijPkg.pluginPermissions |> lib.escapeShellArg
           } >"$tmp" <<'PY'
           import json
-          import re
           import sys
           from pathlib import Path
 
           import kdl
 
           path = Path(sys.argv[1])
-          legacy_prefix = sys.argv[2]
-          required_map = json.loads(sys.argv[3])
-          store_re = re.compile(r"^${lib.escapeRegex builtins.storeDir}/[0-9a-z]{32}-zellij-config/plugins/[^/]+\.wasm$")
+          required_map = json.loads(sys.argv[2])
           original = path.read_text() if path.is_file() else ""
           document = kdl.parse(original)
-          kept = [
-              node
-              for node in document.nodes
-              if node.name in required_map
-              or (not store_re.match(node.name) and not (node.name.startswith(legacy_prefix) and node.name.endswith(".wasm")))
-          ]
-          changed = len(kept) != len(document.nodes)
-          document.nodes = kept
-          existing = {node.name: node for node in document.nodes}
+          current = {node.name: node for node in document.nodes}
+          changed = False
           for name, required in required_map.items():
-              node = existing.get(name)
+              node = current.get(name)
               if node is None:
                   node = kdl.Node(name)
                   document.nodes.append(node)
-                  changed = True
               granted = {permission.name for permission in node.nodes}
               missing = [kdl.Node(permission) for permission in required if permission not in granted]
               node.nodes.extend(missing)
@@ -537,32 +512,18 @@ in
       config.local.activationStamps.zellijPluginGrants.paths = [
         (lib.escapeShellArg permissionsFile)
       ];
-      # Each server names its session dir by a startup UUID and holds it open while it runs
-      config.local.redeploy.cleaners.zellij-sessions = {
-        tier = "deep";
-        command = ''
-          shopt -s array_expand_once nullglob
-          zellij_cache=${lib.escapeShellArg cacheDir}
-          [[ -d $zellij_cache ]] || exit 0
-          declare -A zellij_live=()
-          while IFS= read -r zellij_open; do
-            [[ $zellij_open == "n$zellij_cache/"* ]] || continue
-            zellij_open=''${zellij_open#"n$zellij_cache/"}
-            zellij_live[''${zellij_open%%/*}]=1
-          done < <(${lib.getExe pkgs.lsof} -w -Fn -c zellij 2>/dev/null || :)
-          rc=0
-          for dir in "$zellij_cache"/*; do
-            [[ ''${dir##*/} =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ && ! -v zellij_live[''${dir##*/}] && -d $dir && ! -L $dir ]] || continue
-            [[ -z ''${ fd --hidden --no-ignore --changed-within 14d --max-results 1 . "$dir"; } ]] || continue
-            rm -rf -- "$dir" || rc=$?
-          done
-          exit "$rc"
-        '';
-      };
 
       # --- [PACKAGES]
 
       config.home.packages = [ zellijPkg ];
+
+      # --- [CONFIG_FILES]
+
+      # Keep the plugin URLs and their grants stable across system generations.
+      config.xdg.configFile.zellij = {
+        source = zellijPkg.configDir;
+        recursive = true;
+      };
 
       # --- [ACTIVATION]
 

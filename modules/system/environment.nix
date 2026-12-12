@@ -127,14 +127,6 @@ in
 
         # --- [SHELL]
 
-        # sudo keeps HOME, so the user's ZDOTDIR and history file stay out of root shells by EUID
-        programs.zsh = {
-          enableCompletion = false;
-          promptInit = "";
-          shellInit = ''
-            (( ! EUID )) || [[ -n ''${ZDOTDIR-} || ! -d ''${XDG_CONFIG_HOME:-$HOME/.config}/zsh ]] || export ZDOTDIR="''${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
-          '';
-        };
         programs.bash.interactiveShellInit = lib.optionalString host.homeManager ''
           if (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} ]]; then
             _session_env=${lib.escapeShellArg "${host.profileDir}/etc/profile.d/session-env.sh"}

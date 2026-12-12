@@ -105,7 +105,6 @@
               "fzf"
               "fzf-tab"
               "zsh-autosuggestions"
-              "atuin-index"
             ]
             ''
               source ${zshCompiled pkgs.zsh-syntax-highlighting}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh

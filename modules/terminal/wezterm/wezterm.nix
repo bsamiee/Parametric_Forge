@@ -275,8 +275,7 @@
       eventOptions = {
         paths = {
           zsh = host.shell;
-          zellij = lib.getExe config.local.zellij.package;
-          zellij_attach = lib.getExe config.local.zellij.attachPackage;
+          zellij = "${config.home.profileDirectory}/bin/${baseNameOf (lib.getExe config.local.zellij.package)}";
           code = config.local.applications.vscode.bins.code-insiders;
         };
         commands = commandRows;

@@ -13,7 +13,9 @@ local function apply_to_config(config, options)
                 "-lc",
                 [[unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*'; cd && exec "$@"]],
                 "zsh",
-                options.paths.zellij_attach,
+                options.paths.zellij,
+                "attach",
+                "--create",
                 workspace,
             },
         }
