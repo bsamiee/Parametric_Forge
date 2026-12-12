@@ -117,7 +117,9 @@
             id1 = machine.succeed("cat /etc/machine-id").strip()
             assert len(id1) == 32 and id1 != "uninitialized", f"invalid machine-id: {id1!r}"
             assert machine.succeed("cat /var/lib/nixos/machine-id").strip() == id1
-            machine.reboot()
+            machine.shutdown()
+            machine.start()
+            machine.wait_for_unit("local-fs.target")
             assert machine.succeed("cat /etc/machine-id").strip() == id1
           '';
         };

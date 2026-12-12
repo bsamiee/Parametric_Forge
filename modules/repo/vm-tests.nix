@@ -149,15 +149,20 @@ in
             server.wait_for_unit("traefik.service")
             server.wait_for_unit("mock-backend.service")
             server.wait_for_unit("mock-metrics.service")
+            server.wait_for_open_port(80)
             server.wait_for_open_port(443)
             server.wait_for_open_port(8080)
             server.wait_for_open_port(8081)
 
-            code = server.succeed("curl -s -o /dev/null -w '%{http_code}' --resolve '${host}:80:127.0.0.1' 'http://${host}/'").strip()
-            assert code in ("301", "308"), f"expected HTTP->HTTPS redirect, got {code}"
+            server.wait_until_succeeds(
+                "code=$(curl -s -o /dev/null -w '%{http_code}' --resolve '${host}:80:127.0.0.1' 'http://${host}/') && [ \"$code\" = 301 -o \"$code\" = 308 ]",
+                timeout=30,
+            )
 
-            root_code = server.succeed("curl -sk -o /dev/null -w '%{http_code}' --resolve '${host}:443:127.0.0.1' 'https://${host}/'").strip()
-            assert root_code == "200", f"expected 200 on /, got {root_code}"
+            server.wait_until_succeeds(
+                "test \"$(curl -sk -o /dev/null -w '%{http_code}' --resolve '${host}:443:127.0.0.1' 'https://${host}/')\" = 200",
+                timeout=30,
+            )
 
             denied_code = server.succeed("curl -sk -o /dev/null -w '%{http_code}' --resolve '${host}:443:127.0.0.1' 'https://${host}/metrics'").strip()
             assert denied_code == "403", f"expected 403 on /metrics from loopback, got {denied_code}"
@@ -321,6 +326,14 @@ in
               local.host = drillHost;
               networking.hostName = "drill";
               system.stateVersion = "27.05";
+              system.switch.enable = lib.mkForce true;
+              systemd.services.backdoor = {
+                restartIfChanged = false;
+                stopIfChanged = false;
+              };
+              networking.useNetworkd = true;
+              nix.registry = lib.mkForce { };
+              environment.systemPackages = [ pkgs.curl ];
               system.switch.inhibitors.postgresqlMajor = lib.mkDefault "19";
               nix.settings = {
                 min-free = lib.mkForce 0;
@@ -342,7 +355,6 @@ in
                   { nixpkgs.pkgs = testPkgs; }
                   drillBase
                   {
-                    system.switch.enable = lib.mkForce true;
                     boot.loader.grub.enable = lib.mkForce false;
                     fileSystems."/" = {
                       device = lib.mkDefault "/dev/vda";
