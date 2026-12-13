@@ -301,10 +301,12 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.redeploy.cleaners.wezterm.reap."^gui-sock-([0-9]+)$" = {
+      local.redeploy.cleaners.wezterm.reap."^(gui-sock-|default-)" = {
         dirs = [ "${config.xdg.dataHome}/wezterm" ];
         age = "1min";
-        when = ''[[ -S $path ]] && ! ps -p "''${BASH_REMATCH[1]}" >/dev/null'';
+        when = ''
+          [[ ( -S $path || -L $path ) && $(realpath -m -- "$path") =~ /gui-sock-([0-9]+)$ ]] &&
+            ! ps -p "''${BASH_REMATCH[1]}" >/dev/null'';
       };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
