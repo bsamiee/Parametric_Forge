@@ -332,8 +332,8 @@ in
           };
           crlf = name: lines: pkgs.writeText name (lib.concatMapStrings (line: "${line}\r\n") lines);
           fonts = config.local.theme.fonts.package pkgs;
-          payload = pkgs.runCommandLocal "${share}-payload" { nativeBuildInputs = [ pkgs.unzip ]; } ''
-            mkdir -p $out/files $out/fonts
+          payload = pkgs.runCommandLocal "${share}-payload" { nativeBuildInputs = [ pkgs.libarchive ]; } ''
+            mkdir -p $out/files $out/fonts $out/Win11Debloat
             cp ${./setup.ps1} $out/setup.ps1
             cp ${json.generate "setup.json" setup} $out/setup.json
             cp ${json.generate "debloat.json" debloat} $out/debloat.json
@@ -342,11 +342,9 @@ in
             ${lib.concatMapAttrsStringSep "\n" (
               target: source: "cp -L ${source} $out/files/${setup.files.${target}}"
             ) guest.files}
-            # Release zip uses backslash separators, which unzip converts with a warning
-            unzip -q ${
+            bsdtar -xf ${
               pkgs.fetchurl { inherit (manifest.pins.win11debloat) url hash; }
-            } -d release || (($? == 1))
-            mv release/*/ $out/Win11Debloat
+            } -C $out/Win11Debloat --strip-components 1
             # Task entry points; the exit file carries the full exit code prlctl exec truncates
             cp ${
               crlf "setup.cmd" [
