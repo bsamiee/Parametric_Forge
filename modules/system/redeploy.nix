@@ -258,16 +258,16 @@
         # --- [FLEET_COMMANDS]
 
         fleetHelpers = ''
-          with_candidate() (
+          with_candidate() {
             local ref=$1 callback=$2 candidate_root candidate source_hash source
             shift 2
             candidate_root=''${ mktemp -d; }
-            trap 'rm -rf -- "$candidate_root"' EXIT
+            trap "rm -rf -- ''${candidate_root@Q}" EXIT
             source=''${ timed fleet candidate_prefetch nix flake prefetch --json --no-update-lock-file --out-link "$candidate_root/source" "$ref" |
               jq -er '["path:\(.storePath)?narHash=\(.hash | @uri)", .hash] | @tsv'; }
             IFS=$'\t' read -r candidate source_hash <<<"$source"
             "$callback" "$@"
-          )
+          }
 
           read_fleet() {
             local purpose=$1 request
@@ -365,8 +365,8 @@
           run_health() (
             local nodes=$1 tmp i kind name payload status body
             shift
-            local -a plan=() probe_pids=() records=() args=()
-            mapfile -d "" -t plan < <(jq --raw-output0 --argjson quick "$quick" '
+            local -a probes=() probe_pids=() records=() args=()
+            mapfile -d "" -t probes < <(jq --raw-output0 --argjson quick "$quick" '
               (map(.services) | add | to_entries | sort_by(.key)[]
                  | .value as $s | $s.health as $h
                  | ["service", .key, $s.host, $s.url, $h.path, ($h.status|tostring),
@@ -378,8 +378,8 @@
             wait "$!" || return
             tmp=''${ mktemp -d; } || return
             trap 'rm -rf -- "$tmp"' EXIT
-            for i in "''${!plan[@]}"; do
-              IFS=$'\x1f' read -r kind name payload <<<"''${plan[i]}"
+            for i in "''${!probes[@]}"; do
+              IFS=$'\x1f' read -r kind name payload <<<"''${probes[i]}"
               (
                 case $kind in
                   service)
@@ -396,7 +396,7 @@
               probe_pids+=("$!")
             done
             for i in "''${!probe_pids[@]}"; do
-              IFS=$'\x1f' read -r kind name _ <<<"''${plan[i]}"
+              IFS=$'\x1f' read -r kind name _ <<<"''${probes[i]}"
               status=0
               wait "''${probe_pids[i]}" || status=$?
               body=$tmp/$i
@@ -706,7 +706,7 @@
                   shift
                   (($# == 0)) || [[ $# == 1 && $1 =~ ^[0-9]+$ ]] || bad_usage
                   acquire_lock
-                  with_candidate ${fleetRef} rollback_fleet "$host" "$@"
+                  (with_candidate ${fleetRef} rollback_fleet "$host" "$@")
                   exit
                 fi
               ''}
@@ -856,7 +856,7 @@
               {
                 trap 'printf "redeploy result %s %s\n" "$mode" "$?"' EXIT
                 export REDEPLOY_TIMINGS=1
-                with_candidate "$ref" run_deploy
+                (with_candidate "$ref" run_deploy)
               } 2>&1 | tee --output-error=warn "$log_file" | ${lib.getExe pkgs.rom}
             '';
           };
@@ -894,7 +894,7 @@
                   *) hosts+=("$1"); shift ;;
                 esac
               done
-              with_candidate ${fleetRef} run_health_command
+              (with_candidate ${fleetRef} run_health_command)
             '';
           };
         }
