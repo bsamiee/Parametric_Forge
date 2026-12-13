@@ -143,10 +143,10 @@ class Config:
     @classmethod
     def from_json(cls, root: Path, raw: Mapping[str, Any], /) -> Self:
         """Constructs a Config from the snake_case JSON payload written by update-pins.nix."""
-        paths = {f.name for f in fields(cls) if f.type is Path}
-        body = {key: Path(value) if key in paths else value for key, value in raw.items()}
-        body.update(root=root, uv_tools_dirs=tuple(map(Path, raw["uv_tools_dirs"])))
-        return cls(**body)
+        body = dict(raw)
+        body.update((f.name, Path(raw[f.name])) for f in fields(cls) if f.type is Path and f.name in raw)
+        body["uv_tools_dirs"] = tuple(map(Path, raw["uv_tools_dirs"]))
+        return cls(root=root, **body)
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -602,7 +602,7 @@ async def _run_process(
             raise subprocess.TimeoutExpired(command, SUBPROCESS_TIMEOUT) from error
         raise
     output = (stdout or b"").decode(errors="replace")
-    if code := proc.returncode:
+    if code := await proc.wait():
         detail = (stderr or b"").decode(errors="replace")
         error = subprocess.CalledProcessError(code, command, output=output, stderr=detail)
         if detail:
@@ -973,14 +973,13 @@ async def run_main(args: argparse.Namespace, /) -> int:
             Mode.ACTIONS: lambda: update_actions(cfg, dry_run=dry_run),
             Mode.CASKS: lambda: update_casks(cfg, resolver, args.filter, dry_run=dry_run, verify=args.verify),
         }
-        mode_failed = tuple([*(await checked(mode, stages[mode]())) for mode in Mode if mode in selected])
-        failed = mode_failed
-        if args.verify and not dry_run and not mode_failed:
+        failed = [*(await checked(mode, stages[mode]())) for mode in Mode if mode in selected]
+        if args.verify and not dry_run and not failed:
             sys.stdout.write("==> verify\n")
-            failed = tuple(
+            failed = [
                 *(await checked(step, run_inherit("nix", *command, cwd=cfg.root)))
                 for step, command in (("fmt", ("fmt", "--", "--ci")), ("check", ("flake", "check", "--all-systems")))
-            )
+            ]
     if failed:
         sys.stderr.write(f"update-pins failed for: {' '.join(failed)}\n")
         return 1
