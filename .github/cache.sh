@@ -45,6 +45,17 @@ verify_roots() {
         --option trusted-public-keys "$key" --option narinfo-cache-negative-ttl 0 <"$1"
 }
 
+# Plans outlive unpinned closures. Check the entire selection before the first pin changes.
+verify_closures() {
+    jq -L .github -Rse 'include "cache"; closure_request(lines)' "$1" >"$work/request"
+    query_closures "$work/request"
+    jq -L .github -e '
+        include "cache";
+        .keys - closure_hits(input) | select(. == []) // error("Rerun the full plan to restore missing remote closures: " + join(", "))
+    ' "$work/request" "$work/hits" >/dev/null
+    verify_roots "$1"
+}
+
 read_pin() {
     local status base=${CACHE_URL%%\?*}
     status=${ "${curl_cache[@]}" --output "$work/pin" --write-out '%{http_code}' "${base%/}/pins/$1";}
@@ -63,35 +74,40 @@ read_pin() {
 case $1 in
     plan)
         time nix eval --json --no-update-lock-file .#lib.ciPlan >"$work/config"
-        { [[ -n ${PACKAGE:-} ]] || time jq -er '.reachabilityRoots[]' "$work/config" | nix-store --query --requisites --stdin; } >"$work/reachable"
+        time jq -L .github -er 'include "cache"; roots(env.PACKAGE // "")[]' "$work/config" |
+            nix-store --query --requisites --stdin >"$work/reachable"
+        yq -o=json '.jobs.verify.strategy.matrix.include' .github/workflows/build-cache.yml >"$work/machines"
         jq -L .github -ec --rawfile reachable "$work/reachable" '
             include "cache";
-            pick(.cachePublicKey, .owner, .downstreamRepos, .runners)
-            + {targets: targets($reachable; env.PACKAGE // "")}
-        ' "$work/config" >"$work/selection"
+            pick(.cachePublicKey, .owner, .downstreamRepos)
+            + {targets: targets($reachable; env.PACKAGE // ""; input)}
+        ' "$work/config" "$work/machines" >"$work/selection"
         jq -L .github -ec 'include "cache"; closure_request(.targets[].path)' "$work/selection" >"$work/request"
         query_closures "$work/request"
         jq -L .github -ec '
             include "cache";
-            closure_hits(input) as $hits | input | .runners as $runners
+            closure_hits(input) as $hits | input
             | pick(.cachePublicKey, .owner, .downstreamRepos) + {revision: env.GITHUB_SHA}
-            + (.targets | cache_plan($runners; $hits))
+            + (.targets | cache_plan($hits))
         ' "$work/request" "$work/hits" "$work/selection" >"$plan"
         jq -r '.cached[]' "$plan" >"$work/roots"
         verify_roots "$work/roots"
-        jq -r '
-            "bootstrap=\(.bootstrap | length > 0)", "matrix=\(.matrix | map({system, runner}) | tojson)", "owner=\(.owner)",
-            "downstream=\(.downstreamRepos | map(split("/")[-1]) | tojson)"
+        jq -L .github -r '
+            include "cache";
+            schedule
+            + {owner, downstream: .downstreamRepos | map(split("/")[-1])}
+            | to_entries[] | "\(.key)=\(.value | @text)"
         ' "$plan" >>"$GITHUB_OUTPUT"
         jq -r '
-            "Verified \(.cached | length) existing cache roots. \(.bootstrap | length) prerequisites and \(add(0, (.matrix[].targets | length))) native roots need delivery.",
-            (.matrix[] | "- \(.system): \(.targets | length) roots")
+            "Verified \(.cached | length) existing cache roots. \(add(0, (.jobs[].targets | length))) need delivery.",
+            (.jobs[] | "- \([.system, .seed] | map(select(length > 0)) | join(" ")) on \(.runner): \(.targets | length) roots")
         ' "$plan" | tee -a "$GITHUB_STEP_SUMMARY"
         ;;
     build)
+        [[ ${ nix config show system;} == "${CACHE_SYSTEM:?}" ]]
         jq -L .github -ec '
             include "cache";
-            checked_plan | (select(env.CACHE_SYSTEM == null) | .bootstrap) // (.matrix[] | select(.system == env.CACHE_SYSTEM).targets)
+            checked_plan | .jobs[] | select(.system == env.CACHE_SYSTEM and .seed == (env.CACHE_SEED // "")).targets
         ' "$plan" >"$work/targets"
         jq -er '.[]' "$work/targets" >"$work/installables"
         status=0
@@ -112,23 +128,19 @@ case $1 in
                 ;;
         esac
         time "${NIKS3_BIN:?}" push --stdin --auth-token-script "${AUTH_TOKEN_SCRIPT:?}" <"$work/built"
-        jq -L .github -Rse 'include "cache"; closure_request(lines)' "$work/built" >"$work/request"
-        query_closures "$work/request"
-        jq -L .github -e '
-            include "cache";
-            .keys - closure_hits(input) | select(. == []) // error("Missing remote closures: " + join(", "))
-        ' "$work/request" "$work/hits" >/dev/null
-        verify_roots "$work/built"
+        verify_closures "$work/built"
         jq -L .github -r --rawfile built "$work/built" 'include "cache"; "Verified \([$built | lines] | length) of \(length) planned cache roots."' "$work/targets" | tee -a "$GITHUB_STEP_SUMMARY"
         exit "$status"
         ;;
     pin)
         require_main
+        jq -L .github -er 'include "cache"; checked_plan | .pins[].path' "$plan" >"$work/roots"
+        verify_closures "$work/roots"
         remote=(--auth-token-script "${AUTH_TOKEN_SCRIPT:?}")
         "${NIKS3_BIN:?}" pins list --json "${remote[@]}" >"$work/previous"
         jq -L .github -er '
             include "cache";
-            checked_plan | .pins | pin_history(input)
+            .pins | pin_history(input)
             | .[] | [.name, .path, (.previous // "-"), (.closureDiff // false)] | @tsv
         ' "$plan" "$work/previous" >"$work/pins"
         while IFS=$'\t' read -r name path previous closure_diff; do

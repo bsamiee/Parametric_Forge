@@ -15,33 +15,53 @@ def closure_hits($response):
 
 # --- [PLANNING]
 
-def targets($reachable; $package):
-    ($reachable | INDEX(lines | select(endswith(".drv")); .)) as $reach
-    | (select($package != "" or ($reach | length > 0)) // error("Nix returned an empty derivation closure"))
-    | [
-        ((.packages | to_entries[] | .key as $system | .value[] | . + {$system}
-            | select($package != "" or $reach[.drvPath])),
-         .hosts[], .devShellRoots[])
-        | select($package == "" or .name == $package or .prerequisiteFor == $package)
-        | {system, bootstrap: has("prerequisiteFor")} + .targets[]
-      ]
-    | select(length > 0) // error("No cache targets match " + ($package | @json));
+def packages: .packages | to_entries[] | .key as $system | .value[] + {$system};
 
-def cache_plan($runners; $hits):
+def roots($package):
+    (select($package == "") | .reachabilityRoots)
+    // ([(packages | select(.name == $package).drvPath),
+         ((.hosts[], .devShellRoots[]) | select(.name == $package).targets[].drvPath)]
+        | select(length > 0) // error("Unknown cache target " + ($package | @json)));
+
+def targets($reachable; $package; $machines):
+    ($reachable | INDEX(lines | select(endswith(".drv")); .)) as $reach
+    | ($machines | INDEX(.system)) as $runners
+    | (.hosts | INDEX(.name)) as $hosts
+    | (select($reach | length > 0) // error("Nix returned an empty derivation closure"))
+    | [
+        (packages | select($reach[.drvPath])),
+        ((.hosts[], .devShellRoots[]) | select($package == "" or .name == $package or .prerequisiteFor == $package))
+      ]
+    | map(
+        .name as $name | $runners[.system] as $machine
+        | (has("prerequisiteFor") or (($machine.seeds // []) | index($name) != null)) as $isolated
+        | select($package == "" or $name == $package or $isolated)
+        | {system, runner: ($machine.runner // error("No cache runner for " + .system)),
+           seed: ((select($isolated) | $name) // ""),
+           neededBy: ($hosts[.prerequisiteFor // ""].system // .system)} + .targets[]
+      );
+
+def cache_plan($hits):
     ($hits | INDEX(.[]; .)) as $live
     | map(. + {cached: ($live[.path | narinfo] != null)})
-    | (map(select(.cached | not)) | group_by(.path) | map(max_by(.bootstrap))) as $missing
     | {
         cached: [.[] | select(.cached).path] | unique,
         pins: [.[] | select(has("pinName")) | pick(.path, .closureDiff) + {name: .pinName}],
-        bootstrap: INDEX($missing[] | select(.bootstrap); .path) | map_values(.installable),
-        matrix: [
-            $missing | map(select(.bootstrap | not)) | group_by(.system)[]
-            | {system: first.system, targets: (INDEX(.[]; .path) | map_values(.installable))}
-            | .runner = ($runners[.system].runner // error("No cache runner for " + .system))
-        ]
+        jobs: (
+            map(select(.cached | not)) | group_by(.path) | map(max_by(.seed))
+            | group_by(.system, .seed)
+            | map((first | pick(.system, .runner, .seed, .neededBy)) + {targets: (INDEX(.[]; .path) | map_values(.installable))})
+        )
       }
     | select(.pins | group_by(.name) | all(length == 1)) // error("Duplicate cache pin names");
+
+# The hosted checks share warm stores. Only a system with missing prerequisites needs another runner.
+def schedule:
+    [.jobs[] | select(.seed != "").neededBy] as $waiting
+    | (.jobs | map(pick(.system, .runner, .seed))) as $jobs
+    | [$jobs[] | select(.seed != "")] as $seeds
+    | [($jobs - $seeds)[] | select(IN(.system; $waiting[]))] as $assemble
+    | {seeds: $seeds, assemble: $assemble, native: ($jobs - $seeds - $assemble)};
 
 def checked_plan:
     select(.revision != null and .revision == env.GITHUB_SHA)

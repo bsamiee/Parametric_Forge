@@ -218,12 +218,11 @@ in
         cacheUrl = network.caches.private.url;
         serverUrl = network.services.nix-cache.url;
         inherit (network.caches.private) authRead;
-        inherit (config.local.ci) runners;
         hosts = lib.attrNames managedHosts;
       };
     };
 
-    # Lazy NixOS-evaluated projection; forced only by checks.eval and Wave G verification
+    # Keep NixOS evaluation lazy for consumers of the site inventory.
     nixosInventory = lib.mapAttrs nixosHostInventory self.nixosConfigurations;
   };
 }

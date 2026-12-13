@@ -45,7 +45,9 @@ jobs:
             id-token: write # authorizes the Niks3 closure existence query
         outputs:
             artifact: ${{ steps.artifact.outputs.artifact-id }}
-            matrix: ${{ steps.plan.outputs.matrix }}
+            native: ${{ steps.plan.outputs.native }}
+            seeds: ${{ steps.plan.outputs.seeds }}
+            assemble: ${{ steps.plan.outputs.assemble }}
             owner: ${{ steps.plan.outputs.owner }}
             downstream: ${{ steps.plan.outputs.downstream }}
         steps:
@@ -87,17 +89,7 @@ jobs:
                   PACKAGE: ${{ inputs.package }}
                   NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
                   CACHE_URL: ${{ steps.nix.outputs.cache-url }}
-              run: nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash .github/cache.sh plan
-            - name: Deliver missing Linux prerequisites for Darwin
-              if: ${{ steps.plan.outputs.bootstrap == 'true' }}
-              env: &delivery
-                  NIKS3_BIN: ${{ steps.nix.outputs.niks3-bin }}
-                  AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
-                  CACHE_URL: ${{ steps.nix.outputs.cache-url }}
-                  NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
-              run: &deliver |
-                  df -h /nix "$RUNNER_TEMP"
-                  nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash .github/cache.sh build
+              run: nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq nixpkgs#yq-go -c bash .github/cache.sh plan
             - name: Upload the revision's delivery and retention plan
               id: artifact
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -118,14 +110,12 @@ jobs:
         needs: plan
         if: &full ${{ !cancelled() && !inputs.package && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
         runs-on: ${{ matrix.runner }}
-        timeout-minutes: &budget ${{ case(!contains(fromJSON(needs.plan.outputs.matrix || '[]').*.system, matrix.system), matrix.timeout, endsWith(matrix.system, '-darwin'), 240, 120) }}
+        timeout-minutes: ${{ case(!contains(fromJSON(needs.plan.outputs.native || '[]').*.system, matrix.system), matrix.timeout, endsWith(matrix.system, '-darwin'), 240, 120) }}
         env:
             VERIFY: "true"
             CACHE_SYSTEM: ${{ matrix.system }}
-            DELIVER: >-
-                ${{ needs.plan.result == 'success' && needs.plan.outputs.artifact != ''
-                && contains(fromJSON(needs.plan.outputs.matrix || '[]').*.system, matrix.system) }}
-        permissions:
+            DELIVER: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.native || '[]').*.system, matrix.system) }}
+        permissions: &native-permissions
             contents: read
             id-token: write # authenticates private reads and selected deliveries
         strategy:
@@ -134,10 +124,13 @@ jobs:
                 include:
                     - { system: aarch64-linux, runner: ubuntu-26.04-arm, timeout: 30, all-systems: true }
                     - { system: x86_64-linux, runner: ubuntu-26.04, timeout: 60 }
-                    - { system: aarch64-darwin, runner: xcode-27, timeout: 45 }
+                    - system: aarch64-darwin
+                      runner: xcode-27
+                      timeout: 45
+                      # These native compiles exhausted a shared runner's disk before publication.
+                      seeds: [ffmpeg-full, gdal, lldb, mupdf]
         steps: &native
             - *checkout
-            # Simulator removal continues while Nix installs.
             - name: Release simulator storage for native builds
               continue-on-error: true
               if: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' && env.DELIVER == 'true' }}
@@ -189,8 +182,14 @@ jobs:
             - wait: cache-plan
             - name: Deliver and verify the selected cache roots
               if: ${{ env.DELIVER == 'true' }}
-              env: *delivery
-              run: *deliver
+              env:
+                  NIKS3_BIN: ${{ steps.nix.outputs.niks3-bin }}
+                  AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
+                  CACHE_URL: ${{ steps.nix.outputs.cache-url }}
+                  NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
+              run: |
+                  df -h /nix "$RUNNER_TEMP"
+                  nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash .github/cache.sh build
             - wait-all:
             - name: Retain NixOS test reports
               if: ${{ !cancelled() && env.VERIFY == 'true' && runner.os == 'Linux' }}
@@ -203,31 +202,62 @@ jobs:
                   retention-days: 7
                   overwrite: true
 
+    # --- [SEED]
+
+    seed:
+        name: Seed ${{ matrix.seed }} on ${{ matrix.system }}
+        needs: plan
+        if: ${{ needs.plan.outputs.seeds != '[]' }}
+        runs-on: &runner ${{ matrix.runner }}
+        timeout-minutes: 120
+        env: &deliver
+            CACHE_SYSTEM: ${{ matrix.system }}
+            CACHE_SEED: ${{ matrix.seed }}
+            DELIVER: "true"
+        permissions: *native-permissions
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.plan.outputs.seeds) }}
+        steps: *native
+
     # --- [BUILD]
 
     build:
         name: Deliver ${{ matrix.system }}
         needs: plan
-        if: ${{ needs.plan.outputs.matrix != '[]' && (inputs.package != '' || startsWith(github.ref, 'refs/heads/update/')) }}
-        runs-on: ${{ matrix.runner }}
-        timeout-minutes: *budget
-        env:
-            CACHE_SYSTEM: ${{ matrix.system }}
-            DELIVER: "true"
-        permissions:
-            contents: read
-            id-token: write # authorizes upload and verification of selected roots
+        if: ${{ needs.plan.outputs.native != '[]' && (inputs.package || startsWith(github.ref, 'refs/heads/update/')) }}
+        runs-on: *runner
+        timeout-minutes: &delivery-budget ${{ case(endsWith(matrix.system, '-darwin'), 240, 120) }}
+        env: *deliver
+        permissions: *native-permissions
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+                include: ${{ fromJSON(needs.plan.outputs.native) }}
+        steps: *native
+
+    # --- [ASSEMBLE]
+
+    assemble:
+        name: Assemble ${{ matrix.system }}
+        needs: [plan, seed]
+        if: ${{ needs.plan.outputs.assemble != '[]' }}
+        runs-on: *runner
+        timeout-minutes: *delivery-budget
+        env: *deliver
+        permissions: *native-permissions
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.plan.outputs.assemble) }}
         steps: *native
 
     # --- [GATE]
 
     gate:
         name: CI
-        needs: [plan, verify]
+        needs: [plan, seed, assemble, verify]
         if: *full
         runs-on: ubuntu-slim
         timeout-minutes: 1
@@ -236,7 +266,9 @@ jobs:
               if: >-
                   ${{ needs.verify.result != 'success' ||
                   case(github.event_name == 'pull_request', needs.plan.result != 'skipped',
-                  needs.plan.result != 'success' || needs.plan.outputs.artifact == '') }}
+                  needs.plan.result != 'success' || needs.plan.outputs.artifact == '' ||
+                  (needs.plan.outputs.seeds != '[]' && needs.seed.result != 'success') ||
+                  (needs.plan.outputs.assemble != '[]' && needs.assemble.result != 'success')) }}
               run: exit 1
 
     # --- [PROMOTE]

@@ -886,8 +886,8 @@ in
               shellcheck .github/*.sh .github/actions/*/*.sh
               jq -L .github -n 'include "cache"; empty'
               yq -o=json '.jobs.verify.strategy.matrix.include' .github/workflows/build-cache.yml \
-                | jq -e --argjson runners ${lib.escapeShellArg (builtins.toJSON self.lib.ciPlan.runners)} \
-                    'map({key: .system, value: {runner}}) | sort_by(.key) == ($runners | to_entries | sort_by(.key))'
+                | jq -e --argjson systems ${lib.escapeShellArg (builtins.toJSON flakeConfig.systems)} \
+                    'map(.system) | sort == ($systems | sort)'
             '';
         python-lint =
           let

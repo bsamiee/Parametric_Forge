@@ -9,7 +9,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local) hosts network users;
-  inherit (config.local.ci) extraPackages pinPrefix runners;
+  inherit (config.local.ci) extraPackages pinPrefix;
 
   # --- [PACKAGES] -----------------------------------------------------------------------
 
@@ -26,19 +26,27 @@ let
         name: pkg:
         buildable.${name} && (pkg.meta.hydraPlatforms or null) != [ ] && (pkg.allowSubstitutes or true)
       ) packages;
+      dependencies = lib.concatMap (localPkgDeps available) (lib.attrNames available);
     in
     lib.mapAttrsToList (
       name: pkg:
       let
+        installable = ".#packages.\"${system}\".\"${name}\"";
         outputs = pkg.meta.outputsToInstall or [ pkg.outputName ];
+        # Build inputs can require headers that the install profile excludes.
+        headers = pkg ? dev && lib.elem name dependencies && !(lib.elem pkg.dev.outputName outputs);
       in
       {
         inherit name;
         inherit (pkg) drvPath;
-        targets = map (output: {
-          installable = ".#packages.\"${system}\".\"${name}\"^${output}";
-          path = pkg.${output}.outPath;
-        }) outputs;
+        targets =
+          map (output: {
+            installable = "${installable}^${output}";
+            path = pkg.${output}.outPath;
+          }) outputs
+          ++ lib.optional headers (
+            target pkg.dev "${installable}^${pkg.dev.outputName}" "${pinPrefix}-${name}-dev-${system}"
+          );
       }
     ) available;
 
@@ -131,26 +139,6 @@ in
   # --- [OPTIONS] ------------------------------------------------------------------------
 
   options.local.ci = {
-    runners = mkOption {
-      type = types.attrsOf (
-        types.submodule {
-          options = {
-            runner = mkOption { type = types.str; };
-          };
-        }
-      );
-      default = {
-        aarch64-darwin = {
-          runner = "xcode-27";
-        };
-        aarch64-linux = {
-          runner = "ubuntu-26.04-arm";
-        };
-        x86_64-linux = {
-          runner = "ubuntu-26.04";
-        };
-      };
-    };
     pinPrefix = mkOption {
       type = types.str;
       default =
@@ -231,7 +219,7 @@ in
       cachePublicKey = network.caches.private.publicKey;
       serverUrl = network.services.nix-cache.url;
       authRead = network.caches.private.authRead;
-      inherit downstreamRepos runners;
+      inherit downstreamRepos;
       owner = network.github.owner;
       reachabilityRoots =
         self.lib.ciPlan.hosts ++ self.lib.ciPlan.devShellRoots
