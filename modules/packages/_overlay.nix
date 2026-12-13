@@ -139,7 +139,7 @@ let
       sdk_10_0-bin
     ]
   );
-  # Real entry assemblies let the CLI and MSBuild find the muxer, and the userlocal marker sends workloads to DOTNET_CLI_HOME
+  # The CLI, MSBuild and its native task host must resolve the same SDK root.
   dotnetSdk = combinedSdk.override {
     buildEnv =
       args:
@@ -150,7 +150,7 @@ let
           postBuild =
             args.postBuild
             + lib.concatMapStrings (sdk: ''
-              cp --remove-destination ${sdk}${sdkDir sdk}/{dotnet,MSBuild}.dll "$out${sdkDir sdk}/"
+              cp --remove-destination ${sdk}${sdkDir sdk}/{dotnet.dll,MSBuild.dll,MSBuild} "$out${sdkDir sdk}/"
               install -D -m 444 /dev/null "$out/share/dotnet/metadata/workloads/${featureBand sdk}/userlocal"
             '') args.paths;
         }
