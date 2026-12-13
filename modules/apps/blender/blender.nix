@@ -42,7 +42,9 @@
             while IFS= read -r -d "" file; do
               pid=''${file##*/}
               kill -0 "''${pid%.*}" 2>/dev/null || stale+=("$file")
-            done < <(fd --hidden --no-ignore --max-depth 1 --type f --changed-before 1d --print0 '^[0-9]+\.[a-z]+$' "''${tmp%/}/blender-debug")
+            done < <(
+              fd --hidden --no-ignore --max-depth 1 --type f --changed-before 1d --print0 '^[0-9]+\.(arming|stacks|listening|port)$' "''${tmp%/}/blender-debug"
+            )
             wait "$!"
             (( ''${#stale[@]} == 0 )) || rm -f -- "''${stale[@]}"
           '';

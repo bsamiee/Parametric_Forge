@@ -14,6 +14,7 @@
         types
         ;
       cfg = config.local.workstation;
+      bpfJit = config.boot.kernel.sysctl."net.core.bpf_jit_enable" or true;
     in
     {
 
@@ -24,22 +25,15 @@
           type = types.bool;
           default = false;
         };
-        # Auto-select zswap whenever physical or file swapDevices exist; diskless hosts stay on zramSwap
         useZswap = mkOption {
           type = types.bool;
-          default = config.swapDevices != [ ];
+          default = config.swapDevices != [ ] || config.boot.zswap.dynamicSwap;
+          defaultText = lib.literalExpression "config.swapDevices != [ ] || config.boot.zswap.dynamicSwap";
         };
         scheduler = mkOption {
-          type = types.nullOr (
-            types.enum [
-              "scx_lavd"
-              "scx_bpfland"
-              "scx_rusty"
-              "scx_flash"
-              "scx_cosmos"
-            ]
-          );
+          type = types.nullOr types.nonEmptyStr;
           default = null;
+          description = "Default sched_ext scheduler supplied by services.scx-loader.schedsPackages.";
         };
         schedulerMode = mkOption {
           type = types.enum [
@@ -70,12 +64,13 @@
           }
           {
             assertion =
-              (cfg.scheduler != null)
-              -> (
-                (config.boot.kernel.sysctl."net.core.bpf_jit_enable" or 1) != 0
-                && (config.boot.kernel.sysctl."net.core.bpf_jit_enable" or true) != false
-              );
-            message = "local.workstation.scheduler requires net.core.bpf_jit_enable != 0/false (sched_ext uses eBPF JIT)";
+              config.services.scx-loader.enable
+              -> !(lib.elem bpfJit [
+                false
+                0
+                "0"
+              ]);
+            message = "services.scx-loader requires the kernel's eBPF JIT to be enabled";
           }
         ];
 
@@ -94,7 +89,6 @@
           };
           zswap.enable = mkIf cfg.useZswap (mkDefault true);
         };
-        zramSwap.enable = mkIf cfg.useZswap (lib.mkOverride 900 false);
 
         # --- [PRIVILEGE_ESCALATION] -----------------------------------------------------
 
@@ -117,13 +111,11 @@
         # --- [SCHEDULER_AND_DESKTOP_RUNTIME] --------------------------------------------
 
         services = {
-          scx-loader = mkIf (cfg.scheduler != null) {
-            enable = true;
+          scx-loader = {
+            enable = mkIf (cfg.scheduler != null) (mkDefault true);
             config = {
-              default_sched = cfg.scheduler;
-            }
-            // lib.optionalAttrs (cfg.schedulerMode != "Auto") {
-              default_mode = cfg.schedulerMode;
+              default_sched = mkIf (cfg.scheduler != null) (mkDefault cfg.scheduler);
+              default_mode = mkIf (cfg.schedulerMode != "Auto") (mkDefault cfg.schedulerMode);
             };
           };
           envfs.enable = mkDefault true;

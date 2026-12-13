@@ -17,8 +17,8 @@ let
   resolveOsEnv =
     osConfig: home: user:
     let
-      osBase =
-        osConfig.environment.variables |> lib.filterAttrs (_: v: v != null) |> lib.mapAttrs (_: lib.toList);
+      # Both host modules normalize environment.variables before exposing it.
+      osBase = lib.mapAttrs (_: lib.singleton) osConfig.environment.variables;
       osProfile =
         removeAttrs (osConfig.environment.profileRelativeEnvVars or { }) [ "PATH" ]
         |> lib.mapAttrs (
@@ -37,13 +37,13 @@ let
     // (homeVars |> lib.filterAttrs (_: v: v != null) |> lib.mapAttrs (_: expandTokens home user))
     |> lib.filterAttrs (_: v: !lib.hasInfix "$" v);
 
-  # HM systemd.nix emits unquoted KEY=VALUE; environment.d(5) unquotes whitespace, quotes, newlines, and escapes
-  escapeEnvironmentD =
-    v:
-    if !lib.hasInfix "\n" v && builtins.match ".*[\t \"'\\\\$`].*" v == null then
-      v
-    else
-      ''"${lib.replaceStrings [ "\\" "\"" "$" "`" "\n" ] [ "\\\\" "\\\"" "\\$" "\\`" "\\n" ] v}"'';
+  # environment.d preserves newlines inside a quoted value and expands dollars after parsing.
+  escapeEnvironmentD = v: ''"${lib.replaceStrings [ "\\" "\"" "$" ] [ "\\\\" "\\\"" "$$" ] v}"'';
+
+  pathState = prependPath: pathEntries: {
+    SESSION_PATH_MANAGED = lib.concatStringsSep ":" pathEntries;
+    SESSION_PATH_PRIORITY = lib.concatStringsSep ":" prependPath;
+  };
 in
 {
   flake.modules = {
@@ -55,7 +55,6 @@ in
       let
         inherit (config.local) host;
         isServer = lib.elem "server" host.roles;
-        bashHistory = "${host.xdg.stateHome}/bash/history";
       in
       {
 
@@ -131,7 +130,7 @@ in
           if (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} ]]; then
             _session_env=${lib.escapeShellArg "${host.profileDir}/etc/profile.d/session-env.sh"}
             [[ ! -r $_session_env ]] || . "$_session_env"
-            HISTFILE=${lib.escapeShellArg bashHistory}
+            HISTFILE=''${XDG_STATE_HOME:-${lib.escapeShellArg host.xdg.stateHome}}/bash/history
             unset _session_env
           fi
         '';
@@ -142,13 +141,10 @@ in
     darwin.base =
       { config, lib, ... }:
       let
-        inherit (config.local) host;
-
         # --- [PATH_ENTRIES]
 
-        # Keep managed packages ahead of user-installed commands.
-        pathEntries = lib.optional (host.profileDir != null) "${host.profileDir}/bin" ++ [
-          host.xdg.binHome
+        # /etc/paths and launchctl's user-domain default apply to every local account.
+        pathEntries = [
           "/run/current-system/sw/bin"
           "${config.homebrew.prefix}/bin"
           "/usr/local/bin"
@@ -168,10 +164,9 @@ in
             "/etc/profiles/per-user/$USER"
             "/run/current-system/sw"
           ];
-          shells = [ host.shell ];
           systemPath = lib.mkForce pathEntries;
           etc.paths = {
-            text = lib.concatLines pathEntries;
+            text = lib.concatLines (lib.splitString ":" config.environment.systemPath);
             knownSha256Hashes = [ "b69252d9ef27a2902707ee4a1217110cd2ab49d013a0a52cc9c39b81dd0298b5" ];
           };
           variables = {
@@ -251,23 +246,32 @@ in
           resolved =
             literalEnv osConfig config.home.sessionVariables config.home.homeDirectory
               config.home.username;
-          prependPath = lib.unique config.local.shell.prependPath;
+          inherit (config.local.shell) prependPath;
           pathEntries = lib.optionals isDarwin (
-            lib.subtractLists prependPath (lib.unique (lib.splitString ":" osConfig.environment.systemPath))
+            [
+              "${config.home.profileDirectory}/bin"
+              xdg.binHome
+            ]
+            ++ lib.splitString ":" osConfig.environment.systemPath
+            |> lib.unique
+            |> lib.subtractLists prependPath
           );
           sessionNames = builtins.attrNames resolved;
-          systemPath = lib.concatStringsSep ":" pathEntries;
+          paths = pathState prependPath pathEntries;
+          basePath = lib.escapeShellArg paths.SESSION_PATH_MANAGED;
+          priorityPath = lib.escapeShellArg paths.SESSION_PATH_PRIORITY;
+          baselinePath = lib.escapeShellArg (lib.concatStringsSep ":" (prependPath ++ pathEntries));
           envStamp =
             {
-              inherit
-                resolved
-                pathEntries
-                prependPath
-                ;
+              inherit resolved paths;
             }
             |> builtins.toJSON
             |> builtins.hashString "sha256"
             |> builtins.substring 0 16;
+          exportSession = ''
+            export ${lib.concatMapAttrsStringSep " " (k: v: "${k}=${lib.escapeShellArg v}") resolved} \
+              SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString sessionNames)}
+          '';
           zshBin = lib.getExe (if config.programs.zsh.enable then config.programs.zsh.package else pkgs.zsh);
           sessionEnvZshText = ''
             if [[ ''${SESSION_ENV_STAMP-} != ${envStamp} ]]; then
@@ -276,25 +280,28 @@ in
                 local -a _stale=(''${''${=SESSION_ENV_NAMES-}:|_keep})
                 (( ! $#_stale )) || unset -- $_stale
               }
-              export ${
-                lib.concatMapAttrsStringSep " " (k: v: "${k}=${lib.escapeShellArg v}") resolved
-              } SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString sessionNames)}
+              ${exportSession}
             fi
-            ${lib.optionalString (pathEntries != [ ]) ''
-              if [[ ''${IN_NIX_SHELL-} != pure ]] &&
-                [[ ''${SESSION_PATH_MANAGED-} != ${lib.escapeShellArg systemPath} || ":$PATH:" != *:${lib.escapeShellArg systemPath}:* ]]; then
-                () {
+            if [[ ''${SESSION_PATH_PRIORITY-} != ${priorityPath} || ( -n ${priorityPath} && "''${PATH-}:" != ${priorityPath}:* ) ]] || {
+              [[ ''${IN_NIX_SHELL-} != pure ]] &&
+                [[ ''${SESSION_PATH_MANAGED-} != ${basePath} || ( -n ${basePath} && ":''${PATH-}:" != *:${basePath}:* ) ]]
+            }; then
+              () {
+                local -a _priority=(${lib.escapeShellArgs prependPath})
+                local -a _owned_priority=(''${(s.:.)''${SESSION_PATH_PRIORITY-}} "''${_priority[@]}")
+                local -a _path=("''${(@)path:|_owned_priority}")
+                if [[ ''${IN_NIX_SHELL-} != pure ]] &&
+                  [[ ''${SESSION_PATH_MANAGED-} != ${basePath} || ( -n ${basePath} && ":''${(j.:.)_path}:" != *:${basePath}:* ) ]]; then
                   local -a _desired=(${lib.escapeShellArgs pathEntries})
-                  local -a _managed=(''${(s.:.)SESSION_PATH_MANAGED} $_desired)
-                  local _i=''${path[(i)(''${(j:|:)~''${(@b)_managed}})]}
-                  path=("''${(@)path[1,_i-1]}" "''${_desired[@]}" "''${(@)''${(@)path[_i,-1]}:|_managed}")
-                }
-                export SESSION_PATH_MANAGED=${lib.escapeShellArg systemPath}
-              fi
-            ''}
-            ${lib.optionalString (prependPath != [ ]) ''
-              path=(${lib.escapeShellArgs prependPath} "''${path[@]}")
-            ''}
+                  local -a _managed=(''${(s.:.)''${SESSION_PATH_MANAGED-}} "''${_desired[@]}")
+                  local _i=''${_path[(i)(''${(j:|:)~''${(@b)_managed}})]}
+                  _path=("''${(@)_path[1,_i-1]}" "''${_desired[@]}" "''${(@)''${(@)_path[_i,-1]}:|_managed}")
+                  export SESSION_PATH_MANAGED=${basePath}
+                fi
+                path=("''${_priority[@]}" "''${_path[@]}")
+                export SESSION_PATH_PRIORITY=${priorityPath}
+              }
+            fi
           '';
           # POSIX sh artifact sourced by the system Bash setup and the agent hook.
           sessionEnvShText = ''
@@ -307,52 +314,56 @@ in
                 esac
               done
               unset _k
-              export ${
-                lib.concatMapAttrsStringSep " " (k: v: "${k}=${lib.escapeShellArg v}") resolved
-              } SESSION_ENV_STAMP=${lib.escapeShellArg envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString sessionNames)}
+              ${exportSession}
             fi
-            ${lib.optionalString (prependPath != [ ] || pathEntries != [ ]) ''
+            if [ -n "''${SESSION_PATH_PRIORITY-}''${SESSION_PATH_MANAGED-}"${priorityPath}${basePath} ] && {
+              [ "''${PATH-}" != ${baselinePath} ] ||
+                [ "''${SESSION_PATH_PRIORITY-}" != ${priorityPath} ] ||
+                [ "''${SESSION_PATH_MANAGED-}" != ${basePath} ]
+            }; then
               _session_path=${lib.escapeShellArg (lib.concatMapStrings (p: "${p}:") prependPath)}
+              _session_priority=":''${SESSION_PATH_PRIORITY:+$SESSION_PATH_PRIORITY:}$_session_path"
               _session_rest=''${PATH+"$PATH:"}
-              ${lib.optionalString (pathEntries != [ ]) ''
-                _session_wanted=""
-                _session_managed=""
-                if [ "''${IN_NIX_SHELL-}" != pure ]; then
-                  _session_wanted=${lib.escapeShellArg "${systemPath}:"}
-                  _session_managed=":''${SESSION_PATH_MANAGED:+$SESSION_PATH_MANAGED:}$_session_wanted"
-                  export SESSION_PATH_MANAGED=${lib.escapeShellArg systemPath}
-                fi
-              ''}
+              _session_wanted=""
+              _session_managed=""
+              if [ "''${IN_NIX_SHELL-}" != pure ]; then
+                _session_wanted=${lib.escapeShellArg (lib.concatMapStrings (p: "${p}:") pathEntries)}
+                _session_managed=":''${SESSION_PATH_MANAGED:+$SESSION_PATH_MANAGED:}$_session_wanted"
+                export SESSION_PATH_MANAGED=${basePath}
+              fi
               while [ -n "$_session_rest" ]; do
                 _session_entry=''${_session_rest%%:*}
                 _session_rest=''${_session_rest#*:}
-                ${lib.optionalString (prependPath != [ ]) ''
-                  case $_session_entry in
-                    ${lib.concatMapStringsSep "|" lib.escapeShellArg prependPath}) continue ;;
-                  esac
-                ''}
-                ${lib.optionalString (pathEntries != [ ]) ''
-                  case ''${_session_managed-} in
-                    *":$_session_entry:"*)
-                      _session_path=$_session_path$_session_wanted
-                      _session_wanted=
-                      continue
-                      ;;
-                  esac
-                ''}
+                case $_session_priority in *":$_session_entry:"*) continue ;; esac
+                case $_session_managed in
+                  *":$_session_entry:"*)
+                    _session_path=$_session_path$_session_wanted
+                    _session_wanted=
+                    continue
+                    ;;
+                esac
                 _session_path=$_session_path$_session_entry:
               done
-              _session_path=$_session_path''${_session_wanted-}
-              export PATH="''${_session_path%:}"
-              unset _session_path _session_rest _session_entry _session_wanted _session_managed
-            ''}
+              _session_path=$_session_path$_session_wanted
+              export PATH="''${_session_path%:}" SESSION_PATH_PRIORITY=${priorityPath}
+              unset _session_path _session_priority _session_rest _session_entry _session_wanted _session_managed
+            fi
           '';
-          sessionEnvPkg = pkgs.runCommandLocal "session-env" { } ''
-            mkdir -p "$out/etc/profile.d"
-            cp ${pkgs.writeText "session-env.zsh" sessionEnvZshText} "$out/etc/profile.d/session-env.zsh"
-            ${zshBin} -f -c 'zcompile -- "$1"' _ "$out/etc/profile.d/session-env.zsh"
-            cp ${pkgs.writeText "session-env.sh" sessionEnvShText} "$out/etc/profile.d/session-env.sh"
-          '';
+          sessionEnvPkg =
+            pkgs.runCommandLocal "session-env"
+              {
+                inherit sessionEnvZshText sessionEnvShText;
+                passAsFile = [
+                  "sessionEnvZshText"
+                  "sessionEnvShText"
+                ];
+              }
+              ''
+                mkdir -p "$out/etc/profile.d"
+                cp "$sessionEnvZshTextPath" "$out/etc/profile.d/session-env.zsh"
+                ${zshBin} -f -c 'zcompile -- "$1"' _ "$out/etc/profile.d/session-env.zsh"
+                cp "$sessionEnvShTextPath" "$out/etc/profile.d/session-env.sh"
+              '';
         in
         {
           imports = [ siteOptions ];
@@ -369,10 +380,10 @@ in
             shell = {
               nixProfiles = mkInternal lib.types.str nixProfiles;
               pathEntries = mkInternal (lib.types.listOf lib.types.str) pathEntries;
-              # Sole cross-shell PATH-prepend registry (supersedes deleted options.local.envs.priorityPath)
               prependPath = lib.mkOption {
                 type = lib.types.listOf lib.types.str;
                 default = [ ];
+                apply = lib.unique;
               };
               sessionEnvZsh = mkInternal lib.types.str sessionEnvZshText;
               sessionEnvSh = mkInternal lib.types.str sessionEnvShText;
@@ -387,7 +398,6 @@ in
             "${xdg.stateHome}/bash"
             "${xdg.stateHome}/less"
             "${xdg.stateHome}/psql"
-            "${xdg.stateHome}/python"
           ];
 
           # --- [PACKAGES]
@@ -473,13 +483,25 @@ in
 
           config.home.activation.directories =
             lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ]
-              (
-                config.local.directories
-                |> lib.filterAttrs (_: dirs: dirs != [ ])
-                |> lib.concatMapAttrsStringSep "\n" (
-                  mode: dirs: "run install -d -m ${mode} ${lib.escapeShellArgs dirs}"
-                )
-              );
+              ''
+                createDirectories() {
+                  local mode=$1 dir
+                  shift
+                  local -a missing=()
+                  for dir; do
+                    [[ -d $dir ]] || missing+=("$dir")
+                  done
+                  (( ''${#missing[@]} == 0 )) || run mkdir -p -m "$mode" -- "''${missing[@]}"
+                }
+                ${
+                  config.local.directories
+                  |> lib.filterAttrs (_: dirs: dirs != [ ])
+                  |> lib.concatMapAttrsStringSep "\n" (
+                    mode: dirs: "createDirectories ${lib.escapeShellArgs ([ mode ] ++ lib.unique dirs)}"
+                  )
+                }
+                unset -f createDirectories
+              '';
         };
 
       # --- [DARWIN]
@@ -497,12 +519,15 @@ in
 
           # --- [GUI_ENV]
 
-          rows = resolvedEnv // {
-            PATH = lib.concatStringsSep ":" (lib.unique (prependPath ++ pathEntries));
-            SESSION_PATH_MANAGED = lib.concatStringsSep ":" pathEntries;
-            SSH_AUTH_SOCK = secrets.sshAgentSocket;
-            NIX_PROFILES = nixProfiles;
-          };
+          rows =
+            resolvedEnv
+            // pathState prependPath pathEntries
+            // {
+              PATH = lib.concatStringsSep ":" (prependPath ++ pathEntries);
+              SESSION_ENV_NAMES = toString (builtins.attrNames resolvedEnv);
+              SSH_AUTH_SOCK = secrets.sshAgentSocket;
+              NIX_PROFILES = nixProfiles;
+            };
           allRowNames = lib.attrNames rows ++ secrets.cacheNames;
           rowNames = pkgs.writeText "gui-env-names" (lib.concatLines allRowNames);
           guiEnv = pkgs.writeShellApplication {
@@ -532,7 +557,7 @@ in
               /bin/launchctl setenv "''${pairs[@]}"
               (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
               [[ -d ''${ledger%/*} ]] || /bin/mkdir -p "''${ledger%/*}"
-              /bin/cp -f ${rowNames} "$ledger"
+              /usr/bin/install -CS -m 0600 ${rowNames} "$ledger"
             '';
           };
         in

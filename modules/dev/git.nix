@@ -23,14 +23,13 @@
         text = ''
           #!${lib.getExe (pythonFor pkgs)}
           from argparse import ArgumentParser
-          from operator import attrgetter
           from subprocess import run
           from zipfile import ZipFile
 
           parser = ArgumentParser(description="Report an IDML package as text for Git diff.")
           parser.add_argument("package")
           with ZipFile(parser.parse_args().package) as package:
-              for member in sorted(package.infolist(), key=attrgetter("filename")):
+              for member in sorted(package.infolist(), key=lambda info: info.filename):
                   print(f"== {member.filename}", flush=True)
                   if member.filename.endswith(".xml"):
                       run(("${lib.getExe' pkgs.libxml2 "xmllint"}", "--format", "-"),
@@ -43,6 +42,14 @@
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [ pkgs.zsh-forgit ];
+
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      # Git reads this after the Home Manager XDG file and writes global edits here.
+      local.initialFiles.git = lib.mkIf config.programs.git.enable {
+        target = "${config.home.homeDirectory}/.gitconfig";
+        source = pkgs.writeText "gitconfig" "";
+      };
 
       # --- [GIT] ------------------------------------------------------------------------
 

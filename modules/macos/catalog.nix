@@ -1,4 +1,10 @@
 { lib, ... }:
+let
+  onedriveStandalone = {
+    id = "com.microsoft.OneDrive";
+    dataDir = "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite";
+  };
+in
 {
 
   # --- [CATALOG] ------------------------------------------------------------------------
@@ -122,10 +128,10 @@
       spotlightExclude = [ "Library/Application Support/Google" ];
     };
     onedrive = {
-      id = "com.microsoft.OneDrive";
+      inherit (onedriveStandalone) id;
       path = "/Applications/OneDrive.app";
       cask = "onedrive";
-      spotlightExclude = [ "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite" ];
+      spotlightExclude = [ onedriveStandalone.dataDir ];
     };
     # Tuned hybrid MEGA: keep ~/MEGA Spotlight-indexed for Raycast while excluding caches
     megasync = {
@@ -421,16 +427,23 @@
         let
           onedrive = config.local.site.applications.onedrive or null;
         in
-        lib.optionalAttrs (onedrive != null && onedrive.cask != null && onedrive.id != null) {
-          # Standalone OneDrive uses machine preferences for its free-space floor.
-          "/Library/Preferences/${onedrive.id}".MinDiskSpaceLimitInMB = 10240;
-        };
+        lib.optionalAttrs
+          (onedrive != null && onedrive.cask != null && onedrive.id == onedriveStandalone.id)
+          {
+            # Standalone OneDrive uses machine preferences for its free-space floor.
+            "/Library/Preferences/${onedrive.id}".MinDiskSpaceLimitInMB = 10240;
+          };
     };
 
     # --- [HOME_MANAGER]
 
     homeManager.darwin =
-      { config, lib, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         inherit (config.local) theme;
         home = config.home.homeDirectory;
@@ -442,18 +455,20 @@
         local.applications.rhino.bins.rhino-mcp-router =
           "${home}/Library/Application Support/McNeel/Rhinoceros/ai/bin/rhino-mcp-router";
         # Restrict to old log files so general.keystore and telemetryCache.otc* stay intact
-        local.redeploy.cleaners.onedrive-logs = {
-          tier = "fast";
-          command = ''
-            dir=${lib.escapeShellArg "${home}/Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite/FileProviderLogs"}
-            [[ -d $dir ]] || exit 0
-            fd --hidden --no-ignore --type f -e odlgz -e odlsent --changed-before 14d . "$dir" -X rm -f --
-          '';
-        };
+        local.redeploy.cleaners.onedrive-logs =
+          lib.mkIf ((config.local.applications.onedrive.id or null) == onedriveStandalone.id)
+            {
+              tier = "fast";
+              command = ''
+                dir=${lib.escapeShellArg "${home}/${onedriveStandalone.dataDir}/FileProviderLogs"}
+                [[ -d $dir ]] || exit 0
+                fd --hidden --no-ignore --type f -e odlgz -e odlsent --changed-before 14d . "$dir" -X rm -f --
+              '';
+            };
 
-        # --- [CONFIG_FILES] ---------------------------------------------------------------
+        # --- [ACTIVATION] -----------------------------------------------------------------
 
-        home.file."Library/Application Support/Syntax Highlight/Themes/${theme.name}.theme".text =
+        home.activation.seedEditableAppFiles =
           let
             inherit (theme) roles;
             inherit (roles) syntax;
@@ -461,56 +476,71 @@
             comment = style syntax.comment // {
               Italic = true;
             };
-          in
-          lib.generators.toLua { asBindings = true; } {
-            Description = lib.strings.toSentenceCase theme.name;
-            Categories = [ "dark" ];
-            Canvas = style roles.surface.base;
-            Default = style roles.text.primary;
-            LineNum = style roles.text.subtle;
-            Number = style syntax.number;
-            String = style syntax.string;
-            Escape = style syntax.escape;
-            StringPreProc = style syntax.escape;
-            Interpolation = style syntax.variable;
-            Operator = style syntax.operator;
-            PreProcessor = style syntax.keyword;
-            BlockComment = comment;
-            LineComment = comment;
-            # highlight's language files keep keywords in group 1, types in group 2, and function calls in group 4
-            Keywords = map style [
-              syntax.keyword
-              syntax.type
-              syntax.constant
-              syntax.function
-              syntax.variable
-              syntax.attribute
-            ];
-          };
-
-        # --- [ACTIVATION] -----------------------------------------------------------------
-
-        home.activation.releaseClaudeDeveloperSettings =
-          let
-            path = "Library/Application Support/Claude/developer_settings.json";
+            themeFile = pkgs.writeText "${theme.name}.theme" (
+              lib.generators.toLua { asBindings = true; } {
+                Description = lib.strings.toSentenceCase theme.name;
+                Categories = [ "dark" ];
+                Canvas = style roles.surface.base;
+                Default = style roles.text.primary;
+                LineNum = style roles.text.subtle;
+                Number = style syntax.number;
+                String = style syntax.string;
+                Escape = style syntax.escape;
+                StringPreProc = style syntax.escape;
+                Interpolation = style syntax.variable;
+                Operator = style syntax.operator;
+                PreProcessor = style syntax.keyword;
+                BlockComment = comment;
+                LineComment = comment;
+                # highlight's language files keep keywords in group 1, types in group 2, and function calls in group 4
+                Keywords = map style [
+                  syntax.keyword
+                  syntax.type
+                  syntax.constant
+                  syntax.function
+                  syntax.variable
+                  syntax.attribute
+                ];
+              }
+            );
+            files = {
+              "Library/Application Support/Claude/developer_settings.json" = null;
+              "Library/Application Support/Syntax Highlight/Themes/${theme.name}.theme" = themeFile;
+            };
           in
           lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] ''
             (
-              # Keep the old generation's content when Home Manager retires its link.
-              path=${lib.escapeShellArg "${home}/${path}"}
-              [[ -v oldGenPath && -L $path ]] || exit 0
-              oldFiles=$(/usr/bin/readlink -f "$oldGenPath/home-files")
-              previous="$oldFiles/"${lib.escapeShellArg path}
-              next="$newGenPath/home-files/"${lib.escapeShellArg path}
-              [[ $(/usr/bin/readlink "$path") == "$previous" && ! -e $next && ! -L $next ]] || exit 0
               [[ -v DRY_RUN ]] && exit 0
 
-              copy=$(/usr/bin/mktemp "$path.XXXXXX")
-              trap '/bin/rm -f "$copy"' EXIT
-              /usr/bin/install -m 0600 "$previous" "$copy"
-              if [[ -L $path && $(/usr/bin/readlink "$path") == "$previous" ]]; then
-                /bin/mv -fh "$copy" "$path"
-              fi
+              editable_app_file() {
+                local path=${lib.escapeShellArg home}/$1 next="$newGenPath/home-files/$1"
+                local source=''${2-} previous=
+                [[ ! -e $next && ! -L $next ]] || return 0
+                if [[ -v oldGenPath && -L $path ]]; then
+                  # Preserve the old generation's content before Home Manager retires its link.
+                  previous="''${ /usr/bin/readlink -f "$oldGenPath/home-files"; }/$1"
+                  [[ ''${ /usr/bin/readlink "$path"; } == "$previous" ]] || return 0
+                  source=$previous
+                elif [[ -v oldGenPath || -z $source || -e $path || -L $path ]]; then
+                  return 0
+                fi
+                (
+                  [[ -d ''${path%/*} ]] || /bin/mkdir -p "''${path%/*}"
+                  copy=''${ /usr/bin/mktemp "$path.XXXXXX"; }
+                  trap '/bin/rm -f "$copy"' EXIT
+                  /usr/bin/install -m 0600 "$source" "$copy"
+                  if [[ -z $previous ]]; then
+                    ${lib.getExe' pkgs.coreutils "ln"} -T -- "$copy" "$path" || [[ -e $path || -L $path ]]
+                  elif [[ -L $path && ''${ /usr/bin/readlink "$path"; } == "$previous" ]]; then
+                    /bin/mv -fh "$copy" "$path"
+                  fi
+                )
+              }
+              ${lib.concatMapAttrsStringSep "\n" (
+                path: source:
+                "editable_app_file ${lib.escapeShellArg path}"
+                + lib.optionalString (source != null) " ${lib.escapeShellArg (toString source)}"
+              ) files}
             )
           '';
       };

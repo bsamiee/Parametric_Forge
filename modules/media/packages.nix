@@ -1,18 +1,21 @@
+{ self, ... }:
 {
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
   local.wrappers = {
     exiftool =
       {
+        config,
         lib,
         pkgFor,
-        pkgs,
         ...
       }:
       {
         package = lib.mkDefault (pkgFor "exiftool");
-        envDefault.EXIFTOOL_HOME = pkgs.linkFarm "exiftool-config" {
-          ".ExifTool_config" = pkgs.writeText ".ExifTool_config" ''
+        wrapperImplementation = "shell";
+        constructFiles.shortcuts = {
+          relPath = "etc/.ExifTool_config";
+          content = ''
             %Image::ExifTool::UserDefined::Shortcuts = (
                 Provenance => [qw(XMP-dc:Creator XMP-dc:Source XMP-dc:Rights XMP-xmpRights:WebStatement XMP-xmpRights:UsageTerms
                                   XMP-iptcExt:ArtworkTitle XMP-iptcExt:ArtworkCreator XMP-iptcExt:ArtworkDateCreated XMP-iptcExt:ArtworkSource
@@ -24,35 +27,45 @@
             1;
           '';
         };
+        runShell = [
+          ''
+            [[ -v EXIFTOOL_HOME || -r ''${HOME:-.}/.ExifTool_config ]] ||
+              export EXIFTOOL_HOME=${lib.escapeShellArg (dirOf config.constructFiles.shortcuts.path)}
+          ''
+        ];
       };
 
     gallery-dl =
       {
-        formatFile,
+        config,
         lib,
         pkgFor,
-        pkgs,
         ...
       }:
       {
         package = lib.mkDefault (pkgFor "gallery-dl");
-        flags."--config" = formatFile "json" pkgs "gallery-dl.json" {
-          extractor = {
-            cookies = [
-              "chrome"
-              "Default"
-            ];
-            postprocessors = [
-              { name = "metadata"; }
-              {
-                name = "metadata";
-                event = "skip";
-                skip = true;
-              }
-            ];
+        constructFiles.config = {
+          relPath = "etc/gallery-dl.json";
+          format = "json";
+          value = {
+            extractor = {
+              cookies = [
+                "chrome"
+                "Default"
+              ];
+              postprocessors = [
+                { name = "metadata"; }
+                {
+                  name = "metadata";
+                  event = "skip";
+                  skip = true;
+                }
+              ];
+            };
+            output.jsonl = true;
           };
-          output.jsonl = true;
         };
+        flags."--config" = config.constructFiles.config.path;
       };
 
     pandoc =
@@ -85,31 +98,41 @@
         config,
         lib,
         pkgFor,
+        pkgs,
         ...
       }:
+      let
+        preferences = ''
+          --output '%(title).180B [%(id)s].%(ext)s'
+          --write-info-json
+          --write-comments
+          --parse-metadata 'video::(?P<automatic_captions>)'
+          --embed-metadata
+          --extractor-args youtubetab:approximate_date
+          --extractor-args 'youtube:max_comments=500,all,100,10;comment_sort=top'
+          --remote-components ejs:github
+          --cookies-from-browser chrome
+          --concurrent-fragments 4
+          --newline
+          --progress-delta 10
+        '';
+      in
       {
-        package = lib.mkDefault (pkgFor "yt-dlp");
-        constructFiles.config = {
-          relPath = "etc/yt-dlp.conf";
-          content = ''
-            --alias asr "--write-auto-subs --sub-langs en-orig,fa-orig,ar-orig --sub-format json3/vtt"
-            --alias subs "--write-subs --sub-langs all,-live_chat --sub-format vtt/best"
-            --alias recent "--lazy-playlist --match-filters upload_date>={0}"
-            --output '%(title).180B [%(id)s].%(ext)s'
-            --write-info-json
-            --write-comments
-            --parse-metadata 'video::(?P<automatic_captions>)'
-            --embed-metadata
-            --extractor-args youtubetab:approximate_date
-            --extractor-args 'youtube:max_comments=500,all,100,10;comment_sort=top'
-            --remote-components ejs:github
-            --cookies-from-browser chrome
-            --concurrent-fragments 4
-            --newline
-            --progress-delta 10
-          '';
+        options.mutablePreferences = lib.mkEnableOption "use native yt-dlp preferences alongside the bundled commands";
+        config = {
+          package = lib.mkDefault (pkgFor "yt-dlp");
+          constructFiles.config = {
+            relPath = "etc/yt-dlp.conf";
+            content = ''
+              --alias asr "--write-auto-subs --sub-langs en-orig,fa-orig,ar-orig --sub-format json3/vtt"
+              --alias subs "--write-subs --sub-langs all,-live_chat --sub-format vtt/best"
+              --alias recent "--lazy-playlist --match-filters upload_date>={0}"
+            ''
+            + lib.optionalString (!config.mutablePreferences) preferences;
+          };
+          flags."--config-locations" = config.constructFiles.config.path;
+          passthru.initialPreferences = pkgs.writeText "yt-dlp.conf" preferences;
         };
-        flags."--config-locations" = config.constructFiles.config.path;
       };
   };
 
@@ -121,6 +144,7 @@
 
     media =
       {
+        config,
         lib,
         pkgFor,
         pkgs,
@@ -152,7 +176,7 @@
           pkgs.chafa
           pkgs.czkawka
           pkgs.wrapped.exiftool
-          pkgs.wrapped.gallery-dl
+          (pkgFor "gallery-dl")
           pkgs.gifski
           pkgs.imagemagickBig
           pkgs.jpegli
@@ -182,7 +206,10 @@
           (pkgFor "manim")
           pkgs.local.mpv
           pkgs.vhs
-          pkgs.wrapped.yt-dlp
+          (self.lib.wrapperModules.yt-dlp.wrap {
+            inherit pkgs;
+            mutablePreferences = true;
+          })
 
           # --- [DOCUMENTS]
 
@@ -204,6 +231,46 @@
           pkgs.local.diffenator3
           pkgs.local.rive-cli
         ];
+
+        # --- [ACTIVATION]
+
+        local.initialFiles =
+          let
+            inherit (config.home) homeDirectory;
+            inherit (config.xdg) configHome;
+          in
+          {
+            gallery-dl = {
+              target = "${configHome}/gallery-dl/config.json";
+              source = pkgs.wrapped.gallery-dl.configuration.constructFiles.config.outPath;
+              existing = [
+                "${configHome}/gallery-dl/config.toml"
+                "${configHome}/gallery-dl/config.yaml"
+                "${homeDirectory}/.gallery-dl.conf"
+                "/etc/gallery-dl.conf"
+              ];
+            };
+            yt-dlp = {
+              target = "${configHome}/yt-dlp/config";
+              source = pkgs.wrapped.yt-dlp.initialPreferences;
+              existing =
+                map (name: "${homeDirectory}/${name}") [
+                  "yt-dlp.conf"
+                  "yt-dlp.conf.txt"
+                  ".yt-dlp/config"
+                  ".yt-dlp/config.txt"
+                ]
+                ++ map (name: "${configHome}/${name}") [
+                  "yt-dlp.conf"
+                  "yt-dlp/config.txt"
+                ]
+                ++ [
+                  "/etc/yt-dlp.conf"
+                  "/etc/yt-dlp/config"
+                  "/etc/yt-dlp/config.txt"
+                ];
+            };
+          };
       };
 
     # --- [DARWIN]
@@ -211,7 +278,6 @@
     darwin =
       {
         config,
-        lib,
         pkgs,
         ...
       }:
@@ -223,21 +289,22 @@
 
         # --- [ACTIVATION]
 
-        home.activation.seedMpvPreferences =
+        local.initialFiles.mpv =
           let
-            directory = lib.escapeShellArg "${config.xdg.configHome}/mpv";
-            defaults = pkgs.writeText "mpv.conf" ''
+            directory = "${config.xdg.configHome}/mpv";
+          in
+          {
+            target = "${directory}/mpv.conf";
+            source = pkgs.writeText "mpv.conf" ''
               profile=high-quality
               hwdec=auto
             '';
-          in
-          lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-            # Creating an XDG profile would shadow an existing ~/.mpv profile.
-            if [[ ! -e ${directory} && ! -L ${directory} && ! -e ~/.mpv && ! -L ~/.mpv ]]; then
-              run mkdir -p -- ${directory}
-              run ${lib.getExe' pkgs.coreutils "cp"} --update=none --no-preserve=mode -- ${defaults} ${directory}/mpv.conf
-            fi
-          '';
+            # Even an empty existing mpv directory may deliberately select app defaults.
+            existing = [
+              directory
+              "${config.home.homeDirectory}/.mpv"
+            ];
+          };
       };
   };
 }

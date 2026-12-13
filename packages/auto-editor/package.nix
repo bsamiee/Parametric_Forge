@@ -22,12 +22,14 @@ mkPackageOverride
       lockFile = ./lock.json;
     }
   ))
-  {
-    passthru = {
-      nixUpdate = [ ];
-      tripwire = {
-        stillNeeded = lib.versionOlder pkgs.auto-editor.version "31.12.0";
-        reason = "nixpkgs auto-editor reached ${pkgs.auto-editor.version}";
+  (
+    finalAttrs: _: {
+      passthru = {
+        nixUpdate = [ ];
+        tripwire = {
+          stillNeeded = lib.versionOlder pkgs.auto-editor.version finalAttrs.version;
+          reason = "nixpkgs auto-editor reached ${pkgs.auto-editor.version}";
+        };
       };
-    };
-  }
+    }
+  )

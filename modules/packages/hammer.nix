@@ -1,4 +1,9 @@
-{ inputs, lib, ... }:
+{
+  inputs,
+  lib,
+  self,
+  ...
+}:
 {
   perSystem =
     {
@@ -10,27 +15,6 @@
 
       # --- [HAMMER_ENTRY] ---------------------------------------------------------------
 
-      hammerInputs = ''
-        let
-          nixpkgs = { inherit (prev) lib; };
-          pyproject-nix = (import ${inputs.pyproject-nix}/flake.nix).outputs {
-            self = null;
-            inherit nixpkgs;
-          };
-        in
-        {
-          crane = (import ${inputs.crane}/flake.nix).outputs { };
-          rust-overlay = (import ${inputs.rust-overlay}/flake.nix).outputs {
-            self = null;
-            inherit nixpkgs;
-          };
-          inherit pyproject-nix;
-          uv2nix = (import ${inputs.uv2nix}/flake.nix).outputs {
-            self = null;
-            inherit nixpkgs pyproject-nix;
-          };
-        }
-      '';
       # nixpkgs-hammer evaluates the working-tree overlay so finding locations name repository files
       hammerEntry = pkgs.writeText "nixpkgs-hammer.nix" ''
         { overlays ? [ ], ... }:
@@ -42,55 +26,44 @@
             allowUnsupportedSystem = true;
           };
           overlays = overlays ++ [
-            (final: prev: {
-              # Apply Hammer's stdenv hooks to the same builder that will create the package.
-              stdenvNoCC = (prev.lib.composeManyExtensions overlays final (prev // {
-                stdenv = prev.stdenvNoCC;
-              })).stdenv or prev.stdenvNoCC;
-            })
             (
-              _final: prev:
+              final: prev:
               let
-                stub = prev // {
-                  python312 = {
-                    override = fn: (fn { }).packageOverrides;
-                  };
-                };
-                pyOvs = builtins.filter (x: x != null) (
-                  map (
-                    ov:
-                    let
-                      r = ov stub stub;
-                    in
-                    if r ? python312 && builtins.isFunction r.python312 then r.python312 else null
-                  ) overlays
-                );
-                pyOv = prev.lib.composeManyExtensions pyOvs;
+                checks = prev.lib.composeManyExtensions overlays final;
               in
+              {
+                stdenvNoCC = (checks (prev // { stdenv = prev.stdenvNoCC; })).stdenv or prev.stdenvNoCC;
+              }
+              //
+              # Hammer's upstream Python checks stop at python312.
               prev.lib.genAttrs (builtins.filter (n: prev ? ''${n}) [
                 "python313"
                 "python314"
                 "python315"
               ]) (
-                n:
-                prev.''${n}.override (old: {
-                  packageOverrides = prev.lib.composeExtensions (old.packageOverrides or (_: _: { })) pyOv;
-                })
+                n: (checks (prev // { python312 = prev.''${n}; })).python312 or prev.''${n}
               )
             )
             (
               final: prev:
-              import (builtins.getEnv "HAMMER_ROOT" + "/${lib.removePrefix "./" (lib.path.removePrefix ../.. ./_overlay.nix)}") (
-                ${hammerInputs}
-              ) final prev
+              let
+                root = builtins.getEnv "HAMMER_ROOT";
+                evaluate = source: args: (import (source + "/flake.nix")).outputs args;
+                common = { self = null; nixpkgs = { inherit (prev) lib; }; };
+              in
+              import (root + "/${lib.removePrefix "./" (lib.path.removePrefix ../.. ./_overlay.nix)}") (rec {
+                crane = evaluate ${inputs.crane} { };
+                rust-overlay = evaluate ${inputs.rust-overlay} common;
+                pyproject-nix = evaluate ${inputs.pyproject-nix} common;
+                uv2nix = evaluate ${inputs.uv2nix} (common // { inherit pyproject-nix; });
+              }) final prev
             )
           ];
         }
       '';
-      localDrvs = lib.filterAttrs (
-        _: p: lib.isDerivation p && lib.meta.availableOn pkgs.stdenv.hostPlatform p
-      ) pkgs.local;
-      hammerTargets = removeAttrs localDrvs [ "deploy-rs" ];
+      hammerTargets =
+        lib.intersectAttrs (self.overlays.local pkgs pkgs).local pkgs.local
+        |> lib.filterAttrs (_: p: lib.isDerivation p && lib.meta.availableOn pkgs.stdenv.hostPlatform p);
 
       # --- [HAMMER] ---------------------------------------------------------------------
 
@@ -112,7 +85,10 @@
             kind = lib.mapAttrs' (
               name: p:
               lib.nameValuePair "local.${name}" (
-                if p.stdenv.hostPlatform.isWasm || (p.CARGO_BUILD_TARGET or "") == "wasm32-wasip1" then
+                if
+                  (p.stdenv.hostPlatform.isWasm or false)
+                  || builtins.match "wasm(32|64)-.+" (p.CARGO_BUILD_TARGET or "") != null
+                then
                   "wasm"
                 else
                   "host"
@@ -137,13 +113,16 @@
               { ((!''${#host[@]})) || "''${base[@]}" "''${host[@]}"; } &&
                 { ((!''${#wasm[@]})) || "''${base[@]}" -e unnecessary-parallel-building -e build-tools-in-build-inputs -e meson-cmake -e missing-phase-hooks "''${wasm[@]}"; }
             } 2> >(grep -Ev "^(got build log for '.*' from '.*'|evaluation warning: stdenv\.isDarwin is deprecated)" >&2) |
-              jq -rn --arg prefix "$root/" '
-              add(inputs) // {} | to_entries[] | .key as $pkg | .value[]
-              | select(
-                  (.name | IN("AttrPathNotFound", "EvalError", "license-missing"))
-                  or ((.locations | length > 0) and all(.locations[]; (.file // "") | startswith($prefix)))
-                )
-              | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($prefix)):\(.line)") | join(", ")) — \(.msg | rtrim)"
+              jq -rs --arg prefix "$root/" --argjson batches "$(((''${#host[@]} > 0) + (''${#wasm[@]} > 0)))" '
+                (select(length != $batches or any(.[]; type != "object"))
+                  | "nixpkgs-hammer: expected \($batches) JSON result objects\n"
+                  | halt_error(2)),
+                (.[] | to_entries[] | .key as $pkg | .value[]
+                  | select(
+                      (.name | IN("AttrPathNotFound", "EvalError", "license-missing"))
+                      or ((.locations | length > 0) and all(.locations[]; (.file // "") | startswith($prefix)))
+                    )
+                  | "\($pkg) [\(.name)] \(.locations | map("\(.file | ltrimstr($prefix)):\(.line)") | join(", ")) — \(.msg | rtrim)")
               '
           }
 

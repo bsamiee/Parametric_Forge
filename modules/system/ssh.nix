@@ -51,7 +51,13 @@
 
         # --- [REMOTE_LOGIN]
 
-        services.openssh.extraConfig = ''
+        assertions = [
+          {
+            assertion = !config.services.openssh.enable || network.tailnet.cidrs != [ ];
+            message = "Darwin Remote Login requires local.site.network.tailnet.cidrs";
+          }
+        ];
+        services.openssh.extraConfig = lib.mkIf (network.tailnet.cidrs != [ ]) ''
           AcceptEnv NIX_CONFIG
           AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") network.tailnet.cidrs}
           PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
@@ -93,7 +99,7 @@
           # --- [OOM]
 
           # Omit OOMScoreAdjust so forked SSH shells and activate-rs stay at score 0
-          systemd.services.sshd.serviceConfig = {
+          systemd.services.sshd.serviceConfig = lib.mkIf config.services.openssh.enable {
             MemoryMin = lib.mkDefault "64M";
             ManagedOOMPreference = lib.mkDefault "omit";
           };
@@ -139,14 +145,15 @@
                 type = "ed25519";
               }
             ];
-            settings.AllowUsers = [
-              "root"
-              user.username
-            ];
-            # sshd.nix omits PerSourcePenaltyExemptList from commaSeparated; exempt tailnet from default penalties
-            extraConfig = ''
-              PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
-            '';
+            settings = {
+              AllowUsers = [
+                "root"
+                user.username
+              ];
+              PerSourcePenaltyExemptList = lib.mkIf (network.tailnet.cidrs != [ ]) (
+                lib.concatStringsSep "," network.tailnet.cidrs
+              );
+            };
           };
         };
     };
@@ -169,12 +176,9 @@
         publicKey = "ssh/id_ed25519.pub";
         sshDir = "${config.home.homeDirectory}/.ssh";
         socketDir = "${sshDir}/sockets";
-        agentLink = "${sshDir}/agent.sock";
 
         # --- [PEERS]
 
-        # Peers receive the agent holding the key: the local 1Password socket, else the forwarded one
-        agent = lib.mapNullable (socket: ''"${socket}"'') secrets.sshAgentSocket;
         isLocalVm = peer: !peer.deploy && lib.any (lib.hasPrefix "vm-") peer.modalities;
         sshPeers =
           removeAttrs hosts [ host.name ]
@@ -190,7 +194,7 @@
                 HostName = "127.0.0.1";
                 Port = peer.sshPort;
                 SendEnv = "NIX_CONFIG";
-                ForwardAgent = lib.defaultTo true agent;
+                ForwardAgent = true;
                 StrictHostKeyChecking = "no";
                 UserKnownHostsFile = "/dev/null";
               };
@@ -199,6 +203,7 @@
             {
               ${name} = {
                 header = "Host ${name} ${peer.fqdn}";
+                HostName = peer.fqdn;
                 User = peer.sshUser;
               };
             }
@@ -214,7 +219,7 @@
             }
         ) sshPeers;
         inherit (network.tailnet) magicDnsSuffix;
-        tailnetCanonical = lib.optional (magicDnsSuffix != null) "Match canonical host *.${magicDnsSuffix}";
+        tailnetMatch = lib.optional (magicDnsSuffix != null) "Match host *.${magicDnsSuffix}";
       in
       {
         imports = [ siteOptions ];
@@ -234,11 +239,11 @@
           package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
           settings =
             peerBlocks
-            // lib.genAttrs tailnetCanonical (
+            // lib.genAttrs tailnetMatch (
               _:
               lib.hm.dag.entryAfter (lib.attrNames peerBlocks) {
                 SendEnv = "NIX_CONFIG";
-                ForwardAgent = lib.defaultTo true agent;
+                ForwardAgent = true;
               }
             )
             // {
@@ -248,18 +253,22 @@
                 IdentityFile = "${config.xdg.configHome}/${publicKey}";
                 BatchMode = true;
               };
-              local-agent = lib.mkIf (agent != null) (
-                lib.hm.dag.entryAfter tailnetCanonical {
-                  header = ''Match host * exec "test -z \"$SSH_CONNECTION\""'';
-                  IdentityAgent = agent;
+              # Share connections locally. Remote sessions keep their inherited agent.
+              local-connection = lib.hm.dag.entryAfter (lib.attrNames peerBlocks) (
+                {
+                  header = ''Match !canonical exec "test -z \"$SSH_CONNECTION\""'';
+                  ControlMaster = "auto";
+                  ControlPath = "${socketDir}/%C";
+                  ControlPersist = "10m";
+                }
+                // lib.optionalAttrs (secrets.sshAgentSocket != null) {
+                  IdentityAgent = ''"${secrets.sshAgentSocket}"'';
                 }
               );
               "*" = {
                 StrictHostKeyChecking = "accept-new";
                 ConnectTimeout = 10;
-                ControlMaster = "auto";
-                ControlPath = "${socketDir}/%C";
-                ControlPersist = "10m";
+                ControlPath = "none";
                 ServerAliveInterval = 60;
               }
               // lib.optionalAttrs (magicDnsSuffix != null) {
@@ -269,21 +278,9 @@
               };
             };
         };
-        # Without a local agent, shells read the forwarded agent through a link each login repoints, which outlives its session
-        home.sessionVariables = lib.mkIf (secrets.sshAgentSocket == null) { SSH_AUTH_SOCK = agentLink; };
-
         # --- [PUBLIC_KEY]
 
         xdg.configFile.${publicKey}.text = "${user.sshPublicKey}\n";
-
-        # --- [USER_RC]
-
-        # sshd runs ~/.ssh/rc with the session's forwarded SSH_AUTH_SOCK before the login shell starts
-        home.file."${sshDir}/rc" = lib.mkIf (secrets.sshAgentSocket == null) {
-          text = ''
-            if [ -S "$SSH_AUTH_SOCK" ]; then ln -sfn "$SSH_AUTH_SOCK" ${lib.escapeShellArg agentLink}; fi
-          '';
-        };
       };
   };
 }

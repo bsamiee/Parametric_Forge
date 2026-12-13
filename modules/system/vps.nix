@@ -66,7 +66,7 @@
                   content = {
                     type = "btrfs";
                     extraArgs = [ "-f" ];
-                    # btrfs applies compress, noatime, and nodiscard filesystem-wide from the first mount
+                    # Compression and discard are filesystem-wide; noatime applies to each mount.
                     subvolumes =
                       lib.mapAttrs
                         (_: mountpoint: {
@@ -94,20 +94,19 @@
             local.postgresql.tunedForRamMB = lib.mkForce 512;
           };
           extraChecks = ''
-            machine.succeed("findmnt -no OPTIONS /nix | grep -q 'compress=zstd:1'")
-            machine.fail("findmnt -no OPTIONS /nix | grep -qE '(^|,)discard(=|,|$)'")
+            nix_mount = set(machine.succeed("findmnt -no OPTIONS --mountpoint /nix").strip().split(","))
+            assert "compress=zstd:1" in nix_mount
+            assert "discard" not in {option.partition("=")[0] for option in nix_mount}
             machine.succeed("grep -qx 1 /sys/fs/btrfs/*/allocation/data/dynamic_reclaim")
-            machine.fail("systemctl is-enabled fstrim.timer")
             machine.fail("touch /etc/.immutable-probe")
             machine.succeed("${lib.getExe config.local.systemd.securityAudit}")
             machine.succeed("nixos-version")
-            machine.succeed("sshd -T | grep -iqx 'passwordauthentication no'")
-            machine.succeed("sshd -T | grep -iqx 'kbdinteractiveauthentication no'")
+            sshd = set(machine.succeed("sshd -T").lower().splitlines())
+            assert {"passwordauthentication no", "kbdinteractiveauthentication no"} <= sshd
             machine.succeed("systemctl is-active systemd-resolved.service && test -L /etc/resolv.conf")
             machine.succeed("oomctl && systemctl is-active systemd-oomd.service")
-            machine.succeed("grep -qx 'ManageForeignRoutingPolicyRules=false' /etc/systemd/networkd.conf")
-            machine.succeed("grep -qx 'ManageForeignRoutes=false' /etc/systemd/networkd.conf")
-            machine.succeed("grep -qx 'ManageForeignNextHops=false' /etc/systemd/networkd.conf")
+            networkd = set(machine.succeed("cat /etc/systemd/networkd.conf").splitlines())
+            assert {f"ManageForeign{kind}=false" for kind in ("RoutingPolicyRules", "Routes", "NextHops")} <= networkd
             machine.succeed("test -s /etc/systemd/dns-delegate.d/tailscale.dns-delegate")
             machine.succeed("findmnt -no FSTYPE,OPTIONS /run/secrets | grep -qE '^tmpfs .*noswap'")
             machine.succeed("systemctl is-active nix-daemon.socket")
@@ -118,8 +117,8 @@
 
               machine.wait_for_unit("postgresql.target")
               ${lib.optionalString config.local.postgresql.nocow ''
-                machine.succeed("findmnt -no FSTYPE --target ${pgDir} | grep -qx btrfs")
-                machine.succeed("lsattr -d ${pgDir} | cut -d' ' -f1 | grep -q C")
+                machine.succeed(${builtins.toJSON "findmnt -no FSTYPE --target ${pgDir} | grep -qx btrfs"})
+                machine.succeed(${builtins.toJSON "lsattr -d ${pgDir} | cut -d' ' -f1 | grep -q C"})
               ''}
               for db in ("postgres", "template1"):
                   machine.succeed(sql(db, "SELECT count(*) FROM pg_stat_statements"))
@@ -128,8 +127,8 @@
               machine.succeed(sql("postgres", "COPY (SELECT 1) TO PROGRAM 'grep -qx 0 /proc/self/oom_score_adj'"))
             ''}
             id1 = machine.succeed("cat /etc/machine-id").strip()
-            assert len(id1) == 32 and id1 != "uninitialized", f"invalid machine-id: {id1!r}"
-            assert machine.succeed("cat /var/lib/nixos/machine-id").strip() == id1
+            assert len(id1) == 32 and int(id1, 16) != 0, f"invalid machine-id: {id1!r}"
+            machine.wait_until_succeeds("cmp -s /etc/machine-id /var/lib/nixos/machine-id")
             machine.shutdown()
             machine.start()
             machine.wait_for_unit("local-fs.target")
@@ -142,6 +141,9 @@
 
     modality-vps-hostinger =
       { lib, pkgs, ... }:
+      let
+        baud = "115200";
+      in
       {
         imports = [ aspects.nixos.modality-vm-qemu ];
 
@@ -159,18 +161,23 @@
           efiSupport = lib.mkDefault true;
           efiInstallAsRemovable = lib.mkDefault true;
           extraConfig = ''
-            serial --unit=0 --speed=115200
+            serial --unit=0 --speed=${baud}
             terminal_input serial console
             terminal_output serial console
           '';
         };
         disko.devices.disk.main.device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";
         # The install test boots SeaBIOS like the provider, and the defaults above let its VM drop EFI
-        disko.tests.efi = false;
+        disko.tests = {
+          efi = false;
+          extraChecks = ''
+            machine.fail("systemctl is-enabled fstrim.timer")
+          '';
+        };
         # The panel's browser terminal reads tty0 and its serial log ttyS0, the last console owning /dev/console
         boot.kernelParams = [
           "console=tty0"
-          "console=ttyS0,115200n8"
+          "console=ttyS0,${baud}n8"
         ];
 
         networking.nameservers = [

@@ -10,11 +10,12 @@ const fm = $.NSFileManager.defaultManager;
 
 const ancestors = (path) => [...path.matchAll(/\//g)].slice(1).map(({ index }) => path.slice(0, index));
 
-const raise = (error) => {
-    throw new Error(ObjC.unwrap(error.localizedDescription));
+const raise = (operation, error) => {
+    const description = error[0] && ObjC.unwrap(error[0].localizedDescription);
+    throw new Error(`spotlight-exclusions: ${operation}${description ? `: ${description}` : ""}`);
 };
 
-const attributes = (path) => ObjC.deepUnwrap(fm.attributesOfItemAtPathError(path, $()));
+const attributes = (path) => ObjC.deepUnwrap(fm.attributesOfItemAtPathError(path, null));
 
 const indexPaths = (paths) => new Map(paths.filter((path) => path !== "").map((path) => [path.normalize(), path]));
 
@@ -27,21 +28,23 @@ const isVolumeDirectory = (path, device) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function run([staticFile, dynamicFile, volume, stateFile, configurationPath, scan]) {
-    const error = $();
-    const readText = (file) => ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, error)) ?? raise(error);
+function run([policyFile, scratch, scan]) {
+    const error = Ref();
+    const readText = (file) =>
+        ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, error)) ?? raise(`read ${file}`, error);
+    const readPlist = (file) =>
+        ObjC.deepUnwrap($.NSDictionary.dictionaryWithContentsOfURLError($.NSURL.fileURLWithPath(file), error)) ?? raise(`read ${file}`, error);
+    const { volume, stateFile, paths } = readPlist(policyFile);
     const device = attributes(volume)?.NSFileSystemNumber;
     if (device === undefined) throw new Error("spotlight-exclusions: Data volume unavailable");
 
-    const configurationFile = $.NSURL.fileURLWithPath(configurationPath);
-    const configuration = ObjC.deepUnwrap($.NSDictionary.dictionaryWithContentsOfURLError(configurationFile, error)) ?? raise(error);
-    const stored = indexPaths(configuration.Exclusions ?? []);
+    const stored = indexPaths(readPlist(`${scratch}/volume.plist`).Exclusions ?? []);
     const recorded = indexPaths(fm.fileExistsAtPath(stateFile) ? JSON.parse(readText(stateFile)) : []);
     let lastState = JSON.stringify([...recorded.values()].sort());
     const writeState = (paths) => {
         const serialized = JSON.stringify([...paths].sort());
         if (serialized === lastState) return;
-        if (!$(serialized).writeToFileAtomicallyEncodingError(stateFile, true, $.NSUTF8StringEncoding, error)) raise(error);
+        if (!$(serialized).writeToFileAtomicallyEncodingError(stateFile, true, $.NSUTF8StringEncoding, error)) raise(`write ${stateFile}`, error);
         lastState = serialized;
     };
 
@@ -50,14 +53,18 @@ function run([staticFile, dynamicFile, volume, stateFile, configurationPath, sca
         const size = Number($(volume + path).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding)) + 1;
         return size <= 0x400 && (size & 0x80) === 0;
     };
-    const staticPaths = indexPaths(readText(staticFile).split("\0"));
-    const dynamicPaths = indexPaths(readText(dynamicFile).split("\0"));
-    const candidates = [...new Map([...dynamicPaths, ...staticPaths])].filter(([, path]) => isVolumeDirectory(path, device));
-    const requested = new Map(candidates.filter(([, path]) => excludable(path)));
+    const staticPaths = indexPaths(paths);
+    const dynamicPaths = indexPaths(scan === "complete" ? readText(`${scratch}/dynamic`).split("\0") : []);
     const manual = (key) => stored.has(key) && !recorded.has(key);
-    const covered = (key) => manual(key) || ancestors(key).some((parent) => requested.has(parent) || manual(parent));
-    const desired = new Map([...requested].filter(([key]) => !covered(key)));
-    const unsupported = candidates.filter(([key]) => !requested.has(key) && !covered(key));
+    const desired = new Map();
+    const unsupported = [];
+    // Resolve ancestors first so covered paths never need filesystem queries.
+    const candidates = [...new Map([...dynamicPaths, ...staticPaths])].sort(([a], [b]) => a.length - b.length);
+    for (const [key, path] of candidates) {
+        if (manual(key) || ancestors(key).some((parent) => desired.has(parent) || manual(parent)) || !isVolumeDirectory(path, device)) continue;
+        if (excludable(path)) desired.set(key, path);
+        else unsupported.push([key, path]);
+    }
     const unsupportedDynamic = unsupported.filter(([key]) => !staticPaths.has(key)).length;
     if (unsupportedDynamic) console.log(`spotlight-exclusions: skipped ${unsupportedDynamic} dynamic path(s) hitting the mds length limit`);
 

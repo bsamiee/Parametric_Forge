@@ -35,6 +35,7 @@ in
     let
       inherit (config.local.shell) sessionEnvPkg sessionEnvZsh;
       inherit (config.lib.zsh) dotDirRel;
+      inherit (config.programs) zsh;
 
       # --- [INIT_ORDER] -----------------------------------------------------------------
 
@@ -57,7 +58,6 @@ in
         flakenv = 1025;
         starship = 1050;
         deferredLoader = 1400;
-        transientPrompt = 1500;
         terminalMarks = 1900;
       };
 
@@ -68,7 +68,7 @@ in
 
       # --- [WORDCODE] -------------------------------------------------------------------
 
-      zshBin = lib.getExe config.programs.zsh.package;
+      zshBin = lib.getExe zsh.package;
       zshCompiled =
         src:
         pkgs.runCommandLocal "${src.name or (baseNameOf (toString src))}-zwc" { } ''
@@ -86,12 +86,22 @@ in
 
       # --- [STARTUP] --------------------------------------------------------------------
 
+      startupFiles = {
+        ".zshenv" = zsh.envExtra;
+        ".zshrc" = zsh.initContent;
+      }
+      // lib.filterAttrs (_: script: script != "") {
+        ".zprofile" = zsh.profileExtra;
+        ".zlogin" = zsh.loginExtra;
+        ".zlogout" = zsh.logoutExtra;
+      };
       startup = pkgs.runCommandLocal "zsh-startup" { } ''
         mkdir "$out"
         cd "$out"
-        cp ${pkgs.writeText "zshenv" config.programs.zsh.envExtra} .zshenv
-        cp ${pkgs.writeText "zshrc" config.programs.zsh.initContent} .zshrc
-        ${zshBin} -f -c 'zcompile .zshenv && zcompile .zshrc'
+        ${lib.concatMapAttrsStringSep "\n" (
+          name: script: "cp ${pkgs.writeText "zsh${name}" script} ${lib.escapeShellArg name}"
+        ) startupFiles}
+        ${zshBin} -f -c 'for f; do zcompile -- "$f" || exit; done' _ ${lib.escapeShellArgs (lib.attrNames startupFiles)}
       '';
 
       # --- [DEFERRED_INIT] --------------------------------------------------------------
@@ -116,7 +126,7 @@ in
       options.local.zsh.deferred = lib.mkOption {
         type = lib.hm.types.dagOf lib.types.lines;
         default = { };
-        description = "DAG-ordered Zsh snippets sourced inside the first-prompt zle -F deferred pass.";
+        description = "DAG-ordered Zsh snippets sourced by ZLE before the first editable line.";
       };
 
       # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
@@ -277,11 +287,15 @@ in
       '';
       config.home.file = {
         ".zshenv".enable = false;
-        "${dotDirRel}/.zprofile".enable = false;
+        "${dotDirRel}/.zprofile".enable = zsh.profileExtra != "";
         ".hushlogin" = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin { text = ""; };
       }
-      // lib.genAttrs' [ ".zshenv" ".zshenv.zwc" ".zshrc" ".zshrc.zwc" ] (
-        name: lib.nameValuePair "${dotDirRel}/${name}" { source = "${startup}/${name}"; }
-      );
+      //
+        lib.genAttrs'
+          (lib.concatMap (name: [
+            name
+            "${name}.zwc"
+          ]) (lib.attrNames startupFiles))
+          (name: lib.nameValuePair "${dotDirRel}/${name}" { source = "${startup}/${name}"; });
     };
 }

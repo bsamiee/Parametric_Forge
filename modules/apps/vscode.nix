@@ -3,6 +3,7 @@ let
   inherit (config.local.manifest) pins;
   name = "Visual Studio Code - Insiders";
   nameShort = "Code - Insiders";
+  dataFolderName = ".vscode-insiders";
   userDataDirectory = "Library/Application Support/${nameShort}";
 in
 {
@@ -91,6 +92,7 @@ in
       osConfig,
       pkgFor,
       pkgs,
+
       ...
     }:
     let
@@ -99,7 +101,6 @@ in
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      dataFolderName = ".vscode-insiders";
       extensionsDir = "${config.home.homeDirectory}/${dataFolderName}/extensions";
       extensionsFile = "${extensionsDir}/extensions.json";
       userDataDir = "${config.home.homeDirectory}/${userDataDirectory}";
@@ -200,10 +201,6 @@ in
         "pkl.cli.path" = toolPaths.pkl;
         "pkl.lsp.java.path" = toolPaths.java;
       };
-      argvDefaults = json.generate "vscode-argv-defaults.json" {
-        "enable-crash-reporter" = false;
-        "remote-debugging-port" = "9223";
-      };
       settings = {
 
         # --- [APPEARANCE]
@@ -217,23 +214,11 @@ in
           "editorWarning.foreground" = theme.roles.state.warning.hex;
         };
         "workbench.iconTheme" = "material-icon-theme";
-        "material-icon-theme.files.associations" = {
-          "Cargo.toml" = "rust";
-          "clippy.toml" = "rust";
-          "rust-toolchain.toml" = "rust";
-          "rustfmt.toml" = "rust";
-          "Directory.Build.props" = "visualstudio";
-          "Directory.Build.targets" = "visualstudio";
-          "Directory.Packages.props" = "nuget";
-        };
-        "material-icon-theme.folders.associations".".artifacts" = "dist";
         "editor.fontFamily" = fontFamily;
-        "terminal.integrated.fontFamily" = fontFamily;
         "debug.console.fontFamily" = fontFamily;
 
         # --- [EDITOR]
 
-        "editor.accessibilitySupport" = "off";
         "editor.codeLens" = false;
         "editor.dirtyDiff.useDiffPackage" = true;
         "editor.experimental.preferTreeSitter.css" = true;
@@ -338,8 +323,6 @@ in
         "csharp.inlayHints.enableInlayHintsForImplicitVariableTypes" = true;
         "csharp.inlayHints.enableInlayHintsForLambdaParameterTypes" = true;
         "csharp.inlayHints.enableInlayHintsForTypes" = true;
-        "dotnet.codeLens.enableReferencesCodeLens" = false;
-        "dotnet.codeLens.enableTestsCodeLens" = false;
         "dotnet.enableXamlTools" = false;
         "dotnet.inlayHints.enableInlayHintsForIndexerParameters" = true;
         "dotnet.inlayHints.enableInlayHintsForLiteralParameters" = true;
@@ -401,35 +384,11 @@ in
       # Keep user edits and deletions after initial creation, even when defaults change.
       local.activationStamps.seedVSCodePreferences.key = "vscode-initial-preferences";
       local.activationStamps.installVSCodeExtensions = { };
+      local.initialFiles.seedVSCodePreferences = {
+        target = "${userDataDir}/User/settings.json";
+        source = settingsDefaults;
+      };
       home.activation = {
-        seedVSCodePreferences = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          seedVSCodePreference() (
-            local target=$1 staging
-            [[ ! -e $target && ! -L $target ]] || return 0
-            [[ ! -v DRY_RUN ]] || { printf 'seed %s\n' "$target"; return 0; }
-            mkdir -p -- "''${target%/*}"
-            staging=''${ mktemp -- "$target.XXXXXX"; }
-            trap 'rm -f -- "$staging"' EXIT
-            cat -- "$2" >"$staging"
-            ln -T -- "$staging" "$target" || [[ -e $target || -L $target ]]
-          )
-          ${lib.concatMapAttrsStringSep "\n"
-            (
-              target: source:
-              "seedVSCodePreference ${
-                lib.escapeShellArgs [
-                  target
-                  source
-                ]
-              }"
-            )
-            {
-              "${userDataDir}/User/settings.json" = settingsDefaults;
-              "${config.home.homeDirectory}/${dataFolderName}/argv.json" = argvDefaults;
-            }
-          }
-          unset -f seedVSCodePreference
-        '';
         vscode-insidersProfiles = lib.mkIf (
           removeAttrs config.programs.vscode-insiders.profiles [ "default" ] == { }
         ) (lib.mkForce (lib.hm.dag.entryAfter [ "writeBoundary" ] ""));

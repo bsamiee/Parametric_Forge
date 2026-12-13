@@ -30,8 +30,11 @@ plan="$RUNNER_TEMP/cache-plan.json"
 
 curl_cache=(curl --netrc-file "${NETRC_PATH:?}" --silent --show-error --retry 3 --retry-max-time 45 --max-time 20)
 
+cache_jq() { jq -L .github "include \"cache\"; $1" "${@:2}"; }
+
 query_closures() {
-    "${curl_cache[@]}" --fail --json "@$1" --output "$work/hits" \
+    cache_jq "closure_request($1)" "${@:2}" >"$work/request"
+    "${curl_cache[@]}" --fail --json "@$work/request" --output "$work/hits" \
         --write-out '%{stderr}Niks3 closure query HTTP %{http_code} in %{time_total}s\n' \
         "${NIKS3_SERVER_URL%/}/api/closures/exists"
 }
@@ -47,12 +50,11 @@ verify_roots() {
 
 # Plans outlive unpinned closures. Check the entire selection before the first pin changes.
 verify_closures() {
-    jq -L .github -Rse 'include "cache"; closure_request(lines)' "$1" >"$work/request"
-    query_closures "$work/request"
-    jq -L .github -e '
-        include "cache";
-        .keys - closure_hits(input) | select(. == []) // error("Rerun the full plan to restore missing remote closures: " + join(", "))
-    ' "$work/request" "$work/hits" >/dev/null
+    query_closures lines -Rse "$1"
+    # shellcheck disable=SC2016
+    cache_jq 'closure_hits(input) as $hits | [.keys[] | select($hits[.] == null)]
+        | select(length == 0) // error("Rerun the full plan to restore missing remote closures: " + join(", "))
+    ' -e "$work/request" "$work/hits" >/dev/null
     verify_roots "$1"
 }
 
@@ -73,55 +75,69 @@ read_pin() {
 # shellcheck disable=SC2016
 case $1 in
     plan)
-        time nix eval --json --no-update-lock-file .#lib.ciPlan >"$work/config"
-        time jq -L .github -er 'include "cache"; roots(env.PACKAGE // "")[]' "$work/config" |
-            nix-store --query --requisites --stdin >"$work/reachable"
         yq -o=json '.jobs.verify.strategy.matrix.include' .github/workflows/build-cache.yml >"$work/machines"
-        jq -L .github -ec --rawfile reachable "$work/reachable" '
-            include "cache";
-            pick(.cachePublicKey, .owner, .downstreamRepos)
-            + {targets: targets($reachable; env.PACKAGE // ""; input)}
-        ' "$work/config" "$work/machines" >"$work/selection"
-        jq -L .github -ec 'include "cache"; closure_request(.targets[].path)' "$work/selection" >"$work/request"
-        query_closures "$work/request"
-        jq -L .github -ec '
-            include "cache";
-            closure_hits(input) as $hits | input
+        # Escape dollars inside the JSON before placing that JSON in a Nix string literal.
+        projection=${ jq -er '
+            {name: (env.PACKAGE // ""), seeds: (INDEX(.system) | map_values(.seeds // []))}
+            | tojson | gsub("\\$"; "\\u0024") | tojson
+        ' "$work/machines";}
+        time nix eval --json --no-update-lock-file .#lib.ciPlanFor \
+            --apply "project: project (builtins.fromJSON $projection)" >"$work/config"
+        time cache_jq 'roots(env.PACKAGE // "")[]' -er "$work/config" |
+            nix-store --query --requisites --stdin >"$work/reachable"
+        cache_jq 'pick(.cachePublicKey, .owner, .downstreamRepos) + {targets: targets($reachable; env.PACKAGE // ""; input)}' \
+            -ec --rawfile reachable "$work/reachable" "$work/config" "$work/machines" >"$work/selection"
+        query_closures '.targets[].path' -ec "$work/selection"
+        cache_jq 'closure_hits(input) as $hits | input
             | pick(.cachePublicKey, .owner, .downstreamRepos) + {revision: env.GITHUB_SHA}
             + (.targets | cache_plan($hits))
-        ' "$work/request" "$work/hits" "$work/selection" >"$plan"
+        ' -ec "$work/request" "$work/hits" "$work/selection" >"$plan"
         jq -r '.cached[]' "$plan" >"$work/roots"
         verify_roots "$work/roots"
-        jq -L .github -r '
-            include "cache";
-            schedule
-            + {owner, downstream: .downstreamRepos | map(split("/")[-1])}
+        cache_jq 'schedule + {owner, downstream: .downstreamRepos | map(split("/")[-1])}
             | to_entries[] | "\(.key)=\(.value | @text)"
-        ' "$plan" >>"$GITHUB_OUTPUT"
+        ' -r "$plan" >>"$GITHUB_OUTPUT"
         jq -r '
             "Verified \(.cached | length) existing cache roots. \(add(0, (.jobs[].targets | length))) need delivery.",
             (.jobs[] | "- \([.system, .seed] | map(select(length > 0)) | join(" ")) on \(.runner): \(.targets | length) roots")
         ' "$plan" | tee -a "$GITHUB_STEP_SUMMARY"
         ;;
     build)
-        [[ ${ nix config show system;} == "${CACHE_SYSTEM:?}" ]]
-        jq -L .github -ec '
-            include "cache";
-            checked_plan | .jobs[] | select(.system == env.CACHE_SYSTEM and .seed == (env.CACHE_SEED // "")).targets
-        ' "$plan" >"$work/targets"
-        jq -er '.[]' "$work/targets" >"$work/installables"
+        system=${ nix config show system;}
+        [[ $system == "${CACHE_SYSTEM:?}" ]] || {
+            printf '::error::Cache job requires %s, got %s.\n' "$CACHE_SYSTEM" "$system" >&2
+            exit 1
+        }
+        cache_jq 'checked_plan(env.GITHUB_SHA)
+            | [.jobs[] | select(.system == env.CACHE_SYSTEM and .seed == (env.CACHE_SEED // ""))]
+            | (select(length == 1) | first | .targets | objects
+               | select(length > 0 and all(.[]; type == "string" and length > 0)))
+              // error("Expected one nonempty delivery job for \(env.CACHE_SYSTEM) \(env.CACHE_SEED // "")")
+        ' -ec "$plan" >"$work/targets"
+        # A previous job attempt or another run may have published these roots while this job queued.
+        query_closures 'keys_unsorted[]' -ec "$work/targets"
+        cache_jq 'closure_hits(input) as $hits | input | to_entries | partition_closures($hits; .key)
+            | {cached: [.cached[].key], missing: (.missing | from_entries)}
+        ' -ec "$work/request" "$work/hits" "$work/targets" >"$work/delivery"
+        jq -r '.cached[]' "$work/delivery" >"$work/roots"
+        verify_roots "$work/roots"
+        jq -r '.missing[]' "$work/delivery" >"$work/installables"
+        [[ -s $work/installables ]] || {
+            jq -r '"Verified all \(.cached | length) planned roots in the cache."' "$work/delivery" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+        }
         status=0
         time nix build --stdin --keep-going --print-build-logs --no-update-lock-file \
-            --out-link "$work/result" --json <"$work/installables" >"$work/outputs" || status=$?
+            --out-link "$work/result" --print-out-paths <"$work/installables" >"$work/outputs" || status=$?
         case $status in
             0)
-                jq -L .github -er 'include "cache"; keys as $expected | input | checked_outputs($expected)[]' \
-                    "$work/targets" "$work/outputs" >"$work/built"
+                cache_jq '(.missing | keys) as $expected | $outputs | checked_outputs($expected)[]' \
+                    -er --rawfile outputs "$work/outputs" "$work/delivery" >"$work/built"
                 ;;
             *)
                 ((status < 128)) || exit "$status"
-                # A failed batch omits the build JSON. Keep only planned roots present in this store.
-                jq -r 'keys[]' "$work/targets" | nix path-info --offline --stdin --json --json-format 2 |
+                # A failed batch omits the output list. Keep only planned misses present in this store.
+                jq -r '.missing | keys_unsorted[]' "$work/delivery" | nix path-info --offline --stdin --json --json-format 2 |
                     jq -r '.storeDir as $dir | .info | to_entries[] | select(.value) | "\($dir)/\(.key)"' >"$work/built"
                 [[ -s $work/built ]] || exit "$status"
                 nix build --offline --stdin --out-link "$work/result" <"$work/built"
@@ -129,19 +145,19 @@ case $1 in
         esac
         time "${NIKS3_BIN:?}" push --stdin --auth-token-script "${AUTH_TOKEN_SCRIPT:?}" <"$work/built"
         verify_closures "$work/built"
-        jq -L .github -r --rawfile built "$work/built" 'include "cache"; "Verified \([$built | lines] | length) of \(length) planned cache roots."' "$work/targets" | tee -a "$GITHUB_STEP_SUMMARY"
+        cache_jq '(.cached | length) as $cached | ([$built | lines] | length) as $delivered
+            | "Verified \($cached + $delivered) of \($cached + (.missing | length)) planned cache roots (\($cached) already cached)."
+        ' -r --rawfile built "$work/built" "$work/delivery" | tee -a "$GITHUB_STEP_SUMMARY"
         exit "$status"
         ;;
     pin)
         require_main
-        jq -L .github -er 'include "cache"; checked_plan | .pins[].path' "$plan" >"$work/roots"
+        cache_jq 'checked_plan(env.GITHUB_SHA) | .pins[].path' -er "$plan" >"$work/roots"
         verify_closures "$work/roots"
         remote=(--auth-token-script "${AUTH_TOKEN_SCRIPT:?}")
         "${NIKS3_BIN:?}" pins list --json "${remote[@]}" >"$work/previous"
-        jq -L .github -er '
-            include "cache";
-            .pins | pin_history(input)
-            | .[] | [.name, .path, (.previous // "-"), (.closureDiff // false)] | @tsv
+        jq -er 'INDEX(input[]; .name) as $previous
+            | .pins[] | [.name, .path, ($previous[.name].store_path // "-"), (.closureDiff // false)] | @tsv
         ' "$plan" "$work/previous" >"$work/pins"
         while IFS=$'\t' read -r name path previous closure_diff; do
             if [[ $previous == "$path" ]]; then

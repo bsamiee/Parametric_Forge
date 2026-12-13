@@ -1,16 +1,16 @@
+let
+  vcpus = 2;
+  ramMiB = 8 * 1024;
+in
 {
 
   # --- [LUCKY] --------------------------------------------------------------------------
 
-  # Hostinger VPS 1196440
+  # Hostinger VPS 1196440, KVM 2
   local.hosts.lucky = {
     class = "nixos";
     system = "x86_64-linux";
-    modalities = [
-      "vps"
-      "vps-hostinger"
-    ];
-    roles = [ "server" ];
+    modalities = [ "vps-hostinger" ];
     aspects = [
       "traefik"
       "atuin"
@@ -36,8 +36,8 @@
         nix.settings.max-jobs = 1;
         local.postgresql = {
           # Leave half the host's memory to the services, builds and the OS.
-          tunedForRamMB = 4096;
-          vcpus = 2;
+          tunedForRamMB = lib.mkDefault (ramMiB / 2);
+          vcpus = lib.mkDefault vcpus;
           peerIsolation = true;
           nocow = true;
         };

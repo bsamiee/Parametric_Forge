@@ -177,13 +177,13 @@
         claude-trust = {
           file = "${homeDir}/.claude.json";
           create = true;
-          expr = "reduce $patch[] as $d (.; .projects[$d] = ((.projects[$d] // {}) + {hasTrustDialogAccepted: true}))";
+          expr = "reduce $patch[] as $d (.; .projects[$d] |= ({hasTrustDialogAccepted: true} + (. // {})))";
           patch = trustedDirs;
         };
         antigravity-trust = {
           file = "${homeDir}/.gemini/antigravity-cli/settings.json";
           create = false;
-          expr = ".trustedWorkspaces = (((.trustedWorkspaces // []) + $patch) | unique)";
+          expr = "{trustedWorkspaces: ($patch | unique)} + .";
           patch = trustedDirs;
         };
       };
@@ -217,13 +217,13 @@
               # Codex's core subprocess environment omits BASH_ENV.
               "(.shell_environment_policy.set.BASH_ENV |= (. // ${builtins.toJSON agentEnvSh}))"
             ]
-            ++ map (d: ''.projects[${builtins.toJSON d}].trust_level = "trusted"'') trustedDirs
+            ++ map (d: ''(.projects[${builtins.toJSON d}].trust_level |= (. // "trusted"))'') trustedDirs
           );
           codexCheck = lib.concatStringsSep " and " (
             [
               "(.shell_environment_policy.set | has(\"BASH_ENV\"))"
             ]
-            ++ map (d: "(.projects[${builtins.toJSON d}].trust_level == \"trusted\")") trustedDirs
+            ++ map (d: "(.projects[${builtins.toJSON d}] | has(\"trust_level\"))") trustedDirs
           );
         in
         lib.hm.dag.entryAfter [ "writeBoundary" ] ''

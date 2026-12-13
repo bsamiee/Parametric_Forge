@@ -61,7 +61,10 @@ jobs:
               run: nix run .#update-pins -- --actions --packages --pins --tools --casks ${UPDATE_FLAKE:+--flake}
             - name: Format repository
               timeout-minutes: 10
-              run: nix fmt
+              run: |
+                  changes="$(git status --porcelain)"
+                  [[ -n $changes ]] || exit 0
+                  nix fmt
             - name: Verify the resulting input graph
               timeout-minutes: 5
               run: nix flake lock --no-update-lock-file

@@ -45,28 +45,28 @@
               )
             ) (lib.attrValues config.local.site.users)
           );
-      readProxyOn = config.services.niks3.readProxy.enable;
-      writeScopes = lib.optional readProxyOn "read" ++ [ "write" ];
+      readProxyOn = niks3.readProxy.enable;
       repository = repo: "${network.github.owner}/${repo}";
       rules =
-        lib.concatLists (
-          lib.mapAttrsToList (
-            name: repo:
-            let
-              write = ref: {
-                boundClaims = {
-                  repository = [ (repository name) ];
-                  inherit ref;
-                };
-                scopes = writeScopes;
+        lib.concatMap (
+          repoName:
+          let
+            repo = cacheRepos.${repoName};
+            write = ref: {
+              boundClaims = {
+                repository = [ (repository repoName) ];
+                inherit ref;
               };
-              refs = lib.subtractLists repo.pinRefs repo.writeRefs;
-            in
-            [ ((write repo.pinRefs) // { pins = [ "${name}-*" ] ++ repo.extraPins; }) ]
-            ++ lib.optional (refs != [ ]) (write refs)
-          ) cacheRepos
-        )
-        ++ lib.optional (readProxyOn && cacheRepos != { }) {
+              scopes = [ "write" ];
+            };
+            refs = lib.subtractLists repo.pinRefs repo.writeRefs;
+          in
+          # Keep the reservation even with no allowed refs, when only admins may update it.
+          [ ((write repo.pinRefs) // { pins = [ "${repoName}-*" ] ++ repo.extraPins; }) ]
+          ++ lib.optional (refs != [ ]) (write refs)
+        ) (lib.attrNames cacheRepos)
+        # A read scope enables authentication even when the empty repository list matches no OIDC tokens.
+        ++ lib.optional readProxyOn {
           boundClaims.repository = map repository (lib.attrNames cacheRepos);
           scopes = [ "read" ];
         };
@@ -98,11 +98,8 @@
         lib.mapAttrs
           (_: ref: {
             inherit ref;
-            owner = config.services.niks3.user;
-            services = [
-              "niks3"
-              "niks3-gc"
-            ];
+            owner = niks3.user;
+            services = [ "niks3" ];
           })
           {
             nix-cache-api-token = lib.mkDefault (user.onePassword.ref "NIX_CACHE_API_TOKEN/token");
@@ -158,6 +155,9 @@
 
       systemd.services = {
         niks3 = {
+          # The server initializes the remote object store before becoming ready.
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
           # The server needs completed database setup as well as a running PostgreSQL process.
           requires = lib.optional niks3.database.createLocally "postgresql.target";
           hardening = {
@@ -166,10 +166,14 @@
             maxExposure = 20;
           };
         };
-        niks3-gc.hardening = {
-          profile = "oneshot";
-          memoryDenyWriteExecute = true;
-          maxExposure = 20;
+        niks3-gc = lib.mkIf niks3.gc.enable {
+          # The timer owns collection. Apply CLI and retention changes at its next run.
+          restartIfChanged = false;
+          hardening = {
+            profile = "oneshot";
+            memoryDenyWriteExecute = true;
+            maxExposure = 20;
+          };
         };
       };
     };

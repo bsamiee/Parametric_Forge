@@ -24,7 +24,7 @@
           ];
           WindowManager = [ "com.apple.WindowManager" ];
           Finder = [
-            "com.apple.finder"
+            apps.finder.id
             "NSGlobalDomain:AppleShowAllExtensions"
             "NSGlobalDomain:NSTableViewDefaultSizeMode"
           ];

@@ -43,32 +43,30 @@
 
         # --- [AGENT_LAUNCHERS]
 
-        # Native installs update themselves in place, so a launcher per agent holds the QoS clamp every process it starts inherits
-        agentLaunchers = lib.optional isDarwin (
-          pkgs.runCommandLocal "agent-launchers" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
-            mkdir -p "$out/bin"
-            # taskpolicy sits outside the store, absent from the build sandbox
-            assertExecutable() { :; }
-            ${lib.concatMapStringsSep "\n"
-              (name: ''
+        agents = {
+          agy = llmAgents.antigravity-cli;
+          claude = llmAgents.claude-code;
+          codex = llmAgents.codex;
+        };
+        # Utility QoS is inherited by processes spawned by the native installs.
+        agentLaunchers =
+          pkgs.runCommandLocal "agent-launchers" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
+            ''
+              mkdir -p "$out/bin"
+              # taskpolicy sits outside the store, absent from the build sandbox.
+              assertExecutable() { :; }
+              ${lib.concatMapAttrsStringSep "\n" (name: _: ''
                 makeBinaryWrapper /usr/sbin/taskpolicy "$out/bin/${name}" \
                   --add-flag -c --add-flag utility --add-flag ${lib.escapeShellArg "${config.xdg.binHome}/${name}"}
-              '')
-              [
-                "agy"
-                "claude"
-                "codex"
-              ]
-            }
-          ''
-        );
+              '') agents}
+            '';
       in
       {
 
         # --- [DEFINITIONS]
 
         # Project shells can carry an older CLI for CI. Keep native interactive launchers ahead of it.
-        local.shell.prependPath = map (package: "${package}/bin") agentLaunchers;
+        local.shell.prependPath = lib.optional isDarwin "${agentLaunchers}/bin";
 
         # --- [PACKAGES]
 
@@ -112,8 +110,11 @@
           pkgs.fq
 
         ]
-        ++ agentLaunchers
         ++ lib.optionals isDarwin [
+
+          # --- [AGENTS]
+
+          agentLaunchers
 
           # --- [BUILD_TOOLS]
 
@@ -130,15 +131,7 @@
           pkgs.local.openstudio
           pkgs.local.ifcconvert
         ]
-        # Darwin launches the native ~/.local/bin/{claude,agy} and ChatGPT.app's bundled codex instead
-        ++ lib.optionals isLinux [
-
-          # --- [AGENTS]
-
-          llmAgents.antigravity-cli
-          llmAgents.claude-code
-          llmAgents.codex
-        ];
+        ++ lib.optionals isLinux (lib.attrValues agents);
       };
 
     # --- [WORKSTATION] ------------------------------------------------------------------

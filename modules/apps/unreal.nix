@@ -17,6 +17,7 @@
       config,
       lib,
       pkgs,
+
       unpackDebugpy,
       ...
     }:
@@ -31,18 +32,20 @@
 
       engines = "${support}/Epic/UnrealEngineLauncher/LauncherInstalled.dat";
       registrations = "${support}/Epic/UnrealEngine/Install.ini";
-      engineBins = {
-        UnrealPak = "Binaries/Mac/UnrealPak";
-        UnrealEditor-Cmd = "Binaries/Mac/UnrealEditor-Cmd";
-        UnrealEditor-Mac-DebugGame-Cmd = "Binaries/Mac/UnrealEditor-Mac-DebugGame-Cmd";
-        UnrealAtoS = "Binaries/Mac/UnrealAtoS";
-        UnrealInsights = "Binaries/Mac/UnrealInsights.app/Contents/MacOS/UnrealInsights";
-        UnrealTraceServer = "Binaries/Mac/UnrealTraceServer";
-        UnrealObjectPtrTool = "Binaries/Mac/UnrealObjectPtrTool";
-        zen = "Binaries/Mac/zen";
-        RunUAT = "Build/BatchFiles/RunUAT.sh";
-        RunUBT = "Build/BatchFiles/RunUBT.sh";
-      };
+      engineBins =
+        lib.genAttrs [
+          "UnrealPak"
+          "UnrealEditor-Cmd"
+          "UnrealEditor-Mac-DebugGame-Cmd"
+          "UnrealAtoS"
+          "UnrealTraceServer"
+          "UnrealObjectPtrTool"
+          "zen"
+        ] (name: "Binaries/Mac/${name}")
+        // lib.genAttrs [ "RunUAT" "RunUBT" ] (name: "Build/BatchFiles/${name}.sh")
+        // {
+          UnrealInsights = "Binaries/Mac/UnrealInsights.app/Contents/MacOS/UnrealInsights";
+        };
       engineDispatcher = pkgs.writeTextFile {
         name = "unreal-engine-cli";
         destination = "/bin/unreal-engine-cli";
@@ -51,7 +54,7 @@
           #!${lib.getExe (pythonFor pkgs)}
           from configparser import ConfigParser, Error as ConfigError
           from json import loads
-          from os import execv
+          from os import X_OK, access, execv
           from pathlib import Path
           from re import fullmatch
           from sys import argv
@@ -92,36 +95,48 @@
               return (folder / "Engine/Binaries").is_dir() and (folder / "Engine/Build").is_dir()
 
 
-          def registered_engine(association: str, /) -> str | None:
+          def registered_engine(association: str, /) -> Path | None:
               config = ConfigParser(interpolation=None, strict=False)
               config.read(REGISTRATIONS, encoding="utf-8-sig")
               value = next((
                   config[section].get(association) for section in config.sections()
                   if section.lower() == "installations"
               ), None)
-              return (loads(value) if value.startswith('"') else value) if value else None
+              return Path(loads(value) if value.startswith('"') else value) if value else None
 
 
-          def launcher_installations() -> list[dict[str, str]]:
-              return loads(LAUNCHER.read_text(encoding="utf-8-sig"))["InstallationList"] if LAUNCHER.is_file() else []
+          def launcher_installations() -> dict[str, Path]:
+              try:
+                  manifest = loads(LAUNCHER.read_text(encoding="utf-8-sig"))
+              except FileNotFoundError:
+                  return {}
+              return {
+                  name.removeprefix("UE_"): Path(row["InstallLocation"])
+                  for row in manifest["InstallationList"]
+                  if (name := row["AppName"]).startswith("UE_") and row["InstallLocation"]
+              }
 
 
-          def find_engine(project: Path | None, /) -> Path | None:
+          def find_engine(binary: str, project: Path | None, /) -> Path | None:
               if project is None:
-                  match = max(
-                      ((tuple(map(int, version.groups())), row["InstallLocation"])
-                       for row in launcher_installations() if (version := fullmatch(r"UE_(\d+)\.(\d+)", row["AppName"]))),
-                      default=None,
+                  installations = (
+                      (tuple(map(int, version.groups())), location)
+                      for name, location in launcher_installations().items()
+                      if (version := fullmatch(r"(\d+)\.(\d+)", name))
+                      and engine_root(location)
+                      and (executable := location / "Engine" / binary).is_file()
+                      and access(executable, X_OK)
                   )
-                  return Path(match[1]) if match else None
+                  selected = max(installations, key=lambda entry: entry[0], default=None)
+                  return selected[1] if selected else None
               association = loads(project.read_text(encoding="utf-8-sig")).get("EngineAssociation")
               if not isinstance(association, str) or not association:
                   return next((folder for folder in project.parents if engine_root(folder)), None)
               association = association.replace("\\", "/")
               if "/" in association:
                   return project.parent / association
-              at = next((row["InstallLocation"] for row in launcher_installations() if row["AppName"] == f"UE_{association}"), None)
-              return Path(location) if (location := at or registered_engine(association)) else None
+              installed = launcher_installations().get(association)
+              return installed if installed is not None and engine_root(installed) else registered_engine(association)
 
 
           # --- [COMPOSITION] -----------------------------------------------------------
@@ -129,10 +144,11 @@
           command = Path(argv[0]).name
           try:
               project = find_project(argv[1:])
-              engine = find_engine(project)
+              binary = BINS[command]
+              engine = find_engine(binary, project)
               if engine is None or not engine_root(engine):
                   raise ValueError(f"cannot resolve Unreal Engine installation ({engine or 'missing'})")
-              executable = engine / "Engine" / BINS[command]
+              executable = engine / "Engine" / binary
               execv(executable, [str(executable), *argv[1:]])
           except (ConfigError, OSError, ValueError, KeyError) as error:
               raise SystemExit(f"{command}: {error}") from None
@@ -159,7 +175,7 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      home.activation.seedUnrealPreferences =
+      local.initialFiles =
         let
           userConfig = {
             UserEngine."/Script/PythonScriptPlugin.PythonScriptPluginSettings"."+AdditionalPaths" =
@@ -169,37 +185,24 @@
               "/Script/UnrealEd.AnalyticsPrivacySettings".bSendUsageData = false;
             };
           };
-          defaults =
-            lib.mapAttrs' (
-              name: sections:
-              lib.nameValuePair "${support}/Epic/Unreal Engine/Engine/Config/${name}.ini" (
-                pkgs.writeText "${name}.ini" (lib.generators.toINI { } sections)
-              )
-            ) userConfig
-            // {
-              "${config.home.homeDirectory}/.config/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml" =
-                (pkgs.formats.xml { }).generate "BuildConfiguration.xml"
-                  {
-                    Configuration = {
-                      "@xmlns" = "https://www.unrealengine.com/BuildConfiguration";
-                      BuildConfiguration.bUseDSYMFiles = true;
-                    };
-                  };
-            };
         in
-        lib.hm.dag.entryAfter [ "linkGeneration" ] (
-          lib.concatMapAttrsStringSep "\n" (
-            path: source:
-            let
-              file = lib.escapeShellArg path;
-            in
-            ''
-              if [[ ! -e ${file} && ! -L ${file} ]]; then
-                run mkdir -p -- ${lib.escapeShellArg (dirOf path)}
-                run ${lib.getExe' pkgs.coreutils "cp"} --update=none --no-preserve=mode -- ${source} ${file}
-              fi
-            ''
-          ) defaults
-        );
+        lib.mapAttrs' (
+          name: sections:
+          lib.nameValuePair "unreal${name}" {
+            target = "${support}/Epic/Unreal Engine/Engine/Config/${name}.ini";
+            source = pkgs.writeText "${name}.ini" (lib.generators.toINI { } sections);
+          }
+        ) userConfig
+        // {
+          unrealBuildConfiguration = {
+            target = "${config.home.homeDirectory}/.config/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml";
+            source = (pkgs.formats.xml { }).generate "BuildConfiguration.xml" {
+              Configuration = {
+                "@xmlns" = "https://www.unrealengine.com/BuildConfiguration";
+                BuildConfiguration.bUseDSYMFiles = true;
+              };
+            };
+          };
+        };
     };
 }

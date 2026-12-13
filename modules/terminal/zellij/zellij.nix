@@ -430,6 +430,8 @@ in
           "${config.xdg.cacheHome}/zellij";
       permissionsFile = "${cacheDir}/permissions.kdl";
       settingsDir = "${config.xdg.configHome}/zellij";
+      settingsFile = "${settingsDir}/config.kdl";
+      defaultsFile = "defaults.kdl";
 
       # --- [PACKAGE]
 
@@ -439,7 +441,10 @@ in
         )
       );
       zellijPkg = pkgs.wrapped.zellij.wrap {
-        envDefault.ZELLIJ_CONFIG_DIR = settingsDir;
+        envDefault = {
+          ZELLIJ_CONFIG_DIR = settingsDir;
+          ZELLIJ_DEFAULT_CONFIG_FILE = "${settingsDir}/${defaultsFile}";
+        };
         defaultShell = host.shell;
         inherit (chords) editorCli;
         inherit fleetPeers;
@@ -519,16 +524,26 @@ in
 
       # --- [CONFIG_FILES]
 
-      # Keep the plugin URLs and their grants stable across system generations.
-      config.xdg.configFile.zellij = {
-        source = zellijPkg.configDir;
-        recursive = true;
-      };
+      # Keep defaults and asset URLs stable across generations.
+      config.xdg.configFile = {
+        "zellij/${defaultsFile}".source = "${zellijPkg.configDir}/config.kdl";
+      }
+      // lib.genAttrs' [ "layouts" "plugins" "themes" ] (
+        name:
+        lib.nameValuePair "zellij/${name}" {
+          source = "${zellijPkg.configDir}/${name}";
+          recursive = true;
+        }
+      );
 
       # --- [ACTIVATION]
 
       config.home.activation.zellijPluginGrants = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         run ${lib.getExe grants}
       '';
+      config.local.initialFiles.zellij = {
+        target = settingsFile;
+        source = pkgs.writeText "config.kdl" "// Settings here override ${defaultsFile}.\n";
+      };
     };
 }

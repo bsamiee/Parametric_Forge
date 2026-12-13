@@ -293,25 +293,24 @@ impl StatusBar {
 
     fn track_panes(&mut self, manifest: &PaneManifest) -> Outcome {
         let next = self.attention.update(manifest);
-        let shown = self.highlighted.is_none()
-            || next.items() != self.attention.items()
-            || next.terminals() != self.attention.terminals();
-        let focused = next.focused() != self.attention.focused();
+        let first = self.highlighted.is_none();
+        let terminals_changed = next.terminals() != self.attention.terminals();
+        let shown = first || terminals_changed || next.items() != self.attention.items();
+        let refresh_clients =
+            first || terminals_changed || next.focused() != self.attention.focused();
         self.attention = next;
-        match (shown, focused) {
-            (false, false) => Outcome::default(),
-            (false, true) => Outcome {
-                render: RenderResponse::Nothing,
-                effects: vec![Effect::ListClients],
+        Outcome {
+            render: if shown {
+                RenderResponse::All
+            } else {
+                RenderResponse::Nothing
             },
-            (true, _) => Outcome {
-                render: RenderResponse::All,
-                effects: self
-                    .highlight()
-                    .into_iter()
-                    .chain([Effect::ListClients])
-                    .collect(),
-            },
+            effects: shown
+                .then(|| self.highlight())
+                .flatten()
+                .into_iter()
+                .chain(refresh_clients.then_some(Effect::ListClients))
+                .collect(),
         }
     }
 

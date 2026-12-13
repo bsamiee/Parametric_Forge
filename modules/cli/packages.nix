@@ -66,23 +66,23 @@ in
 
     xh =
       {
-        formatFile,
+        config,
         lib,
         pkgFor,
-        pkgs,
         ...
       }:
       {
         package = lib.mkDefault (pkgFor "xh");
-        envDefault.XH_CONFIG_DIR = pkgs.linkFarm "xh-config" {
-          "config.json" = formatFile "json" pkgs "config.json" {
-            default_options = [
-              "--follow"
-              "--timeout=30"
-              "--max-redirects=5"
-            ];
-          };
+        constructFiles.preferences = {
+          relPath = "etc/xh/config.json";
+          format = "json";
+          value.default_options = [
+            "--follow"
+            "--timeout=30"
+            "--max-redirects=5"
+          ];
         };
+        envDefault.XH_CONFIG_DIR = dirOf config.constructFiles.preferences.path;
       };
   };
 
@@ -100,6 +100,10 @@ in
         pkgs,
         ...
       }:
+      let
+        xhDir = "${config.xdg.configHome}/xh";
+        xhDefaults = pkgs.wrapped.xh.configuration.constructFiles.preferences.outPath;
+      in
       {
 
         # --- [DEFINITIONS]
@@ -145,7 +149,7 @@ in
           (pkgFor "single-file-cli")
           pkgs.websocat
           (pkgFor "wireshark-cli")
-          pkgs.wrapped.xh
+          (pkgFor "xh")
 
           # --- [CLOUD]
 
@@ -174,6 +178,14 @@ in
           package = pkgFor "awscli2";
         };
         home.sessionVariables.AWS_CLI_CACHE_DIR = "${config.xdg.cacheHome}/aws/cache";
+
+        # --- [XH]
+
+        local.initialFiles.xh = {
+          target = "${xhDir}/config.json";
+          source = xhDefaults;
+          existing = lib.optional pkgs.stdenv.hostPlatform.isDarwin "${config.home.homeDirectory}/Library/Application Support/xh";
+        };
 
         # --- [FD]
 

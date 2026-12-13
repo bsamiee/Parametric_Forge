@@ -52,6 +52,11 @@
                   default = [ ];
                 };
                 inherit allowlist;
+                readTimeout = mkOption {
+                  type = types.nullOr types.nonEmptyStr;
+                  default = null;
+                  description = "Traefik request read timeout for the base route. Path-restricted routes retain the entry point timeout.";
+                };
                 subroutes = mkOption {
                   type = types.attrsOf (
                     types.submodule (
@@ -104,55 +109,38 @@
           name: route:
           let
             host = network.services.${name}.host or (throw "No site endpoint for local.routes.${name}");
-            baseAllowlist = if route.paths == [ ] then route.allowlist else [ ];
-            router =
-              {
-                key,
-                service ? key,
-                owner ? service,
-                port ? route.port,
-                address ? route.address,
-                paths ? [ ],
-                allowlist ? [ ],
-                inherited ? [ ],
-              }:
-              {
-                inherit
-                  key
-                  service
-                  owner
-                  port
-                  address
-                  host
-                  paths
-                  allowlist
-                  ;
-                middlewares = inherited ++ lib.optional (allowlist != [ ]) service;
-              };
-          in
-          [
-            (router {
+            base = {
+              inherit host;
+              inherit (route) port address readTimeout;
               key = name;
-              allowlist = baseAllowlist;
-            })
-          ]
-          ++ lib.optional (route.paths != [ ]) (router {
-            key = "${name}-restricted";
-            service = name;
-            inherit (route) paths allowlist;
-          })
+              service = name;
+              owner = name;
+              paths = [ ];
+              allowlist = lib.optionals (route.paths == [ ]) route.allowlist;
+              inherited = [ ];
+            };
+          in
+          [ base ]
+          ++ lib.optional (route.paths != [ ]) (
+            base
+            // {
+              key = "${name}-restricted";
+              inherit (route) paths allowlist;
+              readTimeout = null;
+            }
+          )
           ++ lib.mapAttrsToList (
             sub: row:
-            router {
+            let
               key = "${name}-${sub}";
+            in
+            row
+            // {
+              inherit host key;
+              service = key;
               owner = "${name}.${sub}";
-              inherit (row)
-                port
-                address
-                paths
-                allowlist
-                ;
-              inherited = lib.optional (baseAllowlist != [ ]) name;
+              readTimeout = null;
+              inherited = lib.optional (base.allowlist != [ ]) name;
             }
           ) route.subroutes
         ) routes
@@ -248,7 +236,6 @@
                   address = ":${toString ports.websecure}";
                   http.tls = if cfg.acme then { certResolver = "acme"; } else { options = "default"; };
                   http3 = { };
-                  transport.respondingTimeouts.readTimeout = "30m";
                 };
               };
             }
@@ -262,16 +249,22 @@
               routers = lib.listToAttrs (
                 map (
                   row:
-                  lib.nameValuePair row.key {
-                    entryPoints = [ "websecure" ];
-                    inherit (row) service middlewares;
-                    priority = if row.paths == [ ] then 1 else 2;
-                    rule =
-                      "Host(`${row.host}`)"
-                      +
-                        lib.optionalString (row.paths != [ ])
-                          " && (${lib.concatMapStringsSep " || " (p: "PathPrefix(`${p}`)") row.paths})";
-                  }
+                  lib.nameValuePair row.key (
+                    {
+                      entryPoints = [ "websecure" ];
+                      inherit (row) service;
+                      middlewares = row.inherited ++ lib.optional (row.allowlist != [ ]) row.service;
+                      priority = if row.paths == [ ] then 1 else 2;
+                      rule =
+                        "Host(`${row.host}`)"
+                        +
+                          lib.optionalString (row.paths != [ ])
+                            " && (${lib.concatMapStringsSep " || " (p: "PathPrefix(`${p}`)") row.paths})";
+                    }
+                    // lib.optionalAttrs (row.readTimeout != null) {
+                      respondingTimeouts.readTimeout = row.readTimeout;
+                    }
+                  )
                 ) routerRows
               );
               services = lib.mapAttrs (_: row: {
@@ -292,11 +285,15 @@
             allowedTCPPorts = lib.attrValues ports;
             allowedUDPPorts = [ ports.websecure ];
           };
-          systemd.services.traefik.hardening = {
-            profile = "bind-privileged";
-            memoryDenyWriteExecute = true;
-            privateTmp = "disconnected";
-            maxExposure = 30;
+          systemd.services.traefik = {
+            # Keep listeners up through activation until systemd installs the changed unit.
+            stopIfChanged = false;
+            hardening = {
+              profile = "bind-privileged";
+              memoryDenyWriteExecute = true;
+              privateTmp = "disconnected";
+              maxExposure = 30;
+            };
           };
         })
       ];

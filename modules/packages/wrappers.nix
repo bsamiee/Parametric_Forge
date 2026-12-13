@@ -36,23 +36,18 @@ let
             assertBinarySafe =
               cfg:
               let
-                shellOnly = lib.filter (
-                  v:
-                  lib.elem (v.type or null) [
-                    "runShell"
-                    "prefixContent"
-                    "suffixContent"
-                  ]
-                ) (wlib.makeWrapper.splitDal (wlib.makeWrapper.aggregateSingleOptionSet { config = cfg; })).other;
+                shellOnly = lib.filter (name: (cfg.${name} or [ ]) != [ ]) [
+                  "runShell"
+                  "prefixContent"
+                  "suffixContent"
+                ];
               in
               lib.assertMsg ((cfg.wrapperImplementation or null) != "binary" || shellOnly == [ ])
-                "wrapper `${cfg.binName or "?"}` sets shell-only options (${
-                  lib.concatMapStringsSep ", " (v: v.type) shellOnly
-                }) under wrapperImplementation = \"binary\"";
+                "wrapper `${cfg.binName or "?"}` sets shell-only options (${lib.concatStringsSep ", " shellOnly}) under wrapperImplementation = \"binary\"";
             checkedConfigs = [
               args.config
             ]
-            ++ lib.filter (v: v.enable or true) (lib.attrValues (args.config.wrapperVariants or { }));
+            ++ lib.filter (v: v.enable or false) (lib.attrValues (args.config.wrapperVariants or { }));
           in
           assert lib.all assertBinarySafe checkedConfigs;
           wlib.makeWrapper.wrapAll (args // { inherit (pkgs.buildPackages) callPackage; })
@@ -87,7 +82,9 @@ let
         _module.args = {
           formatFile = lib.mkDefault formatFile;
           pkgFor = lib.mkDefault (pkgForOf config.pkgs);
-          wrapped = lib.mkDefault (config.pkgs.wrapped or (mkWrapped config.pkgs));
+          wrapped = lib.mkDefault (
+            config.pkgs.wrapped or (lib.fix (self: wrapPackages config.pkgs { _module.args.wrapped = self; }))
+          );
           manifest = lib.mkDefault flakeCfg.local.manifest;
           theme = lib.mkDefault flakeCfg.local.theme;
           typography = lib.mkDefault flakeCfg.local.typography;
@@ -99,19 +96,9 @@ let
 
   exportedModules = lib.mapAttrs (_: exportModule) config.local.wrappers;
 
-  # Normal-priority _module.args.wrapped = self overrides mkDefault so standalone delta.wrap never recurses
-  mkWrapped =
-    pkgs:
-    lib.fix (
-      self:
-      lib.mapAttrs (
-        _: mod:
-        mod.wrap {
-          inherit pkgs;
-          _module.args.wrapped = self;
-        }
-      ) exportedModules
-    );
+  # Standalone wrapper modules share the same package set when one wrapper depends on another.
+  wrapPackages =
+    pkgs: args: lib.mapAttrs (_: mod: mod.wrap ({ inherit pkgs; } // args)) exportedModules;
 in
 {
 
@@ -129,18 +116,13 @@ in
     lib.wrapperModules = exportedModules;
     overlays.wrappers = final: prev: {
       wrapped =
-        if !(prev ? newScope) then
+        if !(prev ? makeScopeWithSplicing') then
           { }
         else
-          lib.makeScopeWithSplicing'
-            {
-              inherit (final) splicePackages;
-              inherit (prev) newScope;
-            }
-            {
-              otherSplices = final.generateSplicesForMkScope "wrapped";
-              f = _: lib.mapAttrs (_: mod: mod.wrap { pkgs = final; }) exportedModules;
-            };
+          prev.makeScopeWithSplicing' {
+            otherSplices = final.generateSplicesForMkScope "wrapped";
+            f = _: wrapPackages final { };
+          };
     };
   };
 

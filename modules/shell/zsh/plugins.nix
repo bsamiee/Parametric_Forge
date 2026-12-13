@@ -10,6 +10,7 @@
     let
       inherit (config.local.theme) roles;
       inherit (roles) syntax;
+      fzfTab = zshCompiled (pkgs.zsh-fzf-tab.override { zsh = config.programs.zsh.package; });
 
       # --- [HIGHLIGHT_STYLES] -----------------------------------------------------------
 
@@ -85,7 +86,7 @@
               "zoxide"
             ]
             ''
-              source ${zshCompiled pkgs.zsh-fzf-tab}/share/fzf-tab/fzf-tab.plugin.zsh
+              source ${fzfTab}/share/fzf-tab/fzf-tab.plugin.zsh
             '';
 
         zsh-autosuggestions = lib.hm.dag.entryAfter [ "fzf-tab" ] ''
@@ -97,13 +98,7 @@
         zsh-syntax-highlighting =
           lib.hm.dag.entryAfter
             [
-              "compinit"
-              "zstyle"
-              "compdef"
-              "carapace"
               "nix-your-shell"
-              "fzf"
-              "fzf-tab"
               "zsh-autosuggestions"
             ]
             ''

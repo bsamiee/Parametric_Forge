@@ -11,6 +11,7 @@ publish = false
 
 [lib]
 path = "lib.rs"
+test = false
 
 [[bin]]
 name = "statusbar"
@@ -21,6 +22,10 @@ test = false
 name = "settings-check"
 path = "settings_check.rs"
 test = false
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -79,6 +84,5 @@ unused_qualifications = "deny"
 
 [profile.release]
 opt-level = "z"
-lto = true
-panic = "abort"
+lto = "thin"
 codegen-units = 1

@@ -334,3 +334,61 @@
 +            self.invoked_with = None;
              self.grid.reset_terminal_state();
              self.set_should_render(true);
+--- a/zellij-utils/src/input/config.rs
++++ b/zellij-utils/src/input/config.rs
+@@ -240,33 +240,30 @@
+ }
+ 
+ impl Config {
+     fn from_cli_args_without_keybinds_dir(opts: &CliArgs) -> ConfigResult {
+-        if let Some(ref path) = opts.config {
+-            let default_config = Config::from_default_assets()?;
+-            return Config::from_path(path, Some(default_config));
+-        }
+-
+-        if let Some(Command::Setup(ref setup)) = opts.command {
+-            if setup.clean {
+-                return Config::from_default_assets();
+-            }
++        let defaults = Config::from_default_assets()?;
++        if opts.config.is_none()
++            && matches!(&opts.command, Some(Command::Setup(setup)) if setup.clean)
++        {
++            return Ok(defaults);
+         }
+-
+-        let config_dir = opts
+-            .config_dir
+-            .clone()
+-            .or_else(home::find_default_config_dir);
+-
+-        if let Some(ref config) = config_dir {
+-            let path = config.join(DEFAULT_CONFIG_FILE_NAME);
+-            if path.exists() {
+-                let default_config = Config::from_default_assets()?;
+-                Config::from_path(&path, Some(default_config))
+-            } else {
+-                Config::from_default_assets()
+-            }
+-        } else {
+-            Config::from_default_assets()
++        let config_dir = opts.config_dir.clone().or_else(home::find_default_config_dir);
++        let defaults_file = std::env::var_os("ZELLIJ_DEFAULT_CONFIG_FILE")
++            .map(PathBuf::from)
++            .filter(|path| path.parent() == config_dir.as_deref());
++        let defaults = match defaults_file {
++            Some(path) => Config::from_path(&path, Some(defaults))?,
++            None => defaults,
++        };
++        let config_file = opts.config.clone().or_else(|| {
++            config_dir
++                .as_deref()
++                .map(|dir| dir.join(DEFAULT_CONFIG_FILE_NAME))
++                .filter(|path| path.exists())
++        });
++        match config_file {
++            Some(path) => Config::from_path(&path, Some(defaults)),
++            None => Ok(defaults),
+         }
+     }
+ }

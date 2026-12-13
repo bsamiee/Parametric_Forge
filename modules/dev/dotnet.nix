@@ -105,6 +105,8 @@ in
         # --- [DOTNET]
 
         home.sessionVariables = {
+          # The selected SDK and its baseline manifests come from the Nix package.
+          DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = lib.mkDefault "true";
           DOTNET_NOLOGO = "1";
           DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";
           DOTNET_CLI_HOME = "${xdg.dataHome}/dotnet";

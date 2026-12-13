@@ -230,6 +230,7 @@ in
         # --- [ENDPOINT]
 
         name = "atuin";
+        metricsHost = config.systemd.services.${name}.environment.ATUIN_METRICS__HOST or null;
 
         # --- [OWNER_ACCOUNT]
 
@@ -270,7 +271,7 @@ in
         config.local.routes.${name} = {
           address = atuin.host;
           subroutes.metrics = {
-            port = cfgAtuin.metricsPort;
+            address = lib.mkIf (metricsHost != null) metricsHost;
             paths = [ "/metrics" ];
             allowlist = network.tailnet.cidrs;
           };
@@ -285,7 +286,7 @@ in
 
         config.services.atuin = {
           enable = true;
-          package = pkgs.local.atuin;
+          package = lib.mkDefault pkgs.local.atuin;
           maxHistoryLength = 65536;
           database.uri = lib.mkDefault (
             if !atuin.database.createLocally then
@@ -293,7 +294,7 @@ in
             else if socketDirectory == null then
               throw "Atuin's local database requires a PostgreSQL socket directory"
             else
-              "postgresql:///atuin?host=${lib.escapeURL socketDirectory}&port=${toString postgresql.settings.port}"
+              "postgresql:///${name}?host=${lib.escapeURL socketDirectory}&port=${toString postgresql.settings.port}"
           );
         };
 
@@ -308,8 +309,6 @@ in
             ATUIN_MAX_RECORD_SIZE = "64MiB";
             ATUIN_TRUSTED_PROXIES = "127.0.0.1/32,::1/128";
             ATUIN_METRICS__ENABLE = "true";
-          }
-          // lib.optionalAttrs (cfgAtuin.metricsPort != defaultMetricsPort) {
             ATUIN_METRICS__PORT = toString cfgAtuin.metricsPort;
           };
           hardening = {

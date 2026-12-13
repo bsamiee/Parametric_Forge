@@ -43,12 +43,6 @@
         # --- [PATHS]
 
         systemProfile = "/nix/var/nix/profiles/system";
-        activeSystems = [
-          systemProfile
-        ]
-        ++ lib.optionals (!isDarwin) (
-          map (name: "${systemProfile}/specialisation/${name}") (lib.attrNames osConfig.specialisation)
-        );
         stateDir = "${config.xdg.stateHome}/redeploy";
         deployLogDir = "${stateDir}/deploy-runs";
         hmStampDir = "${config.xdg.stateHome}/activation";
@@ -265,43 +259,77 @@
 
         fleetHelpers = ''
           with_candidate() (
-            local ref=$1 callback=$2 candidate_root pinned_ref pinned_hash meta source
+            local ref=$1 callback=$2 candidate_root candidate source_hash source
+            shift 2
             candidate_root=''${ mktemp -d; }
             trap 'rm -rf -- "$candidate_root"' EXIT
-            meta=''${ timed fleet candidate_prefetch nix flake prefetch --json --no-update-lock-file --out-link "$candidate_root/source" "$ref"; }
-            source=''${ jq -er '["path:\(.storePath)?narHash=\(.hash | @uri)", .hash] | @tsv' <<<"$meta"; }
-            IFS=$'\t' read -r pinned_ref pinned_hash <<<"$source"
-            "$callback" "$pinned_ref" "$pinned_hash"
+            source=''${ timed fleet candidate_prefetch nix flake prefetch --json --no-update-lock-file --out-link "$candidate_root/source" "$ref" |
+              jq -er '["path:\(.storePath)?narHash=\(.hash | @uri)", .hash] | @tsv'; }
+            IFS=$'\t' read -r candidate source_hash <<<"$source"
+            "$callback" "$@"
           )
 
-          read_inventory() {
-            nix eval --no-update-lock-file --json "$1#lib.inventory" --apply 'i: { inherit (i) hosts; inherit (i.network) services; }'
-          }
-
-          select_hosts() {
-            local groups=$1
+          read_fleet() {
+            local purpose=$1 request
             shift
-            jq -ce --arg groups "$groups" '
-              .hosts | with_entries(select(.value.deploy)) as $fleet
-              | $ARGS.positional as $hosts
-              | ($hosts - ($fleet | keys) | unique) as $unknown
-              | ($groups | split(",") - [""] | unique) as $groups
-              | first(($unknown | select(length > 0) | error("unknown hosts: " + join(", "))), .)
-              | (($hosts | select(length > 0) | to_entries | unique_by(.value) | sort_by(.key) | map(.value)) // ($fleet | keys))
-              | [
-                  .[] as $name | $fleet[$name]
-                  | select($groups == [] or any((.roles + .modalities + .aspects)[]; IN($groups[])))
-                  | {name:$name, address:(.address // .fqdn)}
-                ]
-              | select(length > 0) // error("no hosts match selection")
-            ' --args "$@" <<<"$inventory"
+            request=''${ jq -cn --arg purpose "$purpose" --arg groups "''${groups-}" \
+              --argjson endpoints "''${endpoints-0}" '$ARGS.named + {hosts: $ARGS.positional}' --args "$@"; }
+            nix eval --no-update-lock-file --json --argstr ref "$candidate" --argstr request "$request" --expr '
+              { ref, request }:
+              let
+                inherit (builtins) attrNames concatStringsSep elem filter getAttr hasAttr mapAttrs;
+                inherit (flake.inputs.nixpkgs.lib) filterAttrs genAttrs unique;
+                flake = builtins.getFlake ref;
+                args = builtins.fromJSON request;
+                fleet = flake.deploy.nodes;
+                inventory = flake.lib.inventory;
+                groups = filter (group: builtins.isString group && group != "") (builtins.split "," args.groups);
+                requested = unique args.hosts;
+                unknown = filter (name: !(hasAttr name fleet)) requested;
+                selected = filter (name: groups == [] || builtins.any (group: elem group ((getAttr name fleet).groups or [])) groups)
+                  (if requested == [] then attrNames fleet else requested);
+                deploying = args.purpose == "deploy";
+                project = name:
+                  let
+                    node = getAttr name fleet;
+                    profile = node.profiles.system;
+                  in {
+                    inherit name;
+                    services = if args.endpoints == 0 && !deploying then {} else mapAttrs (_: service:
+                      service // {
+                        tailnet = if service.health.tailnetHost == null then ""
+                          else (getAttr service.health.tailnetHost inventory.hosts).fqdn;
+                      }
+                    ) (filterAttrs (_: service: service.owner == name && service.health != null) inventory.network.services);
+                  }
+                  // (if args.purpose == "quick" then {} else {
+                    address = node.sshUser + "@" + node.hostname;
+                  })
+                  // (if deploying || args.purpose == "health" then {
+                    health = (getAttr name flake.lib.nixosInventory).deploymentHealth;
+                  } else {})
+                  // (if deploying then {
+                    inherit (node) sshOpts;
+                    profile = profile.path.outPath;
+                    toplevel = (getAttr name flake.nixosConfigurations).config.system.build.toplevel.outPath;
+                  } else {});
+                settings = name: let node = getAttr name fleet; profile = node.profiles.system; in
+                  node // { profiles.system = profile // { path = profile.path.outPath; inherit (profile.path) drvPath; }; };
+              in {
+                plan = if unknown != [] then { error = "unknown hosts: " + concatStringsSep ", " unknown; }
+                  else if selected == [] then { error = "no hosts match selection"; }
+                  else { nodes = map project selected; } // (if deploying then {
+                    deploy = flake.deploy // { nodes = genAttrs selected settings; };
+                  } else {});
+              }
+            ' plan | jq -ce --arg usage "$usage" 'if .error then "redeploy: \(.error)\n\($usage)\n" | halt_error(2) else . end'
           }
 
           probe_host() {
             local address=$1 spec=$2 cmd
             shift 2
             printf -v cmd 'bash -s -- %q' "$spec"
-            timeout 90 ssh "$@" "root@$address" "$cmd" < ${healthRemoteScript}
+            timeout 90 ssh "$@" "$address" "$cmd" < ${healthRemoteScript}
           }
 
           probe_http() {
@@ -334,38 +362,21 @@
             printf 'HTTP/3 %s, TLS >= %sd' "$status" "$min_days"
           }
 
-          read_health() {
-            nix eval --no-update-lock-file --json --argstr ref "$1" --argstr selection "$2" --expr '
-              { ref, selection }:
-              let
-                inventory = (builtins.getFlake ref).lib.nixosInventory;
-                selected = builtins.listToAttrs (map (host: { inherit (host) name; value = null; }) (builtins.fromJSON selection));
-              in {
-                specs = builtins.mapAttrs (_: host: host.deploymentHealth) (builtins.intersectAttrs selected inventory);
-              }
-            ' specs
-          }
-
           run_health() (
-            local selection=$1 specs=$2 tmp i kind name payload status body
-            shift 2
+            local nodes=$1 tmp i kind name payload status body
+            shift
             local -a plan=() probe_pids=() records=() args=()
-            mapfile -d "" -t plan < <(jq --raw-output0 \
-              --argjson selected "$selection" --argjson specs "$specs" --argjson endpoints "$endpoints" --argjson quick "$quick" '
-              . as $inventory
-              | (select($endpoints == 1)
-                 | ($selected | map(.name)) as $names
-                 | .services | to_entries[]
-                 | select(.value.health != null and (.value.owner | IN($names[])))
+            mapfile -d "" -t plan < <(jq --raw-output0 --argjson quick "$quick" '
+              (map(.services) | add | to_entries | sort_by(.key)[]
                  | .value as $s | $s.health as $h
                  | ["service", .key, $s.host, $s.url, $h.path, ($h.status|tostring),
                     ($h.authPath // ""), ($h.authNetrcRelative // ""),
-                    ($inventory.hosts[$h.tailnetHost // ""].fqdn // ""), ($h.minCertDays|tostring)]),
-                (select($quick == 0) | $selected[] | ["host", .name, .address, ($specs[.name] | tojson)])
+                    $s.tailnet, ($h.minCertDays|tostring)]),
+                (select($quick == 0) | .[] | ["host", .name, .address, (.health | tojson)])
               | join("\u001f")
-            ' <<<"$inventory")
-            wait "$!"
-            tmp=''${ mktemp -d; }
+            ' <<<"$nodes")
+            wait "$!" || return
+            tmp=''${ mktemp -d; } || return
             trap 'rm -rf -- "$tmp"' EXIT
             for i in "''${!plan[@]}"; do
               IFS=$'\x1f' read -r kind name payload <<<"''${plan[i]}"
@@ -378,11 +389,7 @@
                     ;;
                   host)
                     IFS=$'\x1f' read -r address spec <<<"$payload"
-                    if [[ $spec == null ]]; then
-                      printf '%s\n' '{"ok":false,"reboot_needed":false,"detail":"candidate health configuration could not be read"}'
-                    else
-                      probe_host "$address" "$spec" "$@"
-                    fi
+                    probe_host "$address" "$spec" "$@"
                     ;;
                 esac
               ) >"$tmp/$i" &
@@ -420,50 +427,42 @@
           )
 
           run_health_command() {
-            local candidate=$1 inventory selected specs='{}'
-            inventory=''${ read_inventory "$candidate"; }
-            selected=''${ select_hosts "" "''${hosts[@]}"; } || bad_usage
+            local nodes purpose=health
             (( !quick && ''${#hosts[@]} )) || endpoints=1
-            (( quick )) || specs=''${ read_health "$candidate" "$selected"; } || specs='{}'
-            run_health "$selected" "$specs" ${lib.escapeShellArgs deploySshOpts}
+            (( !quick )) || purpose=quick
+            nodes=''${ read_fleet "$purpose" "''${hosts[@]}" | jq -ce '.nodes'; }
+            run_health "$nodes" ${lib.escapeShellArgs deploySshOpts}
+          }
+
+          rollback_fleet() {
+            local host=$1 address remote_cmd
+            shift
+            address=''${ read_fleet rollback "$host" | jq -er '.nodes[0].address'; }
+            printf -v remote_cmd '%q ' flock -n -E 75 /run/lock/nixos-deploy.lock bash -c "$(<${rollbackRemoteScript})" bash "$@"
+            ssh ${lib.escapeShellArgs deploySshOpts} "$address" "$remote_cmd"
           }
 
           observe_system() {
-            local address=$1 mode=$2 result store='/nix/store/[^[:space:]]+'
-            shift 2
-            result=''${ timeout 30 ssh "$@" "$address" bash -s -- "$mode" < ${rebootCheckScript}; } || return $?
-            local row="^$store"$'\t'"$store"$'\t'"$store"$'\t'"(true|false)$"
-            if [[ ! $result =~ $row ]]; then
-              printf 'redeploy: invalid generation state from %s\n' "$address" >&2
+            local result store='/nix/store/[^[:space:]]+'
+            local row="^$store"$'\t'"$store"$'\t'"$store"$'\t'"${baseNameOf systemProfile}-[0-9]+-link"$'\t'"(true|false)$"
+            printf 'observe\n' >&"$lease_in" && read -r -t 30 -u "$lease_out" result && [[ $result =~ $row ]] || {
+              printf 'redeploy: cannot read generation state from %s\n' "$address" >&2
               return 1
-            fi
+            }
             printf '%s\n' "$result"
           }
 
           deploy_one() (
-            local host=$1 candidate=$2 source_hash=$3
-            local node profile expected address before after old_profile old_active old_booted ssh_string specs
-            local next_profile next_active next_booted reboot lease_pid lease_in lease_out greeting deploy_status=0
-            local quick=1
+            local node=$1
+            local host profile expected address before after old_profile old_active old_booted old_generation ssh_string services
+            local next_profile next_active next_booted next_generation reboot lease_pid lease_in lease_out greeting remote_cmd receipt deploy_status=0
+            local quick=1 json=0
             local -a deploy_args=(--skip-checks --no-emoji --no-demarcate-output)
             [[ $build != target ]] || deploy_args+=(--remote-build)
             [[ $mode == switch ]] || deploy_args+=("--$mode")
-            node=''${ timed "$host" candidate_eval nix eval --no-update-lock-file --json --argstr ref "$candidate" --argstr host "$host" --expr '
-              { ref, host }:
-              let
-                flake = builtins.getFlake ref;
-                node = builtins.getAttr host flake.deploy.nodes;
-                system = builtins.getAttr host flake.nixosConfigurations;
-              in { node = {
-                inherit (node) sshUser hostname sshOpts;
-                profile = node.profiles.system.path.outPath;
-                toplevel = system.config.system.build.toplevel.outPath;
-                health = (builtins.getAttr host flake.lib.nixosInventory).deploymentHealth;
-              }; }
-            ' node; }
             local opts
-            opts=''${ jq -er '[.profile, (.sshUser + "@" + .hostname), .toplevel, (.sshOpts | join(" "))] | @tsv' <<<"$node"; }
-            IFS=$'\t' read -r profile address expected ssh_string <<<"$opts"
+            opts=''${ jq -er '[.name, .profile, .address, .toplevel, (.services != {} | tostring), (.sshOpts | join(" "))] | @tsv' <<<"$node"; }
+            IFS=$'\t' read -r host profile address expected services ssh_string <<<"$opts"
             ssh_string+=$extra_ssh
             if (( no_check )); then
               export NIXOS_NO_CHECK=1
@@ -471,9 +470,8 @@
             fi
             local -a ssh_base
             read -r -a ssh_base <<<"$ssh_string"
-            coproc DEPLOY_LEASE {
-              exec ssh "''${ssh_base[@]}" -T "$address" 'flock -n -E 75 /run/lock/nixos-deploy.lock sh -c "echo locked; cat >/dev/null"'
-            }
+            printf -v remote_cmd '%q ' flock -n -E 75 /run/lock/nixos-deploy.lock bash -c "$(<${leaseScript})" bash "$mode"
+            coproc DEPLOY_LEASE { exec ssh "''${ssh_base[@]}" -T "$address" "$remote_cmd"; }
             lease_pid=''${DEPLOY_LEASE_PID:-}
             lease_in=''${DEPLOY_LEASE[1]:-}
             lease_out=''${DEPLOY_LEASE[0]:-}
@@ -486,35 +484,37 @@
               printf 'redeploy: cannot acquire remote lock for %s\n' "$host" >&2
               return 1
             fi
-            before=''${ timed "$host" generation_before observe_system "$address" "$mode" "''${ssh_base[@]}"; }
-            IFS=$'\t' read -r old_profile old_active old_booted _ <<<"$before"
+            before=''${ timed "$host" generation_before observe_system; }
+            IFS=$'\t' read -r old_profile old_active old_booted old_generation _ <<<"$before"
             printf 'redeploy: %s %s source=%s build=%s\n' "$host" "$mode" "$source_hash" "$build"
-            printf 'redeploy: prior profile=%s active=%s booted=%s\n' "$old_profile" "$old_active" "$old_booted"
+            printf 'redeploy: prior generation=%s profile=%s active=%s booted=%s\n' "$old_generation" "$old_profile" "$old_active" "$old_booted"
             printf 'redeploy: expected profile=%s system=%s\n' "$profile" "$expected"
-            if [[ $mode == switch && $build == substitute && $no_check == 0 && $old_profile == "$profile" && $old_active == "$expected" ]]; then
+            if [[ $mode == switch && $no_check == 0 && $old_profile == "$profile" && $old_active == "$expected" ]]; then
               printf 'redeploy: %s already runs the candidate\n' "$host" >&2
               after=$before
               quick=0
             else
+              [[ -f $deployment/flake.nix ]] || prepare_deploy
               local -a build_args=(--log-format internal-json "''${nix_args[@]}" --no-update-lock-file)
-              [[ $build != substitute ]] || build_args+=(--option always-allow-substitutes true --option max-jobs 0 --option builders "")
-              timed "$host" deploy_rs deploy "''${deploy_args[@]}" --ssh-opts "$ssh_string" "$candidate#$host.system" -- "''${build_args[@]}" || deploy_status=$?
-              after=''${ timed "$host" generation observe_system "$address" "$mode" "''${ssh_base[@]}"; } || {
-                printf 'redeploy: could not read generation state after %s on %s (deploy status %d)\n' "$mode" "$host" "$deploy_status" >&2
-                return 1
-              }
-            fi
-            kill -0 "$lease_pid" || { printf 'redeploy: lost remote lock for %s\n' "$host" >&2; return 1; }
-            IFS=$'\t' read -r next_profile next_active next_booted reboot <<<"$after"
-            printf 'redeploy: resulting profile=%s active=%s booted=%s\n' "$next_profile" "$next_active" "$next_booted"
-            if (( deploy_status )); then
-              if [[ $next_profile != "$old_profile" || $next_active != "$old_active" || $next_booted != "$old_booted" ]]; then
-                printf 'redeploy: failed %s on %s left a different generation state\n' "$mode" "$host" >&2
+              if [[ $build == substitute ]]; then
+                timed "$host" substitute nix-store --realise --add-root "$candidate_root/profile-$host" \
+                  --log-format internal-json "$profile" >/dev/null || {
+                  deploy_status=$?
+                  printf 'redeploy: exact activation profile unavailable for %s: %s\n' "$host" "$profile" >&2
+                  return "$deploy_status"
+                }
               fi
+              timed "$host" deploy_rs deploy "''${deploy_args[@]}" --ssh-opts "$ssh_string" "path:$deployment#$host.system" -- "''${build_args[@]}" || deploy_status=$?
+              after=''${ timed "$host" generation observe_system; } || return "$(( deploy_status == 0 ? 1 : deploy_status ))"
+            fi
+            IFS=$'\t' read -r next_profile next_active next_booted next_generation reboot <<<"$after"
+            printf 'redeploy: resulting generation=%s profile=%s active=%s booted=%s\n' "$next_generation" "$next_profile" "$next_active" "$next_booted"
+            if (( deploy_status )); then
+              [[ $after == "$before" ]] || printf 'redeploy: failed %s on %s left a different generation state\n' "$mode" "$host" >&2
               return "$deploy_status"
             fi
             case $mode in
-              dry-activate) [[ $next_profile == "$old_profile" && $next_active == "$old_active" ]] ;;
+              dry-activate) [[ $after == "$before" ]] ;;
               boot) [[ $next_profile == "$profile" && $next_active == "$old_active" ]] ;;
               switch | test) [[ $next_profile == "$profile" && $next_active == "$expected" ]] ;;
             esac || { printf 'redeploy: unexpected generation state for %s\n' "$host" >&2; return 1; }
@@ -524,24 +524,45 @@
             fi
             [[ $mode == switch ]] || return 0
             # The activation already checked local readiness. A no-op has no activator.
-            if (( !quick )) || jq -e --arg host "$host" 'any(.services[]; .owner == $host and .health != null)' >/dev/null <<<"$inventory"; then
-              local one endpoints=1 json=0
-              one=''${ jq -c --arg host "$host" 'map(select(.name == $host))' <<<"$selected"; }
-              specs=''${ jq -c --arg host "$host" '{($host):.health}' <<<"$node"; }
-              timed "$host" post_promotion_health run_health "$one" "$specs" "''${ssh_base[@]}"
+            if (( !quick )) || [[ $services == true ]]; then
+              timed "$host" post_promotion_health run_health "[$node]" "''${ssh_base[@]}" || {
+                deploy_status=$?
+                printf 'redeploy: %s runs %s; health failed and history remains available\n' "$host" "$next_generation" >&2
+                return "$deploy_status"
+              }
             fi
-            ssh "''${ssh_base[@]}" "$address" 'bash -s -- nix' < ${profileHistoryScript}
+            # Retire history through the connection that owns the lock.
+            exec {receipt}<&"$lease_out"
+            printf 'retire\n%s\n' "$(<${profileHistoryScript})" >&"$lease_in"
+            exec {lease_in}>&-
+            trap - EXIT
+            cat <&"$receipt"
+            wait "$lease_pid" || {
+              deploy_status=$?
+              printf 'redeploy: %s runs %s; history retirement failed\n' "$host" "$next_generation" >&2
+              return "$deploy_status"
+            }
+            printf 'redeploy: %s promoted %s\n' "$host" "$next_generation"
           )
 
-          run_deploy() {
-            local candidate=$1 source_hash=$2 inventory selected host
-            local -a targets=()
-            inventory=''${ timed fleet inventory read_inventory "$candidate"; }
-            selected=''${ select_hosts "$groups" "''${hosts[@]}"; } || bad_usage
-            mapfile -t targets < <(jq -er '.[].name' <<<"$selected")
+          prepare_deploy() {
+            local -a drvs=()
+            mapfile -t drvs < <(jq -er '.deploy.nodes[].profiles.system.drvPath' <<<"$plan")
             wait "$!"
-            for host in "''${targets[@]}"; do
-              deploy_one "$host" "$candidate" "$source_hash"
+            nix build --out-link "$candidate_root/deploy-drvs" "''${drvs[@]}"
+            mkdir -- "$deployment"
+            jq -ce '.deploy' <<<"$plan" >"$deployment/deploy.json"
+            printf '%s\n' '{ outputs = _: { deploy = builtins.fromJSON (builtins.readFile ./deploy.json); }; }' >"$deployment/flake.nix"
+          }
+
+          run_deploy() {
+            local deployment=$candidate_root/deployment plan node
+            local -a nodes=()
+            plan=''${ timed fleet candidate_eval read_fleet deploy "''${hosts[@]}"; }
+            mapfile -d "" -t nodes < <(jq -ec --raw-output0 '.nodes[]' <<<"$plan")
+            wait "$!"
+            for node in "''${nodes[@]}"; do
+              deploy_one "$node"
             done
           }
         '';
@@ -591,40 +612,54 @@
               };
             body = ''
               ${lib.optionalString isDarwin "upgrade=0"}
-              force=0 clean=0 dry=0 forwarded=0 status=0
+              force=0 clean=0 dry=0 status=0
               extra=()
-              for arg; do
-                if (( forwarded )); then
-                  extra+=("$arg")
-                  continue
-                fi
-                case $arg in
+              while (($#)); do
+                case $1 in
                   ${lib.optionalString isDarwin "--upgrade) upgrade=1 ;;"}
                   ${lib.optionalString (
                     !isDarwin
                   ) "--continue-on-activation-failure | --continue-on-activation-failure=*) bad_usage ;;"}
                   --force) force=1 ;;
                   --clean) clean=1 ;;
-                  -n | --dry) dry=1 extra+=("$arg") ;;
+                  -n | --dry) dry=1 extra+=("$1") ;;
                   -h | --help) printf '%s\n' "$usage"; exit 0 ;;
                   --target-host | --target-host=*) fleet_only ;;
-                  --) forwarded=1 extra+=("$arg") ;;
-                  *) extra+=("$arg") ;;
+                  --) extra+=("$@"); break ;;
+                  *) extra+=("$1") ;;
                 esac
+                shift
               done
               (( dry )) || acquire_lock
+              ${lib.optionalString isDarwin ''
+                if (( !dry )); then
+                  prior_generation=''${ readlink ${systemProfile}; }
+                  prior_profile=''${ readlink -e ${systemProfile}; }
+                  prior_active=''${ readlink -e /run/current-system; }
+                fi
+              ''}
               if (( force && !dry )); then
                 ${lib.optionalString isDarwin "sudo /bin/rm -f /var/db/nix-darwin-*.stamp"}
                 rm -rf -- ${lib.escapeShellArg hmStampDir}
               fi
               ${lib.optionalString (!isDarwin) "unset NH_CONTINUE_ON_ACTIVATION_FAILURE"}
-              timed local nh_switch nh ${if isDarwin then "darwin" else "os"} switch "''${extra[@]}"
+              timed local nh_switch nh ${if isDarwin then "darwin" else "os"} switch "''${extra[@]}" || {
+                switch_status=$?
+                ${lib.optionalString isDarwin ''
+                  if (( !dry )) && [[ ! ${systemProfile} -ef $prior_profile || ! /run/current-system -ef $prior_active ]]; then
+                    if [[ $prior_profile == "$prior_active" && ''${prior_generation##*/} =~ ^${baseNameOf systemProfile}-([0-9]+)-link$ ]] &&
+                      sudo ${darwinRebuild} --switch-generation "''${BASH_REMATCH[1]}" &&
+                      [[ ${systemProfile} -ef $prior_profile && /run/current-system -ef $prior_active ]]; then
+                      printf 'redeploy: restored %s after failed activation\n' "$prior_generation" >&2
+                    else
+                      printf 'redeploy: could not restore prior generation %s (%s)\n' "$prior_generation" "$prior_active" >&2
+                    fi
+                  fi
+                ''}
+                exit "$switch_status"
+              }
               (( !dry )) || exit 0
-              [[ ${
-                lib.concatMapStringsSep " || " (
-                  path: "/run/current-system -ef ${lib.escapeShellArg path}"
-                ) activeSystems
-              } ]] || {
+              system_active || {
                 printf 'redeploy: selected system is not active, leaving generation history untouched\n' >&2
                 exit 1
               }
@@ -671,12 +706,8 @@
                   shift
                   (($# == 0)) || [[ $# == 1 && $1 =~ ^[0-9]+$ ]] || bad_usage
                   acquire_lock
-                  inventory=''${ read_inventory ${fleetRef}; }
-                  selected=''${ select_hosts "" "$host"; } || bad_usage
-                  addr=''${ jq -er '.[0].address' <<<"$selected"; }
-                  ssh_base=(${lib.escapeShellArgs deploySshOpts})
-                  printf -v remote_cmd '%q ' flock -n -E 75 /run/lock/nixos-deploy.lock bash -c "$(<${rollbackRemoteScript})" bash "$@"
-                  exec ssh "''${ssh_base[@]}" "root@$addr" "$remote_cmd"
+                  with_candidate ${fleetRef} rollback_fleet "$host" "$@"
+                  exit
                 fi
               ''}
               (($# == 0)) || [[ $# == 1 && $1 =~ ^[0-9]+$ ]] || bad_usage
@@ -863,11 +894,7 @@
                   *) hosts+=("$1"); shift ;;
                 esac
               done
-              if (( quick )); then
-                run_health_command ${fleetRef}
-              else
-                with_candidate ${fleetRef} run_health_command
-              fi
+              with_candidate ${fleetRef} run_health_command
             '';
           };
         }
@@ -953,26 +980,54 @@
         profileHistoryText = ''
           # shellcheck shell=bash
           set -euo pipefail
-          shopt -s nullglob
+          shopt -s array_expand_once nullglob
           profiles=${lib.escapeShellArg (dirOf systemProfile)}
+          layouts="''${XDG_CACHE_HOME:-$HOME/.cache}/flakenv/layouts"
           nix=$1
           shift
-          for profile in "$profiles"/* "$profiles"/system-profiles/* "$profiles"/per-user/*/* \
-            "$HOME"/.local/state/nix/profiles/* "''${XDG_STATE_HOME:-$HOME/.local/state}"/nix/profiles/* \
-            "''${XDG_CACHE_HOME:-$HOME/.cache}"/flakenv/layouts/*/gcroot; do
-            [[ -L $profile && -e $profile && $profile != *-link ]] || continue
+          roots=("$profiles" "$profiles"/system-profiles "$profiles"/per-user/*
+            "$HOME"/.local/state/nix/profiles "''${XDG_STATE_HOME:-$HOME/.local/state}"/nix/profiles)
+          links=("$layouts"/*/gcroot-[0-9]*-link)
+          for root in "''${roots[@]}"; do
+            links+=("$root"/*-[0-9]*-link)
+          done
+          declare -A histories=()
+          for generation in "''${links[@]}"; do
+            stem=''${generation%-link}
+            [[ -L $generation && ''${stem##*-} == +([0-9]) ]] || continue
+            profile=''${stem%-*}
+            histories["$profile"]=1
+          done
+          nix_args=("$@")
+          (($#)) || nix_args=(--quiet)
+          for profile in "''${!histories[@]}"; do
+            selected=""
+            [[ ! -L $profile ]] || selected=$(readlink "$profile")
             generations=("$profile"-[0-9]*-link)
-            (( ''${#generations[@]} > 1 )) || continue
-            selected=$(readlink "$profile")
-            [[ $selected == "''${profile##*/}"-+([0-9])-link || $selected == "$profile"-+([0-9])-link ]] || {
-              printf 'redeploy: invalid generation link %s -> %s\n' "$profile" "$selected" >&2
+            if [[ -e $profile && $selected == "''${profile##*/}"-+([0-9])-link ]]; then
+              (( ''${#generations[@]} != 1 )) || continue
+            elif ! [[ ( -z $selected && ! -e $profile && $profile != ${systemProfile} ) ||
+              ( $selected == /nix/store/* && $profile == "$layouts"/*/gcroot && -e $profile ) ]]; then
+              printf 'redeploy: invalid selected generation for %s (%s)\n' "$profile" "''${selected:-missing}" >&2
               exit 1
-            }
-            "$nix" profile wipe-history --profile "$profile" "$@"
-            # A boot menu limited to one item may still point at a newer, rolled-back system.
-            if [[ $# == 0 && $profile == "$profiles/system" && -x $profile/bin/switch-to-configuration ]]; then
-              newest=$(printf '%s\n' "''${generations[@]}" | sort -V | tail -n 1)
-              [[ ''${newest##*/} == "''${selected##*/}" ]] || "$profile/bin/switch-to-configuration" boot
+            fi
+            for generation in "''${generations[@]}"; do
+              if [[ -n ''${histories[$generation]+present} ]]; then
+                printf 'redeploy: generation name is also a profile: %s\n' "$generation" >&2
+                exit 1
+              fi
+            done
+            "$nix" profile wipe-history --profile "$profile" "''${nix_args[@]}"
+            # Bootloader limits follow generation numbers, even if the profile rolled back.
+            if [[ $# == 0 && $profile == ${systemProfile} && -x $profile/bin/switch-to-configuration ]]; then
+              number=''${selected%-link}
+              for generation in "''${generations[@]}"; do
+                previous=''${generation%-link}
+                [[ ''${previous##*-} == +([0-9]) ]] || continue
+                (( 10#''${previous##*-} > 10#''${number##*-} )) || continue
+                "$profile/bin/switch-to-configuration" boot
+                break
+              done
             fi
           done
         '';
@@ -981,20 +1036,30 @@
           read_system_state() {
             profile=''${ readlink -e ${systemProfile}; } || return
             active=''${ readlink -e /run/current-system; } || return
-            booted=''${ readlink -e /run/booted-system; }
+            booted=''${ readlink -e /run/booted-system; } || return
+            generation=''${ readlink ${systemProfile}; } || return
+            generation=''${generation##*/}
           }
         '';
-        rebootCheckText = ''
+        leaseText = ''
           # shellcheck shell=bash
           set -euo pipefail
           ${readSystemState}
-          read_system_state
-          target=$active
-          [[ $1 != boot ]] || target=$profile
-          ${mkRebootCheck "$target"}
-          printf '%s\t%s\t%s\t%s\n' "$profile" "$active" "$booted" "$reboot"
+          printf 'locked\n'
+          while IFS= read -r action; do
+            case $action in
+              observe)
+                read_system_state
+                target=$active
+                [[ $1 != boot ]] || target=$profile
+                ${mkRebootCheck "$target"}
+                printf '%s\t%s\t%s\t%s\t%s\n' "$profile" "$active" "$booted" "$generation" "$reboot"
+                ;;
+              retire) exec bash -s -- nix ;;
+            esac
+          done
         '';
-        rebootCheckScript = pkgs.writeText "redeploy-reboot-check.sh" rebootCheckText;
+        leaseScript = pkgs.writeText "redeploy-lease.sh" leaseText;
         rollbackRemoteText = ''
           # shellcheck shell=bash
           set -euo pipefail
@@ -1002,7 +1067,7 @@
 
           receipt() {
             read_system_state || return
-            printf 'redeploy rollback: %s profile=%s active=%s booted=%s\n' "$1" "$profile" "$active" "$booted"
+            printf 'redeploy rollback: %s generation=%s profile=%s active=%s booted=%s\n' "$1" "$generation" "$profile" "$active" "$booted"
           }
           receipt prior || printf 'redeploy rollback: could not read prior generation state\n' >&2
           args=()
@@ -1022,7 +1087,7 @@
           passthru.remoteScripts = {
             health = healthRemoteText;
             profiles = profileHistoryText;
-            reboot-check = rebootCheckText;
+            lease = leaseText;
             rollback = rollbackRemoteText;
           };
           runtimeInputs = [
@@ -1063,7 +1128,7 @@
               fi
               [[ -d ${lib.escapeShellArg stateDir} ]] || mkdir -p -- ${lib.escapeShellArg stateDir}
               exec env REDEPLOY_LOCK_PARENT="$$" ${
-                if isDarwin then "/usr/bin/lockf -k" else "flock"
+                if isDarwin then "/usr/bin/lockf -k" else "flock --close"
               } ${lib.escapeShellArg "${stateDir}/redeploy.lock"} "$0" "''${argv[@]}"
             }
             clean_failed() {
@@ -1082,6 +1147,13 @@
               else
                 "$@"
               fi
+            }
+            system_active() {
+              local path
+              for path in ${systemProfile} ${systemProfile}/specialisation/*; do
+                [[ /run/current-system -ef $path ]] && return 0
+              done
+              return 1
             }
             prune() {
               local days=$1 dir
@@ -1118,7 +1190,9 @@
             }
             retire_roots() (
               local layouts=${lib.escapeShellArg "${config.xdg.cacheHome}/flakenv/layouts"}
-              if [[ -d $layouts ]]; then
+              shopt -s nullglob
+              local -a legacy=("$layouts"/*/gcroot-[0-9]*-link)
+              if [[ -d $layouts && ( $1 == all || ''${#legacy[@]} != 0 ) ]]; then
                 exec {lease}<"$layouts" || return
                 ${if isDarwin then "/usr/bin/lockf" else "flock"} "$lease" || return
               fi

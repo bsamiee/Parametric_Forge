@@ -6,8 +6,6 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -16,7 +14,6 @@ use thiserror::Error;
 
 const DIR_MODE_PRIVATE: u32 = 0o700;
 const FILE_MODE_PRIVATE: u32 = 0o600;
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 // --- [ERRORS] ----------------------------------------------------------------------------
 
@@ -131,42 +128,17 @@ pub(crate) fn ensure_dir_private(dir: &Path) -> Result<(), TrustError> {
 }
 
 pub(crate) fn write_atomic_private(path: &Path, content: &[u8]) -> Result<(), TrustError> {
-    fn cleanup_err<'a>(
-        tmp: &'a Path,
-        err_path: &'a Path,
-    ) -> impl FnOnce(std::io::Error) -> TrustError + 'a {
-        move |source| {
-            let _ = fs::remove_file(tmp);
-            TrustError::Io {
-                path: err_path.to_path_buf(),
-                source,
-            }
-        }
-    }
-
-    if let Some(parent) = path.parent() {
-        ensure_dir_private(parent)?;
-    }
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let pid = process::id();
-    let file_name = path
-        .file_name()
-        .map_or_else(|| "tmp".to_owned(), |n| n.to_string_lossy().into_owned());
-    let tmp_path = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
-
-    OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(FILE_MODE_PRIVATE)
-        .open(&tmp_path)
-        .and_then(|mut file| {
-            file.write_all(content)?;
-            file.sync_all()
-        })
-        .map_err(cleanup_err(&tmp_path, &tmp_path))?;
-    fs::set_permissions(&tmp_path, Permissions::from_mode(FILE_MODE_PRIVATE))
-        .map_err(cleanup_err(&tmp_path, &tmp_path))?;
-    fs::rename(&tmp_path, path).map_err(cleanup_err(&tmp_path, path))
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    ensure_dir_private(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io_err(parent))?;
+    temp.write_all(content).map_err(io_err(temp.path()))?;
+    temp.as_file()
+        .set_permissions(Permissions::from_mode(FILE_MODE_PRIVATE))
+        .map_err(io_err(temp.path()))?;
+    temp.as_file().sync_all().map_err(io_err(temp.path()))?;
+    temp.persist(path)
+        .map(|_| ())
+        .map_err(|error| io_err(path)(error.error))
 }
 
 pub(crate) fn with_file_lock<T, E, F>(lock_path: &Path, action: F) -> Result<T, E>
@@ -204,8 +176,7 @@ pub(crate) fn matches_trusted_prefix(root: &Path, prefixes: &[PathBuf]) -> bool 
 }
 
 fn root_entry_key(root: &Path) -> String {
-    let canonical = canonical_or_self(root);
-    sha256_hex(&[canonical.as_os_str().as_bytes()])
+    sha256_hex(&[root.as_os_str().as_bytes()])
 }
 
 pub(crate) fn evaluate_trust(
@@ -296,7 +267,7 @@ mod tests {
 
     #[test]
     fn root_prefix_trusts_everything_unless_denied() -> Result<(), TrustError> {
-        let stamp = format!("flakenv-trust-test-{}", process::id());
+        let stamp = format!("flakenv-trust-test-{}", std::process::id());
         let base = std::env::temp_dir().join(stamp);
         let project = base.join("proj");
         fs::create_dir_all(&project).map_err(|source| TrustError::Io {

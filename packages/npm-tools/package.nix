@@ -5,7 +5,7 @@
   lib,
   makeBinaryWrapper,
   makeShellWrapper,
-  nodejs_27,
+  nodejs-slim_27,
   playwright-driver,
   pnpm_12,
   pnpmConfigHook,
@@ -17,7 +17,9 @@ let
 
   # --- [TOOLS] --------------------------------------------------------------------------
 
-  node = lib.getExe nodejs_27;
+  node = lib.getExe nodejs-slim_27;
+  package = lib.importJSON ./package.json;
+  symlinkExecutables = "--config.prefer-symlinked-executables=true";
   jsonFormat = formats.json { };
   mermaidConfig = jsonFormat.generate "mermaid.json" { htmlLabels = false; };
 
@@ -71,9 +73,7 @@ let
     { commands = [ "gltf-transform" ]; }
     {
       commands = [ "mmdc" ];
-      env = lib.optionalAttrs isDarwin {
-        PUPPETEER_EXECUTABLE_PATH = "${playwright-driver.components.chromium-headless-shell}/chrome-headless-shell-mac-arm64/chrome-headless-shell";
-      };
+      env.PUPPETEER_EXECUTABLE_PATH = "${playwright-driver.components.chromium-headless-shell}/chrome-headless-shell-mac-arm64/chrome-headless-shell";
       args = [
         "--configFile"
         "${mermaidConfig}"
@@ -96,47 +96,51 @@ let
 
   # --- [WRAPPER] ------------------------------------------------------------------------
 
-  wrapTools =
-    root: outDir:
-    lib.concatMapStrings (
-      tool:
-      let
-        isShell = tool ? xdg;
-        wrapper = if isShell then "makeShellWrapper" else "makeBinaryWrapper";
-        envArgs = lib.concatLists (
-          lib.mapAttrsToList (name: value: [
-            "--set-default"
-            name
-            value
-          ]) (tool.env or { })
-        );
-        extraArgs = lib.concatMap (arg: [
-          "--add-flag"
-          arg
-        ]) (tool.args or [ ]);
-        prefixArgs =
-          lib.optionals isShell [
-            "--run"
-            tool.xdg
-          ]
-          ++ envArgs;
-      in
-      lib.concatMapStrings (cmd: ''
-        test -x "${root}/node_modules/.bin/${cmd}"
-        ${wrapper} ${node} "${outDir}/bin/${cmd}" ${
-          lib.optionalString (prefixArgs != [ ]) "${lib.escapeShellArgs prefixArgs} "
-        }--add-flag "${root}/node_modules/.bin/${cmd}"${
-          lib.optionalString (extraArgs != [ ]) " ${lib.escapeShellArgs extraArgs}"
-        }
-      '') tool.commands
-    );
+  installTools =
+    outDir: tier: tools:
+    let
+      root = "${outDir}/lib/npm-tools-${tier}";
+    in
+    ''
+      mkdir -p "${root}" "${outDir}/bin"
+      cp package.json "${root}/"
+      mv node_modules "${root}/"
+      find "${root}/node_modules" -name '*.map' -type f -delete
+      ${lib.concatMapStrings (
+        tool:
+        let
+          wrapper = if tool ? xdg then "makeShellWrapper" else "makeBinaryWrapper";
+          options =
+            lib.optionals (tool ? xdg) [
+              "--run"
+              tool.xdg
+            ]
+            ++ lib.concatLists (
+              lib.mapAttrsToList (name: value: [
+                "--set-default"
+                name
+                value
+              ]) (tool.env or { })
+            )
+            ++ lib.concatMap (arg: [
+              "--add-flag"
+              arg
+            ]) (tool.args or [ ]);
+        in
+        lib.concatMapStrings (command: ''
+          test -x "${root}/node_modules/.bin/${command}"
+          ${wrapper} ${node} "${outDir}/bin/${command}" \
+            --add-flag "${root}/node_modules/.bin/${command}" ${lib.escapeShellArgs options}
+        '') tool.commands
+      ) tools}
+    '';
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 stdenvNoCC.mkDerivation (finalAttrs: {
-  pname = "npm-tools";
-  version = "0.1.0";
+  pname = package.name;
+  inherit (package) version;
   __structuredAttrs = true;
   outputs = [
     "out"
@@ -164,29 +168,22 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     pnpmConfigHook
   ]
   ++ lib.optional isLinux autoPatchelfHook;
-  buildInputs = [ nodejs_27 ] ++ lib.optional isLinux stdenv.cc.cc.lib;
+  buildInputs = [ nodejs-slim_27 ] ++ lib.optional isLinux stdenv.cc.cc.lib;
   autoPatchelfIgnoreMissingDeps = lib.optional isLinux "*";
   env.PUPPETEER_SKIP_DOWNLOAD = "1";
   dontBuild = true;
   pnpmInstallFlags = [
     "--prod"
-    "--config.prefer-symlinked-executables=true"
+    symlinkExecutables
   ];
   installPhase = ''
     runHook preInstall
-    mkdir -p "$out" "$headless/lib/npm-tools-headless" "$headless/bin"
-    cp -a package.json node_modules "$headless/lib/npm-tools-headless/"
-    find "$headless/lib/npm-tools-headless/node_modules" -name '*.map' -type f -delete
-    ${wrapTools "$headless/lib/npm-tools-headless" "$headless" headlessTools}
+    mkdir -p "$out"
+    ${installTools "$headless" "headless" headlessTools}
     ${lib.optionalString isDarwin ''
-      work="$TMPDIR/workstation"
-      mkdir -p "$work" "$out/lib/npm-tools-workstation" "$out/bin"
-      cp package.json pnpm-lock.yaml pnpm-workspace.yaml "$work/"
-      pnpm install --dir "$work" --dev --offline --ignore-scripts --frozen-lockfile --config.prefer-symlinked-executables=true
-      patchShebangs "$work/node_modules"/{*,.*}
-      cp -a "$work/package.json" "$work/node_modules" "$out/lib/npm-tools-workstation/"
-      find "$out/lib/npm-tools-workstation/node_modules" -name '*.map' -type f -delete
-      ${wrapTools "$out/lib/npm-tools-workstation" "$out" workstationTools}
+      pnpm install --dev --offline --ignore-scripts --frozen-lockfile ${symlinkExecutables}
+      patchShebangs node_modules/{*,.*}
+      ${installTools "$out" "workstation" workstationTools}
     ''}
     runHook postInstall
   '';

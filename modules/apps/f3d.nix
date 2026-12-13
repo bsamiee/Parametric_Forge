@@ -16,17 +16,44 @@
       config,
       lib,
       pkgs,
+
       ...
     }:
     let
       inherit (config.local) theme;
       inherit (theme) roles;
+      byExtension = extensions: options: {
+        match-type = "glob";
+        match = "*.{${lib.concatStringsSep "," extensions}}";
+        inherit options;
+      };
+      needsZUp = [
+        "obj"
+        "ply"
+        "fbx"
+      ];
+      geometry = needsZUp ++ [
+        "stl"
+        "3ds"
+        "step"
+        "stp"
+        "iges"
+        "igs"
+      ];
+      scenes = [
+        "glb"
+        "gltf"
+        "usd"
+        "usda"
+        "usdc"
+        "usdz"
+      ];
     in
     {
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      home.activation.seedF3DPreferences =
+      local.initialFiles.f3d =
         let
           directory = "${config.home.homeDirectory}/Library/Application Support/f3d";
           defaults = (pkgs.formats.json { }).generate "f3d-config.json" [
@@ -43,32 +70,21 @@
                   grid-absolute = true;
                 };
             }
-            {
-              match-type = "glob";
-              match = "*.{stl,obj,ply,step,stp,iges,igs,3ds,fbx}";
-              options = {
-                up = "+Z";
-                edges = true;
-              };
-            }
-            {
-              match-type = "glob";
-              match = "*.{glb,gltf,usd,usda,usdc,usdz}";
-              options = {
-                scene-hierarchy = true;
-                raytracing = true;
-                raytracing-denoise = true;
-                raytracing-samples = 4;
-              };
-            }
+            (byExtension geometry { edges = true; })
+            # F3D already applies Z-up to STL, 3DS, and the CAD formats through its reader presets.
+            (byExtension needsZUp { up = "+Z"; })
+            (byExtension scenes {
+              scene-hierarchy = true;
+              raytracing = true;
+              raytracing-denoise = true;
+              raytracing-samples = 4;
+            })
           ];
         in
-        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          f3dConfigDir=${lib.escapeShellArg directory}
-          if [[ ! -e $f3dConfigDir/config.json && ! -L $f3dConfigDir/config.json && ! -e $f3dConfigDir/config.d && ! -L $f3dConfigDir/config.d ]]; then
-            run mkdir -p -- "$f3dConfigDir"
-            run ${lib.getExe' pkgs.coreutils "cp"} --update=none --no-preserve=mode -- ${defaults} "$f3dConfigDir/config.json"
-          fi
-        '';
+        {
+          target = "${directory}/config.json";
+          source = defaults;
+          existing = [ "${directory}/config.d" ];
+        };
     };
 }

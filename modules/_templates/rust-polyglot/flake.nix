@@ -41,25 +41,20 @@
                 pkgs.hk
               ];
               rust = {
-                rust = {
-                  channel = "stable";
-                  profile = "minimal";
-                  components = [
-                    "clippy"
-                    "rustfmt"
-                  ];
-                };
+                rust = ./rust-toolchain.toml;
                 packages = [
                   pkgs.cargo-deny
                   pkgs.cargo-nextest
                 ];
                 watchFiles = [ "rust-toolchain.toml" ];
               };
-              polyglot.packages = [
-                pkgs.nodejs_27
-                pkgs.python315
-                pkgs.uv
-              ];
+              polyglot = {
+                packages = [
+                  pkgs.nodejs_27
+                  pkgs.uv
+                ];
+                python.primary = pkgs.python315;
+              };
             };
             shells = {
               default = [

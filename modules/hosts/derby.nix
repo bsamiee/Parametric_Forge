@@ -1,16 +1,16 @@
+let
+  vcpus = 8;
+  buildJobs = 2;
+in
 {
 
   # --- [DERBY] --------------------------------------------------------------------------
 
-  # Hostinger VPS 2138272
+  # Hostinger VPS 2138272, KVM 8 with 32 GiB RAM
   local.hosts.derby = {
     class = "nixos";
     system = "x86_64-linux";
-    modalities = [
-      "vps"
-      "vps-hostinger"
-    ];
-    roles = [ "server" ];
+    modalities = [ "vps-hostinger" ];
     aspects = [
       "traefik"
       "rustfs"
@@ -32,14 +32,17 @@
     };
     hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMIq+vDotSkv7UyM+kEvYhEKh4gnIz7tRKZ38nuH4OEH";
     builder = {
-      maxJobs = 2;
+      maxJobs = buildJobs;
       speedFactor = 2;
     };
     os = [
       (
-        { config, ... }:
+        { config, lib, ... }:
+        let
+          builder = lib.defaultTo { maxJobs = buildJobs; } config.local.host.builder;
+        in
         {
-          nix.settings.cores = 4;
+          nix.settings.cores = lib.mkDefault (lib.max 1 (vcpus / builder.maxJobs));
           services.github-runners.unreal.name = config.networking.hostName;
           local.runners.unreal = {
             repository = "Rasm";

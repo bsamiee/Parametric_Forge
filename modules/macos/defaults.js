@@ -17,15 +17,17 @@ const kAnyApp = $("kCFPreferencesAnyApplication");
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const tilePath = (data) => {
-    const raw = (data?.["file-data"]?._CFURLString ?? "").replace(/^file:\/\//, "").replace(/\/$/, "");
-    return ObjC.unwrap($(raw).stringByRemovingPercentEncoding) ?? raw;
+    const raw = data?.["file-data"]?._CFURLString ?? "";
+    const path = raw.startsWith("file://") ? ObjC.unwrap($.NSURL.URLWithString(raw).path) : raw;
+    return (path ?? raw).replace(/\/$/, "");
 };
 
 const tilesEqual = (actual, desired) => {
     const actualData = actual["tile-data"];
     const desiredData = desired["tile-data"];
     return (
-        actual["tile-type"] === desired["tile-type"] &&
+        // Home Manager's app shorthand leaves the tile type for the Dock to populate.
+        (desired["tile-type"] === undefined || actual["tile-type"] === desired["tile-type"]) &&
         tilePath(actualData) === tilePath(desiredData) &&
         ["arrangement", "displayas", "showas"].every((key) => desiredData?.[key] === undefined || actualData?.[key] === desiredData[key])
     );

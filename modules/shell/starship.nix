@@ -329,74 +329,78 @@ in
 
       # --- [ZSH_INIT]
 
-      programs.zsh.initContent = lib.mkMerge [
-        (lib.mkOrder zshOrder.starship ''
-          if ${zshTermGuard}; then
-            source ${starshipInit}/init.zsh
-            PROMPT='${"$"}{_starship_prompt}'
-            RPROMPT=
-            typeset -gi _starship_fd=0
-            typeset -g _starship_prompt=
-            _starship_glyphs() {
-              _c='${colors.success}' _p='${pointer.insert}'
-              case ''${KEYMAP-}:''${STARSHIP_CMD_STATUS:-0} in
-                vicmd:*) _p='${pointer.normal}' ;;
-                *:0) ;;
-                *) _c='${colors.danger}' ;;
-              esac
-            }
-            _starship_async_cancel() {
-              (( ! _starship_fd )) || {
-                zle -F "$_starship_fd"
-                exec {_starship_fd}<&-
-                _starship_fd=0
-              }
-            }
-            _starship_async_cb() {
-              local fd=$1 out=
-              (( _starship_fd == fd )) || return 0
-              zle -F "$fd"
-              IFS= read -r -d "" -u "$fd" out || :
-              exec {fd}<&-
+      programs.zsh.initContent = lib.mkOrder zshOrder.starship ''
+        if ${zshTermGuard} && zmodload -F zsh/system b:sysread; then
+          source ${starshipInit}/init.zsh
+          PROMPT='${"$"}{_starship_prompt}'
+          RPROMPT=
+          typeset -gi _starship_fd=0
+          typeset -g _starship_prompt= _starship_output=
+          _starship_glyphs() {
+            _c='${colors.success}' _p='${pointer.insert}'
+            case ''${KEYMAP-}:''${STARSHIP_CMD_STATUS:-0} in
+              vicmd:*) _p='${pointer.normal}' ;;
+              *:0) ;;
+              *) _c='${colors.danger}' ;;
+            esac
+          }
+          _starship_async_cancel() {
+            (( ! _starship_fd )) || {
+              zle -F "$_starship_fd"
+              exec {_starship_fd}<&-
               _starship_fd=0
-              [[ -n $out ]] || return 0
-              _starship_prompt=$out
-              zle && zle .reset-prompt
             }
-            _starship_async_render() {
-              _starship_async_cancel
-              local _c _p
-              _starship_glyphs
-              _starship_prompt="%F{${colors.accent}}%~%f"$'\n'"%B%F{$_c}$_p%f%b "
-              exec {_starship_fd}< <(${starship} prompt --terminal-width="$COLUMNS" --keymap="''${KEYMAP:-}" --status="''${STARSHIP_CMD_STATUS:-}" --pipestatus="''${STARSHIP_PIPE_STATUS[*]:-}" --cmd-duration="''${STARSHIP_DURATION:-}" --jobs="$STARSHIP_JOBS_COUNT")
-              zle -F "$_starship_fd" _starship_async_cb
+          }
+          _starship_async_cb() {
+            local fd=$1 chunk code
+            (( _starship_fd == fd )) || return 0
+            while true; do
+              sysread -t 0 -i "$fd" chunk || { code=$?; break; }
+              _starship_output+=$chunk
+            done
+            (( code != 4 )) || return 0
+            _starship_async_cancel
+            (( code == 5 )) && [[ -n $_starship_output ]] || return 0
+            _starship_prompt=$_starship_output
+            zle && zle .reset-prompt
+          }
+          _starship_async_render() {
+            _starship_async_cancel
+            _starship_output=
+            local _c _p
+            _starship_glyphs
+            _starship_prompt="%F{${colors.accent}}%~%f"$'\n'"%B%F{$_c}$_p%f%b "
+            exec {_starship_fd}< <(exec ${starship} prompt \
+              --terminal-width="$COLUMNS" --keymap="''${KEYMAP:-}" \
+              --status="''${STARSHIP_CMD_STATUS:-}" --pipestatus="''${STARSHIP_PIPE_STATUS[*]:-}" \
+              --cmd-duration="''${STARSHIP_DURATION:-}" --jobs="$STARSHIP_JOBS_COUNT" 2>/dev/null) || return 0
+            zle -F "$_starship_fd" _starship_async_cb || {
+              exec {_starship_fd}<&-
+              _starship_fd=0
             }
-            # Re-render async prompt on vi-keymap switch so cached _starship_prompt reflects vimcmd_symbol
-            starship_zle-keymap-select() {
-              _starship_async_render
-              zle && zle .reset-prompt
-            }
-            add-zsh-hook precmd _starship_async_render
-            add-zsh-hook preexec _starship_async_cancel
-          fi
-        '')
+          }
+          starship_zle-keymap-select() {
+            # Completion and search keymaps use the same prompt as insert mode.
+            [[ $KEYMAP == vicmd || ''${1-} == vicmd ]] || return 0
+            _starship_async_render
+            zle .reset-prompt
+          }
+          add-zsh-hook precmd _starship_async_render
+          add-zsh-hook preexec _starship_async_cancel
 
-        (lib.mkOrder zshOrder.transientPrompt ''
-          # --- [TRANSIENT_PROMPT]
-          if ${zshTermGuard}; then
-            TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }
-            _transient-prompt-apply() {
-              zle || return 0
-              _starship_async_cancel
-              local _c _p
-              _starship_glyphs
-              local PROMPT="%F{${colors.muted}}%D{%H:%M}%f %B%F{$_c}$_p%f%b "
-              zle .reset-prompt
-            }
-            autoload -Uz add-zle-hook-widget
-            add-zle-hook-widget zle-line-finish _transient-prompt-apply
-          fi
-        '')
-      ];
+          # Interrupted reads skip zle-line-finish.
+          TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }
+          _transient-prompt-apply() {
+            zle || return 0
+            local _c _p
+            _starship_glyphs
+            local PROMPT="%F{${colors.muted}}%D{%H:%M}%f %B%F{$_c}$_p%f%b "
+            zle .reset-prompt
+          }
+          autoload -Uz add-zle-hook-widget
+          add-zle-hook-widget zle-line-finish _starship_async_cancel
+          add-zle-hook-widget zle-line-finish _transient-prompt-apply
+        fi
+      '';
     };
 }

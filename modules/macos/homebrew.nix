@@ -22,21 +22,20 @@
 
       # --- [CATALOG] --------------------------------------------------------------------
 
-      caskApps = lib.filterAttrs (_: a: a.cask != null) siteApps;
-      caskToken = a: if lib.isString a.cask then a.cask else a.cask.name;
+      caskApps = lib.filter (app: app.cask != null) (lib.attrValues siteApps);
+      caskToken = app: app.cask.name or app.cask;
       caskEntry =
-        a:
-        let
-          rawName = caskToken a;
-          name = if a.localCask then "${tap}/${rawName}" else rawName;
-        in
-        if lib.isAttrs a.cask then a.cask // { inherit name; } else name;
-      casks = lib.mapAttrsToList (_: caskEntry) caskApps;
-      greedyCasks =
+        app:
+        lib.optionalAttrs (lib.isAttrs app.cask) app.cask
+        // {
+          name = lib.optionalString app.localCask "${tap}/" + caskToken app;
+        };
+      casks = map caskEntry caskApps;
+      greedyCasks = map (app: baseNameOf (caskToken app)) (lib.filter (app: app.greedy) caskApps);
+      extraCaskPaths =
         caskApps
-        |> lib.attrValues
-        |> lib.filter (a: a.greedy)
-        |> map (a: baseNameOf (caskToken a));
+        |> builtins.catAttrs "path"
+        |> lib.filter (path: path != null && !lib.hasPrefix "/Applications/" path);
       masApps =
         siteApps
         |> lib.filterAttrs (_: a: a.mas != null)
@@ -142,35 +141,41 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      config.system.activationScripts.homebrew.text = lib.mkMerge [
-        (lib.mkOrder 400 ''
-          tapDir=${lib.escapeShellArg tapDir}
-          if [[ ! -L $tapDir || ''${ /usr/bin/readlink "$tapDir"; } != /etc/${tapEtc} ]]; then
-            if [[ -e $tapDir || -L $tapDir ]]; then
-              printf 'Refusing to replace unmanaged Homebrew tap: %s\n' "$tapDir" >&2
-              exit 1
+      config.system.activationScripts.homebrew.text = lib.mkIf cfg.enable (
+        lib.mkMerge [
+          (lib.mkOrder 400 ''
+            tapDir=${lib.escapeShellArg tapDir}
+            if [[ -f ${lib.escapeShellArg config.local.homebrew.bin} ]] &&
+               [[ ! -L $tapDir || ''${ /usr/bin/readlink "$tapDir"; } != /etc/${tapEtc} ]]; then
+              if [[ -e $tapDir || -L $tapDir ]]; then
+                printf 'Refusing to replace unmanaged Homebrew tap: %s\n' "$tapDir" >&2
+                exit 1
+              fi
+              [[ -d ''${tapDir%/*} ]] || ${asUser} /bin/mkdir -p "''${tapDir%/*}"
+              ${asUser} ${lib.getExe' pkgs.coreutils "ln"} -sT /etc/${tapEtc} "$tapDir"
             fi
-            [[ -d ''${tapDir%/*} ]] || ${asUser} /bin/mkdir -p "''${tapDir%/*}"
-            ${asUser} ${lib.getExe' pkgs.coreutils "ln"} -sT /etc/${tapEtc} "$tapDir"
-          fi
-        '')
-        (mkStampGate {
-          name = "homebrew";
-          key = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
-          paths =
-            map lib.escapeShellArg [
-              config.local.homebrew.bin
-              "/etc/homebrew/brew.env"
-              "${tapDir}/Casks"
-              "/Applications"
-              "/Library/Receipts/InstallHistory.plist"
-              "${cfg.prefix}/Caskroom"
-              "${cfg.prefix}/Cellar"
-              "${cfg.prefix}/Library/Taps"
-              "${xdg.configHome}/homebrew/trust.json"
-            ]
-            ++ [ "${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*" ];
-        })
-      ];
+          '')
+          (mkStampGate {
+            name = "homebrew";
+            key = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
+            paths =
+              map lib.escapeShellArg (
+                [
+                  config.local.homebrew.bin
+                  "/etc/homebrew/brew.env"
+                  "${tapDir}/Casks"
+                  "/Applications"
+                  "/Library/Receipts/InstallHistory.plist"
+                  "${cfg.prefix}/Caskroom"
+                  "${cfg.prefix}/Cellar"
+                  "${cfg.prefix}/Library/Taps"
+                  "${xdg.configHome}/homebrew/trust.json"
+                ]
+                ++ extraCaskPaths
+              )
+              ++ [ "${lib.escapeShellArg "${cfg.prefix}/Library/Taps"}/*" ];
+          })
+        ]
+      );
     };
 }

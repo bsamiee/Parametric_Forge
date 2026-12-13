@@ -60,131 +60,129 @@
 
         # --- [UAF_PURGE_AI]
 
-        uafPurgeAi = pkgs.stdenv.mkDerivation {
-          pname = "uaf-purge-ai";
-          version = "1.0.0";
-          dontUnpack = true;
-          src = pkgs.writeText "uaf-purge-ai.m" ''
-            #import <Foundation/Foundation.h>
-            #import <dlfcn.h>
-            #import <objc/runtime.h>
+        # Keep the private UAF operation available for explicit asset reclamation.
+        uafPurgeAi =
+          let
+            program = "uaf-purge-ai";
+            source = pkgs.writeText "${program}.m" ''
+              #import <Foundation/Foundation.h>
+              #import <dlfcn.h>
+              #import <objc/runtime.h>
 
-            static NSString *const kFramework =
-                @"/System/Library/PrivateFrameworks/UnifiedAssetFramework.framework/UnifiedAssetFramework";
-            static NSString *const kSubService = @"com.apple.siri.uaf.subscription.service";
-            static NSString *const kUserService = @"com.apple.siri.uaf.service";
+              static NSString *const kFramework =
+                  @"/System/Library/PrivateFrameworks/UnifiedAssetFramework.framework/UnifiedAssetFramework";
+              static NSString *const kSubService = @"com.apple.siri.uaf.subscription.service";
+              static NSString *const kUserService = @"com.apple.siri.uaf.service";
 
-            @interface NSObject (UAFPrivate)
-            + (id)defaultManager;
-            + (NSXPCInterface *)defaultInterface;
-            - (id)getAssetSet:(NSString *)name;
-            - (oneway void)operationWithConfig:(NSDictionary *)cfg
-                                    completion:(void (^)(NSError *_Nullable))completion;
-            @end
+              @interface NSObject (UAFPrivate)
+              + (id)defaultManager;
+              + (NSXPCInterface *)defaultInterface;
+              - (id)getAssetSet:(NSString *)name;
+              - (oneway void)operationWithConfig:(NSDictionary *)cfg
+                                      completion:(void (^)(NSError *_Nullable))completion;
+              @end
 
-            static NSError *sendReset(NSString *service, NSArray<NSString *> *sets) {
-              Class ifaceCls = NSClassFromString(@"UAFXPCProxyServiceInterface");
-              if (![ifaceCls respondsToSelector:@selector(defaultInterface)]) {
-                return [NSError errorWithDomain:@"uaf-purge-ai" code:1
-                                       userInfo:@{NSLocalizedDescriptionKey: @"UAFXPCProxyServiceInterface unavailable"}];
-              }
-              NSXPCConnection *conn = [[NSXPCConnection alloc] initWithMachServiceName:service options:0];
-              conn.remoteObjectInterface = [ifaceCls defaultInterface];
-              [conn resume];
-              SEL sel = @selector(operationWithConfig:completion:);
-              Protocol *proto = conn.remoteObjectInterface.protocol;
-              if (protocol_getMethodDescription(proto, sel, YES, YES).name == NULL &&
-                  protocol_getMethodDescription(proto, sel, NO, YES).name == NULL) {
-                [conn invalidate];
-                return [NSError errorWithDomain:@"uaf-purge-ai" code:2
-                                       userInfo:@{NSLocalizedDescriptionKey: @"operationWithConfig:completion: absent from protocol"}];
-              }
-              dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-              __block NSError *result = nil;
-              __block BOOL done = NO;
-              void (^finish)(NSError *) = ^(NSError *err) {
+              static NSError *sendReset(NSString *service, NSArray<NSString *> *sets) {
+                Class ifaceCls = NSClassFromString(@"UAFXPCProxyServiceInterface");
+                if (![ifaceCls respondsToSelector:@selector(defaultInterface)]) {
+                  return [NSError errorWithDomain:@"uaf-purge-ai" code:1
+                                         userInfo:@{NSLocalizedDescriptionKey: @"UAFXPCProxyServiceInterface unavailable"}];
+                }
+                NSXPCConnection *conn = [[NSXPCConnection alloc] initWithMachServiceName:service options:0];
+                conn.remoteObjectInterface = [ifaceCls defaultInterface];
+                [conn resume];
+                SEL sel = @selector(operationWithConfig:completion:);
+                Protocol *proto = conn.remoteObjectInterface.protocol;
+                if (protocol_getMethodDescription(proto, sel, YES, YES).name == NULL &&
+                    protocol_getMethodDescription(proto, sel, NO, YES).name == NULL) {
+                  [conn invalidate];
+                  return [NSError errorWithDomain:@"uaf-purge-ai" code:2
+                                         userInfo:@{NSLocalizedDescriptionKey: @"operationWithConfig:completion: absent from protocol"}];
+                }
+                dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+                __block NSError *result = nil;
+                __block BOOL done = NO;
+                void (^finish)(NSError *) = ^(NSError *err) {
+                  @synchronized(conn) {
+                    if (done) return;
+                    done = YES;
+                    result = err;
+                  }
+                  [conn invalidate];
+                  dispatch_semaphore_signal(sem);
+                };
+                id proxy = [conn remoteObjectProxyWithErrorHandler:^(NSError *err) { finish(err); }];
+                [proxy operationWithConfig:@{@"Operation": @"ResetAssetSets", @"AssetSets": sets}
+                                completion:^(NSError *err) { finish(err); }];
+                if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 120LL * NSEC_PER_SEC)) != 0) {
+                  finish([NSError errorWithDomain:@"uaf-purge-ai" code:3
+                                         userInfo:@{NSLocalizedDescriptionKey: @"XPC ResetAssetSets timed out"}]);
+                }
+                NSError *outErr = nil;
                 @synchronized(conn) {
-                  if (done) return;
-                  done = YES;
-                  result = err;
+                  outErr = result;
                 }
-                [conn invalidate];
-                dispatch_semaphore_signal(sem);
-              };
-              id proxy = [conn remoteObjectProxyWithErrorHandler:^(NSError *err) { finish(err); }];
-              [proxy operationWithConfig:@{@"Operation": @"ResetAssetSets", @"AssetSets": sets}
-                              completion:^(NSError *err) { finish(err); }];
-              if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 120LL * NSEC_PER_SEC)) != 0) {
-                finish([NSError errorWithDomain:@"uaf-purge-ai" code:3
-                                       userInfo:@{NSLocalizedDescriptionKey: @"XPC ResetAssetSets timed out"}]);
+                return outErr;
               }
-              NSError *outErr = nil;
-              @synchronized(conn) {
-                outErr = result;
-              }
-              return outErr;
-            }
 
-            int main(int argc, const char *argv[]) {
-              @autoreleasepool {
-                BOOL dryRun = NO;
-                for (int i = 1; i < argc; i++) {
-                  if (strcmp(argv[i], "--dry-run") == 0) dryRun = YES;
-                  else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-                    printf("usage: uaf-purge-ai [--dry-run]\n");
+              int main(int argc, const char *argv[]) {
+                @autoreleasepool {
+                  BOOL dryRun = NO;
+                  for (int i = 1; i < argc; i++) {
+                    if (strcmp(argv[i], "--dry-run") == 0) dryRun = YES;
+                    else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+                      printf("usage: uaf-purge-ai [--dry-run]\n");
+                      return 0;
+                    } else {
+                      fprintf(stderr, "uaf-purge-ai: unknown argument: %s\n", argv[i]);
+                      return 2;
+                    }
+                  }
+                  if (!dlopen(kFramework.fileSystemRepresentation, RTLD_NOW)) {
+                    fprintf(stderr, "uaf-purge-ai: dlopen failed: %s\n", dlerror());
+                    return 1;
+                  }
+                  NSArray<NSString *> *targets = @[
+                    ${lib.concatMapStringsSep ",\n                " (
+                      s: "@${builtins.toJSON s}"
+                    ) uafPurgeAssetSets}
+                  ];
+                  Class cfgCls = NSClassFromString(@"UAFConfigurationManager");
+                  id cfgMgr = [cfgCls respondsToSelector:@selector(defaultManager)] ? [cfgCls defaultManager] : nil;
+                  NSMutableArray<NSString *> *valid = [NSMutableArray array];
+                  for (NSString *name in targets) {
+                    if (cfgMgr && [cfgMgr respondsToSelector:@selector(getAssetSet:)] && [cfgMgr getAssetSet:name]) {
+                      [valid addObject:name];
+                    }
+                  }
+                  if (valid.count == 0) {
+                    fprintf(stderr, "uaf-purge-ai: zero known target asset sets resolved\n");
+                    return 1;
+                  }
+                  if (dryRun) {
+                    for (NSString *name in valid) printf("%s\n", name.UTF8String);
                     return 0;
-                  } else {
-                    fprintf(stderr, "uaf-purge-ai: unknown argument: %s\n", argv[i]);
-                    return 2;
                   }
-                }
-                if (!dlopen(kFramework.fileSystemRepresentation, RTLD_NOW)) {
-                  fprintf(stderr, "uaf-purge-ai: dlopen failed: %s\n", dlerror());
-                  return 1;
-                }
-                NSArray<NSString *> *targets = @[
-                  ${lib.concatMapStringsSep ",\n                " (
-                    s: "@${builtins.toJSON s}"
-                  ) uafPurgeAssetSets}
-                ];
-                Class cfgCls = NSClassFromString(@"UAFConfigurationManager");
-                id cfgMgr = [cfgCls respondsToSelector:@selector(defaultManager)] ? [cfgCls defaultManager] : nil;
-                NSMutableArray<NSString *> *valid = [NSMutableArray array];
-                for (NSString *name in targets) {
-                  if (cfgMgr && [cfgMgr respondsToSelector:@selector(getAssetSet:)] && [cfgMgr getAssetSet:name]) {
-                    [valid addObject:name];
+                  NSError *err = sendReset(kSubService, valid);
+                  if (err && [err.domain isEqualToString:NSCocoaErrorDomain] &&
+                      (err.code == NSXPCConnectionInterrupted || err.code == NSXPCConnectionInvalid)) {
+                    err = sendReset(kUserService, valid);
                   }
-                }
-                if (valid.count == 0) {
-                  fprintf(stderr, "uaf-purge-ai: zero known target asset sets resolved\n");
-                  return 1;
-                }
-                if (dryRun) {
-                  for (NSString *name in valid) printf("%s\n", name.UTF8String);
+                  if (err) {
+                    fprintf(stderr, "uaf-purge-ai: ResetAssetSets failed: %s\n", err.localizedDescription.UTF8String);
+                    return 1;
+                  }
+                  printf("uaf-purge-ai: reset %lu asset sets\n", (unsigned long)valid.count);
                   return 0;
                 }
-                NSError *err = sendReset(kSubService, valid);
-                if (err && [err.domain isEqualToString:NSCocoaErrorDomain] &&
-                    (err.code == NSXPCConnectionInterrupted || err.code == NSXPCConnectionInvalid)) {
-                  err = sendReset(kUserService, valid);
-                }
-                if (err) {
-                  fprintf(stderr, "uaf-purge-ai: ResetAssetSets failed: %s\n", err.localizedDescription.UTF8String);
-                  return 1;
-                }
-                printf("uaf-purge-ai: reset %lu asset sets\n", (unsigned long)valid.count);
-                return 0;
               }
-            }
+            '';
+          in
+          pkgs.runCommandCC "${program}-1.0.0" { meta.mainProgram = program; } ''
+            install -d "$out/bin"
+            "$CC" -fobjc-arc -O2 -framework Foundation ${source} -o "$out/bin/${program}"
           '';
-          buildPhase = ''
-            $CC -fobjc-arc -O2 -framework Foundation "$src" -o uaf-purge-ai
-          '';
-          installPhase = ''
-            install -Dm755 uaf-purge-ai "$out/bin/uaf-purge-ai"
-          '';
-          meta.mainProgram = "uaf-purge-ai";
-        };
+
       in
       {
         imports = [ siteOptions ];

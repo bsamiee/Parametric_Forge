@@ -2,6 +2,7 @@
   docker-client,
   lib,
   lima,
+  makeBinaryWrapper,
   pkgs,
   withKrunkit ? false,
   withQemu ? false,
@@ -12,6 +13,7 @@
 (pkgs.colima.override {
   docker = docker-client;
   lima-full = lima;
+  makeWrapper = makeBinaryWrapper;
   krunkit = if withKrunkit then pkgs.krunkit else null;
   qemu = if withQemu then pkgs.qemu else null;
 }).overrideAttrs

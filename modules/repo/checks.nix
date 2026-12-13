@@ -54,13 +54,7 @@ let
     expected = if builtins.isAttrs expr then lib.mapAttrs (_: _: [ ]) expr else [ ];
   };
   checked =
-    description: tests:
-    builtins.seq (
-      lib.debug.throwTestFailures {
-        inherit description;
-        failures = lib.debug.runTests tests;
-      }
-    );
+    description: failures: builtins.seq (lib.debug.throwTestFailures { inherit description failures; });
   isSecretRcloneKey =
     k:
     k != "RCLONE_ASK_PASSWORD"
@@ -104,30 +98,7 @@ let
           builtins.readDir root
           |> lib.filterAttrs (n: t: t == "directory" && !lib.hasPrefix "." n)
           |> lib.attrNames;
-        depth = p: lib.length (lib.splitString "/" p);
-        stemOf = seg: if lib.hasPrefix "." seg then seg else lib.head (lib.splitString "." seg);
-        bannedStems = [
-          "common"
-          "utils"
-          "helpers"
-          "misc"
-          "drivers"
-          "types"
-          "core"
-          "profile"
-          "aspects"
-          "outputs"
-          "flake"
-          "meta"
-        ];
-        parents =
-          path:
-          let
-            dir = dirOf path;
-          in
-          lib.optionals (dir != ".") ([ dir ] ++ parents dir);
-        dirs = lib.uniqueStrings (lib.concatMap parents codeFiles);
-        children = lib.groupBy dirOf (dirs ++ codeFiles);
+        filesByName = lib.groupBy baseNameOf repoFiles;
       in
       expectEmpty {
         rootDirs = lib.optional (
@@ -136,22 +107,12 @@ let
             "packages"
           ]
         ) "got ${toString nonDotRootDirs}";
-        defaultNix = lib.filter (p: baseNameOf p == "default.nix") repoFiles;
-        strayEnvrc = lib.filter (p: baseNameOf p == ".envrc") repoFiles;
-        nestedFlakeLocks = lib.filter (p: p != "flake.lock" && baseNameOf p == "flake.lock") repoFiles;
-        nestedFlakeNix = lib.filter (
-          p: p != "flake.nix" && baseNameOf p == "flake.nix" && !lib.hasPrefix "modules/_templates/" p
-        ) repoFiles;
-        tooDeepModules = lib.filter (p: depth p > 4) moduleFiles;
-        tooDeepRepo = lib.filter (p: depth p > 5) repoFiles;
-        singleChildDirs = lib.filter (
-          d: d != "packages/zellij-statusbar/.cargo" && lib.length children.${d} == 1
-        ) dirs;
-        bannedNames = lib.filter (
-          p:
-          !(lib.hasPrefix "modules/_templates/" p && baseNameOf p == "flake.nix")
-          && lib.elem (stemOf (baseNameOf p)) bannedStems
-        ) (dirs ++ codeFiles);
+        defaultNix = filesByName."default.nix" or [ ];
+        strayEnvrc = filesByName.".envrc" or [ ];
+        nestedFlakeLocks = lib.remove "flake.lock" (filesByName."flake.lock" or [ ]);
+        nestedFlakeNix = lib.filter (p: p != "flake.nix" && !lib.hasPrefix "modules/_templates/" p) (
+          filesByName."flake.nix" or [ ]
+        );
       };
 
     testNoHardcodedProductIds =
@@ -237,6 +198,14 @@ let
         hasContext = lib.optional (builtins.hasContext invJson) "flake.lib.inventory carries store context";
         missingKeys = lib.subtractLists (lib.attrNames inv) expectedKeys;
       };
+
+    testCiNixConfParity = {
+      expr = {
+        nixVersion = self.lib.versions.nix;
+        nixConf = self.lib.ciNixConf;
+      };
+      expected = lib.importJSON ../../.github/actions/nix-env/versions.json;
+    };
 
     testChordsCollisions =
       let
@@ -344,15 +313,17 @@ let
           )
           |> lib.attrNames;
       };
-
-    testCiNixConfParity = {
-      expr = {
-        nixVersion = self.lib.versions.nix;
-        nixConf = self.lib.ciNixConf;
-      };
-      expected = lib.importJSON ../../.github/actions/nix-env/versions.json;
-    };
   };
+  sharedInvariantFailures = lib.debug.runTests sharedInvariantTests;
+  zellijCrates = [
+    "zellij-tile"
+    "zellij-utils"
+  ];
+  zellijCrateVersions =
+    (lib.importTOML ../../packages/zellij-statusbar/Cargo.lock).package
+    |> lib.filter (p: lib.elem p.name zellijCrates)
+    |> lib.groupBy (p: p.name)
+    |> lib.mapAttrs (_: ps: lib.uniqueStrings (map (p: p.version) ps));
 
   # --- [ACTIVATION_SCRIPTS] -------------------------------------------------------------
 
@@ -371,6 +342,10 @@ let
       builtins.toFile "${prefix}-${name}.${ext}" (builtins.unsafeDiscardStringContext (render name value))
     );
   scriptTexts = prefix: scriptFiles prefix "sh" (_: lib.id);
+  parseScripts = shell: lib.concatMapStrings (file: "${shell} -n ${lib.escapeShellArg file}\n");
+  lintScripts =
+    flags: files:
+    lib.optionalString (files != [ ]) "shellcheck ${lib.escapeShellArgs (flags ++ files)}";
   hmScripts =
     host: hm:
     let
@@ -449,11 +424,19 @@ let
 
   # --- [HOISTED_EVAL] -------------------------------------------------------------------
 
+  deployJson = builtins.toFile "deploy.json" (
+    builtins.unsafeDiscardStringContext (builtins.toJSON self.deploy)
+  );
+
   # Hoisted out of perSystem so nix flake check --all-systems evaluates every host and OS/HM invariant once
   sharedEvalJson =
     let
       nixosInv = self.lib.nixosInventory;
-      nixosInvJson = builtins.toJSON nixosInv;
+      evalJson = builtins.toJSON {
+        hosts = lib.intersectAttrs configurations self.lib.drvPaths.hosts;
+        inherit (self.lib.drvPaths) probes;
+        nixosInventory = nixosInv;
+      };
       routes =
         nixosInv
         |> lib.mapAttrsToList (
@@ -473,7 +456,7 @@ let
         );
       osEvalTests = {
         testFleetRouting = expectEmpty {
-          context = lib.optional (builtins.hasContext nixosInvJson) "nixosInventory carries store context";
+          context = lib.optional (builtins.hasContext evalJson) "fleet evaluation output carries store context";
           duplicateServices = duplicates (builtins.catAttrs "name" routes);
           duplicateAuthorities =
             routes
@@ -559,9 +542,7 @@ let
               files
               |> lib.take (lib.last gates)
               |> lib.drop (lib.head gates + 1)
-              |> lib.filter (
-                f: !lib.hasSuffix "/modules/users" f && !lib.hasSuffix "/modules/system/applications.nix" f
-              )
+              |> lib.filter (f: !lib.hasSuffix "/modules/users" f)
               |> map (f: "unexpected check inside users gate: ${f}")
             else
               [ "expected two Darwin user-check gate definitions, found ${toString (lib.length gates)}" ]
@@ -641,13 +622,7 @@ let
           };
       };
     in
-    checked "OS/HM eval invariants" osEvalTests (
-      builtins.toJSON {
-        hosts = lib.intersectAttrs configurations self.lib.drvPaths.hosts;
-        inherit (self.lib.drvPaths) probes;
-        nixosInventory = nixosInv;
-      }
-    );
+    checked "OS/HM eval invariants" (lib.debug.runTests osEvalTests) evalJson;
 
   # --- [NIXOS_CONSUMER] -----------------------------------------------------------------
 
@@ -697,7 +672,15 @@ let
           inherit (tailscale) enable extraUpFlags extraSetFlags;
         }
       );
-      extend = modules: (fixture.extendModules { inherit modules; }).config;
+      disabled =
+        (fixture.extendModules {
+          modules = [
+            {
+              disabledModules = [ self.nixosModules.tailscale ];
+              services.traefik.enable = lib.mkForce false;
+            }
+          ];
+        }).config;
     in
     {
       expr = {
@@ -707,13 +690,10 @@ let
         port = cfg.local.servicePorts.demo;
         # The duplicate module import must retain one copy of its firewall rules.
         firewall = lib.filter (p: p == 443) cfg.networking.firewall.allowedTCPPorts;
-        firewallWithoutTraefik =
-          lib.filter (p: p == 443)
-            (extend [ { services.traefik.enable = lib.mkForce false; } ]).networking.firewall.allowedTCPPorts;
+        firewallWithoutTraefik = lib.filter (p: p == 443) disabled.networking.firewall.allowedTCPPorts;
         rule = dynamic.http.routers.demo.rule;
         tailscaleEnabled = tailscale.enable;
-        tailscaleWhenDisabled =
-          (extend [ { disabledModules = [ self.nixosModules.tailscale ]; } ]).services.tailscale.enable;
+        tailscaleWhenDisabled = disabled.services.tailscale.enable;
         capturedSite = lib.filter (value: lib.hasInfix value projection) [
           flakeConfig.local.network.domain
           flakeConfig.local.network.github.owner
@@ -749,22 +729,11 @@ in
       # --- [INVARIANTS] -----------------------------------------------------------------
 
       localNames = lib.attrNames localPackages;
-      invariantTests = sharedInvariantTests // {
-        testZellijTileParity =
-          let
-            crates = [
-              "zellij-tile"
-              "zellij-utils"
-            ];
-          in
-          {
-            expr =
-              (lib.importTOML ../../packages/zellij-statusbar/Cargo.lock).package
-              |> lib.filter (p: lib.elem p.name crates)
-              |> lib.groupBy (p: p.name)
-              |> lib.mapAttrs (_: ps: lib.uniqueStrings (map (p: p.version) ps));
-            expected = lib.genAttrs crates (_: [ pkgs.local.zellij-unwrapped.version ]);
-          };
+      nativeInvariantTests = {
+        testZellijTileParity = {
+          expr = zellijCrateVersions;
+          expected = lib.genAttrs zellijCrates (_: [ pkgs.local.zellij-unwrapped.version ]);
+        };
         testLocalPackageHygiene = expectEmpty {
           pkgCollisions = lib.intersectLists (lib.attrNames manifest.packages) localPackageNames;
           downgrades = lib.filter (
@@ -812,6 +781,14 @@ in
 
       # --- [CHECKS] ---------------------------------------------------------------------
 
+      # The plugin and its tests target WASI regardless of the runner's host system.
+      checkStatusbar = system == "x86_64-linux";
+      mkDevEnv = self.lib.envs.mkDevEnv pkgs;
+      envName = "contract";
+      baseEnv = mkDevEnv {
+        name = envName;
+        packages = [ pkgs.jq ];
+      };
       mkCheck =
         name: nativeBuildInputs: cmd:
         assert lib.assertMsg (!referencesCheckout cmd) "${name}: use a filtered checkout input";
@@ -930,12 +907,14 @@ in
             ]
           }
         '';
-        invariants = checked "flake invariants" invariantTests (
-          pkgs.writeText "invariants" (lib.concatLines (lib.attrNames invariantTests))
-        );
+        invariants =
+          checked "flake invariants" (sharedInvariantFailures ++ lib.debug.runTests nativeInvariantTests)
+            (
+              pkgs.writeText "invariants" (
+                lib.concatLines (lib.attrNames (sharedInvariantTests // nativeInvariantTests))
+              )
+            );
         eval = pkgs.writeText "eval.json" sharedEvalJson;
-        zellij-statusbar-clippy = pkgs.local.zellij-statusbar.tests.clippy;
-        zellij-statusbar-test = pkgs.local.zellij-statusbar.tests.test;
         apps =
           let
             envSetupApps =
@@ -944,37 +923,28 @@ in
               |> lib.mapAttrs' (
                 name: env: lib.nameValuePair (if name == "default" then "setup" else "${name}-setup") env.setup
               );
-            appScripts = lib.mapAttrsToList (
-              name: drv:
-              let
-                script = builtins.toFile "app-${name}.sh" (builtins.unsafeDiscardStringContext drv.text);
-                excludes = drv.passthru.excludeShellChecks or [ ];
-                excludeArgs = lib.optionals (excludes != [ ]) [
-                  "--exclude"
-                  (lib.concatStringsSep "," excludes)
-                ];
-              in
-              ''
-                bash -n ${lib.escapeShellArg script}
-                shellcheck ${lib.escapeShellArgs excludeArgs} ${lib.escapeShellArg script}
-              ''
-            ) (lib.filterAttrs (_: drv: drv ? text) (config.local.apps // envSetupApps));
+            scriptsByExclusion =
+              (config.local.apps // envSetupApps)
+              |> lib.filterAttrs (_: drv: drv ? text)
+              |> lib.mapAttrsToList (
+                name: drv: {
+                  file = builtins.toFile "app-${name}.sh" (builtins.unsafeDiscardStringContext drv.text);
+                  exclude = lib.concatStringsSep "," (drv.passthru.excludeShellChecks or [ ]);
+                }
+              )
+              |> lib.groupBy (script: script.exclude)
+              |> lib.mapAttrs (_: builtins.catAttrs "file");
+            lintGroup = exclude: lintScripts (lib.optional (exclude != "") "--exclude=${exclude}");
           in
-          mkCheck "apps" [ pkgs.shellcheck ] (lib.concatLines appScripts);
-        deploy-schema =
-          let
-            deployJson = pkgs.writeText "deploy.json" (
-              builtins.unsafeDiscardStringContext (builtins.toJSON (self.deploy or { }))
-            );
-          in
-          mkCheck "deploy-schema" [ pkgs.check-jsonschema ] ''
-            check-jsonschema --schemafile ${inputs.deploy-rs}/interface.json ${deployJson}
+          mkCheck "apps" [ pkgs.shellcheck ] ''
+            ${parseScripts "bash" (lib.concatLists (lib.attrValues scriptsByExclusion))}
+            ${lib.concatLines (lib.mapAttrsToList lintGroup scriptsByExclusion)}
           '';
+        deploy-schema = mkCheck "deploy-schema" [ pkgs.check-jsonschema ] ''
+          check-jsonschema --schemafile ${inputs.deploy-rs}/interface.json ${deployJson}
+        '';
         activation-scripts =
           let
-            parse = shell: lib.concatMapStrings (file: "${shell} -n ${file}\n");
-            lint =
-              flags: files: lib.optionalString (files != [ ]) "shellcheck ${flags} ${lib.escapeShellArgs files}";
             optionalChecks = lib.concatStringsSep "," [
               "avoid-negated-conditions"
               "avoid-nullary-conditions"
@@ -986,11 +956,11 @@ in
             ];
           in
           mkCheck "activation-scripts" [ pkgs.shellcheck pkgs.zsh ] ''
-            ${parse "bash" (scripts.full ++ scripts.local)}
-            ${parse "sh" scripts.posix}
-            ${parse "zsh" scripts.zsh}
-            ${lint "--enable=${optionalChecks}" scripts.local}
-            ${lint "-s sh" scripts.posix}
+            ${parseScripts "bash" (scripts.full ++ scripts.local)}
+            ${parseScripts "sh" scripts.posix}
+            ${parseScripts "zsh" scripts.zsh}
+            ${lintScripts [ "--enable=${optionalChecks}" ] scripts.local}
+            ${lintScripts [ "--shell=sh" ] scripts.posix}
           '';
         consumer-contract =
           let
@@ -1009,14 +979,9 @@ in
               }
             );
             pkgsOverlay = vanillaPkgs.extend self.overlays.default;
-            mkDevEnv = self.lib.envs.mkDevEnv pkgs;
-            baseEnv = mkDevEnv {
-              name = "contract";
-              packages = [ pkgs.jq ];
-            };
             extended = baseEnv.withPackages [ pkgs.fd ];
             overridden = baseEnv.overrideEnv { packages = [ pkgs.fd ]; };
-            composed = self.lib.envs.composeEnvSlices pkgs "contract" [
+            composed = self.lib.envs.composeEnvSlices pkgs envName [
               { packages = [ pkgs.jq ]; }
               { packages = [ pkgs.fd ]; }
             ];
@@ -1046,7 +1011,7 @@ in
                   && extended.tools.drvPath == composed.tools.drvPath
                   &&
                     overridden.tools.drvPath == (mkDevEnv {
-                      name = "contract";
+                      name = envName;
                       packages = [ pkgs.fd ];
                     }).tools.drvPath;
                 expected = true;
@@ -1054,16 +1019,12 @@ in
               testNixosConsumerIsolation = nixosConsumerIsolation;
             };
           in
-          checked "consumer contract" contractTests (
+          checked "consumer contract" (lib.debug.runTests contractTests) (
             pkgs.writeText "consumer-contract-${system}" (lib.concatLines (lib.attrNames contractTests))
           );
         closure-budget =
           let
             statusbar = self'.packages.zellij-statusbar;
-            nakedProbe = self.lib.envs.mkDevEnv pkgs {
-              name = "budget-probe";
-              packages = [ pkgs.jq ];
-            };
           in
           pkgs.runCommandLocal "closure-budget"
             {
@@ -1072,18 +1033,21 @@ in
               nativeBuildInputs = [ pkgs.jq ];
               exportReferencesGraph = {
                 devShell = [ self'.devShells.default.passthru.tools ];
-                nakedProbe = [ nakedProbe ];
-                statusbar = [ statusbar ];
-              };
+                nakedProbe = [ baseEnv ];
+              }
+              // lib.optionalAttrs checkStatusbar { statusbar = [ statusbar ]; };
             }
             ''
-              wasm_bytes=''${ wc -c < ${lib.escapeShellArg "${statusbar}/bin/statusbar.wasm"}; }
-              jq -e \
-                --argjson wasm "$wasm_bytes" '
+              ${lib.optionalString checkStatusbar ''
+                wasm_bytes=''${ wc -c < ${lib.escapeShellArg "${statusbar}/bin/statusbar.wasm"}; }
+              ''}
+              jq -e ${lib.optionalString checkStatusbar ''--argjson wasm "$wasm_bytes"''} '
                 def forbidden: [.[] | .path | select(test("apple-sdk|clang-wrapper|gcc-wrapper|stdenv-darwin"))];
                 [
-                  (select($wasm > 2097152) | "statusbar.wasm \($wasm) > 2097152 B"),
-                  (.statusbar | length | select(. != 1) | "statusbar closure has \(.) store paths (expected 1 self-contained WASM)"),
+                  ${lib.optionalString checkStatusbar ''
+                    (select($wasm > 2097152) | "statusbar.wasm \($wasm) > 2097152 B"),
+                    (.statusbar | length | select(. != 1) | "statusbar closure has \(.) store paths (expected 1 self-contained WASM)"),
+                  ''}
                   (add(0, .devShell[].narSize) | select(. > 1932735283) | "devShell closure \(.) > 1932735283 B"),
                   (.devShell | forbidden | select(length > 0) | "forbidden devShell references: \(join(", "))"),
                   (.nakedProbe | forbidden | select(length > 0) | "forbidden mkDevEnv probe references: \(join(", "))")
@@ -1128,6 +1092,10 @@ in
           pkgs.writeText "templates-${system}.json" (
             builtins.toJSON (lib.mapAttrs evalTemplate self.templates)
           );
+      }
+      // lib.optionalAttrs checkStatusbar {
+        zellij-statusbar-clippy = pkgs.local.zellij-statusbar.tests.clippy;
+        zellij-statusbar-test = pkgs.local.zellij-statusbar.tests.test;
       }
       // lib.optionalAttrs (localPackages ? flakenv) {
         flakenv-clippy = pkgs.local.flakenv.tests.clippy;

@@ -70,10 +70,10 @@ in
             lib.optionalString (name == "activate-system") bootStoreGuard
           }exec ${command}
         '';
-        launchers =
-          config.launchd.daemons
-          |> lib.filterAttrs (_: daemon: daemon.command != "")
-          |> lib.mapAttrs (name: daemon: pkgs.writeScript name (launcherText name daemon.command));
+        commands = lib.filterAttrs (_: daemon: daemon.command != "") config.launchd.daemons;
+        launchers = pkgs.linkFarm "launchd-launchers" (
+          lib.mapAttrs (name: daemon: pkgs.writeScript name (launcherText name daemon.command)) commands
+        );
       in
       {
 
@@ -101,16 +101,12 @@ in
 
         # --- [ACTIVATION]
 
-        config.system.activationScripts.preActivation.text = ''
+        config.system.activationScripts.preActivation.text = lib.mkIf (commands != { }) ''
           [[ -d ${launcherDir} ]] || /usr/bin/install -d -m 0755 -o root -g wheel ${launcherDir}
-          ${
-            launchers
-            |> lib.mapAttrsToList (
-              name: script:
-              "/usr/bin/install -CS -m 0755 -o root -g wheel ${script} ${lib.escapeShellArg "${launcherDir}/${name}"}"
-            )
-            |> lib.concatLines
-          }
+          /usr/bin/install -CS -m 0755 -o root -g wheel \
+            ${
+              lib.escapeShellArgs (map (name: "${launchers}/${name}") (lib.attrNames commands))
+            } ${launcherDir}
         '';
       };
 
@@ -120,7 +116,6 @@ in
       {
         config,
         lib,
-        osConfig,
         ...
       }:
       let
@@ -128,7 +123,7 @@ in
         inherit (config.local.site) network;
         cfg = config.local.mcpMuxer;
         agentBaseEnv = {
-          PATH = osConfig.environment.systemPath;
+          PATH = lib.concatStringsSep ":" config.local.shell.pathEntries;
           NIX_PROFILES = config.local.shell.nixProfiles;
           XDG_CONFIG_HOME = config.xdg.configHome;
           XDG_CACHE_HOME = config.xdg.cacheHome;

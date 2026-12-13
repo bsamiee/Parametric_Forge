@@ -1,19 +1,19 @@
 {
   cmake,
+  dotnetCorePackages,
   dotnet-sdk,
   extraPatches ? [ ],
   fetchFromGitHub,
   lib,
-  llvm23-sysroot,
+  llvmPackages_23,
   mkDotnetModule,
   nativePatches ? [ ],
   ninja,
-  pkgs,
   stdenv,
   zstd,
 }:
 let
-  llvm = pkgs.llvmPackages_23;
+  llvm = llvmPackages_23;
   shlib = stdenv.hostPlatform.extensions.sharedLibrary;
 
   # --- [SOURCE] -------------------------------------------------------------------------
@@ -28,17 +28,6 @@ let
 
   # --- [LIBCLANGSHARP] ------------------------------------------------------------------
 
-  llvmPrefix = pkgs.symlinkJoin {
-    name = "clangsharp-llvm-${llvm23-sysroot.major}";
-    paths = [
-      llvm.llvm.dev
-      llvm.llvm.lib
-      llvm.clang-unwrapped.dev
-      llvm.clang-unwrapped.lib
-      llvm.libclang.dev
-      llvm.libclang.lib
-    ];
-  };
   libClangSharp = stdenv.mkDerivation {
     pname = "libClangSharp";
     inherit version src;
@@ -48,13 +37,17 @@ let
       ninja
     ];
     buildInputs = [
-      llvmPrefix
+      llvm.clang-unwrapped.dev
+      llvm.llvm.dev
       zstd
     ];
     cmakeFlags = [
-      "-DPATH_TO_LLVM=${llvmPrefix}"
+      "-DClang_DIR=${llvm.clang-unwrapped.dev}/lib/cmake/clang"
+      "-DLLVM_DIR=${llvm.llvm.dev}/lib/cmake/llvm"
       "-DCMAKE_INSTALL_LIBDIR=lib"
-    ];
+    ]
+    # ClangSharp also uses this prefix to locate libLTO for the Darwin linker.
+    ++ lib.optional stdenv.hostPlatform.isDarwin "-DPATH_TO_LLVM=${llvm.llvm.lib}";
   };
 in
 
@@ -66,7 +59,7 @@ mkDotnetModule {
   patches = extraPatches;
   projectFile = "sources/ClangSharpPInvokeGenerator/ClangSharpPInvokeGenerator.csproj";
   nugetDeps = ./deps.json;
-  dotnet-runtime = dotnet-sdk;
+  dotnet-runtime = dotnetCorePackages.sdk_11_0-bin.runtime;
   env.DOTNET_EnableDiagnostics = "0";
   # Keep parallel project builds in the launching process, including under the Nix sandbox.
   env.MSBUILDUSESERVER = "0";
@@ -78,12 +71,12 @@ mkDotnetModule {
   executables = [ "ClangSharpPInvokeGenerator" ];
   runtimeDeps = [
     libClangSharp
-    llvm23-sysroot.libclang.lib
+    llvm.libclang.lib
     zstd
   ];
   postFixup = lib.optionalString stdenv.hostPlatform.isDarwin ''
     ln -sf "${libClangSharp}/lib/libClangSharp${shlib}" "$out/lib/clangsharp/libClangSharp${shlib}"
-    ln -sf "${llvm23-sysroot.libclang.lib}/lib/libclang${shlib}" "$out/lib/clangsharp/libclang${shlib}"
+    ln -sf "${llvm.libclang.lib}/lib/libclang${shlib}" "$out/lib/clangsharp/libclang${shlib}"
   '';
   passthru = {
     inherit libClangSharp;

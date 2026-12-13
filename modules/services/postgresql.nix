@@ -46,7 +46,7 @@
           (
             lib.filter builtins.isList (
               builtins.split ''[[:space:]]*"(([^"]|"")*)"[[:space:]]*(,|$)|([^,]+)(,|$)'' (
-                pg.settings.unix_socket_directories or defaultSocket
+                lib.defaultTo defaultSocket pg.settings.unix_socket_directories
               )
             )
           );
@@ -70,6 +70,15 @@
         type = types.submodule (
           { config, ... }: {
             options = {
+              unix_socket_directories = mkOption {
+                type = types.nullOr (
+                  types.coercedTo (types.listOf types.str) (lib.concatMapStringsSep ", " (
+                    path: ''"${lib.replaceString ''"'' ''""'' path}"''
+                  )) types.str
+                );
+                default = null;
+                description = "PostgreSQL socket directories, accepted as paths or in native comma-separated syntax.";
+              };
               max_connections = mkOption {
                 type = types.nullOr (
                   types.coercedTo (types.strMatching "[1-9][0-9]*") lib.toInt types.ints.positive
@@ -131,7 +140,7 @@
         local.ports = lib.optionalAttrs (pg.settings.listen_addresses != "") {
           ${toString pg.settings.port} = "postgresql";
         };
-        system.switch.inhibitors.postgresqlMajor = lib.versions.major pg.package.version;
+        system.switch.inhibitors.postgresqlMajor = pg.package.psqlSchema;
 
         # --- [POSTGRESQL]
 
@@ -199,7 +208,7 @@
         # --- [STORAGE]
 
         environment.systemPackages = mkIf cfg.nocow [ pkgs.e2fsprogs ];
-        systemd.tmpfiles.settings."10-postgresql-nocow".${pg.dataDir} = mkIf cfg.nocow {
+        systemd.tmpfiles.settings."10-postgresql-nocow".${escapeSpecifiers pg.dataDir} = mkIf cfg.nocow {
           d = {
             user = ":postgres";
             group = ":postgres";

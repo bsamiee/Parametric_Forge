@@ -21,13 +21,26 @@ mkPackageOverride pkgs.sqlite-vec (
     makeFlags = old.makeFlags ++ [ "OMIT_SIMD=1" ];
     env.NIX_CFLAGS_COMPILE = toString (
       [ "-DSQLITE_VEC_EXPERIMENTAL_IVF_ENABLE=1" ]
-      ++ lib.optionals stdenv.hostPlatform.isAarch64 (
-        [ "-DSQLITE_VEC_ENABLE_NEON" ]
-        # The NEON L1 kernel passes int8x16_t to vpaddlq_u8, which only clang's default lax vector conversions accept
-        ++ lib.optional stdenv.cc.isGNU "-flax-vector-conversions"
-      )
+      ++ lib.optional stdenv.hostPlatform.isAarch64 "-DSQLITE_VEC_ENABLE_NEON"
       ++ lib.optional stdenv.hostPlatform.avx2Support "-DSQLITE_VEC_ENABLE_AVX"
     );
+    postPatch = (old.postPatch or "") + ''
+      # A signed-byte absolute difference occupies the full unsigned byte range.
+      substituteInPlace sqlite-vec.c ${
+        lib.concatMapStringsSep " "
+          (
+            lane:
+            "--replace-fail 'vpaddlq_u16(vpaddlq_u8(diff${lane}))' 'vreinterpretq_s32_u32(vpaddlq_u16(vpaddlq_u8(vreinterpretq_u8_s8(diff${lane}))))'"
+          )
+          [
+            "1"
+            "2"
+            "3"
+            "4"
+            ""
+          ]
+      }
+    '';
     passthru.nixUpdate = [ "--version=unstable" ];
   }
 )

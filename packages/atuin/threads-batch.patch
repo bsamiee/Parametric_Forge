@@ -94,7 +94,7 @@
 +                    batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
                  }
              }
-@@ -247,8 +274,95 @@
+@@ -247,8 +274,96 @@
                      let Some((_, checkpoint)) = untimed.remove(&session) else { continue };
                      let rows = enricher.finish(&session);
 -                    store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
@@ -139,7 +139,7 @@
 +    }
 +
 +    fn full(&self) -> bool {
-+        self.rows.len() >= BATCH_ROWS || self.bytes >= BATCH_BYTES
++        self.rows.len() >= BATCH_ROWS || self.bytes == BATCH_BYTES
 +    }
 +
 +    fn push(&mut self, sink: &Sink, id: SessionId, mut rows: Vec<Message>, at: Checkpoint) {
@@ -157,7 +157,8 @@
 +                true
 +            });
 +        }
-+        self.bytes += BATCH_BYTES - rows.iter().fold(BATCH_BYTES, super::remaining_bytes);
++        let remaining = rows.iter().try_fold(BATCH_BYTES - self.bytes, super::remaining_bytes);
++        self.bytes = BATCH_BYTES - remaining.unwrap_or(0);
 +        self.due.get_or_insert_with(|| Instant::now() + BATCH_WINDOW);
 +        self.lines.push((id, rows.len(), at));
 +        self.rows.extend(rows);
@@ -194,7 +195,7 @@
 +        }
      }
  }
-@@ -392,5 +506,7 @@
+@@ -392,5 +507,7 @@
      pub(super) fn of(from: Option<Checkpoint>, first: Checkpoint) -> Self {
          match from {
 -            Some(from) if first.generation == 0 && first.at > from.at => Self::Resumed,
@@ -254,32 +255,85 @@
 +    }
  }
  
-@@ -717,4 +746,8 @@
+@@ -717,40 +746,42 @@
  /// the thread's own allocator arena holds on to memory, tens of megabytes across a busy ingest.
  fn bulky(msg: &Message) -> bool {
-+    remaining_bytes(BULKY, msg) == 0
-+}
-+
-+fn remaining_bytes(mut left: usize, msg: &Message) -> usize {
-     fn size(value: &serde_json::Value, left: &mut usize) {
-         match value {
-@@ -732,5 +765,4 @@
-         }
-     }
+-    fn size(value: &serde_json::Value, left: &mut usize) {
+-        match value {
+-            serde_json::Value::String(text) => *left = left.saturating_sub(text.len()),
+-            serde_json::Value::Array(items) => items.iter().for_each(|item| size(item, left)),
+-            serde_json::Value::Object(object) => {
+-                object.iter().for_each(|(key, item)| {
+-                    *left = left.saturating_sub(key.len());
+-                    size(item, left);
+-                });
+-            }
+-            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+-                *left = left.saturating_sub(8);
+-            }
+-        }
+-    }
 -    let mut left = BULKY;
-     for block in &msg.content {
-         match block {
-@@ -750,8 +782,8 @@
-         }
-         if left == 0 {
+-    for block in &msg.content {
+-        match block {
+-            Content::Text(text) | Content::Summary(text) | Content::Error(text) => {
+-                left = left.saturating_sub(text.len());
+-            }
+-            Content::ToolUse(tool) => size(&tool.input, &mut left),
+-            Content::ToolResult(result) => size(&result.output, &mut left),
+-            Content::Patch(patch) => {
+-                let lines = patch.files.iter().flat_map(|f| &f.hunks).flat_map(|h| &h.lines);
+-                left = left.saturating_sub(lines.map(String::len).sum());
+-            }
+-            Content::Reasoning(_)
+-            | Content::ReasoningSummary { .. }
+-            | Content::Other(_)
+-            | Content::Unknown(_) => {}
+-        }
+-        if left == 0 {
 -            return true;
 -        }
 -    }
 -    false
-+            break;
++    remaining_bytes(BULKY, msg).is_none()
++}
++
++fn remaining_bytes(left: usize, msg: &Message) -> Option<usize> {
++    fn spend(left: usize, bytes: usize) -> Option<usize> {
++        left.checked_sub(bytes).filter(|&left| left != 0)
++    }
++
++    fn size(left: usize, value: &serde_json::Value) -> Option<usize> {
++        use serde_json::Value;
++
++        match value {
++            Value::String(text) => spend(left, text.len()),
++            Value::Array(items) => items.iter().try_fold(left, size),
++            Value::Object(object) => object.iter().try_fold(left, |left, (key, item)| {
++                size(spend(left, key.len())?, item)
++            }),
++            Value::Null | Value::Bool(_) | Value::Number(_) => spend(left, 8),
 +        }
 +    }
-+    left
++
++    msg.content
++        .iter()
++        .try_fold(left, |left, block| match block {
++            Content::Text(text) | Content::Summary(text) | Content::Error(text) => {
++                spend(left, text.len())
++            }
++            Content::ToolUse(tool) => size(left, &tool.input),
++            Content::ToolResult(result) => size(left, &result.output),
++            Content::Patch(patch) => patch.files
++                .iter()
++                .flat_map(|file| &file.hunks)
++                .flat_map(|hunk| &hunk.lines)
++                .try_fold(left, |left, line| spend(left, line.len())),
++            Content::Reasoning(_)
++            | Content::ReasoningSummary { .. }
++            | Content::Other(_)
++            | Content::Unknown(_) => Some(left),
++        })
  }
  
 --- a/crates/atuin-daemon/src/session_capture/message_enricher.rs

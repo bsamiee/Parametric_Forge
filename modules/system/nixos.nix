@@ -30,7 +30,7 @@
         settings.OOM.DefaultMemoryPressureDurationSec = mkDefault "20s";
       };
       zramSwap = {
-        enable = mkDefault true;
+        enable = mkDefault (!config.boot.zswap.enable);
         memoryPercent = mkDefault 100;
       };
 
@@ -41,7 +41,8 @@
         # Upstream defaults interval = "monthly" and deduplicates fileSystems by device
         limit = mkDefault "100M";
       };
-      # Linux 6.18 kernel-native data chunk reclaim prevents Btrfs ENOSPC without balance timers
+      # Use kernel-native data chunk reclaim without balance timers. The optional
+      # writes also cover kernels that lack either reclaim attribute.
       systemd.tmpfiles.settings."10-btrfs-reclaim" = mkIf hasBtrfs {
         "/sys/fs/btrfs/*/allocation/data/dynamic_reclaim"."w-".argument = "1";
         "/sys/fs/btrfs/*/allocation/data/periodic_reclaim"."w-".argument = "1";
@@ -79,16 +80,7 @@
 
       # --- [COMPAT_AND_XDG] -------------------------------------------------------------
 
-      # Strip trailing slashes from upstream xdg.directories defaults to match Home Manager XDG paths
-      xdg.directories = {
-        enable = mkDefault true;
-      }
-      // lib.mapAttrs (_: mkDefault) {
-        cache-home = "$HOME/.cache";
-        config-home = "$HOME/.config";
-        data-home = "$HOME/.local/share";
-        state-home = "$HOME/.local/state";
-      };
+      xdg.directories.enable = mkDefault true;
       programs.nix-ld.enable = mkDefault true;
       documentation.nixos.enable = mkDefault false;
     };

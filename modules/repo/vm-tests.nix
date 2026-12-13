@@ -463,7 +463,6 @@ in
               }
             );
           gen1 = mkGen { };
-          gen2 = mkGen { environment.etc."drill-gen".text = lib.mkForce "gen2"; };
           genFailUnit = mkGen {
             environment.etc."drill-gen".text = lib.mkForce "gen-fail";
             systemd.services.drill-boom = {
@@ -474,7 +473,6 @@ in
               };
             };
           };
-          genMagic = mkGen { environment.etc."drill-gen".text = lib.mkForce "gen-magic"; };
           genInhibit = mkGen {
             environment.etc."drill-gen".text = lib.mkForce "gen-inhibit";
             system.switch.inhibitors.postgresqlMajor = lib.mkForce "20";
@@ -490,9 +488,7 @@ in
               memorySize = lib.mkForce 1024;
               additionalPaths = [
                 gen1
-                gen2
                 genFailUnit
-                genMagic
                 genInhibit
                 genWrongHost
               ];
@@ -507,40 +503,46 @@ in
             def act(g, extra=""):
                 return f"{g}/activate-rs --no-emoji activate {g} --profile-path {prof} --temp-path /tmp --confirm-timeout 3 --auto-rollback {extra} 2>&1"
 
-            # 1. Clean live switch gen1 -> gen2 on nixos-init + immutable /etc
-            machine.succeed(act("${gen1}"))
-            machine.succeed("grep -qx gen1 /etc/drill-gen")
-            machine.succeed(act("${gen2}"))
-            machine.succeed("grep -qx gen2 /etc/drill-gen")
+            def activation_state():
+                return machine.succeed(f"readlink -f {prof} /run/current-system && cat /etc/drill-gen").splitlines()
 
-            # 2. Wrong-host abort via native system.switch.inhibitors.hostName before mutating /etc
+            # Mirror nixos-install's raw system profile before the first deploy-rs activation.
+            machine.succeed(f'nix-env --profile {prof} --set "$(readlink -f /run/current-system)"')
+            machine.fail(f"test -e {prof}/deploy-rs-activate")
+            installed = activation_state()
+            assert installed[0] == installed[1] and installed[2] == "gen0", installed
+            magic_out = machine.fail(act("${gen1}", "--magic-rollback"))
+            assert "Timeout elapsed for confirmation" in magic_out, f"magicRollback did not time out: {magic_out}"
+            assert activation_state() == installed
+            machine.succeed("systemctl is-active sshd.service")
+
+            machine.succeed(act("${gen1}"))
+            promoted = activation_state()
+            assert promoted[0] == "${gen1}" and promoted[2] == "gen1", promoted
+
+            # Wrong-host abort via native system.switch.inhibitors.hostName before mutating /etc
             wrong_out = machine.fail(act("${genWrongHost}"))
             assert "hostName : drill -> wrong-host" in wrong_out, f"expected hostName inhibitor: {wrong_out}"
-            machine.succeed("grep -qx gen2 /etc/drill-gen")
+            assert activation_state() == promoted
 
-            # 3. Missing isolated SSH host key (sshHostKeyPresent) aborts before mutating /etc, then recovers
+            # Missing isolated SSH host key aborts before mutating /etc, then recovers
             machine.succeed("mv /var/lib/ssh/ssh_host_ed25519_key /tmp/ssh_key.bak")
-            machine.fail(act("${gen1}"))
-            machine.succeed("grep -qx gen2 /etc/drill-gen")
+            missing_key = machine.fail(act("${genFailUnit}"))
+            assert "aborting switch to prevent sshd lockout" in missing_key, missing_key
+            assert activation_state() == promoted
             machine.succeed("mv /tmp/ssh_key.bak /var/lib/ssh/ssh_host_ed25519_key")
 
-            # 4. Failed systemd unit (exit 4, "19" -> "19") triggers activate-rs autoRollback back to gen2
+            # A failed systemd unit restores the wrapped profile and running configuration.
             fail_out = machine.fail(act("${genFailUnit}"))
             assert "There are changes to critical components of the system:" not in fail_out, f"unexpected inhibitor abort: {fail_out}"
             machine.succeed("journalctl -u drill-boom.service --no-pager | grep -q 'Failed with result'")
-            machine.succeed("grep -qx gen2 /etc/drill-gen")
+            assert activation_state() == promoted
             machine.succeed("test -z \"$(systemctl --failed --no-legend)\"")
 
-            # 5. Unconfirmed magicRollback canary ("19" -> "19") expires after 3s and reverts to gen2
-            magic_out = machine.fail(act("${genMagic}", "--magic-rollback"))
-            assert "There are changes to critical components of the system:" not in magic_out, f"unexpected inhibitor abort: {magic_out}"
-            assert "Timeout elapsed for confirmation" in magic_out, f"magicRollback did not time out: {magic_out}"
-            machine.succeed("grep -qx gen2 /etc/drill-gen")
-
-            # 6. postgresqlMajor inhibitor ("19" -> "20") blocks live switch; NIXOS_NO_CHECK=1 overrides
+            # The postgresqlMajor inhibitor blocks live switch until NIXOS_NO_CHECK=1 overrides it.
             inhibit_out = machine.fail(act("${genInhibit}"))
             assert "postgresqlMajor : 19 -> 20" in inhibit_out, f"expected postgresqlMajor inhibitor: {inhibit_out}"
-            machine.succeed("grep -qx gen2 /etc/drill-gen")
+            assert activation_state() == promoted
             machine.succeed(f"NIXOS_NO_CHECK=1 {act('${genInhibit}')}")
             machine.succeed("grep -qx gen-inhibit /etc/drill-gen")
           '';

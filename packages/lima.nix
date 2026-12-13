@@ -1,9 +1,9 @@
 {
   fetchFromGitHub,
   lib,
+  makeBinaryWrapper,
   mkPackageOverride,
   pkgs,
-  stdenv,
   withQemu ? false,
 }:
 
@@ -11,7 +11,10 @@
 
 mkPackageOverride
   (pkgs.lima.override (
-    lib.optionalAttrs (stdenv.hostPlatform.isDarwin && !withQemu) {
+    {
+      makeWrapper = makeBinaryWrapper;
+    }
+    // lib.optionalAttrs (!withQemu) {
       qemu = pkgs.emptyDirectory;
     }
   ))

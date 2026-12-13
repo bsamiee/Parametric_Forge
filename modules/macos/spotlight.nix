@@ -3,28 +3,6 @@
   siteOptions,
   ...
 }:
-let
-
-  # --- [EXCLUSIONS] ---------------------------------------------------------------------
-
-  cachePaths = [
-    "Library/Caches"
-    ".cache"
-    ".local/state"
-    ".gemini"
-    ".claude"
-    ".codex"
-    ".cargo"
-    ".rustup"
-    ".nuget"
-    ".npm"
-    ".local/share/pnpm"
-    ".local/share/uv"
-    "Library/Developer/CoreSimulator"
-    "Library/Developer/Xcode/DerivedData"
-    "Library/Developer/Xcode/Archives"
-  ];
-in
 {
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
@@ -50,26 +28,38 @@ in
 
         volume = "/System/Volumes/Data";
         stateFile = "/var/db/spotlight-exclusions/state.json";
-        staticExclusions =
-          map (path: "${homeDir}/${path}") (
-            cachePaths
-            ++ [
-              "Library/CloudStorage"
-              "Library/Mobile Documents"
-              "Library/Application Support/FileProvider"
-              "Library/Application Support/dotnet"
-              "Library/Developer/Xcode/UserData/Previews"
-              "Library/Developer/Xcode/iOS DeviceSupport"
-              ".local/share/cargo"
-              ".local/share/rustup"
-              ".local/share/nuget"
-              ".local/share/npm"
-            ]
-          )
-          ++ [ logDir ]
-          ++ lib.concatMap (a: map (p: "${homeDir}/${p}") (a.spotlightExclude or [ ])) (
-            lib.attrValues siteApps
-          );
+        staticExclusions = [
+          logDir
+        ]
+        ++ map (path: "${homeDir}/${path}") (
+          [
+            "Library/Caches"
+            "Library/CloudStorage"
+            "Library/Mobile Documents"
+            "Library/Application Support/FileProvider"
+            "Library/Application Support/dotnet"
+            "Library/Developer/CoreSimulator"
+            "Library/Developer/Xcode/DerivedData"
+            "Library/Developer/Xcode/UserData/Previews"
+            "Library/Developer/Xcode/iOS DeviceSupport"
+            ".cache"
+            ".local/state"
+            ".gemini"
+            ".claude"
+            ".codex"
+            ".cargo"
+            ".rustup"
+            ".nuget"
+            ".npm"
+            ".local/share/pnpm"
+            ".local/share/uv"
+            ".local/share/cargo"
+            ".local/share/rustup"
+            ".local/share/nuget"
+            ".local/share/npm"
+          ]
+          ++ lib.concatMap (app: app.spotlightExclude) (lib.attrValues siteApps)
+        );
         # Ignored artifact roots also contain design work. Limit exclusions to tool outputs.
         artifacts = ".artifacts";
         generatedArtifacts = [
@@ -132,32 +122,38 @@ in
 
         # --- [SPOTLIGHT_EXCLUSIONS]
 
+        spotlightPolicy = (pkgs.formats.plist { }).generate "spotlight-exclusions.plist" {
+          inherit volume stateFile;
+          paths = lib.unique config.local.spotlight.exclusions;
+        };
         scanRepos = pkgs.writeShellApplication {
           name = "spotlight-scan-repos";
-          runtimeInputs = [ pkgs.git ];
+          runtimeInputs = [
+            pkgs.fd
+            pkgs.git
+          ];
           text = ''
             shopt -s nocasematch
-            while IFS= read -r -d "" repository; do
-              repository=''${repository%/}
-              repository=''${repository%/.git}
-              git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
-                while IFS= read -r -d "" relative; do
-                  directory=''${relative%/}
-                  [[ $directory != "$relative" ]] || continue
-                  case "''${directory##*/}" in
-                    ${artifacts}) printf '%s\0' "$repository/$directory"/{${lib.concatStringsSep "," generatedArtifacts}} ;;
-                    ${lib.concatStringsSep "|" generatedDirectories}) printf '%s/%s\0' "$repository" "$directory" ;;
-                  esac
-                done
-            done
+            fd --show-errors --hidden --no-ignore --one-file-system --prune --glob .git --type directory --type file --print0 \
+              ${pruneFlags} -- "$1" |
+              while IFS= read -r -d "" repository; do
+                repository=''${repository%/}
+                repository=''${repository%/.git}
+                git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
+                  while IFS= read -r -d "" relative; do
+                    directory=''${relative%/}
+                    [[ $directory != "$relative" ]] || continue
+                    case "''${directory##*/}" in
+                      ${artifacts}) printf '%s\0' "$repository/$directory"/{${lib.concatStringsSep "," generatedArtifacts}} ;;
+                      ${lib.concatStringsSep "|" generatedDirectories}) printf '%s/%s\0' "$repository" "$directory" ;;
+                    esac
+                  done || exit
+              done
           '';
         };
         spotlightCommand = pkgs.writeShellApplication {
           name = "spotlight-exclusions";
-          runtimeInputs = [
-            pkgs.coreutils
-            pkgs.fd
-          ];
+          runtimeInputs = [ pkgs.coreutils ];
           text = ''
             state_dir=${lib.escapeShellArg (dirOf stateFile)}
             [[ -d $state_dir ]] || /usr/bin/install -d -m 0700 -o root -g wheel "$state_dir"
@@ -165,36 +161,28 @@ in
             exec 9>>"$state_dir/lock"
             /usr/bin/lockf -t 30 9
 
-            scratch=$(mktemp -d)
-            static="$scratch/static"
-            dynamic="$scratch/dynamic"
-            configuration="$scratch/volume.plist"
+            scratch=''${ mktemp -d; }
             trap 'rm -rf -- "$scratch"' EXIT
-            printf '%s\0' ${lib.escapeShellArgs (lib.unique config.local.spotlight.exclusions)} >"$static"
 
             volume=${lib.escapeShellArg volume}
             devRoot=${lib.escapeShellArg devRoot}
-            volume_device=$(/usr/bin/stat -f %d "$volume")
+            volume_device=''${ /usr/bin/stat -f %d "$volume"; }
+            dev_device=
+            [[ ! -d $devRoot || -L $devRoot ]] || dev_device=''${ /usr/bin/stat -f %d "$devRoot"; }
             scan=unavailable
-            {
-              if [[ -d $devRoot && ! -L $devRoot && -r $devRoot && -x $devRoot ]]; then
-                dev_device=$(/usr/bin/stat -f %d "$devRoot")
-                if [[ $dev_device == "$volume_device" ]]; then
-                  scanErrors="$scratch/fd-errors"
-                  if fd --show-errors --hidden --no-ignore --one-file-system --prune --glob .git --type directory --type file --print0 \
-                    ${pruneFlags} -- "$devRoot" 2>"$scanErrors" \
-                    | /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} && [[ ! -s $scanErrors ]]; then
-                    scan=complete
-                  else
-                    cat "$scanErrors" >&2
-                    scan=failed
-                  fi
-                fi
+            if [[ $dev_device == "$volume_device" ]]; then
+              scanErrors="$scratch/scan-errors"
+              if /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} "$devRoot" \
+                >"$scratch/dynamic" 2>"$scanErrors" && [[ ! -s $scanErrors ]]; then
+                scan=complete
+              else
+                cat "$scanErrors" >&2
+                scan=failed
               fi
-            } >"$dynamic"
+            fi
 
-            /usr/bin/mdutil -P "$volume" >"$configuration"
-            /usr/bin/osascript -l JavaScript ${./spotlight.js} "$static" "$dynamic" "$volume" ${lib.escapeShellArg stateFile} "$configuration" "$scan"
+            /usr/bin/mdutil -P "$volume" >"$scratch/volume.plist"
+            /usr/bin/osascript -l JavaScript ${./spotlight.js} ${spotlightPolicy} "$scratch" "$scan"
             [[ $scan != failed ]]
           '';
         };

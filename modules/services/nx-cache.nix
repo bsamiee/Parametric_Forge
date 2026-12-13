@@ -17,6 +17,7 @@
       name = "nx-cache";
       listener = config.systemd.services.${name}.environment;
       port = lib.toInt listener.PORT;
+      provisionUnit = "rustfs-provision.service";
     in
     {
       imports = [
@@ -30,6 +31,7 @@
       local.ports.${toString port} = name;
       local.routes.${name} = lib.mkIf (config.local.site.network.services ? ${name}) {
         address = listener.BIND_ADDRESS;
+        readTimeout = "30m";
       };
       local.storage = {
         buckets.${name} = {
@@ -40,31 +42,31 @@
           buckets = [ name ];
           accessKey = "NX_CACHE_S3_ACCESS_KEY/credential";
           secretKey = "NX_CACHE_S3_SECRET_KEY/credential";
-          units = [ name ];
         };
       };
 
       # --- [SECRETS] --------------------------------------------------------------------
 
       local.machineSecrets = {
-        secrets =
-          lib.mapAttrs
-            (_: item: {
-              ref = user.onePassword.ref item;
-              services = [ name ];
-            })
-            {
-              nx-cache-service-token = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN/token";
-              nx-cache-read-token = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN/credential";
-            };
-        templates."nx-cache.env" = {
-          services = [ name ];
-          content = ''
-            AWS_ACCESS_KEY_ID=${placeholders."storage-${name}-access-key"}
-            AWS_SECRET_ACCESS_KEY=${placeholders."storage-${name}-secret-key"}
-            SERVICE_ACCESS_TOKEN=${placeholders.nx-cache-service-token}
-            READ_ONLY_ACCESS_TOKEN=${placeholders.nx-cache-read-token}
-          '';
+        secrets = lib.mapAttrs (_: item: { ref = user.onePassword.ref item; }) {
+          nx-cache-service-token = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN/token";
+          nx-cache-read-token = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN/credential";
+        };
+        templates = {
+          "nx-cache.env" = {
+            services = [ name ];
+            content = ''
+              SERVICE_ACCESS_TOKEN=${placeholders.nx-cache-service-token}
+              READ_ONLY_ACCESS_TOKEN=${placeholders.nx-cache-read-token}
+            '';
+          };
+          "nx-cache-storage.env" = {
+            # Account keys restart the provisioner, which then restarts this consumer.
+            content = ''
+              AWS_ACCESS_KEY_ID=${placeholders."storage-${name}-access-key"}
+              AWS_SECRET_ACCESS_KEY=${placeholders."storage-${name}-secret-key"}
+            '';
+          };
         };
       };
 
@@ -73,13 +75,9 @@
       systemd.services.${name} = {
         description = "Nx remote cache server";
         wantedBy = [ "multi-user.target" ];
-        after = [
-          "network-online.target"
-          "rustfs-provision.service"
-        ];
-        wants = [ "network-online.target" ];
-        requires = [ "rustfs-provision.service" ];
-        partOf = [ "rustfs-provision.service" ];
+        after = [ provisionUnit ];
+        requires = [ provisionUnit ];
+        partOf = [ provisionUnit ];
         environment = {
           BIND_ADDRESS = lib.mkDefault "127.0.0.1";
           PORT = lib.mkDefault "3000";
@@ -96,7 +94,10 @@
         };
         serviceConfig = {
           ExecStart = lib.getExe pkgs.local.nx-cache-server;
-          EnvironmentFile = templates."nx-cache.env".path;
+          EnvironmentFile = [
+            templates."nx-cache.env".path
+            templates."nx-cache-storage.env".path
+          ];
           Restart = "always";
           RestartSec = "10s";
         };

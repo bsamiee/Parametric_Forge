@@ -6,8 +6,15 @@
   sqlean,
   sqlite-interactive,
   sqlite-vec,
-  writeText,
 }:
+
+let
+  extensions = [
+    "${sqlean}/lib/sqlean"
+    "${sqlite-vec}/lib/vec0"
+    "${libspatialite}/lib/mod_spatialite"
+  ];
+in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
@@ -22,9 +29,7 @@ runCommandLocal "sqlite-extended"
   }
   ''
     makeBinaryWrapper ${lib.getExe sqlite-interactive} "$out/bin/sqlite-extended" \
-      --add-flag "-cmd" --add-flag ".read ${writeText "sqlite-extended.sql" ''
-        .load ${sqlean}/lib/sqlean
-        .load ${sqlite-vec}/lib/vec0
-        .load ${libspatialite}/lib/mod_spatialite
-      ''}"
+      ${lib.concatMapStringsSep " " (
+        path: "--add-flag -cmd --add-flag ${lib.escapeShellArg ".load ${path}"}"
+      ) extensions}
   ''

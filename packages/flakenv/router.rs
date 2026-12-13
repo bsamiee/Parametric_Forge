@@ -1,6 +1,6 @@
 // --- [IMPORTS] ---------------------------------------------------------------------------
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -139,41 +139,46 @@ pub(crate) struct Watch {
 
 impl Watch {
     pub(crate) fn new(path: PathBuf) -> Self {
-        let meta = fs::metadata(&path).ok();
+        let (stamp, identity) = Self::metadata(&path).unzip();
         Self {
             path,
             tracked: None,
-            stamp: meta.as_ref().map(|meta| {
+            stamp,
+            identity,
+        }
+    }
+
+    fn metadata(path: &Path) -> Option<([i64; 4], (u64, u64))> {
+        fs::metadata(path).ok().map(|meta| {
+            (
                 [
                     meta.mtime(),
                     meta.mtime_nsec(),
                     meta.ctime(),
                     meta.ctime_nsec(),
-                ]
-            }),
-            identity: meta.map(|meta| (meta.dev(), meta.ino())),
-        }
+                ],
+                (meta.dev(), meta.ino()),
+            )
+        })
     }
 
     pub(crate) fn is_current(&self) -> bool {
-        let current = Self::new(self.path.clone());
-        current.stamp == self.stamp && current.identity == self.identity
+        self.stamp.zip(self.identity) == Self::metadata(&self.path)
     }
 
     // A refresh only changes the index stamp when the same files still enter the flake.
     pub(crate) fn refresh(&mut self, root: &Path, git: &str, env: &Env) -> bool {
-        if self.is_current() {
+        let current = Self::metadata(&self.path);
+        if self.stamp.zip(self.identity) == current {
             return true;
         }
         let Some(expected) = &self.tracked else {
             return false;
         };
-        let next = Self::new(self.path.clone());
         if tracked_files(root, git, env).is_none_or(|names| sha256_hex(&[&names]) != *expected) {
             return false;
         }
-        self.stamp = next.stamp;
-        self.identity = next.identity;
+        (self.stamp, self.identity) = current.unzip();
         true
     }
 }
@@ -260,6 +265,8 @@ pub(crate) fn resolve(
         let before = source();
         let mut route = evaluate(nix, root, cwd, &runtime.system, choice, env)?;
         inputs.extend(route.watches(root)?);
+        let mut seen = BTreeSet::new();
+        inputs.retain(|input| seen.insert(input.path.clone()));
         let managed = route.snapshot.is_some()
             && route.activation.is_some()
             && inputs.iter().any(|input| input.tracked.is_some());
@@ -311,14 +318,15 @@ pub(crate) fn resolve(
     }
     // Only the first caller evaluates a new route. No caller's environment is persisted.
     with_file_lock(&cache.with_extension("lock"), || {
-        if reload {
-            crate::trust::remove_if_exists(&entry)?;
-        }
         let mut routes = read();
-        if let Some(route) = take(&mut routes, false) {
-            return Ok(route);
-        }
-        let route = take(&mut routes, true).map_or_else(resolve, Ok)?;
+        let route = if reload {
+            resolve()?
+        } else {
+            if let Some(route) = take(&mut routes, false) {
+                return Ok(route);
+            }
+            take(&mut routes, true).map_or_else(resolve, Ok)?
+        };
         if covers(&route) && route.context.is_some() && route.available() {
             let updated = routes
                 .iter()

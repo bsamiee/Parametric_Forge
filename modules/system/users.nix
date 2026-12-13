@@ -159,6 +159,13 @@ in
       { config, lib, ... }:
       let
         inherit (config.local) host user;
+        account = config.users.users.${user.username};
+        accountRecord = lib.escapeShellArg "/Users/${account.name}";
+        loginShell =
+          if lib.types.shellPackage.check account.shell then
+            "/run/current-system/sw${account.shell.shellPath}"
+          else
+            account.shell;
       in
       {
 
@@ -168,10 +175,16 @@ in
 
         # --- [USER_SHELL]
 
-        system.activationScripts.postActivation.text = ''
-          [[ ''${ /usr/bin/dscl . -read /Users/${user.username} UserShell; } == "UserShell: "${lib.escapeShellArg host.shell} ]] \
-            || /usr/bin/dscl . -create /Users/${user.username} UserShell ${lib.escapeShellArg host.shell}
-        '';
+        users.users.${user.username}.shell = lib.mkDefault host.shell;
+        environment.shells = lib.optional (account.shell != null) account.shell;
+        # The primary macOS account is provisioned by macOS. nix-darwin updates only its knownUsers.
+        system.activationScripts.postActivation.text =
+          lib.mkIf (account.shell != null && !lib.elem account.name config.users.knownUsers)
+            ''
+              if [[ ''${ /usr/bin/dscl . -read ${accountRecord} UserShell; } != ${lib.escapeShellArg "UserShell: ${loginShell}"} ]]; then
+                /usr/bin/chsh -l /Local/Default -s ${lib.escapeShellArg loginShell} -- ${lib.escapeShellArg account.name}
+              fi
+            '';
       };
 
     # --- [NIXOS]

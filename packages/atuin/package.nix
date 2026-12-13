@@ -32,7 +32,7 @@ mkPackageOverride pkgs.atuin (
       substituteInPlace crates/atuin-daemon/src/{disk_budget,session_capture/engine/mod}.rs \
         --replace-fail '.fetch_update(' '.try_update('
 
-      # A single encrypted record must fit with its JSON envelope even after a page is split.
+      # Keep Axum's baseline for small records and fit one large record with its JSON envelope.
       substituteInPlace crates/atuin-server/src/router.rs \
         --replace-fail \
           '.route("/api/v0/record", post(handlers::v0::record::post))' \
@@ -43,7 +43,8 @@ mkPackageOverride pkgs.atuin (
                     .layer(axum::extract::DefaultBodyLimit::max(
                         usize::try_from(settings.max_record_size.as_u64())
                             .unwrap_or(usize::MAX)
-                            .saturating_add(1024 * 1024),
+                            .saturating_add(1024 * 1024)
+                            .max(2 * 1024 * 1024),
                     )),
             )
           ''}

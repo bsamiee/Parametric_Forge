@@ -55,6 +55,7 @@ in
           inherit (lib) mkOption types;
           isDeploy = config.local.host.deploy or true;
           cfg = config.local.machineSecrets;
+          runtimeDir = "/run/secrets";
           envVar = name: "SECRET_" + lib.toUpper (builtins.replaceStrings [ "-" "." ] [ "_" "_" ] name);
           secretPlaceholders = lib.mapAttrs (name: _: "@@SECRET:${envVar name}@@") cfg.secrets;
 
@@ -103,7 +104,7 @@ in
               default = "0400";
             };
             services = servicesOpt;
-            path = mkDerived types.str "/run/secrets/${name}";
+            path = mkDerived types.str "${runtimeDir}/${name}";
           };
 
           envFile =
@@ -201,7 +202,7 @@ in
               '') entries}
               shopt -s nullglob dotglob
               stale=()
-              for existing in /run/secrets/*; do
+              for existing in ${lib.escapeShellArg runtimeDir}/*; do
                 base=''${existing##*/}
                 [[ ! -f $existing || -v declared[$base] ]] || stale+=("$existing")
               done
@@ -245,9 +246,9 @@ in
 
           options.local.machineSecrets = {
             dir = mkDerived types.str "/var/lib/secrets";
-            opServiceAccount = mkDerived types.str "/var/lib/secrets/op-service-account";
-            tailscaleAuthKey = mkDerived types.str "/var/lib/secrets/tailscale-auth-key";
-            rootPassword = mkDerived types.str "/var/lib/secrets/root-password";
+            opServiceAccount = mkDerived types.str "${cfg.dir}/op-service-account";
+            tailscaleAuthKey = mkDerived types.str "${cfg.dir}/tailscale-auth-key";
+            rootPassword = mkDerived types.str "${cfg.dir}/root-password";
             placeholder = mkDerived (types.attrsOf types.str) secretPlaceholders;
             secrets = mkOption {
               type = types.attrsOf (
@@ -292,7 +293,7 @@ in
                 {
                   description = "Non-swappable tmpfs for 1Password machine secrets";
                   what = "tmpfs";
-                  where = "/run/secrets";
+                  where = runtimeDir;
                   type = "tmpfs";
                   options = lib.concatStringsSep "," (
                     [
@@ -306,20 +307,17 @@ in
                   );
                   mountConfig.DirectoryMode = "0751";
                   wantedBy = [ "local-fs.target" ];
-                  before = [ "machine-secrets.service" ];
                 }
               ];
 
               systemd.services = {
                 machine-secrets = {
-                  description = "Write 1Password machine secrets into noswap /run/secrets";
+                  description = "Write 1Password machine secrets into ${runtimeDir}";
                   wantedBy = [ "multi-user.target" ];
                   after = [
-                    "run-secrets.mount"
                     "network-online.target"
                     "nss-lookup.target"
                   ];
-                  requires = [ "run-secrets.mount" ];
                   wants = [
                     "network-online.target"
                     "nss-lookup.target"
@@ -329,7 +327,7 @@ in
                   reloadIfChanged = true;
                   unitConfig = {
                     ConditionPathExists = [ cfg.opServiceAccount ];
-                    RequiresMountsFor = [ "/run/secrets" ];
+                    RequiresMountsFor = [ runtimeDir ];
                   };
                   hardening = {
                     profile = "oneshot";
@@ -340,13 +338,17 @@ in
                       "CAP_DAC_OVERRIDE"
                     ];
                     extraSyscalls = [ "@chown" ];
-                    readWritePaths = [ "/run/secrets" ];
+                    readWritePaths = [ runtimeDir ];
                     maxExposure = 45;
                   };
                   environment.TMPDIR = "/tmp";
                   serviceConfig = {
                     Type = "oneshot";
                     RemainAfterExit = true;
+                    UnsetEnvironment = [
+                      "OP_CONNECT_HOST"
+                      "OP_CONNECT_TOKEN"
+                    ];
                     TimeoutStartSec = "45s";
                     Restart = "on-failure";
                     RestartSec = "15s";
@@ -447,6 +449,15 @@ in
         nixTokens = secretFiles.tokens;
         gamDir = "${config.xdg.configHome}/gam";
         gamServiceAccount = "${gamDir}/oauth2service.json";
+        agentConfig = "${config.home.homeDirectory}/.config/1Password/ssh/agent.toml";
+        agentDefaults = (pkgs.formats.toml { }).generate "1password-ssh-agent.toml" {
+          ssh-keys = [
+            {
+              item = user.onePassword.sshKeyItem;
+              inherit (user.onePassword) vault;
+            }
+          ];
+        };
 
         # --- [SECRET_REFERENCES]
 
@@ -654,7 +665,12 @@ in
               exit 1
             fi
             sa_token=$(<"$token_file")
-            op_sa() { env -i HOME="$HOME" TMPDIR="$op_tmp" OP_SERVICE_ACCOUNT_TOKEN="$sa_token" ${opBin} "$@"; }
+            op_sa() {
+              # env expands the selected variable before clearing the inherited environment.
+              # shellcheck disable=SC2016
+              OP_SERVICE_ACCOUNT_TOKEN="$sa_token" env -i -S 'OP_SERVICE_ACCOUNT_TOKEN=''${OP_SERVICE_ACCOUNT_TOKEN}' \
+                HOME="$HOME" TMPDIR="$op_tmp" ${opBin} "$@"
+            }
 
             if ((!files_only)); then
               netrc_tmp=''${| mk_tmp ${lib.escapeShellArg nixNetrc}; }
@@ -784,15 +800,9 @@ in
 
         # --- [SSH_AGENT]
 
-        config.xdg.configFile."1Password/ssh/agent.toml" = lib.mkIf isDarwin {
-          source = (pkgs.formats.toml { }).generate "1password-ssh-agent.toml" {
-            ssh-keys = [
-              {
-                item = user.onePassword.sshKeyItem;
-                inherit (user.onePassword) vault;
-              }
-            ];
-          };
+        config.local.initialFiles.onePasswordAgent = lib.mkIf isDarwin {
+          target = agentConfig;
+          source = agentDefaults;
         };
 
         # --- [ACTIVATION]

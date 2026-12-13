@@ -17,19 +17,8 @@
 
       # --- [STAMPS] ---------------------------------------------------------------------
 
-      hasEntriesInit = ''
-        # shellcheck disable=SC2329
-        _has_entries() {
-          local _ng=0 _rc=1
-          shopt -q nullglob || { _ng=1; shopt -s nullglob; }
-          set -- "$1"/*"$2"
-          (( $# == 0 )) || _rc=0
-          (( !_ng )) || shopt -u nullglob
-          return "$_rc"
-        }
-      '';
       appsDir = "/Applications/Nix Apps";
-      appEntries = suffix: "_has_entries ${lib.escapeShellArg appsDir} ${lib.escapeShellArg suffix}";
+      appEntries = suffix: "compgen -G ${lib.escapeShellArg "${appsDir}/*${suffix}"} >/dev/null";
       usersStamp = {
         key = {
           inherit (config.users) knownUsers;
@@ -66,7 +55,8 @@
           v = "_${lib.replaceStrings [ "-" ] [ "_" ] name}";
           stamp = lib.escapeShellArg "/var/db/nix-darwin-${name}.stamp";
           hash = lib.escapeShellArg (builtins.hashString "sha256" (builtins.toJSON key));
-          sig = "\${| _stamp_stat ${hash} ${lib.concatStringsSep " " paths}; }";
+          sig =
+            if paths == [ ] then hash else "\${| _stamp_stat ${hash} ${lib.concatStringsSep " " paths}; }";
         in
         {
           open = ''
@@ -79,14 +69,7 @@
             if (( ${v}_run )); then
           '';
           close = ''
-              ${
-                if bypass != null then
-                  ''
-                    ${bypass} || printf '%s\n' "${sig}" >${stamp}
-                  ''
-                else
-                  ''printf '%s\n' "${sig}" >${stamp}''
-              }
+              ${lib.optionalString (bypass != null) "${bypass} || "}printf '%s\n' "${sig}" >${stamp}
             fi
           '';
         };
@@ -418,20 +401,27 @@
       config.system.newsyslog = {
         enable = true;
         files.launchd =
-          lib.optionals host.homeManager [
-            {
-              logfilename = "${host.logDir}/launchd/*.log";
-              owner = user.username;
-              group = "staff";
-              mode = "640";
+          let
+            rotation = {
               count = 3;
               size = "1024";
               flags = [
-                "G"
                 "N"
                 "Z"
               ];
-            }
+            };
+          in
+          lib.optionals host.homeManager [
+            (
+              rotation
+              // {
+                logfilename = "${host.logDir}/launchd/*.log";
+                owner = user.username;
+                group = "staff";
+                mode = "640";
+                flags = [ "G" ] ++ rotation.flags;
+              }
+            )
           ]
           ++ (
             config.launchd.daemons
@@ -442,18 +432,15 @@
             ])
             |> lib.remove null
             |> lib.unique
-            |> map (logfilename: {
-              inherit logfilename;
-              owner = "root";
-              group = "wheel";
-              mode = "644";
-              count = 3;
-              size = "1024";
-              flags = [
-                "N"
-                "Z"
-              ];
-            })
+            |> map (
+              logfilename:
+              rotation
+              // {
+                inherit logfilename;
+                owner = "root";
+                group = "wheel";
+              }
+            )
           );
       };
 
@@ -487,7 +474,7 @@
       config.system.activationScripts = {
         preActivation.text = lib.mkMerge [
           (lib.mkOrder 90 verifyStoreMount)
-          (lib.mkOrder 100 "${stampStatInit}${hasEntriesInit}")
+          (lib.mkOrder 100 stampStatInit)
           (lib.mkOrder 200 ''
             [[ -d ${bootDir} ]] || /usr/bin/install -d -m 0755 -o root -g wheel ${bootDir}
             ${lib.concatMapStringsSep "\n" (
@@ -501,7 +488,7 @@
           key = "${config.system.build.fonts}";
           paths = [ (lib.escapeShellArg "/Library/Fonts/Nix Fonts") ];
         };
-        groups.text = mkStampGate {
+        groups.text = lib.mkIf (config.users.knownGroups != [ ]) (mkStampGate {
           name = "groups";
           key = {
             inherit (config.users) knownGroups;
@@ -510,7 +497,7 @@
           paths = map (
             name: lib.escapeShellArg "/var/db/dslocal/nodes/Default/groups/${name}.plist"
           ) config.users.knownGroups;
-        };
+        });
         networking.text = mkStampGate {
           name = "networking";
           key = {
@@ -570,12 +557,14 @@
             "/etc/pam.d/sudo_local"
           ];
         };
-        users.text = lib.mkMerge [
-          (mkStampGate (usersStamp // { name = "users"; }))
-          (lib.mkOrder 2010 ''
-            (( !_users_run )) || /bin/cp -f /var/db/nix-darwin-users.stamp /var/db/nix-darwin-checks-users.stamp
-          '')
-        ];
+        users.text = lib.mkIf (config.users.knownUsers != [ ]) (
+          lib.mkMerge [
+            (mkStampGate (usersStamp // { name = "users"; }))
+            (lib.mkOrder 2010 ''
+              (( !_users_run )) || /bin/cp -f /var/db/nix-darwin-users.stamp /var/db/nix-darwin-checks-users.stamp
+            '')
+          ]
+        );
         applications.text = mkStampGate {
           name = "applications";
           key = "${config.system.build.applications}";
@@ -624,7 +613,7 @@
           }
         ) bootJobs
         // {
-          activate-system.script = lib.mkBefore "${stampStatInit}${hasEntriesInit}";
+          activate-system.script = lib.mkBefore stampStatInit;
         };
     };
 }

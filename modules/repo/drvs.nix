@@ -14,18 +14,19 @@ let
   # --- [DRV_PATHS] ----------------------------------------------------------------------
 
   drvPathOf = drv: builtins.unsafeDiscardStringContext drv.drvPath;
-  drvPathsOf = lib.concatMapAttrs (
+  toplevelPath = configuration: drvPathOf configuration.config.system.build.toplevel;
+  probePaths = lib.concatMapAttrs (
     name: configuration:
     let
       inherit (configuration.config.local) host;
     in
     {
-      ${name} = drvPathOf configuration.config.system.build.toplevel;
+      ${name} = toplevelPath configuration;
     }
     // lib.optionalAttrs host.deploy {
       "${name}-deploy" = drvPathOf (mkDeployNode host configuration).profiles.system.path;
     }
-  );
+  ) (lib.mapAttrs (_: mkHost) config.local.probes);
 
   # --- [SERVICE_DETECTORS] --------------------------------------------------------------
 
@@ -76,9 +77,7 @@ let
       tailnetOnly =
         paths == [ ]
         && tailnetCidrs != [ ]
-        &&
-          lib.sort builtins.lessThan (lib.unique allowlist)
-          == lib.sort builtins.lessThan (lib.unique tailnetCidrs);
+        && lib.genAttrs allowlist (_: null) == lib.genAttrs tailnetCidrs (_: null);
       subroutes = lib.mapAttrs (_: sr: { inherit (sr) port paths allowlist; }) r.subroutes;
     };
 
@@ -130,16 +129,38 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config.flake.lib = {
-    drvPaths = {
-      hosts = drvPathsOf (self.darwinConfigurations // self.nixosConfigurations);
-      probes = drvPathsOf (lib.mapAttrs (_: mkHost) config.local.probes);
-      packages = lib.genAttrs config.systems (
-        system: lib.mapAttrs (_: drvPathOf) self.packages.${system}
+    drvPaths =
+      lib.genAttrs
+        [
+          "packages"
+          "devShells"
+        ]
+        (output: lib.genAttrs config.systems (system: lib.mapAttrs (_: drvPathOf) self.${output}.${system}))
+      // {
+        hosts =
+          lib.mapAttrs (_: toplevelPath) (self.darwinConfigurations // self.nixosConfigurations)
+          // lib.mapAttrs' (
+            name: node: lib.nameValuePair "${name}-deploy" (drvPathOf node.profiles.system.path)
+          ) self.deploy.nodes;
+        probes = probePaths;
+      };
+
+    # Group metadata before looking up the configurations so system names stay cheap to enumerate.
+    ciSystems =
+      managedHosts
+      |> lib.attrsToList
+      |> lib.groupBy (host: host.value.system)
+      |> lib.mapAttrs (
+        _: hostsForSystem:
+        lib.listToAttrs hostsForSystem
+        |> lib.mapAttrs (
+          name: host:
+          if host.class == "darwin" then
+            self.darwinConfigurations.${name}.system
+          else
+            self.nixosConfigurations.${name}.config.system.build.toplevel
+        )
       );
-      devShells = lib.genAttrs config.systems (
-        system: lib.mapAttrs (_: drvPathOf) self.devShells.${system}
-      );
-    };
 
     # Strictly flake-level (<0.15 s cold, 0 perSystem, 0 nixpkgs, 0 OS/HM eval, 0 context)
     inventory = {
@@ -224,5 +245,18 @@ in
 
     # Keep NixOS evaluation lazy for consumers of the site inventory.
     nixosInventory = lib.mapAttrs nixosHostInventory self.nixosConfigurations;
+
+    infrastructure = {
+      inherit (network) domain;
+      inherit (network.tailnet) serverTags;
+      niks3 = network.services.nix-cache.url;
+      hosts = lib.mapAttrs (name: host: {
+        inherit (host) address;
+        cnames = lib.catAttrs "host" (lib.attrValues self.lib.nixosInventory.${name}.routes);
+      }) (lib.filterAttrs (_: host: host.deploy) hosts);
+      runners = lib.mapAttrs (_: runner: { inherit (runner) repository tempDir; }) (
+        lib.mergeAttrsList (lib.catAttrs "runners" (lib.attrValues self.lib.nixosInventory))
+      );
+    };
   };
 }

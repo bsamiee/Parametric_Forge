@@ -1,6 +1,7 @@
 """Startup module opening a debugpy endpoint on SIGUSR2 or a `BLENDER_DEBUGPY_PORT` launch, with stack dumps on SIGUSR1 and fatal signals."""
 
 import atexit
+from contextlib import ExitStack
 import faulthandler
 import os
 from pathlib import Path
@@ -12,8 +13,6 @@ import threading
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 RECORD = Path(tempfile.gettempdir(), "blender-debug", str(os.getpid()))
-# Blender reloads startup modules in place; the signal handlers and waiter live until process exit.
-ARMED = previous if isinstance(previous := globals().get("ARMED"), threading.Event) else threading.Event()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -24,7 +23,9 @@ def listen(port: int | None, /) -> None:
     import debugpy  # ruff: ignore[import-outside-top-level]
 
     debugpy.configure(subProcess=False)
-    RECORD.with_suffix(".port").write_text(str(debugpy.listen(("127.0.0.1", port or 0))[1]), encoding="utf-8")
+    staging = RECORD.with_suffix(".listening")
+    staging.write_text(str(debugpy.listen(("127.0.0.1", port or 0))[1]), encoding="utf-8")
+    staging.replace(RECORD.with_suffix(".port"))
     if port is not None:
         debugpy.wait_for_client()
 
@@ -35,34 +36,43 @@ def watch(reader: int, /) -> None:
         listen(None)
 
 
-def release() -> None:
-    """Removes the files of a process that exits normally."""
-    for path in RECORD.parent.glob(f"{RECORD.name}.*"):
-        path.unlink(missing_ok=True)
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 def register() -> None:
     """Arms the dumps and the SIGUSR2 endpoint, then holds a `BLENDER_DEBUGPY_PORT` launch until a client attaches."""
-    if sys.platform != "darwin" or ARMED.is_set():
+    # Blender reloads startup modules in place. The handlers stay armed through that reload.
+    if sys.platform != "darwin" or "_debug_resources" in globals():
         return
+    raw_port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")
+    port = int(raw_port) if raw_port else None
+    if port is not None and not 0 <= port <= 65535:
+        raise ValueError("BLENDER_DEBUGPY_PORT must be in the range 0–65535")
     RECORD.parent.mkdir(parents=True, exist_ok=True)
     arming = RECORD.with_suffix(".arming")
-    stacks = arming.open("wb")
-    ARMED.set()
-    port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")
-    atexit.register(release)
-    faulthandler.enable(stacks)
-    faulthandler.register(signal.SIGUSR1, stacks)
-    if port:
-        signal.signal(signal.SIGUSR2, signal.SIG_IGN)
-    else:
-        reader, writer = os.pipe()
-        os.set_blocking(writer, False)
-        faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
-        threading.Thread(target=watch, args=(reader,), daemon=True).start()
-    arming.replace(RECORD.with_suffix(".stacks"))
-    if port:
-        listen(int(port))
+    with ExitStack() as resources:
+        resources.callback(arming.unlink, missing_ok=True)
+        stacks = resources.enter_context(arming.open("wb"))
+        faulthandler.enable(stacks)
+        resources.callback(faulthandler.disable)
+        faulthandler.register(signal.SIGUSR1, stacks)
+        resources.callback(faulthandler.unregister, signal.SIGUSR1)
+        if port is None:
+            reader, writer = os.pipe()
+            resources.callback(os.close, reader)
+            resources.callback(os.close, writer)
+            os.set_blocking(writer, False)
+            faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
+            resources.callback(faulthandler.unregister, signal.SIGUSR2)
+            threading.Thread(target=watch, args=(reader,), daemon=True).start()
+        else:
+            previous = signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+            resources.callback(signal.signal, signal.SIGUSR2, signal.SIG_DFL if previous is None else previous)
+        resources.callback(arming.replace(RECORD.with_suffix(".stacks")).unlink, missing_ok=True)
+        resources.callback(RECORD.with_suffix(".port").unlink, missing_ok=True)
+        resources.callback(RECORD.with_suffix(".listening").unlink, missing_ok=True)
+        armed = resources.pop_all()
+        atexit.register(armed.close)
+        globals()["_debug_resources"] = armed
+    if port is not None:
+        listen(port)

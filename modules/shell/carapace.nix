@@ -26,10 +26,32 @@
     let
       inherit (config.local) theme;
       inherit (theme) roles;
+      yaml = pkgs.formats.yaml { };
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
       carapace = lib.getExe config.programs.carapace.finalPackage;
+      zshReplacements = {
+        "local command=\"$(basename $words[1])\"" = "local command=\"\${words[1]:t}\"";
+        "$(print -roC1 -- \${(k)builtins})" = "\${(F)\${(ok)builtins}}";
+        "$(print -l \${(ok)functions})" = "\${(F)\${(ok)functions}}";
+        "$(print -l \${\${(k)jobtexts}/#/%%%%})" = "\${(F)\${\${(k)jobtexts}/#/%%%%}}";
+        "$(print -l \${(ok)parameters})" = "\${(F)\${(ok)parameters}}";
+      }
+      //
+        lib.genAttrs'
+          [
+            "''"
+            "'"
+            "\\\""
+          ]
+          (
+            quote:
+            let
+              input = "\"\${compline}${quote}\"";
+            in
+            lib.nameValuePair "echo ${input} | xargs carapace " "<<<${input} xargs ${carapace} "
+          );
       carapaceInit =
         zshInit "carapace-init"
           {
@@ -54,6 +76,7 @@
               ${lib.getExe pkgs.buildPackages.check-jsonschema} \
                 --schemafile "$TMPDIR/carapace-schema.json" "''${specs[@]}"
             fi
+            set -o pipefail
             ${carapace} _carapace zsh | awk '
               /^export PATH=/ { next }
               /^compdef _carapace_completer / {
@@ -65,11 +88,18 @@
               }
               { print }
               END { if (!found) exit 1 }
-            ' > $out/init.zsh
-            substituteInPlace $out/init.zsh --replace-fail \
-              'local command="$(basename $words[1])"' \
-              'local command="''${words[1]:t}"' \
-              --replace-fail 'xargs carapace ' 'xargs ${carapace} '
+            ' > "$out/init.zsh"
+            substituteInPlace "$out/init.zsh" ${
+              lib.concatMapAttrsStringSep " " (
+                before: after:
+                "--replace-fail ${
+                  lib.escapeShellArgs [
+                    before
+                    after
+                  ]
+                }"
+              ) zshReplacements
+            }
           '';
     in
     {
@@ -77,7 +107,7 @@
       # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.carapace.specs = lib.mkOption {
-        type = lib.types.attrsOf (pkgs.formats.yaml { }).type;
+        type = lib.types.attrsOf yaml.type;
         default = { };
       };
 
@@ -123,24 +153,19 @@
             };
         };
       }
-      // (
-        lib.genAttrs [
-          "doppler"
-          "hostinger"
-          "ipsw"
-          "pdfcpu"
-          "regctl"
-          "tscli"
-          "yq"
-        ] (_: "cobra")
-        |> lib.mapAttrs' (
-          name: variant: lib.nameValuePair "carapace/choices/${name}" { text = "${name}/${variant}@bridge"; }
-        )
-      )
+      // (lib.genAttrs' [
+        "doppler"
+        "hostinger"
+        "ipsw"
+        "pdfcpu"
+        "regctl"
+        "tscli"
+        "yq"
+      ] (name: lib.nameValuePair "carapace/choices/${name}" { text = "${name}/cobra@bridge"; }))
       // lib.mapAttrs' (
         name: spec:
         lib.nameValuePair "carapace/specs/${name}.yaml" {
-          source = (pkgs.formats.yaml { }).generate "carapace-${name}.yaml" (spec // { inherit name; });
+          source = yaml.generate "carapace-${name}.yaml" (spec // { inherit name; });
         }
       ) config.local.carapace.specs;
 

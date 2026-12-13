@@ -11,7 +11,16 @@
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  flake.modules.homeManager.darwin = { pkgs, ... }: {
-    home.packages = [ pkgs.local.pdfm-mcp ];
-  };
+  flake.modules.homeManager.darwin =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    {
+      home.packages = lib.optional (
+        config.local.applications ? parallels && pkgs.stdenv.hostPlatform.isAarch64
+      ) pkgs.local.pdfm-mcp;
+    };
 }

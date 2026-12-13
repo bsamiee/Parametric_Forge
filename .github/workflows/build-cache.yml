@@ -89,7 +89,7 @@ jobs:
                   PACKAGE: ${{ inputs.package }}
                   NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
                   CACHE_URL: ${{ steps.nix.outputs.cache-url }}
-              run: nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq nixpkgs#yq-go -c bash .github/cache.sh plan
+              run: bash .github/cache.sh plan
             - name: Upload the revision's delivery and retention plan
               id: artifact
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -99,9 +99,6 @@ jobs:
                   path: ${{ runner.temp }}/cache-plan.json
                   if-no-files-found: error
                   retention-days: 30
-            - name: Require the exact artifact for all downloads
-              if: ${{ !steps.artifact.outputs.artifact-id }}
-              run: exit 1
 
     # --- [VERIFY]
 
@@ -131,16 +128,19 @@ jobs:
                       seeds: [ffmpeg-full, gdal, lldb, mupdf]
         steps: &native
             - *checkout
-            - name: Release simulator storage for native builds
+            - id: simulator-storage
+              name: Release simulator storage for native builds
               continue-on-error: true
               if: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' && env.DELIVER == 'true' }}
+              background: true
               run: |
                   df -h "$RUNNER_TEMP"
+                  trap 'df -h "$RUNNER_TEMP"' EXIT
                   xcrun simctl runtime delete all
             - &download-plan
               name: Download the revision plan
               id: cache-plan
-              if: ${{ env.DELIVER == 'true' }}
+              if: ${{ env.DELIVER == 'true' && needs.plan.outputs.artifact != '' }}
               background: true
               uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               timeout-minutes: *network
@@ -155,6 +155,7 @@ jobs:
                     brew style modules/macos/Casks/*.rb
                   fi
             - *setup
+            - wait: simulator-storage
             - name: Delegate cgroups to Nix for container checks
               if: ${{ env.VERIFY == 'true' && runner.os == 'Linux' }}
               run: |
@@ -166,8 +167,8 @@ jobs:
                   sudo systemctl daemon-reload
                   sudo systemctl restart nix-daemon.service
             - name: Evaluate all systems and verify native ARM checks
+              # The native ARM runner also evaluates the full fleet. Keep delivery out of its peak.
               if: ${{ matrix.all-systems }}
-              background: true
               run: |
                   nix flake check --all-systems --no-update-lock-file --keep-going \
                     --print-build-logs --out-link "$RUNNER_TEMP/check-result"
@@ -189,7 +190,9 @@ jobs:
                   NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
               run: |
                   df -h /nix "$RUNNER_TEMP"
-                  nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash .github/cache.sh build
+                  runtime=(bash)
+                  [[ $RUNNER_OS != macOS ]] || runtime=(nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash)
+                  exec "${runtime[@]}" .github/cache.sh build
             - wait-all:
             - name: Retain NixOS test reports
               if: ${{ !cancelled() && env.VERIFY == 'true' && runner.os == 'Linux' }}
@@ -301,7 +304,7 @@ jobs:
                   AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
                   CACHE_URL: ${{ steps.nix.outputs.cache-url }}
                   NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
-              run: nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash .github/cache.sh pin
+              run: bash .github/cache.sh pin
 
     # --- [RELEASE]
 

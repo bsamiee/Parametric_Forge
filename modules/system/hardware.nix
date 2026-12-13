@@ -50,14 +50,8 @@ in
             ];
             default = "systemd-boot";
           };
-          secureBoot = mkOption {
-            type = types.bool;
-            default = false;
-          };
-          measuredBoot = mkOption {
-            type = types.bool;
-            default = false;
-          };
+          secureBoot = lib.mkEnableOption "Secure Boot with the selected loader";
+          measuredBoot = lib.mkEnableOption "Lanzaboote's measured boot";
           ssd = mkOption {
             type = types.bool;
             default = true;
@@ -83,12 +77,27 @@ in
               message = "local.hardware.bootloader = \"lanzaboote\" requires flake input inputs.lanzaboote";
             }
             {
-              assertion = cfg.secureBoot -> (cfg.bootloader != "systemd-boot");
-              message = "local.hardware.secureBoot requires bootloader = \"limine\" or \"lanzaboote\"";
+              assertion =
+                cfg.secureBoot
+                -> (
+                  (cfg.bootloader == "lanzaboote" && (config.boot.lanzaboote.enable or false))
+                  || (
+                    cfg.bootloader == "limine"
+                    && config.boot.loader.limine.enable
+                    && config.boot.loader.limine.secureBoot.enable
+                  )
+                );
+              message = "local.hardware.secureBoot requires an enabled Secure Boot loader";
             }
             {
-              assertion = cfg.measuredBoot -> (cfg.bootloader == "lanzaboote");
-              message = "local.hardware.measuredBoot requires bootloader = \"lanzaboote\"";
+              assertion =
+                cfg.measuredBoot
+                -> (
+                  cfg.bootloader == "lanzaboote"
+                  && (config.boot.lanzaboote.enable or false)
+                  && (config.boot.lanzaboote.measuredBoot.enable or false)
+                );
+              message = "local.hardware.measuredBoot requires Lanzaboote measured boot to be enabled";
             }
           ];
 
@@ -143,7 +152,6 @@ in
           boot.lanzaboote = mkIf (cfg.bootloader == "lanzaboote") {
             enable = true;
             pkiBundle = mkDefault "/var/lib/sbctl";
-            configurationLimit = mkDefault 1;
             autoGenerateKeys.enable = mkDefault true;
             measuredBoot = mkIf cfg.measuredBoot {
               enable = true;
@@ -209,11 +217,16 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   flake.packages = lib.mkIf (inputs ? nixos-wsl) (
-    lib.foldlAttrs (
-      acc: name: host:
-      lib.recursiveUpdate acc {
-        ${host.system}."wsl-${name}" = self.nixosConfigurations.${name}.config.system.build.tarballBuilder;
-      }
-    ) { } wslHosts
+    lib.attrValues wslHosts
+    |> lib.groupBy (host: host.system)
+    |> lib.mapAttrs (
+      _: hosts:
+      lib.listToAttrs (
+        map (host: {
+          name = "wsl-${host.name}";
+          value = self.nixosConfigurations.${host.name}.config.system.build.tarballBuilder;
+        }) hosts
+      )
+    )
   );
 }

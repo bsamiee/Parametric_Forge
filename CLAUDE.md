@@ -87,7 +87,7 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 
 ## [04]-[RUNTIME_CONTRACTS]
 
-- Declare tools, variables, routes, and explicit setup in the project flake. [Builder](modules/dev/envs/builders.nix)
+- Declare tools, variables, routes, and explicit setup in the project flake. [Development shells](modules/dev/envs/shells.nix)
 - Verify selection and restoration through the actual caller. Include a second worktree for route changes. [Integration](modules/dev/envs/flakenv.nix)
 - Keep daemon settings and `flake.lib.ciNixConf` in the Nix module. Derive remote builders from declared capabilities. [Nix](modules/system/nix.nix)
 - Inspect the effective daemon and worker configuration when changing build behavior

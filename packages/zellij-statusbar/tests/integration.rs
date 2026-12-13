@@ -1250,7 +1250,7 @@ fn slots_without_a_valid_role_draw_nothing() -> Result<(), Failure> {
 #[rstest]
 #[case::agent(agent(AttentionStatus::Working, None), Outcome::default())]
 #[case::asking(asking(0), Outcome::default())]
-#[case::failed(with_status(AttentionStatus::Failed, None), outcome(RenderResponse::All, [Effect::ListClients]))]
+#[case::failed(with_status(AttentionStatus::Failed, None), outcome(RenderResponse::All, []))]
 fn pane_retitles_redraw_only_where_a_readout_shows_the_label(
     #[case] pane: PaneInfo,
     #[case] want: Outcome,

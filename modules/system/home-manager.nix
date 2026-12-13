@@ -57,24 +57,70 @@ in
         let
           stampFile = "${stampDir}/${relName}.stamp";
           stamp = lib.escapeShellArg stampFile;
-          hashArg = lib.escapeShellArg (builtins.hashString "sha256" key);
-          pathArgs = lib.concatStringsSep " " paths;
+          directory = lib.escapeShellArg (dirOf stampFile);
+          hash = builtins.hashString "sha256" key;
+          signature =
+            if paths == [ ] then hash else "\${| _stamp_stat ${hash} ${lib.concatStringsSep " " paths}; }";
         in
-        ''
+        lib.optionalString (paths != [ ]) ''
           _stamp_ng=0
           shopt -q nullglob || { _stamp_ng=1; shopt -s nullglob; }
-          _sig=''${| _stamp_stat ${hashArg} ${pathArgs}; }
+        ''
+        + ''
+          _sig=${signature}
           _prev=""
           [[ ! -f ${stamp} ]] || IFS= read -r _prev <${stamp} || :
           if [[ $_prev != "$_sig" ]]; then
             _stamp_write=1
             ${body}
             if (( _stamp_write )) && [[ ! -v DRY_RUN ]]; then
-              [[ -d ${lib.escapeShellArg (dirOf stampFile)} ]] || mkdir -p ${lib.escapeShellArg (dirOf stampFile)}
-              printf '%s\n' "''${| _stamp_stat ${hashArg} ${pathArgs}; }" >${stamp}
+              [[ -d ${directory} ]] || mkdir -p ${directory}
+              printf '%s\n' "${signature}" >${stamp}
             fi
           fi
+        ''
+        + lib.optionalString (paths != [ ]) ''
           (( !_stamp_ng )) || shopt -u nullglob
+        '';
+
+      # --- [INITIAL_FILES] --------------------------------------------------------------
+
+      # Link a complete, writable file once. Existing files and symlinks belong to the user.
+      seed = pkgs.writeShellApplication {
+        name = "initialize-preference";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = ''
+          target=$1
+          umask 077
+          mkdir -p -- "''${target%/*}"
+          tmp=''${ mktemp -- "$target.XXXXXX"; }
+          trap 'rm -f -- "$tmp"' EXIT
+          cat -- "$2" >"$tmp"
+          ln -T -- "$tmp" "$target" || [[ -e $target || -L $target ]]
+        '';
+      };
+
+      seedPreference =
+        _:
+        {
+          target,
+          source,
+          existing,
+        }:
+        let
+          absent = lib.concatMapStringsSep " && " (p: "! -e ${p} && ! -L ${p}") (
+            map lib.escapeShellArg ([ target ] ++ existing)
+          );
+        in
+        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+          if [[ ${absent} ]]; then
+            run ${lib.getExe seed} ${
+              lib.escapeShellArgs [
+                target
+                source
+              ]
+            }
+          fi
         '';
 
       # --- [JSON_PATCHES] ---------------------------------------------------------------
@@ -94,30 +140,27 @@ in
               cfg.expr
             else
               ''
-                (getpath($path) | if . == null then {} else . end) as $target
-                | if ($target | type) != "object" then error("expected an object at the patch path")
-                  else setpath($path; $target + $patch) end
+                (getpath($path) | objects // (nulls | {}) // error("expected an object at the patch path")) as $target
+                | setpath($path; $target + $patch)
               '';
           jqApply = lib.escapeShellArg ''
-            if length != 1 or (.[0] | type) != "object" then error("expected one JSON object") else .[0] end
-            | . as $original
-            | [(${jqPatch})] as $result
-            | if ($result | length) != 1 or ($result[0] | type) != "object"
-              then error("patch must produce one JSON object") else $result[0] end
-            | if $creating or . != $original then . else null end
+            def one($why): (select(length == 1 and (.[0] | type == "object")) // error($why))[0];
+            one("expected one JSON object") as $original
+            | $original | [(${jqPatch})] | one("patch must produce one JSON object")
+            | select($creating or . != $original) // null
           '';
           appRunning = lib.optionalString (cfg.exe != null) "${pgrepBin} -qx ${lib.escapeShellArg cfg.exe}";
           body = ''
             _patch_json() (
-              local file=${fileArg} creating=false before original result rc=0 tmp
+              local file=${fileArg} creating=false before original="" result rc=0 tmp
               _patch_source_unchanged() {
                 local current=""
-                [[ ! -L $file && $before == "''${| _stamp_stat "" "$file"; }" ]] \
+                [[ -f $file && ! -L $file && $before == "''${| _stamp_stat "" "$file"; }" ]] \
                   && ! IFS= read -r -d "" current <"$file" && [[ $current == "$original" ]]
               }
               ${lib.optionalString (cfg.exe != null) "if ${appRunning}; then return 75; fi"}
-              if [[ -L $file ]]; then return 75; fi
-              if [[ -f $file && -s $file && -w $file ]]; then
+              [[ ! -L $file ]] || return 75
+              if [[ -f $file && -s $file && -r $file && -w $file ]]; then
                 before=''${| _stamp_stat "" "$file"; }
                 if IFS= read -r -d "" original <"$file"; then
                   printf 'jsonPatch-%s: embedded NUL in %s\n' ${lib.escapeShellArg name} "$file" >&2
@@ -149,7 +192,7 @@ in
               if [[ ! -d ''${file%/*} ]]; then
                 install -d -m ${lib.escapeShellArg cfg.dirMode} -- "''${file%/*}" || return
               fi
-              tmp=$(mktemp -- "$file.XXXXXX") || return
+              tmp=''${ mktemp -- "$file.XXXXXX"; } || return
               trap 'rm -f -- "$tmp"' EXIT
               [[ $creating == true ]] || ${copyMetadata} -- "$file" "$tmp" || return
               printf '%s\n' "$result" >"$tmp" || return
@@ -164,7 +207,7 @@ in
                 return 1
               fi
               _patch_source_unchanged || return 75
-              mv -fT -- "$tmp" "$file"
+              mv --no-copy -fT -- "$tmp" "$file"
             )
             _patch_rc=0
             _patch_json || _patch_rc=$?
@@ -205,6 +248,22 @@ in
                   extraKey = lib.mkOption {
                     type = lib.types.str;
                     default = "";
+                  };
+                };
+              }
+            );
+            default = { };
+          };
+          initialFiles = lib.mkOption {
+            type = lib.types.attrsOf (
+              lib.types.submodule {
+                options = {
+                  target = lib.mkOption { type = lib.types.str; };
+                  source = lib.mkOption { type = lib.types.path; };
+                  existing = lib.mkOption {
+                    type = lib.types.listOf lib.types.str;
+                    default = [ ];
+                    description = "Other configuration paths that take precedence over initialization.";
                   };
                 };
               }
@@ -305,6 +364,11 @@ in
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
+      # Stamp by destination so deleting an initial file remains a user choice.
+      config.local.activationStamps = lib.mapAttrs (_: file: {
+        key = lib.mkDefault file.target;
+      }) config.local.initialFiles;
+
       config.home.activation = {
         stampStatInit = lib.hm.dag.entryBefore [ "writeBoundary" ] stampStatInit;
 
@@ -312,8 +376,8 @@ in
           if [[ ! -v DRY_RUN ]]; then
             (
               shopt -s array_expand_once nullglob
-              enable -f rm rm 2>/dev/null || :
               stamp_dir=${lib.escapeShellArg stampDir}
+              obsolete=()
               declare -A _keep=(${
                 (
                   lib.attrNames config.local.activationStamps
@@ -325,22 +389,14 @@ in
               for _f in "$stamp_dir"/*.stamp "$stamp_dir"/json/*.stamp; do
                 _rel=''${_f#"$stamp_dir/"}
                 _rel=''${_rel%.stamp}
-                [[ -v _keep[$_rel] ]] || rm -f -- "$_f"
+                [[ -v _keep[$_rel] ]] || obsolete+=("$_f")
               done
-              rm -f -- ${
-                lib.escapeShellArgs [
-                  "${config.xdg.stateHome}/adobe-developer-prefs.stamp"
-                  "${config.xdg.stateHome}/acrobat-jsprefs.stamp"
-                  "${config.xdg.stateHome}/parallels-server.stamp"
-                  "${config.xdg.stateHome}/doppler/scopes.stamp"
-                ]
-              }
-              legacy_doppler=${lib.escapeShellArg "${config.xdg.stateHome}/doppler"}
-              [[ ! -d $legacy_doppler ]] || rmdir -- "$legacy_doppler" 2>/dev/null || :
+              (( ''${#obsolete[@]} == 0 )) || rm -f -- "''${obsolete[@]}"
             )
           fi
         '';
       }
+      // lib.mapAttrs seedPreference config.local.initialFiles
       // lib.mapAttrs' (
         name: cfg: lib.nameValuePair "jsonPatch-${name}" (mkJsonPatch name cfg)
       ) config.local.jsonPatches;

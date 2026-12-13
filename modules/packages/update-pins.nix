@@ -20,27 +20,33 @@ in
 
       # --- [UPDATE_PINS] ----------------------------------------------------------------
 
-      nixUpdatePackages = lib.filterAttrs (_: pkg: pkg.passthru ? nixUpdate) localPackages;
-      nixUpdateDeps = lib.mapAttrs (name: _: localPkgDeps nixUpdatePackages name) nixUpdatePackages;
-      waves = lib.partition (name: nixUpdateDeps.${name} == [ ]) (lib.attrNames nixUpdatePackages);
       repoPath = path: lib.removePrefix "./" (lib.path.removePrefix ../.. path);
+      statusbar = ../../packages/zellij-statusbar;
       configFile = pkgs.writeText "update-pins-config.json" (
         builtins.toJSON {
           spec = manifest.sources;
-          pkg_flags = lib.mapAttrs (_: pkg: pkg.passthru.nixUpdate) nixUpdatePackages;
-          package_waves = [
-            waves.right
-          ]
-          ++ map lib.singleton (lib.toposort (a: b: lib.elem a nixUpdateDeps.${b}) waves.wrong).result;
+          recipes =
+            lib.filterAttrs (_: pkg: pkg.passthru ? nixUpdate) localPackages
+            |> lib.mapAttrs (
+              name: pkg: {
+                flags = pkg.passthru.nixUpdate;
+                files = map repoPath (
+                  [ manifest.recipes.${name} ]
+                  ++ lib.optional (
+                    manifest.recipes.${name} == ../../packages/clangsharp/package.nix
+                  ) ../../packages/clangsharp/deps.json
+                );
+              }
+            );
+          package_dependencies = lib.mapAttrs (name: _: localPkgDeps localPackages name) localPackages;
           inherit (pkgs.stdenv.hostPlatform) system;
           nixpkgs = inputs.nixpkgs.outPath;
           pins_file = repoPath ./pins.json;
-          versions_file = ".github/actions/nix-env/versions.json";
+          versions_file = repoPath ../../.github/actions/nix-env/versions.json;
           cask_dir = repoPath ../macos/Casks;
           packages_dir = repoPath ../../packages;
-          rust_toolchain = repoPath ../../packages/zellij-statusbar/rust-toolchain.toml;
+          statusbar_dir = repoPath statusbar;
           zellij_recipe = repoPath ../../packages/zellij-unwrapped.nix;
-          statusbar_manifest = repoPath ../../packages/zellij-statusbar/Cargo.toml;
           npm_tools_dir = repoPath ../../packages/npm-tools;
           uv_tools_dirs = [
             (repoPath ../../packages/uv-tools/headless)
@@ -69,7 +75,14 @@ in
           pkgs.yq-go
         ];
         text = ''
-          exec ${lib.getExe (pythonFor pkgs)} ${./update-pins.py} --config ${configFile} "$@"
+          exec ${
+            lib.escapeShellArgs [
+              (lib.getExe (pythonFor pkgs))
+              "${./update-pins.py}"
+              "--config"
+              configFile
+            ]
+          } "$@"
         '';
       };
     in

@@ -31,13 +31,15 @@
 
       # --- [PROFILES]
 
-      baseStrict = {
+      baseSandbox = {
+        CapabilityBoundingSet = "";
         DevicePolicy = "closed";
         LockPersonality = true;
         NoNewPrivileges = true;
         PrivateDevices = true;
         PrivateIPC = true;
         PrivateTmp = true;
+        PrivateUsers = true;
         ProcSubset = "pid";
         ProtectClock = true;
         ProtectControlGroups = "strict";
@@ -49,54 +51,38 @@
         ProtectProc = "invisible";
         ProtectSystem = "strict";
         RemoveIPC = true;
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
         RestrictNamespaces = true;
         RestrictRealtime = true;
         RestrictSUIDSGID = true;
         SystemCallArchitectures = "native";
+        SystemCallFilter = [
+          "@system-service"
+          "~@privileged"
+          "~@resources"
+        ];
         UMask = "0077";
       };
 
-      baseSyscalls = [
-        "@system-service"
-        "~@privileged"
-        "~@resources"
-      ];
-      netFamilies = [
-        "AF_INET"
-        "AF_INET6"
-        "AF_UNIX"
-      ];
-
       profileTable = {
         none = { };
-        strict = baseStrict // {
-          CapabilityBoundingSet = "";
+        strict = baseSandbox // {
           PrivateNetwork = true;
-          PrivateUsers = true;
           RestrictAddressFamilies = [ "none" ];
-          SystemCallFilter = baseSyscalls;
         };
-        network = baseStrict // {
-          CapabilityBoundingSet = "";
-          PrivateUsers = true;
-          RestrictAddressFamilies = netFamilies;
-          SystemCallFilter = baseSyscalls;
-        };
-        bind-privileged = baseStrict // {
+        network = baseSandbox;
+        bind-privileged = baseSandbox // {
           AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
           CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
           PrivateUsers = false;
-          RestrictAddressFamilies = netFamilies ++ [ "AF_NETLINK" ];
-          SystemCallFilter = baseSyscalls;
+          RestrictAddressFamilies = baseSandbox.RestrictAddressFamilies ++ [ "AF_NETLINK" ];
         };
-        oneshot = baseStrict // {
-          CapabilityBoundingSet = "";
-          PrivateUsers = true;
-          RestrictAddressFamilies = netFamilies;
-          SystemCallFilter = [
-            "@system-service"
-            "~@privileged"
-          ];
+        oneshot = baseSandbox // {
+          SystemCallFilter = lib.remove "~@resources" baseSandbox.SystemCallFilter;
         };
       };
 
@@ -181,8 +167,9 @@
 
       auditedUnits =
         config.systemd.services
-        |> lib.filterAttrs (_: svc: svc.enable && svc.hardening.maxExposure != null)
-        |> lib.mapAttrs (_: svc: svc.hardening.maxExposure);
+        |> lib.attrValues
+        |> lib.filter (svc: svc.enable && svc.hardening.maxExposure != null)
+        |> lib.groupBy (svc: toString svc.hardening.maxExposure);
 
       auditScript = pkgs.writeShellApplication {
         name = "systemd-security-audit";
@@ -192,7 +179,7 @@
           ${lib.concatMapAttrsStringSep "\n" (
             limit: units:
             let
-              services = lib.escapeShellArgs (map (unit: "${unit}.service") units);
+              services = lib.escapeShellArgs (lib.catAttrs "name" units);
             in
             ''
               out=''${ systemd-analyze security --no-pager --threshold=${limit} ${services} 2>&1; } || {
@@ -200,7 +187,7 @@
                 status=1
               }
             ''
-          ) (lib.groupBy (unit: toString auditedUnits.${unit}) (lib.attrNames auditedUnits))}
+          ) auditedUnits}
           exit "$status"
         '';
       };

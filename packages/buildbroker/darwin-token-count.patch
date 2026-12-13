@@ -1,6 +1,10 @@
 --- a/src/pool.rs
 +++ b/src/pool.rs
-@@ -40,8 +40,10 @@
+@@ -37,11 +37,14 @@
+ use std::os::fd::AsRawFd;
+ use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
+ use std::path::PathBuf;
++use tempfile::TempPath;
  
  /// FIFO-backed shared job tokens and the configured capacity.
  pub(crate) struct Pool {
@@ -12,7 +16,7 @@
      /// Path of the shared jobserver FIFO.
      pub(crate) fifo: PathBuf,
      /// Configured maximum number of simultaneous jobs.
-@@ -55,7 +57,7 @@
+@@ -55,7 +58,7 @@
          let mut bytes: libc::c_int = 0;
          // SAFETY: FIONREAD on supported Unix-like systems writes one c_int through a valid pointer.
          // It observes queued FIFO bytes without consuming tokens or changing descriptor flags.
@@ -21,22 +25,32 @@
              return Err(io::Error::last_os_error()).context("cannot observe available FIFO tokens");
          }
          bytes.try_into().context("FIFO reported a negative token count")
-@@ -83,6 +85,10 @@
+@@ -78,19 +81,21 @@
+             Err(error) => return Err(error.into()),
+         }
+         mkfifo(&fifo, Mode::S_IRUSR | Mode::S_IWUSR)?;
++        let fifo = TempPath::try_from_path(fifo)?;
+         let mut file = OpenOptions::new()
+             .read(true)
              .write(true)
              .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
              .open(&fifo)?;
+-        for _ in 0..jobs {
+-            if let Err(error) = file.write_all(b"+") {
+-                drop(file);
+-                fs::remove_file(&fifo)?;
+-                return Err(error).context("requested jobs exceed FIFO capacity");
+-            }
+-        }
+-        Ok(Self { file, fifo, jobs })
 +        let reader = OpenOptions::new()
 +            .read(true)
 +            .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
 +            .open(&fifo)?;
-         for _ in 0..jobs {
-             if let Err(error) = file.write_all(b"+") {
-                 drop(file);
-@@ -90,7 +96,7 @@
-                 return Err(error).context("requested jobs exceed FIFO capacity");
-             }
-         }
--        Ok(Self { file, fifo, jobs })
++        (0..jobs)
++            .try_for_each(|_| file.write_all(b"+"))
++            .context("requested jobs exceed FIFO capacity")?;
++        let fifo = fifo.keep().map_err(|error| error.error)?;
 +        Ok(Self { file, reader, fifo, jobs })
      }
  

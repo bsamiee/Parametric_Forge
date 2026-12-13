@@ -22,10 +22,23 @@
       # --- [ENDPOINT] -------------------------------------------------------------------
 
       name = "storage";
+      inherit (config.services.rustfs) settings;
       tailnetPort = network.services.${name}.tailnetPort or null;
       tailnet = config.services.tailscale.enable && tailnetPort != null;
-      port = lib.defaultTo 9000 tailnetPort;
-      address = "127.0.0.1:${toString port}";
+      defaultPort = toString (lib.defaultTo 9000 tailnetPort);
+      listener = lib.defaultTo (throw "RustFS requires a fixed port in services.rustfs.settings.RUSTFS_ADDRESS") (
+        builtins.match "(.*):([0-9]+)" settings.RUSTFS_ADDRESS
+      );
+      port = lib.toInt (builtins.elemAt listener 1);
+      host = builtins.elemAt listener 0;
+      clientHost =
+        {
+          "" = "127.0.0.1";
+          "0.0.0.0" = "127.0.0.1";
+          "[::]" = "[::1]";
+        }
+        .${host} or host;
+      authority = "${clientHost}:${toString port}";
 
       # --- [SCHEMA] ---------------------------------------------------------------------
 
@@ -103,7 +116,7 @@
           pkgs.rustfs-cli
         ];
         text = ''
-          RC_HOST_root=''${ jq -nr --rawfile k "$CREDENTIALS_DIRECTORY/access-key" --rawfile s "$CREDENTIALS_DIRECTORY/secret-key" --arg addr ${lib.escapeShellArg address} '"http://\($k | sub("\r?\n$"; "") | @uri):\($s | sub("\r?\n$"; "") | @uri)@\($addr)"'; }
+          RC_HOST_root=''${ jq -nr --rawfile k "$CREDENTIALS_DIRECTORY/access-key" --rawfile s "$CREDENTIALS_DIRECTORY/secret-key" --arg addr ${lib.escapeShellArg authority} '"http://\($k | sub("\r?\n$"; "") | @uri):\($s | sub("\r?\n$"; "") | @uri)@\($addr)"'; }
           export RC_HOST_root RC_CONFIG_DIR="$RUNTIME_DIRECTORY"
           service_account() {
             local account=$1 policy=$2 access secret result status
@@ -138,8 +151,8 @@
       # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.storage = {
-        endpoint = mkDerived types.str "http://${address}";
-        region = mkDerived types.str "us-east-1";
+        endpoint = mkDerived types.str "http://${authority}";
+        region = mkDerived types.str (settings.RUSTFS_REGION or "us-east-1");
         buckets = mkOption {
           type = types.attrsOf bucketType;
           default = { };
@@ -153,9 +166,21 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
+      config.assertions = [
+        {
+          assertion = port > 0 && port <= 65535;
+          message = "RustFS requires a port between 1 and 65535";
+        }
+        {
+          assertion = !tailnet || port == tailnetPort;
+          message = "RustFS listener must use the advertised storage tailnet port";
+        }
+      ];
       config.local.ports.${toString port} = name;
       config.local.routes.${name} = lib.mkIf (network.services ? ${name}) {
+        address = clientHost;
         allowlist = network.tailnet.cidrs;
+        readTimeout = "30m";
       };
       config.networking.firewall.interfaces.${config.services.tailscale.interfaceName}.allowedTCPPorts =
         lib.mkIf tailnet
@@ -165,15 +190,10 @@
 
       config.local.machineSecrets = {
         secrets =
-          lib.mapAttrs
-            (_: item: {
-              ref = user.onePassword.ref item;
-              services = lib.optional provisionEnabled "rustfs-provision";
-            })
-            {
-              rustfs-access-key = "RUSTFS_ACCESS_KEY/token";
-              rustfs-secret-key = "RUSTFS_SECRET_KEY/token";
-            }
+          lib.mapAttrs (_: item: { ref = user.onePassword.ref item; }) {
+            rustfs-access-key = "RUSTFS_ACCESS_KEY/token";
+            rustfs-secret-key = "RUSTFS_SECRET_KEY/token";
+          }
           // lib.concatMapAttrs (
             account: row:
             let
@@ -202,7 +222,7 @@
         enable = true;
         environmentFile = templates."rustfs.env".path;
         settings = {
-          RUSTFS_ADDRESS = if tailnet then ":${toString port}" else address;
+          RUSTFS_ADDRESS = lib.mkDefault (if tailnet then ":${defaultPort}" else "127.0.0.1:${defaultPort}");
           RUSTFS_CONSOLE_ENABLE = "false";
           # Logs go to standard output and on to the journal
           RUSTFS_OBS_LOG_DIRECTORY = "";
@@ -213,10 +233,14 @@
           hardening = {
             profile = "network";
             memoryDenyWriteExecute = true;
-            readWritePaths = [ (toString config.services.rustfs.settings.RUSTFS_VOLUMES) ];
+            readWritePaths = [ (toString settings.RUSTFS_VOLUMES) ];
             maxExposure = 25;
           };
-          serviceConfig.OOMScoreAdjust = lib.mkForce 0;
+          serviceConfig = {
+            OOMScoreAdjust = lib.mkForce 0;
+            # Keep the provisioner's readiness dependency pending across transient startup failures.
+            RestartMode = "direct";
+          };
         };
         rustfs-provision = lib.mkIf provisionEnabled {
           description = "RustFS buckets, lifecycle rules, and service accounts";

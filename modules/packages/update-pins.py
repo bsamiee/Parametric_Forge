@@ -2,8 +2,8 @@
 
 import argparse
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Iterable, Mapping, Sequence
-from contextlib import contextmanager, ExitStack, nullcontext, suppress
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Generator, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext, suppress
 from dataclasses import dataclass, field, fields
 from enum import auto, StrEnum
 from http import HTTPStatus
@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 lazy import base64
 lazy import fcntl
+lazy from graphlib import TopologicalSorter
 lazy import hashlib
 lazy import shutil
 lazy import subprocess
@@ -95,6 +96,11 @@ class _Release(TypedDict):
     assets: Sequence[_ReleaseAsset]
 
 
+class _Recipe(TypedDict):
+    flags: Sequence[str]
+    files: Sequence[str]
+
+
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 MODE_HELP = frozendict({
@@ -120,17 +126,16 @@ class Config:
 
     root: Path
     spec: Mapping[str, _Source]
-    pkg_flags: Mapping[str, Sequence[str]]
-    package_waves: tuple[tuple[str, ...], ...]
+    recipes: Mapping[str, _Recipe]
+    package_dependencies: Mapping[str, Sequence[str]]
     system: str
     nixpkgs: Path
     pins_file: Path
     versions_file: Path
     cask_dir: Path
     packages_dir: Path
-    rust_toolchain: Path
+    statusbar_dir: Path
     zellij_recipe: Path
-    statusbar_manifest: Path
     npm_tools_dir: Path
     uv_tools_dirs: tuple[Path, ...]
     workstation_pyproject: Path
@@ -139,13 +144,8 @@ class Config:
     def from_json(cls, root: Path, raw: Mapping[str, Any], /) -> Self:
         """Constructs a Config from the snake_case JSON payload written by update-pins.nix."""
         paths = {f.name for f in fields(cls) if f.type is Path}
-        body: dict[str, Any] = {k: Path(v) if k in paths else v for k, v in raw.items()} | {
-            "root": root,
-            "spec": frozendict(raw["spec"]),
-            "pkg_flags": frozendict({k: tuple(v) for k, v in raw["pkg_flags"].items()}),
-            "package_waves": tuple(map(tuple, raw["package_waves"])),
-            "uv_tools_dirs": tuple(Path(p) for p in raw["uv_tools_dirs"]),
-        }
+        body = {key: Path(value) if key in paths else value for key, value in raw.items()}
+        body.update(root=root, uv_tools_dirs=tuple(map(Path, raw["uv_tools_dirs"])))
         return cls(**body)
 
 
@@ -168,8 +168,7 @@ def fetch[T](url: str, read: Callable[[HTTPResponse], T], /, *, token: str = "",
     location = urllib.parse.urlsplit(url)
     if location.scheme != "https":
         raise ValueError(f"expected an HTTPS source, got {url}")
-    suffix = urllib.parse.urlunsplit(("", "", location.path, location.query, ""))
-    request = urllib.request.Request(f"https://{location.netloc}{suffix}", method=method, headers={"User-Agent": "update-pins"})
+    request = urllib.request.Request(url, method=method, headers={"User-Agent": "update-pins"})
     if token and location.hostname == "api.github.com":
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     with urllib.request.build_opener(_HTTPSRedirect()).open(request, timeout=HTTP_TIMEOUT) as response:
@@ -195,7 +194,7 @@ class Resolver:
         """Coalesce identical metadata requests within the run."""
         if url not in self._metadata:
             self._metadata[url] = asyncio.create_task(self.request(url, HTTPResponse.read))
-        return await self._metadata[url]
+        return await asyncio.shield(self._metadata[url])
 
     async def pages(self, route: str, /, *, size: int = 100) -> AsyncIterator[Any]:
         """Yield API records in order, requesting further pages only when needed."""
@@ -390,25 +389,10 @@ async def resolve(resolver: Resolver, source: _Source, old: _Pin | None, /) -> _
             depot = f"https://api.nuget.org/v3-flatcontainer/{package}"
             version = max(json.loads(await resolver.content(f"{depot}/index.json"))["versions"], key=precedence)
             return await resolver.pin(source, version, {"": f"{depot}/{version}/{package}.{version}.nupkg"}, old)
-        case "webpage" | "xml":
+        case "webpage" | "xml" as kind:
             content = await resolver.content(source["url"])
-            fields = (
-                (
-                    await run_capture(
-                        "yq",
-                        "-p=xml",
-                        "--xml-keep-namespace=false",
-                        "--xml-raw-token=false",
-                        "--xml-strict-mode",
-                        "-e",
-                        source["versionQuery"],
-                        "-",
-                        stdin=content,
-                    )
-                ).splitlines()
-                if source["kind"] == "xml"
-                else (content.decode(),)
-            )
+            xml = ("yq", "-p=xml", "--xml-keep-namespace=false", "--xml-raw-token=false", "--xml-strict-mode", "-e")
+            fields = (await run_capture(*xml, source["versionQuery"], "-", stdin=content)).splitlines() if kind == "xml" else (content.decode(),)
             pattern = re.compile(source["regex"]) if "regex" in source else None
             versions = tuple(version for text in fields for version in (pattern.findall(text) if pattern is not None else (text.strip(),)))
             return await templated(resolver, source, versions, old)
@@ -588,31 +572,50 @@ async def _run_process(
     command: tuple[str, ...], /, *, cwd: Path | None, capture: bool, env: Mapping[str, str] | None = None, stdin: bytes | None = None
 ) -> str:
     pipe = asyncio.subprocess.PIPE if capture else None
-    proc = await asyncio.create_subprocess_exec(
-        *command, cwd=cwd, env=env, stdin=asyncio.subprocess.PIPE if stdin is not None else None, stdout=pipe, stderr=pipe, start_new_session=True
+    start = asyncio.create_task(
+        asyncio.create_subprocess_exec(
+            *command,
+            cwd=cwd,
+            env=env,
+            stdin=asyncio.subprocess.PIPE if stdin is not None else None,
+            stdout=pipe,
+            stderr=pipe,
+            start_new_session=True,
+        )
     )
-    io = asyncio.create_task(proc.communicate(stdin))
+    io: asyncio.Task[tuple[bytes | None, bytes | None]] | None = None
     try:
-        stdout, stderr = await asyncio.wait_for(asyncio.shield(io), timeout=SUBPROCESS_TIMEOUT)
+        proc = await asyncio.shield(start)
+        io = asyncio.create_task(proc.communicate(stdin))
+        async with asyncio.timeout(SUBPROCESS_TIMEOUT):
+            stdout, stderr = await asyncio.shield(io)
     except (TimeoutError, asyncio.CancelledError) as error:
+        proc = await start
+        io = io if io is not None else asyncio.create_task(proc.communicate())
         with suppress(ProcessLookupError):
-            # Let EXIT traps restore lockfiles before terminating unresponsive descendants.
             os.killpg(proc.pid, signal.SIGTERM)
-            _, pending = await asyncio.wait((io,), timeout=5)
-            if pending:
-                os.killpg(proc.pid, signal.SIGKILL)
+        await asyncio.wait((io,), timeout=5)
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
         await io
         if isinstance(error, TimeoutError):
             raise subprocess.TimeoutExpired(command, SUBPROCESS_TIMEOUT) from error
         raise
     output = (stdout or b"").decode(errors="replace")
-    if (code := proc.returncode) is not None and code != 0:
+    if code := proc.returncode:
         detail = (stderr or b"").decode(errors="replace")
         error = subprocess.CalledProcessError(code, command, output=output, stderr=detail)
         if detail:
             error.add_note(detail.strip())
         raise error
     return output
+
+
+async def joined[T](*jobs: Coroutine[object, object, T]) -> tuple[T, ...]:
+    """Keep concurrent effects and their cleanup inside the caller's scope."""
+    async with asyncio.TaskGroup() as group:
+        tasks = tuple(group.create_task(job) for job in jobs)
+    return tuple(task.result() for task in tasks)
 
 
 async def checked(label: str, coro: Awaitable[tuple[str, ...] | None], /) -> tuple[str, ...]:
@@ -638,7 +641,7 @@ def github_token() -> str:
 async def update_flake(cfg: Config, pattern: re.Pattern[str], /, *, dry_run: bool) -> tuple[str, ...]:
     """Stage the input lock and derive CI and Rust versions from that same lock."""
     lock = cfg.root / "flake.lock"
-    versions, toolchain = cfg.root / cfg.versions_file, cfg.root / cfg.rust_toolchain
+    versions, toolchain = cfg.root / cfg.versions_file, cfg.root / cfg.statusbar_dir / "rust-toolchain.toml"
     live = json.loads(lock.read_bytes())
     selected = tuple(name for name in live["nodes"][live["root"]]["inputs"] if pattern.pattern and pattern.search(name))
     with tempfile.TemporaryDirectory(prefix="flake-lock-") as directory:
@@ -672,12 +675,11 @@ async def update_flake(cfg: Config, pattern: re.Pattern[str], /, *, dry_run: boo
     return ()
 
 
-def _is_asset(value: object, /) -> TypeIs[_Asset]:
-    return isinstance(value, dict) and isinstance(value.get("url"), str) and isinstance(value.get("hash"), str)
-
-
 def _is_asset_map(value: object, /) -> TypeIs[dict[str, _Asset]]:
-    return isinstance(value, dict) and all(isinstance(key, str) and _is_asset(asset) for key, asset in value.items())
+    return isinstance(value, dict) and all(
+        isinstance(key, str) and isinstance(asset, dict) and isinstance(asset.get("url"), str) and isinstance(asset.get("hash"), str)
+        for key, asset in value.items()
+    )
 
 
 def _is_pin(value: object, /) -> TypeIs[_Pin]:
@@ -721,9 +723,10 @@ def reconcile(previous: _Pin | None, current: _Pin | None, candidate: _Pin, /, *
     return candidate, None
 
 
-async def update_pins(cfg: Config, resolver: Resolver, pattern: re.Pattern[str], /, *, dry_run: bool) -> tuple[str, ...]:
-    """Resolve outside the lock and publish accepted changes against the latest document."""
+async def update_pins(cfg: Config, resolver: Resolver, pattern: re.Pattern[str], /, *, commit_scope: AbstractContextManager[None]) -> tuple[str, ...]:
+    """Resolve pins and publish accepted changes against the latest document."""
     sys.stdout.write("==> update-pins (pins.json)\n")
+    dry_run = resolver.dry_run
     path = cfg.root / cfg.pins_file
     snapshot = _read_pins(path)
     selected = {name: source for name, source in cfg.spec.items() if pattern.search(name)}
@@ -731,7 +734,7 @@ async def update_pins(cfg: Config, resolver: Resolver, pattern: re.Pattern[str],
     results = dict(zip(selected, outcomes, strict=True))
     failures = {name: error for name, error in results.items() if isinstance(error, BaseException)}
     sys.stderr.writelines(f"{name}: {''.join(traceback.format_exception_only(error))}" for name, error in failures.items())
-    with nullcontext() if dry_run else update_lock(path):
+    with commit_scope:
         current = _read_pins(path)
         decisions = {
             name: reconcile(snapshot.get(name), current.get(name), candidate, pointer=selected[name].get("followPointer", False))
@@ -744,8 +747,7 @@ async def update_pins(cfg: Config, resolver: Resolver, pattern: re.Pattern[str],
             f"{'[dry-run] ' if dry_run else ''}{name}: {current.get(name, {}).get('version', '<new>')} -> {pin['version']}\n"
             for name, pin in changes.items()
         )
-        merged = current | changes
-        retained = merged if pattern.pattern else {name: pin for name, pin in merged.items() if name in cfg.spec}
+        retained = {name: pin for name, pin in (current | changes).items() if pattern.pattern or name in cfg.spec or pin != snapshot.get(name)}
         pyproject = cfg.root / cfg.workstation_pyproject
         uv_lock = pyproject.with_name("uv.lock")
         linked = {name: retained[name]["version"] for name, source in selected.items() if source["kind"] == "git" and name in retained}
@@ -797,53 +799,66 @@ async def update_tools(cfg: Config, /, *, dry_run: bool) -> tuple[str, ...]:
                 await run_inherit("nix-update", "--flake", "--version=skip", "--no-src", "npm-tools", cwd=cfg.root)
 
     uv_dirs = tuple(cfg.root / p for p in cfg.uv_tools_dirs if (cfg.root / p / "pyproject.toml").exists())
-    outcomes = await asyncio.gather(
+    outcomes = await joined(
         checked("tools:npm", _update_npm()), *(checked(f"tools:{d.name}", run_inherit("uv", "lock", "--upgrade", *uv_flags, cwd=d)) for d in uv_dirs)
     )
     return tuple(*failure for failure in outcomes)
 
 
 async def update_packages(cfg: Config, pattern: re.Pattern[str], selected: Sequence[str], /, *, jobs: int, dry_run: bool) -> tuple[str, ...]:
-    """Runs wave-parallel nix-update over packages and keeps zellij-statusbar synced."""
-    unknown = tuple(pkg for pkg in selected if pkg not in cfg.pkg_flags)
+    """Update independent recipes concurrently, propagating failures to dependents."""
+    unknown = tuple(pkg for pkg in selected if pkg not in cfg.recipes)
     sys.stderr.writelines(f"update-pins: unknown nix-update package: {pkg}\n" for pkg in unknown)
-    want = frozenset(pkg for pkg in selected if pkg in cfg.pkg_flags) if selected else frozenset(pkg for pkg in cfg.pkg_flags if pattern.search(pkg))
+    want = frozenset(selected or filter(pattern.search, cfg.recipes)) & cfg.recipes.keys()
+    order = tuple(TopologicalSorter(cfg.package_dependencies).static_order())
     sem = asyncio.Semaphore(jobs)
 
-    async def _update_zellij(cmd: Sequence[str]) -> None:
-        manifest = cfg.root / cfg.statusbar_manifest
-        lock = manifest.with_name("Cargo.lock")
+    async def _sync_statusbar(pkg: str, manifest: Path, lock: Path, /) -> None:
+        attr = f".#packages.{cfg.system}.{pkg}.version"
+        version = (await run_capture("nix", "eval", "--raw", attr, cwd=cfg.root)).strip()
+        manifest_args = ("--manifest-path", str(manifest))
         crates = ("zellij-tile", "zellij-utils")
-        with restore_on_error(cfg.root / cfg.zellij_recipe, manifest, lock):
+        if tomllib.loads(manifest.read_text(encoding="utf-8"))["dependencies"][crates[0]] != f"={version}":
+            await run_inherit("cargo", "add", *manifest_args, f"{crates[0]}@={version}", cwd=cfg.root)
+
+        def _installed() -> set[tuple[str, str]]:
+            return {(p["name"], p["version"]) for p in tomllib.loads(lock.read_text(encoding="utf-8"))["package"] if p["name"] in crates}
+
+        expected = {(crate, version) for crate in crates}
+        for crate, _ in sorted(expected - _installed()):
+            await run_inherit("cargo", "update", *manifest_args, "-p", crate, "--precise", version, cwd=cfg.root)
+        if (installed := _installed()) != expected:
+            raise ValueError(f"{lock}: expected both Zellij plugin crates at {version}, got {sorted(installed)}")
+
+    async def _update(pkg: str, /) -> None:
+        recipe = cfg.recipes[pkg]
+        cmd = ("nix-update", "--flake", *recipe["flags"], pkg)
+        sys.stdout.write(f"==> nix-update {pkg}\n")
+        if dry_run:
+            sys.stdout.write(f"[dry-run] {' '.join(cmd)}\n")
+            return
+        statusbar = cfg.root / cfg.statusbar_dir
+        linked = (statusbar / "Cargo.toml", statusbar / "Cargo.lock") if pkg == cfg.zellij_recipe.stem else ()
+        with restore_on_error(*(cfg.root / file for file in recipe["files"]), *linked):
             await run_inherit(*cmd, cwd=cfg.root)
-            attr = f".#packages.{cfg.system}.zellij-unwrapped.version"
-            version = (await run_capture("nix", "eval", "--raw", attr, cwd=cfg.root)).strip()
-            manifest_args = ("--manifest-path", str(manifest))
-            if tomllib.loads(manifest.read_text(encoding="utf-8"))["dependencies"]["zellij-tile"] != f"={version}":
-                await run_inherit("cargo", "add", *manifest_args, f"zellij-tile@={version}", cwd=cfg.root)
-            expected = {(crate, version) for crate in crates}
+            if linked:
+                await _sync_statusbar(pkg, *linked)
 
-            def _installed() -> set[tuple[str, str]]:
-                return {(p["name"], p["version"]) for p in tomllib.loads(lock.read_text(encoding="utf-8"))["package"] if p["name"] in crates}
-
-            installed = _installed()
-            for crate in crates:
-                if (crate, version) not in installed:
-                    await run_inherit("cargo", "update", *manifest_args, "-p", crate, "--precise", version, cwd=cfg.root)
-            if (installed := _installed()) != expected:
-                raise ValueError(f"{lock}: expected both Zellij plugin crates at {version}, got {sorted(installed)}")
-
-    async def _run_pkg(pkg: str) -> tuple[str, ...]:
+    async def _run_pkg(pkg: str, predecessors: tuple[asyncio.Task[bool], ...], /) -> bool:
+        ready = all(await asyncio.gather(*predecessors))
+        if pkg not in want:
+            return ready
+        if not ready:
+            sys.stderr.write(f"nix-update {pkg}: skipped after a dependency update failed\n")
+            return False
         async with sem:
-            cmd = ("nix-update", "--flake", *cfg.pkg_flags[pkg], pkg)
-            sys.stdout.write(f"==> nix-update {pkg}\n")
-            if dry_run:
-                sys.stdout.write(f"[dry-run] {' '.join(cmd)}\n")
-                return ()
-            return await checked(pkg, _update_zellij(cmd) if pkg == "zellij-unwrapped" else run_inherit(*cmd, cwd=cfg.root))
+            return not await checked(pkg, _update(pkg))
 
-    failures = [*(await asyncio.gather(*(_run_pkg(pkg) for pkg in wave if pkg in want))) for wave in cfg.package_waves]
-    return (*unknown, *(*failure for failure in failures))
+    tasks: dict[str, asyncio.Task[bool]] = {}
+    async with asyncio.TaskGroup() as group:
+        for pkg in order:
+            tasks[pkg] = group.create_task(_run_pkg(pkg, tuple(tasks[dep] for dep in cfg.package_dependencies[pkg])))
+    return (*unknown, *(pkg for pkg, task in tasks.items() if pkg in want and not task.result()))
 
 
 async def update_actions(cfg: Config, /, *, dry_run: bool) -> None:
@@ -867,18 +882,18 @@ async def _cask(
             return None, False
 
     path = cfg.root / cfg.cask_dir / f"{token}.rb"
-    updated = CASK_VERSION_RE.sub(rf'\g<1>"{latest}"', path.read_text(encoding="utf-8"), count=1)
     try:
+        updated = CASK_VERSION_RE.sub(rf'\g<1>"{latest}"', path.read_text(encoding="utf-8"), count=1)
         ruby_expr = 'require "cask/cask_loader"; puts Cask::CaskLoader.from_content($stdin.read).url'
         url = (await run_capture("brew", "ruby", "-e", ruby_expr, stdin=updated.encode())).strip()
         if dry_run:
             sys.stdout.write(f"[dry-run] cask {token}: {current} -> {latest} ({url})\n")
             return None, False
         digest = await resolver.sha256(url)
+        atomic_write_text(path, CASK_SHA_RE.sub(rf'\g<1>"{digest}"', updated, count=1))
     except (OSError, ValueError, HTTPException, subprocess.SubprocessError) as error:
         sys.stderr.write(f"update-pins: cask {token}: {error}\n")
         return f"cask:{token}", False
-    atomic_write_text(path, CASK_SHA_RE.sub(rf'\g<1>"{digest}"', updated, count=1))
     sys.stdout.write(f"updated {path} ({current} -> {latest}, sha256 {digest})\n")
     return None, True
 
@@ -918,7 +933,7 @@ async def update_casks(cfg: Config, resolver: Resolver, pattern: re.Pattern[str]
         matched = {token: entry for entry in entries if (token := str(entry["cask"]).rsplit("/", 1)[-1]) in casks}
         missing = casks.keys() - matched.keys()
         sys.stderr.writelines(f"update-pins: cask {token}: missing livecheck result\n" for token in sorted(missing))
-        results = await asyncio.gather(*(_cask(cfg, resolver, token, casks[token], entry, dry_run=dry_run) for token, entry in matched.items()))
+        results = await joined(*(_cask(cfg, resolver, token, casks[token], entry, dry_run=dry_run) for token, entry in matched.items()))
     style = (
         await checked("cask-style", run_inherit("brew", "style", *(str(p) for p in sorted((cfg.root / cfg.cask_dir).glob("*.rb"))), cwd=cfg.root))
         if verify and any(ok for _, ok in results)
@@ -934,43 +949,39 @@ async def run_main(args: argparse.Namespace, /) -> int:
     """Dispatches selected update modes in canonical Mode order."""
     root = Path((await run_capture("git", "rev-parse", "--show-toplevel")).strip())
     cfg = Config.from_json(root, json.loads(args.config.read_bytes()))
-    explicit = {mode for mode in Mode if getattr(args, mode)} | ({Mode.PACKAGES} if args.packages_pos else set())
+    explicit = set(args.modes) | ({Mode.PACKAGES} if args.packages_pos else set())
     selected = explicit or ({Mode.PINS, Mode.TOOLS, Mode.PACKAGES, Mode.ACTIONS} | ({Mode.CASKS} if shutil.which("brew") is not None else set()))
-    if Mode.PACKAGES in selected and not args.dry_run:
-        dirty = await run_capture("git", "status", "--porcelain", "--", str(cfg.packages_dir), cwd=cfg.root)
-        if dirty.strip():
-            sys.stderr.write(f"update-pins: uncommitted changes in {cfg.packages_dir}/; commit or stash before nix-update\n")
-            return 1
-    token = github_token()
-    if token:
-        os.environ.setdefault("GITHUB_TOKEN", token)
-    resolver = Resolver(dry_run=args.dry_run, github_token=token, nixpkgs=cfg.nixpkgs)
+    path, dry_run = cfg.root / cfg.pins_file, bool(args.dry_run)
+    commit_only = selected == {Mode.PINS} and not args.verify
 
-    async def _run_mode(mode: Mode, /) -> tuple[str, ...]:
-        step: Awaitable[tuple[str, ...] | None]
-        with nullcontext() if args.dry_run or mode == Mode.PINS else update_lock(cfg.root / cfg.pins_file):
-            match mode:
-                case Mode.FLAKE:
-                    step = update_flake(cfg, args.filter, dry_run=args.dry_run)
-                case Mode.PINS:
-                    step = update_pins(cfg, resolver, args.filter, dry_run=args.dry_run)
-                case Mode.TOOLS:
-                    step = update_tools(cfg, dry_run=args.dry_run)
-                case Mode.PACKAGES:
-                    step = update_packages(cfg, args.filter, args.packages_pos, jobs=args.jobs, dry_run=args.dry_run)
-                case Mode.ACTIONS:
-                    step = update_actions(cfg, dry_run=args.dry_run)
-                case Mode.CASKS:
-                    step = update_casks(cfg, resolver, args.filter, dry_run=args.dry_run, verify=args.verify)
-            return await checked(mode, step)
-
-    mode_failed = tuple([*(await _run_mode(mode)) for mode in Mode if mode in selected])
-    verify_errs: tuple[str, ...] = ()
-    if args.verify and not args.dry_run and not mode_failed:
-        sys.stdout.write("==> verify\n")
-        fmt_err = await checked("fmt", run_inherit("nix", "fmt", "--", "--ci", cwd=cfg.root))
-        verify_errs = (*fmt_err, *(await checked("check", run_inherit("nix", "flake", "check", "--all-systems", cwd=cfg.root))))
-    if failed := (*mode_failed, *verify_errs):
+    with nullcontext() if dry_run or commit_only else update_lock(path):
+        if Mode.PACKAGES in selected and not dry_run:
+            dirty = await run_capture("git", "status", "--porcelain", "--", str(cfg.packages_dir), cwd=cfg.root)
+            if dirty.strip():
+                sys.stderr.write(f"update-pins: uncommitted changes in {cfg.packages_dir}/; commit or stash before nix-update\n")
+                return 1
+        token = github_token()
+        if token:
+            os.environ.setdefault("GITHUB_TOKEN", token)
+        resolver = Resolver(dry_run=dry_run, github_token=token, nixpkgs=cfg.nixpkgs)
+        pin_scope = update_lock(path) if commit_only and not dry_run else nullcontext()
+        stages = {
+            Mode.FLAKE: lambda: update_flake(cfg, args.filter, dry_run=dry_run),
+            Mode.PINS: lambda: update_pins(cfg, resolver, args.filter, commit_scope=pin_scope),
+            Mode.TOOLS: lambda: update_tools(cfg, dry_run=dry_run),
+            Mode.PACKAGES: lambda: update_packages(cfg, args.filter, args.packages_pos, jobs=args.jobs, dry_run=dry_run),
+            Mode.ACTIONS: lambda: update_actions(cfg, dry_run=dry_run),
+            Mode.CASKS: lambda: update_casks(cfg, resolver, args.filter, dry_run=dry_run, verify=args.verify),
+        }
+        mode_failed = tuple([*(await checked(mode, stages[mode]())) for mode in Mode if mode in selected])
+        failed = mode_failed
+        if args.verify and not dry_run and not mode_failed:
+            sys.stdout.write("==> verify\n")
+            failed = tuple(
+                *(await checked(step, run_inherit("nix", *command, cwd=cfg.root)))
+                for step, command in (("fmt", ("fmt", "--", "--ci")), ("check", ("flake", "check", "--all-systems")))
+            )
+    if failed:
         sys.stderr.write(f"update-pins failed for: {' '.join(failed)}\n")
         return 1
     return 0
@@ -981,7 +992,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True, help="JSON config generated by update-pins.nix")
     for mode in Mode:
-        parser.add_argument(f"--{mode}", action="store_true", help=MODE_HELP[mode])
+        parser.add_argument(f"--{mode}", dest="modes", action="append_const", const=mode, default=[], help=MODE_HELP[mode])
     parser.add_argument("-n", "--dry-run", action="store_true", help="preview updates without mutating files")
     parser.add_argument("--verify", action="store_true", help="run brew style, nix fmt, and nix flake check")
     parser.add_argument("--filter", type=compiled, default="", help="regex selecting pin/package/cask names")

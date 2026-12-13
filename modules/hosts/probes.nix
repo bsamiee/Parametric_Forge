@@ -5,17 +5,14 @@
   ...
 }:
 let
+  inherit (config.local.hosts) lucky sandbox;
 
   # --- [PROBE_SPECS] --------------------------------------------------------------------
 
   baseProbes = {
     vps = {
       system = "x86_64-linux";
-      modalities = [
-        "vps"
-        "vps-hostinger"
-      ];
-      roles = [ "server" ];
+      modalities = [ "vps-hostinger" ];
       uplink = {
         mac = "02:00:00:00:00:01";
         addresses = [
@@ -32,13 +29,12 @@ let
     bare-metal = {
       system = "x86_64-linux";
       modalities = [ "bare-metal" ];
-      roles = [ "workstation" ];
       aspects = [ "media" ];
       os = [
-        {
+        ({ config, ... }: {
           hardware.facter.report = {
             version = 1;
-            system = "x86_64-linux";
+            inherit (config.local.host) system;
             virtualisation = "none";
             uefi.supported = true;
             hardware.cpu = [ { vendor_name = "GenuineIntel"; } ];
@@ -51,60 +47,50 @@ let
               pciIds = [ "10de:2684" ];
             };
           };
-        }
+        })
       ];
     };
-    parallels = {
-      system = "aarch64-linux";
-      modalities = [ "vm-parallels" ];
-      roles = [ "workstation" ];
-    };
-    qemu = {
-      system = "aarch64-linux";
-      modalities = [ "vm-qemu" ];
-      roles = [ "workstation" ];
-    };
   }
-  // lib.optionalAttrs (inputs ? nixos-wsl) {
-    wsl = {
-      system = "x86_64-linux";
-      modalities = [ "wsl" ];
-      roles = [ "workstation" ];
-    };
-  }
-  // lib.optionalAttrs (inputs ? nixos-apple-silicon) {
-    apple-silicon = {
-      system = "aarch64-linux";
-      modalities = [ "apple-silicon" ];
-      roles = [ "workstation" ];
-    };
-  };
+  // lib.genAttrs [ "parallels" "qemu" ] (name: {
+    system = "aarch64-linux";
+    modalities = [ "vm-${name}" ];
+  })
+  //
+    lib.mapAttrs
+      (name: system: {
+        inherit system;
+        modalities = [ name ];
+      })
+      (
+        lib.optionalAttrs (inputs ? nixos-wsl) { wsl = "x86_64-linux"; }
+        // lib.optionalAttrs (inputs ? nixos-apple-silicon) { apple-silicon = "aarch64-linux"; }
+      );
 in
 {
 
   # --- [PROBES] -------------------------------------------------------------------------
 
   local.probes = lib.mapAttrs (
-    _: probe:
+    name: probe:
     let
-      isVps = lib.elem "vps" probe.modalities;
-      inherit (config.local.hosts) lucky sandbox;
+      vps = name == "vps";
     in
-    lib.mkMerge [
-      probe
-      {
-        class = lib.mkDefault "nixos";
-        user = if isVps then lucky.user else sandbox.user;
-        stateVersion = "27.05";
-        # disko declares the file systems and GRUB devices of a VPS probe
-        os = lib.optional (!isVps) {
+    probe
+    // {
+      class = lib.mkDefault "nixos";
+      user = (if vps then lucky else sandbox).user;
+      stateVersion = "27.05";
+      # Disko declares the file systems and GRUB devices of the VPS probe.
+      os =
+        (probe.os or [ ])
+        ++ lib.optional (!vps) {
           fileSystems."/" = {
             device = lib.mkDefault "/dev/disk/by-label/nixos";
             fsType = lib.mkDefault "ext4";
           };
           boot.loader.grub.enable = false;
         };
-      }
-    ]
+    }
+    // lib.optionalAttrs (!vps) { roles = [ "workstation" ]; }
   ) baseProbes;
 }

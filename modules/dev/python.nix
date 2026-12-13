@@ -10,29 +10,28 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config) xdg;
-      inherit (config.local) cacheBase;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      uvCache = "${cacheBase}/uv";
+      history = "${xdg.stateHome}/python/history";
 
       # --- [PYTHON_APPS] ----------------------------------------------------------------
 
       ps = pkgs.python3Packages;
       toApp = ps.toPythonApplication;
-      fontmakeApp = toApp (
-        ps.fontmake.overridePythonAttrs (old: {
-          dependencies = old.dependencies ++ old.optional-dependencies.pathops;
-        })
-      );
     in
     {
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
+      local.directories."700" = [ (dirOf history) ];
+
       local.redeploy.cleaners.uv = {
         tier = "deep";
-        command = "${lib.getExe config.programs.uv.package} cache prune --cache-dir ${lib.escapeShellArg uvCache}";
+        command = ''
+          env -u UV_CACHE_DIR ${lib.getExe config.programs.uv.package} \
+            --directory ${lib.escapeShellArg config.home.homeDirectory} cache prune
+        '';
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------
@@ -44,22 +43,28 @@
         (toApp ps.trafilatura)
         (if isDarwin then pkgs.local.uv-tools else pkgs.local.uv-tools.headless)
       ]
-      ++ lib.optionals isDarwin [
-        (toApp ps.afdko)
-        fontmakeApp
-        (toApp ps.glyphslib)
-        (toApp ps.hyperglot)
-        (toApp ps.nanoemoji)
-        (toApp ps.psd-tools)
-        (toApp ps.youseedee)
-      ];
+      ++ lib.optionals isDarwin (
+        map toApp (
+          with ps;
+          [
+            afdko
+            (fontmake.overridePythonAttrs (old: {
+              dependencies = old.dependencies ++ old.optional-dependencies.pathops;
+            }))
+            glyphslib
+            hyperglot
+            nanoemoji
+            psd-tools
+            youseedee
+          ]
+        )
+      );
 
       # --- [UV] -------------------------------------------------------------------------
 
       home.sessionVariables = {
-        UV_CACHE_DIR = uvCache;
         RUFF_CACHE_DIR = "${xdg.cacheHome}/ruff";
-        PYTHON_HISTORY = "${xdg.stateHome}/python/history";
+        PYTHON_HISTORY = history;
       };
 
       programs.uv = {

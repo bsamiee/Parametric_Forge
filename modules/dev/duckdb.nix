@@ -21,17 +21,30 @@ in
       dataDir = "${config.xdg.dataHome}/duckdb";
       defaultsPath = "duckdb/defaults.sql";
       extDir = "v${pin.version}/${manifest.packages.duckdb.source.extPlatforms.${system}}";
-      offlineExtensions = lib.getAttrs (lib.unique (
-        [ "sqlite_scanner" ]
-        ++ cfg.offlineExtensions
-        ++ lib.intersectLists cfg.loadExtensions (lib.attrNames pin.extensions)
-      )) pin.extensions;
-      duckdbExtensions = pkgs.runCommandLocal "duckdb-extensions" { } ''
-        mkdir -p "$out/${extDir}"
-        ${lib.concatMapAttrsStringSep "\n" (
-          n: a: ''gzip -dc ${pkgs.fetchurl a.${system}} > "$out/${extDir}/${n}.duckdb_extension"''
-        ) offlineExtensions}
-      '';
+      extensions = lib.mapAttrs (
+        name: assets:
+        let
+          extension = pkgs.runCommandLocal "${name}-extension" { } ''
+            mkdir -p "$out"
+            ${lib.getExe pkgs.gzip} -dc ${pkgs.fetchurl assets.${system}} > "$out/${name}.duckdb_extension"
+          '';
+        in
+        "${extension}/${name}.duckdb_extension"
+      ) pin.extensions;
+      duckdbExtensions = pkgs.linkFarm "duckdb-extensions" (
+        map
+          (name: {
+            name = "${extDir}/${name}.duckdb_extension";
+            path = extensions.${name};
+          })
+          (
+            lib.unique (
+              [ "sqlite_scanner" ]
+              ++ cfg.offlineExtensions
+              ++ lib.intersectLists cfg.loadExtensions (lib.attrNames pin.extensions)
+            )
+          )
+      );
 
       # --- [BUILDERS] -------------------------------------------------------------------
 
@@ -53,18 +66,16 @@ in
       # Pinned extensions load only into the DuckDB build they were compiled for
       options.local.duckdb = {
         package = ro types.package pkgs.local.duckdb "`pkgs.local.duckdb`";
-        sqliteScanner =
-          ro types.str "${duckdbExtensions}/${extDir}/sqlite_scanner.duckdb_extension"
-            "derived";
+        sqliteScanner = ro types.str extensions.sqlite_scanner "derived";
         extensionSetupSql =
           ro types.str
             "SET extension_directories = [${sql "${dataDir}/extensions"}, ${sql "${duckdbExtensions}"}];"
             "derived";
-        offlineExtensions = opt (types.listOf (types.enum (lib.attrNames pin.extensions))) [ ];
-        loadExtensions = opt (types.listOf types.str) [
+        offlineExtensions = opt (types.listOf (types.enum (lib.attrNames pin.extensions))) [
           "excel"
-          "spatial"
+          "httpfs"
         ];
+        loadExtensions = opt (types.listOf types.str) [ "spatial" ];
         dotCommands = opt (types.listOf types.str) [
           ".startup_text none"
           ".auto_format on"
@@ -108,17 +119,11 @@ in
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      config.home.activation.seedDuckDBPreferences =
-        let
-          rc = lib.escapeShellArg "${config.home.homeDirectory}/.duckdbrc";
-          defaults = pkgs.writeText "duckdbrc" ''
-            .read ${builtins.toJSON "${config.xdg.configHome}/${defaultsPath}"}
-          '';
-        in
-        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          if [[ ! -e ${rc} && ! -L ${rc} ]]; then
-            run ${lib.getExe' pkgs.coreutils "cp"} --no-target-directory --update=none --no-preserve=mode -- ${defaults} ${rc}
-          fi
+      config.local.initialFiles.duckdb = {
+        target = "${config.home.homeDirectory}/.duckdbrc";
+        source = pkgs.writeText "duckdbrc" ''
+          .read ${builtins.toJSON "${config.xdg.configHome}/${defaultsPath}"}
         '';
+      };
     };
 }

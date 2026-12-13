@@ -21,10 +21,10 @@
             """Sample a video and publish scene-change contact sheets."""
 
             from argparse import ArgumentParser
-            from collections.abc import Iterator
+            from collections.abc import Iterable, Iterator
             from contextlib import ExitStack
             from fcntl import flock, LOCK_EX
-            from itertools import accumulate, pairwise
+            from itertools import accumulate, batched, chain, pairwise, starmap
             import os
             from pathlib import Path
             import re
@@ -39,24 +39,33 @@
             SCORES = "scores.txt"
             PREFIX = ".video-sheets."
             CURRENT = ".video-sheets-current"
-            SCORE = re.compile(r"^frame:\d+ +pts: *(-?\d+) +pts_time:[^\n]+\nlavfi\.scene_score=(\S+)$", re.MULTILINE)
+            SCORE = re.compile(r"frame:(\d+) +pts: *(-?\d+) +pts_time:[^\n]+\nlavfi\.scene_score=(\S+)\n")
             FFMPEG = ("${lib.getExe (pkgFor "ffmpeg-full")}", "-nostdin", "-v", "error", "-abort_on", "empty_output")
 
             # --- [OPERATIONS] ----------------------------------------------------------
 
 
-            def _selection(scores: str, *, threshold: float, gap: int, floor: int) -> Iterator[tuple[int, str]]:
-                frames = tuple((int(seconds), float(score)) for seconds, score in SCORE.findall(scores))
+            def _sample(frame: int, lines: tuple[str, ...], /) -> tuple[int, int, float]:
+                if (match := SCORE.fullmatch("".join(lines))) is None or int(match[1]) != frame:
+                    raise ValueError(f"invalid FFmpeg scene score record for frame {frame}")
+                return frame, int(match[2]), float(match[3])
 
-                def keep(prev: int, frame: int, /) -> int:
-                    distance = frame - prev
-                    return frame if frame == len(frames) - 1 or distance >= floor or (distance >= gap and frames[frame][1] > threshold) else prev
 
-                latest = accumulate(range(len(frames)), keep, initial=-floor)
+            def _selection(scores: Iterable[str], *, threshold: float, gap: int, floor: int) -> Iterator[tuple[int, str]]:
+                def keep(previous: tuple[int, int], entry: tuple[int, int, float, bool], /) -> tuple[int, int]:
+                    frame, seconds, score, last = entry
+                    distance = frame - previous[0]
+                    return (frame, seconds) if last or distance >= floor or (distance >= gap and score > threshold) else previous
+
+                samples = starmap(_sample, enumerate(batched(scores, 2, strict=True)))
+                candidates = (
+                    (*sample, following is None)
+                    for sample, following in pairwise(chain(samples, (None,))) if sample is not None
+                )
+                latest = accumulate(candidates, keep, initial=(-floor, 0))
                 return (
                     (frame, f"{seconds // 3600:02d}_{seconds // 60 % 60:02d}_{seconds % 60:02d}")
-                    for prev, frame in pairwise(latest) if frame != prev
-                    for seconds, _ in (frames[frame],)
+                    for (previous, _), (frame, seconds) in pairwise(latest) if frame != previous
                 )
 
 
@@ -69,23 +78,21 @@
                      "-fps_mode", "passthrough", "-start_number", "0", "-q:v", "2", all_frames / "%05d.jpg"),
                     cwd=work, check=True)
 
-                selected = tuple(
-                    (frame, keep / f"{label}.jpg")
-                    for frame, label in _selection((work / SCORES).read_text(), threshold=threshold, gap=gap, floor=floor)
-                )
-                for frame, path in selected:
-                    path.hardlink_to(all_frames / f"{frame:05d}.jpg")
                 playlist = work / "frames.ffconcat"
-                playlist.write_text("ffconcat version 1.0\n" + "".join(
-                    f"file {path.relative_to(work).as_posix()}\nfile_packet_meta label {path.stem}\n" for _, path in selected
-                ))
+                kept = 0
+                with (work / SCORES).open(encoding="ascii") as scores, playlist.open("w", encoding="ascii") as concat:
+                    concat.write("ffconcat version 1.0\n")
+                    for kept, (frame, label) in enumerate(_selection(scores, threshold=threshold, gap=gap, floor=floor), 1):
+                        path = keep / f"{label}.jpg"
+                        path.hardlink_to(all_frames / f"{frame:05d}.jpg")
+                        concat.write(f"file {path.relative_to(work).as_posix()}\nfile_packet_meta label {label}\n")
                 run((*FFMPEG, "-i", playlist, "-start_number", "0", "-q:v", "2", "-vf",
                      ("scale=960:-1:reset_sar=1,format=yuv444p,pad=iw:ih+29:color=white,"
                       r"drawtext=text='%{metadata\:label}':fontsize=22:x=(w-tw)/2:y=h-(29+th)/2,"
                       "tile=2x2:margin=4:padding=8:color=white"), sheets / "sheet_%03d.jpg"),
                     cwd=work, check=True)
                 playlist.unlink()
-                return len(selected), sum(1 for _ in sheets.iterdir())
+                return kept, sum(1 for _ in sheets.iterdir())
 
 
             def _publish(video: Path, output: Path, *, threshold: float, gap: int, floor: int) -> tuple[int, int]:

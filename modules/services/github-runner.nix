@@ -13,6 +13,7 @@
       inherit (config.local.site) network;
       inherit (config.local.machineSecrets) secrets;
       cfg = config.local.runners;
+      unitFor = name: "github-runner-${name}";
 
       # --- [SCHEMA] ---------------------------------------------------------------------
 
@@ -100,10 +101,11 @@
           name: r:
           let
             isApp = r.githubApp != null;
+            unit = unitFor name;
           in
-          lib.nameValuePair "github-runner-${name}-${if isApp then "app-key" else "token"}" {
+          lib.nameValuePair "${unit}-${if isApp then "app-key" else "token"}" {
             ref = user.onePassword.ref (if isApp then r.githubApp.privateKeyRef else r.tokenRef);
-            services."github-runner-${name}".restart = false;
+            services.${unit}.restart = false;
           }
         ) cfg;
 
@@ -112,7 +114,7 @@
         services.github-runners = lib.mapAttrs (
           name: r:
           let
-            unit = "github-runner-${name}";
+            unit = unitFor name;
             cache = "/var/cache/${unit}";
           in
           {
@@ -131,7 +133,7 @@
             inherit (r) user;
             group = r.user;
             workDir = "${cache}/work";
-            package = pkgs.local.github-runner;
+            package = mkIf r.docker (lib.mkDefault pkgs.local.github-runner);
             extraPackages = lib.optional r.docker config.virtualisation.docker.package;
             extraEnvironment =
               builtins.intersectAttrs {
@@ -156,11 +158,17 @@
 
         systemd.services = lib.mapAttrs' (
           name: r:
-          lib.nameValuePair "github-runner-${name}" {
+          lib.nameValuePair (unitFor name) {
             after = lib.optional r.docker "docker.socket";
             requires = lib.optional r.docker "docker.socket";
+            # Let the ephemeral runner finish the job and pick up the new unit on its next start.
             restartIfChanged = false;
-            serviceConfig.OOMScoreAdjust = lib.mkDefault 500;
+            serviceConfig = {
+              # Successful jobs and failed registrations share systemd's restart counter.
+              Restart = lib.mkOverride 90 "always";
+              RestartSec = "10s";
+              OOMScoreAdjust = lib.mkDefault 500;
+            };
           }
         ) cfg;
       };

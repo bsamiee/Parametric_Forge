@@ -2,10 +2,34 @@
   config,
   inputs,
   lib,
-  self,
   withSystem,
   ...
 }:
+let
+  packageInputs = inputs // {
+    packageManifest = config.local.manifest;
+  };
+  fleetPackages =
+    final: prev:
+    lib.optionalAttrs (inputs ? deploy-rs.overlays.default) {
+      deploy-rs = (inputs.deploy-rs.overlays.default final prev).deploy-rs.deploy-rs.overrideAttrs (
+        old:
+        {
+          patches = (old.patches or [ ]) ++ [ ./deploy-rs.patch ];
+          meta = old.meta // {
+            license = lib.licenses.mpl20;
+          };
+        }
+        // lib.optionalAttrs final.stdenv.hostPlatform.isDarwin {
+          # The activation watcher tests use FSEvents.
+          sandboxProfile = ''(allow mach-lookup (global-name "com.apple.FSEvents"))'';
+        }
+      );
+    };
+  fleetOverlay = lib.composeExtensions (import ./_overlay.nix (
+    packageInputs // { inherit fleetPackages; }
+  )) config.flake.overlays.wrappers;
+in
 {
 
   # --- [OPTIONS] ------------------------------------------------------------------------
@@ -17,7 +41,7 @@
       default = import ./_manifest.nix { inherit lib; };
     };
     extraOverlays = lib.mkOption {
-      type = lib.types.listOf lib.types.raw;
+      type = lib.types.listOf (lib.types.addCheck lib.types.raw lib.isFunction);
       default = [ ];
     };
   };
@@ -31,35 +55,10 @@
     {
       _module.args.pkgs = import inputs.nixpkgs {
         inherit system;
-        overlays = [ self.overlays.default ] ++ config.local.extraOverlays;
+        overlays = [ fleetOverlay ] ++ config.local.extraOverlays;
         config.allowUnfree = true;
       };
     };
-
-  # --- [DEFINITIONS] --------------------------------------------------------------------
-
-  config.local.extraOverlays = lib.optionals (inputs ? deploy-rs && inputs.deploy-rs ? overlays) [
-    (final: prev: {
-      local = prev.local.overrideScope (
-        _: _: {
-          deploy-rs = (inputs.deploy-rs.overlays.default final prev).deploy-rs.deploy-rs.overrideAttrs (
-            old:
-            lib.optionalAttrs final.stdenv.hostPlatform.isDarwin {
-              # The activate watcher tests observe files through FSEvents, which the Darwin sandbox denies
-              sandboxProfile = ''(allow mach-lookup (global-name "com.apple.FSEvents"))'';
-            }
-            // {
-              # A failed dry activation must propagate the exit code without rolling back a live profile.
-              patches = (old.patches or [ ]) ++ [ ./deploy-rs.patch ];
-              meta = old.meta // {
-                license = lib.licenses.mpl20;
-              };
-            }
-          );
-        }
-      );
-    })
-  ];
 
   # --- [SYSTEMS] ------------------------------------------------------------------------
 
@@ -73,11 +72,8 @@
 
   config.flake = {
     overlays = {
-      local = import ./_overlay.nix inputs;
-      default = lib.composeManyExtensions [
-        config.flake.overlays.local
-        config.flake.overlays.wrappers
-      ];
+      local = import ./_overlay.nix packageInputs;
+      default = lib.composeExtensions config.flake.overlays.local config.flake.overlays.wrappers;
     };
     lib.versions = withSystem (lib.head config.systems) (
       { pkgs, ... }:

@@ -286,13 +286,13 @@ impl Runtime {
         let mut route = router::resolve(self, root, cwd, choice, base, false)?;
         let watches = std::mem::take(&mut route.inputs);
         let target = self.target(root, &route);
+        let _lease = cache::lease(&self.dirs)?;
         let mut active = target
             .compute(base, watches)
             .map_err(|source| CliError::Activation {
                 layout: target.layout(),
                 source,
             })?;
-        let _lease = cache::lease(&self.dirs)?;
         with_file_lock(
             &active.layout.join("build.lock"),
             || -> Result<_, CliError> {
@@ -329,29 +329,38 @@ impl Runtime {
         {
             return Ok(self.env.clone().into());
         }
-        let mut base = self.base();
+        let mut project = self.base().into();
+        self.apply_project(cwd, root, choice, tracked, &mut project)?;
+        Ok(project)
+    }
+
+    fn apply_project(
+        &self,
+        cwd: &Path,
+        root: Option<RootKind>,
+        choice: Option<&str>,
+        tracked: bool,
+        project: &mut Project,
+    ) -> Result<(), CliError> {
+        let base = &mut project.variables;
         match root {
-            Some(RootKind::Envrc(_)) if choice.is_none() => {
-                let patch = self.direnv(cwd, &base)?;
-                hooks::apply(&mut base, patch);
-                Ok(base.into())
-            }
+            Some(RootKind::Envrc(_)) if choice.is_none() => self
+                .direnv(cwd, base)
+                .map(|patch| hooks::apply(base, patch)),
             Some(RootKind::Flake(root)) => {
-                self.leave_direnv(&mut base)?;
-                let (route, active) = self.activate(&root, cwd, choice, &base)?;
-                if tracked {
-                    Self::track(cwd, root, route, active, &base)
+                self.leave_direnv(base)?;
+                let (route, active) = self.activate(&root, cwd, choice, base)?;
+                *project = if tracked {
+                    Self::track(cwd, root, route, active, base)?
                 } else {
-                    Ok(active.project)
-                }
+                    active.project
+                };
+                Ok(())
             }
             None | Some(RootKind::Envrc(_)) if choice.is_some() => {
                 Err(CliError::NoFlake(cwd.to_path_buf()))
             }
-            None | Some(RootKind::Envrc(_)) => {
-                self.leave_direnv(&mut base)?;
-                Ok(base.into())
-            }
+            None | Some(RootKind::Envrc(_)) => self.leave_direnv(base),
         }
     }
 
@@ -431,21 +440,9 @@ impl Runtime {
             cache::touch(self.angrr.as_deref(), &layer.layout);
             return Ok(());
         }
-        let result = match target {
-            Some(RootKind::Envrc(_)) => self
-                .direnv(cwd, &clean.variables)
-                .map(|patch| hooks::apply(&mut clean.variables, patch)),
-            Some(RootKind::Flake(root)) => self.leave_direnv(&mut clean.variables).and_then(|()| {
-                match self.activate(&root, cwd, None, &clean.variables) {
-                    Ok((route, active)) => {
-                        clean = Self::track(cwd, root, route, active, &clean.variables)?;
-                        Ok(())
-                    }
-                    Err(CliError::Blocked { .. }) => Ok(()),
-                    Err(err) => Err(err),
-                }
-            }),
-            None => self.leave_direnv(&mut clean.variables),
+        let result = match self.apply_project(cwd, target, None, true, &mut clean) {
+            Err(CliError::Blocked { .. }) => Ok(()),
+            other => other,
         };
         // Only a resolved refresh of the same trusted toolchain can keep its open descriptor.
         let retain = matches!(&result, Err(CliError::Activation { layout, .. })
@@ -624,7 +621,7 @@ impl Runtime {
 
 fn run() -> Result<(), CliError> {
     let cli = Cli::parse();
-    let cwd = canonical_or_self(&env::current_dir()?);
+    let cwd = env::current_dir()?;
     let runtime = Runtime::new()?;
     match cli.command {
         Action::Export { format, clean } => {

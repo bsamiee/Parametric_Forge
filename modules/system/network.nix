@@ -75,16 +75,23 @@ let
           tailnetAuthority =
             mkDerived (types.nullOr types.str) (
               let
-                tailnetHost = lib.defaultTo config.owner (config.health.tailnetHost or null);
+                inherit (config) owner tailnetPort;
                 inherit (network.tailnet) magicDnsSuffix;
               in
-              if tailnetHost == null || config.tailnetPort == null || magicDnsSuffix == null then
+              if owner == null || tailnetPort == null || magicDnsSuffix == null then
                 null
               else
-                "${tailnetHost}.${magicDnsSuffix}:${toString config.tailnetPort}"
+                "${owner}.${magicDnsSuffix}:${toString tailnetPort}"
             )
             // {
-              defaultText = lib.literalMD "the tailnet host and port when both are configured";
+              defaultText = lib.literalMD "the service owner's MagicDNS name and direct listener port";
+            };
+          tailnetUrl =
+            mkDerived (types.nullOr types.str) (
+              lib.mapNullable (authority: "http://${authority}") config.tailnetAuthority
+            )
+            // {
+              defaultText = lib.literalMD "the direct HTTP listener on the tailnet, when configured";
             };
           health = mkOption {
             type = types.nullOr (
@@ -349,16 +356,12 @@ in
         hostDeploy = host.deploy or false;
         hostUplink = host.uplink or null;
         hostAddresses = host.addresses or [ ];
-        tailnet = config.local.site.network.tailnet or { };
-        serverTags = tailnet.serverTags or [ ];
-        defaultRelayPort = tailnet.peerRelayPort or null;
-        authKeyFile = config.local.machineSecrets.tailscaleAuthKey or null;
+        inherit (config.local.site.network) tailnet;
         cfg = config.local.tailscale;
         inherit (config.services) tailscale;
-        peerRelayActive = cfg.peerRelay.enable && cfg.peerRelay.port != null;
+        relayActive = tailscale.enable && builtins.isInt tailscale.relayServerPort;
         formatEndpoint =
-          ip: "${if lib.hasInfix ":" ip then "[${ip}]" else ip}:${toString cfg.peerRelay.port}";
-        staticEndpoints = map formatEndpoint hostAddresses;
+          ip: "${if lib.hasInfix ":" ip then "[${ip}]" else ip}:${toString tailscale.relayServerPort}";
       in
       {
         imports = [
@@ -420,16 +423,16 @@ in
           };
           tags = mkOption {
             type = types.listOf types.str;
-            default = lib.optionals (cfg.role == "server") serverTags;
+            default = lib.optionals (cfg.role == "server") tailnet.serverTags;
           };
           peerRelay = {
             enable = mkOption {
               type = types.bool;
-              default = hostUplink != null && defaultRelayPort != null;
+              default = hostUplink != null && tailnet.peerRelayPort != null;
             };
             port = mkOption {
               type = types.nullOr types.port;
-              default = defaultRelayPort;
+              default = tailnet.peerRelayPort;
             };
             clearIfDisabled = mkOption {
               type = types.bool;
@@ -446,10 +449,10 @@ in
 
           # --- [ASSERTIONS]
 
-          assertions = [
+          assertions = mkIf tailscale.enable [
             {
-              assertion = (cfg.authMode != "manual") -> (authKeyFile != null);
-              message = "local.tailscale.authMode != \"manual\" requires local.machineSecrets.tailscaleAuthKey";
+              assertion = (cfg.authMode != "manual") -> (tailscale.authKeyFile != null);
+              message = "Tailscale automatic enrollment requires services.tailscale.authKeyFile";
             }
             {
               assertion = (cfg.authMode == "oauth") -> (cfg.tags != [ ]);
@@ -464,7 +467,7 @@ in
               message = "local.tailscale.peerRelay.enable requires a non-null local.tailscale.peerRelay.port";
             }
             {
-              assertion = (peerRelayActive && cfg.peerRelay.advertiseStaticEndpoints) -> (hostAddresses != [ ]);
+              assertion = (relayActive && cfg.peerRelay.advertiseStaticEndpoints) -> (hostAddresses != [ ]);
               message = "local.tailscale.peerRelay.advertiseStaticEndpoints requires host.addresses";
             }
           ];
@@ -475,20 +478,23 @@ in
             enable = lib.mkDefault true;
             openFirewall = lib.mkDefault true;
             inherit (cfg) disableTaildrop disableUpstreamLogging useRoutingFeatures;
-            authKeyFile = mkIf (cfg.authMode != "manual" && authKeyFile != null) authKeyFile;
+            authKeyFile = mkIf (cfg.authMode != "manual") (
+              lib.mkDefault (config.local.machineSecrets.tailscaleAuthKey or null)
+            );
             # Strictly OAuth-only (tskey-client-*); single-use tskey-auth-* keys break if query params are appended
             authKeyParameters = mkIf (cfg.authMode == "oauth") {
               inherit (cfg) ephemeral;
               preauthorized = true;
             };
             # Distinct from Magicsock 41641 (Tailscale #18001); explicit "" clears persisted relay state when disabled
-            relayServerPort =
-              if peerRelayActive then
+            relayServerPort = lib.mkDefault (
+              if cfg.peerRelay.enable then
                 cfg.peerRelay.port
               else if cfg.peerRelay.clearIfDisabled then
                 ""
               else
-                null;
+                null
+            );
             extraUpFlags = lib.optional (
               cfg.tags != [ ]
             ) "--advertise-tags=${lib.concatStringsSep "," cfg.tags}";
@@ -497,47 +503,45 @@ in
               "--accept-dns=${lib.boolToString cfg.acceptDns}"
             ]
             ++ lib.optional (
-              peerRelayActive && cfg.peerRelay.advertiseStaticEndpoints
-            ) "--relay-server-static-endpoints=${lib.concatStringsSep "," staticEndpoints}"
+              relayActive && cfg.peerRelay.advertiseStaticEndpoints
+            ) "--relay-server-static-endpoints=${lib.concatMapStringsSep "," formatEndpoint hostAddresses}"
             ++ lib.optional (
-              !peerRelayActive && cfg.peerRelay.clearIfDisabled
+              tailscale.relayServerPort == "" && cfg.peerRelay.clearIfDisabled
             ) "--relay-server-static-endpoints=";
           };
 
-          # Guard on tailscale.enable and builtins.isInt because relayServerPort is "" when disabled
-          local.ports =
-            lib.optionalAttrs (tailscale.enable && builtins.isInt (tailscale.relayServerPort or null))
-              {
-                ${toString tailscale.relayServerPort} = "tailscale-peer-relay";
-              };
-
-          # Drop-in to 99-default.link preserves udev NamePolicy without pkgs.ethtool or hardcoded NIC names
-          environment.etc."systemd/network/99-default.link.d/10-udp-gro-forwarding.conf" =
-            mkIf peerRelayActive
-              {
-                text = ''
-                  [Link]
-                  GenericReceiveOffloadUDPForwarding=yes
-                  GenericReceiveOffloadList=no
-                '';
-              };
-
-          # Immutable declarative MagicDNS scope immune to SetLinkDNS wipes and /etc/resolv.conf EROFS
-          services.resolved.dnsDelegates.tailscale = mkIf cfg.dnsDelegate {
-            Delegate = {
-              DNS = [
-                "100.100.100.100"
-                "fd7a:115c:a1e0::53"
-              ];
-              Domains = lib.optional ((tailnet.magicDnsSuffix or null) != null) tailnet.magicDnsSuffix;
-            };
+          local.ports = mkIf relayActive {
+            ${toString tailscale.relayServerPort} = "tailscale-peer-relay";
           };
 
-          # Role-scoped tailscale0 perimeter: never blanket-trust tailscale0 via trustedInterfaces
-          networking.firewall.interfaces.${tailscale.interfaceName}.allowedTCPPorts =
-            lib.optionals config.services.openssh.enable config.services.openssh.ports;
+          # Drop-in to 99-default.link preserves udev NamePolicy without pkgs.ethtool or hardcoded NIC names
+          environment.etc."systemd/network/99-default.link.d/10-udp-gro-forwarding.conf" = mkIf relayActive {
+            text = ''
+              [Link]
+              GenericReceiveOffloadUDPForwarding=yes
+              GenericReceiveOffloadList=no
+            '';
+          };
 
-          systemd.services = {
+          # Immutable declarative MagicDNS scope immune to SetLinkDNS wipes and /etc/resolv.conf EROFS
+          services.resolved.dnsDelegates.tailscale =
+            mkIf (tailscale.enable && cfg.dnsDelegate && tailnet.magicDnsSuffix != null)
+              {
+                Delegate = {
+                  DNS = [
+                    "100.100.100.100"
+                    "fd7a:115c:a1e0::53"
+                  ];
+                  Domains = [ tailnet.magicDnsSuffix ];
+                };
+              };
+
+          # Keep the tailnet firewall scoped to enabled SSH listeners.
+          networking.firewall.interfaces = mkIf (tailscale.enable && config.services.openssh.enable) {
+            ${tailscale.interfaceName}.allowedTCPPorts = config.services.openssh.ports;
+          };
+
+          systemd.services = mkIf tailscale.enable {
             tailscaled = {
               environment = mkIf config.networking.nftables.enable {
                 # tailscale defaults to iptables unless explicitly switched to nftables
@@ -550,11 +554,12 @@ in
               };
             };
             # Keep tokenless boots and KVM install tests green when tailscale-auth-key is absent
-            tailscaled-autoconnect = mkIf (cfg.authMode != "manual" && authKeyFile != null) {
-              unitConfig.ConditionPathExists = [ authKeyFile ];
+            tailscaled-autoconnect = mkIf (tailscale.authKeyFile != null) {
+              unitConfig.ConditionPathExists = [ tailscale.authKeyFile ];
             };
             # Upstream tailscaled-set omits RemainAfterExit, so live deploy-rs switches skip changed set flags
             tailscaled-set = mkIf (tailscale.extraSetFlags != [ ] || tailscale.relayServerPort != null) {
+              partOf = [ "tailscaled.service" ];
               serviceConfig.RemainAfterExit = true;
             };
           };

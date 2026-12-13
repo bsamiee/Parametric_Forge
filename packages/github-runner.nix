@@ -23,7 +23,7 @@ mkPackageOverride (pkgs.github-runner.override { inherit nodeRuntimes; }) (
   _: old: {
     # After fixup, so strip, patchelf, and patchShebangs leave the container's Node build untouched
     postFixup =
-      old.postFixup or ""
+      (old.postFixup or "")
       + lib.optionalString (lib.elem "node24" nodeRuntimes) ''
         rm "$out/lib/externals/node24"
         cp -r ${node} "$out/lib/externals/node24"

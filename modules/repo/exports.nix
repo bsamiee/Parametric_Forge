@@ -48,26 +48,28 @@ let
     }:
     let
       statixToml = (pkgs.formats.toml { }).generate "statix.toml" { disabled = statixDisabled; };
-      statixDir = pkgs.linkFarm "statix-config" [
-        {
-          name = "statix.toml";
-          path = statixToml;
-        }
-      ];
-      statixFix = pkgs.writeShellApplication {
-        name = "statix-fix";
-        runtimeInputs = [ pkgs.statix ];
-        text = ''
-          for file; do
-            statix fix --config ${lib.escapeShellArg "${statixDir}/statix.toml"} "$file"
-          done
-        '';
+      ruff = options: stdinFlags: {
+        command = "ruff";
+        options = options ++ [ "--no-cache" ];
+        stdin-options =
+          options
+          ++ stdinFlags
+          ++ [
+            "--no-cache"
+            "--stdin-filename"
+            "$path"
+            "-"
+          ];
+        includes = [
+          "*.py"
+          "*.pyi"
+        ];
       };
     in
     pkgs.treefmt.withConfig {
       runtimeInputs = [
         pkgs.deadnix
-        statixFix
+        pkgs.statix
         pkgs.nixf-diagnose
         pkgs.nixfmt
         (pkgs.local.ruff or pkgs.ruff)
@@ -89,7 +91,13 @@ let
             priority = -15;
           };
           statix = {
-            command = "statix-fix";
+            command = "statix";
+            options = [
+              "fix"
+              "--config"
+              "${statixToml}"
+            ];
+            no-positional-arg-support = true;
             includes = [ "*.nix" ];
             priority = -10;
           };
@@ -103,46 +111,17 @@ let
             command = "nixfmt";
             includes = [ "*.nix" ];
           };
-          ruff-check = {
-            command = "ruff";
-            options = [
-              "check"
-              "--fix-only"
-              "--no-cache"
-            ];
-            stdin-options = [
-              "check"
-              "--fix-only"
-              "--quiet"
-              "--no-cache"
-              "--stdin-filename"
-              "$path"
-              "-"
-            ];
-            includes = [
-              "*.py"
-              "*.pyi"
-            ];
-            priority = -5;
-          };
-          ruff-format = {
-            command = "ruff";
-            options = [
-              "format"
-              "--no-cache"
-            ];
-            stdin-options = [
-              "format"
-              "--no-cache"
-              "--stdin-filename"
-              "$path"
-              "-"
-            ];
-            includes = [
-              "*.py"
-              "*.pyi"
-            ];
-          };
+          ruff-check =
+            ruff
+              [
+                "check"
+                "--fix-only"
+              ]
+              [ "--quiet" ]
+            // {
+              priority = -5;
+            };
+          ruff-format = ruff [ "format" ] [ ];
           tombi = {
             command = "tombi";
             options = [
@@ -317,36 +296,28 @@ let
     let
       lock = lib.importJSON lockFile;
       inherit (lock) nodes root;
-      inputAt = node: input: (nodes.${node}.inputs or { }).${input} or null;
       resolve =
-        aliases: target:
+        followed: node: input:
+        let
+          target = nodes.${node}.inputs.${input} or null;
+        in
         if builtins.isString target then
           target
-        else if builtins.isList target then
+        else if builtins.isList target && !lib.elem target followed then
           lib.foldl' (
-            node: input:
-            let
-              edge = [
-                node
-                input
-              ];
-            in
-            if node == null || lib.elem edge aliases then
-              null
-            else
-              resolve (aliases ++ [ edge ]) (inputAt node input)
+            parent: name: if parent == null then null else resolve (followed ++ [ target ]) parent name
           ) root target
         else
           null;
       targetOf = resolve [ ];
+      # A follows path starts at the root and cannot make a disconnected node reachable.
       reachable =
         builtins.genericClosure {
           startSet = [ { key = root; } ];
           operator =
             { key }:
             lib.attrValues (nodes.${key}.inputs or { })
-            |> map targetOf
-            |> lib.filter (node: node != null)
+            |> lib.filter builtins.isString
             |> map (key: {
               inherit key;
             });
@@ -358,7 +329,10 @@ let
           "github:${lib.toLower node.locked.owner}/${lib.toLower node.locked.repo}"
           + lib.optionalString (node.original ? ref) "/${node.original.ref}"
           + lib.optionalString (node.locked ? dir) "?dir=${node.locked.dir}";
-        tarball = node: "tarball:${node.original.url or node.locked.url}";
+        tarball =
+          node:
+          "tarball:${node.original.url or node.locked.url}"
+          + lib.optionalString (node.locked ? dir) "?dir=${node.locked.dir}";
       };
       nodeSourceKey =
         node:
@@ -370,6 +344,7 @@ let
                 "lastModified"
                 "narHash"
                 "rev"
+                "revCount"
               ]
             )
           }"
@@ -381,26 +356,22 @@ let
         node.locked.type == "github"
         && lib.toLower (node.locked.owner or "") == "nixos"
         && lib.toLower (node.locked.repo or "") == "nixpkgs";
+      isNixpkgsRelease =
+        node:
+        node.locked.type == "tarball"
+        && lib.hasPrefix "https://releases.nixos.org/nixpkgs/" (node.locked.url or "");
+      isTrustedNixpkgs = node: isGithubNixpkgs node || isNixpkgsRelease node;
       isNixpkgsNode =
         node:
-        isGithubNixpkgs node
+        isTrustedNixpkgs node
         || (
           node.locked.type == "tarball"
           && builtins.match ".*nixos\\.org/(channels|releases/nixpkgs)/.*" (node.locked.url or "") != null
         );
-      isTrustedNixpkgs =
-        node:
-        isGithubNixpkgs node
-        || (
-          node.locked.type == "tarball"
-          && lib.hasPrefix "https://releases.nixos.org/nixpkgs/" (node.locked.url or "")
-        );
       nonRootLocked = lib.filterAttrs (n: node: n != root && node ? locked) nodes;
-      rootNixpkgs = targetOf (inputAt root "nixpkgs");
+      rootNixpkgs = targetOf root "nixpkgs";
       extraNixpkgsNodes =
-        map (
-          owner: targetOf (inputAt (lib.defaultTo owner (targetOf (inputAt root owner))) "nixpkgs")
-        ) allowedExtraNixpkgs
+        map (owner: targetOf (lib.defaultTo owner (targetOf root owner)) "nixpkgs") allowedExtraNixpkgs
         |> lib.filter (node: node != null && node != rootNixpkgs);
       dupKeys =
         removeAttrs nonRootLocked extraNixpkgsNodes
@@ -441,40 +412,12 @@ let
         || lib.any (
           node:
           let
-            target = targetOf (inputAt node name);
+            target = targetOf node name;
           in
           target != null && target != root
         ) (lib.attrNames nodes)
       ) bannedInputs;
     };
-
-  # --- [CI_SYSTEMS] ---------------------------------------------------------------------
-
-  # Grouped lazily from flake-level local.hosts metadata without forcing OS configs at key enumeration
-  ciSystems =
-    config.local.hosts
-    |> lib.filterAttrs (_: h: h.class == "darwin" || h.class == "nixos")
-    |> lib.mapAttrsToList (
-      name: host: {
-        inherit name;
-        inherit (host) system class;
-      }
-    )
-    |> lib.groupBy (r: r.system)
-    |> lib.mapAttrs (
-      _: rows:
-      lib.listToAttrs (
-        map (
-          r:
-          lib.nameValuePair r.name (
-            if r.class == "darwin" then
-              self.darwinConfigurations.${r.name}.system
-            else
-              self.nixosConfigurations.${r.name}.config.system.build.toplevel
-          )
-        ) rows
-      )
-    );
 in
 {
   # --- [OPTIONS] ------------------------------------------------------------------------
@@ -495,7 +438,7 @@ in
   config.flake = {
     inherit templates;
     lib = {
-      inherit checkFlakeLock ciSystems mkTreefmt;
+      inherit checkFlakeLock mkTreefmt;
     };
     flakeModules = {
       formatter = formatterFlakeModule;

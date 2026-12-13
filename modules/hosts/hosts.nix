@@ -13,21 +13,18 @@
 }:
 let
   inherit (lib) mkOption types;
+  inherit (config) systems;
   inherit (config.local)
     hosts
     network
     users
     ;
-  flakeSystems = config.systems;
-
   # --- [ASPECTS_AND_SITE_OPTIONS] -------------------------------------------------------
 
-  mkDerived =
-    type: default:
-    mkOption {
-      inherit type default;
-      readOnly = true;
-    };
+  defaultOption = type: default: mkOption { inherit type default; };
+  nullable = type: defaultOption (types.nullOr type) null;
+  record = options: types.submodule { inherit options; };
+  mkDerived = type: default: defaultOption type default // { readOnly = true; };
   aspects = lib.mapAttrs (
     class:
     lib.mapAttrs (
@@ -37,40 +34,28 @@ let
       }
     )
   ) config.flake.modules;
-  identityRows = mkOption {
-    type = types.lazyAttrsOf (types.addCheck types.raw builtins.isAttrs);
-    default = { };
-  };
+  identityRows = defaultOption (types.lazyAttrsOf (types.addCheck types.raw builtins.isAttrs)) { };
   siteOptions = {
     key = "local:site-options";
-    options.local.site = mkOption {
-      type = types.submodule (
-        { config, ... }:
-        {
-          options = {
-            network = networkOption;
-            # A host's machine identity and a user's credential identity are replaced as a unit.
-            users = identityRows;
-            hosts = identityRows // {
-              apply = lib.mapAttrs (
-                name: host: if host ? user && host ? devRoot then host // hostLocation config name host else host
-              );
-            };
-            applications = applicationOption;
+    options.local.site = defaultOption (types.submodule (
+      { config, ... }: {
+        options = {
+          network = networkOption;
+          # Replace machine and credential identities as whole records.
+          users = identityRows;
+          hosts = identityRows // {
+            apply = lib.mapAttrs (
+              name: host: if host ? user && host ? devRoot then host // hostLocation config name host else host
+            );
           };
-        }
-      );
-      default = { };
-    };
+          applications = applicationOption;
+        };
+      }
+    )) { };
   };
-  modalityNames = namesWithPrefix "modality-" (lib.attrNames (aspects.nixos or { }));
-  roleNames = namesWithPrefix "role-" (lib.concatMap lib.attrNames (lib.attrValues aspects));
+  modalityNames = namesWithPrefix "modality-" (aspectNames [ "nixos" ]);
   namesWithPrefix =
-    prefix: names:
-    names
-    |> lib.filter (lib.hasPrefix prefix)
-    |> map (lib.removePrefix prefix)
-    |> lib.uniqueStrings;
+    prefix: names: names |> lib.filter (lib.hasPrefix prefix) |> map (lib.removePrefix prefix);
   reservedAspect =
     name:
     lib.elem name [
@@ -82,12 +67,15 @@ let
   classesFor =
     class: withHm:
     [ "generic" ] ++ lib.optional (class != "external") class ++ lib.optional withHm "homeManager";
+  aspectNames =
+    classes: lib.uniqueStrings (lib.concatMap (class: lib.attrNames (aspects.${class} or { })) classes);
+  roleNames =
+    class:
+    namesWithPrefix "role-" (
+      aspectNames (if class == "external" then lib.attrNames aspects else classesFor class true)
+    );
   selectableAspectsFor =
-    class: withHm:
-    classesFor class withHm
-    |> lib.concatMap (c: lib.attrNames (aspects.${c} or { }))
-    |> lib.uniqueStrings
-    |> lib.filter (n: !reservedAspect n);
+    class: withHm: lib.filter (name: !reservedAspect name) (aspectNames (classesFor class withHm));
 
   # --- [CLASS_SPEC] ---------------------------------------------------------------------
 
@@ -97,8 +85,8 @@ let
       homePrefix = "/Users";
       devDir = "Developer";
       logSubdir = "Library/Logs";
+      versionType = types.ints.positive;
       eval = inputs.nix-darwin.lib.darwinSystem;
-      hmBaseAspects = [ "darwin" ];
       hmModule = inputs.home-manager.darwinModules.home-manager;
       extraOsImports = [ ];
     };
@@ -107,181 +95,117 @@ let
       homePrefix = "/home";
       devDir = "dev";
       logSubdir = null;
+      versionType = types.str;
       eval = inputs.nixpkgs.lib.nixosSystem;
-      hmBaseAspects = [ ];
       hmModule = inputs.home-manager.nixosModules.home-manager;
       extraOsImports = [ inputs.nixpkgs.nixosModules.readOnlyPkgs ];
     };
-    external = nixos;
+    external = nixos // {
+      versionType = types.either types.int types.str;
+    };
   };
 
   # --- [HOST_SCHEMA] --------------------------------------------------------------------
 
-  hostLocation = site: name: host: {
-    fqdn = lib.concatStringsSep "." (
-      [ name ]
-      ++ lib.optional (site.network.tailnet.magicDnsSuffix != null) site.network.tailnet.magicDnsSuffix
-    );
-    flakeRoot = lib.mapNullable (root: "${root}/${site.users.${host.user}.flakeRepository}") (
-      host.devRoot or null
-    );
-  };
-  moduleList = mkOption {
-    type = types.listOf types.deferredModule;
-    default = [ ];
-  };
+  hostLocation =
+    site: name: host:
+    let
+      inherit (site.network.tailnet) magicDnsSuffix;
+    in
+    {
+      fqdn = name + lib.optionalString (magicDnsSuffix != null) ".${magicDnsSuffix}";
+      flakeRoot = lib.mapNullable (
+        root: "${root}/${site.users.${host.user}.flakeRepository}"
+      ) host.devRoot;
+    };
+  listOption = type: defaultOption (types.listOf type) [ ];
+  enumList = values: listOption (types.enum values);
   hostType = types.submodule (
     { name, config, ... }:
     let
       spec = classSpec.${config.class};
       external = config.class == "external";
       isDarwin = config.class == "darwin";
-      kindSystems = lib.filter (lib.hasSuffix spec.suffix) flakeSystems;
       homeDir = lib.mapNullable (user: "${spec.homePrefix}/${user}") config.user;
       devRoot = lib.mapNullable (home: "${home}/${spec.devDir}") homeDir;
-      addresses = lib.optionals (config.uplink != null) (
-        map (cidr: lib.head (lib.splitString "/" cidr)) config.uplink.addresses
-      );
       location = hostLocation { inherit network users; } name config;
-      scalarVersion =
-        if external then
-          types.either types.int types.str
-        else if isDarwin then
-          types.ints.positive
-        else
-          types.str;
-      versionPair = types.submodule {
-        options = {
-          os = mkOption { type = scalarVersion; };
-          hm = mkOption {
-            type = types.nullOr types.str;
-            default = null;
-          };
-        };
+      versionPair = record {
+        os = mkOption { type = spec.versionType; };
+        hm = nullable types.str;
       };
+      requiredOnManagedHost = type: if external then nullable type else mkOption { inherit type; };
+      deployable = config.class == "nixos" && lib.elem "vps" config.modalities;
     in
     {
       options = {
         name = mkDerived types.str name;
         class = mkOption { type = types.enum (lib.attrNames classSpec); };
-        system = mkOption { type = types.enum kindSystems; };
-        user = mkOption (
-          {
-            type = (if external then types.nullOr else lib.id) (types.enum (lib.attrNames users));
-          }
-          // lib.optionalAttrs external { default = null; }
+        system = mkOption { type = types.enum (lib.filter (lib.hasSuffix spec.suffix) systems); };
+        user = requiredOnManagedHost (types.enum (lib.attrNames users));
+        label = defaultOption types.str name;
+        modalities = enumList (lib.optionals (!isDarwin) modalityNames) // {
+          # A VPS provider adds its adapter to the common VPS installation surface.
+          apply =
+            selected:
+            lib.optional (!lib.elem "vps" selected && lib.any (lib.hasPrefix "vps-") selected) "vps"
+            ++ selected;
+        };
+        roles = defaultOption (types.listOf (types.enum (roleNames config.class))) (
+          lib.optional deployable "server"
         );
-        label = mkOption {
-          type = types.str;
-          default = name;
-        };
-        modalities = mkOption {
-          type = types.listOf (types.enum modalityNames);
-          default = [ ];
-        };
-        roles = mkOption {
-          type = types.listOf (types.enum roleNames);
-          default = [ ];
-        };
-        aspects = mkOption {
-          type = types.listOf (types.enum (selectableAspectsFor config.class config.homeManager));
-          default = [ ];
-        };
-        homeManager = mkOption {
-          type = types.bool;
-          default = !external && !lib.elem "server" config.roles;
-        };
-        deploy = mkOption {
-          type = types.addCheck types.bool (
-            value:
-            lib.assertMsg (
-              !value || (config.class == "nixos" && lib.elem "vps" config.modalities)
-            ) "host ${name}: deploy requires a NixOS VPS installation surface"
-          );
-          default = lib.elem "vps" config.modalities;
-        };
-        lockFromBootstrapping = mkOption {
-          type = types.bool;
-          default = config.deploy;
-        };
-        stateVersion = mkOption (
-          {
-            type = (if external then types.nullOr else lib.id) (
-              types.coercedTo scalarVersion (v: {
-                os = v;
-                hm = if config.homeManager then toString v else null;
-              }) versionPair
-            );
-          }
-          // lib.optionalAttrs external { default = null; }
+        aspects = enumList (selectableAspectsFor config.class config.homeManager);
+        homeManager = defaultOption types.bool (!external && !lib.elem "server" config.roles);
+        deploy = defaultOption (types.addCheck types.bool (
+          value:
+          lib.assertMsg (
+            !value || deployable
+          ) "host ${name}: deploy requires a NixOS VPS installation surface"
+        )) deployable;
+        lockFromBootstrapping = defaultOption types.bool config.deploy;
+        stateVersion = requiredOnManagedHost (
+          types.coercedTo spec.versionType (v: {
+            os = v;
+            hm = if config.homeManager then toString v else null;
+          }) versionPair
         );
-        uplink = mkOption {
-          type = types.nullOr (
-            types.submodule {
-              options = {
-                mac = mkOption { type = types.strMatching "[[:xdigit:]]{2}(:[[:xdigit:]]{2}){5}"; };
-                addresses = mkOption {
-                  type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+/[0-9]{1,3}");
-                };
-                gateways = mkOption { type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+"); };
-              };
-            }
-          );
-          default = null;
-        };
-        hostKey = mkOption {
-          type = types.nullOr (types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}");
-          default = null;
-        };
-        builder = mkOption {
-          type = types.nullOr (
-            types.submodule {
-              options = {
-                maxJobs = mkOption { type = types.ints.positive; };
-                speedFactor = mkOption {
-                  type = types.ints.positive;
-                  default = 1;
-                };
-                features = mkOption {
-                  type = types.listOf (types.strMatching "[^,[:space:]]+");
-                  default = [
-                    "benchmark"
-                    "big-parallel"
-                  ];
-                };
-              };
-            }
-          );
-          default = null;
-        };
-        launchHost = mkOption {
-          type =
-            let
-              launchHosts = lib.filterAttrs (_: host: vmLaunchers ? ${host.system}) hosts;
-            in
-            types.addCheck (types.nullOr (types.enum (lib.attrNames launchHosts))) (
+        uplink = nullable (record {
+          mac = mkOption { type = types.strMatching "[[:xdigit:]]{2}(:[[:xdigit:]]{2}){5}"; };
+          addresses = mkOption {
+            type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+/[0-9]{1,3}");
+          };
+          gateways = mkOption { type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+"); };
+        });
+        hostKey = nullable (types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}");
+        builder = nullable (record {
+          maxJobs = mkOption { type = types.ints.positive; };
+          speedFactor = defaultOption types.ints.positive 1;
+          features = defaultOption (types.listOf (types.strMatching "[^,[:space:]]+")) [
+            "benchmark"
+            "big-parallel"
+          ];
+        });
+        launchHost =
+          nullable (
+            types.addCheck (types.enum (lib.attrNames hosts)) (
               launcher:
-              launcher == null
-              ||
-                lib.assertMsg
-                  (
-                    config.class == "nixos"
-                    && lib.any (
-                      modality: (vmLaunchers.${launchHosts.${launcher}.system}.${modality} or null) == config.system
-                    ) config.modalities
-                  )
-                  "host ${name}: ${launcher} has no launcher for ${config.system} with modalities ${toString config.modalities}"
-            );
-          default = null;
-          description = "Host that supplies a managed launcher for this VM.";
-        };
-        sshPort = mkOption {
-          type = types.nullOr (types.addCheck types.port (port: port > 0));
-          default = null;
+              lib.assertMsg
+                (
+                  config.class == "nixos"
+                  && lib.any (
+                    modality: (vmLaunchers.${hosts.${launcher}.system}.${modality} or null) == config.system
+                  ) config.modalities
+                )
+                "host ${name}: ${launcher} has no launcher for ${config.system} with modalities ${toString config.modalities}"
+            )
+          )
+          // {
+            description = "Host that supplies a managed launcher for this VM.";
+          };
+        sshPort = nullable (types.addCheck types.port (port: port > 0)) // {
           description = "Default host TCP port for VZ SSH forwarding.";
         };
-        os = moduleList;
-        hm = moduleList;
+        os = listOption types.deferredModule;
+        hm = listOption types.deferredModule;
 
         isDarwin = mkDerived types.bool isDarwin;
         homeDir = mkDerived (types.nullOr types.str) homeDir;
@@ -301,8 +225,10 @@ let
         );
         shell = mkDerived types.str "/run/current-system/sw/bin/zsh";
         fqdn = mkDerived types.str location.fqdn;
-        address = mkDerived (types.nullOr types.str) (lib.findFirst (_: true) null addresses);
-        addresses = mkDerived (types.listOf types.str) addresses;
+        address = mkDerived (types.nullOr types.str) (lib.findFirst (_: true) null config.addresses);
+        addresses = mkDerived (types.listOf types.str) (
+          map (cidr: lib.head (lib.splitString "/" cidr)) (config.uplink.addresses or [ ])
+        );
         secretItems = mkDerived (types.attrsOf types.str) (
           lib.mapAttrs (_: suffix: "${lib.toUpper name}_${suffix}") {
             hostKey = "SSH_HOST_KEY/token";
@@ -335,16 +261,14 @@ let
     host:
     let
       spec = classSpec.${host.class};
-      activeClasses = classesFor host.class host.homeManager;
-      hasAspect = name: lib.any (c: (aspects.${c} or { }) ? ${name}) activeClasses;
       requested = lib.uniqueStrings (
         [ "base" ]
-        ++ lib.optionals host.homeManager spec.hmBaseAspects
+        ++ lib.optional (host.homeManager && host.isDarwin) "darwin"
         ++ map (m: "modality-${m}") host.modalities
         ++ map (r: "role-${r}") host.roles
         ++ host.aspects
       );
-      missing = lib.filter (n: !hasAspect n) requested;
+      missing = lib.subtractLists (aspectNames (classesFor host.class host.homeManager)) requested;
       bootModalities = lib.filter (
         m:
         lib.hasPrefix "vm-" m
@@ -356,8 +280,11 @@ let
         ]
       ) host.modalities;
       select =
-        class: names:
-        names |> lib.filter (n: (aspects.${class} or { }) ? ${n}) |> map (n: aspects.${class}.${n});
+        class:
+        let
+          byName = aspects.${class} or { };
+        in
+        lib.concatMap (name: lib.optional (byName ? ${name}) byName.${name}) requested;
       identity = { config, ... }: {
         key = "local:host-identity:${host.name}";
         imports = [ siteOptions ];
@@ -379,9 +306,6 @@ let
       host.class != "external"
     ) "host ${host.name}: external peers cannot be evaluated as systems";
     assert lib.assertMsg (
-      host.class == "nixos" || host.modalities == [ ]
-    ) "host ${host.name}: modalities require class = nixos";
-    assert lib.assertMsg (
       !host.homeManager || host.stateVersion.hm != null
     ) "host ${host.name}: stateVersion.hm required when homeManager = true";
     assert lib.assertMsg (
@@ -389,7 +313,6 @@ let
     ) "host ${host.name}: modules match no active class: ${toString missing}";
     assert lib.assertMsg (
       lib.length bootModalities <= 1
-      && (!lib.elem "vps-hostinger" host.modalities || lib.elem "vps" bootModalities)
     ) "host ${host.name}: incompatible boot modalities: ${toString host.modalities}";
     assert lib.assertMsg (
       host.sshPort == null || (host.launchHost != null && lib.elem "vm-vz" bootModalities)
@@ -428,17 +351,18 @@ let
                 users.${host.user}.imports = [
                   { home.stateVersion = host.stateVersion.hm; }
                 ]
-                ++ select "homeManager" requested
+                ++ select "homeManager"
                 ++ host.hm;
               };
             }
           )
-          ++ select "generic" requested
-          ++ select host.class requested
+          ++ select "generic"
+          ++ select host.class
           ++ host.os;
       }
     );
   hostsWhere = predicate: lib.filterAttrs (_: predicate) hosts;
+  deployHosts = hostsWhere (host: host.deploy);
 in
 {
 
@@ -455,6 +379,7 @@ in
   config._module.args = {
     inherit
       aspects
+      deployHosts
       mkDerived
       mkHost
       siteOptions
@@ -472,7 +397,7 @@ in
     nixosConfigurations = hostsWhere (h: h.class == "nixos") |> lib.mapAttrs (_: mkHost);
     # Zero-eval check key enumeration: never forces nixosConfigurations during nix flake show
     checks =
-      hostsWhere (h: h.deploy)
+      deployHosts
       |> lib.attrValues
       |> lib.groupBy (host: host.system)
       |> lib.mapAttrs (

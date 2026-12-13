@@ -22,8 +22,13 @@ mkCrate {
     CARGO_BUILD_TARGET = target;
     "CARGO_TARGET_${lib.toUpper (lib.replaceStrings [ "-" ] [ "_" ] target)}_RUNNER" = runner;
   };
+  # Warm the release dependency graph. Clippy and tests select their own targets.
+  deps = {
+    doCheck = false;
+    buildPhaseCargoCommand = "cargoWithProfile build --locked --lib";
+  };
   test = {
-    cargoTestExtraArgs = "--tests";
+    cargoTestExtraArgs = "--test integration";
     postCheck = ''
       ${runner} "target/${target}/$CARGO_PROFILE/settings-check.wasm" < tests/fixture.json
     '';

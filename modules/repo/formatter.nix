@@ -4,6 +4,11 @@ let
   # --- [FORMATTER] ----------------------------------------------------------------------
 
   root = ../..;
+  excludedExtensions = [
+    "jq"
+    "md"
+  ];
+  generatedVersions = ../../.github/actions/nix-env/versions.json;
   formatSrc = lib.fileset.toSource {
     inherit root;
     fileset = lib.fileset.difference root (
@@ -12,16 +17,18 @@ let
         ../../.gitattributes
         ../../.gitignore
         ../../LICENSE
+        generatedVersions
         (lib.fileset.fileFilter (
           f:
           f.name == "pnpm-lock.yaml"
-          || lib.any f.hasExt [
-            "diff"
-            "jq"
-            "lock"
-            "md"
-            "patch"
-          ]
+          || lib.any f.hasExt (
+            excludedExtensions
+            ++ [
+              "diff"
+              "lock"
+              "patch"
+            ]
+          )
         ) root)
         ../../modules/macos/Casks
       ]
@@ -55,12 +62,9 @@ let
       includes = [ "*.sh" ];
     };
     statixDisabled = (lib.importTOML ../../statix.toml).disabled;
-    excludes = [
+    excludes = map (ext: "*.${ext}") excludedExtensions ++ [
       ".editorconfig"
-      "*.jq"
-      "*.md"
-      ".github/actions/nix-env/versions.json"
-      ".github/workflows/actions.lock"
+      (lib.removePrefix "${toString root}/" (toString generatedVersions))
       "modules/macos/Casks/*.rb"
     ];
   };

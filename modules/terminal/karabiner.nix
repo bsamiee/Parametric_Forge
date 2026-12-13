@@ -3,7 +3,6 @@
     {
       chords,
       config,
-      lib,
       pkgs,
       ...
     }:
@@ -33,22 +32,6 @@
           }
         ];
       };
-
-      # --- [SEED_KARABINER_CONFIG] ------------------------------------------------------
-
-      seed = pkgs.writeShellApplication {
-        name = "seed-karabiner-config";
-        runtimeInputs = [ pkgs.coreutils ];
-        text = ''
-          target=${lib.escapeShellArg target}
-          [[ ! -e $target && ! -L $target ]] || exit 0
-          mkdir -p -- "''${target%/*}"
-          tmp=$(mktemp "$target.XXXXXX")
-          trap 'rm -f -- "$tmp"' EXIT
-          cat ${initialConfig} >"$tmp"
-          ln -T -- "$tmp" "$target" || [[ -e $target || -L $target ]]
-        '';
-      };
     in
     {
 
@@ -61,10 +44,9 @@
             inherit rules;
           };
 
-      # --- [ACTIVATION] -----------------------------------------------------------------
-
-      home.activation.ensureKarabinerConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        run ${lib.getExe seed}
-      '';
+      local.initialFiles.karabiner = {
+        inherit target;
+        source = initialConfig;
+      };
     };
 }

@@ -1,11 +1,12 @@
 {
   lib,
+  llvmPackages_23,
   makeBinaryWrapper,
-  pkgs,
   stdenv,
+  symlinkJoin,
 }:
 let
-  llvm = pkgs.llvmPackages_23;
+  llvm = llvmPackages_23;
 
   # --- [VERSION] ------------------------------------------------------------------------
 
@@ -14,7 +15,7 @@ in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-pkgs.symlinkJoin {
+symlinkJoin {
   name = "llvm${major}-sysroot";
   paths = [
     llvm.clang-unwrapped
@@ -36,14 +37,15 @@ pkgs.symlinkJoin {
   ];
   nativeBuildInputs = [ makeBinaryWrapper ];
   postBuild = ''
-    rm -rf "$out/lib/clang/${major}"
-    mkdir -p "$out/lib/clang/${major}"
-    ln -s "${llvm.clang-unwrapped.lib}/lib/clang/${major}/include" "$out/lib/clang/${major}/include"
-    ln -s "${llvm.compiler-rt}/lib" "$out/lib/clang/${major}/lib"
+    resource_dir="$out/lib/clang/${major}"
+    rm -rf "$resource_dir"
+    mkdir -p "$resource_dir"
+    ln -s "${llvm.clang-unwrapped.lib}/lib/clang/${major}/include" "$resource_dir/include"
+    ln -s "${llvm.compiler-rt}/lib" "$resource_dir/lib"
     for tool in clang clang++; do
       rm -f "$out/bin/$tool"
       makeBinaryWrapper "${llvm.clang-unwrapped}/bin/$tool" "$out/bin/$tool" \
-        --add-flag "-resource-dir=$out/lib/clang/${major}" \
+        --add-flag "-resource-dir=$resource_dir" \
         --add-flag "-B$out/lib" \
         --add-flag "-B$out/bin"
     done
@@ -53,7 +55,7 @@ pkgs.symlinkJoin {
     inherit (llvm) libclang;
   };
   meta = llvm.clang-unwrapped.meta // {
-    description = "Unwrapped LLVM 23 sysroot";
+    description = "Unwrapped LLVM ${major} sysroot";
     hydraPlatforms = [ ];
   };
 }

@@ -13,13 +13,13 @@
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      runtimeDir = "${config.xdg.stateHome}/buildbroker";
-      buildbrokerBin = "${config.xdg.dataHome}/buildbroker/bin";
+      wrapperDir = "buildbroker/bin";
 
       # --- [BUILDBROKER_PACKAGE] --------------------------------------------------------
 
       environment = {
-        BUILDBROKER_RUNTIME_DIR = runtimeDir;
+        # Keep the daemon's socket outside the temporary-directory cleaner's scope.
+        BUILDBROKER_RUNTIME_DIR = "${config.xdg.stateHome}/buildbroker";
       }
       // lib.optionalAttrs (cfg.jobs != null) {
         BUILDBROKER_JOBS = toString cfg.jobs;
@@ -39,19 +39,14 @@
               ]
             ) environment
           }
+
+          ${lib.concatMapStrings (tool: ''
+            XDG_DATA_HOME="$out/share" PATH="$out/share/${wrapperDir}:$PATH" \
+              ${lib.getExe pkgs.local.buildbroker} add-wrapper ${lib.escapeShellArg tool}
+          '') cfg.wrappedTools}
         '';
       };
       buildbroker = lib.getExe' buildbrokerPkg "buildbroker";
-
-      # --- [WRAPPERS] -------------------------------------------------------------------
-
-      wrappers = pkgs.runCommandLocal "buildbroker-wrappers" { } ''
-        mkdir -p "$out"
-        export XDG_DATA_HOME="$out"
-        ${lib.concatMapStringsSep "\n" (
-          tool: "${lib.getExe pkgs.local.buildbroker} add-wrapper ${lib.escapeShellArg tool}"
-        ) cfg.wrappedTools}
-      '';
     in
     {
 
@@ -80,7 +75,7 @@
 
         # --- [DEFINITIONS]
 
-        local.shell.prependPath = [ buildbrokerBin ];
+        local.shell.prependPath = [ "${config.xdg.dataHome}/${wrapperDir}" ];
 
         # --- [PACKAGES]
 
@@ -92,16 +87,15 @@
 
         # --- [BUILDBROKER]
 
-        # tmp_cleaner deletes a running daemon's socket from the default directory in /tmp
         home.sessionVariables = environment;
 
         # --- [CONFIG_FILES]
 
         xdg.dataFile = lib.genAttrs' cfg.wrappedTools (
           tool:
-          lib.nameValuePair "buildbroker/bin/${tool}" {
+          lib.nameValuePair "${wrapperDir}/${tool}" {
             force = true;
-            source = "${wrappers}/buildbroker/bin/${tool}";
+            source = "${buildbrokerPkg}/share/${wrapperDir}/${tool}";
           }
         );
 

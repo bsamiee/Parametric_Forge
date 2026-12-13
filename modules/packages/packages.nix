@@ -4,17 +4,12 @@ let
 
   # --- [PACKAGE_GRAPH] ------------------------------------------------------------------
 
-  localPackageNames = lib.attrNames (
-    lib.filesystem.packagesFromDirectoryRecursive {
-      callPackage = lib.const;
-      directory = ../../packages;
-    }
-  );
+  localPackageNames = lib.attrNames manifest.recipes;
   localPkgDeps =
     known: name:
-    known.${name}.override.__functionArgs or { }
-    |> lib.attrNames
-    |> lib.filter (arg: arg != name && known ? ${arg} && lib.isDerivation known.${arg});
+    lib.filter (dep: dep != name && known ? ${dep} && lib.isDerivation known.${dep}) (
+      lib.attrNames (known.${name}.override.__functionArgs or { })
+    );
 in
 {
 
@@ -27,14 +22,19 @@ in
   perSystem =
     { config, pkgs, ... }:
     let
-      isAvailable = lib.meta.availableOn pkgs.stdenv.hostPlatform;
-      localPackages = lib.getAttrs localPackageNames pkgs.local |> lib.filterAttrs (_: isAvailable);
+      available = lib.filterAttrs (_: lib.meta.availableOn pkgs.stdenv.hostPlatform);
+      localPackages = available (lib.getAttrs localPackageNames pkgs.local);
       transitiveDeps =
         builtins.genericClosure {
-          startSet = map (name: { key = name; }) (lib.attrNames localPackages);
+          startSet = lib.mapAttrsToList (key: _: { inherit key; }) localPackages;
           operator = { key }: map (dep: { key = dep; }) (localPkgDeps pkgs.local key);
         }
-        |> map (node: node.key);
+        |> lib.catAttrs "key";
+      extraNames =
+        transitiveDeps
+        ++ lib.attrNames manifest.tools.dotnet
+        ++ lib.optional (pkgs.local ? deploy-rs) "deploy-rs"
+        |> lib.filter (name: !(localPackages ? ${name}));
     in
     {
 
@@ -56,12 +56,6 @@ in
         meta = { inherit (drv.meta) description; };
       }) config.local.apps;
 
-      config.packages =
-        lib.getAttrs (
-          transitiveDeps
-          ++ lib.attrNames manifest.tools.dotnet
-          ++ lib.optional (pkgs.local ? deploy-rs) "deploy-rs"
-        ) pkgs.local
-        |> lib.filterAttrs (_: isAvailable);
+      config.packages = localPackages // available (lib.getAttrs extraNames pkgs.local);
     };
 }

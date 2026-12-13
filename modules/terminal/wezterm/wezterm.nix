@@ -150,7 +150,7 @@
         window_background_opacity = 0.85;
         macos_window_background_blur = 20;
         native_macos_fullscreen_mode = true;
-        window_decorations = "RESIZE";
+        window_decorations = "RESIZE|MACOS_FORCE_SQUARE_CORNERS";
         window_padding = {
           left = "5pt";
           right = "5pt";
@@ -290,7 +290,10 @@
           config:set_strict_mode(true)
           ${settings |> lib.mapAttrs' (k: lib.nameValuePair "config.${k}") |> toLua { asBindings = true; }}
           -- User-owned overrides return an ordinary WezTerm configuration table.
-          local user_config = package.searchpath("overrides", wezterm.home_dir .. "/.wezterm/?.lua")
+          local user_config = package.searchpath(
+              "overrides",
+              wezterm.config_dir .. "/?.lua;" .. wezterm.home_dir .. "/.wezterm/?.lua"
+          )
           if user_config then
               wezterm.add_to_config_reload_watch_list(user_config)
               for key, value in pairs(assert(loadfile(user_config))()) do
@@ -307,9 +310,12 @@
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      xdg.configFile.wezterm.source = pkgs.linkFarm "wezterm-config" {
-        "wezterm.lua" = weztermLua;
-        "events.lua" = ./events.lua;
+      xdg.configFile.wezterm = {
+        recursive = true;
+        source = pkgs.linkFarm "wezterm-config" {
+          "wezterm.lua" = weztermLua;
+          "events.lua" = ./events.lua;
+        };
       };
     };
 }

@@ -45,43 +45,49 @@ let
     setuptools = prebuiltBuildSystem final python313Packages.setuptools;
     wheel = prebuiltBuildSystem final python313Packages.wheel;
   };
-  gitArchiveOverlay =
-    final: prev:
-    lib.optionalAttrs (prev ? blender-mcp) {
-      blender-mcp =
-        let
-          lockedGit = prev.blender-mcp.passthru.package.source.git;
-        in
-        assert lib.assertMsg (lib.hasSuffix "#${pins.blender-mcp.version}" lockedGit)
-          "uv-tools: pins.json blender-mcp (${pins.blender-mcp.version}) diverges from workstation/uv.lock (${lockedGit}); run `nix run .#update-pins -- --pins --tools`";
-        prev.blender-mcp.overrideAttrs (_: {
-          src = fetchzip { inherit (pins.blender-mcp) url hash; };
-        });
-    }
-    // lib.optionalAttrs (prev ? ipsw-parser) {
-      # Both doronz88 wheels (ipsw-parser & pymobiledevice3) accidentally ship MkDocs overrides/main.html
-      ipsw-parser = prev.ipsw-parser.overrideAttrs (old: {
-        postInstall = (old.postInstall or "") + ''
-          rm -rf "$out/${final.python.sitePackages}/overrides"
-        '';
+  workstationOverlay = final: prev: {
+    blender-mcp =
+      let
+        lockedGit = prev.blender-mcp.passthru.package.source.git;
+      in
+      assert lib.assertMsg (lib.hasSuffix "#${pins.blender-mcp.version}" lockedGit)
+        "uv-tools: pins.json blender-mcp (${pins.blender-mcp.version}) diverges from workstation/uv.lock (${lockedGit}); run `nix run .#update-pins -- --pins --tools`";
+      prev.blender-mcp.overrideAttrs (_: {
+        src = fetchzip { inherit (pins.blender-mcp) url hash; };
       });
-    };
+    # Both wheels ship MkDocs overrides/main.html, which collides in the virtual environment.
+    ipsw-parser = prev.ipsw-parser.overrideAttrs (old: {
+      postInstall = (old.postInstall or "") + ''
+        rm -f "$out/${final.python.sitePackages}/overrides/main.html"
+      '';
+    });
+  };
   mkEnv =
-    name: root:
+    root: extraOverlays:
     let
-      workspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = root; };
-      overlay = workspace.mkPyprojectOverlay { sourcePreference = "wheel"; };
+      pyproject = lib.importTOML (root + "/pyproject.toml");
+      workspace = uv2nix.lib.workspace.loadWorkspace {
+        workspaceRoot = root;
+        inherit pyproject;
+      };
+      dependencies = workspace.deps.default;
+      overlay = workspace.mkPyprojectOverlay {
+        sourcePreference = "wheel";
+        inherit dependencies;
+      };
       pythonSet = pythonBase.overrideScope (
-        lib.composeManyExtensions [
-          buildSystemsOverlay
-          overlay
-          gitArchiveOverlay
-        ]
+        lib.composeManyExtensions (
+          [
+            buildSystemsOverlay
+            overlay
+          ]
+          ++ extraOverlays
+        )
       );
     in
-    pythonSet.mkVirtualEnv name workspace.deps.default;
-  headlessEnv = mkEnv "uv-tools-headless" ./headless;
-  workstationEnv = mkEnv "uv-tools-workstation" ./workstation;
+    pythonSet.mkVirtualEnv pyproject.project.name dependencies;
+  headlessEnv = mkEnv ./headless [ ];
+  workstationEnv = mkEnv ./workstation [ workstationOverlay ];
 
   # --- [BINARIES] -----------------------------------------------------------------------
 
@@ -118,7 +124,7 @@ stdenvNoCC.mkDerivation {
     "out"
     "headless"
   ];
-  nativeBuildInputs = [ makeBinaryWrapper ];
+  nativeBuildInputs = lib.optional isDarwin makeBinaryWrapper;
   dontUnpack = true;
   dontConfigure = true;
   dontBuild = true;

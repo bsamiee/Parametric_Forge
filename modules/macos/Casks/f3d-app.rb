@@ -11,7 +11,11 @@ cask "f3d-app" do
 
   livecheck do
     url :url
-    strategy :github_latest
+    regex(/\AF3D-(\d+(?:\.\d+)+)-macOS-arm64-raytracing\.dmg\z/i)
+    strategy :github_latest do |release, regex|
+      release_version = release.fetch("tag_name").delete_prefix("v")
+      release_version if release.fetch("assets").any? { |asset| asset.fetch("name")[regex, 1] == release_version }
+    end
   end
 
   depends_on arch: :arm64

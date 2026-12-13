@@ -32,6 +32,8 @@ trap '
 source /dev/fd/3 3<&0 </dev/null >&2
 "#;
 
+const CANDIDATE_PREFIX: &str = ".profile-";
+
 const SHELL_VARS: &[&str] = &[
     "BASH",
     "BASH_ENV",
@@ -219,14 +221,25 @@ pub(crate) fn prune(dirs: &StorageDirs) -> io::Result<()> {
     fs::read_dir(root)?.try_for_each(|entry| {
         let entry = entry?;
         let path = entry.path();
-        if entry.file_type()?.is_dir()
-            && entry.metadata()?.modified()? < cutoff
-            && path.join("build.lock").is_file()
-            && !path.join("gcroot").try_exists()?
-        {
-            fs::remove_dir_all(path)?;
+        if !entry.file_type()?.is_dir() || !path.join("build.lock").is_file() {
+            return Ok(());
         }
-        Ok(())
+        if entry.metadata()?.modified()? < cutoff && !path.join("gcroot").try_exists()? {
+            return fs::remove_dir_all(path);
+        }
+        fs::read_dir(path)?.try_for_each(|candidate| {
+            let candidate = candidate?;
+            if candidate
+                .file_name()
+                .as_bytes()
+                .starts_with(CANDIDATE_PREFIX.as_bytes())
+                && candidate.file_type()?.is_dir()
+                && candidate.metadata()?.modified()? < cutoff
+            {
+                fs::remove_dir_all(candidate.path())?;
+            }
+            Ok(())
+        })
     })
 }
 
@@ -247,6 +260,13 @@ impl Profile {
             path: path.to_path_buf(),
             pending: None,
         })
+    }
+
+    fn candidate(layout: &Path) -> Result<tempfile::TempDir, TrustError> {
+        tempfile::Builder::new()
+            .prefix(CANDIDATE_PREFIX)
+            .tempdir_in(layout)
+            .map_err(io_err(layout))
     }
 }
 
@@ -331,7 +351,7 @@ impl Target<'_> {
         let open = || Profile::open(&activation.profile);
         match open() {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let candidate = tempfile::tempdir_in(layout).map_err(io_err(layout))?;
+                let candidate = Profile::candidate(layout)?;
                 self.command(
                     command_in(self.nix, self.root, env)
                         .args(["build", "--out-link"])
@@ -339,8 +359,9 @@ impl Target<'_> {
                         .arg(format!("{}^out", activation.derivation)),
                     "nix build",
                 )?;
-                // The temporary root can retire only after the process owns the output.
-                Ok(open().map_err(io_err(&activation.profile))?)
+                let mut profile = open().map_err(io_err(&activation.profile))?;
+                profile.pending = Some(candidate);
+                Ok(profile)
             }
             result => Ok(result.map_err(io_err(&activation.profile))?),
         }
@@ -350,6 +371,13 @@ impl Target<'_> {
         let Some(profile) = &mut active.project.profile else {
             return Ok(());
         };
+        if let Some(staged) = &profile.pending
+            && self.route.activation.is_none()
+            && self.route.drv.is_some()
+        {
+            let rc = active.layout.join("profile.rc");
+            fs::rename(staged.path().join("profile.rc"), &rc).map_err(io_err(&rc))?;
+        }
         let link = active.layout.join("gcroot");
         if !fs::read_link(&link).is_ok_and(|p| p == profile.path) {
             self.command(
@@ -360,10 +388,7 @@ impl Target<'_> {
                 "nix build",
             )?;
         }
-        if let Some(staged) = profile.pending.take() {
-            let rc = active.layout.join("profile.rc");
-            fs::rename(staged.path().join("profile.rc"), &rc).map_err(io_err(&rc))?;
-        }
+        profile.pending = None;
         active.project.variables.insert(
             GC_ROOT.to_owned(),
             profile.path.to_string_lossy().into_owned(),
@@ -413,7 +438,7 @@ impl Target<'_> {
         {
             return Ok((selected, script));
         }
-        let candidate = tempfile::tempdir_in(layout).map_err(io_err(layout))?;
+        let candidate = Profile::candidate(layout)?;
         let link = candidate.path().join("profile");
         let installable = self.route.drv.as_ref().map_or_else(
             || match self.route.attr.as_str() {
@@ -478,13 +503,11 @@ impl Target<'_> {
         let mut env = before.clone();
         let mut unsets = BTreeSet::new();
         let layout = self.layout();
-        let guard = lease(self.dirs)?;
         watches.push(Watch::new(layout.join("invalidated")));
         let profile = if let Some(activation) = &self.route.activation {
             let selected = with_file_lock(&layout.join("build.lock"), || {
                 self.prepare(&layout, activation, before)
             })?;
-            drop(guard);
             let bin = activation.profile.join("bin");
             let path = prepend_path(
                 [bin.to_string_lossy().as_ref()],
@@ -537,11 +560,14 @@ impl Target<'_> {
         } else {
             let (selected, script) =
                 with_file_lock(&layout.join("build.lock"), || self.native(&layout, before))?;
-            drop(guard);
             self.hook(RUN_PROFILE, script.into(), &mut env)?;
             selected
         };
-        if !self.priority.is_empty() {
+        if !self.priority.is_empty()
+            && self.route.activation.as_ref().is_none_or(|activation| {
+                activation.variables.contains_key("PATH") || !activation.hook.is_empty()
+            })
+        {
             let path = prepend_path(
                 self.priority.iter().map(String::as_str),
                 env.get("PATH").map(String::as_str),

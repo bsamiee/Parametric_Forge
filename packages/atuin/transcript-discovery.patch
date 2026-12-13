@@ -22,6 +22,19 @@
 +        walk.descend = descend;
          let stat = StatPoller::new(pool, self.hot_window);
          let poller = TreeWatcherPoller::new(walk, stat, tracker);
+--- a/crates/atuin-common/src/fs/tree_watcher/poller.rs
++++ b/crates/atuin-common/src/fs/tree_watcher/poller.rs
+@@ -61,6 +61,9 @@
+                             for debounced in batch {
++                                // Keep the whole event when either end of a rename is watched.
+                                 if debounced.need_rescan() {
+                                     force_scan = true;
+-                                } else {
++                                } else if debounced.event.paths.iter()
++                                    .any(|path| self.walk.covers(path))
++                                {
+                                     pending.push(debounced.event);
+                                 }
 --- a/crates/atuin-common/src/fs/tree_watcher/walk.rs
 +++ b/crates/atuin-common/src/fs/tree_watcher/walk.rs
 @@ -18,8 +18,10 @@
@@ -72,11 +85,17 @@
 +        });
          let walks: Vec<WalkResult> = walks.await.unwrap_or_default();
          for (path, fingerprint) in walks.into_iter().flat_map(|walk| walk.entries) {
-@@ -77,20 +86,20 @@
+@@ -77,20 +86,26 @@
      }
  
 +    fn includes(&self, dir: &Path) -> bool {
 +        self.recursive && self.descend.is_none_or(|accept| dir.strip_prefix(&self.root).is_ok_and(accept))
++    }
++
++    pub(super) fn covers(&self, path: &Path) -> bool {
++        self.descend.is_none()
++            || path == self.root.as_path()
++            || path.parent().is_some_and(|parent| self.includes(parent))
 +    }
 +
      /// Walk `root` best-effort, returning every readable entry plus the set of directories that
@@ -103,21 +122,21 @@
 +            );
              Some((dir, children))
          });
-@@ -160,5 +169,5 @@
+@@ -160,5 +175,5 @@
          std::fs::write(dir.path().join("sub/b"), b"x").unwrap();
  
 -        let walk = WalkPoller::scan(dir.path(), recursive);
 +        let walk = WalkPoller::scan(dir.path(), |_| recursive);
          assert!(walk.complete_dirs.contains(dir.path()));
          let map = scanned_kinds(&walk.entries, dir.path());
-@@ -176,5 +185,5 @@
+@@ -176,5 +191,5 @@
          std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).unwrap();
  
 -        let walk = WalkPoller::scan(dir.path(), true);
 +        let walk = WalkPoller::scan(dir.path(), |_| true);
          assert!(walk.complete_dirs.contains(dir.path()));
          let map = scanned_kinds(&walk.entries, dir.path());
-@@ -186,5 +195,5 @@
+@@ -186,5 +201,5 @@
      #[rstest]
      fn scan_reports_incomplete_on_unreadable_root() {
 -        let walk = WalkPoller::scan(Path::new("/this/does/not/exist/anywhere"), true);

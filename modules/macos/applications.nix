@@ -131,16 +131,6 @@ in
       # --- [HANDLERS]
 
       plist = pkgs.formats.plist { };
-      typeHandlers =
-        rows
-        |> lib.concatMap (
-          r:
-          map (uti: lib.nameValuePair uti r.id) r.utis
-          ++ map (ext: lib.nameValuePair "extension:${ext}" r.id) r.extensions
-        )
-        |> lib.listToAttrs;
-      urlHandlers =
-        rows |> lib.concatMap (r: map (scheme: lib.nameValuePair scheme r.id) r.schemes) |> lib.listToAttrs;
       handlers = lib.filterAttrs (_: row: lib.any (field: row.${field} != [ ]) handlerFields) hmApps;
 
       # --- [BUNDLED_CLI]
@@ -193,15 +183,15 @@ in
                 name: row:
                 let
                   file =
-                    kind: entries:
-                    let
-                      owned = lib.filterAttrs (_: id: id == row.id) entries;
-                    in
+                    kind: keys:
                     lib.escapeShellArg (
-                      lib.optionalString (owned != { }) (toString (plist.generate "default-${name}-${kind}.plist" owned))
+                      lib.optionalString (keys != [ ]) (
+                        toString (plist.generate "default-${name}-${kind}.plist" (lib.genAttrs keys (_: row.id)))
+                      )
                     );
+                  types = row.utis ++ map (ext: "extension:${ext}") row.extensions;
                 in
-                "${lib.escapeShellArg name}) apply_handlers ${lib.escapeShellArg row.id} ${file "types" typeHandlers} ${file "urls" urlHandlers} || status=1 ;;"
+                "${lib.escapeShellArg name}) apply_handlers ${lib.escapeShellArg row.id} ${file "types" types} ${file "urls" row.schemes} || status=1 ;;"
               ) handlers}
               *) printf 'Unknown handler app: %s\n' "$app" >&2; exit 64 ;;
             esac

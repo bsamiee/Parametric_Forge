@@ -2,6 +2,7 @@
   flake.modules.homeManager.darwin =
     { config, lib, ... }:
     let
+      apps = config.local.applications;
 
       # --- [MULTITOUCH] -----------------------------------------------------------------
 
@@ -33,7 +34,7 @@
         persistent-apps = [
           { spacer = { }; }
         ]
-        ++ map (name: config.local.applications.${name}.path) [
+        ++ map (name: apps.${name}.path) [
           "drafts"
           "vscode"
           "arc"
@@ -66,7 +67,7 @@
 
       # --- [FINDER] ---------------------------------------------------------------------
 
-      local.applicationDefaults."com.apple.finder" = {
+      local.applicationDefaults.${apps.finder.id} = {
         ShowMountedServersOnDesktop = true;
         FXDefaultSearchScope = "SCcf";
         FXPreferredViewStyle = "Nlsv";

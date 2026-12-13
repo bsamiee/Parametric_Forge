@@ -1,35 +1,48 @@
 local wezterm = require("wezterm")
 local act = wezterm.action
 
+-- --- [LAUNCH_ENVIRONMENT] --------------------------------------------------------------
+
+-- Clean new children before login startup, leaving the environment of attached sessions alone.
+local launch_environment = [=[
+    unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*'
+    unset ZELLIJ ZELLIJ_PANE_ID ZELLIJ_SESSION_NAME ZELLIJ_SESSION_ID
+    if [[ $CODEX_CI == 1 ]]; then
+        if [[ $1 == inherit && $NO_COLOR == 1 && $LC_ALL == C.UTF-8 &&
+              $PAGER == cat && $GIT_PAGER == cat && $GH_PAGER == cat ]]; then
+            unset NO_COLOR
+        fi
+        unset CODEX_CI CODEX_SESSION_ID CODEX_THREAD_ID CODEX_TOOL_CALL_ID
+        [[ $GIT_PAGER == cat ]] && unset GIT_PAGER
+        [[ $GH_PAGER == cat ]] && unset GH_PAGER
+        [[ $PAGER == cat ]] && unset PAGER
+    fi
+    shift
+    exec "$@"
+]=]
+
 -- --- [COMPOSITION] ---------------------------------------------------------------------
 
 local function apply_to_config(config, options)
     -- --- [WORKSPACES]
 
+    local zsh_path = options.paths.zsh
+    local color_origin = (config.set_environment_variables or {}).NO_COLOR == nil and "inherit" or "configured"
+    local function managed_args(...)
+        return { zsh_path, "-fc", launch_environment, "zsh", color_origin, ... }
+    end
+
+    local function zellij(...)
+        return wezterm.run_child_process({ options.paths.zellij, ... })
+    end
+
+    local default_prog = config.default_prog
     local function spawn_command(workspace)
-        return {
-            args = {
-                options.paths.zsh,
-                "-lc",
-                -- macOS open passes the caller's environment to the GUI. A new server keeps it across reattaches.
-                [=[
-                    unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*'
-                    [[ $CODEX_CI == 1 ]] && {
-                        unset CODEX_CI CODEX_SESSION_ID CODEX_THREAD_ID CODEX_TOOL_CALL_ID
-                        [[ $NO_COLOR == 1 ]] && unset NO_COLOR
-                        [[ $GIT_PAGER == cat ]] && unset GIT_PAGER
-                        [[ $GH_PAGER == cat ]] && unset GH_PAGER
-                        [[ $PAGER == cat ]] && unset PAGER
-                    }
-                    cd && exec "$@"
-                ]=],
-                "zsh",
-                options.paths.zellij,
-                "attach",
-                "--create",
-                workspace,
-            },
-        }
+        local args = default_prog or managed_args(
+            zsh_path, "-lc", 'cd && exec "$@"', "zsh",
+            options.paths.zellij, "attach", "--create", "--", workspace
+        )
+        return { args = args }
     end
 
     local switch_to_workspace = wezterm.action_callback(function(window, pane, name)
@@ -38,12 +51,35 @@ local function apply_to_config(config, options)
         end
     end)
 
-    config.default_prog = config.default_prog or spawn_command(config.default_workspace).args
+    config.default_prog = spawn_command(config.default_workspace).args
+
+    local function workspace_choices()
+        local choices, seen = {}, {}
+        local function add(name)
+            if not seen[name] then
+                choices[#choices + 1] = { id = name, label = name }
+                seen[name] = true
+            end
+        end
+        add(config.default_workspace)
+        for _, name in ipairs(wezterm.mux.get_workspace_names()) do
+            add(name)
+        end
+        if not default_prog then
+            local ok, stdout = zellij("list-sessions", "--short")
+            if ok then
+                for name in stdout:gmatch("[^\n]+") do
+                    add(name)
+                end
+            end
+        end
+        return choices
+    end
 
     -- --- [ZELLIJ]
 
     local function zellij_action(session, ...)
-        return wezterm.run_child_process({ options.paths.zellij, "--session", session, "action", ... })
+        return zellij("--session", session, "action", ...)
     end
 
     local function list_panes(session)
@@ -88,7 +124,7 @@ local function apply_to_config(config, options)
             return
         end
         local _, pane, window = wezterm.mux.spawn_window({
-            args = command.args,
+            args = managed_args(table.unpack(command.args)),
             width = command.float.width,
             height = command.float.height,
         })
@@ -284,13 +320,16 @@ local function apply_to_config(config, options)
             end
         end,
         ["update-status"] = function(window)
+            if default_prog then
+                return
+            end
             local windows = wezterm.gui.gui_windows()
             if windows[1] and windows[1]:window_id() == window:window_id() and is_blurred(windows) then
                 poll_attention(window)
             end
         end,
         ["window-focus-changed"] = function(window)
-            if window:is_focused() and not float_id(window:window_id()) then
+            if not default_prog and window:is_focused() and not float_id(window:window_id()) then
                 backoff = {}
                 focus_attention(window)
             end
@@ -299,16 +338,10 @@ local function apply_to_config(config, options)
             wezterm.mux.spawn_window(spawn_command(window:active_workspace()))
         end,
         ["workspace-switch"] = function(window, pane)
-            local choices = { { id = config.default_workspace, label = config.default_workspace } }
-            for _, name in ipairs(wezterm.mux.get_workspace_names()) do
-                if name ~= config.default_workspace then
-                    table.insert(choices, { id = name, label = name })
-                end
-            end
             local selector = act.InputSelector({
                 title = "workspaces",
                 fuzzy = true,
-                choices = choices,
+                choices = workspace_choices(),
                 action = switch_to_workspace,
             })
             window:perform_action(selector, pane)

@@ -59,7 +59,7 @@ let
 
   # --- [REGISTRY] -----------------------------------------------------------------------
 
-  registryFlakes = lib.filterAttrs (_: lib.isType "flake") (removeAttrs inputs [ "self" ]);
+  registrySources = removeAttrs inputs [ "self" ];
 
   # --- [OPTIONS_DOC] --------------------------------------------------------------------
 
@@ -71,7 +71,18 @@ let
       m = builtins.match "/nix/store/[a-z0-9]{32}-[^/]+/(.*)" s;
     in
     if m == null then s else builtins.head m;
-  relDeclarations = map stripStorePrefix;
+
+  renderOptionsDoc =
+    pkgs: name: options: transform:
+    pkgs.writeText name (
+      (pkgs.nixosOptionsDoc {
+        options = { inherit (options) local; };
+        transformOptions =
+          option: transform (option // { declarations = map stripStorePrefix option.declarations; });
+      }).optionsNix
+      |> builtins.toJSON
+      |> builtins.unsafeDiscardStringContext
+    );
 
   # --- [NIX_INDEX] ----------------------------------------------------------------------
 
@@ -153,7 +164,12 @@ in
           ] (_: lib.mkOption { type = lib.types.str; });
         }) secretFiles;
         registryInputs = lib.mkOption {
-          type = lib.types.listOf (lib.types.enum (lib.attrNames registryFlakes));
+          # Validate selected inputs without evaluating unrelated flakes.
+          type = lib.types.listOf (
+            lib.types.addCheck (lib.types.enum (lib.attrNames registrySources)) (
+              name: lib.isType "flake" registrySources.${name}
+            )
+          );
           default = [ "nixpkgs" ];
         };
         angrrConfig = mkDerived lib.types.path config.environment.etc."angrr/config.toml".source // {
@@ -166,26 +182,19 @@ in
           readOnly = true;
           type = lib.types.package;
           defaultText = lib.literalMD "generated JSON";
-          default = pkgs.writeText "local-system-options.json" (
-            (pkgs.nixosOptionsDoc {
-              options = { inherit (options) local; };
-              transformOptions = option: option // { declarations = relDeclarations option.declarations; };
-            }).optionsNix
-            |> builtins.toJSON
-            |> builtins.unsafeDiscardStringContext
-          );
+          default = renderOptionsDoc pkgs "local-system-options.json" options lib.id;
         };
       };
 
       # --- [NIX]
 
       config.nix = {
-        package = pkgs.nixVersions.latest;
+        package = lib.mkDefault pkgs.nixVersions.latest;
         channel.enable = false;
         extraOptions = "!include ${secretFiles.tokens}";
         registry = lib.mkIf (!isServer) (
           lib.mapAttrs (_: flake: { inherit flake; }) (
-            lib.getAttrs config.local.nix.registryInputs registryFlakes
+            lib.getAttrs config.local.nix.registryInputs registrySources
           )
           // lib.optionalAttrs (host.flakeRoot != null && (user.flakeAlias or null) != null) {
             ${user.flakeAlias}.to = {
@@ -211,8 +220,8 @@ in
         );
         distributedBuilds = lib.mkDefault (config.nix.buildMachines != [ ]);
         settings = sharedNixSettings // {
-          # Hosted cold builds need Nix's longer transfer window for large NARs.
-          stalled-download-timeout = 30;
+          # Managed hosts time out stalled transfers sooner than fresh hosted runners.
+          stalled-download-timeout = lib.mkDefault 30;
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
           min-free = lib.mkDefault "10G";
@@ -220,7 +229,7 @@ in
           auto-optimise-store = true;
           keep-outputs = lib.mkDefault ((!isServer && !isVm) || host.builder != null);
           max-silent-time = 1800;
-          builders-use-substitutes = true;
+          builders-use-substitutes = lib.mkDefault true;
           warn-large-path-threshold = "64M";
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
@@ -320,6 +329,8 @@ in
           ]).system-features.default;
       in
       {
+        # CI publishes these exact system roots. A cache hit needs only the runtime closure.
+        system.systemBuilderArgs.allowSubstitutes = lib.mkDefault true;
         nix = {
           buildLogRetention = "30d";
           settings = {
@@ -341,9 +352,9 @@ in
             max-jobs = lib.mkIf (host.builder != null) host.builder.maxJobs;
           };
         };
-        # Upstream nix-daemon.service leaves Delegate= empty; cgroup controllers require true
+        # Nix creates its per-build cgroups below the service's delegated subtree.
         systemd.services.nix-daemon.serviceConfig = {
-          Delegate = true;
+          Delegate = lib.mkIf config.nix.settings.use-cgroups true;
           OOMScoreAdjust = lib.mkDefault 250;
         };
         services.angrr.settings.temporary-root-policies = temporaryRoots;
@@ -365,6 +376,7 @@ in
       }:
       let
         isBuilder = config.local.host.builder != null;
+        retentionServices = lib.optional config.services.angrr.enable "angrr.service";
       in
       {
         nixpkgs.flake = {
@@ -390,8 +402,8 @@ in
           };
         };
         systemd.services.harmonia-gc = lib.mkIf config.services.harmonia.gc.enable {
-          requires = [ "angrr.service" ];
-          after = [ "angrr.service" ];
+          requires = retentionServices;
+          after = retentionServices;
           serviceConfig = {
             CPUSchedulingPolicy = "batch";
             IOSchedulingClass = "idle";
@@ -494,23 +506,16 @@ in
               ];
               enable_waiting_message = false;
               experimental.options_file = {
-                local-home = "${pkgs.writeText "local-home-options.json" (
-                  (pkgs.nixosOptionsDoc {
-                    options = { inherit (options) local; };
-                    transformOptions =
-                      option:
-                      let
-                        loc = lib.drop (lib.length options.home.username.loc - 2) option.loc;
-                      in
-                      option
-                      // {
-                        inherit loc;
-                        name = lib.showOption loc;
-                        declarations = relDeclarations option.declarations;
-                      };
-                  }).optionsNix
-                  |> builtins.toJSON
-                  |> builtins.unsafeDiscardStringContext
+                local-home = "${renderOptionsDoc pkgs "local-home-options.json" options (
+                  option:
+                  let
+                    loc = lib.drop (lib.length options.home.username.loc - 2) option.loc;
+                  in
+                  option
+                  // {
+                    inherit loc;
+                    name = lib.showOption loc;
+                  }
                 )}";
               }
               // lib.optionalAttrs (osConfig ? local.nix.optionsDoc) {

@@ -1,14 +1,81 @@
 --- a/src/bin/activate.rs
 +++ b/src/bin/activate.rs
-@@ -883,9 +883,9 @@
--    if !dry_activate {
-+    if !dry_activate || !activate_status.success() {
-         match activate_status.code() {
-             Some(0) => (),
-             _exit_code => {
-                 roll_back_then_cancel(
+@@ -234,10 +234,29 @@
+ 
+     info!("Attempting to re-activate the last generation");
+ 
+-    let mut re_activate_command = Command::new(format!("{}/deploy-rs-activate", profile_path));
++    let profile = Path::new(profile_path);
++    let wrapped = profile.join("deploy-rs-activate");
++    let native = profile.join("bin/switch-to-configuration");
++    let system_profile = cfg!(target_os = "linux")
++        && get_profile_path(None, Some("root".into()), Some("system".into()))
++            .is_ok_and(|system| profile == Path::new(&system));
++    // A generation installed with nixos-install has only the native activator.
++    let (program, args, directory): (_, &[&str], _) = if system_profile
++        && matches!(
++            fs::symlink_metadata(&wrapped).await,
++            Err(error) if error.kind() == std::io::ErrorKind::NotFound
++        )
++        && fs::metadata(&native).await.is_ok_and(|metadata| metadata.is_file())
++    {
++        (native, &["switch"], Path::new("/tmp"))
++    } else {
++        (wrapped, &[], profile)
++    };
++    let mut re_activate_command = Command::new(program);
+     re_activate_command
+-        .env("PROFILE", profile_path)
+-        .current_dir(profile_path);
++        .args(args)
++        .env("PROFILE", profile)
++        .current_dir(directory);
+     command::Command::new(re_activate_command)
+         .status()
+         .await
+@@ -880,30 +899,22 @@
+         }
+     };
+ 
++    if !activate_status.success() {
++        roll_back_then_cancel(
++            auto_rollback && !dry_activate,
++            signal_cancellation,
++            &profile_path,
++            &temp_path,
++            &closure,
++        )
++        .await?;
++        return Err(ActivateError::RunActivate(
++            command::CommandError::ExitStatus(activate_status, format!("{:?}", activate_command)),
++        ));
++    }
++
+     if !dry_activate {
+-        match activate_status.code() {
+-            Some(0) => (),
+-            _exit_code => {
+-                roll_back_then_cancel(
 -                    auto_rollback,
-+                    auto_rollback && !dry_activate,
-                     signal_cancellation,
-                     &profile_path,
-                     &temp_path,
+-                    signal_cancellation,
+-                    &profile_path,
+-                    &temp_path,
+-                    &closure,
+-                )
+-                .await?;
+-                return Err(ActivateError::RunActivate(
+-                    command::CommandError::ExitStatus(
+-                        activate_status,
+-                        format!("{:?}", activate_command),
+-                    ),
+-                ));
+-            }
+-        };
+-
+-        if !dry_activate {
+-            info!("Activation succeeded!");
+-        }
++        info!("Activation succeeded!");
+ 
+         if magic_rollback && !boot {
+             info!("Magic rollback is enabled, setting up confirmation hook...");

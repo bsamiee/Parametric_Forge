@@ -10,25 +10,15 @@
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config) xdg;
-      inherit (config.local) cacheBase;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      storeDir = "${cacheBase}/pnpm/store";
+      storeDir = "${xdg.cacheHome}/pnpm/store";
+      cfState = lib.escapeShellArg "${xdg.configHome}/cloudflare/state.json";
 
       # --- [RUNTIME] --------------------------------------------------------------------
 
-      node = pkgs.nodejs_27;
       pnpm = pkgFor "pnpm";
-      pnpmEnv = {
-        PNPM_CONFIG_STORE_DIR = storeDir;
-        PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
-        PNPM_CONFIG_UPDATE_NOTIFIER = "false";
-      }
-      // lib.optionalAttrs isDarwin {
-        PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_MODULES_DIR = "true";
-        PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_STORE_DIR = "true";
-      };
     in
     {
 
@@ -37,22 +27,17 @@
       local.redeploy.cleaners = {
         npm = {
           tier = "fast";
-          prune."${cacheBase}/npm" = 14;
+          prune."${xdg.cacheHome}/npm" = 14;
         };
         swc-native = {
           tier = "fast";
-          command = ''
-            shopt -s nullglob
-            prune 14 ${lib.escapeShellArg xdg.cacheHome}/swc-native-*
-          '';
+          command = "prune 14 ${lib.escapeShellArg xdg.cacheHome}/swc-native-*";
         };
         pnpm = {
           tier = "deep";
           command = ''
-            [[ ! -d ${lib.escapeShellArg storeDir} ]] || (
-              cd ${lib.escapeShellArg xdg.cacheHome}
-              PNPM_CONFIG_STORE_DIR=${lib.escapeShellArg storeDir} ${lib.getExe pnpm} store prune --reporter=append-only
-            )
+            [[ ! -d ${lib.escapeShellArg storeDir} ]] || PNPM_CONFIG_STORE_DIR=${lib.escapeShellArg storeDir} \
+              ${lib.getExe pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only
           '';
         };
       };
@@ -60,7 +45,7 @@
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
-        node
+        pkgs.nodejs_27
         pnpm
         pkgs.local.cf
         pkgs.local.chrome-devtools-mcp
@@ -69,16 +54,21 @@
 
       # --- [NODE] -----------------------------------------------------------------------
 
-      home.sessionVariables = pnpmEnv // {
-        CF_SEND_TELEMETRY = "false";
-        CLIMICROSOFT365_NOUPDATE = "1";
-        NODE_COMPILE_CACHE = "${cacheBase}/node";
+      home.sessionVariables = {
+        NODE_COMPILE_CACHE = "${xdg.cacheHome}/node";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
         PNPM_CONFIG_GLOBAL_BIN_DIR = xdg.binHome;
-        npm_config_cache = "${cacheBase}/npm";
+        PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
+        PNPM_CONFIG_STORE_DIR = storeDir;
+        PNPM_CONFIG_UPDATE_NOTIFIER = "false";
+        npm_config_cache = "${xdg.cacheHome}/npm";
         npm_config_logs_dir = "${xdg.stateHome}/npm/logs";
         npm_config_userconfig = "${xdg.configHome}/npm/npmrc";
         npm_config_init_module = "${xdg.configHome}/npm/npm-init.js";
+      }
+      // lib.optionalAttrs isDarwin {
+        PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_MODULES_DIR = "true";
+        PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_STORE_DIR = "true";
       };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
@@ -87,33 +77,42 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      home.activation.seedNodeToolPreferences = lib.hm.dag.entryAfter [ "linkGeneration" ] (
-        lib.concatMapAttrsStringSep "\n"
-          (
-            path: preferences:
-            let
-              file = lib.escapeShellArg "${xdg.configHome}/${path}";
-              defaults = (pkgs.formats.json { }).generate (baseNameOf path) preferences;
-            in
-            ''
-              if [[ ! -e ${file} && ! -L ${file} ]]; then
-                run mkdir -p -- ${lib.escapeShellArg "${xdg.configHome}/${dirOf path}"}
-                run ${lib.getExe' pkgs.coreutils "cp"} --no-target-directory --update=none --no-preserve=mode -- ${defaults} ${file}
-              fi
-            ''
-          )
-          {
-            "cd4a/config.json" = {
+      local.activationStamps.seedCloudflareTelemetry.key = "cloudflare-initial-telemetry";
+
+      # Preserve a saved choice and use the CLI's state writer for the initial preference.
+      home.activation.seedCloudflareTelemetry = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+        if [[ ! -L ${cfState} ]] && {
+          [[ ! -e ${cfState} ]] || {
+            [[ -f ${cfState} ]] &&
+              ${lib.getExe pkgs.jq} -es 'length == 1 and (.[0] | type == "object" and .telemetry.preference? == null)' ${cfState} >/dev/null
+          }
+        }; then
+          run env XDG_CONFIG_HOME=${lib.escapeShellArg xdg.configHome} CF_SEND_TELEMETRY=false \
+            ${lib.getExe' pkgs.local.cf "cf"} --quiet cli telemetry disable
+        fi
+      '';
+
+      local.initialFiles =
+        let
+          inherit (pkgs.formats.json { }) generate;
+        in
+        {
+          cd4a = {
+            target = "${xdg.configHome}/cd4a/config.json";
+            source = generate "config.json" {
               usageStatistics = false;
               performanceCrux = false;
             };
-            "configstore/cli-m365-config.json" = {
+          };
+          m365 = {
+            target = "${xdg.configHome}/configstore/cli-m365-config.json";
+            source = generate "cli-m365-config.json" {
               disableTelemetry = true;
               printErrorsAsPlainText = false;
               prompt = false;
               showHelpOnFailure = false;
             };
-          }
-      );
+          };
+        };
     };
 }

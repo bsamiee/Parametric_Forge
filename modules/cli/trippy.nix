@@ -1,12 +1,13 @@
+let
+  configFile = "trippy/trippy.toml";
+in
 {
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
   local.wrappers.trippy =
     {
-      formatFile,
       lib,
       pkgFor,
-      pkgs,
       theme,
       ...
     }:
@@ -73,19 +74,42 @@
     in
     {
       package = lib.mkDefault (pkgFor "trippy");
-      env.XDG_CONFIG_HOME = pkgs.linkFarm "trippy-config" {
-        "trippy/trippy.toml" = formatFile "toml" pkgs "trippy.toml" settings;
+      constructFiles.preferences = {
+        relPath = "etc/${configFile}";
+        format = "toml";
+        value = settings;
       };
+      env.XDG_CONFIG_HOME = "${placeholder "out"}/etc";
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
   flake.modules.homeManager.base =
-    { pkgs, ... }:
     {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      target = "${config.xdg.configHome}/${configFile}";
+      defaults = pkgs.wrapped.trippy.configuration.constructFiles.preferences.outPath;
+    in
+    {
+      # --- [TRIPPY]
 
-      # --- [PACKAGES]
+      programs.trippy = {
+        enable = true;
+        forceUserConfig = lib.mkDefault false;
+      };
 
-      home.packages = [ pkgs.wrapped.trippy ];
+      # --- [ACTIVATION]
+
+      local.initialFiles.trippy =
+        lib.mkIf (config.programs.trippy.enable && config.programs.trippy.package != null)
+          {
+            inherit target;
+            source = defaults;
+          };
     };
 }

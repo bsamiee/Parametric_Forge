@@ -12,19 +12,17 @@ let
   # --- [SHELL_RENDERERS] ----------------------------------------------------------------
 
   locateRoot = ''
-    __dev_env_root() {
-      __dev_root=$1
-      while [[ "$__dev_root" != / ]]; do
-        [[ -f "$__dev_root/flake.nix" && -f "$__dev_root/flake.lock" ]] && return 0
-        __dev_root=''${__dev_root%/*}
-        __dev_root=''${__dev_root:-/}
-      done
-      [[ -f /flake.nix && -f /flake.lock ]]
-    }
-    __dev_cwd=$(pwd -P) || exit "$?"
-    __dev_env_root "$__dev_cwd" || __dev_root=$__dev_cwd
+    __dev_cwd=''${ builtin pwd -P; } || exit "$?"
+    __dev_root=$__dev_cwd
+    while [[ ! -f "''${__dev_root%/}/flake.nix" || ! -f "''${__dev_root%/}/flake.lock" ]]; do
+      if [[ "$__dev_root" == / ]]; then
+        __dev_root=$__dev_cwd
+        break
+      fi
+      __dev_root=''${__dev_root%/*}
+      __dev_root=''${__dev_root:-/}
+    done
     unset __dev_cwd
-    unset -f __dev_env_root
   '';
   atRoot = lib.replaceStrings [ rootMarker ] [ "\${__dev_root}" ];
   expandNativeStr =
@@ -53,21 +51,7 @@ let
       ${lib.replaceStrings [ rootMarker ] [ ''"''${__dev_root}"'' ] command}
     ) || exit "$?"
   '';
-  varKind =
-    value:
-    {
-      "null" = "unset";
-      string = "string";
-      set = lib.findFirst (k: value ? ${k}) "invalid" [
-        "command"
-        "default"
-        "ifDir"
-      ];
-    }
-    .${builtins.typeOf value} or "invalid";
-  varRenderers = {
-    unset = name: _: "unset ${name}";
-    string = name: value: ''export ${name}="${escapeDoubleQuoted value}"'';
+  variableOperations = {
     command = name: value: ''
       ${runAtRoot "__dev_val" value.command}
       export ${name}="''${__dev_val}"
@@ -89,9 +73,22 @@ let
         else
           unset ${name}
         fi'';
-    invalid = name: _: throw "flake.lib.envs.mkDevEnv: unsupported variable spec for ${name}";
   };
-  renderVar = name: value: varRenderers.${varKind value} name value;
+  renderVar =
+    name: value:
+    let
+      unsupported = throw "flake.lib.envs.mkDevEnv: unsupported variable spec for ${name}";
+    in
+    {
+      "null" = "unset ${name}";
+      string = ''export ${name}="${escapeDoubleQuoted value}"'';
+      set =
+        let
+          key = lib.findFirst (key: value ? ${key}) unsupported (lib.attrNames variableOperations);
+        in
+        variableOperations.${key} name value;
+    }
+    .${builtins.typeOf value} or unsupported;
   pinHostPath = ''
     if [[ -n ''${FLAKENV_PATH_PRIORITY-} ]]; then
       __dev_path=":''${PATH-}:"
@@ -130,7 +127,10 @@ let
       conditions = parseVersionConds requires;
       matches =
         python:
-        lib.all ({ op, version }: comparators.${op} (parseVersion python.version) version) conditions;
+        let
+          candidate = parseVersion python.version;
+        in
+        lib.all ({ op, version }: comparators.${op} candidate version) conditions;
     in
     lib.findFirst matches (throw "No configured Python satisfies requires-python = ${requires}")
       interpreters;
@@ -430,6 +430,7 @@ let
       variables = {
         RUSTUP_HOME = "${rustupHome}";
         RUSTUP_AUTO_INSTALL = "0";
+        RUSTUP_TOOLCHAIN = rows.default.name;
         RUST_SRC_PATH =
           if rows.default.has "rust-src" then
             "${rows.default.toolchain}/lib/rustlib/src/rust/library"
@@ -571,7 +572,7 @@ let
       builder = bash;
       args = [
         "-ec"
-        "${ln} -s ${profile} $out; exit 0"
+        ''${ln} -s ${profile} "$out"''
       ];
       stdenv = nakedStdenv;
       shellHook = ''
@@ -638,35 +639,30 @@ let
       };
       native = lib.optionalAttrs (nativeLibs != [ ]) (mkNativePrefix pkgs nativeLibs);
       nativePrefix = native.prefix or null;
-      emptyResult = {
-        packages = [ ];
-        variables = { };
-      };
-      pythonResult =
-        if python == null then
-          emptyResult
-        else
-          mkPythonPair pkgs (
-            python
-            // {
-              nativePrefix = python.nativePrefix or nativePrefix;
-            }
-          );
-      rustResult = if rust == null then emptyResult else mkRustToolchains pkgs rust;
-      allPackages = lib.unique (
-        lib.remove (python.uv.package or null) packages
-        ++ (native.packages or [ ])
-        ++ pythonResult.packages
-        ++ rustResult.packages
+      contributions = builtins.zipAttrsWith (_: values: values) (
+        [
+          {
+            inherit setup;
+            packages = lib.remove (python.uv.package or null) packages;
+          }
+          native
+        ]
+        ++ lib.optional (python != null) (
+          mkPythonPair pkgs (python // { nativePrefix = python.nativePrefix or nativePrefix; })
+        )
+        ++ lib.optional (rust != null) (mkRustToolchains pkgs rust)
+        ++ [
+          {
+            inherit path;
+            variables = lib.mapAttrs (_: expandNativeVal nativePrefix) variables;
+          }
+        ]
       );
-      mergedVars =
-        (native.variables or { })
-        // pythonResult.variables
-        // rustResult.variables
-        // (lib.mapAttrs (_: expandNativeVal nativePrefix) variables);
-      expandedPath = map (expandNativeVal nativePrefix) ((pythonResult.path or [ ]) ++ path);
+      allPackages = lib.unique (lib.concatLists contributions.packages);
+      mergedVars = lib.mergeAttrsList contributions.variables;
+      expandedPath = map (expandNativeVal nativePrefix) (lib.concatLists contributions.path);
       varScript = lib.concatLines (lib.mapAttrsToList renderVar mergedVars);
-      steps = setup ++ (pythonResult.setup or [ ]);
+      steps = lib.concatLists contributions.setup;
       stepNames = lib.unique (map (step: step.name) steps);
       stepsByName = lib.mapAttrs (
         _:
@@ -723,12 +719,11 @@ let
             --argjson keys ${lib.escapeShellArg (builtins.toJSON ([ "PATH" ] ++ nativeKeys))} --args '
             def value($i): if .[$i] == "x" then .[$i + 1] else null end;
             $ARGS.positional as $values | ($keys | length * 2) as $offset
-            | $keys | to_entries | map(
+            | $keys | with_entries(
                 .key as $i | {
                   key: .value,
                   value: ($values | {before: value(2 * $i), after: value($offset + 2 * $i)})
-                })
-            | from_entries
+                } | select(.value.before != .value.after))
           ' -- "''${__dev_before[@]}" "''${PATH+x}" "''${PATH-}" ${captureVars}) || exit "$?"
           export _FLAKENV_NATIVE_ROOT _FLAKENV_NATIVE_STATE
           unset __dev_before
@@ -831,7 +826,8 @@ let
           a // b
         else
           b;
-      values = key: lib.concatMap (slice: lib.optional (slice ? ${key}) slice.${key}) slices;
+      grouped = builtins.zipAttrsWith (_: values: values) slices;
+      values = key: grouped.${key} or [ ];
     in
     mkDevEnv pkgs (
       lib.genAttrs [ "packages" "nativeLibs" "watchFiles" "setup" ] (key: lib.concatLists (values key))
@@ -921,13 +917,7 @@ let
       path = option (types.listOf (types.either types.str (operation [ "command" ]))) [ ];
       variables = mkOption {
         type = types.attrsOf (
-          types.nullOr (
-            types.either types.str (operation [
-              "default"
-              "command"
-              "ifDir"
-            ])
-          )
+          types.nullOr (types.either types.str (operation (lib.attrNames variableOperations)))
         );
         default = { };
         apply = lib.mapAttrs (
@@ -1002,19 +992,11 @@ let
               setupApps =
                 built
                 |> lib.filterAttrs (_: env: (env.setup or null) != null)
-                |> lib.concatMapAttrs (
+                |> lib.mapAttrs' (
                   name: env:
-                  let
-                    app = {
-                      program = env.setup;
-                      meta.description = "Idempotent workspace setup for ${name}";
-                    };
-                  in
-                  {
-                    "${name}-setup" = app;
-                  }
-                  // lib.optionalAttrs (name == "default") {
-                    setup = app;
+                  lib.nameValuePair "${name}-setup" {
+                    program = env.setup;
+                    meta.description = "Idempotent workspace setup for ${name}";
                   }
                 );
             in
@@ -1022,6 +1004,7 @@ let
               devShells = built;
               apps =
                 setupApps
+                // lib.optionalAttrs (setupApps ? default-setup) { setup = setupApps.default-setup; }
                 // lib.optionalAttrs (config.devEnvs.enableCiRepro && built != { }) {
                   ci-repro = {
                     program = mkCiReproApp pkgs;

@@ -4,25 +4,24 @@ let
 
   # --- [TARGETS] ------------------------------------------------------------------------
 
+  platforms = lib.genAttrs [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ] lib.systems.elaborate;
   targets = rec {
-    rust = {
-      aarch64-darwin = "aarch64-apple-darwin";
-      x86_64-linux = "x86_64-unknown-linux-musl";
-      aarch64-linux = "aarch64-unknown-linux-musl";
-    };
-    rustGnu = lib.mapAttrs (_: lib.replaceStrings [ "musl" ] [ "gnu" ]) rust;
-    go = {
-      aarch64-darwin = "darwin_arm64";
-      x86_64-linux = "linux_amd64";
-      aarch64-linux = "linux_arm64";
-    };
+    rustGnu = lib.mapAttrs (_: platform: platform.rust.cargoShortTarget) platforms;
+    rust = lib.mapAttrs (
+      system: platform:
+      if platform.isLinux then
+        (lib.systems.elaborate (
+          lib.systems.parse.tripleFromSystem (lib.systems.parse.mkMuslSystem platform.parsed)
+        )).rust.cargoShortTarget
+      else
+        rustGnu.${system}
+    ) platforms;
+    go = lib.mapAttrs (_: { go, ... }: "${go.GOOS}_${go.GOARCH}") platforms;
     goDash = lib.mapAttrs (_: lib.replaceStrings [ "_" ] [ "-" ]) go;
     osx = goDash // {
       aarch64-darwin = "osx-arm64";
     };
-    node = goDash // {
-      x86_64-linux = "linux-x64";
-    };
+    node = lib.mapAttrs (_: { node, ... }: "${node.platform}-${node.arch}") platforms;
     dotnet = node // {
       inherit (osx) aarch64-darwin;
     };
@@ -103,22 +102,39 @@ let
 
   astral =
     lib.mapAttrs
-      (name: description: {
-        inherit description;
-        license = [ "mit" ] ++ lib.optional (name == "uv") "asl20";
-        bin = lib.genAttrs ([ name ] ++ lib.optional (name == "uv") "uvx") (bin: "${name}-*/${bin}");
-        completion = "generate-shell-completion {shell}";
-        source = {
-          repo = "astral-sh/${name}";
-          tagPrefix = "";
-          asset = "${name}-{plat}.tar.gz";
-          platforms = targets.rustGnu;
-        };
-      })
+      (
+        name:
+        {
+          description,
+          commands ? [ name ],
+          license ? [ "mit" ],
+        }:
+        {
+          inherit description license;
+          bin = lib.genAttrs commands (bin: "${name}-*/${bin}");
+          completion = "generate-shell-completion {shell}";
+          source = {
+            repo = "astral-sh/${name}";
+            tagPrefix = "";
+            asset = "${name}-{plat}.tar.gz";
+            platforms = targets.rustGnu;
+          };
+        }
+      )
       {
-        ruff = "Python linter and formatter";
-        ty = "Python type checker and language server";
-        uv = "Python package and project manager";
+        ruff.description = "Python linter and formatter";
+        ty.description = "Python type checker and language server";
+        uv = {
+          description = "Python package and project manager";
+          commands = [
+            "uv"
+            "uvx"
+          ];
+          license = [
+            "mit"
+            "asl20"
+          ];
+        };
       };
 
   # --- [PNPM] ---------------------------------------------------------------------------
@@ -867,7 +883,7 @@ let
           verifyAssets = true;
           assetUrl = "https://files.mcneel.com/yak/tools/{ver}/{plat}";
           platforms = lib.mapAttrs (
-            system: platform: "${platform}/yak.${if system == "aarch64-darwin" then "zip" else "tar.gz"}"
+            system: platform: "${platform}/yak.${if platforms.${system}.isDarwin then "zip" else "tar.gz"}"
           ) targets.dotnet;
         };
       };
@@ -881,6 +897,8 @@ let
     ilspycmd = {
       nugetName = "ilspycmd.any";
       envOnly = true;
+      # The pinned tool is a standalone net10.0 application.
+      runtimeOnly = true;
     };
   }
   //
@@ -970,6 +988,11 @@ in
 
 {
   inherit pins sources;
+
+  recipes = lib.filesystem.packagesFromDirectoryRecursive {
+    callPackage = lib.const;
+    directory = ../../packages;
+  };
 
   packages = lib.mapAttrs (
     name: def:

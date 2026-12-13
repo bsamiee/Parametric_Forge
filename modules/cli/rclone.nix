@@ -15,7 +15,7 @@ let
       let
         prefix = "RCLONE_CONFIG_${lib.toUpper name}_";
       in
-      lib.mapAttrs' (k: v: lib.nameValuePair "${prefix}${lib.toUpper k}" (toString v)) attrs
+      lib.mapAttrs' (k: lib.nameValuePair "${prefix}${lib.toUpper k}") attrs
     ) remotes;
 in
 {
@@ -78,6 +78,7 @@ in
       canMount = isDarwin || (osConfig.programs.fuse.enable or false);
       inherit (config.local) host secrets user;
       inherit (config.local.site) hosts network;
+      inherit (network.tailnet) taildrive;
 
       # --- [PATHS]
 
@@ -99,8 +100,9 @@ in
           [[ ''${CLOUD_GUARD_ALLOW:-0} != 1 ]] || return 0
           local -l path=$1 root
           for root in ${lib.escapeShellArgs cloudRoots}; do
-            [[ $path == "$root" || $path == "$root/"* ]] || continue
-            printf 'cloud-guard: refusing FileProvider path %q (set CLOUD_GUARD_ALLOW=1 to override)\n' "$1" >&2
+            [[ $path == "$root" || $path == "$root/"* ||
+               ( ''${2-} == tree && $root == "''${path%/}/"* ) ]] || continue
+            printf 'cloud-guard: refusing path %q that covers FileProvider content (set CLOUD_GUARD_ALLOW=1 to override)\n' "$1" >&2
             return 2
           done
         }
@@ -108,19 +110,28 @@ in
 
       # --- [REMOTES]
 
+      # These commands are available on managed NixOS peers. Environment remotes cannot persist discovery.
+      sftpChecksums = [
+        "md5"
+        "sha1"
+        "sha256"
+      ];
       peerRemotes =
-        hosts
-        |> lib.filterAttrs (
-          name: peer: name != host.name && peer.class == "nixos" && lib.elem "server" peer.roles
-        )
+        removeAttrs hosts [ host.name ]
+        |> lib.filterAttrs (_: peer: peer.class == "nixos" && lib.elem "server" peer.roles)
         |> lib.mapAttrs (
-          name: peer: {
+          name: _:
+          {
             type = "sftp";
-            # External SSH owns host validation and reuses the peer's multiplexed connection.
-            ssh = "${sshBin} -oBatchMode=yes ${peer.sshUser}@${name}";
+            # OpenSSH resolves the alias, selects its user and reuses the connection.
+            ssh = "${sshBin} -oBatchMode=yes ${name}";
+            shell_type = "unix";
+            hashes = lib.concatStringsSep "," sftpChecksums;
           }
+          // lib.genAttrs' sftpChecksums (hash: lib.nameValuePair "${hash}sum_command" "${hash}sum")
         );
 
+      storage = network.services.storage;
       cloudRemotes = {
         b2.type = "b2";
         r2 = {
@@ -135,31 +146,21 @@ in
           service_account_file = secrets.gamServiceAccount;
         };
       }
-      // lib.optionalAttrs (network.services ? storage) (
-        let
-          svc = network.services.storage;
-        in
-        {
-          storage = {
-            type = "s3";
-            provider = "Other";
-            region = "us-east-1";
-            endpoint = lib.defaultTo svc.url (
-              lib.mapNullable (authority: "http://${authority}") svc.tailnetAuthority
-            );
-          };
-        }
-      )
-      //
-        lib.optionalAttrs
-          ((network.tailnet.taildrive.enable or false) && (network.tailnet.taildrive.name or null) != null)
-          {
-            taildrive = {
-              type = "webdav";
-              url = "http://100.100.100.100:8080/${network.tailnet.taildrive.name}";
-              vendor = "other";
-            };
-          };
+      // lib.optionalAttrs (network.services ? storage) {
+        storage = {
+          type = "s3";
+          provider = "Other";
+          region = "us-east-1";
+          endpoint = lib.defaultTo storage.url storage.tailnetUrl;
+        };
+      }
+      // lib.optionalAttrs (taildrive.enable && taildrive.name != null) {
+        taildrive = {
+          type = "webdav";
+          url = "http://100.100.100.100:8080/${taildrive.name}";
+          vendor = "other";
+        };
+      };
 
       rclonePkg = pkgs.wrapped.rclone.wrap {
         inherit cacheDir;
@@ -256,23 +257,25 @@ in
             done
           }
 
+          unmount() {
+            local observed
+            observed=''${ mount_id "$1"; } || return
+            [[ $observed == "$2" ]] || fail "mount identity changed at $1" || return
+            ${if isDarwin then "/sbin/umount" else "/run/wrappers/bin/fusermount3 -u"} -- "$1"
+          }
           down() {
-            local query=$1 path spec observed expected=''${2-}
+            local query=$1 path spec
             local -a selected
             realpath --zero --canonicalize-missing --no-symlinks -- "$query" | IFS= read -r -d "" path || return
             spec=''${| spec_of "$query"; }
             spec=''${| hash "$spec"; } || return
-            mounted | jq -es --raw-output0 --arg path "$path" --arg spec "$spec" --arg expected "$expected" '
-              [.[] | select(
-                (.target == $path or .requested == $path or .spec == $spec)
-                and ($expected == "" or .id == $expected)
-              )]
-              | ((select(length == 1) | first | .target, .id)
+            mounted | jq -es --raw-output0 --arg path "$path" --arg spec "$spec" '
+              [.[] | select(.target == $path or .requested == $path or .spec == $spec)]
+              | ((select(length == 1) | first)
                  // error("expected one managed mount; use list and its mountpoint"))
+              | .target, .id
             ' | mapfile -d "" -t selected || return
-            observed=''${ mount_id "''${selected[0]}"; } || return
-            [[ $observed == "''${selected[1]}" ]] || fail "mount identity changed at ''${selected[0]}" || return
-            ${if isDarwin then "/sbin/umount" else "/run/wrappers/bin/fusermount3 -u"} -- "''${selected[0]}"
+            unmount "''${selected[@]}"
           }
           lock_mounts() {
             mkdir -p -- "$state"
@@ -336,7 +339,7 @@ in
             ' | mapfile -d "" -t backend || fail "cannot inspect the filesystem for $name" "$?"
           if [[ ''${backend[1]} ]]; then
             realpath --zero --canonicalize-missing -- "''${backend[1]}" | IFS= read -r -d "" local_root
-            ${lib.optionalString isDarwin ''guard_cloud_path "$local_root"''}
+            ${lib.optionalString isDarwin ''guard_cloud_path "$local_root" tree''}
             [[ ''${target%/}/ != "''${local_root%/}/"* && ''${local_root%/}/ != "''${target%/}/"* ]] ||
               fail "the local source and mountpoint overlap: $local_root and $target"
           fi
@@ -406,7 +409,7 @@ in
             --arg name "''${name:-rclone}" --arg id "$id" '$ARGS.named' >"$slot/mount.tmp"
           mv -f -- "$slot/mount.tmp" "$slot/mount.json"
           if [[ $interrupted ]]; then
-            down "$target" "$id"
+            unmount "$target" "$id"
             exit "$interrupted"
           fi
           flock -u "$gate"
@@ -416,7 +419,7 @@ in
           fi
           trap '
             flock "$gate"
-            if down "$target" "$id"; then interrupted=$((128 + BASH_TRAPSIG)); fi
+            if unmount "$target" "$id"; then interrupted=$((128 + BASH_TRAPSIG)); fi
             flock -u "$gate"
           ' INT TERM HUP
           until wait "$child"; do
@@ -434,28 +437,31 @@ in
         ${guardCloudPath}
 
         if [[ ''${CLOUD_GUARD_ALLOW:-0} != 1 ]]; then
-          # Absolute rsync filters protect provider directories below broader operands.
+          # Apply the absolute excludes on both sides, including with --delete-excluded.
           filters+=(
             ${lib.escapeShellArgs (
-              lib.concatMap (
+              map (
                 root:
                 let
-                  escaped = lib.replaceStrings [ "\\" "*" "?" "[" ] [ "\\\\" "\\*" "\\?" "\\[" ] root;
+                  pattern = lib.stringAsChars (
+                    char:
+                    let
+                      lower = lib.toLower char;
+                      upper = lib.toUpper char;
+                    in
+                    if lower == upper then char else "[${lower}${upper}]"
+                  ) (lib.escape [ "\\" "*" "?" "[" ] root);
                 in
-                [
-                  "--filter"
-                  "H/ ${escaped}/***"
-                  "--filter"
-                  "P/ ${escaped}/***"
-                ]
+                "--filter=-sr/ ${pattern}/***"
               ) cloudRoots
             )}
           )
           after_options=0
+          local_operands=()
           for arg in "$@"; do
             if (( ! after_options )); then
               [[ $arg != -- ]] || { after_options=1; continue; }
-              if [[ $arg == --@(copy-links|copy-dirlinks|copy-unsafe-links|keep-dirlinks) ||
+              if [[ $arg == --@(copy-links|copy-dirlinks|copy-unsafe-links|keep-dirlinks|no-implied-dirs|no-i-d) ||
                     $arg =~ ^-[^fBeTM@-]*[LkK] ]]; then
                 printf 'cloud-guard: following symlinks needs CLOUD_GUARD_ALLOW=1\n' >&2
                 exit 2
@@ -464,35 +470,40 @@ in
             fi
             # Rsync interprets a colon before the first slash as a remote separator.
             [[ $arg == *:* && ''${arg%%:*} != */* ]] && continue
-            ${lib.getExe' pkgs.coreutils "realpath"} --zero --canonicalize-missing -- "$arg" |
-              IFS= read -r -d "" real
-            guard_cloud_path "$real"
+            local_operands+=("$arg")
           done
+          if (( ''${#local_operands[@]} )); then
+            ${lib.getExe' pkgs.coreutils "realpath"} --zero --canonicalize-missing -- "''${local_operands[@]}" |
+              while IFS= read -r -d "" real; do guard_cloud_path "$real"; done
+          fi
         fi
       '';
 
-      rsyncPackages =
-        lib.mapAttrsToList
-          (
-            name: flags:
-            pkgs.writeShellApplication {
-              inherit name;
-              text = ''
-                ${lib.optionalString isDarwin "shopt -s lastpipe"}
-                filters=()
-                ${cloudGuard}
-                [[ ! -t 1 ]] || filters+=(--info=progress2)
-                export RSYNC_RSH="''${RSYNC_RSH:-${sshBin}}"
-                export RSYNC_PARTIAL_DIR="''${RSYNC_PARTIAL_DIR-.rsync-partial}"
-                exec ${lib.getExe pkgs.rsync} ${flags} --partial "''${filters[@]}" "$@"
-              '';
-            }
-          )
-          {
-            rsync-local = if isDarwin then "-aHAXNS" else "-aHAXS";
-            # Linux and macOS don't share an ACL format. Each receives xattrs its filesystem supports.
-            rsync-vps = "-aHXSz";
-          };
+      rsyncProfiles = {
+        rsync-local = {
+          description = "Copy local files with filesystem metadata";
+          flags = if isDarwin then "-aHAXNS" else "-aHAXS";
+        };
+        # Linux and macOS don't share an ACL format. Each receives xattrs its filesystem supports.
+        rsync-vps = {
+          description = "Copy files with resumable rsync over SSH";
+          flags = "-aHXSz";
+        };
+      };
+      rsyncPackages = lib.mapAttrsToList (
+        name: profile:
+        pkgs.writeShellApplication {
+          inherit name;
+          text = ''
+            filters=()
+            ${cloudGuard}
+            [[ ! -t 1 ]] || filters+=(--info=progress2)
+            export RSYNC_RSH="''${RSYNC_RSH:-${sshBin}}"
+            export RSYNC_PARTIAL_DIR="''${RSYNC_PARTIAL_DIR-.rsync-partial}"
+            exec ${lib.getExe pkgs.rsync} ${profile.flags} --partial "''${filters[@]}" "$@"
+          '';
+        }
+      ) rsyncProfiles;
 
       cloudEvict = pkgs.writeShellScriptBin "cloud-evict" ''
         case $#:''${1-} in
@@ -553,35 +564,42 @@ in
 
       # --- [COMPLETION]
 
-      config.local.carapace.specs.rclone-mount = lib.mkIf canMount {
-        name = "rclone-mount";
-        description = "Mount and unmount rclone remotes on demand";
-        commands = [
-          {
-            name = "up";
-            aliases = [ "mount" ];
-            description = "Mount a remote";
-            flags = {
-              "--ro" = "Mount read-only";
-              "--read-only" = "Mount read-only";
-              "--daemon" = "Run mount in the background";
-            }
-            // lib.optionalAttrs isDarwin {
-              "--fskit" = "Use the macFUSE FSKit backend";
-            };
-          }
-          {
-            name = "down";
-            aliases = [ "umount" ];
-            description = "Unmount a mounted remote";
-          }
-          {
-            name = "list";
-            aliases = [ "ls" ];
-            description = "List managed rclone mounts";
-            flags."--json" = "Print mount records as JSON";
-          }
-        ];
-      };
+      config.local.carapace.specs =
+        lib.mapAttrs (_: profile: {
+          inherit (profile) description;
+          parsing = "disabled";
+          completion.positionalany = [ "$carapace.bridge.CarapaceBin([rsync])" ];
+        }) rsyncProfiles
+        // {
+          rclone-mount = lib.mkIf canMount {
+            description = "Mount and unmount rclone remotes on demand";
+            commands = [
+              {
+                name = "up";
+                aliases = [ "mount" ];
+                description = "Mount a remote";
+                flags = {
+                  "--ro" = "Mount read-only";
+                  "--read-only" = "Mount read-only";
+                  "--daemon" = "Run mount in the background";
+                }
+                // lib.optionalAttrs isDarwin {
+                  "--fskit" = "Use the macFUSE FSKit backend";
+                };
+              }
+              {
+                name = "down";
+                aliases = [ "umount" ];
+                description = "Unmount a mounted remote";
+              }
+              {
+                name = "list";
+                aliases = [ "ls" ];
+                description = "List managed rclone mounts";
+                flags."--json" = "Print mount records as JSON";
+              }
+            ];
+          };
+        };
     };
 }

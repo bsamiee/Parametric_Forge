@@ -16,6 +16,8 @@
         ;
       cfg = config.local.server;
       ed25519Key = lib.findFirst (key: key.type == "ed25519") null config.services.openssh.hostKeys;
+      expectedHostKey = config.local.host.hostKey or null;
+      machineState = "/sysroot/var/lib/nixos";
 
       # --- [PANIC_SYSCTL] ---------------------------------------------------------------
 
@@ -69,17 +71,26 @@
 
         system.preSwitchChecks = {
           update-diff = ''
-            if [[ -e /run/current-system ]]; then
-              current=''${ ${lib.getExe' pkgs.coreutils "readlink"} -f /run/current-system; }
-              incoming=''${ ${lib.getExe' pkgs.coreutils "readlink"} -f "$1"; }
-              [[ $current == "$incoming" ]] || ${lib.getExe pkgs.dix} diff "$current" "$incoming" || :
+            if [[ -e /run/current-system && ! /run/current-system -ef "$1" ]]; then
+              ${lib.getExe pkgs.dix} diff /run/current-system "$1" || :
             fi
           '';
-          sshHostKeyPresent = lib.mkIf (config.services.openssh.enable && ed25519Key != null) ''
-            if [[ -e /run/booted-system && ! -s ${lib.escapeShellArg ed25519Key.path} ]]; then
-              printf 'error: %s missing; aborting switch to prevent sshd lockout\n' ${lib.escapeShellArg ed25519Key.path} >&2
-              exit 1
-            fi
+          sshHostKeyPresent = mkIf (config.services.openssh.enable && ed25519Key != null) ''
+            [[ ! -e /run/booted-system ]] || {
+              host_key=${lib.escapeShellArg ed25519Key.path}
+              [[ -s $host_key ]] || {
+                printf 'error: %s missing; aborting switch to prevent sshd lockout\n' "$host_key" >&2
+                exit 1
+              }
+              ${lib.optionalString (expectedHostKey != null) ''
+                if ! IFS=' ' read -r algorithm public_key _ < <(
+                  ${lib.getExe' config.services.openssh.package "ssh-keygen"} -y -P "" -f "$host_key"
+                ) || [[ "$algorithm $public_key" != ${lib.escapeShellArg expectedHostKey} ]]; then
+                  printf 'error: %s does not match the declared SSH host identity\n' "$host_key" >&2
+                  exit 1
+                fi
+              ''}
+            }
           '';
         };
         # Block accidental cross-host deploys cleanly without hanging non-interactive deploy-rs
@@ -95,12 +106,12 @@
         # /sysroot tmpfiles run in systemd-tmpfiles-setup-sysroot.service (after initrd-fs.target, before initrd.target)
         boot.initrd.systemd = mkIf (cfg.persistMachineId == "bind-mount") {
           tmpfiles.settings."10-machine-id" = {
-            "/sysroot/var/lib/nixos".d = {
+            ${machineState}.d = {
               mode = "0755";
               user = "root";
               group = "root";
             };
-            "/sysroot/var/lib/nixos/machine-id".f = {
+            "${machineState}/machine-id".f = {
               mode = "0644";
               user = "root";
               group = "root";
@@ -109,7 +120,7 @@
           };
           mounts = [
             {
-              what = "/sysroot/var/lib/nixos/machine-id";
+              what = "${machineState}/machine-id";
               where = "/sysroot/etc/machine-id";
               type = "none";
               options = "bind";
@@ -126,8 +137,10 @@
               ];
               unitConfig = {
                 DefaultDependencies = false;
+                # Match the NixOS /etc overlay mount so alternate init= entries can boot.
+                ConditionPathExists = "/etc-basedir";
                 RequiresMountsFor = [
-                  "/sysroot/var/lib/nixos"
+                  machineState
                   "/sysroot/etc"
                 ];
               };

@@ -5,6 +5,7 @@
       lib,
       osConfig,
       pkgs,
+      zshOrder,
       ...
     }:
     let
@@ -16,6 +17,10 @@
 
       # --- [COMPDUMP] -------------------------------------------------------------------
 
+      completionRoots = [
+        "/share/zsh/site-functions"
+        "/share/zsh/vendor-completions"
+      ];
       compPaths = pkgs.buildEnv {
         name = "zsh-comp-paths";
         paths = [
@@ -28,17 +33,21 @@
             "darwin-version"
           ]
         ) (config.home.packages ++ osConfig.environment.systemPackages);
-        pathsToLink = [ "/share/zsh" ];
+        pathsToLink = completionRoots;
         ignoreCollisions = true;
       };
+      completionFpath = ''
+        typeset -gU fpath
+        fpath=(${lib.escapeShellArgs (map (root: "${compPaths}${root}") completionRoots)} "''${fpath[@]}")
+      '';
       compDump = pkgs.runCommandLocal "zsh-compdump" { } ''
         mkdir -p "$out"
-        HOME=$TMPDIR ${zshBin} -f -c '
-          fpath=("$2/share/zsh/site-functions" "$2/share/zsh/vendor-completions" $fpath)
+        HOME=$TMPDIR ${zshBin} -f -c ${lib.escapeShellArg ''
+          ${completionFpath}
           autoload -Uz compinit
           compinit -u -d "$1/zcompdump"
           zcompile -R -- "$1/zcompdump.zwc" "$1/zcompdump"
-        ' _ "$out" ${lib.escapeShellArg compPaths}
+        ''} _ "$out"
       '';
       zstyles =
         lib.concatMapAttrsStringSep "\n"
@@ -79,13 +88,13 @@
       programs.zsh = {
         setOptions = [ "COMPLETE_IN_WORD" ];
         completionInit = "";
+        initContent = lib.mkOrder zshOrder.fpathPreinit completionFpath;
       };
 
       # --- [DEFERRED_INIT] --------------------------------------------------------------
 
       local.zsh.deferred = {
         compinit = lib.hm.dag.entryAnywhere ''
-          fpath=(${compPaths}/share/zsh/site-functions ${compPaths}/share/zsh/vendor-completions $fpath)
           autoload -Uz compinit
           compinit -C -d ${compDump}/zcompdump
         '';

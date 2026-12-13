@@ -75,9 +75,12 @@ in
           };
         })
         (lib.mkIf docker.rootless.enable {
-          rootless.daemon.settings = {
-            log-driver = lib.mkDefault "local";
-            builder.gc = gc;
+          rootless = {
+            setSocketVariable = lib.mkIf (!docker.enable) (lib.mkDefault true);
+            daemon.settings = {
+              log-driver = lib.mkDefault "local";
+              builder.gc = gc;
+            };
           };
         })
       ];
@@ -111,10 +114,10 @@ in
 
       # --- [PATHS]
 
-      dockerDir = "${config.xdg.configHome}/docker";
-      dockerCfg = "${dockerDir}/config.json";
-      colimaHome = "${config.xdg.stateHome}/colima";
-      colimaTemplate = "${config.home.sessionVariables.COLIMA_HOME}/_templates/default.yaml";
+      inherit (config.services) colima;
+      colimaHome = config.home.sessionVariables.COLIMA_HOME;
+      colimaTemplate = "${colimaHome}/_templates/default.yaml";
+      colimaProfile = colima.profiles.default.name;
       tartHome = "${config.xdg.stateHome}/tart";
       container = containerFor pkgs;
       docker = pkgFor "docker-client";
@@ -160,19 +163,9 @@ in
       # --- [SESSION_VARIABLES]
 
       home.sessionVariables = {
-        DOCKER_CONFIG = dockerDir;
+        DOCKER_CONFIG = "${config.xdg.configHome}/docker";
       }
       // lib.optionalAttrs isDarwin { TART_HOME = tartHome; };
-
-      # --- [DOCKER_CLI]
-
-      local.jsonPatches.dockerCli = lib.mkIf isDarwin {
-        file = dockerCfg;
-        create = true;
-        mode = "0600";
-        expr = "$patch + .";
-        patch.credsStore = "osxkeychain";
-      };
 
       # --- [COLIMA]
 
@@ -180,73 +173,69 @@ in
         enable = true;
         package = pkgs.local.colima;
         dockerPackage = docker;
-        colimaHomeDir = colimaHome;
+        colimaHomeDir = "${config.xdg.stateHome}/colima";
         profiles.default = { };
       };
-      home.activation.colimaDefaults = lib.mkIf (isDarwin && config.services.colima.enable) (
-        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          (
-            template=${lib.escapeShellArg colimaTemplate}
-            [[ ! -e $template && ! -L $template ]] || exit 0
-            if [[ -v DRY_RUN ]]; then
-              printf 'seed %s\n' "$template"
-              exit 0
-            fi
-            install -d -m 0700 -- "''${template%/*}"
-            seed=$(mktemp -- "$template.XXXXXX")
-            trap 'rm -f -- "$seed"' EXIT
-            install -m 0600 -- ${colimaDefaults} "$seed"
-            ln -T -- "$seed" "$template" || [[ -e $template || -L $template ]]
-          )
-        ''
-      );
+      local.initialFiles.colimaDefaults = lib.mkIf (isDarwin && colima.enable) {
+        target = colimaTemplate;
+        source = colimaDefaults;
+      };
 
       # --- [CLEANERS]
 
-      local.redeploy.cleaners = lib.mkIf isDarwin (
-        {
-          container = {
-            tier = "deep";
-            command = ''
-              container=${lib.getExe container}
-              status=''${ "$container" system status --format json; } || {
-                ${jqExe} -e '.status == "unregistered"' <<<"$status" >/dev/null && exit 0
-                printf '%s\n' "$status" >&2
-                exit 1
-              }
-              "$container" list --quiet | /usr/bin/xargs -r "$container" clean --
-              "$container" image prune
-            '';
-          };
-          tart = {
-            tier = "deep";
-            unlessRunning = "tart";
-            command = ''
-              export TART_HOME=${lib.escapeShellArg tartHome}
-              ${lib.getExe tart} prune --gc --entries=caches --space-budget=40
-              # Match Tart's F_SETLK on config.json before removing listeners left by stopped guests.
-              ${lib.getExe pkgs.zsh} -ef <<'ZSH'
-              zmodload zsh/system
-              for vm in "$TART_HOME"/vms/*(N/); do
-                [[ -f $vm/config.json && ! -L $vm/config.json ]] || continue
-                zsystem flock -f lock -t 0.01 "$vm/config.json" || { (( $? == 2 )) && continue; exit 1; }
-                rm -f -- "$vm"/(control|vsock-<->).sock(N=)
-                zsystem flock -u "$lock"
-              done
-              ZSH
-            '';
-          };
-        }
-        // lib.optionalAttrs config.services.colima.enable {
-          colima = {
-            tier = "deep";
-            command = ''
-              export COLIMA_HOME=${lib.escapeShellArg config.home.sessionVariables.COLIMA_HOME}
-              [[ -S $COLIMA_HOME/default/docker.sock ]] || exit 0
-              ${lib.getExe docker} --host "unix://$COLIMA_HOME/default/docker.sock" builder prune --force
-            '';
-          };
-        }
-      );
+      local.redeploy.cleaners = lib.mkIf isDarwin {
+        container = {
+          tier = "deep";
+          command = ''
+            container=${lib.getExe container}
+            status=''${ "$container" system status --format json; } || {
+              ${jqExe} -e '.status == "unregistered"' <<<"$status" >/dev/null && exit 0
+              printf '%s\n' "$status" >&2
+              exit 1
+            }
+            "$container" list --quiet | /usr/bin/xargs -r "$container" clean --
+            "$container" image prune
+          '';
+        };
+        tart = {
+          tier = "deep";
+          unlessRunning = "tart";
+          command = ''
+            export TART_HOME=${lib.escapeShellArg tartHome}
+            ${lib.getExe tart} prune --gc --entries=caches --space-budget=40
+            # Match Tart's F_SETLK on config.json before removing listeners left by stopped guests.
+            ${lib.getExe pkgs.zsh} -ef <<'ZSH'
+            zmodload zsh/system
+            for vm in "$TART_HOME"/vms/*(N/); do
+              [[ -f $vm/config.json && ! -L $vm/config.json ]] || continue
+              zsystem flock -f lock -t 0.01 "$vm/config.json" || { (( $? == 2 )) && continue; exit 1; }
+              rm -f -- "$vm"/(control|vsock-<->).sock(N=)
+              zsystem flock -u "$lock"
+            done
+            ZSH
+          '';
+        };
+        colima = lib.mkIf (colima.enable && colima.package != null && colima.profiles ? default) {
+          tier = "deep";
+          command = ''
+            socket=${lib.escapeShellArg "${colimaHome}/${colimaProfile}/docker.sock"}
+            [[ -S $socket ]] || exit 0
+            export COLIMA_HOME=${lib.escapeShellArg colimaHome}
+            export LIMA_HOME=${
+              lib.escapeShellArg (
+                lib.optionalString (colima.limaHomeDir != null) config.home.sessionVariables.LIMA_HOME
+              )
+            }
+            vm=(${lib.getExe colima.package} --profile ${lib.escapeShellArg colimaProfile})
+            profiles=''${ "''${vm[@]}" list --json; }
+            ${jqExe} -es 'any(.[]; .status == "Running" and (.runtime | IN("docker", "docker+k3s")))' \
+              <<<"$profiles" >/dev/null || case $? in 1) exit 0 ;; *) exit "$?" ;; esac
+            # Address the embedded builder directly, independent of CLI contexts and selected builders.
+            ${lib.getExe colima.curlPackage} --disable --silent --show-error --fail-with-body \
+              --noproxy '*' --unix-socket "$socket" --request POST http://localhost/build/prune
+            "''${vm[@]}" ssh -- sudo fstrim -a
+          '';
+        };
+      };
     };
 }
