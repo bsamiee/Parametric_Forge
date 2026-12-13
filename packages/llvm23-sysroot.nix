@@ -2,6 +2,7 @@
   lib,
   llvmPackages_23,
   makeBinaryWrapper,
+  overrideCC,
   stdenv,
   symlinkJoin,
 }:
@@ -12,6 +13,11 @@ let
   # --- [VERSION] ------------------------------------------------------------------------
 
   major = lib.versions.major llvm.clang-unwrapped.version;
+  runtime = llvm.compiler-rt.override (
+    lib.optionalAttrs hostPlatform.isLinux {
+      stdenv = overrideCC stdenv llvm.clangWithLibcAndBasicRtAndLibcxx;
+    }
+  );
 
   # nixpkgs clang drops its host loader default (purity.patch); links on FHS hosts restore upstream's path
   loader = "${
@@ -32,8 +38,8 @@ symlinkJoin {
     llvm.libcxx.dev
     llvm.libclang.lib
     llvm.libclang.dev
-    llvm.compiler-rt
-    llvm.compiler-rt.dev
+    runtime
+    runtime.dev
     llvm.openmp
     llvm.openmp.dev
   ]
@@ -48,7 +54,7 @@ symlinkJoin {
     rm -rf "$resource_dir"
     mkdir -p "$resource_dir" "$out/libexec/bin"
     ln -s "${llvm.clang-unwrapped.lib}/lib/clang/${major}/include" "$resource_dir/include"
-    ln -s "${llvm.compiler-rt}/lib" "$resource_dir/lib"
+    ln -s "${runtime}/lib" "$resource_dir/lib"
     ln -s ../include ../lib "$out/libexec/"
     for tool in clang clang++; do
       rm -f "$out/bin/$tool"

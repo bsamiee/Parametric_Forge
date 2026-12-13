@@ -331,14 +331,17 @@ in
             lib.head (lib.splitString "\n" (lib.trim (text (at project ".python-version"))))
           );
           requires = (toml (at project "pyproject.toml")).project.requires-python or null;
-          matches =
+          constraints = lib.optionals (requires != null) (parseVersionConds requires);
+          candidates = lib.filter (
             python:
             lib.all (version: lib.hasPrefix "${version}." "${python.version}.") pin
-            && lib.all ({ op, version }: comparators.${op} (parseVersion python.version) version) (
-              lib.optionals (requires != null) (parseVersionConds requires)
-            );
+            && lib.all ({ op, version }: comparators.${op} (parseVersion python.version) version) constraints
+          ) pythons;
+          explicit = pin != [ ] || lib.any (spec: spec.version.pre != null) constraints;
         in
-        lib.findFirst matches (throw "devEnvs: no Python satisfies ${project}") pythons;
+        lib.findFirst (python: explicit || (parseVersion python.version).pre == null) (lib.head (
+          candidates ++ [ (throw "devEnvs: no Python satisfies ${project}") ]
+        )) candidates;
       # Every Python project of the flake adds a versioned interpreter to each Python shell
       interpreters = lib.unique (
         map interpreterFor (
