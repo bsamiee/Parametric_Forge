@@ -69,6 +69,7 @@ mkPackageOverride
           ./plugin-alias-serialization.patch
           ./shell-pane-resurrection.patch
           ./default-config-layer.patch
+          ./first-client-readiness.patch
         ];
     }
     // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
