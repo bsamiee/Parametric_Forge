@@ -104,22 +104,12 @@ let
   # --- [DOTNET] -------------------------------------------------------------------------
 
   sdkDir = sdk: "/share/dotnet/sdk/${sdk.version}";
-  # SdkFeatureBand: 11.0.104 -> 11.0.100, 11.0.100-rc.2.26504.105 -> 11.0.100-rc.2, 11.0.200-preview.26611.116 -> 11.0.200, 12.0.100-alpha.1.26610.110 -> 12.0.100-alpha.1
+  # WorkloadFileBasedInstall looks up userlocal by numeric feature band even for prerelease SDKs
   featureBand =
     { version, ... }:
-    let
-      pre = lib.drop 3 (lib.splitVersion version);
-      label = lib.concatStringsSep "." pre;
-      plain =
-        lib.any (lib.flip lib.hasInfix label) [
-          "dev"
-          "ci"
-          "rtm"
-        ]
-        || builtins.match "preview[.]0*[1-9][0-9]{4,}([.].*)?" label != null;
-    in
-    "${lib.versions.majorMinor version}.${lib.substring 0 1 (lib.versions.patch version)}00"
-    + lib.optionalString (pre != [ ] && !plain) "-${lib.concatStringsSep "." (lib.take 2 pre)}";
+    "${lib.versions.majorMinor version}.${
+      toString (builtins.div (lib.toInt (lib.versions.patch version)) 100 * 100)
+    }";
   inherit (final.dotnetCorePackages) sdk_10_0-bin runtime_10_0-bin;
   dailyPin = manifest.pins.dotnet-sdk;
   dailyMajor = lib.toInt (lib.versions.major dailyPin.version);
