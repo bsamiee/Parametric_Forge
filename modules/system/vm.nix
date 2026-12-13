@@ -436,6 +436,9 @@ in
 
   flake.modules.darwin.linux-builder =
     { pkgs, ... }:
+    let
+      idleTimeout = 300;
+    in
     {
       # Override darwin-builder sizes rather than virtualisation.{memorySize,diskSize} for cache hits
       nix.linux-builder = {
@@ -446,6 +449,12 @@ in
           "big-parallel"
           "uid-range"
         ];
+        # Trim the sparse disk before idle shutdown, off the boot path.
+        config.systemd.timers.fstrim.timerConfig = {
+          OnStartupSec = builtins.div idleTimeout 2;
+          AccuracySec = 1;
+          RandomizedDelaySec = 0;
+        };
         config.virtualisation = {
           cores = 4;
           darwin-builder = {
@@ -454,7 +463,7 @@ in
             diskSize = 64 * 1024;
           };
           vz = {
-            idleTimeout = 300;
+            inherit idleTimeout;
             rosetta.enable = false;
           };
         };
