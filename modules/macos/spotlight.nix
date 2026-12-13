@@ -70,6 +70,19 @@ in
           ++ lib.concatMap (a: map (p: "${homeDir}/${p}") (a.spotlightExclude or [ ])) (
             lib.attrValues siteApps
           );
+        # Ignored artifact roots also contain design work. Limit exclusions to tool outputs.
+        artifacts = ".artifacts";
+        generatedArtifacts = [
+          "cargo"
+          "cmake"
+          "dotnet"
+          "javac"
+          "swift"
+          "tsc"
+          "uv"
+          "vite"
+          "vitest"
+        ];
         generatedDirectories = [
           ".build"
           ".cache"
@@ -114,7 +127,7 @@ in
             if lo != hi then "[${lo}${hi}]" else ch
           );
         pruneFlags = lib.cli.toCommandLineShellGNU { } {
-          exclude = [ ".artifacts" ] ++ map ciGlob generatedDirectories;
+          exclude = map ciGlob ([ artifacts ] ++ generatedDirectories);
         };
 
         # --- [SPOTLIGHT_EXCLUSIONS]
@@ -132,6 +145,7 @@ in
                   directory=''${relative%/}
                   [[ $directory != "$relative" ]] || continue
                   case "''${directory##*/}" in
+                    ${artifacts}) printf '%s\0' "$repository/$directory"/{${lib.concatStringsSep "," generatedArtifacts}} ;;
                     ${lib.concatStringsSep "|" generatedDirectories}) printf '%s/%s\0' "$repository" "$directory" ;;
                   esac
                 done

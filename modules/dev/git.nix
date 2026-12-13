@@ -48,6 +48,11 @@
 
       programs.git =
         let
+          # Recursive worktree includes launch monitors inside dependency caches.
+          monitored = lib.optionals isDarwin [
+            "worktree:${host.devRoot}/*"
+            "gitdir:${host.devRoot}/*/.git/modules/"
+          ];
           textconv = lib.optionalAttrs isDarwin {
             pdf = {
               glob = "*.pdf";
@@ -78,10 +83,10 @@
           attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
 
           includes =
-            lib.optional isDarwin {
-              condition = "worktree:${host.devRoot}/";
+            map (condition: {
+              inherit condition;
               contents.core.fsmonitor = true;
-            }
+            }) monitored
             ++ lib.pipe (user.repositories or { }) [
               (lib.filterAttrs (_: repo: (repo.gitEmail or null) != null))
               (lib.mapAttrsToList (
