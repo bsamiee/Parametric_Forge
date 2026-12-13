@@ -1,14 +1,27 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: owner <owner@localhost>
 Date: Sun, 13 Dec 2026 04:32:43 -0600
-Subject: [PATCH] Resurrect shell panes as shells in their reported directory
+Subject: [PATCH] Persist shell viewports and resurrect shells in their reported directory
 
 A pane's cwd comes from the shell's own report when it sends one, a pane whose shell has printed a prompt or runs as the default shell's --shell proxy is not saved as a command, and dropping a held command to the shell forgets the command.
 ---
+ zellij-server/src/session_layout_metadata.rs |  3 ++-
  zellij-server/src/panes/terminal_pane.rs |  2 +-
  zellij-server/src/pty.rs                 | 17 ++++++++++++++---
- 2 files changed, 15 insertions(+), 4 deletions(-)
+ 3 files changed, 17 insertions(+), 5 deletions(-)
 
+diff --git a/zellij-server/src/session_layout_metadata.rs b/zellij-server/src/session_layout_metadata.rs
+--- a/zellij-server/src/session_layout_metadata.rs
++++ b/zellij-server/src/session_layout_metadata.rs
+@@ -133,6 +133,7 @@
+                 tab.tiled_panes
+                     .iter()
+-                    .any(|pane| pane.stack_orientation.is_some())
++                    .chain(&tab.floating_panes)
++                    .any(|pane| pane.stack_orientation.is_some() || pane.pane_contents.is_some())
+             })
+         {
+             return true;
 diff --git a/zellij-server/src/panes/terminal_pane.rs b/zellij-server/src/panes/terminal_pane.rs
 index b1ec4788..d9316a96 100644
 --- a/zellij-server/src/panes/terminal_pane.rs

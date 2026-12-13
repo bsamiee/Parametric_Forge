@@ -16,17 +16,15 @@
       mark = "%F{\${\${\${\${STARSHIP_CMD_STATUS:-0}:#0}:+${colors.danger}}:-${colors.success}}}${pointer}";
       colors = theme.hexOf {
         primary = roles.text.primary;
-        subtle = roles.text.subtle;
         muted = roles.text.muted;
+        toolchain = roles.text.subtle;
         accent = roles.accent.primary;
-        accent2 = roles.accent.secondary;
         structural = roles.accent.structural;
         success = roles.state.success;
         warning = roles.state.warning;
         attention = roles.state.attention;
         danger = roles.state.danger;
         info = roles.state.info;
-        syntax = theme.palette.yellow;
       };
       marks = lib.mapAttrs (
         _: r:
@@ -75,16 +73,14 @@
             "$directory"
             "$vcs"
             "$fill"
-            "$nix_shell"
+            "($jobs$cmd_duration$status )"
+            "($nix_shell\${env_var.VIRTUAL_ENV} )"
             "$rust"
-            "$cpp"
             "$zig"
+            "$dotnet"
+            "$cpp"
             "$python"
             "$nodejs"
-            "$dotnet"
-            "$jobs"
-            "$cmd_duration"
-            "$status"
             "$line_break"
             "$character"
           ];
@@ -125,7 +121,7 @@
           };
           vcs.order = [ "git" ];
           git_branch = {
-            style = "bold accent2";
+            style = "structural";
             truncation_length = 24;
             truncation_symbol = "..";
             only_attached = true;
@@ -159,12 +155,13 @@
           };
           nix_shell = {
             symbol = "󱄅 ";
-            style = "structural";
+            style = "muted";
             format = "[$symbol$state( $name)]($style) ";
           };
+          env_var.VIRTUAL_ENV.format = "[venv](muted) ";
           rust = {
-            symbol = " ";
-            style = "attention";
+            symbol = "";
+            style = "toolchain";
             format = "[$symbol]($style) ";
             detect_extensions = [ ];
             detect_files = [
@@ -175,7 +172,8 @@
           };
           cpp = {
             disabled = false;
-            style = "attention";
+            symbol = "C++";
+            style = "toolchain";
             format = "[$symbol]($style) ";
             detect_extensions = [ ];
             detect_files = [
@@ -185,37 +183,33 @@
             ];
           };
           zig = {
-            symbol = "Zig ";
-            style = "syntax";
+            symbol = "Zig";
+            style = "toolchain";
             format = "[$symbol]($style) ";
             detect_extensions = [ ];
             detect_files = [ "build.zig.zon" ];
           };
           python = {
-            symbol = "󰌠 ";
-            style = "syntax";
-            format = "[$symbol]($style)[(\\($virtualenv\\) )](subtle)";
+            symbol = "󰌠";
+            style = "toolchain";
+            format = "[$symbol]($style) ";
             detect_extensions = [ ];
             detect_folders = [
               "__pycache__"
               ".venv"
               "venv"
             ];
-            generic_venv_names = [
-              ".venv"
-              "venv"
-            ];
           };
           nodejs = {
-            symbol = "󰎙 ";
+            symbol = "󰎙";
             # $style runs node for the engines check, so the color stays literal
-            format = "[$symbol](success) ";
+            format = "[$symbol](toolchain) ";
             detect_extensions = [ ];
           };
           dotnet = {
-            symbol = " ";
-            style = "structural";
-            format = "[$symbol]($style)[($tfm )](subtle)";
+            symbol = "";
+            style = "toolchain";
+            format = "[$symbol]($style)( [$tfm](muted)) ";
             detect_extensions = [ ];
             detect_files = [
               "global.json"
@@ -228,7 +222,7 @@
           };
           jobs = {
             symbol = " ";
-            style = "accent";
+            style = "info";
             number_threshold = 1;
           };
           cmd_duration = {

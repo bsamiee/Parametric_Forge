@@ -1,0 +1,54 @@
+Subject: Route terminal replies only while the session and host are available
+
+FirstClientConnected starts initialization on the server thread. Let that
+thread publish the session before reading the next message, using the same
+bounded readiness check as AttachClient. Keep the retry queue for timeouts.
+On EOF retire the host's reply batches, including any in-flight exit query.
+
+diff --git a/zellij-server/src/route.rs b/zellij-server/src/route.rs
+--- a/zellij-server/src/route.rs
++++ b/zellij-server/src/route.rs
+@@ -3517,6 +3517,7 @@
+                             to_server
+                                 .send(new_client_instruction)
+                                 .with_context(err_context)?;
++                            wait_for_session_to_be_ready(&session_data);
+                         },
+                         ClientToServerMsg::AttachClient {
+                             cli_assets,
+diff --git a/zellij-client/src/stdin_handler.rs b/zellij-client/src/stdin_handler.rs
+--- a/zellij-client/src/stdin_handler.rs
++++ b/zellij-client/src/stdin_handler.rs
+@@ -266,6 +266,7 @@
+                     Err(e) => {
+                         if e == STDIN_EOF {
+                             log::info!("STDIN reached EOF, the host terminal is gone");
++                            stdin_ansi_parser.lock().unwrap().host_closed();
+                             let _ =
+                                 send_input_instructions.send(InputInstruction::HostTerminalClosed);
+                             break;
+diff --git a/zellij-client/src/stdin_ansi_parser.rs b/zellij-client/src/stdin_ansi_parser.rs
+--- a/zellij-client/src/stdin_ansi_parser.rs
++++ b/zellij-client/src/stdin_ansi_parser.rs
+@@ -469,6 +469,11 @@
+     pub fn host_answers_queries(&self) -> bool {
+         self.primary_da_answered || self.awaiting_replies()
+     }
+ 
++    pub fn host_closed(&mut self) {
++        self.primary_da_answered = false;
++        self.batches.clear();
++    }
++
+     pub fn awaiting_replies(&self) -> bool {
+         self.batches
+diff --git a/zellij-client/src/lib.rs b/zellij-client/src/lib.rs
+--- a/zellij-client/src/lib.rs
++++ b/zellij-client/src/lib.rs
+@@ -2061,5 +2061,5 @@
+     };
+     if let Some(sentinel_reply) = sentinel_reply {
+-        if sentinel_reply.recv_timeout(timeout).is_err() {
++        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = sentinel_reply.recv_timeout(timeout) {
+             log::warn!("host terminal did not answer the exit query in time");
+         }
