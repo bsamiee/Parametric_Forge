@@ -901,6 +901,24 @@
         "hashMode": "flat",
         "version": "7.7.1"
     },
+    "pulumi": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-LAMOkdp8pma6Y2Bj7H+Lx60tQygeTtVZTchgmlStJKc=",
+                "url": "https://github.com/pulumi/pulumi/releases/download/v3.280.0/pulumi-v3.280.0-darwin-arm64.tar.gz"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-j7ggVaaIQP8U+mU2CBeltomFvsTDsAGcGiys0JYxQdk=",
+                "url": "https://github.com/pulumi/pulumi/releases/download/v3.280.0/pulumi-v3.280.0-linux-arm64.tar.gz"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-+WTKf5Obapke1pcI+GNbhzvOve9bDk0B9/z1CofYlkI=",
+                "url": "https://github.com/pulumi/pulumi/releases/download/v3.280.0/pulumi-v3.280.0-linux-x64.tar.gz"
+            }
+        },
+        "hashMode": "flat",
+        "version": "3.280.0"
+    },
     "rclone": {
         "assets": {
             "aarch64-darwin": {

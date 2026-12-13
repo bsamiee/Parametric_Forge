@@ -672,6 +672,30 @@ let
           platforms = targets.dotnet;
         };
       };
+      pulumi = {
+        mainProgram = "pulumi";
+        bin = lib.genAttrs [
+          "pulumi"
+          "pulumi-language-bun"
+          "pulumi-language-dotnet"
+          "pulumi-language-go"
+          "pulumi-language-nodejs"
+          "pulumi-language-pcl"
+          "pulumi-language-python"
+          "pulumi-language-python-exec"
+          "pulumi-resource-pulumi-nodejs"
+          "pulumi-resource-pulumi-python"
+        ] (bin: "pulumi/${bin}");
+        completion = "gen-completion {shell}";
+        license = "asl20";
+        description = "Infrastructure as code CLI with its language hosts";
+        homepage = "https://www.pulumi.com";
+        source = {
+          repo = "pulumi/pulumi";
+          asset = "pulumi-v{ver}-{plat}.tar.gz";
+          platforms = targets.node;
+        };
+      };
       rclone = {
         completion = "completion {shell} -";
         man = [ "rclone.1" ];
