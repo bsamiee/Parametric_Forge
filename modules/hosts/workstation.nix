@@ -11,17 +11,19 @@
     user = "bardiasamiee";
     stateVersion = "27.05";
     os = [
-      {
-        local.vm.tart = {
-          cpus = 6;
-          memoryMiB = 12288;
-          diskGB = 96;
-        };
-        virtualisation.docker.rootless = {
-          enable = true;
-          setSocketVariable = true;
-        };
-      }
+      (
+        { config, ... }:
+        {
+          local.vm.tart = {
+            cpus = 6;
+            memoryMiB = 12288;
+            diskGB = 96;
+          };
+          # Native Linux clients use the system socket independently of DOCKER_HOST.
+          virtualisation.docker.enable = true;
+          users.users.${config.local.user.username}.extraGroups = [ config.users.groups.docker.name ];
+        }
+      )
     ];
   };
 }
