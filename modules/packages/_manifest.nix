@@ -184,6 +184,22 @@ let
         source = {
           kind = "blender-daily";
           url = "https://builder.blender.org/download/daily/archive/?format=json&v=1";
+          platforms.x86_64-linux = "linux";
+          # Commits count once every platform Blender runs on here holds a build
+          builds = {
+            darwin = [
+              "arm64"
+              "dmg"
+            ];
+            linux = [
+              "x86_64"
+              "xz"
+            ];
+            windows = [
+              "amd64"
+              "zip"
+            ];
+          };
           unpack = true;
           followPointer = true;
         };
@@ -324,6 +340,8 @@ let
         source = {
           kind = "duckdb";
           repo = "duckdb/duckdb";
+          asset = "duckdb-cli-{plat}.tar.gz";
+          extensionUrl = "https://extensions.duckdb.org/v{ver}/{plat}/{extension}.duckdb_extension.gz";
           extensions = [
             "spatial"
             "excel"

@@ -4,6 +4,7 @@
   inputs,
   lib,
   nixFor,
+  publicNixSettings,
   self,
   withSystem,
   ...
@@ -63,7 +64,7 @@ in
               vz-guest
             ];
             nix.package = nixFor pkgs;
-            nix.settings = {
+            nix.settings = publicNixSettings // {
               max-jobs = lib.mkDefault linux-builder.maxJobs;
               cores = lib.mkDefault (lib.max 1 (builtins.div config.virtualisation.cores linux-builder.maxJobs));
             };
@@ -153,6 +154,8 @@ in
         fileSystems."/nix" = lib.mkIf persistent (lib.mkVMOverride { autoResize = true; });
         # Root is tmpfs, so a container engine keeps images and volumes on the data disk
         virtualisation.docker.daemon.settings.data-root = lib.mkIf persistent "/nix/var/lib/docker";
+        # Data disk keeps the path database while each boot brings its own store image, so rows of paths the old image held go
+        systemd.services.register-nix-paths.postStart = lib.mkIf persistent "${lib.getExe' config.nix.package.out "nix-store"} --verify || :";
         # Rosetta's ahead-of-time cache answers on the socket the runner's caching option names, kept on the data disk
         systemd.services.rosettad = lib.mkIf (rosetta.enable && persistent) {
           wantedBy = [ "multi-user.target" ];

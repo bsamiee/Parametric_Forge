@@ -173,13 +173,11 @@
 
         # --- [PEERS]
 
-        # Launched guests are reachable only from their launch host's forwarded port
-        isLocalVm = peer: peer.launchHost != null;
+        # Guests with a forwarded port are reachable only from their launch host, others by their own name
+        isLocalVm = peer: peer.launchHost != null && peer.sshPort != null;
         sshPeers =
           removeAttrs hosts [ host.name ]
-          |> lib.filterAttrs (
-            _: peer: !isLocalVm peer || (peer.launchHost == host.name && peer.sshPort != null)
-          );
+          |> lib.filterAttrs (_: peer: !isLocalVm peer || peer.launchHost == host.name);
         peerBlocks = lib.concatMapAttrs (
           name: peer:
           {

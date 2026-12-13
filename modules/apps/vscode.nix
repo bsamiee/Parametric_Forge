@@ -91,7 +91,6 @@ in
     {
       config,
       lib,
-      osConfig,
       pkgFor,
       pkgs,
       ...
@@ -185,7 +184,7 @@ in
       # --- [PREFERENCES]
 
       tools = {
-        dotnet = osConfig.local.dotnet.root;
+        dotnet = "${pkgs.local.dotnet-sdk}/share/dotnet";
         # Gson writes final option fields of the language server during initialization
         java = pkgs.runCommandLocal "pkl-lsp-java" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
           makeBinaryWrapper ${lib.getExe pkgs.local.jre} "$out" \

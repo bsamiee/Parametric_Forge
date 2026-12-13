@@ -55,7 +55,6 @@ class Mode(StrEnum):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 TIMEOUT = 600.0
-BLENDER_DAILY = frozenset({("darwin", "arm64", "dmg"), ("windows", "amd64", "zip"), ("linux", "x86_64", "xz")})
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -273,19 +272,19 @@ async def templated(r: Resolver, source: Mapping[str, Any], versions: Iterable[s
 
 
 async def blender_daily(r: Resolver, source: Mapping[str, Any], old: Mapping[str, Any] | None, /) -> dict[str, Any]:
-    """Pin the newest Linux alpha whose commit is published for every Blender platform."""
+    """Pin the newest alpha whose commit is published for every platform the source names."""
     builds = tuple(
         row
         for row in json.loads(await r.content(source["url"]))
-        if (row["risk_id"], row["branch"]) == ("alpha", "main") and (row["platform"], row["architecture"], row["file_extension"]) in BLENDER_DAILY
+        if (row["risk_id"], row["branch"]) == ("alpha", "main") and [row["architecture"], row["file_extension"]] == source["builds"].get(row["platform"])
     )
-    commits = frozenset.intersection(*(frozenset(row["hash"] for row in builds if row["platform"] == platform) for platform, _, _ in BLENDER_DAILY))
-    linux = (row for row in builds if row["platform"] == "linux" and row["hash"] in commits)
-    match max(linux, key=lambda row: int(row["file_mtime"]), default=None):
+    commits = frozenset.intersection(*(frozenset(row["hash"] for row in builds if row["platform"] == platform) for platform in source["builds"]))
+    match max((row for row in builds if row["hash"] in commits), key=lambda row: int(row["file_mtime"]), default=None):
         case None:
             raise LookupError("Blender daily publishes no alpha/main commit on every platform")
         case latest:
-            return await r.pin(source, f"{latest['version']}-alpha+main.{latest['hash']}", {"x86_64-linux": latest["url"]}, old)
+            published = {row["platform"]: row["url"] for row in builds if row["hash"] == latest["hash"]}
+            return await r.pin(source, f"{latest['version']}-alpha+main.{latest['hash']}", {system: published[platform] for system, platform in source["platforms"].items()}, old)
 
 
 async def duckdb(r: Resolver, source: Mapping[str, Any], old: Mapping[str, Any] | None, /) -> dict[str, Any]:
@@ -296,10 +295,10 @@ async def duckdb(r: Resolver, source: Mapping[str, Any], old: Mapping[str, Any] 
         async for release in r.pages(f"{source['repo']}/releases")
         if not release["draft"]
         for version in (release["tag_name"].removeprefix("v"),)
-        for urls, digests in (release_assets(release, cli, "duckdb-cli-{plat}.tar.gz", version),)
+        for urls, digests in (release_assets(release, cli, source["asset"], version),)
         if urls.keys() == cli.keys()
         for extension_urls in (
-            {(extension, system): f"https://extensions.duckdb.org/v{version}/{platform}/{extension}.duckdb_extension.gz" for extension in extensions for system, platform in platforms.items()},
+            {(extension, system): source["extensionUrl"].format(ver=version, plat=platform, extension=extension) for extension in extensions for system, platform in platforms.items()},
         )
         if await r.published(extension_urls.values())
     )

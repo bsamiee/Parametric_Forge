@@ -24,18 +24,9 @@ in
       in
       {
 
-        # --- [OPTIONS]
-
-        options.local.dotnet.root = lib.mkOption {
-          type = lib.types.str;
-          default = dotnetRoot;
-          defaultText = lib.literalMD "`\${pkgs.local.dotnet-sdk}/share/dotnet`";
-          readOnly = true;
-        };
-
         # --- [ENVIRONMENT]
 
-        config.environment = lib.mkIf config.local.host.homeManager {
+        environment = lib.mkIf config.local.host.homeManager {
           variables = {
             DOTNET_ROOT = dotnetRoot;
             DOTNET_CLI_TELEMETRY_OPTOUT = "1";
