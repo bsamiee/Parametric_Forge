@@ -180,7 +180,7 @@
           text = ''
             shopt -s array_expand_once nullglob
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
-            dry=0 status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} log=${lib.escapeShellArg "${state}/log"}
+            status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} log=${lib.escapeShellArg "${state}/log"}
             declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) rollback=(${table "rollback"}) \
               stale=(${table "stale"}) landed=(${table "landed"}) journal=(${table "journal"}) health=(${table "health"}) unlock=(${table "unlock"}) \
               defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString fleet)})
@@ -385,9 +385,8 @@
             }
             Cmd.deploy() { Cmd.switch "$@"; }
             Cmd.clean() {
-              local -A dryWord=([0:]=0 [1:-n]=1 [1:--dry]=1)
-              [[ -v dryWord[$#:''${1-}] ]] || { Cmd.help >&2; return 2; }
-              dry=''${dryWord[$#:''${1-}]}
+              local dry=$#
+              [[ $# == 0 || $# == 1 && $1 == @(-n|--dry) ]] || { Cmd.help >&2; return 2; }
               (( ! dry )) || remove=(printf 'Would remove %s\n')
               mapfile -t temp < <(realpath -- "''${TMPDIR:-/tmp}" /tmp | sort -u)
               # Open paths and their ancestors mark entries in use
@@ -398,10 +397,10 @@
               # Tool cleaners drop their own roots before collection frees them
               clean_tools || status=1
               ${lib.optionalString isDarwin ''
-                brew autoremove ''${dry:+--dry-run} || status=1
-                brew cleanup -s --prune=all ''${dry:+--dry-run} || status=1
+                brew autoremove ''${1:+--dry-run} || status=1
+                brew cleanup -s --prune=all ''${1:+--dry-run} || status=1
               ''}
-              ${nh} clean all ''${dry:+--dry} || status=1
+              ${nh} clean all "$@" || status=1
               return "$status"
             }
             ${lib.optionalString (fleet != [ ]) ''

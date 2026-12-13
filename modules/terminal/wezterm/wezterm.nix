@@ -299,6 +299,14 @@
     in
     {
 
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      local.redeploy.cleaners.wezterm.reap."^gui-sock-([0-9]+)$" = {
+        dirs = [ "${config.xdg.dataHome}/wezterm" ];
+        age = "1min";
+        when = ''[[ -S $path ]] && ! ps -p "''${BASH_REMATCH[1]}" >/dev/null'';
+      };
+
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       xdg.configFile = {

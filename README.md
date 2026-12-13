@@ -10,6 +10,7 @@ A project's `flake.nix` imports the platform's flake module and names its shells
 {
   inputs = {
     platform.url = "github:bsamiee/Parametric_Forge";
+    nixpkgs.follows = "platform/nixpkgs";
     flake-parts.follows = "platform/flake-parts";
   };
   outputs =
@@ -69,18 +70,11 @@ Use `redeploy <command> --help` for options on the managed host. [Command defini
 |  [04]   | `redeploy upgrade`                     | Update Homebrew apps on macOS                |
 |  [05]   | `redeploy clean --dry`                 | Preview store, generation, and cache cleanup |
 |  [06]   | `redeploy clean`                       | Apply the cleanup                            |
-|  [07]   | `redeploy generations`                 | List local system generations                |
-|  [08]   | `redeploy diff`                        | Compare system generations                   |
-|  [09]   | `redeploy rollback [generation]`       | Select a retained local generation           |
-|  [10]   | `redeploy deploy --flake-ref REF HOST` | Deploy a locked candidate through deploy-rs  |
-|  [11]   | `redeploy health [HOST]`               | Check service readiness                      |
-|  [12]   | `redeploy install HOST`                | Install or resume a VPS                      |
-|  [13]   | `redeploy repl`                        | Inspect the local host configuration         |
-|  [14]   | `redeploy stats`                       | Inspect store and build statistics           |
+|  [07]   | `redeploy deploy HOST`                 | Build and activate a remote host             |
+|  [08]   | `redeploy health`                      | Check fleet services and the binary cache    |
+|  [09]   | `redeploy repl`                        | Inspect the local host configuration         |
 
-Successful switches keep only the selected generation. `redeploy switch --clean` also collects unused store paths and runs the fast cleaners. `redeploy clean` includes the full cache cleanup and store optimization. A rollback requires a generation that still exists. To restore an earlier configuration after cleanup, deploy its Git revision.
-
-Fleet deployments use binary substitutes by default. Use `--local` to let the operator’s builders compile missing paths or `--target-build` to compile on the destination. `redeploy rollback HOST [generation]` selects a retained remote generation. VPS installation can repartition the target disk. [Deploy command](modules/system/redeploy.nix) · [Installer](modules/hosts/install.nix)
+Successful switches keep only the selected generation. Run `redeploy clean` separately to clear tool caches and collect unused store paths. To restore an earlier configuration after cleanup, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 
 ## [05]-[CONTRIBUTING]
 
