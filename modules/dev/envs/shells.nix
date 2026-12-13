@@ -45,7 +45,7 @@ let
           ) || exit "$?"
           export ${name}'';
         default = ''[[ -v ${name} ]] || export ${name}="${quote value.default}"'';
-        ifDir = ''[[ -d "${dir}" ]] && export ${name}="${dir}" || unset ${name}'';
+        ifDir = ''export ${name}="${dir}"; [[ -d ''$${name} ]] || unset ${name}'';
       };
     in
     forms.${builtins.typeOf value} or forms.${lib.head (lib.attrNames value)};
