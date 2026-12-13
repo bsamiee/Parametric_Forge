@@ -100,9 +100,12 @@
         # shellcheck shell=bash
         [[ -n ''${BASH_VERSION-} && -z ''${DIRENV_IN_ENVRC-}''${_DF_IN_AGENT_ENV-}''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
         export _DF_IN_AGENT_ENV=1
+        # The fdflags loadable matches only the bash it was built with; other shells keep the descriptor inheritable.
         _flakenv_open() {
+          exec {_flakenv_next}<"$1" || return "$?"
+          [[ $BASH -ef ${pkgs.bashInteractive}/bin/bash ]] || return 0
           type -t fdflags >/dev/null || enable -f ${pkgs.bashInteractive}/lib/bash/fdflags fdflags || return "$?"
-          exec {_flakenv_next}<"$1" && fdflags -s +cloexec "$_flakenv_next"
+          fdflags -s +cloexec "$_flakenv_next"
         }
         ${hook}
         if ${staleLayer}; then _flakenv_leave || :; fi
