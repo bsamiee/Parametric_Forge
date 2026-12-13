@@ -62,9 +62,11 @@ mkDotnetModule {
   projectFile = "sources/ClangSharpPInvokeGenerator/ClangSharpPInvokeGenerator.csproj";
   nugetDeps = ./deps.json;
   dotnet-runtime = dotnet-sdk.runtime;
+  # The libraries also target net10.0, which the executable never loads, so they build its framework alone
   dotnetFlags = [
     "-mt"
     "-p:PublishAot=false"
+    "-p:TargetFrameworks=net11.0"
   ];
   executables = [ "ClangSharpPInvokeGenerator" ];
   runtimeDeps = [
