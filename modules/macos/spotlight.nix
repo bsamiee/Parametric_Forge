@@ -172,7 +172,7 @@
             scan=unavailable
             if [[ $dev_device == "$volume_device" ]]; then
               scanErrors="$scratch/scan-errors"
-              if /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} "$devRoot" \
+              if { /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} "$devRoot"; } \
                 >"$scratch/dynamic" 2>"$scanErrors" && [[ ! -s $scanErrors ]]; then
                 scan=complete
               else
