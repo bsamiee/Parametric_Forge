@@ -205,7 +205,7 @@ let
 
   # Formatter module of every project without hk.pkl
   treefmt =
-    { pkgs, ... }:
+    { options, pkgs, ... }:
     let
       # Ruff resolves its baseline fallback from this home
       ruff =
@@ -218,6 +218,13 @@ let
     in
     {
       projectRootFile = "flake.nix";
+      # PowerShell loads the system ICU tables when PSScriptAnalyzer starts.
+      build.check = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin (
+        source:
+        (options.build.check.default source).overrideAttrs {
+          sandboxProfile = ''(allow file-read* (subpath "/usr/share/icu"))'';
+        }
+      );
       programs = {
         deadnix = {
           enable = true;
