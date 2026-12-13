@@ -4,11 +4,29 @@ Nix platform for macOS and NixOS hosts, reusable packages, and project developme
 
 ## [01]-[PROJECT_ENVIRONMENTS]
 
-Start a project with `nix flake init -t <forge>` ([template](modules/_templates/default/flake.nix)). Its `flake.nix` holds the inputs, `flake-parts.follows = "platform/flake-parts"`, and `outputs = inputs: inputs.flake-parts.lib.mkFlake { inherit inputs; } { imports = [ inputs.platform.flakeModules.default ]; … };`. Set the platform input to the Forge flake and run `nix flake lock`.
+A project's `flake.nix` imports the platform's flake module and names its shells. Run `nix flake lock` after writing it.
 
-Define tool sets in `devEnvs.slices`, each also a `ci-<slice>` shell, and combine them with `devEnvs.shells`. A slice's `rust`, `python`, `node`, `java`, `dotnet` or `cpp` attribute takes its toolchain from `rust-toolchain.toml`, `.python-version` or `uv.lock`, `package.json` (`devEngines`, `engines`, `packageManager`), `global.json`, and `CMakePresets.json`, `vcpkg.json` and `Package.swift`. A project `hk.pkl` adds hk, pkl and the hook install to every shell and narrows `nix fmt` to Nix files, and an `sgconfig.yml` builds its custom-language grammars for shells holding ast-grep. The default shell's `editor` step links its executables, wrapped in the shell environment, at `.cache/editor-tools/bin`. Each shell's `versions` maps its executables to their releases for runners outside Nix. `flakeModules.default` supplies the supported systems, Forge's package set, the environment builder and the formatter. Projects can override `systems`, `perSystem._module.args.pkgs` or `perSystem.formatter`. Import `flakeModules.envs` for environments alone or `overlays.default` for packages and wrappers. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [Tools](modules/dev/envs/_tools.nix) · [Flake exports](modules/repo/exports.nix)
+```nix
+{
+  inputs = {
+    platform.url = "github:bsamiee/Parametric_Forge";
+    flake-parts.follows = "platform/flake-parts";
+  };
+  outputs =
+    inputs:
+    inputs.flake-parts.lib.mkFlake { inherit inputs; } {
+      imports = [ inputs.platform.flakeModules.default ];
+      perSystem.devEnvs = {
+        slices.default.rust = { };
+        shells.default = [ "default" ];
+      };
+    };
+}
+```
 
-Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. For a project with setup steps, run `dev-setup <step>…` in that shell or `nix run .#<shell>-setup -- <step>…` from outside it. Omit the steps to run them all. In a managed shell, use `flakenv status` to see the selected project and `flakenv allow` to trust a new checkout. `flakenv exec -- <command>` uses the same directory selection for a single process. Each checkout keeps one current output per shell and system. An open shell or command holds its selected output until it leaves or exits. [CLI source](packages/flakenv/main.rs)
+Define tool sets in `devEnvs.slices`, each also a `ci-<slice>` shell, and combine them with `devEnvs.shells`. A slice's `rust`, `python`, `node`, `java`, `dotnet`, `cpp` or `swift` attribute takes its toolchain from `rust-toolchain.toml`, `.python-version` or the `pyproject.toml` `requires-python`, the major in `package.json` (`devEngines`, `engines`, `packageManager`), `global.json`, and `CMakePresets.json`, `vcpkg.json` and `Package.swift`. Within a shell, slices merge per language: lists join and switches such as `python.sync` and `cpp.vcpkg` turn on when any slice sets them. A variable is a string, `null`, or `{ command = …; }`, whose output in the checkout root sets it and whose empty output leaves it unset. `devEnvs.routes` gives a folder, and the folders its uv workspace members name, a shell other than `default`. A project `hk.pkl` adds hk, pkl and the hook install to every shell and narrows `nix fmt` to Nix files, and an `sgconfig.yml` builds its custom-language grammars for shells holding ast-grep. The default shell's `editor` step links its executables, wrapped in the shell environment, at `.cache/editor-tools/bin`. Each shell's `versions` maps its executables to their releases for runners outside Nix. `flakeModules.default` supplies the supported systems, Forge's package set, the environment builder and the formatter. Projects can override `systems`, `perSystem._module.args.pkgs` or `perSystem.formatter`. Import `flakeModules.envs` for environments alone or `overlays.default` for packages and wrappers. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [Tools](modules/dev/envs/_tools.nix) · [Flake exports](modules/repo/exports.nix)
+
+Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. For a project with setup steps, run `dev-setup <step>…` in that shell or `nix run .#<shell>-setup -- <step>…` from outside it. Omit the steps to run them all. Shells and agents under the development folder enter their folder's environment without waiting on Nix: `flakenv` serves the captured environment, refreshes a stale one in the background, and builds a missing one there while the shell goes on with its own tools. `flakenv exec -- <command>` waits for a missing environment, `flakenv reload` captures it again, and `flakenv status` shows its state. A replaced environment stays rooted for two days, and one unused for two weeks goes at `redeploy clean`. [CLI source](packages/flakenv/main.rs)
 
 ## [02]-[HOSTS]
 

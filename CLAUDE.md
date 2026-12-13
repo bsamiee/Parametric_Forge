@@ -22,8 +22,7 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 |  [12]   | [`modules/theme/`](modules/theme/)           | Theme colors and fonts                             |
 |  [13]   | [`modules/packages/`](modules/packages/)     | Package sets, overlays, manifest, and pins         |
 |  [14]   | [`modules/repo/`](modules/repo/)             | Outputs, checks, formatter, inventory, and CI      |
-|  [15]   | [`modules/_templates/`](modules/_templates/) | Consumer templates                                 |
-|  [16]   | [`packages/`](packages/)                     | Local recipes and their sources                    |
+|  [15]   | [`packages/`](packages/)                     | Local recipes and their sources                    |
 
 - Keep one subject per module. Declare typed `local` options in the scope of their consumer
 - Place contributions under the appropriate `flake.modules` class or `local.wrappers`
@@ -35,7 +34,7 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 - Keep app identity and installation in the [catalog](modules/macos/catalog.nix). Put app policy in its native module or supported interface
 - Keep personal and account-synced preferences editable. Seed defaults once when required and preserve existing profiles and later edits
 - Name files for their subject. Keep product identifiers in the data rows consumed by reusable code
-- Keep the repo and templates free of `.envrc` and `default.nix`
+- Keep the repo free of `.envrc` and `default.nix`
 - Stage new and removed paths before evaluating a Git-backed flake so it sees the intended source
 
 ## [02]-[FILE_ORGANIZATION]

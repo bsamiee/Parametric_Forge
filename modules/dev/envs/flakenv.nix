@@ -33,95 +33,44 @@ in
       config,
       lib,
       pkgs,
-      zshCompiled,
       zshOrder,
       ...
     }:
     let
-      inherit (config.local.shell) sessionEnvPkg sessionEnvStamp;
+      inherit (config.local.shell) sessionEnvPkg;
       inherit (config.local) host user;
+      inherit (config.local.secrets) sessionCache;
       homeDir = config.home.homeDirectory;
       trusted = trustedDirs host user;
-
-      # --- [PATHS]
-
-      # Open shells follow the selected generation after the previous one is collected
-      flakenvBin = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
       agentEnvSh = "${config.home.profileDirectory}/etc/profile.d/agent-env.sh";
-      inherit (config.local.secrets) sessionCache;
+      # Open shells follow the selected generation after the previous one is collected
+      flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
 
       # --- [HOOKS]
 
-      # Codex and Claude run plugin hooks in the project's cwd on the host toolchain
-      skipActivation = "\${IN_NIX_SHELL-}\${CLAUDE_PLUGIN_ROOT-}";
-      staleLayer = "[[ -n \${_FLAKENV_ACTIVE_DIR-} && \${SESSION_ENV_STAMP-} != ${sessionEnvStamp} && -z ${skipActivation} ]]";
+      # Bash and Zsh share it: plugin hooks run on the host toolchain, and `_flakenv_path` is what a later profile's PATH reset loses
       hook = ''
-        # Launcher-passed profile descriptor becomes a shell-local one
-        [[ -z ''${_flakenv_fd-} ]] || {
-          { [[ /dev/fd/$_flakenv_fd -ef /dev/fd/0 ]]; } 2>/dev/null <"''${_FLAKENV_GCROOT-}" &&
-            { _flakenv_open "$_FLAKENV_GCROOT" || return; exec {_flakenv_fd}<&-; }
-          _flakenv_fd=''${_flakenv_next-}
-          unset _flakenv_next
-        }
-        _flakenv_run() {
-          local _patch _rc=0 _flakenv_next
-          _patch=$(command ${lib.escapeShellArg flakenvBin} sync "$@") || _rc=$?
-          [[ -z $_patch ]] || eval "$_patch" || return
-          # Inherited layer can already be current when a child shell starts
-          [[ -z ''${_FLAKENV_GCROOT-} || -n ''${_flakenv_fd-} ]] ||
-            { _flakenv_open "$_FLAKENV_GCROOT" || return; _flakenv_fd=$_flakenv_next; }
-          return "$_rc"
-        }
-        _flakenv_leave() { _flakenv_run --leave; }
         _flakenv_sync() {
-          [[ -z "${skipActivation}" ]] || return 0
-          [[ -n "''${HOME-}" || ( -n "''${XDG_CACHE_HOME-}" && -n "''${XDG_STATE_HOME-}" ) ]] || return 0
-          _flakenv_run "$@"
-        }
-        flakenv() {
-          command ${lib.escapeShellArg flakenvBin} "$@" || return $?
-          case "''${1-}" in
-            allow | deny | reload) _flakenv_sync --force ;;
-          esac
+          [[ -z ''${IN_NIX_SHELL-}''${CLAUDE_PLUGIN_ROOT-}''${PLUGIN_ROOT-} && -x ${flakenv} ]] || return 0
+          eval "$(command ${flakenv} sync --within ${lib.escapeShellArg host.devRoot})"
+          _flakenv_path=$PATH _flakenv_fresh=1
         }
       '';
 
-      zshHook = zshCompiled (
-        pkgs.writeTextDir "init.zsh" ''
-          _flakenv_open() {
-            zmodload zsh/system && sysopen -r -o cloexec -u _flakenv_next "$1"
-          }
-          ${hook}
-          autoload -Uz add-zsh-hook
-          # Successful cd keeps its status whatever activation returns
-          _flakenv_chpwd() { _flakenv_sync || :; }
-          add-zsh-hook chpwd _flakenv_chpwd
-        ''
-      );
-
       # --- [BASH_AGENT_ENV]
 
+      # BASH_ENV reaches every non-interactive bash, whose `cd` enters the folder's environment within one command
       agentEnv = pkgs.writeTextDir "etc/profile.d/agent-env.sh" ''
         # shellcheck shell=bash
-        # BASH_ENV reaches every bash, macOS /bin/bash 3.2 included, which lacks {var} redirection
-        [[ -n ''${BASH_VERSION-} ]] && (( BASH_VERSINFO[0] >= 5 )) && [[ -z ''${_DF_IN_AGENT_ENV-}''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
-        export _DF_IN_AGENT_ENV=1
-        # fdflags loads only into the bash it was built with, other shells keep the descriptor inheritable
-        _flakenv_open() {
-          exec {_flakenv_next}<"$1" || return
-          [[ $BASH -ef ${pkgs.bashInteractive}/bin/bash ]] || return 0
-          type -t fdflags >/dev/null || enable -f ${pkgs.bashInteractive}/lib/bash/fdflags fdflags || return
-          fdflags -s +cloexec "$_flakenv_next"
-        }
-        ${hook}
-        ${staleLayer} && _flakenv_leave || :
+        [[ -z ''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
         # shellcheck source=/dev/null
         source ${lib.escapeShellArg "${sessionEnvPkg}/etc/profile.d/session-env.sh"}
         # shellcheck source=/dev/null
         [[ ! -r ${lib.escapeShellArg sessionCache} ]] || source ${lib.escapeShellArg sessionCache}
+        ${hook}
         ${lib.concatMapStrings
           (verb: ''
-            ${verb}() { builtin ${verb} "$@" || return; _flakenv_sync || :; }
+            ${verb}() { builtin ${verb} "$@" && _flakenv_sync; }
           '')
           [
             "cd"
@@ -129,8 +78,12 @@ in
             "popd"
           ]
         }
-        _flakenv_sync || :
-        unset _DF_IN_AGENT_ENV
+        _flakenv_sync
+      '';
+
+      # Claude runs this after its shell snapshot, whose static PATH drops the project entries BASH_ENV added
+      claudeEnv = pkgs.writeText "claude-env.sh" ''
+        [[ -z ''${_flakenv_path-} || $PATH == "$_flakenv_path" ]] || PATH=$_flakenv_path:$PATH
       '';
 
       # Agent state files list the trusted repositories; a concurrent rewrite by a running agent defers to the next activation
@@ -158,11 +111,7 @@ in
             lib.getExe' (inputs.rust-overlay.lib.mkRustBin { } pkgs).nightly.latest.minimal "cargo"
           } -Zgc clean gc --max-src-age="7 days"
         '';
-        # Shell root unused for two weeks releases its closure, flakenv renews its mtime on every use
-        flakenv-layouts.command = ''
-          fd --hidden --no-ignore --type l --max-depth 2 --changed-before 14d '^gcroot$' ${lib.escapeShellArg "${config.xdg.cacheHome}/flakenv/layouts"} -X rm -f --
-          ${lib.getExe pkgs.local.flakenv} prune
-        '';
+        flakenv.command = "${lib.getExe pkgs.local.flakenv} prune";
       };
 
       config.programs.claude-code = {
@@ -173,6 +122,9 @@ in
         configDir = "${homeDir}/.claude";
         settings.env = {
           CLAUDE_CODE_SHELL = lib.getExe pkgs.bashInteractive;
+          CLAUDE_ENV_FILE = "${claudeEnv}";
+          # Remote and multiplexed MCP servers connect at first tool use, not at every session start
+          MCP_DISCOVERY_CACHE = "1";
           USE_BUILTIN_RIPGREP = "0";
         };
       };
@@ -186,10 +138,7 @@ in
 
       # --- [SESSION_VARIABLES]
 
-      config.home.sessionVariables = {
-        BASH_ENV = agentEnvSh;
-        FLAKENV_TRUSTED_PREFIXES = lib.concatStringsSep ":" trusted;
-      };
+      config.home.sessionVariables.BASH_ENV = agentEnvSh;
 
       # --- [ACTIVATION]
 
@@ -200,18 +149,17 @@ in
 
       # --- [ZSH_INIT]
 
+      # Non-interactive Zsh follows `cd` within one command, and a prompt after no sync picks up a finished refresh
       config.programs.zsh = {
-        envExtra = lib.mkMerge [
-          (lib.mkOrder zshOrder.env.flakenvRebase ''
-            ${staleLayer} && { source ${zshHook}/init.zsh; _flakenv_leave || :; }
-          '')
-          (lib.mkOrder zshOrder.env.flakenv ''
-            (( $+functions[_flakenv_sync] )) || source ${zshHook}/init.zsh
-            _flakenv_sync || :
-          '')
-        ];
+        envExtra = lib.mkOrder zshOrder.env.flakenv ''
+          ${hook}
+          autoload -Uz add-zsh-hook
+          add-zsh-hook chpwd _flakenv_sync
+          _flakenv_sync
+        '';
         initContent = lib.mkOrder zshOrder.flakenv ''
-          add-zsh-hook precmd _flakenv_chpwd
+          _flakenv_prompt() { [[ -n ''${_flakenv_fresh-} ]] || _flakenv_sync; unset _flakenv_fresh; }
+          add-zsh-hook precmd _flakenv_prompt
         '';
       };
     };

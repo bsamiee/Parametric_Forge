@@ -14,53 +14,37 @@ let
   inherit (toolchains) root when;
   repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues config.local.users));
 
+  # Manifests a toolchain row or tool row reads, watched in the root and every route prefix, existing or not
+  manifests = [
+    ".config/hk.pkl"
+    ".python-version"
+    ".venv/pyvenv.cfg"
+    "CMakePresets.json"
+    "Package.swift"
+    "global.json"
+    "hk.pkl"
+    "package.json"
+    "pnpm-lock.yaml"
+    "pyproject.toml"
+    "sgconfig.yml"
+    "vcpkg.json"
+  ];
+
   # --- [SHELL_SCRIPT] -------------------------------------------------------------------
 
-  locateRoot = ''
-    __dev_cwd=''${ builtin pwd -P; } || exit "$?"
-    __dev_root=$__dev_cwd
-    until [[ -f ''${__dev_root%/}/flake.nix && -f ''${__dev_root%/}/flake.lock ]]; do
-      [[ $__dev_root != / ]] || { __dev_root=$__dev_cwd; break; }
-      __dev_root=''${__dev_root%/*}
-      __dev_root=''${__dev_root:-/}
-    done
-    unset __dev_cwd
-  '';
-  quote = s: lib.replaceStrings [ root ] [ "\${__dev_root}" ] (lib.escape [ "\\" "\"" "$" "`" ] s);
+  quote = s: lib.replaceStrings [ root ] [ "\${dev_root}" ] (lib.escape [ "\\" "\"" "$" "`" ] s);
+  # Command output sets its variable, and an empty or failed one leaves it unset
   renderVar =
     name: value:
-    let
-      dir = quote (
-        lib.findFirst (path: lib.hasPrefix "/" path || lib.hasPrefix root path) "${root}/${value.ifDir}" [
-          value.ifDir
-        ]
-      );
-      forms = {
-        null = "unset ${name}";
-        string = ''export ${name}="${quote value}"'';
-        command = ''
-          ${name}=$(
-            cd -- "''${__dev_root}" || exit
-            ${lib.replaceStrings [ root ] [ ''"''${__dev_root}"'' ] value.command}
-          ) || exit "$?"
-          export ${name}'';
-        default = ''[[ -v ${name} ]] || export ${name}="${quote value.default}"'';
-        ifDir = ''export ${name}="${dir}"; [[ -d ''$${name} ]] || unset ${name}'';
-      };
-    in
-    forms.${builtins.typeOf value} or forms.${lib.head (lib.attrNames value)};
-  # Session priority entries stay ahead of every directory the environment prepends; doubled separators let one substitution drop every copy of an entry
-  pinHostPath = ''
-    [[ -z ''${SESSION_PATH_PRIORITY-} ]] || {
-      __dev_path=":''${PATH//:/::}:"
-      IFS=: read -ra __dev_priority <<<"$SESSION_PATH_PRIORITY"
-      for __dev_entry in "''${__dev_priority[@]}"; do __dev_path=''${__dev_path//":$__dev_entry:"/}; done
-      __dev_path=''${__dev_path//::/:}
-      __dev_path=''${__dev_path#:}
-      export PATH="$SESSION_PATH_PRIORITY''${__dev_path:+:''${__dev_path%:}}"
-      unset __dev_path __dev_entry __dev_priority
+    {
+      string = ''export ${name}="${quote value}"'';
+      set = ''
+        ${name}=$(
+          cd -- "$dev_root" || exit
+          ${lib.replaceStrings [ root ] [ ''"''${dev_root}"'' ] value.command}
+        ) && [[ -n ''$${name} ]] && export ${name} || unset ${name}'';
     }
-  '';
+    .${builtins.typeOf value};
 
   # --- [FLAKE_MODULE] -------------------------------------------------------------------
 
@@ -78,24 +62,15 @@ let
       exists = rel: builtins.pathExists (file rel);
       relative = path: lib.removePrefix "${toString self.outPath}/" (toString path);
       normalize = rel: lib.removePrefix "/" (toString (/. + "/${rel}"));
-      # Route prefix holding a uv workspace also routes every workspace member
-      workspace =
+      # Route prefix holding a uv workspace also routes the folders its member globs name
+      members =
         prefix:
-        let
-          lock = normalize "${prefix}/uv.lock";
-          inherit (lib.importTOML (file lock)) manifest package;
-        in
-        lib.optional (exists lock) {
-          inherit lock;
-          members = map (
-            pkg: normalize "${prefix}/${pkg.source.editable or pkg.source.directory or pkg.source.virtual}"
-          ) (lib.filter (pkg: lib.elem pkg.name manifest.members) package);
-        };
+        map (member: normalize (lib.head (lib.splitString "/*" "${prefix}/${member}"))) (
+          lib.optionals (exists "${prefix}/pyproject.toml")
+            (lib.importTOML (file "${prefix}/pyproject.toml")).tool.uv.workspace.members or [ ]
+        );
       routes = lib.mapAttrs (
-        _: prefixes:
-        lib.unique (
-          lib.concatMap (prefix: [ prefix ] ++ lib.concatMap (w: w.members) (workspace prefix)) prefixes
-        )
+        _: prefixes: lib.unique (lib.concatMap (prefix: [ prefix ] ++ members prefix) prefixes)
       ) top.routes;
       hk = lib.any exists [
         "hk.pkl"
@@ -131,18 +106,16 @@ let
         let
           cfg = config.devEnvs;
           doppler = lib.mapNullable (repository: repositories.${repository}.doppler) top.repository;
-          operation = types.attrTag (
-            lib.genAttrs [ "command" "default" "ifDir" ] (_: mkOption { type = types.str; })
-          );
           step = types.either types.str (types.either (types.listOf types.str) (types.attrsOf types.str));
           slice = types.submodule {
             options = {
               requires = option (types.listOf types.str) [ ];
               packages = option (types.listOf types.package) [ ];
               path = option (types.listOf types.str) [ ];
-              variables = option (types.attrsOf (types.nullOr (types.either types.str operation))) { };
+              variables = option (types.attrsOf (
+                types.nullOr (types.either types.str (types.attrTag { command = mkOption { type = types.str; }; }))
+              )) { };
               setup = option (types.attrsOf step) { };
-              hook = option types.lines "";
             }
             // lib.genAttrs (lib.attrNames rows) (_: option (types.nullOr (types.attrsOf types.raw)) null);
           };
@@ -162,29 +135,22 @@ let
             inherit (top) grammars;
             lintHome = mkLintHome pkgs;
           };
-          # Slices merge per language: lists take the union, bools OR, attrsets merge, other values the last
-          kind =
-            value:
-            {
-              true = "derivation";
-            }
-            .${lib.boolToString (lib.isDerivation value)} or (builtins.typeOf value);
+          # Slices merge per language: lists take the union, bools OR, attrsets merge, other values the last stated
           merge = lib.zipAttrsWith (
             _: values:
-            lib.foldl' (
-              a: b:
-              {
-                null = a;
-                list = lib.unique (a ++ b);
-                bool = a || b;
-                set = merge [
-                  a
-                  b
-                ];
-              }
-              .${kind b} or b
-            ) (lib.head values) (lib.tail values)
+            let
+              present = lib.remove null values;
+              last = lib.findFirst (value: value != null) null (lib.reverseList values);
+            in
+            {
+              list = lib.unique (lib.concatLists present);
+              bool = lib.any lib.id present;
+              set = merge (lib.filter lib.isAttrs present);
+            }
+            # Packages are sets that merge whole
+            .${builtins.typeOf last + lib.optionalString (lib.isDerivation last) " package"} or last
           );
+          bash = lib.getExe pkgs.bashInteractive;
 
           # --- [ENVIRONMENT]
 
@@ -209,97 +175,40 @@ let
                 in
                 when (specs != [ ]) (merge specs)
               ) rows;
-              sliceRows = {
-                variables = sliceVariables;
-                packages = field "packages" slices;
-              };
               fragments =
                 lib.concatLists (
                   lib.mapAttrsToList (
-                    language: spec: lib.optional (spec != null) (rows.${language}.render spec sliceRows)
+                    language: spec:
+                    lib.optional (spec != null) (
+                      rows.${language}.render spec {
+                        variables = sliceVariables;
+                        packages = field "packages" slices;
+                      }
+                    )
                   ) languages
                 )
                 ++ toolRows {
                   inherit languages;
-                  names = map lib.getName sliceRows.packages;
+                  names = map lib.getName (field "packages" slices);
                 };
-              field = key: parts: lib.concatMap (part: part.${key} or [ ]) parts;
+              field = key: lib.concatMap (part: part.${key} or [ ]);
               packages = lib.unique (field "packages" (slices ++ fragments));
-              variables = sliceVariables // lib.mergeAttrsList (map (f: f.variables or { }) fragments);
-              path = field "path" fragments ++ lib.concatLists (lib.reverseList (map (s: s.path) slices));
-              hook = lib.concatLines (lib.filter (h: h != "") (map (s: s.hook) slices));
-              steps =
-                lib.zipAttrsWith
-                  (
-                    _: rows:
-                    {
-                      true.steps = lib.unique (lib.concatMap (r: r.steps) rows);
-                      false = lib.last rows;
-                    }
-                    .${lib.boolToString (lib.all (r: r ? steps) rows)}
-                  )
-                  (
-                    map (lib.mapAttrs (
-                      _: value:
-                      {
-                        string.run = value;
-                        list.steps = value;
-                      }
-                      .${builtins.typeOf value} or value
-                    )) (lib.concatMap (part: lib.optional (part ? setup) part.setup) (slices ++ fragments ++ editor))
-                  );
+              variables = lib.filterAttrs (_: value: value != null) (
+                lib.mergeAttrsList ([ sliceVariables ] ++ map (f: f.variables or { }) fragments)
+              );
+              path =
+                field "path" fragments
+                ++ lib.concatLists (lib.reverseList (map (s: s.path) slices))
+                ++ [ "${profile}/bin" ];
               # Editors outside any shell run the default shell's executables at `.cache/editor-tools/bin`
-              editor = lib.optional (name == "default") {
-                setup.editor = "nix build --no-update-lock-file --out-link .cache/editor-tools .#devShells.${pkgs.stdenv.hostPlatform.system}.default.editorTools";
-              };
-              editorTools = pkgs.runCommandLocal "${name}-editor-tools" { } ''
-                mkdir -p "$out/bin"
-                for exe in ${profile}/bin/*; do ln -s ${pkgs.writeShellScript "dev-exec" ''
-                  ${locateRoot}
-                  export PATH="${profile}/bin''${PATH:+:''${PATH}}"
-                  ${environment}
-                  unset __dev_root
-                  exec ${profile}/bin/"''${0##*/}" "$@"
-                ''} "$out/bin/''${exe##*/}"; done
-              '';
-              referenced = lib.concatMap (row: row.steps or [ ]) (lib.attrValues steps);
-              environment = ''
-                ${lib.optionalString (path != [ ])
-                  ''export PATH="${lib.concatMapStringsSep ":" quote path}''${PATH:+:''${PATH}}"''
+              steps = lib.mergeAttrsList (
+                map (part: part.setup or { }) (slices ++ fragments)
+                ++ lib.optional (name == "default") {
+                  editor = "nix build --out-link .cache/editor-tools ${editorTools}";
                 }
-                ${pinHostPath}
-                ${lib.concatLines (lib.mapAttrsToList renderVar variables)}
-              '';
-              # Each step is a function: a leaf runs once in its directory, a group calls its members in order
-              setupApp = pkgs.writeShellApplication {
-                name = "dev-setup";
-                runtimeInputs = lib.sortOn (p: p.meta.priority or lib.meta.defaultPriority) packages;
-                text = ''
-                  declare -A ran=()
-                  ${lib.concatMapAttrsStringSep "\n" (
-                    step: row:
-                    lib.concatLines (
-                      # Leading no-op keeps a group whose members all went absent a valid body
-                      [ "step.${step}() { :" ]
-                      ++ map (member: "step.${member}") (lib.filter (lib.flip lib.hasAttr steps) row.steps or [ ])
-                      ++ lib.optionals (row ? run) [
-                        "[[ ! -v ran[${step}] ]] || return 0"
-                        "ran[${step}]=1"
-                        "("
-                        ''cd -- "${quote "${root}/${row.dir or "."}"}"''
-                        (lib.replaceStrings [ root ] [ "\${__dev_root}" ] row.run)
-                        ")"
-                      ]
-                      ++ [ "}" ]
-                    )
-                  ) steps}
-                  (( $# )) || set -- ${lib.escapeShellArgs (lib.subtractLists referenced (lib.attrNames steps))}
-                  declare -F "''${@/#/step.}" >/dev/null || { printf 'dev-setup: unknown step in: %s\n' "$*" >&2; exit 2; }
-                  ${locateRoot}
-                  ${environment}
-                  for step; do "step.$step"; done
-                '';
-              };
+              );
+              referenced = lib.concatLists (lib.filter lib.isList (lib.attrValues steps));
+
               profile = pkgs.buildEnv {
                 name = "${name}-env";
                 # First declared provider wins among packages of equal priority
@@ -308,59 +217,89 @@ let
                   lib.setPrio (
                     (package.meta.priority or lib.meta.defaultPriority) * (lib.length packages + 1) + index
                   ) package
-                ) (packages ++ lib.optional (steps != { }) setupApp);
+                ) packages;
                 pathsToLink = [
                   "/bin"
                   "/share"
                 ];
                 derivationArgs.allowSubstitutes = true;
               };
-              bash = lib.getExe pkgs.bashInteractive;
+              # Project root is the nearest locked flake above the working folder, unless the caller names it
+              activate = pkgs.writeText "${name}-activate" ''
+                [[ -v dev_root ]] || {
+                  dev_root=$(pwd -P)
+                  until [[ -f $dev_root/flake.lock || -z $dev_root ]]; do dev_root=''${dev_root%/*}; done
+                  dev_root=''${dev_root:-$PWD}
+                }
+                export PATH="''${SESSION_PATH_PRIORITY:+$SESSION_PATH_PRIORITY:}${
+                  lib.concatMapStringsSep ":" quote path
+                }''${PATH:+:$PATH}"
+                ${lib.concatLines (lib.mapAttrsToList renderVar variables)}
+              '';
+              # Editors start servers from any folder, so a link under the checkout's `.cache` names the root
+              editorTools = pkgs.runCommandLocal "${name}-editor-tools" { } ''
+                mkdir -p "$out/bin"
+                for exe in ${profile}/bin/*; do ln -s ${pkgs.writeShellScript "dev-exec" ''
+                  [[ $0 != /*/.cache/* ]] || dev_root=''${0%/.cache/*}
+                  source ${activate}
+                  exec ${profile}/bin/"''${0##*/}" "$@"
+                ''} "$out/bin/''${exe##*/}"; done
+              '';
+              # Each step is a function: a command runs in its folder, a group calls its members in order
+              setup = pkgs.writeShellScriptBin "dev-setup" ''
+                set -euo pipefail
+                source ${activate}
+                ${lib.concatMapAttrsStringSep "\n" (
+                  step: row:
+                  {
+                    list = "step.${step}() { :; ${
+                      lib.concatMapStrings (member: "step.${member}; ") (lib.filter (lib.flip lib.hasAttr steps) row)
+                    }}";
+                    string = "step.${step}() (\ncd -- \"$dev_root\"\n${
+                      lib.replaceStrings [ root ] [ "\${dev_root}" ] row
+                    }\n)";
+                    set = "step.${step}() (\ncd -- \"${quote "${root}/${row.dir or "."}"}\"\n${
+                      lib.replaceStrings [ root ] [ "\${dev_root}" ] row.run
+                    }\n)";
+                  }
+                  .${builtins.typeOf row}
+                ) steps}
+                (( $# )) || set -- ${lib.escapeShellArgs (lib.subtractLists referenced (lib.attrNames steps))}
+                for step; do "step.$step"; done
+              '';
+              entry = pkgs.writeText "${name}-env" ''
+                source ${activate}
+                ${lib.optionalString (steps != { }) ''export PATH="${setup}/bin:$PATH"''}
+              '';
               passthru = {
-                inherit profile languages editorTools;
+                inherit languages editorTools;
                 # Release of each executable, which runners outside Nix install to match the shell
                 versions = lib.listToAttrs (
                   map (p: lib.nameValuePair (p.meta.mainProgram or (lib.getName p)) (p.versions or p.version)) (
                     lib.filter (p: p ? version) packages
                   )
                 );
-                setup = when (steps != { }) setupApp;
-                # Manifests read beyond the tracked Nix and toolchain files flakenv already watches
-                watchFiles = lib.unique (field "watches" fragments);
+                setup = when (steps != { }) setup;
               };
             in
-            # Shell without stdenv: Nix sources `$stdenv/setup`, which only runs the hook
+            # Output links the environment, so building a shell realises everything entering it reads
             builtins.derivation {
               inherit name;
               inherit (pkgs.stdenv.hostPlatform) system;
               builder = bash;
               args = [
-                "-ec"
-                ''${lib.getExe' pkgs.coreutils "ln"} -s ${profile} "$out"''
+                "-c"
+                ''${lib.getExe' pkgs.coreutils "ln"} -s ${entry} "$out"''
               ];
-              stdenv = pkgs.writeTextDir "setup" ''
-                : ''${outputs:=out}
-                runHook() { unset -f runHook; eval "$shellHook"; }
-              '';
+              outputs = [ "out" ];
+              # Nix's own bookkeeping goes, and its temporary folder too, which `nix develop` leaves behind
               shellHook = ''
-                # nix develop per-shell temporary directory is removed, never left behind
-                [[ ''${NIX_BUILD_TOP-} != */nix-shell.* ]] || {
-                  ${lib.getExe' pkgs.coreutils "rm"} -rf -- "$NIX_BUILD_TOP"
-                  [[ -d ''${NIX_BUILD_TOP%/*} ]] && export TMPDIR=''${NIX_BUILD_TOP%/*} || unset TMPDIR
-                }
-                unset NIX_BUILD_TOP TEMP TEMPDIR TMP
-                [[ ''${SHELL-} != /noshell && ''${SHELL-} != /sbin/nologin ]] || export SHELL=${lib.escapeShellArg bash}
-                unset NIX_BUILD_CORES NIX_STORE builder name out shellHook stdenv system dontAddDisableDepTrack outputs
-                PATH=":''${PATH-}:"
-                PATH=''${PATH//:\/path-not-set:/:}
-                PATH=''${PATH#:}
-                PATH=''${PATH%:}
-                export PATH="${profile}/bin''${PATH:+:''${PATH}}"
-                ${locateRoot}
-                ${environment}
-                ${hook}
-                ${lib.optionalString (variables ? PATH || hook != "") pinHostPath}
-                unset __dev_root
+                PATH=$nix_saved_PATH
+                [[ ''${NIX_BUILD_TOP-} != */nix-shell.* ]] || { rmdir -- "$NIX_BUILD_TOP"; export TMPDIR=''${NIX_BUILD_TOP%/*}; }
+                unset NIX_BUILD_CORES NIX_BUILD_TOP NIX_STORE TEMP TEMPDIR TMP builder dontAddDisableDepTrack name out outputs system
+                export SHELL=${lib.escapeShellArg bash}
+                source ${entry}
+                unset dev_root
               '';
             }
             // passthru
@@ -404,10 +343,14 @@ let
 
       # --- [OUTPUTS]
 
+      # flakenv routes folders and watches files from this row alone, so evaluating it needs no system
       config.flake.lib.devEnvRoutes = {
         inherit routes;
         route_watches = lib.unique (
-          map relative (
+          lib.concatMap (prefix: map (name: normalize "${prefix}/${name}") manifests) (
+            [ "." ] ++ lib.concatLists (lib.attrValues top.routes)
+          )
+          ++ map relative (
             lib.concatMap (
               path:
               {
@@ -416,9 +359,8 @@ let
               .${builtins.readFileType path} or [ path ]
             ) (top.watch ++ lib.optional (top.grammars != null) top.grammars)
           )
-          ++ lib.concatMap (lib.concatMap (prefix: map (w: w.lock) (workspace prefix))) (
-            lib.attrValues top.routes
-          )
+          # Xcode updates move the SDK that C, C++ and Swift environments name
+          ++ [ "/Applications/Xcode.app/Contents/version.plist" ]
         );
       };
     };

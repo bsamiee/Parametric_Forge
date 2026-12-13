@@ -1,73 +1,181 @@
 // --- [IMPORTS] -------------------------------------------------------------------------
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
+use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
-use crate::route::{Route, Scope, Watch};
+// --- [TYPES] ---------------------------------------------------------------------------
+
+pub(crate) type Env = BTreeMap<String, String>;
+pub(crate) type Patch = BTreeMap<String, Option<String>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-pub(crate) const STATE: &str = "_FLAKENV_STATE";
-const ACTIVE: &str = "_FLAKENV_ACTIVE_DIR";
-const GC_ROOT: &str = "_FLAKENV_GCROOT";
-
-// Shell bookkeeping no project environment owns or exports
-const INTERNAL: [&str; 3] = ["_FLAKENV_", "_DF_", "BASH_FUNC_"];
-
-// Replacement descriptor opens before PATH changes or the previous shell's descriptor closes
-const RELEASE: &str =
-    "if [[ -n ${_flakenv_fd-} ]]; then exec {_flakenv_fd}<&-; unset _flakenv_fd; fi";
+pub(crate) const PATH: &str = "PATH";
+const STATE: &str = "_FLAKENV_STATE";
+// Root whose missing environment was already reported, so nested shells stay silent
+const REPORTED: &str = "_FLAKENV_REPORTED";
+// Session entries that stay ahead of every project's tools
+const PRIORITY: &str = "SESSION_PATH_PRIORITY";
+// Session reload overwrites variables a project also sets, so its stamp is part of a layer's identity
+const SESSION: &str = "SESSION_ENV_STAMP";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-// Values a shell held before activation, restored when it leaves
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Layer {
-    pub(crate) root: PathBuf,
-    cwd: PathBuf,
-    pub(crate) attr: String,
-    pub(crate) drv: PathBuf,
-    pub(crate) scope: Option<Scope>,
-    pub(crate) script: Watch,
+// Everything a development shell adds to its caller
+#[derive(Debug, Hash, Deserialize, Serialize)]
+pub(crate) struct Shell {
+    pub(crate) variables: Env,
+    pub(crate) path: Vec<String>,
+}
+
+// What entering changed, carried in the environment so any descendant can undo it
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct Layer {
+    id: u64,
+    root: PathBuf,
+    path: Vec<String>,
     changes: BTreeMap<String, Change>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct Change {
     before: Option<String>,
-    after: Option<String>,
+    after: String,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn quote(raw: &str) -> impl fmt::Display + '_ {
-    fmt::from_fn(move |out| write!(out, "'{}'", raw.replace('\'', r"'\''")))
+fn entries(env: &Env) -> impl Iterator<Item = &str> {
+    env.get(PATH)
+        .map_or("", String::as_str)
+        .split(':')
+        .filter(|entry| !entry.is_empty())
 }
 
-pub(crate) fn identifier(key: &str) -> bool {
-    match key.as_bytes() {
-        [first, rest @ ..] => {
-            (first.is_ascii_alphabetic() || *first == b'_')
-                && rest
-                    .iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-        }
-        [] => false,
+fn absent(env: &Env, path: &[String]) -> Vec<String> {
+    path.iter()
+        .filter(|entry| entries(env).all(|held| held != *entry))
+        .cloned()
+        .collect()
+}
+
+fn prepended(env: &Env, added: &[String]) -> Option<(String, String)> {
+    let priority = env.get(PRIORITY).map_or("", String::as_str);
+    let pinned = entries(env)
+        .take_while(|entry| priority.split(':').any(|first| first == *entry))
+        .count();
+    (!added.is_empty()).then(|| {
+        let path = entries(env)
+            .take(pinned)
+            .chain(added.iter().map(String::as_str))
+            .chain(entries(env).skip(pinned))
+            .collect::<Vec<_>>();
+        (PATH.to_owned(), path.join(":"))
+    })
+}
+
+impl Layer {
+    fn of(env: &Env) -> Option<Self> {
+        serde_json::from_str(env.get(STATE)?).ok()
     }
 }
 
-pub(crate) fn internal(key: &str) -> bool {
-    INTERNAL.iter().any(|prefix| key.starts_with(prefix))
+// Values changed since entry stay, and PATH loses the added entries alone
+pub(crate) fn leave(env: &Env) -> Env {
+    let Layer { path, changes, .. } = Layer::of(env).unwrap_or_default();
+    env.iter()
+        .filter(|(key, _)| ![STATE, REPORTED].contains(&key.as_str()))
+        .filter_map(|(key, value)| {
+            let restored = match changes.get(key) {
+                Some(Change { before, after }) if after == value => before.clone(),
+                _ if key == PATH && !path.is_empty() => Some(
+                    entries(env)
+                        .filter(|entry| path.iter().all(|added| added != *entry))
+                        .collect::<Vec<_>>()
+                        .join(":"),
+                ),
+                _ => Some(value.clone()),
+            };
+            Some((key.clone(), restored?))
+        })
+        .collect()
 }
 
-pub(crate) fn diff(
-    before: &BTreeMap<String, String>,
-    after: &BTreeMap<String, String>,
-) -> BTreeMap<String, Option<String>> {
+// Fresh layer over what the shell held before any project
+fn layered(env: &Env, id: u64, root: &Path, shell: &Shell) -> Env {
+    let base = leave(env);
+    let layer = Layer {
+        id,
+        root: root.to_path_buf(),
+        path: absent(&base, &shell.path),
+        changes: shell
+            .variables
+            .iter()
+            .filter(|(key, after)| base.get(*key) != Some(*after))
+            .map(|(key, after)| {
+                let before = base.get(key).cloned();
+                (
+                    key.clone(),
+                    Change {
+                        before,
+                        after: after.clone(),
+                    },
+                )
+            })
+            .collect(),
+    };
+    let path = prepended(&base, &layer.path);
+    let state = serde_json::to_string(&layer).map(|state| (STATE.to_owned(), state));
+    base.into_iter()
+        .chain(shell.variables.clone())
+        .chain(path)
+        .chain(state)
+        .collect()
+}
+
+// Entering again only puts back PATH entries a profile or snapshot dropped, so later exports hold
+pub(crate) fn enter(env: &Env, root: &Path, shell: &Shell) -> Env {
+    let id = BuildHasherDefault::<DefaultHasher>::new().hash_one((root, env.get(SESSION), shell));
+    Layer::of(env).filter(|layer| layer.id == id).map_or_else(
+        || layered(env, id, root, shell),
+        |layer| {
+            env.clone()
+                .into_iter()
+                .chain(prepended(env, &absent(env, &layer.path)))
+                .collect()
+        },
+    )
+}
+
+pub(crate) fn resident(env: &Env, root: &Path) -> bool {
+    Layer::of(env).is_some_and(|layer| layer.root == root)
+}
+
+pub(crate) fn reported(env: &Env, root: &Path) -> bool {
+    env.get(REPORTED)
+        .is_some_and(|held| Path::new(held) == root)
+}
+
+pub(crate) fn report(env: &Env, root: &Path) -> Env {
+    leave(env)
+        .into_iter()
+        .chain([(REPORTED.to_owned(), root.display().to_string())])
+        .collect()
+}
+
+pub(crate) fn identifier(key: &str) -> bool {
+    !key.starts_with(|first: char| first.is_ascii_digit())
+        && !key.is_empty()
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+pub(crate) fn diff(before: &Env, after: &Env) -> Patch {
     before
         .keys()
         .filter(|key| !after.contains_key(*key))
@@ -81,145 +189,22 @@ pub(crate) fn diff(
         .collect()
 }
 
-fn patched(
-    env: &BTreeMap<String, String>,
-    patch: &BTreeMap<String, Option<String>>,
-) -> BTreeMap<String, String> {
-    env.iter()
-        .filter(|(key, _)| !patch.contains_key(*key))
-        .chain(
-            patch
-                .iter()
-                .filter_map(|(key, value)| Some((key, value.as_ref()?))),
-        )
-        .map(|(key, value)| (key.clone(), value.clone()))
+// Plain values for programs, which keep no layer of their own
+pub(crate) fn plain(patch: Patch) -> Patch {
+    patch
+        .into_iter()
+        .filter(|(key, value)| value.is_none() || ![STATE, REPORTED].contains(&key.as_str()))
         .collect()
 }
 
-pub(crate) fn base(
-    env: &BTreeMap<String, String>,
-    layer: Option<&Layer>,
-) -> BTreeMap<String, String> {
-    patched(
-        env,
-        &layer
-            .into_iter()
-            .flat_map(|layer| layer.restore(env))
-            .chain([STATE, ACTIVE, GC_ROOT].map(|key| (key.to_owned(), None)))
-            .collect(),
-    )
-}
-
-pub(crate) fn render(patch: &BTreeMap<String, Option<String>>) -> impl fmt::Display + '_ {
-    let script = fmt::from_fn(move |out| {
+pub(crate) fn render(patch: &Patch) -> impl fmt::Display + '_ {
+    fmt::from_fn(move |out| {
         patch
             .iter()
             .filter(|(key, _)| identifier(key))
             .try_for_each(|(key, value)| match value {
-                Some(value) => writeln!(out, "export {key}={};", quote(value)),
+                Some(value) => writeln!(out, "export {key}='{}';", value.replace('\'', r"'\''")),
                 None => writeln!(out, "unset {key};"),
             })
-    });
-    fmt::from_fn(move |out| match patch.get(GC_ROOT) {
-        Some(Some(root)) => write!(
-            out,
-            "if typeset -f _flakenv_open >/dev/null; then _flakenv_open {path}; else exec {{_flakenv_next}}<{path}; fi && {{\n{RELEASE}\n_flakenv_fd=$_flakenv_next\nunset _flakenv_next\n{script}}}\n",
-            path = quote(root)
-        ),
-        Some(None) => write!(out, "{RELEASE}\n{script}"),
-        None => write!(out, "{script}"),
     })
-}
-
-impl Change {
-    fn added(&self) -> impl Iterator<Item = &str> {
-        let before = self.before.as_deref().unwrap_or_default();
-        self.after
-            .iter()
-            .flat_map(|path| path.split(':'))
-            .filter(move |part| !before.split(':').any(|path| path == *part))
-    }
-
-    // PATH edits made after activation survive, and only the entries this layer added leave
-    fn stripped(&self, current: &str) -> Option<String> {
-        let added = self.added().collect::<BTreeSet<_>>();
-        Some(
-            current
-                .split(':')
-                .filter(|path| !added.contains(path))
-                .collect::<Vec<_>>()
-                .join(":"),
-        )
-        .filter(|path| !path.is_empty())
-    }
-}
-
-impl Layer {
-    pub(crate) fn new(
-        route: Route,
-        root: &Path,
-        cwd: &Path,
-        script: PathBuf,
-        base: &BTreeMap<String, String>,
-        env: &BTreeMap<String, String>,
-    ) -> Self {
-        Self {
-            changes: diff(base, env)
-                .into_iter()
-                .map(|(key, after)| {
-                    let before = base.get(&key).cloned();
-                    (key, Change { before, after })
-                })
-                .collect(),
-            root: root.to_path_buf(),
-            cwd: cwd.to_path_buf(),
-            script: Watch::new(script),
-            attr: route.attr,
-            drv: route.drv,
-            scope: route.scope,
-        }
-    }
-
-    pub(crate) fn marks(&self, gcroot: &Path) -> Result<[(String, String); 3], Error> {
-        Ok([
-            (
-                ACTIVE.to_owned(),
-                format!("{}#{}", self.root.display(), self.attr),
-            ),
-            (STATE.to_owned(), serde_json::to_string(self)?),
-            (GC_ROOT.to_owned(), gcroot.display().to_string()),
-        ])
-    }
-
-    pub(crate) fn covers(&self, cwd: &Path) -> bool {
-        self.scope.as_ref().map_or(self.cwd == cwd, |scope| {
-            cwd.strip_prefix(&self.root)
-                .is_ok_and(|relative| scope.contains(relative))
-        })
-    }
-
-    // Shells that reset PATH since activation lost the tools this layer added
-    pub(crate) fn owns_path(&self, env: &BTreeMap<String, String>) -> bool {
-        let current = env.get("PATH").map_or("", String::as_str);
-        self.changes.get("PATH").is_none_or(|change| {
-            change
-                .added()
-                .all(|part| current.split(':').any(|path| path == part))
-        })
-    }
-
-    fn restore(
-        &self,
-        env: &BTreeMap<String, String>,
-    ) -> impl Iterator<Item = (String, Option<String>)> {
-        self.changes
-            .iter()
-            .filter_map(|(key, change)| match env.get(key) {
-                current if current == change.after.as_ref() => {
-                    Some((key.clone(), change.before.clone()))
-                }
-                Some(current) if key == "PATH" => Some((key.clone(), change.stripped(current))),
-                Some(_) | None => None,
-            })
-    }
 }

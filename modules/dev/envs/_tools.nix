@@ -102,5 +102,4 @@ lib.optional hk {
     ln -sf grammars/*.so .
     ${lib.getExe pkgs.jq} -cn --arg config "${root}/sgconfig.yml" '[$config]' >trusted-configs.json
   '';
-  watches = [ "sgconfig.yml" ];
 }

@@ -19,11 +19,6 @@
           _module.args.pkgs = lib.mkDefault (withSystem system ({ pkgs, ... }: pkgs));
         };
     };
-    templates.default = {
-      path = ../_templates/default;
-      description = "Project whose shells read their toolchains from its manifests";
-      welcomeText = "Set the platform input URL in flake.nix, run `nix flake lock`, then `flakenv allow`.";
-    };
   };
 
   # Host aspects stay internal: they read the host identity only mkHost declares

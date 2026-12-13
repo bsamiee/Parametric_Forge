@@ -1,53 +1,13 @@
 # Language rows: `resolve` completes a slice spec from project manifests, `render` turns a shell's merged spec into fragments
+# Variables are strings or `{ command }`, whose output in the checkout root sets them and whose empty output leaves them unset
 { inputs, lib }:
 let
   root = "@root@";
   at = dir: name: lib.removePrefix "./" "${dir}/${name}";
   when = condition: value: if condition then value else null;
 
-  # --- [VERSIONS] -----------------------------------------------------------------------
-
-  # npm ranges over release versions: `||` alternatives of space-separated comparators on partial versions
-  satisfies =
-    range: version:
-    let
-      holds =
-        token:
-        let
-          m = lib.defaultTo (throw "devEnvs: unsupported version comparator ${token}") (
-            builtins.match "(>=|<=|>|<|=|\\^|~)?v?([0-9]+)?([.]([0-9]+))?([.]([0-9]+))?([.]?[xX*])*(-[^+]*)?([+].*)?" token
-          );
-          given = map lib.toInt (lib.remove null (lib.genList (i: lib.elemAt m (2 * i + 1)) 3));
-          n = lib.length given;
-          release =
-            parts: lib.concatMapStringsSep "." toString (parts ++ lib.genList (_: 0) (3 - lib.length parts));
-          # Version below the first release past component i; a bare wildcard has no bound
-          below =
-            i:
-            n == 0
-            ||
-              builtins.compareVersions version (release (lib.take i given ++ [ (lib.elemAt given i + 1) ])) < 0;
-          atLeast = builtins.compareVersions version (release given) >= 0;
-        in
-        {
-          "=" = atLeast && below (n - 1);
-          ">=" = atLeast;
-          ">" = !below (n - 1);
-          "<" = !atLeast;
-          "<=" = below (n - 1);
-          "^" = atLeast && below (lib.findFirst (i: lib.elemAt given i != 0) (n - 1) (lib.range 0 (n - 1)));
-          "~" = atLeast && below (lib.min 1 (n - 1));
-        }
-        .${lib.defaultTo "=" (lib.head m)};
-    in
-    lib.any (alternative: lib.all holds (lib.filter (t: t != "") (lib.splitString " " alternative))) (
-      map lib.trim (lib.splitString "||" range)
-    );
-  newest =
-    what: range: candidates:
-    lib.findFirst (
-      pkg: satisfies range pkg.version
-    ) (throw "devEnvs: no ${what} satisfies ${range}") candidates;
+  # Major a manifest range names, as nixpkgs carries one release per major
+  major = range: lib.mapNullable lib.head (builtins.match "[^0-9]*([0-9]+).*" range);
 
   # --- [RUST] ---------------------------------------------------------------------------
 
@@ -279,12 +239,13 @@ let
       variables = {
         UV_PYTHON_PREFERENCE = "only-system";
         UV_PYTHON_DOWNLOADS = "never";
-        UV_PYTHON = null;
       }
       // lib.optionalAttrs (build && builtins.isString (variables.UV_CACHE_DIR or null)) {
         UV_CACHE_DIR = "${variables.UV_CACHE_DIR}/${abi}";
       }
-      // lib.optionalAttrs sync { VIRTUAL_ENV.ifDir = venv; }
+      // lib.optionalAttrs sync {
+        VIRTUAL_ENV.command = "[[ ! -d ${venv} ]] || printf %s ${venv}";
+      }
       // lib.optionalAttrs (sync && spec.project != ".") { UV_PROJECT = "${root}/${spec.project}"; };
       path = lib.optional sync "${venv}/bin";
       # GC root for the linked interpreter, even when two store outputs share one hard link
@@ -332,22 +293,16 @@ in
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
-      watch = lib.filter exists;
       json = rel: lib.optionalAttrs (exists rel) (lib.importJSON (file rel));
       toml = rel: lib.optionalAttrs (exists rel) (lib.importTOML (file rel));
       text = rel: lib.optionalString (exists rel) (builtins.readFile (file rel));
-      names = lib.attrNames pkgs;
-      # Packages of the numbered family `prefix<N>`, newest first
+      # Packages of the numbered family `prefix<N>`, newest first, probed by name
       family =
-        prefix:
-        map (major: pkgs."${prefix}${toString major}") (
-          lib.sort (a: b: a > b) (
-            map (m: lib.toInt (lib.head m)) (
-              lib.remove null (map (builtins.match "${lib.escapeRegex prefix}([0-9]+)") names)
-            )
-          )
+        set: prefix:
+        lib.concatMap (n: lib.optional (set ? "${prefix}${toString n}") set."${prefix}${toString n}") (
+          lib.reverseList (lib.range 1 99)
         );
-      pythons = family "python3";
+      pythons = family pkgs "python3";
       packageJson = json "package.json";
       # package.json `devEngines` rows hold one object or a list of alternatives
       devEngine =
@@ -356,10 +311,8 @@ in
           lib.toList (packageJson.devEngines.${field} or [ ])
         )).version or null;
       pnpmLock = exists "pnpm-lock.yaml";
-      pnpmRange = lib.findFirst (range: range != null) (when pnpmLock "*") [
-        (lib.mapNullable (m: "^${lib.head m}") (
-          builtins.match "pnpm@([^+]+).*" (packageJson.packageManager or "")
-        ))
+      pnpmRange = lib.findFirst (range: range != null) (when pnpmLock "") [
+        (lib.mapNullable lib.head (builtins.match "pnpm@(.+)" (packageJson.packageManager or "")))
         (devEngine "packageManager" "pnpm")
         (packageJson.engines.pnpm or null)
       ];
@@ -377,9 +330,7 @@ in
           pin = lib.optional (exists (at project ".python-version")) (
             lib.head (lib.splitString "\n" (lib.trim (text (at project ".python-version"))))
           );
-          requires =
-            (toml (at project "uv.lock")).requires-python or (toml (at project "pyproject.toml"))
-            .project.requires-python or null;
+          requires = (toml (at project "pyproject.toml")).project.requires-python or null;
           matches =
             python:
             lib.all (version: lib.hasPrefix "${version}." "${python.version}.") pin
@@ -440,7 +391,7 @@ in
             variables = { };
             compiler = null;
             # Newest Apple SDK; the deployment target keeps older macOS releases supported
-            sdk = when isDarwin (lib.head (family "apple-sdk_")).sdkroot;
+            sdk = when isDarwin (lib.head (family pkgs "apple-sdk_")).sdkroot;
           }
           // spec;
         render =
@@ -458,15 +409,6 @@ in
               ;
             others = lib.remove interpreter interpreters;
             environments = (toml (at spec.project "pyproject.toml")).tool.uv.environments or null;
-          }
-          // {
-            watches = watch (
-              map (at spec.project) [
-                "pyproject.toml"
-                "uv.lock"
-                ".python-version"
-              ]
-            );
           };
       };
 
@@ -474,16 +416,20 @@ in
         resolve =
           spec:
           {
-            package = newest "Node.js" (lib.findFirst (range: range != null) "*" [
-              (devEngine "runtime" "node")
-              (packageJson.engines.node or null)
-            ]) (family "nodejs_");
+            package = lib.defaultTo pkgs.local.nodejs (
+              lib.mapNullable (m: pkgs."nodejs_${m}") (
+                major (
+                  lib.findFirst (range: range != null) "" [
+                    (devEngine "runtime" "node")
+                    (packageJson.engines.node or null)
+                  ]
+                )
+              )
+            );
             packageManager = lib.mapNullable (
               range:
-              newest "pnpm" range (
-                lib.sort (a: b: lib.versionOlder b.version a.version) (
-                  lib.attrValues (lib.filterAttrs (name: _: builtins.match "pnpm(_[0-9]+)?" name != null) pkgs.local)
-                )
+              lib.defaultTo (lib.head (family pkgs.local "pnpm_")) (
+                lib.mapNullable (m: pkgs.local."pnpm_${m}" or pkgs."pnpm_${m}") (major range)
               )
             ) pnpmRange;
           }
@@ -494,7 +440,6 @@ in
           setup = lib.optionalAttrs (spec.packageManager != null && pnpmLock) {
             pnpm = "pnpm install --frozen-lockfile";
           };
-          watches = watch [ "package.json" ];
         };
       };
 
@@ -503,7 +448,7 @@ in
         resolve =
           spec:
           {
-            jdk = lib.head (family "jdk");
+            jdk = lib.head (family pkgs "jdk");
             tools = [ ];
           }
           // spec;
@@ -545,7 +490,6 @@ in
             # DOTNET_CLI_HOME matches the Home Manager session and holds userlocal workloads and NuGet's default packages folder
             DOTNET_CLI_HOME.command = ''printf %s "''${DOTNET_CLI_HOME:-''${XDG_DATA_HOME:-$HOME/.local/share}/dotnet}"'';
           };
-          watches = watch [ "global.json" ];
         };
       };
 
@@ -594,7 +538,7 @@ in
                 {
                   CC = "/usr/bin/clang";
                   CXX = "/usr/bin/clang++";
-                  SDKROOT.command = "${xcrun} --show-sdk-path 2>/dev/null || true";
+                  SDKROOT.command = "${xcrun} --show-sdk-path 2>/dev/null";
                 }
                 // lib.optionalAttrs (deploymentTarget != null) { MACOSX_DEPLOYMENT_TARGET = deploymentTarget; }
               );
@@ -603,11 +547,6 @@ in
                 lib.concatMapStringsSep " " (name: ''"''$${name}"'') (lib.attrNames vcpkgCaches)
               }";
             };
-            watches = watch [
-              "CMakePresets.json"
-              "vcpkg.json"
-              "Package.swift"
-            ];
           };
       };
 

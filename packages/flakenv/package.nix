@@ -3,7 +3,7 @@
   gitMinimal,
   lib,
   mkCrate,
-  nixVersions,
+  nix,
 }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -14,7 +14,7 @@ mkCrate {
     env = {
       FLAKENV_BASH_BIN = lib.getExe bashInteractive;
       FLAKENV_GIT_BIN = lib.getExe gitMinimal;
-      FLAKENV_NIX_BIN = lib.getExe nixVersions.git;
+      FLAKENV_NIX_BIN = lib.getExe nix;
     };
     meta = {
       description = "Select and cache a Nix development environment for the working directory";
