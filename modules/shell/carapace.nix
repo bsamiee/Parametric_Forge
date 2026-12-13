@@ -1,24 +1,9 @@
 {
-
-  # --- [WRAPPERS] -----------------------------------------------------------------------
-
-  local.wrappers.carapace =
-    { lib, pkgFor, ... }:
-    {
-      package = lib.mkDefault (pkgFor "carapace");
-      envDefault = {
-        CARAPACE_HIDDEN = "1";
-        CARAPACE_LENIENT = "1";
-        CARAPACE_MATCH = "1";
-      };
-    };
-
-  # --- [HOME_MANAGER] -------------------------------------------------------------------
-
   flake.modules.homeManager.base =
     {
       config,
       lib,
+      pkgFor,
       pkgs,
       zshInit,
       ...
@@ -30,76 +15,27 @@
 
       # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
 
-      carapace = lib.getExe config.programs.carapace.finalPackage;
-      zshReplacements = {
-        "local command=\"$(basename $words[1])\"" = "local command=\"\${words[1]:t}\"";
-        "$(print -roC1 -- \${(k)builtins})" = "\${(F)\${(ok)builtins}}";
-        "$(print -l \${(ok)functions})" = "\${(F)\${(ok)functions}}";
-        "$(print -l \${\${(k)jobtexts}/#/%%%%})" = "\${(F)\${\${(k)jobtexts}/#/%%%%}}";
-        "$(print -l \${(ok)parameters})" = "\${(F)\${(ok)parameters}}";
-      }
-      //
-        lib.genAttrs'
-          [
-            "''"
-            "'"
-            "\\\""
-          ]
-          (
-            quote:
-            let
-              input = "\"\${compline}${quote}\"";
-            in
-            lib.nameValuePair "echo ${input} | xargs carapace " "<<<${input} xargs ${carapace} "
-          );
+      # Init registers in bulk through _comps and reads the command name without a fork per Tab
       carapaceInit =
         zshInit "carapace-init"
           {
             CARAPACE_BUILTINS = "zsh";
             CARAPACE_ENV = "0";
-            # Zoxide and the Cloudflare CLI ship their own Zsh completers.
+            # Zoxide and Cloudflare CLI ship their own Zsh completers
             CARAPACE_EXCLUDES = "cd,cf,cloudflare";
             XDG_CONFIG_HOME =
               config.xdg.configFile
-              |> lib.filterAttrs (
-                name: file: file.enable && builtins.match "carapace/(choices|specs)/.+" name != null
-              )
+              |> lib.filterAttrs (name: file: file.enable && lib.hasPrefix "carapace/" name)
               |> lib.mapAttrs (_: file: file.source)
               |> pkgs.linkFarm "carapace-config";
           }
           ''
-            export XDG_CACHE_HOME="$TMPDIR"
-            shopt -s nullglob
-            specs=("$XDG_CONFIG_HOME"/carapace/specs/*.yaml)
-            if (( ''${#specs[@]} )); then
-              ${carapace} --schema > "$TMPDIR/carapace-schema.json"
-              ${lib.getExe pkgs.buildPackages.check-jsonschema} \
-                --schemafile "$TMPDIR/carapace-schema.json" "''${specs[@]}"
-            fi
-            set -o pipefail
-            ${carapace} _carapace zsh | awk '
-              /^export PATH=/ { next }
-              /^compdef _carapace_completer / {
-                found = 1
-                printf "_comps+=("
-                for (i = 3; i <= NF; i++) printf "%s%s _carapace_completer", (i > 3 ? " " : ""), $i
-                printf ")\n"
-                next
-              }
-              { print }
-              END { if (!found) exit 1 }
-            ' > "$out/init.zsh"
-            substituteInPlace "$out/init.zsh" ${
-              lib.concatMapAttrsStringSep " " (
-                before: after:
-                "--replace-fail ${
-                  lib.escapeShellArgs [
-                    before
-                    after
-                  ]
-                }"
-              ) zshReplacements
-            }
+            export XDG_CACHE_HOME=$TMPDIR
+            ${lib.getExe config.programs.carapace.package} _carapace zsh | sed \
+              -e '/^export PATH=/d' \
+              -e 's/"$(basename $words\[1\])"/''${words[1]:t}/' \
+              -e 's/^compdef _carapace_completer \(.*\)$/() { local -a c=(_carapace_completer); _comps+=(''${argv:^^c}) } \1/' \
+              > $out/init.zsh
           '';
     in
     {
@@ -113,9 +49,15 @@
 
       # --- [CARAPACE] -------------------------------------------------------------------
 
+      config.home.sessionVariables = {
+        CARAPACE_HIDDEN = "1";
+        CARAPACE_LENIENT = "1";
+        CARAPACE_MATCH = "1";
+      };
+
       config.programs.carapace = {
         enable = true;
-        package = pkgs.wrapped.carapace;
+        package = pkgFor "carapace";
       };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------

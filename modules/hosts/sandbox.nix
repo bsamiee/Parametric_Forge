@@ -1,26 +1,16 @@
+{ lib, ... }:
 {
 
   # --- [SANDBOX] ------------------------------------------------------------------------
 
   local.hosts.sandbox = {
-    class = "nixos";
     system = "aarch64-linux";
-    modalities = [ "vm-vz" ];
-    launchHost = "macbook";
-    sshPort = 2222;
+    modality = "vm-vz";
     roles = [ "agent-sandbox" ];
-    user = "bardiasamiee";
-    stateVersion = "26.11";
-    os = [
-      {
-        local.vm.ephemeral = true;
-        nix.settings = {
-          max-jobs = 2;
-          cores = 2;
-          min-free = "512M";
-          max-free = "2G";
-        };
-      }
-    ];
+    # Tmpfs root keeps no state, so the guest tracks current release defaults
+    stateVersion = lib.trivial.release;
+    sshPort = 2222;
+    cores = 4;
+    jobs = 2;
   };
 }

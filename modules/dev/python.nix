@@ -1,4 +1,4 @@
-{ pythonFor, ... }:
+{ pythonFor, self, ... }:
 {
   flake.modules.homeManager.dev =
     {
@@ -27,7 +27,6 @@
       local.directories."700" = [ (dirOf history) ];
 
       local.redeploy.cleaners.uv = {
-        tier = "deep";
         command = ''
           env -u UV_CACHE_DIR ${lib.getExe config.programs.uv.package} \
             --directory ${lib.escapeShellArg config.home.homeDirectory} cache prune
@@ -41,7 +40,7 @@
         pkgs.local.ruff
         pkgs.local.ty
         (toApp ps.trafilatura)
-        (if isDarwin then pkgs.local.uv-tools else pkgs.local.uv-tools.headless)
+        pkgs.local.uv-tools
       ]
       ++ lib.optionals isDarwin (
         map toApp (
@@ -71,5 +70,12 @@
         enable = true;
         package = pkgs.local.uv;
       };
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      # Project ruff configurations extend this lint baseline, and ty merges it beneath project settings
+      xdg.configFile = lib.genAttrs [ "ruff/ruff.toml" "ty/ty.toml" ] (file: {
+        source = "${self.lib.mkLintHome pkgs}/.config/${file}";
+      });
     };
 }

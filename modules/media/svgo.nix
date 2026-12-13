@@ -1,4 +1,5 @@
 {
+
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
   local.wrappers.svgo =
@@ -42,16 +43,5 @@
 
         export default (await loadConfig()) ?? ${builtins.toJSON defaults};
       '';
-    };
-
-  # --- [HOME_MANAGER] -------------------------------------------------------------------
-
-  flake.modules.homeManager.media =
-    { pkgs, ... }:
-    {
-
-      # --- [PACKAGES]
-
-      home.packages = [ pkgs.wrapped.svgo ];
     };
 }

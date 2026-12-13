@@ -1,12 +1,12 @@
-{ pkgs }:
+{ mkPackageOverride, pkgs }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-pkgs.tesseract.override {
+mkPackageOverride (pkgs.tesseract.override {
   enableLanguages = [
     "eng"
     "fas"
     "ara"
     "osd"
   ];
-}
+}) { }

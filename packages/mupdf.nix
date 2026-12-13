@@ -2,6 +2,7 @@
   fetchurl,
   lib,
   mkPackageOverride,
+  nix-update-script,
   pkgs,
   tesseract,
 }:
@@ -37,9 +38,11 @@ mkPackageOverride
         mainProgram = "mutool";
         changelog = "https://cgit.ghostscript.com/cgi-bin/cgit.cgi/mupdf.git/plain/CHANGES?h=refs/tags/${finalAttrs.version}";
       };
-      passthru.nixUpdate = [
-        "--url=https://github.com/ArtifexSoftware/mupdf"
-        "--version-regex=^([0-9]+\\.[0-9]+\\.[0-9]+)$"
-      ];
+      passthru.updateScript = nix-update-script {
+        extraArgs = [
+          "--url=https://github.com/ArtifexSoftware/mupdf"
+          "--version-regex=^([0-9]+\\.[0-9]+\\.[0-9]+)$"
+        ];
+      };
     }
   )

@@ -1,41 +1,20 @@
-{
-  config,
-  lib,
-  ...
-}:
+_:
 let
-  adobe = config.local.adobe;
 
   # --- [PATHS] --------------------------------------------------------------------------
 
-  line = if adobe.beta then "(Beta)" else adobe.year;
-  datedLine = if adobe.beta then "${adobe.year} (Beta)" else adobe.year;
-  betaSuffix = lib.optionalString adobe.beta "Beta";
   adobeSupport = "Library/Application Support/Adobe";
   bundle = folder: app: "/Applications/Adobe ${folder}/Adobe ${app}.app";
   sameName = app: bundle app app;
-  aePath = sameName "After Effects ${line}";
+  aePath = sameName "After Effects (Beta)";
 in
 {
-
-  # --- [OPTIONS] ------------------------------------------------------------------------
-
-  options.local.adobe = {
-    year = lib.mkOption {
-      type = lib.types.str;
-      default = "2027";
-    };
-    beta = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-    };
-  };
 
   # --- [CATALOG] ------------------------------------------------------------------------
 
   config.local.applications = {
     afterEffects = {
-      id = "com.adobe.AfterEffects${betaSuffix}.application";
+      id = "com.adobe.AfterEffectsBeta.application";
       path = aePath;
       appBins.aerender = "${dirOf aePath}/aerender";
       spotlightExclude = [
@@ -45,7 +24,7 @@ in
     };
     indesign = {
       id = "com.adobe.InDesign";
-      path = sameName "InDesign ${datedLine}";
+      path = sameName "InDesign 2027 (Beta)";
       extensions = [
         "indd"
         "indt"
@@ -59,8 +38,8 @@ in
       ];
     };
     illustrator = {
-      id = "com.adobe.illustrator${betaSuffix}";
-      path = bundle "Illustrator ${line}" "Illustrator";
+      id = "com.adobe.illustratorBeta";
+      path = bundle "Illustrator (Beta)" "Illustrator";
       extensions = [
         "ai"
         "ait"
@@ -73,7 +52,7 @@ in
     };
     photoshop = {
       id = "com.adobe.Photoshop";
-      path = sameName "Photoshop ${line}";
+      path = sameName "Photoshop (Beta)";
       extensions = [
         "psd"
         "psb"
@@ -137,27 +116,23 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  # Creative Cloud's UXP Developer Tool owns its first-run Developer Mode prompt.
+  # UXP Developer Tool of Creative Cloud owns its first-run Developer Mode prompt
   config.flake.modules.homeManager.darwin =
     { config, lib, ... }:
     let
       inherit (config.local.applications.acrobat) id;
-      plist = lib.escapeShellArg "${config.home.homeDirectory}/Library/Preferences/${id}.plist";
     in
     {
 
       # --- [ACTIVATION]
 
+      # Seed script exits 75 until Acrobat has created its preferences and is closed
       local.activationStamps.seedAcrobatJsPrefs.key = id;
       home.activation.seedAcrobatJsPrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        if [[ -f ${plist} ]]; then
-          run /usr/bin/osascript -l JavaScript ${./adobe-acrobat.js} ${lib.escapeShellArg id} || case $? in
-            75) _stamp_write=0 ;;
-            *) exit "$?" ;;
-          esac
-        else
-          _stamp_write=0
-        fi
+        run /usr/bin/osascript -l JavaScript ${./adobe-acrobat.js} ${lib.escapeShellArg id} || case $? in
+          75) _stamp_write=0 ;;
+          *) exit "$?" ;;
+        esac
       '';
     };
 }

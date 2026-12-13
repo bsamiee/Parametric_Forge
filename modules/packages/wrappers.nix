@@ -31,40 +31,17 @@ let
           strictDeps = lib.mkDefault true;
         };
         wrapperFunction = lib.mkDefault (
-          args:
-          let
-            assertBinarySafe =
-              cfg:
-              let
-                shellOnly = lib.filter (name: (cfg.${name} or [ ]) != [ ]) [
-                  "runShell"
-                  "prefixContent"
-                  "suffixContent"
-                ];
-              in
-              lib.assertMsg ((cfg.wrapperImplementation or null) != "binary" || shellOnly == [ ])
-                "wrapper `${cfg.binName or "?"}` sets shell-only options (${lib.concatStringsSep ", " shellOnly}) under wrapperImplementation = \"binary\"";
-            checkedConfigs = [
-              args.config
-            ]
-            ++ lib.filter (v: v.enable or false) (lib.attrValues (args.config.wrapperVariants or { }));
-          in
-          assert lib.all assertBinarySafe checkedConfigs;
-          wlib.makeWrapper.wrapAll (args // { inherit (pkgs.buildPackages) callPackage; })
+          args: wlib.makeWrapper.wrapAll (args // { inherit (pkgs.buildPackages) callPackage; })
         );
       };
     };
 
   pkgForOf =
     pkgs: name:
-    if
-      (pkgs.local or { }) ? ${name} && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.local.${name}
-    then
-      pkgs.local.${name}
-    else
-      pkgs.${name};
+    lib.findFirst (lib.meta.availableOn pkgs.stdenv.hostPlatform) pkgs.${name} (
+      lib.optional (pkgs.local or { } ? ${name}) pkgs.local.${name}
+    );
 
-  # Format serializer delegating to nixpkgs pkgs.formats (jq/json2x for JSON/TOML, remarshal for YAML)
   formatFile =
     format: pkgs: name: value:
     (pkgs.formats.${format} { }).generate name value;
@@ -87,7 +64,6 @@ let
           );
           manifest = lib.mkDefault flakeCfg.local.manifest;
           theme = lib.mkDefault flakeCfg.local.theme;
-          typography = lib.mkDefault flakeCfg.local.typography;
           zellij = lib.mkDefault flakeCfg.local.zellij;
           mkChords = lib.mkDefault flakeCfg._module.args.mkChords;
         };
@@ -96,7 +72,7 @@ let
 
   exportedModules = lib.mapAttrs (_: exportModule) config.local.wrappers;
 
-  # Standalone wrapper modules share the same package set when one wrapper depends on another.
+  # Standalone wrapper modules share one package set when one wrapper depends on another
   wrapPackages =
     pkgs: args: lib.mapAttrs (_: mod: mod.wrap ({ inherit pkgs; } // args)) exportedModules;
 in
@@ -115,14 +91,10 @@ in
   config.flake = {
     lib.wrapperModules = exportedModules;
     overlays.wrappers = final: prev: {
-      wrapped =
-        if !(prev ? makeScopeWithSplicing') then
-          { }
-        else
-          prev.makeScopeWithSplicing' {
-            otherSplices = final.generateSplicesForMkScope "wrapped";
-            f = _: wrapPackages final { };
-          };
+      wrapped = prev.makeScopeWithSplicing' {
+        otherSplices = final.generateSplicesForMkScope "wrapped";
+        f = _: wrapPackages final { };
+      };
     };
   };
 

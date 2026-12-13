@@ -72,13 +72,9 @@ mkPackageOverride
           ]
         )
         ++ [ ./zellij-behavior.patch ];
-      passthru.tripwire = {
-        stillNeeded = finalAttrs.version == "0.46.1";
-        reason = "rebase the local Zellij patches on ${finalAttrs.version}";
-      };
     }
     // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
-      # Darwin libz-sys's bundled zlib fails against the SDK's stdio.h.
+      # Darwin libz-sys's bundled zlib fails against the SDK's stdio.h
       buildInputs = lib.remove pkgs.curl old.buildInputs ++ [ (pkgs.zlib.override { shared = false; }) ];
       dontCargoUseSystemLibs = true;
       cargoBuildFeatures = old.cargoBuildFeatures ++ [ "isahc/static-curl" ];

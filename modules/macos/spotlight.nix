@@ -1,15 +1,9 @@
-{
-  launchdJob,
-  siteOptions,
-  ...
-}:
+{ siteOptions, ... }:
 {
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   flake.modules = {
-
-    # --- [DARWIN]
 
     darwin.base =
       {
@@ -21,46 +15,43 @@
       let
         inherit (config.local) host user;
         inherit (config.local.site.network) reverseDns;
-        inherit (host) homeDir devRoot logDir;
+        inherit (host) homeDir devRoot;
+        inherit (config.home-manager.users.${user.username}) xdg;
         siteApps = config.local.site.applications;
 
         # --- [EXCLUSIONS]
 
         volume = "/System/Volumes/Data";
         stateFile = "/var/db/spotlight-exclusions/state.json";
+        # Cloud drives stay indexed, as File Provider items are found only through their own paths
         staticExclusions = [
-          logDir
+          host.logDir
+          xdg.cacheHome
+          xdg.stateHome
+        ]
+        ++ map (path: "${xdg.dataHome}/${path}") [
+          "pnpm"
+          "uv"
+          "nuget"
         ]
         ++ map (path: "${homeDir}/${path}") (
           [
             "Library/Caches"
-            "Library/CloudStorage"
-            "Library/Mobile Documents"
             "Library/Application Support/FileProvider"
             "Library/Application Support/dotnet"
             "Library/Developer/CoreSimulator"
             "Library/Developer/Xcode/DerivedData"
             "Library/Developer/Xcode/UserData/Previews"
-            "Library/Developer/Xcode/iOS DeviceSupport"
-            ".cache"
-            ".local/state"
             ".gemini"
             ".claude"
             ".codex"
             ".cargo"
             ".rustup"
-            ".nuget"
             ".npm"
-            ".local/share/pnpm"
-            ".local/share/uv"
-            ".local/share/cargo"
-            ".local/share/rustup"
-            ".local/share/nuget"
-            ".local/share/npm"
           ]
           ++ lib.concatMap (app: app.spotlightExclude) (lib.attrValues siteApps)
         );
-        # Ignored artifact roots also contain design work. Limit exclusions to tool outputs.
+        # Ignored artifact roots also hold design work, so exclusions cover their tool outputs alone
         artifacts = ".artifacts";
         generatedArtifacts = [
           "cargo"
@@ -76,8 +67,6 @@
         generatedDirectories = [
           ".build"
           ".cache"
-          ".devenv"
-          ".direnv"
           ".gradle"
           ".mypy_cache"
           ".next"
@@ -106,16 +95,7 @@
         ];
         ciGlob =
           name:
-          name
-          |> lib.stringToCharacters
-          |> lib.concatMapStrings (
-            ch:
-            let
-              lo = lib.toLower ch;
-              hi = lib.toUpper ch;
-            in
-            if lo != hi then "[${lo}${hi}]" else ch
-          );
+          lib.concatMapStrings (ch: "[${lib.toLower ch}${lib.toUpper ch}]") (lib.stringToCharacters name);
         pruneFlags = lib.cli.toCommandLineShellGNU { } {
           exclude = map ciGlob ([ artifacts ] ++ generatedDirectories);
         };
@@ -124,7 +104,7 @@
 
         spotlightPolicy = (pkgs.formats.plist { }).generate "spotlight-exclusions.plist" {
           inherit volume stateFile;
-          paths = lib.unique config.local.spotlight.exclusions;
+          paths = lib.unique staticExclusions;
         };
         scanRepos = pkgs.writeShellApplication {
           name = "spotlight-scan-repos";
@@ -133,7 +113,7 @@
             pkgs.git
           ];
           text = ''
-            shopt -s nocasematch
+            shopt -s extglob nocasematch
             fd --show-errors --hidden --no-ignore --one-file-system --prune --glob .git --type directory --type file --print0 \
               ${pruneFlags} -- "$1" |
               while IFS= read -r -d "" repository; do
@@ -141,11 +121,9 @@
                 repository=''${repository%/.git}
                 git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
                   while IFS= read -r -d "" relative; do
-                    directory=''${relative%/}
-                    [[ $directory != "$relative" ]] || continue
-                    case "''${directory##*/}" in
-                      ${artifacts}) printf '%s\0' "$repository/$directory"/{${lib.concatStringsSep "," generatedArtifacts}} ;;
-                      ${lib.concatStringsSep "|" generatedDirectories}) printf '%s/%s\0' "$repository" "$directory" ;;
+                    case $relative in
+                      ?(*/)${artifacts}/) printf '%s\0' "$repository/$relative"{${lib.concatStringsSep "," generatedArtifacts}} ;;
+                      ?(*/)@(${lib.concatStringsSep "|" generatedDirectories})/) printf '%s\0' "$repository/''${relative%/}" ;;
                     esac
                   done || exit
               done
@@ -165,21 +143,15 @@
             trap 'rm -rf -- "$scratch"' EXIT
 
             volume=${lib.escapeShellArg volume}
-            devRoot=${lib.escapeShellArg devRoot}
-            volume_device=''${ /usr/bin/stat -f %d "$volume"; }
-            dev_device=
-            [[ ! -d $devRoot || -L $devRoot ]] || dev_device=''${ /usr/bin/stat -f %d "$devRoot"; }
+            dev_root=${lib.escapeShellArg devRoot}
             scan=unavailable
-            if [[ $dev_device == "$volume_device" ]]; then
-              scanErrors="$scratch/scan-errors"
-              if { /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} "$devRoot"; } \
-                >"$scratch/dynamic" 2>"$scanErrors" && [[ ! -s $scanErrors ]]; then
-                scan=complete
-              else
-                cat "$scanErrors" >&2
-                scan=failed
-              fi
-            fi
+            # Dynamic exclusions apply only while the development root shares the Data volume
+            [[ -d $dev_root && ! -L $dev_root && ''${ /usr/bin/stat -f %d "$dev_root"; } == "''${ /usr/bin/stat -f %d "$volume"; }" ]] && {
+              errors=''${ { { /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} "$dev_root"; } >"$scratch/dynamic"; } 2>&1 || printf 'scan exited %s\n' "$?"; }
+              scan=''${errors:+failed}
+              scan=''${scan:-complete}
+              printf '%s' "''${errors:+$errors$'\n'}" >&2
+            }
 
             /usr/bin/mdutil -P "$volume" >"$scratch/volume.plist"
             /usr/bin/osascript -l JavaScript ${./spotlight.js} ${spotlightPolicy} "$scratch" "$scan"
@@ -190,39 +162,26 @@
       {
         imports = [ siteOptions ];
 
-        # --- [OPTIONS]
-
-        options.local.spotlight.exclusions = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
-          default = [ ];
-        };
-
-        # --- [DEFINITIONS]
-
-        config.local.spotlight.exclusions = staticExclusions;
-
         # --- [PACKAGES]
 
-        config.environment.systemPackages = [ spotlightCommand ];
+        environment.systemPackages = [ spotlightCommand ];
 
         # --- [LAUNCHD]
 
-        config.launchd.daemons.spotlight-exclusions = {
+        launchd.daemons.spotlight-exclusions = {
           command = lib.escapeShellArg (lib.getExe spotlightCommand);
-          serviceConfig = launchdJob {
-            name = "spotlight-exclusions";
-            inherit reverseDns;
-            logDir = "/var/log";
-            lowPriority = true;
-            extra = {
-              RunAtLoad = true;
-              WatchPaths = [
-                devRoot
-              ];
-              ThrottleInterval = 300;
-              StartInterval = 6 * 60 * 60;
-              Nice = 15;
-            };
+          serviceConfig = {
+            Label = "${reverseDns}.spotlight-exclusions";
+            ProcessType = "Background";
+            StandardOutPath = "/var/log/spotlight-exclusions.log";
+            StandardErrorPath = "/var/log/spotlight-exclusions.log";
+            LowPriorityIO = true;
+            LowPriorityBackgroundIO = true;
+            RunAtLoad = true;
+            WatchPaths = [ devRoot ];
+            ThrottleInterval = 300;
+            StartInterval = 6 * 60 * 60;
+            Nice = 15;
           };
         };
       };

@@ -2,6 +2,7 @@
   fetchFromGitHub,
   ffmpeg-full,
   mkPackageOverride,
+  nix-update-script,
   pkgs,
   python3Packages,
 }:
@@ -29,7 +30,7 @@ mkPackageOverride
       };
       passthru = {
         dependencies = old.passthru.dependencies ++ old.passthru.optional-dependencies.typst;
-        nixUpdate = [ "--version=unstable" ];
+        updateScript = nix-update-script { extraArgs = [ "--version=unstable" ]; };
       };
     }
   )

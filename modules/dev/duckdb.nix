@@ -1,4 +1,4 @@
-{ config, ... }:
+{ config, siteOptions, ... }:
 let
   inherit (config.local) manifest;
 in
@@ -11,119 +11,87 @@ in
       ...
     }:
     let
-      inherit (lib) types;
-      inherit (pkgs.stdenv.hostPlatform) isDarwin system;
-      cfg = config.local.duckdb;
+      inherit (config) xdg;
+      inherit (config.local) host site;
+      inherit (pkgs.stdenv.hostPlatform) system;
+      dataDir = "${xdg.dataHome}/duckdb";
+      sql =
+        v:
+        {
+          string = "'${lib.replaceStrings [ "'" ] [ "''" ] v}'";
+          list = "[${lib.concatMapStringsSep ", " sql v}]";
+        }
+        .${builtins.typeOf v} or (builtins.toJSON v);
+      set = name: value: "SET ${name} = ${sql value};";
 
       # --- [EXTENSIONS] -----------------------------------------------------------------
 
       pin = manifest.pins.duckdb;
-      dataDir = "${config.xdg.dataHome}/duckdb";
-      defaultsPath = "duckdb/defaults.sql";
       extDir = "v${pin.version}/${manifest.packages.duckdb.source.extPlatforms.${system}}";
-      extensions = lib.mapAttrs (
-        name: assets:
-        let
-          extension = pkgs.runCommandLocal "${name}-extension" { } ''
-            mkdir -p "$out"
-            ${lib.getExe pkgs.gzip} -dc ${pkgs.fetchurl assets.${system}} > "$out/${name}.duckdb_extension"
-          '';
-        in
-        "${extension}/${name}.duckdb_extension"
-      ) pin.extensions;
-      duckdbExtensions = pkgs.linkFarm "duckdb-extensions" (
-        map
-          (name: {
-            name = "${extDir}/${name}.duckdb_extension";
-            path = extensions.${name};
-          })
-          (
-            lib.unique (
-              [ "sqlite_scanner" ]
-              ++ cfg.offlineExtensions
-              ++ lib.intersectLists cfg.loadExtensions (lib.attrNames pin.extensions)
-            )
-          )
-      );
+      extensions = pkgs.runCommandLocal "duckdb-extensions-${pin.version}" { } ''
+        mkdir -p "$out/${extDir}"
+        ${lib.concatMapAttrsStringSep "\n" (
+          name: assets:
+          ''gzip -dc ${pkgs.fetchurl assets.${system}} > "$out/${extDir}/${name}.duckdb_extension"''
+        ) pin.extensions}
+      '';
 
-      # --- [BUILDERS] -------------------------------------------------------------------
+      # --- [SETTINGS] -------------------------------------------------------------------
 
-      ro =
-        type: default: text:
-        lib.mkOption {
-          readOnly = true;
-          inherit type default;
-          defaultText = lib.literalMD text;
-        };
-      opt = type: default: lib.mkOption { inherit type default; };
-      sql =
-        v: if builtins.isString v then "'${lib.replaceStrings [ "'" ] [ "''" ] v}'" else builtins.toJSON v;
+      settings = {
+        temp_directory = "${xdg.cacheHome}/duckdb";
+        secret_directory = "${dataDir}/stored_secrets";
+        max_temp_directory_size = "64GiB";
+        memory_limit = "50%";
+        external_file_cache_spill = true;
+        parquet_metadata_cache = true;
+        enable_http_metadata_cache = true;
+        progress_bar_time = 1000;
+        geometry_always_xy = true;
+      }
+      // lib.optionalAttrs (host.cores != null) { threads = host.cores; };
     in
     {
-
-      # --- [OPTIONS] --------------------------------------------------------------------
-
-      # Pinned extensions load only into the DuckDB build they were compiled for
-      options.local.duckdb = {
-        package = ro types.package pkgs.local.duckdb "`pkgs.local.duckdb`";
-        sqliteScanner = ro types.str extensions.sqlite_scanner "derived";
-        extensionSetupSql =
-          ro types.str
-            "SET extension_directories = [${sql "${dataDir}/extensions"}, ${sql "${duckdbExtensions}"}];"
-            "derived";
-        offlineExtensions = opt (types.listOf (types.enum (lib.attrNames pin.extensions))) [
-          "excel"
-          "httpfs"
-        ];
-        loadExtensions = opt (types.listOf types.str) [ "spatial" ];
-        dotCommands = opt (types.listOf types.str) [
-          ".startup_text none"
-          ".auto_format on"
-          ".highlight_mode dark"
-        ];
-        settings = opt (types.attrsOf (types.either types.bool (types.either types.int types.str))) { };
-        initSql = opt types.lines "";
-      };
+      imports = [ siteOptions ];
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      config.local.duckdb.settings = lib.mapAttrs (_: lib.mkDefault) (
-        {
-          temp_directory = "${config.xdg.cacheHome}/duckdb";
-          secret_directory = "${dataDir}/stored_secrets";
-          max_temp_directory_size = if isDarwin then "64GiB" else "8GiB";
-          memory_limit = "50%";
-          external_file_cache_spill = true;
-          parquet_metadata_cache = true;
-          enable_http_metadata_cache = true;
-          progress_bar_time = 1000;
-        }
-        // lib.optionalAttrs (lib.elem "spatial" cfg.loadExtensions) { geometry_always_xy = true; }
-      );
+      # Extensions INSTALL fetched for an earlier DuckDB build never load again
+      local.redeploy.cleaners.duckdb.reap."." = {
+        dirs = [ "${dataDir}/extensions" ];
+        when = "[[ \${path##*/} != v${pin.version} ]]";
+      };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      config.home.packages = [ cfg.package ];
+      home.packages = [ pkgs.local.duckdb ];
 
       # --- [DUCKDB] ---------------------------------------------------------------------
 
-      config.home.sessionVariables.DUCKDB_HISTORY = "${config.xdg.stateHome}/duckdb_history";
-      # Writable XDG dir at [0] takes ad-hoc INSTALL, read-only Nix store at [1] serves offline LOAD
-      config.xdg.configFile.${defaultsPath}.text = lib.concatLines (
-        cfg.dotCommands
-        ++ [ cfg.extensionSetupSql ]
-        ++ map (ext: "LOAD ${ext};") cfg.loadExtensions
-        ++ lib.mapAttrsToList (name: value: "SET ${name} = ${sql value};") cfg.settings
-        ++ lib.optional (cfg.initSql != "") cfg.initSql
+      home.sessionVariables.DUCKDB_HISTORY = "${xdg.stateHome}/duckdb_history";
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      # CLI reads only ~/.duckdbrc and hides its loading banner only when .startup_text leads it
+      home.file.".duckdbrc".text = lib.concatLines (
+        [
+          ".startup_text none"
+          ".auto_format on"
+          # Writable XDG dir at [0] takes ad-hoc INSTALL, read-only Nix store at [1] serves offline LOAD
+          (set "extension_directories" [
+            "${dataDir}/extensions"
+            "${extensions}"
+          ])
+          "LOAD spatial;"
+        ]
+        ++ lib.mapAttrsToList set settings
+        # CREATE SECRET prints a Success table that would lead every -csv or -json result
+        ++ [
+          ".output /dev/null"
+          "CREATE SECRET r2 (TYPE r2, KEY_ID getenv('R2_ACCESS_KEY_ID'), SECRET getenv('R2_SECRET_ACCESS_KEY'), ACCOUNT_ID ${sql site.network.cloudflare.accountId});"
+          "CREATE SECRET github (TYPE http, BEARER_TOKEN getenv('GITHUB_TOKEN'), SCOPE 'https://api.github.com');"
+          ".output"
+        ]
       );
-
-      # --- [ACTIVATION] -----------------------------------------------------------------
-
-      config.local.initialFiles.duckdb = {
-        target = "${config.home.homeDirectory}/.duckdbrc";
-        source = pkgs.writeText "duckdbrc" ''
-          .read ${builtins.toJSON "${config.xdg.configHome}/${defaultsPath}"}
-        '';
-      };
     };
 }

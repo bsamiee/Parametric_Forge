@@ -6,7 +6,7 @@
   ...
 }:
 let
-  wslHosts = lib.filterAttrs (_: h: lib.elem "wsl" h.modalities) config.local.hosts;
+  wslHosts = lib.filterAttrs (_: h: h.modality == "wsl") config.local.hosts;
 in
 {
 
@@ -50,12 +50,6 @@ in
             ];
             default = "systemd-boot";
           };
-          secureBoot = lib.mkEnableOption "Secure Boot with the selected loader";
-          measuredBoot = lib.mkEnableOption "Lanzaboote's measured boot";
-          ssd = mkOption {
-            type = types.bool;
-            default = true;
-          };
           gpu = mkOption {
             type = types.enum [
               "auto"
@@ -68,54 +62,12 @@ in
           };
         };
 
-        # --- [ASSERTIONS]
-
         config = {
-          assertions = [
-            {
-              assertion = (cfg.bootloader == "lanzaboote") -> (inputs ? lanzaboote);
-              message = "local.hardware.bootloader = \"lanzaboote\" requires flake input inputs.lanzaboote";
-            }
-            {
-              assertion =
-                cfg.secureBoot
-                -> (
-                  (cfg.bootloader == "lanzaboote" && (config.boot.lanzaboote.enable or false))
-                  || (
-                    cfg.bootloader == "limine"
-                    && config.boot.loader.limine.enable
-                    && config.boot.loader.limine.secureBoot.enable
-                  )
-                );
-              message = "local.hardware.secureBoot requires an enabled Secure Boot loader";
-            }
-            {
-              assertion =
-                cfg.measuredBoot
-                -> (
-                  cfg.bootloader == "lanzaboote"
-                  && (config.boot.lanzaboote.enable or false)
-                  && (config.boot.lanzaboote.measuredBoot.enable or false)
-                );
-              message = "local.hardware.measuredBoot requires Lanzaboote measured boot to be enabled";
-            }
-          ];
 
-          # --- [FIRMWARE_AND_INIT]
+          # --- [FIRMWARE]
 
           hardware.enableRedistributableFirmware = mkDefault true;
-          # services.fstrim.enable defaults to true upstream; only override when ssd = false
-          services.fstrim.enable = mkIf (!cfg.ssd) (mkDefault false);
           services.fwupd.enable = mkDefault true;
-
-          system = {
-            nixos-init.enable = mkDefault true;
-            etc.overlay.enable = mkDefault true;
-          };
-          services.userborn = {
-            enable = mkDefault true;
-            importLegacyState = mkDefault false;
-          };
 
           # --- [BOOTLOADER]
 
@@ -129,11 +81,8 @@ in
             limine = mkIf (cfg.bootloader == "limine") {
               enable = mkDefault true;
               enableNg = mkDefault true;
-              # Zero-input Secure Boot auto-enables enrollConfig, validateChecksums, and panicOnChecksumMismatch
-              secureBoot = mkIf cfg.secureBoot {
-                enable = true;
-                autoGenerateKeys = mkDefault true;
-              };
+              # secureBoot auto-enables enrollConfig, validateChecksums, and panicOnChecksumMismatch
+              secureBoot.autoGenerateKeys = mkDefault true;
             };
           };
 
@@ -153,15 +102,12 @@ in
             enable = true;
             pkiBundle = mkDefault "/var/lib/sbctl";
             autoGenerateKeys.enable = mkDefault true;
-            measuredBoot = mkIf cfg.measuredBoot {
-              enable = true;
-              pcrs = mkDefault [
-                0
-                2
-                4
-                7
-              ];
-            };
+            measuredBoot.pcrs = mkDefault [
+              0
+              2
+              4
+              7
+            ];
           };
         };
       };
@@ -205,7 +151,10 @@ in
         };
         # envfs automatically disables wsl.populateBin and forwards wsl.extraBin
         services.envfs.enable = lib.mkDefault true;
-        # WSL manages /etc/resolv.conf directly
+        # WSL manages /etc/resolv.conf and boots through its own init shim
+        system.nixos-init.enable = lib.mkOverride 900 false;
+        system.etc.overlay.enable = lib.mkOverride 900 false;
+        services.userborn.enable = lib.mkOverride 900 false;
         services.resolved.enable = lib.mkOverride 900 false;
         networking.useNetworkd = lib.mkOverride 900 false;
         networking.nftables.enable = lib.mkOverride 900 false;

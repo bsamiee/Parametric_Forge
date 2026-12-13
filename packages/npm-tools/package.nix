@@ -5,7 +5,7 @@
   lib,
   makeBinaryWrapper,
   makeShellWrapper,
-  nodejs-slim_27,
+  nodejs-slim,
   playwright-driver,
   pnpm_12,
   pnpmConfigHook,
@@ -17,9 +17,14 @@ let
 
   # --- [TOOLS] --------------------------------------------------------------------------
 
-  node = lib.getExe nodejs-slim_27;
+  node = lib.getExe nodejs-slim;
   package = lib.importJSON ./package.json;
-  symlinkExecutables = "--config.prefer-symlinked-executables=true";
+  # Lock spans every fleet platform, and an install keeps the host's optional binaries alone
+  installFlags = [
+    "--config.prefer-symlinked-executables=true"
+    "--os=${stdenv.hostPlatform.node.platform}"
+    "--cpu=${stdenv.hostPlatform.node.arch}"
+  ];
   jsonFormat = formats.json { };
   mermaidConfig = jsonFormat.generate "mermaid.json" { htmlLabels = false; };
 
@@ -109,7 +114,9 @@ let
       ${lib.concatMapStrings (
         tool:
         let
-          wrapper = if tool ? xdg then "makeShellWrapper" else "makeBinaryWrapper";
+          # XDG defaults expand at launch, which only a shell wrapper runs
+          wrapper =
+            (lib.optionalAttrs (tool ? xdg) { wrapper = "makeShellWrapper"; }).wrapper or "makeBinaryWrapper";
           options =
             lib.optionals (tool ? xdg) [
               "--run"
@@ -168,20 +175,17 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     pnpmConfigHook
   ]
   ++ lib.optional isLinux autoPatchelfHook;
-  buildInputs = [ nodejs-slim_27 ] ++ lib.optional isLinux stdenv.cc.cc.lib;
+  buildInputs = [ nodejs-slim ] ++ lib.optional isLinux stdenv.cc.cc.lib;
   autoPatchelfIgnoreMissingDeps = lib.optional isLinux "*";
   env.PUPPETEER_SKIP_DOWNLOAD = "1";
   dontBuild = true;
-  pnpmInstallFlags = [
-    "--prod"
-    symlinkExecutables
-  ];
+  pnpmInstallFlags = [ "--prod" ] ++ installFlags;
   installPhase = ''
     runHook preInstall
     mkdir -p "$out"
     ${installTools "$headless" "headless" headlessTools}
     ${lib.optionalString isDarwin ''
-      pnpm install --dev --offline --ignore-scripts --frozen-lockfile ${symlinkExecutables}
+      pnpm install --dev --offline --ignore-scripts --frozen-lockfile ${lib.escapeShellArgs installFlags}
       patchShebangs node_modules/{*,.*}
       ${installTools "$out" "workstation" workstationTools}
     ''}
@@ -189,12 +193,6 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   '';
   meta = {
     description = "Pure-Nix Node CLI tool bundle built from pnpm-lock.yaml";
-    license = lib.licenses.mit;
-    platforms = [
-      "aarch64-darwin"
-      "aarch64-linux"
-      "x86_64-linux"
-    ];
     outputsToInstall = [ "headless" ] ++ lib.optional isDarwin "out";
   };
 })

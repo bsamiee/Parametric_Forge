@@ -4,12 +4,23 @@
     let
       inherit (lib) mkDefault mkIf;
       hasBtrfs = lib.any (fs: fs.fsType == "btrfs") (lib.attrValues config.fileSystems);
+      # Socket buffer ceiling holds 1 Gbps at 128 ms RTT and clears quic-go's 7.5 MB UDP floor
+      socketBufferMax = 16 * 1024 * 1024;
     in
     {
 
+      # --- [INIT_AND_USERS] -------------------------------------------------------------
+
+      system.nixos-init.enable = mkDefault true;
+      system.etc.overlay.enable = mkDefault true;
+      services.userborn = {
+        enable = mkDefault true;
+        importLegacyState = mkDefault false;
+      };
+
       # --- [BOOTLOADER] -----------------------------------------------------------------
 
-      # Each limit counts the selected generation. A zero slice would retain all of them.
+      # Each limit counts the selected generation, and a zero slice would retain all of them
       boot.loader =
         let
           current = mkDefault 1;
@@ -22,7 +33,6 @@
 
       # --- [MEMORY] ---------------------------------------------------------------------
 
-      # systemd.oomd.enable defaults to true in nixpkgs 27.05pre with CONFIG_PSI enabled
       systemd.oomd = {
         enableRootSlice = mkDefault true;
         enableSystemSlice = mkDefault true;
@@ -38,11 +48,9 @@
 
       services.btrfs.autoScrub = mkIf hasBtrfs {
         enable = mkDefault true;
-        # Upstream defaults interval = "monthly" and deduplicates fileSystems by device
         limit = mkDefault "100M";
       };
-      # Use kernel-native data chunk reclaim without balance timers. The optional
-      # writes also cover kernels that lack either reclaim attribute.
+      # Kernel-native data chunk reclaim replaces balance timers, and w- skips a kernel lacking either attribute
       systemd.tmpfiles.settings."10-btrfs-reclaim" = mkIf hasBtrfs {
         "/sys/fs/btrfs/*/allocation/data/dynamic_reclaim"."w-".argument = "1";
         "/sys/fs/btrfs/*/allocation/data/periodic_reclaim"."w-".argument = "1";
@@ -50,11 +58,15 @@
 
       # --- [SYSCTL] ---------------------------------------------------------------------
 
+      # Kernel loads tcp_bbr and each qdisc module on the sysctl write, and sysctl.nix keeps the higher {rmem,wmem}_max
       boot.kernel.sysctl = {
         "fs.inotify.max_queued_events" = mkDefault 32768;
-        # sysctl.nix merges net.core.{rmem,wmem}_max via highestValueType so higher host values win
-        "net.core.rmem_max" = 7500000;
-        "net.core.wmem_max" = 7500000;
+        "net.ipv4.tcp_congestion_control" = mkDefault "bbr";
+        "net.core.rmem_max" = socketBufferMax;
+        "net.core.wmem_max" = socketBufferMax;
+        "net.ipv4.tcp_rmem" = mkDefault "4096 131072 ${toString socketBufferMax}";
+        "net.ipv4.tcp_wmem" = mkDefault "4096 16384 ${toString socketBufferMax}";
+        "net.ipv4.tcp_slow_start_after_idle" = mkDefault 0;
         "net.ipv4.tcp_fastopen" = mkDefault 3;
         "net.ipv4.tcp_mtu_probing" = mkDefault 1;
       }
@@ -69,8 +81,6 @@
 
       services.journald.settings.Journal = {
         SystemMaxUse = mkDefault "500M";
-        SystemMaxFileSize = mkDefault "50M";
-        RuntimeMaxUse = mkDefault "100M";
         MaxRetentionSec = mkDefault "1month";
       };
       systemd.coredump.settings.Coredump = {
@@ -80,7 +90,15 @@
 
       # --- [COMPAT_AND_XDG] -------------------------------------------------------------
 
+      # systemd's credstore tmpfiles write /etc, which an immutable overlay refuses on every boot
+      environment.etc."tmpfiles.d/credstore.conf" =
+        mkIf (config.system.etc.overlay.enable && !config.system.etc.overlay.mutable)
+          {
+            text = "";
+          };
+
       xdg.directories.enable = mkDefault true;
+      systemd.enableStrictShellChecks = mkDefault true;
       programs.nix-ld.enable = mkDefault true;
       documentation.nixos.enable = mkDefault false;
     };

@@ -2,6 +2,7 @@
   fetchFromGitHub,
   lib,
   mkPackageOverride,
+  nix-update-script,
   opencolorio,
   pkgs,
   whisper-cpp,
@@ -22,17 +23,15 @@ mkPackageOverride
     withOpengl = false;
   })
   (
-    finalAttrs: old: {
+    _: old: {
       patches = lib.filter (patch: (patch.name or "") != "openapv-1.1-compat.patch") old.patches;
       configureFlags = lib.remove "--disable-opengl" old.configureFlags;
       passthru = {
-        nixUpdate = [
-          "--override-filename=packages/ffmpeg-full.nix"
-          "--version-regex=^n([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$"
-        ];
-        tripwire = {
-          stillNeeded = lib.versionOlder pkgs.ffmpeg-full.version finalAttrs.version;
-          reason = "retire the local source after nixpkgs ffmpeg-full reached ${pkgs.ffmpeg-full.version}";
+        updateScript = nix-update-script {
+          extraArgs = [
+            "--override-filename=packages/ffmpeg-full.nix"
+            "--version-regex=^n([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$"
+          ];
         };
       };
     }

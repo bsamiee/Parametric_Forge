@@ -1,4 +1,3 @@
-{ launchdJob, ... }:
 {
   flake.modules.homeManager.dev =
     {
@@ -8,21 +7,24 @@
       ...
     }:
     let
-      inherit (config.local) host;
-      cfg = config.local.buildbroker;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
       wrapperDir = "buildbroker/bin";
+      wrappedTools = [
+        "cargo"
+        "make"
+        "ninja"
+      ];
 
       # --- [BUILDBROKER_PACKAGE] --------------------------------------------------------
 
       environment = {
-        # Keep the daemon's socket outside the temporary-directory cleaner's scope.
+        # Daemon socket stays outside the temporary-directory cleaner
         BUILDBROKER_RUNTIME_DIR = "${config.xdg.stateHome}/buildbroker";
       }
-      // lib.optionalAttrs (cfg.jobs != null) {
-        BUILDBROKER_JOBS = toString cfg.jobs;
+      // lib.optionalAttrs (config.local.host.cores != null) {
+        BUILDBROKER_JOBS = toString config.local.host.cores;
       };
       buildbrokerPkg = pkgs.symlinkJoin {
         name = "buildbroker-wrapped";
@@ -31,51 +33,25 @@
         postBuild = ''
           wrapProgram "$out/bin/buildbroker" ${
             lib.concatMapAttrsStringSep " " (
-              name: value:
-              lib.escapeShellArgs [
-                "--set-default"
-                name
-                value
-              ]
+              name: value: "--set-default ${name} ${lib.escapeShellArg value}"
             ) environment
           }
 
           ${lib.concatMapStrings (tool: ''
             XDG_DATA_HOME="$out/share" PATH="$out/share/${wrapperDir}:$PATH" \
               ${lib.getExe pkgs.local.buildbroker} add-wrapper ${lib.escapeShellArg tool}
-          '') cfg.wrappedTools}
+          '') wrappedTools}
         '';
       };
       buildbroker = lib.getExe' buildbrokerPkg "buildbroker";
     in
     {
 
-      # --- [OPTIONS] --------------------------------------------------------------------
-
-      options.local.buildbroker = {
-        enable = lib.mkOption {
-          type = lib.types.bool;
-          default = pkgs.stdenv.hostPlatform.isDarwin;
-        };
-        jobs = lib.mkOption {
-          type = lib.types.nullOr lib.types.ints.positive;
-          default = null;
-        };
-        wrappedTools = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
-          default = [
-            "cargo"
-            "make"
-            "ninja"
-          ];
-        };
-      };
-
-      config = lib.mkIf (pkgs.stdenv.hostPlatform.isDarwin && cfg.enable) {
+      config = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
 
         # --- [DEFINITIONS]
 
-        local.shell.prependPath = [ "${config.xdg.dataHome}/${wrapperDir}" ];
+        local.shell.prependPath = [ "${config.home.profileDirectory}/share/${wrapperDir}" ];
 
         # --- [PACKAGES]
 
@@ -85,37 +61,19 @@
           pkgs.gnumake
         ];
 
-        # --- [BUILDBROKER]
-
-        home.sessionVariables = environment;
-
-        # --- [CONFIG_FILES]
-
-        xdg.dataFile = lib.genAttrs' cfg.wrappedTools (
-          tool:
-          lib.nameValuePair "${wrapperDir}/${tool}" {
-            force = true;
-            source = "${buildbrokerPkg}/share/${wrapperDir}/${tool}";
-          }
-        );
-
         # --- [LAUNCHD]
 
         launchd.agents.buildbroker = {
           enable = true;
-          config = launchdJob {
-            name = "buildbroker";
-            argv = [
+          config = {
+            ProgramArguments = [
               buildbroker
               "start"
             ];
-            logDir = "${host.logDir}/launchd";
-            extra = {
-              # Detaches its daemon and exits, as a build finding none starts one itself
-              RunAtLoad = true;
-              # Builds wait on the daemon's grants, so it runs ahead of them
-              ProcessType = "Interactive";
-            };
+            # start detaches the daemon and exits; a build finding none starts one itself
+            RunAtLoad = true;
+            # Builds wait on the daemon's grants, so it runs ahead of them
+            ProcessType = "Interactive";
           };
         };
       };

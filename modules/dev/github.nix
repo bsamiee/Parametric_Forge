@@ -1,16 +1,11 @@
 {
   flake.modules.homeManager.base =
-    {
-      config,
-      lib,
-      ...
-    }:
+    { config, ... }:
     {
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.redeploy.cleaners.gh = {
-        tier = "fast";
         prune = {
           "${config.xdg.cacheHome}/gh" = 14;
           "${config.xdg.cacheHome}/github-actions" = 14;
@@ -37,8 +32,8 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # Use Home Manager's generated settings as defaults for gh config set.
-      local.initialFiles.gh = lib.mkIf config.programs.gh.enable {
+      # gh config set edits a writable copy seeded from the Home Manager settings
+      local.initialFiles.gh = {
         target = "${config.xdg.configHome}/gh/config.yml";
         inherit (config.xdg.configFile."gh/config.yml") source;
       };

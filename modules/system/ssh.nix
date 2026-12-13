@@ -51,13 +51,7 @@
 
         # --- [REMOTE_LOGIN]
 
-        assertions = [
-          {
-            assertion = !config.services.openssh.enable || network.tailnet.cidrs != [ ];
-            message = "Darwin Remote Login requires local.site.network.tailnet.cidrs";
-          }
-        ];
-        services.openssh.extraConfig = lib.mkIf (network.tailnet.cidrs != [ ]) ''
+        services.openssh.extraConfig = ''
           AcceptEnv NIX_CONFIG
           AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") network.tailnet.cidrs}
           PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
@@ -98,7 +92,7 @@
 
           # --- [OOM]
 
-          # Omit OOMScoreAdjust so forked SSH shells and activate-rs stay at score 0
+          # OOMScoreAdjust stays unset so forked SSH shells and remote activations keep score 0
           systemd.services.sshd.serviceConfig = lib.mkIf config.services.openssh.enable {
             MemoryMin = lib.mkDefault "64M";
             ManagedOOMPreference = lib.mkDefault "omit";
@@ -113,13 +107,14 @@
           inherit (config.local) user;
           inherit (config.local.site) network;
           hostKeyPath = "/var/lib/ssh/ssh_host_ed25519_key";
+          expectedHostKey = config.local.host.hostKey or null;
         in
         {
           imports = [ siteOptions ];
 
           # --- [HOST_KEY]
 
-          # Isolate host keys outside /var/lib/secrets so sshd-keygen never widens secret dir permissions
+          # Host keys stay outside /var/lib/secrets so sshd-keygen never widens secret dir permissions
           systemd.tmpfiles.settings.ssh."/var/lib/ssh".d = {
             mode = "0755";
             user = "root";
@@ -136,6 +131,24 @@
             };
           };
 
+          # --- [SWITCH_CHECKS]
+
+          # Switch aborts when the host key is missing or differs from the declared identity, preventing sshd lockout
+          system.preSwitchChecks.sshHostKeyPresent = lib.mkIf config.services.openssh.enable ''
+            [[ ! -e /run/booted-system ]] || {
+              [[ -s ${hostKeyPath} ]] || {
+                printf 'error: %s missing\n' ${hostKeyPath} >&2
+                exit 1
+              }
+              ${lib.optionalString (expectedHostKey != null) ''
+                [[ $(${lib.getExe' config.services.openssh.package "ssh-keygen"} -y -P "" -f ${hostKeyPath}) == ${lib.escapeShellArg expectedHostKey}* ]] || {
+                  printf 'error: %s does not match the declared SSH host identity\n' ${hostKeyPath} >&2
+                  exit 1
+                }
+              ''}
+            }
+          '';
+
           # --- [OPENSSH]
 
           services.openssh = {
@@ -150,9 +163,7 @@
                 "root"
                 user.username
               ];
-              PerSourcePenaltyExemptList = lib.mkIf (network.tailnet.cidrs != [ ]) (
-                lib.concatStringsSep "," network.tailnet.cidrs
-              );
+              PerSourcePenaltyExemptList = lib.concatStringsSep "," network.tailnet.cidrs;
             };
           };
         };
@@ -179,32 +190,29 @@
 
         # --- [PEERS]
 
-        isLocalVm = peer: !peer.deploy && lib.any (lib.hasPrefix "vm-") peer.modalities;
+        isLocalVm = peer: lib.hasPrefix "vm-" (toString peer.modality);
         sshPeers =
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (
-            _: peer: !isLocalVm peer || ((peer.launchHost or null) == host.name && peer.sshPort != null)
+            _: peer: !isLocalVm peer || (peer.launchHost == host.name && peer.sshPort != null)
           );
         peerBlocks = lib.concatMapAttrs (
           name: peer:
-          if isLocalVm peer then
-            {
-              ${name} = {
-                User = peer.sshUser;
-                HostName = "127.0.0.1";
-                Port = peer.sshPort;
-                SendEnv = "NIX_CONFIG";
-                ForwardAgent = true;
-                StrictHostKeyChecking = "no";
-                UserKnownHostsFile = "/dev/null";
-              };
-            }
-          else
-            {
+          {
+            true.${name} = {
+              User = peer.user;
+              HostName = "127.0.0.1";
+              Port = peer.sshPort;
+              SendEnv = "NIX_CONFIG";
+              ForwardAgent = true;
+              StrictHostKeyChecking = "no";
+              UserKnownHostsFile = "/dev/null";
+            };
+            false = {
               ${name} = {
                 header = "Host ${name} ${peer.fqdn}";
                 HostName = peer.fqdn;
-                User = peer.sshUser;
+                User = peer.user;
               };
             }
             // lib.optionalAttrs (peer.address != null) {
@@ -216,7 +224,9 @@
                 ControlPath = "none";
                 SendEnv = "NIX_CONFIG";
               };
-            }
+            };
+          }
+          .${lib.boolToString (isLocalVm peer)}
         ) sshPeers;
         inherit (network.tailnet) magicDnsSuffix;
         tailnetMatch = lib.optional (magicDnsSuffix != null) "Match host *.${magicDnsSuffix}";
@@ -253,7 +263,7 @@
                 IdentityFile = "${config.xdg.configHome}/${publicKey}";
                 BatchMode = true;
               };
-              # Share connections locally. Remote sessions keep their inherited agent.
+              # Local sessions share connections, and remote sessions keep their inherited agent
               local-connection = lib.hm.dag.entryAfter (lib.attrNames peerBlocks) (
                 {
                   header = ''Match !canonical exec "test -z \"$SSH_CONNECTION\""'';
@@ -278,6 +288,7 @@
               };
             };
         };
+
         # --- [PUBLIC_KEY]
 
         xdg.configFile.${publicKey}.text = "${user.sshPublicKey}\n";

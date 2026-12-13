@@ -8,17 +8,8 @@
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config) xdg;
-
-      # --- [PATHS] ----------------------------------------------------------------------
-
       storeDir = "${xdg.cacheHome}/pnpm/store";
-      cfState = lib.escapeShellArg "${xdg.configHome}/cloudflare/state.json";
-
-      # --- [RUNTIME] --------------------------------------------------------------------
-
-      pnpm = pkgFor "pnpm";
     in
     {
 
@@ -26,18 +17,16 @@
 
       local.redeploy.cleaners = {
         npm = {
-          tier = "fast";
           prune."${xdg.cacheHome}/npm" = 14;
         };
-        swc-native = {
-          tier = "fast";
-          command = "prune 14 ${lib.escapeShellArg xdg.cacheHome}/swc-native-*";
+        swc-native.reap."^swc-native-" = {
+          age = "14d";
+          dirs = [ xdg.cacheHome ];
         };
         pnpm = {
-          tier = "deep";
           command = ''
             [[ ! -d ${lib.escapeShellArg storeDir} ]] || PNPM_CONFIG_STORE_DIR=${lib.escapeShellArg storeDir} \
-              ${lib.getExe pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only
+              ${lib.getExe config.programs.pnpm.package} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only
           '';
         };
       };
@@ -45,19 +34,18 @@
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
-        pkgs.nodejs_27
-        pnpm
+        pkgs.local.nodejs
         pkgs.local.cf
         pkgs.local.chrome-devtools-mcp
-        (if isDarwin then pkgs.local.npm-tools else pkgs.local.npm-tools.headless)
+        pkgs.local.npm-tools
       ];
 
       # --- [NODE] -----------------------------------------------------------------------
 
       home.sessionVariables = {
+        CF_SEND_TELEMETRY = "false";
         NODE_COMPILE_CACHE = "${xdg.cacheHome}/node";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
-        PNPM_CONFIG_GLOBAL_BIN_DIR = xdg.binHome;
         PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
         PNPM_CONFIG_STORE_DIR = storeDir;
         PNPM_CONFIG_UPDATE_NOTIFIER = "false";
@@ -66,9 +54,16 @@
         npm_config_userconfig = "${xdg.configHome}/npm/npmrc";
         npm_config_init_module = "${xdg.configHome}/npm/npm-init.js";
       }
-      // lib.optionalAttrs isDarwin {
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
         PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_MODULES_DIR = "true";
         PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_STORE_DIR = "true";
+      };
+
+      # --- [PNPM] -----------------------------------------------------------------------
+
+      programs.pnpm = {
+        enable = true;
+        package = pkgFor "pnpm";
       };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
@@ -76,21 +71,6 @@
       xdg.configFile."pnpm/nix-auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN?}\n";
 
       # --- [ACTIVATION] -----------------------------------------------------------------
-
-      local.activationStamps.seedCloudflareTelemetry.key = "cloudflare-initial-telemetry";
-
-      # Preserve a saved choice and use the CLI's state writer for the initial preference.
-      home.activation.seedCloudflareTelemetry = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-        if [[ ! -L ${cfState} ]] && {
-          [[ ! -e ${cfState} ]] || {
-            [[ -f ${cfState} ]] &&
-              ${lib.getExe pkgs.jq} -es 'length == 1 and (.[0] | type == "object" and .telemetry.preference? == null)' ${cfState} >/dev/null
-          }
-        }; then
-          run env XDG_CONFIG_HOME=${lib.escapeShellArg xdg.configHome} CF_SEND_TELEMETRY=false \
-            ${lib.getExe' pkgs.local.cf "cf"} --quiet cli telemetry disable
-        fi
-      '';
 
       local.initialFiles =
         let

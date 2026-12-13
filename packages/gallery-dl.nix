@@ -1,6 +1,7 @@
 {
   fetchFromCodeberg,
   mkPackageOverride,
+  nix-update-script,
   pkgs,
   yt-dlp,
 }:
@@ -17,5 +18,5 @@ mkPackageOverride (pkgs.gallery-dl.override { inherit yt-dlp; }) {
     forceFetchGit = true;
     hash = "sha256-rqRTi2nJa3JBckXRjVmSPB9wq6FJgnJME5oaYqpR1Io=";
   };
-  passthru.nixUpdate = [ "--version=branch" ];
+  passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
 }

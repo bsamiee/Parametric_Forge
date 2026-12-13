@@ -1,9 +1,6 @@
-{ lib, ... }:
+{ lib, siteOptions, ... }:
 let
-  onedriveStandalone = {
-    id = "com.microsoft.OneDrive";
-    dataDir = "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite";
-  };
+  onedriveData = "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite";
 in
 {
 
@@ -79,6 +76,17 @@ in
       path = "/Applications/Tailscale.app";
       cask = "tailscale-app";
       appBins.tailscale = "Contents/MacOS/Tailscale";
+      # System policy keys the app reads from user defaults, https://tailscale.com/kb/1315/mdm-keys
+      defaults = {
+        TailscaleStartOnLogin = true;
+        HideDockIcon = true;
+        OnboardingFlow = "hide";
+        AppIntroShown = true;
+        IPAddressCopiedAlertSuppressed = true;
+        SUEnableAutomaticChecks = true;
+        SUAutomaticallyUpdate = true;
+        UnstableUpdates = "always";
+      };
     };
 
     # --- [COMMUNICATION]
@@ -128,12 +136,12 @@ in
       spotlightExclude = [ "Library/Application Support/Google" ];
     };
     onedrive = {
-      inherit (onedriveStandalone) id;
+      id = "com.microsoft.OneDrive";
       path = "/Applications/OneDrive.app";
       cask = "onedrive";
-      spotlightExclude = [ onedriveStandalone.dataDir ];
+      spotlightExclude = [ onedriveData ];
     };
-    # Tuned hybrid MEGA: keep ~/MEGA Spotlight-indexed for Raycast while excluding caches
+    # MEGAsync materializes ~/MEGA, which stays Spotlight-indexed for Raycast while its caches do not
     megasync = {
       id = "mega.mac";
       path = "/Applications/MEGAsync.app";
@@ -192,13 +200,12 @@ in
       id = "com.apple.SFSymbols-beta";
       path = "/Applications/SF Symbols Beta.app";
       cask = "sf-symbols@beta";
-      localCask = true;
       greedy = true;
     };
 
     # --- [MEDIA]
 
-    # Canvas preferences belong to Figma. Its macOS plist only configures administration settings.
+    # Figma owns canvas preferences, its macOS plist holds administration settings alone
     figma = {
       id = "com.figma.Desktop";
       path = "/Applications/Figma.app";
@@ -245,13 +252,11 @@ in
       id = "com.vmrv2.vmrv2";
       path = "/Applications/vmrv2.app";
       cask = "vmrv2";
-      localCask = true;
     };
     voicebox = {
       id = "sh.voicebox.app";
       path = "/Applications/Voicebox.app";
       cask = "voicebox";
-      localCask = true;
     };
 
     # --- [DOCUMENTS]
@@ -261,6 +266,11 @@ in
       path = "/Applications/calibre.app";
       cask = "calibre";
       extensions = [ "epub" ];
+    };
+    libreoffice = {
+      id = "org.libreoffice.script";
+      path = "/Applications/LibreOffice.app";
+      cask = "libreoffice";
     };
     microsoftExcel = {
       id = "com.microsoft.Excel";
@@ -303,11 +313,6 @@ in
 
     # --- [FONTS]
 
-    fontNewYork.cask = "font-new-york";
-    fontSfArabic.cask = "font-sf-arabic";
-    fontSfCompact.cask = "font-sf-compact";
-    fontSfMono.cask = "font-sf-mono";
-    fontSfPro.cask = "font-sf-pro";
     typeface = {
       id = "com.criminalbird.typeface.beta";
       extensions = [
@@ -374,7 +379,6 @@ in
       id = "org.pqrs.Karabiner-Elements.Settings";
       path = "/Applications/Karabiner-Elements.app";
       cask = "karabiner-elements@beta";
-      localCask = true;
       greedy = true;
     };
     linearMouse = {
@@ -422,18 +426,14 @@ in
 
     # --- [DARWIN]
 
-    darwin.base = { config, lib, ... }: {
-      system.defaults.CustomSystemPreferences =
-        let
-          onedrive = config.local.site.applications.onedrive or null;
-        in
-        lib.optionalAttrs
-          (onedrive != null && onedrive.cask != null && onedrive.id == onedriveStandalone.id)
-          {
-            # Standalone OneDrive uses machine preferences for its free-space floor.
-            "/Library/Preferences/${onedrive.id}".MinDiskSpaceLimitInMB = 10240;
-          };
-    };
+    # Standalone OneDrive reads its free-space floor from machine preferences
+    darwin.base =
+      { config, ... }:
+      {
+        imports = [ siteOptions ];
+        system.defaults.CustomSystemPreferences."/Library/Preferences/${config.local.site.applications.onedrive.id}".MinDiskSpaceLimitInMB =
+          10240;
+      };
 
     # --- [HOME_MANAGER]
 
@@ -450,25 +450,20 @@ in
       in
       {
 
-        # --- [DEFINITIONS] ----------------------------------------------------------------
+        # --- [DEFINITIONS]
 
         local.applications.rhino.bins.rhino-mcp-router =
           "${home}/Library/Application Support/McNeel/Rhinoceros/ai/bin/rhino-mcp-router";
-        # Restrict to old log files so general.keystore and telemetryCache.otc* stay intact
-        local.redeploy.cleaners.onedrive-logs =
-          lib.mkIf ((config.local.applications.onedrive.id or null) == onedriveStandalone.id)
-            {
-              tier = "fast";
-              command = ''
-                dir=${lib.escapeShellArg "${home}/${onedriveStandalone.dataDir}/FileProviderLogs"}
-                [[ -d $dir ]] || exit 0
-                fd --hidden --no-ignore --type f -e odlgz -e odlsent --changed-before 14d . "$dir" -X rm -f --
-              '';
-            };
+        # OneDrive log cleanup matches old log files alone, so general.keystore and telemetryCache.otc* stay intact
+        local.redeploy.cleaners.onedrive-logs.reap."\\.(odlgz|odlsent)$" = {
+          age = "14d";
+          dirs = [ "${home}/${onedriveData}/FileProviderLogs" ];
+        };
 
-        # --- [ACTIVATION] -----------------------------------------------------------------
+        # --- [CONFIG_FILES]
 
-        home.activation.seedEditableAppFiles =
+        # Syntax Highlight edits its themes in place, so the theme seeds once
+        local.initialFiles.syntaxHighlightTheme =
           let
             inherit (theme) roles;
             inherit (roles) syntax;
@@ -476,10 +471,13 @@ in
             comment = style syntax.comment // {
               Italic = true;
             };
-            themeFile = pkgs.writeText "${theme.name}.theme" (
+          in
+          {
+            target = "${home}/Library/Application Support/Syntax Highlight/Themes/${theme.name}.theme";
+            source = pkgs.writeText "${theme.name}.theme" (
               lib.generators.toLua { asBindings = true; } {
                 Description = lib.strings.toSentenceCase theme.name;
-                Categories = [ "dark" ];
+                Categories = [ theme.polarity ];
                 Canvas = style roles.surface.base;
                 Default = style roles.text.primary;
                 LineNum = style roles.text.subtle;
@@ -503,46 +501,7 @@ in
                 ];
               }
             );
-            files = {
-              "Library/Application Support/Claude/developer_settings.json" = null;
-              "Library/Application Support/Syntax Highlight/Themes/${theme.name}.theme" = themeFile;
-            };
-          in
-          lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] ''
-            (
-              [[ -v DRY_RUN ]] && exit 0
-
-              editable_app_file() {
-                local path=${lib.escapeShellArg home}/$1 next="$newGenPath/home-files/$1"
-                local source=''${2-} previous=
-                [[ ! -e $next && ! -L $next ]] || return 0
-                if [[ -v oldGenPath && -L $path ]]; then
-                  # Preserve the old generation's content before Home Manager retires its link.
-                  previous="''${ /usr/bin/readlink -f "$oldGenPath/home-files"; }/$1"
-                  [[ ''${ /usr/bin/readlink "$path"; } == "$previous" ]] || return 0
-                  source=$previous
-                elif [[ -v oldGenPath || -z $source || -e $path || -L $path ]]; then
-                  return 0
-                fi
-                (
-                  [[ -d ''${path%/*} ]] || /bin/mkdir -p "''${path%/*}"
-                  copy=''${ /usr/bin/mktemp "$path.XXXXXX"; }
-                  trap '/bin/rm -f "$copy"' EXIT
-                  /usr/bin/install -m 0600 "$source" "$copy"
-                  if [[ -z $previous ]]; then
-                    ${lib.getExe' pkgs.coreutils "ln"} -T -- "$copy" "$path" || [[ -e $path || -L $path ]]
-                  elif [[ -L $path && ''${ /usr/bin/readlink "$path"; } == "$previous" ]]; then
-                    /bin/mv -fh "$copy" "$path"
-                  fi
-                )
-              }
-              ${lib.concatMapAttrsStringSep "\n" (
-                path: source:
-                "editable_app_file ${lib.escapeShellArg path}"
-                + lib.optionalString (source != null) " ${lib.escapeShellArg (toString source)}"
-              ) files}
-            )
-          '';
+          };
       };
   };
 }

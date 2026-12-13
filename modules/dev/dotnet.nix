@@ -20,8 +20,7 @@ in
         # --- [DOTNET]
 
         withDotnet = host.homeManager;
-        dotnetSdk = pkgs.local.dotnet-sdk;
-        dotnetRoot = "${dotnetSdk}/share/dotnet";
+        dotnetRoot = "${pkgs.local.dotnet-sdk}/share/dotnet";
         dotnetArch =
           pkgs.stdenv.hostPlatform.system
           |> pkgs.dotnetCorePackages.systemToDotnetRid
@@ -32,19 +31,11 @@ in
 
         # --- [OPTIONS]
 
-        options.local.dotnet = {
-          sdk = lib.mkOption {
-            type = lib.types.package;
-            default = dotnetSdk;
-            defaultText = lib.literalMD "`pkgs.local.dotnet-sdk`";
-            readOnly = true;
-          };
-          root = lib.mkOption {
-            type = lib.types.str;
-            default = dotnetRoot;
-            defaultText = lib.literalMD "`\${pkgs.local.dotnet-sdk}/share/dotnet`";
-            readOnly = true;
-          };
+        options.local.dotnet.root = lib.mkOption {
+          type = lib.types.str;
+          default = dotnetRoot;
+          defaultText = lib.literalMD "`\${pkgs.local.dotnet-sdk}/share/dotnet`";
+          readOnly = true;
         };
 
         # --- [ENVIRONMENT]
@@ -68,19 +59,22 @@ in
       {
         config,
         lib,
-        osConfig,
         pkgs,
         ...
       }:
       let
         inherit (config) xdg;
-        inherit (config.local) cacheBase;
-        dotnetSdk = osConfig.local.dotnet.sdk;
+        dotnetSdk = pkgs.local.dotnet-sdk;
 
         # --- [NUGET]
 
-        nugetCache = "${cacheBase}/nuget";
+        nugetCache = "${xdg.cacheHome}/nuget";
         nugetHttpCache = "${nugetCache}/http-cache";
+
+        # --- [TESTING_PLATFORM]
+
+        # Microsoft.Testing.Platform binds IPC sockets here, the temporary cleaner reaps the dead GUID-named ones SDK 11 dotnet test leaves in /tmp
+        testingPipes = "${xdg.cacheHome}/dotnet/pipes";
 
         # --- [DOTNET_TOOLS]
 
@@ -94,8 +88,11 @@ in
         # --- [DEFINITIONS]
 
         local.redeploy.cleaners.nuget = {
-          tier = "deep";
           command = "DOTNET_EnableDiagnostics=0 NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
+        };
+        local.redeploy.cleaners.testing-pipes.reap."." = {
+          dirs = [ testingPipes ];
+          when = "[[ -S $path ]]";
         };
 
         # --- [PACKAGES]
@@ -105,8 +102,7 @@ in
         # --- [DOTNET]
 
         home.sessionVariables = {
-          # The selected SDK and its baseline manifests come from the Nix package.
-          DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = lib.mkDefault "true";
+          DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = "true";
           DOTNET_NOLOGO = "1";
           DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";
           DOTNET_CLI_HOME = "${xdg.dataHome}/dotnet";
@@ -114,10 +110,11 @@ in
           NUGET_HTTP_CACHE_PATH = nugetHttpCache;
           NUGET_PLUGINS_CACHE_PATH = "${nugetCache}/plugins-cache";
           NUGET_SCRATCH = "${nugetCache}/scratch";
+          TESTINGPLATFORM_PIPE_DIRECTORY = testingPipes;
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-          # Reused MSBuild nodes can leave orphaned processes and sockets on macOS.
-          MSBUILDDISABLENODEREUSE = lib.mkDefault "1";
+          # MSBuild node reuse leaves orphaned processes and sockets on macOS
+          MSBUILDDISABLENODEREUSE = "1";
         };
       };
   };

@@ -1,14 +1,13 @@
 {
   cmake,
-  dotnetCorePackages,
   dotnet-sdk,
-  extraPatches ? [ ],
+  dotnetCorePackages,
   fetchFromGitHub,
   lib,
   llvmPackages_23,
   mkDotnetModule,
-  nativePatches ? [ ],
   ninja,
+  nix-update-script,
   stdenv,
   zstd,
 }:
@@ -31,7 +30,6 @@ let
   libClangSharp = stdenv.mkDerivation {
     pname = "libClangSharp";
     inherit version src;
-    patches = nativePatches;
     nativeBuildInputs = [
       cmake
       ninja
@@ -46,7 +44,7 @@ let
       "-DLLVM_DIR=${llvm.llvm.dev}/lib/cmake/llvm"
       "-DCMAKE_INSTALL_LIBDIR=lib"
     ]
-    # ClangSharp also uses this prefix to locate libLTO for the Darwin linker.
+    # ClangSharp also locates libLTO for the Darwin linker under this prefix
     ++ lib.optional stdenv.hostPlatform.isDarwin "-DPATH_TO_LLVM=${llvm.llvm.lib}";
   };
 in
@@ -56,12 +54,13 @@ in
 mkDotnetModule {
   pname = "clangsharp";
   inherit version src dotnet-sdk;
-  patches = extraPatches;
+  # Generated enum members keep escaped names and strip their type prefix in any case
+  patches = [ ./enum-names.patch ];
   projectFile = "sources/ClangSharpPInvokeGenerator/ClangSharpPInvokeGenerator.csproj";
   nugetDeps = ./deps.json;
   dotnet-runtime = dotnetCorePackages.sdk_11_0-bin.runtime;
   env.DOTNET_EnableDiagnostics = "0";
-  # Keep parallel project builds in the launching process, including under the Nix sandbox.
+  # Parallel project builds stay in the launching process, including under the Nix sandbox
   env.MSBUILDUSESERVER = "0";
   dotnetFlags = [
     "-mt"
@@ -80,12 +79,11 @@ mkDotnetModule {
   '';
   passthru = {
     inherit libClangSharp;
-    nixUpdate = [ "--version-regex=^v(23\\.[0-9.]+)$" ];
+    updateScript = nix-update-script { extraArgs = [ "--version-regex=^v(23\\.[0-9.]+)$" ]; };
   };
   meta = {
     description = "ClangSharp P/Invoke binding generator and native libClangSharp against LLVM 23";
     homepage = "https://github.com/dotnet/ClangSharp";
-    license = lib.licenses.mit;
     mainProgram = "ClangSharpPInvokeGenerator";
     platforms = lib.platforms.unix;
   };

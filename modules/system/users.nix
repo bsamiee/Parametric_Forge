@@ -17,6 +17,11 @@ let
         personalEmail = mkOption { type = types.str; };
         workEmail = mkOption { type = types.str; };
         sshPublicKey = mkOption { type = types.str; };
+        # Linux account uid, one value on every NixOS host so numeric-id copies keep ownership
+        uid = mkOption {
+          type = types.ints.between 1000 59999;
+          default = 1000;
+        };
         onePassword = {
           sshKeyItem = mkOption { type = types.str; };
           vault = mkOption { type = types.str; };
@@ -55,32 +60,10 @@ let
                   type = types.nullOr types.str;
                   default = null;
                 };
+                # Repository CI reads and writes the private Nix cache
                 ciCache = mkOption {
-                  type = types.submodule {
-                    options = {
-                      enable = mkOption {
-                        type = types.bool;
-                        default = false;
-                      };
-                      writeRefs = mkOption {
-                        type = types.listOf types.str;
-                        default = [
-                          "refs/heads/main"
-                          "refs/heads/update/*"
-                          "refs/tags/v*"
-                        ];
-                      };
-                      pinRefs = mkOption {
-                        type = types.listOf types.str;
-                        default = [ "refs/heads/main" ];
-                      };
-                      extraPins = mkOption {
-                        type = types.listOf types.str;
-                        default = [ ];
-                      };
-                    };
-                  };
-                  default = { };
+                  type = types.bool;
+                  default = false;
                 };
               };
             }
@@ -120,13 +103,10 @@ in
           project = "parametric-forge";
           config = "dev_machine";
         };
-        ciCache = {
-          enable = true;
-          extraPins = [ "host-*" ];
-        };
+        ciCache = true;
       };
-      Rasm.ciCache.enable = true;
-      zirbana.ciCache.enable = true;
+      Rasm.ciCache = true;
+      zirbana.ciCache = true;
     };
     flakeRepository = "Parametric_Forge";
     flakeAlias = "forge";
@@ -162,10 +142,11 @@ in
         account = config.users.users.${user.username};
         accountRecord = lib.escapeShellArg "/Users/${account.name}";
         loginShell =
-          if lib.types.shellPackage.check account.shell then
-            "/run/current-system/sw${account.shell.shellPath}"
-          else
-            account.shell;
+          {
+            true = "/run/current-system/sw${account.shell.shellPath}";
+            false = account.shell;
+          }
+          .${lib.boolToString (lib.types.shellPackage.check account.shell)};
       in
       {
 
@@ -177,13 +158,12 @@ in
 
         users.users.${user.username}.shell = lib.mkDefault host.shell;
         environment.shells = lib.optional (account.shell != null) account.shell;
-        # The primary macOS account is provisioned by macOS. nix-darwin updates only its knownUsers.
+        # macOS provisions the primary account, and nix-darwin updates only its knownUsers
         system.activationScripts.postActivation.text =
           lib.mkIf (account.shell != null && !lib.elem account.name config.users.knownUsers)
             ''
-              if [[ ''${ /usr/bin/dscl . -read ${accountRecord} UserShell; } != ${lib.escapeShellArg "UserShell: ${loginShell}"} ]]; then
+              [[ ''${ /usr/bin/dscl . -read ${accountRecord} UserShell; } == ${lib.escapeShellArg "UserShell: ${loginShell}"} ]] ||
                 /usr/bin/chsh -l /Local/Default -s ${lib.escapeShellArg loginShell} -- ${lib.escapeShellArg account.name}
-              fi
             '';
       };
 
@@ -201,6 +181,7 @@ in
         users.users = {
           ${user.username} = {
             isNormalUser = true;
+            inherit (user) uid;
             description = user.fullName;
             shell = config.programs.zsh.package;
             extraGroups = [ "wheel" ];
@@ -208,7 +189,7 @@ in
           };
           root = {
             openssh.authorizedKeys.keys = [ user.sshPublicKey ];
-            # The provider console logs in with this install-placed hash when neither SSH path answers
+            # Provider console logs in with this install-placed hash when neither SSH path answers
             hashedPasswordFile = lib.mkIf host.deploy config.local.machineSecrets.rootPassword;
           };
         };

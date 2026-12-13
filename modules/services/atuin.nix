@@ -1,21 +1,16 @@
-{
-  aspects,
-  launchdJob,
-  siteOptions,
-  ...
-}:
+{ portOptions, siteOptions, ... }:
 let
 
   # --- [SETTINGS] -----------------------------------------------------------------------
 
-  defaultMetricsPort = 9001;
-  defaultResumeCommands = {
+  resumeCommands = {
     claude = "claude --resume {id}";
     codex = "codex resume --no-daemon {id}";
     antigravity = "agy --remote-control --conversation={id}";
   };
 
-  baseAtuinSettings = {
+  settings = {
+    show_whats_new = false;
     pty_proxy.enabled = true;
     output = {
       enabled = true;
@@ -26,7 +21,7 @@ let
     };
     threads = {
       enabled = true;
-      capture_tool_output = false;
+      capture_tools = false;
       filter_mode = "workspace";
       resume_chooser = false;
     };
@@ -44,9 +39,10 @@ let
       ];
       shells = "all";
     };
-    # Compiled default stays false for old installs; Atuin's generated config sets true
+    # Compiled default stays false for old installs, and Atuin's generated config sets true
     enter_accept = true;
     command_chaining = true;
+    smart_sort = true;
     ctrl_n_shortcuts = true;
     style = "full";
     inline_height = 50;
@@ -88,32 +84,6 @@ let
       ];
     };
   };
-
-  themeOf =
-    theme:
-    let
-      inherit (theme) roles;
-    in
-    {
-      theme.name = theme.name;
-      colors = theme.hexOf {
-        Base = roles.text.primary;
-        Muted = roles.text.muted;
-        Title = roles.accent.tertiary;
-        Annotation = roles.text.muted;
-        Guidance = roles.accent.primary;
-        Important = roles.accent.secondary;
-        AlertInfo = roles.state.info;
-        AlertWarn = roles.state.warning;
-        AlertError = roles.state.danger;
-        SyntaxCommand = roles.syntax.function;
-        SyntaxFlag = roles.syntax.operator;
-        SyntaxString = roles.syntax.string;
-        SyntaxVariable = roles.syntax.variable;
-        SyntaxOperator = roles.syntax.operator;
-        SyntaxComment = roles.syntax.comment;
-      };
-    };
 in
 {
 
@@ -130,53 +100,8 @@ in
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isLinux;
-      atuinSettings =
-        baseAtuinSettings
-        // {
-          show_whats_new = false;
-          daemon = {
-            enabled = true;
-          }
-          // lib.optionalAttrs isLinux {
-            systemd_socket = true;
-          };
-          logs = {
-            dir = config.logsDir;
-            level = "error";
-            retention = "14d";
-          };
-          security.sensitive_files = [
-            "~/.local/state/op/**"
-            "~/.local/state/mcp-auth/**"
-            "~/.config/pg/pgpass"
-            "~/.config/gam/oauth2service.json"
-            "~/.config/doppler/**"
-            "~/.config/rclone/**"
-            "~/.config/docker/config.json"
-            "~/.local/share/gnupg/private-keys-v1.d/**"
-            "~/.cache/aws/**"
-          ];
-          threads = baseAtuinSettings.threads // {
-            resume = config.resumeCommands;
-          };
-          theme.name = theme.name;
-        }
-        // lib.optionalAttrs (config.syncAddress != null) {
-          sync_address = config.syncAddress;
-        };
-      atuinConfigFile = formatFile "toml" pkgs "config.toml" atuinSettings;
-      atuinThemeFile = formatFile "toml" pkgs "${theme.name}.toml" (themeOf theme);
-      atuinConfigDir = pkgs.linkFarm "atuin-config" [
-        {
-          name = "config.toml";
-          path = atuinConfigFile;
-        }
-        {
-          name = "themes/${theme.name}.toml";
-          path = atuinThemeFile;
-        }
-      ];
+      inherit (theme) roles;
+      themeFile = "themes/${theme.name}.toml";
     in
     {
       options = {
@@ -190,18 +115,54 @@ in
         };
         resumeCommands = lib.mkOption {
           type = lib.types.attrsOf lib.types.str;
-          default = defaultResumeCommands;
+          default = resumeCommands;
+        };
+        # Files whose reads Atuin keeps out of captured output
+        sensitiveFiles = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
         };
       };
       config = {
         package = lib.mkDefault (pkgFor "atuin");
-        envDefault.ATUIN_CONFIG_DIR = atuinConfigDir;
-        buildCommand.validateConfig = lib.mkIf (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
-          HOME="$TMPDIR" ATUIN_CONFIG_DIR=${atuinConfigDir} ${lib.getExe config.package} config check
-        '';
-        passthru = {
-          config = atuinConfigFile;
-          theme = atuinThemeFile;
+        envDefault.ATUIN_CONFIG_DIR = pkgs.linkFarm "atuin-config" {
+          "config.toml" = formatFile "toml" pkgs "config.toml" (
+            lib.recursiveUpdate settings {
+              daemon = {
+                enabled = true;
+                systemd_socket = pkgs.stdenv.hostPlatform.isLinux;
+              };
+              logs = {
+                dir = config.logsDir;
+                level = "error";
+                retention = "14d";
+              };
+              threads.resume = config.resumeCommands;
+              security.sensitive_files = config.sensitiveFiles;
+              theme.name = theme.name;
+            }
+            // lib.optionalAttrs (config.syncAddress != null) { sync_address = config.syncAddress; }
+          );
+          ${themeFile} = formatFile "toml" pkgs (baseNameOf themeFile) {
+            theme.name = theme.name;
+            colors = theme.hexOf {
+              Base = roles.text.primary;
+              Muted = roles.text.muted;
+              Title = roles.accent.tertiary;
+              Annotation = roles.text.muted;
+              Guidance = roles.accent.primary;
+              Important = roles.accent.secondary;
+              AlertInfo = roles.state.info;
+              AlertWarn = roles.state.warning;
+              AlertError = roles.state.danger;
+              SyntaxCommand = roles.syntax.function;
+              SyntaxFlag = roles.syntax.operator;
+              SyntaxString = roles.syntax.string;
+              SyntaxVariable = roles.syntax.variable;
+              SyntaxOperator = roles.syntax.operator;
+              SyntaxComment = roles.syntax.comment;
+            };
+          };
         };
       };
     };
@@ -220,21 +181,11 @@ in
         ...
       }:
       let
-        inherit (config.local) user;
-        inherit (config.local.site) network;
-        inherit (network.github) owner;
-        cfgAtuin = config.local.atuin;
-        inherit (config.services) atuin postgresql;
-        inherit (config.local.postgresql) socketDirectory;
+        inherit (config.services) atuin;
+        inherit (config.local.site.network.github) owner;
+        state = "atuin";
 
-        # --- [ENDPOINT]
-
-        name = "atuin";
-        metricsHost = config.systemd.services.${name}.environment.ATUIN_METRICS__HOST or null;
-
-        # --- [OWNER_ACCOUNT]
-
-        # An existing account keeps its sessions, and only the first boot needs registration.
+        # Owner account registers once, and later boots reset only its password
         ownerAccount =
           let
             userCommand = "${lib.getExe' atuin.package "atuin-server"} admin user";
@@ -248,81 +199,43 @@ in
       in
       {
         imports = [
-          aspects.nixos.postgresql
-          aspects.nixos.routes
-          aspects.nixos.systemd-hardening
+          portOptions
           siteOptions
         ];
 
-        # --- [OPTIONS]
-
-        options.local.atuin.metricsPort = lib.mkOption {
-          type = lib.types.port;
-          default = defaultMetricsPort;
-        };
-
         # --- [DEFINITIONS]
 
-        config.local.ports = {
-          ${toString atuin.port} = name;
-          ${toString cfgAtuin.metricsPort} = "${name}.metrics";
-        };
-
-        config.local.routes.${name} = {
-          address = atuin.host;
-          subroutes.metrics = {
-            address = lib.mkIf (metricsHost != null) metricsHost;
-            paths = [ "/metrics" ];
-            allowlist = network.tailnet.cidrs;
-          };
-        };
-
-        config.local.machineSecrets.secrets.atuin-password = {
-          ref = user.onePassword.ref "ATUIN_PASSWORD/credential";
-          services = [ name ];
+        local.ports.${toString atuin.port} = "atuin";
+        local.routes.atuin = { };
+        local.machineSecrets.secrets.atuin-password = {
+          ref = config.local.user.onePassword.ref "ATUIN_PASSWORD/credential";
+          services = [ "atuin" ];
         };
 
         # --- [ATUIN]
 
-        config.services.atuin = {
+        services.atuin = {
           enable = true;
-          package = lib.mkDefault pkgs.local.atuin;
+          package = pkgs.local.atuin;
           maxHistoryLength = 65536;
-          database.uri = lib.mkDefault (
-            if !atuin.database.createLocally then
-              null
-            else if socketDirectory == null then
-              throw "Atuin's local database requires a PostgreSQL socket directory"
-            else
-              "postgresql:///${name}?host=${lib.escapeURL socketDirectory}&port=${toString postgresql.settings.port}"
-          );
+          database = {
+            createLocally = false;
+            # Server opens the database in WAL mode and creates it when missing
+            uri = "sqlite:///var/lib/${state}/atuin.db";
+          };
         };
 
-        config.systemd.services.${name} = {
+        systemd.services.atuin = {
           environment = {
-            # systemd expands specifiers in Environment=, including URL-encoded socket paths.
-            ATUIN_DB_URI = lib.mkIf (atuin.database.uri != null) (
-              lib.mkForce (lib.replaceString "%" "%%" atuin.database.uri)
-            );
             RUST_LOG = "warn,atuin_server=info";
-            # A 32 MiB transcript line can expand when encrypted and encoded.
-            ATUIN_MAX_RECORD_SIZE = "64MiB";
             ATUIN_TRUSTED_PROXIES = "127.0.0.1/32,::1/128";
-            ATUIN_METRICS__ENABLE = "true";
-            ATUIN_METRICS__PORT = toString cfgAtuin.metricsPort;
-          };
-          hardening = {
-            profile = "network";
-            privateTmp = "disconnected";
-            maxExposure = 40;
           };
           serviceConfig = {
             LoadCredential = [ "password:${config.local.machineSecrets.secrets.atuin-password.path}" ];
             ExecStartPre = [ ownerAccount ];
+            StateDirectory = state;
             Restart = "on-failure";
             RestartSec = "5s";
-            RestartSteps = 4;
-            RestartMaxDelaySec = "1min";
           };
         };
       };
@@ -340,25 +253,14 @@ in
         ...
       }:
       let
-        inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
-        inherit (config.local) host;
-
-        # --- [PACKAGE]
-
-        atuinPkg = pkgs.wrapped.atuin.wrap {
-          syncAddress = config.local.site.network.services.atuin.url;
-          logsDir = "${config.xdg.stateHome}/atuin/logs";
-          inherit (config.local.atuin) resumeCommands;
-        };
-        atuin = lib.getExe atuinPkg;
+        atuin = lib.getExe config.programs.atuin.package;
 
         # --- [ZSH_INIT_SCRIPT]
 
-        atuinPtyProxyInit = zshInit "atuin-pty-proxy-init" { } ''
+        ptyProxyInit = zshInit "atuin-pty-proxy-init" { } ''
           ${atuin} pty-proxy init zsh > $out/init.zsh
         '';
-
-        atuinShellInit = zshInit "atuin-init" { } ''
+        shellInit = zshInit "atuin-init" { } ''
           HOME="$TMPDIR" ATUIN_PTY_PROXY__ENABLED=false ${atuin} init zsh > $out/init.zsh
           substituteInPlace $out/init.zsh \
             --replace-fail \
@@ -373,81 +275,60 @@ in
 
         options.local.atuin.resumeCommands = lib.mkOption {
           type = lib.types.attrsOf lib.types.str;
-          default = defaultResumeCommands;
-        };
-        # --- [USER_SERVICES]
-
-        config.systemd.user = lib.mkIf isLinux {
-          services.atuin-daemon = {
-            Unit = {
-              Description = "Atuin daemon";
-              Requires = [ "atuin-daemon.socket" ];
-            };
-            Install = {
-              Also = [ "atuin-daemon.socket" ];
-              WantedBy = [ "default.target" ];
-            };
-            Service = {
-              ExecStart = "${atuin} daemon start";
-              Restart = "on-failure";
-              RestartSteps = 3;
-              RestartMaxDelaySec = 6;
-            };
-          };
-          sockets.atuin-daemon = {
-            Unit.Description = "Atuin daemon socket";
-            Install.WantedBy = [ "sockets.target" ];
-            Socket = {
-              ListenStream = "%t/atuin.sock";
-              SocketMode = "0600";
-              RemoveOnStop = true;
-            };
-          };
+          default = resumeCommands;
         };
 
         # --- [PACKAGES]
 
-        config.home.packages = [ atuinPkg ];
+        config.programs.atuin = {
+          enable = true;
+          package = pkgs.wrapped.atuin.wrap {
+            syncAddress = config.local.site.network.services.atuin.url;
+            logsDir = "${config.xdg.stateHome}/atuin/logs";
+            inherit (config.local.atuin) resumeCommands;
+            sensitiveFiles =
+              let
+                inherit (config.home) sessionVariables;
+                inherit (config.xdg) configHome;
+              in
+              [
+                "${dirOf config.local.secrets.sessionCache}/**"
+                "${sessionVariables.MCP_REMOTE_CONFIG_DIR}/**"
+                config.local.secrets.gamServiceAccount
+                "${configHome}/doppler/**"
+                "${configHome}/rclone/**"
+                "${sessionVariables.DOCKER_CONFIG}/config.json"
+                "${sessionVariables.GNUPGHOME}/private-keys-v1.d/**"
+                "${sessionVariables.AWS_CLI_CACHE_DIR}/**"
+              ];
+          };
+          daemon.enable = true;
+        };
 
         # --- [CONFIG_FILES]
 
-        config.home.file.".atuin/themes/${config.local.theme.name}.toml".source = atuinPkg.theme;
+        # Wrapper ATUIN_CONFIG_DIR holds the whole configuration
+        config.xdg.configFile."atuin/config.toml".enable = false;
 
         # --- [LAUNCHD]
 
-        config.launchd.agents.atuin-daemon = lib.mkIf isDarwin {
-          enable = true;
-          restartTriggers = [ atuinPkg.config ];
-          config = launchdJob {
-            name = "atuin-daemon";
-            argv = [
-              atuin
-              "daemon"
-              "start"
-              "--force"
-            ];
-            logDir = "${host.logDir}/launchd";
-            extra = {
-              KeepAlive = {
-                Crashed = true;
-                SuccessfulExit = false;
-              };
-              ProcessType = "Standard";
-              LowPriorityBackgroundIO = true;
-            };
-          };
-        };
+        # --force takes over a daemon that a shell client started before the agent
+        config.launchd.agents.atuin-daemon.config.ProgramArguments = lib.mkForce [
+          atuin
+          "daemon"
+          "start"
+          "--force"
+        ];
 
         # --- [ZSH_INIT]
 
         config.programs.zsh = {
           envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
-            [[ ! -o interactive || ''${TERM-} == dumb ]] || source ${atuinPtyProxyInit}/init.zsh
+            [[ ! -o interactive || ''${TERM-} == dumb ]] || source ${ptyProxyInit}/init.zsh
           '';
-
           initContent = lib.mkOrder zshOrder.atuin ''
             if ${zshHasEditor}; then
-              source ${atuinShellInit}/init.zsh
+              source ${shellInit}/init.zsh
               ZSH_AUTOSUGGEST_STRATEGY=(history)
             fi
           '';

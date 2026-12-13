@@ -38,8 +38,6 @@
     { pkgs, ... }:
     {
 
-      # --- [PACKAGES]
-
       home.packages = [ pkgs.wrapped.tmux ];
     };
 }

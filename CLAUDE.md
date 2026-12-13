@@ -34,7 +34,6 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 - Keep app identity and installation in the [catalog](modules/macos/catalog.nix). Put app policy in its native module or supported interface
 - Keep personal and account-synced preferences editable. Seed defaults once when required and preserve existing profiles and later edits
 - Name files for their subject. Keep product identifiers in the data rows consumed by reusable code
-- Follow the path and root lock rules in `testRepoHygiene`. [Checks](modules/repo/checks.nix)
 - Keep the repo and templates free of `.envrc` and `default.nix`
 - Stage new and removed paths before evaluating a Git-backed flake so it sees the intended source
 
@@ -79,7 +78,10 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 
 - Refer to upstream packages through `pkgs.<name>` and local siblings through unqualified arguments. The current recipe's own argument recurses
 - Use the upstream name for `pkgs.local` overrides and `mkPackageOverride pkgs.<name>` where appropriate
-- Keep `version` and `src` literal in recipes managed by `nix-update`. Put flags in `passthru.nixUpdate`
+- Delete a recipe or override once nixpkgs-unstable ships its version, and keep only the patches and features nixpkgs lacks
+- Keep `version` and `src` literal in `nix-update` recipes, flags in `passthru.updateScript = nix-update-script { extraArgs = [ ... ]; }`
+- Give every pin an update path: a manifest row for release assets, `passthru.updateScript` for recipes, a lock file for tool bundles
+- Read the Node major through `pkgs.local.nodejs` and `pkgs.local.nodejs-slim`, which the manifest's `toolchains.node` selects
 - Use `meta.hydraPlatforms = [ ]` to exclude an upstream-identical build from the cache plan
 - Use `makeBinaryWrapper` for static wrappers and `makeShellWrapper` for wrappers with `--run`
 - Use `writeShellApplication` for scripts with runtime inputs and `writeShellScriptBin` for a raw script
@@ -95,7 +97,6 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 - Keep CI target selection in the Nix plan. [CI plan](modules/repo/ci.nix)
 - Keep runner behavior in the released action. [Action](.github/actions/nix-env/action.yml)
 - Test the distributed entry when changing the action. Prove cache publication with a retained closure and an independent substitution
-- Preserve PostgreSQL's major-version switch inhibitor and application database and role identities. [PostgreSQL](modules/services/postgresql.nix)
 - Use `nh search options --scope=nix-darwin` or `nh search options --scope=home-manager` for option discovery
 
 ## [05]-[VERIFICATION]
@@ -111,10 +112,7 @@ Run each build, check, test, install, cleanup, and prune in its own background t
 |  [05]   | One flake check     | `nix build .#checks.<system>.<name>`                                       |
 |  [06]   | Homebrew casks      | `brew style modules/macos/Casks/*.rb`                                      |
 |  [07]   | Effective option    | `nix eval .#darwinConfigurations.macbook.config.<attr>`                    |
-|  [08]   | Derivation changes  | `nix eval --json .#lib.drvPaths`                                           |
-|  [09]   | CI cache plan       | `nix eval --option allow-import-from-derivation false --json .#lib.ciPlan` |
-|  [10]   | Benchmark options   | `nix run .#bench -- --help`                                                |
-|  [11]   | Package audit       | `nix run .#hammer`                                                         |
-|  [12]   | Preview pin updates | `nix run .#update-pins -- --dry-run`                                       |
+|  [08]   | CI cache plan       | `nix eval --option allow-import-from-derivation false --json .#lib.ciPlan` |
+|  [09]   | Preview pin updates | `nix run .#update-pins -- --dry-run`                                       |
 
-Use the [check definitions](modules/repo/checks.nix) for invariants, generated shell scripts, and consumer contracts. [VM checks](modules/repo/vm-tests.nix) require the applicable Linux runtime. The [cache workflow](.github/workflows/build-cache.yml) selects the runners for each system.
+[Cache workflow](.github/workflows/build-cache.yml) selects the runners for each system.

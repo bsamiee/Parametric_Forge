@@ -1,40 +1,29 @@
 {
-  description = "Minimal consumer flake with a shared overlay and a locked devShell";
+  description = "Project whose shells read their toolchains from its manifests";
 
-  inputs = {
-    nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
-    flake-parts = {
-      url = "github:hercules-ci/flake-parts";
-      inputs.nixpkgs-lib.follows = "nixpkgs";
-    };
-    platform = {
-      url = "github:OWNER/PLATFORM";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.flake-parts.follows = "flake-parts";
-      inputs.nix-darwin.follows = "";
-      inputs.home-manager.follows = "";
-      inputs.nix-index-database.follows = "";
-      inputs.disko.follows = "";
-      inputs.deploy-rs.follows = "";
-      inputs.niks3.follows = "";
-      inputs.llm-agents.follows = "";
+  inputs.platform = {
+    url = "github:OWNER/PLATFORM";
+    inputs = {
+      nix-darwin.follows = "";
+      home-manager.follows = "";
+      nix-index-database.follows = "";
+      disko.follows = "";
+      llm-agents.follows = "";
     };
   };
 
+  # rust-toolchain.toml, uv.lock, package.json, global.json and CMakePresets.json select each toolchain
   outputs =
-    inputs@{
-      flake-parts,
-      platform,
-      ...
-    }:
-    flake-parts.lib.mkFlake { inherit inputs; } {
-      imports = [ platform.flakeModules.default ];
-
+    inputs:
+    inputs.platform.lib.mkFlake { inherit inputs; } {
       perSystem =
         { pkgs, ... }:
         {
           devEnvs = {
-            slices.default.packages = [ pkgs.jq ];
+            slices.default = {
+              rust = { };
+              packages = [ pkgs.jq ];
+            };
             shells.default = [ "default" ];
           };
         };

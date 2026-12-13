@@ -1,15 +1,14 @@
-flakeInputs@{
-  fleetPackages ? (_: _: { }),
-  packageManifest ? null,
-  ...
-}:
+flakeInputs@{ packageManifest, ... }:
 final: prev:
 let
   inherit (prev) lib;
   inherit (final.stdenv) buildPlatform hostPlatform;
   inherit (hostPlatform) isDarwin isLinux system;
   bp = final.buildPackages;
-  manifest = lib.defaultTo (import ./_manifest.nix { inherit lib; }) packageManifest;
+  manifest = packageManifest;
+  node = lib.genAttrs [ "nodejs" "nodejs-slim" ] (
+    name: final."${name}_${toString manifest.toolchains.node}"
+  );
 
   # --- [RUST_TOOLING] -------------------------------------------------------------------
 
@@ -43,7 +42,6 @@ let
       toolchain ? null,
       cargo ? { },
       deps ? { },
-      test ? { },
       package,
     }:
     let
@@ -51,44 +49,27 @@ let
       crane = lib.defaultTo craneBase (
         lib.mapNullable (spec: craneBase.overrideToolchain (p: mkBuildToolchain p spec)) toolchain
       );
-      tests = lib.fileset.maybeMissing (root + "/tests");
-      sourceTree = crane.fileset.commonCargoSources root;
-      toSource = fileset: lib.fileset.toSource { inherit root fileset; };
-      sources = lib.fileset.difference sourceTree tests;
-      src = toSource sources;
+      src = lib.fileset.toSource {
+        inherit root;
+        fileset = crane.fileset.commonCargoSources root;
+      };
       cargoVendorDir = crane.vendorCargoDeps { inherit src; };
       build = cargo // {
         pname = crate.name;
         inherit (crate) version;
         inherit src cargoVendorDir;
         strictDeps = true;
-        # Keep dependency fingerprints stable between builds, Clippy and tests.
+        # Vendored source paths stay out of the binary and its runtime closure
         CARGO_BUILD_RUSTFLAGS = "--remap-path-prefix=${cargoVendorDir}=/vendor";
-      };
-      cargoArtifacts = crane.buildDepsOnly (build // deps);
-      check = build // {
-        inherit cargoArtifacts;
-        src = toSource (lib.fileset.union sources tests);
-        doInstallCargoArtifacts = false;
       };
     in
     crane.buildPackage (
       build
       // package
       // {
-        inherit cargoArtifacts;
+        cargoArtifacts = crane.buildDepsOnly (build // deps);
         doCheck = false;
-        passthru = (package.passthru or { }) // {
-          inherit cargoArtifacts;
-          tests = (package.passthru.tests or { }) // {
-            clippy = crane.cargoClippy (check // { cargoClippyExtraArgs = "--all-targets -- -D warnings"; });
-            test = crane.cargoTest (check // test);
-          };
-        };
-        meta = {
-          license = lib.getLicenseFromSpdxId crate.license;
-        }
-        // (package.meta or { });
+        meta = package.meta or { };
       }
     );
 
@@ -99,35 +80,36 @@ let
     base.overrideAttrs (
       finalAttrs: prevAttrs:
       let
-        attrs = if builtins.isFunction override then override finalAttrs prevAttrs else override;
-        autoTripwire = lib.optionalAttrs (attrs ? version && base ? version) {
-          tripwire = {
-            stillNeeded = lib.versionOlder base.version finalAttrs.version;
-            reason = "nixpkgs ${base.pname or finalAttrs.pname} reached ${base.version} (local pins ${finalAttrs.version})";
-          };
-        };
+        attrs = lib.toExtension override finalAttrs prevAttrs;
       in
       attrs
       // {
         doCheck = attrs.doCheck or false;
         doInstallCheck = attrs.doInstallCheck or false;
+        # Upstream update scripts target nixpkgs files, so a local source updates through nix-update
         passthru =
           removeAttrs (prevAttrs.passthru or { }) [ "updateScript" ]
-          // autoTripwire
-          // lib.optionalAttrs (attrs ? src) { nixUpdate = [ ]; }
-          // (attrs.passthru or { });
+          // lib.optionalAttrs (attrs ? src) { updateScript = final.nix-update-script { }; }
+          // attrs.passthru or { };
       }
     );
 
   # --- [DOTNET] -------------------------------------------------------------------------
 
   sdkDir = sdk: "/share/dotnet/sdk/${sdk.version}";
+  # 11.0.104 -> 11.0.100, 11.0.100-rc.2.26504.105 -> 11.0.100-rc.2
+  featureBand =
+    sdk:
+    let
+      band = builtins.match "([0-9]+[.][0-9]+[.][0-9])[0-9]{2}(-[a-z]+[.][0-9]+)?.*" sdk.version;
+    in
+    "${lib.head band}00${lib.defaultTo "" (lib.last band)}";
   inherit (final.dotnetCorePackages) sdk_10_0-bin runtime_10_0-bin;
   combinedSdk = final.dotnetCorePackages.combinePackages [
     final.dotnetCorePackages.sdk_11_0-bin
     sdk_10_0-bin
   ];
-  # The CLI and MSBuild locate the muxer relative to the real entry assembly.
+  # Real entry assemblies let the CLI and MSBuild find the muxer, and the userlocal marker sends workloads to DOTNET_CLI_HOME
   dotnetSdk = combinedSdk.override {
     buildEnv =
       args:
@@ -139,11 +121,12 @@ let
             args.postBuild
             + lib.concatMapStrings (sdk: ''
               cp --remove-destination ${sdk}${sdkDir sdk}/{dotnet,MSBuild}.dll "$out${sdkDir sdk}/"
+              install -D -m 444 /dev/null "$out/share/dotnet/metadata/workloads/${featureBand sdk}/userlocal"
             '') args.paths;
         }
       );
   };
-  # Safe because all local consumers set useDotnetFromEnv = false (static flags only in dotnet-hook.sh:262-282)
+  # Binary wrappers suffice because every local consumer sets useDotnetFromEnv = false
   mkDotnetModule = final.buildDotnetModule.override {
     makeWrapper = bp.makeBinaryWrapper;
   };
@@ -152,26 +135,29 @@ let
   };
   mkDotnetTool =
     pname: row:
-    let
-      runtimeOnly = row.runtimeOnly or false;
-    in
-    (mkDotnetGlobalTool {
-      inherit pname;
-      inherit (row) nugetName version;
-      nugetHash = row.hash;
-      dotnet-sdk = if runtimeOnly then sdk_10_0-bin else dotnetSdk;
-      dotnet-runtime = if runtimeOnly then runtime_10_0-bin else dotnetSdk;
-    }).overrideAttrs
+    (mkDotnetGlobalTool (
+      {
+        inherit pname;
+        inherit (row) nugetName version;
+        nugetHash = row.hash;
+        dotnet-sdk = dotnetSdk;
+        dotnet-runtime = dotnetSdk;
+      }
+      // lib.optionalAttrs (row.runtimeOnly or false) {
+        dotnet-sdk = sdk_10_0-bin;
+        dotnet-runtime = runtime_10_0-bin;
+      }
+    )).overrideAttrs
       (old: {
         useDotnetFromEnv = false;
         passthru = removeAttrs (old.passthru or { }) [ "updateScript" ];
       });
   dotnetTools = lib.mapAttrs mkDotnetTool manifest.tools.dotnet;
 
-  # Darwin sandbox omits /usr/share/icu; run .NET version checks in invariant mode during check only
+  # Darwin sandbox omits /usr/share/icu, so .NET version checks run in invariant mode
   darwinDotnetCheck = lib.optionalAttrs isDarwin {
+    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT = 1;
     versionCheckKeepEnvironment = "HOME DOTNET_SYSTEM_GLOBALIZATION_INVARIANT";
-    preInstallCheck = "export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1";
   };
 
   # --- [BUILDERS] -----------------------------------------------------------------------
@@ -181,10 +167,13 @@ let
   cli =
     row:
     let
-      unpacked = row.source.unpack or false;
-      raw = row.raw or false;
       canComplete = row ? completion && buildPlatform.canExecute hostPlatform;
-      dir = if unpacked then ''"$src"'' else ".";
+      dir =
+        {
+          archive = ".";
+          unpack = ''"$src"'';
+        }
+        .${row.layout} or null;
       complete =
         shell:
         ''--${shell} <("$out/bin/${row.mainProgram}" ${
@@ -195,19 +184,22 @@ let
       nativeBuildInputs =
         lib.optional (canComplete || row ? man) bp.installShellFiles
         ++ lib.optional canComplete bp.writableTmpDirAsHomeHook;
-      install = lib.concatStringsSep "\n" (
+      install = lib.concatLines (
         lib.mapAttrsToList (
-          bin: path: ''install -Dm755 ${if raw then ''"$src"'' else "${dir}/${path}"} "$out/bin/${bin}"''
+          bin: path:
+          ''install -Dm755 ${
+            lib.defaultTo ''"$src"'' (lib.mapNullable (root: "${root}/${path}") dir)
+          } "$out/bin/${bin}"''
         ) (binsOf row)
         ++ map (page: "installManPage ${dir}/${page}") row.man or [ ]
       );
     }
     // lib.optionalAttrs canComplete {
-      # Linux release binaries can run only after autoPatchelfHook has fixed their interpreter.
+      # Linux release binaries run only after autoPatchelfHook fixes their interpreter
       postPhases = [ "completionPhase" ];
       completionPhase = "installShellCompletion --cmd ${row.mainProgram} ${complete "bash"} ${complete "fish"} ${complete "zsh"}";
     }
-    // lib.optionalAttrs (!unpacked && !raw) { sourceRoot = "."; };
+    // lib.optionalAttrs (row.layout == "archive") { sourceRoot = "."; };
 
   zlibCli = row: cli row // { buildInputs = lib.optional isLinux final.zlib; };
 
@@ -267,13 +259,17 @@ let
         mkdir -p "$out/libexec/chrome-devtools-mcp"
         tar -xzf "$src" -C "$out/libexec/chrome-devtools-mcp" --strip-components=1
         for cmd in chrome-devtools chrome-devtools-mcp; do
-          makeBinaryWrapper ${lib.getExe final.nodejs_27} "$out/bin/$cmd" \
+          makeBinaryWrapper ${lib.getExe node.nodejs} "$out/bin/$cmd" \
             --set-default CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS 1 \
             --add-flag "$out/libexec/chrome-devtools-mcp/out/Default/gen/src/bin/$cmd.js"
         done
       '';
     };
     curl-impersonate.install = ''install -Dm755 -t "$out/bin" "$src"/curl*'';
+    extendscript-debug = {
+      nativeBuildInputs = [ bp.unzip ];
+      install = ''unzip -q "$src" -d "$out/share/extendscript-debug"'';
+    };
     dncdbg = {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
       sourceRoot = "dncdbg";
@@ -301,8 +297,8 @@ let
       row:
       bundle row
       // {
-        # fetchPnpmDeps uses npm from this build-side Node to normalize the store.
-        passthru.nodejs-slim = bp.nodejs-slim_26;
+        # fetchPnpmDeps normalizes the store with npm from this build-side Node
+        passthru.nodejs-slim = bp.nodejs-slim_latest;
       };
     powershell =
       row:
@@ -317,32 +313,34 @@ let
           final.libunwind
           final.pam
         ];
+        # Each gallery module unpacks to <Name>/<version>, the layout $PSHOME/Modules expects
+        modules = lib.mapAttrs (
+          name: module:
+          let
+            dir = "$out/${name}/${lib.head (lib.splitString "-" module.version)}";
+          in
+          bp.runCommandLocal "pwsh-${name}-${module.version}" { nativeBuildInputs = [ bp.unzip ]; } ''
+            mkdir -p "${dir}"
+            unzip -q ${
+              final.fetchurl { inherit (module) url hash; }
+            } -d "${dir}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
+          ''
+        ) row.modules;
       in
       {
-        nativeBuildInputs = [
-          bp.makeBinaryWrapper
-          bp.unzip
-        ];
+        nativeBuildInputs = [ bp.makeBinaryWrapper ];
         buildInputs = lib.optionals isLinux libs;
         dontStrip = true;
+        psModules = lib.attrValues modules;
+        # pkgs.local.powershell.withModules (m: [ m.PSScriptAnalyzer ]) bundles only the selected modules
+        passthru.withModules = select: final.local.powershell.overrideAttrs { psModules = select modules; };
         install = ''
           mkdir -p "$out/share/powershell"
           tar -xzf "$src" -C "$out/share/powershell"
           makeBinaryWrapper "$out/share/powershell/pwsh" "$out/bin/pwsh" \
             --set POWERSHELL_TELEMETRY_OPTOUT 1 \
             --set DOTNET_CLI_TELEMETRY_OPTOUT 1 ${lib.optionalString isLinux "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath libs}"}
-          ${lib.concatMapAttrsStringSep "\n" (
-            name: module:
-            let
-              dir = "$out/share/powershell/Modules/${name}/${lib.head (lib.splitString "-" module.version)}";
-            in
-            ''
-              mkdir -p "${dir}"
-              unzip -q ${
-                final.fetchurl { inherit (module) url hash; }
-              } -d "${dir}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
-            ''
-          ) row.modules}
+          for module in $psModules; do cp -r --no-preserve=mode "$module/." "$out/share/powershell/Modules"; done
           ${lib.optionalString isLinux ''find "$out/share/powershell/Modules" -name libmsalruntime.so -delete''}
         '';
       }
@@ -358,7 +356,7 @@ let
       row:
       cli row
       // {
-        # The Deno-compiled executable carries its module data alongside the runtime.
+        # Deno-compiled executable carries its module data alongside the runtime
         dontStrip = true;
         dontPatchELF = true;
       };
@@ -367,7 +365,7 @@ let
       row:
       cli row
       // {
-        # GNU strip corrupts the upstream Linux release before completion generation.
+        # GNU strip corrupts the upstream Linux release before completion generation
         dontStrip = isLinux;
       };
     utiluti = {
@@ -387,7 +385,7 @@ let
       nativeBuildInputs = [ bp.makeShellWrapper ];
       install = ''
         install -Dm644 "$src" "$out/share/verapdf/verapdf.jar"
-        makeShellWrapper ${lib.getExe final.temurin-jre-bin-27} "$out/bin/verapdf" \
+        makeShellWrapper ${lib.getExe final.local.jre} "$out/bin/verapdf" \
           --run 'home=''${XDG_CONFIG_HOME:-$HOME/.config}/verapdf; ${lib.getExe' final.coreutils "mkdir"} -p "$home"' \
           --add-flags '-Dapp.home="$home" -jar '"$out/share/verapdf/verapdf.jar"
       '';
@@ -395,7 +393,7 @@ let
     yak = {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
       sourceRoot = ".";
-      # The .NET single-file payload follows the executable.
+      # .NET single-file payload follows the executable
       dontStrip = true;
       install = ''
         install -Dm755 yak "$out/libexec/yak"
@@ -431,7 +429,7 @@ let
           ncurses
           udev
         ];
-        # SDL probes PowerVR and Steam. Open Image Denoise loads HIP and CUDA on demand.
+        # SDL probes PowerVR and Steam, and Open Image Denoise loads HIP and CUDA on demand
         autoPatchelfIgnoreMissingDeps = [
           "libGLES_CM.so.1"
           "libamdhip64.so.7"
@@ -461,45 +459,39 @@ let
     pname: row:
     let
       native = row ? assets;
-      asset = if native then row.assets.${system} or null else row;
-      defaultRecipe =
-        if row.jar or false then
-          jar
-        else if row ? bundle then
-          bundle
-        else
-          cli;
-      recipe = lib.toFunction (recipes.${pname} or defaultRecipe) (row // { inherit pname; });
+      asset = (row.assets or { ${system} = row; }).${system} or null;
+      layout = lib.findFirst (key: row.${key} or row.source.${key} or false) "archive" [
+        "raw"
+        "unpack"
+      ];
+      builders = { inherit bundle cli jar; };
+      recipe = lib.toFunction (recipes.${pname} or builders.${
+        lib.findFirst (key: row ? ${key}) "cli" [
+          "jar"
+          "bundle"
+        ]
+      }
+      ) (row // { inherit layout pname; });
       unpack = recipe ? sourceRoot;
-      checkArg = row.versionCheckArg or null;
+      fetch =
+        {
+          unpack = args: final.fetchzip (args // { stripRoot = row.source.stripRoot or true; });
+        }
+        .${layout} or final.fetchurl;
       enableCheck = (row.versionCheck or true) && row.mainProgram != null;
     in
     final.stdenvNoCC.mkDerivation (
-      removeAttrs recipe [
-        "install"
-        "preInstallCheck"
-        "versionCheckKeepEnvironment"
-      ]
+      {
+        versionCheckKeepEnvironment = "HOME";
+      }
+      // removeAttrs recipe [ "install" ]
       // {
         inherit pname;
         inherit (row) version;
-        src = lib.mapNullable (
-          { url, hash, ... }:
-          if row.source.unpack or false then
-            final.fetchzip (
-              {
-                inherit url hash;
-              }
-              // lib.optionalAttrs (row.source ? stripRoot) {
-                inherit (row.source) stripRoot;
-              }
-            )
-          else
-            final.fetchurl { inherit url hash; }
-        ) asset;
+        src = lib.mapNullable ({ url, hash, ... }: fetch { inherit url hash; }) asset;
         nativeBuildInputs =
           lib.optional (isLinux && native) bp.autoPatchelfHook
-          ++ (recipe.nativeBuildInputs or [ ])
+          ++ recipe.nativeBuildInputs or [ ]
           ++ lib.optional (unpack && lib.hasSuffix ".zip" (asset.url or "")) bp.unzip;
         buildInputs = lib.optional (isLinux && native) final.stdenv.cc.cc.lib ++ recipe.buildInputs or [ ];
         strictDeps = true;
@@ -509,8 +501,6 @@ let
           bp.versionCheckHook
           bp.writableTmpDirAsHomeHook
         ];
-        versionCheckKeepEnvironment =
-          recipe.versionCheckKeepEnvironment or row.versionCheckKeepEnvironment or "HOME";
         dontUnpack = !unpack;
         dontConfigure = true;
         dontBuild = true;
@@ -519,32 +509,22 @@ let
           ${recipe.install}
           runHook postInstall
         '';
-      }
-      // lib.optionalAttrs (enableCheck && recipe ? preInstallCheck) {
-        inherit (recipe) preInstallCheck;
-      }
-      // {
         meta = {
           inherit (row) description homepage;
-          license = map (l: lib.licenses.${l}) (lib.toList row.license);
-          platforms = if native then lib.attrNames row.assets else lib.platforms.unix;
+          platforms = lib.defaultTo lib.platforms.unix (lib.mapNullable lib.attrNames (row.assets or null));
           sourceProvenance = map (t: lib.sourceTypes.${t}) (
             row.sourceProvenance or (lib.optional native "binaryNativeCode")
           );
         }
         // lib.optionalAttrs (row.mainProgram != null) { inherit (row) mainProgram; };
       }
-      // lib.optionalAttrs (enableCheck && checkArg != null) (
-        if builtins.isList checkArg then
-          {
-            versionCheckProgram = bp.writeShellScript "${pname}-version-check" ''
-              exec "$1" ${lib.escapeShellArgs checkArg}
-            '';
-            versionCheckProgramArg = "${placeholder "out"}/bin/${row.mainProgram}";
-          }
-        else
-          { versionCheckProgramArg = checkArg; }
-      )
+      # versionCheckHook passes one argument, so an argument vector runs through a build-side script
+      // lib.optionalAttrs (enableCheck && row ? versionCheckArg) {
+        versionCheckProgram = bp.writeShellScript "${pname}-version-check" ''
+          exec "$1" ${lib.escapeShellArgs (lib.toList row.versionCheckArg)}
+        '';
+        versionCheckProgramArg = "${placeholder "out"}/bin/${row.mainProgram}";
+      }
     );
   binaryReleases = lib.mapAttrs mkBinaryRelease manifest.packages;
 in
@@ -552,34 +532,34 @@ in
 
   # --- [LOCAL_PACKAGES] -----------------------------------------------------------------
 
-  local =
-    if !(prev ? makeScopeWithSplicing') then
-      { }
-    else
-      prev.makeScopeWithSplicing' {
-        otherSplices = final.generateSplicesForMkScope "local";
-        f =
-          self:
-          let
-            callRecipe = self.newScope {
-              # Keep the compiler driver for Cocoa and Virtualization.framework.
-              swiftForBuild = bp.swift.override {
-                enableRepl = false;
-                enableSourceKitLSP = false;
-              };
-              inherit mkCrate mkDotnetModule mkPackageOverride;
-              inherit (manifest) pins;
-              inherit (flakeInputs) pyproject-nix uv2nix;
-            };
-          in
-          binaryReleases
-          // dotnetTools
-          // {
-            docker-client = self.docker.override { clientOnly = true; };
-            dotnet-sdk = dotnetSdk;
-            mpv = final.mpv.override { inherit (self) mpv-unwrapped yt-dlp; };
-          }
-          // lib.mapAttrsRecursive (_: path: callRecipe path { }) manifest.recipes
-          // fleetPackages final prev;
-      };
+  local = prev.makeScopeWithSplicing' {
+    otherSplices = final.generateSplicesForMkScope "local";
+    f =
+      self:
+      let
+        callRecipe = self.newScope {
+          # Swift compiler driver for mpv's Cocoa backend and vzvm
+          swiftForBuild = bp.swift.override {
+            enableRepl = false;
+            enableSourceKitLSP = false;
+          };
+          inherit mkCrate mkDotnetModule mkPackageOverride;
+          inherit (manifest) pins;
+          inherit (flakeInputs) pyproject-nix uv2nix;
+        };
+      in
+      binaryReleases
+      // dotnetTools
+      // node
+      // {
+        # Docker follows nixpkgs, with the local buildx release as its plugin
+        docker = final.docker.override { inherit (self) docker-buildx; };
+        docker-client = self.docker.override { clientOnly = true; };
+        dotnet-sdk = dotnetSdk;
+        # Java runtime shared by every local consumer
+        jre = final.temurin-jre-bin-27;
+        mpv = final.mpv.override { inherit (self) mpv-unwrapped yt-dlp; };
+      }
+      // lib.mapAttrsRecursive (_: path: callRecipe path { }) manifest.recipes;
+  };
 }

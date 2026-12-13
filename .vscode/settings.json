@@ -1,13 +1,15 @@
 {
     // --- [GIT] -------------------------------------------------------------------------
+
     "git.autoRepositoryDetection": false,
 
     // --- [EXPLORER] --------------------------------------------------------------------
+
     "explorer.excludeGitIgnore": true,
-    "explorer.fileNesting.patterns": { "flake.nix": ".editorconfig, flake.lock, ruff.toml, statix.toml, ty.toml" },
+    "explorer.fileNesting.patterns": { "flake.nix": ".editorconfig, flake.lock" },
 
     // --- [NIX] -------------------------------------------------------------------------
-    "nix.serverPath": ["nixd", "--semantic-tokens=true", "--nixos-options-expr={}", "--nixpkgs-expr={}"],
+
     "nix.serverSettings": {
         "nixd": {
             "nixpkgs": { "expr": "(builtins.getFlake (\"git+file://\" + builtins.toString ./.)).currentSystem.allModuleArgs.pkgs" },

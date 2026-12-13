@@ -2,6 +2,7 @@
   fetchFromGitHub,
   installFonts,
   lib,
+  nix-update-script,
   stdenvNoCC,
 }:
 
@@ -24,11 +25,10 @@ stdenvNoCC.mkDerivation {
   __structuredAttrs = true;
   strictDeps = true;
   nativeBuildInputs = [ installFonts ];
-  passthru.nixUpdate = [ "--version=branch" ];
+  passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   meta = {
     description = "Markazi Text, Qahiri, and Reem Kufi Arabic families from the Google Fonts repository";
     homepage = "https://github.com/google/fonts";
-    license = lib.licenses.ofl;
     platforms = lib.platforms.all;
   };
 }

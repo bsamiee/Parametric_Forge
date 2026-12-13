@@ -13,7 +13,7 @@ in
   local.applications.vscode = {
     id = "com.microsoft.VSCodeInsiders";
     path = "/Applications/${name}.app";
-    # The application catalog puts the bundle's own code-insiders on PATH
+    # Catalog appBins put the bundle's own code-insiders on PATH
     cask = {
       name = "visual-studio-code@insiders";
       args.no_binaries = true;
@@ -79,7 +79,7 @@ in
       "resolved"
     ];
     schemes = [ "vscode-insiders" ];
-    preventSleep = true;
+    defaults.NSAppSleepDisabled = true;
     spotlightExclude = [ userDataDirectory ];
   };
 
@@ -96,31 +96,37 @@ in
       ...
     }:
     let
-      inherit (config.local) theme typography;
+      inherit (config.local) theme;
       inherit (config.local.applications.vscode.bins) code-insiders;
 
-      # --- [PATHS] ----------------------------------------------------------------------
+      # --- [PATHS]
 
       extensionsDir = "${config.home.homeDirectory}/${dataFolderName}/extensions";
       extensionsFile = "${extensionsDir}/extensions.json";
       userDataDir = "${config.home.homeDirectory}/${userDataDirectory}";
       devDir = baseNameOf config.local.host.devRoot;
 
-      # --- [APPEARANCE] -----------------------------------------------------------------
+      # --- [APPEARANCE]
 
-      colorTheme = "Evondev Dracula Darker Contrast New Color";
+      themeExtension =
+        {
+          dracula = {
+            id = "evondev.dracula-high-contrast";
+            name = "Evondev Dracula Darker Contrast New Color";
+          };
+        }
+        .${theme.name};
       fontFamily = lib.concatStringsSep ", " (
-        map (family: "'${family}'") typography.chains.mono ++ [ "monospace" ]
+        map (family: "'${family}'") theme.fonts.chains.mono ++ [ "monospace" ]
       );
 
-      # --- [EXCLUSIONS] -----------------------------------------------------------------
+      # --- [EXCLUSIONS]
 
       # Build outputs and links into the store, which file watchers would otherwise walk
       transientTrees = map (tree: "**/${tree}/**") [
         ".artifacts"
         ".build"
         ".cache"
-        ".direnv"
         ".nx"
         ".ruff_cache"
         ".venv"
@@ -139,7 +145,7 @@ in
         "uv.lock"
       ];
 
-      # --- [EXTENSIONS] -----------------------------------------------------------------
+      # --- [EXTENSIONS]
 
       # Dependencies install with their dependents, as the .NET runtime does with C#
       extensionSpec = {
@@ -148,7 +154,7 @@ in
           "charliermarsh.ruff"
           "ctcuff.font-preview"
           "eugenebokhan.metal-analyzer"
-          "evondev.dracula-high-contrast"
+          themeExtension.id
           "jnoortheen.nix-ide"
           "jq-syntax-highlighting.jq-syntax-highlighting"
           "justinwme.swiftlint-vsx"
@@ -173,16 +179,14 @@ in
         inherit (pins.pkl-vscode) version;
         path = pkgs.fetchurl { inherit (pins.pkl-vscode) url hash; };
       };
-      pklReceipt = "${config.xdg.stateHome}/vscode/pkl-vscode.json";
 
-      # --- [PREFERENCES] ----------------------------------------------------------------
+      # --- [PREFERENCES]
 
-      json = pkgs.formats.json { };
       tools = {
         dotnet = osConfig.local.dotnet.root;
-        # Gson writes the language server's final option fields during initialization.
+        # Gson writes final option fields of the language server during initialization
         java = pkgs.runCommandLocal "pkl-lsp-java" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
-          makeBinaryWrapper ${lib.getExe' pkgs.temurin-jre-bin-27 "java"} "$out" \
+          makeBinaryWrapper ${lib.getExe pkgs.local.jre} "$out" \
             --add-flag --enable-final-field-mutation=ALL-UNNAMED
         '';
         nixd = lib.getExe pkgs.nixd;
@@ -192,7 +196,12 @@ in
       };
       toolPaths = lib.mapAttrs (name: _: "${config.xdg.dataHome}/vscode/tools/${name}") tools;
       machineSettings = {
-        "nix.serverPath" = toolPaths.nixd;
+        # Errors only, nixd otherwise streams every LSP message to the output channel
+        "nix.serverPath" = [
+          toolPaths.nixd
+          "--log=error"
+          "--semantic-tokens=true"
+        ];
         "nix.serverSettings".nixd = {
           formatting.command = [ toolPaths.nixfmt ];
           nixpkgs.expr = "import ${builtins.toJSON toolPaths.nixpkgs} { }";
@@ -205,8 +214,8 @@ in
 
         # --- [APPEARANCE]
 
-        "workbench.colorTheme" = colorTheme;
-        "workbench.colorCustomizations"."[${colorTheme}]" = {
+        "workbench.colorTheme" = themeExtension.name;
+        "workbench.colorCustomizations"."[${themeExtension.name}]" = {
           "editorError.background" = "${theme.roles.state.danger.hex}33";
           "editorOverviewRuler.errorForeground" = theme.roles.state.danger.hex;
           "editorOverviewRuler.warningForeground" = theme.roles.state.warning.hex;
@@ -287,7 +296,6 @@ in
 
         # --- [TOML]
 
-        # Use the formatter from the same extension that supplies TOML diagnostics.
         "[toml]"."editor.defaultFormatter" = "tombi-toml.tombi";
 
         # --- [NIX]
@@ -339,101 +347,69 @@ in
         # Machine scope, so VS Code ignores it in workspace settings
         "cmake.languageServerOnlyMode" = true;
       };
-      settingsDefaults = json.generate "vscode-user-defaults.json" (machineSettings // settings);
 
-      # --- [CODE_WAIT] ------------------------------------------------------------------
+      # --- [CODE_WAIT]
 
       codeWait = pkgs.writeShellScriptBin "code-wait" ''exec ${lib.escapeShellArg code-insiders} --wait "$@"'';
     in
     {
-      imports = [
-        (import "${inputs.home-manager}/modules/programs/vscode/mkVscodeModule.nix" {
-          modulePath = [
-            "programs"
-            "vscode-insiders"
-          ];
-          packageName = "vscode";
-          inherit name nameShort dataFolderName;
-        })
-      ];
 
-      # --- [PACKAGES] -------------------------------------------------------------------
+      # --- [PACKAGES]
 
       home.packages = [ codeWait ];
-
-      # --- [VSCODE] ---------------------------------------------------------------------
-
-      programs.vscode-insiders = {
-        enable = true;
-        package = null;
-        profiles.default.mutableUserSettings = true;
-      };
       home.sessionVariables = {
         EDITOR = lib.getExe codeWait;
         VISUAL = lib.getExe codeWait;
       };
 
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
+      # --- [CONFIG_FILES]
 
       xdg.dataFile = lib.mapAttrs' (
         name: source: lib.nameValuePair "vscode/tools/${name}" { inherit source; }
       ) tools;
 
-      # --- [ACTIVATION] -----------------------------------------------------------------
+      # --- [ACTIVATION]
 
-      # Keep user edits and deletions after initial creation, even when defaults change.
-      local.activationStamps.seedVSCodePreferences.key = "vscode-initial-preferences";
-      local.activationStamps.installVSCodeExtensions = { };
+      # User edits and deletions persist after the first seed, even when defaults change
       local.initialFiles.seedVSCodePreferences = {
         target = "${userDataDir}/User/settings.json";
-        source = settingsDefaults;
+        source = (pkgs.formats.json { }).generate "vscode-user-defaults.json" (machineSettings // settings);
       };
-      home.activation = {
-        vscode-insidersProfiles = lib.mkIf (
-          removeAttrs config.programs.vscode-insiders.profiles [ "default" ] == { }
-        ) (lib.mkForce (lib.hm.dag.entryAfter [ "writeBoundary" ] ""));
-        installVSCodeExtensions = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] ''
-          provisionVSCodeExtensions() (
-            local cli=${lib.escapeShellArg code-insiders}
-            local index=${lib.escapeShellArg extensionsFile}
-            local receipt=${lib.escapeShellArg pklReceipt}
-            local stamp=${lib.escapeShellArg "${config.xdg.stateHome}/activation/installVSCodeExtensions.stamp"}
-            local -a code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"
-              --user-data-dir ${lib.escapeShellArg userDataDir}
-              --extensions-dir ${lib.escapeShellArg extensionsDir})
-            local -a selector=(${lib.getExe pkgs.jq} -n
-              --argjson desired ${lib.escapeShellArg (builtins.toJSON extensionSpec)}
-              --argjson pin ${lib.escapeShellArg (builtins.toJSON pklExtension)})
-            local -a args=()
-            local bootstrap=false prior=/dev/null staging
-            [[ ! -v DRY_RUN ]] || return 0
-            [[ -x $cli ]] || return
-            # The previous successful bootstrap also covers deliberate uninstalls.
-            [[ -e $stamp ]] || bootstrap=true
-            [[ ! -e $receipt ]] || prior=$receipt
-            [[ -e $index || -L $index ]] || index=${pkgs.writeText "empty-extension-index.json" "[]"}
-            mapfile -d "" -t args < <(
-              "''${selector[@]}" --raw-output0 --argjson bootstrap "$bootstrap" --slurpfile prior "$prior" \
-                --argjson captureReceipt false -f ${./vscode-extensions.jq} "$index"
-            )
-            wait "$!" || return
-            local pin=''${args[0]} releaseCount=''${args[1]}
-            if [[ -n $pin ]]; then
-              run "''${code[@]}" --install-extension "$pin" || return
-              mkdir -p -- "''${receipt%/*}" || return
-              staging=''${ mktemp -- "$receipt.XXXXXX"; } || return
-              trap 'rm -f -- "$staging"' EXIT
-              "''${selector[@]}" -ec --argjson captureReceipt true -f ${./vscode-extensions.jq} \
-                ${lib.escapeShellArg extensionsFile} >"$staging" || return
-              mv -T -- "$staging" "$receipt" || return
-            fi
-            # The CLI requests prereleases for the entire Marketplace batch.
-            (( releaseCount == 0 )) || run "''${code[@]}" "''${args[@]:2:releaseCount}" || return
-            (( ''${#args[@]} == releaseCount + 2 )) || run "''${code[@]}" --pre-release "''${args[@]:releaseCount+2}"
+      # Desired set installs once per machine so later uninstalls stay, and the Pkl VSIX follows its pin
+      local.activationStamps.installVSCodeExtensions = { };
+      home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] ''
+        provisionVSCodeExtensions() (
+          local cli=${lib.escapeShellArg code-insiders} index=${lib.escapeShellArg extensionsFile}
+          local bootstrap=false pin
+          local -a release pre code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"
+            --user-data-dir ${lib.escapeShellArg userDataDir} --extensions-dir ${lib.escapeShellArg extensionsDir})
+          [[ ! -v DRY_RUN ]] || return 0
+          [[ -x $cli ]] || return
+          [[ -e ${lib.escapeShellArg "${config.xdg.stateHome}/activation/installVSCodeExtensions.stamp"} ]] || bootstrap=true
+          [[ -e $index ]] || index=/dev/null
+          {
+            IFS= read -r pin
+            read -ra release
+            read -ra pre
+          } < <(
+            ${lib.getExe pkgs.jq} -rs --argjson bootstrap "$bootstrap" \
+              --argjson desired ${lib.escapeShellArg (builtins.toJSON extensionSpec)} \
+              --argjson pin ${lib.escapeShellArg (builtins.toJSON pklExtension)} '
+                (add // []) | INDEX(.[]; .identifier.id | ascii_downcase) as $installed
+                | (($installed[$pin.id] | .metadata.source == "vsix" and .version != $pin.version) // $bootstrap
+                   | select(.) | $pin.path) // "",
+                  ($desired.release, $desired.preRelease
+                   | map(select($bootstrap and $installed[ascii_downcase] == null) | "--install-extension", .) | join(" "))
+              ' "$index"
           )
-          provisionVSCodeExtensions || _stamp_write=0
-          unset -f provisionVSCodeExtensions
-        '';
-      };
+          wait "$!" || return
+          [[ -z $pin ]] || run "''${code[@]}" --install-extension "$pin" || return
+          # CLI requests prereleases for the entire Marketplace batch
+          (( ! ''${#release[@]} )) || run "''${code[@]}" "''${release[@]}" || return
+          (( ! ''${#pre[@]} )) || run "''${code[@]}" --pre-release "''${pre[@]}"
+        )
+        provisionVSCodeExtensions || _stamp_write=0
+        unset -f provisionVSCodeExtensions
+      '';
     };
 }

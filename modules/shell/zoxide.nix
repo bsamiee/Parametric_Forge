@@ -4,40 +4,32 @@
       config,
       lib,
       pkgFor,
-      pkgs,
       zshInit,
       zshOrder,
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
-
-      # --- [ZSH_INIT_SCRIPT] ------------------------------------------------------------
-
+      # Init template reads these at generation and the binary at runtime; tmp roots cover both platforms
       zoxideVars = {
         _ZO_RESOLVE_SYMLINKS = "1";
-        _ZO_EXCLUDE_DIRS = lib.concatStringsSep ":" (
-          [ config.home.homeDirectory ]
+        _ZO_EXCLUDE_DIRS =
+          [
+            config.home.homeDirectory
+          ]
           ++
             lib.concatMap
               (path: [
                 path
                 "${path}/*"
               ])
-              (
-                if isDarwin then
-                  [
-                    "/private/tmp"
-                    "/private/var/tmp"
-                    "/private/var/folders"
-                  ]
-                else
-                  [
-                    "/tmp"
-                    "/var/tmp"
-                  ]
-              )
-        );
+              [
+                "/tmp"
+                "/var/tmp"
+                "/private/tmp"
+                "/private/var/tmp"
+                "/private/var/folders"
+              ]
+          |> lib.concatStringsSep ":";
       };
       zoxideInit = zshInit "zoxide-init" zoxideVars ''
         ${lib.getExe config.programs.zoxide.package} init zsh ${lib.escapeShellArgs config.programs.zoxide.options} > $out/init.zsh
@@ -54,18 +46,6 @@
         package = pkgFor "zoxide";
         options = [ "--cmd=cd" ];
       };
-
-      # --- [ACTIVATION] -----------------------------------------------------------------
-
-      home.activation.migrateZoxide = lib.mkIf isDarwin (
-        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          # Old managed generations used XDG for db.zo as well as db.txt.
-          zoxideDir=${lib.escapeShellArg "${config.xdg.dataHome}/zoxide"}
-          if [[ -f "$zoxideDir/db.zo" && ! -e "$zoxideDir/db.txt" ]]; then
-            run env _ZO_DATA_DIR="$zoxideDir" ${lib.getExe config.programs.zoxide.package} query --list >/dev/null
-          fi
-        ''
-      );
 
       # --- [ZSH_INIT] -------------------------------------------------------------------
 

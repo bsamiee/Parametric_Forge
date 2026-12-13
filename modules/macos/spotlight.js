@@ -8,93 +8,93 @@ const fm = $.NSFileManager.defaultManager;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ancestors = (path) => [...path.matchAll(/\//g)].slice(1).map(({ index }) => path.slice(0, index));
-
-const raise = (operation, error) => {
-    const description = error[0] && ObjC.unwrap(error[0].localizedDescription);
-    throw new Error(`spotlight-exclusions: ${operation}${description ? `: ${description}` : ""}`);
+const fail = (message) => {
+    throw new Error(`spotlight-exclusions: ${message}`);
 };
+
+const ancestors = (path) => [...path.matchAll(/\//g)].slice(1).map(({ index }) => path.slice(0, index));
 
 const attributes = (path) => ObjC.deepUnwrap(fm.attributesOfItemAtPathError(path, null));
 
 const indexPaths = (paths) => new Map(paths.filter((path) => path !== "").map((path) => [path.normalize(), path]));
 
-const isVolumeDirectory = (path, device) => {
-    const stat = attributes(path);
-    if (stat?.NSFileType !== "NSFileTypeDirectory" || stat.NSFileSystemNumber !== device) return false;
-    const resolved = ObjC.unwrap($.NSURL.fileURLWithPath(path).URLByResolvingSymlinksInPath.path);
-    return resolved.normalize() === path.normalize();
-};
+const serialize = (paths) => JSON.stringify([...paths].sort());
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function run([policyFile, scratch, scan]) {
+globalThis.run = ([policyFile, scratch, scan]) => {
     const error = Ref();
+    const raise = (operation) => fail(`${operation}: ${error[0] ? ObjC.unwrap(error[0].localizedDescription) : "unknown error"}`);
     const readText = (file) =>
-        ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, error)) ?? raise(`read ${file}`, error);
+        ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, error)) ?? raise(`read ${file}`);
     const readPlist = (file) =>
-        ObjC.deepUnwrap($.NSDictionary.dictionaryWithContentsOfURLError($.NSURL.fileURLWithPath(file), error)) ?? raise(`read ${file}`, error);
+        ObjC.deepUnwrap($.NSDictionary.dictionaryWithContentsOfURLError($.NSURL.fileURLWithPath(file), error)) ?? raise(`read ${file}`);
     const { volume, stateFile, paths } = readPlist(policyFile);
-    const device = attributes(volume)?.NSFileSystemNumber;
-    if (device === undefined) throw new Error("spotlight-exclusions: Data volume unavailable");
-
-    const stored = indexPaths(readPlist(`${scratch}/volume.plist`).Exclusions ?? []);
-    const recorded = indexPaths(fm.fileExistsAtPath(stateFile) ? JSON.parse(readText(stateFile)) : []);
-    let lastState = JSON.stringify([...recorded.values()].sort());
-    const writeState = (paths) => {
-        const serialized = JSON.stringify([...paths].sort());
-        if (serialized === lastState) return;
-        if (!$(serialized).writeToFileAtomicallyEncodingError(stateFile, true, $.NSUTF8StringEncoding, error)) raise(`write ${stateFile}`, error);
-        lastState = serialized;
+    const device = attributes(volume)?.NSFileSystemNumber ?? fail("Data volume unavailable");
+    const isVolumeDirectory = (path) => {
+        const stat = attributes(path);
+        return (
+            stat?.NSFileType === "NSFileTypeDirectory" &&
+            stat.NSFileSystemNumber === device &&
+            ObjC.unwrap($.NSURL.fileURLWithPath(path).URLByResolvingSymlinksInPath.path).normalize() === path.normalize()
+        );
     };
-
+    // mds frames the volume-relative client path with the Data mount prefix
     const excludable = (path) => {
-        // mds frames the volume-relative client path with the Data mount prefix.
         const size = Number($(volume + path).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding)) + 1;
         return size <= 0x400 && (size & 0x80) === 0;
     };
+    const persist = (managed, previous) => {
+        const serialized = serialize(managed.values());
+        return serialized === previous || $(serialized).writeToFileAtomicallyEncodingError(stateFile, true, $.NSUTF8StringEncoding, error)
+            ? serialized
+            : raise(`write ${stateFile}`);
+    };
+
+    const stored = indexPaths(readPlist(`${scratch}/volume.plist`).Exclusions ?? []);
+    const recorded = indexPaths(fm.fileExistsAtPath(stateFile) ? JSON.parse(readText(stateFile)) : []);
+    const manual = (key) => stored.has(key) && !recorded.has(key);
     const staticPaths = indexPaths(paths);
     const dynamicPaths = indexPaths(scan === "complete" ? readText(`${scratch}/dynamic`).split("\0") : []);
-    const manual = (key) => stored.has(key) && !recorded.has(key);
-    const desired = new Map();
-    const unsupported = [];
-    // Resolve ancestors first so covered paths never need filesystem queries.
-    const candidates = [...new Map([...dynamicPaths, ...staticPaths])].sort(([a], [b]) => a.length - b.length);
-    for (const [key, path] of candidates) {
-        if (manual(key) || ancestors(key).some((parent) => desired.has(parent) || manual(parent)) || !isVolumeDirectory(path, device)) continue;
-        if (excludable(path)) desired.set(key, path);
-        else unsupported.push([key, path]);
-    }
-    const unsupportedDynamic = unsupported.filter(([key]) => !staticPaths.has(key)).length;
-    if (unsupportedDynamic) console.log(`spotlight-exclusions: skipped ${unsupportedDynamic} dynamic path(s) hitting the mds length limit`);
 
-    // Journal pending ownership before calling mds, so an interrupted add remains recoverable.
-    const managed = new Map([...recorded, ...desired]);
-    writeState(managed.values());
-    const errors = unsupported.filter(([key]) => staticPaths.has(key)).map(([, path]) => [path, "length"]);
-    for (const [key, path] of desired) {
-        if (stored.has(key)) continue;
-        const status = isVolumeDirectory(path, device) ? $._MDSetExclusion($(path), true) : "path changed";
-        if (status === 0) continue;
-        if (!recorded.has(key)) managed.delete(key);
-        errors.push([path, status]);
-    }
+    // Ancestors sort first, so a covered path never needs a filesystem query
+    const { desired, unsupported } = [...new Map([...dynamicPaths, ...staticPaths])]
+        .sort(([a], [b]) => a.length - b.length)
+        .reduce(
+            (state, [key, path]) =>
+                manual(key) || ancestors(key).some((parent) => state.desired.has(parent) || manual(parent)) || !isVolumeDirectory(path)
+                    ? state
+                    : excludable(path)
+                      ? { ...state, desired: new Map([...state.desired, [key, path]]) }
+                      : { ...state, unsupported: [...state.unsupported, [key, path]] },
+            { desired: new Map(), unsupported: [] },
+        );
+    const skipped = unsupported.filter(([key]) => !staticPaths.has(key)).length;
+    const notices = skipped > 0 ? [`skipped ${skipped} dynamic path(s) hitting the mds length limit`] : [];
 
-    // Add replacements before removing their former ancestors or descendants.
-    if (errors.length === 0 && scan === "complete") {
-        for (const key of recorded.keys()) {
-            if (desired.has(key)) continue;
-            const current = stored.get(key);
-            if (current === undefined) {
-                managed.delete(key);
-                continue;
-            }
-            if (!excludable(current) || !isVolumeDirectory(current, device)) continue;
-            const status = $._MDSetExclusion($(current), false);
-            if (status === 0) managed.delete(key);
-            else errors.push([current, status]);
-        }
-    }
-    writeState(managed.values());
-    if (errors.length) throw new Error(errors.map(([path, status]) => `spotlight-exclusions failed: ${path} | ${status}`).join("\n"));
-}
+    // Pending ownership is journaled before mds runs, so an interrupted add stays recoverable
+    const journaled = persist(new Map([...recorded, ...desired]), serialize(recorded.values()));
+    const added = [...desired]
+        .filter(([key]) => !stored.has(key))
+        .map(([key, path]) => ({ key, path, status: isVolumeDirectory(path) ? $._MDSetExclusion($(path), true) : "path changed" }))
+        .filter(({ status }) => status !== 0);
+    const failedAdds = new Set(added.filter(({ key }) => !recorded.has(key)).map(({ key }) => key));
+    const addErrors = [...unsupported.filter(([key]) => staticPaths.has(key)).map(([, path]) => ({ path, status: "length" })), ...added];
+
+    // Replacements land before their former ancestors or descendants leave
+    const released = (addErrors.length === 0 && scan === "complete" ? [...recorded.keys()].filter((key) => !desired.has(key)) : []).map((key) => {
+        const path = stored.get(key);
+        return path === undefined
+            ? { key, status: 0 }
+            : excludable(path) && isVolumeDirectory(path)
+              ? { key, path, status: $._MDSetExclusion($(path), false) }
+              : { key, status: null };
+    });
+    const releasedKeys = new Set(released.filter(({ status }) => status === 0).map(({ key }) => key));
+    const errors = [...addErrors, ...released.filter(({ status }) => status !== 0 && status !== null)];
+
+    persist(new Map([...recorded, ...desired].filter(([key]) => !failedAdds.has(key) && !releasedKeys.has(key))), journaled);
+    return errors.length > 0
+        ? fail([...notices, ...errors.map(({ path, status }) => `failed: ${path} | ${status}`)].join("\n"))
+        : notices.map((notice) => `spotlight-exclusions: ${notice}`)[0];
+};

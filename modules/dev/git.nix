@@ -16,26 +16,18 @@
 
       # --- [IDML_TEXT] ------------------------------------------------------------------
 
-      idmlText = pkgs.writeTextFile {
-        name = "idml-text";
-        destination = "/bin/idml-text";
-        executable = true;
-        text = ''
-          #!${lib.getExe (pythonFor pkgs)}
-          from argparse import ArgumentParser
-          from subprocess import run
-          from zipfile import ZipFile
+      idmlText = pkgs.writeScriptBin "idml-text" ''
+        #!${lib.getExe (pythonFor pkgs)}
+        import sys
+        from xml.dom.minidom import parseString
+        from zipfile import ZipFile
 
-          parser = ArgumentParser(description="Report an IDML package as text for Git diff.")
-          parser.add_argument("package")
-          with ZipFile(parser.parse_args().package) as package:
-              for member in sorted(package.infolist(), key=lambda info: info.filename):
-                  print(f"== {member.filename}", flush=True)
-                  if member.filename.endswith(".xml"):
-                      run(("${lib.getExe' pkgs.libxml2 "xmllint"}", "--format", "-"),
-                          input=package.read(member), check=True)
-        '';
-      };
+        with ZipFile(sys.argv[1]) as package:
+            sys.stdout.writelines(
+                f"== {name}\n" + (parseString(package.read(name)).toprettyxml(indent="  ") if name.endswith(".xml") else "")
+                for name in sorted(package.namelist())
+            )
+      '';
     in
     {
 
@@ -45,8 +37,8 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # Git reads this after the Home Manager XDG file and writes global edits here.
-      local.initialFiles.git = lib.mkIf config.programs.git.enable {
+      # Git reads this after the Home Manager XDG file and writes global edits here
+      local.initialFiles.git = {
         target = "${config.home.homeDirectory}/.gitconfig";
         source = pkgs.writeText "gitconfig" "";
       };
@@ -55,7 +47,7 @@
 
       programs.git =
         let
-          # Recursive worktree includes launch monitors inside dependency caches.
+          # Recursive worktree includes launch monitors inside dependency caches
           monitored = lib.optionals isDarwin [
             "worktree:${host.devRoot}/*"
             "gitdir:${host.devRoot}/*/.git/modules/"
@@ -71,7 +63,7 @@
             };
             idml = {
               glob = "*.idml";
-              command = lib.getExe' idmlText "idml-text";
+              command = lib.getExe idmlText;
             };
           };
         in
@@ -94,15 +86,15 @@
               inherit condition;
               contents.core.fsmonitor = true;
             }) monitored
-            ++ lib.pipe (user.repositories or { }) [
-              (lib.filterAttrs (_: repo: (repo.gitEmail or null) != null))
-              (lib.mapAttrsToList (
+            ++ (
+              lib.filterAttrs (_: repo: repo.gitEmail != null) user.repositories
+              |> lib.mapAttrsToList (
                 name: repo: {
                   condition = "gitdir:${host.devRoot}/${name}/";
                   contents.user.email = repo.gitEmail;
                 }
-              ))
-            ];
+              )
+            );
 
           signing = {
             key = "key::${user.signingKey}";
@@ -122,7 +114,7 @@
 
             init = {
               defaultBranch = "main";
-              # Mandatory under feature.experimental = true, which otherwise selects reftable
+              # Nix's libgit2 fetcher and starship's gitoxide read no reftable repositories
               defaultRefFormat = "files";
             };
 
@@ -132,15 +124,18 @@
             };
 
             commitGraph.changedPaths = true;
-            transfer.fsckObjects = true;
+            transfer = {
+              fsckObjects = true;
+              bundleURI = true;
+            };
             fsck.zeroPaddedFilemode = "ignore";
 
-            # Git 2.56.1 reverses the documented default reflog expiration periods
+            # Git 2.56.1 swaps the documented reachable and unreachable reflog expiry defaults
             gc = {
               reflogExpire = "90.days";
               reflogExpireUnreachable = "30.days";
             };
-            # Auto maintenance after writes repacks geometrically in place of gc, with no scheduler
+            # Auto maintenance repacks after writes; scheduled prefetch over SSH remotes would prompt 1Password
             maintenance.strategy = "geometric";
 
             lfs = {
@@ -159,7 +154,7 @@
               algorithm = "histogram";
               colorMoved = "default";
               mnemonicPrefix = true;
-              renames = "copies"; # Activates existing delta.file-copied-label
+              renames = "copies";
               submodule = "log";
             }
             // lib.mapAttrs (_: row: {
@@ -225,7 +220,7 @@
 
         options = {
           navigate = true;
-          dark = true;
+          ${theme.polarity} = true;
           side-by-side = "hunk,140";
           difftastic-command = lib.getExe config.programs.difftastic.package;
           confirm-discard = "never";
@@ -276,11 +271,10 @@
           zero-style = "dim syntax";
 
           hyperlinks = true;
-          hyperlinks-file-link-format =
-            if isDarwin then
-              "${lib.head config.local.applications.vscode.schemes}://file/{path}:{line}"
-            else
-              "file://{host}{path}";
+          hyperlinks-file-link-format = "file://{host}{path}";
+        }
+        // lib.optionalAttrs isDarwin {
+          hyperlinks-file-link-format = "${lib.head config.local.applications.vscode.schemes}://file/{path}:{line}";
         };
       };
 

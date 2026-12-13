@@ -1,14 +1,12 @@
 {
   config,
+  inputs,
   lib,
-  pythonFor,
-  siteOptions,
   ...
 }:
 let
-  flakeTheme = config.local.theme;
   flakeZellij = config.local.zellij;
-  inherit (flakeTheme) roles;
+  inherit (config.local.theme) roles;
 
   # --- [THEME] --------------------------------------------------------------------------
 
@@ -21,8 +19,7 @@ let
     new_output = roles.state.info;
   };
   tone = {
-    bg = roles.surface.base;
-    inherit (roles.surface) surface selected overlay;
+    inherit (roles.surface) surface selected;
     fg = roles.text.primary;
     inherit (roles.text) subtle muted inverse;
     focus = roles.accent.primary;
@@ -31,56 +28,14 @@ let
     run = inbox.working;
     idle = roles.state.info;
     fail = inbox.failed;
-    inherit (inbox) done;
   };
 
   # --- [KDL] ----------------------------------------------------------------------------
 
-  # Pure-Nix KDL v1 emitter (byte-identical to HM toKDL; zero inputs.home-manager dependency)
-  toKdl =
-    let
-      indent = s: lib.concatMapStringsSep "\n" (l: "\t" + l) (lib.splitString "\n" s);
-      lit =
-        v:
-        {
-          "null" = "null";
-          bool = lib.boolToString v;
-          string = ''"${lib.replaceStrings [ "\\" "\n" "\t" ''"'' ] [ "\\\\" "\\n" "\\t" ''\"'' ] v}"'';
-        }
-        .${builtins.typeOf v} or (toString v);
-      renderAttr =
-        name: v:
-        if builtins.isAttrs v then
-          let
-            args = map lit (v._args or [ ]);
-            props = lib.mapAttrsToList (k: x: "${k}=${lit x}") (v._props or { });
-            ordered = lib.concatMap (lib.mapAttrsToList renderAttr) (v._children or [ ]);
-            rest = lib.mapAttrsToList renderAttr (
-              removeAttrs v [
-                "_args"
-                "_props"
-                "_children"
-              ]
-            );
-            kids = ordered ++ rest;
-          in
-          lib.concatStringsSep " " (
-            [ name ]
-            ++ args
-            ++ props
-            ++ lib.optional (kids != [ ]) "{\n${indent (lib.concatStringsSep "\n" kids)}\n}"
-          )
-        else if builtins.isList v then
-          if name == "_children" then
-            lib.concatMapStringsSep "\n" (c: lib.concatStringsSep "\n" (lib.mapAttrsToList renderAttr c)) v
-          else if lib.any (x: builtins.isAttrs x || builtins.isList x) v then
-            "${name} {\n${indent (lib.concatMapStringsSep "\n" (renderAttr "-") v)}\n}"
-          else
-            "${name} ${lib.concatMapStringsSep " " lit v}"
-        else
-          "${name} ${lit v}";
-    in
-    attrs: "${lib.concatStringsSep "\n" (lib.mapAttrsToList renderAttr attrs)}\n";
+  toKdl = inputs.home-manager.lib.hm.generators.toKDL {
+    escapeBackslashes = true;
+    escapeTabs = true;
+  };
 in
 {
 
@@ -111,11 +66,8 @@ in
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      inherit (theme) palette;
-      chords = mkChords {
-        inherit isDarwin;
-        inherit (config) editorCli;
-      };
+      inherit (theme) palette roles;
+      inherit (config) chords;
       inherit (chords.zellij) aliases;
       statusbar = zellij.mkStatusbar pkgs chords;
       plugins = {
@@ -136,8 +88,13 @@ in
         emphasis_2 = "idle";
         emphasis_3 = "session";
       };
+      shade = zellij.tone // {
+        bg = roles.surface.base;
+        inherit (roles.surface) overlay;
+        inherit (zellij.inbox) done;
+      };
       themeDoc.themes.${theme.name} =
-        lib.mapAttrs (_: lib.mapAttrs (_: t: zellij.tone.${t}.rgb)) {
+        lib.mapAttrs (_: lib.mapAttrs (_: t: shade.${t}.rgb)) {
           text_unselected = cell "subtle" "bg" "need" "run";
           text_selected = cell "fg" "overlay" "need" "run";
           ribbon_unselected = cell "fg" "surface" "need" "run";
@@ -291,17 +248,17 @@ in
             pane = {
               _props = {
                 name = peer;
-                command = config.sshBin;
+                command = "ssh";
                 start_suspended = true;
               };
               args = [ peer ];
             };
-          }) config.fleetPeers;
+          }) config.peers;
         };
       };
       configDoc = {
         theme = theme.name;
-        explicit_theme_hue = "dark";
+        explicit_theme_hue = theme.polarity;
         default_shell = config.defaultShell;
         on_quit = "ask_detach";
         show_startup_tips = false;
@@ -334,7 +291,6 @@ in
             };
           }
         ];
-        load_plugins = { };
         env = {
           TERM = "xterm-256color";
           COLORTERM = "truecolor";
@@ -371,7 +327,7 @@ in
             "layouts/default.swap.kdl" = swapLayout;
             "layouts/dev.kdl" = devLayout;
           }
-          // lib.optionalAttrs (config.fleetPeers != [ ]) { "layouts/fleet.kdl" = fleetLayout; }
+          // lib.optionalAttrs (config.peers != [ ]) { "layouts/fleet.kdl" = fleetLayout; }
         )
       );
     in
@@ -381,17 +337,13 @@ in
           type = lib.types.str;
           default = "/bin/sh";
         };
-        editorCli = lib.mkOption {
-          type = lib.types.str;
-          default = "code-insiders";
+        chords = lib.mkOption {
+          type = lib.types.raw;
+          default = mkChords { inherit isDarwin; };
         };
-        fleetPeers = lib.mkOption {
+        peers = lib.mkOption {
           type = lib.types.listOf lib.types.str;
           default = [ ];
-        };
-        sshBin = lib.mkOption {
-          type = lib.types.str;
-          default = "ssh";
         };
       };
       config = {
@@ -400,8 +352,7 @@ in
         passthru = {
           inherit configDir;
           pluginPermissions = lib.mapAttrs' (
-            name: plugin:
-            lib.nameValuePair "${builtins.unsafeDiscardStringContext (toString config.envDefault.ZELLIJ_CONFIG_DIR.data)}/${pluginPaths.${name}}" plugin.permissions
+            name: plugin: lib.nameValuePair pluginPaths.${name} plugin.permissions
           ) plugins;
         };
       };
@@ -418,16 +369,16 @@ in
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) host;
 
       # --- [PATHS]
 
       cacheDir =
-        if isDarwin then
-          "${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij"
-        else
-          "${config.xdg.cacheHome}/zellij";
+        {
+          darwin = "${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij";
+          linux = "${config.xdg.cacheHome}/zellij";
+        }
+        .${pkgs.stdenv.hostPlatform.parsed.kernel.name};
       permissionsFile = "${cacheDir}/permissions.kdl";
       settingsDir = "${config.xdg.configHome}/zellij";
       settingsFile = "${settingsDir}/config.kdl";
@@ -435,69 +386,23 @@ in
 
       # --- [PACKAGE]
 
-      fleetPeers = lib.attrNames (
-        lib.filterAttrs (_: p: p.class == "nixos" && lib.elem "server" p.roles) (
-          removeAttrs (config.local.site.hosts or { }) [ host.name ]
-        )
-      );
       zellijPkg = pkgs.wrapped.zellij.wrap {
         envDefault = {
           ZELLIJ_CONFIG_DIR = settingsDir;
           ZELLIJ_DEFAULT_CONFIG_FILE = "${settingsDir}/${defaultsFile}";
         };
         defaultShell = host.shell;
-        inherit (chords) editorCli;
-        inherit fleetPeers;
+        inherit (host) peers;
+        inherit chords;
       };
 
       # --- [ZELLIJ_PLUGIN_GRANTS]
 
-      grants = pkgs.writeShellApplication {
-        name = "zellij-plugin-grants";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.diffutils
-          ((pythonFor pkgs).withPackages (ps: [ ps.kdl-py ]))
-        ];
-        text = ''
-          file=${lib.escapeShellArg permissionsFile}
-          [[ -d ''${file%/*} ]] || mkdir -p "''${file%/*}"
-          tmp=''${ mktemp "$file.XXXXXX"; }
-          trap 'rm -f -- "$tmp"' EXIT
-          python3 - "$file" ${
-            builtins.toJSON zellijPkg.pluginPermissions |> lib.escapeShellArg
-          } >"$tmp" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          import kdl
-
-          path = Path(sys.argv[1])
-          required_map = json.loads(sys.argv[2])
-          original = path.read_text() if path.is_file() else ""
-          document = kdl.parse(original)
-          current = {node.name: node for node in document.nodes}
-          changed = False
-          for name, required in required_map.items():
-              node = current.get(name)
-              if node is None:
-                  node = kdl.Node(name)
-                  document.nodes.append(node)
-              granted = {permission.name for permission in node.nodes}
-              missing = [kdl.Node(permission) for permission in required if permission not in granted]
-              node.nodes.extend(missing)
-              changed |= bool(missing)
-          print(document if changed else original, end="")
-          PY
-          if ! cmp -s "$file" "$tmp"; then
-            mv -f -- "$tmp" "$file"
-          fi
-        '';
-      };
+      grants = lib.mapAttrs' (
+        path: lib.nameValuePair (builtins.toJSON "${settingsDir}/${path}")
+      ) zellijPkg.pluginPermissions;
     in
     {
-      imports = [ siteOptions ];
 
       # --- [OPTIONS]
 
@@ -506,12 +411,7 @@ in
       # --- [DEFINITIONS]
 
       config.local.zellij = {
-        inherit (flakeZellij)
-          asks
-          done
-          modes
-          tone
-          ;
+        inherit (flakeZellij) asks;
         package = zellijPkg;
       };
       config.local.activationStamps.zellijPluginGrants.paths = [
@@ -524,7 +424,7 @@ in
 
       # --- [CONFIG_FILES]
 
-      # Keep defaults and asset URLs stable across generations.
+      # Stable XDG paths keep defaults, plugin URLs and their permission grants valid across generations
       config.xdg.configFile = {
         "zellij/${defaultsFile}".source = "${zellijPkg.configDir}/config.kdl";
       }
@@ -538,8 +438,35 @@ in
 
       # --- [ACTIVATION]
 
+      # Zellij rewrites this cache on each prompt, so activation replaces only the managed plugin nodes
       config.home.activation.zellijPluginGrants = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        run ${lib.getExe grants}
+        zellij_grants=${lib.escapeShellArg permissionsFile}
+        zellij_granted=''${ sed ${
+          lib.concatMapAttrsStringSep " " (
+            node: _:
+            "-e ${lib.escapeShellArg "\\|^${
+              lib.escape [
+                "\\"
+                "."
+                "*"
+                "["
+                "]"
+                "^"
+                "$"
+                "|"
+              ] node
+            } {$|,\\|^}$|d"}"
+          ) grants
+        } -- "$zellij_grants" 2>/dev/null; printf '%s' ${
+          lib.escapeShellArg (
+            lib.concatMapAttrsStringSep "" (
+              node: permissions:
+              "${node} {\n${lib.concatMapStrings (permission: "    ${permission}\n") permissions}}\n"
+            ) grants
+          )
+        }; }
+        [[ ''${ cat -- "$zellij_grants" 2>/dev/null; } == "$zellij_granted" ]] ||
+          run install -Dm644 /dev/stdin "$zellij_grants" <<<"$zellij_granted"
       '';
       config.local.initialFiles.zellij = {
         target = settingsFile;

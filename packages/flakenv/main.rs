@@ -1,92 +1,101 @@
-// --- [COMPOSITION] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod cache;
-mod hooks;
-mod router;
-mod trust;
+mod layout;
+mod route;
 
-// --- [IMPORTS] ---------------------------------------------------------------------------
+// --- [IMPORTS] -------------------------------------------------------------------------
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, Read};
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use rustix::io::{FdFlags, fcntl_setfd};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::cache::{Active, CacheError, Project, Target, internal};
-use crate::hooks::{
-    ACTIVE_DIR, Changes, ClaudeInput, Env, GC_ROOT, Layer, NATIVE_ROOT, NATIVE_STATE, Patch, STATE,
-    command_in,
-};
-use crate::router::{RootKind, Route, RouterError, discover_root};
-use crate::trust::{
-    StorageDirs, TrustError, TrustState, allow_root, canonical_or_self, deny_root, evaluate_trust,
-    hash_flake_inputs, parse_trusted_prefixes, with_file_lock,
-};
+use crate::layout::{Layout, Profile};
+use crate::route::{Scope, Watch};
 
-// --- [ERRORS] ----------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const fn pinned(build: Option<&'static str>, fallback: &'static str) -> &'static str {
+    match build {
+        Some(path) => path,
+        None => fallback,
+    }
+}
+
+pub(crate) const NIX: &str = pinned(option_env!("FLAKENV_NIX_BIN"), "nix");
+pub(crate) const BASH: &str = pinned(option_env!("FLAKENV_BASH_BIN"), "bash");
+pub(crate) const GIT: &str = pinned(option_env!("FLAKENV_GIT_BIN"), "git");
+
+const STATE: &str = "_FLAKENV_STATE";
+const ACTIVE: &str = "_FLAKENV_ACTIVE_DIR";
+const GC_ROOT: &str = "_FLAKENV_GCROOT";
+
+// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Error)]
-enum CliError {
-    #[error(transparent)]
-    Trust(#[from] TrustError),
-    #[error(transparent)]
-    Router(#[from] RouterError),
-    #[error(transparent)]
-    Cache(#[from] CacheError),
-    #[error("{source}")]
-    Activation { layout: PathBuf, source: CacheError },
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
-    #[error(transparent)]
-    Io(#[from] io::Error),
-    #[error("cannot execute {program}: {source}")]
-    Exec {
+pub(crate) enum Error {
+    #[error("{path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("cannot run {program}: {source}")]
+    Spawn {
         program: String,
         #[source]
         source: io::Error,
     },
-    #[error("direnv export failed in {0}")]
-    Direnv(PathBuf),
-    #[error("{root} is blocked; run `flakenv allow` to trust it")]
-    Blocked { root: PathBuf },
-    #[error("no flake.nix + flake.lock found at or above {0}")]
+    #[error("{program} failed: {stderr}")]
+    Command { program: String, stderr: String },
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("shell hook of {0} exited before exporting its environment")]
+    Hook(PathBuf),
+    #[error("{0} is blocked; run `flakenv allow` to trust it")]
+    Blocked(PathBuf),
+    #[error("no flake.nix with flake.lock at or above {0}")]
     NoFlake(PathBuf),
-    #[error("flake inputs changed during activation of {0}")]
-    Changed(PathBuf),
+    #[error("HOME is unset, so the XDG cache and state directories are unknown")]
+    Home,
 }
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
 #[command(version, about = "Route locked Nix project environments by directory")]
 struct Cli {
     #[command(subcommand)]
-    command: Action,
+    action: Action,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Format {
-    Zsh,
     Bash,
+    Zsh,
     Json,
 }
 
 #[derive(Debug, Subcommand)]
 enum Action {
-    /// Emit a shell or JSON set/unset patch for this process and directory.
+    /// Print the set/unset patch for this directory as shell code or plain JSON.
     Export {
         #[arg(value_enum)]
         format: Format,
-        /// Omit the profile path and other activation state for an IPC consumer.
-        #[arg(long)]
-        clean: bool,
     },
     /// Apply or leave the directory environment in an existing shell.
     Sync {
@@ -95,7 +104,7 @@ enum Action {
         #[arg(long)]
         force: bool,
     },
-    /// Apply the directory environment before launching a process.
+    /// Run a command in the directory environment.
     Exec {
         #[arg(long)]
         dev_shell: Option<String>,
@@ -107,15 +116,9 @@ enum Action {
         #[command(subcommand)]
         target: HookTarget,
     },
-    /// Open an explicit native nix develop session.
-    Shell {
-        flake_ref: Option<String>,
-        #[arg(last = true)]
-        command: Vec<OsString>,
-    },
-    /// Rebuild the current activation.
+    /// Evaluate the route again and rebuild its environment.
     Reload,
-    /// Reclaim idle layouts whose Nix roots have expired.
+    /// Remove idle layouts whose Nix roots have expired.
     Prune,
     /// Trust the locked flake at or above a path.
     Allow { path: Option<PathBuf> },
@@ -130,39 +133,253 @@ enum HookTarget {
     Claude,
 }
 
-#[derive(Debug)]
-struct Runtime {
-    dirs: StorageDirs,
-    env: Env,
-    home: Option<PathBuf>,
-    layer: Option<Layer>,
-    native_root: Option<PathBuf>,
-    native_changes: Option<Changes>,
-    trusted: Vec<PathBuf>,
-    nix: String,
-    bash: String,
-    direnv: String,
-    git: String,
-    system: String,
-    priority: Vec<String>,
-    angrr: Option<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trust {
+    Allowed,
+    Denied,
+    Untrusted,
 }
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// Values a shell held before activation, restored when it leaves
+#[derive(Debug, Serialize, Deserialize)]
+struct Layer {
+    root: PathBuf,
+    cwd: PathBuf,
+    attr: String,
+    drv: PathBuf,
+    scope: Option<Scope>,
+    script: Watch,
+    changes: BTreeMap<String, Change>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Change {
+    before: Option<String>,
+    after: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ClaudeInput {
+    hook_event_name: Option<String>,
+    cwd: Option<PathBuf>,
+    new_cwd: Option<PathBuf>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Runtime {
+    pub(crate) env: BTreeMap<String, String>,
+    pub(crate) cache: PathBuf,
+    pub(crate) system: String,
+    state: PathBuf,
+    home: Option<PathBuf>,
+    trusted: Vec<PathBuf>,
+    layer: Option<Layer>,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn at(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
+    move |source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+pub(crate) fn digest(parts: &[&[u8]]) -> String {
+    parts
+        .iter()
+        .fold(Sha256::new(), Digest::chain_update)
+        .finalize()
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
+pub(crate) fn canonical(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn parent(path: &Path) -> Result<&Path, Error> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)
+        .map_err(at(parent))
+        .map(|()| parent)
+}
+
+pub(crate) fn write_atomic(path: &Path, content: &[u8]) -> Result<(), Error> {
+    let parent = parent(path)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(at(parent))?;
+    file.write_all(content).map_err(at(path))?;
+    file.persist(path)
+        .map(drop)
+        .map_err(|error| at(path)(error.error))
+}
+
+pub(crate) fn locked<T>(
+    path: &Path,
+    action: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    parent(path)?;
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(at(path))?;
+    lock.lock().map_err(at(path))?;
+    action()
+}
+
+pub(crate) fn command(program: &str, cwd: &Path, env: &BTreeMap<String, String>) -> Command {
+    let mut command = Command::new(program);
+    command.current_dir(cwd).env_clear().envs(env);
+    command
+}
+
+pub(crate) fn output(command: &mut Command) -> Result<Vec<u8>, Error> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    match command.output() {
+        Ok(output) if output.status.success() => Ok(output.stdout),
+        Ok(output) => Err(Error::Command {
+            program,
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        }),
+        Err(source) => Err(Error::Spawn { program, source }),
+    }
+}
+
+fn quote(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "'\\''"))
+}
+
+pub(crate) fn identifier(key: &str) -> bool {
+    key.chars().enumerate().all(|(index, ch)| {
+        ch == '_' || ch.is_ascii_alphabetic() || (index > 0 && ch.is_ascii_digit())
+    }) && !key.is_empty()
+}
+
+pub(crate) fn internal(key: &str) -> bool {
+    ["_FLAKENV_", "_DF_", "BASH_FUNC_"]
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+}
+
+fn diff(
+    before: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
+) -> BTreeMap<String, Option<String>> {
+    before
+        .keys()
+        .filter(|key| !after.contains_key(*key))
+        .map(|key| (key.clone(), None))
+        .chain(
+            after
+                .iter()
+                .filter(|(key, value)| before.get(*key) != Some(*value))
+                .map(|(key, value)| (key.clone(), Some(value.clone()))),
+        )
+        .collect()
+}
+
+fn render(patch: &BTreeMap<String, Option<String>>) -> String {
+    let script = patch.iter().filter(|(key, _)| identifier(key)).fold(
+        String::new(),
+        |mut script, (key, value)| {
+            _ = match value {
+                Some(value) => writeln!(script, "export {key}={};", quote(value)),
+                None => writeln!(script, "unset {key};"),
+            };
+            script
+        },
+    );
+    // Hold the replacement before changing PATH or closing the previous shell's descriptor
+    let release = "if [[ -n ${_flakenv_fd-} ]]; then exec {_flakenv_fd}<&-; unset _flakenv_fd; fi";
+    match patch.get(GC_ROOT) {
+        Some(Some(root)) => format!(
+            "if typeset -f _flakenv_open >/dev/null; then _flakenv_open {path}; else exec {{_flakenv_next}}<{path}; fi && {{\n{release}\n_flakenv_fd=$_flakenv_next\nunset _flakenv_next\n{script}}}\n",
+            path = quote(root)
+        ),
+        Some(None) => format!("{release}\n{script}"),
+        None => script,
+    }
+}
+
+impl Change {
+    fn added(&self) -> impl Iterator<Item = &str> {
+        let before = self.before.as_deref().unwrap_or_default();
+        self.after
+            .iter()
+            .flat_map(|path| path.split(':'))
+            .filter(move |part| !before.split(':').any(|path| path == *part))
+    }
+}
+
+impl Layer {
+    fn covers(&self, cwd: &Path) -> bool {
+        self.scope.as_ref().map_or(self.cwd == cwd, |scope| {
+            cwd.strip_prefix(&self.root)
+                .is_ok_and(|relative| scope.contains(relative))
+        })
+    }
+
+    // Shells that reset PATH since activation lost the tools this layer added
+    fn owns_path(&self, env: &BTreeMap<String, String>) -> bool {
+        let current = env.get("PATH").map_or("", String::as_str);
+        self.changes.get("PATH").is_none_or(|change| {
+            change
+                .added()
+                .all(|part| current.split(':').any(|path| path == part))
+        })
+    }
+
+    fn undo(&self, env: &mut BTreeMap<String, String>) {
+        for (key, change) in &self.changes {
+            let restored = match env.get(key) {
+                current if current == change.after.as_ref() => change.before.clone(),
+                Some(current) if key == "PATH" => {
+                    let added = change.added().collect::<BTreeSet<_>>();
+                    Some(
+                        current
+                            .split(':')
+                            .filter(|path| !added.contains(path))
+                            .collect::<Vec<_>>()
+                            .join(":"),
+                    )
+                    .filter(|path| !path.is_empty())
+                }
+                Some(_) | None => continue,
+            };
+            match restored {
+                Some(value) => env.insert(key.clone(), value),
+                None => env.remove(key),
+            };
+        }
+    }
+}
 
 impl Runtime {
-    fn new() -> Result<Self, CliError> {
-        let env: Env = env::vars_os()
+    fn new() -> Result<Self, Error> {
+        let env: BTreeMap<String, String> = env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
             .collect();
         let get = |key: &str| {
             env.get(key)
-                .map(String::as_str)
                 .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
         };
-        let program = |key, pinned, system| get(key).or(pinned).unwrap_or(system).to_owned();
-        let system = || {
-            format!(
+        let home = get("HOME");
+        let xdg = |key: &str, fallback: &str| {
+            get(key)
+                .or_else(|| home.as_ref().map(|home| home.join(fallback)))
+                .map(|dir| dir.join(env!("CARGO_PKG_NAME")))
+                .ok_or(Error::Home)
+        };
+        Ok(Self {
+            cache: xdg("XDG_CACHE_HOME", ".cache")?,
+            state: xdg("XDG_STATE_HOME", ".local/state")?,
+            system: format!(
                 "{}-{}",
                 env::consts::ARCH,
                 if cfg!(target_os = "macos") {
@@ -170,104 +387,80 @@ impl Runtime {
                 } else {
                     env::consts::OS
                 }
-            )
-        };
-        Ok(Self {
-            dirs: StorageDirs::resolve(get("XDG_CACHE_HOME"), get("XDG_STATE_HOME"), get("HOME"))?,
-            home: get("HOME").map(PathBuf::from),
-            layer: get(STATE).and_then(|state| serde_json::from_str(state).ok()),
-            native_root: get(NATIVE_ROOT).map(PathBuf::from),
-            native_changes: get(NATIVE_STATE).and_then(|state| serde_json::from_str(state).ok()),
-            trusted: parse_trusted_prefixes(get("FLAKENV_TRUSTED_PREFIXES")),
-            nix: program("FLAKENV_NIX_BIN", option_env!("FLAKENV_NIX_BIN"), "nix"),
-            bash: program("FLAKENV_BASH_BIN", option_env!("FLAKENV_BASH_BIN"), "bash"),
-            direnv: program(
-                "FLAKENV_DIRENV_BIN",
-                option_env!("FLAKENV_DIRENV_BIN"),
-                "direnv",
             ),
-            git: program("FLAKENV_GIT_BIN", option_env!("FLAKENV_GIT_BIN"), "git"),
-            system: get("FLAKENV_SYSTEM").map_or_else(system, str::to_owned),
-            angrr: get("FLAKENV_ANGRR_BIN")
-                .or(option_env!("FLAKENV_ANGRR_BIN"))
-                .map(str::to_owned),
-            priority: get("FLAKENV_PATH_PRIORITY")
+            trusted: env
+                .get("FLAKENV_TRUSTED_PREFIXES")
                 .into_iter()
-                .flat_map(|path| path.split(':'))
-                .map(str::to_owned)
+                .flat_map(|prefixes| prefixes.split(':'))
+                .filter(|prefix| !prefix.is_empty())
+                .map(|prefix| canonical(Path::new(prefix)))
                 .collect(),
+            layer: env
+                .get(STATE)
+                .and_then(|state| serde_json::from_str(state).ok()),
+            home: home.as_deref().map(canonical),
             env,
         })
     }
 
-    fn root(&self, cwd: &Path) -> Option<RootKind> {
-        discover_root(cwd, self.home.as_deref())
+    fn root(&self, cwd: &Path) -> Option<PathBuf> {
+        cwd.ancestors()
+            .take_while(|dir| *dir != Path::new("/") && Some(*dir) != self.home.as_deref())
+            .find(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file())
+            .map(Path::to_path_buf)
     }
 
-    fn base(&self) -> Env {
-        let mut env = self.env.clone();
-        if self.native_root.is_some() {
-            if let Some(changes) = &self.native_changes {
-                changes.undo(&mut env);
-            }
-            for key in [NATIVE_ROOT, NATIVE_STATE, "NIX_GCROOT", "IN_NIX_SHELL"] {
-                env.remove(key);
-            }
+    fn marker(&self, root: &Path, trust: Trust) -> PathBuf {
+        self.state
+            .join("allow")
+            .join(digest(&[root.as_os_str().as_bytes()]))
+            .with_extension(if trust == Trust::Denied {
+                "deny"
+            } else {
+                "allow"
+            })
+    }
+
+    fn inputs(root: &Path) -> Option<String> {
+        let read = |name| fs::read(root.join(name)).ok();
+        Some(digest(&[&read("flake.nix")?, b"\0", &read("flake.lock")?]))
+    }
+
+    fn trust(&self, root: &Path) -> Trust {
+        let allowed = || {
+            fs::read_to_string(self.marker(root, Trust::Allowed))
+                .ok()
+                .and_then(|text| text.lines().next().map(str::to_owned))
+                .is_some_and(|hash| Some(hash) == Self::inputs(root))
+        };
+        if self.marker(root, Trust::Denied).is_file() {
+            Trust::Denied
+        } else if self.trusted.iter().any(|prefix| root.starts_with(prefix)) || allowed() {
+            Trust::Allowed
+        } else {
+            Trust::Untrusted
         }
+    }
+
+    fn admit(&self, root: &Path) -> Result<(), Error> {
+        (self.trust(root) == Trust::Allowed)
+            .then_some(())
+            .ok_or_else(|| Error::Blocked(root.to_path_buf()))
+    }
+
+    fn base(&self) -> BTreeMap<String, String> {
+        let mut env = self.env.clone();
         if let Some(layer) = &self.layer {
             layer.undo(&mut env);
         }
-        env.remove(STATE);
-        env.remove(ACTIVE_DIR);
-        env.remove(GC_ROOT);
+        for key in [STATE, ACTIVE, GC_ROOT] {
+            env.remove(key);
+        }
         env
     }
 
-    fn direnv(&self, cwd: &Path, env: &Env) -> Result<Patch, CliError> {
-        let output = command_in(&self.direnv, cwd, env)
-            .env_remove("BASH_ENV")
-            .env_remove("ENV")
-            .args(["export", "json"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit())
-            .output()
-            .map_err(|source| CliError::Exec {
-                program: self.direnv.clone(),
-                source,
-            })?;
-        if !output.status.success() {
-            return Err(CliError::Direnv(cwd.to_path_buf()));
-        }
-        if output.stdout.iter().all(u8::is_ascii_whitespace) {
-            return Ok(Patch::new());
-        }
-        Ok(serde_json::from_slice(&output.stdout)?)
-    }
-
-    fn leave_direnv(&self, base: &mut Env) -> Result<(), CliError> {
-        if base.contains_key("DIRENV_DIFF") {
-            let changes = self.direnv(Path::new("/"), base)?;
-            hooks::apply(base, changes);
-        }
-        Ok(())
-    }
-
-    fn neutral(&self) -> Result<Env, CliError> {
-        let mut base = self.base();
-        self.leave_direnv(&mut base)?;
-        Ok(base)
-    }
-
-    fn target<'a>(&'a self, root: &'a Path, route: &'a Route) -> Target<'a> {
-        Target {
-            dirs: &self.dirs,
-            root,
-            route,
-            system: &self.system,
-            nix: &self.nix,
-            bash: &self.bash,
-            priority: &self.priority,
-        }
+    fn layout(&self, root: &Path, attr: &str) -> Layout {
+        Layout::new(&self.cache, root, attr, &self.system)
     }
 
     fn activate(
@@ -275,400 +468,263 @@ impl Runtime {
         root: &Path,
         cwd: &Path,
         choice: Option<&str>,
-        base: &Env,
-    ) -> Result<(Route, Active), CliError> {
-        let hash = hash_flake_inputs(root)?;
-        if evaluate_trust(&self.dirs, root, &hash, &self.trusted) != TrustState::Allowed {
-            return Err(CliError::Blocked {
-                root: root.to_path_buf(),
-            });
-        }
-        let mut route = router::resolve(self, root, cwd, choice, base, false)?;
-        let watches = std::mem::take(&mut route.inputs);
-        let target = self.target(root, &route);
-        let _lease = cache::lease(&self.dirs)?;
-        let mut active = target
-            .compute(base, watches)
-            .map_err(|source| CliError::Activation {
-                layout: target.layout(),
-                source,
-            })?;
-        with_file_lock(
-            &active.layout.join("build.lock"),
-            || -> Result<_, CliError> {
-                if active
-                    .watches
-                    .iter_mut()
-                    .any(|watch| !watch.refresh(root, &self.git, base))
-                    || route.fingerprint.as_ref().is_some_and(|expected| {
-                        router::fingerprint(&self.nix, root, base).as_ref() != Some(expected)
+        base: &BTreeMap<String, String>,
+        tracked: bool,
+    ) -> Result<(BTreeMap<String, String>, Profile), Error> {
+        self.admit(root)?;
+        let route = route::resolve(self, root, cwd, choice, false)?;
+        let layout = self.layout(root, &route.attr);
+        let (mut env, profile) = layout.activate(root, &route.drv, base)?;
+        layout.touch();
+        if tracked {
+            let layer = Layer {
+                changes: diff(base, &env)
+                    .into_iter()
+                    .map(|(key, after)| {
+                        let before = base.get(&key).cloned();
+                        (key, Change { before, after })
                     })
-                    || hash_flake_inputs(root)? != hash
-                    || evaluate_trust(&self.dirs, root, &hash, &self.trusted) != TrustState::Allowed
-                {
-                    return Err(CliError::Changed(root.to_path_buf()));
-                }
-                target.publish(&mut active, base)?;
-                Ok(())
-            },
-        )?;
-        cache::touch(self.angrr.as_deref(), &active.layout);
-        Ok((route, active))
+                    .collect(),
+                root: root.to_path_buf(),
+                cwd: cwd.to_path_buf(),
+                script: Watch::new(layout.script()),
+                attr: route.attr,
+                drv: route.drv,
+                scope: route.scope,
+            };
+            env.insert(
+                ACTIVE.to_owned(),
+                format!("{}#{}", root.display(), layer.attr),
+            );
+            env.insert(STATE.to_owned(), serde_json::to_string(&layer)?);
+            env.insert(GC_ROOT.to_owned(), profile.path.display().to_string());
+        }
+        Ok((env, profile))
     }
 
+    // Explicit `nix develop` sessions keep their own environment
     fn project(
         &self,
         cwd: &Path,
         choice: Option<&str>,
         tracked: bool,
-    ) -> Result<Project, CliError> {
-        let root = self.root(cwd);
-        if choice.is_none()
-            && let Some(RootKind::Flake(root)) = &root
-            && self.native_root.as_ref() == Some(root)
-        {
-            return Ok(self.env.clone().into());
-        }
-        let mut project = self.base().into();
-        self.apply_project(cwd, root, choice, tracked, &mut project)?;
-        Ok(project)
-    }
-
-    fn apply_project(
-        &self,
-        cwd: &Path,
-        root: Option<RootKind>,
-        choice: Option<&str>,
-        tracked: bool,
-        project: &mut Project,
-    ) -> Result<(), CliError> {
-        let base = &mut project.variables;
-        match root {
-            Some(RootKind::Envrc(_)) if choice.is_none() => self
-                .direnv(cwd, base)
-                .map(|patch| hooks::apply(base, patch)),
-            Some(RootKind::Flake(root)) => {
-                self.leave_direnv(base)?;
-                let (route, active) = self.activate(&root, cwd, choice, base)?;
-                *project = if tracked {
-                    Self::track(cwd, root, route, active, base)?
-                } else {
-                    active.project
-                };
-                Ok(())
-            }
-            None | Some(RootKind::Envrc(_)) if choice.is_some() => {
-                Err(CliError::NoFlake(cwd.to_path_buf()))
-            }
-            None | Some(RootKind::Envrc(_)) => self.leave_direnv(base),
+    ) -> Result<(BTreeMap<String, String>, Option<Profile>), Error> {
+        match (self.root(cwd), choice) {
+            (_, None) if self.env.contains_key("IN_NIX_SHELL") => Ok((self.env.clone(), None)),
+            (Some(root), _) => self
+                .activate(&root, cwd, choice, &self.base(), tracked)
+                .map(|(env, profile)| (env, Some(profile))),
+            (None, Some(_)) => Err(Error::NoFlake(cwd.to_path_buf())),
+            (None, None) => Ok((self.base(), None)),
         }
     }
 
-    fn patch(&self, project: &Project, clean: bool) -> Patch {
-        let mut patch = hooks::diff(&self.env, &project.variables);
-        patch.extend(project.unsets.iter().map(|key| (key.clone(), None)));
-        if clean {
-            patch.retain(|key, value| {
-                key == GC_ROOT
-                    || !internal(key)
-                    || (value.is_none()
-                        && matches!(
-                            key.as_str(),
-                            ACTIVE_DIR
-                                | STATE
-                                | NATIVE_ROOT
-                                | NATIVE_STATE
-                                | "DIRENV_DIFF"
-                                | "DIRENV_DIR"
-                                | "DIRENV_WATCHES"
-                        ))
-            });
-        }
-        patch
+    fn current(&self, layer: &Layer, cwd: &Path) -> bool {
+        let choice = layer.scope.is_none().then_some(layer.attr.as_str());
+        self.trust(&layer.root) == Trust::Allowed
+            && layer.script.current()
+            && route::resolve(self, &layer.root, cwd, choice, false)
+                .is_ok_and(|route| route.attr == layer.attr && route.drv == layer.drv)
     }
 
-    fn track(
-        cwd: &Path,
-        root: PathBuf,
-        route: Route,
-        active: Active,
-        base: &Env,
-    ) -> Result<Project, CliError> {
-        let mut project = active.project;
-        let vars = &mut project.variables;
-        let layer = Layer::new(
-            cwd.to_path_buf(),
-            root,
-            route,
-            active.watches,
-            active.layout,
-            base,
-            vars,
-        );
-        vars.insert(
-            ACTIVE_DIR.to_owned(),
-            format!("{}#{}", layer.root.display(), layer.attr),
-        );
-        vars.insert(STATE.to_owned(), serde_json::to_string(&layer)?);
-        Ok(project)
-    }
-
-    fn sync(&self, cwd: &Path, leave: bool, force: bool) -> Result<(), CliError> {
-        let target = (!leave).then(|| self.root(cwd)).flatten();
-        if let Some(RootKind::Flake(root)) = &target
-            && self.native_root.as_ref() == Some(root)
-        {
-            return Ok(());
-        }
-        let mut clean = Project::from(self.base());
+    fn sync(&self, cwd: &Path, leave: bool, force: bool) -> Result<(), Error> {
+        let root = (!leave).then(|| self.root(cwd)).flatten();
         let resident = self.layer.as_ref().filter(|layer| {
-            matches!(&target, Some(RootKind::Flake(root)) if layer.root == *root)
-                && layer.covers(cwd)
-                && layer.owns_path_in(&self.env)
+            root.as_ref() == Some(&layer.root) && layer.covers(cwd) && layer.owns_path(&self.env)
         });
-        let trusted = |layer: &Layer| {
-            hash_flake_inputs(&layer.root).is_ok_and(|hash| {
-                evaluate_trust(&self.dirs, &layer.root, &hash, &self.trusted) == TrustState::Allowed
-            })
-        };
-        if !force
-            && let Some(layer) = resident
-            && let Ok(_lease) = cache::lease(&self.dirs)
-            && layer.source_is_current(self, &clean.variables)
-            && trusted(layer)
-        {
-            cache::touch(self.angrr.as_deref(), &layer.layout);
+        if !force && let Some(layer) = resident.filter(|layer| self.current(layer, cwd)) {
+            self.layout(&layer.root, &layer.attr).touch();
             return Ok(());
         }
-        let result = match self.apply_project(cwd, target, None, true, &mut clean) {
-            Err(CliError::Blocked { .. }) => Ok(()),
-            other => other,
+        let base = self.base();
+        let next = root.map(|root| self.activate(&root, cwd, None, &base, true));
+        let (env, result) = match next {
+            Some(Ok((env, _))) => (env, Ok(())),
+            None | Some(Err(Error::Blocked(_))) => (base, Ok(())),
+            // Failed refreshes keep the tools of the route the shell already holds
+            Some(Err(error)) if resident.is_some() => return Err(error),
+            Some(Err(error)) => (base, Err(error)),
         };
-        // Only a resolved refresh of the same trusted toolchain can keep its open descriptor.
-        let retain = matches!(&result, Err(CliError::Activation { layout, .. })
-            if resident.is_some_and(|layer| layer.layout == *layout && trusted(layer)));
-        if !retain {
-            print!("{}", hooks::render_shell(&self.patch(&clean, false)));
-        }
+        print!("{}", render(&diff(&self.env, &env)));
         result
     }
 
-    fn claude(&self, cwd: &Path) -> Result<(), CliError> {
-        let mut input = String::new();
-        io::stdin().read_to_string(&mut input)?;
-        let input: ClaudeInput = if input.trim().is_empty() {
+    fn export(&self, cwd: &Path, format: Format) -> Result<(), Error> {
+        let tracked = !matches!(format, Format::Json);
+        let (env, _) = self.project(cwd, None, tracked)?;
+        let patch = diff(&self.env, &env);
+        match format {
+            Format::Bash | Format::Zsh => print!("{}", render(&patch)),
+            // IPC consumers receive plain values and only the removal of inherited layer state
+            Format::Json => println!(
+                "{}",
+                serde_json::to_string(
+                    &patch
+                        .into_iter()
+                        .filter(|(key, value)| !internal(key) || value.is_none())
+                        .collect::<BTreeMap<_, _>>()
+                )?
+            ),
+        }
+        Ok(())
+    }
+
+    fn exec(&self, cwd: &Path, choice: Option<&str>, command: &[OsString]) -> Result<(), Error> {
+        let [program, args @ ..] = command else {
+            return Ok(());
+        };
+        let (env, profile) = self.project(cwd, choice, true)?;
+        let mut child = Command::new(program);
+        child.args(args).env_clear().envs(&env);
+        // Exec replaces the launcher, so the child inherits the open profile as its runtime root
+        if let Some(Profile { file, .. }) = &profile {
+            fcntl_setfd(file, FdFlags::empty())
+                .map_err(|errno| at(Path::new("/dev/fd"))(errno.into()))?;
+            child.env("_flakenv_fd", file.as_raw_fd().to_string());
+        }
+        Err(Error::Spawn {
+            program: program.to_string_lossy().into_owned(),
+            source: child.exec(),
+        })
+    }
+
+    fn claude(&self, cwd: &Path) -> Result<(), Error> {
+        let text = io::read_to_string(io::stdin()).map_err(at(Path::new("/dev/stdin")))?;
+        let input: ClaudeInput = if text.trim().is_empty() {
             ClaudeInput::default()
         } else {
-            serde_json::from_str(&input)?
+            serde_json::from_str(&text)?
         };
-        let cwd = canonical_or_self(
-            input
-                .new_cwd
-                .as_deref()
-                .or(input.cwd.as_deref())
-                .unwrap_or(cwd),
-        );
-        let event = input.hook_event_name.as_deref().unwrap_or("SessionStart");
-        let mut watches = Vec::new();
-        if let Some(RootKind::Flake(root)) = self.root(&cwd)
-            && evaluate_trust(&self.dirs, &root, &hash_flake_inputs(&root)?, &self.trusted)
-                == TrustState::Allowed
+        let cwd = canonical(input.new_cwd.or(input.cwd).as_deref().unwrap_or(cwd));
+        let event = input
+            .hook_event_name
+            .unwrap_or_else(|| "SessionStart".to_owned());
+        let watches = match self.root(&cwd) {
+            Some(root) if self.trust(&root) == Trust::Allowed => {
+                route::resolve(self, &root, &cwd, None, false)?
+                    .watches
+                    .into_iter()
+                    .map(|watch| watch.path)
+                    .filter(|path| {
+                        path.strip_prefix(&root)
+                            .is_ok_and(|relative| !relative.starts_with(".git"))
+                    })
+                    .collect::<BTreeSet<_>>()
+            }
+            Some(_) | None => BTreeSet::new(),
+        };
+        if matches!(event.as_str(), "SessionStart" | "CwdChanged")
+            && let Some(file) = self.env.get("CLAUDE_ENV_FILE").map(Path::new)
         {
-            let base = self.neutral()?;
-            watches = router::resolve(self, &root, &cwd, None, &base, false)?
-                .inputs
-                .into_iter()
-                .map(|watch| watch.path)
-                .filter(|path| {
-                    path.strip_prefix(&root)
-                        .is_ok_and(|relative| !relative.starts_with(".git"))
+            let executable = env::current_exe().map_err(at(Path::new("/proc/self/exe")))?;
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(file)
+                .and_then(|mut env_file| {
+                    writeln!(
+                        env_file,
+                        "if [ -z \"${{IN_NIX_SHELL-}}\" ] && ! command -v _flakenv_sync >/dev/null 2>&1; then\n  _flakenv_patch=$(command {} sync) || :\n  eval \"$_flakenv_patch\"\n  unset _flakenv_patch\nfi",
+                        quote(&executable.to_string_lossy())
+                    )
                 })
-                .collect();
-            watches.sort();
-            watches.dedup();
-        }
-        if matches!(event, "SessionStart" | "CwdChanged")
-            && let Some(path) = self.env.get("CLAUDE_ENV_FILE")
-        {
-            hooks::append_claude(Path::new(path), &env::current_exe()?)?;
+                .map_err(at(file))?;
         }
         println!(
             "{}",
-            serde_json::json!({ "hookSpecificOutput": {"hookEventName": event, "watchPaths": watches} })
+            serde_json::json!({ "hookSpecificOutput": { "hookEventName": event, "watchPaths": watches } })
         );
         Ok(())
     }
 
-    fn exec(&self, cmd: &mut Command, next: &Env) -> CliError {
-        for (key, value) in hooks::diff(&self.env, next) {
-            match value {
-                Some(value) => {
-                    cmd.env(key, value);
-                }
-                None => {
-                    cmd.env_remove(key);
-                }
-            }
-        }
-        CliError::Exec {
-            program: cmd.get_program().to_string_lossy().into_owned(),
-            source: cmd.exec(),
+    fn reload(&self, cwd: &Path) -> Result<(), Error> {
+        let root = self
+            .root(cwd)
+            .ok_or_else(|| Error::NoFlake(cwd.to_path_buf()))?;
+        self.admit(&root)?;
+        let script = self
+            .layout(&root, &route::resolve(self, &root, cwd, None, true)?.attr)
+            .script();
+        match fs::remove_file(&script) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(&script)(error)),
+            Ok(()) | Err(_) => Ok(()),
         }
     }
 
-    fn shell(
-        &self,
-        cwd: &Path,
-        flake_ref: Option<String>,
-        command: &[OsString],
-    ) -> Result<(), CliError> {
-        let base = self.neutral()?;
-        let mut nix = Command::new(&self.nix);
-        let flake_ref = match flake_ref {
-            Some(target) => {
-                let (location, suffix) =
-                    target.split_at(target.find(['?', '#']).unwrap_or(target.len()));
-                let (scheme, path) = location
-                    .strip_prefix("path:")
-                    .map_or(("", location), |path| ("path:", path));
-                let dir = Path::new(path);
-                if dir.is_absolute() || dir.starts_with(".") || dir.starts_with("..") {
-                    let root = dir.canonicalize()?;
-                    nix.current_dir(&root).env("PWD", &root);
-                    format!("{scheme}.{suffix}")
-                } else {
-                    target
-                }
-            }
-            None => match self.root(cwd) {
-                Some(RootKind::Flake(root)) => {
-                    let route = router::resolve(self, &root, cwd, None, &base, false)?;
-                    format!("{}#{}", root.display(), route.attr)
-                }
-                None | Some(RootKind::Envrc(_)) => ".".to_owned(),
-            },
-        };
-        nix.args(["develop", "--no-write-lock-file", &flake_ref]);
-        if !command.is_empty() {
-            nix.arg("--command").args(command);
-        }
-        Err(self.exec(&mut nix, &base))
-    }
-
-    fn trust(&self, cwd: &Path, path: Option<&Path>, allow: bool) -> Result<(), CliError> {
-        let given = canonical_or_self(path.unwrap_or(cwd));
+    fn mark(&self, cwd: &Path, path: Option<&Path>, trust: Trust) -> Result<(), Error> {
+        let given = canonical(path.unwrap_or(cwd));
         let search = if given.is_file() {
             given.parent().unwrap_or(&given)
         } else {
             &given
         };
-        match self.root(search) {
-            Some(RootKind::Flake(root)) if allow => {
-                Ok(allow_root(&self.dirs, &root, &hash_flake_inputs(&root)?)?)
-            }
-            Some(RootKind::Flake(root)) => Ok(deny_root(&self.dirs, &root)?),
-            Some(RootKind::Envrc(root)) => Err(self.exec(
-                Command::new(&self.direnv)
-                    .arg(if allow { "allow" } else { "deny" })
-                    .arg(root),
-                &self.env,
-            )),
-            None => Err(CliError::NoFlake(search.to_path_buf())),
+        let root = self
+            .root(search)
+            .ok_or_else(|| Error::NoFlake(search.to_path_buf()))?;
+        let [keep, other] = [
+            trust,
+            if trust == Trust::Denied {
+                Trust::Allowed
+            } else {
+                Trust::Denied
+            },
+        ]
+        .map(|trust| self.marker(&root, trust));
+        let hash = Self::inputs(&root).unwrap_or_default();
+        write_atomic(&keep, format!("{hash}\n{}\n", root.display()).as_bytes())?;
+        match fs::remove_file(&other) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(&other)(error)),
+            Ok(()) | Err(_) => Ok(()),
         }
     }
 
-    fn inspect(&self, cwd: &Path, reload: bool) -> Result<(), CliError> {
-        match self.root(cwd) {
-            Some(RootKind::Flake(root)) => {
-                let state =
-                    evaluate_trust(&self.dirs, &root, &hash_flake_inputs(&root)?, &self.trusted);
-                if state != TrustState::Allowed {
-                    if reload {
-                        return Err(CliError::Blocked { root });
-                    }
-                    println!("root: {}\ntrust: {state:?}", root.display());
-                    return Ok(());
-                }
-                let base = self.neutral()?;
-                let route = router::resolve(self, &root, cwd, None, &base, reload)?;
-                let target = self.target(&root, &route);
-                if reload {
-                    target.invalidate()?;
-                } else {
-                    let layout = target.layout();
-                    println!(
-                        "root: {}\nattr: {}\ntrust: {state:?}\nlayout: {}\ngcroot_alive: {}",
-                        root.display(),
-                        route.attr,
-                        layout.display(),
-                        target.rooted(&layout)
-                    );
-                }
-                Ok(())
-            }
-            Some(RootKind::Envrc(_)) => Err(self.exec(
-                Command::new(&self.direnv).arg(if reload { "reload" } else { "status" }),
-                &self.env,
-            )),
-            None if reload => Err(CliError::NoFlake(cwd.to_path_buf())),
-            None => {
-                println!("flakenv: no active flake (cwd: {})", cwd.display());
-                Ok(())
-            }
+    fn status(&self, cwd: &Path) -> Result<(), Error> {
+        let Some(root) = self.root(cwd) else {
+            println!("flakenv: no flake at or above {}", cwd.display());
+            return Ok(());
+        };
+        let trust = self.trust(&root);
+        println!("root: {}\ntrust: {trust:?}", root.display());
+        if trust == Trust::Allowed {
+            let route = route::resolve(self, &root, cwd, None, false)?;
+            let layout = self.layout(&root, &route.attr);
+            println!(
+                "attr: {}\nlayout: {}\ngcroot_alive: {}",
+                route.attr,
+                layout.dir.display(),
+                layout.alive()
+            );
         }
+        Ok(())
     }
 }
 
-fn run() -> Result<(), CliError> {
+fn run() -> Result<(), Error> {
     let cli = Cli::parse();
-    let cwd = env::current_dir()?;
+    let cwd = env::current_dir().map_err(at(Path::new(".")))?;
     let runtime = Runtime::new()?;
-    match cli.command {
-        Action::Export { format, clean } => {
-            let tracked = !clean && !matches!(format, Format::Json);
-            let mut project = runtime.project(&cwd, None, tracked)?;
-            if clean {
-                project.variables.remove(GC_ROOT);
-            }
-            let patch = runtime.patch(&project, !tracked);
-            match format {
-                Format::Bash | Format::Zsh => print!("{}", hooks::render_shell(&patch)),
-                Format::Json => println!("{}", serde_json::to_string(&patch)?),
-            }
-            Ok(())
-        }
+    match cli.action {
+        Action::Export { format } => runtime.export(&cwd, format),
         Action::Sync { leave, force } => runtime.sync(&cwd, leave, force),
-        Action::Exec { dev_shell, command } => {
-            let [program, args @ ..] = command.as_slice() else {
-                return Ok(());
-            };
-            let project = runtime.project(&cwd, dev_shell.as_deref(), true)?;
-            // Exec replaces the launcher. Keep its profile reachable even for a non-shell command.
-            let mut child = Command::new(program);
-            if let Some(profile) = &project.profile {
-                fcntl_setfd(&profile.file, FdFlags::empty()).map_err(io::Error::from)?;
-                child.env("_flakenv_fd", profile.file.as_raw_fd().to_string());
-            }
-            Err(runtime.exec(child.args(args), &project.variables))
-        }
+        Action::Exec { dev_shell, command } => runtime.exec(&cwd, dev_shell.as_deref(), &command),
         Action::Hook {
             target: HookTarget::Claude,
         } => runtime.claude(&cwd),
-        Action::Shell { flake_ref, command } => runtime.shell(&cwd, flake_ref, &command),
-        Action::Reload => runtime.inspect(&cwd, true),
-        Action::Prune => cache::prune(&runtime.dirs).map_err(Into::into),
-        Action::Status => runtime.inspect(&cwd, false),
-        Action::Allow { path } => runtime.trust(&cwd, path.as_deref(), true),
-        Action::Deny { path } => runtime.trust(&cwd, path.as_deref(), false),
+        Action::Reload => runtime.reload(&cwd),
+        Action::Prune => layout::prune(&runtime.cache),
+        Action::Allow { path } => runtime.mark(&cwd, path.as_deref(), Trust::Allowed),
+        Action::Deny { path } => runtime.mark(&cwd, path.as_deref(), Trust::Denied),
+        Action::Status => runtime.status(&cwd),
     }
 }
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            eprintln!("flakenv: {err}");
+    run().map_or_else(
+        |error| {
+            eprintln!("flakenv: {error}");
             ExitCode::FAILURE
-        }
-    }
+        },
+        |()| ExitCode::SUCCESS,
+    )
 }

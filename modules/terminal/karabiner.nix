@@ -48,5 +48,12 @@
         inherit target;
         source = initialConfig;
       };
+
+      # Chord rules stay Forge-owned in every profile while devices, other rules and profiles stay editable
+      local.jsonPatches.karabiner = {
+        file = target;
+        patch = rules;
+        expr = ".profiles |= map(.complex_modifications.rules = $patch + ((.complex_modifications.rules // []) | map(select(.description | IN($patch[].description) | not))))";
+      };
     };
 }

@@ -7,10 +7,16 @@
 }:
 let
   llvm = llvmPackages_23;
+  inherit (stdenv) hostPlatform;
 
   # --- [VERSION] ------------------------------------------------------------------------
 
   major = lib.versions.major llvm.clang-unwrapped.version;
+
+  # nixpkgs clang drops its host loader default (purity.patch); links on FHS hosts restore upstream's path
+  loader = "${
+    { x86_64 = "/lib64"; }.${hostPlatform.parsed.cpu.name} or "/lib"
+  }/${baseNameOf stdenv.cc.bintools.dynamicLinker}";
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -31,28 +37,39 @@ symlinkJoin {
     llvm.openmp
     llvm.openmp.dev
   ]
-  ++ lib.optionals stdenv.hostPlatform.isLinux [
+  ++ lib.optionals hostPlatform.isLinux [
     llvm.libunwind
     llvm.libunwind.dev
   ];
   nativeBuildInputs = [ makeBinaryWrapper ];
+  # Drivers run as libexec/bin links so headers and libraries resolve beside them; cc1 re-executes the bare link
   postBuild = ''
     resource_dir="$out/lib/clang/${major}"
     rm -rf "$resource_dir"
-    mkdir -p "$resource_dir"
+    mkdir -p "$resource_dir" "$out/libexec/bin"
     ln -s "${llvm.clang-unwrapped.lib}/lib/clang/${major}/include" "$resource_dir/include"
     ln -s "${llvm.compiler-rt}/lib" "$resource_dir/lib"
+    ln -s ../include ../lib "$out/libexec/"
     for tool in clang clang++; do
       rm -f "$out/bin/$tool"
+      ln -s "${llvm.clang-unwrapped}/bin/$tool" "$out/libexec/bin/$tool"
       makeBinaryWrapper "${llvm.clang-unwrapped}/bin/$tool" "$out/bin/$tool" \
+        --argv0 "$out/libexec/bin/$tool" \
+        --add-flag -no-canonical-prefixes \
         --add-flag "-resource-dir=$resource_dir" \
         --add-flag "-B$out/lib" \
         --add-flag "-B$out/bin"
     done
+  ''
+  + lib.optionalString hostPlatform.isLinux ''
+    rm -f "$out/bin/ld.lld"
+    makeBinaryWrapper "${lib.getExe' llvm.lld "ld.lld"}" "$out/bin/ld.lld" \
+      --add-flag "--dynamic-linker=${loader}" \
+      --add-flag "-L$out/lib"
   '';
   passthru = {
     inherit major;
-    inherit (llvm) libclang;
+    llvmPackages = llvm;
   };
   meta = llvm.clang-unwrapped.meta // {
     description = "Unwrapped LLVM ${major} sysroot";

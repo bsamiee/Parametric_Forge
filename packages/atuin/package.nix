@@ -32,7 +32,7 @@ mkPackageOverride pkgs.atuin (
       substituteInPlace crates/atuin-daemon/src/{disk_budget,session_capture/engine/mod}.rs \
         --replace-fail '.fetch_update(' '.try_update('
 
-      # Keep Axum's baseline for small records and fit one large record with its JSON envelope.
+      # Axum's baseline holds small records, and the raised limit fits one large record with its JSON envelope
       substituteInPlace crates/atuin-server/src/router.rs \
         --replace-fail \
           '.route("/api/v0/record", post(handlers::v0::record::post))' \
@@ -49,7 +49,7 @@ mkPackageOverride pkgs.atuin (
             )
           ''}
 
-      # Retry oversized pages in order. The server's ordinary record size check still applies.
+      # Oversized pages retry in order, and the server's ordinary record size check still applies
       substituteInPlace crates/atuin-client/src/api_client.rs \
         --replace-fail \
           ${arg ''
@@ -76,7 +76,7 @@ mkPackageOverride pkgs.atuin (
                     }
           ''}
 
-      # Restore the terminal and release the socket when the proxy receives a stop signal.
+      # Stop signals restore the terminal and release the socket
       substituteInPlace crates/atuin-pty-proxy/src/runtime.rs \
         --replace-fail \
           '    let mut sigchld = signal(SignalKind::child())?;' \
@@ -121,7 +121,7 @@ mkPackageOverride pkgs.atuin (
                 status
           ''}
 
-      # Preserve tool call inputs while omitting bulky outputs
+      # Tool call inputs stay while bulky outputs go
       substituteInPlace crates/atuin-client/src/settings/threads.rs \
         --replace-fail \
           '    pub capture_tools: bool,' \

@@ -31,7 +31,10 @@ let
   doneRow = hintAs "⏎" "done" (row [ "Enter" "Esc" ] [ normal ]);
   dirRows =
     {
-      upper ? false,
+      keys ? k: dir: [
+        k
+        dir
+      ],
       prefix ? "",
       exits ? false,
     }:
@@ -39,18 +42,7 @@ let
     let
       rows =
         lib.mapAttrsToList
-          (
-            k: dir:
-            row (
-              if upper then
-                [ (lib.toUpper k) ]
-              else
-                [
-                  k
-                  dir
-                ]
-            ) ([ { ${action} = prefix + dir; } ] ++ lib.optional exits normal)
-          )
+          (k: dir: row (keys k dir) ([ { ${action} = prefix + dir; } ] ++ lib.optional exits normal))
           {
             h = "Left";
             j = "Down";
@@ -103,6 +95,12 @@ let
   # --- [MODES] --------------------------------------------------------------------------
 
   modeTable = {
+    normal = {
+      chip = "NORMAL";
+      fill = roles.state.success;
+      done = false;
+      rows = [ ];
+    };
     locked = {
       chip = "LOCKED";
       fill = roles.surface.selected;
@@ -196,7 +194,7 @@ let
       ]
       ++ dirRows { prefix = "Increase "; } "Resize" "grow"
       ++ dirRows {
-        upper = true;
+        keys = k: _: [ (lib.toUpper k) ];
         prefix = "Decrease ";
       } "Resize" "shrink"
       ++ [
@@ -256,7 +254,7 @@ let
         (hintAs "[ ]" "guest/host" (back [ "[" ] { FocusGuestSession = { }; }))
         (back [ "]" ] { FocusHostSession = { }; })
         (hint "zoom host" (back [ "f" ] { ToggleHostFullscreen = { }; }))
-        # No rename row: WezTerm attaches and polls each session by its workspace name
+        # Session rename stays unbound because WezTerm attaches and polls each session by its workspace name
         (launch "s" "session-manager" "manager")
         (hint "detach" (row [ "d" ] [ { Detach = { }; } ]))
         (launch "l" "zellij:layout-manager" "layouts")

@@ -3,6 +3,7 @@
   ffmpeg-full,
   lib,
   mkPackageOverride,
+  nix-update-script,
   pkgs,
 }:
 
@@ -15,7 +16,7 @@ mkPackageOverride (pkgs.yt-dlp.override { ffmpeg-headless = ffmpeg-full; }) (
       url = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/${finalAttrs.version}/yt-dlp.tar.gz";
       hash = "sha256-RHkR8Yi6ct2VI0aYGGg4HawUjKZRJsROETJcbEKoTX8=";
     };
-    # The release tarball ships lazy extractors, man page, completions, and README.txt, which the wheel installs
+    # Release tarball ships lazy extractors, man page, completions, and README.txt, which the wheel installs
     nativeBuildInputs = lib.subtractLists [ pkgs.installShellFiles pkgs.pandoc ] old.nativeBuildInputs;
     preBuild = "";
     postBuild = "";
@@ -26,10 +27,12 @@ mkPackageOverride (pkgs.yt-dlp.override { ffmpeg-headless = ffmpeg-full; }) (
     passthru = {
       # Nightlies reject yt-dlp-ejs minors other than their own, so solvers come from the vendored core and ejs:github
       dependencies = lib.remove pkgs.python3Packages.yt-dlp-ejs old.passthru.dependencies;
-      nixUpdate = [
-        "--use-github-releases"
-        "--github-releases-limit=100"
-      ];
+      updateScript = nix-update-script {
+        extraArgs = [
+          "--use-github-releases"
+          "--github-releases-limit=100"
+        ];
+      };
     };
   }
 )

@@ -5,17 +5,12 @@ let
   # --- [PACKAGE_GRAPH] ------------------------------------------------------------------
 
   localPackageNames = lib.attrNames manifest.recipes;
-  localPkgDeps =
-    known: name:
-    lib.filter (dep: dep != name && known ? ${dep} && lib.isDerivation known.${dep}) (
-      lib.attrNames (known.${name}.override.__functionArgs or { })
-    );
 in
 {
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  _module.args = { inherit localPackageNames localPkgDeps; };
+  _module.args = { inherit localPackageNames; };
 
   # --- [LOCAL_PACKAGES] -----------------------------------------------------------------
 
@@ -27,13 +22,18 @@ in
       transitiveDeps =
         builtins.genericClosure {
           startSet = lib.mapAttrsToList (key: _: { inherit key; }) localPackages;
-          operator = { key }: map (dep: { key = dep; }) (localPkgDeps pkgs.local key);
+          # Recipe arguments naming local packages are its local dependencies
+          operator =
+            { key }:
+            lib.attrNames (pkgs.local.${key}.override.__functionArgs or { })
+            |> lib.filter (dep: dep != key && lib.isDerivation (pkgs.local.${dep} or null))
+            |> map (dep: {
+              key = dep;
+            });
         }
         |> lib.catAttrs "key";
       extraNames =
-        transitiveDeps
-        ++ lib.attrNames manifest.tools.dotnet
-        ++ lib.optional (pkgs.local ? deploy-rs) "deploy-rs"
+        transitiveDeps ++ lib.attrNames manifest.tools.dotnet
         |> lib.filter (name: !(localPackages ? ${name}));
     in
     {

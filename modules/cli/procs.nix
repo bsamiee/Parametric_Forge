@@ -1,9 +1,6 @@
 {
-  # --- [WRAPPERS] -----------------------------------------------------------------------
-
-  local.wrappers.procs =
+  flake.modules.homeManager.base =
     {
-      formatFile,
       lib,
       pkgFor,
       pkgs,
@@ -60,7 +57,17 @@
           nonnumeric_search = true;
         })
       ];
-      cfgFile = formatFile "toml" pkgs "procs-config.toml" {
+    in
+    {
+
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = [ (pkgFor "procs") ];
+
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
+
+      # procs reads ~/.config/procs/config.toml on every platform
+      xdg.configFile."procs/config.toml".source = (pkgs.formats.toml { }).generate "procs-config.toml" {
         inherit columns;
         style = {
           unit = "Blue|Black";
@@ -88,27 +95,10 @@
         display.show_footer = true;
         sort = {
           # procs excludes unused insertion slots from the built column indices
-          column = lib.lists.findFirstIndex (
-            c: c.kind == "UsageCpu"
-          ) (throw "procs: UsageCpu column missing") columns;
+          column = lib.lists.findFirstIndex (c: c.kind == "UsageCpu") null columns;
           order = "Descending";
         };
         pager.detect_width = true;
       };
-    in
-    {
-      package = lib.mkDefault (pkgFor "procs");
-      flags."--load-config" = cfgFile;
-    };
-
-  # --- [HOME_MANAGER] -------------------------------------------------------------------
-
-  flake.modules.homeManager.base =
-    { pkgs, ... }:
-    {
-
-      # --- [PACKAGES]
-
-      home.packages = [ pkgs.wrapped.procs ];
     };
 }

@@ -1,4 +1,9 @@
+let
+  # Both pagers quit on Ctrl-C, so an interrupted preview never leaves a stopped less
+  pager = "less -K";
+in
 {
+
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
   local.wrappers = {
@@ -79,7 +84,7 @@
           italic-text = "always";
         };
         themes."${theme.name}.tmTheme" = tmTheme;
-        envDefault.BAT_PAGER = "less -K";
+        envDefault.BAT_PAGER = pager;
         buildCommand.preBakeCache.data = lib.mkForce ''
           ${lib.getExe pkgs.buildPackages.bat} cache --build \
             --source "${placeholder config.constructFiles.generatedConfig.output}/${config.binName}-config" \
@@ -100,7 +105,7 @@
         env.XDG_CACHE_HOME = pkgs.linkFarm "delta-bat-cache" {
           bat = "${wrapped.bat}/bat-cache";
         };
-        envDefault.BAT_PAGER = "less -K";
+        envDefault.BAT_PAGER = pager;
       };
   };
 

@@ -2,65 +2,63 @@
   config,
   inputs,
   lib,
-  localPkgDeps,
   pythonFor,
   ...
 }:
 let
-  inherit (config.local) manifest;
+  repoPath = path: lib.removePrefix "./" (lib.path.removePrefix ../.. path);
 in
 {
   perSystem =
-    {
-      localPackages,
-      pkgs,
-      ...
-    }:
+    { localPackages, pkgs, ... }:
     let
 
-      # --- [UPDATE_PINS] ----------------------------------------------------------------
+      # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      repoPath = path: lib.removePrefix "./" (lib.path.removePrefix ../.. path);
-      statusbar = ../../packages/zellij-statusbar;
-      configFile = pkgs.writeText "update-pins-config.json" (
+      configFile = pkgs.writeText "update-pins.json" (
         builtins.toJSON {
-          spec = manifest.sources;
+          spec = config.local.manifest.sources;
           recipes =
-            lib.filterAttrs (_: pkg: pkg.passthru ? nixUpdate) localPackages
+            lib.filterAttrs (_: pkg: pkg ? updateScript) localPackages
             |> lib.mapAttrs (
-              name: pkg: {
-                flags = pkg.passthru.nixUpdate;
-                files = map repoPath (
-                  [ manifest.recipes.${name} ]
-                  ++ lib.optional (
-                    manifest.recipes.${name} == ../../packages/clangsharp/package.nix
-                  ) ../../packages/clangsharp/deps.json
-                );
-              }
+              name: pkg:
+              pkg.updateScript
+              ++ [
+                "--flake"
+                name
+              ]
             );
-          package_dependencies = lib.mapAttrs (name: _: localPkgDeps localPackages name) localPackages;
+          crate_links.zellij-unwrapped = {
+            manifest = repoPath ../../packages/zellij-statusbar/Cargo.toml;
+            crates = [
+              "zellij-tile"
+              "zellij-utils"
+            ];
+          };
           inherit (pkgs.stdenv.hostPlatform) system;
           nixpkgs = inputs.nixpkgs.outPath;
-          pins_file = repoPath ./pins.json;
-          versions_file = repoPath ../../.github/actions/nix-env/versions.json;
-          cask_dir = repoPath ../macos/Casks;
-          packages_dir = repoPath ../../packages;
-          statusbar_dir = repoPath statusbar;
-          zellij_recipe = repoPath ../../packages/zellij-unwrapped.nix;
-          npm_tools_dir = repoPath ../../packages/npm-tools;
-          uv_tools_dirs = [
-            (repoPath ../../packages/uv-tools/headless)
-            (repoPath ../../packages/uv-tools/workstation)
+          pins = repoPath ./pins.json;
+          versions = repoPath ../../.github/actions/nix-env/versions.json;
+          toolchain = repoPath ../../packages/zellij-statusbar/rust-toolchain.toml;
+          casks = repoPath ../macos/Casks;
+          npm_tools = repoPath ../../packages/npm-tools;
+          uv_tools = map repoPath [
+            ../../packages/uv-tools/headless
+            ../../packages/uv-tools/workstation
           ];
-          workstation_pyproject = repoPath ../../packages/uv-tools/workstation/pyproject.toml;
+          actions_lock = repoPath ../../.github/workflows/actions.lock;
         }
       );
-      # Deliberately inherits host nix (and optional brew for --casks) from PATH without pinning a redundant Nix copy
-      updatePins = pkgs.writeShellApplication {
+    in
+    {
+
+      # --- [OUTPUTS] --------------------------------------------------------------------
+
+      # Host nix and brew come from PATH
+      local.apps.update-pins = pkgs.writeShellApplication {
         name = "update-pins";
-        meta.description = "Update flake inputs, binary/runtime pins, pnpm/uv tool locks, nix-update packages, actions, and local Homebrew casks";
+        meta.description = "Update flake inputs, release pins, tool locks, local recipes, actions, and local Homebrew casks";
         runtimeInputs = [
-          pkgs.bash
           pkgs.cargo
           pkgs.coreutils
           pkgs.gh
@@ -72,24 +70,8 @@ in
           pkgs.local.pnpm_12
           pkgs.rustc
           pkgs.local.uv
-          pkgs.yq-go
         ];
-        text = ''
-          exec ${
-            lib.escapeShellArgs [
-              (lib.getExe (pythonFor pkgs))
-              "${./update-pins.py}"
-              "--config"
-              configFile
-            ]
-          } "$@"
-        '';
+        text = ''exec ${lib.getExe (pythonFor pkgs)} ${./update-pins.py} --config ${configFile} "$@"'';
       };
-    in
-    {
-
-      # --- [OUTPUTS] --------------------------------------------------------------------
-
-      local.apps.update-pins = updatePins;
     };
 }

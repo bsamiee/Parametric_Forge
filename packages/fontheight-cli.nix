@@ -1,6 +1,6 @@
 {
   fetchFromGitHub,
-  lib,
+  nix-update-script,
   rustPlatform,
 }:
 
@@ -19,11 +19,12 @@ rustPlatform.buildRustPackage (finalAttrs: {
   buildAndTestSubdir = "cli";
   env.STATIC_LANG_WORD_LISTS_LOCAL = "1";
   doCheck = false;
-  passthru.nixUpdate = [ "--version-regex=^fontheight-cli-v([0-9.]+)$" ];
+  passthru.updateScript = nix-update-script {
+    extraArgs = [ "--version-regex=^fontheight-cli-v([0-9.]+)$" ];
+  };
   meta = {
     description = "Vertical extents a font reaches on shaped words of each language";
     homepage = "https://github.com/googlefonts/fontheight";
-    license = lib.licenses.asl20;
     mainProgram = "fontheight";
   };
 })

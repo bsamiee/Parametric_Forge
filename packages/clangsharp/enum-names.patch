@@ -1,0 +1,68 @@
+diff --git a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
+index 2796115..1d126f6 100644
+--- a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
++++ b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
+@@ -1117,7 +1117,7 @@ public sealed partial class PInvokeGenerator : IDisposable
+                         ? StripSuffix(name, text)
+                         : PrefixAndStrip(name, text);
+ 
+-                    return GuardLeadingDigit(strippedName);
++                    return EscapeName(GuardLeadingDigit(strippedName));
+                 }
+             }
+         }
+@@ -1132,18 +1132,18 @@ public sealed partial class PInvokeGenerator : IDisposable
+ 
+             if (Config.StripEnumMemberTypeName)
+             {
+-                strippedName = PrefixAndStrip(strippedName, enumTypeName, trimChar: '_');
++                strippedName = PrefixAndStrip(strippedName, enumTypeName, trimChar: '_', comparison: StringComparison.OrdinalIgnoreCase);
+             }
+ 
+-            return GuardLeadingDigit(strippedName);
++            return EscapeName(GuardLeadingDigit(strippedName));
+         }
+         return EscapeName(name);
+     }
+ 
+     private static string StripEnumMemberTypeName(string name, string enumTypeName)
+     {
+-        var strippedName = PrefixAndStrip(name, enumTypeName, trimChar: '_');
+-        return GuardLeadingDigit(strippedName);
++        var strippedName = PrefixAndStrip(name, enumTypeName, trimChar: '_', comparison: StringComparison.OrdinalIgnoreCase);
++        return EscapeName(GuardLeadingDigit(strippedName));
+     }
+ 
+     private static string GuardLeadingDigit(string name)
+@@ -1960,15 +1960,16 @@ public sealed partial class PInvokeGenerator : IDisposable
+     /// <param name="name">The name to strip.</param>
+     /// <param name="prefix">The prefix to strip from <paramref name="name"/>.</param>
+     /// <param name="trimChar">Additional separator that may follow <paramref name="prefix"/> which should also be trimmed away.</param>
++    /// <param name="comparison">The comparison that matches <paramref name="prefix"/> against the start of <paramref name="name"/>.</param>
+     /// <returns>
+     /// <paramref name="name"/> if it does not start with <paramref name="prefix"/>;
+     /// otherwise,
+     /// the remainder of <paramref name="name"/> after stripping <paramref name="prefix"/> and all immediate following occurences of <paramref name="trimChar"/> from it beginning.
+     /// </returns>
+-    private static string PrefixAndStrip(string name, string prefix, char trimChar = '\0')
++    private static string PrefixAndStrip(string name, string prefix, char trimChar = '\0', StringComparison comparison = StringComparison.Ordinal)
+     {
+         var nameSpan = name.AsSpan();
+-        if (nameSpan.StartsWith(prefix, StringComparison.Ordinal))
++        if (nameSpan.StartsWith(prefix, comparison))
+         {
+             nameSpan = nameSpan[prefix.Length..];
+             nameSpan = nameSpan.TrimStart(trimChar);
+@@ -2743,6 +2744,12 @@ public sealed partial class PInvokeGenerator : IDisposable
+                         break;
+                     }
+ 
++                    case CX_AttrKind_FlagEnum:
++                    {
++                        outputBuilder.WriteCustomAttribute("Flags");
++                        break;
++                    }
++
+                     case CX_AttrKind_Format:
+                     case CX_AttrKind_FormatArg:
+                     case CX_AttrKind_MSNoVTable:

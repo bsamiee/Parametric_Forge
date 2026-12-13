@@ -6,7 +6,6 @@
     id = "app.f3d.F3D";
     path = "/Applications/F3D.app";
     cask = "f3d-app";
-    localCask = true;
   };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
@@ -16,7 +15,6 @@
       config,
       lib,
       pkgs,
-
       ...
     }:
     let
@@ -51,12 +49,16 @@
     in
     {
 
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
+      # --- [CONFIG_FILES]
 
       local.initialFiles.f3d =
         let
           directory = "${config.home.homeDirectory}/Library/Application Support/f3d";
-          defaults = (pkgs.formats.json { }).generate "f3d-config.json" [
+        in
+        {
+          target = "${directory}/config.json";
+          existing = [ "${directory}/config.d" ];
+          source = (pkgs.formats.json { }).generate "f3d-config.json" [
             {
               options =
                 theme.hexOf {
@@ -67,11 +69,14 @@
                 }
                 // {
                   ambient-occlusion = true;
+                  anti-aliasing = "taa";
+                  blending = "ddp";
                   grid-absolute = true;
+                  tone-mapping = true;
                 };
             }
             (byExtension geometry { edges = true; })
-            # F3D already applies Z-up to STL, 3DS, and the CAD formats through its reader presets.
+            # Reader presets of F3D already apply Z-up to STL, 3DS, and the CAD formats
             (byExtension needsZUp { up = "+Z"; })
             (byExtension scenes {
               scene-hierarchy = true;
@@ -80,11 +85,6 @@
               raytracing-samples = 4;
             })
           ];
-        in
-        {
-          target = "${directory}/config.json";
-          source = defaults;
-          existing = [ "${directory}/config.d" ];
         };
     };
 }

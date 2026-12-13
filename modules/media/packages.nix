@@ -1,5 +1,6 @@
 { self, ... }:
 {
+
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
   local.wrappers = {
@@ -35,42 +36,8 @@
         ];
       };
 
-    gallery-dl =
-      {
-        config,
-        lib,
-        pkgFor,
-        ...
-      }:
-      {
-        package = lib.mkDefault (pkgFor "gallery-dl");
-        constructFiles.config = {
-          relPath = "etc/gallery-dl.json";
-          format = "json";
-          value = {
-            extractor = {
-              cookies = [
-                "chrome"
-                "Default"
-              ];
-              postprocessors = [
-                { name = "metadata"; }
-                {
-                  name = "metadata";
-                  event = "skip";
-                  skip = true;
-                }
-              ];
-            };
-            output.jsonl = true;
-          };
-        };
-        flags."--config" = config.constructFiles.config.path;
-      };
-
     pandoc =
       {
-        formatFile,
         lib,
         pkgFor,
         pkgs,
@@ -78,9 +45,9 @@
       }:
       {
         package = lib.mkDefault (pkgFor "pandoc");
-        flags."--defaults" = formatFile "yaml" pkgs "pandoc-defaults.yaml" {
-          pdf-engine = lib.getExe pkgs.typst;
-          wrap = "none";
+        flags = {
+          "--pdf-engine" = lib.getExe pkgs.typst;
+          "--wrap" = "none";
         };
       };
 
@@ -150,6 +117,12 @@
         pkgs,
         ...
       }:
+      let
+        ytDlp = self.lib.wrapperModules.yt-dlp.wrap {
+          inherit pkgs;
+          mutablePreferences = true;
+        };
+      in
       {
 
         # --- [PACKAGES]
@@ -189,6 +162,7 @@
           pkgs.potrace
           pkgs.resvg
           pkgs.ssimulacra2
+          pkgs.wrapped.svgo
           pkgs.vips
           pkgs.local.vl-convert
           (pkgFor "vtracer")
@@ -206,10 +180,7 @@
           (pkgFor "manim")
           pkgs.local.mpv
           pkgs.vhs
-          (self.lib.wrapperModules.yt-dlp.wrap {
-            inherit pkgs;
-            mutablePreferences = true;
-          })
+          ytDlp
 
           # --- [DOCUMENTS]
 
@@ -242,7 +213,23 @@
           {
             gallery-dl = {
               target = "${configHome}/gallery-dl/config.json";
-              source = pkgs.wrapped.gallery-dl.configuration.constructFiles.config.outPath;
+              source = (pkgs.formats.json { }).generate "gallery-dl.json" {
+                extractor = {
+                  cookies = [
+                    "chrome"
+                    "Default"
+                  ];
+                  postprocessors = [
+                    { name = "metadata"; }
+                    {
+                      name = "metadata";
+                      event = "skip";
+                      skip = true;
+                    }
+                  ];
+                };
+                output.jsonl = true;
+              };
               existing = [
                 "${configHome}/gallery-dl/config.toml"
                 "${configHome}/gallery-dl/config.yaml"
@@ -252,7 +239,7 @@
             };
             yt-dlp = {
               target = "${configHome}/yt-dlp/config";
-              source = pkgs.wrapped.yt-dlp.initialPreferences;
+              source = ytDlp.initialPreferences;
               existing =
                 map (name: "${homeDirectory}/${name}") [
                   "yt-dlp.conf"
@@ -283,10 +270,6 @@
       }:
       {
 
-        # --- [DEFINITIONS]
-
-        local.copyAppPackages = [ pkgs.local.mpv ];
-
         # --- [ACTIVATION]
 
         local.initialFiles.mpv =
@@ -299,7 +282,7 @@
               profile=high-quality
               hwdec=auto
             '';
-            # Even an empty existing mpv directory may deliberately select app defaults.
+            # Existing mpv directories, even empty ones, may deliberately select app defaults
             existing = [
               directory
               "${config.home.homeDirectory}/.mpv"

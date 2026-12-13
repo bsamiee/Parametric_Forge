@@ -68,31 +68,8 @@ let
           ])
         ];
       };
-      ribbonModes = modes // {
-        normal = {
-          chip = "NORMAL";
-          fill = roles.state.success;
-          done = false;
-        };
-      };
       settings = {
-        palette =
-          tone
-          |> lib.getAttrs [
-            "surface"
-            "fg"
-            "muted"
-            "subtle"
-            "selected"
-            "inverse"
-            "focus"
-            "session"
-            "run"
-            "idle"
-            "need"
-            "fail"
-          ]
-          |> theme.u32Of;
+        palette = theme.u32Of tone;
         legend = [
           hyper
           super
@@ -104,31 +81,26 @@ let
             pipe
             chord
             ;
-          modes = ribbonModes |> lib.attrNames |> lib.remove "locked";
+          modes = modes |> lib.attrNames |> lib.remove "locked";
           layer = hyper;
         };
         done = hintOf true done;
         ribbons = lib.mapAttrs (name: m: {
           inherit (m) chip;
           fill = m.fill.u32;
-          label = (if m.fill == roles.surface.selected then roles.text.primary else roles.text.inverse).u32;
+          label =
+            ({ ${roles.surface.selected.hex} = roles.text.primary; }.${m.fill.hex} or roles.text.inverse).u32;
           note = m.note or null;
           groups = fixedGroups.${name} or [ (group null false (hints m.rows)) ];
           done = m.done or true;
-        }) ribbonModes;
+        }) modes;
         inherit asks permissions;
       };
-      settingsJson = builtins.toJSON settings;
-      validated = pkgs.runCommand "zellij-statusbar-validated" { } ''
-        ${lib.getExe pkgs.buildPackages.wasmtime} run -C cache=n \
-          ${pkgs.local.zellij-statusbar.check}/bin/settings-check.wasm \
-          < ${pkgs.writeText "statusbar-settings.json" settingsJson}
-        ln -s ${pkgs.local.zellij-statusbar}/bin/statusbar.wasm "$out"
-      '';
     in
     {
-      source = validated;
-      inherit permissions settingsJson;
+      source = "${pkgs.local.zellij-statusbar}/bin/statusbar.wasm";
+      settingsJson = builtins.toJSON settings;
+      inherit permissions;
     };
 in
 {

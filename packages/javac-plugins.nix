@@ -30,7 +30,6 @@ pkgs.symlinkJoin {
   passthru.classpath = lib.concatMapStringsSep ":" (p: "${p}/share/java/${p.pname}.jar") jars;
   meta = {
     description = "Combined javac analyzer plugin JARs (Error Prone, NullAway, Checker, JSpecify)";
-    license = lib.licenses.asl20;
     platforms = lib.platforms.unix;
     hydraPlatforms = [ ];
   };

@@ -2,6 +2,7 @@
   fetchFromGitHub,
   installShellFiles,
   lib,
+  nix-update-script,
   rustPlatform,
 }:
 
@@ -27,16 +28,11 @@ rustPlatform.buildRustPackage (finalAttrs: {
   doCheck = false;
   postInstall = "installManPage man/buildbroker.1";
   passthru = {
-    nixUpdate = [ "--version-regex=^buildbroker-([0-9.]+)$" ];
-    tripwire = {
-      stillNeeded = lib.versionOlder finalAttrs.version "0.1.1";
-      reason = "check upstream jmmv/buildbroker > 0.1.0 for Darwin fixes";
-    };
+    updateScript = nix-update-script { extraArgs = [ "--version-regex=^buildbroker-([0-9.]+)$" ]; };
   };
   meta = {
     description = "Standalone jobserver sharing one pool of job slots between a user's builds";
     homepage = "https://github.com/jmmv/buildbroker";
-    license = lib.licenses.bsd2;
     mainProgram = "buildbroker";
     platforms = lib.platforms.darwin;
   };

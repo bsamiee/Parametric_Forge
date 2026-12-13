@@ -1,23 +1,21 @@
 {
-  # --- [WRAPPERS] -----------------------------------------------------------------------
-
-  local.wrappers.bottom =
+  flake.modules.homeManager.base =
     {
-      formatFile,
+      config,
       lib,
       pkgFor,
       pkgs,
-      theme,
       ...
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      inherit (config.local) theme;
       inherit (theme) palette roles;
       fg = c: { color = c.hex; };
       hexList = map (c: c.hex);
       platform =
-        if isDarwin then
-          {
+        {
+          darwin = {
             flags.battery = true;
             disk = {
               name_filter.list = [ "devfs" ];
@@ -43,9 +41,8 @@
               palette.yellow
               palette.pink
             ];
-          }
-        else
-          {
+          };
+          linux = {
             disk = {
               name_filter = {
                 list = [ "^(loop|ram|zram)[0-9]+" ];
@@ -69,6 +66,8 @@
               zram_color = palette.yellow;
             };
           };
+        }
+        .${pkgs.stdenv.hostPlatform.parsed.kernel.name};
       settings = lib.recursiveUpdate {
         flags = {
           rate = 2000;
@@ -179,20 +178,13 @@
       } platform;
     in
     {
-      package = lib.mkDefault (pkgFor "bottom");
-      env.XDG_CONFIG_HOME = pkgs.linkFarm "bottom-config" {
-        "bottom/bottom.toml" = formatFile "toml" pkgs "bottom.toml" settings;
+
+      # --- [BOTTOM] ---------------------------------------------------------------------
+
+      programs.bottom = {
+        enable = true;
+        package = pkgFor "bottom";
+        inherit settings;
       };
-    };
-
-  # --- [HOME_MANAGER] -------------------------------------------------------------------
-
-  flake.modules.homeManager.base =
-    { pkgs, ... }:
-    {
-
-      # --- [PACKAGES]
-
-      home.packages = [ pkgs.wrapped.bottom ];
     };
 }

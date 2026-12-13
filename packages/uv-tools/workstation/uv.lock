@@ -229,7 +229,7 @@ wheels = [
 [[package]]
 name = "blender-mcp"
 version = "1.0.2"
-source = { git = "https://projects.blender.org/lab/blender_mcp.git?subdirectory=mcp&rev=dbbf836ad4b1025f14a2b3b504c43903f39e0b04#dbbf836ad4b1025f14a2b3b504c43903f39e0b04" }
+source = { git = "https://projects.blender.org/lab/blender_mcp.git?subdirectory=mcp#dbbf836ad4b1025f14a2b3b504c43903f39e0b04" }
 dependencies = [
     { name = "docutils" },
     { name = "mcp", extra = ["cli"] },
@@ -2065,7 +2065,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "blender-asset-tracer" },
-    { name = "blender-mcp", git = "https://projects.blender.org/lab/blender_mcp.git?subdirectory=mcp&rev=dbbf836ad4b1025f14a2b3b504c43903f39e0b04" },
+    { name = "blender-mcp", git = "https://projects.blender.org/lab/blender_mcp.git?subdirectory=mcp" },
     { name = "foundrytools-cli" },
     { name = "ifcopenshell" },
     { name = "ifcquery" },

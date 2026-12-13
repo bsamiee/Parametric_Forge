@@ -1,6 +1,6 @@
 {
   fetchCrate,
-  lib,
+  nix-update-script,
   rustPlatform,
 }:
 
@@ -15,11 +15,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
   };
   cargoHash = "sha256-zNHpEyISPn3SGBK0LFmkfYgnzziiXG5D+gKRHHdKwCI=";
   doCheck = false;
-  passthru.nixUpdate = [ ];
+  passthru.updateScript = nix-update-script { };
   meta = {
     description = "Convert SVG images into multi-resolution ICO icons";
     homepage = "https://github.com/Ortham/svg_to_ico";
-    license = lib.licenses.mit;
     mainProgram = "svg_to_ico";
   };
 })

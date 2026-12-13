@@ -1,255 +1,143 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nix environment
-description: Install the fleet Nix release, attach the binary cache and enter a project shell
+description: Install the fleet Nix release, attach the private cache and enter a project shell
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
     install:
-        description: Install the fleet release in auto mode or use skip with a managed Nix daemon
+        description: auto installs the fleet release, skip uses the host's managed daemon
         default: auto
     strict-eval:
-        description: Enable the repository evaluator policy on hosted runners
+        description: Enable the fleet evaluator policy
         default: "false"
-    server-url:
-        description: Niks3 control endpoint for authorized private substitution
+    cache-access-key:
+        description: R2 access key id that reads and writes the private cache
+    cache-secret-key:
+        description: R2 secret access key paired with cache-access-key
+    cache-signing-key:
+        description: Nix signing key that publishes paths to the private cache
     dev-shell:
-        description: Local flake shell whose exports and PATH priorities extend later steps
+        description: Local flake shell whose exports and PATH extend later steps
     upload:
-        description: Publish the realized development environment from a default-branch push
+        description: Publish the entered shell from a default-branch push
         default: "false"
-    pin-name:
-        description: Retention pin for the published environment
 
 # --- [OUTPUTS] --------------------------------------------------------------------------
 
 outputs:
-    cache-url:
-        description: Resolved substituter URL
-        value: ${{ steps.reads.outputs.url }}
-    netrc-path:
-        description: Rotating cache credentials for this job
-        value: ${{ steps.reads.outputs.netrc }}
-    niks3-bin:
-        description: Niks3 executable for explicit closure delivery
-        value: ${{ steps.cache.outputs.binary-dir && format('{0}/niks3', steps.cache.outputs.binary-dir) || '' }}
-    auth-token-script:
-        description: Niks3 OIDC helper
-        value: ${{ steps.reads.outputs.auth }}
+    cache:
+        description: Private cache store URL this job reads, empty without cache credentials
+        value: ${{ steps.access.outputs.cache }}
+    publish-store:
+        description: Store URL that signs and uploads to the private cache, empty without a signing key; NIX_PUBLISH_QUEUE lists every path built since install
+        value: ${{ steps.access.outputs.publish }}
 
 # --- [STEPS] ----------------------------------------------------------------------------
 
 runs:
     using: composite
     steps:
-        - name: Read the fleet installer settings
+        - name: Read the fleet Nix settings
           id: settings
+          if: ${{ inputs.install == 'auto' }}
           shell: bash
           env:
-              INSTALL: ${{ inputs.install }}
               STRICT: ${{ inputs.strict-eval }}
-              DEV_SHELL: ${{ inputs.dev-shell }}
-              SERVER: ${{ inputs.server-url }}
-              PUBLISH: ${{ inputs.upload == 'true' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+              PRIVATE: ${{ inputs.cache-access-key != '' }}
+              SIGNING: ${{ inputs.cache-signing-key != '' }}
+              HOOK: ${{ runner.temp }}/nix-publish-hook
+              QUEUE: ${{ runner.temp }}/nix-publish.queue
           run: |
-              [[ $INSTALL == auto || $INSTALL == skip ]] || {
-                  printf '::error::install must be auto or skip\n'
-                  exit 2
-              }
-              [[ $PUBLISH != true || ( -n $DEV_SHELL && -n $SERVER ) ]] || {
-                  printf '::error::Publishing requires dev-shell and server-url\n'
-                  exit 2
-              }
-              printf 'publish=%s\n' "$PUBLISH" >> "$GITHUB_OUTPUT"
-              [[ $INSTALL == auto ]] || exit 0
-              jq -er '
+              # Hook only queues each built output so a failed build still publishes its finished dependencies
+              : >"$QUEUE"
+              printf '#!/bin/sh\nset -f\nprintf "%%s\\n" $OUT_PATHS >>%s\n' "$QUEUE" >"$HOOK"
+              chmod +x "$HOOK"
+              printf 'NIX_PUBLISH_QUEUE=%s\n' "$QUEUE" >>"$GITHUB_ENV"
+              jq -r '
                 "version=\(.nixVersion)", "config<<END",
-                (.nixConf | .base + ((select(env.STRICT == "true") | .strictEval) // {})
-                  | to_entries[] | "\(.key) = \(.value | (arrays | join(" ")), scalars)"),
-                (select(env.RUNNER_OS == "macOS") | "sandbox = relaxed"), "END"
+                (.nixConf as $conf | $conf.base
+                  + ({"true": $conf.strictEval}[env.STRICT] // {})
+                  + ({"true": {
+                      "extra-substituters": ($conf.base."extra-substituters" + [$conf.private.url]),
+                      "extra-trusted-public-keys": ($conf.base."extra-trusted-public-keys" + [$conf.private.publicKey])
+                    }}[env.PRIVATE] // {})
+                  + ({"true": {"post-build-hook": env.HOOK}}[env.SIGNING] // {})
+                  + ({"macOS": {sandbox: "relaxed"}}[env.RUNNER_OS] // {})
+                  | to_entries[] | "\(.key) = \([.value] | flatten | join(" "))"),
+                "END"
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Install Nix
           if: ${{ inputs.install == 'auto' }}
-          uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
+          uses: NixOS/nix-installer-action@v1.1.0
           with:
               installer-version: ${{ steps.settings.outputs.version }}
               extra-conf: ${{ steps.settings.outputs.config }}
-        - name: Check the Nix store
-          uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        - name: Use the host Nix
+          if: ${{ inputs.install == 'skip' }}
+          shell: bash
+          run: |
+              profile=/nix/var/nix/profiles/system
+              command -v nix >/dev/null || printf '%s/sw/bin\n' "$profile" >>"$GITHUB_PATH"
+              [[ -e /etc/nix/nix.conf || ! -e $profile/etc/nix/nix.conf ]] || printf 'NIX_CONF_DIR=%s/etc/nix\n' "$profile" >>"$GITHUB_ENV"
+        - name: Authorize the private cache
+          id: access
+          if: ${{ inputs.cache-access-key != '' }}
+          shell: bash
           env:
+              ACCESS: ${{ inputs.cache-access-key }}
+              SECRET: ${{ inputs.cache-secret-key }}
+              SIGNING: ${{ inputs.cache-signing-key }}
               INSTALL: ${{ inputs.install }}
-              EXPECTED: ${{ steps.settings.outputs.version }}
-          with:
-              script: |
-                  const { existsSync } = require('node:fs');
-                  const { INSTALL, EXPECTED, NIX_CONF_DIR = '/etc/nix' } = process.env;
-                  const profile = '/nix/var/nix/profiles/system';
-                  if (INSTALL === 'skip') {
-                    if (!await io.which('nix')) {
-                      const paths = ['/nix/var/nix/profiles/default/bin', `${profile}/sw/bin`];
-                      const bin = paths.find(path => existsSync(`${path}/nix`));
-                      if (bin) core.addPath(bin);
-                    }
-                    if (!existsSync(`${NIX_CONF_DIR}/nix.conf`) && existsSync(`${profile}/etc/nix/nix.conf`)) {
-                      core.exportVariable('NIX_CONF_DIR', `${profile}/etc/nix`);
-                    }
-                  }
-                  const { stdout } = await exec.getExecOutput('nix', ['store', 'info', '--json'], { silent: true });
-                  const { version, url, trusted } = JSON.parse(stdout);
-                  if (INSTALL === 'auto' && (version !== EXPECTED || !trusted)) {
-                    throw new Error(`Expected trusted Nix ${EXPECTED} at ${url}, got version ${version}, trusted=${trusted}`);
-                  }
-                  core.info(`Nix ${version} at ${url}`);
-        - name: Configure the binary cache
-          id: cache
-          if: ${{ inputs.server-url != '' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]' }}
-          uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
-          with:
-              server-url: ${{ inputs.server-url }}
-              skip-push: true
-        - name: Keep private substitutions available for this job
-          id: reads
-          if: ${{ steps.cache.outcome == 'success' }}
-          uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-          env:
-              AUTH: ${{ steps.cache.outputs.auth-token-script }}
-              INSTALL: ${{ inputs.install }}
-          with:
-              script: |
-                  const { spawn } = require('node:child_process');
-                  const { once } = require('node:events');
-                  const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
-                  const { join } = require('node:path');
-                  const { AUTH, INSTALL, NIX_USER_CONF_FILES, RUNNER_TEMP } = process.env;
-                  if (!AUTH) throw new Error('Niks3 did not supply its OIDC token command');
-                  // Both pinned actions share Node 24. The upstream helper emits an unquoted argv pair.
-                  const node = process.execPath;
-                  if (!AUTH.startsWith(node + ' ')) throw new Error('Unexpected Niks3 OIDC helper');
-                  const helper = AUTH.slice(node.length + 1);
-                  const auth = [node, helper].map(path => '"' + path.replace(/["\\]/g, '\\$&') + '"').join(' ');
-                  // Read the snippet prepended by niks3-action through Nix's config parser.
-                  const env = { ...process.env, NIX_CONF_DIR: '/dev/null', NIX_CONFIG: '',
-                    NIX_USER_CONF_FILES: NIX_USER_CONF_FILES.split(':', 1)[0] };
-                  const { stdout } = await exec.getExecOutput('nix', ['--extra-experimental-features', 'nix-command', 'config', 'show', '--json'], { env, silent: true });
-                  const config = JSON.parse(stdout);
-                  const additions = ({ value, defaultValue }) => value.filter(item => !defaultValue.includes(item));
-                  const [url, extra] = additions(config.substituters);
-                  const keys = additions(config['trusted-public-keys']).join(' ');
-                  const cache = URL.parse(url ?? '');
-                  if (extra || !keys || cache?.protocol !== 'https:' || cache.username || cache.password) {
-                    throw new Error('Expected one signed HTTPS substituter');
-                  }
-
-                  const work = mkdtempSync(join(RUNNER_TEMP, 'niks3-'));
-                  const netrc = join(work, 'netrc');
-                  const refresh = String.raw`
-                    const { execFileSync } = require('node:child_process');
-                    const { writeFileSync, renameSync } = require('node:fs');
-                    const [delay, netrc, host, command, ...args] = process.argv.slice(1);
-                    function renew() {
-                      const { token, expires_at } = JSON.parse(execFileSync(command, args, { timeout: 20000 }));
-                      if (typeof token !== 'string' || !/^[a-zA-Z0-9_.-]+$/.test(token)) throw new Error('Malformed OIDC token');
-                      writeFileSync(netrc + '.next', 'machine ' + host + ' login oidc password ' + token + '\n', { mode: 0o600 });
-                      renameSync(netrc + '.next', netrc);
-                      const now = Date.now();
-                      return now + (Math.max(1000, Math.floor((Date.parse(expires_at) - now) * 0.75)) || 60000);
-                    }
-                    function refresh(at) {
-                      setTimeout(() => {
-                        try { refresh(renew()); }
-                        catch { refresh(Date.now() + 15000); }
-                      }, Math.max(0, at - Date.now()));
-                    }
-                    if (delay === 'initial') process.stdout.write(String(renew()));
-                    else refresh(Number(delay));
-                  `;
-                  const args = [netrc, cache.hostname, node, helper];
-                  try {
-                    const { stdout: delay } = await exec.getExecOutput(node, ['-e', refresh, 'initial', ...args], { silent: true });
-                    // A managed runner's cached nix-cache-info can hide a denied read.
-                    const probeEnv = INSTALL === 'skip' ? { ...process.env, XDG_CACHE_HOME: work } : process.env;
-                    await exec.exec('nix', ['store', 'info', '--store', url, '--option', 'netrc-file', netrc], { env: probeEnv });
-                    // The runner reaps this tracked child. Failed refreshes preserve the previous credential.
-                    const child = spawn(node, ['-e', refresh, delay, ...args], { detached: true, stdio: 'ignore' });
-                    await once(child, 'spawn');
-                    child.unref();
-                  } catch (error) {
-                    rmSync(work, { recursive: true, force: true });
-                    throw error;
-                  }
-                  if (INSTALL === 'auto') {
-                    writeFileSync(`${netrc}.conf`, `netrc-file = ${netrc}\n`);
-                    core.exportVariable('NIX_USER_CONF_FILES', `${netrc}.conf:${NIX_USER_CONF_FILES}`);
-                  }
-                  Object.entries({ url, netrc, keys, auth }).forEach(([name, value]) => core.setOutput(name, value));
+          run: |
+              umask 077
+              credentials=$RUNNER_TEMP/nix-cache-credentials
+              printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$ACCESS" "$SECRET" >"$credentials"
+              printf 'AWS_SHARED_CREDENTIALS_FILE=%s\n' "$credentials" >>"$GITHUB_ENV"
+              # The installed daemon substitutes as root, which reads its own home's profile
+              [[ $INSTALL == skip ]] || sudo sh -c 'mkdir -p ~root/.aws && cp "$1" ~root/.aws/credentials' sh "$credentials"
+              [[ -z $SIGNING ]] || printf '%s' "$SIGNING" >"$RUNNER_TEMP/nix-cache.key"
+              jq -r --arg key "${SIGNING:+$RUNNER_TEMP/nix-cache.key}" '.nixConf.private |
+                "cache=\(.url)", "publish=\(select($key != "") | "\(.publish)&secret-key=\($key)")"
+              ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Enter the development shell
           id: shell
           if: ${{ inputs.dev-shell != '' }}
-          uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+          uses: actions/github-script@v9.0.0
           env:
               DEV_SHELL: ${{ inputs.dev-shell }}
-              PUBLISH: ${{ steps.settings.outputs.publish }}
           with:
               script: |
-                  const { mkdtempSync, readFileSync, realpathSync, rmSync } = require('node:fs');
+                  const { mkdtempSync, readFileSync, realpathSync } = require('node:fs');
                   const { join } = require('node:path');
-                  const { DEV_SHELL, PUBLISH, RUNNER_TEMP, NIX_JOB_TEMP = RUNNER_TEMP, PATH } = process.env;
-                  if (!/^[a-zA-Z0-9_-]+$/.test(DEV_SHELL)) throw new Error('Use a local flake shell name');
-                  if (PUBLISH === 'true') {
-                    const { stdout } = await exec.getExecOutput('git', ['rev-parse', 'HEAD'], { silent: true });
-                    if (stdout.trim() !== context.sha) throw new Error('Publishing requires the push revision');
-                    await exec.exec('git', ['diff', '--quiet', 'HEAD', '--']);
-                  }
-                  const work = mkdtempSync(join(NIX_JOB_TEMP, 'nix-shell-'));
-                  const snapshot = join(work, 'environment.json');
+                  const { DEV_SHELL, RUNNER_TEMP, NIX_JOB_TEMP = RUNNER_TEMP, PATH } = process.env;
                   // A host daemon must see the same job-temporary path as the container.
-                  const profile = join(work, 'profile');
-                  try {
-                    const { stdout } = await exec.getExecOutput('nix', ['config', 'show', 'system'], { silent: true });
-                    await exec.exec('nix', ['develop', `.#devShells.${stdout.trim()}.${DEV_SHELL}`, '--no-update-lock-file',
-                      '--profile', profile, '--command', process.execPath, '-e',
-                      "require('node:fs').writeFileSync(process.argv[1], JSON.stringify(process.env))", snapshot]);
-                    const { PATH: shellPath, ...variables } = JSON.parse(readFileSync(snapshot, 'utf8'));
-                    // Keep precedence when a hook promotes an inherited directory.
-                    const suffix = ':' + PATH;
-                    const prefix = shellPath === PATH ? '' : shellPath.endsWith(suffix) ? shellPath.slice(0, -suffix.length) : shellPath;
-                    const paths = [...new Set(prefix.split(':').filter(Boolean))];
-                    if (paths.some(path => /[\r\n]/.test(path))) throw new Error('Shell PATH contains a line break');
-                    paths.toReversed().forEach(path => core.addPath(path));
-                    const ignored = /^(?:TMPDIR|TEMP|TMP|NIX_BUILD_TOP|SHLVL|PWD|OLDPWD|_|IN_NIX_SHELL|SHELL|NODE_OPTIONS)$/;
-                    Object.entries(variables)
-                      .filter(([name, value]) => value !== process.env[name] && !ignored.test(name)
-                        && /^[A-Za-z_]\w*$/.test(name) && !/^(?:GITHUB|RUNNER|ACTIONS)_/.test(name)
-                        && (name !== 'CARGO_HOME' || process.env.CARGO_HOME === undefined))
-                      .forEach(([name, value]) => core.exportVariable(name, value));
-                    core.setOutput('path', realpathSync(profile));
-                  } finally {
-                    rmSync(snapshot, { force: true });
-                  }
+                  const work = mkdtempSync(join(NIX_JOB_TEMP, 'nix-shell-'));
+                  const [snapshot, profile] = ['environment.json', 'profile'].map(name => join(work, name));
+                  const { stdout: system } = await exec.getExecOutput('nix', ['config', 'show', 'system'], { silent: true });
+                  await exec.exec('nix', ['develop', `.#devShells.${system.trim()}.${DEV_SHELL}`, '--no-update-lock-file',
+                    '--profile', profile, '--command', process.execPath, '-e',
+                    "require('node:fs').writeFileSync(process.argv[1], JSON.stringify(process.env))", snapshot]);
+                  const { PATH: shellPath, ...variables } = JSON.parse(readFileSync(snapshot, 'utf8'));
+                  // Keep precedence when a hook promotes an inherited directory.
+                  const prefix = shellPath.endsWith(':' + PATH) ? shellPath.slice(0, -PATH.length - 1) : shellPath === PATH ? '' : shellPath;
+                  [...new Set(prefix.split(':').filter(Boolean))].toReversed().forEach(path => core.addPath(path));
+                  const ignored = /^(?:TMPDIR|TEMP|TMP|NIX_BUILD_TOP|SHLVL|PWD|OLDPWD|_|IN_NIX_SHELL|SHELL|NODE_OPTIONS|(?:GITHUB|RUNNER|ACTIONS)_\w*)$/;
+                  Object.entries(variables)
+                    .filter(([name, value]) => value !== process.env[name] && !ignored.test(name) && /^[A-Za-z_]\w*$/.test(name)
+                      && (name !== 'CARGO_HOME' || process.env.CARGO_HOME === undefined))
+                    .forEach(([name, value]) => core.exportVariable(name, value));
+                  // Project ruff configurations extend the locked lint baseline at .cache/lint, as shell setup links it
+                  const { stdout: home } = await exec.getExecOutput('nix', ['build', '--no-link', '--print-out-paths',
+                    `.#legacyPackages.${system.trim()}.lint-home`], { silent: true });
+                  await io.mkdirP('.cache');
+                  await exec.exec('ln', ['-sfn', join(home.trim(), '.config'), '.cache/lint']);
+                  core.setOutput('path', realpathSync(profile));
         - name: Publish the development shell
-          if: ${{ steps.settings.outputs.publish == 'true' }}
+          if: ${{ inputs.upload == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
           shell: bash
           env:
-              GH_TOKEN: ${{ github.token }}
-              SERVER: ${{ inputs.server-url }}
-              CACHE: ${{ steps.reads.outputs.url }}
-              KEYS: ${{ steps.reads.outputs.keys }}
-              NETRC: ${{ steps.reads.outputs.netrc }}
-              NIKS3: ${{ steps.cache.outputs.binary-dir }}/niks3
-              AUTH: ${{ steps.reads.outputs.auth }}
-              PIN: ${{ inputs.pin-name }}
+              STORE: ${{ steps.access.outputs.publish }}
               ROOT: ${{ steps.shell.outputs.path }}
-          run: |
-              remote=(--server-url "${SERVER:?}" --auth-token-script "${AUTH:?}")
-              "$NIKS3" push "${remote[@]}" "${ROOT:?}"
-              nix store verify --store "${CACHE:?}" --recursive --no-contents --sigs-needed 1 \
-                --option netrc-file "${NETRC:?}" --option trusted-public-keys "${KEYS:?}" \
-                --option narinfo-cache-negative-ttl 0 "$ROOT"
-              [[ -n $PIN ]] || exit 0
-              current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/${GITHUB_REF#refs/}" --jq .object.sha)"
-              [[ $current == "$GITHUB_SHA" ]] || { printf 'Leaving pin %s for the current branch head\n' "$PIN"; exit 0; }
-              "$NIKS3" pins create "${remote[@]}" "$PIN" "$ROOT"
-              "$NIKS3" pins list "${remote[@]}" --json | jq -e '
-                any(.[]; .name == env.PIN and .store_path == env.ROOT) or error("Pin \(env.PIN) did not retain \(env.ROOT)")
-              ' >/dev/null
+          run: nix copy --to "$STORE" "$ROOT"

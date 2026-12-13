@@ -40,10 +40,6 @@ let
             type = lib.types.nullOr (lib.types.either lib.types.str lib.types.attrs);
             default = null;
           };
-          localCask = lib.mkOption {
-            type = lib.types.bool;
-            default = false;
-          };
           greedy = lib.mkOption {
             type = lib.types.bool;
             default = false;
@@ -59,18 +55,9 @@ let
             );
             default = null;
           };
-          # Relative paths resolve under bundle path; leading "/" stays verbatim
           appBins = lib.mkOption {
             type = lib.types.attrsOf lib.types.str;
             default = { };
-          };
-          sparkle = lib.mkOption {
-            type = lib.types.bool;
-            default = false;
-          };
-          preventSleep = lib.mkOption {
-            type = lib.types.bool;
-            default = false;
           };
           defaults = lib.mkOption {
             type = lib.types.attrsOf lib.types.anything;
@@ -124,9 +111,6 @@ in
       launchServices = "${home}/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist";
       copyAppsRoot = "${home}/${config.targets.darwin.copyApps.directory}";
       hmApps = config.local.applications;
-      rows = lib.attrValues hmApps;
-      copiedApps =
-        rows |> lib.filter (r: lib.hasPrefix "${copyAppsRoot}/" (toString r.path)) |> map (r: r.path);
 
       # --- [HANDLERS]
 
@@ -136,69 +120,69 @@ in
       # --- [BUNDLED_CLI]
 
       bundledCli =
-        pkgs.runCommandLocal "bundled-cli"
-          {
-            __structuredAttrs = true;
-            nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
-            bins = lib.concatMapAttrs (_: app: app.bins) hmApps;
-          }
+        pkgs.runCommandLocal "bundled-cli" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
           ''
             mkdir -p "$out/bin"
             # Wrapped CLIs live in app installs outside the store, absent from the build sandbox
             assertExecutable() { :; }
-            for name in "''${!bins[@]}"; do
-              makeBinaryWrapper "''${bins[$name]}" "$out/bin/$name"
-            done
+            ${lib.concatMapAttrsStringSep "\n" (
+              name: target:
+              "makeBinaryWrapper ${lib.escapeShellArg target} \"$out/bin\"/${lib.escapeShellArg name}"
+            ) (lib.concatMapAttrs (_: app: app.bins) hmApps)}
           '';
 
       # --- [DEFAULT_APPLICATIONS]
 
-      defaultApplications = pkgs.writeShellApplication {
-        name = "default-applications";
-        runtimeInputs = [ pkgs.local.utiluti ];
-        text = ''
-          mode=''${1-}
-          [[ $mode != --file-types ]] || shift
+      defaultApplications =
+        let
+          plistFile =
+            name: kind: keys:
+            lib.optionalString (keys != [ ]) (
+              toString (
+                plist.generate "default-${name}-${kind}.plist" (lib.genAttrs keys (_: handlers.${name}.id))
+              )
+            );
+          table =
+            cell:
+            lib.concatMapAttrsStringSep " " (
+              name: row: "[${lib.escapeShellArg name}]=${lib.escapeShellArg (cell name row)}"
+            ) handlers;
+        in
+        pkgs.writeShellApplication {
+          name = "default-applications";
+          runtimeInputs = [ pkgs.local.utiluti ];
+          text = ''
+            declare -A ids=(${table (_: row: row.id)})
+            declare -A types=(${
+              table (name: row: plistFile name "types" (row.utis ++ map (ext: "extension:${ext}") row.extensions))
+            })
+            declare -A urls=(${table (name: row: plistFile name "urls" row.schemes)})
+            [[ ''${1-} != --file-types ]] || { shift; urls=(); }
 
-          apply_handlers() {
-            local registered report
-            local -a args=()
-            [[ -z $2 ]] || args+=(--type-file "$2")
-            [[ $mode == --file-types || -z $3 ]] || args+=(--url-file "$3")
-            (( ''${#args[@]} )) || return 0
-            registered=''${ utiluti app for-id "$1"; } || return
-            [[ -d "''${registered%%$'\n'*}" ]] || { printf 'Skipping unregistered app %s\n' "$1" >&2; return 0; }
-            # utiluti manage reports row failures in its output and exits successfully.
-            report=''${ utiluti manage "''${args[@]}"; } &&
-              [[ $report != ERROR:* && $report != *$'\n'ERROR:* ]] && return 0
-            printf 'Could not apply handlers for %s\n%s\n' "$1" "$report" >&2
-            return 1
-          }
+            apply_handlers() {
+              local registered report
+              local -a args=()
+              [[ -z ''${types[$1]} ]] || args+=(--type-file "''${types[$1]}")
+              [[ -z ''${urls[$1]-} ]] || args+=(--url-file "''${urls[$1]}")
+              (( ''${#args[@]} )) || return 0
+              registered=''${ utiluti app for-id "''${ids[$1]}"; } || return
+              [[ -d "''${registered%%$'\n'*}" ]] || { printf 'Skipping unregistered app %s\n' "''${ids[$1]}" >&2; return 0; }
+              # utiluti manage reports row failures in its output and exits successfully
+              report=''${ utiluti manage "''${args[@]}"; } &&
+                [[ $report != ERROR:* && $report != *$'\n'ERROR:* ]] && return 0
+              printf 'Could not apply handlers for %s\n%s\n' "$1" "$report" >&2
+              return 1
+            }
 
-          (( $# )) || set -- ${lib.escapeShellArgs (lib.attrNames handlers)}
-          status=0
-          for app; do
-            case "$app" in
-              ${lib.concatMapAttrsStringSep "\n" (
-                name: row:
-                let
-                  file =
-                    kind: keys:
-                    lib.escapeShellArg (
-                      lib.optionalString (keys != [ ]) (
-                        toString (plist.generate "default-${name}-${kind}.plist" (lib.genAttrs keys (_: row.id)))
-                      )
-                    );
-                  types = row.utis ++ map (ext: "extension:${ext}") row.extensions;
-                in
-                "${lib.escapeShellArg name}) apply_handlers ${lib.escapeShellArg row.id} ${file "types" types} ${file "urls" row.schemes} || status=1 ;;"
-              ) handlers}
-              *) printf 'Unknown handler app: %s\n' "$app" >&2; exit 64 ;;
-            esac
-          done
-          exit "$status"
-        '';
-      };
+            (( $# )) || set -- "''${!ids[@]}"
+            status=0
+            for app; do
+              [[ -v ids[$app] ]] || { printf 'Unknown handler app: %s\n' "$app" >&2; exit 64; }
+              apply_handlers "$app" || status=1
+            done
+            exit "$status"
+          '';
+        };
     in
     {
       imports = [ siteOptions ];
@@ -224,19 +208,6 @@ in
           );
           default = { };
         };
-        applicationDefaults = lib.mkOption {
-          type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
-          default = { };
-        };
-        copyAppsRoot = lib.mkOption {
-          type = lib.types.str;
-          readOnly = true;
-          default = copyAppsRoot;
-        };
-        copyAppPackages = lib.mkOption {
-          type = lib.types.listOf lib.types.package;
-          default = [ ];
-        };
       };
 
       # --- [CATALOG]
@@ -247,12 +218,14 @@ in
         |> lib.mapAttrs (
           _: a:
           let
-            p = if a.copyApp != null then "${copyAppsRoot}/${a.copyApp}" else a.path;
+            path = lib.defaultTo a.path (lib.mapNullable (app: "${copyAppsRoot}/${app}") a.copyApp);
           in
           lib.getAttrs ([ "id" ] ++ handlerFields) a
           // {
-            path = p;
-            bins = lib.mapAttrs (_: rel: if lib.hasPrefix "/" rel then rel else "${p}/${rel}") a.appBins;
+            inherit path;
+            bins = lib.mapAttrs (
+              _: bin: lib.optionalString (!lib.hasPrefix "/" bin) "${path}/" + bin
+            ) a.appBins;
           }
         );
 
@@ -265,53 +238,17 @@ in
 
       # --- [DEFAULTS]
 
-      config.targets.darwin.copyApps.enable = false;
-      config.local.applicationDefaults = lib.concatMapAttrs (
-        _: app:
-        let
-          defaults =
-            lib.optionalAttrs app.sparkle {
-              SUEnableAutomaticChecks = true;
-              SUAutomaticallyUpdate = true;
-            }
-            // lib.optionalAttrs app.preventSleep { NSAppSleepDisabled = true; }
-            // app.defaults;
-        in
-        lib.optionalAttrs (app.id != null && defaults != { }) { ${app.id} = defaults; }
+      config.targets.darwin.defaults = lib.concatMapAttrs (
+        _: app: lib.optionalAttrs (app.id != null) { ${app.id} = app.defaults; }
       ) siteApps;
 
       # --- [ACTIVATION]
 
-      config.local.activationStamps = {
-        copyApps = lib.mkIf (config.local.copyAppPackages != [ ]) {
-          paths = [ (lib.escapeShellArg copyAppsRoot) ];
-        };
-      };
-      config.home.activation = {
-        copyApps =
-          let
-            appsEnv = pkgs.buildEnv {
-              name = "home-manager-copy-apps";
-              paths = config.local.copyAppPackages;
-              pathsToLink = [ "/Applications" ];
-            };
-          in
-          lib.mkIf (config.local.copyAppPackages != [ ]) (
-            lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-              target=${lib.escapeShellArg copyAppsRoot}
-              [[ ! -L $target ]] || { printf 'Refusing to copy apps through a symbolic directory: %s\n' "$target" >&2; exit 1; }
-              [[ -d $target ]] || run /bin/mkdir -p "$target"
-              run ${lib.getExe pkgs.rsync} --recursive --checksum --perms --links --copy-unsafe-links --specials --delete --chmod=+w ${appsEnv}/Applications/ "$target"
-              ${lib.concatMapStringsSep "\n" (path: ''
-                [[ ! -d ${lib.escapeShellArg path} ]] || run /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${lib.escapeShellArg path}
-              '') copiedApps}
-            ''
-          );
-        setDefaultApplications = lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ] ''
-          # Existing profiles retain their Launch Services selections.
-          # Scheme changes can require an interactive system consent dialog.
-          [[ -v oldGenPath || -e ${lib.escapeShellArg launchServices} ]] || run ${lib.getExe defaultApplications} --file-types
-        '';
-      };
+      # Existing profiles keep their Launch Services selections, and scheme changes can need consent
+      config.home.activation.setDefaultApplications =
+        lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ]
+          ''
+            [[ -v oldGenPath || -e ${lib.escapeShellArg launchServices} ]] || run ${lib.getExe defaultApplications} --file-types
+          '';
     };
 }

@@ -1,0 +1,500 @@
+diff --git a/src/hook.rs b/src/hook.rs
+--- a/src/hook.rs
++++ b/src/hook.rs
+@@ -925,7 +925,7 @@
+         let run_type = self.run_type(&opts);
+         self.validate_requested_steps(&opts)?;
+         self.warn_unknown_skipped_steps(&opts);
+-        let groups = self.get_step_groups(&opts);
++        let mut groups = self.get_step_groups(&opts);
+         let repo = Arc::new(Mutex::new(Git::new()?));
+         let git_status = repo.lock().await.status()?;
+         let stash_method = self.resolve_stash_method_for_opts(&opts)?;
+@@ -933,7 +933,14 @@
+             .status(ProgressStatus::Hide)
+             .build();
+         let files: Vec<PathBuf> = self
+-            .file_list(&opts, repo.clone(), &git_status, stash_method, &progress)
++            .file_list(
++                &opts,
++                repo.clone(),
++                &git_status,
++                stash_method,
++                &progress,
++                &mut groups,
++            )
+             .await?
+             .into_iter()
+             .collect();
+@@ -1275,8 +1282,17 @@
+         let progress = ProgressJobBuilder::new()
+             .status(ProgressStatus::Hide)
+             .build();
++        self.validate_requested_steps(&opts)?;
++        let mut groups = self.get_step_groups(&opts);
+         let files = self
+-            .file_list(&opts, repo.clone(), &git_status, stash_method, &progress)
++            .file_list(
++                &opts,
++                repo.clone(),
++                &git_status,
++                stash_method,
++                &progress,
++                &mut groups,
++            )
+             .await?;
+         let all_files = files.iter().cloned().collect::<Vec<_>>();
+         let total_files = all_files.len();
+@@ -1293,8 +1309,6 @@
+         println!();
+
+         // Collect stats for each step
+-        self.validate_requested_steps(&opts)?;
+-        let groups = self.get_step_groups(&opts);
+         let mut step_stats: Vec<(String, usize, Option<SkipReason>)> = Vec::new();
+
+         for group in &groups {
+@@ -1431,7 +1445,7 @@
+             return Err(err);
+         }
+         self.warn_unknown_skipped_steps(&opts);
+-        let groups = self.get_step_groups(&opts);
++        let mut groups = self.get_step_groups(&opts);
+         crate::structured_output::emit_run_planned(
+             output_format,
+             &groups
+@@ -1572,6 +1586,7 @@
+                 &git_status,
+                 stash_method,
+                 &file_progress,
++                &mut groups,
+             )
+             .await
+         {
+@@ -2262,8 +2277,16 @@
+         git_status: &GitStatus,
+         stash_method: StashMethod,
+         file_progress: &ProgressJob,
++        groups: &mut [StepGroup],
+     ) -> Result<BTreeSet<PathBuf>> {
+         let stash = stash_method != StashMethod::None;
++        let staged = git_status
++            .staged_deleted_files
++            .union(&git_status.staged_rename_sources);
++        let unstaged = git_status
++            .unstaged_deleted_files
++            .union(&git_status.unstaged_rename_sources);
++        let mut removed = BTreeSet::new();
+         let mut files = if let Some(files) = &opts.files {
+             files
+                 .iter()
+@@ -2291,6 +2314,7 @@
+             // programmatically after arg parsing (bypassing the clap conflict),
+             // and an explicit `--unstaged` should still win there.
+             file_progress.prop("message", "Fetching unstaged files");
++            removed.extend(unstaged.cloned());
+             git_status
+                 .unstaged_files
+                 .iter()
+@@ -2305,7 +2329,7 @@
+             let repo = repo.lock().await;
+             let mut files = BTreeSet::new();
+             for (from, to) in &opts.ref_ranges {
+-                files.extend(repo.files_between_refs(from, Some(to))?);
++                files.extend(repo.files_between_refs(from, Some(to), &mut removed)?);
+             }
+             files
+         } else if let Some(from) = &opts.from_ref {
+@@ -2323,7 +2347,7 @@
+                 );
+                 repo.lock()
+                     .await
+-                    .files_between_refs(from, opts.to_ref.as_deref())?
++                    .files_between_refs(from, opts.to_ref.as_deref(), &mut removed)?
+                     .into_iter()
+                     .collect()
+             }
+@@ -2336,9 +2360,11 @@
+             all_files
+         } else if opts.staged || stash || self.defaults_to_staged_files() {
+             file_progress.prop("message", "Fetching staged files");
++            removed.extend(staged.cloned());
+             git_status.staged_files.iter().cloned().collect()
+         } else {
+             file_progress.prop("message", "Fetching modified files");
++            removed.extend(staged.chain(unstaged).cloned());
+             git_status
+                 .staged_files
+                 .iter()
+@@ -2348,6 +2374,108 @@
+                 .collect()
+         };
+
++        // Apply the same path validation and exclusions to removed inputs. A path
++        // still present in the selection remains an ordinary input.
++        removed.retain(|path| !files.contains(path));
++        files.extend(removed.iter().cloned());
++
++        let mut files = Self::eligible_files(opts, files)?;
++        let (rechecks, sources) = {
++            let selected = std::cell::LazyCell::new(|| files.iter().cloned().collect_vec());
++            let checking = self.run_type(opts) == RunType::Check;
++            groups
++                .iter()
++                .flat_map(|group| group.steps.values())
++                .filter(|step| {
++                    !opts.all
++                        && !files.is_empty()
++                        && (step.recheck_on.is_some() || step.dependency_sources.is_some())
++                        && !opts.skip_step.contains(&step.name)
++                })
++                .map(|step| -> Result<_> {
++                    let recheck = match &step.recheck_on {
++                        Some(inputs) if checking => {
++                            !glob::get_matches(inputs, &selected)?.is_empty()
++                        }
++                        _ => false,
++                    };
++                    let dependencies = match &step.dependency_sources {
++                        Some(patterns) if !recheck => {
++                            let matches = step.filter_files(&selected)?;
++                            (glob::get_matches(patterns, &matches)?.len() < matches.len())
++                                .then_some(patterns)
++                        }
++                        _ => None,
++                    };
++                    Ok((recheck.then(|| step.name.clone()), dependencies))
++                })
++                .collect::<Result<(Vec<_>, Vec<_>)>>()?
++        };
++        let rechecks: HashSet<_> = rechecks.into_iter().flatten().collect();
++        let sources = sources
++            .into_iter()
++            .flatten()
++            .flatten()
++            .cloned()
++            .collect_vec();
++        let related = match (rechecks.is_empty(), sources.is_empty()) {
++            (true, true) => Vec::new(),
++            (partial, _) => {
++                let catalog = if !stash
++                    && *env::HK_STASH_UNTRACKED
++                    && !file_selection_reads_untracked(opts, self.defaults_to_staged_files())
++                {
++                    crate::git::git_read_raw_paths([
++                        "ls-files",
++                        "-z",
++                        "--cached",
++                        "--others",
++                        "--exclude-standard",
++                    ])?
++                } else {
++                    let mut catalog = repo.lock().await.all_files(None)?;
++                    if !stash {
++                        catalog.extend(git_status.untracked_files.iter().cloned());
++                    }
++                    catalog.into_iter().collect_vec()
++                };
++                let candidates = if partial {
++                    glob::get_matches(&sources, &catalog)?
++                } else {
++                    catalog
++                };
++                let extra = candidates
++                    .into_iter()
++                    .filter(|path| !files.contains(path))
++                    .collect();
++                Self::eligible_files(opts, extra)?.into_iter().collect()
++            }
++        };
++
++        let deleted = files
++            .extract_if(.., |path| removed.contains(path))
++            .collect_vec();
++        for step in groups.iter_mut().flat_map(|group| group.steps.values_mut()) {
++            match (&step.dependency_sources, rechecks.contains(&step.name)) {
++                (Some(patterns), false) => {
++                    step.related_files =
++                        step.filter_files(&glob::get_matches(patterns, &related)?)?;
++                    step.supplemental_files.clone_from(&deleted);
++                }
++                (_, true) => step.supplemental_files = step.filter_files(&related)?,
++                (None, false) => {}
++            }
++        }
++        file_progress.prop("files", &files.len());
++        file_progress.set_status(ProgressStatus::Done);
++        debug!("files: {files:?}");
++        Ok(files)
++    }
++
++    fn eligible_files(
++        opts: &HookOptions,
++        mut files: BTreeSet<PathBuf>,
++    ) -> Result<BTreeSet<PathBuf>> {
+         // hk passes paths to steps as strings, so it cannot select a file whose
+         // name is not valid UTF-8, whichever way it was named or listed.
+         let non_utf8 = files.iter().filter(|f| f.to_str().is_none()).collect_vec();
+@@ -2485,9 +2613,6 @@
+                 files.len()
+             );
+         }
+-        file_progress.prop("files", &files.len());
+-        file_progress.set_status(ProgressStatus::Done);
+-        debug!("files: {files:?}");
+         Ok(files)
+     }
+
+diff --git a/src/git.rs b/src/git.rs
+--- a/src/git.rs
++++ b/src/git.rs
+@@ -286,7 +286,7 @@
+ /// Runs git and splits its NUL-separated output into paths, keeping names
+ /// that are not valid UTF-8 as they are. Reading the output as a `String`
+ /// would cut it short at such a name or replace its bytes.
+-fn git_read_raw_paths<I, S>(args: I) -> Result<Vec<PathBuf>>
++pub(crate) fn git_read_raw_paths<I, S>(args: I) -> Result<Vec<PathBuf>>
+ where
+     I: IntoIterator<Item = S>,
+     S: Into<OsString>,
+@@ -3690,7 +3690,12 @@
+         Ok(())
+     }
+
+-    pub fn files_between_refs(&self, from_ref: &str, to_ref: Option<&str>) -> Result<Vec<PathBuf>> {
++    pub fn files_between_refs(
++        &self,
++        from_ref: &str,
++        to_ref: Option<&str>,
++        removed: &mut BTreeSet<PathBuf>,
++    ) -> Result<Vec<PathBuf>> {
+         let to_ref = to_ref.unwrap_or("HEAD");
+         if let Some(repo) = &self.repo {
+             let to_obj = repo
+@@ -3715,7 +3720,7 @@
+                     let diff = repo
+                         .diff_tree_to_tree(None, Some(&to_tree), None)
+                         .wrap_err("Failed to diff against empty tree")?;
+-                    return collect_existing_paths_from_diff(diff);
++                    return collect_existing_paths_from_diff(diff, removed);
+                 }
+                 Err(err) => {
+                     return Err(err).wrap_err(format!("Failed to resolve from-ref: {from_ref}"));
+@@ -3764,21 +3769,32 @@
+                 Err(err) => return Err(err).wrap_err("Failed to find merge base"),
+             };
+
+-            collect_existing_paths_from_diff(diff)
++            collect_existing_paths_from_diff(diff, removed)
+         } else if git_rev_exists(from_ref)? {
+             let range = match git_merge_base(from_ref, to_ref)? {
+                 Some(merge_base) => format!("{}..{}", merge_base.trim(), to_ref),
+                 None => format!("{from_ref}..{to_ref}"),
+             };
+
+-            git_read_raw_paths([
++            let out = git_read_bytes([
+                 "diff",
+                 "-z",
+-                "--name-only",
+-                "--diff-filter=ACMRTUXB",
++                "--name-status",
++                "--no-renames",
+                 "--end-of-options",
+-                range.as_str(),
+-            ])
++                &range,
++            ])?;
++            Ok(out
++                .split(|&byte| byte == 0)
++                .tuples()
++                .filter_map(|(status, path)| match status {
++                    b"D" => {
++                        removed.insert(path_from_raw(path));
++                        None
++                    }
++                    _ => Some(path_from_raw(path)),
++                })
++                .collect())
+         } else {
+             // No resolvable base: lint every file at `to_ref`. `ls-tree` is
+             // object-format agnostic, unlike a hard-coded empty-tree hash.
+@@ -4040,10 +4056,19 @@
+     ))
+ }
+
+-fn collect_existing_paths_from_diff(diff: Diff<'_>) -> Result<Vec<PathBuf>> {
++fn collect_existing_paths_from_diff(
++    diff: Diff<'_>,
++    removed: &mut BTreeSet<PathBuf>,
++) -> Result<Vec<PathBuf>> {
+     let mut files = BTreeSet::new();
+     diff.foreach(
+         &mut |diff_delta, _| {
++            if matches!(
++                diff_delta.status(),
++                git2::Delta::Deleted | git2::Delta::Renamed
++            ) {
++                removed.extend(diff_delta.old_file().path().map(PathBuf::from));
++            }
+             if diff_delta.status() == git2::Delta::Deleted {
+                 return true;
+             }
+@@ -4111,6 +4136,10 @@
+     pub staged_modified_files: BTreeSet<PathBuf>,
+     pub staged_deleted_files: BTreeSet<PathBuf>,
+     pub staged_renamed_files: BTreeSet<PathBuf>,
++    #[serde(skip)]
++    pub staged_rename_sources: BTreeSet<PathBuf>,
++    #[serde(skip)]
++    pub unstaged_rename_sources: BTreeSet<PathBuf>,
+     pub staged_copied_files: BTreeSet<PathBuf>,
+     // Unstaged classifications
+     pub unstaged_modified_files: BTreeSet<PathBuf>,
+@@ -4181,6 +4210,10 @@
+             .extend(other.staged_modified_files);
+         self.staged_deleted_files.extend(other.staged_deleted_files);
+         self.staged_renamed_files.extend(other.staged_renamed_files);
++        self.staged_rename_sources
++            .extend(other.staged_rename_sources);
++        self.unstaged_rename_sources
++            .extend(other.unstaged_rename_sources);
+         self.staged_copied_files.extend(other.staged_copied_files);
+         self.unstaged_modified_files
+             .extend(other.unstaged_modified_files);
+@@ -4225,6 +4258,9 @@
+                     status.staged_deleted_files.insert(path.clone());
+                 }
+                 b'R' => {
++                    status
++                        .staged_rename_sources
++                        .extend(entry.orig_path.as_deref().map(path_from_raw));
+                     status.staged_renamed_files.insert(path.clone());
+                 }
+                 b'C' => {
+@@ -4258,6 +4294,9 @@
+                     status.unstaged_deleted_files.insert(path);
+                 }
+                 b'R' => {
++                    status
++                        .unstaged_rename_sources
++                        .extend(entry.orig_path.as_deref().map(path_from_raw));
+                     status.unstaged_renamed_files.insert(path);
+                 }
+                 _ => {}
+@@ -4332,6 +4371,9 @@
+                         status.staged_deleted_files.insert(path.clone());
+                     }
+                     b'R' => {
++                        status
++                            .staged_rename_sources
++                            .extend(entry.orig_path.as_deref().map(path_from_raw));
+                         status.staged_renamed_files.insert(path.clone());
+                         // libgit2 also flags a rename that changed the contents
+                         // as modified
+@@ -4417,6 +4459,7 @@
+     let mut staged_modified_files = BTreeSet::new();
+     let mut staged_deleted_files = BTreeSet::new();
+     let mut staged_renamed_files = BTreeSet::new();
++    let mut staged_rename_sources = BTreeSet::new();
+     let staged_copied_files = BTreeSet::new();
+     for s in staged_statuses.iter() {
+         let st = s.status();
+@@ -4445,6 +4488,11 @@
+                 staged_deleted_files.insert(path.clone());
+             }
+             if st.is_index_renamed() {
++                staged_rename_sources.extend(
++                    s.head_to_index()
++                        .and_then(|d| d.old_file().path())
++                        .map(PathBuf::from),
++                );
+                 staged_renamed_files.insert(path.clone());
+             }
+             // libgit2 does not expose an index-copied accessor; keep empty here
+@@ -4501,6 +4549,7 @@
+         staged_modified_files,
+         staged_deleted_files,
+         staged_renamed_files,
++        staged_rename_sources,
+         staged_copied_files,
+         unstaged_modified_files,
+         unstaged_deleted_files,
+diff --git a/src/step/types.rs b/src/step/types.rs
+--- a/src/step/types.rs
++++ b/src/step/types.rs
+@@ -172,6 +172,18 @@
+     /// Alternative positive file selectors, combined with OR semantics
+     #[serde(default)]
+     pub match_any: Option<Vec<FileSelector>>,
++
++    /// Check the entire step's source set when any of these configuration inputs change.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub recheck_on: Option<Vec<String>>,
++
++    /// Dependency-aware consumers need removed paths and an eligible source catalog.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub dependency_sources: Option<Vec<String>>,
++    #[serde(skip)]
++    pub(crate) supplemental_files: Vec<PathBuf>,
++    #[serde(skip)]
++    pub(crate) related_files: Vec<PathBuf>,
+
+     /// Whether this step requires interactive terminal input
+     #[serde(default)]
+diff --git a/src/step/filtering.rs b/src/step/filtering.rs
+--- a/src/step/filtering.rs
++++ b/src/step/filtering.rs
+@@ -236,6 +236,7 @@
+     /// The filtered list of files that match all criteria
+     pub fn filter_files(&self, files: &[PathBuf]) -> Result<Vec<PathBuf>> {
+         let mut files = files.to_vec();
++        files.extend_from_slice(&self.supplemental_files);
+         if let Some(dir) = self.dir_prefix() {
+             files.retain(|f| f.starts_with(dir));
+             if files.is_empty() {
+diff --git a/src/lint.rs b/src/lint.rs
+--- a/src/lint.rs
++++ b/src/lint.rs
+@@ -74,6 +74,8 @@
+     "glob",
+     "types",
+     "match_any",
++    "dependency_sources",
++    "recheck_on",
+     "interactive",
+     "stdin",
+     "required",
+diff --git a/src/step/runner.rs b/src/step/runner.rs
+--- a/src/step/runner.rs
++++ b/src/step/runner.rs
+@@ -152,7 +152,7 @@
+     /// 1. Check if hook has already failed (abort early)
+     /// 2. Evaluate condition expression (if configured)
+     /// 3. Check profile requirements
+-    /// 4. Filter out deleted files
++    /// 4. Filter out deleted files unless the step requests them
+     /// 5. Acquire file locks and a job slot, then start the job
+     /// 6. Render command template
+     /// 7. Execute command
+@@ -259,7 +259,9 @@
+         job.status_start(ctx, semaphore).await?;
+         // Filter out files that no longer exist (e.g., deleted by parallel tasks)
+         // Use symlink_metadata to check if the path exists as a file/symlink (even if broken)
+-        crate::par::retain(&mut job.files, |f| f.symlink_metadata().is_ok());
++        if self.dependency_sources.is_none() {
++            crate::par::retain(&mut job.files, |f| f.symlink_metadata().is_ok());
++        }
+         // Skip this job if all files were deleted
+         if job.files.is_empty() && self.has_filters() {
+             debug!("{self}: all files deleted before execution");
+@@ -285,6 +287,9 @@
+             })
+             .collect::<Vec<_>>();
+         tctx.with_globs(&globs);
++        if self.dependency_sources.is_some() {
++            tctx.insert("related_files_list", &self.related_files);
++        }
+         let file_msg = |files: &[PathBuf]| {
+             format!(
+                 "{} file{}",

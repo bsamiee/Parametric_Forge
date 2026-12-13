@@ -1,6 +1,7 @@
 {
   fetchFromGitHub,
   mkPackageOverride,
+  nix-update-script,
   pkgs,
   pnpm_12,
 }:
@@ -9,7 +10,7 @@
 
 mkPackageOverride
   (pkgs.cf.override {
-    nodejs = pkgs.nodejs_26;
+    nodejs = pkgs.nodejs_latest;
     inherit pnpm_12;
   })
   (
@@ -23,9 +24,11 @@ mkPackageOverride
       };
       pnpmDeps = old.pnpmDeps.override { hash = "sha256-/clbdYp+dHynmXmkH/6WWZYIYFU7O/53vUOql9ux+78="; };
       doInstallCheck = true;
-      passthru.nixUpdate = [
-        "--version=unstable"
-        "--version-regex=^cf@(.+)$"
-      ];
+      passthru.updateScript = nix-update-script {
+        extraArgs = [
+          "--version=unstable"
+          "--version-regex=^cf@(.+)$"
+        ];
+      };
     }
   )

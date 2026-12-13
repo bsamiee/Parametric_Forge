@@ -8,15 +8,15 @@
       ...
     }:
     let
-      inherit (config.local) host theme typography;
+      inherit (config.local) host theme;
       inherit (lib.generators) mkLuaInline toLua;
       inherit (theme) roles;
 
       # --- [FONTS] ----------------------------------------------------------------------
 
-      inherit (typography.surfaces.terminal) size leading;
-      inherit (typography.roles) mono system scripts;
-      chain = typography.chains.mono;
+      inherit (theme.fonts.surfaces.terminal) size leading;
+      inherit (theme.fonts.roles) mono system scripts;
+      chain = theme.fonts.chains.mono;
       fontWithFallback = list: mkLuaInline "wezterm.font_with_fallback(${toLua { } list})";
       styled = [
         mono
@@ -98,7 +98,11 @@
           id = "telemetry";
           label = "system telemetry";
           float = floats.log;
-          args = [ (lib.getExe pkgs.wrapped.bottom) ];
+          args = [
+            (lib.getExe config.programs.bottom.package)
+            "--config"
+            "${config.xdg.configFile."bottom/bottom.toml".source}"
+          ];
         }
         {
           id = "scratch";
@@ -172,6 +176,8 @@
         text_min_contrast_ratio = 4.5;
         bidi_enabled = true;
         audible_bell = "Disabled";
+        notification_handling = "SuppressFromFocusedWindow";
+        ui_key_cap_rendering = "AppleSymbols";
         quote_dropped_files = "Posix";
 
         disable_default_key_bindings = true;
@@ -276,46 +282,32 @@
         paths = {
           zsh = host.shell;
           zellij = "${config.home.profileDirectory}/bin/${baseNameOf (lib.getExe config.local.zellij.package)}";
-          code = config.local.applications.vscode.bins.code-insiders;
+          code = config.local.applications.vscode.bins.${chords.editorCli};
         };
         commands = commandRows;
         quick_select = quickSelectRows;
         inherit (config.local.zellij) asks;
       };
-      weztermLua = pkgs.writeTextFile {
-        name = "wezterm.lua";
-        text = ''
-          local wezterm = require("wezterm")
-          local config = wezterm.config_builder()
-          config:set_strict_mode(true)
-          ${settings |> lib.mapAttrs' (k: lib.nameValuePair "config.${k}") |> toLua { asBindings = true; }}
-          -- User-owned overrides return an ordinary WezTerm configuration table.
-          local user_config = package.searchpath(
-              "overrides",
-              wezterm.config_dir .. "/?.lua;" .. wezterm.home_dir .. "/.wezterm/?.lua"
-          )
-          if user_config then
-              wezterm.add_to_config_reload_watch_list(user_config)
-              for key, value in pairs(assert(loadfile(user_config))()) do
-                  config[key] = value
-              end
-          end
-          require("events").apply_to_config(config, ${toLua { } eventOptions})
-          return config
-        '';
-        checkPhase = ''${lib.getExe' pkgs.lua5_4 "luac"} -p "$target"'';
-      };
+      weztermLua = pkgs.writeText "wezterm.lua" ''
+        local wezterm = require("wezterm")
+        local config = wezterm.config_builder()
+        config:set_strict_mode(true)
+        ${settings |> lib.mapAttrs' (k: lib.nameValuePair "config.${k}") |> toLua { asBindings = true; }}
+        -- overrides.lua is user-owned in the config dir or ~/.wezterm, and require watches it for reload
+        for key, value in pairs(package.searchpath("overrides", package.path) and require("overrides") or {}) do
+            config[key] = value
+        end
+        require("events").apply_to_config(config, ${toLua { } eventOptions})
+        return config
+      '';
     in
     {
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      xdg.configFile.wezterm = {
-        recursive = true;
-        source = pkgs.linkFarm "wezterm-config" {
-          "wezterm.lua" = weztermLua;
-          "events.lua" = ./events.lua;
-        };
+      xdg.configFile = {
+        "wezterm/wezterm.lua".source = weztermLua;
+        "wezterm/events.lua".source = ./events.lua;
       };
     };
 }

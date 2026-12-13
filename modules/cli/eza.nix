@@ -1,16 +1,13 @@
 {
-  # --- [WRAPPERS] -----------------------------------------------------------------------
-
-  local.wrappers.eza =
+  flake.modules.homeManager.base =
     {
-      formatFile,
+      config,
       lib,
       pkgFor,
-      pkgs,
-      theme,
       ...
     }:
     let
+      inherit (config.local) theme;
       inherit (theme) palette roles;
       fg = color: { foreground = color.hex; };
       fgBold = color: fg color // { is_bold = true; };
@@ -132,28 +129,21 @@
       ];
     in
     {
-      package = lib.mkDefault (pkgFor "eza");
-      envDefault = {
-        EZA_CONFIG_DIR = pkgs.linkFarm "eza-config" {
-          "theme.yml" = formatFile "yaml" pkgs "theme.yml" ezaTheme;
-        };
-        EZA_ICONS_AUTO = "1";
+
+      # --- [EZA] ------------------------------------------------------------------------
+
+      home.sessionVariables.EZA_CONFIG_DIR = "${config.xdg.configHome}/eza";
+
+      programs.eza = {
+        enable = true;
+        package = pkgFor "eza";
+        git = true;
+        icons = "auto";
+        extraOptions = [
+          "--group-directories-first"
+          "--hyperlink=auto"
+        ];
+        theme = ezaTheme;
       };
-      flags = {
-        "--git" = true;
-        "--group-directories-first" = true;
-        "--hyperlink" = "auto";
-      };
-    };
-
-  # --- [HOME_MANAGER] -------------------------------------------------------------------
-
-  flake.modules.homeManager.base =
-    { pkgs, ... }:
-    {
-
-      # --- [PACKAGES]
-
-      home.packages = [ pkgs.wrapped.eza ];
     };
 }

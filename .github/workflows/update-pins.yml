@@ -1,7 +1,7 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
 name: Update pins
-run-name: ${{ format('Update pins{0}{1}', case(github.event_name == 'workflow_dispatch' && !inputs.flake, ' without flake inputs', ''), case(inputs.dry-run || github.ref != format('refs/heads/{0}', github.event.repository.default_branch), ' (dry run)', '')) }}
+run-name: ${{ format('Update pins{0}{1}', case(github.event_name == 'workflow_dispatch' && !inputs.flake, ' without flake inputs', ''), case(inputs.dry-run, ' (dry run)', '')) }}
 
 on:
     schedule:
@@ -14,7 +14,7 @@ on:
                 type: boolean
                 default: true
             dry-run:
-                description: Upload the patch without changing update/pins or its pull request
+                description: Resolve and format without updating update/pins or its pull request
                 type: boolean
                 default: true
 
@@ -31,64 +31,58 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
-    # --- [UPDATE]
-
     update:
-        name: Resolve and format pins
-        runs-on: xcode-27
-        timeout-minutes: 45
-        permissions:
-            contents: read
-            id-token: write # authenticates private cache reads
-        outputs:
-            artifact: ${{ steps.changes.outputs.artifact }}
-        env:
-            GITHUB_TOKEN: ${{ github.token }}
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              timeout-minutes: &network 5
-              with:
-                  persist-credentials: false
-            - uses: $/.github/actions/nix-env
-              timeout-minutes: *network
-              with:
-                  server-url: ${{ vars.NIKS3_SERVER_URL }}
-            - name: Update pins
-              timeout-minutes: 35
-              env:
-                  UPDATE_FLAKE: ${{ case(github.event_name == 'schedule' || inputs.flake, '1', '') }}
-                  HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
-              run: nix run .#update-pins -- --actions --packages --pins --tools --casks ${UPDATE_FLAKE:+--flake}
-            - name: Format repository
-              timeout-minutes: 10
-              run: |
-                  changes="$(git status --porcelain)"
-                  [[ -n $changes ]] || exit 0
-                  nix fmt
-            - name: Verify the resulting input graph
-              timeout-minutes: 5
-              run: nix flake lock --no-update-lock-file
-            - id: changes
-              uses: $/.github/actions/pin-changes
-              timeout-minutes: 5
-
-    # --- [PUBLISH]
-
-    publish:
-        needs: update
-        if: ${{ needs.update.outputs.artifact != '' && !inputs.dry-run && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-        permissions:
-            contents: read
-        name: Publish pin changes
-        runs-on: ubuntu-slim
-        timeout-minutes: 10
+        name: Update pins
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner }}
+        timeout-minutes: 60
         environment:
             name: pins
             deployment: false
+        permissions:
+            contents: read
         steps:
-            - uses: $/.github/actions/publish-pins
-              timeout-minutes: 8
+            - uses: actions/checkout@v7.0.1
+              timeout-minutes: 5
               with:
-                  artifact: ${{ needs.update.outputs.artifact }}
+                  persist-credentials: false
+            - uses: $/.github/actions/nix-env
+              timeout-minutes: 5
+              with:
+                  cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
+                  cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
+            - name: Resolve and format pins
+              timeout-minutes: 45
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+                  FLAKE: ${{ case(github.event_name == 'schedule' || inputs.flake, 'true', '') }}
+              run: |
+                  nix run .#update-pins -- --actions --packages --pins --tools --casks ${FLAKE:+--flake}
+                  nix fmt
+            - name: Create pins App token
+              id: app-token
+              if: ${{ !inputs.dry-run && github.ref_name == github.event.repository.default_branch }}
+              uses: actions/create-github-app-token@v3.4.0
+              timeout-minutes: 5
+              with:
                   client-id: ${{ secrets.PINS_APP_CLIENT_ID }}
                   private-key: ${{ secrets.PINS_APP_PRIVATE_KEY }}
+                  permission-contents: write
+                  permission-pull-requests: write
+                  permission-workflows: write
+            - name: Refresh the pins pull request
+              if: ${{ steps.app-token.outcome == 'success' }}
+              env:
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
+                  BOT: ${{ steps.app-token.outputs.app-slug }}[bot]
+                  TITLE: "chore(pins): refresh dependencies"
+                  BODY: Pin updates from ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}.
+              run: |
+                  git add --all
+                  ! git diff --cached --quiet || exit 0
+                  gh auth setup-git
+                  id=$(gh api "users/$BOT" --jq .id)
+                  git -c user.name="$BOT" -c user.email="$id+$BOT@users.noreply.github.com" commit --quiet --message "$TITLE"
+                  git push --force origin HEAD:refs/heads/update/pins
+                  [[ -n $(gh pr list --head update/pins --json number --jq '.[]') ]] \
+                    || gh pr create --head update/pins --title "$TITLE" --body "$BODY"

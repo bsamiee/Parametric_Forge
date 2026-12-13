@@ -2,23 +2,23 @@ let
   startupDir = "etc/profile.d/zsh";
 in
 {
+
   # --- [SYSTEM] -------------------------------------------------------------------------
 
   flake.modules.generic.base =
     { config, lib, ... }:
     let
-      inherit (config.local) host;
+      inherit (config.local) host user;
+      home = config.home-manager.users.${user.username};
     in
     {
       programs.zsh = {
         enableCompletion = false;
         promptInit = "";
-        # Resolve the profile once. A child shell must pick up its own generation.
+        # ZDOTDIR resolves once and stays unexported so a child shell picks up its own generation
         shellInit = lib.optionalString host.homeManager ''
-          if (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} && ( -z ''${ZDOTDIR-} || $ZDOTDIR == ${lib.escapeShellArg "${host.xdg.configHome}/zsh"} ) ]]; then
-            typeset +x ZDOTDIR=${lib.escapeShellArg "${host.profileDir}/${startupDir}"}
-            ZDOTDIR=$ZDOTDIR:A
-          fi
+          (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} && ( -z ''${ZDOTDIR-} || $ZDOTDIR == ${lib.escapeShellArg "${home.xdg.configHome}/zsh"} ) ]] &&
+            typeset +x ZDOTDIR=''${''${:-${lib.escapeShellArg "${home.home.profileDirectory}/${startupDir}"}}:A}
         '';
       };
     };
@@ -37,7 +37,7 @@ in
       inherit (config.lib.zsh) dotDirRel;
       inherit (config.programs) zsh;
 
-      # --- [INIT_ORDER] -----------------------------------------------------------------
+      # --- [INIT_ORDER]
 
       zshOrder = {
         env = {
@@ -61,12 +61,12 @@ in
         terminalMarks = 1900;
       };
 
-      # --- [TERM_GUARD] -----------------------------------------------------------------
+      # --- [TERM_GUARD]
 
       zshHasEditor = "[[ -o zle && -t 0 && -t 1 ]]";
       zshTermGuard = "${zshHasEditor} && [[ -n \${TERM-} && $TERM != (dumb|linux) && -z \${CLAUDECODE-}\${CODEX_SANDBOX-}\${ANTIGRAVITY_AGENT-} ]]";
 
-      # --- [WORDCODE] -------------------------------------------------------------------
+      # --- [WORDCODE]
 
       zshBin = lib.getExe zsh.package;
       zshCompiled =
@@ -84,7 +84,7 @@ in
           ${zshBin} -f -c 'zcompile -- $1' _ $out/init.zsh
         '';
 
-      # --- [STARTUP] --------------------------------------------------------------------
+      # --- [STARTUP]
 
       startupFiles = {
         ".zshenv" = zsh.envExtra;
@@ -104,16 +104,11 @@ in
         ${zshBin} -f -c 'for f; do zcompile -- "$f" || exit; done' _ ${lib.escapeShellArgs (lib.attrNames startupFiles)}
       '';
 
-      # --- [DEFERRED_INIT] --------------------------------------------------------------
+      # --- [DEFERRED_INIT]
 
       deferredLines =
-        let
-          sorted = lib.hm.dag.topoSort config.local.zsh.deferred;
-        in
-        if sorted ? result then
-          lib.concatMapStringsSep "\n" (entry: entry.data) sorted.result
-        else
-          throw "local.zsh.deferred cycle: ${builtins.toJSON sorted.cycle}";
+        (lib.hm.dag.topoSort config.local.zsh.deferred).result
+        |> lib.concatMapStringsSep "\n" (entry: entry.data);
       deferredInit = zshInit "zsh-deferred-init" { } ''
         cp ${pkgs.writeText "deferred.zsh" deferredLines} "$out/init.zsh"
       '';
@@ -121,7 +116,7 @@ in
     in
     {
 
-      # --- [OPTIONS] --------------------------------------------------------------------
+      # --- [OPTIONS]
 
       options.local.zsh.deferred = lib.mkOption {
         type = lib.hm.types.dagOf lib.types.lines;
@@ -129,7 +124,7 @@ in
         description = "DAG-ordered Zsh snippets sourced by ZLE before the first editable line.";
       };
 
-      # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
+      # --- [MODULE_ARGUMENTS]
 
       config._module.args = {
         inherit
@@ -141,7 +136,7 @@ in
           ;
       };
 
-      # --- [ZSH] ------------------------------------------------------------------------
+      # --- [ZSH]
 
       config.programs.zsh = {
 
@@ -209,7 +204,7 @@ in
             bindkey -M emacs '^[[6~' end-of-buffer-or-history
           '')
           (lib.mkOrder zshOrder.deferredLoader ''
-            if ${zshHasEditor}; then
+            ${zshHasEditor} && {
               autoload -Uz add-zle-hook-widget
               _zsh-deferred-load() {
                 add-zle-hook-widget -d line-init _zsh-deferred-load
@@ -218,11 +213,10 @@ in
                 source ${deferredInit}/init.zsh
               }
               add-zle-hook-widget line-init _zsh-deferred-load
-            fi
+            }
           '')
           (lib.mkOrder zshOrder.terminalMarks ''
-            # --- [TERMINAL_MARKS]
-            if ${zshTermGuard}; then
+            ${zshTermGuard} && {
               typeset -gi _terminal_command=0
               _terminal-encode() {
                 local LC_ALL=C
@@ -247,41 +241,31 @@ in
               add-zsh-hook precmd _terminal-marks-precmd
               add-zsh-hook preexec _terminal-marks-preexec
               PROMPT=$'%{\e]133;A;k=i\a%}'$PROMPT$'%{\e]133;B\a%}'
-            fi
+            }
           '')
           (lib.mkOrder zshOrder.sessionEnvRefresh ''
-            if (( $+builtins[zstat] )) || zmodload -F zsh/stat b:zstat 2>/dev/null; then
-              () {
-                local -A _st
-                # Seed from the generation embedded in .zshenv, even during a profile switch.
-                typeset -g _session_env_key=
-                if zstat -H _st -- "$_session_env_source" 2>/dev/null; then
-                  _session_env_key="$_st[device]:$_st[inode]:$_st[mtime]"
-                fi
-              }
+            # Seed key comes from the generation embedded in .zshenv, even during a profile switch
+            zmodload -F zsh/stat b:zstat 2>/dev/null && {
+              _session-env-key() { local -A st; zstat -H st -- $1 2>/dev/null && REPLY=$st[device]:$st[inode]:$st[mtime] }
+              () { local REPLY=; _session-env-key "$_session_env_source"; typeset -g _session_env_key=$REPLY }
               _session-env-refresh() {
-                local -A _st
-                local _file=${lib.escapeShellArg sessionEnvFile} _key
-                zstat -H _st -- "$_file" 2>/dev/null || return 0
-                _key="$_st[device]:$_st[inode]:$_st[mtime]"
-                [[ $_key != "$_session_env_key" ]] || return 0
-                if (( $+functions[_flakenv_leave] )) && [[ -n ''${_FLAKENV_ACTIVE_DIR-}''${DIRENV_DIFF-} ]]; then
-                  _flakenv_leave || return 0
-                fi
-                source "$_file" && _session_env_key=$_key
+                local REPLY=
+                _session-env-key ${lib.escapeShellArg sessionEnvFile} && [[ $REPLY != "$_session_env_key" ]] || return 0
+                (( ! $+functions[_flakenv_leave] )) || [[ -z ''${_FLAKENV_ACTIVE_DIR-} ]] || _flakenv_leave || return 0
+                source ${lib.escapeShellArg sessionEnvFile} && _session_env_key=$REPLY
                 return 0
               }
               add-zsh-hook precmd _session-env-refresh
-            fi
+            }
           '')
         ];
       };
 
-      # --- [STARTUP_FILES] --------------------------------------------------------------
+      # --- [STARTUP_FILES]
 
       config.home.shell.enableShellIntegration = false;
 
-      # Keep startup out of home.packages, which supplies its own completion paths.
+      # Startup stays out of home.packages, which supplies its own completion paths
       config.home.extraProfileCommands = ''
         ln -s ${startup} "$out/${startupDir}"
       '';

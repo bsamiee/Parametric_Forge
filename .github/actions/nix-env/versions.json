@@ -2,6 +2,7 @@
     "nixConf": {
         "base": {
             "always-allow-substitutes": true,
+            "connect-timeout": 5,
             "experimental-features": [
                 "nix-command",
                 "flakes",
@@ -13,14 +14,21 @@
             "extra-trusted-public-keys": [
                 "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
             ],
+            "fallback": true,
             "flake-registry": "",
             "http3": true,
+            "keep-going": true,
             "max-free": 6442450944,
             "max-jobs": "auto",
             "min-free": 2147483648,
             "narinfo-cache-negative-ttl": 60,
-            "narinfo-cache-positive-ttl": 86400,
             "warn-dirty": false
+        },
+        "private": {
+            "publicKey": "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=",
+            "publish": "s3://nix-cache?endpoint=https://e04239eae80b99670a656ccd11e546c8.r2.cloudflarestorage.com&compression=zstd",
+            "store": "s3://nix-cache?endpoint=https://e04239eae80b99670a656ccd11e546c8.r2.cloudflarestorage.com",
+            "url": "s3://nix-cache?endpoint=https://e04239eae80b99670a656ccd11e546c8.r2.cloudflarestorage.com&priority=45"
         },
         "strictEval": {
             "abort-on-warn": true,

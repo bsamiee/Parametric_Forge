@@ -23,7 +23,6 @@ runCommandLocal "sqlite-extended"
     nativeBuildInputs = [ makeBinaryWrapper ];
     meta = {
       description = "SQLite interactive shell preloaded with SQLean, sqlite-vec, and SpatiaLite";
-      license = lib.licenses.mit;
       mainProgram = "sqlite-extended";
     };
   }

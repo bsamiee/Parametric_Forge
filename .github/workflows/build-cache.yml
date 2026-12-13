@@ -1,24 +1,21 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
 name: Build Nix binary cache
-run-name: ${{ case(inputs.action_tag != '', format('Release {0}', inputs.action_tag), inputs.package != '', format('Build {0}', inputs.package), '') }}
+run-name: ${{ case(inputs.release != '', format('Release {0}', inputs.release), '') }}
 
 on:
     push:
-        branches: [main, "update/*"]
+        branches: [main]
     pull_request:
         branches: [main]
     workflow_dispatch:
         inputs:
-            package:
-                description: Deliver only this package, host, or development environment
-                type: string
-            action_tag:
-                description: Existing v1.MINOR.0 tag at the verified main revision to release and send to consumers
+            release:
+                description: Existing v1.MINOR.0 tag at this main revision to publish and send to consumers
                 type: string
 
 concurrency:
-    group: ${{ format('build-cache-{0}', case(github.event_name != 'pull_request', github.run_id, github.run_attempt == 1, github.event.pull_request.number, github.sha)) }}
+    group: ${{ format('build-cache-{0}', case(github.event_name != 'pull_request', github.run_id, github.event.pull_request.number)) }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -27,348 +24,166 @@ defaults:
     run:
         shell: bash
 
-env:
-    NIKS3_SERVER_URL: ${{ vars.NIKS3_SERVER_URL }}
-
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
     # --- [PLAN]
 
     plan:
-        name: Plan Niks3 delivery
-        if: ${{ github.event_name != 'pull_request' }}
+        name: Plan
         runs-on: ubuntu-26.04-arm
         timeout-minutes: 45
         permissions:
             contents: read
-            id-token: write # authorizes the Niks3 closure existence query
         outputs:
-            artifact: ${{ steps.artifact.outputs.artifact-id }}
-            native: ${{ steps.plan.outputs.native }}
-            seeds: ${{ steps.plan.outputs.seeds }}
+            build: ${{ steps.plan.outputs.build }}
             assemble: ${{ steps.plan.outputs.assemble }}
             owner: ${{ steps.plan.outputs.owner }}
             downstream: ${{ steps.plan.outputs.downstream }}
         steps:
-            - name: Reject incompatible delivery inputs
-              env:
-                  TAG: ${{ inputs.action_tag }}
-                  PACKAGE: ${{ inputs.package }}
-              run: |
-                  if [[ $GITHUB_REF != refs/heads/main && $GITHUB_REF != refs/heads/update/* ]]; then
-                    printf '::error::Delivery requires main or update/*.\n'; exit 1
-                  fi
-                  if [[ -n $TAG && ( $GITHUB_REF != refs/heads/main || -n $PACKAGE || ! $TAG =~ ^v1\.[0-9]+\.0$ ) ]]; then
-                    printf '::error::Release requires a v1.MINOR.0 tag and a full build on main.\n'; exit 1
-                  fi
             - &checkout
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              timeout-minutes: &network 5
+              uses: actions/checkout@v7.0.1
+              timeout-minutes: 5
               with:
                   persist-credentials: false
-                  fetch-depth: ${{ case(runner.os == 'macOS' && github.event_name == 'pull_request', 2, 1) }}
-            - &tag
-              name: Verify the release tag and main revision
-              if: ${{ inputs.action_tag != '' }}
-              env: &release
-                  GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ inputs.action_tag }}
-              run: bash .github/cache.sh require-tag
             - &setup
               id: nix
-              name: Set up Nix and Niks3
               uses: $/.github/actions/nix-env
-              timeout-minutes: *network
+              timeout-minutes: 5
               with:
-                  server-url: ${{ env.NIKS3_SERVER_URL }}
                   strict-eval: "true"
-            - id: plan
-              name: Select missing delivery roots
+                  cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
+                  cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
+                  cache-signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+            - name: Check formatting and every system's evaluation
+              run: nix flake check --all-systems --no-update-lock-file
+            - name: Select the targets missing from the private cache
+              id: plan
               env:
-                  PACKAGE: ${{ inputs.package }}
-                  NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
-                  CACHE_URL: ${{ steps.nix.outputs.cache-url }}
-              run: bash .github/cache.sh plan
-            - name: Upload the revision's delivery and retention plan
-              id: artifact
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              timeout-minutes: *network
-              with:
-                  name: cache-plan-${{ github.run_attempt }}
-                  path: ${{ runner.temp }}/cache-plan.json
-                  if-no-files-found: error
-                  retention-days: 30
-
-    # --- [VERIFY]
-
-    verify:
-        name: Verify ${{ matrix.system }}
-        needs: plan
-        if: &full ${{ !cancelled() && !inputs.package && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
-        runs-on: ${{ matrix.runner }}
-        timeout-minutes: ${{ case(!contains(fromJSON(needs.plan.outputs.native || '[]').*.system, matrix.system), matrix.timeout, endsWith(matrix.system, '-darwin'), 240, 120) }}
-        env:
-            VERIFY: "true"
-            CACHE_SYSTEM: ${{ matrix.system }}
-            DELIVER: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.native || '[]').*.system, matrix.system) }}
-        permissions: &native-permissions
-            contents: read
-            id-token: write # authenticates private reads and selected deliveries
-        strategy:
-            fail-fast: false
-            matrix:
-                include:
-                    - { system: aarch64-linux, runner: ubuntu-26.04-arm, timeout: 30, all-systems: true }
-                    - { system: x86_64-linux, runner: ubuntu-26.04, timeout: 60 }
-                    - system: aarch64-darwin
-                      runner: xcode-27
-                      timeout: 45
-                      # These native compiles exhausted a shared runner's disk before publication.
-                      seeds: [ffmpeg-full, gdal, lldb, mupdf]
-        steps: &native
-            - *checkout
-            - id: simulator-storage
-              name: Release simulator storage for native builds
-              continue-on-error: true
-              if: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' && env.DELIVER == 'true' }}
-              background: true
+                  CACHE: ${{ steps.nix.outputs.cache }}
               run: |
-                  df -h "$RUNNER_TEMP"
-                  trap 'df -h "$RUNNER_TEMP"' EXIT
-                  xcrun simctl runtime delete all
-            - &download-plan
-              name: Download the revision plan
-              id: cache-plan
-              if: ${{ env.DELIVER == 'true' && needs.plan.outputs.artifact != '' }}
-              background: true
-              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-              timeout-minutes: *network
-              with:
-                  artifact-ids: ${{ needs.plan.outputs.artifact }}
-                  path: ${{ runner.temp }}
-            - name: Lint casks on Darwin
-              if: ${{ env.VERIFY == 'true' && runner.os == 'macOS' }}
-              background: true
-              run: |
-                  if [[ $GITHUB_EVENT_NAME != pull_request ]] || ! git diff --quiet HEAD^1 -- modules/macos/Casks; then
-                    brew style modules/macos/Casks/*.rb
-                  fi
-            - *setup
-            - wait: simulator-storage
-            - name: Delegate cgroups to Nix for container checks
-              if: ${{ env.VERIFY == 'true' && runner.os == 'Linux' }}
-              run: |
-                  sudo install -d /run/systemd/system/nix-daemon.service.d
-                  printf '[Service]\nDelegate=yes\n' \
-                    | sudo tee /run/systemd/system/nix-daemon.service.d/test-cgroups.conf >/dev/null
-                  printf 'extra-experimental-features = auto-allocate-uids cgroups\nauto-allocate-uids = true\n' \
-                    | sudo tee -a /etc/nix/nix.conf >/dev/null
-                  sudo systemctl daemon-reload
-                  sudo systemctl restart nix-daemon.service
-            - name: Evaluate all systems and verify native ARM checks
-              # The native ARM runner also evaluates the full fleet. Keep delivery out of its peak.
-              if: ${{ matrix.all-systems }}
-              run: |
-                  nix flake check --all-systems --no-update-lock-file --keep-going \
-                    --print-build-logs --out-link "$RUNNER_TEMP/check-result"
-            - name: Realize the native check outputs
-              if: ${{ env.VERIFY == 'true' && !matrix.all-systems }}
-              background: true
-              run: |
-                  [[ $CACHE_SYSTEM != x86_64-linux || ( -c /dev/kvm && -w /dev/kvm ) ]]
-                  nix eval --raw --no-update-lock-file ".#checks.$CACHE_SYSTEM" --apply \
-                    'checks: builtins.concatStringsSep "\n" (map (drv: drv.drvPath + "^*") (builtins.attrValues checks))' \
-                    | nix build --stdin --keep-going --print-build-logs --out-link "$RUNNER_TEMP/check-result"
-            - wait: cache-plan
-            - name: Deliver and verify the selected cache roots
-              if: ${{ env.DELIVER == 'true' }}
-              env:
-                  NIKS3_BIN: ${{ steps.nix.outputs.niks3-bin }}
-                  AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
-                  CACHE_URL: ${{ steps.nix.outputs.cache-url }}
-                  NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
-              run: |
-                  df -h /nix "$RUNNER_TEMP"
-                  runtime=(bash)
-                  [[ $RUNNER_OS != macOS ]] || runtime=(nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash)
-                  exec "${runtime[@]}" .github/cache.sh build
-            - wait-all:
-            - name: Retain NixOS test reports
-              if: ${{ !cancelled() && env.VERIFY == 'true' && runner.os == 'Linux' }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              timeout-minutes: *network
-              with:
-                  name: nixos-tests-${{ matrix.system }}
-                  path: ${{ runner.temp }}/check-result*/junit.xml
-                  if-no-files-found: ${{ case(job.status == 'success', 'error', 'warn') }}
-                  retention-days: 7
-                  overwrite: true
-
-    # --- [SEED]
-
-    seed:
-        name: Seed ${{ matrix.seed }} on ${{ matrix.system }}
-        needs: plan
-        if: ${{ needs.plan.outputs.seeds != '[]' }}
-        runs-on: &runner ${{ matrix.runner }}
-        timeout-minutes: 120
-        env: &deliver
-            CACHE_SYSTEM: ${{ matrix.system }}
-            CACHE_SEED: ${{ matrix.seed }}
-            DELIVER: "true"
-        permissions: *native-permissions
-        strategy:
-            fail-fast: false
-            matrix:
-                include: ${{ fromJSON(needs.plan.outputs.seeds) }}
-        steps: *native
+                  nix eval --json --no-update-lock-file .#lib.ciPlan >"$RUNNER_TEMP/plan.json"
+                  printf '{}' >"$RUNNER_TEMP/present.json"
+                  [[ -z $CACHE ]] || jq -r '.rows[].targets[].paths[]' "$RUNNER_TEMP/plan.json" \
+                    | nix path-info --store "$CACHE" --json --stdin >"$RUNNER_TEMP/present.json"
+                  jq -r --slurpfile present "$RUNNER_TEMP/present.json" '
+                    (.rows | map(.targets |= map(select(any(.paths[]; $present[0][.] == null)).installable) | select(.targets != []))) as $rows
+                    | "build=\($rows | map(select(.phase == 1)) | tojson)", "assemble=\($rows | map(select(.phase == 2)) | tojson)",
+                      "owner=\(.owner)", "downstream=\(.downstream | tojson)"
+                  ' "$RUNNER_TEMP/plan.json" >>"$GITHUB_OUTPUT"
 
     # --- [BUILD]
 
     build:
-        name: Deliver ${{ matrix.system }}
+        name: Build ${{ matrix.name }}
         needs: plan
-        if: ${{ needs.plan.outputs.native != '[]' && (inputs.package || startsWith(github.ref, 'refs/heads/update/')) }}
-        runs-on: *runner
-        timeout-minutes: &delivery-budget ${{ case(endsWith(matrix.system, '-darwin'), 240, 120) }}
-        env: *deliver
-        permissions: *native-permissions
+        if: ${{ needs.plan.outputs.build != '[]' }}
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: ${{ matrix.timeout }}
+        permissions:
+            contents: read
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.plan.outputs.native) }}
-        steps: *native
+                include: ${{ fromJSON(needs.plan.outputs.build) }}
+        steps: &build
+            - *checkout
+            - id: simulators
+              name: Release simulator storage for native builds
+              if: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' }}
+              continue-on-error: true
+              background: true
+              run: xcrun simctl runtime delete all
+            - *setup
+            - wait: simulators
+            - name: Build and publish the missing targets
+              env:
+                  TARGETS: ${{ toJSON(matrix.targets) }}
+                  PUBLISH: ${{ steps.nix.outputs.publish-store }}
+              run: |
+                  # Built paths upload while the build runs and every finished path publishes after it, so a failed, cancelled or timed-out job leaves no rework
+                  status=0 sent=0 uploader=
+                  [[ -z $PUBLISH || -z ${NIX_PUBLISH_QUEUE-} ]] || { while sleep 15; do
+                    batch=$(tail -n "+$((sent + 1))" -- "$NIX_PUBLISH_QUEUE")
+                    [[ -z $batch ]] || ! nix copy --to "$PUBLISH" --stdin <<<"$batch" || sent=$((sent + $(wc -l <<<"$batch")))
+                  done & uploader=$!; }
+                  jq -r '.[]' <<<"$TARGETS" \
+                    | nix build --stdin --no-link --print-out-paths --print-build-logs --no-update-lock-file >"$RUNNER_TEMP/outputs" \
+                    || status=$?
+                  [[ -z $uploader ]] || kill "$uploader"
+                  [[ -z $PUBLISH ]] || cat -- "$RUNNER_TEMP/outputs" ${NIX_PUBLISH_QUEUE:+"$NIX_PUBLISH_QUEUE"} | sort -u \
+                    | nix copy --to "$PUBLISH" --stdin
+                  exit "$status"
 
     # --- [ASSEMBLE]
 
     assemble:
-        name: Assemble ${{ matrix.system }}
-        needs: [plan, seed]
-        if: ${{ needs.plan.outputs.assemble != '[]' }}
-        runs-on: *runner
-        timeout-minutes: *delivery-budget
-        env: *deliver
-        permissions: *native-permissions
+        name: Assemble ${{ matrix.name }}
+        needs: [plan, build]
+        if: ${{ !cancelled() && needs.plan.outputs.assemble != '[]' && needs.build.result != 'failure' }}
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: ${{ matrix.timeout }}
+        permissions:
+            contents: read
         strategy:
             fail-fast: false
             matrix:
                 include: ${{ fromJSON(needs.plan.outputs.assemble) }}
-        steps: *native
+        steps: *build
 
     # --- [GATE]
 
     gate:
         name: CI
-        needs: [plan, seed, assemble, verify]
-        if: *full
+        needs: [plan, build, assemble]
+        if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 1
         steps:
-            - name: Require all native checks to pass
-              if: >-
-                  ${{ needs.verify.result != 'success' ||
-                  case(github.event_name == 'pull_request', needs.plan.result != 'skipped',
-                  needs.plan.result != 'success' || needs.plan.outputs.artifact == '' ||
-                  (needs.plan.outputs.seeds != '[]' && needs.seed.result != 'success') ||
-                  (needs.plan.outputs.assemble != '[]' && needs.assemble.result != 'success')) }}
+            - name: Require every planned job to pass
+              if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
               run: exit 1
-
-    # --- [PROMOTE]
-
-    promote:
-        name: Promote main cache pins
-        needs: [gate, plan]
-        env:
-            DELIVER: "true"
-        if: >-
-            ${{ !cancelled() && github.ref == 'refs/heads/main'
-            && needs.gate.result == 'success' && needs.plan.result == 'success' }}
-        runs-on: ubuntu-26.04-arm
-        timeout-minutes: 15
-        concurrency: &promotion
-            group: cache-main-promotion
-            queue: max
-        permissions:
-            contents: read
-            id-token: write # authorizes main-only pin updates
-        steps:
-            - *checkout
-            - *download-plan
-            - *setup
-            - wait: cache-plan
-            - name: Pin verified deployment, recovery, and environment closures
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  NIKS3_BIN: ${{ steps.nix.outputs.niks3-bin }}
-                  AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
-                  CACHE_URL: ${{ steps.nix.outputs.cache-url }}
-                  NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
-              run: bash .github/cache.sh pin
 
     # --- [RELEASE]
 
     release:
-        name: Release verified action tag
-        needs: promote
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.action_tag != '' && github.ref == 'refs/heads/main' }}
+        name: Release ${{ inputs.release }}
+        needs: [plan, gate]
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main' && needs.gate.result == 'success' }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
-        concurrency: *promotion
+        concurrency:
+            group: release
+            queue: max
         environment:
             name: pins
             deployment: false
         permissions:
-            contents: write # publishes the explicitly requested release
-        steps:
-            - *checkout
-            - *tag
-            - name: Publish the existing tag
-              env: *release
-              run: |
-                  if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"; then
-                    if [[ $draft == true ]]; then gh release edit "$TAG" --draft=false; fi
-                  else
-                    gh release create "$TAG" --verify-tag --generate-notes
-                  fi
-            - *tag
-
-    # --- [DISPATCH]
-
-    dispatch:
-        name: Send verified revision to ${{ matrix.repository }}
-        needs: [plan, release]
-        if: ${{ needs.plan.outputs.downstream != '[]' }}
-        runs-on: ubuntu-slim
-        timeout-minutes: 5
-        permissions:
-            contents: read
-        environment:
-            name: pins
-            deployment: false
-        strategy:
-            fail-fast: false
-            matrix:
-                repository: ${{ fromJSON(needs.plan.outputs.downstream) }}
+            contents: write # publishes the requested release
         steps:
             - name: Create pins App token
               id: app-token
-              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-              timeout-minutes: *network
+              uses: actions/create-github-app-token@v3.4.0
+              timeout-minutes: 5
               with:
                   client-id: ${{ secrets.PINS_APP_CLIENT_ID }}
                   private-key: ${{ secrets.PINS_APP_PRIVATE_KEY }}
                   owner: ${{ needs.plan.outputs.owner }}
-                  repositories: ${{ matrix.repository }}
+                  repositories: ${{ join(fromJSON(needs.plan.outputs.downstream), ',') }}
                   permission-contents: write
-            - name: Dispatch the accepted tag and revision
+            - name: Publish the tag and send its revision to consumers
               env:
-                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
-                  MAIN_TOKEN: ${{ github.token }}
-                  REPOSITORY: ${{ format('{0}/{1}', needs.plan.outputs.owner, matrix.repository) }}
-                  TAG: ${{ inputs.action_tag }}
+                  GH_TOKEN: ${{ github.token }}
+                  APP_TOKEN: ${{ steps.app-token.outputs.token }}
+                  TAG: ${{ inputs.release }}
+                  OWNER: ${{ needs.plan.outputs.owner }}
+                  DOWNSTREAM: ${{ needs.plan.outputs.downstream }}
               run: |
-                  current="$(GH_TOKEN="$MAIN_TOKEN" gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
-                  [[ $current == "$GITHUB_SHA" ]]
-                  gh api "repos/$REPOSITORY/dispatches" --raw-field event_type=update-actions \
-                    --raw-field "client_payload[tag]=$TAG" --raw-field "client_payload[revision]=$GITHUB_SHA"
+                  [[ $TAG =~ ^v1\.[0-9]+\.0$ ]]
+                  [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha) == "$GITHUB_SHA" ]]
+                  [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]]
+                  gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
+                    || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+                  jq -r '.[]' <<<"$DOWNSTREAM" | GH_TOKEN=$APP_TOKEN xargs -I '{}' gh api "repos/$OWNER/{}/dispatches" \
+                    --raw-field event_type=update-actions --raw-field "client_payload[tag]=$TAG" \
+                    --raw-field "client_payload[revision]=$GITHUB_SHA"

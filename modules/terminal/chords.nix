@@ -1,4 +1,9 @@
-{ lib, siteOptions, ... }:
+{
+  config,
+  lib,
+  siteOptions,
+  ...
+}:
 let
   inherit (lib.strings) toSentenceCase;
 
@@ -301,7 +306,7 @@ let
       |> lib.reverseList
       |> lib.concatMapStrings (m: weztermGlyph.${m})
     )
-    + (if lib.stringLength r.key == 1 then lib.toUpper r.key else r.key);
+    + toSentenceCase r.key;
 
   # --- [PROJECTIONS] --------------------------------------------------------------------
 
@@ -328,15 +333,17 @@ let
     "." = ">";
     "/" = "?";
   };
+  # Shifted punctuation binds its glyph with and without Shift, since terminals report either form
   bindKeys =
     prefix: k:
-    if lib.hasInfix "Shift" prefix && shiftedGlyph ? ${k} then
-      [
-        "${prefix} ${shiftedGlyph.${k}}"
-        "${lib.concatStringsSep " " (lib.remove "Shift" (lib.splitString " " prefix))} ${shiftedGlyph.${k}}"
-      ]
-    else
-      [ "${prefix} ${k}" ];
+    {
+      true = map (p: "${p} ${shiftedGlyph.${k}}") [
+        prefix
+        (lib.concatStringsSep " " (lib.remove "Shift" (lib.splitString " " prefix)))
+      ];
+      false = [ "${prefix} ${k}" ];
+    }
+    .${lib.boolToString (lib.hasInfix "Shift" prefix && shiftedGlyph ? ${k})};
   hints =
     rows:
     rows
@@ -352,10 +359,10 @@ let
   mkChords =
     {
       isDarwin,
-      editorCli ? "code-insiders",
-      chromeBundleId ? "com.google.Chrome",
+      applications ? config.local.applications,
     }:
     let
+      editorCli = lib.head (lib.attrNames applications.vscode.appBins);
       sheetKey = "/";
       sheetOf =
         prefix: rows:
@@ -401,7 +408,7 @@ let
           deploy = "redeploy build / switch";
           http = "xh GET <url> / xh POST <url> / xh PUT <url>";
         }
-        # The editor CLI exists where its app does, while WezTerm keys act in the client terminal over SSH too
+        # Editor CLI exists where its app does, while WezTerm keys act in the client terminal over SSH too
         (lib.optionalAttrs isDarwin {
           editor = "${editorCli} <path> / ${editorCli} -g <file>:<line>";
         })
@@ -467,7 +474,7 @@ let
             conditions = [
               {
                 type = "frontmost_application_if";
-                bundle_identifiers = [ "^${lib.escapeRegex chromeBundleId}$" ];
+                bundle_identifiers = [ "^${lib.escapeRegex applications.chrome.id}$" ];
               }
             ];
           }
@@ -536,16 +543,6 @@ in
 
   flake.modules.homeManager.base =
     { config, pkgs, ... }:
-    let
-      apps =
-        if (config.local.site.applications or { }) != { } then
-          config.local.site.applications
-        else
-          config.local.applications or { };
-      vscodeBins = apps.vscode.appBins or apps.vscode.bins or { };
-      editorCli = if vscodeBins != { } then lib.head (lib.attrNames vscodeBins) else "code-insiders";
-      chromeBundleId = apps.chrome.id or "com.google.Chrome";
-    in
     {
       imports = [ siteOptions ];
 
@@ -553,7 +550,7 @@ in
 
       _module.args.chords = mkChords {
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
-        inherit editorCli chromeBundleId;
+        inherit (config.local.site) applications;
       };
     };
 }

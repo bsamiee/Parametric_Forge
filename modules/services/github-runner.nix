@@ -1,5 +1,8 @@
-{ aspects, siteOptions, ... }:
+{ siteOptions, ... }:
 {
+
+  # --- [NIXOS] --------------------------------------------------------------------------
+
   flake.modules.nixos.github-runner =
     {
       config,
@@ -8,169 +11,215 @@
       ...
     }:
     let
-      inherit (lib) mkIf mkOption types;
+      inherit (lib) mkDefault mkOption types;
       inherit (config.local) user;
-      inherit (config.local.site) network;
-      inherit (config.local.machineSecrets) secrets;
-      cfg = config.local.runners;
-      unitFor = name: "github-runner-${name}";
+      inherit (config.local.site.network.github) owner;
+      runners = lib.filterAttrs (_: runner: runner.enable) config.services.github-runners;
+      # Upstream fans a runner out by count, keeping the bare unit name for one instance
+      units = lib.concatLists (
+        lib.mapAttrsToList (
+          name: runner:
+          map (suffix: "github-runner-${name}${suffix}") (
+            { "1" = [ "" ]; }.${toString runner.count} or (map (n: "-${toString n}") (lib.range 1 runner.count))
+          )
+        ) runners
+      );
+      token = config.local.machineSecrets.secrets.github-runner-token;
+      docker = config.virtualisation.docker.package;
+      nixLd = builtins.intersectAttrs {
+        NIX_LD = null;
+        NIX_LD_LIBRARY_PATH = null;
+      } config.environment.sessionVariables;
 
-      # --- [SCHEMA] ---------------------------------------------------------------------
+      # --- [RUNNER_DEFAULTS]
 
-      runnerType = types.submodule (
+      # Ephemeral Docker-capable repository runners: upstream wipes the disk-backed work dir on each start, and the tool cache persists
+      runnerDefaults =
         { name, config, ... }:
+        let
+          cache = "/var/cache/github-runner-${name}";
+        in
         {
-          options = {
-            repository = mkOption { type = types.enum (lib.attrNames user.repositories); };
-            labels = mkOption {
-              type = types.listOf types.str;
-              default = [ name ];
+          options.repository = mkOption {
+            type = types.nullOr (types.enum (lib.attrNames user.repositories));
+            default = null;
+          };
+          config = {
+            enable = mkDefault true;
+            url = lib.mkIf (config.repository != null) "https://github.com/${owner}/${config.repository}";
+            tokenFile = mkDefault token.path;
+            ephemeral = mkDefault true;
+            replace = mkDefault true;
+            user = mkDefault "runner";
+            group = mkDefault "runner";
+            workDir = mkDefault "${cache}/work";
+            package = mkDefault pkgs.local.github-runner;
+            extraPackages = [ docker ];
+            # Workflows select a runner by label, and GitHub never labels a runner by its name
+            extraLabels = [ name ];
+            extraEnvironment = nixLd // {
+              RUNNER_TOOL_CACHE = "${cache}/tools";
             };
-            user = mkOption {
-              type = types.str;
-              default = "runner";
-            };
-            uid = mkOption {
-              type = types.nullOr types.ints.positive;
-              default = null;
-            };
-            docker = mkOption {
-              type = types.bool;
-              default = true;
-            };
-            githubApp = mkOption {
-              type = types.nullOr (
-                types.submodule {
-                  options = {
-                    id = mkOption { type = types.ints.positive; };
-                    login = mkOption { type = types.str; };
-                    privateKeyRef = mkOption { type = types.str; };
-                  };
-                }
-              );
-              default = null;
-            };
-            tokenRef = mkOption {
-              type = types.nullOr types.str;
-              default = if config.githubApp == null then "GITHUB_TOKEN/token" else null;
+            serviceOverrides = {
+              # Docker socket group grants access only outside a user namespace
+              PrivateUsers = false;
+              # Job containers run as their image's own uid, so runner-created workspace files stay writable to any uid
+              UMask = "0000";
+              CacheDirectory = [
+                "github-runner-${name}/work"
+                "github-runner-${name}/tools"
+              ];
+              # Successful jobs and failed registrations share systemd's restart counter
+              Restart = lib.mkForce "always";
+              RestartSec = "10s";
+              OOMScoreAdjust = 500;
             };
           };
-        }
-      );
-
+        };
     in
     {
-      imports = [
-        aspects.nixos.docker
-        siteOptions
+      imports = [ siteOptions ];
+
+      # --- [OPTIONS]
+
+      options.services.github-runners = mkOption {
+        type = types.attrsOf (types.submodule runnerDefaults);
+      };
+
+      config = lib.mkIf (runners != { }) {
+
+        # --- [USERS]
+
+        users.users.runner = {
+          isSystemUser = true;
+          group = "runner";
+          extraGroups = [ "docker" ];
+        };
+        users.groups.runner = { };
+
+        # --- [DOCKER]
+
+        # Running job containers survive a daemon restart, and the weekly prune drops every unused image older than its interval
+        virtualisation.docker = {
+          enable = true;
+          daemon.settings.live-restore = true;
+          autoPrune = {
+            enable = true;
+            flags = [
+              "--all"
+              "--filter"
+              "until=168h"
+            ];
+          };
+        };
+
+        # --- [SECRETS]
+
+        local.machineSecrets.secrets.github-runner-token = {
+          ref = user.onePassword.ref "GITHUB_TOKEN/token";
+          services = lib.genAttrs units (_: {
+            restart = false;
+          });
+        };
+
+        # --- [SYSTEMD]
+
+        # Ephemeral runner finishes its job and starts the new unit on its next registration
+        systemd.services = lib.genAttrs units (_: {
+          restartIfChanged = false;
+        });
+      };
+    };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
+  # Login-session runners reach the owner's licensed desktop apps, windows, and GPU, which a launchd daemon cannot
+  flake.modules.homeManager.github-runner =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      inherit (lib) mkOption types;
+      inherit (config.local) host user secrets;
+      inherit (config.local.site.network.github) owner;
+      inherit (pkgs.stdenv.hostPlatform.parsed) cpu kernel;
+      # Just-in-time registrations carry no default labels, so each states the ones config.sh would add
+      platformLabels = [
+        "self-hosted"
+        { darwin = "macOS"; }.${kernel.name}
+        { aarch64 = "ARM64"; }.${cpu.name}
       ];
+    in
+    {
 
-      # --- [OPTIONS] --------------------------------------------------------------------
+      # --- [OPTIONS]
 
-      options.local.runners = mkOption {
-        type = types.attrsOf runnerType;
+      options.services.github-runners = mkOption {
+        type = types.attrsOf (
+          types.submodule (
+            { name, ... }:
+            {
+              options = {
+                repository = mkOption { type = types.enum (lib.attrNames user.repositories); };
+                extraLabels = mkOption {
+                  type = types.listOf types.str;
+                  default = [ name ];
+                };
+              };
+            }
+          )
+        );
         default = { };
       };
 
-      config = mkIf (cfg != { }) {
+      # --- [LAUNCHD]
 
-        # --- [USERS] --------------------------------------------------------------------
-
-        users = lib.mkMerge (
-          lib.mapAttrsToList (_: r: {
-            users.${r.user} = {
-              isSystemUser = true;
-              group = r.user;
-              uid = mkIf (r.uid != null) r.uid;
-              extraGroups = lib.optional r.docker "docker";
-            };
-            groups.${r.user}.gid = mkIf (r.uid != null) r.uid;
-          }) cfg
-        );
-
-        # --- [DOCKER] -------------------------------------------------------------------
-
-        virtualisation.docker = mkIf (lib.any (r: r.docker) (lib.attrValues cfg)) {
+      config.launchd.agents = lib.mapAttrs' (
+        name: runner:
+        let
+          repository = "repos/${owner}/${runner.repository}/actions/runners";
+          registration = "${host.name}-${name}";
+          request = pkgs.writeText "github-runner-${name}.json" (
+            builtins.toJSON {
+              name = registration;
+              runner_group_id = 1;
+              labels = platformLabels ++ runner.extraLabels;
+            }
+          );
+        in
+        lib.nameValuePair "github-runner-${name}" {
           enable = true;
-          daemon.settings.live-restore = true;
-        };
-
-        # --- [SECRETS] ------------------------------------------------------------------
-
-        local.machineSecrets.secrets = lib.mapAttrs' (
-          name: r:
-          let
-            isApp = r.githubApp != null;
-            unit = unitFor name;
-          in
-          lib.nameValuePair "${unit}-${if isApp then "app-key" else "token"}" {
-            ref = user.onePassword.ref (if isApp then r.githubApp.privateKeyRef else r.tokenRef);
-            services.${unit}.restart = false;
-          }
-        ) cfg;
-
-        # --- [GITHUB_RUNNER] ------------------------------------------------------------
-
-        services.github-runners = lib.mapAttrs (
-          name: r:
-          let
-            unit = unitFor name;
-            cache = "/var/cache/${unit}";
-          in
-          {
-            enable = true;
-            name = lib.mkDefault "${config.networking.hostName}-${name}";
-            url = "https://github.com/${network.github.owner}/${r.repository}";
-            tokenFile = mkIf (r.githubApp == null) secrets."${unit}-token".path;
-            tokenType = lib.mkDefault "access";
-            githubApp = mkIf (r.githubApp != null) {
-              inherit (r.githubApp) id login;
-              privateKeyFile = secrets."${unit}-app-key".path;
-            };
-            ephemeral = true;
-            replace = true;
-            extraLabels = r.labels;
-            inherit (r) user;
-            group = r.user;
-            workDir = "${cache}/work";
-            package = mkIf r.docker (lib.mkDefault pkgs.local.github-runner);
-            extraPackages = lib.optional r.docker config.virtualisation.docker.package;
-            extraEnvironment =
-              builtins.intersectAttrs {
-                NIX_LD = null;
-                NIX_LD_LIBRARY_PATH = null;
-              } config.environment.sessionVariables
-              // {
-                RUNNER_TOOL_CACHE = "${cache}/tools";
-              };
-            serviceOverrides = {
-              PrivateUsers = mkIf r.docker false;
-              # Explicit work/tools subdirs match workDir (BindPaths/WorkingDirectory) and RUNNER_TOOL_CACHE
-              CacheDirectory = [
-                "${unit}/work"
-                "${unit}/tools"
-              ];
-            };
-          }
-        ) cfg;
-
-        # --- [SERVICES] -----------------------------------------------------------------
-
-        systemd.services = lib.mapAttrs' (
-          name: r:
-          lib.nameValuePair (unitFor name) {
-            after = lib.optional r.docker "docker.socket";
-            requires = lib.optional r.docker "docker.socket";
-            # Let the ephemeral runner finish the job and pick up the new unit on its next start.
-            restartIfChanged = false;
-            serviceConfig = {
-              # Successful jobs and failed registrations share systemd's restart counter.
-              Restart = lib.mkOverride 90 "always";
-              RestartSec = "10s";
-              OOMScoreAdjust = lib.mkDefault 500;
-            };
-          }
-        ) cfg;
-      };
+          config = {
+            ProgramArguments = [
+              (lib.getExe (
+                pkgs.writeShellApplication {
+                  name = "github-runner-${name}";
+                  runtimeInputs = [
+                    pkgs.gh
+                    pkgs.github-runner
+                  ];
+                  # Session tokens stay in the registration subshell, out of the runner's job environment
+                  text = ''
+                    config=$(
+                      # shellcheck source=/dev/null
+                      . ${lib.escapeShellArg secrets.sessionCache}
+                      gh api ${repository} --paginate --jq '.runners[] | select(.name == "${registration}").id' \
+                        | xargs -I {} gh api --method DELETE ${repository}/{}
+                      gh api --method POST ${repository}/generate-jitconfig --input ${request} --jq .encoded_jit_config
+                    )
+                    exec Runner.Listener run --jitconfig "$config"
+                  '';
+                }
+              ))
+            ];
+            ProcessType = "Interactive";
+            KeepAlive = true;
+            EnvironmentVariables.RUNNER_ROOT = "${config.xdg.stateHome}/github-runner/${name}";
+          };
+        }
+      ) config.services.github-runners;
     };
 }

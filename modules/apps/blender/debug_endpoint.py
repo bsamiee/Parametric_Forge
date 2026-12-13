@@ -1,3 +1,9 @@
+# /// script
+# requires-python = "==3.13.*"
+# dependencies = ["debugpy"]
+# [tool.ty.environment]
+# python-platform = "darwin"
+# ///
 """Startup module opening a debugpy endpoint on SIGUSR2 or a `BLENDER_DEBUGPY_PORT` launch, with stack dumps on SIGUSR1 and fatal signals."""
 
 import atexit
@@ -6,9 +12,10 @@ import faulthandler
 import os
 from pathlib import Path
 import signal
-import sys
 import tempfile
 import threading
+
+import debugpy
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -19,9 +26,6 @@ RECORD = Path(tempfile.gettempdir(), "blender-debug", str(os.getpid()))
 
 def listen(port: int | None, /) -> None:
     """Opens the endpoint on a loopback port and records the bound port."""
-    # Delay debugger import until a client requests it. Blender still embeds Python 3.13.
-    import debugpy  # ruff: ignore[import-outside-top-level]
-
     debugpy.configure(subProcess=False)
     staging = RECORD.with_suffix(".listening")
     staging.write_text(str(debugpy.listen(("127.0.0.1", port or 0))[1]), encoding="utf-8")
@@ -41,8 +45,8 @@ def watch(reader: int, /) -> None:
 
 def register() -> None:
     """Arms the dumps and the SIGUSR2 endpoint, then holds a `BLENDER_DEBUGPY_PORT` launch until a client attaches."""
-    # Blender reloads startup modules in place. The handlers stay armed through that reload.
-    if sys.platform != "darwin" or "_debug_resources" in globals():
+    # Blender reloads startup modules in place, and the handlers stay armed through that reload
+    if "_debug_resources" in globals():
         return
     raw_port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")
     port = int(raw_port) if raw_port else None
@@ -57,17 +61,18 @@ def register() -> None:
         resources.callback(faulthandler.disable)
         faulthandler.register(signal.SIGUSR1, stacks)
         resources.callback(faulthandler.unregister, signal.SIGUSR1)
-        if port is None:
-            reader, writer = os.pipe()
-            resources.callback(os.close, reader)
-            resources.callback(os.close, writer)
-            os.set_blocking(writer, False)
-            faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
-            resources.callback(faulthandler.unregister, signal.SIGUSR2)
-            threading.Thread(target=watch, args=(reader,), daemon=True).start()
-        else:
-            previous = signal.signal(signal.SIGUSR2, signal.SIG_IGN)
-            resources.callback(signal.signal, signal.SIGUSR2, signal.SIG_DFL if previous is None else previous)
+        match port:
+            case None:
+                reader, writer = os.pipe()
+                resources.callback(os.close, reader)
+                resources.callback(os.close, writer)
+                os.set_blocking(writer, False)
+                faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
+                resources.callback(faulthandler.unregister, signal.SIGUSR2)
+                threading.Thread(target=watch, args=(reader,), daemon=True).start()
+            case int():
+                previous = signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+                resources.callback(signal.signal, signal.SIGUSR2, signal.SIG_DFL if previous is None else previous)
         resources.callback(arming.replace(RECORD.with_suffix(".stacks")).unlink, missing_ok=True)
         resources.callback(RECORD.with_suffix(".port").unlink, missing_ok=True)
         resources.callback(RECORD.with_suffix(".listening").unlink, missing_ok=True)

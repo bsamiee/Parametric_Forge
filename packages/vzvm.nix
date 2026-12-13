@@ -1,55 +1,24 @@
 {
-  lib,
   mkPackageOverride,
   pkgs,
   swiftForBuild,
 }:
-let
-  # --- [BOUND_ENDPOINT] ----------------------------------------------------------------
-
-  boundEndpoint = ''
-    if port == 0 {
-          var size = socklen_t(MemoryLayout<sockaddr_in>.size)
-          let status = withUnsafeMutablePointer(to: &addr) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-              getsockname(fd, sa, &size)
-            }
-          }
-          guard status == 0 else {
-            let reason = String(cString: strerror(errno))
-            close(fd)
-            throw VZVMError.runtime("getsockname(): \(reason)")
-          }
-        }
-
-        listenFD = fd'';
-in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
+# vzvm 1.1.0 opens every share read-write, so a top-level tag list selects VZSharedDirectory(readOnly:) beside the runner's share records
 mkPackageOverride (pkgs.vzvm.override { swift = swiftForBuild; }) (
   _: old: {
     postPatch = (old.postPatch or "") + ''
-        substituteInPlace Sources/vzvm/Config.swift \
-          --replace-fail '    var tag: String' '    var readOnly: Bool = false
-      var tag: String' \
-          --replace-fail 'case tag, path }' 'case tag, path, readOnly }' \
-          --replace-fail '      tag = try container.decode' '      readOnly = try container.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
-        tag = try container.decode'
-
-        substituteInPlace Sources/vzvm/VirtualMachineBuilder.swift \
-          --replace-fail \
-            'VZSharedDirectory(url: URL(fileURLWithPath: share.path), readOnly: false)' \
-            'VZSharedDirectory(url: URL(fileURLWithPath: share.path), readOnly: share.readOnly)'
-
-        substituteInPlace Sources/vzvm/VsockProxy.swift \
-          --replace-fail ']), port > 0 else {' ']) else {' \
-          --replace-fail 'listenFD = fd' ${lib.escapeShellArg boundEndpoint} \
-          --replace-fail 'forwarding \(forward.listen)' 'forwarding \(host):\(UInt16(bigEndian: addr.sin_port))'
+      substituteInPlace Sources/vzvm/Config.swift \
+        --replace-fail '  var shares: [Share] = []' '  var shares: [Share] = []
+        var readOnlyShares: [String] = []' \
+        --replace-fail 'case disks, shares,' 'case disks, shares, readOnlyShares,' \
+        --replace-fail '    shares = try container.decodeIfPresent([Share].self, forKey: .shares) ?? []' \
+          '    shares = try container.decodeIfPresent([Share].self, forKey: .shares) ?? []
+          readOnlyShares = try container.decodeIfPresent([String].self, forKey: .readOnlyShares) ?? []'
+      substituteInPlace Sources/vzvm/VirtualMachineBuilder.swift \
+        --replace-fail 'share.path), readOnly: false)' 'share.path), readOnly: config.readOnlyShares.contains(share.tag))'
     '';
-    passthru.tripwire = {
-      stillNeeded = lib.versionOlder pkgs.vzvm.version "1.1.1";
-      reason = "check vzvm support for read-only shares and OS-assigned listening ports";
-    };
   }
 )

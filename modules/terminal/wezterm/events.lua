@@ -3,21 +3,10 @@ local act = wezterm.action
 
 -- --- [LAUNCH_ENVIRONMENT] --------------------------------------------------------------
 
--- Clean new children before login startup, leaving the environment of attached sessions alone.
+-- New children drop terminal, Zellij, Home Manager and agent state the GUI inherited; attached sessions keep theirs
 local launch_environment = [=[
-    unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*'
-    unset ZELLIJ ZELLIJ_PANE_ID ZELLIJ_SESSION_NAME ZELLIJ_SESSION_ID
-    if [[ $CODEX_CI == 1 ]]; then
-        if [[ $1 == inherit && $NO_COLOR == 1 && $LC_ALL == C.UTF-8 &&
-              $PAGER == cat && $GIT_PAGER == cat && $GH_PAGER == cat ]]; then
-            unset NO_COLOR
-        fi
-        unset CODEX_CI CODEX_SESSION_ID CODEX_THREAD_ID CODEX_TOOL_CALL_ID
-        [[ $GIT_PAGER == cat ]] && unset GIT_PAGER
-        [[ $GH_PAGER == cat ]] && unset GH_PAGER
-        [[ $PAGER == cat ]] && unset PAGER
-    fi
-    shift
+    unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*' 'CODEX_*' NO_COLOR
+    for pager (PAGER GIT_PAGER GH_PAGER) [[ ${(P)pager-} != cat ]] || unset $pager
     exec "$@"
 ]=]
 
@@ -27,9 +16,8 @@ local function apply_to_config(config, options)
     -- --- [WORKSPACES]
 
     local zsh_path = options.paths.zsh
-    local color_origin = (config.set_environment_variables or {}).NO_COLOR == nil and "inherit" or "configured"
     local function managed_args(...)
-        return { zsh_path, "-fc", launch_environment, "zsh", color_origin, ... }
+        return { zsh_path, "-fc", launch_environment, "zsh", ... }
     end
 
     local function zellij(...)

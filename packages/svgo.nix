@@ -1,12 +1,13 @@
 {
   fetchpatch2,
   mkPackageOverride,
+  nodejs,
   pkgs,
 }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-mkPackageOverride (pkgs.svgo.override { nodejs = pkgs.nodejs_27; }) (
+mkPackageOverride (pkgs.svgo.override { inherit nodejs; }) (
   _: old: {
     patches = (old.patches or [ ]) ++ [
       (fetchpatch2 {
@@ -20,9 +21,5 @@ mkPackageOverride (pkgs.svgo.override { nodejs = pkgs.nodejs_27; }) (
         hash = "sha256-Dt7PqRfiSx3X8J9ERZ2UOgKCqeDbZ/UctLE+/PTFY/0=";
       })
     ];
-    passthru.tripwire = {
-      stillNeeded = pkgs.svgo.version == "4.1.0";
-      reason = "check svgo patches on version > 4.1.0";
-    };
   }
 )

@@ -2,6 +2,7 @@
   fetchFromGitLab,
   lib,
   mkPackageOverride,
+  nix-update-script,
   pkgs,
   stdenv,
 }:
@@ -17,14 +18,16 @@ mkPackageOverride pkgs.wireshark-cli (
       tag = "v${finalAttrs.version}";
       hash = "sha256-pEd+KOsxbu4/YmHMr3ohAYjh0Rzhe7/160LDf/+gxQ0=";
     };
-    # The unbundled macOS CLI resolves dictionaries and plugins under the project name.
+    # Unbundled macOS CLI resolves dictionaries and plugins under the project name
     cmakeFlags =
       old.cmakeFlags
       ++ lib.optional stdenv.hostPlatform.isDarwin (lib.cmakeBool "ENABLE_SEPARATE_PROJECT_NAME" true);
-    passthru.nixUpdate = [
-      "--version=unstable"
-      # rc0 marks the start of development and can predate the latest release.
-      "--version-regex=^v([0-9]+\\.[0-9]+\\.[0-9]+(?:rc[1-9][0-9]*)?)$"
-    ];
+    passthru.updateScript = nix-update-script {
+      extraArgs = [
+        "--version=unstable"
+        # rc0 marks the start of development and can predate the latest release
+        "--version-regex=^v([0-9]+\\.[0-9]+\\.[0-9]+(?:rc[1-9][0-9]*)?)$"
+      ];
+    };
   }
 )

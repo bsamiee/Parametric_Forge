@@ -91,22 +91,15 @@
 
       programs.zsh.siteFunctions = {
         agy = ''
-          (( $# )) || set -- --remote-control
-          command agy "$@"
+          command agy "''${@:---remote-control}"
         '';
         gwa = ''
           (( $# >= 2 )) && { git forgit worktree_add "$@"; return }
-          local tree
-          tree=$(git forgit worktree_add "$@") || return
-          [[ -n $tree ]] || return 1
-          builtin cd -- "$tree"
+          builtin cd -- "''${$(git forgit worktree_add "$@"):?no worktree created}"
         '';
         gwt = ''
           (( $# )) && { git forgit worktree "$@"; return }
-          local tree
-          tree=$(git forgit worktree) || return
-          [[ -n $tree ]] || return 1
-          builtin cd -- "$tree"
+          builtin cd -- "''${$(git forgit worktree):?no worktree selected}"
         '';
         nw = ''
           nix-locate --at-root -w "/bin/''${1:?usage: nw <command>}" "''${@:2}"

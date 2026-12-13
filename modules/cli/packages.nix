@@ -1,6 +1,6 @@
 let
 
-  # --- [CLOUD_DIRECTORIES] -------------------------------------------------------------
+  # --- [CLOUD_DIRECTORIES] --------------------------------------------------------------
 
   fileProviderDirectories = [
     "Library/CloudStorage"
@@ -8,83 +8,10 @@ let
   ];
 in
 {
+
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
   _module.args = { inherit fileProviderDirectories; };
-
-  # --- [WRAPPERS] -----------------------------------------------------------------------
-
-  local.wrappers = {
-    jq =
-      {
-        lib,
-        pkgFor,
-        theme,
-        ...
-      }:
-      let
-        inherit (theme) roles;
-      in
-      {
-        package = lib.mkDefault (pkgFor "jq");
-        envDefault.JQ_COLORS = lib.concatStringsSep ":" [
-          roles.text.muted.sgr
-          roles.state.danger.sgr
-          roles.state.success.sgr
-          roles.syntax.number.sgr
-          roles.syntax.string.sgr
-          roles.text.subtle.sgr
-          roles.text.subtle.sgr
-          "1;${roles.accent.primary.sgr}"
-        ];
-      };
-
-    # Darwin negative cloud-storage globs keep --follow off so ~/OneDrive* and ~/* - Google Drive symlinks never hydrate
-    ripgrep =
-      {
-        lib,
-        pkgFor,
-        pkgs,
-        ...
-      }:
-      let
-        globs = [
-          "!.git"
-        ]
-        ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (
-          map (dir: "!**/${dir}/**") fileProviderDirectories
-        );
-      in
-      {
-        package = lib.mkDefault (pkgFor "ripgrep");
-        constructFiles.ripgreprc = {
-          relPath = "etc/ripgreprc";
-          content = lib.concatLines ([ "--hidden" ] ++ map (g: "--glob=${g}") globs);
-        };
-        envDefault.RIPGREP_CONFIG_PATH = "${placeholder "out"}/etc/ripgreprc";
-      };
-
-    xh =
-      {
-        config,
-        lib,
-        pkgFor,
-        ...
-      }:
-      {
-        package = lib.mkDefault (pkgFor "xh");
-        constructFiles.preferences = {
-          relPath = "etc/xh/config.json";
-          format = "json";
-          value.default_options = [
-            "--follow"
-            "--timeout=30"
-            "--max-redirects=5"
-          ];
-        };
-        envDefault.XH_CONFIG_DIR = dirOf config.constructFiles.preferences.path;
-      };
-  };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
@@ -101,8 +28,8 @@ in
         ...
       }:
       let
-        xhDir = "${config.xdg.configHome}/xh";
-        xhDefaults = pkgs.wrapped.xh.configuration.constructFiles.preferences.outPath;
+        inherit (config.local.theme) roles;
+        inherit (pkgs.stdenv.hostPlatform) isDarwin;
       in
       {
 
@@ -123,15 +50,12 @@ in
           pkgs.jdupes
           pkgs.ouch
           pkgs.parallel
-          pkgs.rsync
           pkgs.xdg-ninja
 
           # --- [TEXT_AND_DATA]
 
           pkgs.gawk
-          pkgs.wrapped.jq
           pkgs.local.mq
-          pkgs.wrapped.ripgrep
           pkgs.sd
           pkgs.yq-go
 
@@ -179,12 +103,45 @@ in
         };
         home.sessionVariables.AWS_CLI_CACHE_DIR = "${config.xdg.cacheHome}/aws/cache";
 
+        # --- [JQ]
+
+        programs.jq = {
+          enable = true;
+          package = pkgFor "jq";
+          colors = {
+            null = roles.text.muted.sgr;
+            false = roles.state.danger.sgr;
+            true = roles.state.success.sgr;
+            numbers = roles.syntax.number.sgr;
+            strings = roles.syntax.string.sgr;
+            arrays = roles.text.subtle.sgr;
+            objects = roles.text.subtle.sgr;
+            objectKeys = "1;${roles.accent.primary.sgr}";
+          };
+        };
+
+        # --- [RIPGREP]
+
+        # Darwin negative cloud-storage globs keep --follow off so ~/OneDrive* and ~/* - Google Drive symlinks never hydrate
+        programs.ripgrep = {
+          enable = true;
+          package = pkgFor "ripgrep";
+          arguments = [
+            "--hidden"
+            "--glob=!.git"
+          ]
+          ++ lib.optionals isDarwin (map (dir: "--glob=!**/${dir}/**") fileProviderDirectories);
+        };
+
         # --- [XH]
 
-        local.initialFiles.xh = {
-          target = "${xhDir}/config.json";
-          source = xhDefaults;
-          existing = lib.optional pkgs.stdenv.hostPlatform.isDarwin "${config.home.homeDirectory}/Library/Application Support/xh";
+        home.sessionVariables.XH_CONFIG_DIR = "${config.xdg.configHome}/xh";
+        xdg.configFile."xh/config.json".text = builtins.toJSON {
+          default_options = [
+            "--follow"
+            "--timeout=30"
+            "--max-redirects=5"
+          ];
         };
 
         # --- [FD]
@@ -194,9 +151,7 @@ in
           ignores = [
             ".git"
           ]
-          ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (
-            map (dir: "**/${dir}/") fileProviderDirectories
-          );
+          ++ lib.optionals isDarwin (map (dir: "**/${dir}/") fileProviderDirectories);
         };
 
         # --- [CONFIG_FILES]

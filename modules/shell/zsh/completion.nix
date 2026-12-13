@@ -1,6 +1,7 @@
 {
   flake.modules.homeManager.base =
     {
+      chords,
       config,
       lib,
       osConfig,
@@ -74,7 +75,7 @@
             };
             ":fzf-tab:complete:(cd|cdi):*".fzf-preview =
               "'[[ -d $realpath ]] && eza -1 --color=always --icons=always -- \"$realpath\"'";
-            ":fzf-tab:complete:(ls|eza|bat|cat|vim|code|code-insiders):*".fzf-preview =
+            ":fzf-tab:complete:(ls|eza|bat|cat|vim|${chords.editorCli}):*".fzf-preview =
               "'[[ -d $realpath ]] && eza -la --color=always --icons=always -- \"$realpath\"; [[ -f $realpath ]] && bat --color=always --style=numbers --line-range=:200 -- \"$realpath\" 2>/dev/null || :'";
             ":fzf-tab:complete:kill:*".fzf-preview = "'ps -p $word -o pid,ppid,stat,command 2>/dev/null'";
             ":fzf-tab:complete:(-parameter-|-brace-parameter-|export|unset|expand):*".fzf-preview =

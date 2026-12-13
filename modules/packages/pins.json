@@ -6,7 +6,6 @@
                 "url": "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/7.17.0/asc_7.17.0_macOS_arm64"
             }
         },
-        "hashMode": "flat",
         "version": "7.17.0"
     },
     "awscli2": {
@@ -16,7 +15,6 @@
                 "url": "https://awscli.amazonaws.com/AWSCLIV2-2.43.7.pkg"
             }
         },
-        "hashMode": "flat",
         "version": "2.43.7"
     },
     "bambu": {
@@ -34,12 +32,10 @@
                 "url": "https://github.com/voska/bambu/releases/download/v0.3.0/bambu_0.3.0_linux_amd64.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "0.3.0"
     },
     "binlog-mcp": {
         "hash": "sha256-7mxKsIatvtXP2RiHLNAnIal7u/kNb8U6SmSmnOcyGuE=",
-        "hashMode": "flat",
         "url": "https://api.nuget.org/v3-flatcontainer/microsoft.aitools.binlogmcp/3.0.5/microsoft.aitools.binlogmcp.3.0.5.nupkg",
         "version": "3.0.5"
     },
@@ -50,7 +46,6 @@
                 "url": "https://cdn.builder.blender.org/download/daily/archive/blender-5.4.0-alpha+main.7946f97e8a80-linux.x86_64-release.tar.xz"
             }
         },
-        "hashMode": "nar",
         "version": "5.4.0-alpha+main.7946f97e8a80"
     },
     "blender-debugpy": {
@@ -60,15 +55,8 @@
     },
     "blender-ext": {
         "hash": "sha256-87VEW+h8WoQEMJQm6IL4i5SGpd6U4atfuU/UuSvbBpk=",
-        "hashMode": "flat",
         "url": "https://raw.githubusercontent.com/blender/blender/v5.3.1/scripts/addons_core/bl_pkg/cli/blender_ext.py",
         "version": "5.3.1"
-    },
-    "blender-mcp": {
-        "hash": "sha256-7+v0AzVpDvDqddnDdCObQRirUpo6gF6aMiUFCsyrW3E=",
-        "hashMode": "nar",
-        "url": "https://projects.blender.org/api/v1/repos/lab/blender_mcp/archive/dbbf836ad4b1025f14a2b3b504c43903f39e0b04.tar.gz",
-        "version": "dbbf836ad4b1025f14a2b3b504c43903f39e0b04"
     },
     "bottom": {
         "assets": {
@@ -85,7 +73,6 @@
                 "url": "https://github.com/ClementTsang/bottom/releases/download/nightly-21cb7527-1796776518/bottom_x86_64-unknown-linux-musl.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "21cb7527-1796776518"
     },
     "cargo-dylint": {
@@ -103,7 +90,6 @@
                 "url": "https://github.com/trailofbits/dylint/releases/download/v6.6.0/cargo-dylint-x86_64-unknown-linux-gnu-v6.6.0.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "6.6.0"
     },
     "cargo-nextest": {
@@ -121,7 +107,6 @@
                 "url": "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-unknown-linux-musl.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "0.9.152"
     },
     "cargo-zigbuild": {
@@ -139,12 +124,10 @@
                 "url": "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.24.1/cargo-zigbuild-x86_64-unknown-linux-gnu.tar.xz"
             }
         },
-        "hashMode": "nar",
         "version": "0.24.1"
     },
     "checker-qual": {
         "hash": "sha256-HnWEHCC/s4n80h64noSy94SVd+JHASTpp7j2WHRkPSA=",
-        "hashMode": "flat",
         "url": "https://maven-central.storage-download.googleapis.com/maven2/org/checkerframework/checker-qual/4.5.0/checker-qual-4.5.0.jar",
         "version": "4.5.0"
     },
@@ -168,7 +151,6 @@
                 "url": "https://github.com/vadimcn/codelldb/releases/download/v1.12.3/codelldb-linux-x64.vsix"
             }
         },
-        "hashMode": "flat",
         "version": "1.12.3"
     },
     "curl-impersonate": {
@@ -186,18 +168,15 @@
                 "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.2/curl-impersonate-v2.4.2.x86_64-linux-musl.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "2.4.2"
     },
     "dataflow-errorprone": {
         "hash": "sha256-oeBqCZaWvpTbEShUNyw2X2jQKXzm845AIRlz/nqcQZI=",
-        "hashMode": "flat",
         "url": "https://maven-central.storage-download.googleapis.com/maven2/io/github/eisop/dataflow-errorprone/3.55.1-eisop1/dataflow-errorprone-3.55.1-eisop1.jar",
         "version": "3.55.1-eisop1"
     },
     "dataflow-nullaway": {
         "hash": "sha256-Dq470I9wnjfzwXLWlDrKt0acVve9bRM9F1mtUf0OB9M=",
-        "hashMode": "flat",
         "url": "https://maven-central.storage-download.googleapis.com/maven2/org/checkerframework/dataflow-nullaway/4.5.0/dataflow-nullaway-4.5.0.jar",
         "version": "4.5.0"
     },
@@ -212,7 +191,6 @@
                 "url": "https://github.com/googlefonts/diffenator3/releases/download/v1.1.4/diffenator3-1.1.4-x86_64-unknown-linux-gnu.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "1.1.4"
     },
     "dncdbg": {
@@ -230,7 +208,6 @@
                 "url": "https://github.com/viewizard/dncdbg/releases/download/v1.4.0/dncdbg-1.4.0-linux-x64.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "1.4.0"
     },
     "doctl": {
@@ -248,30 +225,25 @@
                 "url": "https://github.com/digitalocean/doctl/releases/download/v2.17.0/doctl-2.17.0-linux-amd64.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "2.17.0"
     },
     "dotnet-counters": {
         "hash": "sha256-W045sYK11OI+9FARAQgbat+jyo+TaMvxwIS463y6MJA=",
-        "hashMode": "flat",
         "url": "https://api.nuget.org/v3-flatcontainer/dotnet-counters/10.0.750501/dotnet-counters.10.0.750501.nupkg",
         "version": "10.0.750501"
     },
     "dotnet-dump": {
         "hash": "sha256-rnDJ83VI4eAGRniT4hrkGgBf768icOKWQrQV3wUzJKc=",
-        "hashMode": "flat",
         "url": "https://api.nuget.org/v3-flatcontainer/dotnet-dump/10.0.750501/dotnet-dump.10.0.750501.nupkg",
         "version": "10.0.750501"
     },
     "dotnet-stack": {
         "hash": "sha256-zTXzmf4CPxeTtShZCk1yOh8vHZslaWOG2Saml70kwMo=",
-        "hashMode": "flat",
         "url": "https://api.nuget.org/v3-flatcontainer/dotnet-stack/10.0.750501/dotnet-stack.10.0.750501.nupkg",
         "version": "10.0.750501"
     },
     "dotnet-trace": {
         "hash": "sha256-7xfyVySlX5aFv6+FBqd46ofCtieD7KLKcyYyJhKLDU4=",
-        "hashMode": "flat",
         "url": "https://api.nuget.org/v3-flatcontainer/dotnet-trace/10.0.750501/dotnet-trace.10.0.750501.nupkg",
         "version": "10.0.750501"
     },
@@ -291,62 +263,6 @@
             }
         },
         "extensions": {
-            "avro": {
-                "aarch64-darwin": {
-                    "hash": "sha256-+ArA6HWNtXj1e8VmoZh00IaB623IlL75Jiwi7lz5sGw=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/avro.duckdb_extension.gz"
-                },
-                "aarch64-linux": {
-                    "hash": "sha256-rQNlh8+Khb1VVQducXzMxwqxOPoM/sByWeZ23jI1TDQ=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/avro.duckdb_extension.gz"
-                },
-                "x86_64-linux": {
-                    "hash": "sha256-HqLq3MFjyOZJm2NibJTgM/CMkX3FY7c0tspgn6WFi0E=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/avro.duckdb_extension.gz"
-                }
-            },
-            "aws": {
-                "aarch64-darwin": {
-                    "hash": "sha256-p92hHT6Un4PgQ7ZsJACEbjp1E1Wqi3GJAlbUt0GqHyw=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/aws.duckdb_extension.gz"
-                },
-                "aarch64-linux": {
-                    "hash": "sha256-5ripD2hs70dUo976F/QCO8wz2Qhz8IpaPIOoaIBd2UU=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/aws.duckdb_extension.gz"
-                },
-                "x86_64-linux": {
-                    "hash": "sha256-zPXw8e49OeZrUAh3HJQ1DmxPMe4mJ9SO4+olv6IupOQ=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/aws.duckdb_extension.gz"
-                }
-            },
-            "delta": {
-                "aarch64-darwin": {
-                    "hash": "sha256-w3mM9KLCOBR8JRhuzHCQNSvy5PNB1OY2PcGdda4pEDc=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/delta.duckdb_extension.gz"
-                },
-                "aarch64-linux": {
-                    "hash": "sha256-mmZ5AZAt73DzCYjqNlzDhz7mUmvSD3KC/bfNT+vxxB4=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/delta.duckdb_extension.gz"
-                },
-                "x86_64-linux": {
-                    "hash": "sha256-y0s6H0Oiqdn7V8/fxYf73AiVoQQa0lVTPrVtwEei4sU=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/delta.duckdb_extension.gz"
-                }
-            },
-            "ducklake": {
-                "aarch64-darwin": {
-                    "hash": "sha256-DcYrnXtshK4fLmnVvwBaBXnOevhZ0M47varADtixG3c=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/ducklake.duckdb_extension.gz"
-                },
-                "aarch64-linux": {
-                    "hash": "sha256-7jlMRJ3mb3KrW0Ez3aOQ8+bWVRGkrP9tXKH495exQ6I=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/ducklake.duckdb_extension.gz"
-                },
-                "x86_64-linux": {
-                    "hash": "sha256-PI1LFUUn79LM8H4vApQAPPz9cIdUO6Zn+q/ZrkHD9wQ=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/ducklake.duckdb_extension.gz"
-                }
-            },
             "excel": {
                 "aarch64-darwin": {
                     "hash": "sha256-Bjyu5ltOQ0foTesfcByzM0k1YQ7twso+UxoGu6GC5fQ=",
@@ -361,20 +277,6 @@
                     "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/excel.duckdb_extension.gz"
                 }
             },
-            "fts": {
-                "aarch64-darwin": {
-                    "hash": "sha256-McenXkwgu0GAbFm9VE0gxSM/X3KGeXQVckEogjiUcCk=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/fts.duckdb_extension.gz"
-                },
-                "aarch64-linux": {
-                    "hash": "sha256-N6fp+Xf1iEiqkewNcvB7b524646niS5/kCf5iaBgNxA=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/fts.duckdb_extension.gz"
-                },
-                "x86_64-linux": {
-                    "hash": "sha256-UJeK6gqO8lmc78h/7Ry2WSA2JDCmytAHDSSUYQNgWzw=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/fts.duckdb_extension.gz"
-                }
-            },
             "httpfs": {
                 "aarch64-darwin": {
                     "hash": "sha256-YtJ8e6clmBUfiWKNkP+TID21lLubIuhT0nYOrMjHK0M=",
@@ -387,34 +289,6 @@
                 "x86_64-linux": {
                     "hash": "sha256-yIqWhjNrk9LN4+9XStcQHxx75TlqKvim61PJytHbLcI=",
                     "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/httpfs.duckdb_extension.gz"
-                }
-            },
-            "iceberg": {
-                "aarch64-darwin": {
-                    "hash": "sha256-U/4NYsdDU7+GD5zKuMVLwqwIWa2rSLI6d378a/UKjmk=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/iceberg.duckdb_extension.gz"
-                },
-                "aarch64-linux": {
-                    "hash": "sha256-E8J8d6vGLUekSFb65qn4gYc7wsheAyxKbbXvpuYD5OY=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/iceberg.duckdb_extension.gz"
-                },
-                "x86_64-linux": {
-                    "hash": "sha256-pWF0fh8ZSo8eRtDqBX92XODxDTo7uzPnWT2Z/MZF8U0=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/iceberg.duckdb_extension.gz"
-                }
-            },
-            "quack": {
-                "aarch64-darwin": {
-                    "hash": "sha256-+9Am0Vli3P6GIPvEeLC+xc/XQeolqZUusKMx6XvRbsw=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/quack.duckdb_extension.gz"
-                },
-                "aarch64-linux": {
-                    "hash": "sha256-DlsCOFUoMARtu4qKLctX0svyLAXSFAC3r/yy+qJmI4w=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/quack.duckdb_extension.gz"
-                },
-                "x86_64-linux": {
-                    "hash": "sha256-8hOtx8GoEFmWBPOfHZpL28cPNm3RWYgwku9y0iP6ubU=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/quack.duckdb_extension.gz"
                 }
             },
             "spatial": {
@@ -444,37 +318,8 @@
                     "hash": "sha256-IPQT4WxjD8IMMxeHe6vNQ6/68MgNaAj5aRnync2SSjw=",
                     "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/sqlite_scanner.duckdb_extension.gz"
                 }
-            },
-            "ui": {
-                "aarch64-darwin": {
-                    "hash": "sha256-9MXv8XmOcVqWwFYEA5mTLjG76DBDFGVkqRMOufEL4c4=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/ui.duckdb_extension.gz"
-                },
-                "aarch64-linux": {
-                    "hash": "sha256-gHs5ZGTwSZh5DxoRB8m8sLmLLCWnRSIQRsWQks7hggM=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/ui.duckdb_extension.gz"
-                },
-                "x86_64-linux": {
-                    "hash": "sha256-yixc8SepbUQvqgFPJ2CDjAVlrTvU/w33lBvAvS4RYAw=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/ui.duckdb_extension.gz"
-                }
-            },
-            "vss": {
-                "aarch64-darwin": {
-                    "hash": "sha256-xILuoY5OxeO3zJwjvbvOvxFpQ5dFqY4cbH4a3zowZFA=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/osx_arm64/vss.duckdb_extension.gz"
-                },
-                "aarch64-linux": {
-                    "hash": "sha256-3jpvp0xK7HncSC78Skv2Sz+kC2F/ya9SwvWNZQv9Nzs=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_arm64/vss.duckdb_extension.gz"
-                },
-                "x86_64-linux": {
-                    "hash": "sha256-Ju81p9UvS+H0xP296E+JCw2oluUxioceFOVGIlxHjDY=",
-                    "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/vss.duckdb_extension.gz"
-                }
             }
         },
-        "hashMode": "flat",
         "version": "2.0.1"
     },
     "energyplus": {
@@ -492,24 +337,20 @@
                 "url": "https://github.com/NatLabRockies/EnergyPlus/releases/download/v26.2.0/EnergyPlus-26.2.0-4bd7a1f26f-Linux-Ubuntu24.04-x86_64.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "26.2.0"
     },
     "error-prone": {
         "hash": "sha256-Bh18TUIH1PAogJoNt9bnyWEVML3F3zjWBjBsLN6+shw=",
-        "hashMode": "flat",
         "url": "https://maven-central.storage-download.googleapis.com/maven2/com/google/errorprone/error_prone_core/2.53.0/error_prone_core-2.53.0-with-dependencies.jar",
         "version": "2.53.0"
     },
     "exchange-online-management": {
         "hash": "sha256-C0EmVrdY2OpXl4rz6mzSjbhEMxjIbPUjdVRdQ0HpdZE=",
-        "hashMode": "flat",
         "url": "https://www.powershellgallery.com/api/v2/package/ExchangeOnlineManagement/3.11.1",
         "version": "3.11.1"
     },
     "extendscript-debug": {
         "hash": "sha256-HmkVDHO0ZVWhQQTGq3A2ZWeNFdoqvG3bXR81T+6D6/Y=",
-        "hashMode": "flat",
         "url": "https://adobe.gallery.vsassets.io/_apis/public/gallery/publisher/adobe/extension/extendscript-debug/2.1.0/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage",
         "version": "2.1.0"
     },
@@ -528,7 +369,6 @@
                 "url": "https://github.com/googlefonts/fontc/releases/download/fontc-v2.0.1/fontc-x86_64-unknown-linux-musl.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "2.0.1"
     },
     "fontspector": {
@@ -542,7 +382,6 @@
                 "url": "https://github.com/fonttools/fontspector/releases/download/fontspector-v1.9.3/fontspector-1.9.3-x86_64-unknown-linux-gnu.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "1.9.3"
     },
     "gam": {
@@ -560,7 +399,6 @@
                 "url": "https://github.com/GAM-team/GAM/releases/download/v7.56.02/gam-7.56.02-linux-x86_64-glibc2.43.tar.xz"
             }
         },
-        "hashMode": "nar",
         "version": "7.56.02"
     },
     "gemini-api": {
@@ -578,7 +416,6 @@
                 "url": "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.7.0/gemini-api_Linux_x86_64.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "0.7.0"
     },
     "github-runner-node24": {
@@ -592,7 +429,6 @@
                 "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz"
             }
         },
-        "hashMode": "nar",
         "version": "24.24.0"
     },
     "higgsfield": {
@@ -610,26 +446,7 @@
                 "url": "https://github.com/higgsfield-ai/cli/releases/download/v1.2.3/hf_1.2.3_linux_amd64.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "1.2.3"
-    },
-    "hk": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-SQvy/pdG9QhDBmgl17Pg0M1mt9n4TTvLp0+z1m4nGq8=",
-                "url": "https://github.com/jdx/hk/releases/download/v2.16.0/hk-aarch64-apple-darwin.tar.gz"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-kIXPmo6q+bKQREkMYfSWBC/ajRVFIMc44WnZix8EvdE=",
-                "url": "https://github.com/jdx/hk/releases/download/v2.16.0/hk-aarch64-unknown-linux-gnu.tar.gz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-1sDMJBONrfFqxj+BUxbbOn1ZaGj0m2rBHN4vfJrdGjM=",
-                "url": "https://github.com/jdx/hk/releases/download/v2.16.0/hk-x86_64-unknown-linux-gnu.tar.gz"
-            }
-        },
-        "hashMode": "flat",
-        "version": "2.16.0"
     },
     "hostinger": {
         "assets": {
@@ -646,7 +463,6 @@
                 "url": "https://github.com/hostinger/api-cli/releases/download/v9.5.1/hostinger-9.5.1-linux-amd64.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "9.5.1"
     },
     "ifcconvert": {
@@ -664,12 +480,10 @@
                 "url": "https://github.com/IfcOpenShell/IfcOpenShell/releases/download/ifcconvert-0.9.0post1/ifcconvert-0.9.0post1-linux64.zip"
             }
         },
-        "hashMode": "nar",
         "version": "0.9.0post1"
     },
     "ilspycmd": {
         "hash": "sha256-XEyljhzie89/wbO3Ov35fkCnEyZH5Z9dhXfE0GBWY8Q=",
-        "hashMode": "flat",
         "url": "https://api.nuget.org/v3-flatcontainer/ilspycmd.any/11.3.0.10298/ilspycmd.any.11.3.0.10298.nupkg",
         "version": "11.3.0.10298"
     },
@@ -688,12 +502,10 @@
                 "url": "https://github.com/kucherenko/jscpd/releases/download/v5.4.3/jscpd-linux-x64-gnu.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "5.4.3"
     },
     "jspecify": {
         "hash": "sha256-Bw118mH+TFuCAlCDZnFffy1GYPiMjvfm01deSMloO2Y=",
-        "hashMode": "flat",
         "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jspecify/jspecify/1.0.1/jspecify-1.0.1.jar",
         "version": "1.0.1"
     },
@@ -704,22 +516,10 @@
                 "url": "https://github.com/vladkens/macmon/releases/download/v0.12.2/macmon-v0.12.2-aarch64-apple-darwin.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "0.12.2"
-    },
-    "metal-analyzer": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-x7w5efbxBGK+s5h4OQg7aGJSJ7/YyhbO2E0XP1ZGyyc=",
-                "url": "https://github.com/computer-graphics-tools/metal-analyzer/releases/download/0.1.26/metal-analyzer-aarch64-apple-darwin.tar.gz"
-            }
-        },
-        "hashMode": "flat",
-        "version": "0.1.26"
     },
     "microsoft-teams-module": {
         "hash": "sha256-eMX3M0epey5IECIucC95sP5tXI7E87UrSyiRxwtEWrc=",
-        "hashMode": "flat",
         "url": "https://www.powershellgallery.com/api/v2/package/MicrosoftTeams/8.1.0",
         "version": "8.1.0"
     },
@@ -738,12 +538,10 @@
                 "url": "https://github.com/harehare/mq/releases/download/v0.11.1/mq-x86_64-unknown-linux-musl"
             }
         },
-        "hashMode": "flat",
         "version": "0.11.1"
     },
     "nullaway": {
         "hash": "sha256-mMLv/8aJ/mBhti2lOQ9rvVPd2IRFsi1G6JRmZWaQRO0=",
-        "hashMode": "flat",
         "url": "https://maven-central.storage-download.googleapis.com/maven2/com/uber/nullaway/nullaway/0.14.4/nullaway-0.14.4.jar",
         "version": "0.14.4"
     },
@@ -758,7 +556,6 @@
                 "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-x86_64"
             }
         },
-        "hashMode": "flat",
         "version": "1.5.0-rc.1"
     },
     "openstudio": {
@@ -768,7 +565,6 @@
                 "url": "https://github.com/NatLabRockies/OpenStudio/releases/download/v4.0.0-alpha/OpenStudio-4.0.0-alpha%2Bdf819fb918-Darwin-arm64.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "4.0.0-alpha"
     },
     "oxfmt": {
@@ -786,7 +582,6 @@
                 "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-x86_64-unknown-linux-musl.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "0.82.0"
     },
     "pandoc": {
@@ -804,7 +599,6 @@
                 "url": "https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-linux-amd64.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "3.14"
     },
     "pdfm-mcp": {
@@ -814,7 +608,6 @@
                 "url": "https://github.com/Parallels/pdfm-mcp/releases/download/v0.1.4/pdfm-mcp_0.1.4_darwin_universal.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "0.1.4"
     },
     "pkl": {
@@ -832,18 +625,15 @@
                 "url": "https://github.com/apple/pkl/releases/download/0.33.1/pkl-linux-amd64"
             }
         },
-        "hashMode": "flat",
         "version": "0.33.1"
     },
     "pkl-vscode": {
         "hash": "sha256-jIoGG+zxiH7EHMT1ohQQapg7czdY4vOTg0BVo5g0XgI=",
-        "hashMode": "flat",
         "url": "https://github.com/apple/pkl-vscode/releases/download/0.24.0/pkl-vscode-0.24.0.vsix",
         "version": "0.24.0"
     },
     "pnp-powershell": {
         "hash": "sha256-zxg4y3NDZiSjF5+Q898Yks52unJVzc6dlytlt56ePD4=",
-        "hashMode": "flat",
         "url": "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.5.26-nightly",
         "version": "3.5.26-nightly"
     },
@@ -862,7 +652,6 @@
                 "url": "https://github.com/pnpm/pnpm/releases/download/v13.0.0-alpha.0/pnpm-linux-x64.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "13.0.0-alpha.0"
     },
     "pnpm_12": {
@@ -880,7 +669,6 @@
                 "url": "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-x64.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "12.29.0"
     },
     "powershell": {
@@ -898,8 +686,12 @@
                 "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-linux-x64.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "7.7.1"
+    },
+    "psscriptanalyzer": {
+        "hash": "sha256-FOY0yCjrmO+59AspGLqQ8TntXszfZjoqdHc22ZaZXWA=",
+        "url": "https://www.powershellgallery.com/api/v2/package/PSScriptAnalyzer/1.25.0",
+        "version": "1.25.0"
     },
     "pulumi": {
         "assets": {
@@ -916,7 +708,6 @@
                 "url": "https://github.com/pulumi/pulumi/releases/download/v3.280.0/pulumi-v3.280.0-linux-x64.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "3.280.0"
     },
     "rclone": {
@@ -934,7 +725,6 @@
                 "url": "https://beta.rclone.org/v1.77.0-beta.10908.193e9b5ce/rclone-v1.77.0-beta.10908.193e9b5ce-linux-amd64.zip"
             }
         },
-        "hashMode": "nar",
         "version": "1.77.0-beta.10908.193e9b5ce"
     },
     "rhino-sdk-cpp": {
@@ -944,7 +734,6 @@
                 "url": "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v9.2.26342.13001.tar.gz"
             }
         },
-        "hashMode": "nar",
         "version": "9.2.26342.13001"
     },
     "rive-cli": {
@@ -958,12 +747,10 @@
                 "url": "https://releases.rive.app/cli/v1.14.1/rive-linux-x64.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "1.14.1"
     },
     "roslyn-codelens-mcp": {
         "hash": "sha256-ihPrmD6TRrHuqoHZAIVLjqmVabYUbVnCGQsptZf6/m0=",
-        "hashMode": "flat",
         "url": "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.24.0/roslyncodelens.mcp.2.24.0.nupkg",
         "version": "2.24.0"
     },
@@ -982,7 +769,6 @@
                 "url": "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-gnu.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "0.17.7"
     },
     "ryl": {
@@ -1000,7 +786,6 @@
                 "url": "https://github.com/owenlamont/ryl/releases/download/v0.30.0/ryl-x86_64-unknown-linux-gnu.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "0.30.0"
     },
     "single-file-cli": {
@@ -1018,7 +803,6 @@
                 "url": "https://github.com/gildas-lormeau/single-file-cli/releases/download/v2.35.0/single-file-x86_64-linux"
             }
         },
-        "hashMode": "flat",
         "version": "2.35.0"
     },
     "sparkle-tools": {
@@ -1028,7 +812,6 @@
                 "url": "https://github.com/sparkle-project/Sparkle/releases/download/2.11.0-beta.2/Sparkle-2.11.0-beta.2.tar.xz"
             }
         },
-        "hashMode": "nar",
         "version": "2.11.0-beta.2"
     },
     "sqlean": {
@@ -1046,7 +829,6 @@
                 "url": "https://github.com/nalgeon/sqlean/releases/download/0.29.1/sqlean-linux-x64.zip"
             }
         },
-        "hashMode": "nar",
         "version": "0.29.1"
     },
     "swift-section": {
@@ -1056,7 +838,6 @@
                 "url": "https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/releases/download/0.28.0/swift-section-macos-universal.zip"
             }
         },
-        "hashMode": "flat",
         "version": "0.28.0"
     },
     "tombi": {
@@ -1074,8 +855,12 @@
                 "url": "https://github.com/tombi-toml/tombi/releases/download/v1.12.0/tombi-cli-1.12.0-x86_64-unknown-linux-musl.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "1.12.0"
+    },
+    "tree-sitter-c-sharp": {
+        "hash": "sha256-O1gIlpFNJOao/JsKgYkXxwkxLro0y5pPFIlEZhxfQyg=",
+        "url": "https://github.com/tree-sitter/tree-sitter-c-sharp/releases/download/v0.24.0/tree-sitter-c-sharp.tar.gz",
+        "version": "0.24.0"
     },
     "tscli": {
         "assets": {
@@ -1092,7 +877,6 @@
                 "url": "https://github.com/jaxxstorm/tscli/releases/download/v0.12.0/tscli_0.12.0_linux_amd64.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "0.12.0"
     },
     "ty": {
@@ -1110,7 +894,6 @@
                 "url": "https://github.com/astral-sh/ty/releases/download/1.4.0/ty-x86_64-unknown-linux-gnu.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "1.4.0"
     },
     "unreal-debugpy": {
@@ -1125,7 +908,6 @@
                 "url": "https://github.com/scriptingosx/utiluti/releases/download/v1.5/utiluti-1.5.pkg"
             }
         },
-        "hashMode": "flat",
         "version": "1.5"
     },
     "uv": {
@@ -1143,12 +925,10 @@
                 "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-unknown-linux-gnu.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "0.13.15"
     },
     "verapdf": {
         "hash": "sha256-kWAqRprni/laQ3RlRkMPd981P45LRdmNxpadyL5HL5U=",
-        "hashMode": "flat",
         "url": "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/1.31.257/cli-1.31.257.jar",
         "version": "1.31.257"
     },
@@ -1167,7 +947,6 @@
                 "url": "https://github.com/vega/vl-convert/releases/download/v2.0.0-rc7/vl-convert_linux-64.zip"
             }
         },
-        "hashMode": "nar",
         "version": "2.0.0-rc7"
     },
     "vtracer": {
@@ -1185,7 +964,6 @@
                 "url": "https://github.com/visioncortex/vtracer/releases/download/1.0.0/vtracer-x86_64-unknown-linux-musl.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "1.0.0"
     },
     "xcodes": {
@@ -1195,7 +973,6 @@
                 "url": "https://github.com/XcodesOrg/xcodes/releases/download/2.2.1/xcodes.zip"
             }
         },
-        "hashMode": "flat",
         "version": "2.2.1"
     },
     "yak": {
@@ -1213,12 +990,10 @@
                 "url": "https://files.mcneel.com/yak/tools/0.20.0/linux-x64/yak.tar.gz"
             }
         },
-        "hashMode": "flat",
         "version": "0.20.0"
     },
     "zellij-forgot": {
         "hash": "sha256-MRlBRVGdvcEoaFtFb5cDdDePoZ/J2nQvvkoyG6zkSds=",
-        "hashMode": "flat",
         "url": "https://github.com/karimould/zellij-forgot/releases/download/0.4.2/zellij_forgot.wasm",
         "version": "0.4.2"
     }

@@ -1,4 +1,4 @@
-{ aspects, ... }:
+{ portOptions, ... }:
 {
   flake.modules.nixos.nx-cache =
     {
@@ -8,65 +8,37 @@
       ...
     }:
     let
-      inherit (config.local) user storage;
-      inherit (config.local.machineSecrets) templates;
+      inherit (config.local.site.network) cloudflare;
       placeholders = config.local.machineSecrets.placeholder;
-
-      # --- [ENDPOINT] -------------------------------------------------------------------
-
       name = "nx-cache";
-      listener = config.systemd.services.${name}.environment;
-      port = lib.toInt listener.PORT;
-      provisionUnit = "rustfs-provision.service";
+      port = 3000;
     in
     {
-      imports = [
-        aspects.nixos.routes
-        aspects.nixos.rustfs
-        aspects.nixos.systemd-hardening
-      ];
+      imports = [ portOptions ];
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.ports.${toString port} = name;
-      local.routes.${name} = lib.mkIf (config.local.site.network.services ? ${name}) {
-        address = listener.BIND_ADDRESS;
-        readTimeout = "30m";
-      };
-      local.storage = {
-        buckets.${name} = {
-          expireDays = 30;
-          abortDays = 1;
-        };
-        accounts.${name} = {
-          buckets = [ name ];
-          accessKey = "NX_CACHE_S3_ACCESS_KEY/credential";
-          secretKey = "NX_CACHE_S3_SECRET_KEY/credential";
-        };
-      };
+      local.routes.${name}.readTimeout = "30m";
 
       # --- [SECRETS] --------------------------------------------------------------------
 
+      # R2 bucket and its 30-day expiry live in Cloudflare, with the token scoped to that bucket
       local.machineSecrets = {
-        secrets = lib.mapAttrs (_: item: { ref = user.onePassword.ref item; }) {
+        secrets = lib.mapAttrs (_: item: { ref = config.local.user.onePassword.ref item; }) {
           nx-cache-service-token = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN/token";
           nx-cache-read-token = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN/credential";
+          nx-cache-s3-access-key = "NX_CACHE_R2/username";
+          nx-cache-s3-secret-key = "NX_CACHE_R2/password";
         };
-        templates = {
-          "nx-cache.env" = {
-            services = [ name ];
-            content = ''
-              SERVICE_ACCESS_TOKEN=${placeholders.nx-cache-service-token}
-              READ_ONLY_ACCESS_TOKEN=${placeholders.nx-cache-read-token}
-            '';
-          };
-          "nx-cache-storage.env" = {
-            # Account keys restart the provisioner, which then restarts this consumer.
-            content = ''
-              AWS_ACCESS_KEY_ID=${placeholders."storage-${name}-access-key"}
-              AWS_SECRET_ACCESS_KEY=${placeholders."storage-${name}-secret-key"}
-            '';
-          };
+        templates."nx-cache.env" = {
+          content = ''
+            SERVICE_ACCESS_TOKEN=${placeholders.nx-cache-service-token}
+            READ_ONLY_ACCESS_TOKEN=${placeholders.nx-cache-read-token}
+            AWS_ACCESS_KEY_ID=${placeholders.nx-cache-s3-access-key}
+            AWS_SECRET_ACCESS_KEY=${placeholders.nx-cache-s3-secret-key}
+          '';
+          services = [ name ];
         };
       };
 
@@ -75,29 +47,19 @@
       systemd.services.${name} = {
         description = "Nx remote cache server";
         wantedBy = [ "multi-user.target" ];
-        after = [ provisionUnit ];
-        requires = [ provisionUnit ];
-        partOf = [ provisionUnit ];
+        wants = [ "network-online.target" ];
+        after = [ "network-online.target" ];
         environment = {
-          BIND_ADDRESS = lib.mkDefault "127.0.0.1";
-          PORT = lib.mkDefault "3000";
+          BIND_ADDRESS = "127.0.0.1";
+          PORT = toString port;
           S3_BUCKET_NAME = name;
-          S3_ENDPOINT_URL = storage.endpoint;
-          AWS_REGION = storage.region;
-        };
-        hardening = {
-          profile = "network";
-          dynamicUser = true;
-          memoryDenyWriteExecute = true;
-          privateTmp = "disconnected";
-          maxExposure = 20;
+          S3_ENDPOINT_URL = cloudflare.r2Endpoint;
+          AWS_REGION = "auto";
         };
         serviceConfig = {
           ExecStart = lib.getExe pkgs.local.nx-cache-server;
-          EnvironmentFile = [
-            templates."nx-cache.env".path
-            templates."nx-cache-storage.env".path
-          ];
+          EnvironmentFile = config.local.machineSecrets.templates."nx-cache.env".path;
+          DynamicUser = true;
           Restart = "always";
           RestartSec = "10s";
         };

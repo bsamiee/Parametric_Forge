@@ -1,7 +1,7 @@
 {
   config,
   lib,
-  localPkgDeps,
+  mkHost,
   self,
   withSystem,
   ...
@@ -9,199 +9,111 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local) hosts network users;
-  inherit (config.local.ci) extraPackages pinPrefix;
+  inherit (config.local.ci) extraPackages runners;
 
-  # --- [PACKAGES] -----------------------------------------------------------------------
+  # --- [TARGETS] ------------------------------------------------------------------------
 
-  mkCacheablePackages =
-    names: system: packages:
-    let
-      platform = lib.systems.elaborate system;
-      buildable = lib.mapAttrs (
-        name: pkg:
-        lib.meta.availableOn platform pkg
-        && lib.all (dependency: buildable.${dependency}) (localPkgDeps packages name)
-      ) packages;
-      cacheable =
-        name: pkg:
-        buildable.${name} && (pkg.meta.hydraPlatforms or null) != [ ] && (pkg.allowSubstitutes or true);
-      available = lib.filterAttrs cacheable packages;
-      selected =
-        if names == null then
-          available
-        else
-          lib.filterAttrs cacheable (builtins.intersectAttrs names packages);
-      dependencies = lib.genAttrs (lib.concatMap (localPkgDeps available) (lib.attrNames available)) (
-        _: true
-      );
-    in
-    lib.mapAttrsToList (
-      name: pkg:
-      let
-        installable = ".#packages.\"${system}\".\"${name}\"";
-        outputs = pkg.meta.outputsToInstall or [ pkg.outputName ];
-        # Build inputs can require headers that the install profile excludes.
-        headers = pkg ? dev && !(lib.elem pkg.dev.outputName outputs) && dependencies ? ${name};
-      in
-      {
-        inherit name;
-        inherit (pkg) drvPath;
-        targets =
-          map (output: outputTarget pkg.${output} installable) outputs
-          ++ lib.optional headers (target pkg.dev installable "${pinPrefix}-${name}-dev-${system}");
-      }
-    ) selected;
-
-  downstreamRepos =
-    lib.attrValues users
-    |> lib.concatMap (
-      user: lib.attrNames (lib.filterAttrs (_: repo: repo.ciCache.enable) user.repositories)
-    )
-    |> lib.uniqueStrings
-    |> lib.filter (name: name != pinPrefix)
-    |> map (name: "${network.github.owner}/${name}");
-
-  # --- [HOSTS] --------------------------------------------------------------------------
-
-  isEfiGuest =
-    host: host.class == "nixos" && host.launchHost != null && lib.elem "vm-efi" host.modalities;
-  outputTarget = drv: installable: {
-    installable = "${installable}^${drv.outputName}";
-    path = drv.outPath;
+  target = installable: drv: {
+    inherit installable;
+    paths = map (output: drv.${output}.outPath) (drv.outputs or [ "out" ]);
   };
-  target =
-    drv: installable: pinName:
-    outputTarget drv installable
-    // {
-      inherit (drv) drvPath;
-      inherit pinName;
-    };
-  flakeRepositories =
-    lib.attrValues hosts
-    |> lib.filter (host: host.class != "external")
-    |> map (host: users.${host.user}.flakeRepository)
-    |> lib.uniqueStrings;
-  nixosRows =
-    selected:
-    lib.mapAttrsToList (
+  packageTargets =
+    system:
+    self.packages.${system}
+    |> lib.filterAttrs (
+      _: pkg:
+      (pkg.meta.available or true)
+      && (pkg.meta.hydraPlatforms or null) != [ ]
+      && (pkg.allowSubstitutes or true)
+    )
+    |> lib.mapAttrsToList (name: target ".#packages.${system}.\"${name}\"^*");
+  nixosTargets =
+    system:
+    lib.filterAttrs (name: _: hosts.${name}.system == system) self.nixosConfigurations
+    |> lib.mapAttrsToList (
       name: os:
       let
-        host = hosts.${name};
-        systemTarget =
-          attr: role:
-          target os.config.system.build.${attr} ".#nixosConfigurations.${name}.config.system.build.${attr}"
-            "host-${name}-${role}";
-        iso = "${name}-iso";
+        build =
+          attr:
+          target ".#nixosConfigurations.${name}.config.system.build.${attr}" os.config.system.build.${attr};
       in
-      {
-        inherit name;
-        inherit (host) system;
-        targets = [
-          (systemTarget "toplevel" "nixos")
-        ]
-        ++ lib.optionals host.deploy [
-          (
-            (target self.deploy.nodes.${name}.profiles.system.path ".#deploy.nodes.${name}.profiles.system.path"
-              "host-${name}"
-            )
-            // {
-              closureDiff = true;
-            }
-          )
-          (systemTarget "diskoScript" "disko")
-        ]
-        ++ lib.optional (isEfiGuest host) (
-          target self.packages.${host.system}.${iso} ".#packages.${host.system}.${iso}" "host-${name}-iso"
-        );
-      }
-    ) (lib.filterAttrs (name: _: selected name) self.nixosConfigurations);
-
-  darwinRows =
-    selected:
-    lib.mapAttrsToList
-      (
-        name: host:
-        let
-          builder = host.config.nix.linux-builder;
-          guest = builder.package.nixosConfig;
-          prerequisite = "${name}-linux-builder";
-        in
-        lib.optional (selected name || builder.enable) {
-          inherit name;
-          inherit (hosts.${name}) system;
-          targets = lib.optional (selected name) (
-            target host.system ".#darwinConfigurations.${name}.system" "host-${name}-darwin"
-          );
-        }
-        ++ lib.optional builder.enable {
-          name = prerequisite;
-          inherit (guest.nixpkgs.hostPlatform) system;
-          prerequisiteFor = name;
-          targets = [
-            (target guest.system.build.toplevel
-              ".#darwinConfigurations.${name}.config.nix.linux-builder.package.nixosConfig.system.build.toplevel"
-              "${pinPrefix}-linux-builder-${name}"
-            )
-          ];
-        }
-      )
-      (
-        lib.filterAttrs (
-          name: _: selected name || selected "${name}-linux-builder"
-        ) self.darwinConfigurations
-      )
+      [ (build "toplevel") ] ++ lib.optional os.config.local.host.deploy (build "diskoScript")
+    )
     |> lib.concatLists;
+  # Darwin hosts substitute their Linux builder guests, which a Linux runner of the guest's system builds first
+  builderTargets =
+    system:
+    lib.filterAttrs (
+      _: darwin:
+      darwin.config.nix.linux-builder.enable
+      && darwin.config.nix.linux-builder.package.nixosConfig.nixpkgs.hostPlatform.system == system
+    ) self.darwinConfigurations
+    |> lib.mapAttrsToList (
+      name: darwin:
+      target ".#darwinConfigurations.${name}.config.nix.linux-builder.package.nixosConfig.system.build.toplevel" darwin.config.nix.linux-builder.package.nixosConfig.system.build.toplevel
+    );
+  darwinTargets =
+    system:
+    lib.filterAttrs (name: _: hosts.${name}.system == system) self.darwinConfigurations
+    |> lib.mapAttrsToList (name: darwin: target ".#darwinConfigurations.${name}.system" darwin.system);
 
   # --- [PLAN] ---------------------------------------------------------------------------
 
-  devShellRows = map (
-    system:
-    let
-      name = "${pinPrefix}-env-${system}";
-    in
-    {
-      inherit name system;
-      targets = [ (target self.lib.ciEnvRoots.${system} ".#lib.ciEnvRoots.${system}" name) ];
-    }
-  ) config.systems;
-
-  ciPlanFor =
-    { name, seeds }:
-    let
-      full = name == "";
-      selected = candidate: full || candidate == name;
-      names =
-        system: if full then null else lib.genAttrs ([ name ] ++ (seeds.${system} or [ ])) (_: true);
-      hosts = nixosRows selected ++ darwinRows selected;
-      devShellRoots = lib.filter (row: selected row.name) devShellRows;
-    in
-    {
-      cacheUrl = network.caches.private.url;
-      cachePublicKey = network.caches.private.publicKey;
-      serverUrl = network.services.nix-cache.url;
-      authRead = network.caches.private.authRead;
-      inherit downstreamRepos hosts devShellRoots;
-      owner = network.github.owner;
-      reachabilityRoots =
-        hosts ++ devShellRoots |> lib.concatMap (row: map (root: root.drvPath) row.targets) |> lib.unique;
-      packages = lib.mapAttrs (system: mkCacheablePackages (names system) system) (
-        lib.getAttrs config.systems self.packages
-      );
-    };
+  # Phase 1 builds packages, tools, NixOS hosts and builder guests, phase 2 assembles Darwin hosts from them
+  rows =
+    lib.mapAttrsToList (
+      system: runner:
+      lib.filter (row: row.targets != [ ]) [
+        {
+          name = system;
+          phase = 1;
+          targets = [
+            (target ".#lib.ciEnvRoots.${system}" self.lib.ciEnvRoots.${system})
+          ]
+          ++ packageTargets system
+          ++ nixosTargets system
+          ++ builderTargets system;
+        }
+        {
+          name = "${system}-hosts";
+          phase = 2;
+          targets = darwinTargets system;
+        }
+      ]
+      |> map (row: row // runner // { inherit system; })
+    ) runners
+    |> lib.concatLists;
 in
 {
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
   options.local.ci = {
-    pinPrefix = mkOption {
-      type = types.str;
-      default =
-        if lib.length flakeRepositories == 1 then
-          lib.head flakeRepositories
-        else
-          throw "Set local.ci.pinPrefix when the configured hosts do not share one flake repository";
+    runners = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            runner = mkOption { type = types.str; };
+            timeout = mkOption { type = types.ints.positive; };
+          };
+        }
+      );
+      default = {
+        aarch64-linux = {
+          runner = "ubuntu-26.04-arm";
+          timeout = 60;
+        };
+        x86_64-linux = {
+          runner = "ubuntu-26.04";
+          timeout = 60;
+        };
+        aarch64-darwin = {
+          runner = "xcode-27";
+          timeout = 90;
+        };
+      };
     };
+    # Tools project shells fetch from the private cache beyond Forge's own shells
     extraPackages = mkOption {
       type = types.listOf types.str;
       default = [
@@ -212,7 +124,6 @@ in
         "cargo-zigbuild"
         "clangsharp"
         "codelldb"
-        "deploy-rs"
         "dncdbg"
         "dotnet-counters"
         "dotnet-dump"
@@ -245,34 +156,46 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config.flake.lib = {
-    ciEnvRoots = lib.genAttrs config.systems (
+    ciEnvRoots = lib.genAttrs (lib.attrNames runners) (
       system:
       withSystem system (
         { pkgs, self', ... }:
-        let
-          resolvePkg = n: pkgs.local.${n} or pkgs.${n} or null;
-          availableExtra = lib.concatMap (
-            name:
-            let
-              pkg = resolvePkg name;
-            in
-            lib.optional (pkg != null && lib.meta.availableOn pkgs.stdenv.hostPlatform pkg) {
-              name = "pkg-${name}";
-              path = pkg;
-            }
-          ) extraPackages;
-          shellEntries = lib.mapAttrsToList (name: env: {
-            name = "shell-${name}";
-            path = env.passthru.tools or env;
-          }) self'.devShells;
-        in
-        pkgs.linkFarm "${pinPrefix}-env-${system}" (shellEntries ++ availableExtra)
+        lib.mapAttrsToList (name: env: {
+          name = "shell-${name}";
+          path = env.passthru.tools or env;
+        }) self'.devShells
+        ++ lib.concatMap (
+          name:
+          let
+            pkg = pkgs.local.${name} or pkgs.${name};
+          in
+          lib.optionals (lib.meta.availableOn pkgs.stdenv.hostPlatform pkg) (
+            map (output: {
+              name = "pkg-${name}-${output}";
+              path = pkg.${output};
+            }) (pkg.outputs or [ "out" ])
+          )
+        ) extraPackages
+        |> pkgs.linkFarm "env-${system}"
       )
     );
-    inherit ciPlanFor;
-    ciPlan = ciPlanFor {
-      name = "";
-      seeds = { };
+    ciPlan = {
+      inherit rows;
+      # Repositories whose pinned platform revision follows each release
+      downstream =
+        lib.attrValues users
+        |> lib.concatMap (
+          user:
+          lib.attrNames (
+            lib.filterAttrs (name: repo: repo.ciCache && name != user.flakeRepository) user.repositories
+          )
+        )
+        |> lib.uniqueStrings;
+      inherit (network.github) owner;
+      # Future-fleet probe hosts stay evaluated with every plan
+      probes = lib.mapAttrs (
+        _: host: builtins.unsafeDiscardStringContext (mkHost host).config.system.build.toplevel.drvPath
+      ) config.local.probes;
     };
   };
 }

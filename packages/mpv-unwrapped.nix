@@ -2,6 +2,7 @@
   fetchFromGitHub,
   ffmpeg-full,
   mkPackageOverride,
+  nix-update-script,
   pkgs,
   swiftForBuild,
 }:
@@ -25,10 +26,12 @@ mkPackageOverride
       };
       postPatch = old.postPatch + "\necho ${finalAttrs.version} > MPV_VERSION\n";
       passthru = {
-        nixUpdate = [
-          "--version=branch"
-          "--version-regex=^v(.*)$"
-        ];
+        updateScript = nix-update-script {
+          extraArgs = [
+            "--version=branch"
+            "--version-regex=^v(.*)$"
+          ];
+        };
       };
     }
   )

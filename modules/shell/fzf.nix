@@ -87,7 +87,7 @@
           command = fdDirs;
           options = pathWidgetOptions ++ [
             "--border-label='[DIRECTORIES]'"
-            "--preview='${lib.getExe pkgs.wrapped.eza} --tree --level=2 --all --git-ignore --color=always --icons=always -- {}'"
+            "--preview='${lib.getExe config.programs.eza.package} --tree --level=2 --all --git-ignore --color=always --icons=always -- {}'"
           ];
         };
         historyWidget.command = "";

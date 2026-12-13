@@ -11,9 +11,7 @@ cask "vmrv2" do
 
   livecheck do
     url :url
-    # The published 1.8.7 arm64 DMG fails macOS disk image checksum verification.
-    regex(/^v?((?!1\.8\.7$)\d+(?:\.\d+)+)$/i)
-    strategy :github_releases
+    strategy :github_latest
   end
 
   depends_on arch: :arm64
@@ -21,7 +19,7 @@ cask "vmrv2" do
   depends_on macos: :monterey
 
   app "vmrv2.app"
-  # The bundle's MacOS launcher resolves its folder without following symlinks, mrv2.sh follows them
+  # Bundle launcher resolves its folder without following symlinks, so the binary links mrv2.sh, which follows them
   binary "#{appdir}/vmrv2.app/Contents/Resources/bin/mrv2.sh", target: "vmrv2"
 
   zap trash: [

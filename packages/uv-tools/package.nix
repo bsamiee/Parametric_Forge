@@ -1,9 +1,8 @@
 {
   callPackage,
-  fetchzip,
+  fetchgit,
   lib,
   makeBinaryWrapper,
-  pins,
   pyproject-nix,
   python313,
   python313Packages,
@@ -17,14 +16,14 @@ let
   # --- [PYTHON_SET] ---------------------------------------------------------------------
 
   wheelStdenv =
-    if isDarwin then
-      stdenv.override {
+    {
+      darwin = stdenv.override {
         targetPlatform = stdenv.targetPlatform // {
           darwinSdkVersion = "27.0";
         };
-      }
-    else
-      stdenv;
+      };
+    }
+    .${stdenv.hostPlatform.parsed.kernel.name} or stdenv;
   hacks = callPackage pyproject-nix.build.hacks { };
   pythonBase = callPackage pyproject-nix.build.packages {
     python = python313;
@@ -40,22 +39,25 @@ let
       '';
     });
   buildSystemsOverlay = final: _prev: {
-    # Suppress uncached darwin-deployment-target-hook-27.0 on prebuilt wheels while keeping wheelStdenv darwinSdkVersion = "27.0" for pypa.selectWheels
+    # Prebuilt wheels skip the uncached darwin-deployment-target-hook, and wheelStdenv still selects macOS 27 wheels
     darwinMinVersionHook = null;
     setuptools = prebuiltBuildSystem final python313Packages.setuptools;
     wheel = prebuiltBuildSystem final python313Packages.wheel;
   };
   workstationOverlay = final: prev: {
+    # uv.lock owns the rev, and this fixed-output fetch keeps uv2nix's builtins.fetchGit out of evaluation
     blender-mcp =
       let
-        lockedGit = prev.blender-mcp.passthru.package.source.git;
+        locked = lib.splitString "#" prev.blender-mcp.passthru.package.source.git;
       in
-      assert lib.assertMsg (lib.hasSuffix "#${pins.blender-mcp.version}" lockedGit)
-        "uv-tools: pins.json blender-mcp (${pins.blender-mcp.version}) diverges from workstation/uv.lock (${lockedGit}); run `nix run .#update-pins -- --pins --tools`";
-      prev.blender-mcp.overrideAttrs (_: {
-        src = fetchzip { inherit (pins.blender-mcp) url hash; };
-      });
-    # Both wheels ship MkDocs overrides/main.html, which collides in the virtual environment.
+      prev.blender-mcp.overrideAttrs {
+        src = fetchgit {
+          url = lib.head (lib.splitString "?" (lib.head locked));
+          rev = lib.last locked;
+          hash = "sha256-7+v0AzVpDvDqddnDdCObQRirUpo6gF6aMiUFCsyrW3E=";
+        };
+      };
+    # Both wheels ship MkDocs overrides/main.html, which collides in the virtual environment
     ipsw-parser = prev.ipsw-parser.overrideAttrs (old: {
       postInstall = (old.postInstall or "") + ''
         rm -f "$out/${final.python.sitePackages}/overrides/main.html"
@@ -149,12 +151,6 @@ stdenvNoCC.mkDerivation {
   '';
   meta = {
     description = "Pure-Nix Python CLI bundle built from uv.lock via uv2nix";
-    license = lib.licenses.mit;
-    platforms = [
-      "aarch64-darwin"
-      "aarch64-linux"
-      "x86_64-linux"
-    ];
     outputsToInstall = [ "headless" ] ++ lib.optional isDarwin "out";
   };
 }

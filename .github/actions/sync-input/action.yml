@@ -1,7 +1,7 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Synchronize the flake and its Actions
-description: Refresh third-party actions or promote a single released revision across the input and workflows
+description: Refresh third-party actions, or promote one released revision across the flake input and workflow references
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
@@ -15,7 +15,18 @@ inputs:
 runs:
     using: composite
     steps:
-        - name: Resolve workflow dependencies
+        - name: Refresh third-party actions
+          if: ${{ github.event_name != 'repository_dispatch' }}
+          shell: bash
+          env:
+              SOURCE: ${{ github.action_repository }}
+          run: |
+              # jactionlint skips workflows the lock covers, so the lock is rebuilt after the update
+              rm -f .github/workflows/actions.lock
+              jactionlint update --apply --freeze --exclude-action "(?i)^${SOURCE//./[.]}/"
+              gh-actions-lock --no-narrow
+        - name: Promote the dispatched release
+          if: ${{ github.event_name == 'repository_dispatch' }}
           shell: bash
           env:
               GH_TOKEN: ${{ github.token }}
@@ -24,44 +35,10 @@ runs:
               TAG: ${{ github.event.client_payload.tag }}
               REVISION: ${{ github.event.client_payload.revision }}
           run: |
-              current="$(jq -er '
-                (.nodes[.nodes[.root].inputs[env.INPUT]].locked
-                 | select(.type == "github" and ("\(.owner)/\(.repo)" | ascii_downcase) == (env.SOURCE | ascii_downcase)).rev)
-                // error("The root input \(env.INPUT) does not reference \(env.SOURCE)")
-              ' flake.lock)"
-              references="$GITHUB_ACTION_PATH/references.rb"
-              if [[ $GITHUB_EVENT_NAME != repository_dispatch ]]; then
-                REVISION="$current" ruby "$references"
-                bash "$GITHUB_ACTION_PATH/update.sh" --apply --exclude-action "(?i)^${SOURCE//./[.]}/"
-                exit 0
-              fi
-
-              [[ $TAG =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ && $REVISION =~ ^[a-f0-9]{40}$ ]] || {
-                printf '::error::The dispatch must name a version tag and a 40-character commit SHA\n'
-                exit 2
-              }
-              draft="$(gh api "repos/$SOURCE/releases/tags/$TAG" --jq .draft)"
-              tagged="$(gh api "repos/$SOURCE/commits/refs%2Ftags%2F$TAG" --jq .sha)"
-              [[ $draft == false && $tagged == "$REVISION" ]] || {
-                printf '::error::The published tag did not resolve to the dispatched commit\n'
-                exit 1
-              }
-              if [[ $current != "$REVISION" ]]; then
-                relationship="$(gh api "repos/$SOURCE/compare/$current...$REVISION" --jq .status)"
-                case $relationship in
-                  ahead|identical) ;;
-                  behind)
-                    REVISION="$current" ruby "$references"
-                    printf 'Already past %s\n' "$TAG"
-                    exit 0 ;;
-                  *) printf '::error::The published release does not descend from the locked input\n'; exit 1 ;;
-                esac
-                lock="$(mktemp ./.flake.lock.XXXXXX)"
-                trap 'rm -f "$lock"' EXIT
-                nix flake metadata --json --override-input "$INPUT" "github:$SOURCE/$REVISION" \
-                  | jq -eS '.locks | select(.nodes[.nodes[.root].inputs[env.INPUT]].locked.rev == env.REVISION)' >"$lock"
-                chmod 644 "$lock"
-                mv -f "$lock" flake.lock
-              fi
-              ruby "$references" "$TAG"
+              current=$(jq -r '.nodes[.nodes[.root].inputs[env.INPUT]].locked.rev' flake.lock)
+              # Dispatches can arrive out of order; a release behind the lock changes nothing
+              [[ $(gh api "repos/$SOURCE/compare/$current...$REVISION" --jq .status) != behind ]] || exit 0
+              nix flake lock --override-input "$INPUT" "github:$SOURCE/$REVISION"
+              git ls-files -z '.github/workflows/*.yml' '.github/actions/*/action.yml' | xargs -0 perl -pi -e \
+                "s{(uses:\s+\Q${SOURCE}\E/\.github/(?:actions|workflows)/[^@\s]+)@\S+.*}{\$1\@${REVISION} # ${TAG}}i"
               gh-actions-lock --no-narrow

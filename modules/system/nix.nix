@@ -3,6 +3,7 @@
   inputs,
   lib,
   mkDerived,
+  nixFor,
   siteOptions,
   ...
 }:
@@ -11,6 +12,7 @@ let
   # --- [SHARED_SETTINGS] ----------------------------------------------------------------
 
   sharedNixSettings = {
+    # Nix 2.35 made lazy source copying, async post-build hooks and parallel zstd uploads defaults, remaining experimental features lack a consumer
     experimental-features = [
       "nix-command"
       "flakes"
@@ -18,28 +20,58 @@ let
     ];
     flake-registry = "";
     http3 = true;
+    # Failed derivation stops nothing else and an unreachable cache falls back to building
+    keep-going = true;
+    fallback = true;
+    connect-timeout = 5;
     narinfo-cache-negative-ttl = 60;
-    # Recheck cached path metadata daily as unpinned cache objects expire.
-    narinfo-cache-positive-ttl = 86400;
     warn-dirty = false;
   };
 
-  # Hosted workers realize the same agent binaries as the workstations.
+  # --- [PUBLISH] ------------------------------------------------------------------------
+
+  # Post-build hook only queues outputs since a failing hook stops builds, and a drain job uploads until it succeeds
+  publishQueue = "/nix/var/nix/publish";
+  publishParams = "compression=zstd";
+  publisher =
+    pkgs: nixConfig:
+    let
+      inherit (nixConfig.local.nix) secretFiles;
+      inherit (nixConfig.local.site.network.caches) private;
+    in
+    {
+      hook = pkgs.writeShellApplication {
+        name = "nix-publish-enqueue";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = ''
+          mkdir -p ${publishQueue}
+          printf '%s\n' "''${OUT_PATHS// /$'\n'}" >"${publishQueue}/.''${DRV_PATH##*/}"
+          mv -f "${publishQueue}/.''${DRV_PATH##*/}" "${publishQueue}/''${DRV_PATH##*/}"
+        '';
+      };
+      drain = pkgs.writeShellApplication {
+        name = "nix-publish";
+        runtimeInputs = [
+          nixConfig.nix.package
+          pkgs.coreutils
+          pkgs.findutils
+        ];
+        runtimeEnv.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
+        text = ''
+          shopt -s nullglob
+          [[ -r ${secretFiles.signingKey} ]] || { printf 'nix-publish: no signing key at %s\n' ${secretFiles.signingKey} >&2; exit 1; }
+          batch=(${publishQueue}/[^.]*)
+          (( ''${#batch[@]} )) || exit 0
+          # Outputs collected after queueing leave the batch
+          mapfile -t paths < <(sort -u -- "''${batch[@]}" | xargs -r ls -d -- 2>/dev/null)
+          (( ! ''${#paths[@]} )) || nix copy --to ${lib.escapeShellArg "${private.store}&${publishParams}&secret-key=${secretFiles.signingKey}"} -- "''${paths[@]}"
+          rm -f -- "''${batch[@]}"
+        '';
+      };
+    };
+
+  # Hosted workers realize the same agent binaries as workstations
   publicCaches = lib.attrValues config.local.network.caches |> lib.filter (cache: !cache.authRead);
-
-  # --- [ANGRR] --------------------------------------------------------------------------
-
-  # Redeploy retires profile history after activation. Angrr expires temporary build roots.
-  temporaryRoots = {
-    result = {
-      path-regex = "/result(-[^/]+)?$";
-      period = "3d";
-    };
-    flakenv = {
-      path-regex = "/flakenv/(layouts/)?[^/]+/(gcroot(-[0-9]+-link)?$|inputs/)";
-      period = "14d";
-    };
-  };
 
   # --- [BUILD_FEATURES] -----------------------------------------------------------------
 
@@ -70,7 +102,7 @@ let
       s = builtins.unsafeDiscardStringContext (toString p);
       m = builtins.match "/nix/store/[a-z0-9]{32}-[^/]+/(.*)" s;
     in
-    if m == null then s else builtins.head m;
+    builtins.head (lib.defaultTo [ s ] m);
 
   renderOptionsDoc =
     pkgs: name: options: transform:
@@ -92,9 +124,12 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
+  # Nix master for every daemon and guest
+  _module.args.nixFor = pkgs: pkgs.nixVersions.git;
+
   flake.lib.ciNixConf = {
     base = sharedNixSettings // {
-      # CI-only: lets runners substitute pinned linkFarm/mkNakedShell/toplevel wrappers without fetching stdenv
+      # CI runners substitute pinned linkFarm/mkNakedShell/toplevel wrappers without fetching stdenv
       always-allow-substitutes = true;
       extra-substituters = map (cache: cache.url) publicCaches;
       extra-trusted-public-keys = map (cache: cache.publicKey) publicCaches;
@@ -107,6 +142,11 @@ in
       abort-on-warn = true;
       lint-url-literals = "fatal";
       lint-short-path-literals = "fatal";
+    };
+    # Runners holding the cache credentials read this store and publish signed paths to it
+    private = {
+      inherit (config.local.network.caches.private) store url publicKey;
+      publish = "${config.local.network.caches.private.store}&${publishParams}";
     };
   };
 
@@ -124,21 +164,27 @@ in
       inherit (config.local) host user;
       inherit (config.local.site) network hosts;
       isServer = lib.elem "server" host.roles;
-      isVm = lib.any (lib.hasPrefix "vm-") host.modalities;
+      isVm = lib.hasPrefix "vm-" (toString host.modality);
       isAgentSandbox = lib.elem "agent-sandbox" host.roles;
-      # These Home Manager roles import the dev aspect that consumes llm-agents binaries.
+      # Home Manager workstation and sandbox roles consume llm-agents binaries
       hostCaches = lib.filterAttrs (
         _: cache:
-        !(cache.workstationOnly or false)
+        !cache.workstationOnly
         || (host.homeManager && (isAgentSandbox || lib.elem "workstation" host.roles))
       ) network.caches;
 
       # --- [PATHS]
 
-      secretDir = if host.homeManager then "${host.xdg.stateHome}/op" else "/run/secrets";
+      secretDir =
+        {
+          true = "${config.home-manager.users.${user.username}.xdg.stateHome}/op";
+          false = "/run/secrets";
+        }
+        .${lib.boolToString host.homeManager};
       secretFiles = {
         dir = secretDir;
-        netrc = "${secretDir}/nix-netrc";
+        awsCredentials = "${secretDir}/nix-aws-credentials";
+        signingKey = "${secretDir}/nix-cache-signing.key";
         tokens = "${secretDir}/nix-tokens.conf";
       };
 
@@ -149,22 +195,22 @@ in
       # --- [OPTIONS]
 
       options.local.nix = {
-        # A guest boots before its user enrolls the private cache.
+        # Guest boots before its user enrolls the private cache
         enrollmentCache = mkDerived (lib.types.nullOr lib.types.str) (
-          if isVm && host.homeManager && (hostCaches.private.authRead or false) then
-            hostCaches.private.url
-          else
-            null
+          (lib.optionalAttrs (
+            isVm && host.homeManager && (hostCaches.private.authRead or false)
+          ) hostCaches.private).url or null
         );
         secretFiles = mkDerived (lib.types.submodule {
           options = lib.genAttrs [
             "dir"
-            "netrc"
+            "awsCredentials"
+            "signingKey"
             "tokens"
           ] (_: lib.mkOption { type = lib.types.str; });
         }) secretFiles;
         registryInputs = lib.mkOption {
-          # Validate selected inputs without evaluating unrelated flakes.
+          # Selected inputs validate without evaluating unrelated flakes
           type = lib.types.listOf (
             lib.types.addCheck (lib.types.enum (lib.attrNames registrySources)) (
               name: lib.isType "flake" registrySources.${name}
@@ -172,8 +218,11 @@ in
           );
           default = [ "nixpkgs" ];
         };
-        angrrConfig = mkDerived lib.types.path config.environment.etc."angrr/config.toml".source // {
-          defaultText = lib.literalMD "the installed, validated Angrr configuration";
+        # Guests build through their host or not at all
+        publish = lib.mkOption {
+          type = lib.types.bool;
+          default = !isVm && !isAgentSandbox && hostCaches ? private;
+          defaultText = lib.literalMD "whether the host is neither a guest nor an agent sandbox and reads the private cache";
         };
         # internal/visible=false prevent self-recursion; hosts.nix identity sets defaultText on local.{host,user}
         optionsDoc = lib.mkOption {
@@ -189,7 +238,7 @@ in
       # --- [NIX]
 
       config.nix = {
-        package = lib.mkDefault pkgs.nixVersions.latest;
+        package = nixFor pkgs;
         channel.enable = false;
         extraOptions = "!include ${secretFiles.tokens}";
         registry = lib.mkIf (!isServer) (
@@ -210,41 +259,47 @@ in
           |> lib.mapAttrsToList (
             _: peer: {
               hostName = peer.fqdn;
-              inherit (peer) sshUser;
+              sshUser = peer.user;
               systems = [ peer.system ];
               protocol = "ssh-ng";
-              inherit (peer.builder) maxJobs speedFactor;
+              inherit (peer.builder) speedFactor;
+              maxJobs = peer.jobs;
               supportedFeatures = buildFeatures peer;
             }
           )
         );
-        distributedBuilds = lib.mkDefault (config.nix.buildMachines != [ ]);
+        distributedBuilds = config.nix.buildMachines != [ ];
+        # Daemon signs private cache reads with these R2 credentials
+        envVars.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
         settings = sharedNixSettings // {
-          # Managed hosts time out stalled transfers sooner than fresh hosted runners.
-          stalled-download-timeout = lib.mkDefault 30;
+          stalled-download-timeout = 30;
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
           min-free = lib.mkDefault "10G";
           max-free = lib.mkDefault "30G";
           auto-optimise-store = true;
           keep-outputs = lib.mkDefault ((!isServer && !isVm) || host.builder != null);
+          max-jobs = host.jobs;
+          cores = lib.mkIf (host.cores != null) (lib.max 1 (builtins.div host.cores host.jobs));
           max-silent-time = 1800;
-          builders-use-substitutes = lib.mkDefault true;
+          builders-use-substitutes = true;
           warn-large-path-threshold = "64M";
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
+          post-build-hook = lib.mkIf config.local.nix.publish (lib.getExe (publisher pkgs config).hook);
           substituters =
             lib.mapAttrsToList (_: cache: cache.url) hostCaches |> lib.remove config.local.nix.enrollmentCache;
           trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) hostCaches;
-          netrc-file = secretFiles.netrc;
         };
       };
 
       # --- [NH]
 
+      # Scheduled collection keeps one generation per profile and drops stale result roots
       config.programs.nh = {
         enable = true;
         flake = lib.mkIf host.homeManager host.flakeRoot;
+        clean.enable = true;
       };
       config.environment.variables = {
         NH_NO_CHECKS = "1";
@@ -261,10 +316,6 @@ in
       pkgs,
       ...
     }:
-    let
-      toml = pkgs.formats.toml { };
-      angrrRaw = toml.generate "angrr-policy.toml" { temporary-root-policies = temporaryRoots; };
-    in
     {
 
       # --- [OPTIONS]
@@ -275,13 +326,6 @@ in
         );
         default = null;
       };
-
-      # --- [ANGRR]
-
-      config.environment.systemPackages = [ pkgs.angrr ];
-      config.environment.etc."angrr/config.toml".source = pkgs.runCommand "angrr-config.toml" { } ''
-        ${lib.getExe pkgs.angrr} validate --no-global-config --config ${angrrRaw} > "$out"
-      '';
 
       # --- [DAEMON]
 
@@ -295,15 +339,28 @@ in
       config.local.darwin.volumes.nix-store = lib.mkIf (config.local.nix.storeUuid != null) {
         uuid = config.local.nix.storeUuid;
         mountPoint = "/nix";
-        synthetic = "nix";
-        nobrowse = true;
+        synthetic = true;
         hide = true;
-        encrypted = {
-          service = "Nix Store";
-          account = "Nix Store";
-        };
+        keychain = "Nix Store";
         sentinel = "/nix/store";
       };
+
+      # --- [LAUNCHD]
+
+      # launchd starts the drain whenever the queue holds an entry and again until it empties
+      config.launchd.daemons.nix-publish = lib.mkIf config.local.nix.publish {
+        command = lib.getExe (publisher pkgs config).drain;
+        serviceConfig = {
+          Label = "${config.local.site.network.reverseDns}.nix-publish";
+          QueueDirectories = [ publishQueue ];
+          ProcessType = "Background";
+          ThrottleInterval = 30;
+          StandardOutPath = "/var/log/nix-publish.log";
+          StandardErrorPath = "/var/log/nix-publish.log";
+        };
+      };
+      config.system.activationScripts.postActivation.text =
+        lib.mkIf config.local.nix.publish "mkdir -p ${publishQueue}";
     };
 
   # --- [NIXOS] --------------------------------------------------------------------------
@@ -317,11 +374,11 @@ in
         config,
         lib,
         options,
+        pkgs,
         ...
       }:
       let
         inherit (config.local) host;
-        inherit (config.services) angrr;
         upstreamFeatures =
           (options.nix.settings.type.getSubOptions [
             "nix"
@@ -329,7 +386,7 @@ in
           ]).system-features.default;
       in
       {
-        # CI publishes these exact system roots. A cache hit needs only the runtime closure.
+        # CI publishes these exact system roots so a cache hit needs only the runtime closure
         system.systemBuilderArgs.allowSubstitutes = lib.mkDefault true;
         nix = {
           buildLogRetention = "30d";
@@ -341,7 +398,7 @@ in
             trusted-users = [ "@wheel" ];
             auto-allocate-uids = true;
             use-cgroups = true;
-            # NixOS adds kvm unconditionally. Keep its platform-derived CPU features.
+            # NixOS adds kvm unconditionally while platform-derived CPU features stay
             system-features = lib.mkForce (
               lib.unique (
                 buildFeatures host
@@ -349,65 +406,50 @@ in
                 ++ lib.optional (config.virtualisation.vz.nestedVirtualization or false) "kvm"
               )
             );
-            max-jobs = lib.mkIf (host.builder != null) host.builder.maxJobs;
           };
         };
-        # Nix creates its per-build cgroups below the service's delegated subtree.
+        # Nix creates its per-build cgroups below the service's delegated subtree
         systemd.services.nix-daemon.serviceConfig = {
-          Delegate = lib.mkIf config.nix.settings.use-cgroups true;
+          Delegate = true;
           OOMScoreAdjust = lib.mkDefault 250;
         };
-        services.angrr.settings.temporary-root-policies = temporaryRoots;
-        # The service installs its validated settings when enabled. Interactive cleanup also uses them.
-        environment = lib.mkIf (!angrr.enable) {
-          etc."angrr/config.toml".source = angrr.configFile;
-          systemPackages = [ angrr.package ];
+        # Path unit starts the drain whenever the queue holds an entry and a failed upload retries
+        systemd.paths.nix-publish = lib.mkIf config.local.nix.publish {
+          wantedBy = [ "paths.target" ];
+          pathConfig = {
+            DirectoryNotEmpty = publishQueue;
+            MakeDirectory = true;
+          };
+        };
+        systemd.services.nix-publish = lib.mkIf config.local.nix.publish {
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = lib.getExe (publisher pkgs config).drain;
+            Restart = "on-failure";
+            RestartSec = 30;
+            Nice = 15;
+            IOSchedulingClass = "idle";
+          };
         };
       };
 
     # --- [ROLE_SERVER]
 
     role-server =
+      { pkgs, ... }:
       {
-        config,
-        lib,
-        pkgs,
-        ...
-      }:
-      let
-        isBuilder = config.local.host.builder != null;
-        retentionServices = lib.optional config.services.angrr.enable "angrr.service";
-      in
-      {
+        # nh diffs a remote switch on the target, which needs dix there
+        environment.systemPackages = [ pkgs.dix ];
         nixpkgs.flake = {
           setFlakeRegistry = false;
           setNixPath = false;
         };
-        environment.systemPackages = [ pkgs.dix ];
         nix = {
           daemonCPUSchedPolicy = "batch";
           daemonIOSchedClass = "idle";
-          settings.timeout = lib.mkDefault 14400;
-        };
-        services = {
-          angrr.enable = true;
-          harmonia.gc = {
-            enable = true;
-            automatic = true;
-            # Builders guard free space hourly without VACUUM WAL stalls; non-builders sweep weekly + compact DB
-            dates = if isBuilder then "hourly" else "Sun 04:00";
-            randomizedDelaySec = if isBuilder then "10m" else "30m";
-            noVacuum = lib.mkIf isBuilder true;
-            ensureFree = lib.mkIf isBuilder "20%";
-          };
-        };
-        systemd.services.harmonia-gc = lib.mkIf config.services.harmonia.gc.enable {
-          requires = retentionServices;
-          after = retentionServices;
-          serviceConfig = {
-            CPUSchedulingPolicy = "batch";
-            IOSchedulingClass = "idle";
-          };
+          settings.timeout = 14400;
         };
       };
   };
@@ -430,9 +472,8 @@ in
         commaPicker = pkgs.writeShellApplication {
           name = "comma-picker";
           text = ''
-            if [[ -t 2 && ''${TERM:-dumb} != dumb && ! -v CI && ! -v CLAUDECODE && ! -v CODEX_CI && ! -v CODEX_SANDBOX && ! -v AGENT && ! -v ANTIGRAVITY_AGENT ]]; then
-              exec ${lib.getExe config.programs.fzf.package} "$@"
-            fi
+            [[ ! -t 2 || ''${TERM:-dumb} == dumb || -v CI || -v CLAUDECODE || -v CODEX_CI || -v CODEX_SANDBOX || -v AGENT || -v ANTIGRAVITY_AGENT ]] \
+              || exec ${lib.getExe config.programs.fzf.package} "$@"
             printf 'comma: multiple packages match (non-interactive):\n%s\n' "$(</dev/stdin)" >&2
             exit 1
           '';
@@ -480,7 +521,6 @@ in
           pkgs.nixd
           pkgs.nixf
           pkgs.nixfmt
-          pkgs.nixpkgs-hammering
           pkgs.nurl
           pkgs.statix
         ];

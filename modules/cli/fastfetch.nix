@@ -1,19 +1,14 @@
-let
-  configFile = "fastfetch/config.jsonc";
-in
 {
-  # --- [WRAPPERS] -----------------------------------------------------------------------
-
-  local.wrappers.fastfetch =
+  flake.modules.homeManager.base =
     {
+      config,
       lib,
       pkgs,
-      theme,
-      typography,
       ...
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      inherit (config.local) theme;
       inherit (theme) roles;
       row =
         type: icon: extra:
@@ -24,7 +19,9 @@ in
           i: module:
           removeAttrs module [ "icon" ]
           // {
-            key = if i == 1 then label else " ${if i == lib.length rows then "└" else "├"} ${module.icon}  ";
+            key =
+              ({ ${toString (lib.length rows)} = " └ ${module.icon}  "; } // { "1" = label; }).${toString i}
+              or " ├ ${module.icon}  ";
           }
         ) rows;
       settings = {
@@ -143,7 +140,7 @@ in
             ]
             ++ lib.optional isDarwin (
               row "custom" "" {
-                format = "${typography.roles.mono} ${toString (builtins.floor typography.surfaces.terminal.size)}pt";
+                format = "${theme.fonts.roles.mono} ${toString (builtins.floor theme.fonts.surfaces.terminal.size)}pt";
               }
             )
           ))
@@ -183,55 +180,13 @@ in
       };
     in
     {
-      package = lib.mkDefault pkgs.fastfetch-unwrapped;
-      constructFiles.preferences = {
-        relPath = "etc/${configFile}";
-        format = "json";
-        value = settings;
-      };
-      env.XDG_CONFIG_HOME = "${placeholder "out"}/etc";
-    };
 
-  # --- [HOME_MANAGER] -------------------------------------------------------------------
-
-  flake.modules.homeManager.base =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    let
-      target = "${config.xdg.configHome}/${configFile}";
-    in
-    {
-
-      # --- [FASTFETCH]
+      # --- [FASTFETCH] ------------------------------------------------------------------
 
       programs.fastfetch = {
         enable = true;
         package = pkgs.fastfetch-unwrapped;
+        inherit settings;
       };
-
-      # --- [ACTIVATION]
-
-      home.activation.seedFastfetchPreferences =
-        lib.mkIf (config.programs.fastfetch.enable && config.programs.fastfetch.package != null)
-          (
-            lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-              (
-                target=${lib.escapeShellArg target}
-                [[ ! -e "$target" && ! -L "$target" ]] || exit 0
-                configPaths=$(XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} \
-                  ${lib.getExe config.programs.fastfetch.package} --list-config-paths)
-                while IFS= read -r dir; do
-                  dir=''${dir%" (*)"}
-                  [[ ! -f "''${dir}config.jsonc" && ! -f "''${dir}config.json5" ]] || exit 0
-                done <<< "$configPaths"
-                run mkdir -p -- "''${target%/*}"
-                run ${lib.getExe' pkgs.coreutils "cp"} --no-target-directory --update=none --no-preserve=mode -- ${pkgs.wrapped.fastfetch}/etc/${configFile} "$target"
-              )
-            ''
-          );
     };
 }

@@ -9,53 +9,31 @@ let
   packageInputs = inputs // {
     packageManifest = config.local.manifest;
   };
-  fleetPackages =
-    final: prev:
-    lib.optionalAttrs (inputs ? deploy-rs.overlays.default) {
-      deploy-rs = (inputs.deploy-rs.overlays.default final prev).deploy-rs.deploy-rs.overrideAttrs (
-        old:
-        {
-          patches = (old.patches or [ ]) ++ [ ./deploy-rs.patch ];
-          meta = old.meta // {
-            license = lib.licenses.mpl20;
-          };
-        }
-        // lib.optionalAttrs final.stdenv.hostPlatform.isDarwin {
-          # The activation watcher tests use FSEvents.
-          sandboxProfile = ''(allow mach-lookup (global-name "com.apple.FSEvents"))'';
-        }
-      );
-    };
-  fleetOverlay = lib.composeExtensions (import ./_overlay.nix (
-    packageInputs // { inherit fleetPackages; }
-  )) config.flake.overlays.wrappers;
+  fleetOverlay = lib.composeExtensions (import ./_overlay.nix packageInputs) config.flake.overlays.wrappers;
 in
 {
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
-  options.local = {
-    manifest = lib.mkOption {
-      type = lib.types.raw;
-      readOnly = true;
-      default = import ./_manifest.nix { inherit lib; };
-    };
-    extraOverlays = lib.mkOption {
-      type = lib.types.listOf (lib.types.addCheck lib.types.raw lib.isFunction);
-      default = [ ];
+  options.local.manifest = lib.mkOption {
+    type = lib.types.raw;
+    readOnly = true;
+    default = import ./_manifest.nix {
+      inherit lib;
+      inherit (config) systems;
     };
   };
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  # Repository Python scripts run on this interpreter, the version ruff.toml and ty.toml target
+  # Repository Python scripts run on this interpreter
   config._module.args.pythonFor = pkgs: pkgs.python315;
   config.perSystem =
     { system, ... }:
     {
       _module.args.pkgs = import inputs.nixpkgs {
         inherit system;
-        overlays = [ fleetOverlay ] ++ config.local.extraOverlays;
+        overlays = [ fleetOverlay ];
         config.allowUnfree = true;
       };
     };

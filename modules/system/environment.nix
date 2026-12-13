@@ -1,5 +1,4 @@
 {
-  launchdJob,
   lib,
   mkDerived,
   siteOptions,
@@ -17,7 +16,7 @@ let
   resolveOsEnv =
     osConfig: home: user:
     let
-      # Both host modules normalize environment.variables before exposing it.
+      # Both host modules normalize environment.variables before exposing it
       osBase = lib.mapAttrs (_: lib.singleton) osConfig.environment.variables;
       osProfile =
         removeAttrs (osConfig.environment.profileRelativeEnvVars or { }) [ "PATH" ]
@@ -37,7 +36,7 @@ let
     // (homeVars |> lib.filterAttrs (_: v: v != null) |> lib.mapAttrs (_: expandTokens home user))
     |> lib.filterAttrs (_: v: !lib.hasInfix "$" v);
 
-  # environment.d preserves newlines inside a quoted value and expands dollars after parsing.
+  # environment.d preserves newlines inside a quoted value and expands dollars after parsing
   escapeEnvironmentD = v: ''"${lib.replaceStrings [ "\\" "\"" "$" ] [ "\\\\" "\\\"" "$$" ] v}"'';
 
   pathState = prependPath: pathEntries: {
@@ -53,8 +52,9 @@ in
     generic.base =
       { config, lib, ... }:
       let
-        inherit (config.local) host;
+        inherit (config.local) host user;
         isServer = lib.elem "server" host.roles;
+        home = config.home-manager.users.${user.username};
       in
       {
 
@@ -130,9 +130,9 @@ in
 
         programs.bash.interactiveShellInit = lib.optionalString host.homeManager ''
           if (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} ]]; then
-            _session_env=${lib.escapeShellArg "${host.profileDir}/etc/profile.d/session-env.sh"}
+            _session_env=${lib.escapeShellArg "${home.home.profileDirectory}/etc/profile.d/session-env.sh"}
             [[ ! -r $_session_env ]] || . "$_session_env"
-            HISTFILE=''${XDG_STATE_HOME:-${lib.escapeShellArg host.xdg.stateHome}}/bash/history
+            HISTFILE=''${XDG_STATE_HOME:-${lib.escapeShellArg home.xdg.stateHome}}/bash/history
             unset _session_env
           fi
         '';
@@ -143,9 +143,10 @@ in
     darwin.base =
       { config, lib, ... }:
       let
+
         # --- [PATH_ENTRIES]
 
-        # /etc/paths and launchctl's user-domain default apply to every local account.
+        # /etc/paths and launchctl's user-domain default apply to every local account
         pathEntries = [
           "/run/current-system/sw/bin"
           "${config.homebrew.prefix}/bin"
@@ -236,7 +237,6 @@ in
 
           # --- [PATHS]
 
-          cacheBase = xdg.cacheHome;
           nixProfiles =
             osConfig.environment.profiles
             |> lib.reverseList
@@ -274,7 +274,6 @@ in
             export ${lib.concatMapAttrsStringSep " " (k: v: "${k}=${lib.escapeShellArg v}") resolved} \
               SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString sessionNames)}
           '';
-          zshBin = lib.getExe (if config.programs.zsh.enable then config.programs.zsh.package else pkgs.zsh);
           sessionEnvZshText = ''
             if [[ ''${SESSION_ENV_STAMP-} != ${envStamp} ]]; then
               () {
@@ -305,7 +304,7 @@ in
               }
             fi
           '';
-          # POSIX sh artifact sourced by the system Bash setup and the agent hook.
+          # POSIX sh artifact sourced by the system Bash setup and the agent hook
           sessionEnvShText = ''
             # shellcheck shell=sh
             if [ "''${SESSION_ENV_STAMP:-}" != ${lib.escapeShellArg envStamp} ]; then
@@ -361,7 +360,7 @@ in
               ''
                 mkdir -p "$out/etc/profile.d"
                 cp "$sessionEnvZshTextPath" "$out/etc/profile.d/session-env.zsh"
-                ${zshBin} -f -c 'zcompile -- "$1"' _ "$out/etc/profile.d/session-env.zsh"
+                ${lib.getExe config.programs.zsh.package} -f -c 'zcompile -- "$1"' _ "$out/etc/profile.d/session-env.zsh"
                 cp "$sessionEnvShTextPath" "$out/etc/profile.d/session-env.sh"
               '';
         in
@@ -371,7 +370,6 @@ in
           # --- [OPTIONS]
 
           options.local = {
-            cacheBase = mkInternal lib.types.str cacheBase;
             directories = lib.mkOption {
               type = lib.types.attrsOf (lib.types.listOf lib.types.str);
               default = { };
@@ -386,7 +384,6 @@ in
                 apply = lib.unique;
               };
               sessionEnvZsh = mkInternal lib.types.str sessionEnvZshText;
-              sessionEnvSh = mkInternal lib.types.str sessionEnvShText;
               sessionEnvPkg = mkInternal lib.types.package sessionEnvPkg;
               sessionEnvStamp = mkInternal lib.types.str envStamp;
             };
@@ -397,7 +394,6 @@ in
           config.local.directories."755" = [
             "${xdg.stateHome}/bash"
             "${xdg.stateHome}/less"
-            "${xdg.stateHome}/psql"
           ];
 
           # --- [PACKAGES]
@@ -434,9 +430,6 @@ in
 
             LESSHISTFILE = "${xdg.stateHome}/less/history";
             INPUTRC = "${xdg.configHome}/readline/inputrc";
-            PSQL_HISTORY = "${xdg.stateHome}/psql/history";
-            PGPASSFILE = "${xdg.configHome}/pg/pgpass";
-            PGSERVICEFILE = "${xdg.configHome}/pg/pg_service.conf";
             GNUPGHOME = "${xdg.dataHome}/gnupg";
 
             # --- [SERVICE_CLIENTS]
@@ -447,7 +440,7 @@ in
             COPILOT_HOME = "${xdg.dataHome}/copilot";
             # Non-secret service endpoints (zero 1Password lookup)
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER = config.local.site.network.services.nx-cache.url;
-            R2_ENDPOINT = "https://${config.local.site.network.cloudflare.r2Endpoint}";
+            R2_ENDPOINT = config.local.site.network.cloudflare.r2Endpoint;
 
             # --- [IMAGE]
 
@@ -467,7 +460,7 @@ in
             # --- [TOOLCHAINS]
 
             CARGO_INSTALL_ROOT = dirOf xdg.binHome;
-            DYLINT_HOME = "${cacheBase}/dylint";
+            DYLINT_HOME = "${xdg.cacheHome}/dylint";
             MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
             DRJIT_CACHE_DIR = "${xdg.cacheHome}/drjit";
             GEM_SPEC_CACHE = "${xdg.cacheHome}/gem/specs";
@@ -514,7 +507,7 @@ in
           ...
         }:
         let
-          inherit (config.local) host secrets resolvedEnv;
+          inherit (config.local) secrets resolvedEnv;
           inherit (config.local.shell) nixProfiles pathEntries prependPath;
 
           # --- [GUI_ENV]
@@ -532,7 +525,6 @@ in
           rowNames = pkgs.writeText "gui-env-names" (lib.concatLines allRowNames);
           guiEnv = pkgs.writeShellApplication {
             name = "gui-env";
-            excludeShellChecks = [ "SC1091" ];
             text = ''
               shopt -s array_expand_once
               ledger=${lib.escapeShellArg "${config.xdg.stateHome}/gui-setenv/gui-env"}
@@ -545,15 +537,15 @@ in
               declare -A keep=(${lib.concatMapStringsSep " " (k: "[${lib.escapeShellArg k}]=1") allRowNames})
               cleared=()
               unset ${lib.escapeShellArgs secrets.cacheNames}
+              # shellcheck source=/dev/null
               [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || . ${lib.escapeShellArg secrets.sessionCache}
               for k in ${lib.escapeShellArgs secrets.cacheNames}; do
-                if [[ -n ''${!k-} ]]; then pairs+=("$k" "''${!k}"); else cleared+=("$k"); fi
+                [[ -n ''${!k-} ]] || { cleared+=("$k"); continue; }
+                pairs+=("$k" "''${!k}")
               done
-              if [[ -f $ledger ]]; then
-                while IFS= read -r k; do
-                  [[ -z $k || -v keep[$k] ]] || cleared+=("$k")
-                done <"$ledger"
-              fi
+              [[ ! -f $ledger ]] || while IFS= read -r k; do
+                [[ -z $k || -v keep[$k] ]] || cleared+=("$k")
+              done <"$ledger"
               /bin/launchctl setenv "''${pairs[@]}"
               (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
               [[ -d ''${ledger%/*} ]] || /bin/mkdir -p "''${ledger%/*}"
@@ -568,15 +560,11 @@ in
           # gui-env exports the GUI session via launchctl setenv without bulk per-agent EnvironmentVariables
           config.launchd.agents.gui-env = {
             enable = true;
-            config = launchdJob {
-              name = "gui-env";
-              argv = [ (lib.getExe guiEnv) ];
-              logDir = "${host.logDir}/launchd";
-              extra = {
-                RunAtLoad = true;
-                WatchPaths = [ secrets.sessionCache ];
-                ThrottleInterval = 1;
-              };
+            config = {
+              ProgramArguments = [ (lib.getExe guiEnv) ];
+              RunAtLoad = true;
+              WatchPaths = [ secrets.sessionCache ];
+              ThrottleInterval = 1;
             };
           };
         };

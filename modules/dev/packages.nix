@@ -1,4 +1,4 @@
-{ inputs, ... }:
+{ aspects, inputs, ... }:
 {
   flake.modules.homeManager = {
 
@@ -48,12 +48,12 @@
           claude = llmAgents.claude-code;
           inherit (llmAgents) codex;
         };
-        # Utility QoS is inherited by processes spawned by the native installs.
+        # Utility QoS passes to every process the native installs spawn
         agentLaunchers =
           pkgs.runCommandLocal "agent-launchers" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
             ''
               mkdir -p "$out/bin"
-              # taskpolicy sits outside the store, absent from the build sandbox.
+              # taskpolicy sits outside the store, absent from the build sandbox
               assertExecutable() { :; }
               ${lib.concatMapAttrsStringSep "\n" (name: _: ''
                 makeBinaryWrapper /usr/sbin/taskpolicy "$out/bin/${name}" \
@@ -65,7 +65,7 @@
 
         # --- [DEFINITIONS]
 
-        # Project shells can carry an older CLI for CI. Keep native interactive launchers ahead of it.
+        # Native launchers stay ahead of the older CI CLI a project shell can carry
         local.shell.prependPath = lib.optional isDarwin "${agentLaunchers}/bin";
 
         # --- [PACKAGES]
@@ -81,7 +81,6 @@
           # --- [BUILD_TOOLS]
 
           pkgs.cmake
-          pkgs.local.deploy-rs
           pkgs.ninja
           (pkgFor "pkl")
           pkgs.zig
@@ -112,10 +111,6 @@
         ]
         ++ lib.optionals isDarwin [
 
-          # --- [AGENTS]
-
-          agentLaunchers
-
           # --- [BUILD_TOOLS]
 
           pkgs.local.xcodes
@@ -139,14 +134,16 @@
     role-workstation =
       { pkgFor, pkgs, ... }:
       {
-
-        # --- [PACKAGES]
-
+        imports = [ aspects.homeManager.dev ];
         home.packages = [
           pkgs.slidev-cli
           (pkgFor "gdal")
           pkgs.pdal
         ];
       };
+
+    # --- [AGENT_SANDBOX]
+
+    role-agent-sandbox.imports = [ aspects.homeManager.dev ];
   };
 }
