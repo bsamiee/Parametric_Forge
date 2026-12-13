@@ -46,7 +46,7 @@
         agents = {
           agy = llmAgents.antigravity-cli;
           claude = llmAgents.claude-code;
-          codex = llmAgents.codex;
+          inherit (llmAgents) codex;
         };
         # Utility QoS is inherited by processes spawned by the native installs.
         agentLaunchers =

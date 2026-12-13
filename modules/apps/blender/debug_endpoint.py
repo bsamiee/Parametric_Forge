@@ -47,7 +47,7 @@ def register() -> None:
     raw_port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")
     port = int(raw_port) if raw_port else None
     if port is not None and not 0 <= port <= 65535:
-        raise ValueError("BLENDER_DEBUGPY_PORT must be in the range 0–65535")
+        raise ValueError("BLENDER_DEBUGPY_PORT must be in the range 0-65535")
     RECORD.parent.mkdir(parents=True, exist_ok=True)
     arming = RECORD.with_suffix(".arming")
     with ExitStack() as resources:

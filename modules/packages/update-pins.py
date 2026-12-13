@@ -168,7 +168,7 @@ def fetch[T](url: str, read: Callable[[HTTPResponse], T], /, *, token: str = "",
     location = urllib.parse.urlsplit(url)
     if location.scheme != "https":
         raise ValueError(f"expected an HTTPS source, got {url}")
-    request = urllib.request.Request(url, method=method, headers={"User-Agent": "update-pins"})
+    request = urllib.request.Request(url, method=method, headers={"User-Agent": "update-pins"})  # ruff: ignore[suspicious-url-open-usage]
     if token and location.hostname == "api.github.com":
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     with urllib.request.build_opener(_HTTPSRedirect()).open(request, timeout=HTTP_TIMEOUT) as response:
@@ -818,16 +818,16 @@ async def update_packages(cfg: Config, pattern: re.Pattern[str], selected: Seque
         version = (await run_capture("nix", "eval", "--raw", attr, cwd=cfg.root)).strip()
         manifest_args = ("--manifest-path", str(manifest))
         crates = ("zellij-tile", "zellij-utils")
-        if tomllib.loads(manifest.read_text(encoding="utf-8"))["dependencies"][crates[0]] != f"={version}":
+        if tomllib.loads(await asyncio.to_thread(manifest.read_text, encoding="utf-8"))["dependencies"][crates[0]] != f"={version}":
             await run_inherit("cargo", "add", *manifest_args, f"{crates[0]}@={version}", cwd=cfg.root)
 
         def _installed() -> set[tuple[str, str]]:
             return {(p["name"], p["version"]) for p in tomllib.loads(lock.read_text(encoding="utf-8"))["package"] if p["name"] in crates}
 
         expected = {(crate, version) for crate in crates}
-        for crate, _ in sorted(expected - _installed()):
+        for crate, _ in sorted(expected - await asyncio.to_thread(_installed)):
             await run_inherit("cargo", "update", *manifest_args, "-p", crate, "--precise", version, cwd=cfg.root)
-        if (installed := _installed()) != expected:
+        if (installed := await asyncio.to_thread(_installed)) != expected:
             raise ValueError(f"{lock}: expected both Zellij plugin crates at {version}, got {sorted(installed)}")
 
     async def _update(pkg: str, /) -> None:

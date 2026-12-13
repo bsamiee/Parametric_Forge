@@ -219,7 +219,7 @@ in
               + lib.optionalString (subvolOption != null) " -O ${lib.escapeShellArg "subvol=/${subvol}"}"
               + " >/dev/null"
             ) (lib.filterAttrs (_: fs: fs.device != null && lib.hasPrefix "/dev/" fs.device) os.fileSystems);
-            boot_health = ''
+            boot_health = pkgs.writeText "boot-health-${name}" ''
               set -eu
               state=''${ timeout 300 systemctl is-system-running --wait || :; }
               if [[ $state != running ]]; then
@@ -312,7 +312,7 @@ in
             IFS=$'\t' read -r new_id new_addr new_name <<<"$row"
             new_name=''${new_name%.}
             [[ $new_name == *."''${fqdn#*.}" ]] || die "$host joined an unexpected tailnet: $new_name"
-            "''${installed_ssh[@]}" "root@$new_addr" "$exact_boot || exit; $boot_health"
+            "''${installed_ssh[@]}" "root@$new_addr" "$exact_boot || exit; bash -se" < "$boot_health"
             if [[ $new_name != "$fqdn" ]]; then
               previous=''${ tscli list devices -o json | jq -r --arg new "$new_id" --arg fqdn "$fqdn" --arg host "$host" '
                 (select(any(.[]; .nodeId == $new)) // error("booted device is missing from this tailnet"))
@@ -500,12 +500,11 @@ in
               "''${anywhere[@]}" --phases disko --disko-mode mount --flake "$flake_ref#$host" \
                 --option always-allow-substitutes true -i "$resume_key"
             fi
-            ssh "''${ssh_opts[@]}" "$target" "$mount_check" || die "$host does not have the candidate's filesystems mounted at /mnt"
+            ssh "''${ssh_opts[@]}" "$target" bash -se <<<"$mount_check" || die "$host does not have the candidate's filesystems mounted at /mnt"
           fi
           if [[ $resume_after == install ]]; then
             printf -v key_check 'ssh-keygen -y -f %q' "/mnt$host_key_file"
-            installed_key=''${ ssh "''${ssh_opts[@]}" "$target" "
-              set -eu
+            installed_key=''${ ssh "''${ssh_opts[@]}" "$target" bash -se <<<"
               cd /mnt/nix/var/nix/profiles
               test \"\$(readlink \"\$(readlink system)\")\" = \"$toplevel\"
               test -d \"/mnt$toplevel\"

@@ -38,10 +38,8 @@ local function apply_to_config(config, options)
 
     local default_prog = config.default_prog
     local function spawn_command(workspace)
-        local args = default_prog or managed_args(
-            zsh_path, "-lc", 'cd && exec "$@"', "zsh",
-            options.paths.zellij, "attach", "--create", "--", workspace
-        )
+        local args = default_prog
+            or managed_args(zsh_path, "-lc", 'cd && exec "$@"', "zsh", options.paths.zellij, "attach", "--create", "--", workspace)
         return { args = args }
     end
 

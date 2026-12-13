@@ -78,7 +78,7 @@ in
     probe
     // {
       class = lib.mkDefault "nixos";
-      user = (if vps then lucky else sandbox).user;
+      inherit ((if vps then lucky else sandbox)) user;
       stateVersion = "27.05";
       # Disko declares the file systems and GRUB devices of the VPS probe.
       os =

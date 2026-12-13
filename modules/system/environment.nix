@@ -316,11 +316,9 @@ in
               unset _k
               ${exportSession}
             fi
-            if [ -n "''${SESSION_PATH_PRIORITY-}''${SESSION_PATH_MANAGED-}"${priorityPath}${basePath} ] && {
-              [ "''${PATH-}" != ${baselinePath} ] ||
-                [ "''${SESSION_PATH_PRIORITY-}" != ${priorityPath} ] ||
-                [ "''${SESSION_PATH_MANAGED-}" != ${basePath} ]
-            }; then
+            if [ "''${PATH-}" != ${baselinePath} ] ||
+               [ "''${SESSION_PATH_PRIORITY-}" != ${priorityPath} ] ||
+               [ "''${SESSION_PATH_MANAGED-}" != ${basePath} ]; then
               _session_path=${lib.escapeShellArg (lib.concatMapStrings (p: "${p}:") prependPath)}
               _session_priority=":''${SESSION_PATH_PRIORITY:+$SESSION_PATH_PRIORITY:}$_session_path"
               _session_rest=''${PATH+"$PATH:"}
