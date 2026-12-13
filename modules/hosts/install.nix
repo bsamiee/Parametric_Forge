@@ -10,8 +10,8 @@ let
   inherit (config.local.secrets) refs vault;
   deployHosts = lib.filterAttrs (_: host: host.deploy) config.local.hosts;
   item = name: suffix: "${lib.toUpper name}_${suffix}";
-  # ASCII record separator between the values of one op inject bundle
-  separator = builtins.fromJSON ''"\u001e"'';
+  # ASCII form feed between the values of one op inject bundle, since op strips other control characters
+  separator = builtins.fromJSON ''"\u000c"'';
 
   # --- [SSH] ----------------------------------------------------------------------------
 
@@ -148,7 +148,7 @@ in
                     op item create --vault ${vault} --category "API Credential" --title ${initrdKey} "token[concealed]=$(<initrd-key)" >/dev/null
                   }
                 ''}
-                mapfile -d $'\x1e' -t value < <(op inject -i ${template})
+                mapfile -d $'\f' -t value < <(op inject -i ${template})
                 wait "$!"
                 mkdir -p ${dirs}
                 ${lib.concatImapStringsSep "\n" (

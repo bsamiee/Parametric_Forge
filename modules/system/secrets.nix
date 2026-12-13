@@ -24,8 +24,8 @@ let
       access-tokens = github.com=${value "GITHUB_TOKEN"}
     '';
   };
-  # ASCII record separator between the values of one op inject bundle
-  separator = builtins.fromJSON ''"\u001e"'';
+  # ASCII form feed between the values of one op inject bundle, since op strips other control characters
+  separator = builtins.fromJSON ''"\u000c"'';
 in
 {
 
@@ -404,7 +404,7 @@ in
             sa_token=$(<"$token_file")
             # env expands the selected variable before clearing the inherited environment, keeping the token out of argv
             # shellcheck disable=SC2016
-            mapfile -d $'\x1e' -t parts < <(OP_SERVICE_ACCOUNT_TOKEN="$sa_token" env -i -S 'OP_SERVICE_ACCOUNT_TOKEN=''${OP_SERVICE_ACCOUNT_TOKEN}' \
+            mapfile -d $'\f' -t parts < <(OP_SERVICE_ACCOUNT_TOKEN="$sa_token" env -i -S 'OP_SERVICE_ACCOUNT_TOKEN=''${OP_SERVICE_ACCOUNT_TOKEN}' \
               HOME="$HOME" TMPDIR="$op_tmp" ${opBin} inject --in-file ${pkgs.writeText "session-secrets.tpl" bundleText})
             wait "$!" || {
               printf 'WARNING: op inject failed; %s keeps its previous tokens. After rotating the service-account token, run secrets-refresh --reauth.\n' "$cache_file" >&2
