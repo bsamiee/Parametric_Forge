@@ -120,6 +120,8 @@ in
 
           # --- [TOOLCHAINS]
 
+          PULUMI_DISABLE_HINTS = "true";
+          PULUMI_HIDE_NOTIFICATIONS = "true";
           PULUMI_SKIP_UPDATE_CHECK = "true";
           VCPKG_DISABLE_METRICS = "1";
         };
