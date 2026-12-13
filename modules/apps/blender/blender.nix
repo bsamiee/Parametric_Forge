@@ -44,12 +44,13 @@
 
       # --- [BLENDER]
 
-      home.sessionVariables.BLENDER_SYSTEM_SCRIPTS = scripts;
+      # Blender loads startup before modules within each script root.
+      home.sessionVariables.BLENDER_SYSTEM_SCRIPTS = "${scripts}/python:${scripts}";
 
       # --- [SCRIPTS]
 
       home.file = {
-        "${scripts}/modules/debugpy".source = "${unpackDebugpy "blender-debugpy"}/debugpy";
+        "${scripts}/python/modules".source = unpackDebugpy "blender-debugpy";
         "${scripts}/startup".source = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.fileFilter (file: file.hasExt "py") ./.;
