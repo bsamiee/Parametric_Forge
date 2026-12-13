@@ -181,7 +181,11 @@ let
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      native = nativePrefix != null || uv ? compiler || uv ? sdk || uv ? deploymentTarget;
+      # Keep wheel build flags and *-config programs off the host's compiler search paths.
+      build = lib.optionalAttrs (uv ? nativeLibs) (mkNativePrefix pkgs uv.nativeLibs);
+      prefix = build.prefix or nativePrefix;
+      native = prefix != null || uv ? compiler || uv ? sdk || uv ? deploymentTarget || variables != { };
+      variables = lib.mapAttrs (_: expandNativeStr prefix) (uv.variables or { });
       cc = uv.compiler or pkgs.stdenv.cc;
       sdk = uv.sdk or null;
       deploymentTarget = uv.deploymentTarget or null;
@@ -189,7 +193,8 @@ let
       abi = builtins.substring 0 24 (
         builtins.hashString "sha256" (
           builtins.toJSON {
-            inherit nativePrefix sdk deploymentTarget;
+            inherit sdk deploymentTarget variables;
+            nativePrefix = prefix;
             compiler = toString cc;
             pythons = map toString ([ primary ] ++ secondary);
           }
@@ -200,7 +205,7 @@ let
         "--prefix"
         loader
         ":"
-        "${nativePrefix}/lib"
+        "${prefix}/lib"
       ]
       ++ lib.optionals isDarwin [
         "--suffix"
@@ -214,7 +219,7 @@ let
           py
         else
           (py.buildEnv.override {
-            makeWrapperArgs = lib.optionals (nativePrefix != null) (map lib.escapeShellArg loaderArgs);
+            makeWrapperArgs = lib.optionals (prefix != null) (map lib.escapeShellArg loaderArgs);
           }).overrideAttrs
             (old: lib.optionalAttrs (uv != null) { name = "${old.name}-${abi}"; });
       interpreter = wrapPy primary;
@@ -236,14 +241,23 @@ let
         nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
         postBuild =
           let
-            buildVariables = {
-              CC = lib.getExe' cc "${cc.targetPrefix}cc";
-              CXX = lib.getExe' cc "${cc.targetPrefix}c++";
-            }
-            // lib.optionalAttrs (sdk != null) { SDKROOT = sdk; }
-            // lib.optionalAttrs (deploymentTarget != null) { MACOSX_DEPLOYMENT_TARGET = deploymentTarget; };
+            buildVariables =
+              (build.variables or { })
+              // variables
+              // {
+                CC = lib.getExe' cc "${cc.targetPrefix}cc";
+                CXX = lib.getExe' cc "${cc.targetPrefix}c++";
+              }
+              // lib.optionalAttrs (sdk != null) { SDKROOT = sdk; }
+              // lib.optionalAttrs (deploymentTarget != null) { MACOSX_DEPLOYMENT_TARGET = deploymentTarget; };
             args = lib.escapeShellArgs (
-              lib.concatLists (
+              lib.optionals (build ? configTools) [
+                "--prefix"
+                "PATH"
+                ":"
+                "${build.configTools}/bin"
+              ]
+              ++ lib.concatLists (
                 lib.mapAttrsToList (name: value: [
                   "--set"
                   name
@@ -333,7 +347,13 @@ let
           inherit (selection) channel;
           name = if lib.hasSuffix "-${host}" channel then channel else "${channel}-${host}";
           manifest = rustBin._internal.selectManifest { inherit channel; };
-          selected = mkRustToolchain pkgs selection;
+          # rustup adds the target standard libraries. Dylint loads one host compiler.
+          foreign = lib.remove host (selection.targets or [ ]);
+          selected = (mkRustToolchain pkgs selection).overrideAttrs (old: {
+            paths = lib.subtractLists (map (
+              target: toString (dist._components.${target}.rustc-dev or "")
+            ) foreign) old.paths;
+          });
           matchesTarget =
             target: target == "*" || target == host || lib.elem target (selection.targets or [ ]);
           packages = lib.mapAttrs (
