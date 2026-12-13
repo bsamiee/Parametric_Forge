@@ -72,7 +72,7 @@ local function apply_to_config(config, options)
     local function list_panes(session)
         local ok, stdout, stderr = zellij_action(session, "list-panes", "--json")
         assert(ok, stderr)
-        return wezterm.serde.json_decode(stdout)
+        return stdout:find("%S") and wezterm.serde.json_decode(stdout)
     end
 
     -- --- [FLOATS]
@@ -197,10 +197,14 @@ local function apply_to_config(config, options)
         window:toast_notification(kind .. " · " .. pane.title, text and place .. " · " .. text or place)
     end
 
-    local function poll_session(window, session)
+    local function poll_session(window, session, previous)
+        -- The mux publishes a new workspace before its child can answer pane requests.
+        if not previous then
+            return { notified = {} }
+        end
         if (backoff[session] or 0) > 0 then
             backoff[session] = backoff[session] - 1
-            return
+            return previous
         end
         local ok, panes = pcall(list_panes, session)
         if not ok then
@@ -210,13 +214,15 @@ local function apply_to_config(config, options)
                 logged[session] = message
                 wezterm.log_error(message)
             end
-            return
+            return previous
         end
         if not is_blurred(wezterm.gui.gui_windows()) then
             return
         end
+        if not panes then
+            return previous
+        end
         logged[session] = nil
-        local previous = wezterm.GLOBAL.attention[session] or { notified = {} }
         local current, newest = { notified = {} }, nil
         for _, pane in ipairs(panes) do
             if needs_you(pane) then
@@ -234,22 +240,18 @@ local function apply_to_config(config, options)
             end
         end
         current.focus = newest and tostring(newest.id) or current.focus
-        wezterm.GLOBAL.attention[session] = current
+        return current
     end
 
     local function poll_attention(window)
-        local workspaces = wezterm.mux.get_workspace_names()
         local previous, retained = wezterm.GLOBAL.attention or {}, {}
-        for _, session in ipairs(workspaces) do
-            retained[session] = previous[session]
-        end
-        wezterm.GLOBAL.attention = retained
-        for _, session in ipairs(workspaces) do
-            if not is_blurred(wezterm.gui.gui_windows()) then
+        for _, session in ipairs(wezterm.mux.get_workspace_names()) do
+            retained[session] = poll_session(window, session, previous[session])
+            if not retained[session] then
                 return
             end
-            poll_session(window, session)
         end
+        wezterm.GLOBAL.attention = retained
     end
 
     local function focus_attention(window)
@@ -260,7 +262,7 @@ local function apply_to_config(config, options)
             return
         end
         local ok, panes = pcall(list_panes, session)
-        if not ok or not window:is_focused() or window:active_workspace() ~= session then
+        if not ok or not panes or not window:is_focused() or window:active_workspace() ~= session then
             return
         end
         local id = record.focus
