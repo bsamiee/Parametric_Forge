@@ -26,6 +26,10 @@ mkPackageOverride
         (lib.mesonBool "experimental_api" true)
       ];
       meta = old.meta // {
+        outputsToInstall = [
+          "out"
+          finalAttrs.outputBin
+        ];
         pkgConfigModules = old.meta.pkgConfigModules ++ [ "harfbuzz-gpu" ];
       };
     }

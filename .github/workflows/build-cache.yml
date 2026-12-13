@@ -95,7 +95,9 @@ jobs:
                   AUTH_TOKEN_SCRIPT: ${{ steps.nix.outputs.auth-token-script }}
                   CACHE_URL: ${{ steps.nix.outputs.cache-url }}
                   NETRC_PATH: ${{ steps.nix.outputs.netrc-path }}
-              run: &deliver nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash .github/cache.sh build
+              run: &deliver |
+                  df -h /nix "$RUNNER_TEMP"
+                  nix shell --inputs-from . --no-update-lock-file nixpkgs#bash nixpkgs#jq -c bash .github/cache.sh build
             - name: Upload the revision's delivery and retention plan
               id: artifact
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -135,6 +137,12 @@ jobs:
                     - { system: aarch64-darwin, runner: xcode-27, timeout: 45 }
         steps: &native
             - *checkout
+            # Simulator removal continues while Nix installs.
+            - name: Release simulator storage for native builds
+              if: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' && env.DELIVER == 'true' }}
+              run: |
+                  df -h "$RUNNER_TEMP"
+                  xcrun simctl runtime delete all
             - &download-plan
               name: Download the revision plan
               id: cache-plan
@@ -177,15 +185,6 @@ jobs:
                   nix eval --raw --no-update-lock-file ".#checks.$CACHE_SYSTEM" --apply \
                     'checks: builtins.concatStringsSep "\n" (map (drv: drv.drvPath + "^*") (builtins.attrValues checks))' \
                     | nix build --stdin --keep-going --print-build-logs --out-link "$RUNNER_TEMP/check-result"
-            - name: Reclaim inactive Xcode bundles on low disk space
-              if: ${{ runner.os == 'macOS' && env.DELIVER == 'true' }}
-              run: |
-                  available="$(df -Pk /nix | awk 'NR == 2 {print $4}')"
-                  if (( available < 40 * 1024 * 1024 )); then
-                    active="$(cd -P "$(xcode-select -p)" && pwd -P)"
-                    find /Applications -maxdepth 1 -type d -name 'Xcode_*.app' \
-                      ! -path "${active%/Contents/Developer}" -exec sudo rm -rf -- {} +
-                  fi
             - wait: cache-plan
             - name: Deliver and verify the selected cache roots
               if: ${{ env.DELIVER == 'true' }}

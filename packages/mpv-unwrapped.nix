@@ -11,6 +11,11 @@ mkPackageOverride
   (pkgs.mpv-unwrapped.override {
     ffmpeg = ffmpeg-full;
     sixelSupport = true;
+    # The Cocoa frontend uses swiftc alone.
+    swift = pkgs.swift.override {
+      enableRepl = false;
+      enableSourceKitLSP = false;
+    };
   })
   (
     finalAttrs: old: {
