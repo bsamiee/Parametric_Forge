@@ -11,7 +11,18 @@ local function apply_to_config(config, options)
             args = {
                 options.paths.zsh,
                 "-lc",
-                [[unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*'; cd && exec "$@"]],
+                -- macOS open passes the caller's environment to the GUI. A new server keeps it across reattaches.
+                [=[
+                    unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*'
+                    [[ $CODEX_CI == 1 ]] && {
+                        unset CODEX_CI CODEX_SESSION_ID CODEX_THREAD_ID CODEX_TOOL_CALL_ID
+                        [[ $NO_COLOR == 1 ]] && unset NO_COLOR
+                        [[ $GIT_PAGER == cat ]] && unset GIT_PAGER
+                        [[ $GH_PAGER == cat ]] && unset GH_PAGER
+                        [[ $PAGER == cat ]] && unset PAGER
+                    }
+                    cd && exec "$@"
+                ]=],
                 "zsh",
                 options.paths.zellij,
                 "attach",

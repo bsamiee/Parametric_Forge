@@ -65,6 +65,11 @@
       in
       {
 
+        # --- [DEFINITIONS]
+
+        # Project shells can carry an older CLI for CI. Keep native interactive launchers ahead of it.
+        local.shell.prependPath = map (package: "${package}/bin") agentLaunchers;
+
         # --- [PACKAGES]
 
         home.packages = [
