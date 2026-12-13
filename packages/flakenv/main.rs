@@ -26,6 +26,7 @@ use thiserror::Error;
 use crate::env::{Layer, STATE, base, diff, internal, render};
 use crate::hook::Hook;
 use crate::layout::{Layout, Profile};
+use crate::route::Failure;
 use crate::trust::{Trust, Verdict};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -65,6 +66,12 @@ pub(crate) enum Error {
     Hook(PathBuf),
     #[error("{0} is blocked; run `flakenv allow` to trust it")]
     Blocked(PathBuf),
+    #[error(
+        "environment of {0} is building in the background, and `flakenv exec -- <command>` waits for it"
+    )]
+    Pending(PathBuf),
+    #[error("environment of {root} failed to build, and `flakenv reload` retries it: {error}")]
+    Failed { root: PathBuf, error: String },
     #[error("no flake.nix with flake.lock at or above {0}")]
     NoFlake(PathBuf),
     #[error("HOME is unset, so the XDG cache and state directories are unknown")]
@@ -165,7 +172,7 @@ pub(crate) fn canonical(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn parent(path: &Path) -> Result<&Path, Error> {
+pub(crate) fn parent(path: &Path) -> Result<&Path, Error> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)
         .map_err(at(parent))
@@ -279,10 +286,15 @@ impl Runtime {
         choice: Option<&str>,
         base: &BTreeMap<String, String>,
         tracked: bool,
+        wait: bool,
     ) -> Result<(BTreeMap<String, String>, Profile), Error> {
         self.trust.admit(root)?;
-        let route::Resolved { route, current } = route::resolve(self, root, cwd, choice, false)?;
+        let route::Resolved { route, current } = route::resolve(self, root, cwd, choice, wait)?;
         let layout = self.layout(root, &route.attr);
+        // Collected layouts rebuild in the background too
+        (wait || layout.ready(&route.drv, !current))
+            .then_some(())
+            .ok_or_else(|| route::pending(self, root, cwd, choice))?;
         let (env, profile) = layout.activate(root, &route.drv, base, !current)?;
         layout.touch();
         let marks = tracked
@@ -305,7 +317,7 @@ impl Runtime {
         match (self.root(cwd), choice) {
             (_, None) if self.env.contains_key("IN_NIX_SHELL") => Ok((self.env.clone(), None)),
             (Some(root), _) => self
-                .activate(&root, cwd, choice, &base(), tracked)
+                .activate(&root, cwd, choice, &base(), tracked, true)
                 .map(|(env, profile)| (env, Some(profile))),
             (None, Some(_)) => Err(Error::NoFlake(cwd.to_path_buf())),
             (None, None) => Ok((base(), None)),
@@ -331,9 +343,9 @@ impl Runtime {
             .map_or_else(
                 || {
                     let base = base(&self.env, self.layer.as_ref());
-                    // Failed refreshes keep the tools of the route the shell already holds
+                    // Pending and failed environments keep the tools the shell already holds
                     let (env, outcome) = match (
-                        root.map(|root| self.activate(&root, cwd, None, &base, true)),
+                        root.map(|root| self.activate(&root, cwd, None, &base, true, false)),
                         resident,
                     ) {
                         (Some(Ok((env, _))), _) => Ok((env, Ok(()))),
@@ -404,12 +416,12 @@ impl Runtime {
         self.trust.admit(&root)?;
         self.layout(
             &root,
-            &route::resolve(self, &root, cwd, None, true)?.route.attr,
+            &route::renew(self, &root, cwd, None, true, |_| Ok(()))?.attr,
         )
         .forget()
     }
 
-    // One refresh per route runs at a time, and a failed evaluation leaves the stale route serving
+    // One refresh per route runs at a time, and a failed one leaves the stale route serving and its error behind
     fn refresh(&self, cwd: &Path, choice: Option<&str>) -> Result<(), Error> {
         let Some(root) = self.root(cwd) else {
             return Ok(());
@@ -426,17 +438,31 @@ impl Runtime {
             Err(TryLockError::WouldBlock) => Ok(()),
             Err(TryLockError::Error(error)) => Err(at(&guard)(error)),
             // The successor's layout is built before its route publishes, so no shell meets a route without one
-            Ok(()) => route::renew(self, &root, cwd, choice, false, |route| {
-                self.layout(&root, &route.attr)
-                    .profile(
-                        &root,
-                        &route.drv,
-                        &base(&self.env, self.layer.as_ref()),
-                        false,
-                    )
-                    .map(drop)
-            })
-            .map(drop),
+            Ok(()) => {
+                let watches = route::sources(&root, &self.env);
+                let outcome = route::renew(self, &root, cwd, choice, false, |route| {
+                    self.layout(&root, &route.attr)
+                        .profile(
+                            &root,
+                            &route.drv,
+                            &base(&self.env, self.layer.as_ref()),
+                            false,
+                        )
+                        .map(drop)
+                })
+                .map(drop);
+                match &outcome {
+                    Ok(()) => removed(&guard),
+                    Err(error) => write_atomic(
+                        &guard,
+                        &serde_json::to_vec(&Failure {
+                            error: error.to_string(),
+                            watches,
+                        })?,
+                    ),
+                }?;
+                outcome
+            }
         }
     }
 
@@ -471,6 +497,9 @@ impl Runtime {
                     layout.dir.display(),
                     layout.alive()
                 );
+                if let Some(Failure { error, .. }) = route::failure(self, &root, None) {
+                    println!("refresh: {error}");
+                }
                 Ok(())
             }
             Some(Verdict::Denied) | None => Ok(()),

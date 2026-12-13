@@ -8,10 +8,16 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, GIT, NIX, Runtime, command, digest, locked, output, write_atomic};
+use crate::{Error, GIT, NIX, Runtime, command, digest, locked, output, parent, write_atomic};
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+// A failed refresh with unchanged sources runs again after this, as its cause can lie outside them
+const RETRY: Duration = Duration::from_mins(5);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,6 +55,13 @@ pub(crate) struct Resolved {
     pub(crate) current: bool,
 }
 
+// Last refresh's error, which keeps every command from evaluating the same broken sources again
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Failure {
+    pub(crate) error: String,
+    pub(crate) watches: Vec<Watch>,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn git(root: &Path, env: &BTreeMap<String, String>, args: &[&str]) -> Option<Vec<u8>> {
@@ -60,7 +73,7 @@ fn tracked(root: &Path, env: &BTreeMap<String, String>) -> Option<Vec<u8>> {
 }
 
 // Flake evaluation reads its lock, tracked Nix sources, and toolchain files, all listed in the index
-fn sources(root: &Path, env: &BTreeMap<String, String>) -> Vec<Watch> {
+pub(crate) fn sources(root: &Path, env: &BTreeMap<String, String>) -> Vec<Watch> {
     let files = tracked(root, env).unwrap_or_default();
     let index = git(
         root,
@@ -256,15 +269,32 @@ pub(crate) fn guard(runtime: &Runtime, root: &Path, choice: Option<&str>) -> Pat
     file(runtime, root, choice).with_extension("refresh")
 }
 
-// Detached from the shell, so the command that found the route stale never waits on Nix
-fn refresh(runtime: &Runtime, root: &Path, cwd: &Path, choice: Option<&str>) {
-    let idle = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(guard(runtime, root, choice))
-        .is_ok_and(|lock| lock.try_lock().is_ok());
-    _ = idle
+pub(crate) fn failure(runtime: &Runtime, root: &Path, choice: Option<&str>) -> Option<Failure> {
+    let guard = guard(runtime, root, choice);
+    fs::metadata(&guard)
+        .and_then(|meta| meta.modified())
+        .ok()?
+        .elapsed()
+        .is_ok_and(|age| age < RETRY)
+        .then_some(())?;
+    serde_json::from_slice::<Failure>(&fs::read(&guard).ok()?)
+        .ok()
+        .filter(|failure| failure.watches.iter().all(Watch::current))
+}
+
+// Detached from the shell, so the command that found the environment stale or missing never waits on Nix
+pub(crate) fn refresh(runtime: &Runtime, root: &Path, cwd: &Path, choice: Option<&str>) {
+    let guard = guard(runtime, root, choice);
+    let idle = || {
+        parent(&guard).is_ok()
+            && OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&guard)
+                .is_ok_and(|lock| lock.try_lock().is_ok())
+    };
+    _ = (failure(runtime, root, choice).is_none() && idle())
         .then(|| {
             std::env::current_exe().and_then(|exe| {
                 Command::new(exe)
@@ -295,19 +325,17 @@ fn cached(file: &Path) -> Vec<Route> {
         .unwrap_or_default()
 }
 
-// Shells take a current route by stamps alone, serve a stale one while a refresh runs, and wait on Nix only when no route covers them
+// Shells take a current route by stamps alone and a stale one while a refresh runs, and only a caller that asks to wait evaluates a missing one
 pub(crate) fn resolve(
     runtime: &Runtime,
     root: &Path,
     cwd: &Path,
     choice: Option<&str>,
-    fresh: bool,
+    wait: bool,
 ) -> Result<Resolved, Error> {
     let relative = cwd.strip_prefix(root).unwrap_or_else(|_| Path::new(""));
     let routes = cached(&file(runtime, root, choice));
-    let covering = routes
-        .iter()
-        .filter(|route| !fresh && route.covers(relative));
+    let covering = routes.iter().filter(|route| route.covers(relative));
     match (
         covering.clone().find(|route| route.current()),
         covering.clone().next(),
@@ -323,13 +351,26 @@ pub(crate) fn resolve(
                 current: false,
             })
         }
-        (None, None) => {
-            renew(runtime, root, cwd, choice, fresh, |_| Ok(())).map(|route| Resolved {
+        (None, None) if wait => {
+            renew(runtime, root, cwd, choice, false, |_| Ok(())).map(|route| Resolved {
                 route,
                 current: true,
             })
         }
+        (None, None) => Err(pending(runtime, root, cwd, choice)),
     }
+}
+
+// Starts the missing environment's build and names its state for the shell that goes on without it
+pub(crate) fn pending(runtime: &Runtime, root: &Path, cwd: &Path, choice: Option<&str>) -> Error {
+    refresh(runtime, root, cwd, choice);
+    failure(runtime, root, choice).map_or_else(
+        || Error::Pending(root.to_path_buf()),
+        |Failure { error, .. }| Error::Failed {
+            root: root.to_path_buf(),
+            error,
+        },
+    )
 }
 
 // Only the first caller evaluates, a git index rewrite that keeps the tracked files only restamps, and the route publishes after warm prepares it

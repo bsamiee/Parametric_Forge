@@ -182,6 +182,10 @@ impl Layout {
         }
     }
 
+    pub(crate) fn ready(&self, drv: &Path, stale: bool) -> bool {
+        self.held(drv, stale).is_some()
+    }
+
     pub(crate) fn alive(&self) -> bool {
         self.gcroot().exists()
     }
