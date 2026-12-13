@@ -32,7 +32,11 @@ let
 
   # --- [SHELL_SCRIPT] -------------------------------------------------------------------
 
-  quote = s: lib.replaceStrings [ root ] [ "\${dev_root}" ] (lib.escape [ "\\" "\"" "$" "`" ] s);
+  quote =
+    s:
+    lib.replaceStrings [ root "@cache@" ] [ "\${dev_root}" "\${XDG_CACHE_HOME:-$HOME/.cache}" ] (
+      lib.escape [ "\\" "\"" "$" "`" ] s
+    );
   # Command output sets its variable, and an empty or failed one leaves it unset
   renderVar =
     name: value:
