@@ -259,10 +259,10 @@
 
         fleetHelpers = ''
           with_candidate() {
-            local ref=$1 callback=$2 candidate_root candidate source_hash source
+            local ref=$1 callback=$2 candidate source_hash source
             shift 2
             candidate_root=''${ mktemp -d; }
-            trap "rm -rf -- ''${candidate_root@Q}" EXIT
+            trap 'rm -rf -- "$candidate_root"' EXIT
             source=''${ timed fleet candidate_prefetch nix flake prefetch --json --no-update-lock-file --out-link "$candidate_root/source" "$ref" |
               jq -er '["path:\(.storePath)?narHash=\(.hash | @uri)", .hash] | @tsv'; }
             IFS=$'\t' read -r candidate source_hash <<<"$source"
