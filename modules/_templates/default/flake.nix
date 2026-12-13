@@ -24,25 +24,15 @@
   outputs =
     inputs@{
       flake-parts,
-      nixpkgs,
       platform,
       ...
     }:
     flake-parts.lib.mkFlake { inherit inputs; } {
-      systems = [
-        "aarch64-darwin"
-        "aarch64-linux"
-        "x86_64-linux"
-      ];
       imports = [ platform.flakeModules.default ];
+
       perSystem =
-        { pkgs, system, ... }:
+        { pkgs, ... }:
         {
-          _module.args.pkgs = import nixpkgs {
-            inherit system;
-            overlays = [ platform.overlays.default ];
-            config.allowUnfree = true;
-          };
           devEnvs = {
             slices.default.packages = [ pkgs.jq ];
             shells.default = [ "default" ];

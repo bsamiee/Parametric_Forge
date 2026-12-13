@@ -29,10 +29,7 @@
       devShells = forAllSystems (
         system:
         let
-          pkgs = import nixpkgs {
-            inherit system;
-            config.allowUnfree = true;
-          };
+          pkgs = import nixpkgs { inherit system; };
         in
         {
           default = platform.lib.envs.mkDevEnv pkgs {

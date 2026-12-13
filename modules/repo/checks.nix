@@ -190,18 +190,7 @@ let
         engineLeaks = filesMatching (word "unreal|epicgames") (removeAttrs sources engineAllowlist);
       };
 
-    testFlakeLockHygiene = expectEmpty (
-      self.lib.checkFlakeLock {
-        lockFile = root + "/flake.lock";
-        allowedExtraNixpkgs = [ "llm-agents" ];
-        bannedInputs = [
-          "flake-compat"
-          "opnix"
-          "pyproject-build-systems"
-          "treefmt-nix"
-        ];
-      }
-    );
+    testFlakeLockHygiene = expectEmpty (self.lib.checkFlakeLock { lockFile = root + "/flake.lock"; });
 
     testNiks3PinPrefixDisjoint =
       let

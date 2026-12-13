@@ -200,6 +200,45 @@ let
 
   # --- [FLAKE_MODULES] ------------------------------------------------------------------
 
+  defaultFlakeModule =
+    top@{ inputs, ... }:
+    let
+      inherit (config) systems;
+      lockFile = top.self.outPath + "/flake.lock";
+      issues = lib.filterAttrs (_: errors: errors != [ ]) (checkFlakeLock {
+        inherit lockFile;
+      });
+    in
+    {
+      key = "platform:flakeModules.default";
+      imports = [
+        config.flake.flakeModules.envs
+        formatterFlakeModule
+      ];
+      options.devEnvs.allowUnfree = mkOption {
+        type = types.bool;
+        default = false;
+      };
+      config.systems = lib.mkDefault systems;
+      config.perSystem =
+        { pkgs, system, ... }:
+        {
+          _module.args.pkgs = lib.mkDefault (
+            import inputs.nixpkgs {
+              inherit system;
+              overlays = [ self.overlays.default ];
+              config = { inherit (top.config.devEnvs) allowUnfree; };
+            }
+          );
+          checks = lib.optionalAttrs (builtins.pathExists lockFile) {
+            flake-lock = lib.mkDefault (
+              assert lib.assertMsg (issues == { }) "flake.lock hygiene failed: ${builtins.toJSON issues}";
+              pkgs.writeText "flake-lock-ok" "ok\n"
+            );
+          };
+        };
+    };
+
   formatterFlakeModule =
     top@{ flake-parts-lib, ... }:
     {
@@ -210,6 +249,8 @@ let
           cfg = config.treefmtConfig;
           enableCheck = cfg.enableCheck or true;
           checkSrc = cfg.checkSrc or top.self.outPath;
+          check =
+            if lib.isFunction (config.formatter.check or null) then config.formatter.check else wrapper.check;
           wrapper = self.lib.mkTreefmt pkgs (
             removeAttrs cfg [
               "enableCheck"
@@ -224,7 +265,9 @@ let
           };
           config = {
             formatter = lib.mkDefault wrapper;
-            checks = lib.mkIf enableCheck { treefmt = lib.mkDefault (wrapper.check checkSrc); };
+            checks = lib.mkIf enableCheck {
+              treefmt = lib.mkDefault (check checkSrc);
+            };
           };
         }
       );
@@ -256,9 +299,10 @@ let
   checkFlakeLock =
     {
       lockFile,
-      allowedExtraNixpkgs ? [ ],
+      allowedExtraNixpkgs ? [ "llm-agents" ],
       bannedInputs ? [
         "flake-compat"
+        "opnix"
         "pyproject-build-systems"
         "treefmt-nix"
       ],
@@ -455,13 +499,7 @@ in
     };
     flakeModules = {
       formatter = formatterFlakeModule;
-      default = {
-        key = "platform:flakeModules.default";
-        imports = [
-          config.flake.flakeModules.envs
-          formatterFlakeModule
-        ];
-      };
+      default = defaultFlakeModule;
     };
   };
 
