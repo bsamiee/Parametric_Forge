@@ -118,10 +118,10 @@ runs:
                       && (name !== 'CARGO_HOME' || process.env.CARGO_HOME === undefined))
                     .forEach(([name, value]) => core.exportVariable(name, value));
                   // Project ruff configurations extend the locked lint baseline at .cache/lint, as shell setup links it
-                  const { stdout: home } = await exec.getExecOutput('nix', ['build', '--no-link', '--print-out-paths', '.#lint-home'],
-                    { silent: true });
-                  await io.mkdirP('.cache');
-                  await exec.exec('ln', ['-sfn', join(home.trim(), '.config'), '.cache/lint']);
+                  if (variables.LINT_HOME) {
+                    await io.mkdirP('.cache');
+                    await exec.exec('ln', ['-sfn', join(variables.LINT_HOME, '.config'), '.cache/lint']);
+                  }
                   core.setOutput('path', realpathSync(profile));
         - name: Publish the development shell
           if: ${{ inputs.upload == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}

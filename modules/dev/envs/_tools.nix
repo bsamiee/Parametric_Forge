@@ -89,6 +89,8 @@ lib.optional hk {
       ]
     )
     {
+      # CI links the baseline from here, as it runs no setup step
+      variables.LINT_HOME = "${lintHome}";
       setup.lint = "nix build --out-link .cache/lint-home ${lintHome} && ln -sfn lint-home/.config .cache/lint";
     }
 # ast-grep trust command requires a TTY, even for approved paths

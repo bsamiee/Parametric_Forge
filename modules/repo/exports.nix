@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  self,
   withSystem,
   ...
 }:
@@ -15,11 +14,9 @@
       imports = [ config.flake.flakeModules.envs ];
       systems = lib.mkDefault config.systems;
       perSystem =
-        { pkgs, system, ... }:
+        { system, ... }:
         {
           _module.args.pkgs = lib.mkDefault (withSystem system ({ pkgs, ... }: pkgs));
-          # Locked lint baseline; shell setup links it to `.cache/lint`
-          legacyPackages.lint-home = self.lib.mkLintHome pkgs;
         };
     };
     templates.default = {

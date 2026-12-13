@@ -101,6 +101,7 @@ in
           release.branchPattern = "main";
           deploy.branchPattern = "main";
         };
+        ciCache = true;
       };
       zirbana = {
         doppler = {
