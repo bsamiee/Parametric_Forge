@@ -83,14 +83,15 @@ impl Scope {
 }
 
 impl Route {
-    fn derivations_are_available(&self) -> bool {
-        self.drv
-            .as_deref()
-            .is_some_and(|drv| Path::new(drv).is_file())
-            && self
-                .activation
-                .as_ref()
-                .is_none_or(|activation| Path::new(&activation.derivation).is_file())
+    fn available(&self) -> bool {
+        self.activation.as_ref().map_or_else(
+            || {
+                self.drv
+                    .as_deref()
+                    .is_some_and(|drv| Path::new(drv).is_file())
+            },
+            |activation| activation.profile.is_dir() || Path::new(&activation.derivation).is_file(),
+        )
     }
 
     fn watches(&self, root: &Path) -> Result<Vec<Watch>, RouterError> {
@@ -292,7 +293,7 @@ pub(crate) fn resolve(
             .extract_if(.., |route| {
                 covers(route)
                     && route.context.as_ref() == Some(cache)
-                    && route.derivations_are_available()
+                    && route.available()
                     && route
                         .fingerprint
                         .as_ref()
@@ -318,7 +319,7 @@ pub(crate) fn resolve(
             return Ok(route);
         }
         let route = take(&mut routes, true).map_or_else(resolve, Ok)?;
-        if covers(&route) && route.context.is_some() && route.derivations_are_available() {
+        if covers(&route) && route.context.is_some() && route.available() {
             let updated = routes
                 .iter()
                 .filter(|old| !covers(old))
@@ -413,7 +414,7 @@ fn evaluate(
               (row: row.attr != attr && row.prefix != selected.prefix && covers selected.prefix row.prefix)
               entries);
           }};
-          drv = if shell == null then null else shell.drvPath;
+          drv = if activation == null && shell != null then shell.drvPath else null;
         }}"#
     );
     let output = command_in(nix, root, env)

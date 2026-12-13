@@ -66,7 +66,6 @@ esac
             project.join("route.json"),
             json!({
                 "attr": attr,
-                "drv": "/nix/store/mock.drv",
                 "scope": { "prefix": "", "excluded": ["alternate"] },
                 "snapshot": { "watched.toml": null, "manifest.toml": null },
                 "watches": ["watched.toml"],
@@ -360,6 +359,9 @@ fn failed_evaluation_never_emits_a_previous_environment_and_retries() -> io::Res
     let route = project.join("route.json");
     let valid = fs::read(&route)?;
     fs::remove_file(&route)?;
+    // A realized profile survives collection of its derivation until a flake input changes.
+    assert!(cmd.output()?.status.success());
+    fs::write(project.join("fingerprint"), "updated")?;
     let failed = cmd.output()?;
     assert!(!failed.status.success());
     assert_eq!(failed.stdout, b"");

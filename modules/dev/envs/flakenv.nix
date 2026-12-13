@@ -40,17 +40,25 @@
         "[[ -n \${_FLAKENV_ACTIVE_DIR-}\${DIRENV_DIFF-} && \${SESSION_ENV_STAMP-} != ${sessionEnvStamp} &&"
         + " -z ${skipActivation} ]]";
       hook = ''
-        _flakenv_run() {
-          local _patch _rc=0
-          _patch=$(command ${lib.escapeShellArg flakenvBin} sync "$@") || _rc=$?
-          [[ -n $_patch ]] || return "$_rc"
-          eval "$_patch"
-          # Both collectors follow open store descriptors, even after the layout expires.
-          if [[ -n ''${_flakenv_fd-} ]]; then
+        # A launcher can pass its own open profile. Replace it with a shell-local descriptor.
+        if [[ -n ''${_flakenv_fd-} ]]; then
+          if { [[ /dev/fd/$_flakenv_fd -ef /dev/fd/0 ]]; } 2>/dev/null <"''${_FLAKENV_GCROOT-}"; then
+            _flakenv_open "$_FLAKENV_GCROOT" || return "$?"
             exec {_flakenv_fd}<&-
-            unset _flakenv_fd
           fi
-          if [[ -e ''${_FLAKENV_GCROOT-} ]]; then exec {_flakenv_fd}<"$_FLAKENV_GCROOT"; fi
+          unset _flakenv_fd
+          _flakenv_fd=''${_flakenv_next-}
+          unset _flakenv_next
+        fi
+        _flakenv_run() {
+          local _patch _rc=0 _flakenv_next
+          _patch=$(command ${lib.escapeShellArg flakenvBin} sync "$@") || _rc=$?
+          [[ -z $_patch ]] || eval "$_patch" || return "$?"
+          # An inherited layer can already be current when a child shell starts.
+          if [[ -n ''${_FLAKENV_GCROOT-} && -z ''${_flakenv_fd-} ]]; then
+            _flakenv_open "$_FLAKENV_GCROOT" || return "$?"
+            _flakenv_fd=$_flakenv_next
+          fi
           return "$_rc"
         }
         _flakenv_leave() { _flakenv_run --leave; }
@@ -68,6 +76,9 @@
       '';
 
       zshHookText = ''
+        _flakenv_open() {
+          zmodload zsh/system && sysopen -r -o cloexec -u _flakenv_next "$1"
+        }
         ${hook}
         autoload -Uz add-zsh-hook
         # Keep the result of a successful cd independent of activation status.
@@ -89,6 +100,10 @@
         # shellcheck shell=bash
         [[ -n ''${BASH_VERSION-} && -z ''${DIRENV_IN_ENVRC-}''${_DF_IN_AGENT_ENV-}''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
         export _DF_IN_AGENT_ENV=1
+        _flakenv_open() {
+          type -t fdflags >/dev/null || enable -f ${pkgs.bashInteractive}/lib/bash/fdflags fdflags || return "$?"
+          exec {_flakenv_next}<"$1" && fdflags -s +cloexec "$_flakenv_next"
+        }
         ${hook}
         if ${staleLayer}; then _flakenv_leave || :; fi
         # shellcheck disable=SC1091

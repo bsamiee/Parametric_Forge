@@ -10,14 +10,16 @@ mod trust;
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, Read};
+use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use clap::{Parser, Subcommand, ValueEnum};
+use rustix::io::{FdFlags, fcntl_setfd};
 use thiserror::Error;
 
-use crate::cache::{Active, CacheError, Target, internal};
+use crate::cache::{Active, CacheError, Project, Target, internal};
 use crate::hooks::{
     ACTIVE_DIR, Changes, ClaudeInput, Env, GC_ROOT, Layer, NATIVE_ROOT, NATIVE_STATE, Patch, STATE,
     command_in,
@@ -25,7 +27,7 @@ use crate::hooks::{
 use crate::router::{RootKind, Route, RouterError, discover_root};
 use crate::trust::{
     StorageDirs, TrustError, TrustState, allow_root, canonical_or_self, deny_root, evaluate_trust,
-    hash_flake_inputs, parse_trusted_prefixes,
+    hash_flake_inputs, parse_trusted_prefixes, with_file_lock,
 };
 
 // --- [ERRORS] ----------------------------------------------------------------------------
@@ -80,7 +82,7 @@ enum Action {
     Export {
         #[arg(value_enum)]
         format: Format,
-        /// Emit variables only, for an IPC consumer.
+        /// Omit the profile path and other activation state for an IPC consumer.
         #[arg(long)]
         clean: bool,
     },
@@ -259,9 +261,9 @@ impl Runtime {
             dirs: &self.dirs,
             root,
             route,
+            system: &self.system,
             nix: &self.nix,
             bash: &self.bash,
-            angrr: self.angrr.as_deref(),
             priority: &self.priority,
         }
     }
@@ -281,19 +283,29 @@ impl Runtime {
         }
         let mut route = router::resolve(self, root, cwd, choice, base, false)?;
         let watches = std::mem::take(&mut route.inputs);
-        let mut active = self.target(root, &route).compute(base, watches)?;
-        if active
-            .watches
-            .iter_mut()
-            .any(|watch| !watch.refresh(root, &self.git, base))
-            || route.fingerprint.as_ref().is_some_and(|expected| {
-                router::fingerprint(&self.nix, root, base).as_ref() != Some(expected)
-            })
-            || hash_flake_inputs(root)? != hash
-            || evaluate_trust(&self.dirs, root, &hash, &self.trusted) != TrustState::Allowed
-        {
-            return Err(CliError::Changed(root.to_path_buf()));
-        }
+        let target = self.target(root, &route);
+        let mut active = target.compute(base, watches)?;
+        let _lease = cache::lease(&self.dirs)?;
+        with_file_lock(
+            &active.layout.join("build.lock"),
+            || -> Result<_, CliError> {
+                if active
+                    .watches
+                    .iter_mut()
+                    .any(|watch| !watch.refresh(root, &self.git, base))
+                    || route.fingerprint.as_ref().is_some_and(|expected| {
+                        router::fingerprint(&self.nix, root, base).as_ref() != Some(expected)
+                    })
+                    || hash_flake_inputs(root)? != hash
+                    || evaluate_trust(&self.dirs, root, &hash, &self.trusted) != TrustState::Allowed
+                {
+                    return Err(CliError::Changed(root.to_path_buf()));
+                }
+                target.publish(&mut active, base)?;
+                Ok(())
+            },
+        )?;
+        cache::touch(self.angrr.as_deref(), &active.layout);
         Ok((route, active))
     }
 
@@ -301,54 +313,52 @@ impl Runtime {
         &self,
         cwd: &Path,
         choice: Option<&str>,
-        launch: bool,
-    ) -> Result<(Env, Vec<String>), CliError> {
+        tracked: bool,
+    ) -> Result<Project, CliError> {
         let root = self.root(cwd);
         if choice.is_none()
             && let Some(RootKind::Flake(root)) = &root
             && self.native_root.as_ref() == Some(root)
         {
-            return Ok((self.env.clone(), Vec::new()));
+            return Ok(self.env.clone().into());
         }
         let mut base = self.base();
         match root {
             Some(RootKind::Envrc(_)) if choice.is_none() => {
                 let patch = self.direnv(cwd, &base)?;
                 hooks::apply(&mut base, patch);
-                Ok((base, Vec::new()))
+                Ok(base.into())
             }
             Some(RootKind::Flake(root)) => {
                 self.leave_direnv(&mut base)?;
                 let (route, active) = self.activate(&root, cwd, choice, &base)?;
-                let unsets = active.unsets.iter().cloned().collect();
-                let env = if launch {
-                    Self::track(cwd, root, route, active, &base)?
+                if tracked {
+                    Self::track(cwd, root, route, active, &base)
                 } else {
-                    active.variables
-                };
-                Ok((env, unsets))
+                    Ok(active.project)
+                }
             }
             None | Some(RootKind::Envrc(_)) if choice.is_some() => {
                 Err(CliError::NoFlake(cwd.to_path_buf()))
             }
             None | Some(RootKind::Envrc(_)) => {
                 self.leave_direnv(&mut base)?;
-                Ok((base, Vec::new()))
+                Ok(base.into())
             }
         }
     }
 
-    fn patch(&self, env: &Env, unsets: Vec<String>, clean: bool) -> Patch {
-        let mut patch = hooks::diff(&self.env, env);
-        patch.extend(unsets.into_iter().map(|key| (key, None)));
+    fn patch(&self, project: &Project, clean: bool) -> Patch {
+        let mut patch = hooks::diff(&self.env, &project.variables);
+        patch.extend(project.unsets.iter().map(|key| (key.clone(), None)));
         if clean {
             patch.retain(|key, value| {
-                !internal(key)
+                key == GC_ROOT
+                    || !internal(key)
                     || (value.is_none()
                         && matches!(
                             key.as_str(),
                             ACTIVE_DIR
-                                | GC_ROOT
                                 | STATE
                                 | NATIVE_ROOT
                                 | NATIVE_STATE
@@ -367,8 +377,9 @@ impl Runtime {
         route: Route,
         active: Active,
         base: &Env,
-    ) -> Result<Env, CliError> {
-        let mut vars = active.variables;
+    ) -> Result<Project, CliError> {
+        let mut project = active.project;
+        let vars = &mut project.variables;
         let layer = Layer::new(
             cwd.to_path_buf(),
             root,
@@ -376,23 +387,14 @@ impl Runtime {
             active.watches,
             active.layout,
             base,
-            &vars,
+            vars,
         );
         vars.insert(
             ACTIVE_DIR.to_owned(),
             format!("{}#{}", layer.root.display(), layer.attr),
         );
-        vars.insert(
-            GC_ROOT.to_owned(),
-            layer
-                .layout
-                .join("gcroot")
-                .canonicalize()?
-                .to_string_lossy()
-                .into_owned(),
-        );
         vars.insert(STATE.to_owned(), serde_json::to_string(&layer)?);
-        Ok(vars)
+        Ok(project)
     }
 
     fn sync(&self, cwd: &Path, leave: bool, force: bool) -> Result<(), CliError> {
@@ -402,7 +404,7 @@ impl Runtime {
         {
             return Ok(());
         }
-        let mut clean = self.base();
+        let mut clean = Project::from(self.base());
         if let Some(RootKind::Flake(root)) = &target
             && !force
             && let Some(layer) = &self.layer
@@ -410,7 +412,7 @@ impl Runtime {
             && layer.covers(cwd)
             && layer.owns_path_in(&self.env)
             && let Ok(_lease) = cache::lease(&self.dirs)
-            && layer.source_is_current(self, &clean)
+            && layer.source_is_current(self, &clean.variables)
             && hash_flake_inputs(root).is_ok_and(|hash| {
                 evaluate_trust(&self.dirs, root, &hash, &self.trusted) == TrustState::Allowed
             })
@@ -420,24 +422,21 @@ impl Runtime {
         }
         let result = match target {
             Some(RootKind::Envrc(_)) => self
-                .direnv(cwd, &clean)
-                .map(|patch| hooks::apply(&mut clean, patch)),
-            Some(RootKind::Flake(root)) => self.leave_direnv(&mut clean).and_then(|()| match self
-                .activate(&root, cwd, None, &clean)
-            {
-                Ok((route, active)) => {
-                    clean = Self::track(cwd, root, route, active, &clean)?;
-                    Ok(())
+                .direnv(cwd, &clean.variables)
+                .map(|patch| hooks::apply(&mut clean.variables, patch)),
+            Some(RootKind::Flake(root)) => self.leave_direnv(&mut clean.variables).and_then(|()| {
+                match self.activate(&root, cwd, None, &clean.variables) {
+                    Ok((route, active)) => {
+                        clean = Self::track(cwd, root, route, active, &clean.variables)?;
+                        Ok(())
+                    }
+                    Err(CliError::Blocked { .. }) => Ok(()),
+                    Err(err) => Err(err),
                 }
-                Err(CliError::Blocked { .. }) => Ok(()),
-                Err(err) => Err(err),
             }),
-            None => self.leave_direnv(&mut clean),
+            None => self.leave_direnv(&mut clean.variables),
         };
-        print!(
-            "{}",
-            hooks::render_shell(&self.patch(&clean, Vec::new(), false))
-        );
+        print!("{}", hooks::render_shell(&self.patch(&clean, false)));
         result
     }
 
@@ -589,7 +588,7 @@ impl Runtime {
                         root.display(),
                         route.attr,
                         layout.display(),
-                        layout.join("gcroot").exists()
+                        target.rooted(&layout)
                     );
                 }
                 Ok(())
@@ -613,8 +612,12 @@ fn run() -> Result<(), CliError> {
     let runtime = Runtime::new()?;
     match cli.command {
         Action::Export { format, clean } => {
-            let (env, unsets) = runtime.project(&cwd, None, false)?;
-            let patch = runtime.patch(&env, unsets, clean || matches!(format, Format::Json));
+            let tracked = !clean && !matches!(format, Format::Json);
+            let mut project = runtime.project(&cwd, None, tracked)?;
+            if clean {
+                project.variables.remove(GC_ROOT);
+            }
+            let patch = runtime.patch(&project, !tracked);
             match format {
                 Format::Bash | Format::Zsh => print!("{}", hooks::render_shell(&patch)),
                 Format::Json => println!("{}", serde_json::to_string(&patch)?),
@@ -626,8 +629,14 @@ fn run() -> Result<(), CliError> {
             let [program, args @ ..] = command.as_slice() else {
                 return Ok(());
             };
-            let (env, _) = runtime.project(&cwd, dev_shell.as_deref(), true)?;
-            Err(runtime.exec(Command::new(program).args(args), &env))
+            let project = runtime.project(&cwd, dev_shell.as_deref(), true)?;
+            // Exec replaces the launcher. Keep its profile reachable even for a non-shell command.
+            let mut child = Command::new(program);
+            if let Some(profile) = &project.profile {
+                fcntl_setfd(&profile.file, FdFlags::empty()).map_err(io::Error::from)?;
+                child.env("_flakenv_fd", profile.file.as_raw_fd().to_string());
+            }
+            Err(runtime.exec(child.args(args), &project.variables))
         }
         Action::Hook {
             target: HookTarget::Claude,

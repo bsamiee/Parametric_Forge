@@ -1,6 +1,7 @@
 // --- [IMPORTS] ---------------------------------------------------------------------------
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -10,11 +11,11 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::hooks::{Env, command_in};
+use crate::hooks::{Env, GC_ROOT, command_in};
 use crate::router::{Route, Watch};
 use crate::trust::{
-    StorageDirs, TrustError, ensure_dir_private, io_err, remove_if_exists, sha256_hex,
-    with_file_lock, write_atomic_private,
+    StorageDirs, TrustError, ensure_dir_private, io_err, sha256_hex, with_file_lock,
+    write_atomic_private,
 };
 
 // --- [CONSTANTS] -------------------------------------------------------------------------
@@ -74,7 +75,7 @@ const SHELL_VARS: &[&str] = &[
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Activation {
     version: u32,
-    profile: PathBuf,
+    pub(crate) profile: PathBuf,
     pub(crate) derivation: String,
     path: Vec<Value>,
     variables: BTreeMap<String, Variable>,
@@ -108,16 +109,29 @@ pub(crate) struct Target<'a> {
     pub(crate) dirs: &'a StorageDirs,
     pub(crate) root: &'a Path,
     pub(crate) route: &'a Route,
+    pub(crate) system: &'a str,
     pub(crate) nix: &'a str,
     pub(crate) bash: &'a str,
-    pub(crate) angrr: Option<&'a str>,
     pub(crate) priority: &'a [String],
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Project {
+    pub(crate) variables: Env,
+    pub(crate) unsets: BTreeSet<String>,
+    pub(crate) profile: Option<Profile>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Profile {
+    path: PathBuf,
+    pub(crate) file: fs::File,
+    pending: Option<tempfile::TempDir>,
 }
 
 #[derive(Debug)]
 pub(crate) struct Active {
-    pub(crate) variables: Env,
-    pub(crate) unsets: BTreeSet<String>,
+    pub(crate) project: Project,
     pub(crate) watches: Vec<Watch>,
     pub(crate) layout: PathBuf,
 }
@@ -226,6 +240,25 @@ pub(crate) fn lease(dirs: &StorageDirs) -> Result<fs::File, TrustError> {
     Ok(file)
 }
 
+impl Profile {
+    fn open(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            file: fs::File::open(path)?,
+            path: path.to_path_buf(),
+            pending: None,
+        })
+    }
+}
+
+impl From<Env> for Project {
+    fn from(variables: Env) -> Self {
+        Self {
+            variables,
+            ..Self::default()
+        }
+    }
+}
+
 impl Target<'_> {
     pub(crate) fn layout(&self) -> PathBuf {
         let key = sha256_hex(&[
@@ -233,7 +266,7 @@ impl Target<'_> {
             b"\0",
             self.route.attr.as_bytes(),
             b"\0",
-            self.route.drv.as_deref().unwrap_or_default().as_bytes(),
+            self.system.as_bytes(),
         ]);
         self.dirs.layouts_dir().join(key)
     }
@@ -286,59 +319,133 @@ impl Target<'_> {
         }
     }
 
-    fn realize(&self, layout: &Path, activation: &Activation, env: &Env) -> Result<(), CacheError> {
-        let link = layout.join("gcroot");
-        with_file_lock(&layout.join("build.lock"), || {
-            if !fs::read_link(&link).is_ok_and(|p| p == activation.profile)
-                || !activation.profile.is_dir()
-            {
+    fn prepare(
+        &self,
+        layout: &Path,
+        activation: &Activation,
+        env: &Env,
+    ) -> Result<Profile, CacheError> {
+        if activation.version != 1 {
+            return Err(CacheError::Version(activation.version));
+        }
+        let open = || Profile::open(&activation.profile);
+        match open() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let candidate = tempfile::tempdir_in(layout).map_err(io_err(layout))?;
                 self.command(
                     command_in(self.nix, self.root, env)
                         .args(["build", "--out-link"])
-                        .arg(&link)
+                        .arg(candidate.path().join("result"))
                         .arg(format!("{}^out", activation.derivation)),
                     "nix build",
                 )?;
+                // The temporary root can retire only after the process owns the output.
+                Ok(open().map_err(io_err(&activation.profile))?)
             }
-            Ok(())
-        })
+            result => Ok(result.map_err(io_err(&activation.profile))?),
+        }
     }
 
-    fn apply_profile(&self, layout: &Path, env: &mut Env) -> Result<(), CacheError> {
-        let rc = layout.join("profile.rc");
-        let profile = with_file_lock(&layout.join("build.lock"), || -> Result<_, CacheError> {
-            if self.route.drv.is_none() || !rc.is_file() || !layout.join("gcroot").exists() {
-                let args_prefix = [
+    pub(crate) fn publish(&self, active: &mut Active, env: &Env) -> Result<(), CacheError> {
+        let Some(profile) = &mut active.project.profile else {
+            return Ok(());
+        };
+        let link = active.layout.join("gcroot");
+        if !fs::read_link(&link).is_ok_and(|p| p == profile.path) {
+            self.command(
+                command_in(self.nix, self.root, env)
+                    .args(["build", "--out-link"])
+                    .arg(&link)
+                    .arg(&profile.path),
+                "nix build",
+            )?;
+        }
+        if let Some(staged) = profile.pending.take() {
+            let rc = active.layout.join("profile.rc");
+            fs::rename(staged.path().join("profile.rc"), &rc).map_err(io_err(&rc))?;
+        }
+        active.project.variables.insert(
+            GC_ROOT.to_owned(),
+            profile.path.to_string_lossy().into_owned(),
+        );
+        active.watches.push(Watch::new(link));
+        Ok(())
+    }
+
+    pub(crate) fn rooted(&self, layout: &Path) -> bool {
+        let Ok(profile) = fs::read_link(layout.join("gcroot")) else {
+            return false;
+        };
+        profile.exists()
+            && self.route.activation.as_ref().map_or_else(
+                || self.cached_script(layout, &profile).is_some(),
+                |activation| activation.profile == profile,
+            )
+    }
+
+    // Bind a native script to its input and output. A rejected revision can never reuse another root.
+    fn header(&self, profile: &Path) -> String {
+        let drv = self.route.drv.as_deref().unwrap_or_default();
+        format!(
+            "# {}\n",
+            sha256_hex(&[drv.as_bytes(), b"\0", profile.as_os_str().as_bytes()])
+        )
+    }
+
+    fn cached_script(&self, layout: &Path, profile: &Path) -> Option<fs::File> {
+        self.route.drv.as_ref()?;
+        let mut script = fs::File::open(layout.join("profile.rc")).ok()?;
+        if let Ok(epoch) = fs::metadata(layout.join("invalidated"))
+            && epoch.modified().ok()? >= script.metadata().ok()?.modified().ok()?
+        {
+            return None;
+        }
+        let header = self.header(profile);
+        let mut bytes = vec![0; header.len()];
+        script.read_exact(&mut bytes).ok()?;
+        (header.as_bytes() == bytes).then_some(script)
+    }
+
+    fn native(&self, layout: &Path, env: &Env) -> Result<(Profile, fs::File), CacheError> {
+        if let Ok(profile) = fs::read_link(layout.join("gcroot"))
+            && let Some(script) = self.cached_script(layout, &profile)
+            && let Ok(selected) = Profile::open(&profile)
+        {
+            return Ok((selected, script));
+        }
+        let candidate = tempfile::tempdir_in(layout).map_err(io_err(layout))?;
+        let link = candidate.path().join("profile");
+        let installable = self.route.drv.as_ref().map_or_else(
+            || match self.route.attr.as_str() {
+                "default" => ".".to_owned(),
+                attr => format!(".#{attr}"),
+            },
+            |drv| format!("{drv}^out"),
+        );
+        let output = self.command(
+            command_in(self.nix, self.root, env)
+                .args([
                     "print-dev-env",
                     "--no-update-lock-file",
                     "--option",
                     "allow-import-from-derivation",
                     "false",
                     "--profile",
-                ];
-                let installable = self.route.drv.as_ref().map_or_else(
-                    || {
-                        if self.route.attr == "default" {
-                            ".".to_owned()
-                        } else {
-                            format!(".#{}", self.route.attr)
-                        }
-                    },
-                    |drv| format!("{drv}^out"),
-                );
-                let output = self.command(
-                    command_in(self.nix, self.root, env)
-                        .args(args_prefix)
-                        .arg(layout.join("gcroot"))
-                        .arg(installable),
-                    "nix print-dev-env",
-                )?;
-                write_atomic_private(&rc, &output.stdout)?;
-            }
-            // An open file keeps this revision alive across concurrent reloads.
-            Ok(fs::File::open(&rc).map_err(io_err(&rc))?)
-        })?;
-        self.hook(RUN_PROFILE, profile.into(), env)
+                ])
+                .arg(&link)
+                .arg(installable),
+            "nix print-dev-env",
+        )?;
+        let profile = link.canonicalize().map_err(io_err(&link))?;
+        let rc = candidate.path().join("profile.rc");
+        write_atomic_private(
+            &rc,
+            &[self.header(&profile).as_bytes(), &output.stdout].concat(),
+        )?;
+        let script = fs::File::open(&rc).map_err(io_err(&rc))?;
+        let mut selected = Profile::open(&profile).map_err(io_err(&profile))?;
+        selected.pending = Some(candidate);
+        Ok((selected, script))
     }
 
     fn hook(&self, script: &str, input: Stdio, env: &mut Env) -> Result<(), CacheError> {
@@ -370,14 +477,14 @@ impl Target<'_> {
     ) -> Result<Active, CacheError> {
         let mut env = before.clone();
         let mut unsets = BTreeSet::new();
-        let _lease = lease(self.dirs)?;
         let layout = self.layout();
+        let guard = lease(self.dirs)?;
         watches.push(Watch::new(layout.join("invalidated")));
-        if let Some(activation) = &self.route.activation {
-            if activation.version != 1 {
-                return Err(CacheError::Version(activation.version));
-            }
-            self.realize(&layout, activation, before)?;
+        let profile = if let Some(activation) = &self.route.activation {
+            let selected = with_file_lock(&layout.join("build.lock"), || {
+                self.prepare(&layout, activation, before)
+            })?;
+            drop(guard);
             let bin = activation.profile.join("bin");
             let path = prepend_path(
                 [bin.to_string_lossy().as_ref()],
@@ -426,9 +533,14 @@ impl Target<'_> {
                 self.hook(&script, Stdio::null(), &mut env)?;
             }
             watches.push(Watch::new(bin));
+            selected
         } else {
-            self.apply_profile(&layout, &mut env)?;
-        }
+            let (selected, script) =
+                with_file_lock(&layout.join("build.lock"), || self.native(&layout, before))?;
+            drop(guard);
+            self.hook(RUN_PROFILE, script.into(), &mut env)?;
+            selected
+        };
         if !self.priority.is_empty() {
             let path = prepend_path(
                 self.priority.iter().map(String::as_str),
@@ -437,11 +549,12 @@ impl Target<'_> {
             env.extend(path.map(|p| ("PATH".to_owned(), p)));
         }
         unsets.retain(|key| !env.contains_key(key));
-        watches.push(Watch::new(layout.join("gcroot")));
-        touch(self.angrr, &layout);
         Ok(Active {
-            variables: env,
-            unsets,
+            project: Project {
+                variables: env,
+                unsets,
+                profile: Some(profile),
+            },
             watches,
             layout,
         })
@@ -451,7 +564,6 @@ impl Target<'_> {
         let _lease = lease(self.dirs)?;
         let layout = self.layout();
         with_file_lock(&layout.join("build.lock"), || {
-            remove_if_exists(&layout.join("profile.rc"))?;
             write_atomic_private(&layout.join("invalidated"), b"")?;
             Ok(())
         })

@@ -74,6 +74,7 @@ impl Layer {
         let changes = Changes(
             diff(before, after)
                 .into_iter()
+                .filter(|(key, _)| key != GC_ROOT)
                 .map(|(key, value)| {
                     let previous = before.get(&key).cloned();
                     (
@@ -207,7 +208,16 @@ pub(crate) fn render_shell(patch: &Patch) -> String {
             }
         }
     }
-    script
+    // Hold the replacement before changing PATH or closing the previous shell's descriptor.
+    let release = "if [[ -n ${_flakenv_fd-} ]]; then exec {_flakenv_fd}<&-; unset _flakenv_fd; fi";
+    match patch.get(GC_ROOT) {
+        Some(Some(root)) => format!(
+            "if typeset -f _flakenv_open >/dev/null; then _flakenv_open {path}; else exec {{_flakenv_next}}<{path}; fi && {{\n{release}\n_flakenv_fd=$_flakenv_next\nunset _flakenv_next\n{script}}}\n",
+            path = shell_quote(root)
+        ),
+        Some(None) => format!("{release}\n{script}"),
+        None => script,
+    }
 }
 
 pub(crate) fn append_claude(path: &Path, executable: &Path) -> io::Result<()> {
