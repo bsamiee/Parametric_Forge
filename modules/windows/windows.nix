@@ -513,6 +513,8 @@ in
             guest --current-user powershell -NoProfile -EncodedCommand "$(encode "\$null = @(Get-Process PowerToys -ErrorAction Ignore).Count -or (Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}')))")"
 
             # Atuin joins the Mac's synced history; credentials come from 1Password at apply time
+            # PowerShell expands these in the guest
+            # shellcheck disable=SC2016
             atuin=${lib.escapeShellArg "${machinePath}; atuin"}
             guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin status")" 2>/dev/null | grep -q Username ||
               guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin login -u '$(op read ${lib.escapeShellArg refs.ATUIN_USERNAME.ref})' -p '$(op read ${lib.escapeShellArg refs.ATUIN_PASSWORD.ref})' -k '$(op read ${lib.escapeShellArg refs.ATUIN_KEY.ref})'")"

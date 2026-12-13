@@ -251,7 +251,7 @@
             }
             # Verified host retires older generations and a switched host returns to the generation it ran
             activate() {
-              local h=$1 out=$2 ran= since
+              local h=$1 out=$2 ran="" since
               local -a was
               mapfile -t was < <(on "$h" 'readlink -f /run/current-system ${profile}; readlink ${profile}; date +%s')
               since=''${was[3]-}
@@ -384,7 +384,8 @@
                 mapfile -t temp < <(realpath -- "''${TMPDIR:-/tmp}" /tmp | sort -u)
                 # Open paths and their ancestors mark entries in use
                 mapfile -t open < <(lsof -nP -Fn 2>/dev/null | awk '/^n\// { for (p = substr($0, 2); p != ""; sub(/\/[^\/]*$/, "", p)) if (!seen[p]++) print p }')
-                declare -A held="(''${|printf -v REPLY '[%q]=1 ' "''${open[@]}";})"
+                declare -A held
+                for path in "''${open[@]}"; do held[$path]=1; done
                 # Tool cleaners drop their own roots before collection frees them
                 clean_tools || status=1
                 ${lib.optionalString isDarwin ''
@@ -401,7 +402,8 @@
                 health)
                   probe "''${health[*]}" || status=1
                   # Degraded host names its failed units, since a crash-looping backend can sit behind a healthy router
-                  for h in ${lib.escapeShellArgs fleet}; do on "$h" ${lib.escapeShellArg deploySettle} || { printf 'redeploy: %s has failed units\n' "$h" >&2; status=1; }; done
+                  fleet=(${lib.escapeShellArgs fleet})
+                  for h in "''${fleet[@]}"; do on "$h" ${lib.escapeShellArg deploySettle} || { printf 'redeploy: %s has failed units\n' "$h" >&2; status=1; }; done
                   AWS_SHARED_CREDENTIALS_FILE=${lib.escapeShellArg osConfig.local.nix.secretFiles.awsCredentials} \
                     nix store info --store ${lib.escapeShellArg network.caches.private.store} >/dev/null || status=1
                   exit "$status"
