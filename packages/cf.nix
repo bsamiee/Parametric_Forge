@@ -1,5 +1,6 @@
 {
   fetchFromGitHub,
+  fetchPnpmDeps,
   mkPackageOverride,
   nix-update-script,
   nodejs,
@@ -9,7 +10,7 @@
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-mkPackageOverride (pkgs.cf.override { inherit nodejs pnpm_12; }) (
+mkPackageOverride (pkgs.cf.override { inherit fetchPnpmDeps nodejs pnpm_12; }) (
   finalAttrs: old: {
     version = "1.1.0";
     src = fetchFromGitHub {

@@ -607,6 +607,26 @@ in
       // dotnetTools
       // node
       // {
+        # nixpkgs' npm install hook indexes `npm pack --json` as an array, which npm 12 keys by package name
+        buildNpmPackage = lib.extendMkDerivation {
+          constructDrv = final.buildNpmPackage;
+          extendDrvArgs =
+            _:
+            {
+              nodejs ? final.nodejs,
+              ...
+            }:
+            {
+              npmInstallHook = (bp.npmHooks.override { inherit nodejs; }).npmInstallHook.overrideAttrs (old: {
+                buildCommand = old.buildCommand + ''
+                  substituteInPlace "$out/nix-support/setup-hook" --replace-fail "'.[0].files" "'first(.[]).files"
+                '';
+              });
+            };
+        };
+        # pnpm fetchers build their store fixup with the Node pnpm carries, so it installs through the npm 12 builder
+        pnpm-fixup-state-db = final.pnpm-fixup-state-db.override { inherit (self) buildNpmPackage; };
+        fetchPnpmDeps = final.fetchPnpmDeps.override { inherit (self) pnpm-fixup-state-db; };
         # Docker follows nixpkgs, with the local buildx release as its plugin
         docker = final.docker.override { inherit (self) docker-buildx; };
         docker-client = self.docker.override { clientOnly = true; };
