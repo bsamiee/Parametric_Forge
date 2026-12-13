@@ -542,7 +542,11 @@ let
               files
               |> lib.take (lib.last gates)
               |> lib.drop (lib.head gates + 1)
-              |> lib.filter (f: !lib.hasSuffix "/modules/users" f)
+              # nix-darwin orders both checks last. The gate always opens for installed app bundles.
+              |> lib.subtractLists [
+                "${inputs.nix-darwin}/modules/users"
+                "${inputs.nix-darwin}/modules/system/applications.nix"
+              ]
               |> map (f: "unexpected check inside users gate: ${f}")
             else
               [ "expected two Darwin user-check gate definitions, found ${toString (lib.length gates)}" ]
