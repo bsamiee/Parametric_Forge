@@ -302,9 +302,29 @@ in
               }
             fi
           '';
-          # POSIX sh artifact sourced by the system Bash setup and the agent hook
+          # POSIX sh artifact sourced by the system Bash setup and the agent hook; a current stamp and PATH order return before the rebuild parses
           sessionEnvShText = ''
             # shellcheck shell=sh
+            case "''${SESSION_ENV_STAMP-}::''${IN_NIX_SHELL-}::''${SESSION_PATH_PRIORITY-}::''${SESSION_PATH_MANAGED-}::''${PATH-}:" in
+              ${
+                lib.concatMapStringsSep " | "
+                  (
+                    rest:
+                    lib.escapeShellArg "${envStamp}::::${paths.SESSION_PATH_PRIORITY}::${paths.SESSION_PATH_MANAGED}::${paths.SESSION_PATH_PRIORITY}${
+                      lib.optionalString (prependPath != [ ]) ":"
+                    }"
+                    + rest
+                  )
+                  {
+                    true = [ "*" ];
+                    false = [
+                      "${lib.escapeShellArg "${paths.SESSION_PATH_MANAGED}:"}*"
+                      "*${lib.escapeShellArg ":${paths.SESSION_PATH_MANAGED}:"}*"
+                    ];
+                  }
+                  .${lib.boolToString (pathEntries == [ ])}
+              }) return 0 ;;
+            esac
             if [ "''${SESSION_ENV_STAMP:-}" != ${lib.escapeShellArg envStamp} ]; then
               for _k in ''${SESSION_ENV_NAMES:-}; do
                 case $_k in

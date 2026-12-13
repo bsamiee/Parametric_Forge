@@ -315,9 +315,11 @@ in
         # --- [SESSION_CACHE]
 
         stampName = "SESSION_CACHE_STAMP";
+        # A current stamp with every token present leaves nothing for the export lines to do
         cacheHeader = ''
           [ "''${${stampName}:-}" = "@stamp@" ] || unset @unset_names@
           export ${stampName}="@stamp@"
+          [ -z "${lib.foldr (name: held: "\${${name}:+${held}}") "1" tokenNames}" ] || return 0
         '';
         manifestHash =
           {

@@ -50,12 +50,12 @@
 
       # --- [LAUNCHD]
 
-      # PathState starts and maintains the multiplexer while its binary exists
+      # PathState starts and maintains the multiplexer while its binary exists; agents wait on its servers over TCP, which never lifts an Adaptive job out of Background
       config.launchd.agents.mcp-muxer = {
         enable = true;
         config = {
           ProgramArguments = [ muxer ];
-          ProcessType = "Adaptive";
+          ProcessType = "Standard";
           KeepAlive.PathState.${muxer} = true;
         };
       };

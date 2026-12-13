@@ -44,13 +44,19 @@
       programs.zoxide = {
         enable = true;
         package = pkgFor "zoxide";
-        options = [ "--cmd=cd" ];
+        options = [
+          "--cmd=cd"
+          "--hook=none"
+        ];
       };
 
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
+      # Ranking writes run behind the prompt; :A resolves symlinks as _ZO_RESOLVE_SYMLINKS asks, without a pwd subshell
       programs.zsh.initContent = lib.mkOrder zshOrder.zoxide ''
         source ${zoxideInit}/init.zsh
+        _zoxide-add() { \command zoxide add -- "''${PWD:A}" &! }
+        add-zsh-hook chpwd _zoxide-add
       '';
 
       local.zsh.deferred.zoxide = lib.hm.dag.entryAfter [ "compinit" ] ''

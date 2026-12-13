@@ -91,7 +91,7 @@
           ((''${#meta[@]} == 4)) || exit 0
           event=''${meta[0]} id=''${meta[1]} cwd=''${meta[2]}
           [[ ''${meta[3]} == 0 && -n $id && ($event == SessionEnd || -n $cwd) ]] || exit 0
-          read -ra proc < <(${ps} -o pgid=,tpgid=,args= -p "$PPID") || exit 0
+          read -ra proc < <(${ps} -o pgid=,tpgid=,args= -p "''${AGENT_PID:-$PPID}") || exit 0
           [[ ''${proc[0]-} =~ ^[1-9][0-9]*$ && ''${proc[0]} == "''${proc[1]-}" ]] || exit 0
           pgid=''${proc[0]}
           printf -v words '%s\n' "''${proc[@]:3}"

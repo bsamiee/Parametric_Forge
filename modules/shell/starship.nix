@@ -67,6 +67,7 @@
           palette = theme.name;
           palettes.${theme.name} = colors;
           continuation_prompt = "[${pointer}](muted) ";
+          # Toolchain versions come from pinned project shells, so language modules show symbols without running compilers
           format = lib.concatStrings [
             "$username"
             "$hostname"
@@ -138,6 +139,8 @@
           };
           git_state.style = "attention";
           git_status = {
+            # Gitoxide misses the counts of the largest repository; git returns them, faster without fsmonitor under load
+            use_git_executable = true;
             ignore_submodules = true;
             format = "([\\[ ](muted)$all_status$ahead_behind[\\]](muted) )";
             conflicted = "[${marks.conflict}$count ](bold ${roles.git.conflict.color.hex})";
@@ -162,7 +165,7 @@
           rust = {
             symbol = " ";
             style = "attention";
-            format = "[$symbol]($style)[($version)](subtle) ";
+            format = "[$symbol]($style) ";
             detect_extensions = [ ];
             detect_files = [
               "Cargo.toml"
@@ -173,8 +176,7 @@
           cpp = {
             disabled = false;
             style = "attention";
-            version_format = "v\${major}.\${minor}";
-            format = "[$symbol]($style)[($version(-$name))](subtle) ";
+            format = "[$symbol]($style) ";
             detect_extensions = [ ];
             detect_files = [
               "CMakeLists.txt"
@@ -185,15 +187,14 @@
           zig = {
             symbol = "Zig ";
             style = "syntax";
-            format = "[$symbol]($style)[($version)](subtle) ";
+            format = "[$symbol]($style) ";
             detect_extensions = [ ];
             detect_files = [ "build.zig.zon" ];
           };
           python = {
             symbol = "󰌠 ";
             style = "syntax";
-            version_format = "v\${major}.\${minor}";
-            format = "[$symbol]($style)[($version)](subtle)[( \\($virtualenv\\))](subtle) ";
+            format = "[$symbol]($style)[(\\($virtualenv\\) )](subtle)";
             detect_extensions = [ ];
             detect_folders = [
               "__pycache__"
@@ -207,16 +208,14 @@
           };
           nodejs = {
             symbol = "󰎙 ";
-            style = "success";
-            not_capable_style = "danger";
-            format = "[$symbol]($style)[($version)](subtle)( [requires $engines_version](danger)) ";
+            # $style runs node for the engines check, so the color stays literal
+            format = "[$symbol](success) ";
             detect_extensions = [ ];
           };
           dotnet = {
             symbol = " ";
             style = "structural";
-            version_format = "v\${major}";
-            format = "[$symbol]($style)[($version)( $tfm)](subtle) ";
+            format = "[$symbol]($style)[($tfm )](subtle)";
             detect_extensions = [ ];
             detect_files = [
               "global.json"

@@ -64,7 +64,8 @@ in
       # --- [TERM_GUARD]
 
       zshHasEditor = "[[ -o zle && -t 0 && -t 1 ]]";
-      zshTermGuard = "${zshHasEditor} && [[ -n \${TERM-} && $TERM != (dumb|linux) && -z \${CLAUDECODE-}\${CODEX_SANDBOX-}\${ANTIGRAVITY_AGENT-} ]]";
+      # zsh -ic runs one command and never draws a prompt
+      zshTermGuard = "${zshHasEditor} && [[ -z \${ZSH_EXECUTION_STRING+x} && -n \${TERM-} && $TERM != (dumb|linux) && -z \${CLAUDECODE-}\${CODEX_SANDBOX-}\${ANTIGRAVITY_AGENT-} ]]";
 
       # --- [WORDCODE]
 

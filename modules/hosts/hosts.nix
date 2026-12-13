@@ -164,7 +164,7 @@ let
           };
           gateways = mkOption { type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+"); };
         });
-        # CPU cores the host's concurrent builds share, split evenly across its jobs
+        # CPU cores each build may use
         cores = nullable types.ints.positive;
         jobs = defaultOption types.ints.positive 1;
         # Memory and persistent data disk in MiB a guest's launcher allocates, and a guest without a disk keeps no state

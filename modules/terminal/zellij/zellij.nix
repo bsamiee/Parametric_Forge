@@ -464,7 +464,7 @@ in
           )
         }; }
         [[ ''${ cat -- "$zellij_grants" 2>/dev/null; } == "$zellij_granted" ]] ||
-          run install -Dm644 /dev/stdin "$zellij_grants" <<<"$zellij_granted"
+          { run mkdir -p -- "''${zellij_grants%/*}" && run tee -- "$zellij_grants" >/dev/null; } <<<"$zellij_granted"
       '';
       config.local.initialFiles.zellij = {
         target = settingsFile;

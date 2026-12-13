@@ -12,7 +12,8 @@
     ];
     # Performance cores only, efficiency cores stay with the desktop
     cores = 12;
-    jobs = 2;
+    # Uncached builds left to the Mac are mostly single-core configuration files
+    jobs = 4;
     stateVersion = {
       os = 7;
       hm = "27.05";

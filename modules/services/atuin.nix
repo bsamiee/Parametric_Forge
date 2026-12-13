@@ -248,18 +248,27 @@ in
       }:
       let
         atuin = lib.getExe config.programs.atuin.package;
+        # Session id and proxy probe read no configuration, so each shell start skips the wrapper
+        bare = lib.getExe config.programs.atuin.package.configuration.package;
+        probe = lib.escapeShellArg "${bare} __internal pty-proxy-active";
 
         # --- [ZSH_INIT_SCRIPT]
 
+        # Probe and exec name the same closure, as the probe exists to prove the exec target runs
         ptyProxyInit = zshInit "atuin-pty-proxy-init" { } ''
           ${atuin} pty-proxy init zsh > $out/init.zsh
+          substituteInPlace $out/init.zsh \
+            --replace-fail 'atuin __internal pty-proxy-active' ${probe} \
+            --replace-fail 'exec atuin pty-proxy' ${lib.escapeShellArg "exec ${atuin} pty-proxy"}
         '';
         shellInit = zshInit "atuin-init" { } ''
           HOME="$TMPDIR" ${atuin} init zsh > $out/init.zsh
           substituteInPlace $out/init.zsh \
             --replace-fail \
               '(ATUIN_SHELL=zsh atuin __internal prepare-search-index >/dev/null 2>&1 &)' \
-              ""
+              "" \
+            --replace-fail 'atuin __internal pty-proxy-active' ${probe} \
+            --replace-fail '$(atuin uuid)' ${lib.escapeShellArg "$(${bare} uuid)"}
         '';
       in
       {
@@ -299,6 +308,8 @@ in
         # --- [LAUNCHD]
 
         # --force takes over a daemon that a shell client autostarted before the agent
+        # Every command's history start waits up to 2 s on the daemon, so builds that saturate the machine must not throttle it
+        launchd.agents.atuin-daemon.config.ProcessType = lib.mkForce "Interactive";
         launchd.agents.atuin-daemon.config.ProgramArguments = lib.mkForce [
           atuin
           "daemon"
@@ -309,8 +320,9 @@ in
         # --- [ZSH_INIT]
 
         programs.zsh = {
+          # Atuin refuses the proxy under -c, but only after starting a process to ask
           envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
-            [[ ! -o interactive || ''${TERM-} == dumb ]] || source ${ptyProxyInit}/init.zsh
+            [[ ! -o interactive || -n ''${ZSH_EXECUTION_STRING+x} || ''${TERM-} == dumb ]] || source ${ptyProxyInit}/init.zsh
           '';
           initContent = lib.mkOrder zshOrder.atuin ''
             if ${zshHasEditor}; then

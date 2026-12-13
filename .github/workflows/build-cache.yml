@@ -16,7 +16,8 @@ on:
 
 concurrency:
     group: ${{ format('build-cache-{0}', case(github.event_name == 'pull_request', github.event.pull_request.number, github.event_name == 'push', github.ref, github.run_id)) }}
-    cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+    # A push waits for the running build, which uploads only finished paths, and a newer push replaces it in the queue
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
@@ -55,12 +56,23 @@ jobs:
                   cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   cache-signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
-                  dev-shell: ci-jobs
-            - name: Check formatting
-              run: nix fmt -- --ci
             - name: Evaluate every job and select the rows missing from the caches
               id: plan
               run: nix run --no-update-lock-file .#ci-plan >>"$GITHUB_OUTPUT"
+
+    # --- [FORMAT]
+
+    format:
+        name: Format
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        steps:
+            - *checkout
+            - *setup
+            - name: Check formatting
+              run: nix fmt -- --ci
 
     # --- [BUILD]
 
@@ -91,7 +103,7 @@ jobs:
                   ATTR: ${{ matrix.attr }}
                   PUBLISH: ${{ steps.nix.outputs.publish-store }}
               # Each locally built path uploads as it finishes, so a failed, cancelled or timed-out job leaves no rework
-              run: nix-fast-build --flake ".#$ATTR" --skip-cached ${PUBLISH:+--copy-to "$PUBLISH" --push-build-closure}
+              run: nix run --inputs-from . nixpkgs#nix-fast-build -- --flake ".#$ATTR" --skip-cached ${PUBLISH:+--copy-to "$PUBLISH" --push-build-closure}
 
     # --- [ASSEMBLE]
 
@@ -113,7 +125,7 @@ jobs:
 
     gate:
         name: CI
-        needs: [plan, build, assemble]
+        needs: [plan, format, build, assemble]
         if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 1

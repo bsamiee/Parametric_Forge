@@ -105,7 +105,8 @@
  
 --- a/src/execution_admission.rs
 +++ b/src/execution_admission.rs
-@@ -54,11 +54,14 @@
+@@ -53,13 +53,21 @@
+ /// Starts the service if needed and reserves an implicit token for execution.
  pub(crate) fn acquire(server: &Path) -> Result<Allocation> {
      let paths = Paths::discover()?;
 -    let result = Command::new(server)
@@ -115,8 +116,13 @@
 -        .status()
 -        .with_context(|| format!("cannot start buildbroker through {}", server.display()))?;
 -    ensure!(result.success(), "buildbroker startup failed");
-+    // Explicit capacity still goes through the CLI's validation.
-+    if std::env::var_os("BUILDBROKER_JOBS").is_some() || client::status(&paths)?.is_none() {
++    // A running daemon at the requested capacity admits builds without a start round trip.
++    let running = matches!(
++        client::status(&paths)?,
++        Some(Response::Status { draining: false, jobs, .. })
++            if std::env::var_os("BUILDBROKER_JOBS").is_none_or(|requested| requested == *jobs.to_string())
++    );
++    if !running {
 +        let result = Command::new(server)
 +            .arg("start")
 +            .stdin(Stdio::null())
@@ -127,6 +133,7 @@
 +    }
      let lifecycle = locks::lifecycle(&paths)?;
      let participants = locks::private_file(&paths, "participants.lock", false)?;
+     FileExt::lock_shared(&participants)?;
 --- a/src/protocol.rs
 +++ b/src/protocol.rs
 @@ -125,10 +125,13 @@

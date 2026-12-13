@@ -211,6 +211,8 @@ in
             };
           };
           scoopfile = "\\\\Mac\\${share}\\scoopfile.json";
+          debloat = import ./_debloat.nix { inherit lib; };
+          debloatStamp = "$os = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'; $stamp = '${builtins.hashString "sha256" "${manifest.pins.win11debloat.hash}${builtins.toJSON debloat}"} {0}.{1}' -f $os.CurrentBuildNumber, $os.UBR";
           configuration = {
             "$schema" =
               "https://raw.githubusercontent.com/PowerShell/DSC/main/schemas/2023/08/config/document.json";
@@ -240,6 +242,17 @@ in
                   status = "Running";
                 };
               }
+              # 1Password's agent serves the OpenSSH pipe only while the stock agent service stays off
+              {
+                type = "Microsoft.Windows/Service";
+                name = "ssh-agent";
+                dependsOn = [ "Microsoft.OpenSSH.Preview" ];
+                properties = {
+                  name = "ssh-agent";
+                  startType = "Disabled";
+                  status = "Stopped";
+                };
+              }
               # Win32-OpenSSH from WinGet replaces the inbox client
               {
                 type = "Microsoft.Windows/FeatureOnDemandList";
@@ -255,9 +268,10 @@ in
                 "-not (Get-ExperimentalFeature | Where-Object Enabled -EQ $false)"
                 "Get-ExperimentalFeature | Where-Object Enabled -EQ $false | Enable-ExperimentalFeature -Scope CurrentUser"
               )
-              # Win11Debloat is idempotent and has no state query, so every apply reruns it in its own console
-              (script "win11debloat" [ ] "$false"
-                "$run = Start-Process powershell.exe -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \\\\Mac\\${share}\\Win11Debloat\\Win11Debloat.ps1 -Silent -Config \\\\Mac\\${share}\\debloat.json'; $null = $run.ExitCode -eq 0 -or $(throw \"Win11Debloat exited $($run.ExitCode)\")"
+              # Win11Debloat has no state query, so a stamp of its release, its config and the cumulative update it ran under stands in; an update that reseeds apps reruns it
+              (script "win11debloat" [ ]
+                "${debloatStamp}; (Get-Content -LiteralPath '${state}\\debloat' -ErrorAction Ignore) -eq $stamp"
+                "$run = Start-Process powershell.exe -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \\\\Mac\\${share}\\Win11Debloat\\Win11Debloat.ps1 -Silent -Config \\\\Mac\\${share}\\debloat.json'; $null = $run.ExitCode -eq 0 -or $(throw \"Win11Debloat exited $($run.ExitCode)\"); ${debloatStamp}; Set-Content -LiteralPath '${state}\\debloat' -Value $stamp"
               )
               (script "msvc" [ "winget" ]
                 ''
@@ -307,7 +321,6 @@ in
             # Win32-OpenSSH reads administrator keys only from a file no other account can write
             acl."%ProgramData%\\ssh\\administrators_authorized_keys" =
               "/inheritance:r /grant Administrators:F /grant SYSTEM:F";
-            servicesDisabled = [ "ssh-agent" ];
             inherit (config.local.powershell) inits;
             # Shortcuts installers drop leave both desktops
             desktops = [
@@ -323,7 +336,7 @@ in
             mkdir -p $out/files $out/fonts
             cp ${./setup.ps1} $out/setup.ps1
             cp ${json.generate "setup.json" setup} $out/setup.json
-            cp ${json.generate "debloat.json" (import ./_debloat.nix { inherit lib; })} $out/debloat.json
+            cp ${json.generate "debloat.json" debloat} $out/debloat.json
             cp ${pkgs.fetchurl { inherit (manifest.pins.scoop-installer) url hash; }} $out/scoop-install.ps1
             cp ${guest.theme.source} $out/windows.theme
             ${lib.concatMapAttrsStringSep "\n" (
@@ -430,8 +443,9 @@ in
 
             # --- [TOOLCHAIN]
 
-            # Each row's manager installs its newest release
-            nix eval --json --impure --expr ${lib.escapeShellArg toolchain} | jq -f ${rows} > "$stage/rows.json"
+            # Each row's manager installs its newest release; the evaluation runs while the VM is prepared and booted
+            nix eval --json --impure --expr ${lib.escapeShellArg toolchain} | jq -f ${rows} > "$stage/rows.json" &
+            toolchain=$!
 
             # --- [HOST]
 
@@ -453,15 +467,16 @@ in
                   explicitBool = false;
                 }) vm.settings
               }
-              ! info | jq -e '.Hardware | has("cdrom0")' >/dev/null || configure --device-del cdrom0
-              info | jq -e '.Hardware | has("hdd1")' >/dev/null ||
+              held=$(info)
+              ! jq -e '.Hardware | has("cdrom0")' <<<"$held" >/dev/null || configure --device-del cdrom0
+              jq -e '.Hardware | has("hdd1")' <<<"$held" >/dev/null ||
                 configure --device-add hdd --type expand --size ${toString vm.devDrive.sizeMiB} --iface sata
               # Existing directories alone; a trailing slash makes each pattern match directories
               mapfile -t folders < <(${
                 lib.concatMapStringsSep "; " (glob: "compgen -G ${lib.escapeShellArg "${glob}/"}") vm.folders
               })
               folders=("''${folders[@]%/}")
-              info | jq -r --arg share "$share" -f ${shares} --args "''${folders[@]}" | xargs -r -L 1 ${lib.escapeShellArg prlctl} set "$vm" >/dev/null
+              jq -r --arg share "$share" -f ${shares} --args "''${folders[@]}" <<<"$held" | xargs -r -L 1 ${lib.escapeShellArg prlctl} set "$vm" >/dev/null
               jq '.pins = [$ARGS.positional[] | "\\\\Mac\\" + split("/")[-1]]' "$stage/setup.json" --args "''${folders[@]}" > "$stage/setup.json.new"
               mv "$stage/setup.json.new" "$stage/setup.json"
             }
@@ -489,16 +504,16 @@ in
 
             # Ledger of the last converged apply; type exits 1 when none exists, 255 when Tools dropped the call
             until guest cmd /d /c type '${state}\applied.json' >"$stage/applied.json" 2>/dev/null || (($? == 1)); do sleep 5; done
+            wait "$toolchain"
             jq -n --slurpfile rows "$stage/rows.json" --slurpfile ledger "$stage/applied.json" -f ${document} > "$stage/document.json"
             jq .configuration "$stage/document.json" > "$stage/configuration.winget"
             jq .scoopfile "$stage/document.json" > "$stage/scoopfile.json"
             # Elevated task in the signed-in session: no consent prompt, no stored password, no window, and it outlives any Tools drop
             guest powershell -NoProfile -EncodedCommand "$(encode "
+              \$ErrorActionPreference = 'Stop'
               \$null = New-Item -ItemType Directory -Force '${state}'
               Remove-Item '${state}\exit' -ErrorAction Ignore
-              schtasks /Create /F /TN $share /RU ${row.user} /IT /RL HIGHEST /SC ONCE /ST 00:00 /TR 'conhost.exe --headless \\\\Mac\\$share\\$entry.cmd' 2>&1 | Out-Null
-              schtasks /Run /TN $share | Out-Null
-              exit \$LASTEXITCODE
+              Register-ScheduledTask -TaskName $share -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\$entry.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) | Start-ScheduledTask
             ")" >/dev/null 2>&1
             deadline=$((SECONDS + 7200))
             until code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ -n $code ]]; do

@@ -272,6 +272,8 @@ in
               IPv6AcceptRA = false;
               KeepConfiguration = "static";
               IgnoreCarrierLoss = "10s";
+              # Provider-assigned static uplink cannot collide, and duplicate detection holds network-online for two seconds
+              IPv6DuplicateAddressDetection = 0;
             };
             linkConfig.RequiredForOnline = "routable";
           };

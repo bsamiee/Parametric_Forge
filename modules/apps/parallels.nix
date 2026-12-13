@@ -7,6 +7,8 @@
     id = "com.parallels.desktop.console";
     path = "/Applications/Parallels Desktop.app";
     cask = "parallels";
+    # VM bundles change on every guest write, and their disk images hold nothing Spotlight can search
+    spotlightExclude = [ "Parallels" ];
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

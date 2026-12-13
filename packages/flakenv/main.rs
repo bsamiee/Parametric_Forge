@@ -166,7 +166,10 @@ fn run() -> Result<(), Error> {
             let checkout = checkout()?;
             checkout.build(&checkout.attr(&cwd), true).map(drop)
         }
-        Action::Refresh { attr } => checkout()?.refresh(&attr, false).map(drop),
+        Action::Refresh { attr } => {
+            released();
+            checkout()?.refresh(&attr, false).map(drop)
+        }
         Action::Status => {
             let checkout = checkout()?;
             let attr = checkout.attr(&cwd);
@@ -190,6 +193,22 @@ fn run() -> Result<(), Error> {
                 source,
             }),
     }
+}
+
+// A detached refresh keeps no descriptor of the shell that started it beyond the lock on stdin, so no reader of an inherited pipe waits on Nix
+#[expect(
+    unsafe_code,
+    reason = "closes inherited descriptors this process never owns"
+)]
+fn released() {
+    std::fs::read_dir("/dev/fd")
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|fd| *fd > 2)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .for_each(|fd| unsafe { rustix::io::close(fd) });
 }
 
 fn main() -> ExitCode {

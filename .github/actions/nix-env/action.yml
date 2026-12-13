@@ -47,6 +47,9 @@ runs:
               STRICT: ${{ inputs.strict-eval }}
               PRIVATE: ${{ inputs.cache-access-key != '' }}
           run: |
+              # The installer runs under sudo, which keeps only the variables sudoers names
+              printf 'Defaults env_keep += "NIX_INSTALLER_NIX_BUILD_USER_COUNT NIX_INSTALLER_NO_TIME_MACHINE_EXCLUSIONS"\n' | sudo tee /etc/sudoers.d/nix-installer >/dev/null
+              printf 'users=%s\n' "$(getconf _NPROCESSORS_ONLN)" >>"$GITHUB_OUTPUT"
               jq -r '
                 "version=\(.nixVersion)", "config<<END",
                 (.nixConf as $conf | $conf.base
@@ -62,6 +65,10 @@ runs:
         - name: Install Nix
           if: ${{ inputs.install == 'auto' }}
           uses: NixOS/nix-installer-action@v1.1.0
+          env:
+              # Build users match max-jobs = auto and hosted runners never back up: on macOS 32 users took 9 s and exclusions 22 s
+              NIX_INSTALLER_NIX_BUILD_USER_COUNT: ${{ steps.settings.outputs.users }}
+              NIX_INSTALLER_NO_TIME_MACHINE_EXCLUSIONS: "true"
           with:
               installer-version: ${{ steps.settings.outputs.version }}
               extra-conf: ${{ steps.settings.outputs.config }}

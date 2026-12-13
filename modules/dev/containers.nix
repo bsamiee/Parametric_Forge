@@ -16,29 +16,26 @@
 
       # --- [DOCKER]
 
-      # Engine policy for every host whose role enables Docker: running containers survive a daemon restart, and the weekly prune drops every unused image older than its interval
+      # Engine policy for every host whose role enables Docker: running containers survive a daemon restart, and the weekly prune drops every unused image pulled before its interval, which the containerd image store counts from the first pull
       virtualisation.docker = {
         # linux-builder guest evaluates on plain nixpkgs without the local scope
         package = lib.mkIf (pkgs ? local.docker) (lib.mkDefault pkgs.local.docker);
         logDriver = lib.mkDefault "local";
         extraPackages = lib.optional config.networking.nftables.enable pkgs.nftables;
-        autoPrune = {
-          enable = true;
-          flags = [
-            "--all"
-            "--filter"
-            "until=168h"
-          ];
-        };
+        autoPrune.enable = true;
         daemon.settings = {
           live-restore = true;
           userland-proxy = lib.mkDefault false;
           firewall-backend = lib.mkIf config.networking.nftables.enable (lib.mkDefault "nftables");
-          builder.gc = lib.mapAttrs (_: lib.mkDefault) {
-            defaultReservedSpace = "2GB";
-            defaultMaxUsedSpace = "20GB";
-            defaultMinFreeSpace = "10GB";
-          };
+          # One least-recently-used rule under the cap; the default policy cuts cache mounts, contexts and git checkouts to 512 MB after two unused days
+          builder.gc.policy = lib.mkDefault [
+            {
+              all = true;
+              reservedSpace = "2GB";
+              maxUsedSpace = "20GB";
+              minFreeSpace = "10GB";
+            }
+          ];
         };
       };
     };

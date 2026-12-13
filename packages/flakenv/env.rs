@@ -63,19 +63,25 @@ fn absent(env: &Env, path: &[String]) -> Vec<String> {
         .collect()
 }
 
+// Session priority entries lead wherever the caller's PATH holds them, the project's follow, and the rest keeps its order
 fn prepended(env: &Env, added: &[String]) -> Option<(String, String)> {
-    let priority = env.get(PRIORITY).map_or("", String::as_str);
-    let pinned = entries(env)
-        .take_while(|entry| priority.split(':').any(|first| first == *entry))
-        .count();
-    (!added.is_empty()).then(|| {
-        let path = entries(env)
-            .take(pinned)
+    let priority = env
+        .get(PRIORITY)
+        .map_or("", String::as_str)
+        .split(':')
+        .filter(|entry| !entry.is_empty())
+        .collect::<Vec<_>>();
+    let path =
+        priority
+            .iter()
+            .copied()
             .chain(added.iter().map(String::as_str))
-            .chain(entries(env).skip(pinned))
-            .collect::<Vec<_>>();
-        (PATH.to_owned(), path.join(":"))
-    })
+            .chain(entries(env).filter(|entry| {
+                !priority.contains(entry) && added.iter().all(|held| held != *entry)
+            }))
+            .collect::<Vec<_>>()
+            .join(":");
+    (env.get(PATH).map_or("", String::as_str) != path).then(|| (PATH.to_owned(), path))
 }
 
 impl Layer {
@@ -137,7 +143,7 @@ fn layered(env: &Env, id: u64, root: &Path, shell: &Shell) -> Env {
         .collect()
 }
 
-// Entering again only puts back PATH entries a profile or snapshot dropped, so later exports hold
+// Entering again only restores PATH order a profile or snapshot changed, so later exports hold
 pub(crate) fn enter(env: &Env, root: &Path, shell: &Shell) -> Env {
     let id = BuildHasherDefault::<DefaultHasher>::new().hash_one((root, env.get(SESSION), shell));
     Layer::of(env).filter(|layer| layer.id == id).map_or_else(
@@ -145,7 +151,7 @@ pub(crate) fn enter(env: &Env, root: &Path, shell: &Shell) -> Env {
         |layer| {
             env.clone()
                 .into_iter()
-                .chain(prepended(env, &absent(env, &layer.path)))
+                .chain(prepended(env, &layer.path))
                 .collect()
         },
     )

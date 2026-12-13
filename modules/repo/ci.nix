@@ -20,16 +20,18 @@ let
       runner = "ubuntu-26.04";
       timeout = 60;
     };
+    # A cold Darwin build ran 127 minutes, and each finished path uploads, so a rerun resumes
     aarch64-darwin = {
       runner = "xcode-27";
-      timeout = 90;
+      timeout = 120;
     };
   };
 
   # --- [CACHED_TOOLS] -------------------------------------------------------------------
 
-  # Tools project shells fetch from the private cache beyond this flake's shells and exported packages
+  # Tools project shells fetch from the private cache beyond this flake's shells and exported packages, as a missing one builds in every consumer lane
   extraPackages = [
+    "app-store-connect"
     "blender-daily-linux"
     "blender-ext"
     "cargo-dylint"
@@ -37,14 +39,21 @@ let
     "cargo-zigbuild"
     "codelldb"
     "dncdbg"
+    "docker-client"
+    "dotnet-sdk"
     "extendscript-debug"
     "fontspector"
     "jscpd"
     "mq"
     "oxfmt"
+    "pkl"
     "pnpm"
+    "pulumi"
+    "rclone"
+    "rhino-sdk-cpp"
     "ruff"
     "ryl"
+    "sparkle-tools"
     "ty"
     "uv"
     "yak"
@@ -103,11 +112,6 @@ in
   config.perSystem =
     { pkgs, self', ... }:
     {
-      # Plan and build jobs evaluate and publish through this shell
-      devEnvs.slices.jobs.packages = [
-        pkgs.nix-eval-jobs
-        pkgs.nix-fast-build
-      ];
       # Evaluates every job and prints the workflow outputs: phase matrices of the rows missing from the caches
       legacyPackages.ci-plan = pkgs.writeShellApplication {
         name = "ci-plan";
@@ -115,9 +119,13 @@ in
           pkgs.jq
           pkgs.nix-eval-jobs
         ];
+        # Probe hosts never build, so they evaluate apart from the cache queries of the other jobs
         text = ''
-          nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status --workers 4 --max-memory-size 3072 \
-            | jq -nr --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} '
+          {
+            nix-eval-jobs --flake .#hydraJobs --select 'jobs: removeAttrs jobs [ "probes" ]' --force-recurse --check-cache-status --workers 4 --max-memory-size 3072 &
+            nix-eval-jobs --flake .#hydraJobs.probes --force-recurse --no-instantiate --workers 2 --max-memory-size 3072
+            wait $!
+          } | jq -nr --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} '
                 [inputs] as $jobs
                 | ($jobs | map(select(has("error")) | "\(.attr): \(.error)\n") | add | values | halt_error(1)),
                   ($jobs | map(select(.cacheStatus != "cached") | .attrPath[0:2] | select(.[0] | IN($plan.phases[]))) | unique

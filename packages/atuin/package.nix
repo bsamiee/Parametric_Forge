@@ -27,5 +27,6 @@ mkPackageOverride pkgs.atuin (old: {
     ./record-body-limit.patch
     ./record-batch-split.patch
     ./pty-stop-signals.patch
+    ./record-status-seek.patch
   ];
 })

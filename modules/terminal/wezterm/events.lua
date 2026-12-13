@@ -24,10 +24,11 @@ local function apply_to_config(config, options)
         return wezterm.run_child_process({ options.paths.zellij, ... })
     end
 
+    -- One login shell loads the generation's environment, then cleans it like managed_args
     local default_prog = config.default_prog
     local function spawn_command(workspace)
         local args = default_prog
-            or managed_args(zsh_path, "-lc", 'cd && exec "$@"', "zsh", options.paths.zellij, "attach", "--create", "--", workspace)
+            or { zsh_path, "-lc", "cd || exit\n" .. launch_environment, "zsh", options.paths.zellij, "attach", "--create", "--", workspace }
         return { args = args }
     end
 

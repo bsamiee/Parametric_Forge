@@ -23,7 +23,8 @@
       ];
     };
     cores = 8;
-    jobs = 2;
+    # Its system's small derivations finish a fifth sooner at four than at two, while each build keeps every core
+    jobs = 4;
     # Installed before disk encryption, and its first Tang peer is the occasion to reinstall it encrypted
     encrypted = false;
     hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMIq+vDotSkv7UyM+kEvYhEKh4gnIz7tRKZ38nuH4OEH";

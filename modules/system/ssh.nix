@@ -64,6 +64,17 @@
             (_: {
               text = "KexAlgorithms ^mlkem768x25519-sha256\n";
             });
+
+        # --- [REMOTE_BUILDS]
+
+        # Daemon dials a tailnet builder as root once per build, so builds within ten minutes share its first connection
+        programs.ssh.extraConfig = lib.optionalString (network.tailnet.magicDnsSuffix != null) ''
+          Match localuser root host *.${network.tailnet.magicDnsSuffix}
+            ControlMaster auto
+            ControlPath /var/run/ssh-%C
+            ControlPersist 10m
+            ServerAliveInterval 5
+        '';
       };
 
     # --- [NIXOS] ------------------------------------------------------------------------

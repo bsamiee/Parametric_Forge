@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 09:20:00 -0600
+Subject: [PATCH] Ask the guest whether it is busy before an idle stop
+
+vzvm 1.1.0 stops an on-demand guest once no forwarded connection has been open for the idle period, which ends work no connection carries, such as a detached container. An optional busyVsockPort names a guest vsock port asked when the period ends: any reply byte, or no reply within 5 s, re-arms the timer; an empty reply or a refused connection stops the guest as before. A connection or stop during the probe ends that idle period, so its answer is dropped.
+---
+ Sources/vzvm/Config.swift  |  5 ++++-
+ Sources/vzvm/Machine.swift | 46 +++++++++++++++++++++++++++++++++++---
+ Sources/vzvm/main.swift    |  1 +
+ 3 files changed, 48 insertions(+), 4 deletions(-)
+
+diff --git a/Sources/vzvm/Config.swift b/Sources/vzvm/Config.swift
+index 25ae570..672c5d1 100644
+--- a/Sources/vzvm/Config.swift
++++ b/Sources/vzvm/Config.swift
+@@ -22,11 +22,13 @@ struct Config: Decodable {
+   var console: Console = Console()
+   /// Run the guest on demand, shut down after timeout seconds. None means guest runs always.
+   var idleTimeoutSeconds: Int?
++  /// Guest vsock port asked once the idle period ends; a reply of any byte keeps the guest running.
++  var busyVsockPort: UInt32?
+   static let maxIdleTimeoutSeconds = 7 * 24 * 60 * 60
+ 
+   enum CodingKeys: String, CodingKey, CaseIterable {
+     case cpuCount, memorySizeMiB, kernel, initrd, cmdline
+-    case disks, shares, readOnlyShares, macAddress, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds
++    case disks, shares, readOnlyShares, macAddress, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds, busyVsockPort
+   }
+ 
+   init(from decoder: Decoder) throws {
+@@ -47,6 +49,7 @@ struct Config: Decodable {
+     vsock = try container.decodeIfPresent(Vsock.self, forKey: .vsock) ?? Vsock()
+     console = try container.decodeIfPresent(Console.self, forKey: .console) ?? Console()
+     idleTimeoutSeconds = try container.decodeIfPresent(Int.self, forKey: .idleTimeoutSeconds)
++    busyVsockPort = try container.decodeIfPresent(UInt32.self, forKey: .busyVsockPort)
+   }
+ 
+   struct Disk: Decodable {
+diff --git a/Sources/vzvm/Machine.swift b/Sources/vzvm/Machine.swift
+index f17f700..f8848b8 100644
+--- a/Sources/vzvm/Machine.swift
++++ b/Sources/vzvm/Machine.swift
+@@ -8,10 +8,14 @@ final class Machine {
+   static let stopGraceSeconds = 30
+   /// Interval at which the ACPI power button is pressed again while stopping.
+   static let powerButtonIntervalSeconds = 2
++  /// Probe replies wait this long before the guest counts as busy.
++  static let busyReplyMilliseconds: Int32 = 5000
+ 
+   let queue: DispatchQueue
+   /// Seconds. Kept integral: a round trip through Double traps near Int.max.
+   private let idleTimeoutSeconds: Int?
++  /// Work no forwarded connection carries, such as a detached container, answers here.
++  private let busyVsockPort: UInt32?
+   private let scheduler: Scheduler
+   /// Builds a fresh guest per boot: a stopped VZVirtualMachine cannot be started again.
+   private let makeGuest: () throws -> Guest
+@@ -26,12 +30,14 @@ final class Machine {
+ 
+   init(
+     idleTimeoutSeconds: Int?,
++    busyVsockPort: UInt32? = nil,
+     queue: DispatchQueue,
+     scheduler: Scheduler? = nil,
+     makeGuest: @escaping () throws -> Guest,
+     finish: @escaping (Int32) -> Void
+   ) {
+     self.idleTimeoutSeconds = idleTimeoutSeconds
++    self.busyVsockPort = busyVsockPort
+     self.queue = queue
+     self.scheduler = scheduler ?? QueueScheduler(queue: queue)
+     self.makeGuest = makeGuest
+@@ -84,14 +90,48 @@ final class Machine {
+     guard let idleTimeoutSeconds, state == .running, connections == 0 else { return }
+     idleTimer?.cancel()
+     let timer = DispatchWorkItem { [weak self] in
+-      guard let self, self.connections == 0, self.state == .running else { return }
+-      Log.info("no connections for \(idleTimeoutSeconds)s; stopping guest")
+-      self.stopGuest()
++      guard let self, self.connections == 0, self.state == .running, let period = self.idleTimer
++      else { return }
++      self.askBusy { busy in
++        // A connection, a stop, or a shutdown during the probe has ended this idle period
++        guard self.idleTimer === period, !period.isCancelled else { return }
++        switch busy {
++        case true:
++          Log.info("guest reports work after \(idleTimeoutSeconds)s without connections; staying up")
++          self.armIdleTimer()
++        case false:
++          Log.info("no connections for \(idleTimeoutSeconds)s; stopping guest")
++          self.stopGuest()
++        }
++      }
+     }
+     idleTimer = timer
+     scheduler.schedule(after: .seconds(idleTimeoutSeconds), timer)
+   }
+ 
++  /// Any reply byte keeps the guest up, and so does a reply slower than the deadline;
++  /// an empty reply or a port nothing listens on reads as idle.
++  private func askBusy(_ answer: @escaping (Bool) -> Void) {
++    guard let busyVsockPort, let guest else { return answer(false) }
++    guest.connect(toPort: busyVsockPort) { result in
++      switch result {
++      case .success(let connection):
++        DispatchQueue.global().async {
++          var reply = pollfd(fd: connection.fileDescriptor, events: Int16(POLLIN), revents: 0)
++          var byte: UInt8 = 0
++          let busy =
++            poll(&reply, 1, Self.busyReplyMilliseconds) == 0
++            || read(connection.fileDescriptor, &byte, 1) == 1
++          self.queue.async {
++            connection.close()
++            answer(busy)
++          }
++        }
++      case .failure: answer(false)
++      }
++    }
++  }
++
+   private func boot() {
+     dispatchPrecondition(condition: .onQueue(queue))
+     let guest: Guest
+diff --git a/Sources/vzvm/main.swift b/Sources/vzvm/main.swift
+index db1c76e..41f459e 100644
+--- a/Sources/vzvm/main.swift
++++ b/Sources/vzvm/main.swift
+@@ -54,6 +54,7 @@ let vmQueue = DispatchQueue(label: "vzvm.vm")
+ var firstConfiguration: VZVirtualMachineConfiguration? = vmConfiguration
+ let machine = Machine(
+   idleTimeoutSeconds: config.idleTimeoutSeconds,
++  busyVsockPort: config.busyVsockPort,
+   queue: vmQueue,
+   makeGuest: {
+     let configuration = try firstConfiguration ?? VirtualMachineBuilder.build(config)
+-- 
+2.56.1
+

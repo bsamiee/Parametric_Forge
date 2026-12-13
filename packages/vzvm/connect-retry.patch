@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 09:30:00 -0600
+Subject: [PATCH] Poll a booting guest's vsock port every 250 ms
+
+vzvm 1.1.0 retries a held connection every 1.5 s, so an on-demand boot leaves the client waiting up to 1.5 s after the guest listens; 360 tries at 250 ms keep the same 90 s budget.
+---
+ Sources/vzvm/VsockProxy.swift | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/Sources/vzvm/VsockProxy.swift b/Sources/vzvm/VsockProxy.swift
+index 995eab4..f1e93d4 100644
+--- a/Sources/vzvm/VsockProxy.swift
++++ b/Sources/vzvm/VsockProxy.swift
+@@ -16,8 +16,8 @@ extension Machine: VsockBackend {}
+ final class VsockProxy {
+   /// Polling: VZ never says when the guest starts listening on a vsock port; only a failed
+   /// connect does.
+-  static let retryInterval = DispatchTimeInterval.milliseconds(1500)
+-  static let maxRetries = 60
++  static let retryInterval = DispatchTimeInterval.milliseconds(250)
++  static let maxRetries = 360
+ 
+   private let forward: Config.Vsock.Forward
+   private let queue: DispatchQueue
+-- 
+2.56.1
+

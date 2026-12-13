@@ -15,6 +15,8 @@
       {
         # Asahi sets its own kernel at normal priority
         boot.kernelPackages = mkDefault pkgs.linuxPackages_latest;
+        # nixpkgs builds allocation profiling enabled by default, which tags every page and slab allocation and holds 64 MiB of page_ext
+        boot.kernelParams = [ "sysctl.vm.mem_profiling=never" ];
         # Kernel loads tcp_bbr and each qdisc module on the sysctl write, and sysctl.nix keeps the higher {rmem,wmem}_max
         boot.kernel.sysctl = {
           "fs.inotify.max_queued_events" = mkDefault 32768;

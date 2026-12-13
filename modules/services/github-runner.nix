@@ -76,9 +76,9 @@ in
                 "github-runner-${name}/work"
                 "github-runner-${name}/tools"
               ];
-              # Successful jobs and failed registrations share systemd's restart counter
+              # Successful jobs and failed registrations share systemd's restart counter, so a fixed delay above two seconds keeps instant failures under the default five starts in ten seconds
               Restart = lib.mkForce "always";
-              RestartSec = "10s";
+              RestartSec = "3s";
               OOMScoreAdjust = 500;
             };
           };

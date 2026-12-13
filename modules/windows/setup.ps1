@@ -45,6 +45,15 @@ $ledger = Join-Path $setup.state 'applied.json'
 $applied = (Get-Content -Raw -LiteralPath $ledger -ErrorAction Ignore | ConvertFrom-Json -AsHashtable) ?? @{ resources = @(); files = @() }
 $document = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'configuration.winget') | ConvertFrom-Json -AsHashtable).resources |
     Where-Object { $_.type -in 'Microsoft.Windows/Registry', 'Microsoft.WinGet/Package' -and $_.properties['_exist'] -ne $false }
+# One compile serves the font and session calls below
+Add-Type -Namespace WindowsSetup -Name Native -MemberDefinition @'
+[DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern int AddFontResourceW(string path);
+[DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern bool RemoveFontResourceW(string path);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+[DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint action, uint param, IntPtr value, uint flags);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
+'@
 
 # Services whose config file changes restart after the copy
 [hashtable[]] $watched = $setup.restartOnChange.GetEnumerator() | ForEach-Object {
@@ -61,27 +70,19 @@ $setup.merge.GetEnumerator() | ForEach-Object {
 }
 $setup.acl.GetEnumerator().ForEach({ $null = icacls.exe ([Environment]::ExpandEnvironmentVariables($_.Key)) ($_.Value -split ' ') })
 $watched.Where({ (Get-FileHash -LiteralPath $_.Path).Hash -ne $_.Hash }).ForEach({ Restart-Service $_.Service })
-# 1Password's agent serves the OpenSSH pipe only while the stock agent service stays off
-Get-Service $setup.servicesDisabled -ErrorAction Ignore | Set-Service -StartupType Disabled -PassThru | Stop-Service
 
-# Machine fonts: copy, register under the full name fonts.json carries, load into the session, then announce WM_FONTCHANGE
-Add-Type -Namespace WindowsSetup -Name Font -MemberDefinition @'
-[DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern int AddFontResourceW(string path);
-[DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern bool RemoveFontResourceW(string path);
-[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
-'@
+# Machine fonts: copy changed files, register under the full name fonts.json carries, and announce WM_FONTCHANGE once
 $fonts = Join-Path $PSScriptRoot 'fonts'
 (Get-Content -Raw -LiteralPath (Join-Path $fonts 'fonts.json') | ConvertFrom-Json -AsHashtable).GetEnumerator() | ForEach-Object {
-    $source = Join-Path $fonts $_.Key
-    $target = Join-Path $env:windir "Fonts\$($_.Key)"
-    $target | Where-Object { (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $_ -ErrorAction Ignore)?.Hash } | ForEach-Object {
-        $null = [WindowsSetup.Font]::RemoveFontResourceW($_)
-        Copy-Item -LiteralPath $source -Destination $_ -Force
-        $null = [WindowsSetup.Font]::AddFontResourceW($_)
-    }
     Set-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts' -Name $_.Value -Value $_.Key
-}
-$null = [WindowsSetup.Font]::PostMessageW([IntPtr] 0xffff, 0x1D, [IntPtr]::Zero, [IntPtr]::Zero)
+    $source = Join-Path $fonts $_.Key
+    Join-Path $env:windir "Fonts\$($_.Key)" | Where-Object { (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $_ -ErrorAction Ignore)?.Hash } | ForEach-Object {
+        $null = [WindowsSetup.Native]::RemoveFontResourceW($_)
+        Copy-Item -LiteralPath $source -Destination $_ -Force
+        $null = [WindowsSetup.Native]::AddFontResourceW($_)
+        $_
+    }
+} | Select-Object -Last 1 | ForEach-Object { $null = [WindowsSetup.Native]::PostMessageW([IntPtr] 0xffff, 0x1D, [IntPtr]::Zero, [IntPtr]::Zero) }
 
 # Theme applies once per content-named file; an open Settings window skips the accent palette recompute
 Resolve-Target $setup.theme | Where-Object { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes').CurrentTheme -ne $_ } | ForEach-Object {
@@ -94,13 +95,8 @@ Resolve-Target $setup.theme | Where-Object { (Get-ItemProperty 'HKCU:\Software\M
 }
 
 # Pointer, time format, environment and policy rows take effect in the running session without a sign-out
-Add-Type -Namespace WindowsSetup -Name Session -MemberDefinition @'
-[DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint action, uint param, IntPtr value, uint flags);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)]
-public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
-'@
-$null = [WindowsSetup.Session]::SystemParametersInfoW(0x57, 0, [IntPtr]::Zero, 3)
-('intl', 'Environment', 'Policy').ForEach({ $null = [WindowsSetup.Session]::SendMessageTimeoutW([IntPtr] 0xffff, 0x1A, [IntPtr]::Zero, $_, 2, 5000, [ref] [IntPtr]::Zero) })
+$null = [WindowsSetup.Native]::SystemParametersInfoW(0x57, 0, [IntPtr]::Zero, 3)
+('intl', 'Environment', 'Policy').ForEach({ $null = [WindowsSetup.Native]::SendMessageTimeoutW([IntPtr] 0xffff, 0x1A, [IntPtr]::Zero, $_, 2, 5000, [ref] [IntPtr]::Zero) })
 # Explorer reads its own rows only at start, so it restarts when they changed since the last apply
 $explorer = { param($units) $units.Where({ $_.properties['keyPath'] -like '*\Explorer*' }) | ConvertTo-Json -Depth 8 -Compress }
 @($Configured).Where({ $_ -eq 0 -and (& $explorer $document) -ne (& $explorer $applied.resources) }).ForEach({ Stop-Process -Name explorer -Force })

@@ -48,7 +48,8 @@ let
 
   # Post-build hook only queues outputs since a failing hook stops builds, and a drain job uploads until it succeeds
   publishQueue = "/nix/var/nix/publish";
-  publishParams = "compression=zstd";
+  # R2 refuses a single PUT over 5 GiB, and the cache already holds a 5.06 GB NAR
+  publishParams = "compression=zstd&multipart-upload=true";
   publisher =
     pkgs: nixConfig:
     let
@@ -126,8 +127,8 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   _module.args = {
-    # Nix master for every daemon and guest
-    nixFor = pkgs: pkgs.nixVersions.git;
+    # Patched Nix master for every daemon and guest, called from its recipe so a guest on plain nixpkgs builds the same derivation
+    nixFor = pkgs: pkgs.callPackage config.local.manifest.recipes.nix { };
     inherit publicNixSettings;
   };
 
@@ -254,10 +255,10 @@ in
           use-xdg-base-directories = true;
           min-free = lib.mkDefault "10G";
           max-free = lib.mkDefault "30G";
-          auto-optimise-store = true;
           keep-outputs = lib.mkDefault ((!isServer && !isVm) || host.builder != null);
           max-jobs = host.jobs;
-          cores = lib.mkIf (host.cores != null) (lib.max 1 (builtins.div host.cores host.jobs));
+          # Each build may take every core the row grants, since concurrent heavy builds are rare
+          cores = lib.mkIf (host.cores != null) host.cores;
           max-silent-time = 1800;
           builders-use-substitutes = true;
           warn-large-path-threshold = "64M";
@@ -269,6 +270,9 @@ in
           trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) hostCaches;
         };
       };
+
+      # Hard-linking at registration costs 1.9x the copy time on APFS and 15-25% on Btrfs, so deduplication runs as a scheduled pass
+      config.nix.optimise.automatic = true;
 
       # --- [NH]
 
@@ -309,6 +313,8 @@ in
       config.nix.settings = darwinSettings // {
         trusted-users = [ "@admin" ];
       };
+      # Deduplication hashes the whole store, so launchd throttles it beside builds and the desktop
+      config.launchd.daemons.nix-optimise.serviceConfig.ProcessType = "Background";
 
       # --- [STORE_VOLUME]
 
@@ -495,7 +501,7 @@ in
         home.sessionVariables.COMMA_PICKER = lib.getExe commaPicker;
         programs = {
           nix-index-database.comma.enable = true;
-          # Shares comma-with-db's 1.2 MiB small DB; priority 900 beats upstream mkDefault (1000) and yields to dev (100)
+          # Shares comma-with-db's 1.2 MiB small DB; priority 900 beats upstream mkDefault (1000) and yields to the workstation (100)
           nix-index = {
             package = lib.mkOverride 900 (nixIndexFor pkgs).nix-index-with-small-db;
             symlinkToCacheHome = false;
@@ -503,6 +509,20 @@ in
           nix-your-shell.enable = true;
         };
         local.zsh.deferred.nix-your-shell = lib.hm.dag.entryAnywhere "source ${nixYourShellInit}/init.zsh";
+        # Each dirty tree state writes its own evaluation cache, which no later evaluation reads again
+        local.redeploy.cleaners.nix-eval-cache.reap."\\.sqlite(-wal|-shm)?$" = {
+          age = "14d";
+          dirs = [ "${config.xdg.cacheHome}/nix/eval-cache-v6" ];
+        };
+      };
+
+    # --- [ROLE_WORKSTATION]
+
+    # Library and header lookups serve recipe work, while agent sandboxes find commands in the small DB
+    role-workstation =
+      { pkgs, ... }:
+      {
+        programs.nix-index.package = (nixIndexFor pkgs).nix-index-with-db;
       };
 
     # --- [DEV]
@@ -529,7 +549,6 @@ in
           pkgs.statix
         ];
         programs = {
-          nix-index.package = (nixIndexFor pkgs).nix-index-with-db;
           nix-init = {
             enable = true;
             settings.access-tokens."github.com".command = [

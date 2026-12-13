@@ -85,13 +85,13 @@
               inherit condition;
               contents.core.fsmonitor = true;
             }) monitored
-            # Projects with hk register their own hooks, and the platform repository formats through its flake
+            # Projects with hk register their own hooks; the platform repository formats the staged paths through its flake, keeping treefmt's cache and leaving other unstaged files alone
             ++ [
               {
                 condition = "gitdir:${host.devRoot}/${user.flakeRepository}/";
                 contents.hook.fmt = {
                   event = "pre-commit";
-                  command = "nix fmt -- --ci";
+                  command = "git diff --cached --name-only --diff-filter=d -z | xargs -0 -r nix fmt -- --fail-on-change --on-unmatched=debug";
                 };
               }
             ];
