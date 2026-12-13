@@ -52,10 +52,18 @@
         # --- [REMOTE_LOGIN]
 
         services.openssh.extraConfig = ''
-          AcceptEnv NIX_CONFIG
           AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") network.tailnet.cidrs}
           PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
         '';
+
+        # --- [KEY_EXCHANGE]
+
+        # Apple's crypto.conf pins ecdh-sha2-nistp256 first in 100-macos.conf, and an earlier drop-in wins for client and server alike
+        environment.etc =
+          lib.genAttrs [ "ssh/ssh_config.d/090-kex.conf" "ssh/sshd_config.d/090-kex.conf" ]
+            (_: {
+              text = "KexAlgorithms ^mlkem768x25519-sha256\n";
+            });
       };
 
     # --- [NIXOS] ------------------------------------------------------------------------
@@ -71,17 +79,9 @@
 
           # --- [OPENSSH]
 
-          services.openssh = {
-            authorizedKeysInHomedir = false;
-            settings = {
-              PasswordAuthentication = false;
-              KbdInteractiveAuthentication = false;
-              StreamLocalBindUnlink = true;
-              AcceptEnv = [
-                "NIX_CONFIG"
-                "NIXOS_NO_CHECK"
-              ];
-            };
+          services.openssh.settings = {
+            PasswordAuthentication = false;
+            KbdInteractiveAuthentication = false;
           };
 
           # --- [PORTS]
@@ -104,13 +104,10 @@
       role-server =
         { config, lib, ... }:
         let
-          inherit (config.local) user;
-          inherit (config.local.site) network;
           hostKeyPath = "/var/lib/ssh/ssh_host_ed25519_key";
           expectedHostKey = config.local.host.hostKey or null;
         in
         {
-          imports = [ siteOptions ];
 
           # --- [HOST_KEY]
 
@@ -120,6 +117,7 @@
             user = "root";
             group = "root";
           };
+          # Tailscale SSH reads /etc/ssh host keys, so tailnet and public port 22 present the declared identity
           environment.etc = {
             "ssh/ssh_host_ed25519_key" = {
               source = hostKeyPath;
@@ -151,21 +149,12 @@
 
           # --- [OPENSSH]
 
-          services.openssh = {
-            hostKeys = lib.mkForce [
-              {
-                path = hostKeyPath;
-                type = "ed25519";
-              }
-            ];
-            settings = {
-              AllowUsers = [
-                "root"
-                user.username
-              ];
-              PerSourcePenaltyExemptList = lib.concatStringsSep "," network.tailnet.cidrs;
-            };
-          };
+          services.openssh.hostKeys = lib.mkForce [
+            {
+              path = hostKeyPath;
+              type = "ed25519";
+            }
+          ];
         };
     };
 
@@ -179,7 +168,7 @@
         ...
       }:
       let
-        inherit (config.local) host secrets user;
+        inherit (config.local) host user;
         inherit (config.local.site) hosts network;
 
         # --- [PATHS]
@@ -190,7 +179,8 @@
 
         # --- [PEERS]
 
-        isLocalVm = peer: lib.hasPrefix "vm-" (toString peer.modality);
+        # Launched guests are reachable only from their launch host's forwarded port
+        isLocalVm = peer: peer.launchHost != null;
         sshPeers =
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (
@@ -203,7 +193,6 @@
               User = peer.user;
               HostName = "127.0.0.1";
               Port = peer.sshPort;
-              SendEnv = "NIX_CONFIG";
               ForwardAgent = true;
               StrictHostKeyChecking = "no";
               UserKnownHostsFile = "/dev/null";
@@ -220,9 +209,7 @@
                 header = "Host ${name}-direct ${name}.${network.domain} ${peer.address}";
                 HostName = peer.address;
                 User = "root";
-                ControlMaster = "no";
                 ControlPath = "none";
-                SendEnv = "NIX_CONFIG";
               };
             };
           }
@@ -250,11 +237,7 @@
           settings =
             peerBlocks
             // lib.genAttrs tailnetMatch (
-              _:
-              lib.hm.dag.entryAfter (lib.attrNames peerBlocks) {
-                SendEnv = "NIX_CONFIG";
-                ForwardAgent = true;
-              }
+              _: lib.hm.dag.entryAfter (lib.attrNames peerBlocks) { ForwardAgent = true; }
             )
             // {
               "github.com" = {
@@ -263,22 +246,13 @@
                 IdentityFile = "${config.xdg.configHome}/${publicKey}";
                 BatchMode = true;
               };
-              # Local sessions share connections, and remote sessions keep their inherited agent
-              local-connection = lib.hm.dag.entryAfter (lib.attrNames peerBlocks) (
-                {
-                  header = ''Match !canonical exec "test -z \"$SSH_CONNECTION\""'';
-                  ControlMaster = "auto";
-                  ControlPath = "${socketDir}/%C";
-                  ControlPersist = "10m";
-                }
-                // lib.optionalAttrs (secrets.sshAgentSocket != null) {
-                  IdentityAgent = ''"${secrets.sshAgentSocket}"'';
-                }
-              );
+              # SSH_AUTH_SOCK names the agent, and a block above setting ControlPath none opts out of sharing
               "*" = {
                 StrictHostKeyChecking = "accept-new";
                 ConnectTimeout = 10;
-                ControlPath = "none";
+                ControlMaster = "auto";
+                ControlPath = "${socketDir}/%C";
+                ControlPersist = "10m";
                 ServerAliveInterval = 60;
               }
               // lib.optionalAttrs (magicDnsSuffix != null) {

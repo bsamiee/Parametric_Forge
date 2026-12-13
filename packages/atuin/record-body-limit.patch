@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 05:08:32 -0600
+Subject: [PATCH] Raise the record route's body limit to one maximum-size
+ record
+
+Axum's default 2 MiB body limit refused a page holding a single record near max_record_size; the record route now accepts that record with a 1 MiB JSON envelope, never under 2 MiB.
+---
+ crates/atuin-server/src/router.rs | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/crates/atuin-server/src/router.rs b/crates/atuin-server/src/router.rs
+index cc98c8de..e96837d1 100644
+--- a/crates/atuin-server/src/router.rs
++++ b/crates/atuin-server/src/router.rs
+@@ -129,5 +129,14 @@ pub fn router(database: Arc<dyn DynDatabase>, settings: Settings) -> Router {
+         .route("/login", post(handlers::user::login))
+         .route("/api/v0/me", get(handlers::v0::me::get))
+-        .route("/api/v0/record", post(handlers::v0::record::post))
++        .route(
++    "/api/v0/record",
++    post(handlers::v0::record::post)
++        .layer(axum::extract::DefaultBodyLimit::max(
++            usize::try_from(settings.max_record_size.as_u64())
++                .unwrap_or(usize::MAX)
++                .saturating_add(1024 * 1024)
++                .max(2 * 1024 * 1024),
++        )),
++)
+         .route("/api/v0/record", get(handlers::v0::record::index))
+         .route("/api/v0/record/next", get(handlers::v0::record::next))

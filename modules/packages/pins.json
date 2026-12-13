@@ -240,19 +240,19 @@
     "dotnet-sdk": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-kpd+yfaGlklaJDqGH+pA2Bg+fDyeOpp2CnsqIO6EMqk=",
-                "url": "https://ci.dot.net/public/Sdk/11.0.200-preview.26611.116/dotnet-sdk-11.0.200-preview.26611.116-osx-arm64.tar.gz"
+                "hash": "sha256-hHlqZEPyVrzyYh6+JSJmzdFk519kZDRCY5FnjTugilY=",
+                "url": "https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26610.110/dotnet-sdk-12.0.100-alpha.1.26610.110-osx-arm64.tar.gz"
             },
             "aarch64-linux": {
-                "hash": "sha256-d2GtS+LINJqlxsFAQF0IO9FCq1M0zZ6r4kKOgyRJAwY=",
-                "url": "https://ci.dot.net/public/Sdk/11.0.200-preview.26611.116/dotnet-sdk-11.0.200-preview.26611.116-linux-arm64.tar.gz"
+                "hash": "sha256-2C9l+uFBpqjMRwdO5yvSVVMI/7zcVoR7+n74jWQYBa0=",
+                "url": "https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26610.110/dotnet-sdk-12.0.100-alpha.1.26610.110-linux-arm64.tar.gz"
             },
             "x86_64-linux": {
-                "hash": "sha256-S9r4a1Ie1tVyvTAYjXH6R6PIgHqVGkZVR7yPCBfPeSE=",
-                "url": "https://ci.dot.net/public/Sdk/11.0.200-preview.26611.116/dotnet-sdk-11.0.200-preview.26611.116-linux-x64.tar.gz"
+                "hash": "sha256-aUg3SkSJh3epp+LJ9Xei1nZzfXeuKfhk+W5FiPTVb/o=",
+                "url": "https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26610.110/dotnet-sdk-12.0.100-alpha.1.26610.110-linux-x64.tar.gz"
             }
         },
-        "version": "11.0.200-preview.26611.116"
+        "version": "12.0.100-alpha.1.26610.110"
     },
     "dotnet-stack": {
         "hash": "sha256-zTXzmf4CPxeTtShZCk1yOh8vHZslaWOG2Saml70kwMo=",
@@ -870,23 +870,6 @@
             }
         },
         "version": "6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a"
-    },
-    "tombi": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-hLgaEbKtF2SW2OJEqrZcySZDyoc9UA2OaoMFIlDgwVo=",
-                "url": "https://github.com/tombi-toml/tombi/releases/download/v1.12.0/tombi-cli-1.12.0-aarch64-apple-darwin.tar.gz"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-zdvjpM8Moy4a2SBB1dso8n/rRAPHhKylPiW65SRRebM=",
-                "url": "https://github.com/tombi-toml/tombi/releases/download/v1.12.0/tombi-cli-1.12.0-aarch64-unknown-linux-musl.tar.gz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-VNwOgEG14M9OitUWh3iaiMJRzEePKZiZvw0qKn3JtHQ=",
-                "url": "https://github.com/tombi-toml/tombi/releases/download/v1.12.0/tombi-cli-1.12.0-x86_64-unknown-linux-musl.tar.gz"
-            }
-        },
-        "version": "1.12.0"
     },
     "tree-sitter-c-sharp": {
         "hash": "sha256-O1gIlpFNJOao/JsKgYkXxwkxLro0y5pPFIlEZhxfQyg=",

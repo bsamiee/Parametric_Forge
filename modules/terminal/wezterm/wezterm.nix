@@ -98,11 +98,7 @@
           id = "telemetry";
           label = "system telemetry";
           float = floats.log;
-          args = [
-            (lib.getExe config.programs.bottom.package)
-            "--config"
-            "${config.xdg.configFile."bottom/bottom.toml".source}"
-          ];
+          args = [ (lib.getExe config.programs.bottom.package) ];
         }
         {
           id = "scratch";

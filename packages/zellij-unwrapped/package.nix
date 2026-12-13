@@ -1,5 +1,4 @@
 {
-  fetchFromGitHub,
   fetchpatch2,
   lib,
   mkPackageOverride,
@@ -15,16 +14,8 @@ mkPackageOverride
     withWebServer = false;
   })
   (
-    finalAttrs: old:
+    old:
     {
-      version = "0.46.1";
-      src = fetchFromGitHub {
-        owner = "zellij-org";
-        repo = "zellij";
-        tag = "v${finalAttrs.version}";
-        hash = "sha256-sLH3ox4DY6JkrQAaI8IxnA7or1458gF4nEKBuPuQPI8=";
-      };
-      cargoHash = "sha256-qkXg4Vt+x3r1zka5htPtlO28B6bh+oiKGsinCdBASFA=";
       inherit (old) doInstallCheck;
       patches =
         (old.patches or [ ])
@@ -71,7 +62,14 @@ mkPackageOverride
             }
           ]
         )
-        ++ [ ./zellij-behavior.patch ];
+        ++ [
+          ./synchronized-update-idle-cap.patch
+          ./layout-dump-without-contents.patch
+          ./lazy-action-config.patch
+          ./plugin-alias-serialization.patch
+          ./shell-pane-resurrection.patch
+          ./default-config-layer.patch
+        ];
     }
     // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
       # Darwin libz-sys's bundled zlib fails against the SDK's stdio.h

@@ -91,29 +91,22 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 ## [04]-[RUNTIME_CONTRACTS]
 
 - Declare tools, variables, routes, and explicit setup in the project flake. [Development shells](modules/dev/envs/shells.nix)
-- Verify selection and restoration through the actual caller. Include a second worktree for route changes. [Integration](modules/dev/envs/flakenv.nix)
 - Keep daemon settings and `flake.lib.ciNixConf` in the Nix module. Derive remote builders from declared capabilities. [Nix](modules/system/nix.nix)
 - Inspect the effective daemon and worker configuration when changing build behavior
 - Keep cache and GitHub credentials out of the store, source, and general session environment. [Secrets](modules/system/secrets.nix)
 - Keep CI target selection in the Nix plan. [CI plan](modules/repo/ci.nix)
 - Keep runner behavior in the released action. [Action](.github/actions/nix-env/action.yml)
-- Test the distributed entry when changing the action. Prove cache publication with a retained closure and an independent substitution
 - Use `nh search options --scope=nix-darwin` or `nh search options --scope=home-manager` for option discovery
 
-## [05]-[VERIFICATION]
+## [05]-[COMMANDS]
 
-Run each build, check, test, install, cleanup, and prune in its own background terminal. Use a focused check during edits and run the final flake checks against a stable checkout.
+Run each build, install, cleanup, and prune in its own background terminal.
 
 | [INDEX] | [PURPOSE]           | [COMMAND]                                                                  |
 | :-----: | :------------------ | :------------------------------------------------------------------------- |
-|  [01]   | Nix formatting      | `nixfmt --check <file>`                                                    |
-|  [02]   | Format and lint     | `nix fmt -- --ci`                                                          |
-|  [03]   | Native flake checks | `nix flake check`                                                          |
-|  [04]   | Cross-system eval   | `nix flake check --all-systems --no-build`                                 |
-|  [05]   | One flake check     | `nix build .#checks.<system>.<name>`                                       |
-|  [06]   | Homebrew casks      | `brew style modules/macos/Casks/*.rb`                                      |
-|  [07]   | Effective option    | `nix eval .#darwinConfigurations.macbook.config.<attr>`                    |
-|  [08]   | CI jobs and cache   | `nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status`   |
-|  [09]   | Preview pin updates | `nix run .#update-pins -- --dry-run`                                       |
+|  [01]   | Format              | `nix fmt`                                                                  |
+|  [02]   | Effective option    | `nix eval .#darwinConfigurations.macbook.config.<attr>`                    |
+|  [03]   | CI jobs and cache   | `nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status`   |
+|  [04]   | Preview pin updates | `nix run .#update-pins -- --dry-run`                                       |
 
 [Cache workflow](.github/workflows/build-cache.yml) selects the runners for each system.

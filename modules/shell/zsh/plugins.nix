@@ -102,7 +102,7 @@
               "zsh-autosuggestions"
             ]
             ''
-              source ${zshCompiled pkgs.zsh-syntax-highlighting}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+              source ${zshCompiled pkgs.local.zsh-syntax-highlighting}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
               ${lib.concatMapAttrsStringSep "\n" (
                 k: v: "ZSH_HIGHLIGHT_STYLES[${lib.escapeShellArg k}]=${lib.escapeShellArg v}"
               ) highlightStyles}

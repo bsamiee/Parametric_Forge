@@ -33,7 +33,7 @@
       remotes =
         lib.genAttrs host.peers (name: {
           type = "sftp";
-          ssh = "${lib.getExe' (lib.defaultTo pkgs.openssh config.programs.ssh.package) "ssh"} -oBatchMode=yes ${name}";
+          ssh = "${lib.getExe' (lib.defaultTo pkgs.openssh config.programs.ssh.package) "ssh"} -oBatchMode=yes -oControlPath=none ${name}";
         })
         // {
           b2 = {
@@ -63,26 +63,7 @@
 
       # --- [CLOUD_EVICT]
 
-      cloudEvict = pkgs.writeShellScriptBin "cloud-evict" ''
-        (( $# )) || { printf 'usage: cloud-evict <iCloud path> [path...]\n' >&2; exit 2; }
-        exec /usr/bin/osascript -l JavaScript - "$@" <<'JXA'
-        ObjC.import("Foundation");
-        ObjC.import("stdlib");
-        function run(argv) {
-          const fm = $.NSFileManager.defaultManager;
-          const failed = argv.filter((raw) => {
-            const url = $.NSURL.fileURLWithPath($(raw).stringByExpandingTildeInPath.js).URLByResolvingSymlinksInPath;
-            const err = $();
-            const message = !fm.isUbiquitousItemAtURL(url)
-              ? "use the provider's Remove Download or Free Up Space action in Finder"
-              : !fm.evictUbiquitousItemAtURLError(url, err) && (err.localizedDescription ? err.localizedDescription.js : "eviction failed");
-            message && $.NSFileHandle.fileHandleWithStandardError.writeData($(`cloud-evict: ''${raw}: ''${message}\n`).dataUsingEncoding($.NSUTF8StringEncoding));
-            return message;
-          });
-          failed.length && $.exit(1);
-        }
-        JXA
-      '';
+      cloudEvict = pkgs.writeShellScriptBin "cloud-evict" ''exec /usr/bin/osascript -l JavaScript ${./cloud-evict.js} "$@"'';
     in
     {
       imports = [ siteOptions ];

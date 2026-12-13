@@ -197,6 +197,7 @@ in
         pkl = lib.getExe (pkgFor "pkl");
         "psscriptanalyzer.psd1" = (mkLintFiles pkgs).psscriptanalyzer;
         pwsh = lib.getExe (pkgFor "powershell");
+        tombi = lib.getExe pkgs.local.tombi;
       };
       toolPaths = lib.mapAttrs (name: _: "${config.xdg.dataHome}/vscode/tools/${name}") tools;
       machineSettings = {
@@ -217,6 +218,8 @@ in
         "powershell.powerShellAdditionalExePaths".pwsh = toolPaths.pwsh;
         "powershell.powerShellDefaultVersion" = "pwsh";
         "powershell.scriptAnalysis.settingsPath" = toolPaths."psscriptanalyzer.psd1";
+        # Patched server in place of the one bundled with the extension
+        "tombi.path" = toolPaths.tombi;
       };
       settings = {
 

@@ -750,16 +750,6 @@ let
             platforms.aarch64-darwin = "";
           };
         };
-      tombi = {
-        bin.tombi = "tombi-cli-*/tombi";
-        description = "TOML formatter, linter and language server";
-        completion = "completion {shell}";
-        source = {
-          repo = "tombi-toml/tombi";
-          asset = "tombi-cli-{ver}-{plat}.tar.gz";
-          platforms = targets.rust;
-        };
-      };
       tscli = {
         description = "Tailscale HTTP API command-line client for devices, keys, policy, and services";
         source = {
@@ -872,16 +862,16 @@ let
 
   # --- [DOTNET_SDK] ---------------------------------------------------------------------
 
-  # Build feed of the pinned major, whose highest daily carries its newest feature band
+  # Daily pointer of the pinned major names its newest feature band build, since the feed CDN serves one cached listing for every query
   dotnetSdk =
     let
       feed = "https://ci.dot.net/public";
     in
     {
       kind = "index";
-      url = "${feed}?restype=container&comp=list&delimiter=/&prefix=Sdk/${lib.versions.major pins.dotnet-sdk.version}.";
-      regex = "<Name>Sdk/([^/]+)/</Name>";
-      semverSort = true;
+      url = "https://aka.ms/dotnet/${lib.versions.major pins.dotnet-sdk.version}.0/daily/productCommit-${targets.dotnet.aarch64-darwin}.json";
+      regex = ''"sdk": \{[^}]*"version": "([^"]+)"'';
+      followPointer = true;
       verifyAssets = true;
       assetUrl = "${feed}/Sdk/{ver}/dotnet-sdk-{ver}-{plat}.tar.gz";
       platforms = targets.dotnet;

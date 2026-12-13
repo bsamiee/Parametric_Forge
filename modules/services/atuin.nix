@@ -1,5 +1,25 @@
-{ portOptions, siteOptions, ... }:
 {
+  config,
+  portOptions,
+  siteOptions,
+  ...
+}:
+let
+  inherit (config.local.secrets) refs;
+in
+{
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  # Server owner password, and the Windows guest's sync login
+  local.secrets.refs = {
+    ATUIN_USERNAME = {
+      item = "ATUIN_PASSWORD";
+      field = "username";
+    };
+    ATUIN_PASSWORD.field = "credential";
+    ATUIN_KEY.field = "credential";
+  };
 
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
@@ -45,6 +65,11 @@
             codex = "codex resume --no-daemon {id}";
             antigravity = "agy --remote-control --conversation={id}";
           };
+        };
+        # Daemon judges recalled threads and history with the owner's Claude login (`claude -p --model haiku`)
+        interrupt = {
+          enabled = true;
+          judge_backend = "claude";
         };
         search_mode = "daemon-fuzzy";
         search_mode_shell_up_key_binding = "prefix";
@@ -174,9 +199,9 @@
         # --- [DEFINITIONS]
 
         local.ports.${toString atuin.port} = "atuin";
-        local.routes.atuin = { };
-        local.machineSecrets.secrets.atuin-password = {
-          ref = config.local.user.onePassword.ref "ATUIN_PASSWORD/credential";
+        local.routes.atuin.address = atuin.host;
+        services.onepassword-secrets.secrets.atuinPassword = {
+          reference = refs.ATUIN_PASSWORD.ref;
           services = [ "atuin" ];
         };
 
@@ -195,10 +220,11 @@
         systemd.services.atuin = {
           environment = {
             RUST_LOG = "warn,atuin_server=info";
-            ATUIN_TRUSTED_PROXIES = "127.0.0.1/32,::1/128";
+            # Traefik dials the route address, which is therefore the source of every proxied request
+            ATUIN_TRUSTED_PROXIES = config.local.routes.atuin.address;
           };
           serviceConfig = {
-            LoadCredential = [ "password:${config.local.machineSecrets.secrets.atuin-password.path}" ];
+            LoadCredential = [ "password:${config.services.onepassword-secrets.secretPaths.atuinPassword}" ];
             ExecStartPre = [ ownerAccount ];
             StateDirectory = state;
             Restart = "on-failure";

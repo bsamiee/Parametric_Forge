@@ -2,6 +2,7 @@
   deployBootTimeout,
   deploySettle,
   deploySshOpts,
+  diskUnlock,
   mkDerived,
   siteOptions,
   ...
@@ -40,22 +41,30 @@
             lib.filterAttrs (_: peer: peer.deploy) hosts
           )
         );
-        # Rollback takes the generation the host ran before the switch, stale is nixos auto-upgrade's allowReboot test, journal takes the seconds since the switch began
+        # nh activates NixOS in this transient unit, and systemd logs this message id when a unit ends in success
+        switchUnit = "nixos-rebuild-switch-to-configuration";
+        unitSuccess = "7ad2d189f7e94e70a38c781354912448";
+        # Rollback takes the generation the host ran before the switch, journal takes the seconds since the switch began
         classes = {
           darwin = {
             os = "darwin";
             rollback = "darwin-rebuild --switch-generation";
             stale = "false";
+            landed = "false";
             journal = "";
           };
           nixos = {
             os = "os";
             rollback = "nh os rollback --bypass-root-check --to";
-            stale = "[[ $(readlink /run/booted-system/{initrd,kernel,kernel-modules}) != $(readlink /run/current-system/{initrd,kernel,kernel-modules}) ]]";
+            # Kernel, initrd or modules differ from the booted ones as in auto-upgrade's allowReboot, or the switch since epoch $since ended without success, as on a daemon whose reload cannot apply the change
+            stale = "[[ $(readlink /run/booted-system/{initrd,kernel,kernel-modules}) != $(readlink /run/current-system/{initrd,kernel,kernel-modules}) || ( -n $since && -z $(journalctl --quiet --output=cat --unit=${switchUnit} --since=@\"$since\" MESSAGE_ID=${unitSuccess}) ) ]]";
+            # Switch that reached $out and left no failed unit gets the profile and boot entry nh skips after a dropped session or a failed reload
+            landed = "while systemctl is-active --quiet ${switchUnit}; do sleep 1; done; [[ $(readlink -f /run/current-system) == \"$out\" ]] && ${deploySettle} && nix build --no-link --profile ${profile} \"$out\" && \"$out\"/bin/switch-to-configuration boot";
             # Home Manager activates in its own unit on NixOS, so its output reaches the journal alone
             journal = "journalctl --quiet --output=cat --unit='home-manager-*' --since=-";
           };
         };
+        kexecLoad = "p=$(readlink -f ${profile}) && install -m 0600 \"$p/initrd\" /run/kexec-initrd && { [[ ! -e $p/append-initrd-secrets ]] || \"$p/append-initrd-secrets\" /run/kexec-initrd; } && kexec --load \"$p/kernel\" --initrd=/run/kexec-initrd --append=\"$(<\"$p/kernel-params\") init=$p/init\"";
         targets = lib.genAttrs ([ host.name ] ++ fleet) (
           name:
           let
@@ -68,6 +77,7 @@
           // {
             attr = "${peer.class}Configurations.${name}.config.system.build.toplevel";
             ssh = lib.optionalString remote "root@${peer.fqdn}";
+            unlock = lib.optionalString (remote && peer.encrypted) (diskUnlock name peer);
             health =
               network.services
               |> lib.filterAttrs (_: service: service.health != null && service.owner == name)
@@ -173,7 +183,7 @@
             args = "[HOST...] [-- nh os switch args]";
             completion.positionalany = fleet;
           };
-          health.description = "Probe every fleet endpoint and the private cache";
+          health.description = "Probe every fleet endpoint, host unit state, and the private cache";
         };
 
         redeploy = pkgs.writeShellApplication {
@@ -196,7 +206,7 @@
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
             dry=0 status=0 flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} log=${lib.escapeShellArg "${state}/log"}
             declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) rollback=(${table "rollback"}) \
-              stale=(${table "stale"}) journal=(${table "journal"}) health=(${table "health"}) \
+              stale=(${table "stale"}) landed=(${table "landed"}) journal=(${table "journal"}) health=(${table "health"}) unlock=(${table "unlock"}) \
               defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString fleet)})
             declare -a extra=() remove=(rm -rf --)
 
@@ -245,23 +255,37 @@
                 --retry-max-time ${toString stalled-download-timeout} --retry-all-errors \
                 --write-out '%{stderr}%{http_code} %{url}\n' "''${urls[@]}" >/dev/null
             }
-            # Host booted on an older kernel, initrd or modules restarts into the switched system, then must come back and settle before probes
-            boot() {
-              local h=$1 deadline=$((SECONDS + ${toString deployBootTimeout}))
-              on "$h" "''${stale[$h]}" || return 0
-              on "$h" 'systemctl kexec || systemctl reboot' || :
-              until sleep ${toString connect-timeout}; on "$h" "! { ''${stale[$h]}; } && ${deploySettle}"; do
+            # Unreachable host, ssh status 255, is retried until the boot bound, as across a reboot or a tailscaled restart
+            reach() {
+              local deadline=$((SECONDS + ${toString deployBootTimeout}))
+              until on "$@"; do
                 (( $? == 255 && SECONDS < deadline )) || return
+                sleep ${toString connect-timeout}
               done
             }
-            # Verified host retires older generations, a switched host returns to the generation it ran, and nh's status carries switch-to-configuration's failed-unit check
+            # Stale host restarts into the switched system, then must come back on its kernel and settle before probes
+            boot() {
+              on "$1" "since=$2; ''${stale[$1]}" || return 0
+              # Kernel loads with the initrd secrets upstream prepare-kexec leaves out, so its already-loaded skip keeps them
+              on "$1" ${quote kexecLoad} || :
+              # kexec.target runs where systemctl kexec finds no boot loader entries, and systemd-shutdown reboots when kexec fails
+              on "$1" 'systemctl start --no-block --job-mode=replace-irreversibly kexec.target' || :
+              sleep ${toString connect-timeout}
+              # Encrypted host whose Tang and TPM pins stay silent takes its disk key through the initrd sshd
+              reach "$1" "since=; ! { ''${stale[$1]}; } && ${deploySettle}" \
+                || { [[ -n ''${unlock[$1]} ]] && eval "''${unlock[$1]}" && reach "$1" "since=; ! { ''${stale[$1]}; } && ${deploySettle}"; }
+            }
+            # Verified host retires older generations and a switched host returns to the generation it ran
             activate() {
-              local h=$1 out=$2 ran=
+              local h=$1 out=$2 ran= since
               local -a was
-              mapfile -t was < <(on "$h" 'readlink -f /run/current-system ${profile}; readlink ${profile}')
-              [[ ''${was[0]-} != "$out" || ''${was[1]-} != "$out" ]] || ran=1
-              { [[ -n $ran ]] || ${nh} "''${os[$h]}" switch "$flake" -H "$h" ''${ssh[$h]:+--target-host "''${ssh[$h]}" --use-substitutes} "''${extra[@]}"; } \
-                && boot "$h" \
+              mapfile -t was < <(on "$h" 'readlink -f /run/current-system ${profile}; readlink ${profile}; date +%s')
+              since=''${was[3]-}
+              [[ ''${was[0]-} != "$out" || ''${was[1]-} != "$out" ]] || ran=1 since=
+              # Failed nh run is judged by the host's state once reachable, so a dropped session or failed reload completes and boots instead of rolling back
+              { [[ -n $ran ]] || ${nh} "''${os[$h]}" switch "$flake" -H "$h" ''${ssh[$h]:+--target-host "''${ssh[$h]}" --use-substitutes} "''${extra[@]}" \
+                || reach "$h" "out=$out; ''${landed[$h]}"; } \
+                && boot "$h" "$since" \
                 && probe "''${health[$h]}" \
                 && {
                   echo switched >"$log/$h.stage"
@@ -271,7 +295,7 @@
                 }
               # Host that already ran the candidate before this run has no earlier generation of the run to return to
               [[ -z $ran ]] || { echo 'verification failed on the candidate it already ran, nothing to restore' >"$log/$h.stage"; return 1; }
-              on "$h" "''${rollback[$h]} ''${was[2]//[!0-9]/}" && echo "verification failed, generation ''${was[2]//[!0-9]/} restored" >"$log/$h.stage"
+              reach "$h" "''${rollback[$h]} ''${was[2]//[!0-9]/}" && echo "verification failed, generation ''${was[2]//[!0-9]/} restored" >"$log/$h.stage"
             }
             rollout() {
               local h out memo
@@ -373,6 +397,9 @@
               ${lib.optionalString (fleet != [ ]) ''
                 health)
                   probe "''${health[*]}" || status=1
+                  # Degraded host names its failed units, since a crash-looping backend can sit behind a healthy router
+                  read -ra hosts <<<"''${defaults[deploy]}"
+                  for h in "''${hosts[@]}"; do on "$h" ${lib.escapeShellArg deploySettle} || { printf 'redeploy: %s has failed units\n' "$h" >&2; status=1; }; done
                   AWS_SHARED_CREDENTIALS_FILE=${lib.escapeShellArg osConfig.local.nix.secretFiles.awsCredentials} \
                     nix store info --store ${lib.escapeShellArg network.caches.private.store} >/dev/null || status=1
                   exit "$status"
@@ -444,13 +471,16 @@
 
         # --- [COMPLETION]
 
-        config.local.carapace.specs.redeploy = {
-          description = "Activate, clean, and deploy host configuration";
-          flags."-h, --help" = "Show usage";
-          commands = lib.mapAttrsToList (
-            name: command: { inherit name; } // removeAttrs command [ "args" ]
-          ) commands;
-        };
+        config.xdg.configFile."carapace/specs/redeploy.yaml".source =
+          (pkgs.formats.yaml { }).generate "carapace-redeploy.yaml"
+            {
+              name = "redeploy";
+              description = "Activate, clean, and deploy host configuration";
+              flags."-h, --help" = "Show usage";
+              commands = lib.mapAttrsToList (
+                name: command: { inherit name; } // removeAttrs command [ "args" ]
+              ) commands;
+            };
       };
 
     # --- [DARWIN] -----------------------------------------------------------------------

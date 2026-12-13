@@ -67,6 +67,7 @@
       programs.uv = {
         enable = true;
         package = pkgs.local.uv;
+        settings.preview = true;
       };
 
       # Project ruff configurations extend this lint baseline, and ty merges it beneath project settings

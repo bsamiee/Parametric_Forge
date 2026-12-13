@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 04:32:44 -0600
+Subject: [PATCH] Layer ZELLIJ_DEFAULT_CONFIG_FILE under the user config
+
+A defaults file in the config directory, named by ZELLIJ_DEFAULT_CONFIG_FILE, merges over the built-in assets and under config.kdl, so managed defaults and user edits live in separate files.
+---
+ zellij-utils/src/input/config.rs | 47 +++++++++++++++-----------------
+ 1 file changed, 22 insertions(+), 25 deletions(-)
+
+diff --git a/zellij-utils/src/input/config.rs b/zellij-utils/src/input/config.rs
+index 1c7d92b0..0a157377 100644
+--- a/zellij-utils/src/input/config.rs
++++ b/zellij-utils/src/input/config.rs
+@@ -241,32 +241,29 @@ impl TryFrom<&CliArgs> for Config {
+ 
+ impl Config {
+     fn from_cli_args_without_keybinds_dir(opts: &CliArgs) -> ConfigResult {
+-        if let Some(ref path) = opts.config {
+-            let default_config = Config::from_default_assets()?;
+-            return Config::from_path(path, Some(default_config));
++        let defaults = Config::from_default_assets()?;
++        if opts.config.is_none()
++            && matches!(&opts.command, Some(Command::Setup(setup)) if setup.clean)
++        {
++            return Ok(defaults);
+         }
+-
+-        if let Some(Command::Setup(ref setup)) = opts.command {
+-            if setup.clean {
+-                return Config::from_default_assets();
+-            }
+-        }
+-
+-        let config_dir = opts
+-            .config_dir
+-            .clone()
+-            .or_else(home::find_default_config_dir);
+-
+-        if let Some(ref config) = config_dir {
+-            let path = config.join(DEFAULT_CONFIG_FILE_NAME);
+-            if path.exists() {
+-                let default_config = Config::from_default_assets()?;
+-                Config::from_path(&path, Some(default_config))
+-            } else {
+-                Config::from_default_assets()
+-            }
+-        } else {
+-            Config::from_default_assets()
++        let config_dir = opts.config_dir.clone().or_else(home::find_default_config_dir);
++        let defaults_file = std::env::var_os("ZELLIJ_DEFAULT_CONFIG_FILE")
++            .map(PathBuf::from)
++            .filter(|path| path.parent() == config_dir.as_deref());
++        let defaults = match defaults_file {
++            Some(path) => Config::from_path(&path, Some(defaults))?,
++            None => defaults,
++        };
++        let config_file = opts.config.clone().or_else(|| {
++            config_dir
++                .as_deref()
++                .map(|dir| dir.join(DEFAULT_CONFIG_FILE_NAME))
++                .filter(|path| path.exists())
++        });
++        match config_file {
++            Some(path) => Config::from_path(&path, Some(defaults)),
++            None => Ok(defaults),
+         }
+     }
+ }

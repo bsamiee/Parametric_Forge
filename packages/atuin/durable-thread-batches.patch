@@ -1,36 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 05:08:30 -0600
+Subject: [PATCH] Append finished thread sessions to the store in durable
+ batches
+
+Finished sessions within a short window share one append under a REPLAY checkpoint per session, so a crash between projection and checkpoint recounts synthetic IDs from the start; a refused batch falls back to the per-message path.
+---
+ .../src/harnesstools/session/checkpoint.rs    |   3 +
+ .../src/harnesstools/session/mod.rs           |   4 +-
+ .../src/harnesstools/session/synthetic.rs     |  11 +-
+ .../src/session_capture/engine/mod.rs         | 133 ++++++++++++++++--
+ .../src/session_capture/message_enricher.rs   |   6 +-
+ .../atuin-daemon/src/session_capture/mod.rs   |  89 ++++++++----
+ 6 files changed, 204 insertions(+), 42 deletions(-)
+
+diff --git a/crates/atuin-common/src/harnesstools/session/checkpoint.rs b/crates/atuin-common/src/harnesstools/session/checkpoint.rs
+index 419f53ba..49802df5 100644
+--- a/crates/atuin-common/src/harnesstools/session/checkpoint.rs
++++ b/crates/atuin-common/src/harnesstools/session/checkpoint.rs
+@@ -36,4 +36,7 @@ impl Eq for Checkpoint {}
+ 
+ impl Checkpoint {
++    /// Capture started a write. Reopen even an idle source and recount from its beginning.
++    pub const REPLAY: Self = Self { at: 0, digest: 0, generation: 0 };
++
+     /// A checkpoint just past `item`, found at `at`.
+     #[must_use]
+diff --git a/crates/atuin-common/src/harnesstools/session/mod.rs b/crates/atuin-common/src/harnesstools/session/mod.rs
+index b66e3fa8..a59c5bc2 100644
+--- a/crates/atuin-common/src/harnesstools/session/mod.rs
++++ b/crates/atuin-common/src/harnesstools/session/mod.rs
+@@ -278,5 +278,7 @@ pub trait Listener {
+                             let messages = changed
+                                 .filter_map(std::future::ready)
+-                                .flat_map(|(session, from)| session.messages_from(from));
++                                .flat_map(|(session, from)| {
++                                    session.messages_from(from.filter(|&at| at != Checkpoint::REPLAY))
++                                });
+                             let (tagged, handle) = futures::stream::abortable(
+                                 messages.map(move |item| (tag.clone(), item)),
+diff --git a/crates/atuin-common/src/harnesstools/session/synthetic.rs b/crates/atuin-common/src/harnesstools/session/synthetic.rs
+index 83967201..4292c783 100644
+--- a/crates/atuin-common/src/harnesstools/session/synthetic.rs
++++ b/crates/atuin-common/src/harnesstools/session/synthetic.rs
+@@ -15,9 +15,18 @@ pub const SYNTHETIC: &str = "syn-";
+ /// in any of it (two usage records written in one millisecond) never share an id.
+ pub fn content_hash<M: Message + ?Sized>(session: &SessionId, m: &M) -> u64 {
++    hash_with_content(session, m, &m.content())
++}
++
++/// Use the same bytes when the caller has already decoded the content.
++pub fn hash_with_content<M: Message + ?Sized>(
++    session: &SessionId,
++    m: &M,
++    content: &[super::Content],
++) -> u64 {
+     let canonical = serde_json::json!([
+         session.as_ref(),
+         m.timestamp().map(Timestamp::as_nanosecond).map(|ns| ns.to_string()),
+         m.role(),
+-        m.content(),
++        content,
+         m.title(),
+         m.model(),
+diff --git a/crates/atuin-daemon/src/session_capture/engine/mod.rs b/crates/atuin-daemon/src/session_capture/engine/mod.rs
+index 3f50e995..50f3355a 100644
 --- a/crates/atuin-daemon/src/session_capture/engine/mod.rs
 +++ b/crates/atuin-daemon/src/session_capture/engine/mod.rs
-@@ -12,5 +12,5 @@
+@@ -12,5 +12,5 @@ use atuin_common::harnesstools::session::any::{
  };
  use atuin_common::harnesstools::session::{
 -    AnyMessage, CaptureError, Checkpoint, RuntimeError, SessionEvent, SessionId, TitleChange,
 +    AnyMessage, CaptureError, Checkpoint, Content, RuntimeError, SessionEvent, SessionId, TitleChange,
  };
  use atuin_common::sync::BlockingPool;
-@@ -23,5 +23,5 @@
+@@ -23,5 +23,5 @@ use tokio::time::Instant;
  use super::hooks::WarmStep;
  use super::message_enricher::{MessageEnricher, SYNTHETIC};
 -use super::{AppendError, CaptureLocks, Sink, StoreState};
 +use super::{AppendError, CaptureLocks, Sink, StoreState, ToolCapture};
  
  /// Backoff bounds for retrying a harness listener. One whose session directory does not exist yet
-@@ -45,4 +45,9 @@
- /// sessions keep coming, when none is waiting to be handled (see [`UNTIMED_GRACE`]).
+@@ -46,4 +46,9 @@ const UNTIMED_GRACE: Duration = Duration::from_secs(5);
  const UNTIMED_GRACE_BUSY: u32 = 12;
-+
+ 
 +/// Commit on the first deadline, row count or estimated payload budget, at a line boundary.
 +const BATCH_WINDOW: Duration = Duration::from_secs(2);
 +const BATCH_ROWS: usize = 256;
 +const BATCH_BYTES: usize = 1024 * 1024;
- 
++
  pub struct SessionCaptureEngine {
-@@ -175,4 +180,5 @@
+     listeners: Vec<JoinHandle<()>>,
+@@ -175,4 +180,5 @@ async fn capture(
      // ponytail: kept for every session seen, as `events()` keeps its handles.
      let mut reads: HashMap<SessionId, u32> = HashMap::new();
 +    let mut batch = Batch::default();
  
      loop {
-@@ -182,7 +188,11 @@
+@@ -182,7 +188,11 @@ async fn capture(
              move |seen: Instant| (quiet_from + grace).min(seen + grace * UNTIMED_GRACE_BUSY);
          let due = untimed.values().map(|(seen, _)| due_of(*seen)).min();
 +        let deadline = batch.due;
@@ -43,7 +110,7 @@
 +            // A line already read goes before the quiet timer, as it may give rows their timestamp.
              ev = events.next() => {
                  let Some(ev) = ev else { break };
-@@ -203,15 +213,24 @@
+@@ -203,15 +213,24 @@ async fn capture(
                      }
                      let read = reads.insert(session.clone(), checkpoint.generation);
 +                    let restarted_read = read.is_some_and(|read| read != checkpoint.generation);
@@ -70,7 +137,7 @@
 +                    }
                      if rows.is_empty() {
                          if enricher.has_untimed(&session) {
-@@ -221,5 +240,9 @@
+@@ -221,5 +240,9 @@ async fn capture(
                      }
                      untimed.remove(&session);
 -                    store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
@@ -81,26 +148,24 @@
 +                    }
                  };
                  if let Err(panic) = AssertUnwindSafe(line).catch_unwind().await {
-@@ -234,8 +257,12 @@
+@@ -234,4 +257,5 @@ async fn capture(
                      // transcript this is, as the lines after this one follow what is stored. Rows
                      // waiting for a timestamp are stored first, as on a restart.
 +                    batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
                      untimed.remove(&session);
                      let rows = enricher.finish(&session);
-                     hold(sink, &mut held, &session, rows).await;
+@@ -239,4 +263,7 @@ async fn capture(
                      warm(sink, &mut enricher, &session, Start::Resumed).await;
-+                }
+                 }
 +                if batch.full() {
 +                    batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
-                 }
++                }
              }
-@@ -247,8 +274,96 @@
+             () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+@@ -247,6 +274,94 @@ async fn capture(
                      let Some((_, checkpoint)) = untimed.remove(&session) else { continue };
                      let rows = enricher.finish(&session);
 -                    store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
--                }
--            }
--        }
 +                    if !batch.pending.contains(&session) {
 +                        store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
 +                        continue;
@@ -109,7 +174,7 @@
 +                    if batch.full() {
 +                        batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
 +                    }
-+                }
+                 }
 +                batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
 +            }
 +        }
@@ -191,11 +256,9 @@
 +            if !untimed.contains_key(id) && !held.contains_key(id) {
 +                store(sink, enricher, stuck, held, id, Vec::new(), at).await;
 +                self.pending.remove(id);
-+            }
-+        }
-     }
- }
-@@ -392,5 +507,7 @@
+             }
+         }
+@@ -392,5 +507,7 @@ impl Start {
      pub(super) fn of(from: Option<Checkpoint>, first: Checkpoint) -> Self {
          match from {
 -            Some(from) if first.generation == 0 && first.at > from.at => Self::Resumed,
@@ -204,9 +267,36 @@
 +            }
              _ => Self::Beginning,
          }
+diff --git a/crates/atuin-daemon/src/session_capture/message_enricher.rs b/crates/atuin-daemon/src/session_capture/message_enricher.rs
+index 0bdbf04b..2c5386e9 100644
+--- a/crates/atuin-daemon/src/session_capture/message_enricher.rs
++++ b/crates/atuin-daemon/src/session_capture/message_enricher.rs
+@@ -6,5 +6,5 @@ use atuin_client::ai_session::{
+ use atuin_common::harnesstools::continuation;
+ pub(super) use atuin_common::harnesstools::session::synthetic::SYNTHETIC;
+-use atuin_common::harnesstools::session::synthetic::{self, content_hash};
++use atuin_common::harnesstools::session::synthetic;
+ use atuin_common::harnesstools::session::{
+     AnyMessage, Content, Message as HarnessMessage, ParentKind, SessionId, TitleChange, TitleSource,
+@@ -218,5 +218,5 @@ impl MessageEnricher {
+         match m.id() {
+             Some(id) => SourceId::from(String::from(id)),
+-            None => synthetic_id(content_hash(session, m), 0),
++            None => synthetic_id(synthetic::content_hash(session, m), 0),
+         }
+     }
+@@ -264,5 +264,5 @@ fn build(
+         Some(id) => SourceId::from(String::from(id)),
+         None => {
+-            let hash = content_hash(session, m);
++            let hash = synthetic::hash_with_content(session, m, &content);
+             let ordinal = state.occurrences.entry(hash).or_insert(0);
+             let id = synthetic_id(hash, *ordinal);
+diff --git a/crates/atuin-daemon/src/session_capture/mod.rs b/crates/atuin-daemon/src/session_capture/mod.rs
+index ba517416..114ea6dd 100644
 --- a/crates/atuin-daemon/src/session_capture/mod.rs
 +++ b/crates/atuin-daemon/src/session_capture/mod.rs
-@@ -439,4 +439,11 @@
+@@ -439,4 +439,11 @@ impl Sink {
              stored.entry(&msg.session).or_default().push(&msg.source_id);
          }
 +        let mut reset = ResetPolicy {
@@ -218,23 +308,21 @@
 +        };
          let mut seen = HashSet::new();
          for (session, source_ids) in stored {
-@@ -452,4 +459,5 @@
+@@ -452,4 +459,5 @@ impl Sink {
              .unzip();
          if new.is_empty() {
 +            reset.sessions.clear();
              return Ok(appended);
          }
-@@ -518,4 +526,5 @@
+@@ -518,4 +526,5 @@ impl Sink {
          }
          let pushed = self.records.push_all(&new).await?;
 +        reset.sessions.clear();
          #[cfg(feature = "octavo")]
          upload.start();
-@@ -692,4 +701,24 @@
-     /// Where each session runs, as its last row to say did.
-     cwds: HashMap<HarnessSession, PathBuf>,
-+}
-+
+@@ -694,4 +703,24 @@ struct UnsafeCalls {
+ }
+ 
 +/// A failed push can leave a prefix stored. Forget tentative policy state while still under
 +/// the capture locks; the next append repairs the projection before rewarming these sessions.
 +struct ResetPolicy<'a> {
@@ -253,48 +341,14 @@
 +            }
 +        }
 +    }
- }
- 
-@@ -717,40 +746,42 @@
++}
++
+ /// `f` on each of `items`, in order: when `heavy`, off the runtime's thread, which the daemon's
+ /// every other request shares, and across cores; otherwise (one small row, say) here, as handing
+@@ -717,41 +746,43 @@ where
  /// the thread's own allocator arena holds on to memory, tens of megabytes across a busy ingest.
  fn bulky(msg: &Message) -> bool {
 -    fn size(value: &serde_json::Value, left: &mut usize) {
--        match value {
--            serde_json::Value::String(text) => *left = left.saturating_sub(text.len()),
--            serde_json::Value::Array(items) => items.iter().for_each(|item| size(item, left)),
--            serde_json::Value::Object(object) => {
--                object.iter().for_each(|(key, item)| {
--                    *left = left.saturating_sub(key.len());
--                    size(item, left);
--                });
--            }
--            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
--                *left = left.saturating_sub(8);
--            }
--        }
--    }
--    let mut left = BULKY;
--    for block in &msg.content {
--        match block {
--            Content::Text(text) | Content::Summary(text) | Content::Error(text) => {
--                left = left.saturating_sub(text.len());
--            }
--            Content::ToolUse(tool) => size(&tool.input, &mut left),
--            Content::ToolResult(result) => size(&result.output, &mut left),
--            Content::Patch(patch) => {
--                let lines = patch.files.iter().flat_map(|f| &f.hunks).flat_map(|h| &h.lines);
--                left = left.saturating_sub(lines.map(String::len).sum());
--            }
--            Content::Reasoning(_)
--            | Content::ReasoningSummary { .. }
--            | Content::Other(_)
--            | Content::Unknown(_) => {}
--        }
--        if left == 0 {
--            return true;
--        }
--    }
--    false
 +    remaining_bytes(BULKY, msg).is_none()
 +}
 +
@@ -306,22 +360,43 @@
 +    fn size(left: usize, value: &serde_json::Value) -> Option<usize> {
 +        use serde_json::Value;
 +
-+        match value {
+         match value {
+-            serde_json::Value::String(text) => *left = left.saturating_sub(text.len()),
+-            serde_json::Value::Array(items) => items.iter().for_each(|item| size(item, left)),
+-            serde_json::Value::Object(object) => {
+-                object.iter().for_each(|(key, item)| {
+-                    *left = left.saturating_sub(key.len());
+-                    size(item, left);
+-                });
+-            }
+-            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+-                *left = left.saturating_sub(8);
+-            }
 +            Value::String(text) => spend(left, text.len()),
 +            Value::Array(items) => items.iter().try_fold(left, size),
 +            Value::Object(object) => object.iter().try_fold(left, |left, (key, item)| {
 +                size(spend(left, key.len())?, item)
 +            }),
 +            Value::Null | Value::Bool(_) | Value::Number(_) => spend(left, 8),
-+        }
-+    }
+         }
+     }
+-    let mut left = BULKY;
+-    for block in &msg.content {
+-        match block {
 +
 +    msg.content
 +        .iter()
 +        .try_fold(left, |left, block| match block {
-+            Content::Text(text) | Content::Summary(text) | Content::Error(text) => {
+             Content::Text(text) | Content::Summary(text) | Content::Error(text) => {
+-                left = left.saturating_sub(text.len());
+-            }
+-            Content::ToolUse(tool) => size(&tool.input, &mut left),
+-            Content::ToolResult(result) => size(&result.output, &mut left),
+-            Content::Patch(patch) => {
+-                let lines = patch.files.iter().flat_map(|f| &f.hunks).flat_map(|h| &h.lines);
+-                left = left.saturating_sub(lines.map(String::len).sum());
 +                spend(left, text.len())
-+            }
+             }
 +            Content::ToolUse(tool) => size(left, &tool.input),
 +            Content::ToolResult(result) => size(left, &result.output),
 +            Content::Patch(patch) => patch.files
@@ -329,76 +404,17 @@
 +                .flat_map(|file| &file.hunks)
 +                .flat_map(|hunk| &hunk.lines)
 +                .try_fold(left, |left, line| spend(left, line.len())),
-+            Content::Reasoning(_)
-+            | Content::ReasoningSummary { .. }
-+            | Content::Other(_)
+             Content::Reasoning(_)
+             | Content::ReasoningSummary { .. }
+             | Content::Other(_)
+-            | Content::Unknown(_) => {}
+-        }
+-        if left == 0 {
+-            return true;
+-        }
+-    }
+-    false
 +            | Content::Unknown(_) => Some(left),
 +        })
  }
  
---- a/crates/atuin-daemon/src/session_capture/message_enricher.rs
-+++ b/crates/atuin-daemon/src/session_capture/message_enricher.rs
-@@ -6,5 +6,5 @@
- use atuin_common::harnesstools::continuation;
- pub(super) use atuin_common::harnesstools::session::synthetic::SYNTHETIC;
--use atuin_common::harnesstools::session::synthetic::{self, content_hash};
-+use atuin_common::harnesstools::session::synthetic;
- use atuin_common::harnesstools::session::{
-     AnyMessage, Content, Message as HarnessMessage, ParentKind, SessionId, TitleChange, TitleSource,
-@@ -218,5 +218,5 @@
-         match m.id() {
-             Some(id) => SourceId::from(String::from(id)),
--            None => synthetic_id(content_hash(session, m), 0),
-+            None => synthetic_id(synthetic::content_hash(session, m), 0),
-         }
-     }
-@@ -264,5 +264,5 @@
-         Some(id) => SourceId::from(String::from(id)),
-         None => {
--            let hash = content_hash(session, m);
-+            let hash = synthetic::hash_with_content(session, m, &content);
-             let ordinal = state.occurrences.entry(hash).or_insert(0);
-             let id = synthetic_id(hash, *ordinal);
---- a/crates/atuin-common/src/harnesstools/session/synthetic.rs
-+++ b/crates/atuin-common/src/harnesstools/session/synthetic.rs
-@@ -15,9 +15,18 @@
- /// in any of it (two usage records written in one millisecond) never share an id.
- pub fn content_hash<M: Message + ?Sized>(session: &SessionId, m: &M) -> u64 {
-+    hash_with_content(session, m, &m.content())
-+}
-+
-+/// Use the same bytes when the caller has already decoded the content.
-+pub fn hash_with_content<M: Message + ?Sized>(
-+    session: &SessionId,
-+    m: &M,
-+    content: &[super::Content],
-+) -> u64 {
-     let canonical = serde_json::json!([
-         session.as_ref(),
-         m.timestamp().map(Timestamp::as_nanosecond).map(|ns| ns.to_string()),
-         m.role(),
--        m.content(),
-+        content,
-         m.title(),
-         m.model(),
---- a/crates/atuin-common/src/harnesstools/session/mod.rs
-+++ b/crates/atuin-common/src/harnesstools/session/mod.rs
-@@ -278,5 +278,7 @@
-                             let messages = changed
-                                 .filter_map(std::future::ready)
--                                .flat_map(|(session, from)| session.messages_from(from));
-+                                .flat_map(|(session, from)| {
-+                                    session.messages_from(from.filter(|&at| at != Checkpoint::REPLAY))
-+                                });
-                             let (tagged, handle) = futures::stream::abortable(
-                                 messages.map(move |item| (tag.clone(), item)),
---- a/crates/atuin-common/src/harnesstools/session/checkpoint.rs
-+++ b/crates/atuin-common/src/harnesstools/session/checkpoint.rs
-@@ -36,4 +36,7 @@
- 
- impl Checkpoint {
-+    /// Capture started a write. Reopen even an idle source and recount from its beginning.
-+    pub const REPLAY: Self = Self { at: 0, digest: 0, generation: 0 };
-+
-     /// A checkpoint just past `item`, found at `at`.
-     #[must_use]

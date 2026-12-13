@@ -1,4 +1,11 @@
-{ siteOptions, ... }:
+{
+  config,
+  siteOptions,
+  ...
+}:
+let
+  inherit (config.local.secrets) refs;
+in
 {
 
   # --- [NIXOS] --------------------------------------------------------------------------
@@ -24,7 +31,7 @@
           )
         ) runners
       );
-      token = config.local.machineSecrets.secrets.github-runner-token;
+      tokenFile = config.services.onepassword-secrets.secretPaths.githubToken;
       docker = config.virtualisation.docker.package;
       nixLd = builtins.intersectAttrs {
         NIX_LD = null;
@@ -47,7 +54,7 @@
           config = {
             enable = mkDefault true;
             url = lib.mkIf (config.repository != null) "https://github.com/${owner}/${config.repository}";
-            tokenFile = mkDefault token.path;
+            tokenFile = mkDefault tokenFile;
             ephemeral = mkDefault true;
             replace = mkDefault true;
             user = mkDefault "runner";
@@ -115,11 +122,10 @@
 
         # --- [SECRETS]
 
-        local.machineSecrets.secrets.github-runner-token = {
-          ref = user.onePassword.ref "GITHUB_TOKEN/token";
-          services = lib.genAttrs units (_: {
-            restart = false;
-          });
+        # Runners read the token at registration, so a rotation only orders them
+        services.onepassword-secrets = {
+          secrets.githubToken.reference = refs.GITHUB_TOKEN.ref;
+          systemdIntegration.services = units;
         };
 
         # --- [SYSTEMD]

@@ -1,4 +1,13 @@
+{ config, ... }:
+let
+  inherit (config.local.secrets) refs;
+in
 {
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  # Tailscale OAuth app that turns one browser consent into a user-owned node
+  local.secrets.refs.TAILSCALE_DEVICE_PROVISIONING_SECRET.field = "credential";
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
@@ -18,7 +27,6 @@
       share = "windows-setup";
       state = "C:\\ProgramData\\${share}";
       paths = lib.mapAttrs (_: file: "${state}\\${file}") {
-        associations = "default-associations.xml";
         taskbar = "taskbar-layout.xml";
         start = "start-pins.json";
       };
@@ -95,7 +103,7 @@
         { link = "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\File Explorer.lnk"; }
         { app = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"; }
         { link = "%ALLUSERSPROFILE%\\Microsoft\\Windows\\Start Menu\\Programs\\Google Chrome.lnk"; }
-        { app = "Agilebits.1Password_amwd9z03whsfe!1Password"; }
+        { app = "Agilebits.1Password_amwd9z03whsfe!Agilebits.OnePassword"; }
       ];
 
       # --- [PACKAGES]
@@ -151,15 +159,16 @@
               };
             };
         # Scoop's own pre-release channel; units join the document only when a row names Scoop
+        # Installer and scoop.cmd run as child console hosts, since both read console colors the DSC host lacks
         scoop = {
           config.scoop_branch = "develop";
           units = [
-            (script "scoop" [ "Git.Git" ] "[bool](Get-Command scoop -ErrorAction Ignore)"
-              "& \\\\Mac\\${share}\\scoop-install.ps1 -RunAsAdmin"
+            (script "scoop" [ "Git.Git" ] "[bool](Get-Command scoop.cmd -ErrorAction Ignore)"
+              "pwsh -NoProfile -ExecutionPolicy Bypass -File \\\\Mac\\${share}\\scoop-install.ps1 -RunAsAdmin; $null = $LASTEXITCODE -eq 0 -or $(throw \"Scoop installer exited $LASTEXITCODE\")"
             )
             (script "scoop-apps" [ "scoop" ]
-              "$want = (Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps.Name; $have = @(scoop list 6>$null).Name; -not ($want.Where({ $_ -notin $have }) -or @(scoop status 6>$null).Where({ $_.Name -in $want }))"
-              "scoop import '${scoopfile}'; scoop update @((Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps.Name)"
+              "$want = (Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps.Name; -not $want.Where({ -not (Test-Path -LiteralPath \"$env:USERPROFILE\\scoop\\apps\\$_\\current\") }) -and [bool]((scoop.cmd status) -match 'Everything is ok')"
+              "scoop.cmd import '${scoopfile}'; scoop.cmd update @((Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps.Name)"
             )
           ];
         };
@@ -325,7 +334,7 @@
             "if not \"%1\"==\"\" exit /b %errorlevel%"
             "set configured=%errorlevel%"
             "taskkill /f ${lib.concatMapStringsSep " " (exe: "/im ${exe}") powertoys.processes} >nul 2>&1"
-            "%LOCALAPPDATA%\\Microsoft\\WindowsApps\\pwsh.exe -NoProfile -ExecutionPolicy Bypass -File %here%setup.ps1 %configured%"
+            "%LOCALAPPDATA%\\Microsoft\\WindowsApps\\pwsh.exe -NoProfile -ExecutionPolicy Bypass -File %here%setup.ps1 -Configured %configured%"
           ]
         } $out/setup.cmd
         cp ${crlf "plan.cmd" [ "@call %~dp0setup.cmd test" ]} $out/plan.cmd
@@ -473,7 +482,8 @@
 
             # --- [GUEST]
 
-            guest cmd /d /c type '${state}\applied.json' > "$stage/applied.json" 2>/dev/null || :
+            # Ledger of the last converged apply; type exits 1 when none exists, 255 when Tools dropped the call
+            until guest cmd /d /c type '${state}\applied.json' >"$stage/applied.json" 2>/dev/null || (($? == 1)); do sleep 5; done
             jq -n --slurpfile packages "$stage/packages.json" --slurpfile rows "$stage/rows.json" \
               --slurpfile base "$stage/configuration.json" \
               --slurpfile ledger "$stage/applied.json" -f ${document} > "$stage/document.json"
@@ -496,12 +506,13 @@
             [[ $entry == setup ]] || exit $((code != 0))
             # 3010: a computer rename or sign-in policy waits for the restart
             [[ $code != 3010 ]] || { halt && prl start "$vm" >/dev/null && await && code=0; }
-            guest --current-user powershell -NoProfile -EncodedCommand "$(encode "Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}'))")"
+            # PowerToys starts at sign-in; a second launch would only open its settings window
+            guest --current-user powershell -NoProfile -EncodedCommand "$(encode "\$null = @(Get-Process PowerToys -ErrorAction Ignore).Count -or (Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}')))")"
 
             # Atuin joins the Mac's synced history; credentials come from 1Password at apply time
             atuin="\$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User'); atuin"
             guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin status")" 2>/dev/null | grep -q Username ||
-              guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin login -u '$(op read ${lib.escapeShellArg (user.onePassword.ref "ATUIN_PASSWORD/username")})' -p '$(op read ${lib.escapeShellArg (user.onePassword.ref "ATUIN_PASSWORD/credential")})' -k '$(op read ${lib.escapeShellArg (user.onePassword.ref "ATUIN_KEY/credential")})'")"
+              guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin login -u '$(op read ${lib.escapeShellArg refs.ATUIN_USERNAME.ref})' -p '$(op read ${lib.escapeShellArg refs.ATUIN_PASSWORD.ref})' -k '$(op read ${lib.escapeShellArg refs.ATUIN_KEY.ref})'")"
 
             # --- [TAILNET]
 
@@ -510,7 +521,7 @@
             enroll() {
               local secret client state consent listener request query pair token redirect=http://127.0.0.1:${toString vm.consentPort}/callback
               local -A params
-              secret=$(op read ${lib.escapeShellArg (user.onePassword.ref "TAILSCALE_DEVICE_PROVISIONING_SECRET/credential")})
+              secret=$(op read ${lib.escapeShellArg refs.TAILSCALE_DEVICE_PROVISIONING_SECRET.ref})
               client=''${secret#tskey-app-}
               client=''${client%%-*}
               state=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')

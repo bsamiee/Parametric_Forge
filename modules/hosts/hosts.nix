@@ -143,6 +143,8 @@ let
         cores = nullable types.ints.positive;
         jobs = defaultOption types.ints.positive 1;
         hostKey = nullable (types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}");
+        # Root partition LUKS state the install wrote, which only a reinstall changes
+        encrypted = defaultOption types.bool config.deploy;
         builder = nullable (record {
           speedFactor = defaultOption types.ints.positive 1;
           features = defaultOption (types.listOf (types.strMatching "[^,[:space:]]+")) [

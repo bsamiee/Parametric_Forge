@@ -8,8 +8,8 @@
 }:
 let
   inherit (config.local) theme;
+  inherit (theme) roles;
   bare = map (color: color.bare);
-
 in
 {
 
@@ -19,18 +19,29 @@ in
 
     # --- [LIMINE]
 
-    # Limine boots every fleet machine through its Rust installer, and the terminal takes the fleet palette
-    limine.boot.loader.limine = {
-      enable = true;
-      enableNg = true;
-      style = {
-        wallpapers = [ ];
-        graphicalTerminal = {
-          palette = lib.concatStringsSep ";" (bare theme.ansi.normal);
-          brightPalette = lib.concatStringsSep ";" (bare theme.ansi.bright);
-          foreground = theme.palette.foreground.bare;
-          # Leading 00 is opaque
-          background = "00${theme.palette.background.bare}";
+    # Limine boots every installed fleet machine through its Rust installer, and its menu takes the fleet palette
+    limine.boot.loader = {
+      # One-second menu is the console's only recovery path when a single generation is kept
+      timeout = 1;
+      limine = {
+        enable = true;
+        enableNg = true;
+        enableEditor = true;
+        # Headless hosts never stall on the key press a checksum mismatch waits for
+        validateChecksums = false;
+        style = {
+          wallpapers = [ ];
+          interface = {
+            brandingColor = roles.accent.primary.bare;
+            helpColor = roles.state.success.bare;
+          };
+          graphicalTerminal = {
+            palette = lib.concatStringsSep ";" (bare theme.ansi.normal);
+            brightPalette = lib.concatStringsSep ";" (bare theme.ansi.bright);
+            foreground = roles.text.primary.bare;
+            # Leading 00 is opaque
+            background = "00${roles.surface.base.bare}";
+          };
         };
       };
     };
@@ -42,6 +53,7 @@ in
       { config, lib, ... }:
       let
         inherit (config.hardware.facter) report;
+        uefi = config.hardware.facter.detected.uefi.supported;
         nvidia = lib.any (card: card.vendor.value or null == 4318) (report.hardware.graphics_card or [ ]);
       in
       {
@@ -56,9 +68,20 @@ in
             message = "bare-metal host ${config.networking.hostName} needs hardware.facter.reportPath from nixos-anywhere --generate-hardware-config nixos-facter";
           }
         ];
-        boot.loader.efi.canTouchEfiVariables = true;
+        # Firmware the report measured picks the Limine stage, and BIOS machines boot the layout's EF02 partition
+        boot.loader = {
+          efi.canTouchEfiVariables = uefi;
+          limine = {
+            efiSupport = uefi;
+            biosSupport = !uefi;
+            biosDevice = config.disko.devices.disk.main.device;
+          };
+        };
+        networking.wireless.iwd.enable = lib.any (iface: iface.sub_class.name or null == "WLAN") (
+          report.hardware.network_interface or [ ]
+        );
         services.fwupd.enable = true;
-        services.power-profiles-daemon.enable = true;
+        services.power-profiles-daemon.enable = lib.elem "workstation" config.local.host.roles;
         # Facter loads open GPU drivers and leaves NVIDIA to the open kernel module
         hardware.nvidia.open = lib.mkIf nvidia true;
         services.xserver.videoDrivers = lib.mkIf nvidia [ "nvidia" ];
@@ -85,6 +108,9 @@ in
             codecs = [ "all" ];
           };
         };
+        # Broadcom Wi-Fi and Bluetooth take the vendor firmware the initrd extracts from the ESP
+        networking.wireless.iwd.enable = true;
+        hardware.bluetooth.enable = true;
         # SMC holds the charge at 80 percent, as macOS optimized charging does
         services.udev.extraRules = ''
           ACTION=="add", SUBSYSTEM=="power_supply", KERNEL=="macsmc-battery", ATTR{charge_control_end_threshold}="80"
@@ -94,21 +120,17 @@ in
 
     # --- [WSL]
 
-    # Tarball builder output installs through wsl --install --from-file, and Windows owns network, DNS, and firewall
+    # Tarball builder app installs through wsl --install --from-file, and Windows owns network, DNS, firewall, and audio
     modality-wsl =
       { config, ... }:
-      let
-        inherit (config.local) user;
-      in
       {
         imports = [ inputs.nixos-wsl.nixosModules.default ];
         wsl = {
           enable = true;
-          defaultUser = user.username;
+          defaultUser = config.local.user.username;
           useWindowsDriver = true;
           startMenuLaunchers = true;
           ssh-agent.enable = true;
-          wslConf.automount.options = "metadata,uid=${toString user.uid},gid=${toString config.users.groups.users.gid}";
         };
         # WSL init runs activation scripts without an initrd, which nixos-init, the etc overlay, and userborn need
         system.nixos-init.enable = false;
@@ -119,26 +141,25 @@ in
           nftables.enable = false;
           firewall.enable = false;
         };
-        services.resolved.enable = false;
         services.openssh.enable = false;
+        # WSLg serves PulseAudio at PULSE_SERVER
+        services.pipewire.enable = false;
         zramSwap.enable = false;
       };
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  flake.packages =
-    lib.attrValues config.local.hosts
-    |> lib.filter (host: host.modality == "wsl")
-    |> lib.groupBy (host: host.system)
-    |> lib.mapAttrs (
-      _: hosts:
-      lib.listToAttrs (
-        map (
-          host:
-          lib.nameValuePair "wsl-${host.name}"
-            self.nixosConfigurations.${host.name}.config.system.build.tarballBuilder
-        ) hosts
-      )
-    );
+  # Builder runs as root on a Linux host and writes the nixos.wsl image
+  perSystem =
+    { system, ... }:
+    {
+      local.apps =
+        config.local.hosts
+        |> lib.filterAttrs (_: host: host.modality == "wsl" && host.system == system)
+        |> lib.mapAttrs' (
+          name: _:
+          lib.nameValuePair "wsl-${name}" self.nixosConfigurations.${name}.config.system.build.tarballBuilder
+        );
+    };
 }

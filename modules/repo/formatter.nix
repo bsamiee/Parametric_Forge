@@ -278,12 +278,13 @@ let
         formatter.ruff-format.options = [ "--no-cache" ];
         # Invoke-Formatter rewrites changed files alone, then any analyzer finding fails the run
         formatter.psscriptanalyzer = {
-          command = lib.getExe (pkgs.local.powershell.withModules (m: [ m.PSScriptAnalyzer ]));
+          command = lib.getExe pkgs.bash;
+          # treefmt starts formatters with stdin closed, under which CoreCLR fails to start
           options = [
-            "-NoLogo"
-            "-NoProfile"
-            "-NonInteractive"
-            "-CommandWithArgs"
+            "-c"
+            ''exec ${
+              lib.getExe (pkgs.local.powershell.withModules (m: [ m.PSScriptAnalyzer ]))
+            } -NoLogo -NoProfile -NonInteractive -CommandWithArgs "$0" "$@" </dev/null''
             ''
               $settings = '${(mkLintFiles pkgs).psscriptanalyzer}'
               $args.ForEach({ @{ Path = $_; Source = Get-Content -LiteralPath $_ -Raw } }).ForEach({

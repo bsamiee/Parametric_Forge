@@ -8,9 +8,8 @@ use std::time::{Duration, SystemTime};
 
 use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_NOW, utimensat};
 
-use crate::{
-    BASH, Error, NIX, at, command, digest, identifier, internal, locked, output, write_atomic,
-};
+use crate::env::{identifier, internal};
+use crate::{BASH, Error, NIX, at, command, digest, locked, output, write_atomic};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -87,32 +86,20 @@ fn owned(key: &str) -> bool {
 fn header(drv: &Path, profile: &Path) -> String {
     format!(
         "# {}\n",
-        digest(&[
-            drv.as_os_str().as_bytes(),
-            b"\0",
-            profile.as_os_str().as_bytes()
-        ])
+        digest(&[drv.as_os_str().as_bytes(), profile.as_os_str().as_bytes()])
     )
 }
 
 // Layouts idle past an hour with a collected root go, and so do abandoned candidates
 pub(crate) fn prune(cache: &Path) -> Result<(), Error> {
     let layouts = cache.join("layouts");
-    let Ok(guard) = File::open(&layouts) else {
-        return Ok(());
-    };
-    match guard.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Ok(()),
-        Err(TryLockError::Error(error)) => return Err(at(&layouts)(error)),
-    }
     let cutoff = SystemTime::now() - Duration::from_hours(1);
     let stale = |path: &Path| {
         fs::symlink_metadata(path)
             .and_then(|meta| meta.modified())
             .is_ok_and(|time| time < cutoff)
     };
-    let entries = |dir: &Path| {
+    let dirs = |dir: &Path| {
         fs::read_dir(dir)
             .into_iter()
             .flatten()
@@ -121,24 +108,31 @@ pub(crate) fn prune(cache: &Path) -> Result<(), Error> {
             .filter(|path| path.is_dir())
             .collect::<Vec<_>>()
     };
-    entries(&layouts)
-        .into_iter()
-        .flat_map(|layout| {
-            if stale(&layout) && !layout.join("gcroot").exists() {
-                vec![layout]
-            } else {
-                entries(&layout)
-                    .into_iter()
-                    .filter(|candidate| {
-                        candidate
-                            .file_name()
-                            .is_some_and(|name| name.as_bytes().starts_with(CANDIDATE.as_bytes()))
-                            && stale(candidate)
-                    })
-                    .collect()
-            }
-        })
-        .try_for_each(|dir| fs::remove_dir_all(&dir).map_err(at(&dir)))
+    let Ok(guard) = File::open(&layouts) else {
+        return Ok(());
+    };
+    match guard.try_lock() {
+        Err(TryLockError::WouldBlock) => Ok(()),
+        Err(TryLockError::Error(error)) => Err(at(&layouts)(error)),
+        Ok(()) => {
+            let (expired, held): (Vec<_>, Vec<_>) = dirs(&layouts)
+                .into_iter()
+                .partition(|layout| stale(layout) && !layout.join("gcroot").exists());
+            let abandoned = held
+                .iter()
+                .flat_map(|layout| dirs(layout))
+                .filter(|candidate| {
+                    candidate
+                        .file_name()
+                        .is_some_and(|name| name.as_bytes().starts_with(CANDIDATE.as_bytes()))
+                        && stale(candidate)
+                });
+            expired
+                .into_iter()
+                .chain(abandoned)
+                .try_for_each(|dir| fs::remove_dir_all(&dir).map_err(at(&dir)))
+        }
+    }
 }
 
 impl Layout {
@@ -146,9 +140,7 @@ impl Layout {
         Self {
             dir: cache.join("layouts").join(digest(&[
                 root.as_os_str().as_bytes(),
-                b"\0",
                 attr.as_bytes(),
-                b"\0",
                 system.as_bytes(),
             ])),
         }
@@ -190,7 +182,6 @@ impl Layout {
         drv: &Path,
         env: &BTreeMap<String, String>,
     ) -> Result<Profile, Error> {
-        fs::create_dir_all(&self.dir).map_err(at(&self.dir))?;
         let candidate = tempfile::Builder::new()
             .prefix(CANDIDATE)
             .tempdir_in(&self.dir)
@@ -208,14 +199,16 @@ impl Layout {
             &self.script(),
             &[header(drv, &path).as_bytes(), &script].concat(),
         )?;
-        if fs::read_link(self.gcroot()).ok().as_ref() != Some(&path) {
-            output(
-                command(NIX, root, env)
-                    .args(["build", "--out-link"])
-                    .arg(self.gcroot())
-                    .arg(&path),
-            )?;
-        }
+        (fs::read_link(self.gcroot()).ok().as_ref() != Some(&path))
+            .then(|| {
+                output(
+                    command(NIX, root, env)
+                        .args(["build", "--out-link"])
+                        .arg(self.gcroot())
+                        .arg(&path),
+                )
+            })
+            .transpose()?;
         Ok(Profile { path, file })
     }
 
@@ -231,15 +224,19 @@ impl Layout {
         let lease = File::open(layouts).map_err(at(layouts))?;
         lease.lock_shared().map_err(at(layouts))?;
         let profile = locked(&self.dir.join("build.lock"), || {
-            let cached = fs::read_link(self.gcroot()).ok().and_then(|path| {
-                fs::read(self.script())
-                    .ok()?
-                    .starts_with(header(drv, &path).as_bytes())
-                    .then_some(())?;
-                let file = File::open(&path).ok()?;
-                Some(Profile { path, file })
-            });
-            cached.map_or_else(|| self.build(root, drv, base), Ok)
+            fs::read_link(self.gcroot())
+                .ok()
+                .filter(|path| {
+                    fs::read(self.script())
+                        .is_ok_and(|script| script.starts_with(header(drv, path).as_bytes()))
+                })
+                .and_then(|path| {
+                    Some(Profile {
+                        file: File::open(&path).ok()?,
+                        path,
+                    })
+                })
+                .map_or_else(|| self.build(root, drv, base), Ok)
         })?;
         let script = File::open(self.script()).map_err(at(&self.script()))?;
         let stdout = output(
@@ -270,12 +267,13 @@ impl Layout {
             })
             .ok_or_else(|| Error::Hook(root.to_path_buf()))?;
         // Project keys the hook unset leave, and caller-owned bookkeeping stays as it was
-        let mut env = base
-            .iter()
-            .filter(|(key, _)| !owned(key) || captured.contains_key(*key))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect::<BTreeMap<_, _>>();
-        env.extend(captured);
-        Ok((env, profile))
+        Ok((
+            base.iter()
+                .filter(|(key, _)| !owned(key))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .chain(captured)
+                .collect(),
+            profile,
+        ))
     }
 }

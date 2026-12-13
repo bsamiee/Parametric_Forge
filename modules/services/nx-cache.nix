@@ -1,5 +1,37 @@
-{ portOptions, ... }:
 {
+  config,
+  portOptions,
+  ...
+}:
+let
+  inherit (config.local.secrets) refs;
+  # Server credentials by opnix name; the R2 login item is written by the infrastructure stack
+  serverRefs = {
+    nxCacheServiceToken = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN";
+    nxCacheReadToken = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN";
+    nxCacheS3AccessKey = "NX_CACHE_S3_ACCESS_KEY";
+    nxCacheS3SecretKey = "NX_CACHE_S3_SECRET_KEY";
+  };
+in
+{
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  local.secrets.refs = {
+    NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN.session = true;
+    NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN.field = "credential";
+    NX_CACHE_S3_ACCESS_KEY = {
+      item = "NX_CACHE_R2";
+      field = "username";
+    };
+    NX_CACHE_S3_SECRET_KEY = {
+      item = "NX_CACHE_R2";
+      field = "password";
+    };
+  };
+
+  # --- [OUTPUTS] ------------------------------------------------------------------------
+
   flake.modules.nixos.nx-cache =
     {
       config,
@@ -9,40 +41,41 @@
     }:
     let
       inherit (config.local.site.network) cloudflare;
-      placeholders = config.local.machineSecrets.placeholder;
+      inherit (config.services.onepassword-secrets) templatePaths;
+      slots = config.services.onepassword-secrets.placeholder;
       name = "nx-cache";
+      address = "127.0.0.1";
       port = 3000;
     in
     {
       imports = [ portOptions ];
 
-      # --- [DEFINITIONS] ----------------------------------------------------------------
+      # --- [DEFINITIONS]
 
       local.ports.${toString port} = name;
-      local.routes.${name}.readTimeout = "30m";
+      local.routes.${name} = {
+        inherit address;
+        readTimeout = "30m";
+      };
 
-      # --- [SECRETS] --------------------------------------------------------------------
+      # --- [SECRETS]
 
       # R2 bucket and its 30-day expiry live in Cloudflare, with the token scoped to that bucket
-      local.machineSecrets = {
-        secrets = lib.mapAttrs (_: item: { ref = config.local.user.onePassword.ref item; }) {
-          nx-cache-service-token = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN/token";
-          nx-cache-read-token = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN/credential";
-          nx-cache-s3-access-key = "NX_CACHE_R2/username";
-          nx-cache-s3-secret-key = "NX_CACHE_R2/password";
-        };
-        templates."nx-cache.env" = {
+      services.onepassword-secrets = {
+        secrets = lib.mapAttrs (_: row: { reference = refs.${row}.ref; }) serverRefs;
+        templates.nxCacheEnv = {
+          path = "${name}.env";
           content = ''
-            SERVICE_ACCESS_TOKEN=${placeholders.nx-cache-service-token}
-            READ_ONLY_ACCESS_TOKEN=${placeholders.nx-cache-read-token}
-            AWS_ACCESS_KEY_ID=${placeholders.nx-cache-s3-access-key}
-            AWS_SECRET_ACCESS_KEY=${placeholders.nx-cache-s3-secret-key}
+            SERVICE_ACCESS_TOKEN=${slots.nxCacheServiceToken}
+            READ_ONLY_ACCESS_TOKEN=${slots.nxCacheReadToken}
+            AWS_ACCESS_KEY_ID=${slots.nxCacheS3AccessKey}
+            AWS_SECRET_ACCESS_KEY=${slots.nxCacheS3SecretKey}
           '';
           services = [ name ];
         };
       };
 
-      # --- [NX_CACHE] -------------------------------------------------------------------
+      # --- [NX_CACHE]
 
       systemd.services.${name} = {
         description = "Nx remote cache server";
@@ -50,7 +83,7 @@
         wants = [ "network-online.target" ];
         after = [ "network-online.target" ];
         environment = {
-          BIND_ADDRESS = "127.0.0.1";
+          BIND_ADDRESS = address;
           PORT = toString port;
           S3_BUCKET_NAME = cloudflare.buckets.nxCache;
           S3_ENDPOINT_URL = cloudflare.r2Endpoint;
@@ -58,7 +91,7 @@
         };
         serviceConfig = {
           ExecStart = lib.getExe pkgs.local.nx-cache-server;
-          EnvironmentFile = config.local.machineSecrets.templates."nx-cache.env".path;
+          EnvironmentFile = templatePaths.nxCacheEnv;
           DynamicUser = true;
           Restart = "always";
           RestartSec = "10s";

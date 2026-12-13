@@ -152,7 +152,8 @@ in
       inherit (config.local) host user;
       inherit (config.local.site) network hosts;
       isServer = lib.elem "server" host.roles;
-      isVm = lib.hasPrefix "vm-" (toString host.modality);
+      # Guest launched by a fleet host builds through that host
+      isVm = host.launchHost != null;
       isAgentSandbox = lib.elem "agent-sandbox" host.roles;
       # Home Manager workstation and sandbox roles consume llm-agents binaries
       hostCaches = lib.filterAttrs (
@@ -392,13 +393,19 @@ in
             trusted-users = [ "@wheel" ];
             auto-allocate-uids = true;
             use-cgroups = true;
-            # NixOS adds kvm unconditionally while platform-derived CPU features stay
+            # NixOS adds kvm unconditionally, so it stays only where a KVM module or nested virtualization backs /dev/kvm
             system-features = lib.mkForce (
               lib.unique (
                 host.builder.features or (lib.remove "kvm" upstreamFeatures)
                 ++ nixosFeatures
                 ++ lib.filter (lib.hasPrefix "gccarch-") upstreamFeatures
-                ++ lib.optional (config.virtualisation.vz.nestedVirtualization or false) "kvm"
+                ++ lib.optional (
+                  config.virtualisation.vz.nestedVirtualization or false
+                  || lib.any (lib.flip lib.elem config.boot.kernelModules) [
+                    "kvm-intel"
+                    "kvm-amd"
+                  ]
+                ) "kvm"
               )
             );
           };

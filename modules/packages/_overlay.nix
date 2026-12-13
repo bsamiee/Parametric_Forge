@@ -8,13 +8,15 @@ let
   manifest = packageManifest;
   # Release series with the highest nixpkgs number, prereleases included, so a new major arrives with the flake update
   newest =
-    prefix:
-    lib.attrNames prev
-    |> lib.filter (name: builtins.match "${prefix}[0-9]+" name != null)
-    |> map (name: lib.toInt (lib.removePrefix prefix name))
+    set: pattern:
+    lib.attrNames set
+    |> lib.concatMap (name: lib.defaultTo [ ] (builtins.match pattern name))
+    |> map lib.toInt
     |> lib.foldl' lib.max 0
     |> toString;
-  node = lib.genAttrs [ "nodejs" "nodejs-slim" ] (name: final."${name}_${newest "nodejs_"}");
+  node = lib.genAttrs [ "nodejs" "nodejs-slim" ] (
+    name: final."${name}_${newest prev "nodejs_([0-9]+)"}"
+  );
 
   # --- [RUST_TOOLING] -------------------------------------------------------------------
 
@@ -102,7 +104,7 @@ let
   # --- [DOTNET] -------------------------------------------------------------------------
 
   sdkDir = sdk: "/share/dotnet/sdk/${sdk.version}";
-  # SdkFeatureBand: 11.0.104 -> 11.0.100, 11.0.100-rc.2.26504.105 -> 11.0.100-rc.2, 11.0.200-preview.26611.116 -> 11.0.200
+  # SdkFeatureBand: 11.0.104 -> 11.0.100, 11.0.100-rc.2.26504.105 -> 11.0.100-rc.2, 11.0.200-preview.26611.116 -> 11.0.200, 12.0.100-alpha.1.26610.110 -> 12.0.100-alpha.1
   featureBand =
     { version, ... }:
     let
@@ -119,27 +121,34 @@ let
     "${lib.versions.majorMinor version}.${lib.substring 0 1 (lib.versions.patch version)}00"
     + lib.optionalString (pre != [ ] && !plain) "-${lib.concatStringsSep "." (lib.take 2 pre)}";
   inherit (final.dotnetCorePackages) sdk_10_0-bin runtime_10_0-bin;
-  # Pinned daily SDK in place of the nixpkgs release of its major, keeping that release's fixups and wrapper
+  dailyPin = manifest.pins.dotnet-sdk;
+  dailyMajor = lib.toInt (lib.versions.major dailyPin.version);
+  # Pinned daily SDK in place of the nixpkgs release of its major, or of the newest release before nixpkgs carries that major, keeping its fixups and wrapper
   dailySdk =
     let
-      pin = manifest.pins.dotnet-sdk;
-      release = final.dotnetCorePackages."sdk_${lib.versions.major pin.version}_0-bin";
+      release =
+        final.dotnetCorePackages."sdk_${toString dailyMajor}_0-bin"
+          or final.dotnetCorePackages."sdk_${newest prev.dotnetCorePackages "sdk_([0-9]+)_0-bin"}_0-bin";
       unwrapped = release.unwrapped.overrideAttrs {
-        inherit (pin) version;
-        src = final.fetchurl pin.assets.${system};
+        inherit (dailyPin) version;
+        src = final.fetchurl dailyPin.assets.${system};
       };
     in
     release.overrideAttrs (prevAttrs: {
-      inherit (pin) version;
+      inherit (dailyPin) version;
       src = unwrapped;
       passthru = prevAttrs.passthru // {
         inherit unwrapped;
       };
     });
-  combinedSdk = final.dotnetCorePackages.combinePackages [
-    dailySdk
-    sdk_10_0-bin
-  ];
+  # Prior major's release serves global.json pins of that major and tools whose newest payload targets it without roll-forward
+  combinedSdk = final.dotnetCorePackages.combinePackages (
+    [ dailySdk ]
+    ++ lib.unique [
+      final.dotnetCorePackages."sdk_${toString (dailyMajor - 1)}_0-bin"
+      sdk_10_0-bin
+    ]
+  );
   # Real entry assemblies let the CLI and MSBuild find the muxer, and the userlocal marker sends workloads to DOTNET_CLI_HOME
   dotnetSdk = combinedSdk.override {
     buildEnv =
@@ -607,7 +616,7 @@ in
         docker-client = self.docker.override { clientOnly = true; };
         dotnet-sdk = dotnetSdk;
         # Java runtime shared by every local consumer
-        jre = final."temurin-jre-bin-${newest "temurin-jre-bin-"}";
+        jre = final."temurin-jre-bin-${newest prev "temurin-jre-bin-([0-9]+)"}";
         mpv = final.mpv.override { inherit (self) mpv-unwrapped yt-dlp; };
       }
       // lib.mapAttrsRecursive (_: path: callRecipe path { }) manifest.recipes;

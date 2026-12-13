@@ -1,6 +1,7 @@
 {
   aspects,
   config,
+  inputs,
   lib,
   nixFor,
   self,
@@ -22,25 +23,35 @@
     let
       inherit (config.nix) linux-builder;
       inherit (config.local) host user;
+      inherit (pkgs.local) vzvm;
+      guest = linux-builder.package.nixosConfig;
     in
     {
+      # Runner presses the guest's power button and waits 30 s before forcing it off, past launchd's 20 s default
+      launchd.daemons.linux-builder.serviceConfig.ExitTimeOut = 45;
+      # Runner creates the data disk once, so a larger diskSize grows the sparse file before the guest boots
+      system.activationScripts.preActivation.text = lib.mkAfter ''
+        disk=${linux-builder.workingDirectory}/${guest.networking.hostName}.qcow2
+        [[ ! -e $disk ]] || ${pkgs.coreutils}/bin/truncate -s '>${toString guest.virtualisation.diskSize}M' "$disk"
+      '';
       nix.linux-builder = {
         enable = true;
         package = pkgs.darwin.linux-builder-vz;
-        maxJobs = lib.mkDefault (
-          lib.max 1 (builtins.div linux-builder.package.nixosConfig.virtualisation.cores 2)
-        );
-        supportedFeatures = [
-          "benchmark"
-          "big-parallel"
-          "uid-range"
-          "devnet"
-        ];
+        maxJobs = lib.mkDefault (lib.max 1 (builtins.div guest.virtualisation.cores 2));
+        # Guest daemon owns its platforms and features, Rosetta adding x86_64-linux and nested virtualization kvm
+        systems = [ guest.nixpkgs.hostPlatform.system ] ++ guest.nix.settings.extra-platforms or [ ];
+        supportedFeatures =
+          guest.nix.settings.system-features ++ guest.nix.settings.extra-system-features or [ ];
         config =
           { config, pkgs, ... }:
           {
-            # Guest evaluates on plain nixpkgs, so the aspect falls back to its Docker
-            imports = [ aspects.nixos.docker ];
+            # Guest evaluates on plain nixpkgs, so the Docker aspect falls back to upstream Docker
+            imports = with aspects.nixos; [
+              docker
+              kernel
+              memory
+              vz-guest
+            ];
             nix.package = nixFor pkgs;
             nix.settings = {
               max-jobs = lib.mkDefault linux-builder.maxJobs;
@@ -53,8 +64,14 @@
                 memorySize = 12 * 1024;
                 diskSize = 96 * 1024;
               };
-              # Detached containers outlive forwarded connections, so the guest stays up
-              vz.idleTimeout = null;
+              vz = {
+                # Forge runner carries the read-only share and fixed MAC patches the shared guest module writes
+                package = vzvm;
+                # Detached containers outlive forwarded connections, so the guest stays up
+                idleTimeout = null;
+                # M3 or newer under macOS 15 boots the guest at EL2 with a working /dev/kvm
+                nestedVirtualization = true;
+              };
               docker = {
                 enable = true;
                 # Root is tmpfs, and the data disk mounted at /nix persists
@@ -96,6 +113,63 @@
 
     # --- [VZ]
 
+    # Guest shared by every VZ runner: clock, stable lease, console, disk growth, and Rosetta's translation cache
+    vz-guest =
+      { config, lib, ... }:
+      let
+        inherit (config.virtualisation) rosetta vz;
+        persistent = vz.diskImage != null && !config.virtualisation.writableStoreUseTmpfs;
+        hash = builtins.hashString "sha256" config.networking.hostName;
+        cache = "/nix/var/cache/rosettad";
+      in
+      {
+        # Guest clock stops while the Mac sleeps and vm-base trusts the host, so chrony steps to the PL031 clock chip that follows host wall time
+        services.chrony = {
+          enable = true;
+          enableRTCTrimming = false;
+          makestep = {
+            threshold = 1;
+            limit = -1;
+          };
+          extraConfig = "refclock RTC /dev/rtc0:utc poll 2";
+        };
+        # Locally administered MAC from the hostname keeps one host DHCP lease per guest across boots
+        virtualisation.vz.extraConfig.macAddress = lib.concatStringsSep ":" (
+          [ "02" ] ++ map (i: builtins.substring (2 * i) 2 hash) (lib.range 0 4)
+        );
+        # Headless consoles answer no terminal size probe, which systemd otherwise waits on
+        boot.kernelParams = lib.optionals (vz.console != "stdio") [
+          "systemd.tty.term.console=linux"
+          "systemd.tty.rows.console=24"
+          "systemd.tty.columns.console=80"
+        ];
+        # Runner creates the data disk once, so a larger declared size reaches the filesystem at boot
+        fileSystems."/nix" = lib.mkIf persistent (lib.mkVMOverride { autoResize = true; });
+        # Rosetta's ahead-of-time cache answers on the socket the runner's caching option names, kept on the data disk
+        systemd.services.rosettad = lib.mkIf (rosetta.enable && persistent) {
+          wantedBy = [ "multi-user.target" ];
+          unitConfig.RequiresMountsFor = [
+            rosetta.mountPoint
+            "/nix"
+          ];
+          serviceConfig = {
+            ExecStart = "${rosetta.mountPoint}/rosettad daemon ${cache}";
+            RuntimeDirectory = "rosettad";
+            RuntimeDirectoryMode = "0755";
+          };
+          # Build users reach the root-owned socket through the sandbox paths below
+          postStart = ''
+            until [[ -S ${cache}/uds/rosetta.sock ]]; do sleep 0.1; done
+            chmod 0666 ${cache}/uds/rosetta.sock
+            ln -sf ${cache}/uds/rosetta.sock /run/rosettad/rosetta.sock
+          '';
+        };
+        nix.settings.extra-sandbox-paths = lib.optionals (rosetta.enable && persistent) [
+          "/run/rosettad"
+          "${cache}/uds"
+        ];
+      };
+
     modality-vm-vz =
       {
         config,
@@ -105,24 +179,38 @@
       }:
       let
         inherit (config.local.host) sshPort;
-        inherit (config.virtualisation) sharedDirectories;
+        persistent = config.virtualisation.vz.diskImage != null;
+        persist = "/nix/persist";
       in
       {
-        imports = [ (modulesPath + "/virtualisation/vz-vm.nix") ];
-        options.virtualisation.sharedDirectories = lib.mkOption {
-          type = lib.types.attrsOf (
-            lib.types.submodule {
-              options.readOnly = lib.mkEnableOption "a share the host exposes read-only";
-            }
-          );
+        imports = [
+          (modulesPath + "/virtualisation/vz-vm.nix")
+          aspects.nixos.vz-guest
+          inputs.preservation.nixosModules.default
+        ];
+        # Guest with a data disk keeps homes, service state, journal, host key, and machine id there while root stays tmpfs
+        config.preservation = lib.mkIf persistent {
+          enable = true;
+          preserveAt.${persist}.directories = [
+            "/home"
+            "/var/lib"
+            "/var/log"
+          ];
         };
+        config.services.openssh.hostKeys = lib.mkIf persistent [
+          {
+            path = "${persist}/ssh/ssh_host_ed25519_key";
+            type = "ed25519";
+          }
+        ];
+        config.boot.kernelParams = lib.optional persistent "systemd.machine_id=${
+          builtins.substring 0 32 (builtins.hashString "sha256" config.networking.hostName)
+        }";
         # Writable store shares guest RAM through a tmpfs the kernel caps at half of it
         config.nix.settings = lib.mkIf config.virtualisation.writableStoreUseTmpfs {
           min-free = "${toString (config.virtualisation.memorySize / 16)}M";
           max-free = "${toString (config.virtualisation.memorySize / 4)}M";
         };
-        # Guest clock stops while the Mac sleeps, and timesyncd steps the offset only at its next poll
-        config.services.timesyncd.settings.Time.PollIntervalMaxSec = 64;
         config.virtualisation = {
           # vz-vm.nix asserts an aarch64-darwin launcher
           host.pkgs = withSystem config.local.site.hosts.${config.local.host.launchHost}.system (
@@ -134,15 +222,11 @@
           sharedDirectories.workspace = {
             source = ''"''${VZVM_WORKSPACE:-$PWD}"'';
             target = "/workspace";
-            readOnly = lib.mkDefault true;
           };
           vz = {
             package = config.virtualisation.host.pkgs.local.vzvm;
-            # Upstream runner writes shares without access modes, so the patched vzvm reads them by tag
-            extraConfig.readOnlyShares =
-              sharedDirectories
-              |> lib.filterAttrs (_: share: share.readOnly)
-              |> lib.mapAttrsToList (_: share: share.tag);
+            # Upstream runner writes shares without access modes, so the patched vzvm opens the workspace read-only by tag
+            extraConfig.readOnlyShares = [ config.virtualisation.sharedDirectories.workspace.tag ];
             rosetta.enable = lib.mkDefault false;
             diskImage = lib.mkDefault null;
             # systemd-ssh-generator serves SSH on the guest's vsock port 22
@@ -159,11 +243,14 @@
     modality-vm-qemu =
       { modulesPath, ... }:
       {
-        imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];
+        imports = [
+          (modulesPath + "/profiles/qemu-guest.nix")
+          aspects.nixos.limine
+        ];
         services.qemuGuest.enable = true;
         # Hypervisor schedules the virtual disk, so each guest queue skips its own elevator
         services.udev.extraRules = ''
-          ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
+          ACTION=="add|change", SUBSYSTEM=="block", KERNEL!="zram*", ENV{DEVTYPE}=="disk", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
         '';
       };
 
@@ -215,16 +302,24 @@
           };
         };
         programs.virt-manager.enable = lib.elem "workstation" config.local.host.roles;
-        users.users.${config.local.user.username}.extraGroups = [
-          "libvirtd"
-          "kvm"
+        virtualisation.spiceUSBRedirection.enable = config.programs.virt-manager.enable;
+        users.users.${config.local.user.username}.extraGroups = with config.users.groups; [
+          libvirtd.name
+          kvm.name
         ];
         boot.kernelParams = [ "iommu=pt" ];
-        # mkBefore binds vfio_pci ahead of GPU drivers in initrd
+        # vfio_pci loads in initrd and ahead of every GPU driver, so the cards a host names in vfio-pci.ids never reach them
         boot.initrd.kernelModules = lib.mkBefore [
           "vfio_pci"
           "vfio"
           "vfio_iommu_type1"
+        ];
+        boot.extraModprobeConfig = lib.concatMapStrings (driver: "softdep ${driver} pre: vfio-pci\n") [
+          "nvidia"
+          "nouveau"
+          "amdgpu"
+          "i915"
+          "xe"
         ];
       };
   };
@@ -252,10 +347,20 @@
                 description = "Run the ${name} Virtualization.framework guest";
                 hydraPlatforms = [ ];
               };
-              text = ''
-                export VZVM_STATE_DIR="''${VZVM_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/vzvm/${name}}"
-                exec ${lib.getExe self.nixosConfigurations.${name}.config.system.build.vm} "$@"
-              '';
+              runtimeInputs = [ pkgs.coreutils ];
+              # Runner creates the data disk once, so a larger diskSize grows the sparse file before the guest boots
+              text =
+                let
+                  guest = self.nixosConfigurations.${name}.config.virtualisation;
+                in
+                ''
+                  export VZVM_STATE_DIR="''${VZVM_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/vzvm/${name}}"
+                  ${lib.optionalString (guest.vz.diskImage != null) ''
+                    disk="$VZVM_STATE_DIR/${lib.removePrefix "./" guest.vz.diskImage}"
+                    [[ ! -e $disk ]] || truncate -s '>${toString guest.diskSize}M' "$disk"
+                  ''}
+                  exec ${lib.getExe self.nixosConfigurations.${name}.config.system.build.vm} "$@"
+                '';
             }
           )
         );

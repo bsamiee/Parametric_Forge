@@ -22,6 +22,16 @@ use crate::{
 
 const HOVER_TIMEOUT: Duration = Duration::from_secs(10);
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error("`settings` plugin configuration does not decode: {0}")]
+    Settings(#[from] serde_json::Error),
+    #[error("slot `role` is neither top nor bottom: {0}")]
+    Role(#[from] strum::ParseError),
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 enum Effect {
@@ -61,9 +71,15 @@ struct Hover {
     until: Instant,
 }
 
+#[derive(Clone, Default, PartialEq)]
+struct Mode {
+    input: InputMode,
+    session: String,
+}
+
 #[derive(Default)]
 struct Client {
-    mode: (InputMode, String),
+    mode: Mode,
     tabs: Vec<TabInfo>,
     hover: Option<Hover>,
 }
@@ -83,7 +99,7 @@ struct StatusBar {
 impl StatusBar {
     // --- [LIFECYCLE]
 
-    fn slot_added(&mut self, slot: &Slot) -> Result<Outcome, strum::ParseError> {
+    fn slot_added(&mut self, slot: &Slot) -> Result<Outcome, Error> {
         let bar = slot
             .configuration
             .get("role")
@@ -127,7 +143,10 @@ impl StatusBar {
             }
             Event::Timer(_) => self.expire(now),
             Event::ModeUpdate(info) => {
-                let mode = (info.mode, info.session_name.unwrap_or_default());
+                let mode = Mode {
+                    input: info.mode,
+                    session: info.session_name.unwrap_or_default(),
+                };
                 let render = self.refresh(context, |client| &mut client.mode, &mode);
                 let rebind = context
                     .client_id
@@ -181,8 +200,8 @@ impl StatusBar {
         let bar = self.slots.get(&slot_id).copied()?;
         let client = self.clients.entry(client_id).or_default();
         let view = ClientView {
-            mode: client.mode.0,
-            session: &client.mode.1,
+            mode: client.mode.input,
+            session: &client.mode.session,
             tabs: &client.tabs,
             hover: client.hover.map(|hover| hover.hit),
         };
@@ -344,6 +363,10 @@ fn merged(renders: impl IntoIterator<Item = RenderResponse>) -> RenderResponse {
         .fold(RenderResponse::Nothing, RenderResponse::merge)
 }
 
+fn report(error: &Error) {
+    eprintln!("statusbar: {error}");
+}
+
 fn execute(config: &Config, effects: impl IntoIterator<Item = Effect>) {
     effects.into_iter().for_each(|effect| match effect {
         Effect::Unselectable => set_selectable(false),
@@ -391,7 +414,9 @@ impl ZellijSharedPlugin for Plugin {
     fn load(&mut self, configuration: BTreeMap<String, String>) {
         match serde_json::from_str::<Config>(
             configuration.get("settings").map_or("", String::as_str),
-        ) {
+        )
+        .map_err(Error::from)
+        {
             Ok(config) => {
                 request_permission(&config.permissions);
                 subscribe(&[
@@ -406,16 +431,14 @@ impl ZellijSharedPlugin for Plugin {
                 ]);
                 self.0 = Some((config, StatusBar::default()));
             }
-            Err(error) => {
-                eprintln!("statusbar: `settings` plugin configuration does not decode: {error}");
-            }
+            Err(error) => report(&error),
         }
     }
 
     fn slot_added(&mut self, slot: Slot) {
         _ = self.run(|_, bar| {
             bar.slot_added(&slot).unwrap_or_else(|error| {
-                eprintln!("statusbar: slot `role` is neither top nor bottom: {error}");
+                report(&error);
                 Outcome::default()
             })
         });

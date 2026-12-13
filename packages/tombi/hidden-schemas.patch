@@ -1,0 +1,392 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 05:55:46 -0600
+Subject: [PATCH] Validate x-taplo hidden schemas and withhold them only from
+ completion
+
+Taplo defines `x-taplo.hidden` as hiding a schema from completion and similar hints. Tombi instead dropped every hidden schema object while parsing, so a hidden property left `properties` and `additionalProperties: false` rejected the key (jsonschema/key-not-allowed). SchemaStore's cargo.json hides DetailedDependency `public` and `default_features`, so `{ workspace = true, public = true }` failed lint. Hidden definitions vanished as well, leaving `$ref`s to them (Platform `dev_dependencies`, root `replace`) unresolved.
+
+Hidden schemas now parse and validate like any other. `x-taplo.hidden` is recorded on the semantic annotations (a `$ref` with siblings is hidden when its site or target is) and on each property site, which a resolved `$ref` target does not carry. Completion withholds what it would propose from a hidden schema: property keys the table does not already hold, pattern and additional key placeholders, oneOf/anyOf branches the value does not already match, and literals of hidden const branches. A hidden key already written still completes, so headers and dotted keys descend into it. Hover is unchanged: it describes what the document holds rather than proposing it.
+---
+ .../src/completion/schema_completion.rs       |  4 ++
+ .../src/completion/value/branch_result.rs     | 19 +++++--
+ .../tombi-lsp/src/completion/value/table.rs   | 50 +++++++++++++++++--
+ crates/tombi-schema-store/src/schema.rs       |  2 +
+ .../src/schema/referable_schema.rs            | 15 +++---
+ .../src/schema/semantic_schema.rs             | 18 ++++++-
+ .../src/schema/table_schema.rs                | 22 ++++++--
+ crates/tombi-schema-store/src/x_taplo.rs      | 11 ++++
+ 8 files changed, 121 insertions(+), 20 deletions(-)
+
+diff --git a/crates/tombi-lsp/src/completion/schema_completion.rs b/crates/tombi-lsp/src/completion/schema_completion.rs
+index 7a31b50d..3335bd49 100644
+--- a/crates/tombi-lsp/src/completion/schema_completion.rs
++++ b/crates/tombi-lsp/src/completion/schema_completion.rs
+@@ -101,6 +101,10 @@ impl FindCompletionContents for SchemaCompletion {
+                     .iter()
+                     .filter_map(|value| {
+                         let annotations = semantic_schema.literal_annotations(value);
++                        // A literal whose own branch is hidden is never proposed.
++                        if annotations.is_some_and(|annotations| annotations.hidden) {
++                            return None;
++                        }
+                         // Same fallback as hover: the value's own title/description,
+                         // or the enclosing schema's when the value has neither.
+                         let (detail, documentation) = match annotations {
+diff --git a/crates/tombi-lsp/src/completion/value/branch_result.rs b/crates/tombi-lsp/src/completion/value/branch_result.rs
+index 34622fd1..fb1ba556 100644
+--- a/crates/tombi-lsp/src/completion/value/branch_result.rs
++++ b/crates/tombi-lsp/src/completion/value/branch_result.rs
+@@ -10,11 +10,19 @@ pub(super) struct BranchCompletionResult {
+     pub has_key: bool,
+     pub is_valid: bool,
+     pub is_recoverable: bool,
++    pub is_hidden: bool,
+ }
+ 
+ impl BranchCompletionResult {
++    /// A hidden branch is never proposed, but a value that already matches it still completes.
++    fn is_withheld(&self) -> bool {
++        self.is_hidden && !self.is_valid
++    }
++
+     fn should_include(&self, valid_branches: bool, narrow_branches: bool) -> bool {
+-        if valid_branches {
++        if self.is_withheld() {
++            false
++        } else if valid_branches {
+             self.is_valid
+         } else {
+             !narrow_branches || self.has_key
+@@ -22,7 +30,9 @@ impl BranchCompletionResult {
+     }
+ 
+     fn should_include_in_fallback(&self, valid_branches: bool, narrow_branches: bool) -> bool {
+-        if valid_branches {
++        if self.is_withheld() {
++            false
++        } else if valid_branches {
+             self.is_valid || self.is_recoverable
+         } else if narrow_branches {
+             self.has_key || self.is_recoverable
+@@ -88,11 +98,14 @@ where
+             has_key: branch_has_key,
+             is_valid: branch_is_valid,
+             is_recoverable: branch_is_recoverable,
++            is_hidden: resolved_schema.is_hidden(),
+         });
+     }
+ 
+     let valid_branches = branch_results.iter().any(|branch| branch.is_valid);
+-    let narrow_branches = branch_results.iter().any(|branch| branch.has_key);
++    let narrow_branches = branch_results
++        .iter()
++        .any(|branch| branch.has_key && !branch.is_withheld());
+ 
+     let mut completion_items = Vec::new();
+     for (resolved_schema, branch) in resolved_schemas.iter().zip(&branch_results) {
+diff --git a/crates/tombi-lsp/src/completion/value/table.rs b/crates/tombi-lsp/src/completion/value/table.rs
+index b2785fc7..3b464707 100644
+--- a/crates/tombi-lsp/src/completion/value/table.rs
++++ b/crates/tombi-lsp/src/completion/value/table.rs
+@@ -595,6 +595,12 @@ impl FindCompletionContents for tombi_document_tree_syntax::Table<'_> {
+                                     continue;
+                                 }
+ 
++                                if !self.contains_key(key_name)
++                                    && table_schema.hides_property(&schema_accessor).await
++                                {
++                                    continue;
++                                }
++
+                                 let online_ref_metadata = {
+                                     let properties = table_schema.properties.read().await;
+                                     properties
+@@ -761,8 +767,9 @@ impl FindCompletionContents for tombi_document_tree_syntax::Table<'_> {
+                                 let patterns = pattern_properties
+                                     .read()
+                                     .await
+-                                    .keys()
+-                                    .map(ToString::to_string)
++                                    .iter()
++                                    .filter(|(_, property)| !property.hidden)
++                                    .map(|(pattern, _)| pattern.to_string())
+                                     .collect_vec();
+                                 // A header can only declare a table or an array of tables.
+                                 let mut accepts_header_key = !matches!(
+@@ -793,7 +800,7 @@ impl FindCompletionContents for tombi_document_tree_syntax::Table<'_> {
+                                         }
+                                     }
+                                 }
+-                                if accepts_header_key {
++                                if accepts_header_key && !patterns.is_empty() {
+                                     completion_contents.push(CompletionContent::new_pattern_key(
+                                         table_schema.additional_key_label.as_deref(),
+                                         patterns.as_ref(),
+@@ -814,6 +821,7 @@ impl FindCompletionContents for tombi_document_tree_syntax::Table<'_> {
+                                         Some(&current_schema.dynamic_scope),
+                                     )
+                                     .await
++                                && !additional_schema.is_hidden()
+                                 && (!matches!(
+                                     completion_hint,
+                                     Some(CompletionHint::InTableHeader { .. })
+@@ -846,6 +854,7 @@ impl FindCompletionContents for tombi_document_tree_syntax::Table<'_> {
+                                         schema_context,
+                                     )
+                                     .await
++                                && !unevaluated_schema.is_hidden()
+                                 && (!matches!(
+                                     completion_hint,
+                                     Some(CompletionHint::InTableHeader { .. })
+@@ -1120,6 +1129,9 @@ impl FindCompletionContents for TableSchema {
+                 let Some(label) = key.as_key() else {
+                     continue;
+                 };
++                if self.hides_property(&key).await {
++                    continue;
++                }
+                 let current_schema = match self
+                     .resolve_property_schema(
+                         &key,
+@@ -1131,8 +1143,8 @@ impl FindCompletionContents for TableSchema {
+                     )
+                     .await
+                 {
+-                    Ok(Some(current_schema)) => current_schema,
+-                    Ok(None) => continue,
++                    Ok(Some(current_schema)) if !current_schema.is_hidden() => current_schema,
++                    Ok(_) => continue,
+                     Err(err) => {
+                         log::warn!("{err}");
+                         continue;
+@@ -1471,6 +1483,23 @@ fn table_schema_has_remaining_key_completion<'a>(
+             };
+ 
+             let Some(value) = table.get(key_name) else {
++                if table_schema.hides_property(&property_key).await
++                    || matches!(
++                        table_schema
++                            .resolve_property_schema(
++                                &property_key,
++                                Cow::Borrowed(&schema_base_uri),
++                                Cow::Borrowed(&definitions),
++                                Some(strict.into()),
++                                schema_store,
++                                parent_dynamic_scope,
++                            )
++                            .await,
++                        Ok(Some(property_schema)) if property_schema.is_hidden()
++                    )
++                {
++                    continue;
++                }
+                 return true;
+             };
+ 
+@@ -1546,6 +1575,17 @@ fn collect_table_key_completion_contents<'a: 'b, 'b>(
+     completion_hint: Option<CompletionHint>,
+ ) -> BoxFuture<'b, Option<Vec<CompletionContent>>> {
+     async move {
++        // A hidden property is never proposed, but one the table already holds still
++        // completes, so a header or dotted key can descend into it.
++        if !table.contains_key(key_name)
++            && (current_schema.is_hidden()
++                || table_schema
++                    .hides_property(&SchemaAccessor::Key(key_name.to_owned()))
++                    .await)
++        {
++            return None;
++        }
++
+         let mut completion_contents = Vec::new();
+ 
+         let (schema_candidates, errors) = current_schema
+diff --git a/crates/tombi-schema-store/src/schema.rs b/crates/tombi-schema-store/src/schema.rs
+index df47664e..860db7b7 100644
+--- a/crates/tombi-schema-store/src/schema.rs
++++ b/crates/tombi-schema-store/src/schema.rs
+@@ -485,6 +485,8 @@ fn is_plain_name_fragment(fragment: &str) -> bool {
+ pub struct PropertySchema {
+     pub key_span: tombi_text::Span,
+     pub property_schema: Referable<SchemaView>,
++    /// `x-taplo.hidden` at the property site, which a `$ref` target does not carry.
++    pub hidden: bool,
+ }
+ 
+ #[derive(Debug, Clone)]
+diff --git a/crates/tombi-schema-store/src/schema/referable_schema.rs b/crates/tombi-schema-store/src/schema/referable_schema.rs
+index 32607593..5b553993 100644
+--- a/crates/tombi-schema-store/src/schema/referable_schema.rs
++++ b/crates/tombi-schema-store/src/schema/referable_schema.rs
+@@ -4,8 +4,6 @@ use itertools::Itertools;
+ use tombi_schema_type::BoolDefaultTrue;
+ use tombi_x_keyword::StringFormat;
+ 
+-use crate::x_taplo::XTaplo;
+-
+ use super::{
+     AnchorCollector, Deprecation, DynamicAnchorCollector, ReferableSchemaViews, SchemaDefinitions,
+     SchemaMap, SchemaUri, SchemaView, bool_schema_view,
+@@ -153,6 +151,13 @@ impl<'a> CurrentSchema<'a> {
+             .is_some_and(|semantic| semantic.root_reference_has_projection_siblings(instance_type))
+     }
+ 
++    /// Whether `x-taplo.hidden` withholds this schema from completion.
++    pub fn is_hidden(&self) -> bool {
++        self.semantic_schema
++            .as_deref()
++            .is_some_and(super::SemanticSchema::is_hidden)
++    }
++
+     pub fn for_completion(
+         &self,
+         string_formats: Option<&[StringFormat]>,
+@@ -265,12 +270,6 @@ impl Referable<SchemaView> {
+     ) -> Option<Self> {
+         let mut anchor_collector = anchor_collector;
+         let mut dynamic_anchor_collector = dynamic_anchor_collector;
+-        if let Some(x_taplo) = object.get("x-taplo")
+-            && let Ok(x_taplo) = tombi_json::from_value_node::<XTaplo>(x_taplo.to_owned())
+-            && x_taplo.hidden == Some(true)
+-        {
+-            return None;
+-        }
+         let (reference_kind, reference_value) = match (
+             object.get("$ref").and_then(|v| v.as_str()),
+             dialect
+diff --git a/crates/tombi-schema-store/src/schema/semantic_schema.rs b/crates/tombi-schema-store/src/schema/semantic_schema.rs
+index 1697ffda..013180f5 100644
+--- a/crates/tombi-schema-store/src/schema/semantic_schema.rs
++++ b/crates/tombi-schema-store/src/schema/semantic_schema.rs
+@@ -135,6 +135,19 @@ impl SemanticSchema {
+         }
+     }
+ 
++    /// Whether `x-taplo.hidden` withholds this schema from completion. A `$ref`
++    /// with sibling keywords is hidden when either its site or its target is.
++    pub fn is_hidden(&self) -> bool {
++        match self {
++            Self::Object(object) => object.annotations.hidden,
++            Self::Composite(composite) => {
++                composite.kind == SemanticCompositeKind::Reference
++                    && composite.schemas.iter().any(Self::is_hidden)
++            }
++            Self::Boolean(_) => false,
++        }
++    }
++
+     /// Returns whether this schema object itself contains `type`, without
+     /// traversing referenced or applicator schemas.
+     pub fn has_direct_type_assertion(&self) -> bool {
+@@ -1310,6 +1323,8 @@ pub struct SemanticAnnotations {
+     pub default: Option<Spanned<Value>>,
+     pub examples: Vec<Spanned<Value>>,
+     pub deprecation: Option<Deprecation>,
++    /// `x-taplo.hidden`: withheld from completion, still validated.
++    pub hidden: bool,
+ }
+ 
+ impl SemanticAnnotations {
+@@ -1332,6 +1347,7 @@ impl SemanticAnnotations {
+                 })
+                 .unwrap_or_default(),
+             deprecation: Deprecation::new(object),
++            hidden: crate::x_taplo::XTaplo::hides(object),
+         }
+     }
+ 
+@@ -1344,7 +1360,7 @@ impl SemanticAnnotations {
+     }
+ 
+     fn describes_value(&self) -> bool {
+-        self.has_title_or_description() || self.deprecation.is_some()
++        self.has_title_or_description() || self.deprecation.is_some() || self.hidden
+     }
+ }
+ 
+diff --git a/crates/tombi-schema-store/src/schema/table_schema.rs b/crates/tombi-schema-store/src/schema/table_schema.rs
+index a7bb1d75..6716a488 100644
+--- a/crates/tombi-schema-store/src/schema/table_schema.rs
++++ b/crates/tombi-schema-store/src/schema/table_schema.rs
+@@ -17,7 +17,7 @@ use super::{
+ };
+ use crate::{
+     Accessor, AllOfSchema, AnyOfSchema, IfThenElseSchema, OneOfSchema, SchemaProperties,
+-    SchemaStore,
++    SchemaStore, x_taplo::XTaplo,
+ };
+ 
+ #[derive(Debug, Clone)]
+@@ -89,6 +89,7 @@ impl TableSchema {
+                         PropertySchema {
+                             property_schema,
+                             key_span: key_node.span,
++                            hidden: value_node.as_object().is_some_and(XTaplo::hides),
+                         },
+                     );
+                 }
+@@ -105,7 +106,10 @@ impl TableSchema {
+                         anchor_collector.as_deref_mut(),
+                         dynamic_anchor_collector.as_deref_mut(),
+                     ) {
+-                        pattern_properties.insert(pattern.clone(), schema_view);
++                        pattern_properties.insert(
++                            pattern.clone(),
++                            (schema_view, value.as_object().is_some_and(XTaplo::hides)),
++                        );
+                     }
+                 }
+                 Some(pattern_properties)
+@@ -193,12 +197,13 @@ impl TableSchema {
+                 Arc::new(
+                     props
+                         .into_iter()
+-                        .map(|(key, property_schema)| {
++                        .map(|(key, (property_schema, hidden))| {
+                             (
+                                 key.value,
+                                 PropertySchema {
+                                     property_schema,
+                                     key_span: key.span,
++                                    hidden,
+                                 },
+                             )
+                         })
+@@ -385,6 +390,17 @@ impl TableSchema {
+             .collect_vec()
+     }
+ 
++    /// Whether `x-taplo.hidden` at the property site withholds the property from
++    /// completion. A hidden schema the property resolves to shows through
++    /// [`CurrentSchema::is_hidden`] instead.
++    pub async fn hides_property(&self, accessor: &SchemaAccessor) -> bool {
++        self.properties
++            .read()
++            .await
++            .get(accessor)
++            .is_some_and(|property| property.hidden)
++    }
++
+     pub async fn resolve_property_schema(
+         &self,
+         accessor: &SchemaAccessor,
+diff --git a/crates/tombi-schema-store/src/x_taplo.rs b/crates/tombi-schema-store/src/x_taplo.rs
+index 71d8667f..0ce14525 100644
+--- a/crates/tombi-schema-store/src/x_taplo.rs
++++ b/crates/tombi-schema-store/src/x_taplo.rs
+@@ -5,3 +5,14 @@
+ pub struct XTaplo {
+     pub hidden: Option<bool>,
+ }
++
++impl XTaplo {
++    /// Whether the schema object sets `x-taplo.hidden: true`. A hidden schema still
++    /// validates; it is only withheld from completion.
++    pub(crate) fn hides(object: &tombi_json::ObjectNode) -> bool {
++        object
++            .get("x-taplo")
++            .and_then(|x_taplo| tombi_json::from_value_node::<Self>(x_taplo.to_owned()).ok())
++            .is_some_and(|x_taplo| x_taplo.hidden == Some(true))
++    }
++}

@@ -1,5 +1,13 @@
-{ portOptions, ... }:
+{ config, portOptions, ... }:
+let
+  inherit (config.local.secrets) refs;
+in
 {
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  # Zone DNS edit token that Pulumi mints for ACME DNS-01
+  local.secrets.refs.CLOUDFLARE_DNS_TOKEN.field = "password";
 
   # --- [TRAEFIK] ------------------------------------------------------------------------
 
@@ -12,6 +20,7 @@
     }:
     let
       inherit (config.local) routes;
+      inherit (config.local.site.network) domain;
       ports = {
         web = 80;
         websecure = 443;
@@ -23,6 +32,10 @@
       # --- [DEFINITIONS]
 
       local.ports = lib.mapAttrs' (name: port: lib.nameValuePair (toString port) "traefik-${name}") ports;
+      services.onepassword-secrets.secrets.cloudflareDnsToken = {
+        reference = refs.CLOUDFLARE_DNS_TOKEN.ref;
+        services = [ "traefik" ];
+      };
 
       # --- [TRAEFIK]
 
@@ -36,33 +49,31 @@
           entryPoints = {
             web = {
               address = ":${toString ports.web}";
-              http.redirections.entryPoint = {
-                to = "websecure";
-                scheme = "https";
-              };
+              http.redirections.entryPoint.to = "websecure";
             };
             websecure = {
               address = ":${toString ports.websecure}";
               asDefault = true;
-              http.tls.certResolver = "acme";
+              # One wildcard certificate covers every service host under the site domain
+              http.tls = {
+                certResolver = "acme";
+                domains = [ { main = "*.${domain}"; } ];
+              };
               http3 = { };
             };
           };
-          # Default acme.json storage resolves in the unit's working directory, the data directory
-          certificatesResolvers.acme.acme.tlsChallenge = { };
+          # DNS-01 issues wherever the records point, and acme.json stays in the unit's working directory
+          certificatesResolvers.acme.acme = {
+            dnsChallenge.provider = "cloudflare";
+            keyType = "EC256";
+          };
         };
-        # Traefik ranks routers by rule length, so path rows outrank their host's catch-all
         dynamicConfigOptions.http = {
           routers = lib.mapAttrs (
             name: route:
             {
               service = name;
-              middlewares = lib.optional (route.allowlist != [ ]) name;
-              rule =
-                "Host(`${route.host}`)"
-                +
-                  lib.optionalString (route.paths != [ ])
-                    " && (${lib.concatMapStringsSep " || " (path: "PathPrefix(`${path}`)") route.paths})";
+              rule = "Host(`${route.host}`)";
             }
             // lib.optionalAttrs (route.readTimeout != null) {
               respondingTimeouts.readTimeout = route.readTimeout;
@@ -71,9 +82,6 @@
           services = lib.mapAttrs (_: route: {
             loadBalancer.servers = [ { url = "http://${route.address}:${toString route.port}"; } ];
           }) routes;
-          middlewares = lib.mapAttrs (_: route: { ipAllowList.sourceRange = route.allowlist; }) (
-            lib.filterAttrs (_: route: route.allowlist != [ ]) routes
-          );
         };
       };
 
@@ -82,7 +90,14 @@
         allowedUDPPorts = [ ports.websecure ];
       };
 
-      # Listeners stay up through activation until systemd installs the changed unit
-      systemd.services.traefik.stopIfChanged = false;
+      systemd.services.traefik = {
+        # Listeners stay up through activation until systemd installs the changed unit
+        stopIfChanged = false;
+        # lego reads every provider variable from a file under the _FILE suffix
+        environment.CF_DNS_API_TOKEN_FILE = "%d/cloudflare";
+        serviceConfig.LoadCredential = [
+          "cloudflare:${config.services.onepassword-secrets.secretPaths.cloudflareDnsToken}"
+        ];
+      };
     };
 }

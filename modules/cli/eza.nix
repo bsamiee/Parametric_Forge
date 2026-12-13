@@ -142,6 +142,7 @@
         extraOptions = [
           "--group-directories-first"
           "--hyperlink=auto"
+          "--short-nix"
         ];
         theme = ezaTheme;
       };

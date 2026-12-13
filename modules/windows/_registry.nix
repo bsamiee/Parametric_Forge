@@ -43,6 +43,7 @@
     |> lib.mergeAttrs (
       {
         POWERSHELL_TELEMETRY_OPTOUT = "1";
+        POWERSHELL_UPDATECHECK = "Off";
       }
       // lib.mapAttrs (_: dir: "${vm.devDrive.letter}:\\packages\\${dir}") {
         NUGET_PACKAGES = "nuget";
@@ -94,9 +95,6 @@
       };
     };
   };
-  # Policy reads this value unexpanded, so the path stays literal
-  "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System".DefaultAssociationsConfiguration =
-    paths.associations;
   # Taskbar and Start pins replace the defaults (Edge, Store) at each sign-in
   "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer" = {
     StartLayoutFile = paths.taskbar;

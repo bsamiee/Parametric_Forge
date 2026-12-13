@@ -58,7 +58,12 @@ let
       MasterThemeSelector.MTSM = "RJSPBS";
     }
     |> crlf;
-  sshClient = removeAttrs config.programs.ssh.settings."*".data [ "ControlPath" ];
+  # Win32-OpenSSH has no connection sharing
+  sshClient = removeAttrs config.programs.ssh.settings."*".data [
+    "ControlMaster"
+    "ControlPath"
+    "ControlPersist"
+  ];
   slots = [
     "black"
     "red"
@@ -102,30 +107,6 @@ in
     # Tailscale logging off, as on the Mac
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" =
       pkgs.writeText "tailscaled-env.txt" "TS_NO_LOGS_NO_SUPPORT=true\r\n";
-    ${paths.associations} = pkgs.writeText "default-associations.xml" ''
-      <?xml version="1.0" encoding="UTF-8"?>
-      <DefaultAssociations>
-      ${
-        lib.concatMapAttrsStringSep ""
-          (id: progId: ''
-            <Association Identifier="${id}" ProgId="${progId}" ApplicationName="Google Chrome" />
-          '')
-          (
-            {
-              ".pdf" = "ChromePDF";
-            }
-            // lib.genAttrs [
-              ".htm"
-              ".html"
-              ".xhtml"
-              ".svg"
-              ".webp"
-              "http"
-              "https"
-            ] (_: "ChromeHTML")
-          )
-      }</DefaultAssociations>
-    '';
     ${paths.taskbar} = pkgs.writeText "taskbar-layout.xml" ''
       <?xml version="1.0" encoding="utf-8"?>
       <LayoutModificationTemplate xmlns="http://schemas.microsoft.com/Start/2014/LayoutModification" xmlns:defaultlayout="http://schemas.microsoft.com/Start/2014/FullDefaultLayout" xmlns:taskbar="http://schemas.microsoft.com/Start/2014/TaskbarLayout" Version="1">
@@ -191,14 +172,7 @@ in
         ) (removeAttrs sshClient [ "header" ])
       )
     );
-    # Cached inits absent until the first apply; the profile then starts without them
-    "%DOCUMENTS%\\PowerShell\\profile.ps1" = pkgs.writeText "profile.ps1" ''
-      Set-PSReadLineOption -EditMode Emacs -HistoryNoDuplicates
-      Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
-      Set-PSReadLineKeyHandler -Key PageUp -Function BeginningOfHistory
-      Set-PSReadLineKeyHandler -Key PageDown -Function EndOfHistory
-      Get-Item -LiteralPath "$env:LOCALAPPDATA\starship\init.ps1", "$env:LOCALAPPDATA\atuin\init.ps1" -ErrorAction Ignore | ForEach-Object { . $_.FullName }
-    '';
+    "%DOCUMENTS%\\PowerShell\\profile.ps1" = config.xdg.configFile."powershell/profile.ps1".source;
     "%LOCALAPPDATA%\\Microsoft\\Windows Terminal\\Fragments\\windows-setup\\theme.json" =
       json.generate "terminal-theme.json"
         {

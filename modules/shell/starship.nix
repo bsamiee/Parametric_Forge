@@ -62,6 +62,7 @@
       programs.starship = {
         enable = true;
         package = pkgFor "starship";
+        validateFiles.config = true;
         settings = {
           palette = theme.name;
           palettes.${theme.name} = colors;

@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 04:32:43 -0600
+Subject: [PATCH] Resurrect shell panes as shells in their reported directory
+
+A pane's cwd comes from the shell's own report when it sends one, a pane whose shell has printed a prompt or runs as the default shell's --shell proxy is not saved as a command, and dropping a held command to the shell forgets the command.
+---
+ zellij-server/src/panes/terminal_pane.rs |  2 +-
+ zellij-server/src/pty.rs                 | 17 ++++++++++++++---
+ 2 files changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/zellij-server/src/panes/terminal_pane.rs b/zellij-server/src/panes/terminal_pane.rs
+index b1ec4788..d9316a96 100644
+--- a/zellij-server/src/panes/terminal_pane.rs
++++ b/zellij-server/src/panes/terminal_pane.rs
+@@ -1930,7 +1930,7 @@ impl TerminalPane {
+         self.is_held.take().map(|(_, _, run_command)| {
+             // Drop to shell in the same working directory as the command was run
+             let working_dir = run_command.cwd.clone();
+-            self.is_held = None;
++            self.invoked_with = None;
+             self.grid.reset_terminal_state();
+             self.set_should_render(true);
+             self.remove_banner();
+diff --git a/zellij-server/src/pty.rs b/zellij-server/src/pty.rs
+index b01803ee..ecfbc133 100644
+--- a/zellij-server/src/pty.rs
++++ b/zellij-server/src/pty.rs
+@@ -2029,6 +2029,7 @@ impl Pty {
+                 self.terminal_cmds.remove(&id);
+                 self.terminal_foreground_cmds.remove(&id);
+                 self.terminals_with_shell_cwd.remove(&id);
++                self.terminals_with_prompt_markers.remove(&id);
+                 self.resurrect_commands.remove(&id);
+                 self.origin_pane_ids.remove(&id);
+                 self.bus
+@@ -2238,10 +2239,21 @@ impl Pty {
+             .map(|os_input| os_input.get_foreground_cmds(&panes, &self.post_command_discovery_hook))
+             .unwrap_or_default();
+ 
++        session_layout_metadata.update_default_shell(default_shell_from(&self.pane_env));
++        let shell = session_layout_metadata.default_shell.as_ref().and_then(|p| p.to_str());
+         for terminal_id in terminal_ids {
+             let process_id = self.id_to_child_pid.get(&terminal_id);
+-            let cwd = process_id.and_then(|pid| pids_to_cwds.get(pid));
+-            let cmd_sysinfo = process_id.and_then(|pid| pids_to_cmds.get(pid));
++            let cwd = self.terminal_cwds.get(&terminal_id)
++                .filter(|_| self.terminals_with_shell_cwd.contains(&terminal_id))
++                .or_else(|| process_id.and_then(|pid| pids_to_cwds.get(pid)));
++            // A proxy starts before the first prompt. Preserve the pane's invocation
++            // so its transport never becomes a suspended user command.
++            let cmd_sysinfo = process_id
++                .filter(|_| !self.terminals_with_prompt_markers.contains(&terminal_id))
++                .and_then(|pid| pids_to_cmds.get(pid))
++                .filter(|cmd| !cmd.windows(2).any(|pair| {
++                    pair[0] == "--shell" && Some(pair[1].as_str()) == shell
++                }));
+             let cmd_foreground = foreground_cmds.get(&terminal_id);
+             if let Some(cmd) = cmd_foreground {
+                 terminal_ids_to_commands.insert(terminal_id, cmd.clone());
+@@ -2260,7 +2272,6 @@ impl Pty {
+                 }
+             }
+         }
+-        session_layout_metadata.update_default_shell(default_shell_from(&self.pane_env));
+         session_layout_metadata.update_terminal_commands(terminal_ids_to_commands);
+         session_layout_metadata.update_terminal_cwds(terminal_ids_to_cwds);
+         session_layout_metadata.update_default_editor(&self.default_editor);

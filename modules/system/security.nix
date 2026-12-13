@@ -157,7 +157,6 @@
           sudo-rs = {
             enable = lib.mkDefault true;
             wheelNeedsPassword = false;
-            execWheelOnly = true;
             extraConfig = ''
               Defaults env_keep += "NIX_CONFIG"
             '';

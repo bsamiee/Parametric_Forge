@@ -80,7 +80,9 @@ in
         settings = {
           theme = theme.name;
           style = "default,-snip";
-          wrap = "character";
+          wrap = "word";
+          # Control bytes and bidi characters of untrusted files never reach the terminal
+          sanitize = "auto";
           italic-text = "always";
         };
         themes."${theme.name}.tmTheme" = tmTheme;
@@ -121,6 +123,7 @@ in
 
       # --- [BAT]
 
-      home.sessionVariables.MANPAGER = "bat -plman";
+      # Man pages arrive as backspace overstrikes, which sanitizing would replace
+      home.sessionVariables.MANPAGER = "bat -plman --sanitize=never";
     };
 }

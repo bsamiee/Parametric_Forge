@@ -17,20 +17,9 @@ let
         personalEmail = mkOption { type = types.str; };
         workEmail = mkOption { type = types.str; };
         sshPublicKey = mkOption { type = types.str; };
-        # Linux account uid, one value on every NixOS host so numeric-id copies keep ownership
-        uid = mkOption {
-          type = types.ints.between 1000 59999;
-          default = 1000;
-        };
         onePassword = {
           sshKeyItem = mkOption { type = types.str; };
           vault = mkOption { type = types.str; };
-          tokenVault = mkOption { type = types.str; };
-          # Secret reference of an item path in the token vault
-          ref = mkDerived (types.functionTo types.str) (
-            path: "op://${config.onePassword.tokenVault}/${path}"
-          );
-          serviceAccountRef = mkDerived types.str (config.onePassword.ref "OP_SERVICE_ACCOUNT_TOKEN/token");
         };
         signingKey = mkDerived types.str (
           config.sshPublicKey
@@ -79,7 +68,6 @@ in
     onePassword = {
       sshKeyItem = "3mtwmcjq3ywwglpkrdqt25enhe";
       vault = "Personal";
-      tokenVault = "Tokens";
     };
     repositories = {
       Parametric_Forge.doppler = {
@@ -167,7 +155,6 @@ in
         users.users = {
           ${user.username} = {
             isNormalUser = true;
-            inherit (user) uid;
             description = user.fullName;
             shell = config.programs.zsh.package;
             extraGroups = [ "wheel" ];

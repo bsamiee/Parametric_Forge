@@ -73,7 +73,7 @@ in
 
         # --- [TESTING_PLATFORM]
 
-        # Microsoft.Testing.Platform binds IPC sockets here, the temporary cleaner reaps the dead GUID-named ones SDK 11 dotnet test leaves in /tmp
+        # dotnet test and Microsoft.Testing.Platform bind IPC sockets here, the cleaner reaps the hang dump server socket the test host never unlinks
         testingPipes = "${xdg.cacheHome}/dotnet/pipes";
 
         # --- [DOTNET_TOOLS]

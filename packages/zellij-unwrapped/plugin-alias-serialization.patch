@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 04:32:42 -0600
+Subject: [PATCH] Serialize config-local plugin panes by alias
+
+A plugin under ZELLIJ_CONFIG_DIR moves with each configuration generation, so a resurrected session saved by file path loads a stale or missing plugin. The pane keeps its alias and overrides and saves those.
+---
+ zellij-server/src/session_layout_metadata.rs | 10 ++++++++--
+ zellij-utils/src/session_serialization.rs    |  9 +++++++++
+ 2 files changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/zellij-server/src/session_layout_metadata.rs b/zellij-server/src/session_layout_metadata.rs
+index 2ea2cc3f..dbdd349a 100644
+--- a/zellij-server/src/session_layout_metadata.rs
++++ b/zellij-server/src/session_layout_metadata.rs
+@@ -365,8 +365,14 @@ impl SessionLayoutMetadata {
+         let mut update_cmd_in_pane_metadata = |pane_layout_metadata: &mut PaneLayoutMetadata| {
+             if let PaneId::Plugin(id) = pane_layout_metadata.id {
+                 if let Some(run_plugin) = plugin_ids_to_run_plugins.remove(&id) {
+-                    pane_layout_metadata.run =
+-                        Some(Run::Plugin(RunPluginOrAlias::RunPlugin(run_plugin)));
++                    // Preserve an invocation's alias and its overrides until serialization.
++                    match &mut pane_layout_metadata.run {
++                        Some(Run::Plugin(RunPluginOrAlias::Alias(alias)))
++                            if alias.run_plugin.as_ref().is_none_or(|original| original == &run_plugin) => {
++                            alias.run_plugin = Some(run_plugin);
++                        },
++                        run => *run = Some(Run::Plugin(RunPluginOrAlias::RunPlugin(run_plugin))),
++                    }
+                 }
+             }
+         };
+diff --git a/zellij-utils/src/session_serialization.rs b/zellij-utils/src/session_serialization.rs
+index 60f1ea56..4f1eab33 100644
+--- a/zellij-utils/src/session_serialization.rs
++++ b/zellij-utils/src/session_serialization.rs
+@@ -308,6 +308,15 @@ pub fn extract_plugin_and_config(
+                 Some(run_plugin.location.display()),
+                 Some(run_plugin.configuration.clone()),
+             ),
++            // Config-local plugins move with each generation. Save only the alias and pane overrides.
++            RunPluginOrAlias::Alias(alias)
++                if matches!(
++                    alias.run_plugin.as_ref().map(|plugin| &plugin.location),
++                    Some(crate::input::layout::RunPluginLocation::File(path))
++                        if std::env::var_os(crate::consts::ZELLIJ_CONFIG_DIR_ENV)
++                            .is_some_and(|dir| path.starts_with(dir))
++                ) =>
++                (Some(alias.name.clone()), alias.configuration.clone()),
+             RunPluginOrAlias::Alias(plugin_alias) => {
+                 // in this case, the aliases should already be populated by the RunPlugins they
+                 // translate to - if they are not, the alias either does not exist or this is some

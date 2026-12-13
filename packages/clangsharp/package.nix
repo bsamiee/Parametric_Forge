@@ -1,6 +1,5 @@
 {
   cmake,
-  dotnet-sdk,
   dotnetCorePackages,
   fetchFromGitHub,
   lib,
@@ -13,6 +12,8 @@
 }:
 let
   llvm = llvmPackages_23;
+  # Release SDK of the net11.0 target keeps the offline restore on its own packs and the build off the daily SDK
+  dotnet-sdk = dotnetCorePackages.sdk_11_0-bin;
   shlib = stdenv.hostPlatform.extensions.sharedLibrary;
 
   # --- [SOURCE] -------------------------------------------------------------------------
@@ -54,11 +55,13 @@ in
 mkDotnetModule {
   pname = "clangsharp";
   inherit version src dotnet-sdk;
-  # Generated enum members keep escaped names and strip their type prefix in any case
-  patches = [ ./enum-names.patch ];
+  patches = [
+    ./enum-member-names.patch
+    ./flag-enum-attribute.patch
+  ];
   projectFile = "sources/ClangSharpPInvokeGenerator/ClangSharpPInvokeGenerator.csproj";
   nugetDeps = ./deps.json;
-  dotnet-runtime = dotnetCorePackages.sdk_11_0-bin.runtime;
+  dotnet-runtime = dotnet-sdk.runtime;
   env.DOTNET_EnableDiagnostics = "0";
   # Parallel project builds stay in the launching process, including under the Nix sandbox
   env.MSBUILDUSESERVER = "0";

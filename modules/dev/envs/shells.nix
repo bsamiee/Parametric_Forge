@@ -12,6 +12,7 @@ let
   toolchains = import ./_toolchains.nix { inherit inputs lib; };
   tools = import ./_tools.nix { inherit lib; };
   inherit (toolchains) root when;
+  repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues config.local.users));
 
   # --- [SHELL_SCRIPT] -------------------------------------------------------------------
 
@@ -119,6 +120,8 @@ let
         watch = option (types.listOf types.path) [ ];
         # Directory of tree-sitter `<language>.js` grammars that ast-grep custom languages build from
         grammars = option (types.nullOr types.path) null;
+        # Platform user data row naming this project, whose Doppler scope every shell exports
+        repository = option (types.nullOr (types.enum (lib.attrNames repositories))) null;
       };
       options.perSystem = flake-parts-lib.mkPerSystemOption (
         {
@@ -128,6 +131,7 @@ let
         }:
         let
           cfg = config.devEnvs;
+          doppler = lib.mapNullable (repository: repositories.${repository}.doppler) top.repository;
           operation = types.attrTag (
             lib.genAttrs [ "command" "default" "ifDir" ] (_: mkOption { type = types.str; })
           );
@@ -190,7 +194,15 @@ let
             let
               closure = slice: lib.concatMap closure cfg.slices.${slice}.requires ++ [ slice ];
               slices = map (slice: cfg.slices.${slice}) (lib.unique (lib.concatMap closure requested));
-              sliceVariables = lib.mergeAttrsList (map (s: s.variables) slices);
+              sliceVariables = lib.mergeAttrsList (
+                [
+                  (lib.optionalAttrs (doppler != null) {
+                    DOPPLER_PROJECT = doppler.project;
+                    DOPPLER_CONFIG = doppler.config;
+                  })
+                ]
+                ++ map (s: s.variables) slices
+              );
               languages = lib.mapAttrs (
                 language: row:
                 let
@@ -426,6 +438,7 @@ in
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   devEnvs = {
+    repository = lib.head (lib.catAttrs "flakeRepository" (lib.attrValues config.local.users));
     routes.zellij-statusbar = [ "packages/zellij-statusbar" ];
     watch = [ ../../packages/pins.json ];
   };
@@ -445,7 +458,6 @@ in
               pkgs.shellcheck
               pkgs.local.ty
             ];
-            setup.hooks = "git config set --all hook.fmt.event pre-commit && git config set hook.fmt.command 'nix fmt -- --ci'";
           };
           zellij-statusbar.rust.project = "packages/zellij-statusbar";
         };

@@ -16,18 +16,12 @@
 
       # --- [IDML_TEXT] ------------------------------------------------------------------
 
-      idmlText = pkgs.writeScriptBin "idml-text" ''
-        #!${lib.getExe (pythonFor pkgs)}
-        import sys
-        from xml.dom.minidom import parseString
-        from zipfile import ZipFile
-
-        with ZipFile(sys.argv[1]) as package:
-            sys.stdout.writelines(
-                f"== {name}\n" + (parseString(package.read(name)).toprettyxml(indent="  ") if name.endswith(".xml") else "")
-                for name in sorted(package.namelist())
-            )
-      '';
+      idmlText = pkgs.writeShellApplication {
+        name = "idml-text";
+        text = ''exec ${
+          lib.getExe ((pythonFor pkgs).withPackages (p: [ p.defusedxml ]))
+        } ${./idml-text.py} "$@"'';
+      };
     in
     {
 
@@ -81,10 +75,21 @@
 
           attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
 
-          includes = map (condition: {
-            inherit condition;
-            contents.core.fsmonitor = true;
-          }) monitored;
+          includes =
+            map (condition: {
+              inherit condition;
+              contents.core.fsmonitor = true;
+            }) monitored
+            # Projects with hk register their own hooks, and the platform repository formats through its flake
+            ++ [
+              {
+                condition = "gitdir:${host.devRoot}/${user.flakeRepository}/";
+                contents.hook.fmt = {
+                  event = "pre-commit";
+                  command = "nix fmt -- --ci";
+                };
+              }
+            ];
 
           signing = {
             key = "key::${user.signingKey}";

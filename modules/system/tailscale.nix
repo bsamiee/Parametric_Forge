@@ -14,8 +14,10 @@
         host = config.local.host or { };
         server = lib.elem "server" (host.roles or [ ]);
         inherit (config.local.site.network) tailnet;
-        inherit (config.services) openssh resolved tailscale;
-        relays = builtins.isInt tailscale.relayServerPort;
+        inherit (config.services) tailscale;
+        # Hosts with a static public uplink relay for NATed peers, and null disables the relay
+        relayPort = lib.mapNullable (_: tailnet.peerRelayPort) (host.uplink or null);
+        prefsFile = "tailscale/tailscaled.json";
       in
       {
         imports = [ portOptions ];
@@ -30,31 +32,40 @@
               disableUpstreamLogging = lib.mkDefault true;
               # Servers forward exit-node traffic, which policy autoApprovers admit
               useRoutingFeatures = lib.mkIf server (lib.mkDefault "server");
-              authKeyFile = lib.mkIf (host.deploy or false) (
-                lib.mkDefault config.local.machineSecrets.tailscaleAuthKey
-              );
-              # Distinct from Magicsock 41641 (Tailscale #18001), "" clears a port persisted in tailscaled state
-              relayServerPort = lib.mkDefault (
-                lib.defaultTo "" (lib.mapNullable (_: tailnet.peerRelayPort) (host.uplink or null))
-              );
-              extraUpFlags = lib.optional (
-                server && tailnet.serverTags != [ ]
-              ) "--advertise-tags=${lib.concatStringsSep "," tailnet.serverTags}";
-              # Explicit false resets a flag persisted in tailscaled state
-              extraSetFlags = lib.mapAttrsToList (flag: on: "--${flag}=${lib.boolToString on}") {
-                ssh = server;
-                advertise-exit-node = server;
-                accept-dns = !resolved.enable;
-              };
+              # Stable path keeps the unit unchanged, so a prefs change reloads without ending Tailscale SSH sessions
+              extraDaemonFlags = [ "--config=/etc/${prefsFile}" ];
             };
           }
 
           (lib.mkIf tailscale.enable {
-            local.ports = lib.mkIf relays { ${toString tailscale.relayServerPort} = "tailscale-peer-relay"; };
+            # Ledger keeps the relay off the Magicsock port (Tailscale #18001)
+            local.ports = {
+              ${toString tailscale.port} = "tailscale";
+            }
+            // lib.optionalAttrs (relayPort != null) { ${toString relayPort} = "tailscale-peer-relay"; };
+            networking.firewall.allowedUDPPorts = lib.optional (relayPort != null) relayPort;
+
+            # ipn.ConfigVAlpha keeps persisted values for absent fields, so every owned pref is stated, and Locked false keeps tailscale set working
+            environment.etc.${prefsFile}.text = builtins.toJSON (
+              {
+                Version = "alpha0";
+                Locked = false;
+                # tailscaled programs resolved over D-Bus and answers its MagicDNS zone authoritatively instead of forwarding without upstreams
+                acceptDNS = true;
+                RunSSHServer = server;
+                AdvertiseRoutes = [ ];
+                AdvertiseExitNode = server;
+                RelayServerPort = relayPort;
+              }
+              # Read only while the node needs login, and the auth key carries the role tag
+              // lib.optionalAttrs (host.deploy or false) {
+                AuthKey = "file:${config.local.machineSecrets.tailscaleAuthKey}";
+              }
+            );
 
             # Drop-in to 99-default.link keeps udev NamePolicy, a standalone .link would replace it
             environment.etc."systemd/network/99-default.link.d/10-udp-gro-forwarding.conf" =
-              lib.mkIf (relays || server)
+              lib.mkIf (relayPort != null || server)
                 {
                   text = ''
                     [Link]
@@ -63,46 +74,19 @@
                   '';
                 };
 
-            # Declarative MagicDNS scope survives SetLinkDNS wipes and a read-only /etc/resolv.conf
-            services.resolved.dnsDelegates.tailscale =
-              lib.mkIf (resolved.enable && tailnet.magicDnsSuffix != null)
-                {
-                  Delegate = {
-                    DNS = [
-                      "100.100.100.100"
-                      "fd7a:115c:a1e0::53"
-                    ];
-                    Domains = [ tailnet.magicDnsSuffix ];
-                  };
-                };
-
-            networking.firewall.interfaces.${tailscale.interfaceName}.allowedTCPPorts =
-              lib.mkIf openssh.enable openssh.ports;
-
-            systemd.services = {
-              tailscaled = {
-                # Tailscale picks iptables unless told the firewall backend
-                environment.TS_DEBUG_FIREWALL_MODE = config.networking.firewall.package.pname;
-                serviceConfig = {
-                  # tailscaled exits 0 when networkd closes its TUN device during a switch
-                  Restart = "always";
-                  MemoryMin = lib.mkDefault "64M";
-                  OOMScoreAdjust = lib.mkDefault (-500);
-                  ManagedOOMPreference = lib.mkDefault "omit";
-                };
-              };
-              tailscaled-autoconnect = lib.mkIf (tailscale.authKeyFile != null) {
-                # Boot without the install-placed key skips enrollment instead of failing
-                unitConfig.ConditionPathExists = [ tailscale.authKeyFile ];
-                serviceConfig = {
-                  Restart = "on-failure";
-                  RestartSec = "15s";
-                };
-              };
-              # Upstream tailscaled-set exits, so a live switch skips changed set flags
-              tailscaled-set = {
-                partOf = [ "tailscaled.service" ];
-                serviceConfig.RemainAfterExit = true;
+            systemd.services.tailscaled = {
+              # Tailscale SSH sessions live inside tailscaled, so every unit or prefs change reloads the config and a new package waits for the next boot
+              reloadIfChanged = true;
+              restartTriggers = [ config.environment.etc.${prefsFile}.source ];
+              # Tailscale picks iptables unless told the firewall backend
+              environment.TS_DEBUG_FIREWALL_MODE = config.networking.firewall.package.pname;
+              serviceConfig = {
+                ExecReload = "${lib.getExe tailscale.package} debug reload-config";
+                # tailscaled exits 0 when networkd closes its TUN device during a switch
+                Restart = "always";
+                MemoryMin = lib.mkDefault "64M";
+                OOMScoreAdjust = lib.mkDefault (-500);
+                ManagedOOMPreference = lib.mkDefault "omit";
               };
             };
           })

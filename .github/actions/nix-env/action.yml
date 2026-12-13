@@ -13,7 +13,7 @@ inputs:
         description: Enable the fleet evaluator policy
         default: "false"
     cache-access-key:
-        description: R2 access key id that reads and writes the private cache
+        description: R2 access key id that reads and writes the private cache for an installed daemon; a host daemon holds its own
     cache-secret-key:
         description: R2 secret access key paired with cache-access-key
     cache-signing-key:
@@ -74,20 +74,19 @@ runs:
               [[ -e /etc/nix/nix.conf || ! -e $profile/etc/nix/nix.conf ]] || printf 'NIX_CONF_DIR=%s/etc/nix\n' "$profile" >>"$GITHUB_ENV"
         - name: Authorize the private cache
           id: access
-          if: ${{ inputs.cache-access-key != '' }}
+          if: ${{ inputs.install == 'auto' && inputs.cache-access-key != '' }}
           shell: bash
           env:
               ACCESS: ${{ inputs.cache-access-key }}
               SECRET: ${{ inputs.cache-secret-key }}
               SIGNING: ${{ inputs.cache-signing-key }}
-              INSTALL: ${{ inputs.install }}
           run: |
               umask 077
               credentials=$RUNNER_TEMP/nix-cache-credentials
               printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$ACCESS" "$SECRET" >"$credentials"
               printf 'AWS_SHARED_CREDENTIALS_FILE=%s\n' "$credentials" >>"$GITHUB_ENV"
               # The installed daemon substitutes as root, which reads its own home's profile
-              [[ $INSTALL == skip ]] || sudo sh -c 'mkdir -p ~root/.aws && cp "$1" ~root/.aws/credentials' sh "$credentials"
+              sudo sh -c 'mkdir -p ~root/.aws && cp "$1" ~root/.aws/credentials' sh "$credentials"
               [[ -z $SIGNING ]] || printf '%s' "$SIGNING" >"$RUNNER_TEMP/nix-cache.key"
               jq -r --arg key "${SIGNING:+$RUNNER_TEMP/nix-cache.key}" '.nixConf.private |
                 "cache=\(.url)", "publish=\(select($key != "") | "\(.publish)&secret-key=\($key)")"

@@ -25,23 +25,7 @@ mkPackageOverride pkgs.sqlite-vec (
       ++ lib.optional stdenv.hostPlatform.isAarch64 "-DSQLITE_VEC_ENABLE_NEON"
       ++ lib.optional stdenv.hostPlatform.avx2Support "-DSQLITE_VEC_ENABLE_AVX"
     );
-    postPatch = (old.postPatch or "") + ''
-      # Signed-byte absolute differences occupy the full unsigned byte range
-      substituteInPlace sqlite-vec.c ${
-        lib.concatMapStringsSep " "
-          (
-            lane:
-            "--replace-fail 'vpaddlq_u16(vpaddlq_u8(diff${lane}))' 'vreinterpretq_s32_u32(vpaddlq_u16(vpaddlq_u8(vreinterpretq_u8_s8(diff${lane}))))'"
-          )
-          [
-            "1"
-            "2"
-            "3"
-            "4"
-            ""
-          ]
-      }
-    '';
+    patches = (old.patches or [ ]) ++ [ ./neon-unsigned-differences.patch ];
     passthru.updateScript = nix-update-script { extraArgs = [ "--version=unstable" ]; };
   }
 )

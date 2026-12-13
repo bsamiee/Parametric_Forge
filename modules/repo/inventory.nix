@@ -53,8 +53,6 @@ let
           lib.getAttrs [
             "host"
             "port"
-            "paths"
-            "allowlist"
           ] r
         ) localCfg.routes
       );
@@ -64,12 +62,17 @@ let
       }) runners;
       services = lib.attrNames (lib.filterAttrs (_: pred: pred nixosCfg) serviceDetectors);
       secretRefs = lib.sort builtins.lessThan (
-        lib.unique (lib.mapAttrsToList (_: s: s.ref) (localCfg.machineSecrets.secrets or { }))
+        lib.unique (lib.mapAttrsToList (_: s: s.reference) nixosCfg.services.onepassword-secrets.secrets)
       );
       inherit (localCfg) ports;
     };
 in
 {
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  # Tailnet webhook signing secret the infrastructure stack copies from Tailscale
+  config.local.secrets.refs.TAILSCALE_WEBHOOK_SECRET.field = "password";
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
@@ -149,7 +152,9 @@ in
         |> lib.catAttrs "flakeRepository"
         |> lib.uniqueStrings
         |> lib.head;
-      tokenVault = lib.head (lib.unique (map (user: user.onePassword.tokenVault) (lib.attrValues users)));
+      tokenVault = config.local.secrets.vault;
+      # Item titles and fields the stack writes and every op caller reads
+      secrets = lib.mapAttrs (_: row: { inherit (row) item field ref; }) config.local.secrets.refs;
       hosts = lib.mapAttrs (name: host: {
         records =
           lib.partition (lib.hasInfix ":") host.addresses

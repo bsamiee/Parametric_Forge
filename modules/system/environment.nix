@@ -103,7 +103,6 @@ in
           OFFICECLI_SKIP_UPDATE = "1";
           OFFICECLI_NO_AUTO_INSTALL = "1";
           OFFICECLI_RESIDENT_FLUSH = "each";
-          npm_config_update_notifier = "false";
           CODERABBIT_CLI_DISABLE_AUTO_UPDATE = "true";
           RIVE_ANALYTICS = "0";
           TSCLI_OUTPUT = "json";
@@ -463,7 +462,6 @@ in
 
             # --- [TOOLCHAINS]
 
-            CARGO_INSTALL_ROOT = dirOf xdg.binHome;
             DYLINT_HOME = "${xdg.cacheHome}/dylint";
             MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
             DRJIT_CACHE_DIR = "${xdg.cacheHome}/drjit";

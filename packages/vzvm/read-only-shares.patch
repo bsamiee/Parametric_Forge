@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 05:13:41 -0600
+Subject: [PATCH] Open shares named in readOnlyShares read-only
+
+vzvm 1.1.0 builds every VZSharedDirectory read-write; a top-level readOnlyShares list of share tags opens those shares read-only beside the runner's own share records.
+---
+ Sources/vzvm/Config.swift                | 4 +++-
+ Sources/vzvm/VirtualMachineBuilder.swift | 2 +-
+ 2 files changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/Sources/vzvm/Config.swift b/Sources/vzvm/Config.swift
+index 77b1853..859a9d9 100644
+--- a/Sources/vzvm/Config.swift
++++ b/Sources/vzvm/Config.swift
+@@ -12,4 +12,5 @@ struct Config: Decodable {
+   var disks: [Disk] = []
+   var shares: [Share] = []
++  var readOnlyShares: [String] = []
+   /// Expose Rosetta to the guest. The mount tag is always "rosetta".
+   var rosetta: Bool = false
+@@ -24,5 +25,5 @@ struct Config: Decodable {
+   enum CodingKeys: String, CodingKey, CaseIterable {
+     case cpuCount, memorySizeMiB, kernel, initrd, cmdline
+-    case disks, shares, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds
++    case disks, shares, readOnlyShares, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds
+   }
+ 
+@@ -37,4 +38,5 @@ struct Config: Decodable {
+     disks = try container.decodeIfPresent([Disk].self, forKey: .disks) ?? []
+     shares = try container.decodeIfPresent([Share].self, forKey: .shares) ?? []
++    readOnlyShares = try container.decodeIfPresent([String].self, forKey: .readOnlyShares) ?? []
+     rosetta = try container.decodeIfPresent(Bool.self, forKey: .rosetta) ?? false
+     nestedVirtualization =
+diff --git a/Sources/vzvm/VirtualMachineBuilder.swift b/Sources/vzvm/VirtualMachineBuilder.swift
+index 895e2ba..669bc62 100644
+--- a/Sources/vzvm/VirtualMachineBuilder.swift
++++ b/Sources/vzvm/VirtualMachineBuilder.swift
+@@ -162,5 +162,5 @@ enum VirtualMachineBuilder {
+       let device = VZVirtioFileSystemDeviceConfiguration(tag: share.tag)
+       device.share = VZSingleDirectoryShare(
+-        directory: VZSharedDirectory(url: URL(fileURLWithPath: share.path), readOnly: false))
++        directory: VZSharedDirectory(url: URL(fileURLWithPath: share.path), readOnly: config.readOnlyShares.contains(share.tag)))
+       return device
+     }

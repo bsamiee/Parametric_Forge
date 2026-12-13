@@ -21,43 +21,26 @@ pub(crate) struct Scope {
 
 // Routes stay valid while every file stamped before their evaluation is unchanged
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub(crate) struct Route {
+pub(crate) struct Route<W = Watch> {
     pub(crate) attr: String,
     pub(crate) drv: PathBuf,
     pub(crate) scope: Option<Scope>,
-    pub(crate) watches: Vec<Watch>,
+    pub(crate) watches: Vec<W>,
 }
 
-#[derive(Debug, Deserialize)]
-struct Evaluated {
-    attr: String,
-    drv: PathBuf,
-    scope: Option<Scope>,
-    watches: Vec<PathBuf>,
-}
+// Modification and change times with device and inode, so a replaced file never matches
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+struct Stamp(i64, i64, i64, i64, u64, u64);
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct Watch {
     pub(crate) path: PathBuf,
-    stamp: Option<(i64, i64, i64, i64, u64, u64)>,
+    stamp: Option<Stamp>,
     // Git rewrites its index without changing which files enter the flake
     tracked: Option<String>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn stamp(path: &Path) -> Option<(i64, i64, i64, i64, u64, u64)> {
-    fs::metadata(path).ok().map(|meta| {
-        (
-            meta.mtime(),
-            meta.mtime_nsec(),
-            meta.ctime(),
-            meta.ctime_nsec(),
-            meta.dev(),
-            meta.ino(),
-        )
-    })
-}
 
 fn git(root: &Path, env: &BTreeMap<String, String>, args: &[&str]) -> Option<Vec<u8>> {
     output(command(GIT, root, env).args(args)).ok()
@@ -94,6 +77,21 @@ fn sources(root: &Path, env: &BTreeMap<String, String>) -> Vec<Watch> {
         .collect()
 }
 
+impl Stamp {
+    fn of(path: &Path) -> Option<Self> {
+        fs::metadata(path).ok().map(|meta| {
+            Self(
+                meta.mtime(),
+                meta.mtime_nsec(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+                meta.dev(),
+                meta.ino(),
+            )
+        })
+    }
+}
+
 impl Scope {
     pub(crate) fn contains(&self, relative: &Path) -> bool {
         relative.starts_with(&self.prefix)
@@ -107,26 +105,47 @@ impl Scope {
 impl Watch {
     pub(crate) fn new(path: PathBuf) -> Self {
         Self {
-            stamp: stamp(&path),
+            stamp: Stamp::of(&path),
             path,
             tracked: None,
         }
     }
 
     pub(crate) fn current(&self) -> bool {
-        stamp(&self.path) == self.stamp
+        Stamp::of(&self.path) == self.stamp
     }
 
-    fn refresh(&mut self, root: &Path, env: &BTreeMap<String, String>) -> bool {
-        let now = stamp(&self.path);
-        let fresh = now == self.stamp
+    fn refreshed(&self, root: &Path, env: &BTreeMap<String, String>) -> Option<Self> {
+        let now = Stamp::of(&self.path);
+        (now == self.stamp
             || self.tracked.as_ref().is_some_and(|hash| {
                 tracked(root, env).is_some_and(|files| digest(&[&files]) == *hash)
-            });
-        if fresh {
-            self.stamp = now;
-        }
-        fresh
+            }))
+        .then(|| Self {
+            stamp: now,
+            ..self.clone()
+        })
+    }
+}
+
+impl Route {
+    fn reused(&self, relative: &Path, root: &Path, env: &BTreeMap<String, String>) -> Option<Self> {
+        (self
+            .scope
+            .as_ref()
+            .is_none_or(|scope| scope.contains(relative))
+            && self.drv.is_file())
+        .then(|| {
+            self.watches
+                .iter()
+                .map(|watch| watch.refreshed(root, env))
+                .collect::<Option<Vec<_>>>()
+        })
+        .flatten()
+        .map(|watches| Self {
+            watches,
+            ..self.clone()
+        })
     }
 }
 
@@ -168,7 +187,7 @@ fn evaluate(
           }};
         }}"#
     );
-    let found: Evaluated =
+    let found: Route<PathBuf> =
         serde_json::from_slice(&output(command(NIX, root, &runtime.env).args([
             "eval",
             "--json",
@@ -196,7 +215,7 @@ fn evaluate(
     })
 }
 
-// Only the first caller evaluates a new route, and a hit refreshes the index stamp in place
+// Only the first caller evaluates a new route, and a hit refreshes its stamps in place
 pub(crate) fn resolve(
     runtime: &Runtime,
     root: &Path,
@@ -207,60 +226,58 @@ pub(crate) fn resolve(
     let relative = cwd.strip_prefix(root).unwrap_or_else(|_| Path::new(""));
     let file = runtime.cache.join("routes").join(digest(&[
         root.as_os_str().as_bytes(),
-        b"\0",
         runtime.system.as_bytes(),
-        b"\0",
         choice.unwrap_or_default().as_bytes(),
     ]));
-    let lookup = || {
-        let mut routes = fs::read(&file)
+    let cached = || {
+        fs::read(&file)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Vec<Route>>(&bytes).ok())
-            .unwrap_or_default();
-        let before = routes.clone();
-        let hit = routes.iter_mut().position(|route| {
-            route
-                .scope
-                .as_ref()
-                .is_none_or(|scope| scope.contains(relative))
-                && route.drv.is_file()
-                && route
-                    .watches
-                    .iter_mut()
-                    .all(|watch| watch.refresh(root, &runtime.env))
-        });
-        (routes, before, hit)
+            .unwrap_or_default()
     };
-    let save = |routes: &[Route]| -> Result<(), Error> {
-        write_atomic(&file, &serde_json::to_vec(routes)?)
-    };
-    let found = |(routes, before, hit): (Vec<Route>, Vec<Route>, Option<usize>)| {
-        hit.and_then(|index| routes.get(index).cloned())
-            .map(|route| {
-                (routes != before)
-                    .then(|| save(&routes))
-                    .transpose()
-                    .map(|_| route)
+    let save = |routes: &[Route]| write_atomic(&file, &serde_json::to_vec(routes)?);
+    let hit = |routes: &[Route]| {
+        routes
+            .iter()
+            .enumerate()
+            .filter(|_| !fresh)
+            .find_map(|(index, route)| {
+                route.reused(relative, root, &runtime.env).map(|next| {
+                    (next != *route)
+                        .then(|| {
+                            save(
+                                &routes
+                                    .iter()
+                                    .take(index)
+                                    .chain([&next])
+                                    .chain(routes.iter().skip(index + 1))
+                                    .cloned()
+                                    .collect::<Vec<_>>(),
+                            )
+                        })
+                        .transpose()
+                        .map(|_| next)
+                })
             })
     };
-    if !fresh && let Some(route) = found(lookup()) {
-        return route;
-    }
-    locked(&file.with_extension("lock"), || {
-        let (routes, before, hit) = lookup();
-        if !fresh && let Some(route) = found((routes.clone(), before, hit)) {
-            return route;
-        }
-        let route = evaluate(runtime, root, relative, choice)?;
-        let kept = routes
-            .into_iter()
-            .filter(|old| {
-                old.scope
-                    .as_ref()
-                    .is_some_and(|scope| !scope.contains(relative))
+    hit(&cached()).unwrap_or_else(|| {
+        locked(&file.with_extension("lock"), || {
+            let routes = cached();
+            hit(&routes).unwrap_or_else(|| {
+                let route = evaluate(runtime, root, relative, choice)?;
+                save(
+                    &routes
+                        .into_iter()
+                        .filter(|old| {
+                            old.scope
+                                .as_ref()
+                                .is_some_and(|scope| !scope.contains(relative))
+                        })
+                        .chain([route.clone()])
+                        .collect::<Vec<_>>(),
+                )
+                .map(|()| route)
             })
-            .chain([route.clone()])
-            .collect::<Vec<_>>();
-        save(&kept).map(|()| route)
+        })
     })
 }

@@ -24,6 +24,8 @@
     };
     cores = 8;
     jobs = 2;
+    # Installed before disk encryption, and its first Tang peer is the occasion to reinstall it encrypted
+    encrypted = false;
     hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMIq+vDotSkv7UyM+kEvYhEKh4gnIz7tRKZ38nuH4OEH";
     builder.speedFactor = 2;
     os = [ { services.github-runners.unreal.repository = "Rasm"; } ];

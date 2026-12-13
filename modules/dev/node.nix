@@ -34,7 +34,6 @@
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
-        pkgs.local.nodejs
         pkgs.local.cf
         pkgs.local.chrome-devtools-mcp
         pkgs.local.npm-tools
@@ -49,14 +48,23 @@
         PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
         PNPM_CONFIG_STORE_DIR = storeDir;
         PNPM_CONFIG_UPDATE_NOTIFIER = "false";
-        npm_config_cache = "${xdg.cacheHome}/npm";
-        npm_config_logs_dir = "${xdg.stateHome}/npm/logs";
-        npm_config_userconfig = "${xdg.configHome}/npm/npmrc";
-        npm_config_init_module = "${xdg.configHome}/npm/npm-init.js";
       }
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
         PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_MODULES_DIR = "true";
         PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_STORE_DIR = "true";
+      };
+
+      # --- [NPM] ------------------------------------------------------------------------
+
+      programs.npm = {
+        enable = true;
+        package = pkgs.local.nodejs;
+        settings = {
+          cache = "${xdg.cacheHome}/npm";
+          logs-dir = "${xdg.stateHome}/npm/logs";
+          init-module = "${xdg.configHome}/npm/npm-init.js";
+          update-notifier = false;
+        };
       };
 
       # --- [PNPM] -----------------------------------------------------------------------

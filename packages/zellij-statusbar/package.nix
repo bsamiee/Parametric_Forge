@@ -16,7 +16,7 @@ mkCrate {
   deps.doCheck = false;
   package = {
     nativeBuildInputs = [ binaryen ];
-    postInstall = ''wasm-opt -Oz "${wasm}" -o "${wasm}"'';
+    postInstall = ''wasm-opt -Oz --strip-debug --strip-target-features "${wasm}" -o "${wasm}"'';
     meta.description = "Zellij status bars for tabs, attention, agents, commands, sessions, and mode hints";
   };
 }

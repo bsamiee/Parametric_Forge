@@ -1,5 +1,16 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 04:56:52 -0600
+Subject: [PATCH] Escape generated enum member names and strip the enum type
+ prefix in any case
+
+A member that strips to a C# keyword (rasm_rhino_primitive_kind_object to object) was emitted bare and failed to compile; it now gets @ as fields do. StripEnumMemberTypeName matched the type name case-sensitively, so a lower-case C enum named in upper-case members kept its prefix.
+---
+ .../PInvokeGenerator.cs                           | 15 ++++++++-------
+ 1 file changed, 8 insertions(+), 7 deletions(-)
+
 diff --git a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
-index 2796115..1d126f6 100644
+index 2796115..6a818a0 100644
 --- a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
 +++ b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
 @@ -1117,7 +1117,7 @@ public sealed partial class PInvokeGenerator : IDisposable
@@ -53,16 +64,3 @@ index 2796115..1d126f6 100644
          {
              nameSpan = nameSpan[prefix.Length..];
              nameSpan = nameSpan.TrimStart(trimChar);
-@@ -2743,6 +2744,12 @@ public sealed partial class PInvokeGenerator : IDisposable
-                         break;
-                     }
- 
-+                    case CX_AttrKind_FlagEnum:
-+                    {
-+                        outputBuilder.WriteCustomAttribute("Flags");
-+                        break;
-+                    }
-+
-                     case CX_AttrKind_Format:
-                     case CX_AttrKind_FormatArg:
-                     case CX_AttrKind_MSNoVTable:

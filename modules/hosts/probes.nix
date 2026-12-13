@@ -10,13 +10,20 @@ let
 
   rows = {
     apple-silicon.system = "aarch64-linux";
-    vm-qemu = {
-      system = "aarch64-linux";
-      aspects = [ "limine" ];
-    };
-    # Report carries an Intel iGPU for the host and an NVIDIA card that vfio-pci takes from it
+    vm-qemu.system = "aarch64-linux";
+    # Colocated server shape: documentation-range uplink makes it deploy and encrypt against derby's Tang, and the report carries an Intel iGPU plus an NVIDIA card vfio-pci takes
     bare-metal = {
       aspects = [ "media" ];
+      uplink = {
+        addresses = [
+          "192.0.2.10/24"
+          "2001:db8::10/64"
+        ];
+        gateways = [
+          "192.0.2.1"
+          "2001:db8::1"
+        ];
+      };
       os = [
         {
           hardware.facter.report = {

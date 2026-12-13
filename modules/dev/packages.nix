@@ -127,6 +127,15 @@
           pkgs.local.ifcconvert
         ]
         ++ lib.optionals isLinux (lib.attrValues agents);
+
+        # --- [CARGO]
+
+        # Project toolchains supply cargo, which reads this user layer beneath each project's config
+        programs.cargo = {
+          enable = true;
+          package = null;
+          settings.install.root = dirOf config.xdg.binHome;
+        };
       };
 
     # --- [WORKSTATION] ------------------------------------------------------------------

@@ -79,7 +79,6 @@ let
   networkType = types.submodule (
     { config, ... }:
     {
-      freeformType = types.lazyAttrsOf types.anything;
       options = {
         reverseDns = mkOption { type = types.str; };
         domain = mkOption { type = types.str; };
@@ -203,37 +202,21 @@ let
               type = types.attrsOf types.port;
               readOnly = true;
             };
-            # One Traefik router per row on the HTTPS host of a site service
+            # One Traefik router per site service, reaching the service at its own listen address and port
             routes = mkOption {
               type = types.attrsOf (
                 types.submodule (
-                  { name, config, ... }:
+                  { name, ... }:
                   {
                     options = {
-                      site = mkOption {
-                        type = types.str;
-                        default = name;
+                      host = mkDerived types.str services.${name}.host // {
+                        defaultText = lib.literalExpression "config.local.site.network.services.<name>.host";
                       };
-                      host = mkDerived types.str services.${config.site}.host // {
-                        defaultText = lib.literalExpression "config.local.site.network.services.<site>.host";
-                      };
+                      address = mkOption { type = types.nonEmptyStr; };
                       port = mkOption {
                         type = types.port;
                         default = servicePorts.${name};
                         defaultText = lib.literalExpression "config.local.servicePorts.<name>";
-                      };
-                      # Wildcard listeners use the corresponding loopback address
-                      address = mkOption {
-                        type = types.nonEmptyStr;
-                        default = "127.0.0.1";
-                      };
-                      paths = mkOption {
-                        type = types.listOf (types.strMatching "/[^`[:cntrl:]]*");
-                        default = [ ];
-                      };
-                      allowlist = mkOption {
-                        type = types.listOf types.str;
-                        default = [ ];
                       };
                       readTimeout = mkOption {
                         type = types.nullOr types.nonEmptyStr;
@@ -309,7 +292,15 @@ in
               Gateway = gateway;
               GatewayOnLink = true;
             }) uplink.gateways;
+            # Strict DNS-over-TLS on the uplink alone leaves the tailscale0 MagicDNS resolver on plain port 53
+            dns = [
+              "1.1.1.1#cloudflare-dns.com"
+              "2606:4700:4700::1111#cloudflare-dns.com"
+              "8.8.8.8#dns.google"
+              "2001:4860:4860::8888#dns.google"
+            ];
             networkConfig = {
+              DNSOverTLS = true;
               IPv6AcceptRA = false;
               KeepConfiguration = "static";
               IgnoreCarrierLoss = "10s";

@@ -31,7 +31,7 @@ jobs:
 
     plan:
         name: Plan
-        runs-on: ubuntu-26.04-arm
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
         timeout-minutes: 45
         permissions:
             contents: read

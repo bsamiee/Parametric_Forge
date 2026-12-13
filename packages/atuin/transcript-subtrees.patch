@@ -1,6 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 05:08:30 -0600
+Subject: [PATCH] Watch only the transcript subtrees each harness writes
+
+The tree watcher descends into, and keeps events for, the directories a harness's transcripts live under, instead of walking the whole harness home.
+---
+ .../src/fs/tree_watcher/builder.rs            | 12 ++++-
+ .../src/fs/tree_watcher/poller.rs             |  5 +-
+ .../atuin-common/src/fs/tree_watcher/walk.rs  | 51 ++++++++++++-------
+ .../src/harnesstools/antigravity/session.rs   | 14 +++--
+ 4 files changed, 58 insertions(+), 24 deletions(-)
+
+diff --git a/crates/atuin-common/src/fs/tree_watcher/builder.rs b/crates/atuin-common/src/fs/tree_watcher/builder.rs
+index 5f40552b..992f16c9 100644
 --- a/crates/atuin-common/src/fs/tree_watcher/builder.rs
 +++ b/crates/atuin-common/src/fs/tree_watcher/builder.rs
-@@ -129,4 +129,13 @@
+@@ -129,4 +129,13 @@ where
      /// Start watching `root`, yielding each regular file the [`filter`](Self::filter) accepts.
      pub fn watch(self, root: impl AsRef<Path>) -> Result<TreeWatcher, TreeWatcherError> {
 +        self.watch_subtrees(root, None)
@@ -14,7 +29,7 @@
 +    ) -> Result<TreeWatcher, TreeWatcherError> {
          let root = AbsPathBuf::canonicalize(root)?.into_path_buf();
          if !root.is_dir() {
-@@ -155,5 +164,6 @@
+@@ -155,5 +164,6 @@ where
          let tracker = FileTracker::new(self.filter, found);
          let pool = BlockingPool::new(self.max_workers.into());
 -        let walk = WalkPoller::new(pool.clone(), root, self.recursive);
@@ -22,9 +37,12 @@
 +        walk.descend = descend;
          let stat = StatPoller::new(pool, self.hot_window);
          let poller = TreeWatcherPoller::new(walk, stat, tracker);
+diff --git a/crates/atuin-common/src/fs/tree_watcher/poller.rs b/crates/atuin-common/src/fs/tree_watcher/poller.rs
+index 818e4f37..93ccfc1b 100644
 --- a/crates/atuin-common/src/fs/tree_watcher/poller.rs
 +++ b/crates/atuin-common/src/fs/tree_watcher/poller.rs
-@@ -61,6 +61,9 @@
+@@ -59,7 +59,10 @@ where
+                             let mut pending = Vec::new();
                              for debounced in batch {
 +                                // Keep the whole event when either end of a rename is watched.
                                  if debounced.need_rescan() {
@@ -35,9 +53,11 @@
 +                                {
                                      pending.push(debounced.event);
                                  }
+diff --git a/crates/atuin-common/src/fs/tree_watcher/walk.rs b/crates/atuin-common/src/fs/tree_watcher/walk.rs
+index 504fc917..492517dd 100644
 --- a/crates/atuin-common/src/fs/tree_watcher/walk.rs
 +++ b/crates/atuin-common/src/fs/tree_watcher/walk.rs
-@@ -18,8 +18,10 @@
+@@ -18,8 +18,10 @@ pub struct WalkResult {
  
  /// Walks the whole tree on the periodic scan, reconciling the tracker against what it finds.
 +#[derive(Clone)]
@@ -48,13 +68,13 @@
 +    pub(super) descend: Option<fn(&Path) -> bool>,
  }
  
-@@ -30,4 +32,5 @@
+@@ -30,4 +32,5 @@ impl WalkPoller {
              root,
              recursive,
 +            descend: None,
          }
      }
-@@ -44,7 +47,9 @@
+@@ -44,7 +47,9 @@ impl WalkPoller {
          F: Fn(&Path) -> bool,
      {
 -        let root = self.root.clone();
@@ -67,7 +87,7 @@
 +            .unwrap_or_default();
          if walk.complete_dirs.is_empty() {
              tracing::warn!("tree watcher scan read no directories; skipping prune this pass");
-@@ -64,5 +69,6 @@
+@@ -64,5 +69,6 @@ impl WalkPoller {
          F: Fn(&Path) -> bool,
      {
 -        if dirs.is_empty() || !self.recursive {
@@ -75,7 +95,7 @@
 +        if dirs.is_empty() {
              return;
          }
-@@ -70,5 +76,8 @@
+@@ -70,5 +76,8 @@ impl WalkPoller {
          dirs.sort();
          dirs.dedup_by(|inner, outer| inner.starts_with(&**outer));
 -        let walks = self.pool.run(move || dirs.iter().map(|dir| Self::scan(dir, true)).collect());
@@ -85,7 +105,7 @@
 +        });
          let walks: Vec<WalkResult> = walks.await.unwrap_or_default();
          for (path, fingerprint) in walks.into_iter().flat_map(|walk| walk.entries) {
-@@ -77,20 +86,26 @@
+@@ -77,20 +86,26 @@ impl WalkPoller {
      }
  
 +    fn includes(&self, dir: &Path) -> bool {
@@ -122,44 +142,46 @@
 +            );
              Some((dir, children))
          });
-@@ -160,5 +175,5 @@
+@@ -160,5 +175,5 @@ mod tests {
          std::fs::write(dir.path().join("sub/b"), b"x").unwrap();
  
 -        let walk = WalkPoller::scan(dir.path(), recursive);
 +        let walk = WalkPoller::scan(dir.path(), |_| recursive);
          assert!(walk.complete_dirs.contains(dir.path()));
          let map = scanned_kinds(&walk.entries, dir.path());
-@@ -176,5 +191,5 @@
+@@ -176,5 +191,5 @@ mod tests {
          std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).unwrap();
  
 -        let walk = WalkPoller::scan(dir.path(), true);
 +        let walk = WalkPoller::scan(dir.path(), |_| true);
          assert!(walk.complete_dirs.contains(dir.path()));
          let map = scanned_kinds(&walk.entries, dir.path());
-@@ -186,5 +201,5 @@
+@@ -186,5 +201,5 @@ mod tests {
      #[rstest]
      fn scan_reports_incomplete_on_unreadable_root() {
 -        let walk = WalkPoller::scan(Path::new("/this/does/not/exist/anywhere"), true);
 +        let walk = WalkPoller::scan(Path::new("/this/does/not/exist/anywhere"), |_| true);
          assert!(walk.entries.is_empty());
          assert!(walk.complete_dirs.is_empty());
+diff --git a/crates/atuin-common/src/harnesstools/antigravity/session.rs b/crates/atuin-common/src/harnesstools/antigravity/session.rs
+index 854f9580..64eff176 100644
 --- a/crates/atuin-common/src/harnesstools/antigravity/session.rs
 +++ b/crates/atuin-common/src/harnesstools/antigravity/session.rs
-@@ -62,4 +62,6 @@
+@@ -62,4 +62,6 @@ use crate::path::{AbsPathBuf, PathBufExt as _};
  use crate::sync::BlockingPool;
  
 +const LOGS: &str = ".system_generated/logs";
 +
  /// The transcript capture reads, with every field whole.
  pub(crate) const TRANSCRIPT_FILE: &str = "transcript_full.jsonl";
-@@ -75,5 +77,5 @@
+@@ -75,5 +77,5 @@ pub(crate) fn default_root() -> PathBuf {
  /// Conversation `id`'s transcript under the brain directory `root`.
  pub(crate) fn transcript_path(root: &Path, id: &str) -> PathBuf {
 -    root.to_path_buf().joined(id).joined(".system_generated").joined("logs").joined(TRANSCRIPT_FILE)
 +    root.to_path_buf().joined(id).joined(LOGS).joined(TRANSCRIPT_FILE)
  }
  
-@@ -96,6 +98,7 @@
+@@ -96,6 +98,7 @@ fn session_of(root: &Path, path: &Path) -> Option<SessionId> {
      let mut parts = path.strip_prefix(root).ok()?.components();
      let id = parts.next()?.as_os_str().to_str()?;
 -    let rest: Vec<_> = parts.map(|part| part.as_os_str()).collect();
@@ -169,7 +191,7 @@
 +        || rest.strip_prefix(LOGS).is_ok_and(|file| file == Path::new(TRANSCRIPT_FILE));
      (resume::is_plain_name(id) && session_file).then(|| SessionId::from(id.to_owned()))
  }
-@@ -208,5 +211,8 @@
+@@ -208,5 +211,8 @@ impl Listener for AntigravityListener {
              let files = TreeWatcher::builder()
                  .filter(move |path| session_of(&filter_root, path).is_some())
 -                .watch(&root);

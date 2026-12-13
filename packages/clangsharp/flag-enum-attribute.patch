@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 04:56:52 -0600
+Subject: [PATCH] Emit [Flags] for enums declared with flag_enum
+
+Clang's flag_enum attribute marks a bitmask enum; the generator dropped it, so C# callers lost the Flags semantics its members are combined with.
+---
+ sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
+index 6a818a0..1d126f6 100644
+--- a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
++++ b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
+@@ -2744,6 +2744,12 @@ public sealed partial class PInvokeGenerator : IDisposable
+                         break;
+                     }
+ 
++                    case CX_AttrKind_FlagEnum:
++                    {
++                        outputBuilder.WriteCustomAttribute("Flags");
++                        break;
++                    }
++
+                     case CX_AttrKind_Format:
+                     case CX_AttrKind_FormatArg:
+                     case CX_AttrKind_MSNoVTable:
