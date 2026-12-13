@@ -246,6 +246,8 @@ let
                 for exe in ${profile}/bin/*; do ln -s ${pkgs.writeShellScript "dev-exec" ''
                   [[ $0 != /*/.cache/* ]] || dev_root=''${0%/.cache/*}
                   source ${activate}
+                  # One language server can serve several uv workspaces with different interpreters.
+                  unset VIRTUAL_ENV
                   exec ${profile}/bin/"''${0##*/}" "$@"
                 ''} "$out/bin/''${exe##*/}"; done
               '';
