@@ -5,12 +5,6 @@
   withSystem,
   ...
 }:
-let
-  packageInputs = inputs // {
-    packageManifest = config.local.manifest;
-  };
-  fleetOverlay = lib.composeExtensions (import ./_overlay.nix packageInputs) config.flake.overlays.wrappers;
-in
 {
 
   # --- [OPTIONS] ------------------------------------------------------------------------
@@ -33,7 +27,7 @@ in
     {
       _module.args.pkgs = import inputs.nixpkgs {
         inherit system;
-        overlays = [ fleetOverlay ];
+        overlays = [ config.flake.overlays.default ];
         config.allowUnfree = true;
       };
     };
@@ -50,15 +44,14 @@ in
 
   config.flake = {
     overlays = {
-      local = import ./_overlay.nix packageInputs;
+      local = import ./_overlay.nix (inputs // { packageManifest = config.local.manifest; });
       default = lib.composeExtensions config.flake.overlays.local config.flake.overlays.wrappers;
     };
+    # update-pins derives the CI Nix release and the statusbar Rust channel from these
     lib.versions = withSystem (lib.head config.systems) (
       { pkgs, ... }:
       {
-        hk = pkgs.local.hk.version;
         nix = pkgs.nixVersions.latest.version;
-        rustc = pkgs.rustc.version;
         rustOverlayStable = (inputs.rust-overlay.lib.mkRustBin { } pkgs).stable.latest._version;
       }
     );

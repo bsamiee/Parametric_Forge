@@ -303,7 +303,7 @@ let
     };
 in
 {
-  inherit when;
+  inherit root when;
 
   fetchRustcSource =
     pkgs:
@@ -339,16 +339,18 @@ in
       json = rel: lib.optionalAttrs (exists rel) (lib.importJSON (file rel));
       toml = rel: lib.optionalAttrs (exists rel) (lib.importTOML (file rel));
       text = rel: lib.optionalString (exists rel) (builtins.readFile (file rel));
+      names = lib.attrNames pkgs;
       # Packages of the numbered family `prefix<N>`, newest first
       family =
         prefix:
         map (major: pkgs."${prefix}${toString major}") (
           lib.sort (a: b: a > b) (
             map (m: lib.toInt (lib.head m)) (
-              lib.remove null (map (builtins.match "${lib.escapeRegex prefix}([0-9]+)") (lib.attrNames pkgs))
+              lib.remove null (map (builtins.match "${lib.escapeRegex prefix}([0-9]+)") names)
             )
           )
         );
+      pythons = family "python3";
       packageJson = json "package.json";
       # package.json `devEngines` rows hold one object or a list of alternatives
       devEngine =
@@ -388,7 +390,7 @@ in
               lib.optionals (requires != null) (parseVersionConds requires)
             );
         in
-        lib.findFirst matches (throw "devEnvs: no Python satisfies ${project}") (family "python3");
+        lib.findFirst matches (throw "devEnvs: no Python satisfies ${project}") pythons;
       # Every Python project of the flake adds a versioned interpreter to each Python shell
       interpreters = lib.unique (
         map interpreterFor (
@@ -543,9 +545,8 @@ in
             DOTNET_CLI_TELEMETRY_OPTOUT = "1";
             DOTNET_NOLOGO = "1";
             MSBUILDDISABLENODEREUSE = "1";
-            # SDK userlocal marker sends workloads to DOTNET_CLI_HOME; both match the Home Manager session
+            # DOTNET_CLI_HOME matches the Home Manager session and holds userlocal workloads and NuGet's default packages folder
             DOTNET_CLI_HOME.command = ''printf %s "''${DOTNET_CLI_HOME:-''${XDG_DATA_HOME:-$HOME/.local/share}/dotnet}"'';
-            NUGET_PACKAGES.command = ''printf %s "''${NUGET_PACKAGES:-''${XDG_CACHE_HOME:-$HOME/.cache}/nuget/packages}"'';
           };
           watches = watch [ "global.json" ];
         };
@@ -610,6 +611,19 @@ in
               "vcpkg.json"
               "Package.swift"
             ];
+          };
+      };
+
+      # Swift toolchain bundle that xcrun, xcodebuild and the /usr/bin/swift shim select over Xcode's own on macOS
+      swift = {
+        resolve = spec: { toolchain = pkgs.local.swift-toolchain; } // spec;
+        render =
+          spec: _:
+          lib.optionalAttrs isDarwin {
+            variables = {
+              EXTERNAL_TOOLCHAINS_DIR = "${spec.toolchain}";
+              TOOLCHAINS.command = "/usr/bin/plutil -extract CFBundleIdentifier raw ${spec.toolchain}/*.xctoolchain/Info.plist";
+            };
           };
       };
     };

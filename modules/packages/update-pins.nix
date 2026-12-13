@@ -7,6 +7,28 @@
 }:
 let
   repoPath = path: lib.removePrefix "./" (lib.path.removePrefix ../.. path);
+  # Lock files inside each recipe folder, as rows naming the recipe and the folder holding the lock
+  recipeLocks =
+    lib.filterAttrs (_: path: baseNameOf path == "package.nix") config.local.manifest.recipes
+    |> lib.mapAttrsToList (
+      recipe: path:
+      lib.filesystem.listFilesRecursive (dirOf path)
+      |> lib.filter (
+        lock:
+        lib.elem (baseNameOf lock) [
+          "Cargo.lock"
+          "pnpm-lock.yaml"
+          "uv.lock"
+        ]
+      )
+      |> map (lock: {
+        inherit recipe;
+        kind = baseNameOf lock;
+        dir = repoPath (dirOf lock);
+        root = repoPath (dirOf path);
+      })
+    )
+    |> lib.concatLists;
 in
 {
   perSystem =
@@ -41,11 +63,7 @@ in
           versions = repoPath ../../.github/actions/nix-env/versions.json;
           toolchain = repoPath ../../packages/zellij-statusbar/rust-toolchain.toml;
           casks = repoPath ../macos/Casks;
-          npm_tools = repoPath ../../packages/npm-tools;
-          uv_tools = map repoPath [
-            ../../packages/uv-tools/headless
-            ../../packages/uv-tools/workstation
-          ];
+          locks = recipeLocks;
           actions_lock = repoPath ../../.github/workflows/actions.lock;
         }
       );
@@ -57,7 +75,7 @@ in
       # Host nix and brew come from PATH
       local.apps.update-pins = pkgs.writeShellApplication {
         name = "update-pins";
-        meta.description = "Update flake inputs, release pins, tool locks, local recipes, actions, and local Homebrew casks";
+        meta.description = "Update flake inputs, release pins, recipe locks, local recipes, actions, and local Homebrew casks";
         runtimeInputs = [
           pkgs.cargo
           pkgs.coreutils

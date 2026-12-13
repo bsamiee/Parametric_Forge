@@ -121,6 +121,8 @@
           min-free = "${toString (config.virtualisation.memorySize / 16)}M";
           max-free = "${toString (config.virtualisation.memorySize / 4)}M";
         };
+        # Guest clock stops while the Mac sleeps, and timesyncd steps the offset only at its next poll
+        config.services.timesyncd.settings.Time.PollIntervalMaxSec = 64;
         config.virtualisation = {
           # vz-vm.nix asserts an aarch64-darwin launcher
           host.pkgs = withSystem config.local.site.hosts.${config.local.host.launchHost}.system (
@@ -155,11 +157,14 @@
     # --- [QEMU]
 
     modality-vm-qemu =
-      { lib, modulesPath, ... }:
+      { modulesPath, ... }:
       {
         imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];
         services.qemuGuest.enable = true;
-        boot.loader.systemd-boot.consoleMode = lib.mkDefault "0";
+        # Hypervisor schedules the virtual disk, so each guest queue skips its own elevator
+        services.udev.extraRules = ''
+          ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
+        '';
       };
 
     # --- [AGENT_SANDBOX]
@@ -190,7 +195,7 @@
 
     # --- [BARE_METAL]
 
-    # Aspect merges with the modality-bare-metal definition in hardware.nix
+    # Aspect merges with the modality-bare-metal definition in hardware.nix, and a host passes devices with vfio-pci.ids
     modality-bare-metal =
       {
         config,
@@ -198,98 +203,28 @@
         pkgs,
         ...
       }:
-      let
-        inherit (lib)
-          mkDefault
-          mkIf
-          mkOption
-          types
-          ;
-        inherit (config.local) host;
-        inherit (config.virtualisation) libvirtd;
-        cfg = config.local.vfio;
-      in
-      {
-
-        # --- [OPTIONS]
-
-        options.local.vfio = {
-          enable = lib.mkEnableOption "IOMMU and VFIO PCI passthrough";
-          pciIds = mkOption {
-            type = types.listOf (types.strMatching "[[:xdigit:]]{4}:[[:xdigit:]]{4}");
-            default = [ ];
-          };
-          cpuVendor = mkOption {
-            type = types.enum [
-              "intel"
-              "amd"
-            ];
-            default =
-              {
-                GenuineIntel = "intel";
-                AuthenticAMD = "amd";
-              }
-              .${(lib.head config.hardware.facter.report.hardware.cpu).vendor_name};
+      lib.mkIf config.virtualisation.libvirtd.enable {
+        # OVMF ships inside qemu_kvm, firewallBackend tracks networking.nftables.enable, and both IOMMUs default on
+        virtualisation.libvirtd = {
+          onBoot = "ignore";
+          onShutdown = "shutdown";
+          qemu = {
+            package = pkgs.qemu_kvm;
+            swtpm.enable = true;
+            vhostUserPackages = [ pkgs.virtiofsd ];
           };
         };
-
-        config = lib.mkMerge [
-
-          # --- [LIBVIRT]
-
-          (mkIf libvirtd.enable {
-            # OVMF ships inside qemu_kvm and firewallBackend tracks networking.nftables.enable
-            virtualisation.libvirtd = {
-              onBoot = mkDefault "ignore";
-              onShutdown = mkDefault "shutdown";
-              qemu = {
-                package = mkDefault pkgs.qemu_kvm;
-                runAsRoot = mkDefault false;
-                swtpm.enable = mkDefault true;
-                vhostUserPackages = [ pkgs.virtiofsd ];
-              };
-            };
-            programs.virt-manager.enable = mkDefault (lib.elem "workstation" host.roles);
-            users.users = {
-              ${host.user}.extraGroups = [
-                "libvirtd"
-                "kvm"
-              ];
-              qemu-libvirtd.extraGroups = [ "kvm" ];
-            };
-            systemd.services.libvirtd.serviceConfig.LimitMEMLOCK = "infinity";
-          })
-
-          # --- [VFIO]
-
-          (mkIf cfg.enable {
-            # Linux 6.18+ enables AMD-Vi by default; only Intel requires intel_iommu=on
-            boot.kernelParams =
-              lib.optional (cfg.cpuVendor == "intel") "intel_iommu=on"
-              ++ [ "iommu=pt" ]
-              ++ lib.optional (cfg.pciIds != [ ]) "vfio-pci.ids=${lib.concatStringsSep "," cfg.pciIds}";
-            # mkBefore binds vfio_pci ahead of GPU drivers in initrd
-            boot.initrd.kernelModules = lib.mkBefore [
-              "vfio_pci"
-              "vfio"
-              "vfio_iommu_type1"
-            ];
-            services.udev.extraRules = ''
-              SUBSYSTEM=="vfio", OWNER="root", GROUP="kvm", MODE="0660"
-            '';
-            security.pam.loginLimits =
-              map
-                (type: {
-                  inherit type;
-                  domain = "@kvm";
-                  item = "memlock";
-                  value = "unlimited";
-                })
-                [
-                  "soft"
-                  "hard"
-                ];
-          })
+        programs.virt-manager.enable = lib.elem "workstation" config.local.host.roles;
+        users.users.${config.local.user.username}.extraGroups = [
+          "libvirtd"
+          "kvm"
+        ];
+        boot.kernelParams = [ "iommu=pt" ];
+        # mkBefore binds vfio_pci ahead of GPU drivers in initrd
+        boot.initrd.kernelModules = lib.mkBefore [
+          "vfio_pci"
+          "vfio"
+          "vfio_iommu_type1"
         ];
       };
   };

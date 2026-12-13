@@ -1,5 +1,30 @@
-{ inputs, ... }:
+{ inputs, lib, ... }:
+let
+  trustedDirs =
+    host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
+in
 {
+
+  # --- [CODEX] --------------------------------------------------------------------------
+
+  # Codex reads /etc/codex/config.toml beneath the user file and counts its project trust
+  flake.modules.generic = lib.genAttrs [ "role-workstation" "role-agent-sandbox" ] (
+    _:
+    { config, pkgs, ... }:
+    let
+      inherit (config.local) host user;
+    in
+    {
+      environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" {
+        # Codex's core subprocess environment omits BASH_ENV
+        shell_environment_policy.set.BASH_ENV =
+          config.home-manager.users.${host.user}.home.sessionVariables.BASH_ENV;
+        projects = lib.genAttrs (trustedDirs host user) (_: {
+          trust_level = "trusted";
+        });
+      };
+    }
+  );
 
   # --- [DEV] ----------------------------------------------------------------------------
 
@@ -14,21 +39,18 @@
     }:
     let
       inherit (config.local.shell) sessionEnvPkg sessionEnvStamp;
+      inherit (config.local) host user;
       homeDir = config.home.homeDirectory;
-      trustedDirs = lib.optionals (config.local ? host && config.local ? user) (
-        [ config.local.host.devRoot ]
-        ++ map (r: "${config.local.host.devRoot}/${r}") (lib.attrNames config.local.user.repositories)
-      );
+      trusted = trustedDirs host user;
 
-      # --- [PATHS] ----------------------------------------------------------------------
+      # --- [PATHS]
 
       # Open shells follow the selected generation after the previous one is collected
       flakenvBin = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
       agentEnvSh = "${config.home.profileDirectory}/etc/profile.d/agent-env.sh";
-      sessionCache = config.local.secrets.sessionCache or "${config.xdg.stateHome}/op/session.sh";
-      codexConfigFile = "${homeDir}/.codex/config.toml";
+      inherit (config.local.secrets) sessionCache;
 
-      # --- [HOOKS] ----------------------------------------------------------------------
+      # --- [HOOKS]
 
       # Codex and Claude run plugin hooks in the project's cwd on the host toolchain
       skipActivation = "\${IN_NIX_SHELL-}\${CLAUDE_PLUGIN_ROOT-}";
@@ -77,7 +99,7 @@
         ''
       );
 
-      # --- [BASH_AGENT_ENV] -------------------------------------------------------------
+      # --- [BASH_AGENT_ENV]
 
       agentEnv = pkgs.writeTextDir "etc/profile.d/agent-env.sh" ''
         # shellcheck shell=bash
@@ -111,27 +133,24 @@
         unset _DF_IN_AGENT_ENV
       '';
 
-      # Codex's core subprocess environment omits BASH_ENV, and its trust prompt precedes every repository
-      codexKeys = [
-        {
-          path = ".shell_environment_policy.set";
-          key = "BASH_ENV";
-          value = agentEnvSh;
-        }
-      ]
-      ++ map (dir: {
-        path = ".projects[${builtins.toJSON dir}]";
-        key = "trust_level";
-        value = "trusted";
-      }) trustedDirs;
-      codexPatch = lib.concatMapStringsSep " | " (
-        row: "${row.path}.${row.key} |= (. // ${builtins.toJSON row.value})"
-      ) codexKeys;
-      codexCheck = lib.concatMapStringsSep " and " (row: "(${row.path} | has(\"${row.key}\"))") codexKeys;
+      # Agent state files list the trusted repositories; a concurrent rewrite by a running agent defers to the next activation
+      trustInto =
+        path: jqOperation:
+        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+          { ${
+            lib.hm.generators.mkImpureConfigMerger {
+              inherit pkgs path jqOperation;
+              format = "json";
+              empty = "{}";
+              mode = "600";
+              staticSettings = (pkgs.formats.json { }).generate "trusted-dirs.json" trusted;
+            }
+          }} || :
+        '';
     in
     {
 
-      # --- [DEFINITIONS] ----------------------------------------------------------------
+      # --- [DEFINITIONS]
 
       config.local.redeploy.cleaners = {
         cargo-gc.command = ''
@@ -146,67 +165,40 @@
         '';
       };
 
-      config.local.jsonPatches = {
-        claude-settings = {
-          file = "${homeDir}/.claude/settings.json";
-          create = true;
-          path = [ "env" ];
-          patch = {
-            CLAUDE_CODE_SHELL = lib.getExe pkgs.bashInteractive;
-            USE_BUILTIN_RIPGREP = "0";
-          };
-        };
-        claude-trust = {
-          file = "${homeDir}/.claude.json";
-          create = true;
-          expr = "reduce $patch[] as $d (.; .projects[$d] |= ({hasTrustDialogAccepted: true} + (. // {})))";
-          patch = trustedDirs;
-        };
-        antigravity-trust = {
-          file = "${homeDir}/.gemini/antigravity-cli/settings.json";
-          expr = "{trustedWorkspaces: ($patch | unique)} + .";
-          patch = trustedDirs;
+      config.programs.claude-code = {
+        enable = true;
+        package = null;
+        mutableSettings = true;
+        # Native install keeps its state in ~/.claude
+        configDir = "${homeDir}/.claude";
+        settings.env = {
+          CLAUDE_CODE_SHELL = lib.getExe pkgs.bashInteractive;
+          USE_BUILTIN_RIPGREP = "0";
         };
       };
 
-      config.local.activationStamps.codexConfig.paths = [ (lib.escapeShellArg codexConfigFile) ];
-
-      # --- [PACKAGES] -------------------------------------------------------------------
+      # --- [PACKAGES]
 
       config.home.packages = [
         pkgs.local.flakenv
         agentEnv
       ];
 
-      # --- [SESSION_VARIABLES] ----------------------------------------------------------
+      # --- [SESSION_VARIABLES]
 
       config.home.sessionVariables = {
         BASH_ENV = agentEnvSh;
-        FLAKENV_TRUSTED_PREFIXES = lib.concatStringsSep ":" trustedDirs;
+        FLAKENV_TRUSTED_PREFIXES = lib.concatStringsSep ":" trusted;
       };
 
-      # --- [ACTIVATION] -----------------------------------------------------------------
+      # --- [ACTIVATION]
 
-      # Rewrites Codex's TOML only while a desired value is missing, keeping a concurrent edit
-      config.home.activation.codexConfig =
-        let
-          yq = lib.getExe pkgs.yq-go;
-        in
-        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          _codex_update() {
-            install -d -m 700 -- "''${1%/*}"
-            _current=$(cat -- "$1" 2>/dev/null) || :
-            _tmp=$(mktemp "$1.XXXXXX")
-            ${yq} -p toml -o toml ${lib.escapeShellArg codexPatch} <<<"$_current" >"$_tmp" &&
-              [[ $(cat -- "$1" 2>/dev/null) == "$_current" ]] &&
-              chmod 600 -- "$_tmp" && mv -f -- "$_tmp" "$1" ||
-              { rm -f -- "$_tmp"; _stamp_write=0; }
-          }
-          _file=${lib.escapeShellArg codexConfigFile}
-          [[ -L $_file ]] || ${yq} -p toml -e ${lib.escapeShellArg codexCheck} "$_file" &>/dev/null || run _codex_update "$_file"
-        '';
+      config.home.activation = {
+        claudeTrust = trustInto "${homeDir}/.claude.json" "$dynamic | .projects |= (. // {}) | reduce $static[] as $d (.; .projects[$d] |= {hasTrustDialogAccepted: true} + (. // {}))";
+        antigravityTrust = trustInto "${homeDir}/.gemini/antigravity-cli/settings.json" "$dynamic | .trustedWorkspaces = ((.trustedWorkspaces // []) + $static | unique)";
+      };
 
-      # --- [ZSH_INIT] -------------------------------------------------------------------
+      # --- [ZSH_INIT]
 
       config.programs.zsh = {
         envExtra = lib.mkMerge [

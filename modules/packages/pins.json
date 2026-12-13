@@ -237,6 +237,23 @@
         "url": "https://api.nuget.org/v3-flatcontainer/dotnet-dump/10.0.750501/dotnet-dump.10.0.750501.nupkg",
         "version": "10.0.750501"
     },
+    "dotnet-sdk": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-kpd+yfaGlklaJDqGH+pA2Bg+fDyeOpp2CnsqIO6EMqk=",
+                "url": "https://ci.dot.net/public/Sdk/11.0.200-preview.26611.116/dotnet-sdk-11.0.200-preview.26611.116-osx-arm64.tar.gz"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-d2GtS+LINJqlxsFAQF0IO9FCq1M0zZ6r4kKOgyRJAwY=",
+                "url": "https://ci.dot.net/public/Sdk/11.0.200-preview.26611.116/dotnet-sdk-11.0.200-preview.26611.116-linux-arm64.tar.gz"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-S9r4a1Ie1tVyvTAYjXH6R6PIgHqVGkZVR7yPCBfPeSE=",
+                "url": "https://ci.dot.net/public/Sdk/11.0.200-preview.26611.116/dotnet-sdk-11.0.200-preview.26611.116-linux-x64.tar.gz"
+            }
+        },
+        "version": "11.0.200-preview.26611.116"
+    },
     "dotnet-stack": {
         "hash": "sha256-zTXzmf4CPxeTtShZCk1yOh8vHZslaWOG2Saml70kwMo=",
         "url": "https://api.nuget.org/v3-flatcontainer/dotnet-stack/10.0.750501/dotnet-stack.10.0.750501.nupkg",
@@ -610,6 +627,11 @@
         },
         "version": "0.1.4"
     },
+    "pester": {
+        "hash": "sha256-y2CXKs6UfG9Mo3tNMv75G0m/wxe8Omb933TUGT/Co6I=",
+        "url": "https://www.powershellgallery.com/api/v2/package/Pester/6.3.0",
+        "version": "6.3.0"
+    },
     "pkl": {
         "assets": {
             "aarch64-darwin": {
@@ -839,6 +861,15 @@
             }
         },
         "version": "0.28.0"
+    },
+    "swift-toolchain": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-6y1XoOOJFj3/fRGzjCymyI1uT0vxkRIqBh7c1vTaLog=",
+                "url": "https://download.swift.org/swift-6.5.x-branch/xcode/swift-6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a/swift-6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a-osx.pkg"
+            }
+        },
+        "version": "6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a"
     },
     "tombi": {
         "assets": {

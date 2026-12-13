@@ -3,188 +3,184 @@
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  flake.modules = {
+  flake.modules.darwin.base =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      inherit (config.local) host user;
+      inherit (config.local.site.network) reverseDns;
+      inherit (host) homeDir devRoot;
+      inherit (config.home-manager.users.${user.username}) xdg;
+      siteApps = config.local.site.applications;
 
-    darwin.base =
-      {
-        config,
-        lib,
-        pkgs,
-        ...
-      }:
-      let
-        inherit (config.local) host user;
-        inherit (config.local.site.network) reverseDns;
-        inherit (host) homeDir devRoot;
-        inherit (config.home-manager.users.${user.username}) xdg;
-        siteApps = config.local.site.applications;
+      # --- [EXCLUSIONS]
 
-        # --- [EXCLUSIONS]
-
-        volume = "/System/Volumes/Data";
-        stateFile = "/var/db/spotlight-exclusions/state.json";
-        # Cloud drives stay indexed, as File Provider items are found only through their own paths
-        staticExclusions = [
-          host.logDir
-          xdg.cacheHome
-          xdg.stateHome
+      volume = "/System/Volumes/Data";
+      stateFile = "/var/db/spotlight-exclusions/state.json";
+      # Cloud drives stay indexed, as File Provider items are found only through their own paths
+      staticExclusions = [
+        host.logDir
+        xdg.cacheHome
+        xdg.stateHome
+      ]
+      ++ map (path: "${xdg.dataHome}/${path}") [
+        "pnpm"
+        "uv"
+        "nuget"
+      ]
+      ++ map (path: "${homeDir}/${path}") (
+        [
+          "Library/Caches"
+          "Library/Application Support/FileProvider"
+          "Library/Application Support/dotnet"
+          "Library/Developer/CoreSimulator"
+          "Library/Developer/Xcode/DerivedData"
+          "Library/Developer/Xcode/UserData/Previews"
+          ".gemini"
+          ".claude"
+          ".codex"
+          ".cargo"
+          ".rustup"
+          ".npm"
         ]
-        ++ map (path: "${xdg.dataHome}/${path}") [
-          "pnpm"
-          "uv"
-          "nuget"
-        ]
-        ++ map (path: "${homeDir}/${path}") (
-          [
-            "Library/Caches"
-            "Library/Application Support/FileProvider"
-            "Library/Application Support/dotnet"
-            "Library/Developer/CoreSimulator"
-            "Library/Developer/Xcode/DerivedData"
-            "Library/Developer/Xcode/UserData/Previews"
-            ".gemini"
-            ".claude"
-            ".codex"
-            ".cargo"
-            ".rustup"
-            ".npm"
-          ]
-          ++ lib.concatMap (app: app.spotlightExclude) (lib.attrValues siteApps)
-        );
-        # Ignored artifact roots also hold design work, so exclusions cover their tool outputs alone
-        artifacts = ".artifacts";
-        generatedArtifacts = [
-          "cargo"
-          "cmake"
-          "dotnet"
-          "javac"
-          "swift"
-          "tsc"
-          "uv"
-          "vite"
-          "vitest"
-        ];
-        generatedDirectories = [
-          ".build"
-          ".cache"
-          ".gradle"
-          ".mypy_cache"
-          ".next"
-          ".nuxt"
-          ".nx"
-          ".parcel-cache"
-          ".pytest_cache"
-          ".ruff_cache"
-          ".svelte-kit"
-          ".terraform"
-          ".tmp"
-          ".venv"
-          "__pycache__"
-          "bin"
-          "binaries"
-          "build"
-          "cache"
-          "deriveddata"
-          "deriveddatacache"
-          "dist"
-          "intermediate"
-          "node_modules"
-          "obj"
-          "out"
-          "target"
-        ];
-        ciGlob =
-          name:
-          lib.concatMapStrings (ch: "[${lib.toLower ch}${lib.toUpper ch}]") (lib.stringToCharacters name);
-        pruneFlags = lib.cli.toCommandLineShellGNU { } {
-          exclude = map ciGlob ([ artifacts ] ++ generatedDirectories);
-        };
-
-        # --- [SPOTLIGHT_EXCLUSIONS]
-
-        spotlightPolicy = (pkgs.formats.plist { }).generate "spotlight-exclusions.plist" {
-          inherit volume stateFile;
-          paths = lib.unique staticExclusions;
-        };
-        scanRepos = pkgs.writeShellApplication {
-          name = "spotlight-scan-repos";
-          runtimeInputs = [
-            pkgs.fd
-            pkgs.git
-          ];
-          text = ''
-            shopt -s extglob nocasematch
-            fd --show-errors --hidden --no-ignore --one-file-system --prune --glob .git --type directory --type file --print0 \
-              ${pruneFlags} -- "$1" |
-              while IFS= read -r -d "" repository; do
-                repository=''${repository%/}
-                repository=''${repository%/.git}
-                git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
-                  while IFS= read -r -d "" relative; do
-                    case $relative in
-                      ?(*/)${artifacts}/) printf '%s\0' "$repository/$relative"{${lib.concatStringsSep "," generatedArtifacts}} ;;
-                      ?(*/)@(${lib.concatStringsSep "|" generatedDirectories})/) printf '%s\0' "$repository/''${relative%/}" ;;
-                    esac
-                  done || exit
-              done
-          '';
-        };
-        spotlightCommand = pkgs.writeShellApplication {
-          name = "spotlight-exclusions";
-          runtimeInputs = [ pkgs.coreutils ];
-          text = ''
-            state_dir=${lib.escapeShellArg (dirOf stateFile)}
-            [[ -d $state_dir ]] || /usr/bin/install -d -m 0700 -o root -g wheel "$state_dir"
-            [[ ! -L $state_dir ]]
-            exec 9>>"$state_dir/lock"
-            /usr/bin/lockf -t 30 9
-
-            scratch=''${ mktemp -d; }
-            trap 'rm -rf -- "$scratch"' EXIT
-
-            volume=${lib.escapeShellArg volume}
-            dev_root=${lib.escapeShellArg devRoot}
-            scan=unavailable
-            # Dynamic exclusions apply only while the development root shares the Data volume
-            [[ -d $dev_root && ! -L $dev_root && ''${ /usr/bin/stat -f %d "$dev_root"; } == "''${ /usr/bin/stat -f %d "$volume"; }" ]] && {
-              errors=''${ { { /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} "$dev_root"; } >"$scratch/dynamic"; } 2>&1 || printf 'scan exited %s\n' "$?"; }
-              scan=''${errors:+failed}
-              scan=''${scan:-complete}
-              printf '%s' "''${errors:+$errors$'\n'}" >&2
-            }
-
-            /usr/bin/mdutil -P "$volume" >"$scratch/volume.plist"
-            /usr/bin/osascript -l JavaScript ${./spotlight.js} ${spotlightPolicy} "$scratch" "$scan"
-            [[ $scan != failed ]]
-          '';
-        };
-      in
-      {
-        imports = [ siteOptions ];
-
-        # --- [PACKAGES]
-
-        environment.systemPackages = [ spotlightCommand ];
-
-        # --- [LAUNCHD]
-
-        launchd.daemons.spotlight-exclusions = {
-          command = lib.escapeShellArg (lib.getExe spotlightCommand);
-          serviceConfig = {
-            Label = "${reverseDns}.spotlight-exclusions";
-            ProcessType = "Background";
-            StandardOutPath = "/var/log/spotlight-exclusions.log";
-            StandardErrorPath = "/var/log/spotlight-exclusions.log";
-            LowPriorityIO = true;
-            LowPriorityBackgroundIO = true;
-            RunAtLoad = true;
-            WatchPaths = [ devRoot ];
-            ThrottleInterval = 300;
-            StartInterval = 6 * 60 * 60;
-            Nice = 15;
-          };
-        };
+        ++ lib.concatMap (app: app.spotlightExclude) (lib.attrValues siteApps)
+      );
+      # Ignored artifact roots also hold design work, so exclusions cover their tool outputs alone
+      artifacts = ".artifacts";
+      generatedArtifacts = [
+        "cargo"
+        "cmake"
+        "dotnet"
+        "javac"
+        "swift"
+        "tsc"
+        "uv"
+        "vite"
+        "vitest"
+      ];
+      generatedDirectories = [
+        ".build"
+        ".cache"
+        ".gradle"
+        ".mypy_cache"
+        ".next"
+        ".nuxt"
+        ".nx"
+        ".parcel-cache"
+        ".pytest_cache"
+        ".ruff_cache"
+        ".svelte-kit"
+        ".terraform"
+        ".tmp"
+        ".venv"
+        "__pycache__"
+        "bin"
+        "binaries"
+        "build"
+        "cache"
+        "deriveddata"
+        "deriveddatacache"
+        "dist"
+        "intermediate"
+        "node_modules"
+        "obj"
+        "out"
+        "target"
+      ];
+      ciGlob =
+        name:
+        lib.concatMapStrings (ch: "[${lib.toLower ch}${lib.toUpper ch}]") (lib.stringToCharacters name);
+      pruneFlags = lib.cli.toCommandLineShellGNU { } {
+        exclude = map ciGlob ([ artifacts ] ++ generatedDirectories);
       };
 
-  };
+      # --- [SPOTLIGHT_EXCLUSIONS]
+
+      spotlightPolicy = (pkgs.formats.plist { }).generate "spotlight-exclusions.plist" {
+        inherit volume stateFile;
+        paths = lib.unique staticExclusions;
+      };
+      scanRepos = pkgs.writeShellApplication {
+        name = "spotlight-scan-repos";
+        runtimeInputs = [
+          pkgs.fd
+          pkgs.git
+        ];
+        text = ''
+          shopt -s extglob nocasematch
+          fd --show-errors --hidden --no-ignore --one-file-system --prune --glob .git --type directory --type file --print0 \
+            ${pruneFlags} -- "$1" |
+            while IFS= read -r -d "" repository; do
+              repository=''${repository%/}
+              repository=''${repository%/.git}
+              git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
+                while IFS= read -r -d "" relative; do
+                  case $relative in
+                    ?(*/)${artifacts}/) printf '%s\0' "$repository/$relative"{${lib.concatStringsSep "," generatedArtifacts}} ;;
+                    ?(*/)@(${lib.concatStringsSep "|" generatedDirectories})/) printf '%s\0' "$repository/''${relative%/}" ;;
+                  esac
+                done || exit
+            done
+        '';
+      };
+      spotlightCommand = pkgs.writeShellApplication {
+        name = "spotlight-exclusions";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = ''
+          state_dir=${lib.escapeShellArg (dirOf stateFile)}
+          [[ -d $state_dir ]] || /usr/bin/install -d -m 0700 -o root -g wheel "$state_dir"
+          [[ ! -L $state_dir ]]
+          exec 9>>"$state_dir/lock"
+          /usr/bin/lockf -t 30 9
+
+          scratch=''${ mktemp -d; }
+          trap 'rm -rf -- "$scratch"' EXIT
+
+          volume=${lib.escapeShellArg volume}
+          dev_root=${lib.escapeShellArg devRoot}
+          scan=unavailable
+          # Dynamic exclusions apply only while the development root shares the Data volume
+          [[ -d $dev_root && ! -L $dev_root && ''${ /usr/bin/stat -f %d "$dev_root"; } == "''${ /usr/bin/stat -f %d "$volume"; }" ]] && {
+            errors=''${ { { /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} "$dev_root"; } >"$scratch/dynamic"; } 2>&1 || printf 'scan exited %s\n' "$?"; }
+            scan=''${errors:+failed}
+            scan=''${scan:-complete}
+            printf '%s' "''${errors:+$errors$'\n'}" >&2
+          }
+
+          /usr/bin/mdutil -P "$volume" >"$scratch/volume.plist"
+          /usr/bin/osascript -l JavaScript ${./spotlight.js} ${spotlightPolicy} "$scratch" "$scan"
+          [[ $scan != failed ]]
+        '';
+      };
+    in
+    {
+      imports = [ siteOptions ];
+
+      # --- [PACKAGES]
+
+      environment.systemPackages = [ spotlightCommand ];
+
+      # --- [LAUNCHD]
+
+      launchd.daemons.spotlight-exclusions = {
+        command = lib.escapeShellArg (lib.getExe spotlightCommand);
+        serviceConfig = {
+          Label = "${reverseDns}.spotlight-exclusions";
+          ProcessType = "Background";
+          StandardOutPath = "/var/log/spotlight-exclusions.log";
+          StandardErrorPath = "/var/log/spotlight-exclusions.log";
+          LowPriorityIO = true;
+          LowPriorityBackgroundIO = true;
+          RunAtLoad = true;
+          WatchPaths = [ devRoot ];
+          ThrottleInterval = 300;
+          StartInterval = 6 * 60 * 60;
+          Nice = 15;
+        };
+      };
+    };
 }

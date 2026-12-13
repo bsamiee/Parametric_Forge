@@ -81,20 +81,10 @@
 
           attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
 
-          includes =
-            map (condition: {
-              inherit condition;
-              contents.core.fsmonitor = true;
-            }) monitored
-            ++ (
-              lib.filterAttrs (_: repo: repo.gitEmail != null) user.repositories
-              |> lib.mapAttrsToList (
-                name: repo: {
-                  condition = "gitdir:${host.devRoot}/${name}/";
-                  contents.user.email = repo.gitEmail;
-                }
-              )
-            );
+          includes = map (condition: {
+            inherit condition;
+            contents.core.fsmonitor = true;
+          }) monitored;
 
           signing = {
             key = "key::${user.signingKey}";

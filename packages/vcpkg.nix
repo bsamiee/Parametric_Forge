@@ -1,21 +1,21 @@
 {
   makeBinaryWrapper,
+  mkPackageOverride,
   pkgs,
 }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-(pkgs.vcpkg.override {
-  vcpkg-tool = pkgs.vcpkg-tool.override { doWrap = false; };
-  makeWrapper = makeBinaryWrapper;
-}).overrideAttrs
+mkPackageOverride
+  (pkgs.vcpkg.override {
+    vcpkg-tool = pkgs.vcpkg-tool.override { doWrap = false; };
+    makeWrapper = makeBinaryWrapper;
+  })
   (
     finalAttrs: old: {
       preferLocalBuild = true;
       disallowedReferences = [ pkgs.vcpkg-tool ];
-      passthru = (old.passthru or { }) // {
-        root = "${finalAttrs.finalPackage}/share/vcpkg";
-      };
+      passthru.root = "${finalAttrs.finalPackage}/share/vcpkg";
       meta = old.meta // {
         hydraPlatforms = [ ];
       };

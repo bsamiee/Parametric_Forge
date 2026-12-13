@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 04:26:25 -0600
+Subject: [PATCH] Parse variadic template parameters and always advance the
+ parameter loop
+
+A pack parameter (typename... Ts) left the parser on the ellipsis, and any token the loop did not recognize stalled it in place while editing.
+---
+ crates/metal-analyzer/src/syntax/cst_parser.rs | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/crates/metal-analyzer/src/syntax/cst_parser.rs b/crates/metal-analyzer/src/syntax/cst_parser.rs
+index 45defd9..a4310fd 100644
+--- a/crates/metal-analyzer/src/syntax/cst_parser.rs
++++ b/crates/metal-analyzer/src/syntax/cst_parser.rs
+@@ -286,6 +286,7 @@ impl<'a> Parser<'a> {
+ 
+             // Parse template parameters
+             while !self.at(SyntaxKind::Greater) && !self.is_eof() {
++                let start = self.pos;
+                 self.skip_trivia();
+                 self.start_node(SyntaxKind::TemplateParameter);
+ 
+@@ -297,6 +298,10 @@ impl<'a> Parser<'a> {
+                 }
+ 
+                 self.skip_trivia();
++                if self.at(SyntaxKind::Ellipsis) {
++                    self.bump();
++                    self.skip_trivia();
++                }
+ 
+                 // Parse parameter name
+                 if self.at(SyntaxKind::Ident) {
+@@ -324,8 +329,8 @@ impl<'a> Parser<'a> {
+ 
+                 self.skip_trivia();
+ 
+-                // Handle comma between parameters
+-                if self.at(SyntaxKind::Comma) {
++                // Always advance past unrecognized syntax while editing.
++                if self.at(SyntaxKind::Comma) || self.pos == start {
+                     self.bump();
+                 }
+             }

@@ -1,17 +1,13 @@
-{
-  config,
-  lib,
-  self,
-  ...
-}:
+{ config, lib, ... }:
 let
 
   # --- [LINT] ---------------------------------------------------------------------------
 
   # Shell setup links the locked baseline to `.cache/lint`; Python versions and product rules stay in each project
+  lineLength = 200;
   lint = {
     ruff = {
-      line-length = 200;
+      line-length = lineLength;
       preview = true;
       format = {
         exclude = [ "*.md" ];
@@ -122,150 +118,187 @@ let
       };
       rules.all = "error";
     };
+    # Every default rule runs; Invoke-Formatter applies the formatting rules listed here
+    psscriptanalyzer.Rules =
+      lib.genAttrs
+        [
+          "PSAlignAssignmentStatement"
+          "PSAvoidExclaimOperator"
+          "PSAvoidSemicolonsAsLineTerminators"
+          "PSAvoidUsingDoubleQuotesForConstantString"
+          "PSPlaceOpenBrace"
+          "PSUseConsistentParameterSetName"
+          "PSUseConsistentParametersKind"
+          "PSUseCorrectCasing"
+          "PSUseSingleValueFromPipelineParameter"
+        ]
+        (_: {
+          Enable = true;
+        })
+      // {
+        PSAvoidLongLines = {
+          Enable = true;
+          MaximumLineLength = lineLength;
+        };
+        PSAvoidTrailingWhitespace = { };
+        PSAvoidUsingCmdletAliases = { };
+        PSPlaceCloseBrace = {
+          Enable = true;
+          NewLineAfter = false;
+        };
+        # Comment-based help blocks break the one-line comment rule
+        PSProvideCommentHelp.Enable = false;
+        PSUseCompatibleSyntax = {
+          Enable = true;
+          TargetVersions = [ "7.0" ];
+        };
+        # Analyzer default restated, as the VS Code formatter reads it against another default
+        PSUseConsistentIndentation = {
+          Enable = true;
+          PipelineIndentation = "IncreaseIndentationForFirstPipeline";
+        };
+        PSUseConsistentWhitespace = {
+          Enable = true;
+          CheckParameter = true;
+          CheckPipeForRedundantWhitespace = true;
+          IgnoreAssignmentOperatorInsideHashTable = true;
+        };
+      };
   };
+  # PowerShell data-file literal, the one settings form PSScriptAnalyzer reads
+  toPsd1 =
+    value:
+    {
+      set = "@{${lib.concatMapAttrsStringSep ";" (key: v: " ${key} = ${toPsd1 v}") value} }";
+      list = "@(${lib.concatMapStringsSep ", " toPsd1 value})";
+      bool = "$" + lib.boolToString value;
+      int = toString value;
+      string = "'${lib.replaceStrings [ "'" ] [ "''" ] value}'";
+    }
+    .${builtins.typeOf value};
+  mkLintFiles =
+    pkgs:
+    let
+      formats.psscriptanalyzer = {
+        extension = "psd1";
+        generate = name: value: pkgs.writeText name (toPsd1 value);
+      };
+      toml = {
+        extension = "toml";
+        inherit (pkgs.formats.toml { }) generate;
+      };
+    in
+    lib.mapAttrs (
+      tool: settings:
+      let
+        format = formats.${tool} or toml;
+      in
+      format.generate "${tool}.${format.extension}" settings
+    ) lint;
   mkLintHome =
     pkgs:
-    lint
-    |> lib.mapAttrsToList (
-      tool: settings: {
-        name = ".config/${tool}/${tool}.toml";
-        path = (pkgs.formats.toml { }).generate "${tool}.toml" settings;
-      }
-    )
+    mkLintFiles pkgs
+    |> lib.mapAttrs' (tool: file: lib.nameValuePair ".config/${tool}/${file.name}" file)
     |> pkgs.linkFarm "lint-home";
 
   # --- [TREEFMT] ------------------------------------------------------------------------
 
+  # Formatter module of every project without hk.pkl
   treefmt =
     { pkgs, ... }:
     let
       # Ruff resolves its baseline fallback from this home
-      ruff = args: {
-        command = lib.getExe' pkgs.coreutils "env";
-        options = [
-          "-u"
-          "XDG_CONFIG_HOME"
-          "HOME=${mkLintHome pkgs}"
-          (lib.getExe pkgs.local.ruff)
-        ]
-        ++ args
-        ++ [ "--no-cache" ];
-        includes = [
-          "*.py"
-          "*.pyi"
-        ];
-      };
+      ruff =
+        pkgs.runCommandLocal "ruff-lint-baseline"
+          {
+            nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+            meta.mainProgram = "ruff";
+          }
+          "makeBinaryWrapper ${lib.getExe pkgs.local.ruff} $out/bin/ruff --unset XDG_CONFIG_HOME --set HOME ${mkLintHome pkgs}";
     in
     {
+      projectRootFile = "flake.nix";
+      programs = {
+        deadnix = {
+          enable = true;
+          priority = -15;
+        };
+        # Each subject writes its attributes as dotted paths, so repeated top-level keys are the layout
+        statix = {
+          enable = true;
+          disabled-lints = [ "repeated_keys" ];
+          priority = -10;
+        };
+        nixf-diagnose = {
+          enable = true;
+          priority = -5;
+        };
+        nixfmt.enable = true;
+        ruff-check = {
+          enable = true;
+          package = ruff;
+          priority = -5;
+        };
+        ruff-format = {
+          enable = true;
+          package = ruff;
+        };
+        tombi = {
+          enable = true;
+          package = pkgs.local.tombi;
+        };
+        stylua.enable = true;
+        rustfmt.enable = true;
+        oxfmt = {
+          enable = true;
+          package = pkgs.local.oxfmt;
+        };
+      };
       settings = {
-        tree-root-file = "flake.nix";
         excludes = [
-          "*.lock"
-          "*.diff"
-          "*.patch"
+          ".editorconfig"
+          "pnpm-lock.yaml"
         ]
-        ++
-          lib.concatMap
-            (name: [
-              name
-              "**/${name}"
-            ])
-            [
-              ".editorconfig"
-              ".gitattributes"
-              ".gitignore"
-              ".gitmodules"
-              "LICENSE"
-              "go.mod"
-              "go.sum"
-              "package-lock.json"
-              "pnpm-lock.yaml"
-            ];
-        formatter = {
-          deadnix = {
-            command = lib.getExe pkgs.deadnix;
-            options = [ "--edit" ];
-            includes = [ "*.nix" ];
-            priority = -15;
-          };
-          # Each subject writes its attributes as dotted paths, so repeated top-level keys are the layout
-          statix = {
-            command = lib.getExe pkgs.statix;
-            options = [
-              "fix"
-              "--config"
-              "${(pkgs.formats.toml { }).generate "statix.toml" { disabled = [ "repeated_keys" ]; }}"
-            ];
-            no-positional-arg-support = true;
-            includes = [ "*.nix" ];
-            priority = -10;
-          };
-          nixf-diagnose = {
-            command = lib.getExe pkgs.nixf-diagnose;
-            options = [ "--auto-fix" ];
-            includes = [ "*.nix" ];
-            priority = -5;
-          };
-          nixfmt = {
-            command = lib.getExe pkgs.nixfmt;
-            includes = [ "*.nix" ];
-          };
-          ruff-check =
-            ruff [
-              "check"
-              "--fix-only"
-            ]
-            // {
-              priority = -5;
-            };
-          ruff-format = ruff [ "format" ];
-          tombi = {
-            command = lib.getExe pkgs.local.tombi;
-            options = [
-              "format"
-              "--offline"
-            ];
-            includes = [ "*.toml" ];
-          };
-          stylua = {
-            command = lib.getExe pkgs.stylua;
-            includes = [ "*.lua" ];
-          };
-          rustfmt = {
-            command = lib.getExe' pkgs.rustfmt "rustfmt";
-            options = [
-              "--config"
-              "skip_children=true"
-              "--edition"
-              "2024"
-            ];
-            includes = [ "*.rs" ];
-          };
-          oxfmt = {
-            command = lib.getExe pkgs.local.oxfmt;
-            includes = map (ext: "*.${ext}") [
-              "cjs"
-              "css"
-              "graphql"
-              "hbs"
-              "html"
-              "js"
-              "json"
-              "json5"
-              "jsonc"
-              "jsx"
-              "md"
-              "mdx"
-              "mjs"
-              "mustache"
-              "scss"
-              "ts"
-              "tsx"
-              "vue"
-              "yaml"
-              "yml"
-            ];
-          };
+        ++ map (name: "**/${name}") [
+          ".editorconfig"
+          ".gitattributes"
+          ".gitignore"
+          ".gitmodules"
+          "LICENSE"
+          "go.mod"
+          "go.sum"
+          "package-lock.json"
+          "pnpm-lock.yaml"
+        ];
+        # Fixes apply without failing on findings that need an edit
+        formatter.ruff-check.options = [
+          "--fix-only"
+          "--no-cache"
+        ];
+        formatter.ruff-format.options = [ "--no-cache" ];
+        # Invoke-Formatter rewrites changed files alone, then any analyzer finding fails the run
+        formatter.psscriptanalyzer = {
+          command = lib.getExe (pkgs.local.powershell.withModules (m: [ m.PSScriptAnalyzer ]));
+          options = [
+            "-NoLogo"
+            "-NoProfile"
+            "-NonInteractive"
+            "-CommandWithArgs"
+            ''
+              $settings = '${(mkLintFiles pkgs).psscriptanalyzer}'
+              $args.ForEach({ @{ Path = $_; Source = Get-Content -LiteralPath $_ -Raw } }).ForEach({
+                  $_ + @{ Text = Invoke-Formatter -ScriptDefinition $_.Source -Settings $settings }
+              }).Where({ $_.Text -cne $_.Source }).ForEach({ Set-Content -LiteralPath $_.Path -Value $_.Text -NoNewline })
+              $args | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Settings $settings } | Tee-Object -Variable found |
+                  ForEach-Object { '{0}:{1}:{2}: {3} [{4}]' -f $_.ScriptPath, $_.Line, $_.Column, $_.Message, $_.RuleName }
+              exit [int] [bool] $found
+            ''
+          ];
+          includes = [
+            "*.ps1"
+            "*.psd1"
+            "*.psm1"
+          ];
         };
       };
     };
@@ -274,74 +307,74 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  flake.lib = { inherit lint mkLintHome treefmt; };
+  flake.lib = {
+    inherit
+      lint
+      mkLintFiles
+      mkLintHome
+      treefmt
+      ;
+  };
 
   perSystem =
     { pkgs, ... }:
-    let
-      # Hosted labels the workflows name beside the CI plan's runners
-      jactionlint = builtins.toJSON {
-        profile = "pedantic";
-        rules = {
-          self-hosted-runner = {
-            allow = [
-              "ubuntu-*"
-              "xcode-*"
-            ];
-            pull-request-only = true;
-          };
-          timeout-too-long.max = 120;
-          # Every CI job reads and publishes the private cache
-          secrets-outside-env.allow = [
-            "NIX_CACHE_R2_ACCESS_KEY"
-            "NIX_CACHE_R2_SECRET_KEY"
-            "NIX_CACHE_SIGNING_KEY"
+    {
+      treefmt.settings = {
+        on-unmatched = "fatal";
+        excludes = [
+          "*.md"
+          ".github/actions/nix-env/versions.json"
+          "modules/macos/Casks/*.rb"
+        ];
+        formatter.jactionlint = {
+          command = lib.getExe' pkgs.coreutils "env";
+          options = [
+            "PATH=${lib.makeBinPath [ pkgs.shellcheck ]}"
+            (lib.getExe pkgs.jactionlint)
+            "--config-file"
+            "${pkgs.writeText "jactionlint.yaml" (
+              builtins.toJSON {
+                profile = "pedantic";
+                rules = {
+                  self-hosted-runner = {
+                    allow = [
+                      "ubuntu-*"
+                      "xcode-*"
+                    ];
+                    pull-request-only = true;
+                  };
+                  timeout-too-long.max = 120;
+                  # Every CI job reads and publishes the private cache
+                  secrets-outside-env.allow = [
+                    "NIX_CACHE_R2_ACCESS_KEY"
+                    "NIX_CACHE_R2_SECRET_KEY"
+                    "NIX_CACHE_SIGNING_KEY"
+                  ];
+                };
+                # Hosted labels the workflows name beside the CI plan's runners
+                self-hosted-runner = {
+                  labels = lib.uniqueStrings (
+                    [ "ubuntu-slim" ] ++ lib.catAttrs "runner" (lib.attrValues config.local.ci.runners)
+                  );
+                  strict-labels = true;
+                };
+                shellcheck.reenable = [
+                  "SC2043"
+                  "SC2050"
+                  "SC2157"
+                  "SC2194"
+                ];
+              }
+            )}"
+            "--fix"
+            "--no-online"
+            "--strict-exit"
+          ];
+          includes = [
+            ".github/workflows/*.yml"
+            ".github/actions/*/action.yml"
           ];
         };
-        self-hosted-runner = {
-          labels = lib.uniqueStrings (
-            [ "ubuntu-slim" ] ++ lib.catAttrs "runner" (lib.attrValues config.local.ci.runners)
-          );
-          strict-labels = true;
-        };
-        shellcheck.reenable = [
-          "SC2043"
-          "SC2050"
-          "SC2157"
-          "SC2194"
-        ];
       };
-      wrapper = pkgs.treefmt.withConfig [
-        treefmt
-        {
-          runtimeInputs = [ pkgs.shellcheck ];
-          settings.formatter.jactionlint = {
-            command = lib.getExe pkgs.jactionlint;
-            options = [
-              "--config-file"
-              "${pkgs.writeText "jactionlint.yaml" jactionlint}"
-              "--fix"
-              "--no-online"
-              "--strict-exit"
-            ];
-            includes = [
-              ".github/workflows/*.yml"
-              ".github/actions/*/action.yml"
-            ];
-          };
-          settings = {
-            on-unmatched = "fatal";
-            excludes = [
-              "*.md"
-              ".github/actions/nix-env/versions.json"
-              "modules/macos/Casks/*.rb"
-            ];
-          };
-        }
-      ];
-    in
-    {
-      formatter = wrapper;
-      checks.treefmt = wrapper.check self.outPath;
     };
 }

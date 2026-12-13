@@ -75,23 +75,11 @@ let
 
   # --- [BUILD_FEATURES] -----------------------------------------------------------------
 
-  buildFeatures =
-    host:
-    lib.unique (
-      (host.builder.features or [
-        "benchmark"
-        "big-parallel"
-      ]
-      )
-      ++ lib.optionals (host.class == "nixos") [
-        "nixos-test"
-        "uid-range"
-      ]
-    );
-
-  # --- [REGISTRY] -----------------------------------------------------------------------
-
-  registrySources = removeAttrs inputs [ "self" ];
+  # NixOS daemons run VM tests and builds holding a uid range
+  nixosFeatures = [
+    "nixos-test"
+    "uid-range"
+  ];
 
   # --- [OPTIONS_DOC] --------------------------------------------------------------------
 
@@ -209,19 +197,8 @@ in
             "tokens"
           ] (_: lib.mkOption { type = lib.types.str; });
         }) secretFiles;
-        registryInputs = lib.mkOption {
-          # Selected inputs validate without evaluating unrelated flakes
-          type = lib.types.listOf (
-            lib.types.addCheck (lib.types.enum (lib.attrNames registrySources)) (
-              name: lib.isType "flake" registrySources.${name}
-            )
-          );
-          default = [ "nixpkgs" ];
-        };
         # Guests build through their host or not at all
-        publish = lib.mkOption {
-          type = lib.types.bool;
-          default = !isVm && !isAgentSandbox && hostCaches ? private;
+        publish = mkDerived lib.types.bool (!isVm && !isAgentSandbox && hostCaches ? private) // {
           defaultText = lib.literalMD "whether the host is neither a guest nor an agent sandbox and reads the private cache";
         };
         # internal/visible=false prevent self-recursion; hosts.nix identity sets defaultText on local.{host,user}
@@ -241,17 +218,11 @@ in
         package = nixFor pkgs;
         channel.enable = false;
         extraOptions = "!include ${secretFiles.tokens}";
-        registry = lib.mkIf (!isServer) (
-          lib.mapAttrs (_: flake: { inherit flake; }) (
-            lib.getAttrs config.local.nix.registryInputs registrySources
-          )
-          // lib.optionalAttrs (host.flakeRoot != null && (user.flakeAlias or null) != null) {
-            ${user.flakeAlias}.to = {
-              type = "git";
-              url = "file://${host.flakeRoot}";
-            };
-          }
-        );
+        # Upstream nixpkgs.flake.setFlakeRegistry registers nixpkgs beside this checkout
+        registry.platform.to = lib.mkIf (!isServer) {
+          type = "git";
+          url = "file://${host.flakeRoot}";
+        };
         # Tailnet ACL excludes tag:server -> tag:server SSH; VMs and agent sandboxes build locally
         buildMachines = lib.optionals (!isVm && !isServer && !isAgentSandbox) (
           removeAttrs hosts [ host.name ]
@@ -264,7 +235,7 @@ in
               protocol = "ssh-ng";
               inherit (peer.builder) speedFactor;
               maxJobs = peer.jobs;
-              supportedFeatures = buildFeatures peer;
+              supportedFeatures = peer.builder.features ++ lib.optionals (peer.class == "nixos") nixosFeatures;
             }
           )
         );
@@ -336,13 +307,36 @@ in
 
       # --- [STORE_VOLUME]
 
-      config.local.darwin.volumes.nix-store = lib.mkIf (config.local.nix.storeUuid != null) {
-        uuid = config.local.nix.storeUuid;
-        mountPoint = "/nix";
-        synthetic = true;
-        hide = true;
-        keychain = "Nix Store";
-        sentinel = "/nix/store";
+      # Boot daemon replaces the installer's darwin-store mount and runs before the store mounts, so it is POSIX sh over host binaries
+      config.launchd.daemons.darwin-store = lib.mkIf (config.local.nix.storeUuid != null) {
+        serviceConfig = {
+          ProgramArguments = [
+            "/bin/sh"
+            "-c"
+            ''
+              set -eu
+              uuid=${lib.toUpper config.local.nix.storeUuid}
+              fail() { printf 'darwin-store: %s\n' "$*" >&2; exit 1; }
+              field() { printf '%s\n' "$info" | /usr/bin/plutil -extract "$1" raw - 2>/dev/null || :; }
+              mount_store() {
+                [ -z "$current" ] || fail "$uuid already mounted at $current"
+                [ -d /nix ] || fail "missing synthetic mount point /nix"
+                [ "$(field Locked)" != true ] || /usr/bin/security find-generic-password -s "Nix Store" -a "Nix Store" -w /Library/Keychains/System.keychain |
+                  /usr/sbin/diskutil apfs unlockVolume "$uuid" -nomount -stdinpassphrase
+                /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,nodev,owners -mountPoint /nix "$uuid"
+                info=$(/usr/sbin/diskutil info -plist /nix)
+                [ "$(field VolumeUUID)" = "$uuid" ] || fail "expected $uuid at /nix"
+              }
+              info=$(/usr/sbin/diskutil info -plist "$uuid") || fail "APFS volume $uuid unavailable"
+              current=$(field MountPoint)
+              [ "$current" = /nix ] || mount_store
+              /usr/bin/chflags hidden /nix
+              [ -d /nix/store ] || fail "missing /nix/store"
+            ''
+          ];
+          KeepAlive.SuccessfulExit = false;
+          StandardErrorPath = "/var/log/darwin-store.log";
+        };
       };
 
       # --- [LAUNCHD]
@@ -401,7 +395,8 @@ in
             # NixOS adds kvm unconditionally while platform-derived CPU features stay
             system-features = lib.mkForce (
               lib.unique (
-                buildFeatures host
+                host.builder.features or (lib.remove "kvm" upstreamFeatures)
+                ++ nixosFeatures
                 ++ lib.filter (lib.hasPrefix "gccarch-") upstreamFeatures
                 ++ lib.optional (config.virtualisation.vz.nestedVirtualization or false) "kvm"
               )

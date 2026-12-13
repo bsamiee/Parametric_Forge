@@ -6,9 +6,15 @@ let
   inherit (hostPlatform) isDarwin isLinux system;
   bp = final.buildPackages;
   manifest = packageManifest;
-  node = lib.genAttrs [ "nodejs" "nodejs-slim" ] (
-    name: final."${name}_${toString manifest.toolchains.node}"
-  );
+  # Release series with the highest nixpkgs number, prereleases included, so a new major arrives with the flake update
+  newest =
+    prefix:
+    lib.attrNames prev
+    |> lib.filter (name: builtins.match "${prefix}[0-9]+" name != null)
+    |> map (name: lib.toInt (lib.removePrefix prefix name))
+    |> lib.foldl' lib.max 0
+    |> toString;
+  node = lib.genAttrs [ "nodejs" "nodejs-slim" ] (name: final."${name}_${newest "nodejs_"}");
 
   # --- [RUST_TOOLING] -------------------------------------------------------------------
 
@@ -69,7 +75,6 @@ let
       // {
         cargoArtifacts = crane.buildDepsOnly (build // deps);
         doCheck = false;
-        meta = package.meta or { };
       }
     );
 
@@ -97,16 +102,42 @@ let
   # --- [DOTNET] -------------------------------------------------------------------------
 
   sdkDir = sdk: "/share/dotnet/sdk/${sdk.version}";
-  # 11.0.104 -> 11.0.100, 11.0.100-rc.2.26504.105 -> 11.0.100-rc.2
+  # SdkFeatureBand: 11.0.104 -> 11.0.100, 11.0.100-rc.2.26504.105 -> 11.0.100-rc.2, 11.0.200-preview.26611.116 -> 11.0.200
   featureBand =
-    sdk:
+    { version, ... }:
     let
-      band = builtins.match "([0-9]+[.][0-9]+[.][0-9])[0-9]{2}(-[a-z]+[.][0-9]+)?.*" sdk.version;
+      pre = lib.drop 3 (lib.splitVersion version);
+      label = lib.concatStringsSep "." pre;
+      plain =
+        lib.any (lib.flip lib.hasInfix label) [
+          "dev"
+          "ci"
+          "rtm"
+        ]
+        || builtins.match "preview[.]0*[1-9][0-9]{4,}([.].*)?" label != null;
     in
-    "${lib.head band}00${lib.defaultTo "" (lib.last band)}";
+    "${lib.versions.majorMinor version}.${lib.substring 0 1 (lib.versions.patch version)}00"
+    + lib.optionalString (pre != [ ] && !plain) "-${lib.concatStringsSep "." (lib.take 2 pre)}";
   inherit (final.dotnetCorePackages) sdk_10_0-bin runtime_10_0-bin;
+  # Pinned daily SDK in place of the nixpkgs release of its major, keeping that release's fixups and wrapper
+  dailySdk =
+    let
+      pin = manifest.pins.dotnet-sdk;
+      release = final.dotnetCorePackages."sdk_${lib.versions.major pin.version}_0-bin";
+      unwrapped = release.unwrapped.overrideAttrs {
+        inherit (pin) version;
+        src = final.fetchurl pin.assets.${system};
+      };
+    in
+    release.overrideAttrs (prevAttrs: {
+      inherit (pin) version;
+      src = unwrapped;
+      passthru = prevAttrs.passthru // {
+        inherit unwrapped;
+      };
+    });
   combinedSdk = final.dotnetCorePackages.combinePackages [
-    final.dotnetCorePackages.sdk_11_0-bin
+    dailySdk
     sdk_10_0-bin
   ];
   # Real entry assemblies let the CLI and MSBuild find the muxer, and the userlocal marker sends workloads to DOTNET_CLI_HOME
@@ -332,13 +363,14 @@ let
         buildInputs = lib.optionals isLinux libs;
         dontStrip = true;
         psModules = lib.attrValues modules;
-        # pkgs.local.powershell.withModules (m: [ m.PSScriptAnalyzer ]) bundles only the selected modules
+        # Consumers select modules, so lint and formatting carry PSScriptAnalyzer without the Microsoft 365 set
         passthru.withModules = select: final.local.powershell.overrideAttrs { psModules = select modules; };
         install = ''
           mkdir -p "$out/share/powershell"
           tar -xzf "$src" -C "$out/share/powershell"
           makeBinaryWrapper "$out/share/powershell/pwsh" "$out/bin/pwsh" \
             --set POWERSHELL_TELEMETRY_OPTOUT 1 \
+            --set POWERSHELL_UPDATECHECK Off \
             --set DOTNET_CLI_TELEMETRY_OPTOUT 1 ${lib.optionalString isLinux "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath libs}"}
           for module in $psModules; do cp -r --no-preserve=mode "$module/." "$out/share/powershell/Modules"; done
           ${lib.optionalString isLinux ''find "$out/share/powershell/Modules" -name libmsalruntime.so -delete''}
@@ -361,6 +393,24 @@ let
         dontPatchELF = true;
       };
     sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${hostPlatform.extensions.sharedLibrary}'';
+    # Toolchains folder holding the installer's bundle, the layout EXTERNAL_TOOLCHAINS_DIR names
+    swift-toolchain = row: {
+      nativeBuildInputs = [
+        bp.xar
+        bp.cpio
+      ];
+      # Fixup would rewrite the signed Mach-O files and scripts of the bundle
+      dontFixup = true;
+      install = ''
+        bundle="$out/swift-${row.version}.xctoolchain"
+        xar -xf "$src"
+        mkdir -p "$bundle"
+        gzip -dc ./*.pkg/Payload | cpio -idm --quiet -D "$bundle"
+        # Xcode links package manifests in an empty environment, where the bundle's clang finds ld only beside itself
+        printf '%s\n' '#!/bin/sh' 'exec "$(/usr/bin/xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find ld)" "$@"' > "$bundle/usr/bin/ld"
+        chmod 555 "$bundle/usr/bin/ld"
+      '';
+    };
     ty =
       row:
       cli row
@@ -557,7 +607,7 @@ in
         docker-client = self.docker.override { clientOnly = true; };
         dotnet-sdk = dotnetSdk;
         # Java runtime shared by every local consumer
-        jre = final.temurin-jre-bin-27;
+        jre = final."temurin-jre-bin-${newest "temurin-jre-bin-"}";
         mpv = final.mpv.override { inherit (self) mpv-unwrapped yt-dlp; };
       }
       // lib.mapAttrsRecursive (_: path: callRecipe path { }) manifest.recipes;

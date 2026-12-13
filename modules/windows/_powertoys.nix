@@ -63,7 +63,7 @@ let
     Hosts.properties.ShowStartupWarning = value false;
     # Win+Shift+T belongs to the Mac reopen-tab chord
     PowerOCR.properties.ActivationShortcut = hotkey [ "win" "shift" ] 79;
-    RegistryPreview.properties.default_reg_app = value true;
+    RegistryPreview.properties.default_reg_app = true;
     # Ctrl+digit stays with application tab selection
     ZoomIt.properties =
       [
@@ -152,6 +152,23 @@ let
     "Figma Team Recents" = "https://www.figma.com/files/team/1712728509195918670/recents-and-sharing";
     Downloads = "%USERPROFILE%\\Downloads";
   };
+
+  # --- [FANCYZONES] ---------------------------------------------------------------------
+
+  # FancyZones applies default layouts only to work areas without one, so this unit precedes the PowerToys install
+  layouts = builtins.toJSON {
+    default-layouts = [
+      {
+        monitor-configuration = "horizontal";
+        layout = {
+          type = "columns";
+          zone-count = 2;
+          show-spacing = false;
+        };
+      }
+    ];
+  };
+  layoutsFile = "([Environment]::ExpandEnvironmentVariables('%LOCALAPPDATA%\\Microsoft\\PowerToys\\FancyZones\\default-layouts.json'))";
 in
 {
   executable = "%ProgramFiles%\\PowerToys\\PowerToys.exe";
@@ -173,6 +190,14 @@ in
         dependsOn = [ "Microsoft.PowerToys" ];
         properties.profile = { inherit shortcuts; };
       }
+      {
+        type = "Microsoft.DSC.Transitional/PowerShellScript";
+        name = "FancyZonesDefaultLayouts";
+        properties = {
+          testScript = "(Get-Content -Raw -LiteralPath ${layoutsFile} -ErrorAction Ignore) -eq '${layouts}'";
+          setScript = "$file = ${layoutsFile}; $null = New-Item -ItemType Directory -Force (Split-Path $file); Set-Content -LiteralPath $file -Value '${layouts}' -NoNewline";
+        };
+      }
     ];
   merge = {
     "${cmdpal}\\settings.json" = palette;
@@ -184,15 +209,5 @@ in
       Id = guid Name;
       inherit Name Bookmark;
     }) bookmarks;
-    "%LOCALAPPDATA%\\Microsoft\\PowerToys\\FancyZones\\default-layouts.json".default-layouts = [
-      {
-        monitor-configuration = "horizontal";
-        layout = {
-          type = "columns";
-          zone-count = 2;
-          show-spacing = false;
-        };
-      }
-    ];
   };
 }

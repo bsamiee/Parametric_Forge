@@ -12,21 +12,22 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 |  [02]   | [`modules/system/`](modules/system/)         | OS and Home Manager, networking, and redeploy      |
 |  [03]   | [`modules/services/`](modules/services/)     | NixOS services                                     |
 |  [04]   | [`modules/macos/`](modules/macos/)           | App catalog, Homebrew, and desktop preferences     |
-|  [05]   | [`modules/apps/`](modules/apps/)             | Application-specific integrations and settings     |
-|  [06]   | [`modules/dev/`](modules/dev/)               | Toolchains and project development environments    |
-|  [07]   | [`modules/cli/`](modules/cli/)               | Command-line tools and wrappers                    |
-|  [08]   | [`modules/media/`](modules/media/)           | Media tools and wrappers                           |
-|  [09]   | [`modules/shell/`](modules/shell/)           | Shell initialization, prompt, and completion       |
-|  [10]   | [`modules/terminal/`](modules/terminal/)     | Terminal profiles, key chords, and multiplexers    |
-|  [11]   | [`modules/theme/`](modules/theme/)           | Theme colors and fonts                             |
-|  [12]   | [`modules/packages/`](modules/packages/)     | Package sets, overlays, manifest, and pins         |
-|  [13]   | [`modules/repo/`](modules/repo/)             | Outputs, checks, formatter, inventory, and CI      |
-|  [14]   | [`modules/_templates/`](modules/_templates/) | Consumer templates                                 |
-|  [15]   | [`packages/`](packages/)                     | Local recipes and their sources                    |
+|  [05]   | [`modules/windows/`](modules/windows/)       | Windows guest packages, policy, files, and apply   |
+|  [06]   | [`modules/apps/`](modules/apps/)             | Application-specific integrations and settings     |
+|  [07]   | [`modules/dev/`](modules/dev/)               | Toolchains and project development environments    |
+|  [08]   | [`modules/cli/`](modules/cli/)               | Command-line tools and wrappers                    |
+|  [09]   | [`modules/media/`](modules/media/)           | Media tools and wrappers                           |
+|  [10]   | [`modules/shell/`](modules/shell/)           | Shell initialization, prompt, and completion       |
+|  [11]   | [`modules/terminal/`](modules/terminal/)     | Terminal profiles, key chords, and multiplexers    |
+|  [12]   | [`modules/theme/`](modules/theme/)           | Theme colors and fonts                             |
+|  [13]   | [`modules/packages/`](modules/packages/)     | Package sets, overlays, manifest, and pins         |
+|  [14]   | [`modules/repo/`](modules/repo/)             | Outputs, checks, formatter, inventory, and CI      |
+|  [15]   | [`modules/_templates/`](modules/_templates/) | Consumer templates                                 |
+|  [16]   | [`packages/`](packages/)                     | Local recipes and their sources                    |
 
 - Keep one subject per module. Declare typed `local` options in the scope of their consumer
 - Place contributions under the appropriate `flake.modules` class or `local.wrappers`
-- Keep public modules and overlays fleet-independent. Export modules through `config.processedFlake`. [Exports](modules/repo/exports.nix)
+- Keep flake modules and overlays fleet-independent. Hide internal outputs through flake-parts `touchup`; host aspects stay internal. [Exports](modules/repo/exports.nix)
 - Import `siteOptions` when an OS or Home Manager module needs site data, then read `config.local.site`
 - Derive OS, Home Manager, SSH, and inventory data from the resolved host. Preserve caller overrides at typed leaves. [Hosts](modules/hosts/hosts.nix)
 - Use the `local.ports` and `local.servicePorts` assertions for listeners. [Network and service owners](modules/system/network.nix)
@@ -52,7 +53,7 @@ Group declarations under section dividers. Use the language's line comment marke
 - Begin Nix modules with their arguments, imports, and direct aliases. Order `let` sections by dependency
 - Keep shared data with its owner. Move single-use bindings into their consumer when readable
 - Name sections for the option, file, tool, or output they contain. Keep the same subject name across platform branches
-- Give each exported module key a subsection in a shared file. Keep declaration groups inside their `mkIf` or `mkMerge`
+- Give each aspect key a subsection in a shared file. Keep declaration groups inside their `mkIf` or `mkMerge`
 - Write `options.*` and `config.*` with dotted paths. Group settings, environment variables, and generated files by the program consuming them
 - Use `[PACKAGE]` above a package expression. Label casks `[CASK]` and group config by table or tool
 - Put Rust module declarations under `[COMPOSITION]`, re-exports under `[EXPORTS]`, and implementations with their types
@@ -112,7 +113,7 @@ Run each build, check, test, install, cleanup, and prune in its own background t
 |  [05]   | One flake check     | `nix build .#checks.<system>.<name>`                                       |
 |  [06]   | Homebrew casks      | `brew style modules/macos/Casks/*.rb`                                      |
 |  [07]   | Effective option    | `nix eval .#darwinConfigurations.macbook.config.<attr>`                    |
-|  [08]   | CI cache plan       | `nix eval --option allow-import-from-derivation false --json .#lib.ciPlan` |
+|  [08]   | CI jobs and cache   | `nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status`   |
 |  [09]   | Preview pin updates | `nix run .#update-pins -- --dry-run`                                       |
 
 [Cache workflow](.github/workflows/build-cache.yml) selects the runners for each system.

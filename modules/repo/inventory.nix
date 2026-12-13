@@ -115,10 +115,7 @@ in
         }) network.caches;
       };
       users = lib.mapAttrs (_: u: {
-        inherit (u) username flakeRepository flakeAlias;
-        repositories = lib.mapAttrs (_: r: {
-          inherit (r) doppler gitEmail ciCache;
-        }) u.repositories;
+        inherit (u) username flakeRepository repositories;
       }) users;
       applications = lib.mapAttrs (_: a: {
         inherit (a)
@@ -131,7 +128,7 @@ in
           extensions
           schemes
           ;
-        cask = if builtins.isAttrs a.cask then a.cask.name else a.cask;
+        cask = a.cask.name or a.cask;
         bins = lib.attrNames a.appBins;
       }) config.local.applications;
       packages = {
@@ -145,8 +142,13 @@ in
     nixosInventory = lib.mapAttrs nixosHostInventory self.nixosConfigurations;
 
     infrastructure = {
-      inherit (network) domain;
+      inherit (network) domain cloudflare;
       inherit (network.tailnet) serverTags;
+      platform =
+        lib.attrValues users
+        |> lib.catAttrs "flakeRepository"
+        |> lib.uniqueStrings
+        |> lib.head;
       tokenVault = lib.head (lib.unique (map (user: user.onePassword.tokenVault) (lib.attrValues users)));
       hosts = lib.mapAttrs (name: host: {
         records =
@@ -161,10 +163,7 @@ in
         lib.mergeAttrsList (lib.catAttrs "runners" (lib.attrValues self.lib.nixosInventory))
       );
       ciRunners = config.local.ci.runners;
-      ciRepositories =
-        lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users))
-        |> lib.filterAttrs (_: repo: repo.ciCache)
-        |> lib.mapAttrs (_: repo: { inherit (repo) doppler; });
+      repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users));
       nxCache = network.services.nx-cache.url;
     };
   };

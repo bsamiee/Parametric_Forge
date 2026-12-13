@@ -23,31 +23,7 @@
           // {
             PayloadIdentifier = id;
             PayloadVersion = 1;
-            PayloadUUID =
-              [
-                [
-                  0
-                  8
-                ]
-                [
-                  8
-                  4
-                ]
-                [
-                  12
-                  4
-                ]
-                [
-                  16
-                  4
-                ]
-                [
-                  20
-                  12
-                ]
-              ]
-              |> map (span: builtins.substring (lib.head span) (lib.last span) hash)
-              |> lib.concatStringsSep "-";
+            PayloadUUID = builtins.match "(.{8})(.{4})(.{4})(.{4})(.{12}).*" hash |> lib.concatStringsSep "-";
           };
         profile =
           name: displayName: content:

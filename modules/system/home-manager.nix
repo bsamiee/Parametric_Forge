@@ -11,7 +11,7 @@ in
       ...
     }:
     let
-      inherit (config.local) activationStamps initialFiles jsonPatches;
+      inherit (config.local) activationStamps initialFiles;
       stampDir = "${config.xdg.stateHome}/activation";
 
       # --- [STAMP_GATE] -----------------------------------------------------------------
@@ -29,34 +29,13 @@ in
         in
         ''
           _sig="${builtins.hashString "sha256" key}${files}"
-          if [[ ! -f ${stamp} || $(<${stamp}) != "$_sig" ]]; then
+          [[ -f ${stamp} && $(<${stamp}) == "$_sig" ]] || {
             _stamp_write=1
             ${body}
             (( ! _stamp_write )) || [[ -v DRY_RUN ]] || { mkdir -p ${lib.escapeShellArg stampDir} && printf '%s' "$_sig" >${stamp}; }
-          fi
+          }
         '';
 
-      # --- [JSON_PATCH] -----------------------------------------------------------------
-
-      # json-patch merges desired values into application-owned JSON and writes only a changed document
-      jsonPatch = pkgs.writeShellApplication {
-        name = "json-patch";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.jq
-        ];
-        text = ''
-          umask 077
-          file=$1 create=$2
-          [[ ! -L $file ]] || exit 0
-          [[ -s $file ]] || { [[ $create == true && ! -e $file ]] && mkdir -p -- "''${file%/*}" && printf '{}' >"$file"; } || exit 0
-          result=''${ jq --argjson path "$3" --argjson patch "$4" ". as \$in | ($5) | select(. != \$in)" "$file"; }
-          [[ -n $result ]] || exit 0
-          tmp=''${ mktemp -- "$file.XXXXXX"; }
-          printf '%s\n' "$result" >"$tmp"
-          mv -f -- "$tmp" "$file"
-        '';
-      };
     in
     {
 
@@ -92,26 +71,6 @@ in
                   default = [ ];
                   description = "Other configuration paths that take precedence over initialization.";
                 };
-              };
-            }
-          );
-          default = { };
-        };
-        jsonPatches = lib.mkOption {
-          type = lib.types.attrsOf (
-            lib.types.submodule {
-              options = {
-                file = lib.mkOption { type = lib.types.str; };
-                create = lib.mkEnableOption "creating the file when absent";
-                path = lib.mkOption {
-                  type = lib.types.listOf lib.types.str;
-                  default = [ ];
-                };
-                expr = lib.mkOption {
-                  type = lib.types.str;
-                  default = "setpath($path; (getpath($path) // {}) + $patch)";
-                };
-                patch = lib.mkOption { type = lib.types.anything; };
               };
             }
           );
@@ -173,30 +132,13 @@ in
       // lib.mapAttrs (
         _: file:
         lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          if [[ ${
-            lib.concatMapStringsSep " && " (p: "! -e ${p} && ! -L ${p}") (
+          [[ ${
+            lib.concatMapStringsSep " || " (p: "-e ${p} || -L ${p}") (
               map lib.escapeShellArg ([ file.target ] ++ file.existing)
             )
-          } ]]; then
-            run install -Dm600 -T -- ${lib.escapeShellArg file.source} ${lib.escapeShellArg file.target}
-          fi
+          } ]] || run install -Dm600 -T -- ${lib.escapeShellArg file.source} ${lib.escapeShellArg file.target}
         ''
-      ) initialFiles
-      // lib.mapAttrs' (
-        name: patch:
-        lib.nameValuePair "jsonPatch-${name}" (
-          lib.hm.dag.entryAfter [ "writeBoundary" ] (
-            "run ${lib.getExe jsonPatch} "
-            + lib.escapeShellArgs [
-              patch.file
-              (lib.boolToString patch.create)
-              (builtins.toJSON patch.path)
-              (builtins.toJSON patch.patch)
-              patch.expr
-            ]
-          )
-        )
-      ) jsonPatches;
+      ) initialFiles;
 
       # --- [HOME_MANAGER] ---------------------------------------------------------------
 

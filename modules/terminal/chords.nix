@@ -431,7 +431,6 @@ let
       inherit
         editorCli
         layers
-        modVocab
         modes
         unlockKey
         ;

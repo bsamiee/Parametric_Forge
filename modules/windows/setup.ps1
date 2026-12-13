@@ -1,14 +1,20 @@
 #Requires -Version 7.5
 #Requires -RunAsAdministrator
 
+# Exit code of winget configure, so the ledger records only a converged document
+param([int] $Configured)
+
 # --- [OPERATIONS] ------------------------------------------------------------------------
 
 function Merge-Tree {
     param([Collections.IDictionary] $Base, [Collections.IDictionary] $Overlay)
 
+    # Id-keyed object lists keep the entries the overlay does not declare
     $Overlay.GetEnumerator().ForEach({
-        $Base[$_.Key] = $_.Value -is [Collections.IDictionary] -and $Base[$_.Key] -is [Collections.IDictionary] ?
-            (Merge-Tree $Base[$_.Key] $_.Value) : $_.Value
+        $key, $current, $value = $_.Key, $Base[$_.Key], $_.Value
+        $Base[$key] = $value -is [Collections.IDictionary] -and $current -is [Collections.IDictionary] ? (Merge-Tree $current $value) :
+            $current -is [Collections.IList] -and $value -is [Collections.IList] -and $value.Where({ $_ -is [Collections.IDictionary] -and $_.Contains('Id') }) ?
+                @($current.Where({ $_.Id -notin $value.Id })) + $value : $value
     })
     $Base
 }
@@ -32,20 +38,27 @@ $setup = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'setup.json') | 
 $shell = New-Object -ComObject Shell.Application
 $env:DOCUMENTS = [Environment]::GetFolderPath('MyDocuments')
 $env:Path = 'Machine', 'User' | ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) } | Join-String -Separator ';'
+$ledger = Join-Path $setup.state 'applied.json'
+$applied = (Test-Path -LiteralPath $ledger) ? (Get-Content -Raw -LiteralPath $ledger | ConvertFrom-Json -AsHashtable) : @{ resources = @(); files = @() }
+$document = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'configuration.winget') | ConvertFrom-Json -AsHashtable).resources.Where({
+    $_.type -in 'Microsoft.Windows/Registry', 'Microsoft.WinGet/Package' -and $_.properties['_exist'] -ne $false })
 
 # Services whose config file changes restart after the copy
 $before = @{}
 $setup.restartOnChange.Keys.ForEach({ $before[$_] = (Get-FileHash -LiteralPath (Resolve-Target $_) -ErrorAction Ignore)?.Hash })
-$setup.files.GetEnumerator().ForEach({ Copy-Item -LiteralPath (Join-Path $PSScriptRoot $_.Value) -Destination (Resolve-Target $_.Key) -Force })
+# Files an earlier apply placed and the setup no longer declares go
+$applied.files.Where({ $_ -notin $setup.files.Keys }).ForEach({ Remove-Item -LiteralPath ([Environment]::ExpandEnvironmentVariables($_)) -Force -ErrorAction Ignore })
+$setup.files.GetEnumerator().ForEach({ Copy-Item -LiteralPath (Join-Path $PSScriptRoot "files\$($_.Value)") -Destination (Resolve-Target $_.Key) -Force })
 $setup.merge.GetEnumerator().ForEach({
     $target = Resolve-Target $_.Key
-    $overlay = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot $_.Value) | ConvertFrom-Json -AsHashtable
     $base = (Test-Path -LiteralPath $target) ? (Get-Content -Raw -LiteralPath $target | ConvertFrom-Json -AsHashtable) : @{}
-    Merge-Tree $base $overlay | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $target
+    Merge-Tree $base $_.Value | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $target
 })
 
 icacls.exe (Join-Path $env:ProgramData 'ssh\administrators_authorized_keys') /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' | Out-Null
 $setup.restartOnChange.GetEnumerator().Where({ (Get-FileHash -LiteralPath (Resolve-Target $_.Key)).Hash -ne $before[$_.Key] }).ForEach({ Restart-Service $_.Value })
+# 1Password's agent serves the OpenSSH pipe only while the stock agent service stays off
+Get-Service ssh-agent -ErrorAction Ignore | Set-Service -StartupType Disabled -PassThru | Stop-Service
 # DISM COM classes are unreachable from packaged pwsh, so Windows PowerShell removes capabilities
 $setup.capabilitiesAbsent.ForEach({ powershell.exe -NoProfile -Command "Get-WindowsCapability -Online -Name '$_' | Where-Object State -EQ Installed | Remove-WindowsCapability -Online | Out-Null" })
 
@@ -77,13 +90,16 @@ $null = [WindowsSetup.Font]::PostMessageW([IntPtr] 0xffff, 0x1D, [IntPtr]::Zero,
     Get-ChildItem -LiteralPath (Split-Path $_) -Exclude (Split-Path -Leaf $_) | Remove-Item
 })
 
-# Pointer size and time format rows take effect in the running session without a sign-out
+# Pointer, time format, environment and policy rows take effect in the running session without a sign-out
 Add-Type -Namespace WindowsSetup -Name Session -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint action, uint param, IntPtr value, uint flags);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
 '@
 $null = [WindowsSetup.Session]::SystemParametersInfoW(0x57, 0, [IntPtr]::Zero, 3)
-$null = [WindowsSetup.Session]::SendMessageTimeoutW([IntPtr] 0xffff, 0x1A, [IntPtr]::Zero, 'intl', 2, 5000, [ref] [IntPtr]::Zero)
+'intl', 'Environment', 'Policy'.ForEach({ $null = [WindowsSetup.Session]::SendMessageTimeoutW([IntPtr] 0xffff, 0x1A, [IntPtr]::Zero, $_, 2, 5000, [ref] [IntPtr]::Zero) })
+# Explorer reads its own rows only at start, so it restarts when they changed since the last apply
+$explorer = { param($units) $units.Where({ $_.properties['keyPath'] -like '*\Explorer*' }) | ConvertTo-Json -Depth 8 -Compress }
+@($Configured).Where({ $_ -eq 0 -and (& $explorer $document) -ne (& $explorer $applied.resources) }).ForEach({ Stop-Process -Name explorer -Force })
 
 # Dev Drive on the second Parallels disk, formatted once, trusted for Defender performance mode
 $dev = $setup.devDrive
@@ -94,8 +110,13 @@ $null = (Get-Volume -FileSystemLabel $dev.label -ErrorAction Ignore) ?? $(
 fsutil.exe devdrv trust "$($dev.letter):" | Out-Null
 Set-MpPreference -PerformanceModeStatus Enabled
 
-# Starship init cached per apply, so shells skip a process spawn
+# Prompt and history inits cached per apply, so shells skip a process spawn each
 starship init powershell --print-full-init | Set-Content -LiteralPath (Resolve-Target '%LOCALAPPDATA%\starship\init.ps1')
+atuin init powershell | Set-Content -LiteralPath (Resolve-Target '%LOCALAPPDATA%\atuin\init.ps1')
+
+# Computer name follows the VM's tailnet hostname; applies at the next restart
+$names = 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName'
+@($setup.hostname).Where({ $_ -ne (Get-ItemProperty $names).ComputerName }).ForEach({ Rename-Computer -NewName $_ -Force -WarningAction SilentlyContinue })
 
 # Empty desktop: shortcuts installers drop on the user and Public desktops
 Remove-Item -Path "$([Environment]::GetFolderPath('Desktop'))\*.lnk", "$env:PUBLIC\Desktop\*.lnk" -Force -ErrorAction SilentlyContinue
@@ -105,3 +126,8 @@ Set-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\E
     -Name '{B7BEDE81-DF94-4682-A7D8-57A52620B86F}' -Value $shell.Namespace('shell:Downloads').Self.Path
 $pinned = @($shell.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}').Items() | ForEach-Object Path)
 $setup.pins.Where({ $_ -notin $pinned -and (Test-Path -LiteralPath $_) }).ForEach({ $shell.Namespace($_).Self.InvokeVerb('pintohome') })
+
+# Ledger of what this apply owns; resources advance only when configure converged
+@{ resources = $Configured -eq 0 ? $document : $applied.resources; files = @($setup.files.Keys) } | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $ledger
+# 3010: the rename waits for a restart, which the host performs
+exit ($Configured -ne 0 ? $Configured : ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? 3010 : 0))

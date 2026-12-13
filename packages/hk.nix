@@ -6,7 +6,7 @@
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-# Patch adds step `recheck_on` and `dependency_sources`; patched cache keys never collide with upstream hk caches
+# hk.patch adds step `recheck_on` and `dependency_sources`, and the version suffix keeps patched cache keys apart from upstream hk caches
 mkPackageOverride pkgs.hk (
   finalAttrs: old: {
     version = "2.16.0";
@@ -19,7 +19,7 @@ mkPackageOverride pkgs.hk (
     cargoHash = "sha256-SWEms4lK/WpPgbIxJ9YlCiHu0Fdj5LCZcP2Wrsb9NUs=";
     patches = (old.patches or [ ]) ++ [ ./hk.patch ];
     postPatch = (old.postPatch or "") + ''
-      substituteInPlace src/cache.rs --replace-fail '[env!("CARGO_PKG_VERSION")]' '[concat!(env!("CARGO_PKG_VERSION"), "-forge")]'
+      substituteInPlace src/cache.rs --replace-fail '[env!("CARGO_PKG_VERSION")]' '[concat!(env!("CARGO_PKG_VERSION"), "-patched")]'
     '';
   }
 )

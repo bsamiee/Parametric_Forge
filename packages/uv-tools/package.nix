@@ -44,19 +44,29 @@ let
     setuptools = prebuiltBuildSystem final python313Packages.setuptools;
     wheel = prebuiltBuildSystem final python313Packages.wheel;
   };
-  workstationOverlay = final: prev: {
-    # uv.lock owns the rev, and this fixed-output fetch keeps uv2nix's builtins.fetchGit out of evaluation
-    blender-mcp =
+  # uv.lock owns each git revision, and update-pins hashes it so a fixed-output fetch replaces uv2nix's evaluation-time builtins.fetchGit
+  gitHashes = lib.importJSON ./git-hashes.json;
+  gitSourcesOverlay =
+    root: _: prev:
+    (lib.importTOML (root + "/uv.lock")).package
+    |> lib.filter (package: package.source ? git)
+    |> map (
+      { name, source, ... }:
       let
-        locked = lib.splitString "#" prev.blender-mcp.passthru.package.source.git;
+        locked = lib.splitString "#" source.git;
       in
-      prev.blender-mcp.overrideAttrs {
-        src = fetchgit {
-          url = lib.head (lib.splitString "?" (lib.head locked));
-          rev = lib.last locked;
-          hash = "sha256-7+v0AzVpDvDqddnDdCObQRirUpo6gF6aMiUFCsyrW3E=";
-        };
-      };
+      lib.nameValuePair name (
+        prev.${name}.overrideAttrs {
+          src = fetchgit {
+            url = lib.head (lib.splitString "?" (lib.head locked));
+            rev = lib.last locked;
+            hash = gitHashes.${source.git} or (throw "uv-tools: run update-pins --tools to hash ${source.git}");
+          };
+        }
+      )
+    )
+    |> lib.listToAttrs;
+  workstationOverlay = final: prev: {
     # Both wheels ship MkDocs overrides/main.html, which collides in the virtual environment
     ipsw-parser = prev.ipsw-parser.overrideAttrs (old: {
       postInstall = (old.postInstall or "") + ''
@@ -82,6 +92,7 @@ let
           [
             buildSystemsOverlay
             overlay
+            (gitSourcesOverlay root)
           ]
           ++ extraOverlays
         )

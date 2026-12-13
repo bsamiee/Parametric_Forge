@@ -25,13 +25,11 @@ mkPackageOverride
         hash = "sha256-DHLtuyd3B8trpB4d3Y8MCSLan6bNVN2DvWZAngRafYw=";
       };
       postPatch = old.postPatch + "\necho ${finalAttrs.version} > MPV_VERSION\n";
-      passthru = {
-        updateScript = nix-update-script {
-          extraArgs = [
-            "--version=branch"
-            "--version-regex=^v(.*)$"
-          ];
-        };
+      passthru.updateScript = nix-update-script {
+        extraArgs = [
+          "--version=branch"
+          "--version-regex=^v(.*)$"
+        ];
       };
     }
   )

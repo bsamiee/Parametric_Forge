@@ -20,16 +20,7 @@
       {
         imports = [ portOptions ];
 
-        # --- [OPTIONS]
-
-        options.local.tailscale.tags = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
-          default = lib.optionals server tailnet.serverTags;
-        };
-
         config = lib.mkMerge [
-
-          # --- [TAILSCALE]
 
           {
             services.tailscale = {
@@ -47,8 +38,8 @@
                 lib.defaultTo "" (lib.mapNullable (_: tailnet.peerRelayPort) (host.uplink or null))
               );
               extraUpFlags = lib.optional (
-                config.local.tailscale.tags != [ ]
-              ) "--advertise-tags=${lib.concatStringsSep "," config.local.tailscale.tags}";
+                server && tailnet.serverTags != [ ]
+              ) "--advertise-tags=${lib.concatStringsSep "," tailnet.serverTags}";
               # Explicit false resets a flag persisted in tailscaled state
               extraSetFlags = lib.mapAttrsToList (flag: on: "--${flag}=${lib.boolToString on}") {
                 ssh = server;

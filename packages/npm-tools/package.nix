@@ -116,7 +116,11 @@ let
         let
           # XDG defaults expand at launch, which only a shell wrapper runs
           wrapper =
-            (lib.optionalAttrs (tool ? xdg) { wrapper = "makeShellWrapper"; }).wrapper or "makeBinaryWrapper";
+            {
+              true = "makeShellWrapper";
+              false = "makeBinaryWrapper";
+            }
+            .${lib.boolToString (tool ? xdg)};
           options =
             lib.optionals (tool ? xdg) [
               "--run"

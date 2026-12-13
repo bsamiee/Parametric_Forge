@@ -55,27 +55,27 @@ jobs:
                   cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   cache-signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
-            - name: Check formatting and every system's evaluation
-              run: nix flake check --all-systems --no-update-lock-file
-            - name: Select the targets missing from the private cache
+                  dev-shell: ci-jobs
+            - name: Check formatting
+              run: nix fmt -- --ci
+            - name: Evaluate every job and select the rows missing from the caches
               id: plan
-              env:
-                  CACHE: ${{ steps.nix.outputs.cache }}
               run: |
                   nix eval --json --no-update-lock-file .#lib.ciPlan >"$RUNNER_TEMP/plan.json"
-                  printf '{}' >"$RUNNER_TEMP/present.json"
-                  [[ -z $CACHE ]] || jq -r '.rows[].targets[].paths[]' "$RUNNER_TEMP/plan.json" \
-                    | nix path-info --store "$CACHE" --json --stdin >"$RUNNER_TEMP/present.json"
-                  jq -r --slurpfile present "$RUNNER_TEMP/present.json" '
-                    (.rows | map(.targets |= map(select(any(.paths[]; $present[0][.] == null)).installable) | select(.targets != []))) as $rows
-                    | "build=\($rows | map(select(.phase == 1)) | tojson)", "assemble=\($rows | map(select(.phase == 2)) | tojson)",
-                      "owner=\(.owner)", "downstream=\(.downstream | tojson)"
-                  ' "$RUNNER_TEMP/plan.json" >>"$GITHUB_OUTPUT"
+                  nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status --workers 4 --max-memory-size 3072 \
+                    | jq -nr --slurpfile plan "$RUNNER_TEMP/plan.json" '
+                      $plan[0] as $plan | [inputs] as $jobs
+                      | ($jobs | map(select(has("error")) | "\(.attr): \(.error)\n") | add | values | halt_error(1)),
+                        ($jobs | map(select(.cacheStatus != "cached" and .attrPath[0] != "probes") | .attrPath[0:2]) | unique
+                          | map({phase: .[0], system: .[1], attr: "hydraJobs.\(.[0]).\(.[1])"} + $plan.runners[.[1]])
+                          | "build=\(map(select(.phase == "build")) | tojson)", "assemble=\(map(select(.phase == "assemble")) | tojson)"),
+                        "owner=\($plan.owner)", "downstream=\($plan.downstream | tojson)"
+                    ' >>"$GITHUB_OUTPUT"
 
     # --- [BUILD]
 
     build:
-        name: Build ${{ matrix.name }}
+        name: Build ${{ matrix.system }}
         needs: plan
         if: ${{ needs.plan.outputs.build != '[]' }}
         runs-on: ${{ matrix.runner }}
@@ -98,27 +98,15 @@ jobs:
             - wait: simulators
             - name: Build and publish the missing targets
               env:
-                  TARGETS: ${{ toJSON(matrix.targets) }}
+                  ATTR: ${{ matrix.attr }}
                   PUBLISH: ${{ steps.nix.outputs.publish-store }}
-              run: |
-                  # Built paths upload while the build runs and every finished path publishes after it, so a failed, cancelled or timed-out job leaves no rework
-                  status=0 sent=0 uploader=
-                  [[ -z $PUBLISH || -z ${NIX_PUBLISH_QUEUE-} ]] || { while sleep 15; do
-                    batch=$(tail -n "+$((sent + 1))" -- "$NIX_PUBLISH_QUEUE")
-                    [[ -z $batch ]] || ! nix copy --to "$PUBLISH" --stdin <<<"$batch" || sent=$((sent + $(wc -l <<<"$batch")))
-                  done & uploader=$!; }
-                  jq -r '.[]' <<<"$TARGETS" \
-                    | nix build --stdin --no-link --print-out-paths --print-build-logs --no-update-lock-file >"$RUNNER_TEMP/outputs" \
-                    || status=$?
-                  [[ -z $uploader ]] || kill "$uploader"
-                  [[ -z $PUBLISH ]] || cat -- "$RUNNER_TEMP/outputs" ${NIX_PUBLISH_QUEUE:+"$NIX_PUBLISH_QUEUE"} | sort -u \
-                    | nix copy --to "$PUBLISH" --stdin
-                  exit "$status"
+              # Each locally built path uploads as it finishes, so a failed, cancelled or timed-out job leaves no rework
+              run: nix-fast-build --flake ".#$ATTR" --skip-cached ${PUBLISH:+--copy-to "$PUBLISH" --push-build-closure}
 
     # --- [ASSEMBLE]
 
     assemble:
-        name: Assemble ${{ matrix.name }}
+        name: Assemble ${{ matrix.system }}
         needs: [plan, build]
         if: ${{ !cancelled() && needs.plan.outputs.assemble != '[]' && needs.build.result != 'failure' }}
         runs-on: ${{ matrix.runner }}

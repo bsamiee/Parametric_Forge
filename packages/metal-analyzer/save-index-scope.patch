@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Sun, 13 Dec 2026 04:26:26 -0600
+Subject: [PATCH] Add a saved file to the workspace index only when the
+ workspace scan would
+
+Saving a file outside the workspace roots, under an excluded path, without the .metal extension, or over the indexing size limit left it in the workspace index.
+---
+ .../metal-analyzer/src/server/diagnostics.rs  |  4 ++--
+ crates/metal-analyzer/src/server/handler.rs   | 20 +++++++++++++++++--
+ 2 files changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/crates/metal-analyzer/src/server/diagnostics.rs b/crates/metal-analyzer/src/server/diagnostics.rs
+index 9c3b1c4..f4acc2b 100644
+--- a/crates/metal-analyzer/src/server/diagnostics.rs
++++ b/crates/metal-analyzer/src/server/diagnostics.rs
+@@ -533,7 +533,7 @@ fn should_descend_into_workspace_entry(
+     !matches!(name, "target" | "build" | "node_modules" | "out" | "bin" | "obj" | "DerivedData")
+ }
+ 
+-fn build_workspace_scan_exclude_prefixes(
++pub(crate) fn build_workspace_scan_exclude_prefixes(
+     workspace_roots: &[PathBuf],
+     exclude_paths: &[String],
+ ) -> Vec<PathBuf> {
+@@ -561,7 +561,7 @@ fn build_workspace_scan_exclude_prefixes(
+     excluded_prefixes
+ }
+ 
+-fn is_path_excluded(
++pub(crate) fn is_path_excluded(
+     path: &Path,
+     excluded_prefixes: &[PathBuf],
+ ) -> bool {
+diff --git a/crates/metal-analyzer/src/server/handler.rs b/crates/metal-analyzer/src/server/handler.rs
+index ebb4d7b..905db13 100644
+--- a/crates/metal-analyzer/src/server/handler.rs
++++ b/crates/metal-analyzer/src/server/handler.rs
+@@ -10,7 +10,10 @@ use crate::{
+     progress::ProgressToken,
+     semantic_tokens::get_legend,
+     server::{
+-        diagnostics::{compile_filtered_diagnostics_for_document, compute_include_paths_for_uri_cached},
++        diagnostics::{
++            build_workspace_scan_exclude_prefixes, compile_filtered_diagnostics_for_document,
++            compute_include_paths_for_uri_cached, is_path_excluded,
++        },
+         formatting::{FormattingError, format_document},
+         header_owners::{collect_included_headers, normalize_path, update_owner_links},
+         settings::ServerSettings,
+@@ -471,7 +474,20 @@ impl LanguageServer for MetalLanguageServer {
+                 update_owner_links(&self.header_owners, &self.owner_headers, &path, headers);
+             }
+             let revision = provider.document_revision(&uri, &text);
+-            let file_path = uri.to_file_path().ok();
++            let workspace_roots = self
++                .workspace_roots
++                .read()
++                .await
++                .iter()
++                .filter_map(|folder| folder.uri.to_file_path().ok())
++                .collect::<Vec<_>>();
++            let exclusions = build_workspace_scan_exclude_prefixes(&workspace_roots, &settings.indexing.exclude_paths);
++            let file_path = uri.to_file_path().ok().map(|path| normalize_path(&path)).filter(|path| {
++                path.extension().is_some_and(|ext| ext == "metal")
++                    && workspace_roots.iter().any(|root| path.starts_with(normalize_path(root)))
++                    && !is_path_excluded(path, &exclusions)
++                    && path.metadata().is_ok_and(|metadata| metadata.len() <= settings.indexing.max_file_size_bytes())
++            });
+             let document_index_queue = self.document_index_queue.clone();
+             let client = self.client.clone();
+             let fname = filename.clone();

@@ -68,31 +68,29 @@
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      xdg.configFile."pnpm/nix-auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN?}\n";
+      xdg.configFile = {
+        "pnpm/nix-auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN?}\n";
+        # chrome-devtools-mcp reads its global config and never writes it; force replaces the earlier seeded copy
+        "cd4a/config.json" = {
+          text = builtins.toJSON {
+            usageStatistics = false;
+            performanceCrux = false;
+          };
+          force = true;
+        };
+      };
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      local.initialFiles =
-        let
-          inherit (pkgs.formats.json { }) generate;
-        in
-        {
-          cd4a = {
-            target = "${xdg.configHome}/cd4a/config.json";
-            source = generate "config.json" {
-              usageStatistics = false;
-              performanceCrux = false;
-            };
-          };
-          m365 = {
-            target = "${xdg.configHome}/configstore/cli-m365-config.json";
-            source = generate "cli-m365-config.json" {
-              disableTelemetry = true;
-              printErrorsAsPlainText = false;
-              prompt = false;
-              showHelpOnFailure = false;
-            };
-          };
+      # m365 cli config set rewrites its configstore file
+      local.initialFiles.m365 = {
+        target = "${xdg.configHome}/configstore/cli-m365-config.json";
+        source = (pkgs.formats.json { }).generate "cli-m365-config.json" {
+          disableTelemetry = true;
+          printErrorsAsPlainText = false;
+          prompt = false;
+          showHelpOnFailure = false;
         };
+      };
     };
 }

@@ -104,7 +104,6 @@ in
           OFFICECLI_NO_AUTO_INSTALL = "1";
           OFFICECLI_RESIDENT_FLUSH = "each";
           npm_config_update_notifier = "false";
-          POWERSHELL_UPDATECHECK = "Off";
           CODERABBIT_CLI_DISABLE_AUTO_UPDATE = "true";
           RIVE_ANALYTICS = "0";
           TSCLI_OUTPUT = "json";
@@ -421,6 +420,11 @@ in
             };
           };
           config.home.preferXdgDirectories = true;
+          config.programs.gpg = {
+            enable = true;
+            package = null;
+            homedir = "${xdg.dataHome}/gnupg";
+          };
 
           # --- [SESSION_VARIABLES]
 
@@ -430,7 +434,6 @@ in
 
             LESSHISTFILE = "${xdg.stateHome}/less/history";
             INPUTRC = "${xdg.configHome}/readline/inputrc";
-            GNUPGHOME = "${xdg.dataHome}/gnupg";
 
             # --- [SERVICE_CLIENTS]
 
@@ -438,8 +441,9 @@ in
             REGCTL_CONFIG = "${xdg.configHome}/regctl/config.json";
             NOTEBOOKLM_HOME = "${xdg.dataHome}/notebooklm";
             COPILOT_HOME = "${xdg.dataHome}/copilot";
-            # Non-secret service endpoints (zero 1Password lookup)
+            # Non-secret site facts, read without a 1Password lookup
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER = config.local.site.network.services.nx-cache.url;
+            CLOUDFLARE_ACCOUNT_ID = config.local.site.network.cloudflare.accountId;
             R2_ENDPOINT = config.local.site.network.cloudflare.r2Endpoint;
 
             # --- [IMAGE]

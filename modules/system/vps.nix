@@ -6,72 +6,60 @@
 {
   flake.modules.nixos = {
 
-    # --- [VPS] --------------------------------------------------------------------------
+    # --- [DISKO] ------------------------------------------------------------------------
 
-    modality-vps =
+    # Whole-disk GPT and btrfs layout nixos-anywhere partitions, with the disk path set by the provider module or host row
+    disko =
       { lib, ... }:
       {
-        imports = [
-          aspects.nixos.tailscale
-          inputs.disko.nixosModules.disko
-        ];
+        imports = [ inputs.disko.nixosModules.disko ];
 
-        # --- [BLOCK_DEVICES]
-
-        # Hypervisor schedules the virtual disk, so each guest queue skips its own elevator
-        services.udev.extraRules = ''
-          ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
-        '';
-        # GPT and btrfs layout below holds no LVM or bcache volume
+        # Layout holds no LVM or bcache volume
         services.lvm.enable = false;
         boot.bcache.enable = false;
 
-        # --- [DISKO]
-
-        # Provider module names the whole disk by stable id, since virtio-scsi and virtio-blk name it differently
-        disko.devices = {
-          disk.main = {
-            type = "disk";
-            content = {
-              type = "gpt";
-              partitions = {
-                bios = {
-                  size = "1M";
-                  type = "EF02";
+        disko.devices.disk.main = {
+          type = "disk";
+          content = {
+            type = "gpt";
+            partitions = {
+              # SeaBIOS boots the EF02 partition, and UEFI firmware skips it
+              bios = {
+                size = "1M";
+                type = "EF02";
+              };
+              esp = {
+                size = "512M";
+                type = "EF00";
+                content = {
+                  type = "filesystem";
+                  format = "vfat";
+                  mountpoint = "/boot";
+                  mountOptions = [ "umask=0077" ];
                 };
-                esp = {
-                  size = "512M";
-                  type = "EF00";
-                  content = {
-                    type = "filesystem";
-                    format = "vfat";
-                    mountpoint = "/boot";
-                    mountOptions = [ "umask=0077" ];
-                  };
-                };
-                root = {
-                  size = "100%";
-                  content = {
-                    type = "btrfs";
-                    extraArgs = [ "-f" ];
-                    # Compression and discard are filesystem-wide, weekly fstrim replaces online discard, and noatime applies to each mount
-                    subvolumes =
-                      lib.mapAttrs
-                        (_: mountpoint: {
-                          inherit mountpoint;
-                          mountOptions = [
-                            "compress=zstd:1"
-                            "noatime"
-                            "nodiscard"
-                          ];
-                        })
-                        {
-                          "@root" = "/";
-                          "@home" = "/home";
-                          "@nix" = "/nix";
-                          "@log" = "/var/log";
-                        };
-                  };
+              };
+              root = {
+                size = "100%";
+                content = {
+                  type = "btrfs";
+                  extraArgs = [ "-f" ];
+                  # Compression and discard are filesystem-wide, weekly fstrim replaces online discard, and noatime applies to each mount
+                  subvolumes =
+                    lib.mapAttrs
+                      (_: mountpoint: {
+                        inherit mountpoint;
+                        mountOptions = [
+                          "compress=zstd:1"
+                          "noatime"
+                          "nodiscard"
+                        ];
+                      })
+                      {
+                        "@root" = "/";
+                        "@home" = "/home";
+                        "@nix" = "/nix";
+                        "@log" = "/var/log";
+                      };
                 };
               };
             };
@@ -79,17 +67,26 @@
         };
       };
 
+    # --- [VPS] --------------------------------------------------------------------------
+
+    # Provider KVM guest that nixos-anywhere installs over its public uplink
+    modality-vps.imports = [
+      aspects.nixos.disko
+      aspects.nixos.modality-vm-qemu
+      aspects.nixos.tailscale
+    ];
+
     # --- [HOSTINGER] --------------------------------------------------------------------
 
     modality-vps-hostinger =
-      { lib, pkgs, ... }:
+      { config, pkgs, ... }:
       let
         baud = "115200";
       in
       {
         imports = [
+          aspects.nixos.limine
           aspects.nixos.modality-vps
-          aspects.nixos.modality-vm-qemu
         ];
 
         # Hostinger's guest agent runs su, fstrim and procps tools inside the guest
@@ -99,15 +96,14 @@
           pkgs.procps
         ];
 
-        # SeaBIOS boots the EF02 partition, and the removable EFI copy survives a firmware switch to OVMF
-        boot.loader.grub = {
-          enable = lib.mkDefault true;
-          efiSupport = lib.mkDefault true;
-          efiInstallAsRemovable = lib.mkDefault true;
+        # SeaBIOS loads Limine's second stage from the EF02 partition, and the removable EFI copy survives a firmware switch to OVMF
+        boot.loader.limine = {
+          biosSupport = true;
+          biosDevice = config.disko.devices.disk.main.device;
+          partitionIndex = 1;
           extraConfig = ''
-            serial --unit=0 --speed=${baud}
-            terminal_input serial console
-            terminal_output serial console
+            serial: yes
+            serial_baudrate: ${baud}
           '';
         };
         disko.devices.disk.main.device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";

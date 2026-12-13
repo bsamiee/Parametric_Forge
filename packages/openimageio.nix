@@ -13,7 +13,7 @@ mkPackageOverride
     inherit opencolorio;
   })
   (
-    finalAttrs: _old: {
+    finalAttrs: _: {
       version = "3.2.3.0";
       src = fetchFromGitHub {
         owner = "AcademySoftwareFoundation";

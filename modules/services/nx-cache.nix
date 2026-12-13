@@ -52,7 +52,7 @@
         environment = {
           BIND_ADDRESS = "127.0.0.1";
           PORT = toString port;
-          S3_BUCKET_NAME = name;
+          S3_BUCKET_NAME = cloudflare.buckets.nxCache;
           S3_ENDPOINT_URL = cloudflare.r2Endpoint;
           AWS_REGION = "auto";
         };

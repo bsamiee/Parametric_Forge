@@ -1,5 +1,8 @@
 { pythonFor, ... }:
 {
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
   flake.modules.homeManager.media =
     {
       pkgFor,
@@ -9,7 +12,7 @@
     }:
     {
 
-      # --- [PACKAGES] -------------------------------------------------------------------
+      # --- [PACKAGES]
 
       home.packages = [
         (pkgs.writeScriptBin "video-sheets" ''

@@ -1,6 +1,8 @@
 { config, inputs, ... }:
 let
   inherit (config.local.manifest) pins;
+  inherit (config.flake.lib) mkLintFiles;
+  psRules = config.flake.lib.lint.psscriptanalyzer.Rules;
   name = "Visual Studio Code - Insiders";
   nameShort = "Code - Insiders";
   dataFolderName = ".vscode-insiders";
@@ -92,7 +94,6 @@ in
       osConfig,
       pkgFor,
       pkgs,
-
       ...
     }:
     let
@@ -171,6 +172,7 @@ in
         preRelease = [
           "ms-dotnettools.csharp"
           "ms-vscode.cmake-tools"
+          "ms-vscode.powershell"
           "redhat.vscode-yaml"
         ];
       };
@@ -193,6 +195,8 @@ in
         nixfmt = lib.getExe pkgs.nixfmt;
         nixpkgs = inputs.nixpkgs.outPath;
         pkl = lib.getExe (pkgFor "pkl");
+        "psscriptanalyzer.psd1" = (mkLintFiles pkgs).psscriptanalyzer;
+        pwsh = lib.getExe (pkgFor "powershell");
       };
       toolPaths = lib.mapAttrs (name: _: "${config.xdg.dataHome}/vscode/tools/${name}") tools;
       machineSettings = {
@@ -209,6 +213,10 @@ in
         "dotnetAcquisitionExtension.sharedExistingDotnetPath" = "${toolPaths.dotnet}/dotnet";
         "pkl.cli.path" = toolPaths.pkl;
         "pkl.lsp.java.path" = toolPaths.java;
+        # Extension finds Homebrew installs alone
+        "powershell.powerShellAdditionalExePaths".pwsh = toolPaths.pwsh;
+        "powershell.powerShellDefaultVersion" = "pwsh";
+        "powershell.scriptAnalysis.settingsPath" = toolPaths."psscriptanalyzer.psd1";
       };
       settings = {
 
@@ -301,6 +309,24 @@ in
         # --- [NIX]
 
         "nix.enableLanguageServer" = true;
+
+        # --- [POWERSHELL]
+
+        # Extension formatter reads its own keys, so each whose default differs follows the analyzer baseline
+        "powershell.codeFormatting.autoCorrectAliases" = psRules ? PSAvoidUsingCmdletAliases;
+        "powershell.codeFormatting.avoidSemicolonsAsLineTerminators" =
+          psRules.PSAvoidSemicolonsAsLineTerminators.Enable;
+        "powershell.codeFormatting.newLineAfterCloseBrace" = psRules.PSPlaceCloseBrace.NewLineAfter;
+        "powershell.codeFormatting.pipelineIndentationStyle" =
+          psRules.PSUseConsistentIndentation.PipelineIndentation;
+        "powershell.codeFormatting.trimWhitespaceAroundPipe" =
+          psRules.PSUseConsistentWhitespace.CheckPipeForRedundantWhitespace;
+        "powershell.codeFormatting.useConstantStrings" =
+          psRules.PSAvoidUsingDoubleQuotesForConstantString.Enable;
+        "powershell.codeFormatting.useCorrectCasing" = psRules.PSUseCorrectCasing.Enable;
+        "powershell.codeFormatting.whitespaceBetweenParameters" =
+          psRules.PSUseConsistentWhitespace.CheckParameter;
+        "powershell.promptToUpdatePowerShell" = false;
 
         # --- [PYTHON]
 

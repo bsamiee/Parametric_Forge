@@ -51,40 +51,36 @@
 
       # --- [CONFIG_FILES]
 
-      local.initialFiles.f3d =
-        let
-          directory = "${config.home.homeDirectory}/Library/Application Support/f3d";
-        in
-        {
-          target = "${directory}/config.json";
-          existing = [ "${directory}/config.d" ];
-          source = (pkgs.formats.json { }).generate "f3d-config.json" [
-            {
-              options =
-                theme.hexOf {
-                  background-color = roles.surface.base;
-                  grid-color = roles.text.subtle;
-                  backdrop-color = roles.surface.surface;
-                  font-color = roles.text.primary;
-                }
-                // {
-                  ambient-occlusion = true;
-                  anti-aliasing = "taa";
-                  blending = "ddp";
-                  grid-absolute = true;
-                  tone-mapping = true;
-                };
-            }
-            (byExtension geometry { edges = true; })
-            # Reader presets of F3D already apply Z-up to STL, 3DS, and the CAD formats
-            (byExtension needsZUp { up = "+Z"; })
-            (byExtension scenes {
-              scene-hierarchy = true;
-              raytracing = true;
-              raytracing-denoise = true;
-              raytracing-samples = 4;
-            })
-          ];
-        };
+      # F3D reads config.json and never writes it; force replaces the copy an earlier seed left
+      home.file."Library/Application Support/f3d/config.json" = {
+        force = true;
+        source = (pkgs.formats.json { }).generate "f3d-config.json" [
+          {
+            options =
+              theme.hexOf {
+                background-color = roles.surface.base;
+                grid-color = roles.text.subtle;
+                backdrop-color = roles.surface.surface;
+                font-color = roles.text.primary;
+              }
+              // {
+                ambient-occlusion = true;
+                anti-aliasing = "taa";
+                blending = "ddp";
+                grid-absolute = true;
+                tone-mapping = true;
+              };
+          }
+          (byExtension geometry { edges = true; })
+          # Reader presets of F3D already apply Z-up to STL, 3DS, and the CAD formats
+          (byExtension needsZUp { up = "+Z"; })
+          (byExtension scenes {
+            scene-hierarchy = true;
+            raytracing = true;
+            raytracing-denoise = true;
+            raytracing-samples = 4;
+          })
+        ];
+      };
     };
 }

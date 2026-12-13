@@ -45,7 +45,7 @@ in
         name: host:
         let
           os = self.nixosConfigurations.${name}.config;
-          inherit (os.local.user.onePassword) ref serviceAccountItem;
+          inherit (os.local.user.onePassword) ref serviceAccountRef;
           item = suffix: ref "${lib.toUpper name}_${suffix}";
           built = lib.mapAttrs (_: drv: builtins.unsafeDiscardStringContext drv.outPath) {
             inherit (os.system.build) diskoScript toplevel;
@@ -78,9 +78,9 @@ in
                 expected_public_key = host.hostKey;
                 host_key = item "SSH_HOST_KEY/token";
                 root_pw = item "ROOT_PASSWORD/password";
-                sa_ref = ref serviceAccountItem;
+                sa_ref = serviceAccountRef;
                 dirs = lib.unique (map dirOf (lib.attrValues files));
-                inherit (os.local.tailscale) tags;
+                tags = lib.optionals (lib.elem "server" host.roles) os.local.site.network.tailnet.serverTags;
               }
             )}
             ;;

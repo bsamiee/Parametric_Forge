@@ -8,7 +8,7 @@
     }:
     let
       inherit (config.local) host;
-      resume = config.local.atuin.resumeCommands;
+      inherit (config.programs.atuin.package.configuration.settings.threads) resume;
 
       # --- [PATHS] ----------------------------------------------------------------------
 

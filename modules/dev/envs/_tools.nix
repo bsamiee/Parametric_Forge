@@ -1,4 +1,4 @@
-# Tool rows a project config file turns on: hk Git hooks, the Python lint baseline, ast-grep custom languages
+# Tool rows a project config file turns on: hk Git hooks, the lint baseline, ast-grep custom languages
 { lib }:
 {
   pkgs,
@@ -8,6 +8,7 @@
   grammars,
   lintHome,
   hk,
+  root,
 }:
 { names, languages }:
 let
@@ -77,18 +78,27 @@ lib.optional hk {
   ];
   setup.hk = "hk install";
 }
-# Python linters extend the baseline of the locked platform revision at `.cache/lint`
-++ lib.optional (languages.python != null || has "ruff") {
-  setup.lint = "nix build --out-link .cache/lint-home ${lintHome} && ln -sfn lint-home/.config .cache/lint";
-}
+# Python and PowerShell linters read the baseline of the locked platform revision at `.cache/lint`
+++
+  lib.optional
+    (
+      languages.python != null
+      || lib.any has [
+        "ruff"
+        "powershell"
+      ]
+    )
+    {
+      setup.lint = "nix build --out-link .cache/lint-home ${lintHome} && ln -sfn lint-home/.config .cache/lint";
+    }
 # ast-grep trust command requires a TTY, even for approved paths
 ++ lib.optional (has "ast-grep" && libraries != [ ]) {
-  variables.AST_GREP_TRUST_DIR = "@root@/${libraryDir}";
+  variables.AST_GREP_TRUST_DIR = "${root}/${libraryDir}";
   setup.ast-grep = ''
     mkdir -p -- "$AST_GREP_TRUST_DIR" && cd -- "$AST_GREP_TRUST_DIR"
     nix build --out-link grammars ${languageLibraries}
     ln -sf grammars/*.so .
-    ${lib.getExe pkgs.jq} -cn --arg config "@root@/sgconfig.yml" '[$config]' >trusted-configs.json
+    ${lib.getExe pkgs.jq} -cn --arg config "${root}/sgconfig.yml" '[$config]' >trusted-configs.json
   '';
   watches = [ "sgconfig.yml" ];
 }

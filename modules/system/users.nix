@@ -26,14 +26,11 @@ let
           sshKeyItem = mkOption { type = types.str; };
           vault = mkOption { type = types.str; };
           tokenVault = mkOption { type = types.str; };
-          serviceAccountItem = mkOption {
-            type = types.str;
-            default = "OP_SERVICE_ACCOUNT_TOKEN/token";
-          };
           # Secret reference of an item path in the token vault
           ref = mkDerived (types.functionTo types.str) (
             path: "op://${config.onePassword.tokenVault}/${path}"
           );
+          serviceAccountRef = mkDerived types.str (config.onePassword.ref "OP_SERVICE_ACCOUNT_TOKEN/token");
         };
         signingKey = mkDerived types.str (
           config.sshPublicKey
@@ -56,25 +53,12 @@ let
                   );
                   default = null;
                 };
-                gitEmail = mkOption {
-                  type = types.nullOr types.str;
-                  default = null;
-                };
-                # Repository CI reads and writes the private Nix cache
-                ciCache = mkOption {
-                  type = types.bool;
-                  default = false;
-                };
               };
             }
           );
           default = { };
         };
         flakeRepository = mkOption { type = types.enum (lib.attrNames config.repositories); };
-        flakeAlias = mkOption {
-          type = types.nullOr types.str;
-          default = null;
-        };
       };
     }
   );
@@ -98,18 +82,20 @@ in
       tokenVault = "Tokens";
     };
     repositories = {
-      Parametric_Forge = {
-        doppler = {
-          project = "parametric-forge";
-          config = "dev_machine";
-        };
-        ciCache = true;
+      Parametric_Forge.doppler = {
+        project = "parametric-forge";
+        config = "dev_machine";
       };
-      Rasm.ciCache = true;
-      zirbana.ciCache = true;
+      Rasm.doppler = {
+        project = "rasm";
+        config = "dev";
+      };
+      zirbana.doppler = {
+        project = "zirbana";
+        config = "dev";
+      };
     };
     flakeRepository = "Parametric_Forge";
-    flakeAlias = "forge";
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

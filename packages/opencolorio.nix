@@ -7,7 +7,7 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 mkPackageOverride (pkgs.opencolorio.override { pythonBindings = false; }) (
-  finalAttrs: _old: {
+  finalAttrs: _: {
     version = "2.6.0";
     src = fetchFromGitHub {
       owner = "AcademySoftwareFoundation";

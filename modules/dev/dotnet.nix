@@ -106,7 +106,6 @@ in
           DOTNET_NOLOGO = "1";
           DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";
           DOTNET_CLI_HOME = "${xdg.dataHome}/dotnet";
-          NUGET_PACKAGES = "${nugetCache}/packages";
           NUGET_HTTP_CACHE_PATH = nugetHttpCache;
           NUGET_PLUGINS_CACHE_PATH = "${nugetCache}/plugins-cache";
           NUGET_SCRATCH = "${nugetCache}/scratch";

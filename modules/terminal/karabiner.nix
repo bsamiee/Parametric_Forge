@@ -3,35 +3,17 @@
     {
       chords,
       config,
+      lib,
       pkgs,
       ...
     }:
     let
       directory = ".config/karabiner";
-      target = "${config.home.homeDirectory}/${directory}/karabiner.json";
 
       # --- [KARABINER_JSON] -------------------------------------------------------------
 
       inherit (pkgs.formats.json { }) generate;
-      rules = chords.karabiner.rules;
-      initialConfig = generate "karabiner.json" {
-        global = {
-          check_for_updates = false;
-          show_in_menu_bar = false;
-          accessibility_monitoring = {
-            focused_ui_element = false;
-            focused_window = false;
-          };
-        };
-        profiles = [
-          {
-            name = "Default profile";
-            selected = true;
-            complex_modifications = { inherit rules; };
-            virtual_hid_keyboard.keyboard_type_v2 = "ansi";
-          }
-        ];
-      };
+      inherit (chords.karabiner) rules;
     in
     {
 
@@ -44,16 +26,35 @@
             inherit rules;
           };
 
-      local.initialFiles.karabiner = {
-        inherit target;
-        source = initialConfig;
-      };
+      # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # Chord rules stay Forge-owned in every profile while devices, other rules and profiles stay editable
-      local.jsonPatches.karabiner = {
-        file = target;
-        patch = rules;
-        expr = ".profiles |= map(.complex_modifications.rules = $patch + ((.complex_modifications.rules // []) | map(select(.description | IN($patch[].description) | not))))";
-      };
+      # Chord rules stay declared in every profile while devices, other rules and profiles stay editable
+      home.activation.karabiner = lib.hm.dag.entryAfter [ "linkGeneration" ] (
+        lib.hm.generators.mkImpureConfigMerger {
+          inherit pkgs;
+          format = "json";
+          path = "${config.home.homeDirectory}/${directory}/karabiner.json";
+          empty = builtins.toJSON {
+            global = {
+              check_for_updates = false;
+              show_in_menu_bar = false;
+              accessibility_monitoring = {
+                focused_ui_element = false;
+                focused_window = false;
+              };
+            };
+            profiles = [
+              {
+                name = "Default profile";
+                selected = true;
+                virtual_hid_keyboard.keyboard_type_v2 = "ansi";
+              }
+            ];
+          };
+          staticSettings = generate "karabiner-rules.json" rules;
+          # jaq has no IN builtin, so rule descriptions compare through all
+          jqOperation = "$dynamic | .profiles[].complex_modifications |= (. // {} | .rules = $static + ((.rules // []) | map(select(.description as $d | all($static[]; .description != $d)))))";
+        }
+      );
     };
 }

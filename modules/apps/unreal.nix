@@ -177,11 +177,17 @@
 
       xdg.dataFile."unreal/python".source = unpackDebugpy "unreal-debugpy";
 
-      # --- [ACTIVATION]
-
-      local.initialFiles =
-        let
-          userConfig = {
+      # Unreal and UnrealBuildTool read these layers and never write them; force replaces copies an earlier seed left
+      home.file =
+        lib.mapAttrs'
+          (
+            name: sections:
+            lib.nameValuePair "${support}/Epic/Unreal Engine/Engine/Config/${name}.ini" {
+              force = true;
+              text = lib.generators.toINI { } sections;
+            }
+          )
+          {
             UserEngine."/Script/PythonScriptPlugin.PythonScriptPluginSettings"."+AdditionalPaths" =
               ''(Path="${config.xdg.dataHome}/unreal/python")'';
             UserEditorSettings = {
@@ -189,24 +195,14 @@
               "/Script/UnrealEd.AnalyticsPrivacySettings".bSendUsageData = false;
             };
           };
-        in
-        lib.mapAttrs' (
-          name: sections:
-          lib.nameValuePair "unreal${name}" {
-            target = "${support}/Epic/Unreal Engine/Engine/Config/${name}.ini";
-            source = pkgs.writeText "${name}.ini" (lib.generators.toINI { } sections);
-          }
-        ) userConfig
-        // {
-          unrealBuildConfiguration = {
-            target = "${config.xdg.configHome}/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml";
-            source = (pkgs.formats.xml { }).generate "BuildConfiguration.xml" {
-              Configuration = {
-                "@xmlns" = "https://www.unrealengine.com/BuildConfiguration";
-                BuildConfiguration.bUseDSYMFiles = true;
-              };
-            };
+      xdg.configFile."Unreal Engine/UnrealBuildTool/BuildConfiguration.xml" = {
+        force = true;
+        source = (pkgs.formats.xml { }).generate "BuildConfiguration.xml" {
+          Configuration = {
+            "@xmlns" = "https://www.unrealengine.com/BuildConfiguration";
+            BuildConfiguration.bUseDSYMFiles = true;
           };
         };
+      };
     };
 }

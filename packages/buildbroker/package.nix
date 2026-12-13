@@ -27,8 +27,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
   nativeBuildInputs = [ installShellFiles ];
   doCheck = false;
   postInstall = "installManPage man/buildbroker.1";
-  passthru = {
-    updateScript = nix-update-script { extraArgs = [ "--version-regex=^buildbroker-([0-9.]+)$" ]; };
+  passthru.updateScript = nix-update-script {
+    extraArgs = [ "--version-regex=^buildbroker-([0-9.]+)$" ];
   };
   meta = {
     description = "Standalone jobserver sharing one pool of job slots between a user's builds";

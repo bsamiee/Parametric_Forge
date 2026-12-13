@@ -7,7 +7,6 @@
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-# Patch keys the definition index cache by input stamps and normalized paths
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "metal-analyzer";
   version = "0.1.26";
@@ -18,7 +17,13 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-C73NAdGznxykDBAymmPDYpg1rFtgGkzGdrKUBLqdmOw=";
   };
   cargoHash = "sha256-P5XwQE/it/+OrJgwqesxCD5353BXHhCTaN/RTyHXzNc=";
-  patches = [ ./metal-analyzer.patch ];
+  # Stacked in order, each patch's Subject names its change
+  patches = [
+    ./template-parameters.patch
+    ./index-compiler-inputs.patch
+    ./watch-compiler-inputs.patch
+    ./save-index-scope.patch
+  ];
   buildAndTestSubdir = "crates/metal-analyzer";
   passthru.updateScript = nix-update-script { };
   meta = {

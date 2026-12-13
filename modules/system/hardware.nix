@@ -1,4 +1,5 @@
 {
+  aspects,
   config,
   inputs,
   lib,
@@ -6,7 +7,9 @@
   ...
 }:
 let
-  wslHosts = lib.filterAttrs (_: h: h.modality == "wsl") config.local.hosts;
+  inherit (config.local) theme;
+  bare = map (color: color.bare);
+
 in
 {
 
@@ -14,168 +17,128 @@ in
 
   flake.modules.nixos = {
 
-    # --- [BARE_METAL]
+    # --- [LIMINE]
 
-    modality-bare-metal =
-      {
-        config,
-        lib,
-        pkgs,
-        ...
-      }:
-      let
-        inherit (lib)
-          mkDefault
-          mkIf
-          mkOption
-          types
-          ;
-        cfg = config.local.hardware;
-        gpuInitrdModules = {
-          intel-xe = [ "xe" ];
-          intel-i915 = [ "i915" ];
-        };
-      in
-      {
-        imports = lib.optional (inputs ? lanzaboote) inputs.lanzaboote.nixosModules.lanzaboote;
-
-        # --- [OPTIONS]
-
-        options.local.hardware = {
-          bootloader = mkOption {
-            type = types.enum [
-              "systemd-boot"
-              "limine"
-              "lanzaboote"
-            ];
-            default = "systemd-boot";
-          };
-          gpu = mkOption {
-            type = types.enum [
-              "auto"
-              "amd"
-              "intel-xe"
-              "intel-i915"
-              "nvidia"
-            ];
-            default = "auto";
-          };
-        };
-
-        config = {
-
-          # --- [FIRMWARE]
-
-          hardware.enableRedistributableFirmware = mkDefault true;
-          services.fwupd.enable = mkDefault true;
-
-          # --- [BOOTLOADER]
-
-          boot.loader = {
-            efi.canTouchEfiVariables = mkDefault true;
-            systemd-boot = {
-              enable = mkDefault (cfg.bootloader == "systemd-boot");
-              # Upstream defaults true, allowing physical init=/bin/sh root bypass
-              editor = mkDefault false;
-            };
-            limine = mkIf (cfg.bootloader == "limine") {
-              enable = mkDefault true;
-              enableNg = mkDefault true;
-              # secureBoot auto-enables enrollConfig, validateChecksums, and panicOnChecksumMismatch
-              secureBoot.autoGenerateKeys = mkDefault true;
-            };
-          };
-
-          # --- [GPU]
-
-          hardware.amdgpu.initrd.enable = mkIf (cfg.gpu == "amd") (mkDefault true);
-          hardware.graphics = mkIf (cfg.gpu != "auto") {
-            enable = mkDefault true;
-            enable32Bit = mkIf pkgs.stdenv.hostPlatform.isx86_64 (mkDefault true);
-          };
-          boot.initrd.kernelModules = gpuInitrdModules.${cfg.gpu} or [ ];
-          services.xserver.videoDrivers = mkIf (cfg.gpu == "nvidia") (mkDefault [ "nvidia" ]);
-          hardware.nvidia.open = mkIf (cfg.gpu == "nvidia") (mkDefault true);
-        }
-        // lib.optionalAttrs (inputs ? lanzaboote) {
-          boot.lanzaboote = mkIf (cfg.bootloader == "lanzaboote") {
-            enable = true;
-            pkiBundle = mkDefault "/var/lib/sbctl";
-            autoGenerateKeys.enable = mkDefault true;
-            measuredBoot.pcrs = mkDefault [
-              0
-              2
-              4
-              7
-            ];
-          };
+    # Limine boots every fleet machine through its Rust installer, and the terminal takes the fleet palette
+    limine.boot.loader.limine = {
+      enable = true;
+      enableNg = true;
+      style = {
+        wallpapers = [ ];
+        graphicalTerminal = {
+          palette = lib.concatStringsSep ";" (bare theme.ansi.normal);
+          brightPalette = lib.concatStringsSep ";" (bare theme.ansi.bright);
+          foreground = theme.palette.foreground.bare;
+          # Leading 00 is opaque
+          background = "00${theme.palette.background.bare}";
         };
       };
-  }
-  // lib.optionalAttrs (inputs ? nixos-apple-silicon) {
+    };
+
+    # --- [BARE_METAL]
+
+    # nixos-anywhere installs the disko layout and writes the facter report that owns every hardware fact
+    modality-bare-metal =
+      { config, lib, ... }:
+      let
+        inherit (config.hardware.facter) report;
+        nvidia = lib.any (card: card.vendor.value or null == 4318) (report.hardware.graphics_card or [ ]);
+      in
+      {
+        imports = [
+          aspects.nixos.disko
+          aspects.nixos.limine
+          aspects.nixos.tailscale
+        ];
+        assertions = [
+          {
+            assertion = config.hardware.facter.enable;
+            message = "bare-metal host ${config.networking.hostName} needs hardware.facter.reportPath from nixos-anywhere --generate-hardware-config nixos-facter";
+          }
+        ];
+        boot.loader.efi.canTouchEfiVariables = true;
+        services.fwupd.enable = true;
+        services.power-profiles-daemon.enable = true;
+        # Facter loads open GPU drivers and leaves NVIDIA to the open kernel module
+        hardware.nvidia.open = lib.mkIf nvidia true;
+        services.xserver.videoDrivers = lib.mkIf nvidia [ "nvidia" ];
+      };
 
     # --- [APPLE_SILICON]
 
+    # Asahi installer lays down m1n1 and U-Boot beside macOS, then the upstream installer ISO runs nixos-install
     modality-apple-silicon =
       { lib, pkgs, ... }:
       {
-        imports = [ inputs.nixos-apple-silicon.nixosModules.apple-silicon-support ];
-        # Upstream boot-m1n1/default.nix calls lib.mkForce on system.extraDependencies
+        imports = [
+          inputs.nixos-apple-silicon.nixosModules.apple-silicon-support
+          aspects.nixos.limine
+          aspects.nixos.tailscale
+        ];
         hardware.asahi = {
           enable = true;
-          # readOnlyPkgs forbids module-level nixpkgs.overlays; supply extended pkgs locally
+          # readOnlyPkgs refuses module overlays, so the Asahi kernel and U-Boot come from a local extension
           overlay = null;
           pkgs = lib.mkForce (pkgs.extend inputs.nixos-apple-silicon.overlays.default);
           avd = {
             vaapi-support = true;
-            # Upstream default ["all_free"] omits H.264/HEVC hardware decoding
-            codecs = lib.mkDefault [ "all" ];
+            codecs = [ "all" ];
           };
         };
+        # SMC holds the charge at 80 percent, as macOS optimized charging does
+        services.udev.extraRules = ''
+          ACTION=="add", SUBSYSTEM=="power_supply", KERNEL=="macsmc-battery", ATTR{charge_control_end_threshold}="80"
+        '';
+        environment.systemPackages = [ pkgs.asahi-bless ];
       };
-  }
-  // lib.optionalAttrs (inputs ? nixos-wsl) {
 
     # --- [WSL]
 
+    # Tarball builder output installs through wsl --install --from-file, and Windows owns network, DNS, and firewall
     modality-wsl =
-      { config, lib, ... }:
+      { config, ... }:
+      let
+        inherit (config.local) user;
+      in
       {
         imports = [ inputs.nixos-wsl.nixosModules.default ];
         wsl = {
           enable = true;
-          defaultUser = config.local.host.user;
+          defaultUser = user.username;
           useWindowsDriver = true;
-          interop.register = true;
-          ssh-agent.enable = lib.mkDefault true;
+          startMenuLaunchers = true;
+          ssh-agent.enable = true;
+          wslConf.automount.options = "metadata,uid=${toString user.uid},gid=${toString config.users.groups.users.gid}";
         };
-        # envfs automatically disables wsl.populateBin and forwards wsl.extraBin
-        services.envfs.enable = lib.mkDefault true;
-        # WSL manages /etc/resolv.conf and boots through its own init shim
-        system.nixos-init.enable = lib.mkOverride 900 false;
-        system.etc.overlay.enable = lib.mkOverride 900 false;
-        services.userborn.enable = lib.mkOverride 900 false;
-        services.resolved.enable = lib.mkOverride 900 false;
-        networking.useNetworkd = lib.mkOverride 900 false;
-        networking.nftables.enable = lib.mkOverride 900 false;
-        zramSwap.enable = lib.mkOverride 900 false;
-        services.openssh.enable = lib.mkOverride 900 false;
+        # WSL init runs activation scripts without an initrd, which nixos-init, the etc overlay, and userborn need
+        system.nixos-init.enable = false;
+        system.etc.overlay.enable = false;
+        services.userborn.enable = false;
+        networking = {
+          useNetworkd = false;
+          nftables.enable = false;
+          firewall.enable = false;
+        };
+        services.resolved.enable = false;
+        services.openssh.enable = false;
+        zramSwap.enable = false;
       };
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  flake.packages = lib.mkIf (inputs ? nixos-wsl) (
-    lib.attrValues wslHosts
+  flake.packages =
+    lib.attrValues config.local.hosts
+    |> lib.filter (host: host.modality == "wsl")
     |> lib.groupBy (host: host.system)
     |> lib.mapAttrs (
       _: hosts:
       lib.listToAttrs (
-        map (host: {
-          name = "wsl-${host.name}";
-          value = self.nixosConfigurations.${host.name}.config.system.build.tarballBuilder;
-        }) hosts
+        map (
+          host:
+          lib.nameValuePair "wsl-${host.name}"
+            self.nixosConfigurations.${host.name}.config.system.build.tarballBuilder
+        ) hosts
       )
-    )
-  );
+    );
 }

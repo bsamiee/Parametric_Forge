@@ -9,10 +9,9 @@ let
   inherit (config.local.manifest) pins;
   inherit (config.flake.lib) mkLintHome treefmt;
   option = type: default: mkOption { inherit type default; };
-  root = "@root@";
   toolchains = import ./_toolchains.nix { inherit inputs lib; };
   tools = import ./_tools.nix { inherit lib; };
-  inherit (toolchains) when;
+  inherit (toolchains) root when;
 
   # --- [SHELL_SCRIPT] -------------------------------------------------------------------
 
@@ -106,6 +105,7 @@ let
     {
       key = "platform:flakeModules.envs";
       imports = [
+        inputs.treefmt-nix.flakeModule
         {
           key = "platform:options.flake.lib";
           options.flake.lib = option (types.lazyAttrsOf types.raw) { };
@@ -154,6 +154,7 @@ let
               file
               pins
               hk
+              root
               ;
             inherit (top) grammars;
             lintHome = mkLintHome pkgs;
@@ -388,9 +389,12 @@ let
               apps =
                 setupApps // lib.optionalAttrs (setupApps ? default-setup) { setup = setupApps.default-setup; };
               # hk formats every other language of a project holding its configuration
-              formatter = lib.mkDefault (
-                { true = pkgs.nixfmt-tree; }.${lib.boolToString hk} or (pkgs.treefmt.withConfig treefmt)
-              );
+              formatter = lib.mkIf hk pkgs.nixfmt-tree;
+              treefmt = {
+                imports = [ treefmt ];
+                flakeFormatter = !hk;
+                flakeCheck = !hk;
+              };
             };
         }
       );
@@ -441,12 +445,7 @@ in
               pkgs.shellcheck
               pkgs.local.ty
             ];
-            setup.hooks = ''
-              hook=$(git rev-parse --git-path hooks/pre-commit)
-              mkdir -p "''${hook%/*}"
-              printf '#!/bin/sh\nexec nix fmt -- --ci\n' >"$hook"
-              chmod +x "$hook"
-            '';
+            setup.hooks = "git config set --all hook.fmt.event pre-commit && git config set hook.fmt.command 'nix fmt -- --ci'";
           };
           zellij-statusbar.rust.project = "packages/zellij-statusbar";
         };

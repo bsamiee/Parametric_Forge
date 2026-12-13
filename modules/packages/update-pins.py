@@ -27,6 +27,7 @@ lazy import shutil
 lazy import signal
 lazy import subprocess
 lazy import tempfile
+lazy import tomllib
 lazy import traceback
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -37,7 +38,7 @@ class Mode(StrEnum):
 
     FLAKE = (auto(), "update flake.lock, versions.json, and the statusbar toolchain channel")
     PINS = auto(), "update release pins in pins.json"
-    TOOLS = auto(), "update the pnpm and uv tool locks"
+    TOOLS = auto(), "update the Cargo, pnpm, and uv locks of local recipes"
     PACKAGES = auto(), "run the updateScript of each local recipe"
     ACTIONS = auto(), "update GitHub Actions pins"
     CASKS = auto(), "update local Homebrew casks"
@@ -73,8 +74,7 @@ class Config:
     versions: str
     toolchain: str
     casks: str
-    npm_tools: str
-    uv_tools: Sequence[str]
+    locks: Sequence[Mapping[str, str]]
     actions_lock: str
 
 
@@ -347,8 +347,8 @@ def regressed(old: Mapping[str, Any] | None, new: Mapping[str, Any], source: Map
 
 
 def written(path: Path, text: str, label: str, /, *, dry_run: bool) -> None:
-    """Write changed text, or print the change on a dry run."""
-    if path.read_text(encoding="utf-8") == text:
+    """Write new or changed text, or print the change on a dry run."""
+    if path.exists() and path.read_text(encoding="utf-8") == text:
         return
     if dry_run:
         sys.stdout.write(f"[dry-run] {path}: {label}\n")
@@ -403,18 +403,42 @@ async def update_pins(cfg: Config, r: Resolver, pattern: re.Pattern[str], /) -> 
 
 
 async def update_tools(cfg: Config, /, *, dry_run: bool) -> tuple[str, ...]:
-    """Upgrade the pnpm and uv tool locks, refreshing the pnpm store hash after a lock change."""
-    npm = cfg.root / cfg.npm_tools
-    lock = npm / "pnpm-lock.yaml"
+    """Upgrade every recipe lock, refreshing a pnpm store hash after its lock moves and each uv git source hash."""
+    rows = {kind: tuple(row for row in cfg.locks if row["kind"] == kind) for kind in ("Cargo.lock", "pnpm-lock.yaml", "uv.lock")}
 
-    async def npm_tools() -> None:
+    async def pnpm(row: Mapping[str, str]) -> None:
+        lock = cfg.root / row["dir"] / row["kind"]
         before = lock.read_bytes()
-        await effect("pnpm", "update", "--lockfile-only", cwd=npm, dry_run=dry_run)
+        await effect("pnpm", "update", "--lockfile-only", cwd=cfg.root / row["dir"], dry_run=dry_run)
         if lock.read_bytes() != before:
-            await effect("nix-update", "--flake", "--version=skip", "--no-src", npm.name, cwd=cfg.root, dry_run=dry_run)
+            await effect("nix-update", "--flake", "--version=skip", "--no-src", row["recipe"], cwd=cfg.root, dry_run=dry_run)
 
-    upgrades = (checked(f"tools:{directory}", effect("uv", "lock", "--upgrade", cwd=cfg.root / directory, dry_run=dry_run)) for directory in cfg.uv_tools)
-    return tuple(*failures for failures in await asyncio.gather(checked("tools:npm", npm_tools()), *upgrades))
+    async def git_hashes(root: str) -> None:
+        """Hash each git source the recipe's uv locks name, as the recipe fetches it with fetchgit."""
+        path = cfg.root / root / "git-hashes.json"
+        held = json.loads(path.read_bytes()) if path.exists() else {}
+        locks = (cfg.root / row["dir"] / row["kind"] for row in rows["uv.lock"] if row["root"] == root)
+        sources = sorted({package["source"]["git"] for lock in locks for package in tomllib.loads(lock.read_text(encoding="utf-8"))["package"] if "git" in package.get("source", {})})
+
+        async def hashed(source: str) -> str:
+            url, _, rev = source.partition("#")
+            command = ("nurl", "--hash", "--fetcher", "fetchgit", "--nixpkgs", cfg.nixpkgs, url.partition("?")[0], rev)
+            return held.get(source) or ("<dry-run>" if dry_run else (await run(*command)).strip())
+
+        hashes = dict(zip(sources, await asyncio.gather(*map(hashed, sources)), strict=True))
+        if hashes or path.exists():
+            written(path, json.dumps(hashes, indent=4, sort_keys=True) + "\n", "uv git sources", dry_run=dry_run)
+
+    async def uv(root: str) -> tuple[str, ...]:
+        upgrades = (checked(f"tools:{row['dir']}", effect("uv", "lock", "--upgrade", cwd=cfg.root / row["dir"], dry_run=dry_run)) for row in rows["uv.lock"] if row["root"] == root)
+        return (*[failure for failures in await asyncio.gather(*upgrades) for failure in failures], *await checked(f"tools:{root}:git", git_hashes(root)))
+
+    stages = (
+        *(checked(f"tools:{row['dir']}", effect("cargo", "update", "--manifest-path", f"{row['dir']}/Cargo.toml", cwd=cfg.root, dry_run=dry_run)) for row in rows["Cargo.lock"]),
+        *(checked(f"tools:{row['dir']}", pnpm(row)) for row in rows["pnpm-lock.yaml"]),
+        *map(uv, dict.fromkeys(row["root"] for row in rows["uv.lock"])),
+    )
+    return tuple(failure for failures in await asyncio.gather(*stages) for failure in failures)
 
 
 async def update_packages(cfg: Config, pattern: re.Pattern[str], named: Sequence[str], /, *, jobs: int, dry_run: bool) -> tuple[str, ...]:

@@ -65,6 +65,24 @@
       url = "github:nix-community/nix-wrapper-modules";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    treefmt-nix = {
+      url = "github:numtide/treefmt-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # Future-fleet modalities stay evaluated through the probe hosts
+    nixos-apple-silicon = {
+      url = "github:nix-community/nixos-apple-silicon";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-compat.follows = "";
+    };
+
+    nixos-wsl = {
+      url = "github:nix-community/NixOS-WSL";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-compat.follows = "";
+    };
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
@@ -75,6 +93,7 @@
       debug = builtins ? currentSystem;
       imports = [
         flake-parts.modules.flake.flakeModules
+        flake-parts.modules.flake.touchup
         (inputs.import-tree ./modules)
       ];
     };

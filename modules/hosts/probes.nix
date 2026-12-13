@@ -12,23 +12,39 @@ let
     apple-silicon.system = "aarch64-linux";
     vm-qemu = {
       system = "aarch64-linux";
-      os = [ { boot.loader.systemd-boot.enable = true; } ];
+      aspects = [ "limine" ];
     };
+    # Report carries an Intel iGPU for the host and an NVIDIA card that vfio-pci takes from it
     bare-metal = {
       aspects = [ "media" ];
       os = [
         {
           hardware.facter.report = {
             virtualisation = "none";
-            hardware.cpu = [ { vendor_name = "GenuineIntel"; } ];
+            uefi.supported = true;
+            hardware = {
+              cpu = [
+                {
+                  vendor_name = "GenuineIntel";
+                  features = [ "vmx" ];
+                }
+              ];
+              monitor = [ { } ];
+              graphics_card = [
+                {
+                  vendor.value = 32902;
+                  driver_modules = [ "xe" ];
+                }
+                {
+                  vendor.value = 4318;
+                  driver_modules = [ "nouveau" ];
+                }
+              ];
+            };
           };
-          # Limine carries the bootloader branch with assertions
-          local.hardware.bootloader = "limine";
+          disko.devices.disk.main.device = "/dev/disk/by-id/nvme-probe";
           virtualisation.libvirtd.enable = true;
-          local.vfio = {
-            enable = true;
-            pciIds = [ "10de:2684" ];
-          };
+          boot.kernelParams = [ "vfio-pci.ids=10de:2684" ];
         }
       ];
     };
@@ -56,10 +72,13 @@ in
           (
             { config, ... }:
             {
-              fileSystems."/" = lib.mkIf config.boot.initrd.enable {
-                label = "nixos";
-                fsType = "btrfs";
-              };
+              # Modalities with a disk layout replace this root, and WSL boots without one
+              fileSystems."/" = lib.mkIf config.boot.initrd.enable (
+                lib.mkDefault {
+                  device = "/dev/disk/by-label/nixos";
+                  fsType = "btrfs";
+                }
+              );
             }
           )
         ];

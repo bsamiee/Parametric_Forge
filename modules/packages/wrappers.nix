@@ -42,10 +42,6 @@ let
       lib.optional (pkgs.local or { } ? ${name}) pkgs.local.${name}
     );
 
-  formatFile =
-    format: pkgs: name: value:
-    (pkgs.formats.${format} { }).generate name value;
-
   # Self-contained exported wrapper module: evaluable externally via .wrap with zero site closure capture
   exportModule =
     mod:
@@ -57,7 +53,6 @@ let
           mod
         ];
         _module.args = {
-          formatFile = lib.mkDefault formatFile;
           pkgFor = lib.mkDefault (pkgForOf config.pkgs);
           wrapped = lib.mkDefault (
             config.pkgs.wrapped or (lib.fix (self: wrapPackages config.pkgs { _module.args.wrapped = self; }))

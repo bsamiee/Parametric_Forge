@@ -194,7 +194,7 @@
           text = ''
             shopt -s array_expand_once nullglob
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
-            dry=0 status=0 flake=${lib.escapeShellArg host.flakeRoot} log=${lib.escapeShellArg "${state}/log"}
+            dry=0 status=0 flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} log=${lib.escapeShellArg "${state}/log"}
             declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) rollback=(${table "rollback"}) \
               stale=(${table "stale"}) journal=(${table "journal"}) health=(${table "health"}) \
               defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString fleet)})

@@ -143,12 +143,9 @@ in
                 printf '%s' "''${parts[$1]}" >"$tmp"
                 chown "$3:$4" "$tmp"
                 chmod -- "$5" "$tmp"
-                if cmp -s "$tmp" "$2"; then
-                  rm -f -- "$tmp"
-                else
-                  mv -fT -- "$tmp" "$2"
-                  for unit in "''${@:6}"; do changed[$unit]=1; done
-                fi
+                cmp -s "$tmp" "$2" && { rm -f -- "$tmp"; return; }
+                mv -fT -- "$tmp" "$2"
+                for unit in "''${@:6}"; do changed[$unit]=1; done
               }
               ${lib.concatImapStringsSep "\n" (
                 index: entry:
@@ -329,7 +326,6 @@ in
         nixTokens = secretFiles.tokens;
         gamDir = "${config.xdg.configHome}/gam";
         gamServiceAccount = "${gamDir}/oauth2service.json";
-        agentConfig = "${config.home.homeDirectory}/.config/1Password/ssh/agent.toml";
         agentDefaults = (pkgs.formats.toml { }).generate "1password-ssh-agent.toml" {
           ssh-keys = [
             {
@@ -347,7 +343,7 @@ in
           awsSecret = "$NIX_CACHE_R2_SECRET_KEY";
           github = "$GITHUB_TOKEN";
         };
-        serviceAccountRef = opRef user.onePassword.serviceAccountItem;
+        inherit (user.onePassword) serviceAccountRef;
         tokenRows = {
           GEMINI_API_KEY = null;
           GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY = null;
@@ -374,7 +370,6 @@ in
           TSCLI_OAUTH_CLIENT_ID = "TAILSCALE_OAUTH_CLIENT_ID/token";
           TSCLI_OAUTH_CLIENT_SECRET = "TAILSCALE_OAUTH_CLIENT_SECRET/credential";
           CLOUDFLARE_API_TOKEN = null;
-          CLOUDFLARE_ACCOUNT_ID = null;
           AWS_ACCESS_KEY_ID = "AWS_ACCESS_KEY_ID/credential";
           AWS_SECRET_ACCESS_KEY = "AWS_SECRET_ACCESS_KEY/credential";
           DIGITALOCEAN_ACCESS_TOKEN = "DIGITALOCEAN_TOKEN/credential";
@@ -458,6 +453,8 @@ in
 
         # --- [SECRETS_REFRESH]
 
+        present = lib.concatMapStringsSep " && " (path: "-s ${lib.escapeShellArg path}");
+
         opBin = lib.getExe pkgs._1password-cli;
         serviceAccountFallback = osConfig.local.machineSecrets.opServiceAccount;
         refreshFlags = {
@@ -534,7 +531,7 @@ in
                 HOME="$HOME" TMPDIR="$op_tmp" ${opBin} "$@"
             }
 
-            if ((!files_only)); then
+            ((files_only)) || {
               aws_tmp=''${| mk_tmp ${lib.escapeShellArg nixAws}; }
               tokens_tmp=''${| mk_tmp ${lib.escapeShellArg nixTokens}; }
               # Failed run keeps every previous file, and the next activation retries
@@ -573,7 +570,7 @@ in
               }
               commit_if_changed "$cache_tmp" "$cache_file"
               chmod -- 600 "$cache_file"
-            fi
+            }
 
             declare -A secret_files=(${
               lib.concatMapAttrsStringSep " " (
@@ -583,11 +580,9 @@ in
             restore_status=0
             for file in "''${!secret_files[@]}"; do
               [[ -f $file && -s $file ]] && continue
-              if install -d -m 0700 "''${file%/*}" && tmp=''${| mk_tmp "$file"; } \
+              install -d -m 0700 "''${file%/*}" && tmp=''${| mk_tmp "$file"; } \
                 && op_sa read --force --out-file "$tmp" "''${secret_files[$file]}" >/dev/null \
-                && [[ -s $tmp ]] && mv -fT -- "$tmp" "$file"; then
-                continue
-              fi
+                && [[ -s $tmp ]] && mv -fT -- "$tmp" "$file" && continue
               printf 'WARNING: %s did not restore\n' "$file" >&2
               restore_status=1
             done
@@ -646,36 +641,30 @@ in
 
         config.home.sessionVariables.GAMCFGDIR = gamDir;
 
-        # --- [SSH_AGENT]
+        # --- [CONFIG_FILES]
 
-        config.local.initialFiles.onePasswordAgent = lib.mkIf isDarwin {
-          target = agentConfig;
-          source = agentDefaults;
-        };
+        config.xdg.configFile = lib.mkIf isDarwin { "1Password/ssh/agent.toml".source = agentDefaults; };
 
         # --- [ACTIVATION]
 
         config.home.activation.injectSecretsFromVault =
           lib.hm.dag.entryAfter ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
             ''
-              _ready=1
-              for _p in ${
-                lib.escapeShellArgs [
+              [[ ${
+                present [
                   opCache
                   nixAws
                   nixTokens
+                  opManifest
                 ]
-              }; do
-                [[ -f $_p && -s $_p ]] || { _ready=0; break; }
-              done
-              if (( _ready )) && [[ -f ${lib.escapeShellArg opManifest} && $(<${lib.escapeShellArg opManifest}) == ${lib.escapeShellArg manifestHash} ]]; then
-                for _f in ${lib.escapeShellArgs (lib.attrNames fileRows)}; do
-                  [[ -f $_f && -s $_f ]] || { verboseEcho "Restoring missing secret files from 1Password vault"; run ${lib.getExe secretsRefresh} --files-only || :; break; }
-                done
-              else
+              } && $(<${lib.escapeShellArg opManifest}) == ${lib.escapeShellArg manifestHash} ]] || {
                 verboseEcho "Injecting secrets from 1Password vault"
                 run ${lib.getExe secretsRefresh} || :
-              fi
+              }
+              [[ ${present (lib.attrNames fileRows)} ]] || {
+                verboseEcho "Restoring missing secret files from 1Password vault"
+                run ${lib.getExe secretsRefresh} --files-only || :
+              }
             '';
 
         # --- [ZSH_INIT]

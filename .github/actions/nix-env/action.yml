@@ -31,7 +31,7 @@ outputs:
         description: Private cache store URL this job reads, empty without cache credentials
         value: ${{ steps.access.outputs.cache }}
     publish-store:
-        description: Store URL that signs and uploads to the private cache, empty without a signing key; NIX_PUBLISH_QUEUE lists every path built since install
+        description: Store URL that signs and uploads to the private cache, empty without a signing key
         value: ${{ steps.access.outputs.publish }}
 
 # --- [STEPS] ----------------------------------------------------------------------------
@@ -46,15 +46,7 @@ runs:
           env:
               STRICT: ${{ inputs.strict-eval }}
               PRIVATE: ${{ inputs.cache-access-key != '' }}
-              SIGNING: ${{ inputs.cache-signing-key != '' }}
-              HOOK: ${{ runner.temp }}/nix-publish-hook
-              QUEUE: ${{ runner.temp }}/nix-publish.queue
           run: |
-              # Hook only queues each built output so a failed build still publishes its finished dependencies
-              : >"$QUEUE"
-              printf '#!/bin/sh\nset -f\nprintf "%%s\\n" $OUT_PATHS >>%s\n' "$QUEUE" >"$HOOK"
-              chmod +x "$HOOK"
-              printf 'NIX_PUBLISH_QUEUE=%s\n' "$QUEUE" >>"$GITHUB_ENV"
               jq -r '
                 "version=\(.nixVersion)", "config<<END",
                 (.nixConf as $conf | $conf.base
@@ -63,7 +55,6 @@ runs:
                       "extra-substituters": ($conf.base."extra-substituters" + [$conf.private.url]),
                       "extra-trusted-public-keys": ($conf.base."extra-trusted-public-keys" + [$conf.private.publicKey])
                     }}[env.PRIVATE] // {})
-                  + ({"true": {"post-build-hook": env.HOOK}}[env.SIGNING] // {})
                   + ({"macOS": {sandbox: "relaxed"}}[env.RUNNER_OS] // {})
                   | to_entries[] | "\(.key) = \([.value] | flatten | join(" "))"),
                 "END"

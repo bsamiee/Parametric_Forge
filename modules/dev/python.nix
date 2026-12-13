@@ -37,8 +37,6 @@
 
       home.packages = [
         (pythonFor pkgs)
-        pkgs.local.ruff
-        pkgs.local.ty
         (toApp ps.trafilatura)
         pkgs.local.uv-tools
       ]
@@ -71,11 +69,16 @@
         package = pkgs.local.uv;
       };
 
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
-
       # Project ruff configurations extend this lint baseline, and ty merges it beneath project settings
-      xdg.configFile = lib.genAttrs [ "ruff/ruff.toml" "ty/ty.toml" ] (file: {
-        source = "${self.lib.mkLintHome pkgs}/.config/${file}";
-      });
+      programs.ruff = {
+        enable = true;
+        package = pkgs.local.ruff;
+        settings = self.lib.lint.ruff;
+      };
+      programs.ty = {
+        enable = true;
+        package = pkgs.local.ty;
+        settings = self.lib.lint.ty;
+      };
     };
 }

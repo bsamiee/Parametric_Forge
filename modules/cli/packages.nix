@@ -85,7 +85,6 @@ in
           ))
           pkgs.gogcli
           pkgs.local.hostinger
-          (pkgFor "powershell")
           pkgs.ssm-session-manager-plugin
           (pkgFor "tscli")
 

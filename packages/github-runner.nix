@@ -2,6 +2,7 @@
   fetchzip,
   lib,
   mkPackageOverride,
+  # services.github-runners overrides the package with its nodeRuntimes option
   nodeRuntimes ? [ "node24" ],
   pins,
   pkgs,

@@ -24,6 +24,7 @@ let
   psModules = {
     ExchangeOnlineManagement = "exchange-online-management";
     MicrosoftTeams = "microsoft-teams-module";
+    Pester = "pester";
     "PnP.PowerShell" = "pnp-powershell";
     PSScriptAnalyzer = "psscriptanalyzer";
   };
@@ -600,7 +601,6 @@ let
         };
       };
       pulumi = {
-        mainProgram = "pulumi";
         bin = lib.genAttrs [
           "pulumi"
           "pulumi-language-bun"
@@ -734,6 +734,22 @@ let
           platforms.aarch64-darwin = "macos-universal";
         };
       };
+      swift-toolchain =
+        let
+          branch = "6.5.x";
+        in
+        {
+          mainProgram = null;
+          description = "Swift ${branch} development snapshot toolchain that xcrun and xcodebuild select by bundle identifier";
+          homepage = "https://www.swift.org/install/macos/";
+          source = {
+            kind = "index";
+            url = "https://www.swift.org/api/v1/install/dev/${branch}/macos.json";
+            regex = ''"dir":"swift-(${lib.escapeRegex branch}-DEVELOPMENT-SNAPSHOT-[0-9-]+-[a-z])"'';
+            assetUrl = "https://download.swift.org/swift-${branch}-branch/xcode/swift-{ver}/swift-{ver}-osx.pkg";
+            platforms.aarch64-darwin = "";
+          };
+        };
       tombi = {
         bin.tombi = "tombi-cli-*/tombi";
         description = "TOML formatter, linter and language server";
@@ -854,6 +870,23 @@ let
         envOnly = true;
       });
 
+  # --- [DOTNET_SDK] ---------------------------------------------------------------------
+
+  # Build feed of the pinned major, whose highest daily carries its newest feature band
+  dotnetSdk =
+    let
+      feed = "https://ci.dot.net/public";
+    in
+    {
+      kind = "index";
+      url = "${feed}?restype=container&comp=list&delimiter=/&prefix=Sdk/${lib.versions.major pins.dotnet-sdk.version}.";
+      regex = "<Name>Sdk/([^/]+)/</Name>";
+      semverSort = true;
+      verifyAssets = true;
+      assetUrl = "${feed}/Sdk/{ver}/dotnet-sdk-{ver}-{plat}.tar.gz";
+      platforms = targets.dotnet;
+    };
+
   # --- [EXTENSION_SOURCES] --------------------------------------------------------------
 
   extensionSources = {
@@ -919,6 +952,9 @@ let
     ) psModules
     // extensionSources
     // grammarSources
+    // {
+      dotnet-sdk = dotnetSdk;
+    }
     // lib.mapAttrs (
       _: tool:
       let
@@ -959,7 +995,4 @@ in
   ) packageDefs;
 
   tools.dotnet = lib.mapAttrs (name: tool: tool // pins.${name}) dotnetTools;
-
-  # Node major every local consumer runs, ahead of nixpkgs nodejs_latest
-  toolchains.node = 27;
 }

@@ -96,6 +96,11 @@ let
             // {
               defaultText = lib.literalMD "the Cloudflare R2 HTTPS endpoint for the configured account";
             };
+          # R2 bucket names by role, read by the cache store, the Nx cache service and infrastructure code
+          buckets = mkOption {
+            type = types.attrsOf types.str;
+            default = { };
+          };
         };
         tailnet = {
           magicDnsSuffix = mkOption {
@@ -136,14 +141,20 @@ let
       inherit (lib) mkDefault;
     in
     {
-      reverseDns = mkDefault "dev.bsamiee";
+      reverseDns = mkDefault "dev.${config.github.owner}";
       domain = mkDefault "parametric-arsenal.cloud";
       services = {
         atuin.health = mkDefault "/healthz";
         nx-cache.health = mkDefault "/health";
       };
       github.owner = mkDefault "bsamiee";
-      cloudflare.accountId = mkDefault "e04239eae80b99670a656ccd11e546c8";
+      cloudflare = {
+        accountId = mkDefault "e04239eae80b99670a656ccd11e546c8";
+        buckets = {
+          nixCache = mkDefault "nix-cache";
+          nxCache = mkDefault "nx-cache";
+        };
+      };
       tailnet = {
         magicDnsSuffix = mkDefault "tailec0014.ts.net";
         cidrs = mkDefault [
@@ -156,7 +167,7 @@ let
       caches = {
         # CI writes signed paths straight to R2; the key name belongs to the signing key, not the address
         private = {
-          store = mkDefault "s3://nix-cache?endpoint=${config.cloudflare.r2Endpoint}";
+          store = mkDefault "s3://${config.cloudflare.buckets.nixCache}?endpoint=${config.cloudflare.r2Endpoint}";
           publicKey = mkDefault "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
           priority = mkDefault 45;
         };

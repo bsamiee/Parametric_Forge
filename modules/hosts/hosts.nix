@@ -114,7 +114,8 @@ let
           // lib.optionalAttrs (lib.length userNames == 1) { default = lib.head userNames; };
         # One substrate per machine, and a provider adapter imports the substrate it extends
         modality = nullable (types.enum (modalityNames config.class));
-        deploy = mkDerived types.bool (lib.hasPrefix "vps" (toString config.modality));
+        # Static public uplink is what install and fleet deploys reach
+        deploy = mkDerived types.bool (config.uplink != null);
         roles = defaultOption (types.listOf (types.enum (roleNames config.class true))) (
           lib.optional config.deploy "server"
         );

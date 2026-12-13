@@ -1,4 +1,3 @@
-{ self, ... }:
 {
 
   # --- [WRAPPERS] -----------------------------------------------------------------------
@@ -59,235 +58,149 @@
         exePath = "bin/pango-view";
         envDefault.PANGOCAIRO_BACKEND = "fc";
       };
-
-    yt-dlp =
-      {
-        config,
-        lib,
-        pkgFor,
-        pkgs,
-        ...
-      }:
-      let
-        preferences = ''
-          --output '%(title).180B [%(id)s].%(ext)s'
-          --write-info-json
-          --write-comments
-          --parse-metadata 'video::(?P<automatic_captions>)'
-          --embed-metadata
-          --extractor-args youtubetab:approximate_date
-          --extractor-args 'youtube:max_comments=500,all,100,10;comment_sort=top'
-          --remote-components ejs:github
-          --cookies-from-browser chrome
-          --concurrent-fragments 4
-          --newline
-          --progress-delta 10
-        '';
-      in
-      {
-        options.mutablePreferences = lib.mkEnableOption "use native yt-dlp preferences alongside the bundled commands";
-        config = {
-          package = lib.mkDefault (pkgFor "yt-dlp");
-          constructFiles.config = {
-            relPath = "etc/yt-dlp.conf";
-            content = ''
-              --alias asr "--write-auto-subs --sub-langs en-orig,fa-orig,ar-orig --sub-format json3/vtt"
-              --alias subs "--write-subs --sub-langs all,-live_chat --sub-format vtt/best"
-              --alias recent "--lazy-playlist --match-filters upload_date>={0}"
-            ''
-            + lib.optionalString (!config.mutablePreferences) preferences;
-          };
-          flags."--config-locations" = config.constructFiles.config.path;
-          passthru.initialPreferences = pkgs.writeText "yt-dlp.conf" preferences;
-        };
-      };
   };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
-  flake.modules.homeManager = {
+  flake.modules.homeManager.media =
+    {
+      lib,
+      pkgFor,
+      pkgs,
+      ...
+    }:
+    {
 
-    # --- [MEDIA]
+      # --- [PACKAGES]
 
-    media =
-      {
-        config,
-        lib,
-        pkgFor,
-        pkgs,
-        ...
-      }:
-      let
-        ytDlp = self.lib.wrapperModules.yt-dlp.wrap {
-          inherit pkgs;
-          mutablePreferences = true;
-        };
-      in
-      {
+      home.packages = [
 
-        # --- [PACKAGES]
+        # --- [FONT_TOOLS]
 
-        home.packages = [
+        (pkgFor "fontc")
+        pkgs.fontconfig
+        (pkgFor "fontforge")
+        pkgs.local.fontheight-cli
+        (pkgFor "fonttools")
+        pkgs.fribidi
+        pkgs.gftools
+        (pkgFor "harfbuzz").dev
+        pkgs.opentype-sanitizer
+        pkgs.wrapped.pango-view
+        pkgs.shaperglot-cli
+        pkgs.ttfautohint
 
-          # --- [FONT_TOOLS]
+        # --- [IMAGE]
 
-          (pkgFor "fontc")
-          pkgs.fontconfig
-          (pkgFor "fontforge")
-          pkgs.local.fontheight-cli
-          (pkgFor "fonttools")
-          pkgs.fribidi
-          pkgs.gftools
-          (pkgFor "harfbuzz").dev
-          pkgs.opentype-sanitizer
-          pkgs.wrapped.pango-view
-          pkgs.shaperglot-cli
-          pkgs.ttfautohint
+        pkgs.chafa
+        pkgs.czkawka
+        pkgs.wrapped.exiftool
+        pkgs.gifski
+        pkgs.imagemagickBig
+        pkgs.jpegli
+        pkgs.libjpeg_turbo
+        pkgs.librsvg
+        (pkgFor "opencolorio")
+        pkgs.openexr
+        (pkgFor "openimageio")
+        pkgs.oxipng
+        pkgs.potrace
+        pkgs.resvg
+        pkgs.ssimulacra2
+        pkgs.wrapped.svgo
+        pkgs.vips
+        pkgs.local.vl-convert
+        (pkgFor "vtracer")
 
-          # --- [IMAGE]
+        # --- [VIDEO]
 
-          pkgs.chafa
-          pkgs.czkawka
-          pkgs.wrapped.exiftool
-          (pkgFor "gallery-dl")
-          pkgs.gifski
-          pkgs.imagemagickBig
-          pkgs.jpegli
-          pkgs.libjpeg_turbo
-          pkgs.librsvg
-          (pkgFor "opencolorio")
-          pkgs.openexr
-          (pkgFor "openimageio")
-          pkgs.oxipng
-          pkgs.potrace
-          pkgs.resvg
-          pkgs.ssimulacra2
-          pkgs.wrapped.svgo
-          pkgs.vips
-          pkgs.local.vl-convert
-          (pkgFor "vtracer")
+        pkgs.ab-av1
+        pkgs.asciinema
+        pkgs.asciinema-agg
+        (pkgFor "auto-editor")
+        pkgs.charm-freeze
+        (pkgFor "ffmpeg-full")
+        pkgs.gifsicle
+        pkgs.local.higgsfield
+        (pkgFor "manim")
+        pkgs.vhs
 
-          # --- [VIDEO]
+        # --- [DOCUMENTS]
 
-          pkgs.ab-av1
-          pkgs.asciinema
-          pkgs.asciinema-agg
-          (pkgFor "auto-editor")
-          pkgs.charm-freeze
-          (pkgFor "ffmpeg-full")
-          pkgs.gifsicle
-          pkgs.local.higgsfield
-          (pkgFor "manim")
-          pkgs.local.mpv
-          pkgs.vhs
-          ytDlp
+        pkgs.graphviz
+        (pkgFor "mupdf")
+        (pkgFor "ocrmypdf")
+        pkgs.wrapped.pandoc
+        pkgs.pdfcpu
+        pkgs.qpdf
+        (pkgFor "tesseract")
+        pkgs.typst
+        (pkgFor "verapdf")
 
-          # --- [DOCUMENTS]
+        # --- [3D_FILES]
 
-          pkgs.graphviz
-          (pkgFor "mupdf")
-          (pkgFor "ocrmypdf")
-          pkgs.wrapped.pandoc
-          pkgs.pdfcpu
-          pkgs.qpdf
-          (pkgFor "tesseract")
-          pkgs.typst
-          (pkgFor "verapdf")
+        pkgs.assimp
+      ]
+      ++ lib.filter (lib.meta.availableOn pkgs.stdenv.hostPlatform) [
+        pkgs.local.diffenator3
+        pkgs.local.rive-cli
+      ];
 
-          # --- [3D_FILES]
+      # --- [PROGRAMS]
 
-          pkgs.assimp
-        ]
-        ++ lib.filter (lib.meta.availableOn pkgs.stdenv.hostPlatform) [
-          pkgs.local.diffenator3
-          pkgs.local.rive-cli
-        ];
-
-        # --- [ACTIVATION]
-
-        local.initialFiles =
-          let
-            inherit (config.home) homeDirectory;
-            inherit (config.xdg) configHome;
-          in
-          {
-            gallery-dl = {
-              target = "${configHome}/gallery-dl/config.json";
-              source = (pkgs.formats.json { }).generate "gallery-dl.json" {
-                extractor = {
-                  cookies = [
-                    "chrome"
-                    "Default"
-                  ];
-                  postprocessors = [
-                    { name = "metadata"; }
-                    {
-                      name = "metadata";
-                      event = "skip";
-                      skip = true;
-                    }
-                  ];
-                };
-                output.jsonl = true;
-              };
-              existing = [
-                "${configHome}/gallery-dl/config.toml"
-                "${configHome}/gallery-dl/config.yaml"
-                "${homeDirectory}/.gallery-dl.conf"
-                "/etc/gallery-dl.conf"
-              ];
-            };
-            yt-dlp = {
-              target = "${configHome}/yt-dlp/config";
-              source = ytDlp.initialPreferences;
-              existing =
-                map (name: "${homeDirectory}/${name}") [
-                  "yt-dlp.conf"
-                  "yt-dlp.conf.txt"
-                  ".yt-dlp/config"
-                  ".yt-dlp/config.txt"
-                ]
-                ++ map (name: "${configHome}/${name}") [
-                  "yt-dlp.conf"
-                  "yt-dlp/config.txt"
-                ]
-                ++ [
-                  "/etc/yt-dlp.conf"
-                  "/etc/yt-dlp/config"
-                  "/etc/yt-dlp/config.txt"
-                ];
-            };
-          };
-      };
-
-    # --- [DARWIN]
-
-    darwin =
-      {
-        config,
-        pkgs,
-        ...
-      }:
-      {
-
-        # --- [ACTIVATION]
-
-        local.initialFiles.mpv =
-          let
-            directory = "${config.xdg.configHome}/mpv";
-          in
-          {
-            target = "${directory}/mpv.conf";
-            source = pkgs.writeText "mpv.conf" ''
-              profile=high-quality
-              hwdec=auto
-            '';
-            # Existing mpv directories, even empty ones, may deliberately select app defaults
-            existing = [
-              directory
-              "${config.home.homeDirectory}/.mpv"
+      programs.gallery-dl = {
+        enable = true;
+        package = pkgFor "gallery-dl";
+        settings = {
+          extractor = {
+            cookies = [
+              "chrome"
+              "Default"
+            ];
+            postprocessors = [
+              { name = "metadata"; }
+              {
+                name = "metadata";
+                event = "skip";
+                skip = true;
+              }
             ];
           };
+          output.jsonl = true;
+        };
       };
-  };
+      programs.yt-dlp = {
+        enable = true;
+        package = pkgFor "yt-dlp";
+        settings = {
+          alias = [
+            ''asr "--write-auto-subs --sub-langs en-orig,fa-orig,ar-orig --sub-format json3/vtt"''
+            ''subs "--write-subs --sub-langs all,-live_chat --sub-format vtt/best"''
+            ''recent "--lazy-playlist --match-filters upload_date>={0}"''
+          ];
+          output = "'%(title).180B [%(id)s].%(ext)s'";
+          write-info-json = true;
+          write-comments = true;
+          parse-metadata = "'video::(?P<automatic_captions>)'";
+          embed-metadata = true;
+          extractor-args = [
+            "youtubetab:approximate_date"
+            "'youtube:max_comments=500,all,100,10;comment_sort=top'"
+          ];
+          remote-components = "ejs:github";
+          cookies-from-browser = "chrome";
+          concurrent-fragments = 4;
+          newline = true;
+          progress-delta = 10;
+        };
+      };
+      programs.mpv = {
+        enable = true;
+        package = pkgs.local.mpv;
+        defaultProfiles = [ "high-quality" ];
+        config.hwdec = "auto";
+      };
+      # force replaces the mpv.conf an earlier seed left
+      xdg.configFile."mpv/mpv.conf".force = true;
+    };
 }
