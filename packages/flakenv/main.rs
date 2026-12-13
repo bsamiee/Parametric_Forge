@@ -40,6 +40,8 @@ enum CliError {
     Router(#[from] RouterError),
     #[error(transparent)]
     Cache(#[from] CacheError),
+    #[error("{source}")]
+    Activation { layout: PathBuf, source: CacheError },
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
@@ -284,7 +286,12 @@ impl Runtime {
         let mut route = router::resolve(self, root, cwd, choice, base, false)?;
         let watches = std::mem::take(&mut route.inputs);
         let target = self.target(root, &route);
-        let mut active = target.compute(base, watches)?;
+        let mut active = target
+            .compute(base, watches)
+            .map_err(|source| CliError::Activation {
+                layout: target.layout(),
+                source,
+            })?;
         let _lease = cache::lease(&self.dirs)?;
         with_file_lock(
             &active.layout.join("build.lock"),
@@ -405,17 +412,21 @@ impl Runtime {
             return Ok(());
         }
         let mut clean = Project::from(self.base());
-        if let Some(RootKind::Flake(root)) = &target
-            && !force
-            && let Some(layer) = &self.layer
-            && layer.root == *root
-            && layer.covers(cwd)
-            && layer.owns_path_in(&self.env)
+        let resident = self.layer.as_ref().filter(|layer| {
+            matches!(&target, Some(RootKind::Flake(root)) if layer.root == *root)
+                && layer.covers(cwd)
+                && layer.owns_path_in(&self.env)
+        });
+        let trusted = |layer: &Layer| {
+            hash_flake_inputs(&layer.root).is_ok_and(|hash| {
+                evaluate_trust(&self.dirs, &layer.root, &hash, &self.trusted) == TrustState::Allowed
+            })
+        };
+        if !force
+            && let Some(layer) = resident
             && let Ok(_lease) = cache::lease(&self.dirs)
             && layer.source_is_current(self, &clean.variables)
-            && hash_flake_inputs(root).is_ok_and(|hash| {
-                evaluate_trust(&self.dirs, root, &hash, &self.trusted) == TrustState::Allowed
-            })
+            && trusted(layer)
         {
             cache::touch(self.angrr.as_deref(), &layer.layout);
             return Ok(());
@@ -436,7 +447,12 @@ impl Runtime {
             }),
             None => self.leave_direnv(&mut clean.variables),
         };
-        print!("{}", hooks::render_shell(&self.patch(&clean, false)));
+        // Only a resolved refresh of the same trusted toolchain can keep its open descriptor.
+        let retain = matches!(&result, Err(CliError::Activation { layout, .. })
+            if resident.is_some_and(|layer| layer.layout == *layout && trusted(layer)));
+        if !retain {
+            print!("{}", hooks::render_shell(&self.patch(&clean, false)));
+        }
         result
     }
 
