@@ -2,6 +2,7 @@
   lib,
   mkPackageOverride,
   pkgs,
+  swiftForBuild,
 }:
 let
   # --- [BOUND_ENDPOINT] ----------------------------------------------------------------
@@ -26,7 +27,7 @@ in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-mkPackageOverride pkgs.vzvm (
+mkPackageOverride (pkgs.vzvm.override { swift = swiftForBuild; }) (
   _: old: {
     postPatch = (old.postPatch or "") + ''
         substituteInPlace Sources/vzvm/Config.swift \
@@ -45,12 +46,6 @@ mkPackageOverride pkgs.vzvm (
           --replace-fail ']), port > 0 else {' ']) else {' \
           --replace-fail 'listenFD = fd' ${lib.escapeShellArg boundEndpoint} \
           --replace-fail 'forwarding \(forward.listen)' 'forwarding \(host):\(UInt16(bigEndian: addr.sin_port))'
-
-        substituteInPlace Tests/VsockProxyTests.swift \
-          --replace-fail '"127.0.0.1:0", ' "" \
-          --replace-fail 'for invalid in [' \
-            'XCTAssertTrue(try VsockProxy.parse(listen: "127.0.0.1:0") == ("127.0.0.1", 0))
-      for invalid in ['
     '';
     passthru.tripwire = {
       stillNeeded = lib.versionOlder pkgs.vzvm.version "1.1.1";

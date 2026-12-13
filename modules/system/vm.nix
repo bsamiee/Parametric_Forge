@@ -25,6 +25,18 @@ let
   # systemd-ssh-generator listens on the guest's AF_VSOCK port 22.
   sshVsockPort = 22;
 
+  # --- [SHARES] -------------------------------------------------------------------------
+
+  virtiofs = device: {
+    inherit device;
+    fsType = "virtiofs";
+    options = [
+      "nofail"
+      "x-systemd.automount"
+      "x-systemd.mount-timeout=2s"
+    ];
+  };
+
   # --- [EFI_INSTALLER] ------------------------------------------------------------------
 
   installShare = "nixos-install";
@@ -275,9 +287,9 @@ let
       text = ''
         cfg=$1
         shift
-        port="''${VZVM_SSH_PORT:-''${SANDBOX_SSH_PORT:-}}"
-        ws_raw="''${VZVM_WORKSPACE:-''${SANDBOX_WORKSPACE:-}}"
-        ws_ro="''${VZVM_WORKSPACE_RO:-''${SANDBOX_WORKSPACE_RO:-0}}"
+        port="''${VZVM_SSH_PORT:-}"
+        ws_raw="''${VZVM_WORKSPACE:-}"
+        ws_ro="''${VZVM_WORKSPACE_RO:-0}"
         if [[ -n $port || -n $ws_raw ]]; then
           if [[ $port == auto ]]; then
             port=0
@@ -379,7 +391,7 @@ let
         state_dir="''${VZVM_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/vzvm/${name}}"
         ${lib.optionalString isEphemeral ''
           ephemeral_dir=""
-          if [[ -z ''${VZVM_STATE_DIR:-} && ''${VZVM_PERSIST_STATE:-''${SANDBOX_PERSIST_STATE:-0}} != 1 ]]; then
+          if [[ -z ''${VZVM_STATE_DIR:-} && ''${VZVM_PERSIST_STATE:-0} != 1 ]]; then
             # Keep transient images on the cache volume for APFS clones.
             runs_dir="$base_cache/runs"
             mkdir -p -- "$runs_dir"
@@ -546,15 +558,7 @@ in
             };
           };
         };
-        config.fileSystems."/workspace" = {
-          device = "workspace";
-          fsType = "virtiofs";
-          options = [
-            "nofail"
-            "x-systemd.automount"
-            "x-systemd.device-timeout=2s"
-          ];
-        };
+        config.fileSystems."/workspace" = virtiofs "workspace";
       };
 
     # --- [EFI]
@@ -628,15 +632,7 @@ in
         # --- [FILESYSTEMS]
 
         config.fileSystems."/".autoResize = lib.mkDefault config.boot.growPartition;
-        config.fileSystems."/exchange" = {
-          device = "exchange";
-          fsType = "virtiofs";
-          options = [
-            "nofail"
-            "x-systemd.automount"
-            "x-systemd.mount-timeout=2s"
-          ];
-        };
+        config.fileSystems."/exchange" = virtiofs "exchange";
 
         # Use the native Parallels share daemon only under its advertised hypervisor.
         config.hardware.parallels.enable = lib.mkDefault true;

@@ -20,6 +20,8 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 |  [04]   | [`derby`](modules/hosts/derby.nix)             | Storage and CI              | `nixosConfigurations.derby`    |
 |  [05]   | [`lucky`](modules/hosts/lucky.nix)             | Shell history and Nix cache | `nixosConfigurations.lucky`    |
 
+For an isolated sandbox with a read-only project, run `VZVM_SSH_PORT=auto VZVM_WORKSPACE="$PWD" VZVM_WORKSPACE_RO=1 nix run .#vm-sandbox`. Use the reported port with `ssh -p "$port" sandbox`. The guest mounts the share at `/workspace` on first access. Each run has its own state unless you set `VZVM_STATE_DIR` or `VZVM_PERSIST_STATE=1`.
+
 Run `nix run .#install-workstation -- --unattended` to create a fresh Tart guest. Start it with `nix run .#vm-workstation`, then use `ssh workstation` over its local VM socket. For a stopped guest, `nix run .#install-workstation -- --recover` opens the installer console. The `workstation-iso` package also boots on a matching EFI hypervisor. [VM and installer module](modules/system/vm.nix)
 
 Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Lucky serves Atuin and the authenticated Niks3 binary cache, with PostgreSQL for both. Derby serves Nx Cache and RustFS and runs the dedicated GitHub Actions runner. [Inventory](modules/repo/drvs.nix) · [Endpoints and substituters](modules/system/network.nix)

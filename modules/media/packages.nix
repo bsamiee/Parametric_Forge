@@ -55,52 +55,6 @@
         };
       };
 
-    mpv =
-      {
-        config,
-        lib,
-        pkgFor,
-        pkgs,
-        wlib,
-        ...
-      }:
-      let
-        inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      in
-      {
-        imports = [ wlib.wrapperModules.mpv ];
-        package = lib.mkOverride 900 (
-          pkgs.mpv.override {
-            mpv-unwrapped = pkgFor "mpv-unwrapped";
-            yt-dlp = pkgFor "yt-dlp";
-          }
-        );
-        flags = {
-          "--input-conf".data = lib.mkIf (
-            config."mpv.input".content == ""
-            && config."mpv.input".path == config.constructFiles.generatedInput.path
-          ) (lib.mkForce null);
-          "--include".data = lib.mkIf (
-            config."mpv.conf".content == ""
-            && config."mpv.conf".path == config.constructFiles.generatedConfig.path
-          ) (lib.mkForce null);
-        };
-        wrapperVariants = {
-          umpv = {
-            mirror = false;
-            wrapperImplementation = "binary";
-            binName = "umpv";
-            exePath = "bin/umpv";
-            env.MPV = "${placeholder config.outputName}/bin/mpv";
-          };
-          mpv-app = lib.mkIf isDarwin {
-            binDir = "Applications/mpv.app/Contents/MacOS";
-            binName = "mpv";
-            exePath = "Applications/mpv.app/Contents/MacOS/mpv";
-          };
-        };
-      };
-
     pandoc =
       {
         formatFile,
@@ -226,7 +180,7 @@
           pkgs.gifsicle
           pkgs.local.higgsfield
           (pkgFor "manim")
-          pkgs.wrapped.mpv
+          pkgs.local.mpv
           pkgs.vhs
           pkgs.wrapped.yt-dlp
 
@@ -265,23 +219,23 @@
 
         # --- [DEFINITIONS]
 
-        local.copyAppPackages = [ pkgs.wrapped.mpv ];
+        local.copyAppPackages = [ pkgs.local.mpv ];
 
         # --- [ACTIVATION]
 
         home.activation.seedMpvPreferences =
           let
-            directory = "${config.xdg.configHome}/mpv";
-            file = lib.escapeShellArg "${directory}/mpv.conf";
+            directory = lib.escapeShellArg "${config.xdg.configHome}/mpv";
             defaults = pkgs.writeText "mpv.conf" ''
               profile=high-quality
               hwdec=auto
             '';
           in
           lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-            if [[ ! -e ${file} && ! -L ${file} ]]; then
-              run mkdir -p -- ${lib.escapeShellArg directory}
-              run ${lib.getExe' pkgs.coreutils "cp"} --update=none --no-preserve=mode -- ${defaults} ${file}
+            # Creating an XDG profile would shadow an existing ~/.mpv profile.
+            if [[ ! -e ${directory} && ! -L ${directory} && ! -e ~/.mpv && ! -L ~/.mpv ]]; then
+              run mkdir -p -- ${directory}
+              run ${lib.getExe' pkgs.coreutils "cp"} --update=none --no-preserve=mode -- ${defaults} ${directory}/mpv.conf
             fi
           '';
       };

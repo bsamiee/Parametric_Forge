@@ -543,12 +543,18 @@ in
             // {
               docker-client = self.docker.override { clientOnly = true; };
               dotnet-sdk = dotnetSdk;
+              mpv = final.mpv.override { inherit (self) mpv-unwrapped yt-dlp; };
             }
             // lib.filesystem.packagesFromDirectoryRecursive {
               callPackage = self.newScope {
                 # fetchPnpmDeps builds its SQLite normalizer with npm from nodejs-slim.
                 pnpm_12 = self.pnpm_12 // {
                   nodejs-slim = final.nodejs-slim_26;
+                };
+                # Keep the compiler driver for Cocoa and Virtualization.framework.
+                swiftForBuild = final.buildPackages.swift.override {
+                  enableRepl = false;
+                  enableSourceKitLSP = false;
                 };
                 inherit
                   mkCrate
