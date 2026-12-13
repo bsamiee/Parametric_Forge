@@ -113,6 +113,7 @@
 
           # --- [BUILD_TOOLS]
 
+          pkgs.local.clang-tools
           pkgs.local.xcodes
 
           # --- [BINARY_INSPECTION]
