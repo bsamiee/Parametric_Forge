@@ -143,17 +143,14 @@ local function apply_to_config(config, options)
 
     local floats, palette = {}, {}
     for _, command in ipairs(options.commands) do
-        local action = wezterm.action_callback(function()
+        local run = wezterm.action_callback(function()
             show_float(command)
         end)
         floats[command.id] = command.float
-        if command.destructive then
-            action = act.Confirmation({ message = "Run " .. command.label .. "?", action = action })
-        end
         table.insert(palette, {
             brief = command.label,
             icon = "md_dock_window",
-            action = action,
+            action = command.destructive and act.Confirmation({ message = "Run " .. command.label .. "?", action = run }) or run,
         })
     end
     for _, pattern in ipairs(options.quick_select) do

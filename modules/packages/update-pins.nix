@@ -73,23 +73,32 @@ in
       # --- [OUTPUTS] --------------------------------------------------------------------
 
       # Host nix and brew come from PATH
-      local.apps.update-pins = pkgs.writeShellApplication {
-        name = "update-pins";
-        meta.description = "Update flake inputs, release pins, recipe locks, local recipes, actions, and local Homebrew casks";
-        runtimeInputs = [
-          pkgs.cargo
-          pkgs.coreutils
-          pkgs.gh
-          pkgs.gh-actions-lock
-          pkgs.git
-          pkgs.jactionlint
-          pkgs.nix-update
-          pkgs.nurl
-          pkgs.local.pnpm_12
-          pkgs.rustc
-          pkgs.local.uv
-        ];
-        text = ''exec ${lib.getExe (pythonFor pkgs)} ${./update-pins.py} --config ${configFile} "$@"'';
-      };
+      local.apps.update-pins =
+        pkgs.runCommandLocal "update-pins"
+          {
+            nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+            meta = {
+              description = "Update flake inputs, release pins, recipe locks, local recipes, actions, and local Homebrew casks";
+              mainProgram = "update-pins";
+            };
+          }
+          ''
+            makeBinaryWrapper ${lib.getExe (pythonFor pkgs)} "$out/bin/update-pins" \
+              --add-flag ${./update-pins.py} --add-flag --config --add-flag ${configFile} \
+              --prefix PATH : ${
+                lib.makeBinPath [
+                  pkgs.cargo
+                  pkgs.gh
+                  pkgs.gh-actions-lock
+                  pkgs.git
+                  pkgs.jactionlint
+                  pkgs.nix-update
+                  pkgs.nurl
+                  pkgs.local.pnpm_12
+                  pkgs.rustc
+                  pkgs.local.uv
+                ]
+              }
+          '';
     };
 }

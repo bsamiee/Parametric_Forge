@@ -26,12 +26,10 @@
 
       local.directories."700" = [ (dirOf history) ];
 
-      local.redeploy.cleaners.uv = {
-        command = ''
-          env -u UV_CACHE_DIR ${lib.getExe config.programs.uv.package} \
-            --directory ${lib.escapeShellArg config.home.homeDirectory} cache prune
-        '';
-      };
+      local.redeploy.cleaners.uv.command = ''
+        env -u UV_CACHE_DIR ${lib.getExe config.programs.uv.package} \
+          --directory ${lib.escapeShellArg config.home.homeDirectory} cache prune
+      '';
 
       # --- [PACKAGES] -------------------------------------------------------------------
 

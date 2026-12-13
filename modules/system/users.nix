@@ -42,6 +42,21 @@ let
                   );
                   default = null;
                 };
+                # GitHub deployment environments, each open to one branch or tag pattern
+                environments = mkOption {
+                  type = types.attrsOf (
+                    types.attrTag {
+                      branchPattern = mkOption { type = types.str; };
+                      tagPattern = mkOption { type = types.str; };
+                    }
+                  );
+                  default = { };
+                };
+                # Workflows keep build caches in the network.cloudflare.buckets.ciCache bucket
+                ciCache = mkOption {
+                  type = types.bool;
+                  default = false;
+                };
               };
             }
           );
@@ -70,17 +85,34 @@ in
       vault = "Personal";
     };
     repositories = {
-      Parametric_Forge.doppler = {
-        project = "parametric-forge";
-        config = "dev_machine";
+      Parametric_Forge = {
+        doppler = {
+          project = "parametric-forge";
+          config = "dev_machine";
+        };
+        environments.pins.branchPattern = "main";
       };
-      Rasm.doppler = {
-        project = "rasm";
-        config = "dev";
+      Rasm = {
+        doppler = {
+          project = "rasm";
+          config = "dev";
+        };
+        environments = {
+          release.branchPattern = "main";
+          deploy.branchPattern = "main";
+        };
       };
-      zirbana.doppler = {
-        project = "zirbana";
-        config = "dev";
+      zirbana = {
+        doppler = {
+          project = "zirbana";
+          config = "dev";
+        };
+        environments = {
+          pins.branchPattern = "main";
+          registry.branchPattern = "main";
+          release.tagPattern = "v*";
+        };
+        ciCache = true;
       };
     };
     flakeRepository = "Parametric_Forge";

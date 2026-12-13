@@ -11,11 +11,11 @@
     }:
     let
       models = lib.mapAttrs (_: pkgs.fetchurl) {
-        m = {
+        "-m" = {
           url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin";
           hash = "sha256-OUIhcJzVrR9AxG5gMcphvOiJMebgiMGIKUxtWlX/p+I=";
         };
-        vm = {
+        "-vm" = {
           url = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin";
           hash = "sha256-KqJpt4XutTqCmDogUB3ffB2cSOM6tjpBORrGyff7aYc=";
         };
@@ -23,9 +23,7 @@
     in
     {
       package = lib.mkDefault (pkgFor "whisper-cpp");
-      flags = {
-        "-m" = models.m;
-        "-vm" = models.vm;
+      flags = models // {
         "--language" = "auto";
         "--vad" = true;
       };

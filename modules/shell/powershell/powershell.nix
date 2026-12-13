@@ -8,24 +8,64 @@
       ...
     }:
     let
-      init =
-        name: command:
-        pkgs.runCommandLocal "${name}.ps1" { }
-          ''HOME="$TMPDIR" ${lib.getExe config.programs.${name}.package} ${command} > $out'';
+      inherit (config.local.powershell) inits;
     in
     {
 
+      # --- [OPTIONS] --------------------------------------------------------------------
+
+      # Hosts rendering inits with their own binaries (the Windows guest) read the same rows
+      options.local.powershell.inits = lib.mkOption {
+        type = lib.types.listOf (
+          lib.types.submodule {
+            options = {
+              program = lib.mkOption { type = lib.types.str; };
+              args = lib.mkOption { type = lib.types.listOf lib.types.str; };
+            };
+          }
+        );
+        description = "Init commands in profile load order, rendered into one init.ps1 beside the profile.";
+      };
+
+      # --- [DEFINITIONS] ----------------------------------------------------------------
+
+      # Atuin wraps the prompt Starship defines, so Starship renders first
+      config.local.powershell.inits = [
+        {
+          program = "starship";
+          args = [
+            "init"
+            "powershell"
+            "--print-full-init"
+          ];
+        }
+        {
+          program = "atuin";
+          args = [
+            "init"
+            "powershell"
+          ];
+        }
+      ];
+
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      home.packages = [ (pkgFor "powershell") ];
+      config.home.packages = [ (pkgFor "powershell") ];
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       # Inits generate at build, so a shell skips a process spawn for each
-      xdg.configFile = {
+      config.xdg.configFile = {
         "powershell/profile.ps1".source = ./profile.ps1;
-        "powershell/starship.ps1".source = init "starship" "init powershell --print-full-init";
-        "powershell/atuin.ps1".source = init "atuin" "init powershell";
+        "powershell/init.ps1".source = pkgs.runCommandLocal "init.ps1" { } (
+          lib.concatMapStrings (
+            row:
+            ''HOME="$TMPDIR" ${
+              lib.getExe config.programs.${row.program}.package
+            } ${lib.escapeShellArgs row.args} >>"$out"''
+            + "\n"
+          ) inits
+        );
       };
     };
 }

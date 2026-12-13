@@ -118,19 +118,43 @@ in
 
   # UXP Developer Tool of Creative Cloud owns its first-run Developer Mode prompt
   config.flake.modules.homeManager.darwin =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       inherit (config.local.applications.acrobat) id;
+      # EX_TEMPFAIL, as sysexits states it
+      retry = 75;
+      # JSPrefs rows hold [type, value], and entries Acrobat already holds stay
+      jsPrefs = (pkgs.formats.plist { }).generate "acrobat-js-prefs.plist" {
+        EnableDebugger = [
+          0
+          true
+        ];
+        ConsoleInput = [
+          0
+          true
+        ];
+      };
     in
     {
 
       # --- [ACTIVATION]
 
-      # Seed script exits 75 until Acrobat has created its preferences and is closed
+      # Seed script exits with the retry status until Acrobat has created its preferences and is closed
       local.activationStamps.seedAcrobatJsPrefs.key = id;
       home.activation.seedAcrobatJsPrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        run /usr/bin/osascript -l JavaScript ${./adobe-acrobat.js} ${lib.escapeShellArg id} || case $? in
-          75) _stamp_write=0 ;;
+        run /usr/bin/osascript -l JavaScript ${./adobe-acrobat.js} ${
+          lib.escapeShellArgs [
+            id
+            (toString retry)
+            "${jsPrefs}"
+          ]
+        } || case $? in
+          ${toString retry}) _stamp_write=0 ;;
           *) exit "$?" ;;
         esac
       '';

@@ -49,14 +49,13 @@ let
       };
     in
     forms.${builtins.typeOf value} or forms.${lib.head (lib.attrNames value)};
-  # Session priority entries stay ahead of every directory the environment prepends
+  # Session priority entries stay ahead of every directory the environment prepends; doubled separators let one substitution drop every copy of an entry
   pinHostPath = ''
     [[ -z ''${SESSION_PATH_PRIORITY-} ]] || {
-      __dev_path=":''${PATH-}:"
+      __dev_path=":''${PATH//:/::}:"
       IFS=: read -ra __dev_priority <<<"$SESSION_PATH_PRIORITY"
-      for __dev_entry in "''${__dev_priority[@]}"; do
-        while [[ $__dev_path == *":$__dev_entry:"* ]]; do __dev_path=''${__dev_path//":$__dev_entry:"/:}; done
-      done
+      for __dev_entry in "''${__dev_priority[@]}"; do __dev_path=''${__dev_path//":$__dev_entry:"/}; done
+      __dev_path=''${__dev_path//::/:}
       __dev_path=''${__dev_path#:}
       export PATH="$SESSION_PATH_PRIORITY''${__dev_path:+:''${__dev_path%:}}"
       unset __dev_path __dev_entry __dev_priority
@@ -263,8 +262,6 @@ let
                   exec ${profile}/bin/"''${0##*/}" "$@"
                 ''} "$out/bin/''${exe##*/}"; done
               '';
-              expand =
-                step: lib.defaultTo [ step ] (lib.mapNullable (lib.concatMap expand) (steps.${step}.steps or null));
               referenced = lib.concatMap (row: row.steps or [ ]) (lib.attrValues steps);
               environment = ''
                 ${lib.optionalString (path != [ ])
@@ -273,40 +270,34 @@ let
                 ${pinHostPath}
                 ${lib.concatLines (lib.mapAttrsToList renderVar variables)}
               '';
+              # Each step is a function: a leaf runs once in its directory, a group calls its members in order
               setupApp = pkgs.writeShellApplication {
                 name = "dev-setup";
                 runtimeInputs = lib.sortOn (p: p.meta.priority or lib.meta.defaultPriority) packages;
                 text = ''
-                  declare -A plan=(${
-                    lib.concatMapAttrsStringSep " " (
-                      step: _: "[${lib.escapeShellArg step}]=${lib.escapeShellArg (toString (lib.unique (expand step)))}"
-                    ) steps
-                  })
+                  declare -A ran=()
+                  ${lib.concatMapAttrsStringSep "\n" (
+                    step: row:
+                    lib.concatLines (
+                      # Leading no-op keeps a group whose members all went absent a valid body
+                      [ "step.${step}() { :" ]
+                      ++ map (member: "step.${member}") (lib.filter (lib.flip lib.hasAttr steps) row.steps or [ ])
+                      ++ lib.optionals (row ? run) [
+                        "[[ ! -v ran[${step}] ]] || return 0"
+                        "ran[${step}]=1"
+                        "("
+                        ''cd -- "${quote "${root}/${row.dir or "."}"}"''
+                        (lib.replaceStrings [ root ] [ "\${__dev_root}" ] row.run)
+                        ")"
+                      ]
+                      ++ [ "}" ]
+                    )
+                  ) steps}
                   (( $# )) || set -- ${lib.escapeShellArgs (lib.subtractLists referenced (lib.attrNames steps))}
-                  leaves=()
-                  for step; do
-                    [[ -n ''${plan[$step]-} ]] || { printf 'dev-setup: unknown step %s\n' "$step" >&2; exit 2; }
-                    read -ra expanded <<<"''${plan[$step]}"
-                    leaves+=("''${expanded[@]}")
-                  done
+                  declare -F "''${@/#/step.}" >/dev/null || { printf 'dev-setup: unknown step in: %s\n' "$*" >&2; exit 2; }
                   ${locateRoot}
                   ${environment}
-                  declare -A ran=()
-                  for leaf in "''${leaves[@]}"; do
-                    [[ -z ''${ran[$leaf]-} ]] || continue
-                    ran[$leaf]=1
-                    case $leaf in
-                      ${lib.concatStrings (
-                        lib.mapAttrsToList (step: row: ''
-                          ${lib.escapeShellArg step})
-                            (
-                              cd -- "${quote "${root}/${row.dir or "."}"}"
-                              ${lib.replaceStrings [ root ] [ "\${__dev_root}" ] row.run}
-                            ) ;;
-                        '') (lib.filterAttrs (_: row: row ? run) steps)
-                      )}
-                    esac
-                  done
+                  for step; do "step.$step"; done
                 '';
               };
               profile = pkgs.buildEnv {

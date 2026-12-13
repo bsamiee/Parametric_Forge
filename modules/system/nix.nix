@@ -20,13 +20,29 @@ let
     ];
     flake-registry = "";
     http3 = true;
-    # Failed derivation stops nothing else and an unreachable cache falls back to building
+    # Failed derivation stops nothing else, and a cache that refuses, drops or stalls a transfer falls back to building within seconds
     keep-going = true;
     fallback = true;
     connect-timeout = 5;
-    narinfo-cache-negative-ttl = 60;
+    stalled-download-timeout = 30;
+    filetransfer-retry-attempts = 3;
+    filetransfer-retry-max-delay = 5000;
+    # CI publishes every host root and wrapper, so trivial derivations substitute in place of local or remote builds
+    always-allow-substitutes = true;
     warn-dirty = false;
   };
+
+  # Hosted workers realize the same agent binaries as workstations
+  publicCaches = lib.attrValues config.local.network.caches |> lib.filter (cache: !cache.authRead);
+
+  # Daemons without private cache credentials: CI runners and builder guests
+  publicNixSettings = sharedNixSettings // {
+    extra-substituters = map (cache: cache.url) publicCaches;
+    extra-trusted-public-keys = map (cache: cache.publicKey) publicCaches;
+  };
+
+  # Darwin daemons and hosted macOS runners let derivations opt out of the sandbox
+  darwinSettings.sandbox = "relaxed";
 
   # --- [PUBLISH] ------------------------------------------------------------------------
 
@@ -59,7 +75,7 @@ let
         runtimeEnv.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
         text = ''
           shopt -s nullglob
-          [[ -r ${secretFiles.signingKey} ]] || { printf 'nix-publish: no signing key at %s\n' ${secretFiles.signingKey} >&2; exit 1; }
+          [[ -r ${lib.escapeShellArg secretFiles.signingKey} ]] || { printf 'nix-publish: no signing key at %s\n' ${lib.escapeShellArg secretFiles.signingKey} >&2; exit 1; }
           batch=(${publishQueue}/[^.]*)
           (( ''${#batch[@]} )) || exit 0
           # Outputs collected after queueing leave the batch
@@ -69,9 +85,6 @@ let
         '';
       };
     };
-
-  # Hosted workers realize the same agent binaries as workstations
-  publicCaches = lib.attrValues config.local.network.caches |> lib.filter (cache: !cache.authRead);
 
   # --- [BUILD_FEATURES] -----------------------------------------------------------------
 
@@ -112,15 +125,14 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  # Nix master for every daemon and guest
-  _module.args.nixFor = pkgs: pkgs.nixVersions.git;
+  _module.args = {
+    # Nix master for every daemon and guest
+    nixFor = pkgs: pkgs.nixVersions.git;
+    inherit publicNixSettings;
+  };
 
   flake.lib.ciNixConf = {
-    base = sharedNixSettings // {
-      # CI runners substitute pinned linkFarm/mkNakedShell/toplevel wrappers without fetching stdenv
-      always-allow-substitutes = true;
-      extra-substituters = map (cache: cache.url) publicCaches;
-      extra-trusted-public-keys = map (cache: cache.publicKey) publicCaches;
+    base = publicNixSettings // {
       max-jobs = "auto";
       min-free = 2 * 1024 * 1024 * 1024;
       max-free = 6 * 1024 * 1024 * 1024;
@@ -131,6 +143,8 @@ in
       lint-url-literals = "fatal";
       lint-short-path-literals = "fatal";
     };
+    # Settings layered by the runner's RUNNER_OS
+    runnerOs.macOS = darwinSettings;
     # Runners holding the cache credentials read this store and publish signed paths to it
     private = {
       inherit (config.local.network.caches.private) store url publicKey;
@@ -184,20 +198,12 @@ in
       # --- [OPTIONS]
 
       options.local.nix = {
-        # Guest boots before its user enrolls the private cache
+        # Home Manager hosts read the private cache from the file secrets-refresh writes with its credentials, so no daemon queries it without them
         enrollmentCache = mkDerived (lib.types.nullOr lib.types.str) (
-          (lib.optionalAttrs (
-            isVm && host.homeManager && (hostCaches.private.authRead or false)
-          ) hostCaches.private).url or null
+          (lib.optionalAttrs (host.homeManager && (hostCaches.private.authRead or false)) hostCaches.private)
+          .url or null
         );
-        secretFiles = mkDerived (lib.types.submodule {
-          options = lib.genAttrs [
-            "dir"
-            "awsCredentials"
-            "signingKey"
-            "tokens"
-          ] (_: lib.mkOption { type = lib.types.str; });
-        }) secretFiles;
+        secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
         # Guests build through their host or not at all
         publish = mkDerived lib.types.bool (!isVm && !isAgentSandbox && hostCaches ? private) // {
           defaultText = lib.literalMD "whether the host is neither a guest nor an agent sandbox and reads the private cache";
@@ -244,7 +250,6 @@ in
         # Daemon signs private cache reads with these R2 credentials
         envVars.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
         settings = sharedNixSettings // {
-          stalled-download-timeout = 30;
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
           min-free = lib.mkDefault "10G";
@@ -301,9 +306,8 @@ in
 
       # --- [DAEMON]
 
-      config.nix.settings = {
+      config.nix.settings = darwinSettings // {
         trusted-users = [ "@admin" ];
-        sandbox = "relaxed";
       };
 
       # --- [STORE_VOLUME]
@@ -381,8 +385,6 @@ in
           ]).system-features.default;
       in
       {
-        # CI publishes these exact system roots so a cache hit needs only the runtime closure
-        system.systemBuilderArgs.allowSubstitutes = lib.mkDefault true;
         nix = {
           buildLogRetention = "30d";
           settings = {

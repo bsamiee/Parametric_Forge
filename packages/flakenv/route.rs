@@ -2,10 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +40,13 @@ pub(crate) struct Watch {
     stamp: Option<Stamp>,
     // Git rewrites its index without changing which files enter the flake
     tracked: Option<String>,
+}
+
+// A stale route keeps serving while one detached refresh evaluates its successor
+#[derive(Debug)]
+pub(crate) struct Resolved {
+    pub(crate) route: Route,
+    pub(crate) current: bool,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -129,23 +138,27 @@ impl Watch {
 }
 
 impl Route {
-    fn reused(&self, relative: &Path, root: &Path, env: &BTreeMap<String, String>) -> Option<Self> {
-        (self
-            .scope
+    fn covers(&self, relative: &Path) -> bool {
+        self.scope
             .as_ref()
             .is_none_or(|scope| scope.contains(relative))
-            && self.drv.is_file())
-        .then(|| {
-            self.watches
-                .iter()
-                .map(|watch| watch.refreshed(root, env))
-                .collect::<Option<Vec<_>>>()
-        })
-        .flatten()
-        .map(|watches| Self {
-            watches,
-            ..self.clone()
-        })
+    }
+
+    // Shells read stamps alone, so only a detached refresh ever runs git
+    fn current(&self) -> bool {
+        self.drv.is_file() && self.watches.iter().all(Watch::current)
+    }
+
+    fn restamped(&self, root: &Path, env: &BTreeMap<String, String>) -> Option<Self> {
+        self.drv.is_file().then_some(())?;
+        self.watches
+            .iter()
+            .map(|watch| watch.refreshed(root, env))
+            .collect::<Option<Vec<_>>>()
+            .map(|watches| Self {
+                watches,
+                ..self.clone()
+            })
     }
 }
 
@@ -154,8 +167,15 @@ fn evaluate(
     root: &Path,
     relative: &Path,
     choice: Option<&str>,
+    prior: Option<&Route>,
 ) -> Result<Route, Error> {
+    // Stamps taken before evaluation leave an edit made during it stale for the next refresh
     let watches = sources(root, &runtime.env);
+    let declared = prior
+        .into_iter()
+        .flat_map(|route| &route.watches)
+        .map(|watch| (watch.path.clone(), Stamp::of(&watch.path)))
+        .collect::<BTreeMap<_, _>>();
     let args = serde_json::to_string(&serde_json::json!({
         "relative": relative,
         "system": runtime.system,
@@ -206,7 +226,15 @@ fn evaluate(
                 found
                     .watches
                     .into_iter()
-                    .map(|path| Watch::new(root.join(path))),
+                    .map(|path| root.join(path))
+                    .map(|path| Watch {
+                        stamp: declared
+                            .get(&path)
+                            .copied()
+                            .unwrap_or_else(|| Stamp::of(&path)),
+                        path,
+                        tracked: None,
+                    }),
             )
             .collect(),
         attr: found.attr,
@@ -215,69 +243,127 @@ fn evaluate(
     })
 }
 
-// Only the first caller evaluates a new route, and a hit refreshes its stamps in place
+pub(crate) fn file(runtime: &Runtime, root: &Path, choice: Option<&str>) -> PathBuf {
+    runtime.cache.join("routes").join(digest(&[
+        root.as_os_str().as_bytes(),
+        runtime.system.as_bytes(),
+        choice.unwrap_or_default().as_bytes(),
+    ]))
+}
+
+// A running refresh holds this guard, so stale shells start no second one
+pub(crate) fn guard(runtime: &Runtime, root: &Path, choice: Option<&str>) -> PathBuf {
+    file(runtime, root, choice).with_extension("refresh")
+}
+
+// Detached from the shell, so the command that found the route stale never waits on Nix
+fn refresh(runtime: &Runtime, root: &Path, cwd: &Path, choice: Option<&str>) {
+    let idle = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(guard(runtime, root, choice))
+        .is_ok_and(|lock| lock.try_lock().is_ok());
+    _ = idle
+        .then(|| {
+            std::env::current_exe().and_then(|exe| {
+                Command::new(exe)
+                    .arg("refresh")
+                    .args(
+                        choice
+                            .map(|attr| ["--dev-shell", attr])
+                            .into_iter()
+                            .flatten(),
+                    )
+                    .current_dir(cwd)
+                    .env_clear()
+                    .envs(&runtime.env)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .process_group(0)
+                    .spawn()
+            })
+        })
+        .transpose();
+}
+
+fn cached(file: &Path) -> Vec<Route> {
+    fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<Route>>(&bytes).ok())
+        .unwrap_or_default()
+}
+
+// Shells take a current route by stamps alone, serve a stale one while a refresh runs, and wait on Nix only when no route covers them
 pub(crate) fn resolve(
     runtime: &Runtime,
     root: &Path,
     cwd: &Path,
     choice: Option<&str>,
     fresh: bool,
+) -> Result<Resolved, Error> {
+    let relative = cwd.strip_prefix(root).unwrap_or_else(|_| Path::new(""));
+    let routes = cached(&file(runtime, root, choice));
+    let covering = routes
+        .iter()
+        .filter(|route| !fresh && route.covers(relative));
+    match (
+        covering.clone().find(|route| route.current()),
+        covering.clone().next(),
+    ) {
+        (Some(route), _) => Ok(Resolved {
+            route: route.clone(),
+            current: true,
+        }),
+        (None, Some(route)) => {
+            refresh(runtime, root, cwd, choice);
+            Ok(Resolved {
+                route: route.clone(),
+                current: false,
+            })
+        }
+        (None, None) => {
+            renew(runtime, root, cwd, choice, fresh, |_| Ok(())).map(|route| Resolved {
+                route,
+                current: true,
+            })
+        }
+    }
+}
+
+// Only the first caller evaluates, a git index rewrite that keeps the tracked files only restamps, and the route publishes after warm prepares it
+pub(crate) fn renew(
+    runtime: &Runtime,
+    root: &Path,
+    cwd: &Path,
+    choice: Option<&str>,
+    fresh: bool,
+    warm: impl FnOnce(&Route) -> Result<(), Error>,
 ) -> Result<Route, Error> {
     let relative = cwd.strip_prefix(root).unwrap_or_else(|_| Path::new(""));
-    let file = runtime.cache.join("routes").join(digest(&[
-        root.as_os_str().as_bytes(),
-        runtime.system.as_bytes(),
-        choice.unwrap_or_default().as_bytes(),
-    ]));
-    let cached = || {
-        fs::read(&file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Vec<Route>>(&bytes).ok())
-            .unwrap_or_default()
-    };
-    let save = |routes: &[Route]| write_atomic(&file, &serde_json::to_vec(routes)?);
-    let hit = |routes: &[Route]| {
-        routes
-            .iter()
-            .enumerate()
+    let file = file(runtime, root, choice);
+    locked(&file.with_extension("lock"), || {
+        let routes = cached(&file);
+        let prior = routes.iter().find(|route| route.covers(relative));
+        let route = match prior
             .filter(|_| !fresh)
-            .find_map(|(index, route)| {
-                route.reused(relative, root, &runtime.env).map(|next| {
-                    (next != *route)
-                        .then(|| {
-                            save(
-                                &routes
-                                    .iter()
-                                    .take(index)
-                                    .chain([&next])
-                                    .chain(routes.iter().skip(index + 1))
-                                    .cloned()
-                                    .collect::<Vec<_>>(),
-                            )
-                        })
-                        .transpose()
-                        .map(|_| next)
-                })
-            })
-    };
-    hit(&cached()).unwrap_or_else(|| {
-        locked(&file.with_extension("lock"), || {
-            let routes = cached();
-            hit(&routes).unwrap_or_else(|| {
-                let route = evaluate(runtime, root, relative, choice)?;
-                save(
-                    &routes
-                        .into_iter()
-                        .filter(|old| {
-                            old.scope
-                                .as_ref()
-                                .is_some_and(|scope| !scope.contains(relative))
-                        })
-                        .chain([route.clone()])
-                        .collect::<Vec<_>>(),
-                )
-                .map(|()| route)
-            })
-        })
+            .and_then(|route| route.restamped(root, &runtime.env))
+        {
+            Some(route) => route,
+            None => evaluate(runtime, root, relative, choice, prior)?,
+        };
+        warm(&route)?;
+        write_atomic(
+            &file,
+            &serde_json::to_vec(
+                &routes
+                    .iter()
+                    .filter(|old| !old.covers(relative))
+                    .chain([&route])
+                    .collect::<Vec<_>>(),
+            )?,
+        )
+        .map(|()| route)
     })
 }

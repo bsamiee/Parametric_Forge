@@ -11,6 +11,7 @@
     stateVersion = lib.trivial.release;
     sshPort = 2222;
     cores = 4;
+    memory = 8192;
     jobs = 2;
   };
 }

@@ -95,6 +95,14 @@
         cleaners = lib.filterAttrs (
           _: c: c.command != null || c.prune != { } || c.reap != { }
         ) config.local.redeploy.cleaners;
+        # Relative folders sit below each temporary folder clean resolves at run time
+        reapDir =
+          dir:
+          {
+            true = lib.escapeShellArg dir;
+            false = "\"\${temp[@]/%//${dir}}\"";
+          }
+          .${lib.boolToString (lib.hasPrefix "/" dir)};
         renderCleaner = name: c: ''
           (
             ${lib.optionalString (c.unlessRunning != null) ''
@@ -103,10 +111,12 @@
             ${lib.concatMapAttrsStringSep "\n" (
               dir: days: "prune ${toString days} ${lib.escapeShellArg dir}"
             ) c.prune}
-            ${lib.concatMapAttrsStringSep "\n" (
-              match: row:
-              "reap ${lib.escapeShellArg row.age} ${lib.escapeShellArg match} ${quote row.when} ${lib.escapeShellArgs row.dirs}"
-            ) c.reap}
+            ${lib.concatMapAttrsStringSep "\n" (match: row: ''
+              when() { ${row.when}; }
+              reap ${lib.escapeShellArg row.age} ${lib.escapeShellArg match} ${
+                lib.concatMapStringsSep " " reapDir row.dirs
+              }
+            '') c.reap}
             ${lib.optionalString (c.command != null) ''
               (( ! dry )) || { printf 'Would run cleaner %s\n' ${lib.escapeShellArg name}; exit 0; }
               ${c.command}
@@ -121,41 +131,6 @@
           config.local.site.applications
           |> lib.filterAttrs (_: app: app.path != null && app.cask != null)
           |> lib.mapAttrs' (_: app: lib.nameValuePair app.path (baseNameOf (app.cask.name or app.cask)));
-        upgradeApps = ''
-          upgrade_apps() {
-            local updates installed running
-            local -a ready
-            brew update --quiet
-            brew upgrade --formula
-            # Homebrew --no-quit still replaces open bundles and runs service uninstall steps
-            updates=''${ brew outdated --cask --json=v2; }
-            installed=''${ brew info --installed --cask --json=v2; }
-            running=''${ /bin/ps -Aww -o comm=; }
-            mapfile -t ready < <(
-              jq -rs --arg running "$running" --argjson casks ${lib.escapeShellArg (builtins.toJSON casks)} '
-                def app_only:
-                  (keys - ["app","binary","command_wrapper","target","zap","preflight_steps","uninstall"] == [])
-                  and all(.uninstall[]?; keys == ["quit"])
-                  and all(.preflight_steps[]?.steps[]; .type == "set_permissions");
-                ($running | split("\n") | map(split(".app/")[0] + ".app")) as $open |
-                [.[0].casks[] | select(.pinned | not) | .name] as $updates |
-                [.[1].casks[] | select(all(.artifacts[]; app_only)) |
-                  [.artifacts[] | select(.app) | .target] as [$path, $extra] |
-                  select($path and ($extra == null) and ($casks[$path] == .token) and ($open | index($path) == null)) |
-                  .token] as $eligible |
-                ($updates - $eligible) as $deferred |
-                ($deferred | select(length > 0) | "Deferred open or service-managed casks: \(join(", "))\n" | stderr | empty),
-                ($updates - $deferred)[]
-              ' <<<"$updates $installed"
-            )
-            wait "$!"
-            (( ''${#ready[@]} == 0 )) || brew upgrade --cask --skip-cask-deps "''${ready[@]}"
-            sudo ${lib.getExe pkgs.mas} upgrade
-            brew cleanup -s
-            ${lib.getExe osConfig.local.homebrew.xcodeLatest}
-          }
-        '';
-
         # --- [COMMANDS]
 
         commands = {
@@ -217,16 +192,15 @@
               fd --hidden --no-ignore --type f --changed-before "$1d" . "$2" -X "''${remove[@]}"
               (( dry )) || fd --hidden --no-ignore --type d --type e . "$2" -X rmdir 2>/dev/null || :
             }
-            # Direct entries of existing DIRS matching REGEX, older than AGE, held open by no process, passing WHEN
+            # Direct entries of existing DIRS matching REGEX, older than AGE, held open by no process, passing the row's when
             reap() {
-              local path dir
-              local -a doomed=() dirs=()
-              for dir in "''${@:4}"; do case $dir in /*) dirs+=("$dir") ;; *) dirs+=("''${temp[@]/%//$dir}") ;; esac; done
-              mapfile -t dirs < <(realpath -qe -- "''${dirs[@]}" | sort -u)
+              local path
+              local -a doomed=() dirs
+              mapfile -t dirs < <(realpath -qe -- "''${@:3}" | sort -u)
               (( ''${#dirs[@]} )) || return 0
               while IFS= read -r path; do
                 path=''${path%/}
-                [[ ! -v held[$path] && ''${path##*/} =~ $2 ]] && eval "$3" && doomed+=("$path")
+                [[ ! -v held[$path] && ''${path##*/} =~ $2 ]] && when && doomed+=("$path")
               done < <(fd --hidden --no-ignore --max-depth 1 --owner "$USER" --changed-before "$1" -- "$2" "''${dirs[@]}")
               (( ! ''${#doomed[@]} )) || "''${remove[@]}" "''${doomed[@]}"
             }
@@ -349,7 +323,38 @@
 
             ${lib.optionalString isDarwin ''
               brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
-              ${upgradeApps}
+              upgrade_apps() {
+                local updates installed running
+                local -a ready
+                brew update --quiet
+                brew upgrade --formula
+                # Homebrew --no-quit still replaces open bundles and runs service uninstall steps
+                updates=''${ brew outdated --cask --json=v2; }
+                installed=''${ brew info --installed --cask --json=v2; }
+                running=''${ /bin/ps -Aww -o comm=; }
+                mapfile -t ready < <(
+                  jq -rs --arg running "$running" --argjson casks ${lib.escapeShellArg (builtins.toJSON casks)} '
+                    def app_only:
+                      (keys - ["app","binary","command_wrapper","target","zap","preflight_steps","uninstall"] == [])
+                      and all(.uninstall[]?; keys == ["quit"])
+                      and all(.preflight_steps[]?.steps[]; .type == "set_permissions");
+                    ($running | split("\n") | map(split(".app/")[0] + ".app")) as $open |
+                    [.[0].casks[] | select(.pinned | not) | .name] as $updates |
+                    [.[1].casks[] | select(all(.artifacts[]; app_only)) |
+                      [.artifacts[] | select(.app) | .target] as [$path, $extra] |
+                      select($path and ($extra == null) and ($casks[$path] == .token) and ($open | index($path) == null)) |
+                      .token] as $eligible |
+                    ($updates - $eligible) as $deferred |
+                    ($deferred | select(length > 0) | "Deferred open or service-managed casks: \(join(", "))\n" | stderr | empty),
+                    ($updates - $deferred)[]
+                  ' <<<"$updates $installed"
+                )
+                wait "$!"
+                (( ''${#ready[@]} == 0 )) || brew upgrade --cask --skip-cask-deps "''${ready[@]}"
+                sudo ${lib.getExe pkgs.mas} upgrade
+                brew cleanup -s
+                ${lib.getExe osConfig.local.homebrew.xcodeLatest}
+              }
             ''}
             case ''${1-} in
               switch | deploy)
@@ -378,10 +383,8 @@
                 esac
                 mapfile -t temp < <(realpath -- "''${TMPDIR:-/tmp}" /tmp | sort -u)
                 # Open paths and their ancestors mark entries in use
-                declare -A held=()
-                while IFS= read -r path; do held[$path]=1; done < <(
-                  lsof -nP -Fn 2>/dev/null | awk '/^n\// { p = substr($0, 2); while (p != "") { print p; sub(/\/[^\/]*$/, "", p) } }' | sort -u
-                )
+                mapfile -t open < <(lsof -nP -Fn 2>/dev/null | awk '/^n\// { for (p = substr($0, 2); p != ""; sub(/\/[^\/]*$/, "", p)) if (!seen[p]++) print p }')
+                declare -A held="(''${|printf -v REPLY '[%q]=1 ' "''${open[@]}";})"
                 # Tool cleaners drop their own roots before collection frees them
                 clean_tools || status=1
                 ${lib.optionalString isDarwin ''
@@ -398,8 +401,7 @@
                 health)
                   probe "''${health[*]}" || status=1
                   # Degraded host names its failed units, since a crash-looping backend can sit behind a healthy router
-                  read -ra hosts <<<"''${defaults[deploy]}"
-                  for h in "''${hosts[@]}"; do on "$h" ${lib.escapeShellArg deploySettle} || { printf 'redeploy: %s has failed units\n' "$h" >&2; status=1; }; done
+                  for h in ${lib.escapeShellArgs fleet}; do on "$h" ${lib.escapeShellArg deploySettle} || { printf 'redeploy: %s has failed units\n' "$h" >&2; status=1; }; done
                   AWS_SHARED_CREDENTIALS_FILE=${lib.escapeShellArg osConfig.local.nix.secretFiles.awsCredentials} \
                     nix store info --store ${lib.escapeShellArg network.caches.private.store} >/dev/null || status=1
                   exit "$status"

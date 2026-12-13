@@ -3,7 +3,7 @@
 let
   root = "@root@";
   at = dir: name: lib.removePrefix "./" "${dir}/${name}";
-  when = condition: value: lib.findFirst (_: condition) null [ value ];
+  when = condition: value: if condition then value else null;
 
   # --- [VERSIONS] -----------------------------------------------------------------------
 
@@ -77,23 +77,20 @@ let
             _: pkg: pkg // { target = lib.mapAttrs (_: target: target // { available = true; }) pkg.target; }
           ) manifest.pkg;
           installed =
-            lib.filter
-              (
-                component:
-                lib.elem "${dist._components.${{ "*" = host; }.${component.target} or component.target}.${component.pkg}}" selected.paths
-              )
-              (
-                lib.concatLists (
-                  lib.mapAttrsToList (
-                    pkg: entry:
-                    map (target: { inherit pkg target; }) (
-                      lib.filter (target: target == "*" || target == host || lib.elem target selection.targets) (
-                        lib.attrNames entry.target
-                      )
-                    )
-                  ) (removeAttrs packages [ "rust" ])
-                )
-              );
+            removeAttrs packages [ "rust" ]
+            |> lib.mapAttrsToList (
+              pkg: entry:
+              lib.attrNames entry.target
+              |> lib.filter (target: target == "*" || target == host || lib.elem target selection.targets)
+              |> map (target: {
+                inherit pkg target;
+              })
+            )
+            |> lib.concatLists
+            |> lib.filter (
+              { pkg, target }:
+              lib.elem "${dist._components.${{ "*" = host; }.${target} or target}.${pkg}}" selected.paths
+            );
           description = toml "multirust-channel-manifest.toml" {
             manifest-version = "2";
             inherit (manifest) date renames profiles;

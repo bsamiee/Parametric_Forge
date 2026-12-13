@@ -144,18 +144,16 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     mkdir -p "$headless/bin" "$out"
-    for cmd in ${lib.escapeShellArgs headlessBins}; do
-      test -x "${headlessEnv}/bin/$cmd"
-      ln -s "${headlessEnv}/bin/$cmd" "$headless/bin/$cmd"
-    done
+    # cp stats each source before linking it, so a command the environment lacks fails the build
+    cp -s -t "$headless/bin" ${
+      lib.escapeShellArgs (map (cmd: "${headlessEnv}/bin/${cmd}") headlessBins)
+    }
     ${lib.optionalString isDarwin ''
       mkdir -p "$out/bin"
-      for cmd in ${lib.escapeShellArgs workstationBins}; do
-        test -x "${workstationEnv}/bin/$cmd"
-        ln -s "${workstationEnv}/bin/$cmd" "$out/bin/$cmd"
-      done
-      test -x "${workstationEnv}/bin/bat"
-      ln -s "${workstationEnv}/bin/bat" "$out/bin/blender-asset-tracer"
+      cp -s -t "$out/bin" ${
+        lib.escapeShellArgs (map (cmd: "${workstationEnv}/bin/${cmd}") workstationBins)
+      }
+      cp -s "${workstationEnv}/bin/bat" "$out/bin/blender-asset-tracer"
       makeBinaryWrapper "${workstationEnv}/bin/python" "$out/bin/ifctester" --add-flags "-I -m ifctester"
     ''}
     runHook postInstall

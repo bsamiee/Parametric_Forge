@@ -106,19 +106,8 @@ in
 
         # --- [DOCKER]
 
-        # Running job containers survive a daemon restart, and the weekly prune drops every unused image older than its interval
-        virtualisation.docker = {
-          enable = true;
-          daemon.settings.live-restore = true;
-          autoPrune = {
-            enable = true;
-            flags = [
-              "--all"
-              "--filter"
-              "until=168h"
-            ];
-          };
-        };
+        # Job containers need the engine, whose restart and prune policy the docker aspect owns
+        virtualisation.docker.enable = true;
 
         # --- [SECRETS]
 
@@ -165,18 +154,15 @@ in
 
       options.services.github-runners = mkOption {
         type = types.attrsOf (
-          types.submodule (
-            { name, ... }:
-            {
-              options = {
-                repository = mkOption { type = types.enum (lib.attrNames user.repositories); };
-                extraLabels = mkOption {
-                  type = types.listOf types.str;
-                  default = [ name ];
-                };
+          types.submodule {
+            options = {
+              repository = mkOption { type = types.enum (lib.attrNames user.repositories); };
+              extraLabels = mkOption {
+                type = types.listOf types.str;
+                default = [ ];
               };
-            }
-          )
+            };
+          }
         );
         default = { };
       };
@@ -192,7 +178,8 @@ in
             builtins.toJSON {
               name = registration;
               runner_group_id = 1;
-              labels = platformLabels ++ runner.extraLabels;
+              # Workflows select a runner by label, and GitHub never labels a runner by its name
+              labels = platformLabels ++ [ name ] ++ runner.extraLabels;
             }
           );
         in
@@ -212,7 +199,7 @@ in
                     config=$(
                       # shellcheck source=/dev/null
                       . ${lib.escapeShellArg secrets.sessionCache}
-                      gh api ${repository} --paginate --jq '.runners[] | select(.name == "${registration}").id' \
+                      gh api --method GET ${repository} --raw-field name=${registration} --jq '.runners[].id' \
                         | xargs -I {} gh api --method DELETE ${repository}/{}
                       gh api --method POST ${repository}/generate-jitconfig --input ${request} --jq .encoded_jit_config
                     )

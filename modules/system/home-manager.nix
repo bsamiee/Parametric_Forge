@@ -25,7 +25,7 @@ in
           stamp = lib.escapeShellArg "${stampDir}/${name}.stamp";
           files = lib.optionalString (
             paths != [ ]
-          ) "\${ stat -Lc %d:%i:%Y:%Z:%s -- ${toString paths} 2>/dev/null || :; }";
+          ) "\${ stat -Lc %d:%i:%Y:%Z:%s -- ${lib.escapeShellArgs paths} 2>/dev/null || :; }";
         in
         ''
           _sig="${builtins.hashString "sha256" key}${files}"

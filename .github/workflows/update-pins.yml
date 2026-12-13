@@ -72,17 +72,13 @@ jobs:
                   permission-workflows: write
             - name: Refresh the pins pull request
               if: ${{ steps.app-token.outcome == 'success' }}
-              env:
-                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
-                  BOT: ${{ steps.app-token.outputs.app-slug }}[bot]
-                  TITLE: "chore(pins): refresh dependencies"
-                  BODY: Pin updates from ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}.
-              run: |
-                  git add --all
-                  ! git diff --cached --quiet || exit 0
-                  gh auth setup-git
-                  id=$(gh api "users/$BOT" --jq .id)
-                  git -c user.name="$BOT" -c user.email="$id+$BOT@users.noreply.github.com" commit --quiet --message "$TITLE"
-                  git push --force origin HEAD:refs/heads/update/pins
-                  [[ -n $(gh pr list --head update/pins --json number --jq '.[]') ]] \
-                    || gh pr create --head update/pins --title "$TITLE" --body "$BODY"
+              uses: peter-evans/create-pull-request@v8.1.3
+              timeout-minutes: 5
+              with:
+                  token: ${{ steps.app-token.outputs.token }}
+                  # Commits go through the API as the App, so no bot identity is configured
+                  sign-commits: true
+                  branch: update/pins
+                  commit-message: "chore(pins): refresh dependencies"
+                  title: "chore(pins): refresh dependencies"
+                  body: Pin updates from ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}.

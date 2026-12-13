@@ -1,3 +1,4 @@
+#!/usr/bin/osascript -l JavaScript
 ObjC.import("Foundation");
 ObjC.import("stdlib");
 
@@ -20,6 +21,6 @@ const evict = (raw) => {
 
 globalThis.run = (argv) => {
     const failed = argv.length === 0 ? ["usage: cloud-evict <iCloud path> [path...]"] : argv.map((raw) => evict(raw)).filter(Boolean);
-    for (const text of failed) report(text);
+    failed.forEach((text) => report(text));
     $.exit(argv.length === 0 ? 2 : Number(failed.length > 0));
 };

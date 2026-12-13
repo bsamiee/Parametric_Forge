@@ -67,8 +67,8 @@ in
   config.local.secrets = {
     vault = "Tokens";
     refs =
-      lib.genAttrs
-        [
+      lib.mapAttrs (_: row: row // { session = true; }) (
+        lib.genAttrs [
           "GEMINI_API_KEY"
           "GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY"
           "GOG_KEYRING_PASSWORD"
@@ -99,32 +99,30 @@ in
           "MICROSOFT_AGENT_CERTIFICATE"
           "NODE_AUTH_TOKEN"
           "CARGO_REGISTRY_TOKEN"
-        ]
-        (_: {
-          session = true;
-        })
-      // lib.mapAttrs (_: row: row // { session = true; }) {
-        GH_TOKEN.item = "GH_PROJECTS_TOKEN";
-        TSCLI_OAUTH_CLIENT_ID.item = "TAILSCALE_OAUTH_CLIENT_ID";
-        TSCLI_OAUTH_CLIENT_SECRET = {
-          item = "TAILSCALE_OAUTH_CLIENT_SECRET";
-          field = "credential";
-        };
-        AWS_ACCESS_KEY_ID.field = "credential";
-        AWS_SECRET_ACCESS_KEY.field = "credential";
-        DIGITALOCEAN_ACCESS_TOKEN = {
-          item = "DIGITALOCEAN_TOKEN";
-          field = "credential";
-        };
-        XCODES_USERNAME = {
-          item = "APPLE_ID";
-          field = "credential";
-        };
-        XCODES_PASSWORD = {
-          item = "APPLE_ID_PASSWORD";
-          field = "password";
-        };
-      }
+        ] (_: { })
+        // {
+          GH_TOKEN.item = "GH_PROJECTS_TOKEN";
+          TSCLI_OAUTH_CLIENT_ID.item = "TAILSCALE_OAUTH_CLIENT_ID";
+          TSCLI_OAUTH_CLIENT_SECRET = {
+            item = "TAILSCALE_OAUTH_CLIENT_SECRET";
+            field = "credential";
+          };
+          AWS_ACCESS_KEY_ID.field = "credential";
+          AWS_SECRET_ACCESS_KEY.field = "credential";
+          DIGITALOCEAN_ACCESS_TOKEN = {
+            item = "DIGITALOCEAN_TOKEN";
+            field = "credential";
+          };
+          XCODES_USERNAME = {
+            item = "APPLE_ID";
+            field = "credential";
+          };
+          XCODES_PASSWORD = {
+            item = "APPLE_ID_PASSWORD";
+            field = "password";
+          };
+        }
+      )
       // {
         NIX_CACHE_R2_ACCESS_KEY = {
           item = "NIX_CACHE_R2";
@@ -274,11 +272,8 @@ in
 
         # --- [PATHS]
 
-        opDir = secretFiles.dir;
-        opCache = "${opDir}/session.sh";
+        opCache = "${secretFiles.dir}/session.sh";
         opManifest = "${opCache}.manifest";
-        nixAws = secretFiles.awsCredentials;
-        nixTokens = secretFiles.tokens;
         gamDir = "${config.xdg.configHome}/gam";
         gamServiceAccount = "${gamDir}/oauth2service.json";
         agentDefaults = (pkgs.formats.toml { }).generate "1password-ssh-agent.toml" {
@@ -340,7 +335,6 @@ in
 
         # --- [SECRETS_REFRESH]
 
-        present = lib.concatMapStringsSep " && " (path: "-s ${lib.escapeShellArg path}");
         opBin = lib.getExe pkgs._1password-cli;
         serviceAccountFallback = osConfig.local.machineSecrets.opServiceAccount;
         refreshFlags."--reauth" = "Re-authenticate 1Password service account token";
@@ -349,13 +343,11 @@ in
           runtimeInputs = [
             pkgs.coreutils
             pkgs.diffutils
+            pkgs.gnugrep
           ];
           text = ''
             umask 077
             shopt -s array_expand_once
-            enable -f rm rm 2>/dev/null || :
-            enable -f mktemp mktemp 2>/dev/null || :
-            enable -f chmod chmod 2>/dev/null || :
             usage='usage: secrets-refresh [--reauth]'
             reauth=0
             case ''${1-} in
@@ -366,7 +358,7 @@ in
             esac
 
             cache_file=${lib.escapeShellArg opCache}
-            account_file=${lib.escapeShellArg "${opDir}/service-account"}
+            account_file=${lib.escapeShellArg "${secretFiles.dir}/service-account"}
             token_file=$account_file
             ${
               {
@@ -419,32 +411,27 @@ in
               exit 1
             }
 
-            names=(${lib.escapeShellArgs sessionNames})
-            body=''${ for i in "''${!names[@]}"; do
-              # shellcheck disable=SC2016
-              printf '[ -n "''${%s:-}" ] || export %s=%q\n' "''${names[i]}" "''${names[i]}" "''${parts[i]}"
-            done
+            # One export line per token keeps a value the shell already holds
             # shellcheck disable=SC2016
-            printf '[ -n "''${%s:-}" ] || export %s=%q' OP_SERVICE_ACCOUNT_TOKEN OP_SERVICE_ACCOUNT_TOKEN "$sa_token"; }
-
-            declare -A seen=(${lib.concatMapStringsSep " " (name: "[${name}]=1") tokenNames})
-            [[ ! -s $cache_file ]] || {
-              IFS= read -r first <"$cache_file" || first=""
-              read -ra previous <<<"''${first##*|| unset }"
-              for name in "''${previous[@]}"; do
-                [[ ! $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || seen[$name]=1
-              done
-            }
-            mapfile -t unset_names < <(printf '%s\n' "''${!seen[@]}" | LC_ALL=C sort)
+            printf -v body ${
+              lib.escapeShellArg (
+                lib.concatMapStrings (name: "[ -n \"\${${name}:-}\" ] || export ${name}=%q\\n") tokenNames
+              )
+            } "''${parts[@]:0:${toString (lib.length sessionNames)}}" "$sa_token"
+            # Names the previous cache exported leave shells along with the current ones on the next stamp change
+            mapfile -t unset_names < <({
+              printf '%s\n' ${lib.escapeShellArgs tokenNames}
+              [[ ! -s $cache_file ]] || { IFS= read -r first <"$cache_file"; tr ' ' '\n' <<<"''${first##*|| unset }"; }
+            } | grep -xE '[A-Za-z_][A-Za-z0-9_]*' | LC_ALL=C sort -u)
             # shellcheck disable=SC2016
             header=${lib.escapeShellArg (lib.removeSuffix "\n" cacheHeader)}
             header="''${header//@unset_names@/''${unset_names[*]}}"
-            stamp=''${ sha256sum <<<"$header"$'\n'"$body"$'\n'; }
+            stamp=''${ sha256sum <<<"$header"$'\n'"$body"; }
 
             rm -f -- ${lib.escapeShellArg opManifest}
-            commit "''${parts[${toString (fileIndex - 2)}]}" ${lib.escapeShellArg nixAws}
-            commit "''${parts[${toString (fileIndex - 1)}]}" ${lib.escapeShellArg nixTokens}
-            commit "''${header//@stamp@/''${stamp:0:16}}"$'\n'"$body"$'\n' "$cache_file"
+            commit "''${parts[${toString (fileIndex - 2)}]}" ${lib.escapeShellArg secretFiles.awsCredentials}
+            commit "''${parts[${toString (fileIndex - 1)}]}" ${lib.escapeShellArg secretFiles.tokens}
+            commit "''${header//@stamp@/''${stamp:0:16}}"$'\n'"$body" "$cache_file"
             ${lib.concatImapStringsSep "\n" (index: file: ''
               [[ -s ${lib.escapeShellArg file} ]] || { install -d -m 0700 ${lib.escapeShellArg (dirOf file)} && commit "''${parts[${
                 toString (fileIndex + index - 1)
@@ -464,8 +451,8 @@ in
             case ''${1-} in
               -h | --help) exec ${lib.getExe secretsRefreshWorker} "$@" ;;
             esac
-            install -d -m 0700 ${lib.escapeShellArg opDir}
-            exec flock --close ${lib.escapeShellArg "${opDir}/refresh.lock"} ${lib.getExe secretsRefreshWorker} "$@"
+            install -d -m 0700 ${lib.escapeShellArg secretFiles.dir}
+            exec flock --close ${lib.escapeShellArg "${secretFiles.dir}/refresh.lock"} ${lib.getExe secretsRefreshWorker} "$@"
           '';
         };
       in
@@ -508,11 +495,11 @@ in
           lib.hm.dag.entryAfter ([ "linkGeneration" ] ++ lib.optional isDarwin "setupLaunchAgents")
             ''
               [[ ${
-                present (
+                lib.concatMapStringsSep " && " (path: "-s ${lib.escapeShellArg path}") (
                   [
                     opCache
-                    nixAws
-                    nixTokens
+                    secretFiles.awsCredentials
+                    secretFiles.tokens
                     opManifest
                   ]
                   ++ lib.attrNames fileRows

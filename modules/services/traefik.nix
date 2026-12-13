@@ -69,16 +69,10 @@ in
           };
         };
         dynamicConfigOptions.http = {
-          routers = lib.mapAttrs (
-            name: route:
-            {
-              service = name;
-              rule = "Host(`${route.host}`)";
-            }
-            // lib.optionalAttrs (route.readTimeout != null) {
-              respondingTimeouts.readTimeout = route.readTimeout;
-            }
-          ) routes;
+          routers = lib.mapAttrs (name: route: {
+            service = name;
+            rule = "Host(`${route.host}`)";
+          }) routes;
           services = lib.mapAttrs (_: route: {
             loadBalancer.servers = [ { url = "http://${route.address}:${toString route.port}"; } ];
           }) routes;

@@ -15,18 +15,12 @@ let
 
   # --- [SSH] ----------------------------------------------------------------------------
 
-  flags =
-    flag:
-    lib.concatMap (value: [
-      flag
-      value
-    ]);
   sshOptions = [
     "ControlPath=none"
     "ServerAliveInterval=5"
     "BatchMode=yes"
   ];
-  deploySshOpts = flags "-o" sshOptions;
+  deploySshOpts = lib.cli.toCommandLineGNU { } { o = sshOptions; };
   # Oneshot units start without a timeout, so the boot wait carries its own bound
   deployBootTimeout = 300;
   deploySettle = "{ timeout ${toString deployBootTimeout} systemctl is-system-running --wait >/dev/null || { systemctl --failed --no-legend >&2; false; }; }";
@@ -50,84 +44,138 @@ in
     { pkgs, ... }:
     let
 
-      # --- [INSTALL_ROWS]
+      # --- [INSTALLERS]
 
-      # Paths, refs, and tags come from each host's configuration, so files land where the system reads them
-      renderRow =
+      # Each host's install is straight-line shell over the paths, refs, and tags its configuration states
+      installer =
         name: host:
         let
           os = self.nixosConfigurations.${name}.config;
-          built = lib.mapAttrs (_: drv: builtins.unsafeDiscardStringContext drv.outPath) {
-            inherit (os.system.build) diskoScript toplevel;
-          };
-          booted = "test /run/booted-system -ef ${built.toplevel} -a /run/current-system -ef ${built.toplevel}";
-          disk = os.local.disk;
-          # Encrypted rows generate their two 1Password items once and hand the installer the disk key and each Tang advertisement
-          encryption = lib.optionalAttrs host.encrypted {
-            generate = {
-              ${item name "DISK_KEY"} = "password";
-              ${item name "INITRD_SSH_HOST_KEY"} = "ssh";
-            };
-            encryption_files = {
-              ${refs.${item name "DISK_KEY"}.ref} = "disk.key";
-              ${refs.${item name "INITRD_SSH_HOST_KEY"}.ref} = "root${disk.initrdHostKey}";
-            };
-            advertisements = lib.mapAttrs' (
-              peer: path: lib.nameValuePair config.local.hosts.${peer}.fqdn (lib.removePrefix "/tmp/" path)
-            ) disk.advertisements;
-            disk_keys = {
-              ${disk.keyFile} = "disk.key";
+          inherit (os.local) disk machineSecrets;
+          systemBuild = { inherit (os.system.build) diskoScript toplevel; };
+          out = lib.mapAttrs (_: drv: builtins.unsafeDiscardStringContext drv.outPath) systemBuild;
+          # Derivations stay in the installer's closure, so the build realises them without evaluating the flake again
+          derivations = lib.escapeShellArgs (
+            lib.mapAttrsToList (_: drv: "${builtins.unsafeDiscardOutputDependency drv.drvPath}^*") systemBuild
+          );
+          knownHosts = pkgs.writeText "${name}-known-hosts" "${host.address} ${host.hostKey}\n";
+          ssh = "ssh ${lib.escapeShellArgs deploySshOpts} -oStrictHostKeyChecking=yes -oUserKnownHostsFile=${knownHosts}";
+          booted = "test /run/booted-system -ef ${out.toplevel} -a /run/current-system -ef ${out.toplevel}";
+          ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && tailscale status --json --peers=false";
+          # Connection attempts span the reboot, and tailscale wait holds until the config-file auth key logs the node in
+          joined = "id=\${ ${ssh} -oConnectionAttempts=90 root@${host.address} ${lib.escapeShellArg ready} | jq -er .Self.ID; }";
+          hostKeyFile =
+            (lib.findFirst (
+              key: key.type == "ed25519"
+            ) (throw "${name} has no Ed25519 host key") os.services.openssh.hostKeys).path;
+          authKeyFile = "files${machineSecrets.tailscaleAuthKey}";
+          tags = lib.optionals (lib.elem "server" host.roles) os.local.site.network.tailnet.serverTags;
+          # Extra files land under files/ at the path the installed system reads, installer keys under keys/ at the path disko reads
+          raw = value: "printf %s ${value}";
+          line = value: "printf '%s\\n' ${value}";
+          secrets = lib.attrsToList (
+            {
+              ${item name "SSH_HOST_KEY"} = {
+                path = "files${hostKeyFile}";
+                render = line;
+              };
+              OP_SERVICE_ACCOUNT_TOKEN = {
+                path = "files${machineSecrets.opServiceAccount}";
+                render = raw;
+              };
+              ${item name "ROOT_PASSWORD"} = {
+                path = "files${os.users.users.root.hashedPasswordFile}";
+                render = value: "${line value} | mkpasswd --method=yescrypt --stdin";
+              };
             }
-            // lib.mapAttrs' (
-              _: path: lib.nameValuePair path (lib.removePrefix "/tmp/" path)
-            ) disk.advertisements;
-            tang_port = disk.tangPort;
-            unlock = diskUnlock name host;
-          };
-          files = {
-            host_key_file =
-              (lib.findFirst (
-                key: key.type == "ed25519"
-              ) (throw "${name} has no Ed25519 host key") os.services.openssh.hostKeys).path;
-            op_sa = os.local.machineSecrets.opServiceAccount;
-            root_pw_file = os.users.users.root.hashedPasswordFile;
-            auth_key_file = os.local.machineSecrets.tailscaleAuthKey;
-          };
+            // lib.optionalAttrs host.encrypted {
+              ${item name "DISK_KEY"} = {
+                path = "keys${disk.keyFile}";
+                render = raw;
+              };
+              ${item name "INITRD_SSH_HOST_KEY"} = {
+                path = "files${disk.initrdHostKey}";
+                render = line;
+              };
+            }
+          );
+          # Every row resolves in one op inject over a template of refs alone
+          template = pkgs.writeText "${name}-secrets" (
+            lib.concatMapStrings (secret: "{{ ${refs.${secret.name}.ref} }}${separator}") secrets
+          );
+          # Advertisements come over each server's verified SSH, so the binding trusts no first answer from plain HTTP
+          advertisements = lib.optionalAttrs host.encrypted (
+            lib.mapAttrs' (peer: lib.nameValuePair config.local.hosts.${peer}.fqdn) disk.advertisements
+          );
+          dirs = lib.escapeShellArgs (
+            lib.unique (
+              map dirOf (
+                [ authKeyFile ]
+                ++ map (secret: secret.value.path) secrets
+                ++ lib.mapAttrsToList (_: path: "keys${path}") advertisements
+              )
+            )
+          );
+          sshOptionArgs = lib.concatMapStringsSep " " (
+            option: "--ssh-option ${lib.escapeShellArg option}"
+          ) sshOptions;
+          encryptionArgs = lib.concatMapStringsSep " " (
+            target: "--disk-encryption-keys ${target} keys${target}"
+          ) (lib.optionals host.encrypted ([ disk.keyFile ] ++ lib.attrValues advertisements));
+          diskKey = refs.${item name "DISK_KEY"}.item;
+          initrdKey = refs.${item name "INITRD_SSH_HOST_KEY"}.item;
         in
-        assert lib.assertMsg (
-          host.address != null && host.hostKey != null
-        ) "${name} deploys without uplink.addresses and hostKey";
+        assert lib.assertMsg (host.hostKey != null) "${name} deploys without a hostKey";
         ''
           ${lib.escapeShellArg name})
-            ${lib.toShellVars (
-              files
-              // {
-                inherit (host) address fqdn;
-                inherit booted;
-                inherit (built) toplevel;
-                disko_script = built.diskoScript;
-                ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && tailscale status --json --peers=false";
-                known_hosts = "${pkgs.writeText "${name}-known-hosts" "${host.address} ${host.hostKey}\n"}";
-                expected_public_key = host.hostKey;
-                # Host key, service account token, and root password resolve in one op inject
-                bundle = lib.concatMapStrings (row: "{{ ${refs.${row}.ref} }}${separator}") [
-                  (item name "SSH_HOST_KEY")
-                  "OP_SERVICE_ACCOUNT_TOKEN"
-                  (item name "ROOT_PASSWORD")
-                ];
-                dirs = lib.unique (
-                  map dirOf (lib.attrValues files ++ lib.optional host.encrypted disk.initrdHostKey)
-                );
-                tags = lib.optionals (lib.elem "server" host.roles) os.local.site.network.tailnet.serverTags;
-                generate = { };
-                encryption_files = { };
-                advertisements = { };
-                disk_keys = { };
-                tang_port = "";
-                unlock = "";
-              }
-              // encryption
-            )}
+            shift
+            # Exit 255 means no session under the configured host key, as on a provider image or installer
+            ${ssh} root@${host.address} ${lib.escapeShellArg booted} 2>/dev/null || {
+              case $?:$force_wipe in
+                255:* | *:1) ;;
+                *) die "${name} runs another system; pass --force-wipe to reinstall it" ;;
+              esac
+              (
+                umask 077
+                scratch=''${ mktemp -d; }
+                trap 'rm -rf -- "$scratch"' EXIT
+                cd "$scratch" || exit
+                ${lib.optionalString host.encrypted ''
+                  op item get ${diskKey} --vault ${vault} >/dev/null 2>&1 ||
+                    op item create --vault ${vault} --category password --title ${diskKey} --generate-password=64,letters,digits >/dev/null
+                  op item get ${initrdKey} --vault ${vault} >/dev/null 2>&1 || {
+                    ssh-keygen -q -t ed25519 -N "" -C ${initrdKey} -f initrd-key
+                    op item create --vault ${vault} --category "API Credential" --title ${initrdKey} "token[concealed]=$(<initrd-key)" >/dev/null
+                  }
+                ''}
+                mapfile -d $'\x1e' -t value < <(op inject -i ${template})
+                wait "$!"
+                mkdir -p ${dirs}
+                ${lib.concatImapStringsSep "\n" (
+                  index: secret:
+                  "${secret.value.render "\"\${value[${toString (index - 1)}]}\""} >${lib.escapeShellArg secret.value.path}"
+                ) secrets}
+                [[ ''${ ssh-keygen -y -f files${hostKeyFile} | tee files${hostKeyFile}.pub; } == ${lib.escapeShellArg host.hostKey}* ]] ||
+                  die "${name} key in 1Password differs from its configured identity"
+                ${lib.concatMapAttrsStringSep "\n" (fqdn: path: ''
+                  ssh root@${fqdn} curl -sf http://127.0.0.1:${disk.tangPort}/adv >keys${path} ||
+                    die "${fqdn} serves no Tang advertisement; deploy it with ${name} in the fleet first"
+                '') advertisements}
+                rom --platform nix build -- --out-link result ${derivations}
+                # Auth key expires an hour after minting, so minting follows the build
+                tailnet-key ${lib.escapeShellArgs ([ "install ${name}" ] ++ tags)} >${authKeyFile}
+                nixos-anywhere ${sshOptionArgs} --target-host root@${host.address} --build-on local \
+                  --store-paths ${out.diskoScript} ${out.toplevel} --extra-files files ${encryptionArgs} "$@"
+              )
+            }
+            # Encrypted host whose Tang and TPM pins stay silent takes its disk key through the initrd sshd
+            ${joined} || ${lib.optionalString host.encrypted "{ ${diskUnlock name host} && ${joined}; } ||"} die "${name} did not boot ${out.toplevel}, settle, and join the tailnet"
+            # Reinstall joins as a new device, which takes the host's tailnet name from the old one
+            tscli list devices -o json |
+              jq -r --arg id "$id" --arg fqdn ${lib.escapeShellArg host.fqdn} '.[] | select(.nodeId != $id and .name == $fqdn).nodeId' |
+              xargs -r -I{} tscli delete device --device {}
+            tscli set device name --device "$id" --name ${name}
+            printf '%s\n' ${lib.escapeShellArg "install: ${name} runs ${out.toplevel}"} >&2
             ;;
         '';
 
@@ -150,72 +198,16 @@ in
           pkgs.rom
         ];
         text = ''
-          usage=${lib.escapeShellArg "usage: install [--force-wipe] {${lib.concatStringsSep "|" (lib.attrNames deployHosts)}} [nixos-anywhere options]"}
           die() { printf 'install: %s\n' "$*" >&2; exit 1; }
-          create_password() { op item create --vault ${vault} --category password --title "$1" --generate-password=64,letters,digits >/dev/null; }
-          create_ssh() {
-            ssh-keygen -q -t ed25519 -N "" -C "$1" -f "$scratch/$1"
-            op item create --vault ${vault} --category "API Credential" --title "$1" "token[concealed]=$(<"$scratch/$1")" >/dev/null
-          }
           force_wipe=0
           [[ ''${1-} != --force-wipe ]] || { force_wipe=1; shift; }
           case ''${1-} in
-            ${lib.concatMapAttrsStringSep "\n" renderRow deployHosts}
-            *) printf '%s\n' "$usage" >&2; exit 2 ;;
+            ${lib.concatMapAttrsStringSep "\n" installer deployHosts}
+            *)
+              printf '%s\n' ${lib.escapeShellArg "usage: install [--force-wipe] {${lib.concatStringsSep "|" (lib.attrNames deployHosts)}} [nixos-anywhere options]"} >&2
+              exit 2
+              ;;
           esac
-          host=$1
-          shift
-          installed_ssh=(ssh ${lib.escapeShellArgs deploySshOpts} -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts")
-
-          # Exit 255 means no session under the configured host key, as on a provider image or installer
-          "''${installed_ssh[@]}" "root@$address" "$booted" 2>/dev/null || {
-            case $?:$force_wipe in
-              255:* | *:1) ;;
-              *) die "$host runs another system; pass --force-wipe to reinstall it" ;;
-            esac
-            umask 077
-            scratch=''${ mktemp -d; }
-            trap 'rm -rf -- "$scratch"' EXIT
-            root=$scratch/root
-            mkdir -p "''${dirs[@]/#/$root}"
-            mapfile -d $'\x1e' -t vault < <(printf '%s' "$bundle" | op inject)
-            wait "$!"
-            printf '%s\n' "''${vault[0]}" >"$root$host_key_file"
-            ssh-keygen -y -f "$root$host_key_file" >"$root$host_key_file.pub"
-            [[ $(<"$root$host_key_file.pub") == "$expected_public_key"* ]] || die "$host key in 1Password differs from its configured identity"
-            printf '%s' "''${vault[1]}" >"$root$op_sa"
-            printf '%s\n' "''${vault[2]}" | mkpasswd --method=yescrypt --stdin >"$root$root_pw_file"
-            for item in "''${!generate[@]}"; do
-              op item get "$item" --vault ${vault} >/dev/null 2>&1 || "create_''${generate[$item]}" "$item"
-            done
-            for ref in "''${!encryption_files[@]}"; do op read --out-file "$scratch/''${encryption_files[$ref]}" "$ref" >/dev/null; done
-            # Advertisements come over each server's verified SSH, so the binding trusts no first answer from plain HTTP
-            for fqdn in "''${!advertisements[@]}"; do
-              mkdir -p "$scratch/''${advertisements[$fqdn]%/*}"
-              ssh "root@$fqdn" curl -sf "http://127.0.0.1:$tang_port/adv" >"$scratch/''${advertisements[$fqdn]}" ||
-                die "$fqdn serves no Tang advertisement; deploy it with $host in the fleet first"
-            done
-            encryption_args=()
-            for target in "''${!disk_keys[@]}"; do encryption_args+=(--disk-encryption-keys "$target" "$scratch/''${disk_keys[$target]}"); done
-            rom --platform nix build -- --no-update-lock-file --out-link "$scratch/result" \
-              ${lib.escapeShellArg "path:${self.outPath}"}#nixosConfigurations."$host".config.system.build.{diskoScript,toplevel}
-            # Auth key expires an hour after minting, so minting follows the build
-            tailnet-key "install $host" "''${tags[@]}" >"$root$auth_key_file"
-            nixos-anywhere ${lib.escapeShellArgs (flags "--ssh-option" sshOptions)} --target-host "root@$address" \
-              --build-on local --no-use-machine-substituters --store-paths "$disko_script" "$toplevel" --extra-files "$root" "''${encryption_args[@]}" "$@"
-          }
-
-          # Connection attempts span the reboot, and tailscale wait holds until the config-file auth key logs the node in
-          joined() { id=''${ "''${installed_ssh[@]}" -o ConnectionAttempts=90 "root@$address" "$ready" | jq -er .Self.ID; }; }
-          # Encrypted host whose Tang and TPM pins stay silent takes its disk key through the initrd sshd
-          joined || { [[ -n $unlock ]] && eval "$unlock" && joined; } ||
-            die "$host did not boot $toplevel, settle, and join the tailnet"
-          # Reinstall joins as a new device, which takes the host's tailnet name from the old one
-          tscli list devices -o json |
-            jq -r --arg id "$id" --arg fqdn "$fqdn" '.[] | select(.nodeId != $id and .name == $fqdn).nodeId' |
-            xargs -r -I{} tscli delete device --device {}
-          tscli set device name --device "$id" --name "$host"
-          printf 'install: %s runs %s\n' "$host" "$toplevel" >&2
         '';
         meta.description = "Install a deployable NixOS host from this flake";
       };

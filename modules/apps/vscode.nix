@@ -407,13 +407,12 @@ in
       # Desired set installs once per machine so later uninstalls stay, and the Pkl VSIX follows its pin
       local.activationStamps.installVSCodeExtensions = { };
       home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] ''
-        provisionVSCodeExtensions() (
-          local cli=${lib.escapeShellArg code-insiders} index=${lib.escapeShellArg extensionsFile}
-          local bootstrap=false pin
-          local -a release pre code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"
+        (
+          cli=${lib.escapeShellArg code-insiders} index=${lib.escapeShellArg extensionsFile} bootstrap=false
+          code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"
             --user-data-dir ${lib.escapeShellArg userDataDir} --extensions-dir ${lib.escapeShellArg extensionsDir})
-          [[ ! -v DRY_RUN ]] || return 0
-          [[ -x $cli ]] || return
+          [[ ! -v DRY_RUN ]] || exit 0
+          [[ -x $cli ]] || exit
           [[ -e ${lib.escapeShellArg "${config.xdg.stateHome}/activation/installVSCodeExtensions.stamp"} ]] || bootstrap=true
           [[ -e $index ]] || index=/dev/null
           {
@@ -431,14 +430,12 @@ in
                    | map(select($bootstrap and $installed[ascii_downcase] == null) | "--install-extension", .) | join(" "))
               ' "$index"
           )
-          wait "$!" || return
-          [[ -z $pin ]] || run "''${code[@]}" --install-extension "$pin" || return
+          wait "$!" || exit
+          [[ -z $pin ]] || run "''${code[@]}" --install-extension "$pin" || exit
           # CLI requests prereleases for the entire Marketplace batch
-          (( ! ''${#release[@]} )) || run "''${code[@]}" "''${release[@]}" || return
+          (( ! ''${#release[@]} )) || run "''${code[@]}" "''${release[@]}" || exit
           (( ! ''${#pre[@]} )) || run "''${code[@]}" --pre-release "''${pre[@]}"
-        )
-        provisionVSCodeExtensions || _stamp_write=0
-        unset -f provisionVSCodeExtensions
+        ) || _stamp_write=0
       '';
     };
 }

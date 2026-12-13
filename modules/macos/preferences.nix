@@ -245,8 +245,8 @@
         "com.apple.controlcenter".AirplayReceiverEnabled = false;
         # Per-host copies the Trackpad settings pane pairs with the driver keys
         NSGlobalDomain = {
-          "com.apple.trackpad.threeFingerHorizSwipeGesture" = 2;
-          "com.apple.trackpad.fourFingerHorizSwipeGesture" = 2;
+          "com.apple.trackpad.threeFingerHorizSwipeGesture" = trackpad.TrackpadThreeFingerHorizSwipeGesture;
+          "com.apple.trackpad.fourFingerHorizSwipeGesture" = trackpad.TrackpadFourFingerHorizSwipeGesture;
         };
       };
 

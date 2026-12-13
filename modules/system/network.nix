@@ -8,6 +8,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local) hosts;
+  option = type: default: mkOption { inherit type default; };
 
   # --- [NETWORK_SCHEMA] -----------------------------------------------------------------
 
@@ -21,10 +22,7 @@ let
         store = mkOption { type = types.str; };
         publicKey = mkOption { type = types.str; };
         priority = mkOption { type = types.int; };
-        workstationOnly = mkOption {
-          type = types.bool;
-          default = false;
-        };
+        workstationOnly = option types.bool false;
         authRead = mkDerived types.bool (lib.hasPrefix "s3://" config.store) // {
           defaultText = lib.literalMD "whether the store is an S3 bucket";
         };
@@ -66,10 +64,7 @@ let
             defaultText = lib.literalMD "the host whose aspects include the service name";
           };
           # HTTP path that answers 2xx once the service is ready
-          health = mkOption {
-            type = types.nullOr types.str;
-            default = null;
-          };
+          health = option (types.nullOr types.str) null;
         };
       }
     );
@@ -82,12 +77,11 @@ let
       options = {
         reverseDns = mkOption { type = types.str; };
         domain = mkOption { type = types.str; };
-        services = mkOption {
-          type = types.lazyAttrsOf (serviceType config);
-          default = { };
-        };
+        services = option (types.lazyAttrsOf (serviceType config)) { };
         # GitHub account that owns every local.users repository
         github.owner = mkOption { type = types.str; };
+        # Developer account extension releases publish under
+        chromeWebStore.publisherId = mkOption { type = types.str; };
         cloudflare = {
           accountId = mkOption { type = types.str; };
           r2Endpoint =
@@ -96,41 +90,20 @@ let
               defaultText = lib.literalMD "the Cloudflare R2 HTTPS endpoint for the configured account";
             };
           # R2 bucket names by role, read by the cache store, the Nx cache service and infrastructure code
-          buckets = mkOption {
-            type = types.attrsOf types.str;
-            default = { };
-          };
+          buckets = option (types.attrsOf types.str) { };
         };
         tailnet = {
-          magicDnsSuffix = mkOption {
-            type = types.nullOr types.str;
-            default = null;
-          };
-          cidrs = mkOption {
-            type = types.listOf types.str;
-            default = [ ];
-          };
+          magicDnsSuffix = option (types.nullOr types.str) null;
+          cidrs = option (types.listOf types.str) [ ];
           # Tailnet policy grants root Tailscale SSH on these tags
-          serverTags = mkOption {
-            type = types.listOf types.str;
-            default = [ ];
-          };
-          peerRelayPort = mkOption {
-            type = types.nullOr types.port;
-            default = null;
-          };
+          serverTags = option (types.listOf types.str) [ ];
+          peerRelayPort = option (types.nullOr types.port) null;
         };
-        caches = mkOption {
-          type = types.lazyAttrsOf cacheType;
-          default = { };
-        };
+        caches = option (types.lazyAttrsOf cacheType) { };
       };
     }
   );
-  networkOption = mkOption {
-    type = networkType;
-    default = { };
-  };
+  networkOption = option networkType { };
 
   # --- [NETWORK_DEFAULTS] ---------------------------------------------------------------
 
@@ -147,11 +120,13 @@ let
         nx-cache.health = mkDefault "/health";
       };
       github.owner = mkDefault "bsamiee";
+      chromeWebStore.publisherId = mkDefault "ead12e33-919c-497e-b162-59d21db1294a";
       cloudflare = {
         accountId = mkDefault "e04239eae80b99670a656ccd11e546c8";
         buckets = {
           nixCache = mkDefault "nix-cache";
           nxCache = mkDefault "nx-cache";
+          ciCache = mkDefault "ci-cache";
         };
       };
       tailnet = {
@@ -194,10 +169,7 @@ let
         {
           options.local = {
             # Bijective port ledger: "<port>" -> "<owner>"; conflicting claims fail eval with both file+line locations
-            ports = mkOption {
-              type = types.attrsOf types.str;
-              default = { };
-            };
+            ports = option (types.attrsOf types.str) { };
             servicePorts = mkOption {
               type = types.attrsOf types.port;
               readOnly = true;
@@ -217,10 +189,6 @@ let
                         type = types.port;
                         default = servicePorts.${name};
                         defaultText = lib.literalExpression "config.local.servicePorts.<name>";
-                      };
-                      readTimeout = mkOption {
-                        type = types.nullOr types.nonEmptyStr;
-                        default = null;
                       };
                     };
                   }

@@ -161,9 +161,7 @@ in
 
             apply_handlers() {
               local registered report
-              local -a args=()
-              [[ -z ''${types[$1]} ]] || args+=(--type-file "''${types[$1]}")
-              [[ -z ''${urls[$1]-} ]] || args+=(--url-file "''${urls[$1]}")
+              local -a args=(''${types[$1]:+--type-file "''${types[$1]}"} ''${urls[$1]:+--url-file "''${urls[$1]}"})
               (( ''${#args[@]} )) || return 0
               registered=''${ utiluti app for-id "''${ids[$1]}"; } || return
               [[ -d "''${registered%%$'\n'*}" ]] || { printf 'Skipping unregistered app %s\n' "''${ids[$1]}" >&2; return 0; }

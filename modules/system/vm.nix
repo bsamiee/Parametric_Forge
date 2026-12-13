@@ -8,6 +8,18 @@
   withSystem,
   ...
 }:
+let
+  # Runner creates a VZ guest's data disk once, so a larger declared size grows the sparse file before the guest boots
+  growDisk =
+    pkgs: dir: guest:
+    let
+      inherit (guest.virtualisation) diskSize vz;
+    in
+    lib.optionalString (vz.diskImage != null) ''
+      disk=${dir}/${lib.removePrefix "./" vz.diskImage}
+      [[ ! -e $disk ]] || ${lib.getExe' pkgs.coreutils "truncate"} -s '>${toString diskSize}M' "$disk"
+    '';
+in
 {
 
   # --- [DARWIN] -------------------------------------------------------------------------
@@ -29,11 +41,9 @@
     {
       # Runner presses the guest's power button and waits 30 s before forcing it off, past launchd's 20 s default
       launchd.daemons.linux-builder.serviceConfig.ExitTimeOut = 45;
-      # Runner creates the data disk once, so a larger diskSize grows the sparse file before the guest boots
-      system.activationScripts.preActivation.text = lib.mkAfter ''
-        disk=${linux-builder.workingDirectory}/${guest.networking.hostName}.qcow2
-        [[ ! -e $disk ]] || ${pkgs.coreutils}/bin/truncate -s '>${toString guest.virtualisation.diskSize}M' "$disk"
-      '';
+      system.activationScripts.preActivation.text = lib.mkAfter (
+        growDisk pkgs (lib.escapeShellArg linux-builder.workingDirectory) guest
+      );
       nix.linux-builder = {
         enable = true;
         package = pkgs.darwin.linux-builder-vz;
@@ -65,18 +75,14 @@
                 diskSize = 96 * 1024;
               };
               vz = {
-                # Forge runner carries the read-only share and fixed MAC patches the shared guest module writes
+                # Local runner carries the read-only share and fixed MAC patches the shared guest module writes
                 package = vzvm;
                 # Detached containers outlive forwarded connections, so the guest stays up
                 idleTimeout = null;
                 # M3 or newer under macOS 15 boots the guest at EL2 with a working /dev/kvm
                 nestedVirtualization = true;
               };
-              docker = {
-                enable = true;
-                # Root is tmpfs, and the data disk mounted at /nix persists
-                daemon.settings.data-root = "/nix/var/lib/docker";
-              };
+              docker.enable = true;
             };
             users.users.${user.username} = {
               isNormalUser = true;
@@ -113,7 +119,7 @@
 
     # --- [VZ]
 
-    # Guest shared by every VZ runner: clock, stable lease, console, disk growth, and Rosetta's translation cache
+    # Guest shared by every VZ runner: clock, stable lease, console, disk growth, container storage, and Rosetta's translation cache
     vz-guest =
       { config, lib, ... }:
       let
@@ -145,6 +151,8 @@
         ];
         # Runner creates the data disk once, so a larger declared size reaches the filesystem at boot
         fileSystems."/nix" = lib.mkIf persistent (lib.mkVMOverride { autoResize = true; });
+        # Root is tmpfs, so a container engine keeps images and volumes on the data disk
+        virtualisation.docker.daemon.settings.data-root = lib.mkIf persistent "/nix/var/lib/docker";
         # Rosetta's ahead-of-time cache answers on the socket the runner's caching option names, kept on the data disk
         systemd.services.rosettad = lib.mkIf (rosetta.enable && persistent) {
           wantedBy = [ "multi-user.target" ];
@@ -178,8 +186,8 @@
         ...
       }:
       let
-        inherit (config.local.host) sshPort;
-        persistent = config.virtualisation.vz.diskImage != null;
+        inherit (config.local) host;
+        persistent = host.disk != null;
         persist = "/nix/persist";
       in
       {
@@ -211,13 +219,14 @@
           min-free = "${toString (config.virtualisation.memorySize / 16)}M";
           max-free = "${toString (config.virtualisation.memorySize / 4)}M";
         };
+        # Row's cores, memory, and data disk size the guest, and a row without a disk keeps its store in guest RAM
         config.virtualisation = {
           # vz-vm.nix asserts an aarch64-darwin launcher
-          host.pkgs = withSystem config.local.site.hosts.${config.local.host.launchHost}.system (
-            { pkgs, ... }: pkgs
-          );
-          cores = lib.mkIf (config.local.host.cores != null) config.local.host.cores;
-          writableStoreUseTmpfs = lib.mkDefault (config.virtualisation.vz.diskImage == null);
+          host.pkgs = withSystem config.local.site.hosts.${host.launchHost}.system ({ pkgs, ... }: pkgs);
+          cores = lib.mkIf (host.cores != null) host.cores;
+          memorySize = lib.mkIf (host.memory != null) host.memory;
+          diskSize = lib.mkIf persistent host.disk;
+          writableStoreUseTmpfs = !persistent;
           # Caller's directory, or VZVM_WORKSPACE, expands when the runner starts
           sharedDirectories.workspace = {
             source = ''"''${VZVM_WORKSPACE:-$PWD}"'';
@@ -228,10 +237,10 @@
             # Upstream runner writes shares without access modes, so the patched vzvm opens the workspace read-only by tag
             extraConfig.readOnlyShares = [ config.virtualisation.sharedDirectories.workspace.tag ];
             rosetta.enable = lib.mkDefault false;
-            diskImage = lib.mkDefault null;
+            diskImage = lib.mkIf (!persistent) null;
             # systemd-ssh-generator serves SSH on the guest's vsock port 22
-            forwardPorts = lib.optional (sshPort != null) {
-              host.port = sshPort;
+            forwardPorts = lib.optional (host.sshPort != null) {
+              host.port = host.sshPort;
               guest.port = 22;
             };
           };
@@ -277,7 +286,6 @@
           ProcessSizeMax = lib.mkOverride 900 0;
         };
         boot.tmp.useTmpfs = true;
-        virtualisation.memorySize = lib.mkDefault 8192;
       };
 
     # --- [BARE_METAL]
@@ -340,6 +348,9 @@
         )
         |> lib.mapAttrs' (
           name: _:
+          let
+            guest = self.nixosConfigurations.${name}.config;
+          in
           lib.nameValuePair "vm-${name}" (
             pkgs.writeShellApplication {
               name = "vm-${name}";
@@ -347,20 +358,11 @@
                 description = "Run the ${name} Virtualization.framework guest";
                 hydraPlatforms = [ ];
               };
-              runtimeInputs = [ pkgs.coreutils ];
-              # Runner creates the data disk once, so a larger diskSize grows the sparse file before the guest boots
-              text =
-                let
-                  guest = self.nixosConfigurations.${name}.config.virtualisation;
-                in
-                ''
-                  export VZVM_STATE_DIR="''${VZVM_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/vzvm/${name}}"
-                  ${lib.optionalString (guest.vz.diskImage != null) ''
-                    disk="$VZVM_STATE_DIR/${lib.removePrefix "./" guest.vz.diskImage}"
-                    [[ ! -e $disk ]] || truncate -s '>${toString guest.diskSize}M' "$disk"
-                  ''}
-                  exec ${lib.getExe self.nixosConfigurations.${name}.config.system.build.vm} "$@"
-                '';
+              text = ''
+                export VZVM_STATE_DIR="''${VZVM_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/vzvm/${name}}"
+                ${growDisk pkgs ''"$VZVM_STATE_DIR"'' guest}
+                exec ${lib.getExe guest.system.build.vm} "$@"
+              '';
             }
           )
         );

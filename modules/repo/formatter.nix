@@ -346,16 +346,14 @@ in
                   };
                   timeout-too-long.max = 120;
                   # Every CI job reads and publishes the private cache
-                  secrets-outside-env.allow = [
-                    "NIX_CACHE_R2_ACCESS_KEY"
-                    "NIX_CACHE_R2_SECRET_KEY"
-                    "NIX_CACHE_SIGNING_KEY"
-                  ];
+                  secrets-outside-env.allow = lib.filter (lib.hasPrefix "NIX_CACHE_") (
+                    lib.attrNames config.local.secrets.refs
+                  );
                 };
                 # Hosted labels the workflows name beside the CI plan's runners
                 self-hosted-runner = {
                   labels = lib.uniqueStrings (
-                    [ "ubuntu-slim" ] ++ lib.catAttrs "runner" (lib.attrValues config.local.ci.runners)
+                    [ "ubuntu-slim" ] ++ lib.catAttrs "runner" (lib.attrValues config.flake.lib.ciPlan.runners)
                   );
                   strict-labels = true;
                 };

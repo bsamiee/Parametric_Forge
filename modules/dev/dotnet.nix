@@ -15,11 +15,6 @@ in
         ...
       }:
       let
-        inherit (config.local) host;
-
-        # --- [DOTNET]
-
-        withDotnet = host.homeManager;
         dotnetRoot = "${pkgs.local.dotnet-sdk}/share/dotnet";
         dotnetArch =
           pkgs.stdenv.hostPlatform.system
@@ -40,16 +35,14 @@ in
 
         # --- [ENVIRONMENT]
 
-        config.environment = {
-          variables = lib.mkIf withDotnet {
+        config.environment = lib.mkIf config.local.host.homeManager {
+          variables = {
             DOTNET_ROOT = dotnetRoot;
             DOTNET_CLI_TELEMETRY_OPTOUT = "1";
             DOTNET_GENERATE_ASPNET_CERTIFICATE = "false";
             DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = "false";
           };
-          etc."dotnet/install_location_${dotnetArch}" = lib.mkIf withDotnet {
-            text = "${dotnetRoot}\n";
-          };
+          etc."dotnet/install_location_${dotnetArch}".text = "${dotnetRoot}\n";
         };
       };
 
@@ -81,15 +74,15 @@ in
         dotnetTools =
           manifest.tools.dotnet
           |> lib.filterAttrs (_: row: !(row.envOnly or false))
-          |> lib.mapAttrsToList (name: _: pkgs.local.${name});
+          |> lib.attrNames
+          |> map (name: pkgs.local.${name});
       in
       {
 
         # --- [DEFINITIONS]
 
-        local.redeploy.cleaners.nuget = {
-          command = "DOTNET_EnableDiagnostics=0 NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
-        };
+        local.redeploy.cleaners.nuget.command =
+          "DOTNET_EnableDiagnostics=0 NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
         local.redeploy.cleaners.testing-pipes.reap."." = {
           dirs = [ testingPipes ];
           when = "[[ -S $path ]]";

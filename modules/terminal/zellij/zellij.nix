@@ -414,9 +414,7 @@ in
         inherit (flakeZellij) asks;
         package = zellijPkg;
       };
-      config.local.activationStamps.zellijPluginGrants.paths = [
-        (lib.escapeShellArg permissionsFile)
-      ];
+      config.local.activationStamps.zellijPluginGrants.paths = [ permissionsFile ];
 
       # --- [PACKAGES]
 

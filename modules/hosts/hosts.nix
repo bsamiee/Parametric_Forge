@@ -53,8 +53,9 @@ let
     ]
     ++ lib.optional withHm "homeManager";
   aspectNames =
-    classes: lib.uniqueStrings (lib.concatMap (class: lib.attrNames aspects.${class}) classes);
-  modalityNames = class: namesWithPrefix "modality-" (aspectNames [ class ]);
+    classes: lib.uniqueStrings (lib.concatMap (class: lib.attrNames aspects.${class} or { }) classes);
+  modalityNames =
+    class: namesWithPrefix "modality-" (aspectNames [ class ]) ++ classSpec.${class}.modalities or [ ];
   roleNames = class: withHm: namesWithPrefix "role-" (aspectNames (classesFor class withHm));
   # mkHost imports base and the aspect named for the host's class on every host
   reservedAspect =
@@ -86,9 +87,26 @@ let
       eval = inputs.nixpkgs.lib.nixosSystem;
       imports = [ inputs.nixpkgs.nixosModules.readOnlyPkgs ];
     };
+    # Foreign guest OS its launch host's apply command configures, with no evaluation or state version of its own
+    windows = {
+      kernel = "windows";
+      homePrefix = "C:/Users";
+      logSubdir = null;
+      versionType = types.nullOr types.str;
+      eval = null;
+      imports = [ ];
+      modalities = [ "vm-parallels" ];
+    };
   };
   kernelClass = lib.mapAttrs' (class: spec: lib.nameValuePair spec.kernel class) classSpec;
   parse = lib.systems.parse.mkSystemFromString;
+  # Guest OSes without a Nix system of their own run on the fleet's CPUs
+  guestSystems = map (system: "${(parse system).cpu.name}-windows") systems |> lib.unique;
+  # Hypervisor modalities and the class of host that launches their guests
+  launchers = {
+    vm-vz = "darwin";
+    vm-parallels = "darwin";
+  };
 
   # --- [HOST_SCHEMA] --------------------------------------------------------------------
 
@@ -104,7 +122,7 @@ let
     {
       options = {
         name = mkDerived types.str name;
-        system = mkOption { type = types.enum systems; };
+        system = mkOption { type = types.enum (systems ++ guestSystems); };
         class = mkDerived (types.enum (
           lib.attrNames classSpec
         )) kernelClass.${(parse config.system).kernel.name};
@@ -119,20 +137,27 @@ let
         roles = defaultOption (types.listOf (types.enum (roleNames config.class true))) (
           lib.optional config.deploy "server"
         );
-        homeManager = defaultOption types.bool (!lib.elem "server" config.roles);
+        homeManager = defaultOption types.bool (spec.eval != null && !lib.elem "server" config.roles);
         aspects = listOption (types.enum (selectableAspectsFor config.class config.homeManager));
-        stateVersion = mkOption {
-          type =
-            types.coercedTo spec.versionType
-              (os: {
-                inherit os;
-                hm = toString os;
-              })
-              (record {
-                os = mkOption { type = spec.versionType; };
-                hm = nullable types.str;
-              });
-        };
+        stateVersion =
+          mkOption {
+            type =
+              types.coercedTo spec.versionType
+                (os: {
+                  inherit os;
+                  hm = toString os;
+                })
+                (record {
+                  os = mkOption { type = spec.versionType; };
+                  hm = nullable types.str;
+                });
+          }
+          // lib.optionalAttrs (spec.eval == null) {
+            default = {
+              os = null;
+              hm = null;
+            };
+          };
         uplink = nullable (record {
           addresses = mkOption {
             type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+/[0-9]{1,3}");
@@ -142,6 +167,9 @@ let
         # CPU cores the host's concurrent builds share, split evenly across its jobs
         cores = nullable types.ints.positive;
         jobs = defaultOption types.ints.positive 1;
+        # Memory and persistent data disk in MiB a guest's launcher allocates, and a guest without a disk keeps no state
+        memory = nullable types.ints.positive;
+        disk = nullable types.ints.positive;
         hostKey = nullable (types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}");
         # Root partition LUKS state the install wrote, which only a reinstall changes
         encrypted = defaultOption types.bool config.deploy;
@@ -152,13 +180,13 @@ let
             "big-parallel"
           ];
         });
-        # Sole Darwin host of the guest's CPU launches a vm-vz guest that names none
+        # Sole host of the launcher class and the guest's CPU launches a hypervisor guest that names none
         launchHost =
           nullable (types.enum (lib.attrNames hosts))
-          // lib.optionalAttrs (config.modality == "vm-vz") {
+          // lib.optionalAttrs (launchers ? ${toString config.modality}) {
             default = lib.findSingle (
               peer:
-              hosts.${peer}.class == "darwin"
+              hosts.${peer}.class == launchers.${config.modality}
               && (parse hosts.${peer}.system).cpu.name == (parse config.system).cpu.name
             ) null null (lib.attrNames hosts);
           };

@@ -810,6 +810,11 @@
         },
         "version": "0.30.0"
     },
+    "scoop-installer": {
+        "hash": "sha256-TS4J3cbeulJo3IEl9SNMFjJ8w/ObEEFy6R/jg4rJxjk=",
+        "url": "https://raw.githubusercontent.com/ScoopInstaller/Install/e983215f03f87e63e341337fe106fb5fc9c35bd1/install.ps1",
+        "version": "e983215f03f87e63e341337fe106fb5fc9c35bd1"
+    },
     "single-file-cli": {
         "assets": {
             "aarch64-darwin": {
@@ -979,6 +984,11 @@
             }
         },
         "version": "1.0.0"
+    },
+    "win11debloat": {
+        "hash": "sha256-a/FPLbsaJDztNwBk+Zp/VQWlsx8Fx+mQNhHkddDi7UU=",
+        "url": "https://github.com/Raphire/Win11Debloat/releases/download/2026.12.09/Win11Debloat.zip",
+        "version": "2026.12.09"
     },
     "xcodes": {
         "assets": {

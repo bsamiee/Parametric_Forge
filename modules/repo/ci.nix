@@ -6,45 +6,47 @@
   ...
 }:
 let
-  inherit (lib) mkOption types;
   inherit (config.local) hosts network users;
-  inherit (config.local.ci) runners;
+
+  # --- [RUNNERS] ------------------------------------------------------------------------
+
+  # Hosted runner label and job timeout in minutes by Nix system
+  runners = {
+    aarch64-linux = {
+      runner = "ubuntu-26.04-arm";
+      timeout = 60;
+    };
+    x86_64-linux = {
+      runner = "ubuntu-26.04";
+      timeout = 60;
+    };
+    aarch64-darwin = {
+      runner = "xcode-27";
+      timeout = 90;
+    };
+  };
 
   # --- [CACHED_TOOLS] -------------------------------------------------------------------
 
-  # Tools project shells fetch from the private cache beyond this flake's own shells
+  # Tools project shells fetch from the private cache beyond this flake's shells and exported packages
   extraPackages = [
     "blender-daily-linux"
     "blender-ext"
     "cargo-dylint"
     "cargo-nextest"
     "cargo-zigbuild"
-    "clangsharp"
     "codelldb"
     "dncdbg"
-    "dotnet-counters"
-    "dotnet-dump"
-    "dotnet-stack"
-    "dotnet-trace"
     "extendscript-debug"
     "fontspector"
-    "ghidra"
-    "icu4x-datagen"
-    "ilspycmd"
-    "javac-plugins"
     "jscpd"
-    "llvm23-sysroot"
     "mq"
     "oxfmt"
     "pnpm"
-    "pnpm_12"
     "ruff"
     "ryl"
-    "svg_to_ico"
-    "tombi"
     "ty"
     "uv"
-    "vcpkg"
     "yak"
   ];
 
@@ -54,33 +56,6 @@ let
   nixosOn = system: onSystem system self.nixosConfigurations;
 in
 {
-
-  # --- [OPTIONS] ------------------------------------------------------------------------
-
-  options.local.ci.runners = mkOption {
-    type = types.attrsOf (
-      types.submodule {
-        options = {
-          runner = mkOption { type = types.str; };
-          timeout = mkOption { type = types.ints.positive; };
-        };
-      }
-    );
-    default = {
-      aarch64-linux = {
-        runner = "ubuntu-26.04-arm";
-        timeout = 60;
-      };
-      x86_64-linux = {
-        runner = "ubuntu-26.04";
-        timeout = 60;
-      };
-      aarch64-darwin = {
-        runner = "xcode-27";
-        timeout = 90;
-      };
-    };
-  };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
@@ -116,6 +91,8 @@ in
   config.flake.lib.ciPlan = {
     inherit runners;
     inherit (network.github) owner;
+    # Job phases the plan schedules, as probe hosts only evaluate
+    phases = lib.attrNames (removeAttrs config.flake.hydraJobs [ "probes" ]);
     # Repositories whose pinned platform revision follows each release
     downstream =
       lib.attrValues users
@@ -131,6 +108,25 @@ in
         pkgs.nix-eval-jobs
         pkgs.nix-fast-build
       ];
+      # Evaluates every job and prints the workflow outputs: phase matrices of the rows missing from the caches
+      legacyPackages.ci-plan = pkgs.writeShellApplication {
+        name = "ci-plan";
+        runtimeInputs = [
+          pkgs.jq
+          pkgs.nix-eval-jobs
+        ];
+        text = ''
+          nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status --workers 4 --max-memory-size 3072 \
+            | jq -nr --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} '
+                [inputs] as $jobs
+                | ($jobs | map(select(has("error")) | "\(.attr): \(.error)\n") | add | values | halt_error(1)),
+                  ($jobs | map(select(.cacheStatus != "cached") | .attrPath[0:2] | select(.[0] | IN($plan.phases[]))) | unique
+                    | map({phase: .[0], system: .[1], attr: "hydraJobs.\(join("."))"} + $plan.runners[.[1]])
+                    | $plan.phases[] as $phase | "\($phase)=\(map(select(.phase == $phase)) | tojson)"),
+                  "owner=\($plan.owner)", "downstream=\($plan.downstream | tojson)"
+              '
+        '';
+      };
       legacyPackages.ci-env =
         lib.mapAttrsToList (name: path: {
           name = "shell-${name}";

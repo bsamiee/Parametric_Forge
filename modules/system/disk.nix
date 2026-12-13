@@ -81,23 +81,21 @@ in
         name = "luks-bind";
         runtimeInputs = [
           pkgs.clevis
-          pkgs.gnused
           pkgs.jq
         ];
+        # Slot list reads current when an sss binding already has the policy's shape, else names every stale sss slot
         text = ''
-          device=$1 key=$2 advertisements=$3
-          tpm='{}'
-          [[ ! -e /dev/tpmrm0 ]] || tpm='{"tpm2":{}}'
-          policy=''${ jq -cn --arg dir "$advertisements" --argjson tpm "$tpm" --argjson pins ${lib.escapeShellArg (builtins.toJSON tangPins)} \
-            '{t: 1, pins: ($tpm + ({tang: [$pins[] | {url, adv: "\($dir)/\(.name).jws"}]} | with_entries(select(.value != []))))}'; }
-          jq -e '.pins != {}' <<<"$policy" >/dev/null || { printf 'luks-bind: no tang server and no TPM can unlock %s\n' "$device" >&2; exit 1; }
-          shape='{tpm2: (.pins | has("tpm2")), tang: ([.pins.tang[]?.url] | sort)}'
-          want=''${ jq -c "$shape" <<<"$policy"; }
-          stale=()
-          while IFS=' ' read -r slot binding; do
-            [[ $(jq -c "$shape" <<<"$binding") != "$want" ]] || exit 0
-            stale+=("$slot")
-          done < <(clevis luks list -d "$device" | sed -n "s/^\([0-9]*\): sss '\(.*\)'\$/\1 \2/p")
+          device=$1 key=$2
+          tpm=false
+          [[ ! -e /dev/tpmrm0 ]] || tpm=true
+          policy=''${ jq -cn --arg device "$device" --arg dir "$3" --argjson tpm "$tpm" --argjson pins ${lib.escapeShellArg (builtins.toJSON tangPins)} '
+            {t: 1, pins: ([(select($tpm) | {tpm2: {}}), (select($pins != []) | {tang: [$pins[] | {url, adv: "\($dir)/\(.name).jws"}]})] | add // {})}
+            | (select(.pins == {}) | "luks-bind: no tang server and no TPM can unlock \($device)\n" | halt_error(1)), .'; }
+          mapfile -t stale < <(clevis luks list -d "$device" | jq -nRr --argjson policy "$policy" '
+            def shape: {tpm2: (.pins | has("tpm2")), tang: ([.pins.tang[]?.url] | sort)};
+            [inputs | capture("^(?<slot>[0-9]+): sss \u0027(?<cfg>.*)\u0027$") | .cfg |= fromjson]
+            | (select(any(.[]; .cfg | shape == ($policy | shape))) | "current") // .[].slot')
+          [[ ''${stale[0]-} != current ]] || exit 0
           clevis luks bind -y -d "$device" -k "$key" sss "$policy"
           for slot in "''${stale[@]}"; do clevis luks unbind -f -d "$device" -s "$slot"; done
         '';

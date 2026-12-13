@@ -16,12 +16,22 @@
 
       # --- [DOCKER]
 
+      # Engine policy for every host whose role enables Docker: running containers survive a daemon restart, and the weekly prune drops every unused image older than its interval
       virtualisation.docker = {
         # linux-builder guest evaluates on plain nixpkgs without the local scope
         package = lib.mkIf (pkgs ? local.docker) (lib.mkDefault pkgs.local.docker);
         logDriver = lib.mkDefault "local";
         extraPackages = lib.optional config.networking.nftables.enable pkgs.nftables;
+        autoPrune = {
+          enable = true;
+          flags = [
+            "--all"
+            "--filter"
+            "until=168h"
+          ];
+        };
         daemon.settings = {
+          live-restore = true;
           userland-proxy = lib.mkDefault false;
           firewall-backend = lib.mkIf config.networking.nftables.enable (lib.mkDefault "nftables");
           builder.gc = lib.mapAttrs (_: lib.mkDefault) {

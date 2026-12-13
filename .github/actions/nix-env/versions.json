@@ -15,13 +15,15 @@
                 "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
             ],
             "fallback": true,
+            "filetransfer-retry-attempts": 3,
+            "filetransfer-retry-max-delay": 5000,
             "flake-registry": "",
             "http3": true,
             "keep-going": true,
             "max-free": 6442450944,
             "max-jobs": "auto",
             "min-free": 2147483648,
-            "narinfo-cache-negative-ttl": 60,
+            "stalled-download-timeout": 30,
             "warn-dirty": false
         },
         "private": {
@@ -29,6 +31,11 @@
             "publish": "s3://nix-cache?endpoint=https://e04239eae80b99670a656ccd11e546c8.r2.cloudflarestorage.com&compression=zstd",
             "store": "s3://nix-cache?endpoint=https://e04239eae80b99670a656ccd11e546c8.r2.cloudflarestorage.com",
             "url": "s3://nix-cache?endpoint=https://e04239eae80b99670a656ccd11e546c8.r2.cloudflarestorage.com&priority=45"
+        },
+        "runnerOs": {
+            "macOS": {
+                "sandbox": "relaxed"
+            }
         },
         "strictEval": {
             "abort-on-warn": true,

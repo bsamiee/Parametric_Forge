@@ -42,30 +42,30 @@
         // {
           UnrealInsights = "Binaries/Mac/UnrealInsights.app/Contents/MacOS/UnrealInsights";
         };
-      # Each linked tool name reaches the dispatcher as its command argument
-      engineDispatcher = pkgs.writeShellApplication {
-        name = "unreal-engine-cli";
-        text = ''exec ${lib.getExe (pythonFor pkgs)} ${./unreal-engine-cli.py} ${
-          (pkgs.formats.json { }).generate "unreal-engine-cli.json" {
-            bins = engineBins;
-            launcher = "${support}/Epic/UnrealEngineLauncher/LauncherInstalled.dat";
-            registrations = "${support}/Epic/UnrealEngine/Install.ini";
-          }
-        } "''${0##*/}" "$@"'';
+      engineConfig = (pkgs.formats.json { }).generate "unreal-engine-cli.json" {
+        bins = engineBins;
+        launcher = "${support}/Epic/UnrealEngineLauncher/LauncherInstalled.dat";
+        registrations = "${support}/Epic/UnrealEngine/Install.ini";
       };
     in
     {
 
       # --- [PACKAGES]
 
+      # Each tool is a binary wrapper handing the dispatcher its own name as the command argument
       home.packages = [
-        (
-          engineBins
-          |> lib.mapAttrs' (
-            name: _: lib.nameValuePair "bin/${name}" (lib.getExe' engineDispatcher "unreal-engine-cli")
-          )
-          |> pkgs.linkFarm "unreal-engine-cli-bins"
-        )
+        (pkgs.runCommandLocal "unreal-engine-cli" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } (
+          lib.concatMapAttrsStringSep "\n" (
+            name: _:
+            "makeBinaryWrapper ${lib.getExe (pythonFor pkgs)} \"$out/bin\"/${lib.escapeShellArg name} ${
+              lib.concatMapStringsSep " " (flag: "--add-flag ${lib.escapeShellArg flag}") [
+                "${./unreal-engine-cli.py}"
+                "${engineConfig}"
+                name
+              ]
+            }"
+          ) engineBins
+        ))
       ];
 
       # --- [CONFIG_FILES]

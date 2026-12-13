@@ -11,7 +11,7 @@ mod trust;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
@@ -115,6 +115,12 @@ enum Action {
     },
     /// Evaluate the route again and rebuild its environment
     Reload,
+    /// Evaluate a stale route and warm its layout, detached from the shell that found it
+    #[command(hide = true)]
+    Refresh {
+        #[arg(long)]
+        dev_shell: Option<String>,
+    },
     /// Remove idle layouts whose Nix roots have expired
     Prune,
     /// Trust the locked flake at or above a path
@@ -275,9 +281,9 @@ impl Runtime {
         tracked: bool,
     ) -> Result<(BTreeMap<String, String>, Profile), Error> {
         self.trust.admit(root)?;
-        let route = route::resolve(self, root, cwd, choice, false)?;
+        let route::Resolved { route, current } = route::resolve(self, root, cwd, choice, false)?;
         let layout = self.layout(root, &route.attr);
-        let (env, profile) = layout.activate(root, &route.drv, base)?;
+        let (env, profile) = layout.activate(root, &route.drv, base, !current)?;
         layout.touch();
         let marks = tracked
             .then(|| Layer::new(route, root, cwd, layout.script(), base, &env).marks(&profile.path))
@@ -310,8 +316,9 @@ impl Runtime {
         let choice = layer.scope.is_none().then_some(layer.attr.as_str());
         self.trust.of(&layer.root) == Some(Verdict::Allowed)
             && layer.script.current()
-            && route::resolve(self, &layer.root, cwd, choice, false)
-                .is_ok_and(|route| route.attr == layer.attr && route.drv == layer.drv)
+            && route::resolve(self, &layer.root, cwd, choice, false).is_ok_and(|resolved| {
+                resolved.route.attr == layer.attr && resolved.route.drv == layer.drv
+            })
     }
 
     fn sync(&self, cwd: &Path, leave: bool, force: bool) -> Result<(), Error> {
@@ -395,11 +402,42 @@ impl Runtime {
             .root(cwd)
             .ok_or_else(|| Error::NoFlake(cwd.to_path_buf()))?;
         self.trust.admit(&root)?;
-        removed(
-            &self
-                .layout(&root, &route::resolve(self, &root, cwd, None, true)?.attr)
-                .script(),
+        self.layout(
+            &root,
+            &route::resolve(self, &root, cwd, None, true)?.route.attr,
         )
+        .forget()
+    }
+
+    // One refresh per route runs at a time, and a failed evaluation leaves the stale route serving
+    fn refresh(&self, cwd: &Path, choice: Option<&str>) -> Result<(), Error> {
+        let Some(root) = self.root(cwd) else {
+            return Ok(());
+        };
+        let guard = route::guard(self, &root, choice);
+        parent(&guard)?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&guard)
+            .map_err(at(&guard))?;
+        match lock.try_lock() {
+            Err(TryLockError::WouldBlock) => Ok(()),
+            Err(TryLockError::Error(error)) => Err(at(&guard)(error)),
+            // The successor's layout is built before its route publishes, so no shell meets a route without one
+            Ok(()) => route::renew(self, &root, cwd, choice, false, |route| {
+                self.layout(&root, &route.attr)
+                    .profile(
+                        &root,
+                        &route.drv,
+                        &base(&self.env, self.layer.as_ref()),
+                        false,
+                    )
+                    .map(drop)
+            })
+            .map(drop),
+        }
     }
 
     fn mark(&self, cwd: &Path, path: Option<&Path>, verdict: Verdict) -> Result<(), Error> {
@@ -425,7 +463,7 @@ impl Runtime {
         );
         match trust {
             Some(Verdict::Allowed) => {
-                let route = route::resolve(self, &root, cwd, None, false)?;
+                let route = route::resolve(self, &root, cwd, None, false)?.route;
                 let layout = self.layout(&root, &route.attr);
                 println!(
                     "attr: {}\nlayout: {}\ngcroot_alive: {}",
@@ -448,8 +486,9 @@ fn run() -> Result<(), Error> {
         Action::Export { format } => runtime.export(&cwd, format),
         Action::Sync { leave, force } => runtime.sync(&cwd, leave, force),
         Action::Exec { dev_shell, command } => runtime.exec(&cwd, dev_shell.as_deref(), &command),
-        Action::Hook { target } => target.run(&runtime, &cwd),
+        Action::Hook { target } => target.run(&runtime),
         Action::Reload => runtime.reload(&cwd),
+        Action::Refresh { dev_shell } => runtime.refresh(&cwd, dev_shell.as_deref()),
         Action::Prune => layout::prune(&runtime.cache),
         Action::Allow { path } => runtime.mark(&cwd, path.as_deref(), Verdict::Allowed),
         Action::Deny { path } => runtime.mark(&cwd, path.as_deref(), Verdict::Denied),

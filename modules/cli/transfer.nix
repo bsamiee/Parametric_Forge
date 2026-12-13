@@ -60,10 +60,6 @@
         remote:
         lib.mapAttrs' (key: lib.nameValuePair "RCLONE_CONFIG_${lib.toUpper remote}_${lib.toUpper key}")
       ) remotes;
-
-      # --- [CLOUD_EVICT]
-
-      cloudEvict = pkgs.writeShellScriptBin "cloud-evict" ''exec /usr/bin/osascript -l JavaScript ${./cloud-evict.js} "$@"'';
     in
     {
       imports = [ siteOptions ];
@@ -96,7 +92,9 @@
           );
         })
       ]
-      ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin cloudEvict;
+      ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin (
+        pkgs.writeScriptBin "cloud-evict" (builtins.readFile ./cloud-evict.js)
+      );
 
       # --- [CONFIG_FILES]
 

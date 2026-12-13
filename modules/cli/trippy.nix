@@ -10,10 +10,18 @@
       inherit (config.local) theme;
       inherit (theme) palette roles;
       colorKeys = color: keys: lib.genAttrs keys (_: color.bare);
-      settings = {
-        trippy.unprivileged = true;
-        strategy.addr-family = "system";
-        theme-colors =
+    in
+    {
+
+      # --- [TRIPPY] ---------------------------------------------------------------------
+
+      programs.trippy = {
+        enable = true;
+        package = pkgFor "trippy";
+        forceUserConfig = false;
+        settings.trippy.unprivileged = true;
+        settings.strategy.addr-family = "system";
+        settings.theme-colors =
           colorKeys roles.surface.base [
             "bg-color"
             "map-info-panel-bg-color"
@@ -66,17 +74,6 @@
             samples-chart-color = roles.accent.tertiary;
             samples-chart-lost-color = roles.state.danger;
           };
-      };
-    in
-    {
-
-      # --- [TRIPPY] ---------------------------------------------------------------------
-
-      programs.trippy = {
-        enable = true;
-        package = pkgFor "trippy";
-        forceUserConfig = false;
-        inherit settings;
       };
     };
 }

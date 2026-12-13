@@ -106,6 +106,7 @@
         let
           hostKeyPath = "/var/lib/ssh/ssh_host_ed25519_key";
           expectedHostKey = config.local.host.hostKey or null;
+          keygen = lib.getExe' config.services.openssh.package "ssh-keygen";
         in
         {
 
@@ -118,32 +119,25 @@
             group = "root";
           };
           # Tailscale SSH reads /etc/ssh host keys, so tailnet and public port 22 present the declared identity
-          environment.etc = {
-            "ssh/ssh_host_ed25519_key" = {
-              source = hostKeyPath;
+          environment.etc = lib.genAttrs' [ "" ".pub" ] (
+            suffix:
+            lib.nameValuePair "ssh/ssh_host_ed25519_key${suffix}" {
+              source = hostKeyPath + suffix;
               mode = "direct-symlink";
-            };
-            "ssh/ssh_host_ed25519_key.pub" = {
-              source = "${hostKeyPath}.pub";
-              mode = "direct-symlink";
-            };
-          };
+            }
+          );
 
           # --- [SWITCH_CHECKS]
 
           # Switch aborts when the host key is missing or differs from the declared identity, preventing sshd lockout
           system.preSwitchChecks.sshHostKeyPresent = lib.mkIf config.services.openssh.enable ''
-            [[ ! -e /run/booted-system ]] || {
-              [[ -s ${hostKeyPath} ]] || {
-                printf 'error: %s missing\n' ${hostKeyPath} >&2
-                exit 1
-              }
-              ${lib.optionalString (expectedHostKey != null) ''
-                [[ $(${lib.getExe' config.services.openssh.package "ssh-keygen"} -y -P "" -f ${hostKeyPath}) == ${lib.escapeShellArg expectedHostKey}* ]] || {
-                  printf 'error: %s does not match the declared SSH host identity\n' ${hostKeyPath} >&2
-                  exit 1
-                }
-              ''}
+            [[ ! -e /run/booted-system || ( -s ${hostKeyPath}${
+              lib.optionalString (
+                expectedHostKey != null
+              ) " && $(${keygen} -y -P '' -f ${hostKeyPath}) == ${lib.escapeShellArg expectedHostKey}*"
+            } ) ]] || {
+              printf 'error: %s is missing or differs from the declared SSH host identity\n' ${hostKeyPath} >&2
+              exit 1
             }
           '';
 

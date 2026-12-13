@@ -55,7 +55,7 @@ runs:
                       "extra-substituters": ($conf.base."extra-substituters" + [$conf.private.url]),
                       "extra-trusted-public-keys": ($conf.base."extra-trusted-public-keys" + [$conf.private.publicKey])
                     }}[env.PRIVATE] // {})
-                  + ({"macOS": {sandbox: "relaxed"}}[env.RUNNER_OS] // {})
+                  + ($conf.runnerOs[env.RUNNER_OS] // {})
                   | to_entries[] | "\(.key) = \([.value] | flatten | join(" "))"),
                 "END"
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
@@ -105,8 +105,7 @@ runs:
                   // A host daemon must see the same job-temporary path as the container.
                   const work = mkdtempSync(join(NIX_JOB_TEMP, 'nix-shell-'));
                   const [snapshot, profile] = ['environment.json', 'profile'].map(name => join(work, name));
-                  const { stdout: system } = await exec.getExecOutput('nix', ['config', 'show', 'system'], { silent: true });
-                  await exec.exec('nix', ['develop', `.#devShells.${system.trim()}.${DEV_SHELL}`, '--no-update-lock-file',
+                  await exec.exec('nix', ['develop', `.#${DEV_SHELL}`, '--no-update-lock-file',
                     '--profile', profile, '--command', process.execPath, '-e',
                     "require('node:fs').writeFileSync(process.argv[1], JSON.stringify(process.env))", snapshot]);
                   const { PATH: shellPath, ...variables } = JSON.parse(readFileSync(snapshot, 'utf8'));
@@ -119,8 +118,8 @@ runs:
                       && (name !== 'CARGO_HOME' || process.env.CARGO_HOME === undefined))
                     .forEach(([name, value]) => core.exportVariable(name, value));
                   // Project ruff configurations extend the locked lint baseline at .cache/lint, as shell setup links it
-                  const { stdout: home } = await exec.getExecOutput('nix', ['build', '--no-link', '--print-out-paths',
-                    `.#legacyPackages.${system.trim()}.lint-home`], { silent: true });
+                  const { stdout: home } = await exec.getExecOutput('nix', ['build', '--no-link', '--print-out-paths', '.#lint-home'],
+                    { silent: true });
                   await io.mkdirP('.cache');
                   await exec.exec('ln', ['-sfn', join(home.trim(), '.config'), '.cache/lint']);
                   core.setOutput('path', realpathSync(profile));

@@ -476,27 +476,16 @@ in
 
           # --- [DIRECTORIES]
 
+          # mkdir -m sets the mode of directories it creates and leaves existing ones as they are
           config.home.activation.directories =
             lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ]
-              ''
-                createDirectories() {
-                  local mode=$1 dir
-                  shift
-                  local -a missing=()
-                  for dir; do
-                    [[ -d $dir ]] || missing+=("$dir")
-                  done
-                  (( ''${#missing[@]} == 0 )) || run mkdir -p -m "$mode" -- "''${missing[@]}"
-                }
-                ${
-                  config.local.directories
-                  |> lib.filterAttrs (_: dirs: dirs != [ ])
-                  |> lib.concatMapAttrsStringSep "\n" (
-                    mode: dirs: "createDirectories ${lib.escapeShellArgs ([ mode ] ++ lib.unique dirs)}"
-                  )
-                }
-                unset -f createDirectories
-              '';
+              (
+                config.local.directories
+                |> lib.filterAttrs (_: dirs: dirs != [ ])
+                |> lib.concatMapAttrsStringSep "\n" (
+                  mode: dirs: "run mkdir -p -m ${mode} -- ${lib.escapeShellArgs (lib.unique dirs)}"
+                )
+              );
         };
 
       # --- [DARWIN]
@@ -527,6 +516,7 @@ in
           rowNames = pkgs.writeText "gui-env-names" (lib.concatLines allRowNames);
           guiEnv = pkgs.writeShellApplication {
             name = "gui-env";
+            runtimeInputs = [ pkgs.gnugrep ];
             text = ''
               shopt -s array_expand_once
               ledger=${lib.escapeShellArg "${config.xdg.stateHome}/gui-setenv/gui-env"}
@@ -536,7 +526,6 @@ in
                   name: value: "${lib.escapeShellArg name} ${lib.escapeShellArg value}"
                 )
               })
-              declare -A keep=(${lib.concatMapStringsSep " " (k: "[${lib.escapeShellArg k}]=1") allRowNames})
               cleared=()
               unset ${lib.escapeShellArgs secrets.cacheNames}
               # shellcheck source=/dev/null
@@ -545,9 +534,8 @@ in
                 [[ -n ''${!k-} ]] || { cleared+=("$k"); continue; }
                 pairs+=("$k" "''${!k}")
               done
-              [[ ! -f $ledger ]] || while IFS= read -r k; do
-                [[ -z $k || -v keep[$k] ]] || cleared+=("$k")
-              done <"$ledger"
+              # Names an earlier generation exported and this one no longer declares
+              [[ ! -f $ledger ]] || mapfile -t -O "''${#cleared[@]}" cleared < <(grep -vxF -f ${rowNames} -- "$ledger")
               /bin/launchctl setenv "''${pairs[@]}"
               (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
               [[ -d ''${ledger%/*} ]] || /bin/mkdir -p "''${ledger%/*}"

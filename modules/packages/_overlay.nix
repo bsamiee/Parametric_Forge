@@ -167,12 +167,18 @@ let
       );
   };
   # Binary wrappers suffice because every local consumer sets useDotnetFromEnv = false
-  mkDotnetModule = final.buildDotnetModule.override {
-    makeWrapper = bp.makeBinaryWrapper;
-  };
-  mkDotnetGlobalTool = final.buildDotnetGlobalTool.override {
-    buildDotnetModule = mkDotnetModule;
-  };
+  dotnetModule = final.buildDotnetModule.override { makeWrapper = bp.makeBinaryWrapper; };
+  # Sandbox builds keep MSBuild nodes, build servers and diagnostic sockets inside the launching process
+  mkDotnetModule =
+    args:
+    (dotnetModule args).overrideAttrs (old: {
+      dotnetFlags = [ "--disable-build-servers" ] ++ old.dotnetFlags;
+      env = old.env or { } // {
+        DOTNET_EnableDiagnostics = "0";
+        MSBUILDUSESERVER = "0";
+      };
+    });
+  mkDotnetGlobalTool = final.buildDotnetGlobalTool.override { buildDotnetModule = dotnetModule; };
   mkDotnetTool =
     pname: row:
     (mkDotnetGlobalTool (
@@ -338,7 +344,7 @@ let
       bundle row
       // {
         # fetchPnpmDeps normalizes the store with npm from this build-side Node
-        passthru.nodejs-slim = bp.nodejs-slim_latest;
+        passthru.nodejs-slim = bp.local.nodejs-slim;
       };
     powershell =
       row:

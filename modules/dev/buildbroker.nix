@@ -11,11 +11,6 @@
       # --- [PATHS] ----------------------------------------------------------------------
 
       wrapperDir = "buildbroker/bin";
-      wrappedTools = [
-        "cargo"
-        "make"
-        "ninja"
-      ];
 
       # --- [BUILDBROKER_PACKAGE] --------------------------------------------------------
 
@@ -37,13 +32,12 @@
             ) environment
           }
 
-          ${lib.concatMapStrings (tool: ''
+          for tool in cargo make ninja; do
             XDG_DATA_HOME="$out/share" PATH="$out/share/${wrapperDir}:$PATH" \
-              ${lib.getExe pkgs.local.buildbroker} add-wrapper ${lib.escapeShellArg tool}
-          '') wrappedTools}
+              ${lib.getExe pkgs.local.buildbroker} add-wrapper "$tool"
+          done
         '';
       };
-      buildbroker = lib.getExe' buildbrokerPkg "buildbroker";
     in
     {
 
@@ -67,7 +61,7 @@
           enable = true;
           config = {
             ProgramArguments = [
-              buildbroker
+              (lib.getExe' buildbrokerPkg "buildbroker")
               "start"
             ];
             # start detaches the daemon and exits; a build finding none starts one itself

@@ -3,6 +3,7 @@
   lib,
   pkgs,
   config,
+  share,
   paths,
   pins,
 }:
@@ -78,7 +79,7 @@ in
 {
   # Content-named file, so a palette change is a new CurrentTheme
   theme = {
-    target = "%LOCALAPPDATA%\\Microsoft\\Windows\\Themes\\windows-setup\\${theme.name}-${
+    target = "%LOCALAPPDATA%\\Microsoft\\Windows\\Themes\\${share}\\${theme.name}-${
       builtins.substring 0 8 (builtins.hashString "sha256" windowsTheme)
     }.theme";
     source = pkgs.writeText "windows.theme" windowsTheme;
@@ -168,12 +169,13 @@ in
       lib.concatLines (
         [ sshClient.header ]
         ++ lib.mapAttrsToList (
-          key: value: "  ${key} ${if builtins.isBool value then lib.boolToYesNo value else toString value}"
+          key: value:
+          "  ${key} ${{ bool = lib.boolToYesNo value; }.${builtins.typeOf value} or (toString value)}"
         ) (removeAttrs sshClient [ "header" ])
       )
     );
     "%DOCUMENTS%\\PowerShell\\profile.ps1" = config.xdg.configFile."powershell/profile.ps1".source;
-    "%LOCALAPPDATA%\\Microsoft\\Windows Terminal\\Fragments\\windows-setup\\theme.json" =
+    "%LOCALAPPDATA%\\Microsoft\\Windows Terminal\\Fragments\\${share}\\theme.json" =
       json.generate "terminal-theme.json"
         {
           schemes = [

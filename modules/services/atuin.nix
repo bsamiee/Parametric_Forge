@@ -110,7 +110,8 @@ in
           "command"
         ];
         history_filter = [ "^echo wait(ing)?$" ];
-        cwd_filter = [ "/(?:\\.git|node_modules|target/(?:debug|release))(?:/|$)" ];
+        # Either separator, so the Windows guest's copy of these settings filters its paths too
+        cwd_filter = [ "[/\\\\](?:\\.git|node_modules|target[/\\\\](?:debug|release))(?:[/\\\\]|$)" ];
         history_format = "{time} {directory} ❯ {command}";
         stats = {
           common_prefix = [

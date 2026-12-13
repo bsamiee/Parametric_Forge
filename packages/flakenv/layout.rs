@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, TryLockError};
+use std::io::{BufRead as _, BufReader};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -9,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_NOW, utimensat};
 
 use crate::env::{identifier, internal};
-use crate::{BASH, Error, NIX, at, command, digest, locked, output, write_atomic};
+use crate::{BASH, Error, NIX, at, command, digest, locked, output, removed, write_atomic};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -23,6 +24,9 @@ for _flakenv_key in ${ compgen -e; }; do printf '%s=%s\0' "$_flakenv_key" "${!_f
 "#;
 
 const CANDIDATE: &str = ".profile-";
+
+// Bash sets these itself, so they never change what a replay exports
+const VOLATILE: &[&str] = &["OLDPWD", "PWD", "SHLVL", "_"];
 
 // Bash and Nix build bookkeeping that never belongs to a project environment
 const SHELL_VARS: &[&str] = &[
@@ -83,11 +87,9 @@ fn owned(key: &str) -> bool {
     identifier(key) && !internal(key) && !SHELL_VARS.contains(&key)
 }
 
+// Replay script names its derivation and profile, so a stale route can serve whichever one the layout holds
 fn header(drv: &Path, profile: &Path) -> String {
-    format!(
-        "# {}\n",
-        digest(&[drv.as_os_str().as_bytes(), profile.as_os_str().as_bytes()])
-    )
+    format!("# {} {}\n", drv.display(), profile.display())
 }
 
 // Layouts idle past an hour with a collected root go, and so do abandoned candidates
@@ -127,10 +129,21 @@ pub(crate) fn prune(cache: &Path) -> Result<(), Error> {
                         .is_some_and(|name| name.as_bytes().starts_with(CANDIDATE.as_bytes()))
                         && stale(candidate)
                 });
+            let captures = held
+                .iter()
+                .flat_map(|layout| fs::read_dir(layout.join("captures")).into_iter().flatten())
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|capture| stale(capture));
             expired
                 .into_iter()
                 .chain(abandoned)
                 .try_for_each(|dir| fs::remove_dir_all(&dir).map_err(at(&dir)))
+                .and_then(|()| {
+                    captures
+                        .into_iter()
+                        .try_for_each(|capture| fs::remove_file(&capture).map_err(at(&capture)))
+                })
         }
     }
 }
@@ -152,6 +165,21 @@ impl Layout {
 
     fn gcroot(&self) -> PathBuf {
         self.dir.join("gcroot")
+    }
+
+    fn captures(&self) -> PathBuf {
+        self.dir.join("captures")
+    }
+
+    // Reload replays the hook again, so remembered exports go with the script
+    pub(crate) fn forget(&self) -> Result<(), Error> {
+        removed(&self.script())?;
+        match fs::remove_dir_all(self.captures()) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(at(&self.captures())(error))
+            }
+            Ok(()) | Err(_) => Ok(()),
+        }
     }
 
     pub(crate) fn alive(&self) -> bool {
@@ -212,49 +240,82 @@ impl Layout {
         Ok(Profile { path, file })
     }
 
-    pub(crate) fn activate(
+    // Held layouts serve without a lock, so a background rebuild never stalls a shell; a collected root rebuilds
+    fn held(&self, drv: &Path, stale: bool) -> Option<(String, Profile)> {
+        fs::read_link(self.gcroot()).ok()?;
+        let mut line = String::new();
+        BufReader::new(File::open(self.script()).ok()?)
+            .read_line(&mut line)
+            .ok()?;
+        let (from, path) = line
+            .strip_prefix("# ")?
+            .strip_suffix('\n')?
+            .split_once(' ')?;
+        let path = PathBuf::from(path);
+        (stale || Path::new(from) == drv).then_some(())?;
+        let file = File::open(&path).ok()?;
+        Some((line, Profile { path, file }))
+    }
+
+    pub(crate) fn profile(
         &self,
         root: &Path,
         drv: &Path,
         base: &BTreeMap<String, String>,
-    ) -> Result<(BTreeMap<String, String>, Profile), Error> {
-        let layouts = self.dir.parent().unwrap_or(&self.dir);
-        fs::create_dir_all(layouts).map_err(at(layouts))?;
-        // Shared lease keeps prune away from a layout under construction
-        let lease = File::open(layouts).map_err(at(layouts))?;
-        lease.lock_shared().map_err(at(layouts))?;
-        let profile = locked(&self.dir.join("build.lock"), || {
-            fs::read_link(self.gcroot())
-                .ok()
-                .filter(|path| {
-                    fs::read(self.script())
-                        .is_ok_and(|script| script.starts_with(header(drv, path).as_bytes()))
+        stale: bool,
+    ) -> Result<(String, Profile), Error> {
+        self.held(drv, stale).map_or_else(
+            || {
+                let layouts = self.dir.parent().unwrap_or(&self.dir);
+                fs::create_dir_all(layouts).map_err(at(layouts))?;
+                // Shared lease keeps prune away from a layout under construction
+                let lease = File::open(layouts).map_err(at(layouts))?;
+                lease.lock_shared().map_err(at(layouts))?;
+                locked(&self.dir.join("build.lock"), || {
+                    self.held(drv, stale).map_or_else(
+                        || {
+                            self.build(root, drv, base)
+                                .map(|profile| (header(drv, &profile.path), profile))
+                        },
+                        Ok,
+                    )
                 })
-                .and_then(|path| {
-                    Some(Profile {
-                        file: File::open(&path).ok()?,
-                        path,
-                    })
-                })
-                .map_or_else(|| self.build(root, drv, base), Ok)
-        })?;
-        let script = File::open(self.script()).map_err(at(&self.script()))?;
-        let stdout = output(
-            command(
-                BASH,
-                root,
-                &base
+            },
+            Ok,
+        )
+    }
+
+    // One replay per script and caller environment, so later shells read its exports instead of running bash
+    fn capture(
+        &self,
+        root: &Path,
+        header: &str,
+        base: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, Error> {
+        let input = base
+            .iter()
+            .filter(|(key, _)| !internal(key) && !matches!(key.as_str(), "BASH_ENV" | "ENV"))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let memo = self.captures().join(digest(&[
+            header.as_bytes(),
+            &serde_json::to_vec(
+                &input
                     .iter()
-                    .filter(|(key, _)| {
-                        !internal(key) && !matches!(key.as_str(), "BASH_ENV" | "ENV")
-                    })
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
+                    .filter(|(key, _)| !VOLATILE.contains(&key.as_str()))
+                    .collect::<BTreeMap<_, _>>(),
+            )?,
+        ]));
+        let stdout = fs::read(&memo).or_else(|_| {
+            let script = File::open(self.script()).map_err(at(&self.script()))?;
+            output(
+                command(BASH, root, &input)
+                    .args(["--noprofile", "--norc", "-ec", CAPTURE])
+                    .stdin(script),
             )
-            .args(["--noprofile", "--norc", "-ec", CAPTURE])
-            .stdin(script),
-        )?;
-        let captured = String::from_utf8(stdout)
+            .and_then(|stdout| write_atomic(&memo, &stdout).map(|()| stdout))
+        })?;
+        String::from_utf8(stdout)
             .ok()
             .and_then(|text| {
                 text.strip_suffix('\0').map(|text| {
@@ -265,7 +326,18 @@ impl Layout {
                         .collect::<BTreeMap<_, _>>()
                 })
             })
-            .ok_or_else(|| Error::Hook(root.to_path_buf()))?;
+            .ok_or_else(|| Error::Hook(root.to_path_buf()))
+    }
+
+    pub(crate) fn activate(
+        &self,
+        root: &Path,
+        drv: &Path,
+        base: &BTreeMap<String, String>,
+        stale: bool,
+    ) -> Result<(BTreeMap<String, String>, Profile), Error> {
+        let (header, profile) = self.profile(root, drv, base, stale)?;
+        let captured = self.capture(root, &header, base)?;
         // Project keys the hook unset leave, and caller-owned bookkeeping stays as it was
         Ok((
             base.iter()

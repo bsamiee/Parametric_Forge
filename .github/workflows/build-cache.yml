@@ -60,17 +60,7 @@ jobs:
               run: nix fmt -- --ci
             - name: Evaluate every job and select the rows missing from the caches
               id: plan
-              run: |
-                  nix eval --json --no-update-lock-file .#lib.ciPlan >"$RUNNER_TEMP/plan.json"
-                  nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status --workers 4 --max-memory-size 3072 \
-                    | jq -nr --slurpfile plan "$RUNNER_TEMP/plan.json" '
-                      $plan[0] as $plan | [inputs] as $jobs
-                      | ($jobs | map(select(has("error")) | "\(.attr): \(.error)\n") | add | values | halt_error(1)),
-                        ($jobs | map(select(.cacheStatus != "cached" and .attrPath[0] != "probes") | .attrPath[0:2]) | unique
-                          | map({phase: .[0], system: .[1], attr: "hydraJobs.\(.[0]).\(.[1])"} + $plan.runners[.[1]])
-                          | "build=\(map(select(.phase == "build")) | tojson)", "assemble=\(map(select(.phase == "assemble")) | tojson)"),
-                        "owner=\($plan.owner)", "downstream=\($plan.downstream | tojson)"
-                    ' >>"$GITHUB_OUTPUT"
+              run: nix run --no-update-lock-file .#ci-plan >>"$GITHUB_OUTPUT"
 
     # --- [BUILD]
 

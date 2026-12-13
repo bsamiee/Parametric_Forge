@@ -16,19 +16,15 @@
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.redeploy.cleaners = {
-        npm = {
-          prune."${xdg.cacheHome}/npm" = 14;
-        };
+        npm.prune.${config.programs.npm.settings.cache} = 14;
         swc-native.reap."^swc-native-" = {
           age = "14d";
           dirs = [ xdg.cacheHome ];
         };
-        pnpm = {
-          command = ''
-            [[ ! -d ${lib.escapeShellArg storeDir} ]] || PNPM_CONFIG_STORE_DIR=${lib.escapeShellArg storeDir} \
-              ${lib.getExe config.programs.pnpm.package} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only
-          '';
-        };
+        pnpm.command = ''
+          [[ ! -d ${lib.escapeShellArg storeDir} ]] || PNPM_CONFIG_STORE_DIR=${lib.escapeShellArg storeDir} \
+            ${lib.getExe config.programs.pnpm.package} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only
+        '';
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------

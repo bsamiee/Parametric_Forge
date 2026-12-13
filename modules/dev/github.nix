@@ -5,11 +5,9 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.redeploy.cleaners.gh = {
-        prune = {
-          "${config.xdg.cacheHome}/gh" = 14;
-          "${config.xdg.cacheHome}/github-actions" = 14;
-        };
+      local.redeploy.cleaners.gh.prune = {
+        "${config.xdg.cacheHome}/gh" = 14;
+        "${config.xdg.cacheHome}/github-actions" = 14;
       };
 
       # --- [GH] -------------------------------------------------------------------------

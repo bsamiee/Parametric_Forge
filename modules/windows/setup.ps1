@@ -42,7 +42,7 @@ $shell = New-Object -ComObject Shell.Application
 $env:DOCUMENTS = [Environment]::GetFolderPath('MyDocuments')
 $env:Path = 'Machine', 'User' | ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) } | Join-String -Separator ';'
 $ledger = Join-Path $setup.state 'applied.json'
-$applied = (Test-Path -LiteralPath $ledger) ? (Get-Content -Raw -LiteralPath $ledger | ConvertFrom-Json -AsHashtable) : @{ resources = @(); files = @() }
+$applied = (Get-Content -Raw -LiteralPath $ledger -ErrorAction Ignore | ConvertFrom-Json -AsHashtable) ?? @{ resources = @(); files = @() }
 $document = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'configuration.winget') | ConvertFrom-Json -AsHashtable).resources |
     Where-Object { $_.type -in 'Microsoft.Windows/Registry', 'Microsoft.WinGet/Package' -and $_.properties['_exist'] -ne $false }
 
@@ -56,16 +56,13 @@ $applied.files.Where({ $_ -notin $setup.files.Keys }).ForEach({ Remove-Item -Lit
 $setup.files.GetEnumerator().ForEach({ Copy-Item -LiteralPath (Join-Path $PSScriptRoot "files\$($_.Value)") -Destination (Resolve-Target $_.Key) -Force })
 $setup.merge.GetEnumerator() | ForEach-Object {
     $target = Resolve-Target $_.Key
-    $base = (Test-Path -LiteralPath $target) ? (Get-Content -Raw -LiteralPath $target | ConvertFrom-Json -AsHashtable) : @{}
+    $base = (Get-Content -Raw -LiteralPath $target -ErrorAction Ignore | ConvertFrom-Json -AsHashtable) ?? @{}
     Merge-Tree $base $_.Value | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $target
 }
-
-icacls.exe (Join-Path $env:ProgramData 'ssh\administrators_authorized_keys') /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' | Out-Null
+$setup.acl.GetEnumerator().ForEach({ $null = icacls.exe ([Environment]::ExpandEnvironmentVariables($_.Key)) ($_.Value -split ' ') })
 $watched.Where({ (Get-FileHash -LiteralPath $_.Path).Hash -ne $_.Hash }).ForEach({ Restart-Service $_.Service })
 # 1Password's agent serves the OpenSSH pipe only while the stock agent service stays off
-Get-Service ssh-agent -ErrorAction Ignore | Set-Service -StartupType Disabled -PassThru | Stop-Service
-# DISM COM classes are unreachable from packaged pwsh, so Windows PowerShell removes capabilities
-$setup.capabilitiesAbsent.ForEach({ powershell.exe -NoProfile -Command "Get-WindowsCapability -Online -Name '$_' | Where-Object State -EQ Installed | Remove-WindowsCapability -Online | Out-Null" })
+Get-Service $setup.servicesDisabled -ErrorAction Ignore | Set-Service -StartupType Disabled -PassThru | Stop-Service
 
 # Machine fonts: copy, register under the full name fonts.json carries, load into the session, then announce WM_FONTCHANGE
 Add-Type -Namespace WindowsSetup -Name Font -MemberDefinition @'
@@ -118,20 +115,17 @@ fsutil.exe devdrv trust "$($dev.letter):" | Out-Null
 Set-MpPreference -PerformanceModeStatus Enabled
 
 # Prompt and history inits sit beside the shared profile, cached per apply so shells skip a process spawn each
-$inits = Split-Path $PROFILE.CurrentUserAllHosts
-starship init powershell --print-full-init | Set-Content -LiteralPath (Join-Path $inits 'starship.ps1')
-atuin init powershell | Set-Content -LiteralPath (Join-Path $inits 'atuin.ps1')
+$setup.inits.ForEach({ & $_.program $_.args }) | Set-Content -LiteralPath (Join-Path (Split-Path $PROFILE.CurrentUserAllHosts) 'init.ps1')
 
 # Computer name follows the VM's tailnet hostname; applies at the next restart
 $names = 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName'
 @($setup.hostname).Where({ $_ -ne (Get-ItemProperty $names).ComputerName }).ForEach({ Rename-Computer -NewName $_ -Force -WarningAction SilentlyContinue })
 
-# Empty desktop: shortcuts installers drop on the user and Public desktops
-Remove-Item -Path "$([Environment]::GetFolderPath('Desktop'))\*.lnk", "$env:PUBLIC\Desktop\*.lnk" -Force -ErrorAction SilentlyContinue
-
-# Screenshots known folder follows the shared Downloads
-Set-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' `
-    -Name '{B7BEDE81-DF94-4682-A7D8-57A52620B86F}' -Value $shell.Namespace('shell:Downloads').Self.Path
+# Shell folders resolve through their shell: names, so shared-profile redirects hold
+$setup.desktops.ForEach({ Remove-Item -Path (Join-Path $shell.Namespace($_).Self.Path '*.lnk') -Force -ErrorAction Ignore })
+$setup.knownFolders.GetEnumerator() | ForEach-Object {
+    Set-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name $_.Key -Value $shell.Namespace($_.Value).Self.Path
+}
 $pinned = @($shell.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}').Items() | ForEach-Object Path)
 $setup.pins.Where({ $_ -notin $pinned -and (Test-Path -LiteralPath $_) }).ForEach({ $shell.Namespace($_).Self.InvokeVerb('pintohome') })
 

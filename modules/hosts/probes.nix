@@ -57,9 +57,7 @@ let
     };
   };
   # Selected modalities and the substrates their provider adapters extend
-  selected = lib.filter (modality: modality != null) (
-    lib.catAttrs "modality" (lib.attrValues config.local.hosts)
-  );
+  selected = lib.remove null (lib.catAttrs "modality" (lib.attrValues config.local.hosts));
   covered = modality: lib.any (used: used == modality || lib.hasPrefix "${modality}-" used) selected;
 in
 {

@@ -5,18 +5,12 @@
 }:
 let
   inherit (config.local.secrets) refs;
-  # Server credentials by opnix name; the R2 login item is written by the infrastructure stack
-  serverRefs = {
-    nxCacheServiceToken = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN";
-    nxCacheReadToken = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN";
-    nxCacheS3AccessKey = "NX_CACHE_S3_ACCESS_KEY";
-    nxCacheS3SecretKey = "NX_CACHE_S3_SECRET_KEY";
-  };
 in
 {
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
+  # R2 login item is written by the infrastructure stack
   local.secrets.refs = {
     NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN.session = true;
     NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN.field = "credential";
@@ -41,11 +35,17 @@ in
     }:
     let
       inherit (config.local.site.network) cloudflare;
-      inherit (config.services.onepassword-secrets) templatePaths;
-      slots = config.services.onepassword-secrets.placeholder;
+      opnix = config.services.onepassword-secrets;
       name = "nx-cache";
       address = "127.0.0.1";
       port = 3000;
+      # Server variable by secret row, each row an opnix secret under its camel-case name
+      credentials = {
+        SERVICE_ACCESS_TOKEN = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN";
+        READ_ONLY_ACCESS_TOKEN = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN";
+        AWS_ACCESS_KEY_ID = "NX_CACHE_S3_ACCESS_KEY";
+        AWS_SECRET_ACCESS_KEY = "NX_CACHE_S3_SECRET_KEY";
+      };
     in
     {
       imports = [ portOptions ];
@@ -53,27 +53,28 @@ in
       # --- [DEFINITIONS]
 
       local.ports.${toString port} = name;
-      local.routes.${name} = {
-        inherit address;
-        readTimeout = "30m";
-      };
+      local.routes.${name}.address = address;
 
       # --- [SECRETS]
 
       # R2 bucket and its 30-day expiry live in Cloudflare, with the token scoped to that bucket
       services.onepassword-secrets = {
-        secrets = lib.mapAttrs (_: row: { reference = refs.${row}.ref; }) serverRefs;
-        templates.nxCacheEnv = {
+        secrets = lib.mapAttrs' (
+          _: row: lib.nameValuePair (lib.toCamelCase row) { reference = refs.${row}.ref; }
+        ) credentials;
+        templates.${name} = {
           path = "${name}.env";
-          content = ''
-            SERVICE_ACCESS_TOKEN=${slots.nxCacheServiceToken}
-            READ_ONLY_ACCESS_TOKEN=${slots.nxCacheReadToken}
-            AWS_ACCESS_KEY_ID=${slots.nxCacheS3AccessKey}
-            AWS_SECRET_ACCESS_KEY=${slots.nxCacheS3SecretKey}
-          '';
+          content = lib.concatLines (
+            lib.mapAttrsToList (var: row: "${var}=${opnix.placeholder.${lib.toCamelCase row}}") credentials
+          );
           services = [ name ];
         };
       };
+
+      # --- [TRAEFIK]
+
+      # Artifact uploads outlast the entry point's request read timeout
+      services.traefik.dynamicConfigOptions.http.routers.${name}.respondingTimeouts.readTimeout = "30m";
 
       # --- [NX_CACHE]
 
@@ -91,7 +92,7 @@ in
         };
         serviceConfig = {
           ExecStart = lib.getExe pkgs.local.nx-cache-server;
-          EnvironmentFile = templatePaths.nxCacheEnv;
+          EnvironmentFile = opnix.templatePaths.${name};
           DynamicUser = true;
           Restart = "always";
           RestartSec = "10s";

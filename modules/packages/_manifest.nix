@@ -863,19 +863,15 @@ let
   # --- [DOTNET_SDK] ---------------------------------------------------------------------
 
   # Daily pointer of the pinned major names its newest feature band build, since the feed CDN serves one cached listing for every query
-  dotnetSdk =
-    let
-      feed = "https://ci.dot.net/public";
-    in
-    {
-      kind = "index";
-      url = "https://aka.ms/dotnet/${lib.versions.major pins.dotnet-sdk.version}.0/daily/productCommit-${targets.dotnet.aarch64-darwin}.json";
-      regex = ''"sdk": \{[^}]*"version": "([^"]+)"'';
-      followPointer = true;
-      verifyAssets = true;
-      assetUrl = "${feed}/Sdk/{ver}/dotnet-sdk-{ver}-{plat}.tar.gz";
-      platforms = targets.dotnet;
-    };
+  dotnetSdk = {
+    kind = "index";
+    url = "https://aka.ms/dotnet/${lib.versions.major pins.dotnet-sdk.version}.0/daily/productCommit-${targets.dotnet.aarch64-darwin}.json";
+    regex = ''"sdk": \{[^}]*"version": "([^"]+)"'';
+    followPointer = true;
+    verifyAssets = true;
+    assetUrl = "https://ci.dot.net/public/Sdk/{ver}/dotnet-sdk-{ver}-{plat}.tar.gz";
+    platforms = targets.dotnet;
+  };
 
   # --- [EXTENSION_SOURCES] --------------------------------------------------------------
 
@@ -927,6 +923,26 @@ let
     }
   );
 
+  # --- [GUEST_SOURCES] ------------------------------------------------------------------
+
+  # Windows guest installers staged by the VM apply
+  guestSources = {
+    win11debloat = {
+      repo = "Raphire/Win11Debloat";
+      tagPrefix = "";
+      asset = "Win11Debloat.zip";
+    };
+    # Scoop publishes its installer on the default branch alone, so the pin follows the branch head
+    scoop-installer = {
+      kind = "git";
+      url = "https://github.com/ScoopInstaller/Install.git";
+      ref = "refs/heads/master";
+      regex = "^([0-9a-f]{40})\t";
+      followPointer = true;
+      assetUrl = "https://raw.githubusercontent.com/ScoopInstaller/Install/{ver}/install.ps1";
+    };
+  };
+
   # --- [SOURCES] ------------------------------------------------------------------------
 
   sources = lib.mapAttrs (_: source: { kind = "github"; } // source) (
@@ -942,6 +958,7 @@ let
     ) psModules
     // extensionSources
     // grammarSources
+    // guestSources
     // {
       dotnet-sdk = dotnetSdk;
     }

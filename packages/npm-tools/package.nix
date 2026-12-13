@@ -28,8 +28,9 @@ let
   jsonFormat = formats.json { };
   mermaidConfig = jsonFormat.generate "mermaid.json" { htmlLabels = false; };
 
-  headlessTools = [
-    {
+  # Tool rows keyed by their command, `commands` listing every command a tool ships beyond one
+  headlessTools = {
+    mcp-inspector = {
       commands = [
         "mcp-inspector"
         "mcpdo"
@@ -38,14 +39,11 @@ let
         export MCP_STORAGE_DIR="''${MCP_STORAGE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/mcp-inspector}"
         export MCP_CATALOG_PATH="''${MCP_CATALOG_PATH:-''${XDG_CONFIG_HOME:-$HOME/.config}/mcp-inspector/mcp.json}"
       '';
-    }
-    { commands = [ "n8n-cli" ]; }
-    {
-      commands = [ "m365" ];
-      env.CLIMICROSOFT365_NOUPDATE = "1";
-    }
-    { commands = [ "tvly" ]; }
-    {
+    };
+    n8n-cli = { };
+    m365.env.CLIMICROSOFT365_NOUPDATE = "1";
+    tvly = { };
+    awwwards-mcp = {
       commands = [
         "awwwards-mcp"
         "awwwards-index"
@@ -56,38 +54,30 @@ let
       xdg = ''
         export AWWWARDS_CACHE_DIR="''${AWWWARDS_CACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/awwwards-mcp}"
       '';
-    }
-    {
-      commands = [ "ctx7" ];
-      env.CTX7_TELEMETRY_DISABLED = "1";
-    }
-    { commands = [ "defuddle" ]; }
-    { commands = [ "oxfmt" ]; }
-  ];
+    };
+    ctx7.env.CTX7_TELEMETRY_DISABLED = "1";
+    defuddle = { };
+    oxfmt = { };
+  };
 
-  workstationTools = [
-    {
-      commands = [ "aio" ];
-      env = {
-        AIO_TELEMETRY_DISABLED = "1";
-        AIO_SKIP_NEW_VERSION_CHECK = "1";
-      };
-    }
-    { commands = [ "arena" ]; }
-    { commands = [ "asar" ]; }
-    { commands = [ "gltf-transform" ]; }
-    {
-      commands = [ "mmdc" ];
+  workstationTools = {
+    aio.env = {
+      AIO_TELEMETRY_DISABLED = "1";
+      AIO_SKIP_NEW_VERSION_CHECK = "1";
+    };
+    arena = { };
+    asar = { };
+    gltf-transform = { };
+    mmdc = {
       env.PUPPETEER_EXECUTABLE_PATH = "${playwright-driver.components.chromium-headless-shell}/chrome-headless-shell-mac-arm64/chrome-headless-shell";
       args = [
         "--configFile"
         "${mermaidConfig}"
       ];
-    }
-    { commands = [ "nexrender-cli" ]; }
-    { commands = [ "bambu-printer-mcp" ]; }
-    {
-      commands = [ "hyperframes" ];
+    };
+    nexrender-cli = { };
+    bambu-printer-mcp = { };
+    hyperframes = {
       env = {
         HYPERFRAMES_NO_TELEMETRY = "1";
         HYPERFRAMES_NO_UPDATE_CHECK = "1";
@@ -96,8 +86,8 @@ let
         export HYPERFRAMES_CONFIG_DIR="''${HYPERFRAMES_CONFIG_DIR:-''${XDG_CONFIG_HOME:-$HOME/.config}/hyperframes}"
         export HYPERFRAMES_CACHE_DIR="''${HYPERFRAMES_CACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/hyperframes}"
       '';
-    }
-  ];
+    };
+  };
 
   # --- [WRAPPER] ------------------------------------------------------------------------
 
@@ -111,8 +101,8 @@ let
       cp package.json "${root}/"
       mv node_modules "${root}/"
       find "${root}/node_modules" -name '*.map' -type f -delete
-      ${lib.concatMapStrings (
-        tool:
+      ${lib.concatMapAttrsStringSep "" (
+        name: tool:
         let
           # XDG defaults expand at launch, which only a shell wrapper runs
           wrapper =
@@ -142,7 +132,7 @@ let
           test -x "${root}/node_modules/.bin/${command}"
           ${wrapper} ${node} "${outDir}/bin/${command}" \
             --add-flag "${root}/node_modules/.bin/${command}" ${lib.escapeShellArgs options}
-        '') tool.commands
+        '') (tool.commands or [ name ])
       ) tools}
     '';
 in

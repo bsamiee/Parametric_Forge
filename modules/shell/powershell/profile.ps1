@@ -1,6 +1,4 @@
-# CurrentUserAllHosts profile shared by the Mac, Linux hosts and the Windows guest, each writing its inits beside it
+# CurrentUserAllHosts profile shared by the Mac, Linux hosts and the Windows guest, each writing its init.ps1 beside it
 Set-PSReadLineOption -EditMode Emacs
-Set-PSReadLineKeyHandler -Chord Tab -Function MenuComplete
-Set-PSReadLineKeyHandler -Chord PageUp -Function BeginningOfHistory
-Set-PSReadLineKeyHandler -Chord PageDown -Function EndOfHistory
-'starship', 'atuin' | ForEach-Object { Join-Path $PSScriptRoot "$_.ps1" } | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { . $_ }
+@{ Tab = 'MenuComplete'; PageUp = 'BeginningOfHistory'; PageDown = 'EndOfHistory' }.GetEnumerator().ForEach({ Set-PSReadLineKeyHandler -Chord $_.Key -Function $_.Value })
+Get-Item -LiteralPath (Join-Path $PSScriptRoot 'init.ps1') -ErrorAction Ignore | ForEach-Object { . $_.FullName }

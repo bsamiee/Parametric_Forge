@@ -36,12 +36,6 @@ let
       };
     };
 
-  pkgForOf =
-    pkgs: name:
-    lib.findFirst (lib.meta.availableOn pkgs.stdenv.hostPlatform) pkgs.${name} (
-      lib.optional (pkgs.local or { } ? ${name}) pkgs.local.${name}
-    );
-
   # Self-contained exported wrapper module: evaluable externally via .wrap with zero site closure capture
   exportModule =
     mod:
@@ -53,7 +47,12 @@ let
           mod
         ];
         _module.args = {
-          pkgFor = lib.mkDefault (pkgForOf config.pkgs);
+          pkgFor = lib.mkDefault (
+            name:
+            lib.findFirst (lib.meta.availableOn config.pkgs.stdenv.hostPlatform) config.pkgs.${name} (
+              lib.optional (config.pkgs.local or { } ? ${name}) config.pkgs.local.${name}
+            )
+          );
           wrapped = lib.mkDefault (
             config.pkgs.wrapped or (lib.fix (self: wrapPackages config.pkgs { _module.args.wrapped = self; }))
           );

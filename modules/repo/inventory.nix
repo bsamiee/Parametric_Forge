@@ -10,61 +10,43 @@ let
 
   # --- [SERVICE_DETECTORS] --------------------------------------------------------------
 
-  isEnabled = path: cfg: (lib.attrByPath path { } cfg).enable or false;
-  hasEnabledAttrs =
-    path: cfg: lib.any (v: v.enable or true) (lib.attrValues (lib.attrByPath path { } cfg));
   serviceDetectors =
-    lib.genAttrs
-      [
-        "atuin"
-        "openssh"
-        "tailscale"
-        "traefik"
-      ]
-      (
-        name:
-        isEnabled [
-          "services"
-          name
-        ]
-      )
+    lib.genAttrs [ "atuin" "openssh" "tailscale" "traefik" ] (name: os: os.services.${name}.enable)
     // {
-      docker = cfg: cfg.virtualisation.docker.enable || cfg.virtualisation.docker.rootless.enable;
-      github-runner = hasEnabledAttrs [
-        "services"
-        "github-runners"
-      ];
-      nx-cache = cfg: cfg.systemd.services ? nx-cache;
+      docker = os: os.virtualisation.docker.enable || os.virtualisation.docker.rootless.enable;
+      github-runner = os: lib.any (runner: runner.enable) (lib.attrValues os.services.github-runners);
+      nx-cache = os: os.systemd.services ? nx-cache;
     };
 
   # --- [INVENTORY] ----------------------------------------------------------------------
 
   nixosHostInventory =
-    _: cfg:
-    let
-      nixosCfg = cfg.config;
-      localCfg = nixosCfg.local;
-      runners = lib.filterAttrs (_: r: r.enable) nixosCfg.services.github-runners;
-    in
+    _:
+    { config, ... }:
     {
-      routes = lib.optionalAttrs nixosCfg.services.traefik.enable (
+      routes = lib.optionalAttrs config.services.traefik.enable (
         lib.mapAttrs (
-          _: r:
+          _:
           lib.getAttrs [
             "host"
             "port"
-          ] r
-        ) localCfg.routes
+          ]
+        ) config.local.routes
       );
-      runners = lib.mapAttrs (_: r: {
-        inherit (r) repository extraLabels;
-        tempDir = "${r.workDir}/_temp";
-      }) runners;
-      services = lib.attrNames (lib.filterAttrs (_: pred: pred nixosCfg) serviceDetectors);
-      secretRefs = lib.sort builtins.lessThan (
-        lib.unique (lib.mapAttrsToList (_: s: s.reference) nixosCfg.services.onepassword-secrets.secrets)
-      );
-      inherit (localCfg) ports;
+      runners =
+        lib.filterAttrs (_: runner: runner.enable) config.services.github-runners
+        |> lib.mapAttrs (
+          _: runner: {
+            inherit (runner) repository extraLabels;
+            tempDir = "${runner.workDir}/_temp";
+          }
+        );
+      services = lib.attrNames (lib.filterAttrs (_: enabled: enabled config) serviceDetectors);
+      secretRefs =
+        lib.attrValues config.services.onepassword-secrets.secrets
+        |> lib.catAttrs "reference"
+        |> lib.uniqueStrings;
+      inherit (config.local) ports;
     };
 in
 {
@@ -145,7 +127,7 @@ in
     nixosInventory = lib.mapAttrs nixosHostInventory self.nixosConfigurations;
 
     infrastructure = {
-      inherit (network) domain cloudflare;
+      inherit (network) domain cloudflare chromeWebStore;
       inherit (network.tailnet) serverTags;
       platform =
         lib.attrValues users
@@ -167,7 +149,7 @@ in
       runners = lib.mapAttrs (_: runner: { inherit (runner) repository tempDir; }) (
         lib.mergeAttrsList (lib.catAttrs "runners" (lib.attrValues self.lib.nixosInventory))
       );
-      ciRunners = config.local.ci.runners;
+      ciRunners = self.lib.ciPlan.runners;
       repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users));
       nxCache = network.services.nx-cache.url;
     };

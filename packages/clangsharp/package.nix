@@ -62,12 +62,8 @@ mkDotnetModule {
   projectFile = "sources/ClangSharpPInvokeGenerator/ClangSharpPInvokeGenerator.csproj";
   nugetDeps = ./deps.json;
   dotnet-runtime = dotnet-sdk.runtime;
-  env.DOTNET_EnableDiagnostics = "0";
-  # Parallel project builds stay in the launching process, including under the Nix sandbox
-  env.MSBUILDUSESERVER = "0";
   dotnetFlags = [
     "-mt"
-    "--disable-build-servers"
     "-p:PublishAot=false"
   ];
   executables = [ "ClangSharpPInvokeGenerator" ];

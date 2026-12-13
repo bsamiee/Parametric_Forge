@@ -16,12 +16,17 @@
 
       # --- [IDML_TEXT] ------------------------------------------------------------------
 
-      idmlText = pkgs.writeShellApplication {
-        name = "idml-text";
-        text = ''exec ${
-          lib.getExe ((pythonFor pkgs).withPackages (p: [ p.defusedxml ]))
-        } ${./idml-text.py} "$@"'';
-      };
+      idmlText =
+        pkgs.runCommandLocal "idml-text"
+          {
+            nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+            meta.mainProgram = "idml-text";
+          }
+          ''
+            makeBinaryWrapper ${
+              lib.getExe ((pythonFor pkgs).withPackages (p: [ p.defusedxml ]))
+            } "$out/bin/idml-text" --add-flag ${./idml-text.py}
+          '';
     in
     {
 
@@ -149,7 +154,8 @@
               algorithm = "histogram";
               colorMoved = "default";
               mnemonicPrefix = true;
-              renames = "copies";
+              # Copy detection scans every modified file as a source: Rasm diff --stat 504 to 392 ms without it
+              renames = true;
               submodule = "log";
             }
             // lib.mapAttrs (_: row: {
