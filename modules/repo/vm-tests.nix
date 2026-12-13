@@ -415,6 +415,7 @@ in
             config = {
               local.host = drillHost;
               networking.hostName = "drill";
+              boot.loader.grub.enable = lib.mkForce false;
               system.stateVersion = "27.05";
               system.switch.enable = lib.mkForce true;
               systemd.services.backdoor = {
@@ -445,7 +446,6 @@ in
                   { nixpkgs.pkgs = testPkgs; }
                   drillBase
                   {
-                    boot.loader.grub.enable = lib.mkForce false;
                     fileSystems."/" = {
                       device = lib.mkDefault "/dev/vda";
                       fsType = lib.mkDefault "ext4";
