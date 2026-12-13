@@ -207,7 +207,6 @@
         text_blink_ease_out = "Constant";
         unicode_version = 14;
 
-        front_end = "WebGpu";
         max_fps = 120;
         status_update_interval = 2000;
 
