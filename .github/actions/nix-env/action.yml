@@ -186,20 +186,21 @@ runs:
               script: |
                   const { mkdtempSync, readFileSync, realpathSync, rmSync } = require('node:fs');
                   const { join } = require('node:path');
-                  const { DEV_SHELL, PUBLISH, RUNNER_TEMP, PATH } = process.env;
+                  const { DEV_SHELL, PUBLISH, RUNNER_TEMP, NIX_JOB_TEMP = RUNNER_TEMP, PATH } = process.env;
                   if (!/^[a-zA-Z0-9_-]+$/.test(DEV_SHELL)) throw new Error('Use a local flake shell name');
                   if (PUBLISH === 'true') {
                     const { stdout } = await exec.getExecOutput('git', ['rev-parse', 'HEAD'], { silent: true });
                     if (stdout.trim() !== context.sha) throw new Error('Publishing requires the push revision');
                     await exec.exec('git', ['diff', '--quiet', 'HEAD', '--']);
                   }
-                  const work = mkdtempSync(join(RUNNER_TEMP, 'nix-shell-'));
+                  const work = mkdtempSync(join(NIX_JOB_TEMP, 'nix-shell-'));
                   const snapshot = join(work, 'environment.json');
-                  const profile = PUBLISH === 'true' ? join(work, 'profile') : '';
+                  // A host daemon must see the same job-temporary path as the container.
+                  const profile = join(work, 'profile');
                   try {
                     const { stdout } = await exec.getExecOutput('nix', ['config', 'show', 'system'], { silent: true });
                     await exec.exec('nix', ['develop', `.#devShells.${stdout.trim()}.${DEV_SHELL}`, '--no-update-lock-file',
-                      ...(profile ? ['--profile', profile] : []), '--command', process.execPath, '-e',
+                      '--profile', profile, '--command', process.execPath, '-e',
                       "require('node:fs').writeFileSync(process.argv[1], JSON.stringify(process.env))", snapshot]);
                     const { PATH: shellPath, ...variables } = JSON.parse(readFileSync(snapshot, 'utf8'));
                     // Keep precedence when a hook promotes an inherited directory.
@@ -214,9 +215,9 @@ runs:
                         && /^[A-Za-z_]\w*$/.test(name) && !/^(?:GITHUB|RUNNER|ACTIONS)_/.test(name)
                         && (name !== 'CARGO_HOME' || process.env.CARGO_HOME === undefined))
                       .forEach(([name, value]) => core.exportVariable(name, value));
-                    if (profile) core.setOutput('path', realpathSync(profile));
+                    core.setOutput('path', realpathSync(profile));
                   } finally {
-                    rmSync(profile ? snapshot : work, { force: true, recursive: true });
+                    rmSync(snapshot, { force: true });
                   }
         - name: Publish the development shell
           if: ${{ steps.settings.outputs.publish == 'true' }}

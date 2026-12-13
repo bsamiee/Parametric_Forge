@@ -100,10 +100,9 @@ let
         }) (s.buckets or { });
         accounts = lib.attrNames (s.accounts or { });
       }) (localCfg.storage or null);
-      runners = lib.mapAttrs (_: r: {
-        inherit (r) repository;
-        labels = r.labels or [ ];
-        docker = r.docker or true;
+      runners = lib.mapAttrs (name: r: {
+        inherit (r) repository labels docker;
+        tempDir = "${nixosCfg.services.github-runners.${name}.workDir}/_temp";
       }) runners;
       services = lib.attrNames (lib.filterAttrs (_: pred: pred nixosCfg) serviceDetectors);
       oidcPinRepos =

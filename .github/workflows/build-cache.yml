@@ -139,6 +139,7 @@ jobs:
             - *checkout
             # Simulator removal continues while Nix installs.
             - name: Release simulator storage for native builds
+              continue-on-error: true
               if: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' && env.DELIVER == 'true' }}
               run: |
                   df -h "$RUNNER_TEMP"
