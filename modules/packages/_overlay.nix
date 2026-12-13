@@ -314,7 +314,7 @@ let
     curl-impersonate.install = ''install -Dm755 -t "$out/bin" "$src"/curl*'';
     extendscript-debug = {
       nativeBuildInputs = [ bp.unzip ];
-      install = ''unzip -q "$src" -d "$out/share/extendscript-debug"'';
+      install = ''mkdir -p "$out/share" && unzip -q "$src" -d "$out/share/extendscript-debug"'';
     };
     dncdbg = {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
