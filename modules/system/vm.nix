@@ -71,6 +71,26 @@ in
             Hostname 127.0.0.1
             Ciphers ^aes128-gcm@openssh.com
         '';
+        # Docker clients find the guest engine at their default socket: launchd runs one SSH relay per connection with the builder's root-only key, which boots the guest on demand
+        launchd.daemons.docker-socket.serviceConfig = {
+          ProgramArguments = [
+            "/usr/bin/ssh"
+            "-T"
+            # Reuses the builds' shared connection without starting one that outlives the client
+            "-oControlMaster=no"
+            "linux-builder"
+            "docker"
+            "system"
+            "dial-stdio"
+          ];
+          inetdCompatibility.Wait = false;
+          Sockets.Listeners = {
+            SockPathName = "/var/run/docker.sock";
+            # Property lists take the mode in decimal, 0666 here
+            SockPathMode = 438;
+          };
+          StandardErrorPath = "/var/log/docker-socket.log";
+        };
         system.activationScripts.preActivation.text = lib.mkAfter (
           growDisk pkgs (lib.escapeShellArg linux-builder.workingDirectory) guest
         );
@@ -100,6 +120,14 @@ in
                 memory
                 vz-guest
               ]);
+              # Mac reaches published container ports at linux-builder.local, resolved over IPv4 alone as Docker publishes no port on the guest's IPv6 addresses
+              networking.hostName = "linux-builder";
+              networking.firewall.allowedUDPPorts = [ 5353 ];
+              systemd.network.networks."99-ethernet-default-dhcp".networkConfig = {
+                MulticastDNS = true;
+                LinkLocalAddressing = "no";
+                IPv6AcceptRA = false;
+              };
               nix.settings = publicNixSettings // {
                 max-jobs = lib.mkDefault cfg.maxJobs;
                 cores = lib.mkDefault cfg.cores;
@@ -149,6 +177,7 @@ in
               };
               # vzvm stops the guest through the ACPI power button, which logind handles without polkit
               security.polkit.enable = lib.mkForce false;
+              users.users.builder.extraGroups = [ config.users.groups.docker.name ];
               users.users.${user.username} = {
                 isNormalUser = true;
                 extraGroups = [ config.users.groups.docker.name ];
@@ -181,7 +210,8 @@ in
         IdentityFile = "${config.xdg.configHome}/ssh/id_ed25519.pub";
         ConnectTimeout = 60;
       };
-      home.sessionVariables.DOCKER_HOST = "ssh://linux-builder";
+      # Testcontainers otherwise dials published ports on the Mac's loopback
+      home.sessionVariables.TESTCONTAINERS_HOST_OVERRIDE = "${osConfig.nix.linux-builder.package.nixosConfig.networking.hostName}.local";
     };
 
   # --- [NIXOS] --------------------------------------------------------------------------
@@ -210,7 +240,7 @@ in
           };
           extraConfig = "refclock RTC /dev/rtc0:utc poll 2";
         };
-        # Locally administered MAC from the hostname keeps one host DHCP lease per guest across boots
+        # Locally administered MAC from the hostname, sent as the DHCP client ID, keeps one host lease per guest across boots
         virtualisation.vz.extraConfig.macAddress = lib.concatStringsSep ":" (
           [ "02" ] ++ map (i: builtins.substring (2 * i) 2 hash) (lib.range 0 4)
         );
@@ -218,6 +248,8 @@ in
         networking.useNetworkd = true;
         systemd.network.networks."99-ethernet-default-dhcp" = lib.mkIf config.networking.useDHCP {
           networkConfig.IPv6DuplicateAddressDetection = 0;
+          # Default client ID derives from a machine ID that a tmpfs root regenerates every boot
+          dhcpV4Config.ClientIdentifier = "mac";
         };
         # Generator socket otherwise pauses accepts for 30 s after 50 connections, which a burst of remote builds reaches
         systemd.sockets.sshd-vsock = {
