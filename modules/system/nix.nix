@@ -603,6 +603,7 @@ in
         systemd.services.nix-publish = lib.mkIf config.local.nix.publish {
           after = [ "network-online.target" ];
           wants = [ "network-online.target" ];
+          unitConfig.StartLimitIntervalSec = 0;
           serviceConfig = {
             Type = "oneshot";
             ExecStart = lib.getExe (publisher pkgs config).drain;

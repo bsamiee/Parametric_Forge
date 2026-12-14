@@ -686,7 +686,11 @@ in
               rm -f node_modules/.modules.yaml node_modules/.pnpm-workspace-state-v1.json
               find node_modules -name '*.map' -type f -delete
               ${lib.optionalString isLinux ''
-                find node_modules -name '*.node' -type f -exec patchelf --add-rpath ${lib.escapeShellArg rpath} {} +
+                while IFS= read -r -d "" native; do
+                  if isELF "$native"; then
+                    patchelf --add-rpath ${lib.escapeShellArg rpath} "$native"
+                  fi
+                done < <(find node_modules -name '*.node' -type f -print0)
               ''}
               mkdir -p "${rootDir}" "$out/bin"
               cp package.json "${rootDir}/"

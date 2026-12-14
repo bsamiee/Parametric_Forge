@@ -67,9 +67,18 @@ in
         # --- [AGENT_LAUNCHERS]
 
         agents = agentsFor llmAgents;
-        # Native installs stay ahead of the older CI CLI a project shell can carry
-        agentLaunchers = pkgs.linkFarm "agent-launchers" (
-          lib.mapAttrs' (name: _: lib.nameValuePair "bin/${name}" "${config.xdg.binHome}/${name}") agents
+        # Native installs stay ahead of the older CI CLI a project shell can carry; exec keeps argv[0] writable for self-updates
+        agentLaunchers = pkgs.runCommandLocal "agent-launchers" { } (
+          ''
+            mkdir -p "$out/bin"
+          ''
+          + lib.concatMapAttrsStringSep "\n" (name: _: ''
+            cat > "$out/bin/${name}" <<'EOF'
+            #!/bin/sh
+            exec ${lib.escapeShellArg "${config.xdg.binHome}/${name}"} "$@"
+            EOF
+            chmod +x "$out/bin/${name}"
+          '') agents
         );
       in
       {
