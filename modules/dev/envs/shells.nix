@@ -398,14 +398,14 @@ let
                 setup = when (steps != { }) setup;
               };
             in
-            # Output links the environment, so building a shell realises everything entering it reads
+            # Output links the environment through bash's own ln, as coreutils ln closes the log pipe before exit and Nix kills a builder whose log ends
             builtins.derivation {
               inherit name;
               inherit (pkgs.stdenv.hostPlatform) system;
               builder = bash;
               args = [
                 "-c"
-                ''${lib.getExe' pkgs.coreutils "ln"} -s ${entry} "$out"''
+                ''enable ln && ln -s ${entry} "$out"''
               ];
               outputs = [ "out" ];
               # Nix's own bookkeeping goes, and its temporary folder too, which `nix develop` leaves behind
