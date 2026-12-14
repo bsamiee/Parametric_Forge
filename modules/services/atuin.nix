@@ -322,7 +322,7 @@ in
         programs.zsh = {
           # Atuin refuses the proxy under -c, but only after starting a process to ask
           envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
-            [[ ! -o interactive || -n ''${ZSH_EXECUTION_STRING+x} || ''${TERM-} == dumb ]] || source ${ptyProxyInit}/init.zsh
+            [[ ! -o interactive || ! -t 0 || ! -t 1 || -n ''${ZSH_EXECUTION_STRING+x} || ''${TERM-} == (dumb|linux) || -n ''${CLAUDECODE-}''${CODEX_SANDBOX-}''${ANTIGRAVITY_AGENT-} ]] || source ${ptyProxyInit}/init.zsh
           '';
           initContent = lib.mkOrder zshOrder.atuin ''
             if ${zshHasEditor}; then

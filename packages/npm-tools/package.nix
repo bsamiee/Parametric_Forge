@@ -101,6 +101,7 @@ let
       mv node_modules "${root}/"
       rm -rf "${root}/node_modules/oxfmt" "${root}/node_modules/@oxfmt" "${root}/node_modules/.bin/oxfmt"
       find "${root}/node_modules" -name '*.map' -type f -delete
+      patchShebangs "${root}/node_modules/.bin"
       ${lib.concatMapAttrsStringSep "" (
         name: tool:
         let
@@ -173,6 +174,8 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   autoPatchelfIgnoreMissingDeps = lib.optional isLinux "*";
   env.PUPPETEER_SKIP_DOWNLOAD = "1";
   dontBuild = true;
+  dontPatchShebangs = true;
+  dontStrip = true;
   pnpmInstallFlags = [ "--prod" ] ++ installFlags;
   installPhase = ''
     runHook preInstall
@@ -180,7 +183,6 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     ${installTools "$headless" "headless" headlessTools}
     ${lib.optionalString isDarwin ''
       pnpm install --dev --offline --ignore-scripts --frozen-lockfile ${lib.escapeShellArgs installFlags}
-      patchShebangs node_modules/.bin
       ${installTools "$out" "workstation" workstationTools}
     ''}
     runHook postInstall

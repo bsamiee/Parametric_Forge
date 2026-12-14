@@ -63,18 +63,6 @@ local function apply_to_config(config, options)
         return choices
     end
 
-    -- --- [ZELLIJ]
-
-    local function zellij_action(session, ...)
-        return zellij("--session", session, "action", ...)
-    end
-
-    local function list_panes(session)
-        local ok, stdout, stderr = zellij_action(session, "list-panes", "--json")
-        assert(ok, stderr)
-        return stdout:find("%S") and wezterm.serde.json_decode(stdout)
-    end
-
     -- --- [FLOATS]
 
     local function float_id(window_id)
@@ -170,108 +158,6 @@ local function apply_to_config(config, options)
         })
     end
 
-    -- --- [ATTENTION]
-
-    local backoff, logged = {}, {}
-
-    local function needs_you(pane)
-        local attention = pane.attention
-        return not pane.is_plugin and attention.status == "NeedsYou" and not attention.muted and not attention.seen
-    end
-
-    local function notify(window, session, pane)
-        local asks, attention, detail = options.asks, pane.attention, pane.attention.detail
-        local notification = detail.body and detail.title
-        local kind = asks.kinds[detail.kind] or notification or asks.sources[attention.source] or asks.other
-        local text = detail.body or (attention.text ~= "" and attention.text)
-        local place = string.format("%s · tab %d", session, pane.tab_position + 1)
-        window:toast_notification(kind .. " · " .. pane.title, text and place .. " · " .. text or place)
-    end
-
-    local function poll_session(window, session, previous)
-        -- The mux publishes a new workspace before its child can answer pane requests.
-        if not previous then
-            return { notified = {} }
-        end
-        if (backoff[session] or 0) > 0 then
-            backoff[session] = backoff[session] - 1
-            return previous
-        end
-        local ok, panes = pcall(list_panes, session)
-        if not ok then
-            local message = string.format("zellij list-panes %s: %s", session, panes)
-            backoff[session] = 15
-            if logged[session] ~= message then
-                logged[session] = message
-                wezterm.log_error(message)
-            end
-            return previous
-        end
-        if not window:is_focused() then
-            return
-        end
-        if not panes then
-            return previous
-        end
-        logged[session] = nil
-        local current, newest = { notified = {} }, nil
-        for _, pane in ipairs(panes) do
-            if needs_you(pane) then
-                local id, since = tostring(pane.id), pane.attention.since_ms
-                current.notified[id] = since
-                if previous.focus == id then
-                    current.focus = id
-                end
-                if previous.notified[id] ~= since then
-                    notify(window, session, pane)
-                    if not newest or since > newest.attention.since_ms then
-                        newest = pane
-                    end
-                end
-            end
-        end
-        current.focus = newest and tostring(newest.id) or current.focus
-        return current
-    end
-
-    local function poll_attention(window)
-        local previous, retained = wezterm.GLOBAL.attention or {}, {}
-        for _, session in ipairs(wezterm.mux.get_workspace_names()) do
-            retained[session] = poll_session(window, session, previous[session])
-            if not retained[session] then
-                return
-            end
-        end
-        wezterm.GLOBAL.attention = retained
-    end
-
-    local function focus_attention(window)
-        local session = window:active_workspace()
-        local records = wezterm.GLOBAL.attention or {}
-        local record = records[session]
-        if not record or not record.focus then
-            return
-        end
-        local ok, panes = pcall(list_panes, session)
-        if not ok or not panes or not window:is_focused() or window:active_workspace() ~= session then
-            return
-        end
-        local id = record.focus
-        local since = record.notified[id]
-        for _, pane in ipairs(panes) do
-            if tostring(pane.id) == id and pane.attention.since_ms == since and needs_you(pane) then
-                if not zellij_action(session, "focus-pane-id", id) then
-                    return
-                end
-                break
-            end
-        end
-        local current = wezterm.GLOBAL.attention[session]
-        if current and current.focus == id and current.notified[id] == since then
-            wezterm.GLOBAL.attention[session].focus = nil
-        end
-    end
-
     -- --- [EVENTS]
 
     local handlers = {
@@ -294,17 +180,6 @@ local function apply_to_config(config, options)
             local float = floats[float_id(window:window_id())]
             if float then
                 configure_float(window, pane, float)
-            end
-        end,
-        ["update-status"] = function(window)
-            if not default_prog and window:is_focused() then
-                poll_attention(window)
-            end
-        end,
-        ["window-focus-changed"] = function(window)
-            if not default_prog and window:is_focused() and not float_id(window:window_id()) then
-                backoff = {}
-                focus_attention(window)
             end
         end,
         ["spawn-window"] = function(window)

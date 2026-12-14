@@ -167,7 +167,6 @@
         enable_kitty_keyboard = true;
         adjust_window_size_when_changing_font_size = false;
         window_close_confirmation = "NeverPrompt";
-        exit_behavior = "CloseOnCleanExit";
         use_cap_height_to_scale_fallback_fonts = true;
         text_min_contrast_ratio = 4.5;
         bidi_enabled = true;
@@ -207,8 +206,8 @@
         text_blink_ease_out = "Constant";
         unicode_version = 14;
 
+        animation_fps = 1;
         max_fps = 120;
-        status_update_interval = 2000;
 
         default_workspace = "main";
         quick_select_patterns = map (r: r.regex) quickSelectRows;
@@ -281,7 +280,6 @@
         };
         commands = commandRows;
         quick_select = quickSelectRows;
-        inherit (config.local.zellij) asks;
       };
       weztermLua = pkgs.writeText "wezterm.lua" ''
         local wezterm = require("wezterm")

@@ -108,6 +108,6 @@ in
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   local.zellij = {
-    inherit asks mkStatusbar;
+    inherit mkStatusbar;
   };
 }

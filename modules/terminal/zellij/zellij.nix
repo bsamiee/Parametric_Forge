@@ -5,7 +5,6 @@
   ...
 }:
 let
-  flakeZellij = config.local.zellij;
   inherit (config.local.theme) roles;
 
   # --- [THEME] --------------------------------------------------------------------------
@@ -314,8 +313,8 @@ in
         );
       }
       // lib.optionalAttrs isDarwin {
-        # WezTerm's attention poller toasts local sessions, Linux hosts pass notifications to the outer terminal
-        host_notification_protocol = "off";
+        # WezTerm strips TERM_PROGRAM across reattaches, so Darwin selects OSC 9 while Linux keeps Zellij's auto detection
+        host_notification_protocol = "osc9";
       };
       configDir = pkgs.linkFarm "zellij-config" (
         lib.mapAttrs' (name: plugin: lib.nameValuePair pluginPaths.${name} plugin.source) plugins
@@ -410,10 +409,7 @@ in
 
       # --- [DEFINITIONS]
 
-      config.local.zellij = {
-        inherit (flakeZellij) asks;
-        package = zellijPkg;
-      };
+      config.local.zellij.package = zellijPkg;
       config.local.activationStamps.zellijPluginGrants.paths = [ permissionsFile ];
 
       # --- [PACKAGES]
