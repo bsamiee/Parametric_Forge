@@ -124,14 +124,14 @@ in
     infrastructure = {
       inherit (network) domain cloudflare chromeWebStore;
       inherit (network.tailnet) serverTags;
-      platform =
+      flakeRepository =
         lib.attrValues users
         |> lib.catAttrs "flakeRepository"
         |> lib.uniqueStrings
         |> lib.head;
-      tokenVault = config.local.secrets.vault;
+      onePasswordVault = config.local.secrets.vault;
       # Item titles and fields the stack writes and every op caller reads
-      secrets = lib.mapAttrs (_: row: { inherit (row) item field ref; }) config.local.secrets.refs;
+      secretReferences = lib.mapAttrs (_: row: { inherit (row) item field ref; }) config.local.secrets.refs;
       hosts = lib.mapAttrs (name: host: {
         records =
           lib.partition (lib.hasInfix ":") host.addresses
@@ -141,12 +141,12 @@ in
           });
         cnames = lib.unique (lib.catAttrs "host" (lib.attrValues self.lib.nixosInventory.${name}.routes));
       }) (lib.filterAttrs (_: host: host.deploy) hosts);
-      runners = lib.mapAttrs (_: runner: { inherit (runner) repository tempDir; }) (
+      selfHostedRunners = lib.mapAttrs (_: runner: { inherit (runner) repository tempDir; }) (
         lib.mergeAttrsList (lib.catAttrs "runners" (lib.attrValues self.lib.nixosInventory))
       );
       ciRunners = self.lib.ciPlan.runners;
       repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users));
-      nxCache = network.services.nx-cache.url;
+      nxCacheUrl = network.services.nx-cache.url;
     };
   };
 }
