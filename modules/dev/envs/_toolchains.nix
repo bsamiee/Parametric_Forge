@@ -498,7 +498,7 @@ in
         };
       };
 
-      # Native C and C++ builds: CMake, Ninja, optional vcpkg and sccache, and Xcode's default toolchain on macOS
+      # Native C and C++ builds: CMake, Ninja, optional vcpkg and sccache, and on macOS the clang of the selected Swift toolchain
       cpp = {
         resolve =
           spec:
@@ -512,7 +512,6 @@ in
           spec: _:
           let
             useSccache = lib.defaultTo true spec.sccache;
-            xcrun = "/usr/bin/xcrun --sdk macosx --toolchain default";
             cppPackages = [
               pkgs.cmake
               pkgs.ninja
@@ -547,14 +546,14 @@ in
                 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH";
                 CMAKE_SYSTEM_ENVIRONMENT_ID =
                   {
-                    true.command = ''printf '%s:%s' ${environmentId} "$(${xcrun} --show-sdk-build-version 2>/dev/null)"'';
+                    true.command = ''printf '%s:%s' ${environmentId} "$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version 2>/dev/null)"'';
                   }
                   .${lib.boolToString isDarwin} or environmentId;
               }
               // lib.optionalAttrs isDarwin (
                 {
-                  CC.command = "${xcrun} --find clang 2>/dev/null || printf %s /usr/bin/clang";
-                  CXX.command = "${xcrun} --find clang++ 2>/dev/null || printf %s /usr/bin/clang++";
+                  CC = "/usr/bin/clang";
+                  CXX = "/usr/bin/clang++";
                 }
                 // lib.optionalAttrs (deploymentTarget != null) { MACOSX_DEPLOYMENT_TARGET = deploymentTarget; }
               );

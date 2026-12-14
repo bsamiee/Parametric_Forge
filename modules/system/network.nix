@@ -71,9 +71,6 @@ let
         readUrl = mkDerived types.str (appendQuery config.store "priority=${toString config.priority}") // {
           defaultText = lib.literalMD "the read store URL with its cache priority";
         };
-        url = mkDerived types.str config.readUrl // {
-          defaultText = lib.literalMD "the read store URL with its cache priority";
-        };
         writeStore =
           mkDerived (types.nullOr types.str) (
             lib.mapNullable (w: appendQuery w.store (uploadParams w)) config.write

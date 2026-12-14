@@ -75,7 +75,6 @@
           pkgs.cmake
           pkgs.ninja
           (pkgFor "pkl")
-          pkgs.zig
 
           # --- [PROFILING_AND_DEBUGGING]
 
@@ -105,7 +104,6 @@
 
           # --- [BUILD_TOOLS]
 
-          pkgs.local.clang-tools
           pkgs.local.xcodes
 
           # --- [BINARY_INSPECTION]

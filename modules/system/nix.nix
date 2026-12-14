@@ -231,11 +231,8 @@ in
       inherit (config.local.network.caches.private)
         store
         readUrl
-        url
-        publicKey
         writeStore
         ;
-      publish = config.local.network.caches.private.writeStore;
       inherit (publish) skipKeyPrefixes;
       inherit (transfer) httpConnections connectTimeout;
     };

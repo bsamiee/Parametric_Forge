@@ -76,7 +76,6 @@
             "($jobs$cmd_duration$status )"
             "($nix_shell\${env_var.VIRTUAL_ENV} )"
             "$rust"
-            "$zig"
             "$dotnet"
             "$cpp"
             "$python"
@@ -181,13 +180,6 @@
               "CMakePresets.json"
               "compile_commands.json"
             ];
-          };
-          zig = {
-            symbol = "Zig";
-            style = "toolchain";
-            format = "[$symbol]($style) ";
-            detect_extensions = [ ];
-            detect_files = [ "build.zig.zon" ];
           };
           python = {
             symbol = "󰌠";

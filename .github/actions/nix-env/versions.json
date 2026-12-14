@@ -35,15 +35,12 @@
         "private": {
             "connectTimeout": 5,
             "httpConnections": 64,
-            "publicKey": "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=",
-            "publish": "s3://nix-cache?endpoint=https://e04239eae80b99670a656ccd11e546c8.r2.cloudflarestorage.com&region=auto&multipart-chunk-size=134217728&multipart-threshold=1073741824&compression=zstd&compression-level=6",
             "readUrl": "https://nix-cache.parametric-arsenal.cloud?priority=45",
             "skipKeyPrefixes": [
                 "cache.nixos.org-1:",
                 "nix-cache.parametric-arsenal.cloud-1:"
             ],
             "store": "https://nix-cache.parametric-arsenal.cloud",
-            "url": "https://nix-cache.parametric-arsenal.cloud?priority=45",
             "writeStore": "s3://nix-cache?endpoint=https://e04239eae80b99670a656ccd11e546c8.r2.cloudflarestorage.com&region=auto&multipart-chunk-size=134217728&multipart-threshold=1073741824&compression=zstd&compression-level=6"
         },
         "runnerOs": {
