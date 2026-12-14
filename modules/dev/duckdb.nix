@@ -50,6 +50,53 @@ in
         geometry_always_xy = true;
       }
       // lib.optionalAttrs (host.cores != null) { threads = host.cores; };
+      baseRc = lib.concatLines (
+        [
+          ".startup_text none"
+          ".auto_format on"
+          # Writable XDG dir at [0] takes ad-hoc INSTALL, read-only Nix store at [1] serves offline autoload
+          (set "extension_directories" [
+            "${dataDir}/extensions"
+            "${extensions}"
+          ])
+        ]
+        ++ lib.mapAttrsToList set settings
+      );
+      r2Secret = "CREATE SECRET r2 (TYPE r2, KEY_ID getenv('R2_ACCESS_KEY_ID'), SECRET getenv('R2_SECRET_ACCESS_KEY'), ACCOUNT_ID ${sql site.network.cloudflare.accountId});";
+      githubSecret = "CREATE SECRET github (TYPE http, BEARER_TOKEN getenv('GITHUB_TOKEN'), SCOPE 'https://api.github.com');";
+      mkRc =
+        name: secrets:
+        pkgs.writeText "duckdbrc-${name}" (
+          baseRc
+          + lib.optionalString (secrets != [ ]) (
+            lib.concatLines ([ ".output /dev/null" ] ++ secrets ++ [ ".output" ])
+          )
+        );
+      rcGithub = mkRc "github" [ githubSecret ];
+      rcR2 = mkRc "r2" [ r2Secret ];
+      rcBoth = mkRc "all" [
+        r2Secret
+        githubSecret
+      ];
+      duckdbBin = lib.getExe pkgs.local.duckdb;
+      # Guard CREATE SECRET behind non-empty credentials so unset environments skip httpfs autoload and empty secrets
+      duckdbWrapped = pkgs.writeShellScriptBin "duckdb" ''
+        for arg; do
+          case $arg in
+            -init | --init | -init=* | --init=*) exec ${lib.escapeShellArg duckdbBin} "$@" ;;
+          esac
+        done
+        has_r2=0
+        [[ -z ''${R2_ACCESS_KEY_ID-} || -z ''${R2_SECRET_ACCESS_KEY-} ]] || has_r2=1
+        has_gh=0
+        [[ -z ''${GITHUB_TOKEN-} ]] || has_gh=1
+        case "$has_r2$has_gh" in
+          11) exec ${lib.escapeShellArg duckdbBin} -init ${rcBoth} "$@" ;;
+          10) exec ${lib.escapeShellArg duckdbBin} -init ${rcR2} "$@" ;;
+          01) exec ${lib.escapeShellArg duckdbBin} -init ${rcGithub} "$@" ;;
+          *) exec ${lib.escapeShellArg duckdbBin} "$@" ;;
+        esac
+      '';
     in
     {
       imports = [ siteOptions ];
@@ -64,7 +111,7 @@ in
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      home.packages = [ pkgs.local.duckdb ];
+      home.packages = [ duckdbWrapped ];
 
       # --- [DUCKDB] ---------------------------------------------------------------------
 
@@ -72,26 +119,7 @@ in
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      # CLI reads only ~/.duckdbrc and hides its loading banner only when .startup_text leads it
-      home.file.".duckdbrc".text = lib.concatLines (
-        [
-          ".startup_text none"
-          ".auto_format on"
-          # Writable XDG dir at [0] takes ad-hoc INSTALL, read-only Nix store at [1] serves offline LOAD
-          (set "extension_directories" [
-            "${dataDir}/extensions"
-            "${extensions}"
-          ])
-          "LOAD spatial;"
-        ]
-        ++ lib.mapAttrsToList set settings
-        # CREATE SECRET prints a Success table that would lead every -csv or -json result
-        ++ [
-          ".output /dev/null"
-          "CREATE SECRET r2 (TYPE r2, KEY_ID getenv('R2_ACCESS_KEY_ID'), SECRET getenv('R2_SECRET_ACCESS_KEY'), ACCOUNT_ID ${sql site.network.cloudflare.accountId});"
-          "CREATE SECRET github (TYPE http, BEARER_TOKEN getenv('GITHUB_TOKEN'), SCOPE 'https://api.github.com');"
-          ".output"
-        ]
-      );
+      # CLI reads ~/.duckdbrc when no secrets wrapper -init applies; spatial autoloads on demand from extension_directories
+      home.file.".duckdbrc".text = baseRc;
     };
 }

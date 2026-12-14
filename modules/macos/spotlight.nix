@@ -130,13 +130,15 @@
         text = ''
           fd --show-errors --hidden --no-ignore --one-file-system --prune --glob .git --type directory --type file --print0 \
             ${pruneFlags} -- "$1" |
-            parallel --no-notice --no-run-if-empty --null --max-args 1 --halt now,fail=1 ${lib.getExe scanRepo}
+            parallel -j 4 --no-notice --no-run-if-empty --null --max-args 1 --halt now,fail=1 ${lib.getExe scanRepo}
         '';
       };
       spotlightCommand = pkgs.writeShellApplication {
         name = "spotlight-exclusions";
         runtimeInputs = [ pkgs.coreutils ];
         text = ''
+          shopt -s array_expand_once
+          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           state_dir=${lib.escapeShellArg (dirOf stateFile)}
           [[ -d $state_dir ]] || /usr/bin/install -d -m 0700 -o root -g wheel "$state_dir"
           [[ ! -L $state_dir ]]
@@ -149,13 +151,16 @@
           volume=${lib.escapeShellArg volume}
           dev_root=${lib.escapeShellArg devRoot}
           scan=unavailable
-          # Dynamic exclusions apply only while the development root shares the Data volume
-          [[ -d $dev_root && ! -L $dev_root && ''${ /usr/bin/stat -f %d "$dev_root"; } == "''${ /usr/bin/stat -f %d "$volume"; }" ]] && {
-            errors=''${ { { /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} "$dev_root"; } >"$scratch/dynamic"; } 2>&1 || printf 'scan exited %s\n' "$?"; }
-            scan=''${errors:+failed}
-            scan=''${scan:-complete}
-            printf '%s' "''${errors:+$errors$'\n'}" >&2
-          }
+          # Dynamic exclusions apply only while the development root shares the Data volume; stderr warnings never abort a clean scan
+          if [[ -d $dev_root && ! -L $dev_root && ''${ /usr/bin/stat -f %d "$dev_root"; } == "''${ /usr/bin/stat -f %d "$volume"; }" ]]; then
+            if { /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} "$dev_root"; } >"$scratch/dynamic" 2>"$scratch/scan.err"; then
+              scan=complete
+            else
+              scan=failed
+              printf 'spotlight-exclusions: repo scan exited %s\n' "$?" >&2
+            fi
+            [[ ! -s $scratch/scan.err ]] || cat -- "$scratch/scan.err" >&2
+          fi
 
           /usr/bin/mdutil -P "$volume" >"$scratch/volume.plist"
           /usr/bin/osascript -l JavaScript ${./spotlight.js} ${spotlightPolicy} "$scratch" "$scan"

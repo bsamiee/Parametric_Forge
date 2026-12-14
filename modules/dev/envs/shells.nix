@@ -282,53 +282,57 @@ let
                 source ${staticActivate}
                 ${lib.concatLines (lib.mapAttrsToList renderVar dynamicVars)}
               '';
-              # Editors start servers from any folder, so a link under the checkout's `.cache` names the root; dynamic probes bake once per config + Xcode version
-              editorTools = pkgs.runCommandLocal "${name}-editor-tools" { } ''
-                mkdir -p "$out/bin"
-                for exe in ${profile}/bin/*; do ln -s ${pkgs.writeShellScript "dev-exec" ''
-                  [[ $0 != /*/.cache/* ]] || dev_root=''${0%/.cache/*}
-                  source ${staticActivate}
-                  ${lib.optionalString (editorDynamicVars != { }) ''
-                    _env_cache="$dev_root/.cache/editor-tools.env"
-                    ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
-                      _xcode_link=
-                      [[ -n ''${DEVELOPER_DIR-} || ! -L /var/db/xcode_select_link ]] || _xcode_link=$(/usr/bin/readlink /var/db/xcode_select_link 2>/dev/null || :)
-                      _xcode_dev=''${DEVELOPER_DIR:-''${_xcode_link:-/Applications/Xcode.app/Contents/Developer}}
-                      _xcode_plist="''${_xcode_dev}/../version.plist"
+              # Editors start servers from any folder; dynamic probes bake once per config + Xcode version
+              editorTools =
+                let
+                  bakeDynamic = pkgs.writeShellScript "bake-editor-env" ''
+                    set -Eeuo pipefail
+                    dev_root=$1 cache=$2 stamp=$3
+                    source ${staticActivate}
+                    ${lib.concatLines (lib.mapAttrsToList renderVar editorDynamicVars)}
+                    mkdir -p -- "''${cache%/*}"
+                    tmp="$cache.$$"
+                    trap 'rm -f -- "$tmp"' EXIT
+                    {
+                      printf '%s\n' "$stamp"
+                      ${lib.concatMapStrings (varName: ''
+                        [[ ! -v ${varName} ]] || printf 'export %s=%q\n' ${lib.escapeShellArg varName} "''$${varName}"
+                      '') (lib.attrNames editorDynamicVars)}
+                    } >"$tmp"
+                    mv -f -- "$tmp" "$cache"
+                  '';
+                  devExec = pkgs.writeShellScript "dev-exec" ''
+                    case $0 in
+                      /*/.cache/*) dev_root=''${0%/.cache/*} ;;
+                      */.cache/*) dev_root=$(cd -- "''${0%/.cache/*}" && pwd -P) ;;
+                    esac
+                    source ${staticActivate}
+                    ${lib.optionalString (editorDynamicVars != { }) ''
+                      _cache="$dev_root/.cache/editor-tools.env"
+                      ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+                        _xdev=''${DEVELOPER_DIR:-''${ /usr/bin/readlink /var/db/xcode_select_link 2>/dev/null || printf /Applications/Xcode.app/Contents/Developer; }}
+                        _xplist="$_xdev/../version.plist"
+                      ''}
+                      _stamp="# ${editorDynamicHash}:''${HOME-}:''${XDG_DATA_HOME-}${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ":\${_xdev}:\${TOOLCHAINS-}:\${EXTERNAL_TOOLCHAINS_DIR-}"}"
+                      _held=
+                      [[ -r $_cache${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin " && ( ! -e $_xplist || $_cache -nt $_xplist )"} ]] && IFS= read -r _held <"$_cache"
+                      [[ $_held == "$_stamp" ]] || ${bakeDynamic} "$dev_root" "$_cache" "$_stamp" 2>/dev/null || :
+                      if [[ -r $_cache ]]; then source "$_cache"; else ${lib.concatLines (lib.mapAttrsToList renderVar editorDynamicVars)} fi
+                      unset _cache _stamp _held${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin " _xdev _xplist"}
                     ''}
-                    _env_stamp="# ${editorDynamicHash}:''${HOME-}:''${XDG_DATA_HOME-}${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ":\${_xcode_dev}:\${TOOLCHAINS-}:\${EXTERNAL_TOOLCHAINS_DIR-}"}"
-                    _held_stamp=
-                    [[ -r $_env_cache${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin " && ( ! -e $_xcode_plist || $_env_cache -nt $_xcode_plist )"} ]] && IFS= read -r _held_stamp < "$_env_cache"
-                    if [[ $_held_stamp != "$_env_stamp" ]]; then
-                      _bake_dynamic() {
-                        ${lib.concatLines (lib.mapAttrsToList renderVar editorDynamicVars)}
-                        printf '%s\n' "$_env_stamp"
-                        ${lib.concatMapStrings (varName: ''
-                          [[ ! -v ${varName} ]] || printf 'export %s=%q\n' ${lib.escapeShellArg varName} "''$${varName}"
-                        '') (lib.attrNames editorDynamicVars)}
-                      }
-                      if mkdir -p "$dev_root/.cache" 2>/dev/null && _baked=$(_bake_dynamic); then
-                        _tmp="$_env_cache.$$"
-                        printf '%s\n' "$_baked" > "$_tmp" && mv -f "$_tmp" "$_env_cache" || rm -f "$_tmp"
-                      fi
-                      unset -f _bake_dynamic
-                      unset _baked _tmp
-                    fi
-                    if [[ -r $_env_cache ]]; then
-                      source "$_env_cache"
-                    else
-                      ${lib.concatLines (lib.mapAttrsToList renderVar editorDynamicVars)}
-                    fi
-                    unset _env_cache _env_stamp _held_stamp${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin " _xcode_link _xcode_dev _xcode_plist"}
-                  ''}
-                  # One language server can serve several uv workspaces with different interpreters.
-                  unset VIRTUAL_ENV
-                  exec ${profile}/bin/"''${0##*/}" "$@"
-                ''} "$out/bin/''${exe##*/}"; done
-              '';
+                    # One language server can serve several uv workspaces with different interpreters.
+                    unset VIRTUAL_ENV
+                    exec ${profile}/bin/"''${0##*/}" "$@"
+                  '';
+                in
+                pkgs.runCommandLocal "${name}-editor-tools" { } ''
+                  mkdir -p "$out/bin"
+                  for exe in ${profile}/bin/*; do ln -s ${devExec} "$out/bin/''${exe##*/}"; done
+                '';
               # Each step is a function: a command runs in its folder, a group calls its members in order; independent top-level steps run in parallel
               setup = pkgs.writeShellScriptBin "dev-setup" ''
                 set -Eeuo pipefail
+                shopt -s array_expand_once
                 source ${activate}
                 ${lib.optionalString (roots != { }) ''
                   mkdir -p -- "$dev_root/.cache"
@@ -350,6 +354,9 @@ let
                   .${builtins.typeOf row}
                 ) steps}
                 (( $# )) || set -- ${lib.escapeShellArgs (lib.subtractLists referenced (lib.attrNames steps))}
+                for step; do
+                  declare -F "step.$step" >/dev/null || { printf 'dev-setup: unknown step: %s\n' "$step" >&2; exit 64; }
+                done
                 if (( $# <= 1 )); then
                   (( ! $# )) || "step.$1"
                   exit 0
@@ -465,7 +472,10 @@ in
   devEnvs = {
     repository = lib.head (lib.catAttrs "flakeRepository" (lib.attrValues config.local.users));
     routes.zellij-statusbar = [ "packages/zellij-statusbar" ];
-    watch = [ ../../packages/pins.json ];
+    watch = [
+      ../../packages/pins.json
+      ./.
+    ];
   };
 
   perSystem =
@@ -477,7 +487,6 @@ in
           default = {
             packages = [
               pkgs.jq
-              pkgs.luajitPackages.luacheck
               pkgs.nix-diff
               pkgs.nix-tree
               pkgs.shellcheck

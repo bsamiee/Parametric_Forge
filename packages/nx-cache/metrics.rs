@@ -10,7 +10,22 @@ use crate::disk::DiskStats;
 const HISTOGRAM_BUCKETS: usize = 24;
 const BASE_BUCKET_US: u64 = 100;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LatencyTier {
+    DiskHit,
+    R2Hit,
+    Put,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+pub(crate) struct TierLatency {
+    pub(crate) p50_ms: f64,
+    pub(crate) p95_ms: f64,
+}
 
 #[derive(Debug, Serialize)]
 pub(crate) struct StatsSnapshot {
@@ -20,14 +35,47 @@ pub(crate) struct StatsSnapshot {
     pub(crate) hit_rate: f64,
     pub(crate) bytes_served: u64,
     pub(crate) bytes_stored: u64,
-    pub(crate) p50_ms: f64,
-    pub(crate) p95_ms: f64,
+    pub(crate) disk_hit_latency: TierLatency,
+    pub(crate) r2_hit_latency: TierLatency,
+    pub(crate) put_latency: TierLatency,
     pub(crate) nvme_bytes: u64,
     pub(crate) max_disk_bytes: u64,
     pub(crate) entries: usize,
     pub(crate) upload_queue_depth: usize,
     pub(crate) upload_failures: u64,
     pub(crate) corrupt_evictions: u64,
+}
+
+#[derive(Debug)]
+struct Histogram {
+    buckets: [AtomicU64; HISTOGRAM_BUCKETS],
+}
+
+impl Histogram {
+    fn new() -> Self {
+        Self {
+            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
+        }
+    }
+
+    fn record(&self, elapsed: Duration) {
+        let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+        if let Some(bucket) = self.buckets.get(bucket_index(micros)) {
+            bucket.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn snapshot(&self) -> TierLatency {
+        let counts = std::array::from_fn(|idx| {
+            self.buckets
+                .get(idx)
+                .map_or(0, |slot| slot.load(Ordering::Relaxed))
+        });
+        TierLatency {
+            p50_ms: quantile_ms(&counts, 50, 100),
+            p95_ms: quantile_ms(&counts, 95, 100),
+        }
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -41,7 +89,9 @@ pub(crate) struct Metrics {
     bytes_stored: AtomicU64,
     upload_failures: AtomicU64,
     corrupt_evictions: AtomicU64,
-    latency_buckets: [AtomicU64; HISTOGRAM_BUCKETS],
+    disk_hit_latency: Histogram,
+    r2_hit_latency: Histogram,
+    put_latency: Histogram,
 }
 
 impl Metrics {
@@ -54,7 +104,9 @@ impl Metrics {
             bytes_stored: AtomicU64::new(0),
             upload_failures: AtomicU64::new(0),
             corrupt_evictions: AtomicU64::new(0),
-            latency_buckets: std::array::from_fn(|_| AtomicU64::new(0)),
+            disk_hit_latency: Histogram::new(),
+            r2_hit_latency: Histogram::new(),
+            put_latency: Histogram::new(),
         }
     }
 
@@ -86,10 +138,11 @@ impl Metrics {
         self.corrupt_evictions.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_latency(&self, elapsed: Duration) {
-        let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
-        if let Some(bucket) = self.latency_buckets.get(bucket_index(micros)) {
-            bucket.fetch_add(1, Ordering::Relaxed);
+    pub(crate) fn record_latency(&self, tier: LatencyTier, elapsed: Duration) {
+        match tier {
+            LatencyTier::DiskHit => self.disk_hit_latency.record(elapsed),
+            LatencyTier::R2Hit => self.r2_hit_latency.record(elapsed),
+            LatencyTier::Put => self.put_latency.record(elapsed),
         }
     }
 
@@ -104,11 +157,6 @@ impl Metrics {
         let misses = self.misses.load(Ordering::Relaxed);
         let total_hits = nvme_hits.saturating_add(r2_hits);
         let total_reads = total_hits.saturating_add(misses);
-        let buckets = std::array::from_fn(|idx| {
-            self.latency_buckets
-                .get(idx)
-                .map_or(0, |slot| slot.load(Ordering::Relaxed))
-        });
 
         StatsSnapshot {
             nvme_hits,
@@ -117,8 +165,9 @@ impl Metrics {
             hit_rate: ratio(total_hits, total_reads),
             bytes_served: self.bytes_served.load(Ordering::Relaxed),
             bytes_stored: self.bytes_stored.load(Ordering::Relaxed),
-            p50_ms: quantile_ms(&buckets, 50, 100),
-            p95_ms: quantile_ms(&buckets, 95, 100),
+            disk_hit_latency: self.disk_hit_latency.snapshot(),
+            r2_hit_latency: self.r2_hit_latency.snapshot(),
+            put_latency: self.put_latency.snapshot(),
             nvme_bytes: disk.total_bytes,
             max_disk_bytes,
             entries: disk.entries,

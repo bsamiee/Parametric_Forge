@@ -60,10 +60,14 @@
         "powershell/init.ps1".source = pkgs.runCommandLocal "init.ps1" { } ''
           ${lib.concatMapStrings (
             row:
-            ''HOME="$TMPDIR" ${
-              lib.getExe config.programs.${row.program}.package
-            } ${lib.escapeShellArgs row.args} >>"$out"''
-            + "\n"
+            let
+              pkg = config.programs.${row.program}.package;
+              bin = lib.getExe (pkg.configuration.package or pkg);
+              env = lib.optionalString (
+                pkg ? ATUIN_CONFIG_DIR
+              ) "ATUIN_CONFIG_DIR=${lib.escapeShellArg pkg.ATUIN_CONFIG_DIR} ";
+            in
+            ''HOME="$TMPDIR" ${env}${bin} ${lib.escapeShellArgs row.args} >>"$out"'' + "\n"
           ) inits}
           ${lib.getExe pkgs.perl} -0777 -i -pe \
             's/\n?[ \t]*try\s*\{[^{}]*prepare-search-index[^{}]*\}\s*catch\s*\{[^{}]*\}//s or die "prepare-search-index block not found\n"' \

@@ -133,6 +133,8 @@ in
         };
         NIX_CACHE_SIGNING_KEY = { };
         OP_SERVICE_ACCOUNT_TOKEN = { };
+        # Tailnet webhook signing secret the infrastructure stack copies from Tailscale
+        TAILSCALE_WEBHOOK_SECRET.field = "password";
         GOOGLE_WORKSPACE_GAM_OAUTH2 = { };
         GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS = { };
         GOOGLE_WORKSPACE_SERVICE_ACCOUNT = { };
@@ -199,13 +201,16 @@ in
             (lib.mkIf opnix.enable {
               # Watcher reruns the whole resolution after every write it makes
               systemd.paths.opnix-secrets-watcher.enable = false;
-              # Stepped restarts ride out the account's daily request cap, which upstream exits 75 on and never retries
+              # Wait for network-online and step-retry transient resolution failures (including daily cap exit 75)
               # Upstream unit scripts leave command substitutions unquoted, which strict checks refuse
               systemd.services.opnix-secrets-poll.enableStrictShellChecks = false;
               systemd.services.opnix-secrets = {
                 enableStrictShellChecks = false;
+                wants = [ "network-online.target" ];
+                after = [ "network-online.target" ];
                 unitConfig.StartLimitIntervalSec = lib.mkForce 0;
                 serviceConfig = {
+                  Restart = lib.mkForce "on-failure";
                   RestartPreventExitStatus = lib.mkForce "65";
                   RestartSec = lib.mkForce "15s";
                   RestartSteps = 5;
@@ -225,7 +230,7 @@ in
           );
         in
         {
-          services.onepassword-secrets = {
+          services.onepassword-secrets = lib.mkIf config.local.nix.publish {
             secrets = lib.mkMerge [
               (lib.genAttrs' [ "NIX_CACHE_R2_ACCESS_KEY" "NIX_CACHE_R2_SECRET_KEY" "GITHUB_TOKEN" ] (
                 name: lib.nameValuePair (lib.toCamelCase name) { reference = refs.${name}.ref; }
@@ -250,7 +255,7 @@ in
               };
             };
             # Publisher rereads AWS credentials per drain run, so a change only orders it
-            systemdIntegration.services = lib.optional config.local.nix.publish "nix-publish";
+            systemdIntegration.services = [ "nix-publish" ];
           };
         };
     };
@@ -349,8 +354,10 @@ in
             pkgs.gnugrep
           ];
           text = ''
+            set -Eeuo pipefail
             umask 077
-            shopt -s array_expand_once
+            shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+            trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
             usage='usage: secrets-refresh [--reauth]'
             reauth=0
             case ''${1-} in
@@ -428,6 +435,7 @@ in
               printf '%s\n' ${lib.escapeShellArgs tokenNames}
               [[ ! -s $cache_file ]] || { IFS= read -r first <"$cache_file"; tr ' ' '\n' <<<"''${first##*|| unset }"; }
             } | grep -xE '[A-Za-z_][A-Za-z0-9_]*' | LC_ALL=C sort -u)
+            wait "$!"
             # shellcheck disable=SC2016
             header=${lib.escapeShellArg (lib.removeSuffix "\n" cacheHeader)}
             header="''${header//@unset_names@/''${unset_names[*]}}"
@@ -438,8 +446,8 @@ in
             commit "''${parts[${toString (fileIndex - 1)}]}" ${lib.escapeShellArg secretFiles.tokens}
             (( ! REPLY )) || ${
               {
-                true = "sudo -n /bin/launchctl kickstart -k system/org.nixos.nix-daemon 2>/dev/null || :";
-                false = "sudo -n systemctl try-restart nix-daemon.service 2>/dev/null || :";
+                true = "sudo -n /bin/launchctl kickstart -k system/org.nixos.nix-daemon || printf 'secrets-refresh: WARNING: unable to restart nix-daemon; reload manually for updated nix-tokens.conf\\n' >&2";
+                false = "sudo -n systemctl try-restart nix-daemon.service || printf 'secrets-refresh: WARNING: unable to restart nix-daemon; reload manually for updated nix-tokens.conf\\n' >&2";
               }
               .${lib.boolToString isDarwin}
             }

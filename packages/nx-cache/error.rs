@@ -2,7 +2,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use thiserror::Error;
 
@@ -25,6 +25,8 @@ pub(crate) enum CacheError {
     ExpectationFailed,
     #[error("artifact already exists")]
     Conflict,
+    #[error("artifact exceeds maximum object size")]
+    PayloadTooLarge,
     #[error("artifact not found")]
     NotFound,
     #[error("invalid request body: {0}")]
@@ -43,43 +45,18 @@ pub(crate) enum CacheError {
 impl IntoResponse for CacheError {
     fn into_response(self) -> Response {
         match self {
-            Self::Unauthorized => (
-                StatusCode::UNAUTHORIZED,
-                [(header::CONNECTION, "close")],
-                "unauthorized",
-            )
-                .into_response(),
-            Self::Forbidden => (
-                StatusCode::FORBIDDEN,
-                [(header::CONNECTION, "close")],
-                "forbidden",
-            )
-                .into_response(),
-            Self::InvalidHash => (
-                StatusCode::BAD_REQUEST,
-                [(header::CONNECTION, "close")],
-                "invalid hash",
-            )
-                .into_response(),
-            Self::ExpectationFailed => (
-                StatusCode::EXPECTATION_FAILED,
-                [(header::CONNECTION, "close")],
-                "expectation failed",
-            )
-                .into_response(),
-            Self::Conflict => (
-                StatusCode::CONFLICT,
-                [(header::CONNECTION, "close")],
-                "artifact already exists",
-            )
-                .into_response(),
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
+            Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden").into_response(),
+            Self::InvalidHash => (StatusCode::BAD_REQUEST, "invalid hash").into_response(),
+            Self::ExpectationFailed => {
+                (StatusCode::EXPECTATION_FAILED, "expectation failed").into_response()
+            }
+            Self::Conflict => (StatusCode::CONFLICT, "artifact already exists").into_response(),
+            Self::PayloadTooLarge => {
+                (StatusCode::PAYLOAD_TOO_LARGE, "artifact too large").into_response()
+            }
             Self::NotFound => (StatusCode::NOT_FOUND, "artifact not found").into_response(),
-            Self::Body(_) => (
-                StatusCode::BAD_REQUEST,
-                [(header::CONNECTION, "close")],
-                "invalid request body",
-            )
-                .into_response(),
+            Self::Body(_) => (StatusCode::BAD_REQUEST, "invalid request body").into_response(),
             Self::Disk { .. } | Self::Remote { .. } => {
                 tracing::error!(error = %self, "request failed");
                 (StatusCode::BAD_GATEWAY, "storage error").into_response()

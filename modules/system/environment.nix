@@ -395,6 +395,18 @@ in
             resolvedEnv = mkInternal (lib.types.attrsOf lib.types.str) resolved;
             shell = {
               nixProfiles = mkInternal lib.types.str nixProfiles;
+              nonInteractiveEnvVars = lib.mkOption {
+                type = lib.types.listOf lib.types.str;
+                default = [
+                  "CI"
+                  "CLAUDECODE"
+                  "CODEX_CI"
+                  "CODEX_SANDBOX"
+                  "AGENT"
+                  "ANTIGRAVITY_AGENT"
+                ];
+                description = "Environment variables indicating a non-interactive or agent-driven shell.";
+              };
               pathEntries = mkInternal (lib.types.listOf lib.types.str) pathEntries;
               prependPath = lib.mkOption {
                 type = lib.types.listOf lib.types.str;

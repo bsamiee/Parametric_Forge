@@ -68,53 +68,48 @@ impl UploadQueue {
     pub(crate) fn spawn(
         remote: Arc<RemoteStore>,
         metrics: Arc<Metrics>,
-        settings: UploadSettings,
+        settings: &UploadSettings,
     ) -> (Self, JoinHandle<()>) {
-        let (sender, receiver) = mpsc::channel(settings.queue_capacity.get());
+        let (sender, mut receiver) = mpsc::channel(settings.queue_capacity.get());
         let depth = Arc::new(AtomicUsize::new(0));
         let enqueue_timeout = settings.enqueue_timeout;
         let concurrency = settings.concurrency.get();
         let worker_metrics = Arc::clone(&metrics);
         let worker = tokio::spawn(async move {
-            stream::unfold(receiver, |mut rx| async move {
-                rx.recv()
-                    .await
-                    .map(|item: (UploadJob, DepthGuard)| (item, rx))
-            })
-            .for_each_concurrent(concurrency, |(job, depth_guard)| {
-                let remote = Arc::clone(&remote);
-                let metrics = Arc::clone(&worker_metrics);
-                let retry = settings.clone();
-                async move {
-                    let UploadJob {
-                        hash,
-                        path,
-                        size,
-                        pin,
-                    } = job;
-                    match remote.upload_with_retry(&hash, &path, size, &retry).await {
-                        Ok(()) => {
-                            tracing::debug!(
-                                hash = %hash,
-                                size,
-                                "uploaded artifact to remote store"
-                            );
+            stream::poll_fn(move |cx| receiver.poll_recv(cx))
+                .for_each_concurrent(concurrency, |(job, depth_guard)| {
+                    let remote = Arc::clone(&remote);
+                    let metrics = Arc::clone(&worker_metrics);
+                    async move {
+                        let UploadJob {
+                            hash,
+                            path,
+                            size,
+                            pin,
+                        } = job;
+                        match remote.upload(&hash, &path, size).await {
+                            Ok(()) => {
+                                tracing::debug!(
+                                    hash = %hash,
+                                    size,
+                                    "uploaded artifact to remote store"
+                                );
+                            }
+                            Err(err) => {
+                                metrics.record_upload_failure();
+                                tracing::error!(
+                                    hash = %hash,
+                                    size,
+                                    error = %err,
+                                    "remote upload failed; artifact remains cached locally"
+                                );
+                            }
                         }
-                        Err(err) => {
-                            metrics.record_upload_failure();
-                            tracing::error!(
-                                hash = %hash,
-                                size,
-                                error = %err,
-                                "exhausted remote upload retries; artifact remains cached locally"
-                            );
-                        }
+                        drop(pin);
+                        drop(depth_guard);
                     }
-                    drop(pin);
-                    drop(depth_guard);
-                }
-            })
-            .await;
+                })
+                .await;
         });
 
         (

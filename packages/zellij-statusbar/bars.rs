@@ -58,6 +58,12 @@ enum LayerLegend {
     Hide,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TabMark {
+    NeedsYou,
+    Failed,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -134,16 +140,16 @@ fn bottom(config: &Config, attention: &Attention, client: ClientView<'_>, cols: 
         .clip(inner)
         .background(palette.surface);
     Line::default()
-        .push(config.ribbons.get(client.mode).fill.fg(), "▐")
+        .push_raw(config.ribbons.get(client.mode).fill.fg(), "▐")
         .append(&band)
-        .push(palette.surface.fg(), "▌")
+        .push_raw(palette.surface.fg(), "▌")
         .clip(cols)
 }
 
-const fn tab_mark(tab: &TabInfo) -> Option<(&'static str, Effects)> {
+const fn tab_mark(tab: &TabInfo) -> Option<TabMark> {
     match (tab.attention.counts.needs_you, tab.attention.counts.failed) {
-        (1.., _) => Some(("!", Effects::BLINK)),
-        (0, 1..) => Some(("x", Effects::new())),
+        (1.., _) => Some(TabMark::NeedsYou),
+        (0, 1..) => Some(TabMark::Failed),
         (0, 0) => None,
     }
 }
@@ -152,41 +158,45 @@ fn tabs(config: &Config, client: ClientView<'_>, fold: TabFold) -> Line {
     let palette = &config.palette;
     let fill = palette.focus.bg_on(palette.inverse.fg());
     let dim = palette.focus.bg_on(palette.selected.fg());
+    let need_badge = palette.need.bg_on(palette.inverse.fg()).bold();
     let quiet = |tab: &TabInfo| !tab.active && tab_mark(tab).is_none();
     client
         .tabs
         .chunk_by(|a, b| fold == TabFold::FoldQuiet && quiet(a) && quiet(b))
         .fold(
             Line::default()
-                .push(palette.focus.fg(), "▐")
-                .push(fill.bold(), " TAB"),
+                .push_raw(palette.focus.fg(), "▐")
+                .push_raw(fill.bold(), " TAB"),
             |line, chunk| match chunk {
                 [tab] if fold == TabFold::All || !quiet(tab) => {
                     let hit = Hit::Tab(tab.tab_id);
                     let underline = client.underline(hit);
                     let bold = fill.bold() | underline;
                     let number = tab.position + 1;
-                    line.push(fill, " ").hit(hit, |line| {
+                    line.push_raw(fill, " ").hit(hit, |line| {
                         match (tab.active, client.mode, tab_mark(tab)) {
                             (true, InputMode::RenameTab, _) => line
                                 .push(bold, format_args!("[{number} "))
                                 .push(fill | underline, typed(&tab.name))
-                                .push(bold, "]"),
+                                .push_raw(bold, "]"),
                             (true, ..) => line.push(bold, format_args!("[{number}]")),
-                            (false, _, Some((glyph, effect))) => line
+                            (false, _, Some(TabMark::NeedsYou)) => line
                                 .push(bold, format_args!(" {number}"))
-                                .push(bold | effect, glyph),
+                                .push_raw(need_badge | underline, "!"),
+                            (false, _, Some(TabMark::Failed)) => line
+                                .push(bold, format_args!(" {number}"))
+                                .push_raw(bold, "x"),
                             (false, _, None) => {
                                 line.push(dim | underline, format_args!(" {number} "))
                             }
                         }
                     })
                 }
-                _ => line.push(dim, " …"),
+                _ => line.push_raw(dim, " …"),
             },
         )
-        .push(fill, " ")
-        .push(palette.focus.fg(), "▌")
+        .push_raw(fill, " ")
+        .push_raw(palette.focus.fg(), "▌")
 }
 
 fn notice(
@@ -199,9 +209,16 @@ fn notice(
         .asks()
         .next()
         .map_or_else(Line::default, |(_, ask)| {
-            let style = config.palette.need.fg().bold() | client.underline(Hit::Notice);
+            let underline = client.underline(Hit::Notice);
+            let badge = config
+                .palette
+                .need
+                .bg_on(config.palette.inverse.fg())
+                .bold()
+                | underline;
+            let style = config.palette.need.fg().bold() | underline;
             Line::default().hit(Hit::Notice, |line| {
-                let line = line.push(style.blink(), "!");
+                let line = line.push_raw(badge, "!");
                 match detail {
                     NoticeDetail::IconOnly => line,
                     NoticeDetail::WithWord => {
@@ -223,7 +240,7 @@ fn counts(config: &Config, attention: &Attention, client: ClientView<'_>) -> Lin
                 Count::Working | Count::Idle => style,
             };
             Line::default().hit(Hit::Count(count), |line| {
-                line.push(glyph, count.glyph())
+                line.push_raw(glyph, count.glyph())
                     .push(tone.fg(), format_args!(" {total}"))
             })
         }),
@@ -238,11 +255,11 @@ fn session(config: &Config, client: ClientView<'_>, cols: usize) -> Line {
     };
     let chip = palette.session.bg_on(palette.inverse.fg()).bold() | client.underline(Hit::Session);
     Line::default()
-        .push(palette.session.fg(), "▐")
+        .push_raw(palette.session.fg(), "▐")
         .hit(Hit::Session, |line| {
             line.push(chip, format_args!(" {name} "))
         })
-        .push(palette.session.fg(), "▌")
+        .push_raw(palette.session.fg(), "▌")
 }
 
 fn hints(config: &Config, mode: InputMode, words: HintWords) -> Line {
@@ -271,7 +288,7 @@ fn hints(config: &Config, mode: InputMode, words: HintWords) -> Line {
             ribbon.fill.bg_on(ribbon.label.fg()).bold(),
             format_args!(" {} ", ribbon.chip),
         )
-        .push(ribbon.fill.fg(), "▌")
+        .push_raw(ribbon.fill.fg(), "▌")
         .gap(2)
         .append(&Line::joined(4, note.into_iter().chain(groups)))
 }
@@ -320,7 +337,7 @@ fn legend(
             .iter()
             .zip(iter::once("").chain(iter::repeat(" · ")))
             .fold(Line::default(), |line, (layer, separator)| {
-                line.push(palette.muted.fg(), separator)
+                line.push_raw(palette.muted.fg(), separator)
                     .push(layer.color.fg().bold(), &layer.mark)
                     .push(palette.muted.fg(), format_args!(" {}", layer.name))
             }),
@@ -342,7 +359,7 @@ fn readout(config: &Config, attention: &Attention, client: ClientView<'_>, hit: 
             attention.asks().map(|(item, ask)| {
                 Line::default()
                     .push(need, config.asks.word(ask))
-                    .push(subtle, " ·")
+                    .push_raw(subtle, " ·")
                     .push(strong, format_args!(" tab {}", item.tab + 1))
             }),
         ),
@@ -353,13 +370,13 @@ fn readout(config: &Config, attention: &Attention, client: ClientView<'_>, hit: 
                     counted
                         .label()
                         .into_iter()
-                        .fold(line.push(subtle, " ·"), |line, label| {
+                        .fold(line.push_raw(subtle, " ·"), |line, label| {
                             line.push(subtle, format_args!(" {label}"))
                         })
                         .push(strong, format_args!(" tab {}", item.tab + 1))
                 });
             let items = match items.width() {
-                0 => Line::default().push(subtle, " · none"),
+                0 => Line::default().push_raw(subtle, " · none"),
                 _ => items,
             };
             Line::default()
@@ -403,7 +420,7 @@ fn readout(config: &Config, attention: &Attention, client: ClientView<'_>, hit: 
                     .chain(marks)
                     .fold(Line::default(), |line, part| match line.width() {
                         0 => part,
-                        _ => line.push(subtle, " · ").append(&part),
+                        _ => line.push_raw(subtle, " · ").append(&part),
                     })
                 })
         }

@@ -172,7 +172,6 @@
         bidi_enabled = true;
         audible_bell = "Disabled";
         notification_handling = "SuppressFromFocusedWindow";
-        ui_key_cap_rendering = "AppleSymbols";
         quote_dropped_files = "Posix";
 
         disable_default_key_bindings = true;
@@ -199,11 +198,7 @@
           vertical = "Center";
         };
         allow_square_glyphs_to_overflow_width = "Never";
-        cursor_blink_ease_in = "Constant";
-        cursor_blink_ease_out = "Constant";
-        text_blink_rate = 400;
-        text_blink_ease_in = "Constant";
-        text_blink_ease_out = "Constant";
+        text_blink_rate = 0;
         unicode_version = 14;
 
         animation_fps = 1;
@@ -298,13 +293,29 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.redeploy.cleaners.wezterm.reap."^(gui-sock-|default-)" = {
-        dirs = [ "${config.xdg.dataHome}/wezterm" ];
-        age = "1min";
-        when = ''
-          [[ ( -S $path || -L $path ) && $(realpath -m -- "$path") =~ /gui-sock-([0-9]+)$ ]] &&
-            ! ps -p "''${BASH_REMATCH[1]}" >/dev/null'';
-      };
+      local.redeploy.cleaners.wezterm.reap =
+        let
+          weztermData = "${config.xdg.dataHome}/wezterm";
+        in
+        {
+          "^(gui-sock-|default-)" = {
+            dirs = [ weztermData ];
+            age = "1min";
+            when = ''
+              [[ ( -S $path || -L $path ) && $(realpath -m -- "$path") =~ /gui-sock-([0-9]+)$ ]] &&
+                [[ ! -v alive[''${BASH_REMATCH[1]}] ]]'';
+          };
+          "^(agent\\.|wezterm(-gui)?-log-)([0-9]+)" = {
+            dirs = [ weztermData ];
+            age = "1min";
+            when = "[[ ! -v alive[\${BASH_REMATCH[3]}] ]]";
+          };
+          "^(log|pid)$" = {
+            dirs = [ weztermData ];
+            age = "1d";
+            when = "! pgrep -x wezterm-mux-server >/dev/null";
+          };
+        };
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 

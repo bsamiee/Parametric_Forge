@@ -8,7 +8,6 @@
     }:
     let
       inherit (config.local) host;
-      inherit (config.programs.atuin.package.configuration.settings.threads) resume;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
@@ -19,15 +18,15 @@
 
       harnesses = {
         claude = {
-          resume = resume.claude;
+          resume = "claude --resume {id}";
           oneShot = "-p|--print";
         };
         codex = {
-          resume = resume.codex;
+          resume = "codex resume --no-daemon {id}";
           oneShot = "exec";
         };
         agy = {
-          resume = resume.antigravity;
+          resume = "agy --remote-control --conversation={id}";
           oneShot = "(-p|--print|--prompt)(=.*)?";
         };
       };
@@ -36,15 +35,14 @@
       usage = "usage: zellij-agent-resume ${lib.concatStringsSep "|" (lib.attrNames harnesses)}";
       declarePane = pkgs.writeShellApplication {
         name = "zellij-declare-agent-pane";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.gnugrep
-        ];
+        runtimeInputs = [ pkgs.coreutils ];
         text = ''
+          shopt -s array_expand_once
           stamp=$1 event=$2 pgid=$3 conversation=$4 cwd=$5 resume=$6
           identity="$pgid $conversation"
           ended="$stamp.ended"
           shell=${lib.escapeShellArg host.shell}
+          has_ended() { [[ -r $ended ]] && [[ $'\n'$(<"$ended")$'\n' == *$'\n'"$identity"$'\n'* ]]; }
           # Pane session IDs win across renames and fail closed after exit
           action=(${lib.escapeShellArg zellij})
           [[ -n ''${ZELLIJ_SESSION_ID-} ]] || action+=(--session "$ZELLIJ_SESSION_NAME")
@@ -52,7 +50,7 @@
           case $event in
             SessionEnd)
               # Delayed starts of this process must not recreate an ended session
-              grep -Fqx -- "$identity" "$ended" 2>/dev/null || printf '%s\n' "$identity" >>"$ended"
+              has_ended || printf '%s\n' "$identity" >>"$ended"
               [[ -f $stamp ]] || exit 0
               current=$(<"$stamp")
               [[ $current == "$identity" || $current == "$resume" ]] || exit 0
@@ -62,8 +60,8 @@
             *)
               read -r foreground < <(${ps} -o tpgid= -p "$$") || exit 0
               [[ $foreground == "$pgid" ]] || exit 0
-              grep -Fqx -- "$identity" "$ended" 2>/dev/null && exit 0
-              next=$(mktemp "$stamp.XXXXXX")
+              has_ended && exit 0
+              next="$stamp.$$"
               trap 'rm -f -- "$next"' EXIT
               printf '%s\n' "$identity" >"$next"
               "''${action[@]}" --cwd "$cwd" -- "$shell" -ic "$resume; exec \"\$1\"" zsh "$shell"
@@ -76,10 +74,10 @@
         name = "zellij-agent-resume";
         runtimeInputs = [
           pkgs.coreutils
-          pkgs.gnugrep
           pkgs.jq
         ];
         text = ''
+          shopt -s array_expand_once
           declare -A resumes=(${table "resume"}) one_shots=(${table "oneShot"})
           harness=''${1:?${usage}}
           resume=''${resumes[$harness]:?${usage}}
@@ -94,8 +92,10 @@
           read -ra proc < <(${ps} -o pgid=,tpgid=,args= -p "''${AGENT_PID:-$PPID}") || exit 0
           [[ ''${proc[0]-} =~ ^[1-9][0-9]*$ && ''${proc[0]} == "''${proc[1]-}" ]] || exit 0
           pgid=''${proc[0]}
-          printf -v words '%s\n' "''${proc[@]:3}"
-          grep -qxE -- "''${one_shots[$harness]}" <<<"$words" && exit 0
+          one_shot_re="^(''${one_shots[$harness]})$"
+          for arg in "''${proc[@]:3}"; do
+            [[ $arg =~ $one_shot_re ]] && exit 0
+          done
           printf -v quoted_id '%q' "$id"
           resume=''${resume//"{id}"/"$quoted_id"}
           safe_session=''${pane_session//\//_}

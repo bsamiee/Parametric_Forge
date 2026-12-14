@@ -1,0 +1,7 @@
+# --- [SUPPORTED_ARCHITECTURES] ----------------------------------------------------------
+
+supportedArchitectures:
+    os:
+        - darwin
+    cpu:
+        - arm64

@@ -380,7 +380,7 @@ in
               | (.value | arrays[], strings) as $version
               | {$manager, id: ($pattern | sub("\\{major\\}"; $version | split(".")[0])), $version}]
           '';
-          # Declared shares are added or corrected, and shares nothing declares go, as prlctl set argument lines
+          # Declared shares are added or corrected, and shares nothing declares go, as NUL-delimited argc+argv records
           shares = pkgs.writeText "shares.jq" ''
             ."Host Shared Folders" | del(.enabled) as $hosted
             | ($ARGS.positional | INDEX(split("/")[-1])) as $declared
@@ -389,7 +389,7 @@ in
                   // (select($held | .path != $path or (.enabled | not) or .mode != "rw")
                     | ["--shf-host-set", $name, "--path", $path, "--mode", "rw", "--enable"])),
               ($hosted | keys[] | select(. != $share and $declared[.] == null) | ["--shf-host-del", .])
-            | @sh
+            | (length | tostring), .[]
           '';
           # Undeclared units of the last successful apply become _exist false units ahead of the rest
           document = pkgs.writeText "document.jq" ''
@@ -407,13 +407,33 @@ in
             | .resources += [$rows[] | . as $row | $packages.tools[.manager] // empty
                 | (.. | strings) |= (gsub("\\{id\\}"; $row.id) | gsub("\\{version\\}"; $row.version)) | .dependsOn += $winget]
             | .resources |= unique_by(.name)
-            | [.resources[] | identity] as $current
-            | [($ledger.resources // [])[] | select(.properties._exist != false and (identity | IN($current[]) | not))
+            | (.resources | INDEX(identity | tojson)) as $current
+            | [($ledger.resources // [])[] | select(.properties._exist != false and ($current[identity | tojson] == null))
                 | {type, name: "absent: \(.name)", properties: ({_exist: false} + (.properties | with_entries(select(.key | IN("keyPath", "valueName", "id", "source")))))}] as $prune
             | (.resources[] | select(.name == "win11debloat") | .dependsOn) += [$prune[].name]
             | .resources = $prune + .resources
             | {configuration: ., scoopfile: {config: $packages.scoop.config, buckets: ($apps | map(.Source) | unique | map({Name: ., Source: "https://github.com/ScoopInstaller/\(.[:1] | ascii_upcase)\(.[1:])"})), apps: $apps}}
           '';
+          separator = builtins.fromJSON ''"\u000c"'';
+          atuinTemplate = pkgs.writeText "${share}-atuin.tpl" (
+            lib.concatMapStrings (name: "{{ ${refs.${name}.ref} }}${separator}") [
+              "ATUIN_USERNAME"
+              "ATUIN_PASSWORD"
+              "ATUIN_KEY"
+            ]
+          );
+          expandFolder =
+            glob:
+            if lib.hasSuffix "/*" glob then
+              "${lib.escapeShellArg (lib.removeSuffix "*" glob)}*/"
+            else
+              "${lib.escapeShellArg glob}/";
+          timeouts = {
+            guest = 60;
+            ready = 600;
+            apply = 7200;
+            tailscale = 900;
+          };
         in
         pkgs.writeShellApplication {
           name = share;
@@ -426,17 +446,26 @@ in
             pkgs._1password-cli
           ];
           text = ''
+            set -Eeuo pipefail
+            shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+            trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
             declare -A entries=([apply]=setup [--plan]=plan)
             entry=''${entries[''${1:-apply}]:?usage: ${share} [--plan]}
             vm=${lib.escapeShellArg row.name}
             share=${share}
             prl() { ${lib.escapeShellArg prlctl} "$@"; }
             # prlctl exec reports guest codes above 255 and dropped Tools sessions alike as 255, so every call is bounded
-            guest() { timeout 60 ${lib.escapeShellArg prlctl} exec "$vm" "$@"; }
+            guest() { timeout ${toString timeouts.guest} ${lib.escapeShellArg prlctl} exec "$vm" "$@"; }
             encode() { iconv -f UTF-8 -t UTF-16LE <<<"$1" | base64; }
             info() { prl list -i -j "$vm" | jq '.[0]'; }
-            stage=$(mktemp -d)
-            trap 'prl set "$vm" --shf-host-del "$share" >/dev/null 2>&1; rm -rf -- "$stage"' EXIT
+            stage=''${ mktemp -d; }
+            toolchain=""
+            cleanup() {
+              [[ -z $toolchain ]] || kill "$toolchain" 2>/dev/null || :
+              prl set "$vm" --shf-host-del "$share" >/dev/null 2>&1 || :
+              rm -rf -- "$stage"
+            }
+            trap cleanup EXIT
             cp -R --no-preserve=mode ${payload}/. "$stage"
 
             # --- [TOOLCHAIN]
@@ -452,16 +481,18 @@ in
             # --- [HOST]
 
             halt() {
-              case $(prl status "$vm") in
+              case ''${ prl status "$vm"; } in
                 *running) prl stop "$vm" ;;
                 *suspended | *paused) prl resume "$vm" && prl stop "$vm" ;;
               esac
             }
             configure() { prl set "$vm" "$@" >/dev/null 2>&1 || { halt && prl set "$vm" "$@" >/dev/null; }; }
-            snapshot() { prl snapshot-list "$vm" -j | jq -r --arg name "$share" 'to_entries[] | select(.value.name == $name) | .key'; }
+            snapshots() { prl snapshot-list "$vm" -j | jq -r --arg name "$share" 'to_entries[] | select(.value.name == $name) | .key'; }
             [[ $entry == plan ]] || {
               # Rollback point for the whole apply, removed once it succeeds
-              [[ -n $(snapshot) ]] || prl snapshot "$vm" -n "$share" -d "Rollback point taken by $share" >/dev/null
+              mapfile -t snaps < <(snapshots)
+              wait "$!"
+              (( ''${#snaps[@]} )) || prl snapshot "$vm" -n "$share" -d "Rollback point taken by $share" >/dev/null
               configure ${
                 lib.cli.toCommandLineShell (option: {
                   option = "--${option}";
@@ -469,21 +500,28 @@ in
                   explicitBool = false;
                 }) vm.settings
               }
-              held=$(info)
+              held=''${ info; }
               ! jq -e '.Hardware | has("cdrom0")' <<<"$held" >/dev/null || configure --device-del cdrom0
               jq -e '.Hardware | has("hdd1")' <<<"$held" >/dev/null ||
                 configure --device-add hdd --type expand --size ${toString vm.devDrive.sizeMiB} --iface sata
-              # Existing directories alone; a trailing slash makes each pattern match directories
-              mapfile -t folders < <(${
-                lib.concatMapStringsSep "; " (glob: "compgen -G ${lib.escapeShellArg "${glob}/"}") vm.folders
-              })
-              folders=("''${folders[@]%/}")
-              jq -r --arg share "$share" -f ${shares} --args "''${folders[@]}" <<<"$held" | xargs -r -L 1 ${lib.escapeShellArg prlctl} set "$vm" >/dev/null
+              # Existing directories alone; trailing slash matches directories under nullglob
+              folders=()
+              for d in ${lib.concatMapStringsSep " " expandFolder vm.folders}; do
+                [[ ! -d $d ]] || folders+=("''${d%/}")
+              done
+              mapfile -t -d "" share_tokens < <(jq --raw-output0 --arg share "$share" -f ${shares} --args "''${folders[@]}" <<<"$held")
+              wait "$!"
+              i=0
+              while (( i < ''${#share_tokens[@]} )); do
+                n=''${share_tokens[i]}
+                prl set "$vm" "''${share_tokens[@]:i+1:n}" >/dev/null
+                i+=$((n + 1))
+              done
               jq '.pins = [$ARGS.positional[] | "\\\\Mac\\" + split("/")[-1]]' "$stage/setup.json" --args "''${folders[@]}" > "$stage/setup.json.new"
               mv "$stage/setup.json.new" "$stage/setup.json"
             }
             prl set "$vm" --shf-host-add "$share" --path "$stage" --mode ro >/dev/null
-            case $(prl status "$vm") in
+            case ''${ prl status "$vm"; } in
               *stopped) prl start "$vm" >/dev/null ;;
               *suspended | *paused) prl resume "$vm" >/dev/null ;;
             esac
@@ -494,7 +532,7 @@ in
                 guest --current-user cmd /c ver >/dev/null 2>&1
             }
             await() {
-              local deadline=$((SECONDS + 600))
+              local deadline=$((SECONDS + ${toString timeouts.ready}))
               until ready; do
                 ((SECONDS < deadline)) || exit 69
                 sleep 5
@@ -507,17 +545,18 @@ in
             # Ledger of the last converged apply; type exits 1 when none exists, 255 when Tools dropped the call
             until guest cmd /d /c type '${state}\applied.json' >"$stage/applied.json" 2>/dev/null || (($? == 1)); do sleep 5; done
             wait "$toolchain"
+            toolchain=""
             jq -n --slurpfile rows "$stage/rows.json" --slurpfile ledger "$stage/applied.json" -f ${document} > "$stage/document.json"
             jq .configuration "$stage/document.json" > "$stage/configuration.winget"
             jq .scoopfile "$stage/document.json" > "$stage/scoopfile.json"
             # Elevated task in the signed-in session: no consent prompt, no stored password, no window, and it outlives any Tools drop
-            guest powershell -NoProfile -EncodedCommand "$(encode "
+            guest powershell -NoProfile -EncodedCommand "''${ encode "
               \$ErrorActionPreference = 'Stop'
               \$null = New-Item -ItemType Directory -Force '${state}'
               Remove-Item '${state}\exit' -ErrorAction Ignore
               Register-ScheduledTask -TaskName $share -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\$entry.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) | Start-ScheduledTask
-            ")" >/dev/null
-            deadline=$((SECONDS + 7200))
+            "; }" >/dev/null
+            deadline=$((SECONDS + ${toString timeouts.apply}))
             until code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ -n $code ]]; do
               ((SECONDS < deadline)) || exit 69
               sleep 5
@@ -530,18 +569,17 @@ in
               code=0
             }
             # PowerToys starts at sign-in; a second launch would only open its settings window
-            guest --current-user powershell -NoProfile -EncodedCommand "$(encode "\$null = @(Get-Process PowerToys -ErrorAction Ignore).Count -or (Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}')))")"
+            guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "\$null = @(Get-Process PowerToys -ErrorAction Ignore).Count -or (Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}')))"; }"
 
-            # Atuin joins the Mac's synced history; credentials come from 1Password at apply time with PowerShell single-quote escaping
+            # Atuin joins the Mac's synced history; credentials resolve in one batched op inject with PowerShell single-quote escaping
             # PowerShell expands these in the guest
             # shellcheck disable=SC2016
             atuin=${lib.escapeShellArg "${machinePath}; atuin"}
             ps_quote() { printf "'%s'" "''${1//\'/\'\'}"; }
-            guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin status")" 2>/dev/null | grep -q Username || {
-              atuin_user=$(op read ${lib.escapeShellArg refs.ATUIN_USERNAME.ref})
-              atuin_pass=$(op read ${lib.escapeShellArg refs.ATUIN_PASSWORD.ref})
-              atuin_key=$(op read ${lib.escapeShellArg refs.ATUIN_KEY.ref})
-              guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin login -u $(ps_quote "$atuin_user") -p $(ps_quote "$atuin_pass") -k $(ps_quote "$atuin_key")")"
+            guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$atuin status"; }" 2>/dev/null | grep -q Username || {
+              mapfile -d $'\f' -t atuin_creds < <(op inject --in-file ${atuinTemplate})
+              wait "$!"
+              guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$atuin login -u ''${ ps_quote "''${atuin_creds[0]}"; } -p ''${ ps_quote "''${atuin_creds[1]}"; } -k ''${ ps_quote "''${atuin_creds[2]}"; }"; }"
             }
 
             # --- [TAILNET]
@@ -550,16 +588,20 @@ in
             # Unattended mode and the hostname come from the Tailscale policy rows
             tailscale='C:\Program Files\Tailscale\tailscale.exe'
             guest "$tailscale" status --json 2>/dev/null | jq -e '.BackendState == "Running"' >/dev/null || {
-              timeout 900 ${lib.escapeShellArg prlctl} exec "$vm" "$tailscale" up --reset --json |
+              timeout ${toString timeouts.tailscale} ${lib.escapeShellArg prlctl} exec "$vm" "$tailscale" up --reset --json |
                 jq --unbuffered -r '.AuthURL // empty' | xargs -r -L 1 open
-              tscli set device key --device "$(guest "$tailscale" status --json | jq -jer .Self.ID)" --disable-expiry >/dev/null
+              tscli set device key --device "''${ guest "$tailscale" status --json | jq -jer .Self.ID; }" --disable-expiry >/dev/null
             }
 
+            mapfile -t snaps < <(snapshots)
+            wait "$!"
             [[ $code == 0 ]] || {
-              printf '%s: guest apply exited %s; snapshot kept for prlctl snapshot-switch %q -i %s\n' "$share" "$code" "$vm" "$(snapshot)" >&2
+              printf '%s: guest apply exited %s; snapshot kept for prlctl snapshot-switch %q -i %s\n' "$share" "$code" "$vm" "''${snaps[0]-}" >&2
               exit 1
             }
-            prl snapshot-delete "$vm" -i "$(snapshot)" >/dev/null
+            for snap in "''${snaps[@]}"; do
+              prl snapshot-delete "$vm" -i "$snap" >/dev/null
+            done
           '';
         };
     in

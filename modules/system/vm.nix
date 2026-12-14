@@ -53,9 +53,9 @@ in
         maxJobs = option types.ints.positive 2;
         cores = option types.ints.positive 6;
         memorySize = option types.ints.positive (12 * 1024);
-        diskSize = option types.ints.positive (96 * 1024);
-        minFree = option types.ints.positive (10 * 1024 * 1024 * 1024);
-        maxFree = option types.ints.positive (30 * 1024 * 1024 * 1024);
+        diskSize = option types.ints.positive (32 * 1024);
+        minFree = option types.ints.positive (16 * 1024 * 1024 * 1024);
+        maxFree = option types.ints.positive (26 * 1024 * 1024 * 1024);
         busyPort = option types.port 1024;
         # Address on vmnet's shared network, where the Mac holds the first one
         address = option types.str "192.168.64.2";
@@ -65,8 +65,15 @@ in
       # --- [LINUX_BUILDER]
 
       config = {
-        # Runner presses the guest's power button and waits 30 s before forcing it off, past launchd's 20 s default
-        launchd.daemons.linux-builder.serviceConfig.ExitTimeOut = cfg.exitTimeout;
+        launchd.daemons.linux-builder = {
+          # Grow the sparse disk and drop any stale SSH master before create-builder launches vzvm
+          script = lib.mkBefore ''
+            /usr/bin/ssh -O exit linux-builder 2>/dev/null || :
+            ${growDisk pkgs (lib.escapeShellArg linux-builder.workingDirectory) guest}
+          '';
+          # Runner presses the guest's power button and waits 30 s before forcing it off, past launchd's 20 s default
+          serviceConfig.ExitTimeOut = cfg.exitTimeout;
+        };
         # Precedes nix-darwin's 100-linux-builder.conf: the IPv4 loopback skips a refused ::1 dial, and AES-GCM moves 1.5x the bytes ChaCha20 does
         environment.etc."ssh/ssh_config.d/095-linux-builder.conf".text = ''
           Host linux-builder
@@ -80,6 +87,8 @@ in
             "-T"
             # Reuses the builds' shared connection without starting one that outlives the client
             "-oControlMaster=no"
+            "-oConnectionAttempts=30"
+            "-oConnectTimeout=5"
             "linux-builder"
             "docker"
             "system"
@@ -98,15 +107,11 @@ in
           %%
           ${guest.networking.hostName} 1 ${guest.virtualisation.vz.extraConfig.macAddress} ${cfg.address}
         '';
-        system.activationScripts.preActivation.text = lib.mkAfter (
-          growDisk pkgs (lib.escapeShellArg linux-builder.workingDirectory) guest
-        );
         nix.linux-builder = {
           enable = true;
           package = pkgs.darwin.linux-builder-vz;
           maxJobs = lib.mkDefault cfg.maxJobs;
-          # Guest daemon owns its platforms and features, Rosetta adding x86_64-linux and nested virtualization kvm
-          systems = [ guest.nixpkgs.hostPlatform.system ] ++ guest.nix.settings.extra-platforms or [ ];
+          # Keep default native system (aarch64-linux) so x86_64-linux Nix builds route natively to derby; Rosetta stays enabled in guest for docker --platform linux/amd64
           supportedFeatures =
             guest.nix.settings.system-features ++ guest.nix.settings.extra-system-features or [ ];
           config =
@@ -158,6 +163,70 @@ in
                   enable = true;
                   # Each boot serves builds first; the engine starts on the first Docker call
                   enableOnBoot = false;
+                  # Maintenance unit runs stamped Docker prune + GC + fstrim within the 10-minute idle window
+                  autoPrune.enable = lib.mkForce false;
+                  daemon.settings.builder.gc.policy = [
+                    {
+                      all = true;
+                      reservedSpace = "512MB";
+                      maxUsedSpace = "4GB";
+                      minFreeSpace = "8GB";
+                    }
+                  ];
+                };
+              };
+              # Maintenance unit owns GC, prune, fstrim, and verify on a 10-minute idle-stop VM
+              services.fstrim.enable = lib.mkForce false;
+              systemd.timers.nix-store-verify.enable = lib.mkForce false;
+              systemd.services.linux-builder-maintenance = {
+                description = "Stamped daily GC, Docker prune, fstrim, and weekly store verification";
+                after = [
+                  "chronyd.service"
+                  "network-online.target"
+                ];
+                wants = [ "network-online.target" ];
+                path = [
+                  config.nix.package
+                  config.virtualisation.docker.package
+                  pkgs.coreutils
+                  pkgs.util-linux
+                ];
+                serviceConfig = {
+                  Type = "oneshot";
+                  Nice = 19;
+                  CPUSchedulingPolicy = "idle";
+                  IOSchedulingClass = "idle";
+                };
+                script = ''
+                  set -Eeuo pipefail
+                  shopt -s array_expand_once inherit_errexit
+                  stamp_dir=/nix/var/lib/systemd/timers
+                  mkdir -p -- "$stamp_dir"
+                  due() {
+                    local file=$1 age=$2 last=0
+                    [[ ! -r $file ]] || last=$(<"$file")
+                    [[ $last =~ ^[0-9]+$ ]] || last=0
+                    (( EPOCHSECONDS - last >= age ))
+                  }
+                  if due "$stamp_dir/linux-builder-maintenance.stamp" 86400; then
+                    nix store gc
+                    docker system prune -af --volumes --filter until=24h
+                    fstrim /nix
+                    printf '%s\n' "$EPOCHSECONDS" >"$stamp_dir/linux-builder-maintenance.stamp"
+                  fi
+                  if due "$stamp_dir/nix-store-verify.stamp" 604800; then
+                    nix-store --verify
+                    printf '%s\n' "$EPOCHSECONDS" >"$stamp_dir/nix-store-verify.stamp"
+                  fi
+                '';
+              };
+              systemd.timers.linux-builder-maintenance = {
+                wantedBy = [ "timers.target" ];
+                timerConfig = {
+                  OnStartupSec = "2min";
+                  OnUnitActiveSec = "24h";
+                  AccuracySec = "1s";
+                  RandomizedDelaySec = 0;
                 };
               };
               # Answers the idle probe with running container IDs, and with nothing while the engine is down
@@ -177,6 +246,21 @@ in
               };
               # vzvm stops the guest through the ACPI power button, which logind handles without polkit
               security.polkit.enable = lib.mkForce false;
+              # Allow redeploy clean on the host to trim /nix over the user SSH session when the VM is already running
+              security.sudo.extraRules = [
+                {
+                  users = [
+                    user.username
+                    "builder"
+                  ];
+                  commands = [
+                    {
+                      command = "${lib.getExe' pkgs.util-linux "fstrim"} /nix";
+                      options = [ "NOPASSWD" ];
+                    }
+                  ];
+                }
+              ];
               users.users.builder.extraGroups = [ config.users.groups.docker.name ];
               users.users.${user.username} = {
                 isNormalUser = true;
@@ -324,7 +408,10 @@ in
           };
           # Build users reach the root-owned socket through the sandbox paths below
           postStart = ''
-            until [[ -S ${cache}/uds/rosetta.sock ]]; do sleep 0.1; done
+            until [[ -S ${cache}/uds/rosetta.sock ]]; do
+              [[ -n ''${MAINPID-} ]] && kill -0 "$MAINPID" 2>/dev/null || exit 1
+              sleep 0.1
+            done
             chmod 0666 ${cache}/uds/rosetta.sock
             ln -sf ${cache}/uds/rosetta.sock /run/rosettad/rosetta.sock
           '';
@@ -371,6 +458,18 @@ in
         config.boot.kernelParams = lib.optional persistent "systemd.machine_id=${
           builtins.substring 0 32 (builtins.hashString "sha256" config.networking.hostName)
         }";
+        # Allow VZ guest toplevels (e.g. sandbox) to substitute directly from R2 instead of rebuilding locally
+        config.system.systemBuilderArgs.allowSubstitutes = true;
+        # Ephemeral tmpfs store resets on exit, so skip scheduled store GC, dedupe, and trim timers
+        config.programs.nh.clean.enable = lib.mkIf config.virtualisation.writableStoreUseTmpfs (
+          lib.mkForce false
+        );
+        config.nix.optimise.automatic = lib.mkIf config.virtualisation.writableStoreUseTmpfs (
+          lib.mkForce false
+        );
+        config.services.fstrim.enable = lib.mkIf config.virtualisation.writableStoreUseTmpfs (
+          lib.mkForce false
+        );
         # Writable store shares guest RAM through a tmpfs the kernel caps at half of it
         config.nix.settings = lib.mkIf config.virtualisation.writableStoreUseTmpfs {
           min-free = "${toString (config.virtualisation.memorySize / 16)}M";

@@ -94,6 +94,7 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 - Inspect the effective daemon and worker configuration when changing build behavior
 - Keep cache and GitHub credentials out of the store, source, and general session environment. [Secrets](modules/system/secrets.nix)
 - Keep CI target selection in the Nix plan. [CI plan](modules/repo/ci.nix)
+- Omit git hooks and local-equivalent CI lint, format, type, unit, or validation gates; keep CI strictly for builds, releases, and remote hosts
 - Keep runner behavior in the released action. [Action](.github/actions/nix-env/action.yml)
 - Use `nh search options --scope=nix-darwin` or `nh search options --scope=home-manager` for option discovery
 

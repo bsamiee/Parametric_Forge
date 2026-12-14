@@ -15,7 +15,7 @@ let
     // {
       docker = os: os.virtualisation.docker.enable || os.virtualisation.docker.rootless.enable;
       github-runner = os: lib.any (runner: runner.enable) (lib.attrValues os.services.github-runners);
-      nx-cache = os: os.systemd.services ? nx-cache;
+      nx-cache = os: os.services.nx-cache.enable or false;
     };
 
   # --- [INVENTORY] ----------------------------------------------------------------------
@@ -50,11 +50,6 @@ let
     };
 in
 {
-
-  # --- [DEFINITIONS] --------------------------------------------------------------------
-
-  # Tailnet webhook signing secret the infrastructure stack copies from Tailscale
-  config.local.secrets.refs.TAILSCALE_WEBHOOK_SECRET.field = "password";
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 

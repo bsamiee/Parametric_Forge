@@ -9,7 +9,7 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 mkPackageOverride pkgs.atuin (old: {
-  # Main carries Atuin Interrupt ahead of a release
+  # Main carries PTY proxy and daemon improvements ahead of a release
   version = "18.28.0-unstable-2026-12-12";
   src = fetchFromGitHub {
     owner = "atuinsh";
@@ -21,9 +21,7 @@ mkPackageOverride pkgs.atuin (old: {
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   cargoBuildFeatures = lib.remove "clipboard" old.cargoBuildFeatures;
   patches = [
-    ./tool-output-capture.patch
-    ./durable-thread-batches.patch
-    ./transcript-subtrees.patch
+    ./disable-agent-hook.patch
     ./record-body-limit.patch
     ./record-batch-split.patch
     ./pty-stop-signals.patch

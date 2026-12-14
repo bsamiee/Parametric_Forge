@@ -37,7 +37,8 @@ in
         };
         flushInterval = option types.str "-1";
         respondingTimeouts = {
-          readTimeout = option types.str "600s";
+          # Covers large Nx remote cache artifact uploads across the websecure entrypoint (Traefik v3 rejects router-level respondingTimeouts)
+          readTimeout = option types.str "30m";
           writeTimeout = option types.str "600s";
           idleTimeout = option types.str "180s";
         };

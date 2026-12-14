@@ -1,0 +1,8 @@
+{
+    "name": "aio-cli",
+    "version": "0.1.0",
+    "private": true,
+    "dependencies": {
+        "@adobe/aio-cli": "^11.2.0"
+    }
+}

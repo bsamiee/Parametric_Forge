@@ -30,7 +30,6 @@
         nh = lib.getExe osConfig.programs.nh.package;
         state = "${config.xdg.stateHome}/redeploy";
         sshControlDir = "${state}/ssh";
-        candidates = lib.escapeShellArg "${state}/candidates";
         evaluations = lib.escapeShellArg "${state}/eval";
         profile = "/nix/var/nix/profiles/system";
         sshOpts = [
@@ -53,12 +52,11 @@
         # Systemd transient unit activates NixOS and logs this message id when it ends in success
         switchUnit = "nixos-rebuild-switch-to-configuration";
         unitSuccess = "7ad2d189f7e94e70a38c781354912448";
-        # Rollback takes the generation the host ran before the switch, journal takes the seconds since the switch began
+        # Direct activation works for both candidate switch and zero-eval rollback; journal takes the seconds since switch began
         classes = {
           darwin = {
             os = "darwin";
             activate = "nix build --no-link --profile ${profile} \"$out\" && \"$out\"/activate";
-            rollback = "darwin-rebuild --switch-generation";
             stale = "false";
             landed = "false";
             journal = "";
@@ -66,7 +64,6 @@
           nixos = {
             os = "os";
             activate = "nix build --no-link --profile ${profile} \"$out\" && systemd-run --unit=${switchUnit} --wait --collect --pipe \"$out\"/bin/switch-to-configuration switch";
-            rollback = "nh os rollback --bypass-root-check --to";
             # Kernel, initrd or modules differ from the booted ones as in auto-upgrade's allowReboot, or the switch since epoch $since ended without success, as on a daemon whose reload cannot apply the change
             stale = "[[ $(readlink /run/booted-system/{initrd,kernel,kernel-modules}) != $(readlink /run/current-system/{initrd,kernel,kernel-modules}) || ( -n $since && -z $(journalctl --quiet --output=cat --unit=${switchUnit} --since=@\"$since\" MESSAGE_ID=${unitSuccess}) ) ]]";
             # Switch that reached $out and left no failed unit gets the profile and boot entry after a dropped session or a failed reload
@@ -76,6 +73,77 @@
           };
         };
         kexecLoad = "p=$(readlink -f ${profile}) && install -m 0600 \"$p/initrd\" /run/kexec-initrd && { [[ ! -e $p/append-initrd-secrets ]] || \"$p/append-initrd-secrets\" /run/kexec-initrd; } && kexec --load \"$p/kernel\" --initrd=/run/kexec-initrd --append=\"$(<\"$p/kernel-params\") init=$p/init\"";
+        # Shared 1-state profile-wipe and dead-auto-gcroot cleanup (used on remote hosts post-switch and locally in redeploy clean)
+        wipeProfiles =
+          {
+            userProfiles,
+            flakenvRoot,
+            flakeRegistry,
+            legacyCandidates,
+            dryGuard ? false,
+          }:
+          ''
+            for p in /nix/var/nix/profiles/* /nix/var/nix/profiles/system-profiles/* /nix/var/nix/profiles/per-user/*/* ${userProfiles}/* ${flakenvRoot}/*/*/profile; do
+              [[ -L $p && -e $p && $p != *-link ]] || continue
+              gens=("$p"-[0-9]*-link)
+              (( ''${#gens[@]} > 1 )) || continue
+              sel=$(readlink "$p")
+              [[ $sel == "''${p##*/}"-+([0-9])-link || $sel == "$p"-+([0-9])-link ]] || continue
+              ${
+                if dryGuard then
+                  ''
+                    if (( dry )); then
+                      printf 'Would wipe history for profile %s (%d generations)\n' "$p" "''${#gens[@]}"
+                    elif [[ -w ''${p%/*} ]]; then
+                      nix profile wipe-history --profile "$p"
+                    else
+                      sudo --preserve-env=PATH nix profile wipe-history --profile "$p"
+                    fi
+                  ''
+                else
+                  ''
+                    nix profile wipe-history --profile "$p"
+                    if [[ $p == /nix/var/nix/profiles/system && -x $p/bin/switch-to-configuration ]]; then
+                      newest=$(printf '%s\n' "''${gens[@]}" | sort -V | tail -n 1)
+                      [[ ''${newest##*/} == "''${sel##*/}" ]] || "$p/bin/switch-to-configuration" boot
+                    fi
+                  ''
+              }
+            done
+            for root in ${flakeRegistry} ${legacyCandidates}/*; do
+              [[ ! -L $root && ! -e $root ]] || ${
+                if dryGuard then "stale_roots+=(\"$root\")" else "rm -rf -- \"$root\""
+              }
+            done
+            ${lib.optionalString dryGuard ''(( ! ''${#stale_roots[@]} )) || "''${remove[@]}" "''${stale_roots[@]}"''}
+            for root in /nix/var/nix/gcroots/auto/*; do
+              [[ ! -L $root || -e $root ]] || ${
+                if dryGuard then "dead_auto+=(\"$root\")" else "rm -f -- \"$root\""
+              }
+            done
+            ${lib.optionalString dryGuard ''
+              if (( ''${#dead_auto[@]} )); then
+                if (( dry )); then
+                  printf 'Would remove %s\n' "''${dead_auto[@]}"
+                else
+                  sudo rm -f -- "''${dead_auto[@]}"
+                fi
+              fi
+            ''}
+          '';
+        # Post-verified-switch 1-state retirement: unlink remote candidate, wipe prior generations across all profiles, sweep dead auto-gcroots, run full GC
+        retireScript = peer: ''
+          set -euo pipefail
+          shopt -s extglob nullglob
+          rm -f -- /run/redeploy-candidate
+          ${wipeProfiles {
+            userProfiles = lib.escapeShellArg "${peer.homeDir}/.local/state/nix/profiles";
+            flakenvRoot = lib.escapeShellArg "${peer.homeDir}/.cache/flakenv";
+            flakeRegistry = lib.escapeShellArg "${peer.homeDir}/.cache/nix/flake-registry.json";
+            legacyCandidates = lib.escapeShellArg "${peer.homeDir}/.local/state/redeploy/candidates";
+          }}
+          nh clean all
+        '';
         targets = lib.genAttrs ([ host.name ] ++ fleet) (
           name:
           let
@@ -89,6 +157,7 @@
             attr = "${peer.class}Configurations.${name}.config.system.build.toplevel";
             ssh = lib.optionalString remote "root@${peer.fqdn}";
             unlock = lib.optionalString (remote && peer.encrypted) (diskUnlock name peer);
+            retire = retireScript peer;
             health =
               network.services
               |> lib.filterAttrs (_: service: service.health != null && service.owner == name)
@@ -96,6 +165,14 @@
               |> toString;
           }
         );
+        unlockFunctions = lib.concatMapAttrsStringSep "\n" (
+          name: target:
+          lib.optionalString (target.unlock != "") ''
+            Unlock.${name}() {
+              ${target.unlock}
+            }
+          ''
+        ) targets;
         # Double quotes with escaped expansions keep shell code literal without single quotes shellcheck flags
         quote = s: "\"${lib.escape [ "\\" "\"" "$" "`" ] s}\"";
         table =
@@ -124,7 +201,7 @@
             ) c.prune}
             ${lib.concatMapAttrsStringSep "\n" (match: row: ''
               when() { ${row.when}; }
-              reap ${lib.escapeShellArg row.age} ${lib.escapeShellArg match} ${
+              reap ${toString row.maxDepth} ${lib.escapeShellArg row.age} ${lib.escapeShellArg match} ${
                 lib.concatMapStringsSep " " reapDir row.dirs
               }
             '') c.reap}
@@ -185,19 +262,49 @@
             pkgs.rom
             config.programs.fd.package
           ]
-          ++ lib.optional (!isDarwin) pkgs.procps;
+          ++ lib.optionals (!isDarwin) [
+            pkgs.flock
+            pkgs.procps
+          ];
           text = ''
-            shopt -s array_expand_once nullglob
-            mkdir -p -- ${lib.escapeShellArg sshControlDir}
-            chmod 700 -- ${lib.escapeShellArg sshControlDir}
+            set -Eeuo pipefail
+            shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+            trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
+            declare -ar argv=("$@")
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
             status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} log=${lib.escapeShellArg "${state}/log"}
-            declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) activateCmd=(${table "activate"}) rollback=(${table "rollback"}) \
-              stale=(${table "stale"}) landed=(${table "landed"}) journal=(${table "journal"}) health=(${table "health"}) unlock=(${table "unlock"}) \
+            declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) activateCmd=(${table "activate"}) \
+              stale=(${table "stale"}) landed=(${table "landed"}) journal=(${table "journal"}) health=(${table "health"}) retireCmd=(${table "retire"}) \
               defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString fleet)})
-            declare -a extra=() remove=(rm -rf --)
+            declare -a extra=() remove=(rm -rf --) active_pgids=()
+            run_dir=""
             # Non-interactive shells start background jobs with SIGINT ignored, so Ctrl-C reaches their evaluations and builds through this
             declare -a Nix=(env --default-signal=INT ${lib.escapeShellArg "NIX_SSHOPTS=${toString sshOpts}"} nix)
+
+            acquire_lock() {
+              [[ ''${REDEPLOY_LOCK_PARENT-} == "$PPID" ]] && return 0
+              mkdir -p -- ${lib.escapeShellArg state}
+              exec env REDEPLOY_LOCK_PARENT="$$" ${
+                if isDarwin then "/usr/bin/lockf -k" else "${lib.getExe pkgs.flock} --close"
+              } ${lib.escapeShellArg "${state}/redeploy.lock"} "$0" "''${argv[@]}"
+            }
+
+            cleanup() {
+              local pgid sock
+              for pgid in "''${active_pgids[@]}"; do
+                kill -TERM -- "-$pgid" 2>/dev/null || kill -TERM "$pgid" 2>/dev/null || :
+              done
+              (( ! ''${#active_pgids[@]} )) || wait 2>/dev/null || :
+              for sock in ${lib.escapeShellArg sshControlDir}/*; do
+                [[ -S $sock ]] || continue
+                ssh -S "$sock" -O exit _ 2>/dev/null || :
+                rm -f -- "$sock"
+              done
+              rm -f -- "$log/source"
+              [[ -z $run_dir ]] || rm -rf -- "$run_dir"
+            }
+
+            ${unlockFunctions}
 
             # --- [CLEAN]
 
@@ -206,16 +313,25 @@
               fd --hidden --no-ignore --type f --changed-before "$1d" . "$2" -X "''${remove[@]}"
               (( dry )) || fd --hidden --no-ignore --type d --type e . "$2" -X rmdir 2>/dev/null || :
             }
-            # Direct entries of existing DIRS matching REGEX, older than AGE, held by no GC root, passing the row's when
+            # Entries of existing DIRS up to MAX_DEPTH matching REGEX, older than AGE, held by no GC root, passing the row's when
             reap() {
-              local path
-              local -a doomed=() dirs
-              mapfile -t dirs < <(realpath -qe -- "''${@:3}" | sort -u)
+              local depth=$1 age=$2 match=$3 path d
+              local -a existing=() dirs=() entries=() doomed=()
+              for d in "''${@:4}"; do
+                [[ ! -e $d ]] || existing+=("$d")
+              done
+              (( ''${#existing[@]} )) || return 0
+              mapfile -t dirs < <(realpath -e -- "''${existing[@]}" | sort -u)
+              wait "$!"
               (( ''${#dirs[@]} )) || return 0
-              while IFS= read -r path; do
+              mapfile -t -d "" entries < <(fd --hidden --no-ignore --max-depth "$depth" --owner "$USER" --changed-before "$age" --print0 -- "$match" "''${dirs[@]}")
+              wait "$!"
+              for path in "''${entries[@]}"; do
                 path=''${path%/}
-                [[ ! -v held[$path] && ''${path##*/} =~ $2 ]] && when && doomed+=("$path")
-              done < <(fd --hidden --no-ignore --max-depth 1 --owner "$USER" --changed-before "$1" -- "$2" "''${dirs[@]}")
+                if [[ ! -v held[$path] && ''${path##*/} =~ $match ]] && when; then
+                  doomed+=("$path")
+                fi
+              done
               (( ! ''${#doomed[@]} )) || "''${remove[@]}" "''${doomed[@]}"
             }
             clean_tools() {
@@ -226,12 +342,23 @@
               for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); done
               (( ''${#failed[@]} == 0 )) || { printf 'redeploy: cleaners failed: %s\n' "''${failed[*]}" >&2; return 1; }
             }
+            retire_local() {
+              local p sel root
+              local -a gens=() stale_roots=() dead_auto=()
+              ${wipeProfiles {
+                userProfiles = lib.escapeShellArg "${config.xdg.stateHome}/nix/profiles";
+                flakenvRoot = lib.escapeShellArg "${config.xdg.cacheHome}/flakenv";
+                flakeRegistry = lib.escapeShellArg "${config.xdg.cacheHome}/nix/flake-registry.json";
+                legacyCandidates = lib.escapeShellArg "${state}/candidates";
+                dryGuard = true;
+              }}
+            }
 
             # --- [ROLLOUT]
 
             on() {
-              local -a via=(sudo --preserve-env=PATH bash -c)
-              [[ -z ''${ssh[$1]} ]] || via=(ssh ${lib.escapeShellArgs sshOpts} "''${ssh[$1]}")
+              local -a via=(env --default-signal=INT sudo --preserve-env=PATH bash -c)
+              [[ -z ''${ssh[$1]} ]] || via=(env --default-signal=INT ssh ${lib.escapeShellArgs sshOpts} "''${ssh[$1]}")
               "''${via[@]}" "$2"
             }
             # Probes retry every error until the stall timeout, so a backend restarting behind Traefik answers before rollback
@@ -245,9 +372,10 @@
             }
             # Unreachable host, ssh status 255, is retried until the boot bound, as across a reboot or a tailscaled restart
             reach() {
-              local deadline=$((SECONDS + ${toString deployBootTimeout}))
+              local deadline=$((SECONDS + ${toString deployBootTimeout})) rc
               until on "$@"; do
-                (( $? == 255 && SECONDS < deadline )) || return
+                rc=$?
+                (( rc == 255 && SECONDS < deadline )) || return "$rc"
                 sleep 1
               done
             }
@@ -263,79 +391,125 @@
               sleep ${toString connect-timeout}
               # Encrypted host whose Tang and TPM pins stay silent takes its disk key through the initrd sshd
               reach "$1" "since=; ! { ''${stale[$1]}; } && ${deploySettle}" \
-                || { [[ -n ''${unlock[$1]} ]] && eval "''${unlock[$1]}" && reach "$1" "since=; ! { ''${stale[$1]}; } && ${deploySettle}"; }
+                || { declare -F "Unlock.$1" >/dev/null && "Unlock.$1" && reach "$1" "since=; ! { ''${stale[$1]}; } && ${deploySettle}"; }
             }
-            # Verified host retires older generations and a switched host returns to the generation it ran
+            switch_host() {
+              local h=$1 qout=$2
+              if (( ! ''${#extra[@]} )); then
+                on "$h" "out=$qout; ''${activateCmd[$h]}"
+              else
+                ${nh} "''${os[$h]}" switch "$flake" -H "$h" ''${ssh[$h]:+--build-host "''${ssh[$h]}" --target-host "''${ssh[$h]}"} "''${extra[@]}"
+              fi
+            }
+            # Verified host drops transient candidates, retires prior generations and dead auto-gcroots, and runs full GC; failure reactivates the prior path directly
             activate() {
-              local h=$1 out=$2 ran="" since qout
+              local h=$1 out=$2 ran="" since qout qprev
               local -a was
               printf -v qout '%q' "$out"
               mapfile -t was < <(on "$h" 'readlink -f /run/current-system ${profile}; readlink ${profile}; date +%s')
+              wait "$!"
               since=''${was[3]-}
               [[ ''${was[0]-} != "$out" || ''${was[1]-} != "$out" ]] || ran=1 since=
-              # Activate the already-built store path directly without re-evaluating the flake, falling back to nh only when extra nh args are passed
               { [[ -n $ran ]] \
-                || {
-                  if (( ! ''${#extra[@]} )); then
-                    on "$h" "out=$qout; ''${activateCmd[$h]}"
-                  else
-                    ${nh} "''${os[$h]}" switch "$flake" -H "$h" ''${ssh[$h]:+--build-host "''${ssh[$h]}" --target-host "''${ssh[$h]}"} "''${extra[@]}"
-                  fi
-                } \
+                || switch_host "$h" "$qout" \
                 || reach "$h" "out=$qout; ''${landed[$h]}"; } \
                 && boot "$h" "$since" \
                 && probe "''${health[$h]}" \
                 && {
                   echo switched >"$log/$h.stage"
-                  rm -f -- ${candidates}/"$h"
-                  on "$h" 'nh clean all --no-gc --no-gcroots'
-                  return
+                  rm -f -- "$run_dir/$h.out-link"
+                  [[ -n ''${ssh[$h]} ]] || { ! command -v flakenv >/dev/null || flakenv prune; }
+                  on "$h" "''${retireCmd[$h]}"
+                  return 0
                 }
+              rm -f -- "$run_dir/$h.out-link"
+              [[ -z ''${ssh[$h]} ]] || on "$h" 'rm -f -- /run/redeploy-candidate' 2>/dev/null || :
               # Host that already ran the candidate before this run has no earlier generation of the run to return to
               [[ -z $ran ]] || { echo 'verification failed on the candidate it already ran, nothing to restore' >"$log/$h.stage"; return 1; }
-              reach "$h" "''${rollback[$h]} ''${was[2]//[!0-9]/}" && echo "verification failed, generation ''${was[2]//[!0-9]/} restored" >"$log/$h.stage"
+              [[ -n ''${was[0]-} ]] || { echo 'verification failed, no prior system path to restore' >"$log/$h.stage"; return 1; }
+              printf -v qprev '%q' "''${was[0]}"
+              reach "$h" "out=$qprev; ''${activateCmd[$h]}" \
+                && echo "verification failed, restored ''${was[0]##*/}" >"$log/$h.stage"
+              return 1
             }
             rollout() {
-              local h memo
+              local h memo drv out_path qout rc
               local -a pids=() logs=()
               (( $# )) || return 0
+              mkdir -p -- ${lib.escapeShellArg sshControlDir}
+              chmod 700 -- ${lib.escapeShellArg sshControlDir}
+              run_dir=''${ mktemp -d; }
+              trap cleanup EXIT
               rm -rf -- "$log"
-              mkdir -p -- "$log" ${candidates}
+              mkdir -p -- "$log"
               # One locked snapshot of the tree feeds every evaluation, build and activation of the run
-              flake=''${ nix flake prefetch --json --out-link "$log/source" "$flake" | jq -r '"path:\(.storePath)?narHash=\(.hash)"'; } || return
+              flake=$(nix flake prefetch --json --out-link "$log/source" "$flake" | jq -r '"path:\(.storePath)?narHash=\(.hash)"') || return
               # Evaluation cache replays no warnings, so a snapshot keeps the logs of its first evaluations
               memo=''${flake%%\?*} memo=${evaluations}/''${memo##*/}
               [[ -d $memo ]] || { rm -rf -- ${evaluations}; mkdir -p -- "$memo"; }
-              # Each host evaluates, roots its derivation, then builds on its own daemon from its own caches, a remote one from the derivations alone; one display follows every build as it starts
+              # Each host evaluates and builds its realized toplevel with a transient output root (never .drv roots); failed builds skip GC so completed paths resume immediately
               for h; do
                 echo 'evaluation failed' >"$log/$h.stage"
                 : >"$log/$h.build.json"
+                set -m
                 {
-                  "''${Nix[@]}" path-info --derivation --json-log-path "$log/$h.json" "$flake#''${attr[$h]}" >"$log/$h.drv" 2>/dev/null || :
+                  rc=0
+                  "''${Nix[@]}" path-info --derivation --json-log-path "$log/$h.json" "$flake#''${attr[$h]}" >"$log/$h.drv" 2>/dev/null || rc=$?
+                  (( rc == 0 || rc < 128 )) || exit "$rc"
                   cp --update=none -- "$log/$h.json" "$memo/" && cp -- "$memo/$h.json" "$log/"
-                  [[ -s $log/$h.drv ]] && "''${Nix[@]}" build --out-link ${candidates}/"$h" "$(<"$log/$h.drv")" \
-                    && echo 'build failed, candidate kept as a root' >"$log/$h.stage" \
-                    && "''${Nix[@]}" build "$(<"$log/$h.drv")^*" ''${ssh[$h]:+--store "ssh-ng://''${ssh[$h]}" --eval-store auto} \
-                      --no-link --print-out-paths --json-log-path "$log/$h.build.json" >"$log/$h.out" 2>/dev/null
-                } &
-                pids+=("--pid=$!") logs+=("$log/$h.build.json")
+                  if [[ -s $log/$h.drv ]]; then
+                    drv=$(<"$log/$h.drv")
+                    echo 'build failed, completed store paths kept for resume' >"$log/$h.stage"
+                    if [[ -z ''${ssh[$h]} ]]; then
+                      "''${Nix[@]}" build "$drv^*" --out-link "$run_dir/$h.out-link" \
+                        --print-out-paths --json-log-path "$log/$h.build.json" >"$log/$h.out" 2>/dev/null
+                    else
+                      "''${Nix[@]}" build "$drv^*" --store "ssh-ng://''${ssh[$h]}" --eval-store auto \
+                        --no-link --print-out-paths --json-log-path "$log/$h.build.json" >"$log/$h.out" 2>/dev/null \
+                        && out_path=$(<"$log/$h.out") \
+                        && printf -v qout '%q' "$out_path" \
+                        && on "$h" "nix-store --add-root /run/redeploy-candidate --realise $qout >/dev/null"
+                    fi
+                  fi
+                } </dev/null &
+                active_pgids+=("$!")
+                pids+=("--pid=$!")
+                logs+=("$log/$h.build.json")
+                set +m
               done
-              tail -qn +1 -s 0.1 -f "''${pids[@]}" -- "''${logs[@]}" | rom --json || :
-              wait
+              rc=0
+              tail -qn +1 -s 0.1 -f "''${pids[@]}" -- "''${logs[@]}" | rom --json || rc=$?
+              (( rc == 0 || rc < 128 )) || return "$rc"
+              wait || :
+              active_pgids=()
+              # Direct activation needs only realized store paths, so drop $log/source before any host runs post-switch GC
+              (( ''${#extra[@]} )) || rm -f -- "$log/source"
               pids=() logs=()
               for h; do
                 [[ -s $log/$h.out ]] || continue
                 echo 'verification and rollback failed' >"$log/$h.stage"
                 : >"$log/$h.log"
+                set -m
                 {
                   t=$SECONDS
-                  activate "$h" "$(<"$log/$h.out")" || :
+                  rc=0
+                  activate "$h" "$(<"$log/$h.out")" || rc=$?
+                  (( rc < 128 )) || exit "$rc"
                   [[ -z ''${journal[$h]} ]] || on "$h" "''${journal[$h]}$((SECONDS - t + 1))s"
-                } >>"$log/$h.log" 2>&1 &
-                pids+=("--pid=$!") logs+=("$log/$h.log")
+                } </dev/null >>"$log/$h.log" 2>&1 &
+                active_pgids+=("$!")
+                pids+=("--pid=$!")
+                logs+=("$log/$h.log")
+                set +m
               done
-              (( ! ''${#pids[@]} )) || tail -n +1 -f "''${pids[@]}" -- "''${logs[@]}"
-              wait
+              if (( ''${#pids[@]} )); then
+                rc=0
+                tail -n +1 -f "''${pids[@]}" -- "''${logs[@]}" || rc=$?
+                (( rc == 0 || rc < 128 )) || return "$rc"
+              fi
+              wait || :
+              active_pgids=()
+              rm -f -- "$log/source"
               printf '\n'
               for h; do printf '%-12s %s\n' "$h" "$(<"$log/$h.stage")"; done
               # Every evaluation, build and activation diagnostic once, after the run
@@ -352,6 +526,7 @@
             ${lib.optionalString isDarwin ''
               brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
               Cmd.upgrade() {
+                acquire_lock
                 local updates installed running
                 local -a ready
                 brew update --quiet
@@ -366,11 +541,11 @@
                       (keys - ["app","binary","command_wrapper","target","zap","preflight_steps","uninstall"] == [])
                       and all(.uninstall[]?; keys == ["quit"])
                       and all(.preflight_steps[]?.steps[]; .type == "set_permissions");
-                    ($running | split("\n") | map(split(".app/")[0] + ".app")) as $open |
+                    ($running | split("\n") | map(split(".app/")[0] + ".app") | INDEX(.)) as $open |
                     [.[0].casks[] | select(.pinned | not) | .name] as $updates |
                     [.[1].casks[] | select(all(.artifacts[]; app_only)) |
                       [.artifacts[] | select(.app) | .target] as [$path, $extra] |
-                      select($path and ($extra == null) and ($casks[$path] == .token) and ($open | index($path) == null)) |
+                      select($path and ($extra == null) and ($casks[$path] == .token) and ($open[$path] == null)) |
                       .token] as $eligible |
                     ($updates - $eligible) as $deferred |
                     ($deferred | select(length > 0) | "Deferred open or service-managed casks: \(join(", "))\n" | stderr | empty),
@@ -386,18 +561,29 @@
             ''}
             # --- [COMMANDS]
 
+            Flag.--force() { rm -rf -- ${lib.escapeShellArg activationStampDir}; }
+            ${lib.optionalString isDarwin "Flag.--upgrade() { upgrade=1; }"}
+
             Cmd.help() { printf '%s\n' "$usage"; }
             # Hosts and flags before --, nh arguments after it
             Cmd.switch() {
-              local -i i=0
-              local -a picked=()
-              local -A flag=([--force]=${lib.escapeShellArg "rm -rf -- ${lib.escapeShellArg activationStampDir}"} ${lib.optionalString isDarwin "[--upgrade]=upgrade=1"})
-              while (( ++i <= $# )) && [[ ''${!i} != -- ]]; do
-                [[ -v flag[''${!i}] ]] && { eval "''${flag[''${!i}]}"; continue; }
-                [[ -v os[''${!i}] ]] || { Cmd.help >&2; return 2; }
-                picked+=("''${!i}")
+              local -a picked=() flags=()
+              while (( $# )) && [[ $1 != -- ]]; do
+                if declare -F "Flag.$1" >/dev/null; then
+                  flags+=("$1")
+                elif [[ -v os[$1] ]]; then
+                  picked+=("$1")
+                else
+                  Cmd.help >&2
+                  return 2
+                fi
+                shift
               done
-              extra=("''${@:i+1}")
+              (( ! $# )) || shift
+              extra=("$@")
+              acquire_lock
+              local f
+              for f in "''${flags[@]}"; do "Flag.$f"; done
               (( ''${#picked[@]} )) || read -ra picked <<<"''${defaults[$cmd]}"
               rollout "''${picked[@]}" || status=1
               ${lib.optionalString isDarwin ''(( ! upgrade )) || ! grep -qsx switched -- "$log/${host.name}.stage" || Cmd.upgrade''}
@@ -407,17 +593,29 @@
             Cmd.clean() {
               local dry=$#
               [[ $# == 0 || $# == 1 && $1 == @(-n|--dry) ]] || { Cmd.help >&2; return 2; }
+              (( dry )) || acquire_lock
               (( ! dry )) || remove=(printf 'Would remove %s\n')
               mapfile -t temp < <(realpath -- "''${TMPDIR:-/tmp}" /tmp | sort -u)
+              wait "$!"
               # GC-rooted paths and their ancestors mark entries in use without whole-machine lsof
               local -a open=()
-              [[ ! -d /nix/var/nix/gcroots ]] || mapfile -t open < <(
-                fd --hidden --no-ignore --type l . /nix/var/nix/gcroots -X readlink -- 2>/dev/null \
-                  | awk '/^\// { for (p = $0; p != ""; sub(/\/[^\/]*$/, "", p)) if (!seen[p]++) print p }'
-              )
+              if [[ -d /nix/var/nix/gcroots ]]; then
+                mapfile -t open < <(
+                  fd --hidden --no-ignore --type l . /nix/var/nix/gcroots -X readlink -- 2>/dev/null \
+                    | awk '/^\// { for (p = $0; p != ""; sub(/\/[^\/]*$/, "", p)) if (!seen[p]++) print p }'
+                )
+                wait "$!" || :
+              fi
               local pairs=""
               (( ! ''${#open[@]} )) || printf -v pairs '[%q]= ' "''${open[@]}"
               local -A held="($pairs)"
+              # Batch live PIDs once so temporary cleaners never fork ps per entry
+              local -a livePids=()
+              mapfile -t livePids < <(${if isDarwin then "/bin/ps" else "ps"} -eo pid= | awk '{ print $1 }')
+              wait "$!"
+              local pidPairs=""
+              (( ! ''${#livePids[@]} )) || printf -v pidPairs '[%q]= ' "''${livePids[@]}"
+              local -A alive="($pidPairs)"
               # Bound Unix socket paths normalized to realpath prefixes (/private/tmp, /private/var on Darwin)
               local -a boundSockets=()
               ${
@@ -425,22 +623,26 @@
                   ''
                     mapfile -t boundSockets < <(
                       /usr/sbin/netstat -anv -f unix 2>/dev/null \
-                        | awk 'match($0, / (\/.+)$/, m) { p = m[1]; gsub(/\/\/+/, "/", p); sub(/^\/tmp\//, "/private/tmp/", p); sub(/^\/var\//, "/private/var/", p); print p }' \
-                        | sort -u
+                        | awk 'match($0, / (\/.+)$/, m) { p = m[1]; gsub(/\/\/+/, "/", p); sub(/^\/tmp\//, "/private/tmp/", p); sub(/^\/var\//, "/private/var/", p); if (!seen[p]++) print p }'
                     )
+                    wait "$!" || :
                   ''
                 else
                   ''
-                    [[ ! -r /proc/net/unix ]] || mapfile -t boundSockets < <(
-                      awk 'NR > 1 && NF >= 8 && $8 ~ /^\// { print $8 }' /proc/net/unix | sort -u
-                    )
+                    if [[ -r /proc/net/unix ]]; then
+                      mapfile -t boundSockets < <(
+                        awk 'NR > 1 && NF >= 8 && $8 ~ /^\// && !seen[$8]++ { print $8 }' /proc/net/unix
+                      )
+                      wait "$!"
+                    fi
                   ''
               }
               local boundPairs=""
               (( ! ''${#boundSockets[@]} )) || printf -v boundPairs '[%q]= ' "''${boundSockets[@]}"
               local -A bound="($boundPairs)"
-              # Tool cleaners drop their own roots before collection frees them
+              # Tool cleaners drop their own roots before generation retirement and collection free them
               clean_tools || status=1
+              retire_local || status=1
               ${lib.optionalString isDarwin ''
                 brew autoremove ''${1:+--dry-run} || status=1
                 brew cleanup -s --prune=all ''${1:+--dry-run} || status=1
@@ -450,6 +652,9 @@
             }
             ${lib.optionalString (fleet != [ ]) ''
               Cmd.health() {
+                mkdir -p -- ${lib.escapeShellArg sshControlDir}
+                chmod 700 -- ${lib.escapeShellArg sshControlDir}
+                trap cleanup EXIT
                 local h pid _
                 local -A jobs=()
                 local -a fleet=(${lib.escapeShellArgs fleet}) failed=()
@@ -500,8 +705,9 @@
                       age = option types.str "1d";
                       # Shell condition on $path and BASH_REMATCH
                       when = option types.str "true";
-                      # Folders whose direct entries match, relative ones below each temporary folder
+                      # Folders whose entries match, relative ones below each temporary folder
                       dirs = option (types.listOf types.str) [ "." ];
+                      maxDepth = option types.ints.positive 1;
                     };
                   }
                 )) { };
@@ -515,30 +721,32 @@
         # --- [DEFINITIONS]
 
         # Leftovers of killed or crashed tools in temporary folders
-        config.local.redeploy.cleaners = {
-          redeploy-logs.prune."${state}/deploy-runs" = 7;
-          temporary.reap = {
-            "." = {
-              age = "10min";
-              when = "[[ -S $path && ! -v bound[$path] ]]";
-            };
-            "^(dotnet-diagnostic|clr-debug-pipe|metal-analyzer)-([0-9]+)" = {
-              age = "1min";
-              when = ''! ps -p "''${BASH_REMATCH[2]}" >/dev/null'';
-            };
-            "^[[:alnum:]]{6}$" = {
-              age = "1h";
-              when = ''[[ -d $path && -z $(ls -A -- "$path") ]]'';
-            };
-            # swift-driver#2049 leaves a folder per single-job invocation and no compile lasts an hour
-            "^(TemporaryDirectory\\.[[:alnum:]]{6}|swift-crash-reproducer\\..+|.+-[[:alnum:]]{6}\\.air|MSBuildTemp[[:alnum:]]+)$".age =
-              "1h";
-            "^cargo-mutants-.+\\.tmp$".when = "! pgrep -f cargo-mutants >/dev/null";
-            "^(instruments.+\\.ktrace|.+\\.nettrace(\\.etlx\\.new)?|ResultBundle_.+\\.xcresult|playwright_.+_profile-.+|nx-workspace-.+|update-coverage-.+|gate-(all-run|test).*|sr-proj.*|atuin-hook-(toolu|exec)[-_].+|_.+\\.lock|(shtmp|tmp)\\..+|\\.?com\\.openai\\.codex\\..+|pklr-pkg-.+|(${
-              lib.concatMapStringsSep "|" lib.toLower (lib.attrNames user.repositories)
-            })-.+)$" =
-              { };
+        config.local.redeploy.cleaners.temporary.reap = {
+          "." = {
+            age = "10min";
+            when = "[[ -S $path && ! -v bound[$path] ]]";
           };
+          "^pty-proxy-.*\\.sock$" = {
+            age = "10min";
+            maxDepth = 2;
+            when = "[[ -S $path && ! -v bound[$path] && \${path%/*} == */atuin-* ]]";
+          };
+          "^(dotnet-diagnostic|clr-debug-pipe|metal-analyzer)-([0-9]+)" = {
+            age = "1min";
+            when = "[[ ! -v alive[\${BASH_REMATCH[2]}] ]]";
+          };
+          "^[[:alnum:]]{6}$" = {
+            age = "1h";
+            when = ''[[ -d $path && -z $(ls -A -- "$path") ]]'';
+          };
+          # swift-driver#2049 leaves a folder per single-job invocation and no compile lasts an hour
+          "^(TemporaryDirectory\\.[[:alnum:]]{6}|swift-crash-reproducer\\..+|.+-[[:alnum:]]{6}\\.air|MSBuildTemp[[:alnum:]]+)$".age =
+            "1h";
+          "^cargo-mutants-.+\\.tmp$".when = "! pgrep -f cargo-mutants >/dev/null";
+          "^(instruments.+\\.ktrace|.+\\.nettrace(\\.etlx\\.new)?|ResultBundle_.+\\.xcresult|playwright_.+_profile-.+|nx-workspace-.+|update-coverage-.+|gate-(all-run|test).*|sr-proj.*|atuin-hook-(toolu|exec)[-_].+|_.+\\.lock|(shtmp|tmp)\\..+|\\.?com\\.openai\\.codex\\..+|pklr-pkg-.+|(${
+            lib.concatMapStringsSep "|" lib.toLower (lib.attrNames user.repositories)
+          })-.+)$" =
+            { };
         };
 
         # --- [PACKAGES]
@@ -562,7 +770,12 @@
     # --- [DARWIN] -----------------------------------------------------------------------
 
     darwin =
-      { config, ... }:
+      {
+        config,
+        lib,
+        osConfig,
+        ...
+      }:
       let
         derivedData = "${config.home.homeDirectory}/Library/Developer/Xcode/DerivedData";
       in
@@ -570,26 +783,35 @@
 
         # --- [DEFINITIONS]
 
-        local.redeploy.cleaners.derived-data = {
-          unlessRunning = "Xcode";
-          reap = {
-            # Project folder whose workspace is gone, as temporary test workspaces leave
-            "-[a-z]{28}$" = {
-              dirs = [ derivedData ];
-              when = ''! [[ -e ''${ plutil -extract WorkspacePath raw -o - "$path/info.plist" 2>/dev/null || :; } ]]'';
+        local.redeploy.cleaners = {
+          derived-data = {
+            unlessRunning = "Xcode";
+            reap = {
+              # Project folder whose workspace is gone, as temporary test workspaces leave
+              "-[a-z]{28}$" = {
+                dirs = [ derivedData ];
+                when = ''! [[ -e ''${ plutil -extract WorkspacePath raw -o - "$path/info.plist" 2>/dev/null || :; } ]]'';
+              };
+              "^(CMAKE_TRY_COMPILE|CompilerIdCXX)-" = {
+                age = "7d";
+                dirs = [ derivedData ];
+              };
+              # Module cache entry unused for a week rebuilds on demand
+              "." = {
+                age = "7d";
+                dirs = [
+                  "${derivedData}/ModuleCache.noindex"
+                  "${derivedData}/SDKExplicitPrecompiledModules"
+                ];
+              };
             };
-            "^(CMAKE_TRY_COMPILE|CompilerIdCXX)-" = {
-              age = "7d";
-              dirs = [ derivedData ];
-            };
-            # Module cache entry unused for a week rebuilds on demand
-            "." = {
-              age = "7d";
-              dirs = [
-                "${derivedData}/ModuleCache.noindex"
-                "${derivedData}/SDKExplicitPrecompiledModules"
-              ];
-            };
+          };
+          # Collect and trim linux-builder only when already booted (ICMP avoids waking vzvm's TCP listener)
+          linux-builder = lib.mkIf osConfig.nix.linux-builder.enable {
+            command = ''
+              /sbin/ping -c 1 -t 1 ${lib.escapeShellArg osConfig.local.linuxBuilder.address} >/dev/null 2>&1 || exit 0
+              ssh -oBatchMode=yes -oConnectTimeout=5 linux-builder 'nix store gc && docker builder prune -af && sudo -n fstrim /nix'
+            '';
           };
         };
       };

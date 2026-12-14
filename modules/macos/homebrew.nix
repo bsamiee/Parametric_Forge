@@ -52,7 +52,7 @@
         text = ''
           flag=''${ curl -fsSL https://xcodereleases.com/data.json | jq -er '
             max_by(._versionOrder) | objects | .version.release | objects |
-            {"true": "--latest", "false": "--latest-prerelease"}[has("release") | tostring]
+            if has("release") then "--latest" else "--latest-prerelease" end
           '; }
           xcodes install "$flag" --experimental-unxip --empty-trash --select
           /usr/bin/xcodebuild -checkFirstLaunchStatus || sudo /usr/bin/xcodebuild -runFirstLaunch
@@ -126,10 +126,35 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # Homebrew reads casks only from taps, so the local tap links the generated cask directory
-      config.system.activationScripts.homebrew.text = lib.mkBefore ''
-        [[ ${lib.escapeShellArg tapDir} -ef /etc/${tapEtc} ]] ||
-          /usr/bin/sudo -u ${lib.escapeShellArg cfg.user} /bin/sh -c 'mkdir -p "''${1%/*}" && ln -sfh /etc/${tapEtc} "$1"' _ ${lib.escapeShellArg tapDir}
-      '';
+      # Stamp-gate Homebrew bundle on Brewfile hash + Caskroom/tap mtime; bypassed by --force (clears activation stamps) or --upgrade
+      config.system.activationScripts.homebrew.text =
+        let
+          stampFile = "${xdg.stateHome}/activation/homebrew.stamp";
+          brewfileHash = builtins.hashString "sha256" cfg.brewfile;
+          watchPaths = lib.escapeShellArgs [
+            "${cfg.prefix}/Caskroom"
+            "/etc/${tapEtc}/Casks"
+          ];
+        in
+        lib.mkForce ''
+          [[ ${lib.escapeShellArg tapDir} -ef /etc/${tapEtc} ]] ||
+            /usr/bin/sudo -u ${lib.escapeShellArg cfg.user} /bin/sh -c 'mkdir -p "''${1%/*}" && ln -sfh /etc/${tapEtc} "$1"' _ ${lib.escapeShellArg tapDir}
+          _brew_stamp=${lib.escapeShellArg stampFile}
+          _brew_sig="${brewfileHash}:''${ /usr/bin/stat -Lf %d:%i:%m -- ${watchPaths} 2>/dev/null || :; }"
+          if [[ -n ''${HOMEBREW_FORCE_BUNDLE-} || -n ''${REDEPLOY_UPGRADE-} || ! -f $_brew_stamp || $(<"$_brew_stamp") != "$_brew_sig" ]]; then
+            # Homebrew Bundle
+            echo >&2 "Homebrew bundle..."
+            if [ -f "${cfg.prefix}/bin/brew" ]; then
+              ${cfg.onActivation.brewBundleCmd { onlyCheck = false; }}
+              _brew_sig="${brewfileHash}:''${ /usr/bin/stat -Lf %d:%i:%m -- ${watchPaths} 2>/dev/null || :; }"
+              [[ -v DRY_RUN ]] || /usr/bin/sudo -u ${lib.escapeShellArg cfg.user} /bin/sh -c 'mkdir -p "''${1%/*}" && printf %s "$2" >"$1"' _ "$_brew_stamp" "$_brew_sig"
+            else
+              echo -e "\e[1;31merror: Homebrew is not installed, skipping...\e[0m" >&2
+            fi
+          fi
+        '';
     };
+
+  # Keep homebrew.stamp in the activation stamp directory across Home Manager's pruneActivationStamps pass
+  flake.modules.homeManager.darwin.local.activationStamps.homebrew = { };
 }

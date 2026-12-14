@@ -21,7 +21,7 @@
     hm = [
       {
         # bambu-printer-mcp targets the studio printer model
-        home.sessionVariables.BAMBU_MODEL = "h2d";
+        home.sessionVariables.BAMBU_MODEL = "h2c";
         # Labels name the Nx test hosts whose suites need this session's licensed Rhino, Blender windows, and GPU
         services.github-runners.hosts = {
           repository = "Rasm";

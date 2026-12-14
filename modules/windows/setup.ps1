@@ -89,7 +89,10 @@ Resolve-Target $setup.theme | Where-Object { (Get-ItemProperty 'HKCU:\Software\M
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows.theme') -Destination $_ -Force
     Get-Process SystemSettings -ErrorAction Ignore | Stop-Process -Force
     Start-Process rundll32.exe "$env:SystemRoot\System32\themecpl.dll,OpenThemeAction $_" -Wait
-    Start-Sleep -Seconds 3
+    $themeDeadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes').CurrentTheme -ne $_ -and [DateTime]::UtcNow -lt $themeDeadline) {
+        Start-Sleep -Milliseconds 100
+    }
     Get-Process SystemSettings -ErrorAction Ignore | Stop-Process -Force
     Get-ChildItem -LiteralPath (Split-Path $_) -Exclude (Split-Path -Leaf $_) | Remove-Item
 }

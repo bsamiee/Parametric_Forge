@@ -1,0 +1,13 @@
+--- a/crates/atuin/src/command/client/hook.rs
++++ b/crates/atuin/src/command/client/hook.rs
+@@ -100,6 +100,10 @@
+     // Read whatever the hook is skipped for, so the agent's write of the event never fails.
+     let mut input = String::new();
+     std::io::stdin().read_to_string(&mut input)?;
++
++    if !settings.threads.enabled {
++        return Ok(());
++    }
+ 
+     // Never recurse or pollute history when invoked inside a background judge subprocess!
+     #[cfg(feature = "daemon")]

@@ -28,11 +28,6 @@
       # --- [OPTIONS]
 
       options.local.parallels = {
-        awakePollInterval = lib.mkOption {
-          type = lib.types.ints.positive;
-          default = 60;
-          description = "Fallback interval in seconds to detect running Parallels VMs and hold an idle-sleep assertion.";
-        };
         awakeThrottleInterval = lib.mkOption {
           type = lib.types.ints.positive;
           default = 10;
@@ -67,7 +62,7 @@
 
         # --- [LAUNCHD]
 
-        # Idle sleep would suspend VMs under agents working in their Space; exits immediately when no VM runs and steps across multiple VMs safely
+        # Event-driven sleep assertion while a VM runs (AC idle sleep is already disabled via pmset sleep 0; no periodic polling)
         launchd.agents.parallels-awake = {
           enable = true;
           config = {
@@ -81,7 +76,6 @@
               "${config.home.homeDirectory}/Parallels"
               "/Library/Preferences/Parallels"
             ];
-            StartInterval = cfg.awakePollInterval;
             ThrottleInterval = cfg.awakeThrottleInterval;
             ProcessType = "Background";
           };

@@ -10,8 +10,9 @@
       ...
     }:
     let
-      inherit (config.local) theme;
+      inherit (config.local) host theme;
       inherit (theme) roles;
+      isServer = lib.elem "server" host.roles;
       pointer = "❯";
       mark = "%F{\${\${\${\${STARSHIP_CMD_STATUS:-0}:#0}:+${colors.danger}}:-${colors.success}}}${pointer}";
       colors = theme.hexOf {
@@ -89,6 +90,7 @@
             error_symbol = "[${pointer}](bold danger)";
           };
           username = {
+            disabled = !isServer;
             style_user = "primary";
             style_root = "bold danger";
             format = "[$user]($style) ";

@@ -17,8 +17,8 @@ let
       port = toString initrdSshPort;
     in
     lib.concatStringsSep " && " [
-      "key=\${ op read --no-newline ${refs.${item name "DISK_KEY"}.ref}; }"
-      "known=\${ op read ${refs.${item name "INITRD_SSH_HOST_KEY"}.ref} | ssh-keygen -y -f /dev/stdin; }"
+      "key=$(op read --no-newline ${refs.${item name "DISK_KEY"}.ref})"
+      "known=$(op read ${refs.${item name "INITRD_SSH_HOST_KEY"}.ref} | ssh-keygen -y -f /dev/stdin)"
       "printf '%s' \"$key\" | ssh -p ${port} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=<(printf '[%s]:%s %s\\n' ${host.address} ${port} \"$known\") root@${host.address} luks-unlock"
     ];
 in
@@ -85,6 +85,8 @@ in
         ];
         # Slot list reads current when an sss binding already has the policy's shape, else names every stale sss slot
         text = ''
+          set -Eeuo pipefail
+          shopt -s array_expand_once inherit_errexit lastpipe nullglob varredir_close
           device=$1 key=$2
           tpm=false
           [[ ! -e /dev/tpmrm0 ]] || tpm=true
@@ -95,6 +97,7 @@ in
             def shape: {tpm2: (.pins | has("tpm2")), tang: ([.pins.tang[]?.url] | sort)};
             [inputs | capture("^(?<slot>[0-9]+): sss \u0027(?<cfg>.*)\u0027$") | .cfg |= fromjson]
             | (select(any(.[]; .cfg | shape == ($policy | shape))) | "current") // .[].slot')
+          wait "$!"
           [[ ''${stale[0]-} != current ]] || exit 0
           clevis luks bind -y -d "$device" -k "$key" sss "$policy"
           for slot in "''${stale[@]}"; do clevis luks unbind -f -d "$device" -s "$slot"; done
@@ -217,12 +220,19 @@ in
             systemd = {
               network.networks."10-uplink" = config.systemd.network.networks."10-uplink";
               # Each pending LUKS prompt takes the passphrase arriving on stdin
-              extraBin.luks-unlock = pkgs.writeShellScript "luks-unlock" ''
-                read -r key
-                for ask in /run/systemd/ask-password/ask.*; do
-                  printf '%s' "$key" | ${config.systemd.package}/lib/systemd/systemd-reply-password 1 "$(${lib.getExe pkgs.gnused} -n 's/^Socket=//p' "$ask")"
-                done
-              '';
+              extraBin.luks-unlock = lib.getExe (
+                pkgs.writeShellApplication {
+                  name = "luks-unlock";
+                  runtimeInputs = [ pkgs.gnused ];
+                  text = ''
+                    shopt -s array_expand_once nullglob
+                    IFS= read -r key || [[ -n $key ]]
+                    for ask in /run/systemd/ask-password/ask.*; do
+                      printf '%s' "$key" | ${config.systemd.package}/lib/systemd/systemd-reply-password 1 "$(sed -n 's/^Socket=//p' "$ask")"
+                    done
+                  '';
+                }
+              );
             };
             clevisLuksAskpass = {
               enable = true;

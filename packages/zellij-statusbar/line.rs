@@ -1,4 +1,4 @@
-use std::{fmt, ops::Range};
+use std::{borrow::Cow, fmt, iter, ops::Range};
 
 use anstyle::{Color, Reset, RgbColor, Style};
 use serde::Deserialize;
@@ -40,6 +40,7 @@ pub enum Hit {
 #[derive(Clone, Default)]
 pub struct Line {
     text: String,
+    width: usize,
     runs: Vec<(Style, Range<usize>)>,
     hits: Vec<(Range<usize>, Hit)>,
 }
@@ -47,10 +48,34 @@ pub struct Line {
 impl Line {
     // --- [BUILD]
 
+    /// Appends trusted control-character-free text with zero intermediate allocation.
+    pub fn push_raw(mut self, style: Style, text: &str) -> Self {
+        let start = self.text.len();
+        self.text.push_str(text);
+        self.width += if text.is_ascii() {
+            text.len()
+        } else {
+            graphemes::display_width(text)
+        };
+        let end = self.text.len();
+        self.run(style, start..end)
+    }
+
     pub fn push(mut self, style: Style, text: impl fmt::Display) -> Self {
         let start = self.text.len();
-        self.text
-            .push_str(&graphemes::strip_control_characters(&text.to_string()));
+        _ = fmt::write(&mut self.text, format_args!("{text}"));
+        let added = self.text.get(start..).unwrap_or_default();
+        if added.bytes().all(|byte| matches!(byte, 0x20..=0x7e)) {
+            self.width += added.len();
+        } else {
+            let cleaned = graphemes::strip_control_characters(added);
+            let added_width = graphemes::display_width(&cleaned);
+            if let Cow::Owned(clean) = cleaned {
+                self.text.truncate(start);
+                self.text.push_str(&clean);
+            }
+            self.width += added_width;
+        }
         let end = self.text.len();
         self.run(style, start..end)
     }
@@ -64,8 +89,13 @@ impl Line {
         self
     }
 
-    pub fn gap(self, cells: usize) -> Self {
-        self.push(Style::new(), format_args!("{:cells$}", ""))
+    pub fn gap(mut self, cells: usize) -> Self {
+        let start = self.text.len();
+        self.text.reserve(cells);
+        self.text.extend(iter::repeat_n(' ', cells));
+        self.width += cells;
+        let end = self.text.len();
+        self.run(Style::new(), start..end)
     }
 
     pub fn hit(self, hit: Hit, draw: impl FnOnce(Self) -> Self) -> Self {
@@ -80,6 +110,7 @@ impl Line {
         let offset = self.text.len();
         let shift = |range: &Range<usize>| range.start + offset..range.end + offset;
         self.text.push_str(&other.text);
+        self.width += other.width;
         self.hits
             .extend(other.hits.iter().map(|(range, hit)| (shift(range), *hit)));
         other
@@ -148,7 +179,7 @@ impl Line {
     }
 
     pub fn clip(mut self, cols: usize) -> Self {
-        match (self.width() > cols, cols.checked_sub(1)) {
+        match (self.width > cols, cols.checked_sub(1)) {
             (false, _) => self,
             (true, None) => Self::default(),
             (true, Some(room)) => {
@@ -159,20 +190,24 @@ impl Line {
                     .find(|(_, range)| range.contains(&end))
                     .map_or_else(Style::new, |(style, _)| *style);
                 self.text.truncate(end);
+                self.width = graphemes::display_width(&self.text);
                 self.runs.retain_mut(|(_, range)| {
                     range.end = range.end.min(end);
                     range.start < range.end
                 });
-                self.hits.retain(|(range, _)| range.end <= end);
-                self.push(style, '…')
+                self.hits.retain_mut(|(range, _)| {
+                    range.end = range.end.min(end);
+                    range.start < range.end
+                });
+                self.push_raw(style, "…")
             }
         }
     }
 
     // --- [READ]
 
-    pub fn width(&self) -> usize {
-        graphemes::display_width(&self.text)
+    pub const fn width(&self) -> usize {
+        self.width
     }
 
     pub fn at(&self, column: usize) -> Option<Hit> {

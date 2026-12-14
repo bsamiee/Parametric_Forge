@@ -1,0 +1,13 @@
+{
+    "name": "npm-tools-workstation",
+    "version": "0.1.0",
+    "private": true,
+    "dependencies": {
+        "@aredotna/cli": "^0.12.0",
+        "@electron/asar": "^4.3.4",
+        "@gltf-transform/cli": "^4.5.1",
+        "@nexrender/cli": "^1.63.3",
+        "bambu-printer-mcp": "^1.1.120",
+        "hyperframes": "^0.10.43"
+    }
+}

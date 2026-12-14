@@ -251,7 +251,10 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      local.activationStamps = lib.mapAttrs' (
+      local.activationStamps = {
+        setDarwinDefaults = { };
+      }
+      // lib.mapAttrs' (
         reader: selectors:
         lib.nameValuePair "restart${reader}" { key = builtins.toJSON (map read selectors); }
       ) readers;

@@ -63,7 +63,7 @@ in
           booted = "test /run/booted-system -ef ${out.toplevel} -a /run/current-system -ef ${out.toplevel}";
           ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && tailscale status --json --peers=false";
           # Connection attempts span the reboot, and tailscale wait holds until the config-file auth key logs the node in
-          joined = "id=\${ ${ssh} -oConnectionAttempts=90 root@${host.address} ${lib.escapeShellArg ready} | jq -er .Self.ID; }";
+          joined = "id=$(${ssh} -oConnectionAttempts=90 root@${host.address} ${lib.escapeShellArg ready} | jq -er .Self.ID)";
           hostKeyFile =
             (lib.findFirst (
               key: key.type == "ed25519"
@@ -138,6 +138,7 @@ in
               (
                 umask 077
                 scratch=''${ mktemp -d; }
+                trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
                 trap 'rm -rf -- "$scratch"' EXIT
                 cd "$scratch" || exit
                 ${lib.optionalString host.encrypted ''
@@ -198,6 +199,9 @@ in
           pkgs.rom
         ];
         text = ''
+          set -Eeuo pipefail
+          shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           die() { printf 'install: %s\n' "$*" >&2; exit 1; }
           force_wipe=0
           [[ ''${1-} != --force-wipe ]] || { force_wipe=1; shift; }

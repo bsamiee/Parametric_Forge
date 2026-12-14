@@ -80,12 +80,20 @@ globalThis.run = ([policyFile, scratch, scan]) => {
 
     // Pending ownership is journaled before mds runs, so an interrupted add stays recoverable
     const journaled = persist(new Map([...recorded, ...desired]), serialize(recorded.values()));
-    const added = [...desired]
+    // Transient dynamic build dirs vanishing mid-scan (ENOENT / path changed) skip cleanly instead of blocking stale releases
+    const addOutcomes = [...desired]
         .filter(([key]) => !stored.has(key))
-        .map(([key, path]) => ({ key, path, status: isVolumeDirectory(path) ? $._MDSetExclusion($(path), true) : "path changed" }))
+        .map(([key, path]) => {
+            if (!isVolumeDirectory(path)) return { key, path, status: "path changed", transient: !staticPaths.has(key) };
+            const status = $._MDSetExclusion($(path), true);
+            return { key, path, status, transient: status !== 0 && !staticPaths.has(key) && !fm.fileExistsAtPath(path) };
+        })
         .filter(({ status }) => status !== 0);
-    const failedAdds = new Set(added.filter(({ key }) => !recorded.has(key)).map(({ key }) => key));
-    const addErrors = [...unsupported.filter(([key]) => staticPaths.has(key)).map(([, path]) => ({ path, status: "length" })), ...added];
+    const failedAdds = new Set(addOutcomes.filter(({ key }) => !recorded.has(key)).map(({ key }) => key));
+    const addErrors = [
+        ...unsupported.filter(([key]) => staticPaths.has(key)).map(([, path]) => ({ path, status: "length" })),
+        ...addOutcomes.filter(({ transient }) => !transient),
+    ];
 
     // Replacements land before their former ancestors or descendants leave
     const released = (addErrors.length === 0 && scan === "complete" ? [...recorded.keys()].filter((key) => !desired.has(key)) : []).map((key) => {

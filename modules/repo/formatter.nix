@@ -205,7 +205,12 @@ let
 
   # Formatter module of every project without hk.pkl
   treefmt =
-    { options, pkgs, ... }:
+    {
+      config,
+      options,
+      pkgs,
+      ...
+    }:
     let
       # Ruff resolves its baseline fallback from this home
       ruff =
@@ -217,96 +222,99 @@ let
           "makeBinaryWrapper ${lib.getExe pkgs.local.ruff} $out/bin/ruff --unset XDG_CONFIG_HOME --set HOME ${mkLintHome pkgs}";
     in
     {
-      projectRootFile = "flake.nix";
-      # PowerShell loads the system ICU tables when PSScriptAnalyzer starts.
-      build.check = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin (
-        source:
-        (options.build.check.default source).overrideAttrs {
-          sandboxProfile = ''(allow file-read* (subpath "/usr/share/icu"))'';
-        }
-      );
-      programs = {
-        deadnix = {
-          enable = true;
-          priority = -15;
+      options.enablePowerShell = lib.mkEnableOption "PowerShell formatting and PSScriptAnalyzer linting (pulls CoreCLR)";
+      config = {
+        projectRootFile = "flake.nix";
+        # PowerShell loads the system ICU tables when PSScriptAnalyzer starts.
+        build.check = lib.mkIf (config.enablePowerShell && pkgs.stdenv.hostPlatform.isDarwin) (
+          source:
+          (options.build.check.default source).overrideAttrs {
+            sandboxProfile = ''(allow file-read* (subpath "/usr/share/icu"))'';
+          }
+        );
+        programs = {
+          deadnix = {
+            enable = true;
+            priority = -15;
+          };
+          # Each subject writes its attributes as dotted paths, so repeated top-level keys are the layout
+          statix = {
+            enable = true;
+            disabled-lints = [ "repeated_keys" ];
+            priority = -10;
+          };
+          nixf-diagnose = {
+            enable = true;
+            priority = -5;
+          };
+          nixfmt.enable = true;
+          ruff-check = {
+            enable = true;
+            package = ruff;
+            priority = -5;
+          };
+          ruff-format = {
+            enable = true;
+            package = ruff;
+          };
+          tombi = {
+            enable = true;
+            package = pkgs.local.tombi;
+          };
+          stylua.enable = true;
+          rustfmt.enable = true;
+          oxfmt = {
+            enable = true;
+            package = pkgs.local.oxfmt;
+          };
         };
-        # Each subject writes its attributes as dotted paths, so repeated top-level keys are the layout
-        statix = {
-          enable = true;
-          disabled-lints = [ "repeated_keys" ];
-          priority = -10;
-        };
-        nixf-diagnose = {
-          enable = true;
-          priority = -5;
-        };
-        nixfmt.enable = true;
-        ruff-check = {
-          enable = true;
-          package = ruff;
-          priority = -5;
-        };
-        ruff-format = {
-          enable = true;
-          package = ruff;
-        };
-        tombi = {
-          enable = true;
-          package = pkgs.local.tombi;
-        };
-        stylua.enable = true;
-        rustfmt.enable = true;
-        oxfmt = {
-          enable = true;
-          package = pkgs.local.oxfmt;
-        };
-      };
-      settings = {
-        excludes = [
-          ".editorconfig"
-          "pnpm-lock.yaml"
-        ]
-        ++ map (name: "**/${name}") [
-          ".editorconfig"
-          ".gitattributes"
-          ".gitignore"
-          ".gitmodules"
-          "LICENSE"
-          "go.mod"
-          "go.sum"
-          "package-lock.json"
-          "pnpm-lock.yaml"
-        ];
-        # Fixes apply without failing on findings that need an edit
-        formatter.ruff-check.options = [
-          "--fix-only"
-          "--no-cache"
-        ];
-        formatter.ruff-format.options = [ "--no-cache" ];
-        # Invoke-Formatter rewrites changed files alone, then any analyzer finding fails the run
-        formatter.psscriptanalyzer = {
-          command = lib.getExe pkgs.bash;
-          # treefmt starts formatters with stdin closed, under which CoreCLR fails to start
-          options = [
-            "-c"
-            ''exec ${
-              lib.getExe (pkgs.local.powershell.withModules (m: [ m.PSScriptAnalyzer ]))
-            } -NoLogo -NoProfile -NonInteractive -CommandWithArgs "$0" "$@" </dev/null''
-            ''
-              $settings = '${(mkLintFiles pkgs).psscriptanalyzer}'
-              $args.ForEach({ @{ Path = $_; Source = Get-Content -LiteralPath $_ -Raw } }).ForEach({
-                  $_ + @{ Text = Invoke-Formatter -ScriptDefinition $_.Source -Settings $settings }
-              }).Where({ $_.Text -cne $_.Source }).ForEach({ Set-Content -LiteralPath $_.Path -Value $_.Text -NoNewline })
-              $args | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Settings $settings } | Tee-Object -Variable found |
-                  ForEach-Object { '{0}:{1}:{2}: {3} [{4}]' -f $_.ScriptPath, $_.Line, $_.Column, $_.Message, $_.RuleName }
-              exit [int] [bool] $found
-            ''
+        settings = {
+          excludes = [
+            ".editorconfig"
+            "pnpm-lock.yaml"
+          ]
+          ++ map (name: "**/${name}") [
+            ".editorconfig"
+            ".gitattributes"
+            ".gitignore"
+            ".gitmodules"
+            "LICENSE"
+            "go.mod"
+            "go.sum"
+            "package-lock.json"
+            "pnpm-lock.yaml"
           ];
-          includes = [
-            "*.ps1"
-            "*.psd1"
-            "*.psm1"
+          # Fixes apply without failing on findings that need an edit
+          formatter.ruff-check.options = [
+            "--fix-only"
+            "--no-cache"
           ];
+          formatter.ruff-format.options = [ "--no-cache" ];
+          # Invoke-Formatter rewrites changed files alone, then any analyzer finding fails the run
+          formatter.psscriptanalyzer = lib.mkIf config.enablePowerShell {
+            command = lib.getExe pkgs.bash;
+            # treefmt starts formatters with stdin closed, under which CoreCLR fails to start
+            options = [
+              "-c"
+              ''exec ${
+                lib.getExe (pkgs.local.powershell.withModules (m: [ m.PSScriptAnalyzer ]))
+              } -NoLogo -NoProfile -NonInteractive -CommandWithArgs "$0" "$@" </dev/null''
+              ''
+                $settings = '${(mkLintFiles pkgs).psscriptanalyzer}'
+                $args.ForEach({ @{ Path = $_; Source = Get-Content -LiteralPath $_ -Raw } }).ForEach({
+                    $_ + @{ Text = Invoke-Formatter -ScriptDefinition $_.Source -Settings $settings }
+                }).Where({ $_.Text -cne $_.Source }).ForEach({ Set-Content -LiteralPath $_.Path -Value $_.Text -NoNewline })
+                $args | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Settings $settings } | Tee-Object -Variable found |
+                    ForEach-Object { '{0}:{1}:{2}: {3} [{4}]' -f $_.ScriptPath, $_.Line, $_.Column, $_.Message, $_.RuleName }
+                exit [int] [bool] $found
+              ''
+            ];
+            includes = [
+              "*.ps1"
+              "*.psd1"
+              "*.psm1"
+            ];
+          };
         };
       };
     };
@@ -327,59 +335,62 @@ in
   perSystem =
     { pkgs, ... }:
     {
-      treefmt.settings = {
-        on-unmatched = "fatal";
-        excludes = [
-          "*.md"
-          ".github/actions/nix-env/versions.json"
-          "modules/macos/Casks/*.rb"
-        ];
-        formatter.jactionlint = {
-          command = lib.getExe' pkgs.coreutils "env";
-          options = [
-            "PATH=${lib.makeBinPath [ pkgs.shellcheck ]}"
-            (lib.getExe pkgs.jactionlint)
-            "--config-file"
-            "${pkgs.writeText "jactionlint.yaml" (
-              builtins.toJSON {
-                profile = "pedantic";
-                rules = {
-                  self-hosted-runner = {
-                    allow = [
-                      "ubuntu-*"
-                      "xcode-*"
-                    ];
-                    pull-request-only = true;
+      treefmt = {
+        enablePowerShell = true;
+        settings = {
+          on-unmatched = "fatal";
+          excludes = [
+            "*.md"
+            ".github/actions/nix-env/versions.json"
+            "modules/macos/Casks/*.rb"
+          ];
+          formatter.jactionlint = {
+            command = lib.getExe' pkgs.coreutils "env";
+            options = [
+              "PATH=${lib.makeBinPath [ pkgs.shellcheck ]}"
+              (lib.getExe pkgs.jactionlint)
+              "--config-file"
+              "${pkgs.writeText "jactionlint.yaml" (
+                builtins.toJSON {
+                  profile = "pedantic";
+                  rules = {
+                    self-hosted-runner = {
+                      allow = [
+                        "ubuntu-*"
+                        "xcode-*"
+                      ];
+                      pull-request-only = true;
+                    };
+                    timeout-too-long.max = 120;
+                    # Every CI job reads and publishes the private cache
+                    secrets-outside-env.allow = lib.filter (lib.hasPrefix "NIX_CACHE_") (
+                      lib.attrNames config.local.secrets.refs
+                    );
                   };
-                  timeout-too-long.max = 120;
-                  # Every CI job reads and publishes the private cache
-                  secrets-outside-env.allow = lib.filter (lib.hasPrefix "NIX_CACHE_") (
-                    lib.attrNames config.local.secrets.refs
-                  );
-                };
-                # Hosted labels the workflows name beside the CI plan's runners
-                self-hosted-runner = {
-                  labels = lib.uniqueStrings (
-                    [ "ubuntu-slim" ] ++ lib.catAttrs "runner" (lib.attrValues config.flake.lib.ciPlan.runners)
-                  );
-                  strict-labels = true;
-                };
-                shellcheck.reenable = [
-                  "SC2043"
-                  "SC2050"
-                  "SC2157"
-                  "SC2194"
-                ];
-              }
-            )}"
-            "--fix"
-            "--no-online"
-            "--strict-exit"
-          ];
-          includes = [
-            ".github/workflows/*.yml"
-            ".github/actions/*/action.yml"
-          ];
+                  # Hosted labels the workflows name beside the CI plan's runners
+                  self-hosted-runner = {
+                    labels = lib.uniqueStrings (
+                      [ "ubuntu-slim" ] ++ lib.catAttrs "runner" (lib.attrValues config.flake.lib.ciPlan.runners)
+                    );
+                    strict-labels = true;
+                  };
+                  shellcheck.reenable = [
+                    "SC2043"
+                    "SC2050"
+                    "SC2157"
+                    "SC2194"
+                  ];
+                }
+              )}"
+              "--fix"
+              "--no-online"
+              "--strict-exit"
+            ];
+            includes = [
+              ".github/workflows/*.yml"
+              ".github/actions/*/action.yml"
+            ];
+          };
         };
       };
     };

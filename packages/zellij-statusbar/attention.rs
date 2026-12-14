@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use strum::{Display, EnumDiscriminants, VariantArray};
+use strum::{Display, EnumDiscriminants};
 use zellij_tile::prelude::{
     AttentionSource, AttentionStatus, BlockedKind, PaneId, PaneInfo, PaneManifest,
 };
@@ -14,11 +14,7 @@ pub const LABEL_COLS: usize = 24;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(PartialEq, Eq, EnumDiscriminants)]
-#[strum_discriminants(
-    name(Count),
-    derive(Display, VariantArray),
-    strum(serialize_all = "lowercase")
-)]
+#[strum_discriminants(name(Count), derive(Display), strum(serialize_all = "lowercase"))]
 pub enum Counted {
     Failed { label: String },
     Working,
@@ -97,16 +93,19 @@ impl Attention {
             .enumerate()
             .map(|(rank, (item, _))| (item.id, rank))
             .collect();
+        let mut asking: Vec<usize> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| matches!(item.status, Status::Asking(_)).then_some(index))
+            .collect();
+        asking.sort_by_key(|&index| {
+            items
+                .get(index)
+                .and_then(|item| ranks.get(&item.id).copied())
+                .unwrap_or(usize::MAX)
+        });
         Self {
-            asking: items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| matches!(item.status, Status::Asking(_)))
-                .map(|(index, item)| (ranks.get(&item.id).copied().unwrap_or(usize::MAX), index))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .map(|(_, index)| index)
-                .collect(),
+            asking,
             items,
             terminals: panes.keys().map(|&(_, id)| id).collect(),
             focused: panes
@@ -144,10 +143,29 @@ impl Attention {
     }
 
     pub fn totals(&self) -> impl Iterator<Item = (Count, usize)> {
-        Count::VARIANTS
-            .iter()
-            .map(|&count| (count, self.counted(count).count()))
-            .filter(|&(_, total)| total != 0)
+        let [failed, working, idle, command] =
+            self.items
+                .iter()
+                .fold(
+                    [0_usize; 4],
+                    |[failed, working, idle, command], item| match &item.status {
+                        Status::Counted(counted) => match Count::from(counted) {
+                            Count::Failed => [failed + 1, working, idle, command],
+                            Count::Working => [failed, working + 1, idle, command],
+                            Count::Idle => [failed, working, idle + 1, command],
+                            Count::Command => [failed, working, idle, command + 1],
+                        },
+                        Status::Asking(_) => [failed, working, idle, command],
+                    },
+                );
+        [
+            (Count::Failed, failed),
+            (Count::Working, working),
+            (Count::Idle, idle),
+            (Count::Command, command),
+        ]
+        .into_iter()
+        .filter(|&(_, total)| total != 0)
     }
 }
 

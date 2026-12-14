@@ -152,6 +152,7 @@ in
           name = "default-applications";
           runtimeInputs = [ pkgs.local.utiluti ];
           text = ''
+            shopt -s array_expand_once
             declare -A ids=(${table (_: row: row.id)})
             declare -A types=(${
               table (name: row: plistFile name "types" (row.utis ++ map (ext: "extension:${ext}") row.extensions))
@@ -241,6 +242,9 @@ in
       ) siteApps;
 
       # --- [ACTIVATION]
+
+      # Stamp-gate copyApps on the applications store path and target dir so no-op switches skip rsync --checksum
+      config.local.activationStamps.copyApps.paths = [ copyAppsRoot ];
 
       # Existing profiles keep their Launch Services selections, and scheme changes can need consent
       config.home.activation.setDefaultApplications =

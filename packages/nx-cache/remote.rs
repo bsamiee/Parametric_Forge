@@ -1,23 +1,26 @@
+use std::num::NonZero;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::Instant;
-
 use aws_credential_types::Credentials;
+use aws_sdk_s3::config::retry::RetryConfig;
 use aws_sdk_s3::config::timeout::TimeoutConfig;
 use aws_sdk_s3::config::{
     Region, RequestChecksumCalculation, ResponseChecksumValidation, SharedHttpClient,
 };
 use aws_sdk_s3::operation::get_object::GetObjectError;
+use aws_sdk_s3::operation::head_object::HeadObjectError;
 use aws_sdk_s3::primitives::{ByteStream, Length};
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use aws_sdk_s3::{Client, Config as S3Config};
 use aws_smithy_http_client::tls::rustls_provider::CryptoMode;
 use aws_smithy_http_client::{Builder as HttpClientBuilder, tls};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+use tokio::time::Instant;
 
-use crate::config::{S3Settings, UploadSettings};
+use crate::config::S3Settings;
 use crate::error::CacheError;
 use crate::hash::CacheHash;
 
@@ -42,24 +45,35 @@ pub(crate) struct RemoteStore {
     bucket: String,
     upload_part_bytes: u64,
     stream_buffer_bytes: usize,
+    part_concurrency: usize,
+    multipart_permits: Arc<Semaphore>,
     health_cache_ttl: Duration,
-    health_cache: Mutex<Option<CachedHealth>>,
+    health_cache: AsyncMutex<Option<CachedHealth>>,
 }
 
 impl RemoteStore {
-    pub(crate) fn new(settings: &S3Settings) -> Self {
+    pub(crate) fn new(
+        settings: &S3Settings,
+        stream_buffer_bytes: usize,
+        health_cache_ttl: Duration,
+        upload_concurrency: NonZero<usize>,
+    ) -> Self {
         let credentials = Credentials::new(
             settings.access_key_id.clone(),
             settings.secret_access_key.clone(),
-            settings.session_token.clone(),
+            settings.session_token().map(str::to_owned),
             None,
             "nx-cache",
         );
+        let retry_config = RetryConfig::standard()
+            .with_max_attempts(settings.max_attempts.get())
+            .with_initial_backoff(settings.initial_backoff);
         let builder = S3Config::builder()
             .behavior_version_latest()
             .http_client(https_client(settings.pool_idle_timeout))
             .region(Region::new(settings.region.clone()))
             .credentials_provider(credentials)
+            .retry_config(retry_config)
             .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
             .response_checksum_validation(ResponseChecksumValidation::WhenRequired)
             .timeout_config(
@@ -67,18 +81,41 @@ impl RemoteStore {
                     .operation_timeout(settings.timeout)
                     .build(),
             );
-        let builder = match &settings.endpoint_url {
+        let builder = match settings.endpoint_url() {
             Some(endpoint) => builder.endpoint_url(endpoint).force_path_style(true),
             None => builder,
         };
+        let part_concurrency = upload_concurrency.get().max(2);
         Self {
             client: Client::from_conf(builder.build()),
             bucket: settings.bucket.clone(),
             upload_part_bytes: settings.upload_part_bytes,
-            stream_buffer_bytes: settings.stream_buffer_bytes,
-            health_cache_ttl: settings.health_cache_ttl,
-            health_cache: Mutex::new(None),
+            stream_buffer_bytes,
+            part_concurrency,
+            multipart_permits: Arc::new(Semaphore::new(part_concurrency)),
+            health_cache_ttl,
+            health_cache: AsyncMutex::new(None),
         }
+    }
+
+    pub(crate) async fn head(&self, hash: &CacheHash) -> Result<Option<u64>, CacheError> {
+        let output = self
+            .client
+            .head_object()
+            .bucket(&self.bucket)
+            .key(hash.as_str())
+            .send()
+            .await
+            .map_err(|err| match err.into_service_error() {
+                HeadObjectError::NotFound(_) => CacheError::NotFound,
+                other => CacheError::Remote {
+                    operation: "head_object",
+                    detail: other.to_string(),
+                },
+            })?;
+        Ok(output
+            .content_length()
+            .and_then(|len| u64::try_from(len).ok()))
     }
 
     pub(crate) async fn get(&self, hash: &CacheHash) -> Result<RemoteObject, CacheError> {
@@ -105,52 +142,24 @@ impl RemoteStore {
         })
     }
 
-    pub(crate) async fn upload_with_retry(
+    pub(crate) async fn upload(
         &self,
         hash: &CacheHash,
         path: &Path,
         size: u64,
-        retry: &UploadSettings,
     ) -> Result<(), CacheError> {
-        let part_concurrency = retry.concurrency.get();
-        let outcome = stream::iter(1..=retry.max_attempts)
-            .map(Ok::<_, ()>)
-            .try_fold(None::<CacheError>, |_, attempt| async move {
-                match self.upload_once(hash, path, size, part_concurrency).await {
-                    Ok(()) => Err(()),
-                    Err(err) => {
-                        tracing::warn!(
-                            hash = %hash,
-                            attempt,
-                            max_attempts = retry.max_attempts,
-                            error = %err,
-                            "remote upload attempt failed"
-                        );
-                        if attempt < retry.max_attempts {
-                            let shift = attempt.saturating_sub(1).min(10);
-                            let delay = retry.initial_backoff.saturating_mul(1_u32 << shift);
-                            tokio::time::sleep(delay).await;
-                        }
-                        Ok(Some(err))
-                    }
-                }
-            })
-            .await;
-
-        match outcome {
-            Err(()) | Ok(None) => Ok(()),
-            Ok(Some(err)) => Err(err),
+        if size <= self.upload_part_bytes {
+            self.upload_single(hash, path, size).await
+        } else {
+            self.upload_multipart(hash, path, size).await
         }
     }
 
     pub(crate) async fn check_health(&self) -> bool {
-        let cached = self
-            .health_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .filter(|entry| entry.checked_at.elapsed() < self.health_cache_ttl);
-
-        if let Some(entry) = cached {
+        let mut cached = self.health_cache.lock().await;
+        if let Some(entry) = *cached
+            && entry.checked_at.elapsed() < self.health_cache_ttl
+        {
             return entry.healthy;
         }
 
@@ -162,29 +171,12 @@ impl RemoteStore {
             }
         };
 
-        *self
-            .health_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CachedHealth {
+        *cached = Some(CachedHealth {
             checked_at: Instant::now(),
             healthy,
         });
+        drop(cached);
         healthy
-    }
-
-    async fn upload_once(
-        &self,
-        hash: &CacheHash,
-        path: &Path,
-        size: u64,
-        part_concurrency: usize,
-    ) -> Result<(), CacheError> {
-        if size <= self.upload_part_bytes {
-            self.upload_single(hash, path, size).await
-        } else {
-            self.upload_multipart(hash, path, size, part_concurrency)
-                .await
-        }
     }
 
     async fn upload_single(
@@ -227,7 +219,6 @@ impl RemoteStore {
         hash: &CacheHash,
         path: &Path,
         size: u64,
-        part_concurrency: usize,
     ) -> Result<(), CacheError> {
         let created = self
             .client
@@ -255,8 +246,17 @@ impl RemoteStore {
                         operation: "upload_part",
                         detail: "multipart part number overflow".to_owned(),
                     });
+                let permits = Arc::clone(&self.multipart_permits);
                 async move {
                     let part_number = part_number?;
+                    let permit =
+                        permits
+                            .acquire_owned()
+                            .await
+                            .map_err(|err| CacheError::Remote {
+                                operation: "upload_part",
+                                detail: err.to_string(),
+                            })?;
                     let body = ByteStream::read_from()
                         .path(path)
                         .offset(offset)
@@ -282,13 +282,14 @@ impl RemoteStore {
                             operation: "upload_part",
                             detail: err.to_string(),
                         })?;
+                    drop(permit);
                     Ok(CompletedPart::builder()
                         .part_number(part_number)
                         .set_e_tag(uploaded.e_tag().map(str::to_owned))
                         .build())
                 }
             })
-            .buffer_unordered(part_concurrency)
+            .buffer_unordered(self.part_concurrency)
             .try_collect::<Vec<_>>()
             .await;
 

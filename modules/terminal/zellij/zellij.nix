@@ -300,6 +300,7 @@ in
           tray_badge_colors = theme.hexOf zellij.inbox;
         };
         keybinds = zellij.mkKeybinds chords;
+        load_plugins._props.clear-defaults = true;
         plugins = {
           ${aliases.forgot}._props.location = "file:$ZELLIJ_CONFIG_DIR/${pluginPaths.zellij_forgot}";
         }
@@ -370,14 +371,15 @@ in
     let
       inherit (config.local) host;
 
+      inherit (pkgs.stdenv.hostPlatform) isDarwin;
+
       # --- [PATHS]
 
       cacheDir =
-        {
-          darwin = "${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij";
-          linux = "${config.xdg.cacheHome}/zellij";
-        }
-        .${pkgs.stdenv.hostPlatform.parsed.kernel.name};
+        if isDarwin then
+          "${config.home.homeDirectory}/Library/Caches/org.Zellij-Contributors.Zellij"
+        else
+          "${config.xdg.cacheHome}/zellij";
       permissionsFile = "${cacheDir}/permissions.kdl";
       settingsDir = "${config.xdg.configHome}/zellij";
       settingsFile = "${settingsDir}/config.kdl";
@@ -411,6 +413,24 @@ in
 
       config.local.zellij.package = zellijPkg;
       config.local.activationStamps.zellijPluginGrants.paths = [ permissionsFile ];
+      config.local.redeploy.cleaners.zellij.reap = {
+        # Orphaned Wasmi compiled plugin cache directories accumulate across config/plugin changes
+        "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" = {
+          dirs = [ cacheDir ];
+          age = "1d";
+          when = "[[ -d $path ]]";
+        };
+        # Dead session resurrect directories whose server socket is no longer bound
+        "." = {
+          dirs = [ "zellij-resurrect" ];
+          age = "10min";
+          when = ''
+            [[ -d $path ]] && {
+              sock="''${path%/zellij-resurrect/*}/zellij-$UID/contract_version_1/''${path##*/}"
+              [[ ! -S $sock || ! -v bound[$sock] ]]
+            }'';
+        };
+      };
 
       # --- [PACKAGES]
 

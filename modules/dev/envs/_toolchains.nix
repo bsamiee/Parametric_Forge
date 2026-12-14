@@ -15,9 +15,22 @@ let
   mkRustToolchains =
     pkgs: rows:
     let
+      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       host = pkgs.stdenv.hostPlatform.rust.rustcTarget;
       rustBin = inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages;
       toml = (pkgs.formats.toml { }).generate;
+      # Route cargo through buildbroker only inside Rust shells on Darwin; fall back to rustup on hosts without the daemon (e.g. CI)
+      cargoBroker = pkgs.runCommandLocal "cargo-buildbroker" { } ''
+        mkdir -p "$out/share/buildbroker/bin"
+        cat >"$out/share/buildbroker/bin/cargo" <<'EOF'
+        #!/bin/sh
+        if command -v buildbroker >/dev/null 2>&1; then
+          exec buildbroker run cargo "$@"
+        fi
+        exec ${lib.escapeShellArg (lib.getExe' pkgs.rustup "cargo")} "$@"
+        EOF
+        chmod +x "$out/share/buildbroker/bin/cargo"
+      '';
       resolved = lib.mapAttrs (
         _: selection:
         let
@@ -95,6 +108,7 @@ let
         pkgs.rustup
         (lib.lowPrio default.toolchain)
       ];
+      path = lib.optional isDarwin "${cargoBroker}/share/buildbroker/bin";
       variables = {
         RUSTUP_HOME = "${rustupHome}";
         RUSTUP_AUTO_INSTALL = "0";
@@ -177,28 +191,25 @@ let
           }
         )
       );
-      loader = { true = "DYLD_FALLBACK_LIBRARY_PATH"; }.${lib.boolToString isDarwin} or "LD_LIBRARY_PATH";
+      loader = if isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH";
       wrap =
         py:
-        {
-          false = py;
-          true =
-            (py.buildEnv.override {
-              makeWrapperArgs = lib.optionals native (
-                [ "--prefix ${loader} : ${prefix}/lib" ]
-                ++ lib.optional isDarwin "--suffix ${loader} : /usr/local/lib:/lib:/usr/lib"
-              );
-            }).overrideAttrs
-              (old: {
-                name = "${old.name}-${abi}";
-              });
-        }
-        .${lib.boolToString build};
+        if build then
+          (py.buildEnv.override {
+            makeWrapperArgs = lib.optionals native (
+              [ "--prefix ${loader} : ${prefix}/lib" ]
+              ++ lib.optional isDarwin "--suffix ${loader} : /usr/local/lib:/lib:/usr/lib"
+            );
+          }).overrideAttrs
+            (old: {
+              name = "${old.name}-${abi}";
+            })
+        else
+          py;
       python = wrap interpreter;
       uv =
-        {
-          false = pkgs.local.uv;
-          true = pkgs.symlinkJoin {
+        if build then
+          pkgs.symlinkJoin {
             name = "uv-native-${abi}";
             paths = [ pkgs.local.uv ];
             nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
@@ -212,9 +223,9 @@ let
                 }
               done
             '';
-          };
-        }
-        .${lib.boolToString build};
+          }
+        else
+          pkgs.local.uv;
       inherit (inputs.pyproject-nix.lib.pep508) evalMarkers mkEnviron parseMarkers;
       sync =
         spec.sync
@@ -397,8 +408,10 @@ in
             nativeLibs = [ ];
             variables = { };
             compiler = null;
-            # Newest Apple SDK; the deployment target keeps older macOS releases supported
-            sdk = when isDarwin (lib.head (family pkgs "apple-sdk_")).sdkroot;
+            # Newest Apple SDK only when native wheels build; pure-Python shells skip Apple SDK / clang closures
+            sdk = when (
+              isDarwin && ((spec.nativeLibs or [ ]) != [ ] || (spec.compiler or null) != null)
+            ) (lib.head (family pkgs "apple-sdk_")).sdkroot;
           }
           // spec;
         render =
@@ -545,10 +558,12 @@ in
               // lib.optionalAttrs (exists "CMakePresets.json") {
                 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH";
                 CMAKE_SYSTEM_ENVIRONMENT_ID =
-                  {
-                    true.command = ''printf '%s:%s' ${environmentId} "$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version 2>/dev/null)"'';
-                  }
-                  .${lib.boolToString isDarwin} or environmentId;
+                  if isDarwin then
+                    {
+                      command = ''printf '%s:%s' ${environmentId} "$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version 2>/dev/null)"'';
+                    }
+                  else
+                    environmentId;
               }
               // lib.optionalAttrs isDarwin (
                 {

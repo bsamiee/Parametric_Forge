@@ -29,6 +29,8 @@ in
 
 symlinkJoin {
   name = "llvm${major}-sysroot";
+  allowSubstitutes = hostPlatform.isLinux;
+  preferLocalBuild = !hostPlatform.isLinux;
   paths = [
     llvm.clang-unwrapped
     llvm.clang-unwrapped.lib
@@ -75,10 +77,11 @@ symlinkJoin {
   '';
   passthru = {
     inherit major;
+    compiler-rt = runtime;
     llvmPackages = llvm;
   };
   meta = llvm.clang-unwrapped.meta // {
     description = "Unwrapped LLVM ${major} sysroot";
-    hydraPlatforms = [ ];
+    hydraPlatforms = lib.optionals hostPlatform.isLinux [ hostPlatform.system ];
   };
 }

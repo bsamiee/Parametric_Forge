@@ -1,4 +1,4 @@
-# Tool rows a project config file turns on: hk Git hooks, the lint baseline, ast-grep custom languages
+# Tool rows a project config file turns on: on-demand hk CLI, the lint baseline, ast-grep custom languages
 { lib }:
 {
   pkgs,
@@ -37,7 +37,7 @@ let
         (old: {
           nativeBuildInputs = old.nativeBuildInputs ++ [
             pkgs.tree-sitter
-            pkgs.nodejs
+            pkgs.local.nodejs
           ];
           preBuild = "tree-sitter generate -o src ${lib.escapeShellArg "${grammars}/${name}"}";
         })
@@ -70,13 +70,12 @@ let
     )
   );
 in
-# hk evaluates its configuration through the pkl CLI
+# hk evaluates its configuration through the pkl CLI (invoked on-demand, zero git hooks installed)
 lib.optional hk {
   packages = [
     pkgs.local.hk
     pkgs.local.pkl
   ];
-  setup.hk = "hk install";
 }
 # Python and PowerShell linters read the baseline of the locked platform revision at `.cache/lint`
 ++

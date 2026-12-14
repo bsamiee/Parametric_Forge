@@ -41,39 +41,20 @@ in
       package = lib.mkOverride 900 (pkgFor "atuin");
       settings = {
         show_whats_new = false;
-        # Linux daemons take the systemd user socket, which autostart cannot share
+        # Linux daemons take the systemd user socket; Darwin uses launchd (`--force`), so shell autostart stays off
         daemon = {
           enabled = true;
           systemd_socket = lib.mkIf pkgs.stdenv.hostPlatform.isLinux true;
-          autostart = lib.mkIf (!pkgs.stdenv.hostPlatform.isLinux) true;
         };
         output = {
           enabled = true;
-          max_disk_usage = "10GiB";
+          max_disk_usage = "512MiB";
           command_filter = [
             "^\\s*(cd\\s+\\S+\\s*(&&|;)\\s*)?(cat|bat|head|tail|nl|less|sed\\s+-[a-zA-Z]*n[a-zA-Z]*)\\s[^;&|\\n]*$"
           ];
         };
-        threads = {
-          enabled = true;
-          # Tool call inputs and diffs stay while bulky outputs go; key comes from the package patch
-          capture_tool_output = false;
-          filter_mode = "workspace";
-          resume_chooser = false;
-          resume = {
-            claude = "claude --resume {id}";
-            codex = "codex resume --no-daemon {id}";
-            antigravity = "agy --remote-control --conversation={id}";
-          };
-        };
-        # Daemon judges recalled threads and history with the owner's Claude login (`claude -p --model haiku`)
-        interrupt = {
-          enabled = true;
-          judge_backend = "claude";
-        };
         search_mode = "daemon-fuzzy";
         search_mode_shell_up_key_binding = "prefix";
-        filter_mode_shell_up_key_binding = "global";
         search = {
           filters = [
             "workspace"
@@ -180,16 +161,15 @@ in
         state = "atuin";
 
         # Owner account registers once, and later boots reset only its password
-        ownerAccount =
-          let
-            userCommand = "${lib.getExe' atuin.package "atuin-server"} admin user";
-            username = lib.escapeShellArg owner;
-          in
-          pkgs.writeShellScript "atuin-owner-account" ''
+        ownerAccount = pkgs.writeShellApplication {
+          name = "atuin-owner-account";
+          runtimeInputs = [ atuin.package ];
+          text = ''
             password="$CREDENTIALS_DIRECTORY/password"
-            ${userCommand} set-password ${username} <"$password" \
-              || exec ${userCommand} create --email ${lib.escapeShellArg "${owner}@users.noreply.github.com"} ${username} <"$password"
+            atuin-server admin user set-password ${lib.escapeShellArg owner} <"$password" \
+              || exec atuin-server admin user create --email ${lib.escapeShellArg "${owner}@users.noreply.github.com"} ${lib.escapeShellArg owner} <"$password"
           '';
+        };
       in
       {
         imports = [
@@ -226,7 +206,7 @@ in
           };
           serviceConfig = {
             LoadCredential = [ "password:${config.services.onepassword-secrets.secretPaths.atuinPassword}" ];
-            ExecStartPre = [ ownerAccount ];
+            ExecStartPre = [ (lib.getExe ownerAccount) ];
             StateDirectory = state;
             Restart = "on-failure";
             RestartSec = "5s";
@@ -247,39 +227,57 @@ in
         ...
       }:
       let
-        atuin = lib.getExe config.programs.atuin.package;
+        atuinPkg = config.programs.atuin.package;
+        atuin = lib.getExe atuinPkg;
         # Session id and proxy probe read no configuration, so each shell start skips the wrapper
-        bare = lib.getExe config.programs.atuin.package.configuration.package;
+        bare = lib.getExe atuinPkg.configuration.package;
         probe = lib.escapeShellArg "${bare} __internal pty-proxy-active";
+        nonInteractiveGuard = lib.concatMapStrings (
+          v: "\${${v}-}"
+        ) config.local.shell.nonInteractiveEnvVars;
+        # Pure-Zsh RFC 9562 simple UUIDv7 (0 forks vs 22.4ms bare atuin uuid spawn)
+        pureZshUuidv7 = "() { zmodload -F zsh/datetime p:EPOCHREALTIME; local _t=$EPOCHREALTIME _ms; _ms=\${_t#*.}; printf -v ATUIN_SESSION '%012x7%03x%04x%04x%04x%04x' $(( \${_t%.*} * 1000 + 10#\${_ms[1,3]} )) $(( RANDOM & 0xfff )) $(( 0x8000 | (RANDOM & 0x3fff) )) $(( ((RANDOM << 1) | (RANDOM & 1)) & 0xffff )) $(( ((RANDOM << 1) | (RANDOM & 1)) & 0xffff )) $(( ((RANDOM << 1) | (RANDOM & 1)) & 0xffff )); export ATUIN_SESSION; }";
 
         # --- [ZSH_INIT_SCRIPT]
 
-        # Probe and exec name the same closure, as the probe exists to prove the exec target runs
+        # Probe and exec name the same closure; exporting __atuin_pty_proxy_owns_tty=1 skips the inner shell's duplicate probe
         ptyProxyInit = zshInit "atuin-pty-proxy-init" { } ''
-          ${atuin} pty-proxy init zsh > $out/init.zsh
+          ATUIN_CONFIG_DIR=${lib.escapeShellArg atuinPkg.ATUIN_CONFIG_DIR} ${bare} pty-proxy init zsh > $out/init.zsh
           substituteInPlace $out/init.zsh \
             --replace-fail 'atuin __internal pty-proxy-active' ${probe} \
-            --replace-fail 'exec atuin pty-proxy' ${lib.escapeShellArg "exec ${atuin} pty-proxy"}
+            --replace-fail 'exec atuin pty-proxy' ${lib.escapeShellArg "export __atuin_pty_proxy_owns_tty=1; exec ${atuin} pty-proxy"}
         '';
         shellInit = zshInit "atuin-init" { } ''
-          HOME="$TMPDIR" ${atuin} init zsh > $out/init.zsh
+          HOME="$TMPDIR" ATUIN_CONFIG_DIR=${lib.escapeShellArg atuinPkg.ATUIN_CONFIG_DIR} ${bare} init zsh > $out/init.zsh
           substituteInPlace $out/init.zsh \
             --replace-fail \
               '(ATUIN_SHELL=zsh atuin __internal prepare-search-index >/dev/null 2>&1 &)' \
               "" \
             --replace-fail 'atuin __internal pty-proxy-active' ${probe} \
-            --replace-fail '$(atuin uuid)' ${lib.escapeShellArg "$(${bare} uuid)"}
+            --replace-fail 'export ATUIN_SESSION=$(atuin uuid)' ${lib.escapeShellArg pureZshUuidv7}
         '';
       in
       {
         imports = [ siteOptions ];
 
+        # --- [DEFINITIONS]
+
+        # Reclaim WAL/freelist bloat across SQLite stores and clear obsolete thread capture databases
+        local.redeploy.cleaners.atuin.command = ''
+          atuin_data=${lib.escapeShellArg "${config.xdg.dataHome}/atuin"}
+          rm -f -- "$atuin_data"/threads.db{,-shm,-wal}
+          for db in "$atuin_data"/{history,records,kv,scripts,meta}.db; do
+            [[ ! -f $db ]] || ${lib.getExe pkgs.sqlite} -ifexists "$db" '.timeout 5000' 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;' >/dev/null
+          done
+        '';
+
         # --- [PACKAGES]
 
-        # Wrapper ATUIN_CONFIG_DIR holds the whole configuration, so hooks, MCP and launchd read one file
+        # Stable XDG ATUIN_CONFIG_DIR prevents long-lived panes from pinning garbage-collected /nix/store generation paths
         programs.atuin = {
           enable = true;
           package = pkgs.wrapped.atuin.wrap {
+            env.ATUIN_CONFIG_DIR = lib.mkForce "${config.xdg.configHome}/atuin";
             settings.sync_address = config.local.site.network.services.atuin.url;
             settings.logs.dir = "${config.xdg.stateHome}/atuin/logs";
             settings.security.sensitive_files =
@@ -303,12 +301,20 @@ in
 
         # --- [CONFIG_FILES]
 
-        xdg.configFile."atuin/config.toml".enable = false;
+        xdg.configFile = {
+          "atuin/config.toml" = {
+            source = lib.mkForce "${atuinPkg.ATUIN_CONFIG_DIR}/config.toml";
+            force = lib.mkForce true;
+          };
+          "atuin/themes/${config.local.theme.name}.toml" = {
+            source = "${atuinPkg.ATUIN_CONFIG_DIR}/themes/${config.local.theme.name}.toml";
+            force = lib.mkForce true;
+          };
+        };
 
         # --- [LAUNCHD]
 
-        # --force takes over a daemon that a shell client autostarted before the agent
-        # Every command's history start waits up to 2 s on the daemon, so builds that saturate the machine must not throttle it
+        # --force takes over any stray daemon; builds that saturate the machine must not throttle interactive preexec hooks
         launchd.agents.atuin-daemon.config.ProcessType = lib.mkForce "Interactive";
         launchd.agents.atuin-daemon.config.ProgramArguments = lib.mkForce [
           atuin
@@ -320,13 +326,17 @@ in
         # --- [ZSH_INIT]
 
         programs.zsh = {
-          # Atuin refuses the proxy under -c, but only after starting a process to ask
+          # Atuin refuses the proxy under -c or non-interactive harnesses, but only after starting a process to ask
           envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
-            [[ ! -o interactive || ! -t 0 || ! -t 1 || -n ''${ZSH_EXECUTION_STRING+x} || ''${TERM-} == (dumb|linux) || -n ''${CLAUDECODE-}''${CODEX_SANDBOX-}''${ANTIGRAVITY_AGENT-} ]] || source ${ptyProxyInit}/init.zsh
+            [[ ! -o interactive || ! -t 0 || ! -t 1 || -n ''${ZSH_EXECUTION_STRING+x} || ''${TERM-} == (dumb|linux)${
+              lib.optionalString (nonInteractiveGuard != "") " || -n ${nonInteractiveGuard}"
+            } ]] || source ${ptyProxyInit}/init.zsh
           '';
           initContent = lib.mkOrder zshOrder.atuin ''
             if ${zshHasEditor}; then
+              [[ -z ''${ATUIN_PTY_PROXY_FAILED-} ]] || unset __atuin_pty_proxy_owns_tty
               source ${shellInit}/init.zsh
+              [[ -z ''${__atuin_pty_proxy_owns_tty+x} ]] || typeset +x __atuin_pty_proxy_owns_tty
               ZSH_AUTOSUGGEST_STRATEGY=(history)
             fi
           '';

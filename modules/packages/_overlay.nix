@@ -15,7 +15,7 @@ let
     |> lib.foldl' lib.max 0
     |> toString;
   node = lib.genAttrs [ "nodejs" "nodejs-slim" ] (
-    name: final."${name}_${newest prev "nodejs_([0-9]+)"}"
+    name: lib.addMetaAttrs { hydraPlatforms = [ ]; } final."${name}_${newest prev "nodejs_([0-9]+)"}"
   );
 
   # --- [RUST_TOOLING] -------------------------------------------------------------------
@@ -583,7 +583,8 @@ let
             row.sourceProvenance or (lib.optional native "binaryNativeCode")
           );
         }
-        // lib.optionalAttrs (row.mainProgram != null) { inherit (row) mainProgram; };
+        // lib.optionalAttrs (row.mainProgram != null) { inherit (row) mainProgram; }
+        // lib.optionalAttrs (row ? hydraPlatforms) { inherit (row) hydraPlatforms; };
       }
       # versionCheckHook passes one argument, so an argument vector runs through a build-side script
       // lib.optionalAttrs (enableCheck && row ? versionCheckArg) {
@@ -604,13 +605,143 @@ in
     f =
       self:
       let
+        mkPnpmTools =
+          {
+            root,
+            hash,
+            tools,
+            meta,
+            env ? { },
+          }:
+          let
+            package = lib.importJSON (root + "/package.json");
+            nodeExe = lib.getExe self.nodejs-slim;
+            installFlags = [
+              "--prod"
+              "--offline"
+              "--ignore-scripts"
+              "--frozen-lockfile"
+              "--config.prefer-symlinked-executables=true"
+              "--os=${hostPlatform.node.platform}"
+              "--cpu=${hostPlatform.node.arch}"
+            ];
+            rpath = lib.makeLibraryPath [ final.stdenv.cc.cc.lib ];
+            rootDir = "$out/lib/${package.name}";
+          in
+          final.stdenvNoCC.mkDerivation (finalAttrs: {
+            pname = package.name;
+            inherit (package) version;
+            __structuredAttrs = true;
+            src = lib.fileset.toSource {
+              inherit root;
+              fileset = lib.fileset.unions [
+                (root + "/package.json")
+                (root + "/pnpm-lock.yaml")
+                (root + "/pnpm-workspace.yaml")
+              ];
+            };
+            pnpmDeps = self.fetchPnpmDeps {
+              inherit (finalAttrs) pname version src;
+              pnpm = bp.local.pnpm_12;
+              fetcherVersion = 5;
+              inherit hash;
+            };
+            strictDeps = true;
+            nativeBuildInputs = [
+              bp.makeBinaryWrapper
+              bp.makeShellWrapper
+              bp.local.pnpm_12
+              bp.sqlite
+              bp.zstd
+            ]
+            ++ lib.optional isLinux bp.patchelf;
+            buildInputs = [ self.nodejs-slim ] ++ lib.optional isLinux final.stdenv.cc.cc.lib;
+            env = env // {
+              pnpm_config_pm_on_fail = "ignore";
+              pnpm_config_trust_lockfile = "true";
+              pnpm_config_reporter = "append-only";
+              pnpm_config_package_import_method = "clone-or-copy";
+              npm_config_arch = hostPlatform.node.arch;
+              pnpm_config_arch = hostPlatform.node.arch;
+              npm_config_platform = hostPlatform.node.platform;
+              pnpm_config_platform = hostPlatform.node.platform;
+            };
+            dontConfigure = true;
+            dontBuild = true;
+            dontPatchShebangs = true;
+            dontPnpmStripInstallState = true;
+            dontStrip = true;
+            # Bypass pnpmConfigHook's unconditional patchShebangs across all of node_modules and autoPatchelfHook's full-tree walk
+            installPhase = ''
+              runHook preInstall
+              store=$(mktemp -d)
+              tar --zstd -xf "$pnpmDeps/pnpm-store.tar.zst" -C "$store"
+              chmod -R u+w "$store"
+              if [[ -f "$store/v11/index.db.sql" ]]; then
+                sqlite3 "$store/v11/index.db" < "$store/v11/index.db.sql"
+                rm -f "$store/v11/index.db.sql"
+              fi
+              export HOME=$(mktemp -d)
+              pnpm install --store-dir "$store" ${lib.escapeShellArgs installFlags}
+              rm -f node_modules/.modules.yaml node_modules/.pnpm-workspace-state-v1.json
+              find node_modules -name '*.map' -type f -delete
+              ${lib.optionalString isLinux ''
+                find node_modules -name '*.node' -type f -exec patchelf --add-rpath ${lib.escapeShellArg rpath} {} +
+              ''}
+              mkdir -p "${rootDir}" "$out/bin"
+              cp package.json "${rootDir}/"
+              mv node_modules "${rootDir}/"
+              mapfile -t bin_targets < <(find "${rootDir}/node_modules/.bin" -mindepth 1 -maxdepth 1 -exec readlink -f {} + | sort -u)
+              (( ''${#bin_targets[@]} )) && patchShebangs "''${bin_targets[@]}"
+              ${lib.concatMapAttrsStringSep "" (
+                name: tool:
+                let
+                  # XDG defaults expand at launch, which only a shell wrapper runs
+                  wrapper =
+                    {
+                      true = "makeShellWrapper";
+                      false = "makeBinaryWrapper";
+                    }
+                    .${lib.boolToString (tool ? xdg)};
+                  options =
+                    lib.optionals (tool ? xdg) [
+                      "--run"
+                      tool.xdg
+                    ]
+                    ++ lib.concatLists (
+                      lib.mapAttrsToList (var: value: [
+                        "--set-default"
+                        var
+                        value
+                      ]) (tool.env or { })
+                    )
+                    ++ lib.concatMap (arg: [
+                      "--add-flag"
+                      arg
+                    ]) (tool.args or [ ]);
+                in
+                lib.concatMapStrings (command: ''
+                  test -x "${rootDir}/node_modules/.bin/${command}"
+                  ${wrapper} ${nodeExe} "$out/bin/${command}" \
+                    --add-flag "${rootDir}/node_modules/.bin/${command}" ${lib.escapeShellArgs options}
+                '') (tool.commands or [ name ])
+              ) tools}
+              runHook postInstall
+            '';
+            inherit meta;
+          });
         callRecipe = self.newScope {
-          # Swift compiler driver for mpv's Cocoa backend and vzvm
+          # Swift compiler driver for vzvm
           swiftForBuild = bp.swift.override {
             enableRepl = false;
             enableSourceKitLSP = false;
           };
-          inherit mkCrate mkDotnetModule mkPackageOverride;
+          inherit
+            mkCrate
+            mkDotnetModule
+            mkPackageOverride
+            mkPnpmTools
+            ;
           inherit (manifest) pins;
           inherit (flakeInputs) pyproject-nix uv2nix;
         };
@@ -647,14 +778,30 @@ in
         jre = final."temurin-jre-bin-${newest prev "temurin-jre-bin-([0-9]+)"}";
         mpv =
           {
-            true = final.mpv.override { inherit (self) mpv-unwrapped yt-dlp; };
-            false = final.mpv;
+            true = final.mpv.override { inherit (self) yt-dlp; };
+            false = lib.addMetaAttrs { hydraPlatforms = [ ]; } final.mpv;
           }
           .${lib.boolToString isDarwin};
+        # Composed view of the independently locked pnpm bundles for home-manager callers
+        npm-tools = final.symlinkJoin {
+          name = "npm-tools";
+          paths = [
+            self.npm-tools-headless
+          ]
+          ++ lib.optionals isDarwin [
+            self.aio-cli
+            self.mermaid-cli
+            self.npm-tools-workstation
+          ];
+          meta = {
+            description = "Wrapped Node CLI tools composed from independent pnpm bundles";
+            hydraPlatforms = [ ];
+          };
+        };
       }
       // (
         let
-          # Keep fontheight-cli evaluable for Linux workstation probes while skipping the 16 overridden Darwin media builds on Linux
+          # Keep fontheight-cli evaluable for Linux workstation probes while skipping Darwin-only builds on Linux
           skipOnLinux = lib.remove "fontheight-cli" manifest.darwinOnlyPackages;
           scopedRecipes =
             {
@@ -662,8 +809,12 @@ in
               false = removeAttrs manifest.recipes skipOnLinux;
             }
             .${lib.boolToString isDarwin};
+          builtRecipes = lib.mapAttrsRecursive (_: path: callRecipe path { }) scopedRecipes;
         in
-        lib.mapAttrsRecursive (_: path: callRecipe path { }) scopedRecipes
+        builtRecipes
+        // {
+          tailnet-key = lib.addMetaAttrs { hydraPlatforms = [ ]; } builtRecipes.tailnet-key;
+        }
       );
   };
 }

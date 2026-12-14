@@ -74,6 +74,15 @@ in
 
       # Host nix and brew come from PATH
       local.apps.update-pins =
+        let
+          python = (pythonFor pkgs).withPackages (p: [
+            p.anyio
+            p.expression
+            p.h2
+            p.httpx
+            p.msgspec
+          ]);
+        in
         pkgs.runCommandLocal "update-pins"
           {
             nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
@@ -83,7 +92,7 @@ in
             };
           }
           ''
-            makeBinaryWrapper ${lib.getExe (pythonFor pkgs)} "$out/bin/update-pins" \
+            makeBinaryWrapper ${lib.getExe python} "$out/bin/update-pins" \
               --add-flag ${./update-pins.py} --add-flag --config --add-flag ${configFile} \
               --prefix PATH : ${
                 lib.makeBinPath [

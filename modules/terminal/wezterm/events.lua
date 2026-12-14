@@ -27,8 +27,16 @@ local function apply_to_config(config, options)
     local default_prog = config.default_prog
     local function spawn_command(workspace)
         return {
-            args = default_prog
-                or { zsh_path, "-fc", "cd || exit\n" .. launch_environment, "zsh", options.paths.zellij, "attach", "--create", workspace },
+            args = default_prog or {
+                zsh_path,
+                "-fc",
+                "cd || exit\n" .. launch_environment,
+                "zsh",
+                options.paths.zellij,
+                "attach",
+                "--create",
+                workspace,
+            },
         }
     end
 
@@ -125,8 +133,10 @@ local function apply_to_config(config, options)
         if target:find("^/") or target:find("^%a+://") then
             return target
         end
-        local cwd = assert(pane:get_current_working_dir(), "pane reported no working directory")
-        assert(cwd.scheme == "file", "pane working directory is not a file URL")
+        local cwd = pane:get_current_working_dir()
+        if not cwd or cwd.scheme ~= "file" then
+            return target
+        end
         return cwd.file_path .. "/" .. target
     end
 
@@ -170,8 +180,11 @@ local function apply_to_config(config, options)
             if tab.window_title ~= "" then
                 return tab.window_title
             end
-            local workspace = wezterm.mux.get_window(tab.window_id):get_workspace()
-            return string.format("%s — %d/%d", workspace, tab.tab_index + 1, #tabs)
+            local mux_win = wezterm.mux.get_window(tab.window_id)
+            if not mux_win then
+                return ""
+            end
+            return string.format("%s — %d/%d", mux_win:get_workspace(), tab.tab_index + 1, #tabs)
         end,
         ["augment-command-palette"] = function()
             return palette

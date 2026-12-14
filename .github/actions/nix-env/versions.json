@@ -1,6 +1,7 @@
 {
     "nixConf": {
         "base": {
+            "always-allow-substitutes": true,
             "builders-use-substitutes": true,
             "connect-timeout": 5,
             "download-buffer-size": 134217728,
@@ -21,8 +22,9 @@
             "flake-registry": "",
             "http-connections": 64,
             "http3": true,
+            "keep-build-log": false,
+            "keep-derivations": false,
             "keep-going": true,
-            "keep-outputs": false,
             "max-free": 6442450944,
             "max-jobs": "auto",
             "max-silent-time": 1800,
@@ -35,6 +37,7 @@
         "private": {
             "connectTimeout": 5,
             "httpConnections": 64,
+            "publishHttpConnections": 16,
             "readUrl": "https://nix-cache.parametric-arsenal.cloud?priority=45",
             "skipKeyPrefixes": [
                 "cache.nixos.org-1:",

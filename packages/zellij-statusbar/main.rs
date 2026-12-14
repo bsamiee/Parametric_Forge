@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    mem,
     time::{Duration, Instant},
 };
 
@@ -85,14 +86,25 @@ struct Client {
 }
 
 #[derive(Default)]
+enum RebindState {
+    #[default]
+    Pending,
+    Granted {
+        initial_pending: bool,
+        clients: BTreeSet<ClientId>,
+    },
+}
+
+#[derive(Default)]
 struct StatusBar {
     slots: BTreeMap<SlotId, Bar>,
     clients: BTreeMap<ClientId, Client>,
     attention: Attention,
     focus: BTreeMap<ClientId, PaneId>,
     hover_timer_pending: bool,
+    list_clients_pending: bool,
     highlighted: Option<BTreeSet<PaneId>>,
-    rebound: Option<BTreeSet<ClientId>>,
+    rebound: RebindState,
     drawn: BTreeMap<(SlotId, ClientId), Line>,
 }
 
@@ -120,9 +132,9 @@ impl StatusBar {
 
     fn client_disconnected(&mut self, client_id: ClientId) -> Outcome {
         self.clients.remove(&client_id);
-        self.rebound.iter_mut().for_each(|rebound| {
-            rebound.remove(&client_id);
-        });
+        if let RebindState::Granted { clients, .. } = &mut self.rebound {
+            clients.remove(&client_id);
+        }
         self.drawn.retain(|&(_, client), _| client != client_id);
         let moved = self.focus.remove(&client_id).is_some();
         Outcome::new(
@@ -138,7 +150,10 @@ impl StatusBar {
     fn update(&mut self, event: Event, context: EventContext, now: Instant) -> Outcome {
         match event {
             Event::PermissionRequestResult(PermissionStatus::Granted) => {
-                self.rebound = Some(BTreeSet::new());
+                self.rebound = RebindState::Granted {
+                    initial_pending: self.clients.is_empty(),
+                    clients: self.clients.keys().copied().collect(),
+                };
                 Outcome::new(None, [Effect::RebindNextKeys])
             }
             Event::Timer(_) => self.expire(now),
@@ -148,19 +163,30 @@ impl StatusBar {
                     session: info.session_name.unwrap_or_default(),
                 };
                 let render = self.refresh(context, |client| &mut client.mode, &mode);
-                let rebind = context
-                    .client_id
-                    .zip(self.rebound.as_mut())
-                    .is_some_and(|(client_id, rebound)| rebound.insert(client_id));
+                let rebind = match (&mut self.rebound, context.client_id) {
+                    (
+                        RebindState::Granted {
+                            initial_pending,
+                            clients,
+                        },
+                        Some(client_id),
+                    ) => clients.insert(client_id) && !mem::replace(initial_pending, false),
+                    _ => false,
+                };
                 Outcome::new([render], rebind.then_some(Effect::RebindNextKeys))
             }
             Event::TabUpdate(tabs) if tabs.iter().any(|tab| tab.active) => {
                 let render = self.refresh(context, |client| &mut client.tabs, &tabs);
-                let list = (render != RenderResponse::Nothing).then_some(Effect::ListClients);
+                let list = if render == RenderResponse::Nothing {
+                    None
+                } else {
+                    self.request_clients()
+                };
                 Outcome::new([render], list)
             }
             Event::PaneUpdate(manifest) => self.track_panes(&manifest),
             Event::ListClients(clients) => {
+                self.list_clients_pending = false;
                 let focus: BTreeMap<_, _> = clients
                     .iter()
                     .map(|client| (client.client_id, client.pane_id))
@@ -216,6 +242,15 @@ impl StatusBar {
 
     // --- [STATE]
 
+    const fn request_clients(&mut self) -> Option<Effect> {
+        if self.list_clients_pending {
+            None
+        } else {
+            self.list_clients_pending = true;
+            Some(Effect::ListClients)
+        }
+    }
+
     /// Stores `next` in each targeted client's `field`, rendering the clients it changed.
     fn refresh<T: PartialEq + Clone>(
         &mut self,
@@ -265,11 +300,14 @@ impl StatusBar {
         let refresh_clients = first || terminals_changed || next.focused != self.attention.focused;
         self.attention = next;
         let highlight = shown.then(|| self.highlight()).flatten();
+        let list = if refresh_clients {
+            self.request_clients()
+        } else {
+            None
+        };
         Outcome::new(
             [RenderResponse::from_bool(shown)],
-            highlight
-                .into_iter()
-                .chain(refresh_clients.then_some(Effect::ListClients)),
+            highlight.into_iter().chain(list),
         )
     }
 

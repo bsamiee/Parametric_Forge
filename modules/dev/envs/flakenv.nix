@@ -52,6 +52,7 @@ in
       hook = ''
         _flakenv_sync() {
           [[ -z ''${IN_NIX_SHELL-}''${CLAUDE_PLUGIN_ROOT-}''${PLUGIN_ROOT-} && -x ${flakenv} ]] || return 0
+          [[ $PWD == ${lib.escapeShellArg host.devRoot} || $PWD == ${lib.escapeShellArg host.devRoot}/* || -n ''${_FLAKENV_STATE-} || -n ''${_FLAKENV_REPORTED-} ]] || return 0
           eval "$(command ${flakenv} sync --within ${lib.escapeShellArg host.devRoot})"
           _flakenv_path=$PATH _flakenv_fresh=1
         }
@@ -83,7 +84,15 @@ in
 
       # Claude runs this after its shell snapshot, whose static PATH drops the project entries BASH_ENV added
       claudeEnv = pkgs.writeText "claude-env.sh" ''
-        [[ -z ''${_flakenv_path-} || $PATH == "$_flakenv_path" ]] || PATH=$_flakenv_path:$PATH
+        if [[ -n ''${_flakenv_path-} && $PATH != "$_flakenv_path" ]]; then
+          _flakenv_merged=$_flakenv_path
+          IFS=: read -ra _flakenv_extra <<< "$PATH"
+          for _flakenv_entry in "''${_flakenv_extra[@]}"; do
+            [[ -z $_flakenv_entry || :$_flakenv_merged: == *":$_flakenv_entry:"* ]] || _flakenv_merged+=":$_flakenv_entry"
+          done
+          PATH=$_flakenv_merged
+          unset _flakenv_merged _flakenv_extra _flakenv_entry
+        fi
       '';
 
       # Agent state files list the trusted repositories; a concurrent rewrite by a running agent defers to the next activation
@@ -145,6 +154,12 @@ in
       config.home.sessionVariables.BASH_ENV = agentEnvSh;
 
       # --- [ACTIVATION]
+
+      config.local.activationStamps = {
+        claudeTrust.paths = [ "${homeDir}/.claude.json" ];
+        antigravityTrust.paths = [ "${homeDir}/.gemini/antigravity-cli/settings.json" ];
+        claudeCodeSettings.paths = [ "${homeDir}/.claude/settings.json" ];
+      };
 
       config.home.activation = {
         claudeTrust = trustInto "${homeDir}/.claude.json" "$dynamic | .projects |= (. // {}) | reduce $static[] as $d (.; .projects[$d] |= {hasTrustDialogAccepted: true} + (. // {}))";

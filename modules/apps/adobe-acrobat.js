@@ -17,15 +17,16 @@ globalThis.run = ([domain, retry, seedFile]) => {
     const root = $("DC");
     const read = () => $.CFPreferencesCopyValue(root, ...scope);
     const settled = () =>
-        $.NSRunningApplication.runningApplicationsWithBundleIdentifier(scope[0]).count === 0 && $.CFPreferencesSynchronize(...scope);
+        Number($.NSRunningApplication.runningApplicationsWithBundleIdentifier(scope[0]).count) === 0 && $.CFPreferencesSynchronize(...scope);
     const commit = (updated) => {
         $.CFPreferencesSetValue(root, updated, ...scope);
         return $.CFPreferencesSynchronize(...scope) || $.exit(1);
     };
     // Held entries win over seeded ones, so a seed adds only the keys Acrobat lacks
     const seeded = (existing) => {
-        const js = $.NSMutableDictionary.dictionaryWithContentsOfURLError($.NSURL.fileURLWithPath(seedFile), null);
-        return nil(existing) ? js : (js.addEntriesFromDictionary(existing), js);
+        const err = Ref();
+        const js = $.NSMutableDictionary.dictionaryWithContentsOfURLError($.NSURL.fileURLWithPath(seedFile), err);
+        return nil(js) ? undefined : nil(existing) ? js : (js.addEntriesFromDictionary(existing), js);
     };
     const replaced = (dc, js) => {
         const updated = dc.mutableCopy;

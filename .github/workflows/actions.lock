@@ -6,13 +6,13 @@ workflows:
     '.github/workflows/build-cache.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.4.0'
-        - 'actions/github-script@v9.0.0'
-        - 'nixos/nix-installer-action@v1.1.0'
+        - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
+        - 'nixos/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e'
     '.github/workflows/update-pins.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.4.0'
-        - 'actions/github-script@v9.0.0'
-        - 'nixos/nix-installer-action@v1.1.0'
+        - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
+        - 'nixos/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e'
         - 'peter-evans/create-pull-request@v8.1.3'
 dependencies:
     'actions/checkout@v7.0.1':
@@ -25,12 +25,12 @@ dependencies:
         commit: 'sha1-f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
         owner_id: 44036562
         repo_id: 642580244
-    'actions/github-script@v9.0.0':
+    'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3':
         ref: 'v9.0.0'
         commit: 'sha1-3a2844b7e9c422d3c10d287c895573f7108da1b3'
         owner_id: 44036562
         repo_id: 205262760
-    'nixos/nix-installer-action@v1.1.0':
+    'nixos/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e':
         ref: 'v1.1.0'
         commit: 'sha1-525a109640dd0e2661aece85cabc342927c86c4e'
         owner_id: 487568

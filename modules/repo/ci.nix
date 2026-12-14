@@ -14,7 +14,7 @@ let
 
   # --- [RUNNERS] ------------------------------------------------------------------------
 
-  # Hosted runner label and job timeout in minutes by Nix system
+  # Hosted runner label and job timeout in minutes by target system (exported via ciPlan.runners and lib.infrastructure.ciRunners)
   runners = {
     aarch64-linux = {
       runner = "ubuntu-26.04-arm";
@@ -29,7 +29,15 @@ let
       runner = "xcode-27";
       timeout = 120;
     };
+    x86_64-windows = {
+      runner = "windows-2025";
+      timeout = 30;
+    };
   };
+  nixRunners = removeAttrs runners [ "x86_64-windows" ];
+  darwinSystems = lib.unique (
+    lib.catAttrs "system" (lib.attrValues (lib.filterAttrs (_: host: host.class == "darwin") hosts))
+  );
 
   # --- [CACHED_TOOLS] -------------------------------------------------------------------
 
@@ -81,36 +89,39 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  # Build jobs hold packages, tools, NixOS hosts and builder guests; assemble jobs hold the Darwin hosts made from them
+  # Build jobs hold packages, granular shells/tools, NixOS hosts and builder guests; assemble jobs hold Darwin hosts alone
   config.flake.hydraJobs = {
-    build = lib.mapAttrs (system: _: {
-      inherit (self.legacyPackages.${system})
-        ci-build
-        ci-env
-        ci-plan-env
-        ci-format-env
-        ;
-      packages = lib.filterAttrs (
-        _: pkg:
-        (pkg.meta.available or true)
-        && (pkg.meta.hydraPlatforms or null) != [ ]
-        && (pkg.allowSubstitutes or true)
-      ) self.packages.${system};
-      hosts = lib.mapAttrs (_: os: os.config.system.build.toplevel) (nixosOn system);
-      disks = lib.mapAttrs (_: os: os.config.system.build.diskoScript) (
-        lib.filterAttrs (_: os: os.config.local.host.deploy) (nixosOn system)
-      );
-      # Darwin hosts substitute their Linux builder guests, which a Linux runner of the guest's system builds first
-      builders =
-        lib.mapAttrs (_: darwin: darwin.config.nix.linux-builder) self.darwinConfigurations
-        |> lib.filterAttrs (
-          _: guest: guest.enable && guest.package.nixosConfig.nixpkgs.hostPlatform.system == system
-        )
-        |> lib.mapAttrs (_: guest: guest.package.nixosConfig.system.build.toplevel);
-    }) runners;
-    assemble = lib.mapAttrs (
-      system: _: lib.mapAttrs (_: darwin: darwin.system) (onSystem system self.darwinConfigurations)
-    ) runners;
+    build = lib.mapAttrs (
+      system: _:
+      {
+        inherit (self.legacyPackages.${system}) ci-build;
+        shells = self.devShells.${system};
+        tools = self.legacyPackages.${system}.ci-tools;
+        packages = lib.filterAttrs (
+          _: pkg:
+          (pkg.meta.available or true)
+          && lib.elem system (pkg.meta.hydraPlatforms or [ system ])
+          && (pkg.allowSubstitutes or true)
+        ) self.packages.${system};
+        hosts = lib.mapAttrs (_: os: os.config.system.build.toplevel) (nixosOn system);
+        disks = lib.mapAttrs (_: os: os.config.system.build.diskoScript) (
+          lib.filterAttrs (_: os: os.config.local.host.deploy) (nixosOn system)
+        );
+      }
+      # Plan runs on aarch64-linux alone, and Darwin's linux-builder targets aarch64-linux
+      // lib.optionalAttrs (system == "aarch64-linux") {
+        inherit (self.legacyPackages.${system}) ci-plan-env;
+        builders =
+          lib.mapAttrs (_: darwin: darwin.config.nix.linux-builder) self.darwinConfigurations
+          |> lib.filterAttrs (
+            _: guest: guest.enable && guest.package.nixosConfig.nixpkgs.hostPlatform.system == system
+          )
+          |> lib.mapAttrs (_: guest: guest.package.nixosConfig.system.build.toplevel);
+      }
+    ) nixRunners;
+    assemble = lib.genAttrs darwinSystems (
+      system: lib.mapAttrs (_: darwin: darwin.system) (onSystem system self.darwinConfigurations)
+    );
     # Future-fleet probe hosts evaluate with every plan and never build
     probes = lib.mapAttrs (_: host: (mkHost host).config.system.build.toplevel) config.local.probes;
   };
@@ -165,6 +176,8 @@ in
           pkgs.nix-eval-jobs
         ];
         text = ''
+          shopt -s array_expand_once
+          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           SECONDS=0
           ${workerBudgetScript}
 
@@ -182,15 +195,18 @@ in
             pid_jobs=$!
             nix-eval-jobs --flake .#hydraJobs.probes --force-recurse --no-instantiate --workers 1 --max-memory-size "$mem" >"$probes_out" &
             pid_probes=$!
-            status=0
-            wait "$pid_jobs" || status=$?
-            wait "$pid_probes" || status=$?
-            ((status == 0))
+            eval_rc=0
+            for pid in "$pid_jobs" "$pid_probes"; do
+              wait "$pid" || eval_rc=$?
+            done
+            ((eval_rc == 0))
           fi
 
-          if [[ -n ''${GITHUB_STEP_SUMMARY:-} ]]; then
-            jq -nr --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} \
-              --argjson duration "$SECONDS" --argjson workers "$workers" --argjson mem "$mem" '
+          # Single jq pass over jobs + probes producing NUL-delimited (errors, step_summary, github_outputs)
+          mapfile -d "" -t parts < <(
+            jq -n --raw-output0 --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} \
+              --argjson duration "$SECONDS" --argjson workers "$workers" --argjson mem "$mem" \
+              --arg gha "''${GITHUB_ACTIONS:-false}" '
               [inputs] as $all
               | ($all | map(select(has("error")))) as $errors
               | ($all | map(select((has("error") | not) and (.attrPath[0] | IN($plan.phases[]))))) as $jobs
@@ -199,35 +215,41 @@ in
               | ($jobs | map(select(.cacheStatus == "cached")) | length) as $cached
               | ($total - $cached) as $missing
               | (if $total == 0 then 100 else ($cached * 1000 / $total | round / 10) end) as $rate
-              | "### Nix Cache Plan Telemetry",
-                "",
-                "| Duration | Workers | Memory Cap | Evaluated | Cached | Missing | Cache Hit Rate | Probes | Errors |",
-                "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
-                "| \($duration)s | \($workers) | \($mem) MiB | \($total) | \($cached) | \($missing) | \($rate)% | \($probes | length) | \($errors | length) |",
-                "",
-                "| Phase | System | Evaluated | Cached | Missing | Hit Rate |",
-                "| :--- | :--- | :---: | :---: | :---: | :---: |",
-                (
-                  $jobs | group_by(.attrPath[0:2])[] |
-                  (.[0].attrPath[0]) as $phase | (.[0].attrPath[1]) as $sys |
-                  length as $n | (map(select(.cacheStatus == "cached")) | length) as $c |
-                  "| \($phase) | `\($sys)` | \($n) | \($c) | \($n - $c) | \(if $n == 0 then 100 else ($c * 1000 / $n | round / 10) end)% |"
-                ),
-                (if ($errors | length) > 0 then
-                  "", "#### Evaluation Errors", ($errors[] | "- `\(.attr)`: \(.error | split("\n")[0])")
-                else empty end)
-            ' "$jobs_out" "$probes_out" >>"$GITHUB_STEP_SUMMARY"
-          fi
+              | ($errors | map(if $gha == "true" then "::error title=Nix eval \(.attr)::\(.error | split("\n")[0])" else "\(.attr): \(.error)" end) | join("\n")),
+                ([
+                  "### Nix Cache Plan Telemetry",
+                  "",
+                  "| Duration | Workers | Memory Cap | Evaluated | Cached | Missing | Cache Hit Rate | Probes | Errors |",
+                  "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+                  "| \($duration)s | \($workers) | \($mem) MiB | \($total) | \($cached) | \($missing) | \($rate)% | \($probes | length) | \($errors | length) |",
+                  "",
+                  "| Phase | System | Evaluated | Cached | Missing | Hit Rate |",
+                  "| :--- | :--- | :---: | :---: | :---: | :---: |",
+                  (
+                    $jobs | group_by(.attrPath[0:2])[]
+                    | (.[0].attrPath[0]) as $phase | (.[0].attrPath[1]) as $sys
+                    | length as $n | (map(select(.cacheStatus == "cached")) | length) as $c
+                    | "| \($phase) | `\($sys)` | \($n) | \($c) | \($n - $c) | \(if $n == 0 then 100 else ($c * 1000 / $n | round / 10) end)% |"
+                  ),
+                  (select(($errors | length) > 0) | "", "#### Evaluation Errors", ($errors[] | "- `\(.attr)`: \(.error | split("\n")[0])"))
+                ] | join("\n")),
+                ([
+                  ($jobs | map(select(.cacheStatus != "cached") | .attrPath[0:2]) | unique
+                    | map({phase: .[0], system: .[1], attr: "hydraJobs.\(join("."))"} + $plan.runners[.[1]])
+                    | $plan.phases[] as $phase | "\($phase)=\(map(select(.phase == $phase)) | tojson)"),
+                  "owner=\($plan.owner)",
+                  "downstream=\($plan.downstream | tojson)"
+                ] | join("\n"))
+            ' "$jobs_out" "$probes_out"
+          )
+          wait "$!"
 
-          jq -nr --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} \
-            --arg gha "''${GITHUB_ACTIONS:-false}" '
-            [inputs] as $jobs
-            | ($jobs | map(select(has("error")) | (if $gha == "true" then "::error title=Nix eval \(.attr)::\(.error | split("\n")[0])\n" else "\(.attr): \(.error)\n" end)) | add | values | halt_error(1)),
-              ($jobs | map(select(.cacheStatus != "cached") | .attrPath[0:2] | select(.[0] | IN($plan.phases[]))) | unique
-                | map({phase: .[0], system: .[1], attr: "hydraJobs.\(join("."))"} + $plan.runners[.[1]])
-                | $plan.phases[] as $phase | "\($phase)=\(map(select(.phase == $phase)) | tojson)"),
-              "owner=\($plan.owner)", "downstream=\($plan.downstream | tojson)"
-          ' "$jobs_out" "$probes_out"
+          [[ -z ''${GITHUB_STEP_SUMMARY:-} ]] || printf '%s\n' "''${parts[1]}" >>"$GITHUB_STEP_SUMMARY"
+          if [[ -n ''${parts[0]} ]]; then
+            printf '%s\n' "''${parts[0]}" >&2
+            exit 1
+          fi
+          printf '%s\n' "''${parts[2]}"
         '';
       };
       # Runs nix-fast-build with shared RAM-bounded eval workers, streaming uploads, and structured CI telemetry
@@ -239,14 +261,16 @@ in
           pkgs.nix-fast-build
         ];
         text = ''
+          shopt -s array_expand_once
+          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           SECONDS=0
-          flake=$1
+          flake=''${1:?usage: ci-build <flake-ref> [--publish <store-url>]}
           shift
           publish=""
           while (($#)); do
             case $1 in
               --publish)
-                publish=$2
+                publish=''${2:?--publish requires a store URL}
                 shift 2
                 ;;
               *)
@@ -275,23 +299,10 @@ in
           nix-fast-build "''${args[@]}" || rc=$?
 
           if [[ -f $result_file ]]; then
-            if [[ ''${GITHUB_ACTIONS:-false} == true ]]; then
-              jq -r '.results[] | select(.success | not) | "::error title=\(.type) \(.attr)::\(.error // "failed" | split("\n")[0])"' "$result_file"
-            fi
-            mapfile -t built_paths < <(
-              jq -r '[.results[] | select(.type == "BUILD" and .success and (.outputs | objects)) | .outputs[]] | unique[]' "$result_file"
-            )
-            closure_mib=0
-            if (( ''${#built_paths[@]} )); then
-              closure_mib=$(
-                nix path-info --json --json-format 1 -- "''${built_paths[@]}" 2>/dev/null \
-                  | jq -r '[to_entries[] | .value.narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)'
-              ) || closure_mib=0
-            fi
-            if [[ -n ''${GITHUB_STEP_SUMMARY:-} ]]; then
-              jq -r --arg flake "$flake" --argjson duration "$SECONDS" \
-                --argjson workers "$workers" --argjson mem "$mem" \
-                --argjson mib "''${closure_mib:-0}" '
+            # Single jq pass over results.json producing NUL-delimited (gha_errors, built_paths, summary_template)
+            mapfile -d "" -t parts < <(
+              jq --raw-output0 --arg flake "$flake" --argjson duration "$SECONDS" \
+                --argjson workers "$workers" --argjson mem "$mem" '
                 .results as $r
                 | ($r | map(select(.type == "EVAL"))) as $evals
                 | ($evals | length) as $evaluated
@@ -300,25 +311,41 @@ in
                 | ($r | map(select(.type == "UPLOAD" and .success)) | length) as $uploaded
                 | ($r | map(select(.success | not))) as $failed
                 | (if $evaluated == 0 then 100 else ($cached * 1000 / $evaluated | round / 10) end) as $rate
-                | "### Build & Cache Telemetry (`\($flake)`)",
-                  "",
-                  "| Duration | Eval Workers | Memory Cap | Evaluated | Cache Hits | Built | Uploaded | Failed | Hit Rate | Built Outputs |",
-                  "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
-                  "| \($duration)s | \($workers) | \($mem) MiB | \($evaluated) | \($cached) | \($built | length) | \($uploaded) | \($failed | length) | \($rate)% | \($mib) MiB |",
-                  (if ($built | length) > 0 then
+                | ($failed | map("::error title=\(.type) \(.attr)::\(.error // "failed" | split("\n")[0])") | join("\n")),
+                  ([$built[] | select(.outputs | objects) | .outputs[]] | unique | join("\n")),
+                  ([
+                    "### Build & Cache Telemetry (`\($flake)`)",
                     "",
-                    "#### Slowest Local Builds",
-                    "| Attribute | Duration |",
-                    "| :--- | :---: |",
-                    ($built | sort_by(-.duration) | .[0:5][] | "| `\(.attr)` | \((.duration * 10 | round) / 10)s |")
-                  else empty end)
-              ' "$result_file" >>"$GITHUB_STEP_SUMMARY"
+                    "| Duration | Eval Workers | Memory Cap | Evaluated | Cache Hits | Built | Uploaded | Failed | Hit Rate | Built Outputs |",
+                    "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+                    "| \($duration)s | \($workers) | \($mem) MiB | \($evaluated) | \($cached) | \($built | length) | \($uploaded) | \($failed | length) | \($rate)% | @MIB@ MiB |",
+                    (select(($built | length) > 0) |
+                      "",
+                      "#### Slowest Local Builds",
+                      "| Attribute | Duration |",
+                      "| :--- | :---: |",
+                      ($built | sort_by(-.duration) | .[0:5][] | "| `\(.attr)` | \((.duration * 10 | round) / 10)s |"))
+                  ] | join("\n"))
+              ' "$result_file"
+            )
+            wait "$!" || :
+            [[ ''${GITHUB_ACTIONS:-false} != true || -z ''${parts[0]-} ]] || printf '%s\n' "''${parts[0]}"
+            closure_mib=0
+            if [[ -n ''${parts[1]-} ]]; then
+              mapfile -t built_paths <<<"''${parts[1]}"
+              closure_mib=$(
+                nix path-info --json --json-format 1 -- "''${built_paths[@]}" 2>/dev/null \
+                  | jq -r '[to_entries[] | .value.narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)'
+              ) || closure_mib=0
+            fi
+            if [[ -n ''${GITHUB_STEP_SUMMARY:-} && -n ''${parts[2]-} ]]; then
+              printf '%s\n' "''${parts[2]/@MIB@/$closure_mib}" >>"$GITHUB_STEP_SUMMARY"
             fi
           fi
           exit "$rc"
         '';
       };
-      # Minimal cached closures split by CI role so plan and format jobs pull only what they run
+      # Minimal cached closure for the aarch64-linux plan job alone
       legacyPackages.ci-plan-env = pkgs.linkFarm "ci-plan-env" [
         {
           name = "ci-plan";
@@ -337,29 +364,29 @@ in
           path = pkgs.gh;
         }
       ];
-      legacyPackages.ci-format-env = pkgs.linkFarm "ci-format-env" [
-        {
-          name = "formatter";
-          path = self'.formatter;
-        }
-      ];
-      legacyPackages.ci-env =
-        lib.mapAttrsToList (name: path: {
-          name = "shell-${name}";
-          inherit path;
-        }) self'.devShells
-        ++ lib.concatMap (
+      # Granular per-tool attributes so each cached tool builds, substitutes, and reports telemetry independently
+      legacyPackages.ci-tools =
+        extraPackages
+        |> lib.concatMap (
           name:
           let
             pkg = pkgs.local.${name} or pkgs.${name};
+            outputs = pkg.outputs or [ "out" ];
           in
           lib.optionals (lib.meta.availableOn pkgs.stdenv.hostPlatform pkg) (
-            map (output: {
-              name = "pkg-${name}-${output}";
-              path = pkg.${output};
-            }) (pkg.outputs or [ "out" ])
+            if lib.length outputs == 1 then
+              [ (lib.nameValuePair name pkg) ]
+            else
+              [ (lib.nameValuePair name (lib.genAttrs outputs (output: pkg.${output}))) ]
           )
-        ) extraPackages
-        |> pkgs.linkFarm "ci-env";
+        )
+        |> lib.listToAttrs
+        |> (
+          tools:
+          tools
+          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            llvm23-compiler-rt = pkgs.local.llvm23-sysroot.compiler-rt;
+          }
+        );
     };
 }

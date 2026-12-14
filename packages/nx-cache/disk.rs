@@ -1,14 +1,15 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::stream::{self, StreamExt};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Mutex as AsyncMutex, Notify, watch};
+use tokio::time::Instant;
 
 use crate::error::CacheError;
 use crate::hash::CacheHash;
@@ -18,8 +19,18 @@ use crate::hash::CacheHash;
 const TMP_DIR_NAME: &str = ".tmp";
 const HEALTH_PROBE_PREFIX: &str = ".healthcheck.";
 const EVICT_DELETE_CONCURRENCY: usize = 8;
+const HIGH_WATERMARK_PCT: u64 = 95;
+const LOW_WATERMARK_PCT: u64 = 85;
+const MTIME_TOUCH_INTERVAL: Duration = Duration::from_secs(3600);
+const COMPACT_MIN_QUEUE: usize = 1024;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommitKind {
+    Put,
+    ReadThrough,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DiskStats {
@@ -34,6 +45,8 @@ pub(crate) enum LocalRead {
     Corrupt,
 }
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy)]
 struct Entry {
     size: u64,
@@ -41,10 +54,16 @@ struct Entry {
     pins: usize,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct CachedProbe {
+    checked_at: Instant,
+    writable: bool,
+}
+
 #[derive(Debug, Default)]
 struct LruIndex {
     entries: HashMap<CacheHash, Entry>,
-    order: BTreeSet<(u64, CacheHash)>,
+    evict_queue: VecDeque<(u64, CacheHash)>,
     in_flight: HashSet<CacheHash>,
     total_bytes: u64,
     next_seq: u64,
@@ -57,36 +76,44 @@ impl LruIndex {
         seq
     }
 
+    fn push_evictable(&mut self, seq: u64, hash: CacheHash) {
+        self.evict_queue.push_back((seq, hash));
+        let limit = self.entries.len().saturating_mul(2).max(COMPACT_MIN_QUEUE);
+        if self.evict_queue.len() > limit {
+            self.evict_queue.retain(|(queued_seq, queued_hash)| {
+                self.entries
+                    .get(queued_hash)
+                    .is_some_and(|entry| entry.seq == *queued_seq && entry.pins == 0)
+            });
+        }
+    }
+
     fn insert(&mut self, hash: CacheHash, size: u64, pinned: bool) {
         let seq = self.bump_seq();
         let added_pins = usize::from(pinned);
         let prev_pins = self.entries.remove(&hash).map_or(0, |old| {
-            self.order.remove(&(old.seq, hash.clone()));
             self.total_bytes = self.total_bytes.saturating_sub(old.size);
             old.pins
         });
+        let pins = prev_pins.saturating_add(added_pins);
         self.total_bytes = self.total_bytes.saturating_add(size);
-        self.order.insert((seq, hash.clone()));
-        self.entries.insert(
-            hash,
-            Entry {
-                size,
-                seq,
-                pins: prev_pins.saturating_add(added_pins),
-            },
-        );
+        if pins == 0 {
+            self.push_evictable(seq, hash.clone());
+        }
+        self.entries.insert(hash, Entry { size, seq, pins });
     }
 
     fn touch(&mut self, hash: &CacheHash, size: u64) {
         match self.entries.get(hash).copied() {
             Some(old) => {
                 let seq = self.bump_seq();
-                self.order.remove(&(old.seq, hash.clone()));
                 self.total_bytes = self
                     .total_bytes
                     .saturating_sub(old.size)
                     .saturating_add(size);
-                self.order.insert((seq, hash.clone()));
+                if old.pins == 0 {
+                    self.push_evictable(seq, hash.clone());
+                }
                 self.entries.insert(
                     hash.clone(),
                     Entry {
@@ -102,28 +129,36 @@ impl LruIndex {
 
     fn remove(&mut self, hash: &CacheHash) {
         if let Some(old) = self.entries.remove(hash) {
-            self.order.remove(&(old.seq, hash.clone()));
             self.total_bytes = self.total_bytes.saturating_sub(old.size);
         }
     }
 
     fn unpin(&mut self, hash: &CacheHash) {
-        if let Some(entry) = self.entries.get_mut(hash) {
-            entry.pins = entry.pins.saturating_sub(1);
+        let Some(entry) = self.entries.get_mut(hash) else {
+            return;
+        };
+        entry.pins = entry.pins.saturating_sub(1);
+        if entry.pins == 0 {
+            let seq = self.next_seq;
+            self.next_seq = seq.saturating_add(1);
+            entry.seq = seq;
+            self.push_evictable(seq, hash.clone());
         }
     }
 
-    fn pop_evictions(&mut self, max_bytes: u64) -> Vec<CacheHash> {
+    fn pop_evictions(&mut self, target_bytes: u64) -> Vec<CacheHash> {
         std::iter::from_fn(|| {
-            (self.total_bytes > max_bytes)
-                .then(|| {
-                    self.order
-                        .iter()
-                        .find(|(_, hash)| self.entries.get(hash).is_some_and(|e| e.pins == 0))
-                        .map(|(_, hash)| hash.clone())
-                })
-                .flatten()
-                .inspect(|hash| self.remove(hash))
+            if self.total_bytes <= target_bytes {
+                return None;
+            }
+            let victim =
+                std::iter::from_fn(|| self.evict_queue.pop_front()).find(|(seq, hash)| {
+                    self.entries
+                        .get(hash)
+                        .is_some_and(|entry| entry.seq == *seq && entry.pins == 0)
+                })?;
+            self.remove(&victim.1);
+            Some(victim.1)
         })
         .collect()
     }
@@ -150,7 +185,13 @@ impl TempFileGuard {
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
         if self.armed {
-            _ = std::fs::remove_file(&self.path);
+            let path = std::mem::take(&mut self.path);
+            match tokio::runtime::Handle::try_current() {
+                Ok(handle) => {
+                    _ = handle.spawn_blocking(move || _ = std::fs::remove_file(path));
+                }
+                Err(_) => _ = std::fs::remove_file(path),
+            }
         }
     }
 }
@@ -176,12 +217,12 @@ pub(crate) struct PinGuard {
 
 impl Drop for PinGuard {
     fn drop(&mut self) {
-        let over_cap = {
+        let over_watermark = {
             let mut index = self.cache.lock_index();
             index.unpin(&self.hash);
-            index.total_bytes > self.cache.max_bytes
+            index.total_bytes > self.cache.high_watermark
         };
-        if over_cap {
+        if over_watermark {
             self.cache.evict_notify.notify_one();
         }
     }
@@ -192,6 +233,10 @@ pub(crate) struct DiskCache {
     root: PathBuf,
     tmp_dir: PathBuf,
     max_bytes: u64,
+    high_watermark: u64,
+    low_watermark: u64,
+    health_cache_ttl: Duration,
+    health_cache: AsyncMutex<Option<CachedProbe>>,
     index: Mutex<LruIndex>,
     evict_notify: Notify,
     temp_counter: AtomicU64,
@@ -201,6 +246,7 @@ impl DiskCache {
     pub(crate) async fn open_and_hydrate(
         root: PathBuf,
         max_bytes: u64,
+        health_cache_ttl: Duration,
     ) -> Result<Arc<Self>, CacheError> {
         let tmp_dir = root.join(TMP_DIR_NAME);
         fs::create_dir_all(&tmp_dir)
@@ -219,16 +265,22 @@ impl DiskCache {
                 detail: err.to_string(),
             })??;
 
-        let over_cap = hydrated.total_bytes > max_bytes;
+        let high_watermark = watermark(max_bytes, HIGH_WATERMARK_PCT);
+        let low_watermark = watermark(max_bytes, LOW_WATERMARK_PCT);
+        let over_watermark = hydrated.total_bytes > high_watermark;
         let cache = Arc::new(Self {
             root,
             tmp_dir,
             max_bytes,
+            high_watermark,
+            low_watermark,
+            health_cache_ttl,
+            health_cache: AsyncMutex::new(None),
             index: Mutex::new(hydrated),
             evict_notify: Notify::new(),
             temp_counter: AtomicU64::new(0),
         });
-        if over_cap {
+        if over_watermark {
             cache.evict_notify.notify_one();
         }
         Ok(cache)
@@ -266,6 +318,33 @@ impl DiskCache {
         })
     }
 
+    pub(crate) async fn stat_local(&self, hash: &CacheHash) -> Option<u64> {
+        let path = self.object_path(hash);
+        let recorded_size = self.lock_index().entries.get(hash).map(|entry| entry.size);
+        match fs::metadata(&path).await {
+            Ok(meta)
+                if meta.is_file()
+                    && recorded_size.is_none_or(|expected| expected == meta.len()) =>
+            {
+                let size = meta.len();
+                self.lock_index().touch(hash, size);
+                Some(size)
+            }
+            Ok(_) => {
+                self.evict_corrupt(hash).await;
+                None
+            }
+            Err(source) if source.kind() == io::ErrorKind::NotFound => {
+                self.lock_index().remove(hash);
+                None
+            }
+            Err(_) => {
+                self.evict_corrupt(hash).await;
+                None
+            }
+        }
+    }
+
     pub(crate) async fn open_for_read(&self, hash: &CacheHash) -> LocalRead {
         let path = self.object_path(hash);
         let recorded_size = self.lock_index().entries.get(hash).map(|entry| entry.size);
@@ -277,6 +356,18 @@ impl DiskCache {
                 {
                     let size = meta.len();
                     self.lock_index().touch(hash, size);
+                    if meta
+                        .modified()
+                        .ok()
+                        .and_then(|modified| modified.elapsed().ok())
+                        .is_some_and(|age| age >= MTIME_TOUCH_INTERVAL)
+                        && let Ok(dup) = file.try_clone().await
+                    {
+                        let std_file = dup.into_std().await;
+                        _ = tokio::task::spawn_blocking(move || {
+                            _ = std_file.set_modified(SystemTime::now());
+                        });
+                    }
                     LocalRead::Hit { file, size }
                 }
                 Ok(meta) => {
@@ -357,8 +448,24 @@ impl DiskCache {
         hash: CacheHash,
         tmp: TempFileGuard,
         size: u64,
-        pin: bool,
-    ) -> Result<(PathBuf, Option<PinGuard>), CacheError> {
+        kind: CommitKind,
+    ) -> Result<Option<(PathBuf, Option<PinGuard>)>, CacheError> {
+        let _read_through_guard = match kind {
+            CommitKind::Put => None,
+            CommitKind::ReadThrough => {
+                let mut index = self.lock_index();
+                if index.in_flight.contains(&hash) || index.entries.contains_key(&hash) {
+                    return Ok(None);
+                }
+                index.in_flight.insert(hash.clone());
+                drop(index);
+                Some(PutReservation {
+                    cache: Arc::clone(self),
+                    hash: hash.clone(),
+                })
+            }
+        };
+
         let target = self.object_path(&hash);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
@@ -376,22 +483,39 @@ impl DiskCache {
             })?;
         tmp.disarm();
 
-        let over_cap = {
+        let pin = kind == CommitKind::Put;
+        let over_watermark = {
             let mut index = self.lock_index();
             index.insert(hash.clone(), size, pin);
-            index.total_bytes > self.max_bytes
+            index.total_bytes > self.high_watermark
         };
-        if over_cap {
+        if over_watermark {
             self.evict_notify.notify_one();
         }
         let guard = pin.then(|| PinGuard {
             cache: Arc::clone(self),
             hash,
         });
-        Ok((target, guard))
+        Ok(Some((target, guard)))
     }
 
-    pub(crate) async fn probe_writable(&self) -> Result<(), CacheError> {
+    pub(crate) async fn probe_writable(&self) -> bool {
+        let mut cached = self.health_cache.lock().await;
+        if let Some(probe) = *cached
+            && probe.checked_at.elapsed() < self.health_cache_ttl
+        {
+            return probe.writable;
+        }
+        let writable = self.probe_writable_uncached().await.is_ok();
+        *cached = Some(CachedProbe {
+            checked_at: Instant::now(),
+            writable,
+        });
+        drop(cached);
+        writable
+    }
+
+    async fn probe_writable_uncached(&self) -> Result<(), CacheError> {
         let id = self.temp_counter.fetch_add(1, Ordering::Relaxed);
         let path = self.tmp_dir.join(format!("{HEALTH_PROBE_PREFIX}{id}"));
         let mut file = File::create(&path)
@@ -416,35 +540,32 @@ impl DiskCache {
             .map_err(|source| CacheError::Disk { path, source })
     }
 
-    pub(crate) async fn run_evictor(
-        self: Arc<Self>,
-        sweep_interval: Duration,
-        shutdown: watch::Receiver<bool>,
-    ) {
-        stream::unfold((), move |()| {
-            let cache = Arc::clone(&self);
-            let mut stop = shutdown.clone();
-            async move {
-                if *stop.borrow() {
-                    return None;
-                }
-                cache.evict_pass().await;
-                let keep_running = tokio::select! {
-                    () = cache.evict_notify.notified() => true,
-                    () = tokio::time::sleep(sweep_interval) => true,
-                    changed = stop.changed() => changed.is_ok() && !*stop.borrow(),
-                };
-                keep_running.then_some(((), ()))
+    pub(crate) async fn run_evictor(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        loop {
+            let stopped = *shutdown.borrow();
+            if stopped {
+                break;
             }
-        })
-        .for_each(|()| async {})
-        .await;
+            self.evict_pass().await;
+            tokio::select! {
+                () = self.evict_notify.notified() => {}
+                changed = shutdown.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     async fn evict_pass(&self) {
         let doomed = {
             let mut index = self.lock_index();
-            index.pop_evictions(self.max_bytes)
+            if index.total_bytes <= self.high_watermark {
+                Vec::new()
+            } else {
+                index.pop_evictions(self.low_watermark)
+            }
         };
         if doomed.is_empty() {
             return;
@@ -471,14 +592,20 @@ impl DiskCache {
         );
     }
 
-    fn lock_index(&self) -> std::sync::MutexGuard<'_, LruIndex> {
-        self.index
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn lock_index(&self) -> MutexGuard<'_, LruIndex> {
+        self.index.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const fn watermark(max_bytes: u64, pct: u64) -> u64 {
+    if max_bytes < 100 {
+        max_bytes
+    } else {
+        (max_bytes / 100).saturating_mul(pct)
+    }
+}
 
 fn scan_disk(root: &Path, tmp_dir: &Path) -> Result<LruIndex, CacheError> {
     if let Ok(stale) = std::fs::read_dir(tmp_dir) {
@@ -513,9 +640,9 @@ fn scan_disk(root: &Path, tmp_dir: &Path) -> Result<LruIndex, CacheError> {
             }
             let name = entry.file_name();
             let hash = CacheHash::parse(name.to_str()?).ok()?;
+            // mtime stays accurate under relatime/noatime mounts
             let stamp = meta
-                .accessed()
-                .or_else(|_| meta.modified())
+                .modified()
                 .ok()
                 .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
                 .map_or(0, |dur| dur.as_nanos());

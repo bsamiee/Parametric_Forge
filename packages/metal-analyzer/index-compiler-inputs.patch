@@ -153,13 +153,16 @@ diff --git a/crates/metal-analyzer/src/definition/index_cache.rs b/crates/metal-
 index d678c4e..e540b55 100644
 --- a/crates/metal-analyzer/src/definition/index_cache.rs
 +++ b/crates/metal-analyzer/src/definition/index_cache.rs
-@@ -1,75 +1,133 @@
+@@ -1,75 +1,154 @@
 -use std::path::{Path, PathBuf};
 +use std::{
 +    collections::{BTreeMap, BTreeSet},
 +    path::{Path, PathBuf},
-+    sync::LazyLock,
-+    time::{Duration, Instant, SystemTime},
++    sync::{
++        LazyLock,
++        atomic::{AtomicBool, Ordering},
++    },
++    time::SystemTime,
 +};
  
 +use dashmap::DashMap;
@@ -175,8 +178,9 @@ index d678c4e..e540b55 100644
 -    1
 -};
 +const CACHE_SCHEMA_VERSION: u32 = 4;
-+const STAMP_CACHE_TTL: Duration = Duration::from_millis(250);
-+static STAMP_CACHE: LazyLock<DashMap<PathBuf, (Instant, Option<InputStamp>)>> = LazyLock::new(DashMap::new);
++const STAMP_CACHE_MAX_ENTRIES: usize = 8192;
++static WATCHER_ACTIVE: AtomicBool = AtomicBool::new(false);
++static STAMP_CACHE: LazyLock<DashMap<PathBuf, Option<InputStamp>>> = LazyLock::new(DashMap::new);
  
  #[derive(Debug, Serialize, Deserialize)]
 -struct CachedAstIndex {
@@ -198,7 +202,7 @@ index d678c4e..e540b55 100644
 -    let root = default_cache_dir();
 -    load_from_root(&root, source_file, source_hash, include_paths)
 +#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-+pub(super) struct InputStamp {
++pub(crate) struct InputStamp {
 +    modified: SystemTime,
 +    length: u64,
  }
@@ -212,25 +216,42 @@ index d678c4e..e540b55 100644
 -    let root = default_cache_dir();
 -    save_to_root(&root, source_file, source_hash, include_paths, index);
 +impl InputStamp {
-+    fn read(path: &Path) -> Option<Self> {
-+        let now = Instant::now();
-+        if let Some(cached) = STAMP_CACHE.get(path)
-+            && now.duration_since(cached.0) < STAMP_CACHE_TTL
-+        {
-+            return cached.1.clone();
-+        }
-+        let stamp = path
-+            .metadata()
++    fn read_uncached(path: &Path) -> Option<Self> {
++        path.metadata()
 +            .ok()
-+            .and_then(|metadata| Some(Self { modified: metadata.modified().ok()?, length: metadata.len() }));
-+        STAMP_CACHE.insert(path.to_path_buf(), (now, stamp.clone()));
++            .and_then(|metadata| Some(Self { modified: metadata.modified().ok()?, length: metadata.len() }))
++    }
++
++    fn read(path: &Path) -> Option<Self> {
++        if !WATCHER_ACTIVE.load(Ordering::Relaxed) {
++            return Self::read_uncached(path);
++        }
++        if let Some(cached) = STAMP_CACHE.get(path) {
++            return cached.value().clone();
++        }
++        let stamp = Self::read_uncached(path);
++        if STAMP_CACHE.len() >= STAMP_CACHE_MAX_ENTRIES {
++            STAMP_CACHE.clear();
++        }
++        STAMP_CACHE.insert(path.to_path_buf(), stamp.clone());
 +        stamp
 +    }
 +
-+    pub(super) fn invalidate(paths: &BTreeSet<PathBuf>) {
++    pub(crate) fn set_watcher_active(active: bool) {
++        WATCHER_ACTIVE.store(active, Ordering::Relaxed);
++        if !active {
++            STAMP_CACHE.clear();
++        }
++    }
++
++    pub(crate) fn invalidate(paths: &BTreeSet<PathBuf>) {
 +        paths.iter().for_each(|path| {
 +            STAMP_CACHE.remove(path);
 +        });
++    }
++
++    pub(crate) fn clear_cache() {
++        STAMP_CACHE.clear();
 +    }
  }
  
@@ -648,18 +669,17 @@ index db11359..2b16c54 100644
      syntax::{SyntaxTree, helpers},
      text_pos::utf16_column_of_byte_offset,
      vfs::FileId,
-@@ -45,8 +48,9 @@ use crate::{
+@@ -45,8 +48,8 @@ use crate::{
  /// Maintains a per-document cache of parsed AST indices so that repeated
  /// jumps within the same file are instant.
  pub struct DefinitionProvider {
 -    cache: DashMap<FileId, (String, Arc<AstIndex>)>,
      build_locks: DashMap<FileId, Arc<std::sync::Mutex<()>>>,
-+    ast_queue: std::sync::Mutex<()>,
 +    compiler: Arc<MetalCompiler>,
      project_index: Arc<ProjectIndex>,
      project_graph: Arc<ProjectGraph>,
      project_graph_depth: AtomicUsize,
-@@ -62,9 +66,14 @@ impl Default for DefinitionProvider {
+@@ -62,9 +65,13 @@ impl Default for DefinitionProvider {
  
  impl DefinitionProvider {
      pub fn new() -> Self {
@@ -670,7 +690,6 @@ index db11359..2b16c54 100644
          Self {
 -            cache: DashMap::new(),
              build_locks: DashMap::new(),
-+            ast_queue: std::sync::Mutex::new(()),
 +            compiler,
              project_index: Arc::new(ProjectIndex::new()),
              project_graph: Arc::new(ProjectGraph::new()),
@@ -785,7 +804,7 @@ index db11359..2b16c54 100644
                  && is_system_header(&def.file)
              {
                  return None;
-@@ -580,69 +616,82 @@ impl DefinitionProvider {
+@@ -580,69 +614,81 @@ impl DefinitionProvider {
          include_paths: &[String],
          is_cancelled: &dyn Fn() -> bool,
      ) -> Option<(Arc<AstIndex>, IndexLoadSource)> {
@@ -881,7 +900,6 @@ index db11359..2b16c54 100644
          }
  
 -        // Check cancellation before the expensive AST dump.
-+        let _permit = self.ast_queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
          if is_cancelled() {
 -            debug!("[goto-def] cancelled before AST dump");
              return None;

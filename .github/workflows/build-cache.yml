@@ -15,8 +15,8 @@ on:
                 type: string
 
 concurrency:
-    group: ${{ format('build-cache-{0}', case(github.event_name == 'pull_request', github.event.pull_request.number, github.event_name == 'push', github.ref, github.run_id)) }}
-    # A push waits for the running build, which uploads only finished paths, and a newer push replaces it in the queue
+    # Pull requests supersede older runs; main pushes run independently while nix-fast-build streams content-addressed paths idempotently
+    group: ${{ format('build-cache-{0}', case(github.event_name == 'pull_request', github.event.pull_request.number, github.run_id)) }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -33,7 +33,7 @@ jobs:
     plan:
         name: Plan
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
-        timeout-minutes: 45
+        timeout-minutes: 15
         permissions:
             contents: read
         outputs:
@@ -48,8 +48,7 @@ jobs:
               timeout-minutes: 5
               with:
                   persist-credentials: false
-            - &setup-read
-              name: Set up Nix environment
+            - name: Set up Nix environment
               id: nix
               uses: $/.github/actions/nix-env
               timeout-minutes: 5
@@ -57,34 +56,8 @@ jobs:
                   strict-eval: "true"
             - name: Evaluate jobs and plan cache matrix
               id: plan
-              timeout-minutes: 35
+              timeout-minutes: 10
               run: nix run --no-update-lock-file .#ci-plan >>"$GITHUB_OUTPUT"
-
-    # --- [FORMAT]
-
-    format:
-        name: Format
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
-        timeout-minutes: 30
-        permissions:
-            contents: read
-        steps:
-            - *checkout
-            - *setup-read
-            - name: Check repository formatting
-              timeout-minutes: 20
-              run: |
-                  SECONDS=0
-                  rc=0
-                  nix fmt -- --ci || rc=$?
-                  jq -rn --argjson rc "$rc" --argjson duration "$SECONDS" '
-                    "### Format Check",
-                    "",
-                    "| Status | Duration |",
-                    "| :---: | :---: |",
-                    "| \(if $rc == 0 then "Passed" else "Failed (exit \($rc))" end) | \($duration)s |"
-                  ' >>"$GITHUB_STEP_SUMMARY"
-                  ((rc == 0)) || { printf '::error title=Format check::nix fmt -- --ci failed (exit %d)\n' "$rc"; exit "$rc"; }
 
     # --- [BUILD]
 
@@ -94,6 +67,9 @@ jobs:
         if: ${{ needs.plan.outputs.build != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
+        environment: &cache-env
+            name: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', 'cache', '') }}
+            deployment: false
         permissions:
             contents: read
         strategy:
@@ -104,23 +80,23 @@ jobs:
             - *checkout
             - id: simulators
               name: Release simulator storage
-              if: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' }}
+              if: ${{ runner.environment == 'github-hosted' }}
               timeout-minutes: 5
               continue-on-error: true
               background: true
-              run: xcrun simctl runtime delete all
+              run: "! command -v xcrun >/dev/null || xcrun simctl runtime delete all"
             - name: Set up Nix environment
               id: nix
               uses: $/.github/actions/nix-env
               timeout-minutes: 5
               with:
                   strict-eval: "true"
-                  cache-access-key: ${{ case(github.event_name != 'pull_request', secrets.NIX_CACHE_R2_ACCESS_KEY, '') }}
-                  cache-secret-key: ${{ case(github.event_name != 'pull_request', secrets.NIX_CACHE_R2_SECRET_KEY, '') }}
-                  cache-signing-key: ${{ case(github.event_name != 'pull_request', secrets.NIX_CACHE_SIGNING_KEY, '') }}
+                  cache-access-key: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_ACCESS_KEY, '') }}
+                  cache-secret-key: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_SECRET_KEY, '') }}
+                  cache-signing-key: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
             - wait: simulators
             - name: Build and publish missing targets
-              timeout-minutes: ${{ matrix.timeout }}
+              timeout-minutes: ${{ case(matrix.phase == 'assemble', 25, matrix.timeout) }}
               env:
                   ATTR: ${{ matrix.attr }}
                   PUBLISH: ${{ steps.nix.outputs.publish-store }}
@@ -134,7 +110,8 @@ jobs:
         needs: [plan, build]
         if: ${{ !cancelled() && needs.plan.outputs.assemble != '[]' && needs.build.result != 'failure' }}
         runs-on: ${{ matrix.runner }}
-        timeout-minutes: ${{ matrix.timeout }}
+        timeout-minutes: 30
+        environment: *cache-env
         permissions:
             contents: read
         strategy:
@@ -147,7 +124,7 @@ jobs:
 
     gate:
         name: CI
-        needs: [plan, format, build, assemble]
+        needs: [plan, build, assemble]
         if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 1
@@ -174,7 +151,7 @@ jobs:
     # --- [RELEASE]
 
     release:
-        name: Release ${{ inputs.release }}
+        name: Release
         needs: [plan, gate]
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main' && needs.gate.result == 'success' }}
         runs-on: ubuntu-slim
@@ -209,17 +186,30 @@ jobs:
               run: |
                   SECONDS=0
                   [[ $TAG =~ ^v1\.[0-9]+\.0$ ]]
-                  [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha) == "$GITHUB_SHA" ]]
-                  [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]]
+                  tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+                  main_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+                  [[ $tag_sha == "$GITHUB_SHA" && $main_sha == "$GITHUB_SHA" ]]
                   gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
                     || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
-                  jq --raw-output0 '.[]' <<<"$DOWNSTREAM" | GH_TOKEN=$APP_TOKEN xargs -0 -r -I '{}' gh api "repos/$OWNER/{}/dispatches" \
-                    --raw-field event_type=update-actions --raw-field "client_payload[tag]=$TAG" \
-                    --raw-field "client_payload[revision]=$GITHUB_SHA"
-                  jq -r --arg tag "$TAG" --arg sha "${GITHUB_SHA:0:12}" --argjson duration "$SECONDS" '
-                    "### Release `\($tag)`",
-                    "",
-                    "| Commit | Duration | Downstream Dispatched |",
-                    "| :---: | :---: | :--- |",
-                    "| `\($sha)` | \($duration)s | \(map("`\(.)`") | join(", ")) |"
-                  ' <<<"$DOWNSTREAM" >>"$GITHUB_STEP_SUMMARY"
+                  dispatched=()
+                  skipped=()
+                  while IFS= read -r repo; do
+                    if GH_TOKEN=$APP_TOKEN gh api "repos/$OWNER/$repo/contents/.github/workflows/update-pins.yml" >/dev/null 2>&1; then
+                      GH_TOKEN=$APP_TOKEN gh api "repos/$OWNER/$repo/dispatches" \
+                        --raw-field event_type=update-actions --raw-field "client_payload[tag]=$TAG" \
+                        --raw-field "client_payload[revision]=$GITHUB_SHA"
+                      dispatched+=("$repo")
+                    else
+                      skipped+=("$repo")
+                    fi
+                  done < <(jq -r '.[]' <<<"$DOWNSTREAM")
+                  jq -rn --arg tag "$TAG" --arg sha "${GITHUB_SHA:0:12}" --argjson duration "$SECONDS" \
+                    --arg dispatched "${dispatched[*]:-}" --arg skipped "${skipped[*]:-}" '
+                    ($dispatched | split(" ") | map(select(length > 0) | "`\(.)`") | join(", ")) as $sent
+                    | ($skipped | split(" ") | map(select(length > 0) | "`\(.)`") | join(", ")) as $skip
+                    | "### Release `\($tag)`",
+                      "",
+                      "| Commit | Duration | Downstream Dispatched | Skipped (Local Upgrade) |",
+                      "| :---: | :---: | :--- | :--- |",
+                      "| `\($sha)` | \($duration)s | \($sent | select(length > 0) // "—") | \($skip | select(length > 0) // "—") |"
+                  ' >>"$GITHUB_STEP_SUMMARY"

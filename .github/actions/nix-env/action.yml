@@ -62,7 +62,7 @@ runs:
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Install Nix
           if: ${{ inputs.install == 'auto' }}
-          uses: NixOS/nix-installer-action@v1.1.0
+          uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
           env:
               # Build users match max-jobs = auto and hosted runners never back up: on macOS 32 users took 9 s and exclusions 22 s
               NIX_INSTALLER_NIX_BUILD_USER_COUNT: ${{ steps.settings.outputs.users }}
@@ -99,22 +99,30 @@ runs:
         - name: Enter development shell
           id: shell
           if: ${{ inputs.dev-shell != '' }}
-          uses: actions/github-script@v9.0.0
+          uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
           env:
               DEV_SHELL: ${{ inputs.dev-shell }}
           with:
               script: |
                   const startedAt = Date.now();
-                  const { mkdtempSync, readFileSync, realpathSync } = require('node:fs');
+                  const { mkdtempSync, readFileSync, realpathSync, rmSync } = require('node:fs');
                   const { join } = require('node:path');
                   const { DEV_SHELL, RUNNER_TEMP, NIX_JOB_TEMP = RUNNER_TEMP, PATH } = process.env;
                   // A host daemon must see the same job-temporary path as the container.
                   const work = mkdtempSync(join(NIX_JOB_TEMP, 'nix-shell-'));
                   const [snapshot, profile] = ['environment.json', 'profile'].map(name => join(work, name));
-                  await exec.exec('nix', ['develop', `.#${DEV_SHELL}`, '--no-update-lock-file',
-                    '--profile', profile, '--command', process.execPath, '-e',
-                    "require('node:fs').writeFileSync(process.argv[1], JSON.stringify(process.env))", snapshot]);
-                  const { PATH: shellPath, ...variables } = JSON.parse(readFileSync(snapshot, 'utf8'));
+                  let resolved;
+                  let shellPath;
+                  let variables;
+                  try {
+                    await exec.exec('nix', ['develop', `.#${DEV_SHELL}`, '--no-update-lock-file',
+                      '--profile', profile, '--command', process.execPath, '-e',
+                      "require('node:fs').writeFileSync(process.argv[1], JSON.stringify(process.env))", snapshot]);
+                    ({ PATH: shellPath, ...variables } = JSON.parse(readFileSync(snapshot, 'utf8')));
+                    resolved = realpathSync(profile);
+                  } finally {
+                    rmSync(work, { recursive: true, force: true });
+                  }
                   // Keep precedence when a hook promotes an inherited directory.
                   const prefix = shellPath.endsWith(':' + PATH) ? shellPath.slice(0, -PATH.length - 1) : shellPath === PATH ? '' : shellPath;
                   [...new Set(prefix.split(':').filter(Boolean))].toReversed().forEach(path => core.addPath(path));
@@ -128,10 +136,10 @@ runs:
                     await io.mkdirP('.cache');
                     await exec.exec('ln', ['-sfn', join(variables.LINT_HOME, '.config'), '.cache/lint']);
                   }
-                  core.setOutput('path', realpathSync(profile));
+                  core.setOutput('path', resolved);
                   core.setOutput('duration', String(Math.round((Date.now() - startedAt) / 1000)));
         - name: Publish development shell
-          if: ${{ inputs.publish == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
+          if: ${{ inputs.publish == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
           shell: bash
           env:
               DEV_SHELL: ${{ inputs.dev-shell }}
@@ -140,8 +148,8 @@ runs:
               ROOT: ${{ steps.shell.outputs.path }}
           run: |
               SECONDS=0
-              IFS=$'\t' read -r base skip_json conns timeout < <(
-                jq -r '.nixConf.private | "\(.store)\t\(.skipKeyPrefixes | tojson)\t\(.httpConnections)\t\(.connectTimeout)"' \
+              IFS=$'\t' read -r base skip_json conns publish_conns timeout < <(
+                jq -r '.nixConf.private | "\(.store)\t\(.skipKeyPrefixes | tojson)\t\(.httpConnections)\t\(.publishHttpConnections // .httpConnections)\t\(.connectTimeout)"' \
                   "$GITHUB_ACTION_PATH/versions.json"
               )
               root_hash=${ROOT#/nix/store/}
@@ -181,7 +189,8 @@ runs:
                   done | curl -sS --parallel --parallel-max "$conns" --connect-timeout "$timeout" -K -
                 )
               fi
-              (( ! ${#missing[@]} )) || nix copy --no-recursive --option http-connections "$conns" --to "$STORE" -- "${missing[@]}"
+              (( ! ${#missing[@]} )) || env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ENDPOINT_URL -u AWS_REGION \
+                nix copy --no-recursive --option http-connections "$publish_conns" --option http3 false --to "$STORE" -- "${missing[@]}"
               if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
                 uploaded_json='[]'
                 (( ! ${#missing[@]} )) || uploaded_json=$(printf '%s\n' "${missing[@]}" | jq -Rn '[inputs]')

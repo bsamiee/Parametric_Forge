@@ -1,18 +1,17 @@
 {
+  chordsBase,
   config,
   lib,
-  mkChords,
   ...
 }:
 let
   inherit (config.local.theme) roles;
-  baseChords = mkChords { isDarwin = false; };
-  inherit (baseChords) modes;
-  inherit (baseChords.zellij) next normal;
+  inherit (chordsBase) modes unlockKey;
+  inherit (chordsBase.zellij) next normal;
 
   # --- [BIND_ROWS] ----------------------------------------------------------------------
 
-  pH = baseChords.layers.hyper.zellij;
+  pH = chordsBase.layers.hyper.zellij;
   row = keys: actions: { inherit keys actions; };
   back =
     keys: action:
@@ -105,7 +104,7 @@ let
       chip = "LOCKED";
       fill = roles.surface.selected;
       done = false;
-      rows = [ (exit baseChords.unlockKey) ];
+      rows = [ (exit unlockKey) ];
     };
     tab = {
       chip = "TAB";
@@ -254,7 +253,7 @@ let
         (hintAs "[ ]" "guest/host" (back [ "[" ] { FocusGuestSession = { }; }))
         (back [ "]" ] { FocusHostSession = { }; })
         (hint "zoom host" (back [ "f" ] { ToggleHostFullscreen = { }; }))
-        # Session rename stays unbound because WezTerm attaches and polls each session by its workspace name
+        # Session rename stays unbound because WezTerm attaches each session by its workspace name
         (launch "s" "session-manager" "manager")
         (hint "detach" (row [ "d" ] [ { Detach = { }; } ]))
         (launch "l" "zellij:layout-manager" "layouts")

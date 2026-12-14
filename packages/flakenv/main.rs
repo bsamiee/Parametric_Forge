@@ -6,6 +6,7 @@ mod env;
 // --- [IMPORTS] -------------------------------------------------------------------------
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -15,9 +16,28 @@ use clap::{Parser, ValueEnum};
 use thiserror::Error;
 
 use crate::checkout::{Checkout, Policy};
-use crate::env::{Env, Layer, Patch};
+use crate::env::{EnvMap, EnvPatch, Layer, REPORTED, STATE};
 
 // --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub(crate) enum MissingReason {
+    Building,
+    Failed(String),
+}
+
+impl fmt::Display for MissingReason {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Building => {
+                out.write_str("is building, and `flakenv exec -- <command>` waits for it")
+            }
+            Self::Failed(error) => {
+                write!(out, "failed, and `flakenv reload` retries it: {error}")
+            }
+        }
+    }
+}
 
 #[derive(Debug, Error)]
 pub(crate) enum Error {
@@ -31,8 +51,12 @@ pub(crate) enum Error {
     Json(#[from] serde_json::Error),
     #[error("shell hook of {0} exited before exporting its environment")]
     Hook(PathBuf),
-    #[error("environment of {root} {state}")]
-    Missing { root: PathBuf, state: String },
+    #[error("environment of {} ({attr}) {reason}", root.display())]
+    Missing {
+        root: PathBuf,
+        attr: String,
+        reason: MissingReason,
+    },
     #[error("no flake.nix with flake.lock at or above {0}")]
     NoFlake(PathBuf),
     #[error("HOME and XDG_CACHE_HOME are unset")]
@@ -71,9 +95,6 @@ enum Action {
     Status,
     /// Drop environments without use and replaced ones past their term
     Prune,
-    /// Accept the agent hook the published terminal plugin still runs, which `CLAUDE_ENV_FILE` replaced
-    #[command(hide = true)]
-    Hook { agent: String },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -83,48 +104,73 @@ enum Format {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn cache_dir() -> Result<PathBuf, Error> {
+    let folder = |key: &str| {
+        std::env::var_os(key)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    folder("XDG_CACHE_HOME")
+        .or_else(|| folder("HOME").map(|home| home.join(".cache")))
+        .ok_or(Error::NoCache)
+        .map(|root| root.join(env!("CARGO_PKG_NAME")))
+}
+
 // Shells go on with what they have, so a missing environment costs one message and no failure
-fn sync(
-    env: &Env,
-    layer: Option<&Layer>,
-    cwd: &Path,
-    within: &Path,
-    cache: &Path,
-    policy: &Policy,
-) {
+fn sync(cwd: &Path, within: &Path, cache: &Path) {
     let within = within
         .canonicalize()
         .unwrap_or_else(|_| within.to_path_buf());
-    let patch = match Checkout::find(cwd, Some(&within), cache) {
-        None => env::leave_patch(env, layer),
-        Some(checkout) => match checkout.serve(&checkout.attr(cwd), env, policy) {
-            Ok(shell) => env::enter_patch(env, layer, &checkout.root, &shell),
-            Err(_) if layer.is_some_and(|held| held.is_resident(&checkout.root)) => Patch::new(),
-            Err(error) => {
-                _ = (!env::reported(env, &checkout.root)).then(|| eprintln!("flakenv: {error}"));
-                env::report_patch(env, layer, &checkout.root)
+    let checkout = Checkout::find(cwd, Some(&within), cache);
+    if checkout.is_none()
+        && std::env::var_os(STATE).is_none()
+        && std::env::var_os(REPORTED).is_none()
+    {
+        return;
+    }
+    let env = EnvMap::from_process();
+    let layer = Layer::of(&env);
+    let policy = Policy::from_env(&env);
+    let patch = match checkout {
+        None => env::leave_patch(&env, layer.as_ref()),
+        Some(checkout) => {
+            let attr = checkout.attr(cwd);
+            match checkout.serve(&attr, &env, &policy) {
+                Ok(shell) => env::enter_patch(&env, layer.as_ref(), &checkout.root, &attr, &shell),
+                Err(_)
+                    if layer
+                        .as_ref()
+                        .is_some_and(|held| held.is_resident(&checkout.root, &attr)) =>
+                {
+                    EnvPatch::empty()
+                }
+                Err(error) => {
+                    _ = (!env::reported(&env, &checkout.root, &attr))
+                        .then(|| eprintln!("flakenv: {error}"));
+                    env::report_patch(&env, layer.as_ref(), &checkout.root, &attr)
+                }
             }
-        },
+        }
     };
-    print!("{}", env::render(&patch));
+    print!("{}", patch.render());
 }
 
 // Explicit `nix develop` sessions keep their own environment
 fn project_patch(
-    env: &Env,
+    env: &EnvMap,
     layer: Option<&Layer>,
     cwd: &Path,
     cache: &Path,
     choice: Option<&str>,
     policy: &Policy,
-) -> Result<Patch, Error> {
+) -> Result<EnvPatch, Error> {
     match Checkout::find(cwd, None, cache) {
-        _ if choice.is_none() && env.contains_key("IN_NIX_SHELL") => Ok(Patch::new()),
+        _ if choice.is_none() && env.contains_key("IN_NIX_SHELL") => Ok(EnvPatch::empty()),
         Some(checkout) => {
             let base = env::leave_with(env, layer);
             checkout
                 .wait(cwd, choice, &base, policy)
-                .map(|shell| env::enter_patch(env, layer, &checkout.root, &shell))
+                .map(|(attr, shell)| env::enter_patch(env, layer, &checkout.root, &attr, &shell))
         }
         None if choice.is_some() => Err(Error::NoFlake(cwd.to_path_buf())),
         None => Ok(env::leave_patch(env, layer)),
@@ -133,29 +179,19 @@ fn project_patch(
 
 fn run() -> Result<(), Error> {
     let action = Action::parse();
-    let env = std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-        .collect::<Env>();
-    let layer = Layer::of(&env);
-    let policy = Policy::from_env(&env);
-    let folder = |key: &str| {
-        env.get(key)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    let cache = folder("XDG_CACHE_HOME")
-        .or_else(|| folder("HOME").map(|home| home.join(".cache")))
-        .ok_or(Error::NoCache)?
-        .join(env!("CARGO_PKG_NAME"));
+    let cache = cache_dir()?;
     // Removed working folder belongs to no project
     let cwd = std::env::current_dir().unwrap_or_default();
     let checkout = || Checkout::find(&cwd, None, &cache).ok_or_else(|| Error::NoFlake(cwd.clone()));
     match action {
         Action::Sync { within } => {
-            sync(&env, layer.as_ref(), &cwd, &within, &cache, &policy);
+            sync(&cwd, &within, &cache);
             Ok(())
         }
         Action::Exec { dev_shell, command } => {
+            let env = EnvMap::from_process();
+            let layer = Layer::of(&env);
+            let policy = Policy::from_env(&env);
             let patch = project_patch(
                 &env,
                 layer.as_ref(),
@@ -164,7 +200,7 @@ fn run() -> Result<(), Error> {
                 dev_shell.as_deref(),
                 &policy,
             )?;
-            let target = env::apply(env, patch);
+            let target = env.apply(patch);
             let (program, args) = command.split_first().map_or_else(
                 || (OsStr::new(""), [].as_slice()),
                 |(head, tail)| (head.as_os_str(), tail),
@@ -172,7 +208,7 @@ fn run() -> Result<(), Error> {
             let source = Command::new(program)
                 .args(args)
                 .env_clear()
-                .envs(target)
+                .envs(target.iter())
                 .exec();
             Err(Error::Spawn {
                 program: program.into(),
@@ -182,30 +218,35 @@ fn run() -> Result<(), Error> {
         Action::Export {
             format: Format::Json,
         } => {
-            let patch = env::plain(project_patch(
-                &env,
-                layer.as_ref(),
-                &cwd,
-                &cache,
-                None,
-                &policy,
-            )?);
+            let env = EnvMap::from_process();
+            let layer = Layer::of(&env);
+            let policy = Policy::from_env(&env);
+            let patch = project_patch(&env, layer.as_ref(), &cwd, &cache, None, &policy)?.plain();
             println!("{}", serde_json::to_string(&patch)?);
             Ok(())
         }
         Action::Reload => {
+            let env = EnvMap::from_process();
+            let layer = Layer::of(&env);
+            let policy = Policy::from_env(&env);
             let checkout = checkout()?;
             let base = env::leave_with(&env, layer.as_ref());
             checkout
                 .build(&checkout.attr(&cwd), true, &base, &policy)
-                .map(drop)
+                .map(|_| ())
         }
         Action::Refresh { attr } => {
             released();
+            let env = EnvMap::from_process();
+            let layer = Layer::of(&env);
+            let policy = Policy::from_env(&env);
             let base = env::leave_with(&env, layer.as_ref());
-            checkout()?.refresh(&attr, false, &base, &policy).map(drop)
+            checkout()?
+                .refresh(&attr, false, &base, &policy)
+                .map(|_| ())
         }
         Action::Status => {
+            let policy = Policy::from_process();
             let checkout = checkout()?;
             let attr = checkout.attr(&cwd);
             println!(
@@ -220,13 +261,7 @@ fn run() -> Result<(), Error> {
                 .for_each(|error| println!("refresh: {error}"));
             Ok(())
         }
-        Action::Prune => checkout::prune(&cache, &policy),
-        Action::Hook { .. } => io::copy(&mut io::stdin(), &mut io::sink())
-            .map(drop)
-            .map_err(|source| Error::Io {
-                path: "/dev/stdin".into(),
-                source,
-            }),
+        Action::Prune => checkout::prune(&cache, &Policy::from_process()),
     }
 }
 

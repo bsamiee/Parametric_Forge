@@ -336,14 +336,13 @@ let
   # Shifted punctuation binds its glyph with and without Shift, since terminals report either form
   bindKeys =
     prefix: k:
-    {
-      true = map (p: "${p} ${shiftedGlyph.${k}}") [
+    if lib.hasInfix "Shift" prefix && shiftedGlyph ? ${k} then
+      map (p: "${p} ${shiftedGlyph.${k}}") [
         prefix
         (lib.concatStringsSep " " (lib.remove "Shift" (lib.splitString " " prefix)))
-      ];
-      false = [ "${prefix} ${k}" ];
-    }
-    .${lib.boolToString (lib.hasInfix "Shift" prefix && shiftedGlyph ? ${k})};
+      ]
+    else
+      [ "${prefix} ${k}" ];
   hints =
     rows:
     rows
@@ -353,6 +352,15 @@ let
       inherit (r.hint) l;
     });
   bindsOf = prefix: map (r: bind (lib.concatMap (bindKeys prefix) r.keys) r.actions);
+
+  chordsBase = {
+    inherit
+      layers
+      modes
+      unlockKey
+      ;
+    zellij = { inherit next normal; };
+  };
 
   # --- [BUILDER] ------------------------------------------------------------------------
 
@@ -383,19 +391,6 @@ let
           }
           normal
         ] { sheet.label = "claude pane kept by its supervisor"; })
-        (row "a" [
-          {
-            Run = {
-              _args = [
-                "atuin"
-                "resume"
-              ];
-              floating = true;
-              close_on_exit = true;
-            };
-          }
-          normal
-        ] { sheet.label = "resume agent thread"; })
         (row sheetKey [ cheatsheet normal ] { sheet.label = "cheatsheet"; })
       ];
       sheet = lib.mergeAttrsList [
@@ -536,7 +531,7 @@ in
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  _module.args = { inherit mkChords; };
+  _module.args = { inherit chordsBase mkChords; };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 

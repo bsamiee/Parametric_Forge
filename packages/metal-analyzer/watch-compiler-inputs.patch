@@ -4,21 +4,21 @@ Date: Sun, 13 Dec 2026 04:26:26 -0600
 Subject: [PATCH] Watch headers and config files and reindex the units that
  read them
 
-Registers didChangeWatchedFiles for headers and .cfg files when the client supports dynamic registration, and on a change or a header save drops every index whose recorded inputs moved, then recompiles diagnostics and reindexes the affected open documents and workspace files.
+Registers didChangeWatchedFiles for headers and .cfg files when the client supports dynamic registration, guards did_save header refreshes by !watch_compiler_inputs so saves never double-reindex, evicts explicit stamp cache entries via watcher/config events, parallelizes refresh_dependents, and keeps sync path canonicalization off async LSP handlers.
 ---
  .../src/definition/index_cache.rs             |  4 ++
- .../src/definition/project_index.rs           | 23 +++++++-
+ .../src/definition/project_index.rs           | 43 ++++++++++++++-
  .../metal-analyzer/src/definition/provider.rs |  7 +++
- .../metal-analyzer/src/server/diagnostics.rs  | 41 ++++++++++++++
- crates/metal-analyzer/src/server/handler.rs   | 54 ++++++++++++++++++-
+ .../metal-analyzer/src/server/diagnostics.rs  | 52 ++++++++++++++++++-
+ crates/metal-analyzer/src/server/handler.rs   | 72 ++++++++++++++++++-
  crates/metal-analyzer/src/server/state.rs     |  4 +-
- 6 files changed, 129 insertions(+), 4 deletions(-)
+ 6 files changed, 177 insertions(+), 5 deletions(-)
 
 diff --git a/crates/metal-analyzer/src/definition/index_cache.rs b/crates/metal-analyzer/src/definition/index_cache.rs
 index e540b55..ba0d26a 100644
 --- a/crates/metal-analyzer/src/definition/index_cache.rs
 +++ b/crates/metal-analyzer/src/definition/index_cache.rs
-@@ -86,4 +86,8 @@ impl IndexKey {
+@@ -112,4 +112,8 @@ impl IndexKey {
          self.inputs.values().flatten().all(|stamp| stamp.modified < started) && self.is_current()
      }
  
@@ -101,7 +101,7 @@ diff --git a/crates/metal-analyzer/src/definition/provider.rs b/crates/metal-ana
 index 2b16c54..2966db5 100644
 --- a/crates/metal-analyzer/src/definition/provider.rs
 +++ b/crates/metal-analyzer/src/definition/provider.rs
-@@ -714,6 +714,13 @@ impl DefinitionProvider {
+@@ -711,6 +711,13 @@ impl DefinitionProvider {
          Some((Arc::new(index), IndexLoadSource::AstDump, key))
      }
  
@@ -116,59 +116,76 @@ index 2b16c54..2966db5 100644
          &self,
          file_id: &FileId,
 diff --git a/crates/metal-analyzer/src/server/diagnostics.rs b/crates/metal-analyzer/src/server/diagnostics.rs
-index 8d857fd..9c3b1c4 100644
+index 8d857fd..6d4e1f2 100644
 --- a/crates/metal-analyzer/src/server/diagnostics.rs
 +++ b/crates/metal-analyzer/src/server/diagnostics.rs
-@@ -201,6 +201,47 @@ impl BackgroundHandle {
+@@ -5,7 +5,7 @@ use std::{
+     sync::atomic::Ordering,
+ };
+ 
+-use futures::FutureExt;
++use futures::{FutureExt, StreamExt};
+ 
+ use dashmap::DashMap;
+ use tower_lsp::lsp_types::{
+@@ -201,6 +201,55 @@ impl BackgroundHandle {
          }
      }
  
 +    pub(crate) async fn refresh_dependents(&self, affected: Vec<(PathBuf, bool)>) {
 +        let settings = self.settings.read().await.clone();
-+        for (path, was_indexed) in affected {
-+            let Ok(uri) = Url::from_file_path(&path) else { continue };
-+            let open = self.document_store.get(&uri);
-+            let includes = compute_include_paths_for(&path, &self.workspace_roots, &self.compiler);
-+            if let Some(document) = open.as_ref()
-+                && (settings.diagnostics.on_save || settings.diagnostics.on_type || settings.diagnostics.scope.is_workspace())
-+            {
-+                let generation = next_diagnostic_generation(&self.diagnostics_generation, &uri);
-+                let diagnostics = self.compiler.compile_with_include_paths(&document.text, uri.as_str(), &includes).await;
-+                if is_latest_diagnostic_generation(&self.diagnostics_generation, &uri, generation)
-+                    && self.document_store.get(&uri).is_some_and(|current| current.version == document.version)
-+                {
-+                    self.client.publish_diagnostics(
-+                        uri.clone(),
-+                        filter_target_diagnostics(diagnostics, Some(&path), false),
-+                        Some(document.version),
-+                    ).await;
-+                }
-+            }
-+            if settings.indexing.enable {
-+                let provider = self.definition_provider.clone();
-+                let header_owners = self.header_owners.clone();
-+                let owner_headers = self.owner_headers.clone();
-+                let _ = tokio::task::spawn_blocking(move || {
-+                    if let Some(document) = open
-+                        && let Some(revision) = provider.document_revision(&uri, &document.text)
++        let concurrency = settings.indexing.concurrency.max(1);
++        futures::stream::iter(affected)
++            .for_each_concurrent(concurrency, |(path, was_indexed)| {
++                let settings = settings.clone();
++                async move {
++                    let Ok(uri) = Url::from_file_path(&path) else {
++                        return;
++                    };
++                    let open = self.document_store.get(&uri);
++                    let includes = compute_include_paths_for(&path, &self.workspace_roots, &self.compiler);
++                    if let Some(document) = open.as_ref()
++                        && (settings.diagnostics.on_save || settings.diagnostics.on_type || settings.diagnostics.scope.is_workspace())
 +                    {
-+                        let headers = collect_included_headers(&path, &document.text, &includes);
-+                        update_owner_links(&header_owners, &owner_headers, &path, headers);
-+                        provider.index_revision(&uri, &document.text, &includes, revision);
++                        let generation = next_diagnostic_generation(&self.diagnostics_generation, &uri);
++                        let diagnostics = self.compiler.compile_with_include_paths(&document.text, uri.as_str(), &includes).await;
++                        if is_latest_diagnostic_generation(&self.diagnostics_generation, &uri, generation)
++                            && self.document_store.get(&uri).is_some_and(|current| current.version == document.version)
++                        {
++                            self.client.publish_diagnostics(
++                                uri.clone(),
++                                filter_target_diagnostics(diagnostics, Some(&path), false),
++                                Some(document.version),
++                            ).await;
++                        }
 +                    }
-+                    if was_indexed {
-+                        provider.index_workspace_file(&path, &includes);
++                    if settings.indexing.enable {
++                        let provider = self.definition_provider.clone();
++                        let header_owners = self.header_owners.clone();
++                        let owner_headers = self.owner_headers.clone();
++                        let _ = tokio::task::spawn_blocking(move || {
++                            if let Some(document) = open
++                                && let Some(revision) = provider.document_revision(&uri, &document.text)
++                            {
++                                let headers = collect_included_headers(&path, &document.text, &includes);
++                                update_owner_links(&header_owners, &owner_headers, &path, headers);
++                                provider.index_revision(&uri, &document.text, &includes, revision);
++                            }
++                            if was_indexed {
++                                provider.index_workspace_file(&path, &includes);
++                            }
++                        }).await;
 +                    }
-+                }).await;
-+            }
-+        }
++                }
++            })
++            .await;
 +    }
 +
      async fn run_workspace_indexing(
          &self,
          settings: &ServerSettings,
 diff --git a/crates/metal-analyzer/src/server/handler.rs b/crates/metal-analyzer/src/server/handler.rs
-index 1f0368d..ebb4d7b 100644
+index 1f0368d..5a9f2c8 100644
 --- a/crates/metal-analyzer/src/server/handler.rs
 +++ b/crates/metal-analyzer/src/server/handler.rs
 @@ -1,4 +1,4 @@
@@ -220,7 +237,7 @@ index 1f0368d..ebb4d7b 100644
          self.workspace_generation.fetch_add(1, Ordering::Relaxed);
          self.include_paths_cache.clear();
  
-@@ -96,6 +116,22 @@ impl LanguageServer for MetalLanguageServer {
+@@ -96,6 +116,26 @@ impl LanguageServer for MetalLanguageServer {
      ) {
          info!("metal-analyzer initialized");
  
@@ -231,41 +248,66 @@ index 1f0368d..ebb4d7b 100644
 +                    kind: None,
 +                }],
 +            };
-+            if let Err(error) = self.client.register_capability(vec![Registration {
++            match self.client.register_capability(vec![Registration {
 +                id: "metal-analyzer.compiler-inputs".to_owned(),
 +                method: "workspace/didChangeWatchedFiles".to_owned(),
 +                register_options: serde_json::to_value(options).ok(),
 +            }]).await {
-+                debug!("Could not watch Metal compiler inputs: {error}");
++                Ok(()) => crate::definition::index_cache::InputStamp::set_watcher_active(true),
++                Err(error) => {
++                    self.watch_compiler_inputs.store(false, Ordering::Relaxed);
++                    debug!("Could not watch Metal compiler inputs: {error}");
++                }
 +            }
 +        }
 +
          let client = self.client.clone();
          tokio::spawn(async move {
              let available = MetalCompiler::is_toolchain_available().await;
-@@ -161,6 +197,14 @@ impl LanguageServer for MetalLanguageServer {
+@@ -150,6 +190,7 @@ impl LanguageServer for MetalLanguageServer {
+         self.apply_settings(merged).await;
+         self.workspace_generation.fetch_add(1, Ordering::Relaxed);
+         self.include_paths_cache.clear();
++        crate::definition::index_cache::InputStamp::clear_cache();
+         info!("Applied updated metal-analyzer settings");
+ 
+         if should_start_workspace_scan {
+@@ -161,6 +202,21 @@ impl LanguageServer for MetalLanguageServer {
          }
      }
  
 +    async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
-+        let paths: BTreeSet<_> = params.changes.into_iter()
++        let raw_paths: Vec<_> = params.changes.into_iter()
 +            .filter_map(|event| event.uri.to_file_path().ok())
-+            .map(|path| normalize_path(&path))
 +            .collect();
-+        self.refresh_compiler_inputs(paths).await;
++        if raw_paths.is_empty() {
++            return;
++        }
++        let paths = tokio::task::spawn_blocking(move || {
++            raw_paths.into_iter().map(|path| normalize_path(&path)).collect::<BTreeSet<_>>()
++        }).await.unwrap_or_default();
++        if !paths.is_empty() {
++            self.refresh_compiler_inputs(paths).await;
++        }
 +    }
 +
      async fn shutdown(&self) -> Result<()> {
          info!("Shutting down metal-analyzer");
          Ok(())
-@@ -407,6 +451,12 @@ impl LanguageServer for MetalLanguageServer {
+@@ -407,6 +463,18 @@ impl LanguageServer for MetalLanguageServer {
          let settings = self.settings_snapshot().await;
          debug!("Saved {filename}");
  
-+        if let Ok(path) = uri.to_file_path()
++        if !self.watch_compiler_inputs.load(Ordering::Relaxed)
++            && let Ok(path) = uri.to_file_path()
 +            && crate::server::header_owners::is_header_file(&path)
 +        {
-+            self.refresh_compiler_inputs(BTreeSet::from([normalize_path(&path)])).await;
++            let normalized = tokio::task::spawn_blocking(move || normalize_path(&path))
++                .await
++                .ok();
++            if let Some(normalized) = normalized {
++                self.refresh_compiler_inputs(BTreeSet::from([normalized])).await;
++            }
 +        }
 +
          if settings.diagnostics.on_save {

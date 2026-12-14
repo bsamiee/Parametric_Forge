@@ -6,7 +6,7 @@
   nodeRuntimes ? [ "node24" ],
   pins,
   pkgs,
-  runCommandLocal,
+  runCommand,
   stdenv,
 }:
 let
@@ -33,9 +33,9 @@ in
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 {
-  false = upstream;
+  false = lib.addMetaAttrs { hydraPlatforms = [ ]; } upstream;
   true =
-    runCommandLocal "github-runner-${upstream.version}"
+    runCommand "github-runner-${upstream.version}"
       {
         nativeBuildInputs = [ lndir ];
         inherit (upstream)

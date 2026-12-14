@@ -3,12 +3,12 @@ From: owner <owner@localhost>
 Date: Sun, 13 Dec 2026 09:20:00 -0600
 Subject: [PATCH] Ask the guest whether it is busy before an idle stop
 
-vzvm 1.1.0 stops an on-demand guest once no forwarded connection has been open for the idle period, which ends work no connection carries, such as a detached container. An optional busyVsockPort names a guest vsock port asked when the period ends: any reply byte, or no reply within 5 s, re-arms the timer; an empty reply or a refused connection stops the guest as before. A connection or stop during the probe ends that idle period, so its answer is dropped.
+vzvm 1.1.0 stops an on-demand guest once no forwarded connection has been open for the idle period, which ends work no connection carries, such as a detached container. An optional busyVsockPort names a guest vsock port asked asynchronously over a cancellable DispatchSourceRead when the period ends: any reply byte re-arms the timer, consecutive timeouts are bounded so a wedged busy daemon cannot block shutdown indefinitely, and an empty reply, refused connection, or client arrival/stop cancels or finishes immediately with zero blocked GCD threads.
 ---
- Sources/vzvm/Config.swift  |  5 ++++-
- Sources/vzvm/Machine.swift | 46 +++++++++++++++++++++++++++++++++++---
- Sources/vzvm/main.swift    |  1 +
- 3 files changed, 48 insertions(+), 4 deletions(-)
+ Sources/vzvm/Config.swift  |   5 +-
+ Sources/vzvm/Machine.swift | 133 +++++++++++++++++++++++++++++++++++--
+ Sources/vzvm/main.swift    |   1 +
+ 3 files changed, 133 insertions(+), 6 deletions(-)
 
 diff --git a/Sources/vzvm/Config.swift b/Sources/vzvm/Config.swift
 index 25ae570..672c5d1 100644
@@ -38,15 +38,17 @@ index 25ae570..672c5d1 100644
  
    struct Disk: Decodable {
 diff --git a/Sources/vzvm/Machine.swift b/Sources/vzvm/Machine.swift
-index f17f700..f8848b8 100644
+index f17f700..a4c8d12 100644
 --- a/Sources/vzvm/Machine.swift
 +++ b/Sources/vzvm/Machine.swift
-@@ -8,10 +8,14 @@ final class Machine {
+@@ -8,10 +8,16 @@ final class Machine {
    static let stopGraceSeconds = 30
    /// Interval at which the ACPI power button is pressed again while stopping.
    static let powerButtonIntervalSeconds = 2
-+  /// Probe replies wait this long before the guest counts as busy.
-+  static let busyReplyMilliseconds: Int32 = 5000
++  /// Probe replies wait this long before counting as a timeout.
++  static let busyReplyTimeout = DispatchTimeInterval.seconds(5)
++  /// Consecutive probe timeouts allowed before stopping an unresponsive guest.
++  static let maxConsecutiveBusyTimeouts = 3
  
    let queue: DispatchQueue
    /// Seconds. Kept integral: a round trip through Double traps near Int.max.
@@ -56,7 +58,13 @@ index f17f700..f8848b8 100644
    private let scheduler: Scheduler
    /// Builds a fresh guest per boot: a stopped VZVirtualMachine cannot be started again.
    private let makeGuest: () throws -> Guest
-@@ -26,12 +30,14 @@ final class Machine {
+@@ -22,16 +28,20 @@ final class Machine {
+   private var state = State.stopped
+   private var connections = 0
+   private var idleTimer: DispatchWorkItem?
++  private var busyProbe: BusyProbe?
++  private var consecutiveBusyTimeouts = 0
+   private var terminating = false
  
    init(
      idleTimeoutSeconds: Int?,
@@ -71,23 +79,59 @@ index f17f700..f8848b8 100644
      self.queue = queue
      self.scheduler = scheduler ?? QueueScheduler(queue: queue)
      self.makeGuest = makeGuest
-@@ -84,14 +90,68 @@ final class Machine {
+@@ -64,8 +74,8 @@ final class Machine {
+   func connectionOpened() {
+     queue.async {
+       self.connections += 1
+-      self.idleTimer?.cancel()
+-      self.idleTimer = nil
++      self.consecutiveBusyTimeouts = 0
++      self.cancelIdleWork()
+       if self.onDemand && self.state == .stopped && !self.terminating {
+         Log.info("incoming connection; booting guest")
+         self.boot()
+@@ -80,18 +90,83 @@ final class Machine {
+     }
+   }
+ 
++  private func cancelIdleWork() {
++    idleTimer?.cancel()
++    idleTimer = nil
++    busyProbe?.cancel()
++    busyProbe = nil
++  }
++
+   private func armIdleTimer() {
      guard let idleTimeoutSeconds, state == .running, connections == 0 else { return }
-     idleTimer?.cancel()
+-    idleTimer?.cancel()
++    cancelIdleWork()
      let timer = DispatchWorkItem { [weak self] in
 -      guard let self, self.connections == 0, self.state == .running else { return }
 -      Log.info("no connections for \(idleTimeoutSeconds)s; stopping guest")
 -      self.stopGuest()
 +      guard let self, self.connections == 0, self.state == .running, let period = self.idleTimer
 +      else { return }
-+      self.askBusy { busy in
++      self.askBusy(period: period) { outcome in
 +        // A connection, a stop, or a shutdown during the probe has ended this idle period
 +        guard self.idleTimer === period, !period.isCancelled else { return }
-+        switch busy {
-+        case true:
++        switch outcome {
++        case .busy:
++          self.consecutiveBusyTimeouts = 0
 +          Log.info("guest reports work after \(idleTimeoutSeconds)s without connections; staying up")
 +          self.armIdleTimer()
-+        case false:
++        case .timedOut:
++          self.consecutiveBusyTimeouts += 1
++          if self.consecutiveBusyTimeouts < Self.maxConsecutiveBusyTimeouts {
++            Log.warn(
++              "guest busy probe timed out (\(self.consecutiveBusyTimeouts)/\(Self.maxConsecutiveBusyTimeouts)); staying up")
++            self.armIdleTimer()
++          } else {
++            Log.warn(
++              "guest busy probe timed out \(self.consecutiveBusyTimeouts) consecutive times; stopping guest")
++            self.stopGuest()
++          }
++        case .idle:
++          self.consecutiveBusyTimeouts = 0
 +          Log.info("no connections for \(idleTimeoutSeconds)s; stopping guest")
 +          self.stopGuest()
 +        }
@@ -97,45 +141,36 @@ index f17f700..f8848b8 100644
      scheduler.schedule(after: .seconds(idleTimeoutSeconds), timer)
    }
  
-+  /// Any reply byte keeps the guest up, and so does a reply slower than the deadline;
-+  /// an empty reply or a port nothing listens on reads as idle.
-+  private func askBusy(_ answer: @escaping (Bool) -> Void) {
-+    guard let busyVsockPort, let guest else { return answer(false) }
-+    guest.connect(toPort: busyVsockPort) { result in
++  /// Non-blocking vsock read probe scheduled on `queue`: any reply byte keeps the guest up,
++  /// timeouts are bounded, and an empty reply or refused port reads as idle.
++  private func askBusy(period: DispatchWorkItem, _ answer: @escaping (BusyOutcome) -> Void) {
++    guard let busyVsockPort, let guest else { return answer(.idle) }
++    guest.connect(toPort: busyVsockPort) { [weak self] result in
++      guard let self else {
++        if case .success(let connection) = result { connection.close() }
++        return
++      }
 +      switch result {
 +      case .success(let connection):
-+        DispatchQueue.global().async {
-+          let busy = Self.waitForBusyReply(fd: connection.fileDescriptor)
-+          self.queue.async {
-+            connection.close()
-+            answer(busy)
-+          }
++        guard self.idleTimer === period, !period.isCancelled else {
++          connection.close()
++          return
 +        }
-+      case .failure: answer(false)
-+      }
-+    }
-+  }
-+
-+  /// Polls and reads one byte from the guest busy socket, retrying on EINTR until the deadline.
-+  private static func waitForBusyReply(fd: Int32) -> Bool {
-+    let deadline =
-+      DispatchTime.now().uptimeNanoseconds + UInt64(Self.busyReplyMilliseconds) * 1_000_000
-+    var reply = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-+    while true {
-+      let now = DispatchTime.now().uptimeNanoseconds
-+      guard now < deadline else { return true }
-+      let remainingMs = Int32(min(Int64(Int32.max), Int64((deadline - now + 999_999) / 1_000_000)))
-+      let ready = poll(&reply, 1, remainingMs)
-+      if ready == 0 { return true }
-+      if ready < 0 {
-+        if errno == EINTR { continue }
-+        return false
-+      }
-+      var byte: UInt8 = 0
-+      while true {
-+        let count = read(fd, &byte, 1)
-+        if count < 0 && errno == EINTR { continue }
-+        return count == 1
++        guard
++          let probe = BusyProbe(
++            connection: connection,
++            queue: self.queue,
++            scheduler: self.scheduler,
++            timeoutDelay: Self.busyReplyTimeout,
++            onComplete: { [weak self] outcome in
++              self?.busyProbe = nil
++              answer(outcome)
++            })
++        else {
++          return answer(.idle)
++        }
++        self.busyProbe = probe
++      case .failure: answer(.idle)
 +      }
 +    }
 +  }
@@ -143,6 +178,109 @@ index f17f700..f8848b8 100644
    private func boot() {
      dispatchPrecondition(condition: .onQueue(queue))
      let guest: Guest
+@@ -142,7 +215,7 @@ final class Machine {
+   func terminate() {
+     queue.async {
+       self.terminating = true
+-      self.idleTimer?.cancel()
++      self.cancelIdleWork()
+       switch self.state {
+       case .stopped: self.finish(ExitCode.ok)
+       case .stopping: break  // guestStopped() finishes once it is down
+@@ -156,6 +229,7 @@ final class Machine {
+     dispatchPrecondition(condition: .onQueue(queue))
+     // VZ rejects starting -> stopping, for requestStop() and stop().
+     guard let guest, state == .running else { return }
++    cancelIdleWork()
+     state = .stopping
+     Log.info("stopping guest")
+     if guest.canRequestStop {
+@@ -209,8 +283,8 @@ final class Machine {
+     dispatchPrecondition(condition: .onQueue(queue))
+     guest = nil
+     state = .stopped
+-    idleTimer?.cancel()
+-    idleTimer = nil
++    cancelIdleWork()
++    consecutiveBusyTimeouts = 0
+     guard onDemand && !terminating else {
+       finish(ExitCode.ok)
+       return
+@@ -223,3 +299,74 @@ final class Machine {
+     }
+   }
+ }
++
++private enum BusyOutcome {
++  case idle
++  case busy
++  case timedOut
++}
++
++/// Cancellable non-blocking single-byte probe over a guest vsock connection on the VM queue.
++private final class BusyProbe {
++  private let connection: VsockConnection
++  private let readSource: DispatchSourceRead
++  private var timeout: DispatchWorkItem?
++  private var finish: ((BusyOutcome) -> Void)?
++
++  init?(
++    connection: VsockConnection,
++    queue: DispatchQueue,
++    scheduler: Scheduler,
++    timeoutDelay: DispatchTimeInterval,
++    onComplete: @escaping (BusyOutcome) -> Void
++  ) {
++    let fd = dup(connection.fileDescriptor)
++    guard fd >= 0 else {
++      connection.close()
++      return nil
++    }
++    let flags = fcntl(fd, F_GETFL)
++    if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
++    self.connection = connection
++    self.readSource = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
++    self.finish = onComplete
++
++    readSource.setEventHandler { [weak self] in
++      guard let self else { return }
++      var byte: UInt8 = 0
++      let count = Darwin.read(fd, &byte, 1)
++      switch count {
++      case 1: self.complete(.busy)
++      case 0: self.complete(.idle)
++      default:
++        let err = errno
++        if err != EINTR && err != EAGAIN && err != EWOULDBLOCK { self.complete(.idle) }
++      }
++    }
++    readSource.setCancelHandler { Darwin.close(fd) }
++
++    let timer = DispatchWorkItem { [weak self] in self?.complete(.timedOut) }
++    self.timeout = timer
++    scheduler.schedule(after: timeoutDelay, timer)
++    readSource.resume()
++  }
++
++  private func complete(_ outcome: BusyOutcome) {
++    guard let handler = finish else { return }
++    finish = nil
++    timeout?.cancel()
++    timeout = nil
++    readSource.cancel()
++    connection.close()
++    handler(outcome)
++  }
++
++  func cancel() {
++    guard finish != nil else { return }
++    finish = nil
++    timeout?.cancel()
++    timeout = nil
++    readSource.cancel()
++    connection.close()
++  }
++}
 diff --git a/Sources/vzvm/main.swift b/Sources/vzvm/main.swift
 index db1c76e..41f459e 100644
 --- a/Sources/vzvm/main.swift
@@ -157,4 +295,3 @@ index db1c76e..41f459e 100644
      let configuration = try firstConfiguration ?? VirtualMachineBuilder.build(config)
 -- 
 2.56.1
-

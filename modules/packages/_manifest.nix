@@ -42,6 +42,7 @@ let
     {
       jar = true;
       mainProgram = null;
+      hydraPlatforms = [ ];
       sourceProvenance = [ "binaryBytecode" ];
       inherit homepage description;
       source = {
@@ -767,6 +768,7 @@ let
           homepage = "https://www.swift.org/install/macos/";
           source = {
             kind = "index";
+            cadence = "nightly";
             url = "https://www.swift.org/api/v1/install/dev/${branch}/macos.json";
             regex = ''"dir":"swift-(${lib.escapeRegex branch}-DEVELOPMENT-SNAPSHOT-[0-9-]+-[a-z])"'';
             assetUrl = "https://download.swift.org/swift-${branch}-branch/xcode/swift-{ver}/swift-{ver}-osx.pkg";
@@ -1010,24 +1012,18 @@ let
       }
     ) dotnetTools
   );
-  # Media, imaging, typography, and GUI recipes scoped to Darwin workstations
+  # Media, typography, and workstation recipes scoped to Darwin workstations
   darwinOnlyPackages = [
+    "aio-cli"
     "auto-editor"
-    "ffmpeg-full"
-    "fontforge"
     "fontheight-cli"
     "fonttools"
     "gallery-dl"
-    "gdal"
     "harfbuzz"
-    "manim"
-    "mpv-unwrapped"
-    "mupdf"
+    "mermaid-cli"
+    "npm-tools-workstation"
     "ocrmypdf"
-    "opencolorio"
-    "openimageio"
     "tesseract"
-    "whisper-cpp"
     "yt-dlp"
   ];
 in

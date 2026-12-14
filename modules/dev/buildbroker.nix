@@ -8,7 +8,6 @@
       # Expose user-profile /share/buildbroker/bin so hash-free PATH entries materialize under useUserPackages
       dev.environment.pathsToLink = [ "/share/buildbroker" ];
       role-workstation.imports = [ aspects.darwin.dev ];
-      role-agent-sandbox.imports = [ aspects.darwin.dev ];
     };
 
     # --- [HOME_MANAGER] -----------------------------------------------------------------
@@ -29,6 +28,7 @@
         environment = {
           # Daemon socket stays outside the temporary-directory cleaner
           BUILDBROKER_RUNTIME_DIR = cfg.runtimeDir;
+          BUILDBROKER_WRAPPER_SUBDIR = cfg.wrapperSubdir;
         }
         // lib.optionalAttrs (cfg.jobs != null) {
           BUILDBROKER_JOBS = toString cfg.jobs;
@@ -71,7 +71,6 @@
           tools = mkOption {
             type = types.listOf types.str;
             default = [
-              "cargo"
               "make"
               "ninja"
             ];

@@ -24,7 +24,7 @@ use crate::disk::DiskCache;
 use crate::error::CacheError;
 use crate::metrics::Metrics;
 use crate::remote::RemoteStore;
-use crate::server::AppState;
+use crate::server::{AppState, FetchFlights};
 use crate::upload::UploadQueue;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,19 +52,28 @@ async fn shutdown_signal() {
 
 async fn run() -> Result<(), CacheError> {
     let config = Config::from_env()?;
-    let disk = DiskCache::open_and_hydrate(config.cache_dir.clone(), config.max_disk_bytes).await?;
-    let remote = Arc::new(RemoteStore::new(&config.s3));
+    let cache_dir = config.cache_dir()?;
+    let listen_addr = config.listen();
+    let stream_buffer_bytes = config.stream_buffer_bytes.get();
+    let max_object_bytes = config.max_object_bytes();
+
+    let disk =
+        DiskCache::open_and_hydrate(cache_dir, config.max_disk_bytes, config.health_cache_ttl)
+            .await?;
+    let remote = Arc::new(RemoteStore::new(
+        &config.s3,
+        stream_buffer_bytes,
+        config.health_cache_ttl,
+        config.upload.concurrency,
+    ));
     let metrics = Arc::new(Metrics::new());
-    let auth = Authorizer::new(&config.read_write_token, config.read_only_token.as_deref());
-    let (uploads, upload_worker) = UploadQueue::spawn(
-        Arc::clone(&remote),
-        Arc::clone(&metrics),
-        config.upload.clone(),
-    );
+    let auth = Authorizer::new(&config.read_write_token, config.read_only_token());
+    let (uploads, upload_worker) =
+        UploadQueue::spawn(Arc::clone(&remote), Arc::clone(&metrics), &config.upload);
     let upload_depth = uploads.depth_handle();
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let evictor = tokio::spawn(Arc::clone(&disk).run_evictor(config.evict_sweep, shutdown_rx));
+    let evictor = tokio::spawn(Arc::clone(&disk).run_evictor(shutdown_rx));
 
     let state = AppState {
         auth,
@@ -72,21 +81,23 @@ async fn run() -> Result<(), CacheError> {
         remote,
         uploads,
         metrics,
-        stream_buffer_bytes: config.stream_buffer_bytes,
+        remote_fetches: FetchFlights::default(),
+        stream_buffer_bytes,
+        max_object_bytes,
     };
-    let listener = TcpListener::bind(config.listen)
+    let listener = TcpListener::bind(listen_addr)
         .await
         .map_err(|source| CacheError::Bind {
-            addr: config.listen,
+            addr: listen_addr,
             source,
         })?;
-    tracing::info!(addr = %config.listen, "listening");
+    tracing::info!(addr = %listen_addr, "listening");
 
     let serve_result = axum::serve(listener, server::router(state))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .map_err(|source| CacheError::Bind {
-            addr: config.listen,
+            addr: listen_addr,
             source,
         });
 

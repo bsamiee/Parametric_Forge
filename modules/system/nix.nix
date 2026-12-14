@@ -28,7 +28,10 @@ let
     # Failed derivation stops nothing else, and a cache that refuses, drops or stalls a transfer falls back to building within seconds
     keep-going = true;
     fallback = true;
-    keep-outputs = false;
+    # 1-state self-vacuuming: drop .drv graphs and build logs; keep-outputs defaults to false
+    keep-derivations = false;
+    keep-build-log = false;
+    always-allow-substitutes = true;
     download-buffer-size = transfer.downloadBufferSize;
     http-connections = transfer.httpConnections;
     max-substitution-jobs = transfer.maxSubstitutionJobs;
@@ -88,50 +91,105 @@ let
           nixConfig.nix.package
           pkgs.coreutils
           pkgs.curl
-          pkgs.findutils
+          pkgs.gawk
           pkgs.jq
         ];
         runtimeEnv.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
         text = ''
-          shopt -s nullglob
+          set -Eeuo pipefail
+          shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           SECONDS=0
           [[ -r ${lib.escapeShellArg secretFiles.signingKey} ]] || { printf 'nix-publish: no signing key at %s\n' ${lib.escapeShellArg secretFiles.signingKey} >&2; exit 1; }
-          batch=(${publishQueue}/[^.]*)
+          batch=(${lib.escapeShellArg publishQueue}/[^.]*)
           (( ''${#batch[@]} )) || exit 0
+
+          work=''${ mktemp -d; }
+          trap 'rm -rf -- "$work"' EXIT
+
+          quarantine() {
+            mkdir -p -- ${lib.escapeShellArg publish.quarantineDir}
+            mv -f -- "''${batch[@]}" ${lib.escapeShellArg publish.quarantineDir}/
+            printf 'nix-publish: quarantined %d queue files (%s) to %s\n' "''${#batch[@]}" "$1" ${lib.escapeShellArg publish.quarantineDir} >&2
+          }
+
           # Outputs collected after queueing leave the batch
-          mapfile -t paths < <(sort -u -- "''${batch[@]}" | xargs -r ls -d -- 2>/dev/null)
+          mapfile -t queued < <(sort -u -- "''${batch[@]}")
+          wait "$!"
+          paths=()
+          for path in "''${queued[@]}"; do
+            [[ ! -e $path ]] || paths+=("$path")
+          done
           (( ''${#paths[@]} )) || { rm -f -- "''${batch[@]}"; exit 0; }
-          # Skip paths already signed by an upstream or private cache before issuing remote lookups
-          info=$(nix path-info --json --json-format 1 -- "''${paths[@]}")
-          mapfile -t candidates < <(
-            jq -r --argjson skip ${lib.escapeShellArg (builtins.toJSON publish.skipKeyPrefixes)} '
-              to_entries[]
-              | select(.value != null)
-              | select((.value.signatures // []) | any(. as $sig | $skip | any($sig | startswith(.))) | not)
-              | .key
-            ' <<<"$info"
+
+          # Query full closure (-r) so eval-added source files enter the unsigned candidate set
+          rc=0
+          nix path-info -r --json --json-format 1 -- "''${paths[@]}" >"$work/info.json" 2>"$work/err" || rc=$?
+          if (( rc )); then
+            err=$(<"$work/err")
+            printf '%s\n' "$err" >&2
+            if [[ $err =~ cannot[[:space:]]connect|connection[[:space:]]refused|daemon ]]; then
+              exit "$rc"
+            fi
+            quarantine "path-info exited $rc"
+            exit 0
+          fi
+
+          # Exclude host-ephemeral paths (plus their referrers) and paths already signed by a trusted cache
+          mapfile -t pairs < <(
+            jq -r \
+              --argjson skip ${lib.escapeShellArg (builtins.toJSON publish.skipKeyPrefixes)} \
+              --argjson exclude ${lib.escapeShellArg (builtins.toJSON publish.excludePatterns)} '
+              [to_entries[] | select(.value != null)] as $entries
+              | ([$entries[] | select(.key as $k | any($exclude[]; $k | test(.))) | .key] | INDEX(.)) as $seed
+              | [$seed, $seed]
+              | until(.[1] == {};
+                  .[0] as $ex
+                  | ([$entries[] | select($ex[.key] == null and any(.value.references[]?; $ex[.] != null)) | .key] | INDEX(.)) as $more
+                  | [$ex + $more, $more]
+                )
+              | .[0] as $excluded
+              | $entries[]
+              | select($excluded[.key] == null)
+              | select(any(.value.signatures[]?; . as $sig | any($skip[]; $sig | startswith(.))) | not)
+              | (.key | ltrimstr("/nix/store/") | split("-")[0]), .key
+            ' "$work/info.json"
           )
+          wait "$!"
+
           # Check missing narinfos over the public CDN in one multiplexed curl process before S3 writes
-          mapfile -t missing < <(
-            (( ! ''${#candidates[@]} )) || {
-              sep=""
-              for path in "''${candidates[@]}"; do
-                hash=''${path#/nix/store/}
-                printf '%surl = "%s/%s.narinfo"\nhead\noutput = "/dev/null"\nwrite-out = "%%{http_code}\\t%s\\n"\n' \
-                  "$sep" ${lib.escapeShellArg private.store} "''${hash%%-*}" "$path"
-                sep=$'next\n'
-              done \
+          missing=()
+          if (( ''${#pairs[@]} )); then
+            mapfile -t missing < <(
+              {
+                printf ${lib.escapeShellArg "url = \"${lib.replaceStrings [ "%" ] [ "%%" ] private.store}/%s.narinfo\"\nhead\noutput = \"/dev/null\"\nwrite-out = \"%%{http_code}\\\\t%s\\\\n\"\n"} \
+                  "''${pairs[0]}" "''${pairs[1]}"
+                (( ''${#pairs[@]} <= 2 )) || printf ${lib.escapeShellArg "next\nurl = \"${lib.replaceStrings [ "%" ] [ "%%" ] private.store}/%s.narinfo\"\nhead\noutput = \"/dev/null\"\nwrite-out = \"%%{http_code}\\\\t%s\\\\n\"\n"} \
+                  "''${pairs[@]:2}"
+              } \
                 | curl -sS --parallel --parallel-max ${toString transfer.httpConnections} \
                     --connect-timeout ${toString transfer.connectTimeout} -K - \
-                | while IFS=$'\t' read -r code path; do [[ $code == 200 ]] || printf '%s\n' "$path"; done
-            }
-          )
+                | awk -F'\t' '$1 != 200 { print $2 }'
+            )
+            wait "$!"
+          fi
+
           if (( ''${#missing[@]} )); then
-            nix copy --no-recursive --option http-connections ${toString transfer.httpConnections} \
-              --to ${lib.escapeShellArg writeTarget} -- "''${missing[@]}"
-            mib=$(jq -r --argjson uploaded "$(printf '%s\n' "''${missing[@]}" | jq -Rn '[inputs]')" '
-              [.[$uploaded[]].narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)
-            ' <<<"$info")
+            rc=0
+            nix copy --no-recursive \
+              --option http-connections ${toString transfer.publishHttpConnections} \
+              --option http3 false \
+              --to ${lib.escapeShellArg writeTarget} -- "''${missing[@]}" 2>"$work/err" || rc=$?
+            if (( rc )); then
+              err=$(<"$work/err")
+              printf '%s\n' "$err" >&2
+              if [[ $err =~ is[[:space:]]not[[:space:]]valid|no[[:space:]]substituter|is[[:space:]]not[[:space:]]in[[:space:]]the[[:space:]]Nix[[:space:]]store|does[[:space:]]not[[:space:]]exist|cannot[[:space:]]add[[:space:]].*[[:space:]]to[[:space:]]the[[:space:]]binary[[:space:]]cache ]]; then
+                quarantine "permanent nix copy error ($rc)"
+                exit 0
+              fi
+              exit "$rc"
+            fi
+            mib=''${ jq -r '[.[$ARGS.positional[]].narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)' "$work/info.json" --args "''${missing[@]}"; }
             printf 'nix-publish: uploaded %d/%d paths (%s MiB) in %ds\n' "''${#missing[@]}" "''${#paths[@]}" "$mib" "$SECONDS"
           fi
           rm -f -- "''${batch[@]}"
@@ -182,6 +240,7 @@ in
     transfer = {
       downloadBufferSize = option types.ints.positive (128 * 1024 * 1024);
       httpConnections = option types.ints.positive 64;
+      publishHttpConnections = option types.ints.positive 16;
       maxSubstitutionJobs = option types.ints.positive 32;
       ciMaxSubstitutionJobs = option types.ints.positive 64;
       narinfoCacheNegativeTtl = option types.ints.unsigned 60;
@@ -198,7 +257,13 @@ in
     };
     publish = {
       queueDir = option types.str "/nix/var/nix/publish";
+      quarantineDir = option types.str "/nix/var/nix/publish-failed";
       skipKeyPrefixes = option (types.listOf types.str) defaultSkipKeyPrefixes;
+      excludePatterns = option (types.listOf types.str) [
+        "-activation-"
+        "-darwin-system-"
+        "-home-manager-generation$"
+      ];
     };
   };
 
@@ -234,7 +299,7 @@ in
         writeStore
         ;
       inherit (publish) skipKeyPrefixes;
-      inherit (transfer) httpConnections connectTimeout;
+      inherit (transfer) httpConnections publishHttpConnections connectTimeout;
     };
   };
 
@@ -254,12 +319,14 @@ in
       isServer = lib.elem "server" host.roles;
       # Guest launched by a fleet host builds through that host
       isVm = host.launchHost != null;
-      isAgentSandbox = lib.elem "agent-sandbox" host.roles;
-      # Home Manager workstation and sandbox roles consume llm-agents binaries
+      runsAgents = lib.any (role: lib.elem role host.roles) [
+        "agent-sandbox"
+        "agent-host"
+      ];
+      # Workstations and agent hosts consume llm-agents binaries
       hostCaches = lib.filterAttrs (
         _: cache:
-        !cache.workstationOnly
-        || (host.homeManager && (isAgentSandbox || lib.elem "workstation" host.roles))
+        !cache.workstationOnly || runsAgents || (host.homeManager && lib.elem "workstation" host.roles)
       ) network.caches;
 
       # --- [PATHS]
@@ -292,11 +359,9 @@ in
         secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
         # Guests build through their host or not at all
         publish =
-          mkDerived lib.types.bool (
-            !isVm && !isAgentSandbox && (hostCaches.private.writeStore or null) != null
-          )
+          mkDerived lib.types.bool (!isVm && !runsAgents && (hostCaches.private.writeStore or null) != null)
           // {
-            defaultText = lib.literalMD "whether the host is neither a guest nor an agent sandbox and has a private write store";
+            defaultText = lib.literalMD "whether a host outside the guest and agent roles has a private write store";
           };
         # internal/visible=false prevent self-recursion; hosts.nix identity sets defaultText on local.{host,user}
         optionsDoc = lib.mkOption {
@@ -321,7 +386,7 @@ in
           url = "file://${host.flakeRoot}";
         };
         # Tailnet ACL excludes tag:server -> tag:server SSH; VMs and agent sandboxes build locally
-        buildMachines = lib.optionals (!isVm && !isServer && !isAgentSandbox) (
+        buildMachines = lib.optionals (!isVm && !isServer && !runsAgents) (
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (_: peer: peer.builder != null)
           |> lib.mapAttrsToList (
@@ -360,16 +425,16 @@ in
         };
       };
 
-      # Hard-linking at registration costs 1.9x the copy time on APFS and 15-25% on Btrfs, so deduplication runs as a scheduled pass
-      config.nix.optimise.automatic = true;
-
       # --- [NH]
 
-      # Scheduled collection keeps one generation per profile and drops stale result roots
+      # Daily GC chained with --optimise replaces independent nix-optimise so deduplication never hashes dead paths
       config.programs.nh = {
         enable = true;
         flake = lib.mkIf host.homeManager host.flakeRoot;
-        clean.enable = true;
+        clean = {
+          enable = lib.mkDefault true;
+          extraArgs = "--optimise";
+        };
       };
       config.environment.variables = {
         NH_NO_CHECKS = "1";
@@ -402,10 +467,16 @@ in
       config.nix.settings = darwinSettings // {
         trusted-users = [ "@admin" ];
       };
-      # Deduplication hashes the whole store, so launchd throttles both CPU and I/O beside builds and the desktop
-      config.launchd.daemons.nix-optimise.serviceConfig = {
-        LowPriorityIO = true;
-        ProcessType = "Background";
+      # Daily GC+dedupe at 03:15; upstream nh.nix already sets LowPriorityIO, LowPriorityBackgroundIO, and ProcessType = "Background"
+      config.programs.nh.clean.interval = [
+        {
+          Hour = 3;
+          Minute = 15;
+        }
+      ];
+      config.launchd.daemons.nh-clean.serviceConfig = lib.mkIf config.programs.nh.clean.enable {
+        StandardOutPath = "/var/log/nh-clean.log";
+        StandardErrorPath = "/var/log/nh-clean.log";
       };
 
       # --- [STORE_VOLUME]
@@ -484,7 +555,7 @@ in
       in
       {
         nix = {
-          buildLogRetention = "30d";
+          buildLogRetention = "1d";
           settings = {
             experimental-features = [
               "auto-allocate-uids"
@@ -509,6 +580,12 @@ in
               )
             );
           };
+        };
+        programs.nh.clean.dates = "daily";
+        systemd.services.nh-clean.serviceConfig = lib.mkIf config.programs.nh.clean.enable {
+          Nice = 19;
+          CPUSchedulingPolicy = "idle";
+          IOSchedulingClass = "idle";
         };
         # Nix creates its per-build cgroups below the service's delegated subtree
         systemd.services.nix-daemon.serviceConfig = {
@@ -571,10 +648,15 @@ in
         ...
       }:
       let
+        nonInteractiveCheck = lib.concatMapStringsSep " || " (
+          v: "-v ${v}"
+        ) config.local.shell.nonInteractiveEnvVars;
         commaPicker = pkgs.writeShellApplication {
           name = "comma-picker";
           text = ''
-            [[ ! -t 2 || ''${TERM:-dumb} == dumb || -v CI || -v CLAUDECODE || -v CODEX_CI || -v CODEX_SANDBOX || -v AGENT || -v ANTIGRAVITY_AGENT ]] \
+            [[ ! -t 2 || ''${TERM:-dumb} == dumb${
+              lib.optionalString (nonInteractiveCheck != "") " || ${nonInteractiveCheck}"
+            } ]] \
               || exec ${lib.getExe config.programs.fzf.package} "$@"
             printf 'comma: multiple packages match (non-interactive):\n%s\n' "$(</dev/stdin)" >&2
             exit 1
@@ -601,10 +683,22 @@ in
           nix-your-shell.enable = true;
         };
         local.zsh.deferred.nix-your-shell = lib.hm.dag.entryAnywhere "source ${nixYourShellInit}/init.zsh";
-        # Each dirty tree state writes its own evaluation cache, which no later evaluation reads again
-        local.redeploy.cleaners.nix-eval-cache.reap."\\.sqlite(-wal|-shm)?$" = {
-          age = "14d";
-          dirs = [ "${config.xdg.cacheHome}/nix/eval-cache-v6" ];
+        # Eval caches grow per dirty tree state (1d), while bare tarball and git caches accumulate stale packs (7d)
+        local.redeploy.cleaners.nix-cache.reap = {
+          "\\.sqlite(-wal|-shm)?$" = {
+            age = "1d";
+            maxDepth = 2;
+            dirs = [ "${config.xdg.cacheHome}/nix" ];
+            when = "[[ \${path%/*} == */eval-cache-v* ]]";
+          };
+          "^tarball-cache-v[0-9]+$" = {
+            age = "7d";
+            dirs = [ "${config.xdg.cacheHome}/nix" ];
+          };
+          "." = {
+            age = "7d";
+            dirs = [ "${config.xdg.cacheHome}/nix/gitv3" ];
+          };
         };
       };
 

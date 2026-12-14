@@ -105,5 +105,25 @@
         flake-parts.modules.flake.touchup
         (inputs.import-tree ./modules)
       ];
+      devEnvs.routes.rust = [
+        "packages/flakenv"
+        "packages/nx-cache"
+      ];
+      perSystem =
+        { pkgs, ... }:
+        {
+          devEnvs = {
+            slices.rust = {
+              rust.components = [
+                "clippy"
+                "rustfmt"
+                "rust-src"
+                "rust-analyzer"
+              ];
+              packages = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.stdenv.cc;
+            };
+            shells.rust = [ "rust" ];
+          };
+        };
     };
 }

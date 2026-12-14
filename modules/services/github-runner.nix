@@ -17,9 +17,9 @@ let
       description = "Days to retain GitHub runner _diag log files.";
     };
     workRetentionDays = mkOption {
-      type = types.ints.positive;
-      default = 3;
-      description = "Days to retain stale _work/_temp entries and Nix GC-root symlinks.";
+      type = types.ints.unsigned;
+      default = 0;
+      description = "Days to retain stale _work/_temp entries and Nix GC-root symlinks (0 tears down immediately on job completion).";
     };
     maxCacheGiB = mkOption {
       type = types.ints.positive;
@@ -52,7 +52,9 @@ let
           pkgs.gawk
         ];
         text = ''
-          shopt -s array_expand_once nullglob
+          set -Eeuo pipefail
+          shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
 
           declare -ir diag_days=${toString cfg.diagRetentionDays}
           declare -ir work_days=${toString cfg.workRetentionDays}
@@ -70,40 +72,30 @@ let
 
           declare -i pruned_links=0 evicted_count=0 evicted_kib=0
 
-          Disk.free_kib() { df -Pk -- "$1" | awk 'NR == 2 { print $4 + 0 }'; }
+          Disk.free_kib() { REPLY=''${ df -Pk -- "$1" | awk 'NR == 2 { print $4 + 0 }'; }; }
           Disk.used_kib() {
-            (($#)) || { printf '0\n'; return 0; }
-            { du -sk -- "$@" 2>/dev/null || :; } | awk '{ sum += $1 } END { print sum + 0 }'
+            (($#)) || { REPLY=0; return 0; }
+            REPLY=''${ { du -sk -- "$@" 2>/dev/null || :; } | awk '{ sum += $1 } END { print sum + 0 }'; }
           }
 
-          # Single-pass Nix GC-root pruner: mode=broken removes dangling store links; mode=all also removes links older than work_days
+          # Single batched stat pass over symlinks under work_root (zero per-link readlink forks)
           Gc.prune_nix_links() {
-            local mode=$1
+            local mode=$1 entry mtime link
             [[ -d $work_root ]] || return 0
-            local -a doomed=() live=()
-            local link target
-            while IFS= read -r -d "" link; do
-              if [[ $mode == broken ]]; then
-                [[ ! -e $link ]] || continue
-                target=$(readlink -- "$link" 2>/dev/null || :)
-                [[ $target != /nix/store/* ]] || doomed+=("$link")
-              else
-                target=$(readlink -- "$link" 2>/dev/null || :)
-                [[ $target == /nix/store/* ]] || continue
-                if [[ ! -e $link ]]; then
-                  doomed+=("$link")
-                else
-                  live+=("$link")
-                fi
+            local -a links=() doomed=()
+            mapfile -t links < <(
+              fd --hidden --no-ignore --type l . "$work_root" -X env LC_ALL=C stat -c $'%Y\t%n\t%N' -- 2>/dev/null \
+                | awk -F'\t' '$3 ~ / -> [\x27"]?\/nix\/store\// { print $1 "\t" $2 }'
+            )
+            wait "$!" || :
+            local -i cutoff=$((EPOCHSECONDS - work_days * 86400))
+            for entry in "''${links[@]}"; do
+              mtime=''${entry%%$'\t'*}
+              link=''${entry#*$'\t'}
+              if [[ ! -e $link ]] || { [[ $mode == all ]] && (( work_days == 0 || mtime <= cutoff )); }; then
+                doomed+=("$link")
               fi
-            done < <(fd --hidden --no-ignore --type l --print0 . "$work_root" 2>/dev/null)
-            if [[ $mode == all && ''${#live[@]} -gt 0 ]]; then
-              local -i work_cutoff=$((EPOCHSECONDS - work_days * 86400))
-              mapfile -t -O "''${#doomed[@]}" doomed < <(
-                { stat -c $'%Y\t%n' -- "''${live[@]}" 2>/dev/null || :; } \
-                  | awk -F'\t' -v cutoff="$work_cutoff" '$1 + 0 <= cutoff { print $2 }'
-              )
-            fi
+            done
             (( ''${#doomed[@]} == 0 )) || {
               rm -f -- "''${doomed[@]}" 2>/dev/null \
                 || printf '::warning title=Runner Nix GC-root cleanup::Partial failure removing %d store symlinks under %s\n' "''${#doomed[@]}" "$work_root"
@@ -114,16 +106,18 @@ let
           Gc.prune_stale() {
             [[ ! -d $diag_root ]] || fd --hidden --no-ignore --type f --changed-before "''${diag_days}d" . "$diag_root" -X rm -f -- 2>/dev/null \
               || printf '::warning title=Runner _diag cleanup::Partial failure pruning logs under %s\n' "$diag_root"
-            [[ ! -d $work_root/_temp ]] || fd --hidden --no-ignore --max-depth 1 --changed-before "''${work_days}d" . "$work_root/_temp" -X rm -rf -- 2>/dev/null \
-              || printf '::warning title=Runner _temp cleanup::Partial failure pruning %s/_temp\n' "$work_root"
+            if [[ -d $work_root/_temp ]]; then
+              local -a age_flag=()
+              (( ! work_days )) || age_flag=(--changed-before "''${work_days}d")
+              fd --hidden --no-ignore --max-depth 1 "''${age_flag[@]}" . "$work_root/_temp" -X rm -rf -- 2>/dev/null \
+                || printf '::warning title=Runner _temp cleanup::Partial failure pruning %s/_temp\n' "$work_root"
+            fi
             Gc.prune_nix_links all
           }
 
           Cache.evict() {
-            local phase=$1
-            # Avoid double-counting tool_cache in du when it sits inside work_root (macOS)
+            local phase=$1 probe="" entry base
             local -a du_roots=()
-            local probe=""
             [[ ! -d $work_root ]] || { du_roots+=("$work_root"); probe=$work_root; }
             [[ ! -d $tool_cache ]] || {
               [[ -n $probe ]] || probe=$tool_cache
@@ -131,29 +125,18 @@ let
             }
             [[ -n $probe ]] || return 0
 
-            local -i free_kib used_kib cutoff
-            free_kib=$(Disk.free_kib "$probe")
-            used_kib=$(Disk.used_kib "''${du_roots[@]}")
-            if (( used_kib > max_kib || free_kib < min_free_kib )); then
-              # Ephemeral scratch goes first under disk pressure on post-job teardown
-              [[ $phase != completed || ! -d $work_root/_temp ]] || {
-                fd --hidden --no-ignore --max-depth 1 . "$work_root/_temp" -X rm -rf -- 2>/dev/null \
-                  || printf '::warning title=Runner _temp cleanup (%s)::Partial failure clearing %s/_temp\n' "$phase" "$work_root"
-                free_kib=$(Disk.free_kib "$probe")
-                used_kib=$(Disk.used_kib "''${du_roots[@]}")
-              }
-            fi
+            local -i free_kib used_kib cutoff entry_kib
+            free_kib=''${| Disk.free_kib "$probe"; }
+            used_kib=''${| Disk.used_kib "''${du_roots[@]}"; }
 
             if (( used_kib > max_kib || free_kib < min_free_kib )); then
               cutoff=$((EPOCHSECONDS - grace_secs))
-              local -a candidates=()
-              local entry base
-              # Tool cache evicts at <tool>/<version> granularity to spare active tool versions
+              local -a candidates=() ordered=()
               if [[ -d $tool_cache ]]; then
                 for entry in "$tool_cache"/*/* "$tool_cache"/*; do
-                  [[ -e $entry ]] || continue
-                  [[ $entry == "$tool_cache"/*/* || ! -d $entry ]] || continue
-                  candidates+=("$entry")
+                  if [[ $entry == "$tool_cache"/*/* || ! -d $entry ]]; then
+                    candidates+=("$entry")
+                  fi
                 done
               fi
               if [[ -d $work_root ]]; then
@@ -167,18 +150,22 @@ let
               fi
 
               if (( ''${#candidates[@]} )); then
-                local -a ordered=()
+                # One stat + one du batch across all candidates, sorted LRU in a single pipeline
                 mapfile -t ordered < <(
-                  { stat -c $'%X\t%Y\t%n' -- "''${candidates[@]}" 2>/dev/null || :; } \
-                    | awk -F'\t' -v OFS='\t' -v cutoff="$cutoff" '{ ts = ($1 + 0 > $2 + 0 ? $1 + 0 : $2 + 0); if (ts <= cutoff) print ts, $3 }' \
+                  awk -F'\t' -v OFS='\t' -v cutoff="$cutoff" '
+                    ARGIND == 1 { kib[$2] = $1 + 0; next }
+                    { ts = ($1 + 0 > $2 + 0 ? $1 + 0 : $2 + 0); if (ts <= cutoff) print ts, kib[$3] + 0, $3 }
+                  ' <({ du -sk -- "''${candidates[@]}" 2>/dev/null || :; }) \
+                    <({ stat -c $'%X\t%Y\t%n' -- "''${candidates[@]}" 2>/dev/null || :; }) \
                     | sort -n -k1,1 \
                     | cut -f2-
                 )
+                wait "$!" || :
 
-                local -i entry_kib
                 for entry in "''${ordered[@]}"; do
                   (( used_kib > max_kib || free_kib < min_free_kib )) || break
-                  entry_kib=$(Disk.used_kib "$entry")
+                  entry_kib=''${entry%%$'\t'*}
+                  entry=''${entry#*$'\t'}
                   rm -rf -- "$entry" 2>/dev/null || {
                     printf '::warning title=Runner cache eviction (%s)::Unable to evict %s\n' "$phase" "$entry"
                     continue
@@ -186,15 +173,15 @@ let
                   evicted_count+=1
                   evicted_kib+=entry_kib
                   used_kib=$((used_kib > entry_kib ? used_kib - entry_kib : 0))
-                  free_kib=$(Disk.free_kib "$probe")
+                  free_kib+=entry_kib
                   printf 'github-runner-hook(%s): evicted %s (%d MiB) [cache=%d/%d MiB free=%d/%d MiB]\n' \
                     "$phase" "$entry" $((entry_kib / 1024)) $((used_kib / 1024)) $((max_kib / 1024)) $((free_kib / 1024)) $((min_free_kib / 1024))
                 done
+                (( evicted_count == 0 )) || free_kib=''${| Disk.free_kib "$probe"; }
               fi
 
               (( evicted_count == 0 )) || printf '::notice title=Runner cache LRU eviction (%s)::Evicted %d entries (%d MiB); cache=%d/%d MiB, free=%d/%d MiB\n' \
                 "$phase" "$evicted_count" $((evicted_kib / 1024)) $((used_kib / 1024)) $((max_kib / 1024)) $((free_kib / 1024)) $((min_free_kib / 1024))
-
               (( free_kib >= min_free_kib )) || printf '::warning title=Runner low disk space (%s)::Free space %d MiB remains below %d MiB watermark after cache eviction (cache=%d/%d MiB)\n' \
                 "$phase" $((free_kib / 1024)) $((min_free_kib / 1024)) $((used_kib / 1024)) $((max_kib / 1024))
             fi
@@ -451,6 +438,7 @@ in
                 pkgs.writeShellApplication {
                   name = "github-runner-${name}";
                   runtimeInputs = [
+                    pkgs.findutils
                     pkgs.gh
                     pkgs.local.github-runner
                   ];
@@ -460,7 +448,7 @@ in
                       # shellcheck source=/dev/null
                       . ${lib.escapeShellArg secrets.sessionCache}
                       gh api --method GET ${repository} --raw-field name=${registration} --jq '.runners[].id' \
-                        | xargs -I {} gh api --method DELETE ${repository}/{}
+                        | xargs -r -I {} gh api --method DELETE ${repository}/{}
                       gh api --method POST ${repository}/generate-jitconfig --input ${request} --jq .encoded_jit_config
                     )
                     exec Runner.Listener run --jitconfig "$config"
@@ -469,6 +457,8 @@ in
               ))
             ];
             ProcessType = "Standard";
+            Nice = 10;
+            LowPriorityIO = true;
             KeepAlive = true;
             ThrottleInterval = runner.throttleInterval;
             StandardOutPath = "${logDir}/github-runner-${name}.log";

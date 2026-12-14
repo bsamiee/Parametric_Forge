@@ -1,5 +1,28 @@
 { aspects, inputs, ... }:
+let
+  agentsFor = llmAgents: {
+    agy = llmAgents.antigravity-cli;
+    claude = llmAgents.claude-code;
+    inherit (llmAgents) codex;
+  };
+in
 {
+
+  # --- [REMOTE_AGENTS] ------------------------------------------------------------------
+
+  flake.modules.nixos.role-agent-host =
+    { lib, pkgs, ... }:
+    {
+      # T3 Desktop supplies its matching SSH server. The host owns the native providers.
+      environment.systemPackages =
+        lib.attrValues (agentsFor inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system})
+        ++ [
+          pkgs.gh
+          pkgs.local.nodejs-slim # T3 runs the Antigravity sign-in flow with Node.
+          pkgs.zellij
+        ];
+    };
+
   flake.modules.homeManager = {
 
     # --- [BASE] -------------------------------------------------------------------------
@@ -43,11 +66,7 @@
 
         # --- [AGENT_LAUNCHERS]
 
-        agents = {
-          agy = llmAgents.antigravity-cli;
-          claude = llmAgents.claude-code;
-          inherit (llmAgents) codex;
-        };
+        agents = agentsFor llmAgents;
         # Native installs stay ahead of the older CI CLI a project shell can carry
         agentLaunchers = pkgs.linkFarm "agent-launchers" (
           lib.mapAttrs' (name: _: lib.nameValuePair "bin/${name}" "${config.xdg.binHome}/${name}") agents

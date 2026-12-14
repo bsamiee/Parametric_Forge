@@ -1,0 +1,1017 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Google Cloud &amp; Private GPU Workspace</title>
+        <link rel="stylesheet" href="/theme.css" />
+        <style>
+            * {
+                box-sizing: border-box;
+            }
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                background: var(--bg);
+                color: var(--text);
+                font-family: var(--font);
+                font-size: 14px;
+                -webkit-font-smoothing: antialiased;
+            }
+            body {
+                display: flex;
+                flex-direction: column;
+                overflow: hidden;
+            }
+
+            header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                flex-wrap: wrap;
+                padding: 10px 18px;
+                background: var(--surface);
+                border-bottom: 1px solid var(--border);
+            }
+            .row {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                flex-wrap: wrap;
+            }
+            .seg {
+                display: inline-flex;
+                background: var(--surface-2);
+                border: 1px solid var(--border);
+                border-radius: 10px;
+                padding: 3px;
+                gap: 2px;
+            }
+            .seg button {
+                border: 0;
+                background: transparent;
+                color: var(--muted);
+                padding: 5px 11px;
+                border-radius: 7px;
+                font: inherit;
+                font-weight: 500;
+                cursor: pointer;
+                transition: 120ms ease;
+            }
+            .seg button.active {
+                background: var(--surface);
+                color: var(--text);
+                box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+            }
+            select,
+            input[type="text"] {
+                background: var(--surface);
+                color: var(--text);
+                border: 1px solid var(--border);
+                border-radius: 10px;
+                padding: 6px 10px;
+                font: inherit;
+                outline: none;
+            }
+            select:focus,
+            input[type="text"]:focus,
+            textarea:focus {
+                border-color: var(--border-strong);
+            }
+            .btn {
+                border: 1px solid var(--border);
+                background: var(--surface);
+                color: var(--text);
+                border-radius: 10px;
+                padding: 6px 12px;
+                font: inherit;
+                font-weight: 500;
+                cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+            }
+            .btn:hover {
+                background: var(--surface-2);
+            }
+            .btn.primary {
+                background: var(--accent);
+                color: var(--accent-fg);
+                border-color: transparent;
+            }
+            .btn.primary:hover {
+                opacity: 0.92;
+            }
+            .btn.danger {
+                background: var(--red-bg);
+                color: var(--red);
+                border-color: transparent;
+            }
+            .btn:disabled {
+                opacity: 0.5;
+                cursor: not-allowed;
+            }
+            .pill {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                padding: 5px 10px;
+                border-radius: 999px;
+                font-size: 12px;
+                font-weight: 500;
+                background: var(--surface-2);
+                color: var(--muted);
+                border: 1px solid var(--border);
+            }
+            .pill.live {
+                background: var(--green-bg);
+                color: var(--green);
+                border-color: transparent;
+            }
+            .pill.warn {
+                background: var(--amber-bg);
+                color: var(--amber);
+                border-color: transparent;
+            }
+            .pill.err {
+                background: var(--red-bg);
+                color: var(--red);
+                border-color: transparent;
+            }
+            .dot {
+                width: 7px;
+                height: 7px;
+                border-radius: 50%;
+                background: currentColor;
+            }
+
+            .accounts-strip {
+                background: var(--surface);
+                border-bottom: 1px solid var(--border);
+                padding: 10px 18px;
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+                gap: 10px;
+            }
+            .accounts-strip.collapsed {
+                display: none;
+            }
+            .slot-card {
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                padding: 10px 12px;
+                background: var(--bg);
+                cursor: pointer;
+                transition: 120ms ease;
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+            }
+            .slot-card:hover {
+                border-color: var(--border-strong);
+            }
+            .slot-card.active {
+                border-color: var(--blue);
+                background: var(--surface);
+                box-shadow: 0 0 0 1px var(--blue);
+            }
+            .slot-top {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+            }
+            .slot-name {
+                font-weight: 600;
+                text-transform: capitalize;
+                display: flex;
+                align-items: center;
+                gap: 6px;
+            }
+            .tag {
+                font-size: 11px;
+                font-weight: 600;
+                padding: 2px 7px;
+                border-radius: 999px;
+                background: var(--blue-bg);
+                color: var(--blue);
+            }
+            .tag.ok {
+                background: var(--green-bg);
+                color: var(--green);
+            }
+            .tag.muted {
+                background: var(--surface-2);
+                color: var(--muted);
+            }
+            .slot-email {
+                font-size: 12px;
+                color: var(--muted);
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+            .slot-metrics {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                flex-wrap: wrap;
+                font-size: 12px;
+            }
+            .metric {
+                font-family: var(--mono);
+                font-size: 12px;
+            }
+            .slot-links {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                font-size: 11.5px;
+            }
+            .slot-links a {
+                color: var(--blue);
+                text-decoration: none;
+            }
+            .slot-links a:hover {
+                text-decoration: underline;
+            }
+
+            .gpu-bar {
+                background: var(--surface-2);
+                border-bottom: 1px solid var(--border);
+                padding: 10px 18px;
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+            }
+            .gpu-bar.hidden {
+                display: none;
+            }
+            .gpu-meta {
+                font-size: 12px;
+                color: var(--muted);
+            }
+            .log-box {
+                font-family: var(--mono);
+                font-size: 11.5px;
+                line-height: 1.45;
+                max-height: 140px;
+                overflow-y: auto;
+                background: var(--surface);
+                border: 1px solid var(--border);
+                border-radius: 10px;
+                padding: 8px 10px;
+                white-space: pre-wrap;
+                color: var(--muted);
+            }
+
+            main {
+                flex: 1;
+                overflow-y: auto;
+                padding: 24px 18px 12px;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+            }
+            .thread {
+                width: 100%;
+                max-width: 820px;
+                display: flex;
+                flex-direction: column;
+                gap: 16px;
+            }
+            .hero {
+                margin: auto;
+                text-align: center;
+                max-width: 560px;
+                padding: 36px 12px;
+            }
+            .hero h1 {
+                font-size: 28px;
+                font-weight: 650;
+                letter-spacing: -0.02em;
+                margin: 0 0 8px;
+            }
+            .hero p {
+                color: var(--muted);
+                margin: 0 0 18px;
+                line-height: 1.5;
+            }
+            .hero-cards {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+                gap: 10px;
+                text-align: left;
+            }
+            .hero-card {
+                background: var(--surface);
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                padding: 12px;
+            }
+            .hero-card b {
+                display: block;
+                margin-bottom: 4px;
+                font-size: 13px;
+            }
+            .hero-card span {
+                font-size: 12px;
+                color: var(--muted);
+                line-height: 1.4;
+                display: block;
+            }
+
+            .msg {
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+            }
+            .msg.user {
+                align-items: flex-end;
+            }
+            .bubble {
+                max-width: 90%;
+                padding: 12px 15px;
+                border-radius: 14px;
+                line-height: 1.58;
+                word-break: break-word;
+                background: var(--surface);
+                border: 1px solid var(--border);
+                box-shadow: var(--shadow);
+            }
+            .msg.user .bubble {
+                background: var(--accent);
+                color: var(--accent-fg);
+                border-color: transparent;
+            }
+            .msg-meta {
+                font-size: 11.5px;
+                color: var(--muted);
+                font-family: var(--mono);
+            }
+            details.thought {
+                background: var(--surface-2);
+                border: 1px solid var(--border);
+                border-radius: 10px;
+                padding: 6px 10px;
+                margin-bottom: 8px;
+                font-size: 12.5px;
+                color: var(--muted);
+            }
+            details.thought summary {
+                cursor: pointer;
+                font-weight: 500;
+                user-select: none;
+            }
+            details.thought pre {
+                margin: 6px 0 0;
+                white-space: pre-wrap;
+                font-family: var(--mono);
+                font-size: 12px;
+            }
+            .bubble pre {
+                background: var(--surface-2);
+                border: 1px solid var(--border);
+                border-radius: 10px;
+                padding: 10px 12px;
+                overflow-x: auto;
+                font-family: var(--mono);
+                font-size: 12.5px;
+                margin: 8px 0;
+            }
+            .bubble code {
+                font-family: var(--mono);
+                font-size: 0.92em;
+                background: var(--surface-2);
+                padding: 1px 5px;
+                border-radius: 5px;
+            }
+            .bubble pre code {
+                background: transparent;
+                padding: 0;
+            }
+            .thumbs {
+                display: flex;
+                gap: 6px;
+                flex-wrap: wrap;
+                margin-bottom: 6px;
+            }
+            .thumbs img {
+                height: 56px;
+                width: auto;
+                border-radius: 8px;
+                border: 1px solid var(--border);
+            }
+
+            footer {
+                padding: 10px 18px 16px;
+                display: flex;
+                justify-content: center;
+                background: var(--bg);
+            }
+            .composer {
+                width: 100%;
+                max-width: 820px;
+                background: var(--surface);
+                border: 1px solid var(--border-strong);
+                border-radius: 16px;
+                padding: 10px 12px;
+                box-shadow: var(--shadow);
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+            }
+            textarea {
+                width: 100%;
+                border: 0;
+                background: transparent;
+                color: var(--text);
+                font: inherit;
+                resize: none;
+                min-height: 44px;
+                max-height: 200px;
+                outline: none;
+                line-height: 1.5;
+            }
+            .composer-foot {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                flex-wrap: wrap;
+            }
+            .hint {
+                font-size: 12px;
+                color: var(--muted);
+            }
+        </style>
+    </head>
+    <body>
+        <header>
+            <div class="row">
+                <div class="seg" role="tablist">
+                    <button id="mode-gemini" class="active" type="button">Gemini API</button>
+                    <button id="mode-colab" type="button">Colab GPU</button>
+                </div>
+                <select id="model-select" aria-label="Model"></select>
+                <input id="custom-model" type="text" placeholder="org/repo:QUANT" style="display: none; width: 260px" />
+            </div>
+            <div class="row">
+                <span id="speed-pill" class="pill" style="display: none">0 tok/s</span>
+                <span id="status-pill" class="pill"><span class="dot"></span><span id="status-text">Connecting...</span></span>
+                <button id="stop-gpu-btn" class="btn danger" type="button" style="display: none">Stop GPU</button>
+                <button id="toggle-accounts-btn" class="btn" type="button">Accounts &amp; Budgets</button>
+                <button id="refresh-btn" class="btn" type="button">Refresh</button>
+                <button id="new-chat-btn" class="btn" type="button">New</button>
+            </div>
+        </header>
+
+        <section id="accounts-strip" class="accounts-strip"></section>
+
+        <section id="gpu-bar" class="gpu-bar hidden">
+            <div class="row" style="justify-content: space-between">
+                <div class="row">
+                    <label for="colab-slot-select" style="font-weight: 500">Colab CU Slot:</label>
+                    <select id="colab-slot-select"></select>
+                    <button id="launch-gpu-btn" class="btn primary" type="button">Launch GPU</button>
+                    <span id="gpu-preset-note" class="gpu-meta"></span>
+                </div>
+                <div class="gpu-meta">Private SSH tunnel · 0 GB local SSD · 30m idle auto-stop</div>
+            </div>
+            <div id="gpu-logs" class="log-box" style="display: none"></div>
+        </section>
+
+        <main id="scroller">
+            <div id="thread" class="thread"></div>
+        </main>
+
+        <footer>
+            <div class="composer">
+                <div id="pending-images" class="thumbs" style="display: none"></div>
+                <textarea id="prompt" rows="2" placeholder="Ask anything... (Enter to send, Shift+Enter for newline)"></textarea>
+                <div class="composer-foot">
+                    <div class="row">
+                        <input id="file-input" type="file" accept="image/*" multiple style="display: none" />
+                        <button id="attach-btn" class="btn" type="button">+ Image</button>
+                        <span id="composer-hint" class="hint"></span>
+                    </div>
+                    <div class="row">
+                        <button id="abort-btn" class="btn danger" type="button" style="display: none">Stop</button>
+                        <button id="send-btn" class="btn primary" type="button">Send</button>
+                    </div>
+                </div>
+            </div>
+        </footer>
+
+        <script>
+            const state = {
+                backend: "gemini",
+                backendInitialized: false,
+                status: null,
+                gpu: null,
+                messages: [],
+                pendingImages: [],
+                abortController: null,
+                selectedGeminiModel: "",
+                selectedColabPreset: "",
+                selectedColabSlot: "auto",
+                accountsOpen: true,
+                lastAccountsKey: "",
+                lastModelsKey: "",
+            };
+
+            const el = (id) => document.getElementById(id);
+
+            function esc(str) {
+                return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+            }
+
+            function safeHref(url) {
+                try {
+                    const parsed = new URL(url);
+                    return parsed.protocol === "https:" ? esc(parsed.toString()) : "";
+                } catch {
+                    return "";
+                }
+            }
+
+            function safeDataUrl(url) {
+                const s = String(url || "");
+                return /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=\s]+$/i.test(s) ? esc(s) : "";
+            }
+
+            function renderMarkdown(md) {
+                const blocks = [];
+                let text = String(md || "").replace(/```(\w*)\n([\s\S]*?)```/g, (_, _lang, code) => {
+                    const idx = blocks.push(`<pre><code>${esc(code)}</code></pre>`) - 1;
+                    return `\u0000BLOCK${idx}\u0000`;
+                });
+                text = esc(text)
+                    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+                    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+                    .replace(/\n/g, "<br>");
+                return text.replace(/\u0000BLOCK(\d+)\u0000/g, (_, i) => blocks[Number(i)]);
+            }
+
+            const slotSpendCap = (slot) => (slot.budgets || []).find((b) => b.is_spend_cap);
+            const slotCanary = (slot) => (slot.budgets || []).find((b) => !b.is_spend_cap && b.amount_usd <= 5);
+            const activeSlotName = () => state.status?.activeApiSlot || state.status?.defaultApiSlot || "";
+
+            function renderAccounts() {
+                const strip = el("accounts-strip");
+                strip.classList.toggle("collapsed", !state.accountsOpen);
+                if (!state.status) return;
+                const key = JSON.stringify([state.status.activeApiSlot, state.status.refreshing, state.status.slots]);
+                if (key === state.lastAccountsKey) return;
+                state.lastAccountsKey = key;
+                const active = activeSlotName();
+                strip.innerHTML = state.status.slots
+                    .map((s) => {
+                        const cap = slotSpendCap(s);
+                        const canary = slotCanary(s);
+                        const cu =
+                            s.colab_usage && s.colab_usage.balance_cu != null
+                                ? `${s.colab_usage.balance_cu.toLocaleString(undefined, { maximumFractionDigits: 0 })} CU`
+                                : state.status.refreshing
+                                  ? "Loading CU..."
+                                  : "CU n/a";
+                        const activeGpus = s.colab_usage && s.colab_usage.active_assignments != null ? s.colab_usage.active_assignments : 0;
+                        const rate = s.colab_usage && s.colab_usage.usage_rate ? ` · ${s.colab_usage.usage_rate}/hr` : "";
+                        const capText = cap ? `$${cap.amount_usd}/mo cap` : state.status.refreshing ? "Loading cap..." : "No cap found";
+                        const canaryText = canary ? ` · $${canary.amount_usd} canary` : "";
+                        const authQ = s.email ? `?authuser=${encodeURIComponent(s.email)}` : "";
+                        const creditsHref = s.billing_account
+                            ? safeHref(`https://console.cloud.google.com/billing/${encodeURIComponent(s.billing_account)}/credits${authQ}`)
+                            : "";
+                        const spendHref = safeHref(`https://aistudio.google.com/spend${authQ}`);
+                        const isActive = s.slot === active;
+                        return `
+      <div class="slot-card ${isActive ? "active" : ""}" data-slot="${esc(s.slot)}">
+        <div class="slot-top">
+          <span class="slot-name">${esc(s.slot)} ${isActive ? '<span class="tag">Active API</span>' : ""}</span>
+          <span class="tag ${s.key_ready ? "ok" : "muted"}">${s.key_ready ? "Key Ready" : "Key Unset"}</span>
+        </div>
+        <div class="slot-email">${esc(s.email || s.gcloud_config)}${s.project ? ` · ${esc(s.project)}` : ""}</div>
+        <div class="slot-metrics">
+          <span class="metric" title="Live monthly Gemini API Spend Cap from Cloud Billing">${esc(capText)}${esc(canaryText)}</span>
+          <span class="metric" title="Live Colab Compute Units">${esc(cu)}${activeGpus > 0 ? ` (${activeGpus} GPU${esc(rate)})` : ""}</span>
+        </div>
+        <div class="slot-links">
+          ${creditsHref ? `<a href="${creditsHref}" target="_blank" rel="noreferrer">Credits Ledger</a>` : ""}
+          ${spendHref ? `<a href="${spendHref}" target="_blank" rel="noreferrer">AI Studio Spend</a>` : ""}
+          ${s.billing_error ? `<span style="color:var(--amber)">${esc(s.billing_error.slice(0, 48))}</span>` : ""}
+        </div>
+      </div>`;
+                    })
+                    .join("");
+
+                const colabSelect = el("colab-slot-select");
+                const prev = state.selectedColabSlot;
+                colabSelect.innerHTML =
+                    `<option value="auto">Auto (highest priority with CU)</option>` +
+                    state.status.slots
+                        .filter((s) => s.colab_enabled)
+                        .map((s) => {
+                            const cu =
+                                s.colab_usage && s.colab_usage.balance_cu != null
+                                    ? ` (${Math.round(s.colab_usage.balance_cu).toLocaleString()} CU)`
+                                    : "";
+                            return `<option value="${esc(s.slot)}">${esc(s.slot)}${esc(cu)}</option>`;
+                        })
+                        .join("");
+                colabSelect.value = prev;
+            }
+
+            function renderModelSelect(force = false) {
+                const select = el("model-select");
+                const custom = el("custom-model");
+                if (!state.status) return;
+                const presets = state.status.colabPresets || [];
+                if (!state.selectedColabPreset && presets.length) {
+                    state.selectedColabPreset = presets[0].id;
+                }
+                const modelsKey =
+                    state.backend === "gemini"
+                        ? JSON.stringify(["gemini", (state.status.geminiModels || []).map((m) => m.id)])
+                        : JSON.stringify(["colab", state.selectedColabPreset, presets.map((p) => p.id)]);
+                if (!force && modelsKey === state.lastModelsKey) return;
+                state.lastModelsKey = modelsKey;
+                if (state.backend === "gemini") {
+                    custom.style.display = "none";
+                    const models = state.status.geminiModels || [];
+                    if (!models.length) {
+                        select.innerHTML = `<option value="">${state.status.refreshing ? "Loading models..." : "No models available"}</option>`;
+                        state.selectedGeminiModel = "";
+                        return;
+                    }
+                    select.innerHTML = models.map((m) => `<option value="${esc(m.id)}">${esc(m.display_name)} (${esc(m.id)})</option>`).join("");
+                    if (!state.selectedGeminiModel || !models.some((m) => m.id === state.selectedGeminiModel)) {
+                        state.selectedGeminiModel = models[0].id;
+                    }
+                    select.value = state.selectedGeminiModel;
+                } else {
+                    select.innerHTML =
+                        presets.map((p) => `<option value="${esc(p.id)}">${esc(p.label)} (${p.vram_gib} GiB)</option>`).join("") +
+                        `<option value="custom">Custom Hugging Face GGUF...</option>`;
+                    select.value = state.selectedColabPreset || "custom";
+                    custom.style.display = select.value === "custom" ? "inline-block" : "none";
+                    const preset = presets.find((p) => p.id === select.value);
+                    el("gpu-preset-note").textContent = preset
+                        ? `${preset.note} · ${Math.round(preset.context_len / 1024)}K ctx`
+                        : "Enter org/repo:QUANT";
+                }
+            }
+
+            function renderStatusBar() {
+                const pill = el("status-pill");
+                const text = el("status-text");
+                const stopBtn = el("stop-gpu-btn");
+                const launchBtn = el("launch-gpu-btn");
+                const gpuBar = el("gpu-bar");
+                const logsBox = el("gpu-logs");
+                const gpu = state.gpu;
+
+                gpuBar.classList.toggle("hidden", state.backend !== "colab");
+                const gpuActive = gpu && (gpu.state === "starting" || gpu.state === "ready");
+                stopBtn.style.display = gpuActive ? "inline-flex" : "none";
+                launchBtn.disabled = Boolean(gpu && (gpu.state === "starting" || gpu.state === "stopping"));
+
+                if (gpu && gpu.logs && gpu.logs.length) {
+                    logsBox.style.display = "block";
+                    logsBox.textContent = gpu.logs.join("\n");
+                    logsBox.scrollTop = logsBox.scrollHeight;
+                } else {
+                    logsBox.style.display = "none";
+                }
+
+                const active = activeSlotName();
+                pill.className = "pill";
+                if (state.backend === "colab") {
+                    if (!gpu || gpu.state === "stopped") {
+                        text.textContent = "Colab GPU · Stopped";
+                    } else if (gpu.state === "starting") {
+                        pill.classList.add("warn");
+                        text.textContent = `Booting ${gpu.gpu} on ${gpu.slot} (${Math.round(gpu.uptimeSec)}s)...`;
+                    } else if (gpu.state === "ready") {
+                        pill.classList.add("live");
+                        text.textContent = `Live · ${gpu.gpu} (${gpu.slot})`;
+                    } else if (gpu.state === "stopping") {
+                        pill.classList.add("warn");
+                        text.textContent = "Stopping GPU...";
+                    } else {
+                        pill.classList.add("err");
+                        text.textContent = "GPU Error";
+                    }
+                } else {
+                    pill.classList.add("live");
+                    text.textContent = active ? `API · ${active}` : "API";
+                }
+
+                el("composer-hint").textContent =
+                    state.backend === "gemini"
+                        ? active
+                            ? `Drawing from ${active} Gemini API credits · Switch slot above anytime`
+                            : "Select an active Gemini API slot above"
+                        : gpu && gpu.state === "ready"
+                          ? `Private SSH tunnel to ${gpu.slot} ${gpu.gpu} · ${gpu.model} · 0 GB local SSD`
+                          : "Launch a Colab GPU above to chat over a private SSH tunnel";
+            }
+
+            function renderThread() {
+                const thread = el("thread");
+                if (!state.messages.length) {
+                    const active = activeSlotName();
+                    const slots = state.status?.slots || [];
+                    const totalCu = slots.reduce((sum, s) => sum + (s.colab_usage?.balance_cu || 0), 0);
+                    const totalCap = slots.reduce((sum, s) => sum + (slotSpendCap(s)?.amount_usd || 0), 0);
+                    const accountLabel = `${slots.length} ${slots.length === 1 ? "account" : "accounts"}`;
+                    thread.innerHTML = `
+      <div class="hero">
+        <h1>${state.backend === "colab" ? "Private cloud inference, ready." : "Unified Google API workspace."}</h1>
+        <p>${
+            state.backend === "colab"
+                ? "Weights stream directly into Colab GPU VRAM over a private SSH tunnel with zero local SSD storage and 30-minute idle auto-stop."
+                : `Currently drawing from <strong>${esc(active || "unconfigured")}</strong> (also active for <code>gemini-api</code> CLI). Click any account card above to switch.`
+        }</p>
+        <div class="hero-cards">
+          <div class="hero-card"><b>Live Spend Caps</b><span>$${totalCap.toLocaleString()}/mo across ${esc(accountLabel)}</span></div>
+          <div class="hero-card"><b>Live Colab Pool</b><span>${totalCu ? `${Math.round(totalCu).toLocaleString()} CU available` : "Refreshing live CU..."}</span></div>
+          <div class="hero-card"><b>Zero Local Bloat</b><span>0 GB weights on local SSD · Loopback cookie-authenticated server</span></div>
+        </div>
+      </div>`;
+                    return;
+                }
+
+                thread.innerHTML = state.messages
+                    .map((m) => {
+                        const imgs = (m.images || []).map((img) => safeDataUrl(img.dataUrl)).filter(Boolean);
+                        const imgsHtml = imgs.length ? `<div class="thumbs">${imgs.map((src) => `<img src="${src}" alt="">`).join("")}</div>` : "";
+                        const thought = m.thought
+                            ? `<details class="thought"><summary>Reasoning</summary><pre>${esc(m.thought)}</pre></details>`
+                            : "";
+                        const body =
+                            m.role === "user" ? esc(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content || (m.streaming ? "..." : ""));
+                        const meta = m.meta ? `<div class="msg-meta">${esc(m.meta)}</div>` : "";
+                        return `<div class="msg ${esc(m.role)}"><div class="bubble">${imgsHtml}${thought}${body}</div>${meta}</div>`;
+                    })
+                    .join("");
+                el("scroller").scrollTop = el("scroller").scrollHeight;
+            }
+
+            function applySnapshot(status, gpu) {
+                if (status) state.status = status;
+                if (gpu) state.gpu = gpu;
+                if (!state.backendInitialized && gpu) {
+                    state.backendInitialized = true;
+                    if (gpu.state && gpu.state !== "stopped") {
+                        state.backend = "colab";
+                        el("mode-colab").classList.add("active");
+                        el("mode-gemini").classList.remove("active");
+                    }
+                }
+                renderAccounts();
+                renderModelSelect();
+                renderStatusBar();
+                if (!state.messages.length) renderThread();
+            }
+
+            async function apiJson(path, opts = {}) {
+                const res = await fetch(path, {
+                    ...opts,
+                    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+                });
+                if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+                return res.json();
+            }
+
+            function connectEvents() {
+                let retryMs = 1000;
+                function open() {
+                    const es = new EventSource("/api/events");
+                    es.addEventListener("update", (ev) => {
+                        retryMs = 1000;
+                        const payload = JSON.parse(ev.data);
+                        applySnapshot(payload.status, payload.gpu);
+                    });
+                    es.onerror = () => {
+                        es.close();
+                        setTimeout(open, retryMs);
+                        retryMs = Math.min(retryMs * 2, 15000);
+                    };
+                }
+                open();
+            }
+
+            async function selectActiveSlot(slot) {
+                try {
+                    await apiJson("/api/active-slot", { method: "POST", body: JSON.stringify({ slot }) });
+                } catch (err) {
+                    alert(err.message);
+                }
+            }
+
+            async function launchGpu() {
+                const preset = (state.status?.colabPresets || []).find((p) => p.id === state.selectedColabPreset);
+                const repo = state.selectedColabPreset === "custom" ? el("custom-model").value.trim() : preset?.repo;
+                if (!repo) return alert("Enter a Hugging Face model spec first.");
+                try {
+                    const gpu = await apiJson("/api/gpu/start", {
+                        method: "POST",
+                        body: JSON.stringify({
+                            slot: el("colab-slot-select").value,
+                            gpu: preset?.gpu || "G4",
+                            model: repo,
+                            engine: preset?.engine || "llama",
+                            contextLen: preset?.context_len || 131072,
+                        }),
+                    });
+                    applySnapshot(null, gpu);
+                } catch (err) {
+                    alert(err.message);
+                }
+            }
+
+            async function stopGpu() {
+                try {
+                    const gpu = await apiJson("/api/gpu/stop", { method: "POST", body: "{}" });
+                    applySnapshot(null, gpu);
+                } catch (err) {
+                    alert(err.message);
+                }
+            }
+
+            function renderPendingImages() {
+                const box = el("pending-images");
+                if (!state.pendingImages.length) {
+                    box.style.display = "none";
+                    box.innerHTML = "";
+                    return;
+                }
+                box.style.display = "flex";
+                box.innerHTML = state.pendingImages
+                    .map((img, i) => {
+                        const src = safeDataUrl(img.dataUrl);
+                        return src ? `<img src="${src}" title="Click to remove" data-i="${i}" style="cursor:pointer;">` : "";
+                    })
+                    .join("");
+            }
+
+            async function sendMessage() {
+                const promptEl = el("prompt");
+                const text = promptEl.value.trim();
+                if (!text && !state.pendingImages.length) return;
+                if (state.backend === "colab" && state.gpu?.state !== "ready") {
+                    return alert("Launch the Colab GPU first and wait for it to show Live.");
+                }
+                if (state.backend === "gemini" && !state.selectedGeminiModel) {
+                    return alert("Wait for Gemini models to finish loading.");
+                }
+
+                const userMsg = { role: "user", content: text, images: [...state.pendingImages] };
+                const asstMsg = { role: "assistant", content: "", thought: "", streaming: true, meta: "" };
+                state.messages.push(userMsg, asstMsg);
+                promptEl.value = "";
+                state.pendingImages = [];
+                renderPendingImages();
+                renderThread();
+
+                const controller = new AbortController();
+                state.abortController = controller;
+                el("send-btn").disabled = true;
+                el("abort-btn").style.display = "inline-flex";
+
+                try {
+                    const res = await fetch("/api/chat", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        signal: controller.signal,
+                        body: JSON.stringify({
+                            backend: state.backend,
+                            slot: activeSlotName(),
+                            model: state.backend === "gemini" ? state.selectedGeminiModel : state.gpu?.model,
+                            messages: state.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.content, images: m.images || [] })),
+                        }),
+                    });
+                    if (!res.ok) throw new Error(await res.text());
+                    const reader = res.body.getReader();
+                    const decoder = new TextDecoder();
+                    let buffer = "";
+                    while (true) {
+                        const { value, done } = await reader.read();
+                        if (done) break;
+                        buffer += decoder.decode(value, { stream: true });
+                        const frames = buffer.split("\n\n");
+                        buffer = frames.pop() || "";
+                        for (const frame of frames) {
+                            for (const line of frame.split("\n")) {
+                                if (!line.startsWith("data: ")) continue;
+                                const ev = JSON.parse(line.slice(6));
+                                if (ev.type === "thought") asstMsg.thought += ev.text;
+                                else if (ev.type === "delta") asstMsg.content += ev.text;
+                                else if (ev.type === "meta") {
+                                    const speed = ev.tokPerSec ? `${ev.tokPerSec.toFixed(1)} tok/s` : "";
+                                    if (speed) {
+                                        el("speed-pill").textContent = speed;
+                                        el("speed-pill").style.display = "inline-flex";
+                                    }
+                                    const parts = [
+                                        ev.slot,
+                                        ev.model,
+                                        ev.promptTokens != null ? `${ev.promptTokens}->${ev.outputTokens} tok` : "",
+                                        speed,
+                                    ].filter(Boolean);
+                                    asstMsg.meta = parts.join(" · ");
+                                } else if (ev.type === "error") {
+                                    asstMsg.content += `\n\nError: ${ev.message}`;
+                                }
+                                renderThread();
+                            }
+                        }
+                    }
+                } catch (err) {
+                    if (err.name !== "AbortError") asstMsg.content += `\n\nError: ${err.message}`;
+                } finally {
+                    asstMsg.streaming = false;
+                    state.abortController = null;
+                    el("send-btn").disabled = false;
+                    el("abort-btn").style.display = "none";
+                    renderThread();
+                }
+            }
+
+            el("accounts-strip").addEventListener("click", (e) => {
+                if (e.target.closest("a")) return;
+                const card = e.target.closest(".slot-card");
+                if (card?.dataset.slot) selectActiveSlot(card.dataset.slot);
+            });
+            el("pending-images").addEventListener("click", (e) => {
+                const img = e.target.closest("img[data-i]");
+                if (!img) return;
+                state.pendingImages.splice(Number(img.dataset.i), 1);
+                renderPendingImages();
+            });
+            el("mode-gemini").addEventListener("click", () => {
+                state.backend = "gemini";
+                el("mode-gemini").classList.add("active");
+                el("mode-colab").classList.remove("active");
+                renderModelSelect(true);
+                renderStatusBar();
+                if (!state.messages.length) renderThread();
+            });
+            el("mode-colab").addEventListener("click", () => {
+                state.backend = "colab";
+                el("mode-colab").classList.add("active");
+                el("mode-gemini").classList.remove("active");
+                renderModelSelect(true);
+                renderStatusBar();
+                if (!state.messages.length) renderThread();
+            });
+            el("model-select").addEventListener("change", (e) => {
+                if (state.backend === "gemini") state.selectedGeminiModel = e.target.value;
+                else state.selectedColabPreset = e.target.value;
+                renderModelSelect(true);
+            });
+            el("colab-slot-select").addEventListener("change", (e) => {
+                state.selectedColabSlot = e.target.value;
+            });
+            el("launch-gpu-btn").addEventListener("click", launchGpu);
+            el("stop-gpu-btn").addEventListener("click", stopGpu);
+            el("toggle-accounts-btn").addEventListener("click", () => {
+                state.accountsOpen = !state.accountsOpen;
+                renderAccounts();
+            });
+            el("refresh-btn").addEventListener("click", async () => {
+                await apiJson("/api/refresh", { method: "POST", body: "{}" });
+            });
+            el("new-chat-btn").addEventListener("click", () => {
+                state.messages = [];
+                renderThread();
+            });
+            el("send-btn").addEventListener("click", sendMessage);
+            el("abort-btn").addEventListener("click", () => state.abortController?.abort());
+            el("attach-btn").addEventListener("click", () => el("file-input").click());
+            el("file-input").addEventListener("change", (e) => {
+                for (const file of e.target.files || []) {
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                        state.pendingImages.push({ mime: file.type || "image/png", dataUrl: reader.result });
+                        renderPendingImages();
+                    };
+                    reader.readAsDataURL(file);
+                }
+                e.target.value = "";
+            });
+            el("prompt").addEventListener("keydown", (e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage();
+                }
+            });
+
+            connectEvents();
+        </script>
+    </body>
+</html>

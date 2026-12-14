@@ -423,16 +423,25 @@ in
           ${lib.getExe' pkgs.diffutils "cmp"} -s -- "$tmp" "$target" || run mv -f -- "$tmp" "$target"
         ) || _stamp_write=0
       '';
-      # Desired set installs once per machine so later uninstalls stay, and the Pkl VSIX follows its pin
+      # Desired set installs once per entry so newly added extensions install while manual uninstalls stay; Pkl VSIX follows its pin
       local.activationStamps.installVSCodeExtensions = { };
       home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "syncVSCodeMachineSettings" ] ''
         (
-          cli=${lib.escapeShellArg code-insiders} index=${lib.escapeShellArg extensionsFile} bootstrap=false
+          cli=${lib.escapeShellArg code-insiders}
+          index=${lib.escapeShellArg extensionsFile}
+          stamp=${lib.escapeShellArg "${config.xdg.stateHome}/activation/installVSCodeExtensions.stamp"}
+          seen_file=${lib.escapeShellArg "${config.xdg.stateHome}/vscode/desired-extensions.json"}
           code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"
             --user-data-dir ${lib.escapeShellArg userDataDir} --extensions-dir ${lib.escapeShellArg extensionsDir})
           [[ ! -v DRY_RUN ]] || exit 0
           [[ -x $cli ]] || exit
-          [[ -e ${lib.escapeShellArg "${config.xdg.stateHome}/activation/installVSCodeExtensions.stamp"} ]] || bootstrap=true
+          bootstrap=false
+          seen='[]'
+          if [[ ! -e $stamp ]]; then
+            bootstrap=true
+          elif [[ -r $seen_file ]]; then
+            seen=$(<"$seen_file")
+          fi
           [[ -e $index ]] || index=/dev/null
           {
             IFS= read -r pin
@@ -440,20 +449,31 @@ in
             read -ra pre
           } < <(
             ${lib.getExe pkgs.jq} -rs --argjson bootstrap "$bootstrap" \
+              --argjson seen "$seen" \
               --argjson desired ${lib.escapeShellArg (builtins.toJSON extensionSpec)} \
               --argjson pin ${lib.escapeShellArg (builtins.toJSON pklExtension)} '
                 (add // []) | INDEX(.[]; .identifier.id | ascii_downcase) as $installed
+                | ($seen | map(ascii_downcase) | INDEX(.[]; .)) as $seen_idx
                 | (($installed[$pin.id] | .metadata.source == "vsix" and .version != $pin.version) // $bootstrap
                    | select(.) | $pin.path) // "",
                   ($desired.release, $desired.preRelease
-                   | map(select($bootstrap and $installed[ascii_downcase] == null) | "--install-extension", .) | join(" "))
+                   | map(
+                       ascii_downcase as $id
+                       | select(($bootstrap or ($seen_idx[$id] == null)) and ($installed[$id] == null))
+                       | "--install-extension", .
+                     )
+                   | join(" "))
               ' "$index"
           )
           wait "$!" || exit
           [[ -z $pin ]] || run "''${code[@]}" --install-extension "$pin" || exit
           # CLI requests prereleases for the entire Marketplace batch
           (( ! ''${#release[@]} )) || run "''${code[@]}" "''${release[@]}" || exit
-          (( ! ''${#pre[@]} )) || run "''${code[@]}" --pre-release "''${pre[@]}"
+          (( ! ''${#pre[@]} )) || run "''${code[@]}" --pre-release "''${pre[@]}" || exit
+          mkdir -p -- "''${seen_file%/*}"
+          printf '%s\n' ${
+            lib.escapeShellArg (builtins.toJSON (extensionSpec.release ++ extensionSpec.preRelease))
+          } >"$seen_file"
         ) || _stamp_write=0
       '';
     };

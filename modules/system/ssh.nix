@@ -224,6 +224,7 @@
                 header = "Host ${name} ${peer.fqdn}";
                 HostName = peer.fqdn;
                 User = peer.user;
+                ForwardAgent = lib.mkIf (lib.elem "agent-host" peer.roles) false;
               };
             }
             // lib.optionalAttrs (peer.address != null) {

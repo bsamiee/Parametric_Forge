@@ -33,9 +33,10 @@ in
       ...
     }:
     let
-      inherit (config.local.shell) sessionEnvPkg sessionEnvZsh;
+      inherit (config.local.shell) nonInteractiveEnvVars sessionEnvPkg sessionEnvZsh;
       inherit (config.lib.zsh) dotDirRel;
       inherit (config.programs) zsh;
+      nonInteractiveGuard = lib.concatMapStrings (v: "\${${v}-}") nonInteractiveEnvVars;
 
       # --- [INIT_ORDER]
 
@@ -64,7 +65,9 @@ in
 
       zshHasEditor = "[[ -o zle && -t 0 && -t 1 ]]";
       # zsh -ic runs one command and never draws a prompt
-      zshTermGuard = "${zshHasEditor} && [[ -z \${ZSH_EXECUTION_STRING+x} && -n \${TERM-} && $TERM != (dumb|linux) && -z \${CLAUDECODE-}\${CODEX_SANDBOX-}\${ANTIGRAVITY_AGENT-} ]]";
+      zshTermGuard = "${zshHasEditor} && [[ -z \${ZSH_EXECUTION_STRING+x} && -n \${TERM-} && $TERM != (dumb|linux)${
+        lib.optionalString (nonInteractiveGuard != "") " && -z ${nonInteractiveGuard}"
+      } ]]";
 
       # --- [WORDCODE]
 

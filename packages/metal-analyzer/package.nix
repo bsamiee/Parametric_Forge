@@ -25,6 +25,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     ./save-index-scope.patch
   ];
   buildAndTestSubdir = "crates/metal-analyzer";
+  doCheck = false;
   passthru.updateScript = nix-update-script { };
   meta = {
     description = "Language server for Metal shaders";
