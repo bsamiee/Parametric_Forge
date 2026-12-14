@@ -256,7 +256,7 @@ in
                   ];
                   commands = [
                     {
-                      command = "${lib.getExe' pkgs.util-linux "fstrim"} /nix";
+                      command = "/run/current-system/sw/bin/fstrim /nix";
                       options = [ "NOPASSWD" ];
                     }
                   ];
