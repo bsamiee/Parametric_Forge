@@ -448,7 +448,7 @@ async def update_tools(cfg: Config, /, *, dry_run: bool) -> tuple[str, ...]:
             written(path, json.dumps(hashes, indent=4, sort_keys=True) + "\n", "uv git sources", dry_run=dry_run)
 
     async def uv(root: str) -> tuple[str, ...]:
-        upgrades = (checked(f"tools:{row['dir']}", effect("uv", "lock", "--upgrade", cwd=cfg.root / row["dir"], dry_run=dry_run)) for row in rows["uv.lock"] if row["root"] == root)
+        upgrades = (checked(f"tools:{row['dir']}", effect("uv", "lock", "--no-config", "--upgrade", cwd=cfg.root / row["dir"], dry_run=dry_run)) for row in rows["uv.lock"] if row["root"] == root)
         return (*[failure for failures in await asyncio.gather(*upgrades) for failure in failures], *await checked(f"tools:{root}:git", git_hashes(root)))
 
     stages = (

@@ -1,3 +1,5 @@
+minimumReleaseAgeExclude:
+    - hyperframes@0.10.43
 # --- [SUPPORTED_ARCHITECTURES] ----------------------------------------------------------
 
 supportedArchitectures:

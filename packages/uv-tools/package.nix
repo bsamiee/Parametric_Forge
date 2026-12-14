@@ -34,13 +34,17 @@ let
     (hacks.nixpkgsPrebuilt { from = pkg; }).overrideAttrs (old: {
       installPhase = old.installPhase + ''
         mkdir -p "$out/nix-support"
-        printf 'addToSearchPath NIX_PYPROJECT_PYTHONPATH "%s"\n' \
-          "$out/${final.python.sitePackages}" >"$out/nix-support/setup-hook"
+        ${lib.concatMapStrings (dep: ''
+          printf 'addToSearchPath NIX_PYPROJECT_PYTHONPATH "%s"\n' \
+            "${dep}/${final.python.sitePackages}" >>"$out/nix-support/setup-hook"
+        '') (python313Packages.requiredPythonModules [ pkg ])}
       '';
     });
   buildSystemsOverlay = final: _prev: {
     # Prebuilt wheels skip the uncached darwin-deployment-target-hook, and wheelStdenv still selects macOS 27 wheels
     darwinMinVersionHook = null;
+    hatch-vcs = prebuiltBuildSystem final python313Packages.hatch-vcs;
+    hatchling = prebuiltBuildSystem final python313Packages.hatchling;
     setuptools = prebuiltBuildSystem final python313Packages.setuptools;
     wheel = prebuiltBuildSystem final python313Packages.wheel;
   };
@@ -56,13 +60,15 @@ let
         locked = lib.splitString "#" source.git;
       in
       lib.nameValuePair name (
-        prev.${name}.overrideAttrs {
+        prev.${name}.overrideAttrs (old: {
           src = fetchgit {
             url = lib.head (lib.splitString "?" (lib.head locked));
             rev = lib.last locked;
             hash = gitHashes.${source.git} or (throw "uv-tools: run update-pins --tools to hash ${source.git}");
           };
-        }
+          # Fixed-output fetchgit strips .git, so VCS-versioned build backends read the locked version instead
+          SETUPTOOLS_SCM_PRETEND_VERSION = old.version;
+        })
       )
     )
     |> lib.listToAttrs;
@@ -158,6 +164,7 @@ stdenvNoCC.mkDerivation {
     ''}
     runHook postInstall
   '';
+  passthru = lib.optionalAttrs isDarwin { inherit workstationEnv; };
   meta = {
     description = "Pure-Nix Python CLI bundle built from uv.lock via uv2nix";
     outputsToInstall = [ "headless" ] ++ lib.optional isDarwin "out";

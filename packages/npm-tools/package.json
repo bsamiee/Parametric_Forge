@@ -19,7 +19,7 @@
         "@gltf-transform/cli": "^4.5.1",
         "@mermaid-js/mermaid-cli": "^12.2.0",
         "@nexrender/cli": "^1.63.3",
-        "bambu-printer-mcp": "^1.1.115",
-        "hyperframes": "^0.10.34"
+        "bambu-printer-mcp": "^1.1.120",
+        "hyperframes": "^0.10.43"
     }
 }

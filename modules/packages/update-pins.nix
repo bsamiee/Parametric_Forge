@@ -41,7 +41,7 @@ in
         builtins.toJSON {
           spec = config.local.manifest.sources;
           recipes =
-            lib.filterAttrs (_: pkg: pkg ? updateScript) localPackages
+            lib.filterAttrs (_: pkg: lib.isList (pkg.updateScript or null)) localPackages
             |> lib.mapAttrs (
               name: pkg:
               pkg.updateScript
