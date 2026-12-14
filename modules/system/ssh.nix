@@ -49,8 +49,10 @@
         muxCfg = config.local.ssh.remoteBuilds;
         option = type: default: mkOption { inherit type default; };
         muxHosts =
-          lib.optional config.nix.linux-builder.enable "linux-builder"
-          ++ lib.optional (network.tailnet.magicDnsSuffix != null) "*.${network.tailnet.magicDnsSuffix}";
+          config.nix.buildMachines
+          |> lib.filter (machine: machine.protocol != null)
+          |> map (machine: machine.hostName)
+          |> lib.unique;
       in
       {
         imports = [ siteOptions ];
@@ -83,9 +85,9 @@
 
           # --- [REMOTE_BUILDS]
 
-          # Daemon dials local and tailnet builders as root once per build, so builds within ControlPersist share its first connection
+          # Match the builder name Nix dials before the VM's HostName rewrites it to loopback
           programs.ssh.extraConfig = lib.optionalString (muxHosts != [ ]) ''
-            Match localuser root host ${lib.concatStringsSep "," muxHosts}
+            Match localuser root originalhost ${lib.concatStringsSep "," muxHosts}
               ControlMaster auto
               ControlPath ${muxCfg.controlPath}
               ControlPersist ${muxCfg.controlPersist}

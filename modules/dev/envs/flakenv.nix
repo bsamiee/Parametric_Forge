@@ -59,10 +59,10 @@ in
 
       # --- [BASH_AGENT_ENV]
 
-      # BASH_ENV reaches every non-interactive bash, whose `cd` enters the folder's environment within one command
+      # Only command shells follow directory changes. Scripts inherit the caller's tools even in a build directory.
       agentEnv = pkgs.writeTextDir "etc/profile.d/agent-env.sh" ''
         # shellcheck shell=bash
-        [[ -z ''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
+        [[ $- == *c* && -z ''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
         # shellcheck source=/dev/null
         source ${lib.escapeShellArg "${sessionEnvPkg}/etc/profile.d/session-env.sh"}
         # shellcheck source=/dev/null
@@ -78,7 +78,7 @@ in
             "popd"
           ]
         }
-        _flakenv_sync
+        [[ $PWD != ${lib.escapeShellArg host.devRoot}/* ]] || _flakenv_sync
       '';
 
       # Claude runs this after its shell snapshot, whose static PATH drops the project entries BASH_ENV added
