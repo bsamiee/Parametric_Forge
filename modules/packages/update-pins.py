@@ -858,29 +858,19 @@ async def update_packages(
 
 
 async def update_actions(root: Path, cfg: Config, env: Mapping[str, str], /, *, dry_run: bool) -> tuple[StageFailure, ...]:
-    """Move workflow action refs to their newest releases, then relock every transitive action."""
+    """Move workflow action refs to their newest releases and relock every transitive action in a staged copy, then publish both together."""
+    github = root / ".github"
     lock = root / cfg.actions_lock
-    if dry_run:
-        # jactionlint skips workflows covered by actions.lock; stage .github in a temp dir so dry-run never touches disk
-        with tempfile.TemporaryDirectory(prefix="update-actions-") as staging:
-            staged = Path(staging)
-            github_dir = root / ".github"
-            lock_parent = lock.parent.resolve()
-            shutil.copytree(github_dir, staged / ".github", ignore=lambda directory, _names: [lock.name] if Path(directory).resolve() == lock_parent else [])
-            await run("jactionlint", "update", "--diff", cwd=staged, env=env, capture=False)
-        return ()
-    backup = lock.with_name(f".{lock.name}.bak")
-    had_lock = lock.exists()
-    if had_lock:
-        lock.replace(backup)
-    try:
-        await run("jactionlint", "update", "--apply", cwd=root, env=env, capture=False)
-    except BaseException:
-        if had_lock and backup.exists():
-            backup.replace(lock)
-        raise
-    backup.unlink(missing_ok=True)
-    await run("gh-actions-lock", "--no-narrow", cwd=root, env=env, capture=False)
+    with tempfile.TemporaryDirectory(prefix="update-actions-") as staging:
+        staged = Path(staging)
+        # jactionlint holds back every ref of a workflow the lock lists, so the copy omits the lock and gh-actions-lock writes it afresh
+        shutil.copytree(github, staged / github.name, ignore=lambda directory, _names: [lock.name] if Path(directory) == lock.parent else [])
+        # Both tools find their project at the enclosing Git repository
+        await run("git", "init", "--quiet", cwd=staged, env=env)
+        await run("jactionlint", "update", "--diff" if dry_run else "--apply", cwd=staged, env=env, capture=False)
+        if not dry_run:
+            await run("gh-actions-lock", "--no-narrow", cwd=staged, env=env, capture=False)
+            shutil.copytree(staged / github.name, github, dirs_exist_ok=True)
     return ()
 
 

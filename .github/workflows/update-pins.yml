@@ -81,7 +81,7 @@ jobs:
                       (select(($files | length) > 0) | "", "```text", ($files[]), "```")
                   ' >>"$GITHUB_STEP_SUMMARY"
             - name: Upload non-cask patch
-              uses: actions/upload-artifact@v5
+              uses: actions/upload-artifact@v7
               timeout-minutes: 5
               with:
                   name: pins-linux-patch
@@ -110,11 +110,11 @@ jobs:
               run: |
                   SECONDS=0
                   nix run .#update-pins -- --casks
-                  git diff --binary -- modules/macos/casks >"$RUNNER_TEMP/casks.patch"
+                  git diff --binary >"$RUNNER_TEMP/casks.patch"
                   printf '### Update Casks Telemetry\n\n| Duration | Patch Bytes |\n| :---: | :---: |\n| %ss | %s |\n' \
                     "$SECONDS" "$(wc -c <"$RUNNER_TEMP/casks.patch" | tr -d ' ')" >>"$GITHUB_STEP_SUMMARY"
             - name: Upload casks patch
-              uses: actions/upload-artifact@v5
+              uses: actions/upload-artifact@v7
               timeout-minutes: 5
               with:
                   name: pins-casks-patch
@@ -135,7 +135,7 @@ jobs:
         steps:
             - *checkout
             - name: Download update patches
-              uses: actions/download-artifact@v6
+              uses: actions/download-artifact@v8
               timeout-minutes: 5
               with:
                   path: ${{ runner.temp }}/patches
@@ -156,7 +156,7 @@ jobs:
                   permission-pull-requests: write
                   permission-workflows: write
             - name: Refresh pins pull request
-              uses: peter-evans/create-pull-request@v8.1.3
+              uses: peter-evans/create-pull-request@v8.1.4
               timeout-minutes: 5
               with:
                   token: ${{ steps.app-token.outputs.token }}
