@@ -210,7 +210,8 @@ in
                   }
                   if due "$stamp_dir/linux-builder-maintenance.stamp" 86400; then
                     nix store gc
-                    docker system prune -af --volumes --filter until=24h
+                    docker system prune -af --filter until=24h
+                    docker volume prune -f
                     fstrim /nix
                     printf '%s\n' "$EPOCHSECONDS" >"$stamp_dir/linux-builder-maintenance.stamp"
                   fi

@@ -27,7 +27,6 @@
           dates = "daily";
           flags = [
             "--all"
-            "--volumes"
             "--filter=until=24h"
           ];
         };
