@@ -26,7 +26,7 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 
 - Keep one subject per module. Declare typed `local` options in the scope of their consumer
 - Place contributions under the appropriate `flake.modules` class or `local.wrappers`
-- Keep flake modules and overlays fleet-independent. Hide internal outputs through flake-parts `touchup`; host aspects stay internal. [Exports](modules/repo/exports.nix)
+- Keep flake modules and overlays independent of any host. Hide internal outputs through flake-parts `touchup`; host aspects stay internal. [Exports](modules/repo/exports.nix)
 - Import `siteOptions` when an OS or Home Manager module needs site data, then read `config.local.site`
 - Derive OS, Home Manager, SSH, and inventory data from the resolved host. Preserve caller overrides at typed leaves. [Hosts](modules/hosts/hosts.nix)
 - Use the `local.ports` and `local.servicePorts` assertions for listeners. [Network and service owners](modules/system/network.nix)

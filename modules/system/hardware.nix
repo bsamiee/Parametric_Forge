@@ -19,7 +19,7 @@ in
 
     # --- [LIMINE]
 
-    # Limine boots every installed fleet machine through its Rust installer, and its menu takes the fleet palette
+    # Limine boots every installed machine through its Rust installer, and its menu takes the shared palette
     limine.boot.loader = {
       # One-second menu is the console's only recovery path when a single generation is kept
       timeout = 1;

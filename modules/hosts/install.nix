@@ -160,7 +160,7 @@ in
                   die "${name} key in 1Password differs from its configured identity"
                 ${lib.concatMapAttrsStringSep "\n" (fqdn: path: ''
                   ssh root@${fqdn} curl -sf http://127.0.0.1:${disk.tangPort}/adv >keys${path} ||
-                    die "${fqdn} serves no Tang advertisement; deploy it with ${name} in the fleet first"
+                    die "${fqdn} serves no Tang advertisement; add ${name} to the hosts and deploy it first"
                 '') advertisements}
                 rom --platform nix build -- --out-link result ${derivations}
                 # Auth key expires an hour after minting, so minting follows the build

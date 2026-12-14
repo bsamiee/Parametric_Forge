@@ -24,7 +24,7 @@
 
       # --- [OPTIONS]
 
-      # Every agent runs in the background under the fleet's label prefix, logs beside its peers, and carries static hash-free base env vars
+      # Every agent runs in the background under the shared label prefix, logs beside its peers, and carries static hash-free base env vars
       options.launchd.agents = lib.mkOption {
         type = lib.types.attrsOf (
           lib.types.submodule (

@@ -84,7 +84,7 @@ let
 
   # --- [SERVICES]
 
-  # Public endpoint of a fleet service, which Traefik routes on the host serving it
+  # Public endpoint of a service, which Traefik routes on the host serving it
   serviceType =
     network:
     types.submodule (

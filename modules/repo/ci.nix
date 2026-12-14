@@ -125,7 +125,7 @@ in
     assemble = lib.genAttrs darwinSystems (
       system: lib.mapAttrs (_: darwin: darwin.system) (onSystem system self.darwinConfigurations)
     );
-    # Future-fleet probe hosts evaluate with every plan and never build
+    # Probe hosts evaluate with every plan and never build
     probes = lib.mapAttrs (_: host: (mkHost host).config.system.build.toplevel) config.local.probes;
   };
 

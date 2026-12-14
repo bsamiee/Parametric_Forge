@@ -2,7 +2,7 @@
 
   # --- [DESCRIPTION] --------------------------------------------------------------------
 
-  description = "Composable Nix library, package overlay, dev environments, and multi-OS fleet";
+  description = "Composable Nix library, package overlay, dev environments, and configurations for macOS, NixOS, and Windows hosts";
 
   # --- [INPUTS] -------------------------------------------------------------------------
 
@@ -71,7 +71,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # Future-fleet modalities stay evaluated through the probe hosts
+    # Host kinds no machine uses yet stay evaluated through the probe hosts
     nixos-apple-silicon = {
       url = "github:nix-community/nixos-apple-silicon";
       inputs.nixpkgs.follows = "nixpkgs";

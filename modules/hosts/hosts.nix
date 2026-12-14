@@ -100,7 +100,7 @@ let
   };
   kernelClass = lib.mapAttrs' (class: spec: lib.nameValuePair spec.kernel class) classSpec;
   parse = lib.systems.parse.mkSystemFromString;
-  # Guest OSes without a Nix system of their own run on the fleet's CPUs
+  # Guest OSes without a Nix system of their own run on the CPUs of the declared hosts
   guestSystems = map (system: "${(parse system).cpu.name}-windows") systems |> lib.unique;
   # Hypervisor modalities and the class of host that launches their guests
   launchers = {
@@ -132,7 +132,7 @@ let
           // lib.optionalAttrs (lib.length userNames == 1) { default = lib.head userNames; };
         # One substrate per machine, and a provider adapter imports the substrate it extends
         modality = nullable (types.enum (modalityNames config.class));
-        # Static public uplink is what install and fleet deploys reach
+        # Static public uplink is what install and deploy reach
         deploy = mkDerived types.bool (config.uplink != null);
         roles = defaultOption (types.listOf (types.enum (roleNames config.class true))) (
           lib.optional config.deploy "server"
@@ -261,7 +261,7 @@ let
               config = {
                 local.site = {
                   network = networkDefaults;
-                  # Probes see themselves beside the fleet
+                  # Probes see themselves beside the declared hosts
                   hosts = lib.mapAttrs (_: lib.mkDefault) (hosts // { ${host.name} = host; });
                   applications = applicationDefaults;
                 };
@@ -314,7 +314,7 @@ in
 
   options.local = {
     hosts = mkOption { type = types.attrsOf hostType; };
-    # Probe hosts keep fleet scaffolding evaluated in checks and never become configurations
+    # Probe hosts keep unused host modules evaluated in checks and never become configurations
     probes = mkOption { type = types.attrsOf hostType; };
   };
 

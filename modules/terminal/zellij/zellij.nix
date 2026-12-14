@@ -239,7 +239,7 @@ in
           ];
         };
       };
-      fleetLayout.layout = {
+      peersLayout.layout = {
         default_tab_template._children = chromeNodes;
         tab.pane = {
           _props.split_direction = "vertical";
@@ -327,7 +327,7 @@ in
             "layouts/default.swap.kdl" = swapLayout;
             "layouts/dev.kdl" = devLayout;
           }
-          // lib.optionalAttrs (config.peers != [ ]) { "layouts/fleet.kdl" = fleetLayout; }
+          // lib.optionalAttrs (config.peers != [ ]) { "layouts/peers.kdl" = peersLayout; }
         )
       );
     in

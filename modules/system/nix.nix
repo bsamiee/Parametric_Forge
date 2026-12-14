@@ -350,7 +350,7 @@ in
       inherit (config.local) host user;
       inherit (config.local.site) network hosts;
       isServer = lib.elem "server" host.roles;
-      # Guest launched by a fleet host builds through that host
+      # Guest launched by a declared host builds through that host
       isVm = host.launchHost != null;
       runsAgents = lib.any (role: lib.elem role host.roles) [
         "agent-sandbox"

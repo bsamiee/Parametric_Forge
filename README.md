@@ -38,7 +38,7 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 |  [03]   | [`derby`](modules/hosts/derby.nix)     | Services, CI and builds   | `nixosConfigurations.derby`    |
 |  [04]   | [`lucky`](modules/hosts/lucky.nix)     | Remote agent sessions     | `nixosConfigurations.lucky`    |
 
-The [agent host](modules/dev/packages.nix) uses the server profile with native Codex, Claude Code and Antigravity providers, GitHub CLI and Zellij. Connect T3 Code over SSH as the host user. The desktop supplies its matching server build. Provider sign-ins and project files belong to the remote user. Agent hosts read binary caches and stay outside the fleet build pool.
+The [agent host](modules/dev/packages.nix) uses the server profile with native Codex, Claude Code and Antigravity providers, GitHub CLI and Zellij. Connect T3 Code over SSH as the host user. The desktop supplies its matching server build. Provider sign-ins and project files belong to the remote user. Agent hosts read binary caches and stay outside the remote builder list.
 
 For an isolated sandbox with a read-only project, run `VZVM_SSH_PORT=auto VZVM_WORKSPACE="$PWD" VZVM_WORKSPACE_RO=1 nix run .#vm-sandbox`. Use the reported port with `ssh -p "$port" sandbox`. The guest mounts the share at `/workspace` on first access. Each run has its own state unless you set `VZVM_STATE_DIR` or `VZVM_PERSIST_STATE=1`.
 
@@ -74,7 +74,7 @@ Use `redeploy <command> --help` for options on the managed host. [Command defini
 |  [05]   | `redeploy clean --dry`                 | Preview store, generation, and cache cleanup |
 |  [06]   | `redeploy clean`                       | Apply the cleanup                            |
 |  [07]   | `redeploy deploy HOST`                 | Build and activate a remote host             |
-|  [08]   | `redeploy health`                      | Check fleet services and the binary cache    |
+|  [08]   | `redeploy health`                      | Check every host and the binary cache        |
 |  [09]   | `redeploy repl`                        | Inspect the local host configuration         |
 
 Successful switches keep only the selected generation. Run `redeploy clean` separately to clear tool caches and collect unused store paths. To restore an earlier configuration after cleanup, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)

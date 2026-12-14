@@ -44,7 +44,7 @@
 
         # --- [TARGETS]
 
-        fleet = lib.attrNames (
+        remoteHosts = lib.attrNames (
           lib.optionalAttrs (!lib.elem "server" host.roles && !lib.elem "agent-sandbox" host.roles) (
             lib.filterAttrs (_: peer: peer.deploy) hosts
           )
@@ -151,7 +151,7 @@
               "systemctl start --no-block nh-clean.service >/dev/null 2>&1 || :"
           }
         '';
-        targets = lib.genAttrs ([ host.name ] ++ fleet) (
+        targets = lib.genAttrs ([ host.name ] ++ remoteHosts) (
           name:
           let
             peer = hosts.${name};
@@ -248,13 +248,13 @@
         // lib.optionalAttrs isDarwin {
           upgrade.description = "Upgrade Homebrew packages, App Store apps, and Xcode";
         }
-        // lib.optionalAttrs (fleet != [ ]) {
+        // lib.optionalAttrs (remoteHosts != [ ]) {
           deploy = {
-            description = "Switch every fleet host, or the named ones, in parallel";
+            description = "Switch every remote host, or the named ones, in parallel";
             args = "[HOST...] [-- nh os switch args]";
-            completion.positionalany = fleet;
+            completion.positionalany = remoteHosts;
           };
-          health.description = "Probe every fleet endpoint, host unit state, and the private cache";
+          health.description = "Probe every endpoint, host unit state, and the private cache";
         };
 
         redeploy = pkgs.writeShellApplication {
@@ -283,7 +283,7 @@
             status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} log=${lib.escapeShellArg "${state}/log"}
             declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) activateCmd=(${table "activate"}) \
               stale=(${table "stale"}) landed=(${table "landed"}) journal=(${table "journal"}) health=(${table "health"}) retireCmd=(${table "retire"}) \
-              defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString fleet)})
+              defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString remoteHosts)})
             declare -a extra=() remove=(rm -rf --) active_pgids=()
             run_dir=""
             # Non-interactive shells start background jobs with SIGINT ignored, so Ctrl-C reaches their evaluations and builds through this
@@ -693,18 +693,18 @@
               ${nh} clean all "$@" || status=1
               return "$status"
             }
-            ${lib.optionalString (fleet != [ ]) ''
+            ${lib.optionalString (remoteHosts != [ ]) ''
               Cmd.health() {
                 mkdir -p -- ${lib.escapeShellArg sshControlDir}
                 chmod 700 -- ${lib.escapeShellArg sshControlDir}
                 trap cleanup EXIT
                 local h pid _
                 local -A jobs=()
-                local -a fleet=(${lib.escapeShellArgs fleet}) failed=()
+                local -a remoteHosts=(${lib.escapeShellArgs remoteHosts}) failed=()
                 probe "''${health[*]}" &
                 jobs[$!]=endpoints
                 # Degraded host names its failed units, since a crash-looping backend can sit behind a healthy router
-                for h in "''${fleet[@]}"; do
+                for h in "''${remoteHosts[@]}"; do
                   ( on "$h" ${lib.escapeShellArg deploySettle} || { printf 'redeploy: %s has failed units\n' "$h" >&2; exit 1; } ) &
                   jobs[$!]=$h
                 done

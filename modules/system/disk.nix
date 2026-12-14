@@ -240,7 +240,7 @@ in
             };
           };
 
-          # Bindings follow the fleet: a changed server list rebinds before the old slot leaves
+          # Bindings follow the declared hosts: a changed server list rebinds before the old slot leaves
           services.onepassword-secrets.secrets.diskKey = {
             reference = refs.${item host.name "DISK_KEY"}.ref;
             path = "${config.services.onepassword-secrets.outputDir}/disk-key";

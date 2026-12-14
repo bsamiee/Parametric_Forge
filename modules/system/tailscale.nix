@@ -10,7 +10,7 @@
     nixos.tailscale =
       { config, lib, ... }:
       let
-        # Exported modules run without the fleet's host identity
+        # Exported modules run without a declared host's identity
         host = config.local.host or { };
         server = lib.elem "server" (host.roles or [ ]);
         inherit (config.local.site.network) tailnet;
