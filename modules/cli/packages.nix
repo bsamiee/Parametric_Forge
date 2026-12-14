@@ -79,7 +79,6 @@ in
 
           (pkgFor "doctl")
           (pkgFor "gam")
-          pkgs.local.gemini-api
           (pkgs.google-cloud-sdk.withExtraComponents (
             lib.attrVals [ "alpha" "beta" "preview" ] pkgs.google-cloud-sdk.components
           ))
