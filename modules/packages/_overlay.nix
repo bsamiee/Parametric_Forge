@@ -251,6 +251,7 @@ let
     let
       root = "$out/opt/${row.pname}";
       env = row.bundle.env or [ ];
+      wrap = row.bundle.wrap or [ ];
     in
     {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
@@ -264,7 +265,7 @@ let
           bin: target:
           ''makeBinaryWrapper "${root}/${target}" "$out/bin/${bin}" ${
             lib.concatMapStringsSep " " (var: ''--set ${var} "${root}"'') env
-          }''
+          } ${lib.escapeShellArgs wrap}''
         ) (binsOf row)}
       '';
     }
@@ -471,7 +472,20 @@ let
     // darwinDotnetCheck;
     blender-daily-linux =
       row:
-      bundle row
+      bundle (
+        lib.recursiveUpdate row {
+          # Mesa's CPU drivers follow any hardware driver, so Blender opens a GPU context on a machine without a GPU
+          bundle.wrap = [
+            "--suffix"
+            "VK_ADD_DRIVER_FILES"
+            ":"
+            "${final.mesa}/share/vulkan/icd.d/lvp_icd.${final.stdenv.hostPlatform.uname.processor}.json"
+            "--set-default"
+            "__EGL_VENDOR_LIBRARY_DIRS"
+            "${final.libglvnd.driverLink}/share/glvnd/egl_vendor.d:${final.mesa}/share/glvnd/egl_vendor.d"
+          ];
+        }
+      )
       // {
         buildInputs = with final; [
           zlib
@@ -496,6 +510,8 @@ let
           ncurses
           udev
         ];
+        # The OpenGL backend opens libEGL.so.1 by name, which no linked library names as a dependency
+        runtimeDependencies = [ final.libglvnd ];
         # SDL probes PowerVR and Steam, and Open Image Denoise loads HIP and CUDA on demand
         autoPatchelfIgnoreMissingDeps = [
           "libGLES_CM.so.1"
