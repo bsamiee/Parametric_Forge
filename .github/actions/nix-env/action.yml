@@ -1,16 +1,16 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nix environment
-description: Install the fleet Nix release, attach the public read cache and optional write credentials, and enter a project shell
+description: Install the pinned Nix release, attach the public read cache and optional write credentials, and enter a project shell
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
     install:
-        description: auto installs the fleet release, skip uses the host's managed daemon
+        description: auto installs the pinned release, skip uses the host's managed daemon
         default: auto
     strict-eval:
-        description: Enable the fleet evaluator policy
+        description: Enable the strict evaluator settings
         default: "false"
     cache-access-key:
         description: R2 access key id that writes to the private cache on default-branch jobs
@@ -39,7 +39,7 @@ outputs:
 runs:
     using: composite
     steps:
-        - name: Read fleet Nix settings
+        - name: Read Nix settings
           id: settings
           if: ${{ inputs.install == 'auto' }}
           shell: bash
