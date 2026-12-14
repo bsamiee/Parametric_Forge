@@ -233,6 +233,15 @@ let
           platforms = targets.rust;
         };
       };
+      carapace = {
+        description = "Multi-shell multi-command argument completer";
+        homepage = "https://carapace.sh/";
+        source = {
+          repo = "carapace-sh/carapace-bin";
+          asset = "carapace-bin_{ver}_{plat}.tar.gz";
+          platforms = targets.go;
+        };
+      };
       cargo-dylint = {
         versionCheckArg = [
           "dylint"
@@ -322,6 +331,16 @@ let
             x86_64-linux = "linux-x64.tar.gz";
             aarch64-linux = "linux-arm64.tar.gz";
           };
+        };
+      };
+      docker-buildx = {
+        raw = true;
+        versionCheckArg = "version";
+        description = "Docker CLI plugin for extended build capabilities with BuildKit";
+        source = {
+          repo = "docker/buildx";
+          asset = "buildx-v{ver}.{plat}";
+          platforms = targets.goDash;
         };
       };
       doctl = {
@@ -516,20 +535,6 @@ let
           repo = "harehare/mq";
           asset = "mq-{plat}";
           platforms = targets.rust;
-        };
-      };
-      nx-cache-server = {
-        raw = true;
-        mainProgram = "nx-cache-aws";
-        versionCheck = false;
-        description = "Nx remote cache server over S3-compatible object storage";
-        source = {
-          repo = "nxcite/nx-cache-server";
-          asset = "nx-cache-aws-v{ver}-{plat}";
-          platforms = {
-            x86_64-linux = "linux-x86_64";
-            aarch64-linux = "linux-arm64";
-          };
         };
       };
       openstudio = {
@@ -768,6 +773,16 @@ let
             platforms.aarch64-darwin = "";
           };
         };
+      traefik = {
+        versionCheckArg = "version";
+        description = "Cloud-native edge reverse proxy";
+        homepage = "https://traefik.io/";
+        source = {
+          repo = "traefik/traefik";
+          asset = "traefik_v{ver}_{plat}.tar.gz";
+          platforms = removeAttrs targets.go [ "aarch64-darwin" ];
+        };
+      };
       tscli = {
         description = "Tailscale HTTP API command-line client for devices, keys, policy, and services";
         source = {
@@ -876,6 +891,7 @@ let
       (nugetName: {
         inherit nugetName;
         envOnly = true;
+        runtimeOnly = true;
       });
 
   # --- [DOTNET_SDK] ---------------------------------------------------------------------
@@ -994,12 +1010,32 @@ let
       }
     ) dotnetTools
   );
+  # Media, imaging, typography, and GUI recipes scoped to Darwin workstations
+  darwinOnlyPackages = [
+    "auto-editor"
+    "ffmpeg-full"
+    "fontforge"
+    "fontheight-cli"
+    "fonttools"
+    "gallery-dl"
+    "gdal"
+    "harfbuzz"
+    "manim"
+    "mpv-unwrapped"
+    "mupdf"
+    "ocrmypdf"
+    "opencolorio"
+    "openimageio"
+    "tesseract"
+    "whisper-cpp"
+    "yt-dlp"
+  ];
 in
 
 # --- [MANIFEST] -------------------------------------------------------------------------
 
 {
-  inherit pins sources;
+  inherit darwinOnlyPackages pins sources;
 
   recipes = lib.filesystem.packagesFromDirectoryRecursive {
     callPackage = lib.const;

@@ -57,15 +57,18 @@
       # Inits generate at build, so a shell skips a process spawn for each
       config.xdg.configFile = {
         "powershell/profile.ps1".source = ./profile.ps1;
-        "powershell/init.ps1".source = pkgs.runCommandLocal "init.ps1" { } (
-          lib.concatMapStrings (
+        "powershell/init.ps1".source = pkgs.runCommandLocal "init.ps1" { } ''
+          ${lib.concatMapStrings (
             row:
             ''HOME="$TMPDIR" ${
               lib.getExe config.programs.${row.program}.package
             } ${lib.escapeShellArgs row.args} >>"$out"''
             + "\n"
-          ) inits
-        );
+          ) inits}
+          ${lib.getExe pkgs.perl} -0777 -i -pe \
+            's/\n?[ \t]*try\s*\{[^{}]*prepare-search-index[^{}]*\}\s*catch\s*\{[^{}]*\}//s or die "prepare-search-index block not found\n"' \
+            "$out"
+        '';
       };
     };
 }

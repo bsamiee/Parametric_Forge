@@ -18,7 +18,10 @@ in
     { config, pkgs, ... }:
     let
       available = lib.filterAttrs (_: lib.meta.availableOn pkgs.stdenv.hostPlatform);
-      localPackages = available (lib.getAttrs localPackageNames pkgs.local);
+      platformPackageNames =
+        lib.subtractLists manifest.darwinOnlyPackages localPackageNames
+        ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin manifest.darwinOnlyPackages;
+      localPackages = available (lib.getAttrs platformPackageNames pkgs.local);
       transitiveDeps =
         builtins.genericClosure {
           startSet = lib.mapAttrsToList (key: _: { inherit key; }) localPackages;

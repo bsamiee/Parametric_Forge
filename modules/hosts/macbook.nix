@@ -10,10 +10,9 @@
       "linux-builder"
       "media"
     ];
-    # Performance cores only, efficiency cores stay with the desktop
-    cores = 12;
-    # Uncached builds left to the Mac are mostly single-core configuration files
-    jobs = 4;
+    # Bounded to 8 cores × 2 concurrent Nix builds (16 max threads) so root nix-daemon builds do not oversubscribe the 16-core host
+    cores = 8;
+    jobs = 2;
     stateVersion = {
       os = 7;
       hm = "27.05";

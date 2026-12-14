@@ -14,28 +14,72 @@ let
 
   # --- [CACHES]
 
+  appendQuery =
+    base: query:
+    "${base}${
+      {
+        true = "&";
+        false = "?";
+      }
+      .${lib.boolToString (lib.hasInfix "?" base)}
+    }${query}";
+
+  uploadParams =
+    {
+      region,
+      multipartChunkSize,
+      multipartThreshold,
+      compression,
+      compressionLevel,
+      ...
+    }:
+    lib.concatStringsSep "&" (
+      lib.optional (region != null) "region=${region}"
+      ++ [
+        "multipart-chunk-size=${toString multipartChunkSize}"
+        "multipart-threshold=${toString multipartThreshold}"
+        "compression=${compression}"
+        "compression-level=${toString compressionLevel}"
+      ]
+    );
+
+  cacheWriteType = types.submodule {
+    options = {
+      # Authenticated write store URL without upload parameters (e.g. s3://<bucket>?endpoint=...)
+      store = mkOption { type = types.str; };
+      region = option (types.nullOr types.str) "auto";
+      multipartChunkSize = option types.ints.positive (128 * 1024 * 1024);
+      multipartThreshold = option types.ints.positive (1024 * 1024 * 1024);
+      compression = option types.str "zstd";
+      compressionLevel = option types.ints.positive 6;
+    };
+  };
+
   cacheType = types.submodule (
     { config, ... }:
     {
       options = {
-        # Store URL without settings: an HTTPS cache or an s3:// bucket the daemon reads with credentials
+        # Read store URL without settings: an HTTPS cache or an s3:// bucket the daemon reads with credentials
         store = mkOption { type = types.str; };
         publicKey = mkOption { type = types.str; };
         priority = mkOption { type = types.int; };
         workstationOnly = option types.bool false;
+        write = option (types.nullOr cacheWriteType) null;
         authRead = mkDerived types.bool (lib.hasPrefix "s3://" config.store) // {
-          defaultText = lib.literalMD "whether the store is an S3 bucket";
+          defaultText = lib.literalMD "whether the read store is an S3 bucket";
         };
-        url =
-          mkDerived types.str "${config.store}${
-            {
-              true = "&";
-              false = "?";
-            }
-            .${lib.boolToString (lib.hasInfix "?" config.store)}
-          }priority=${toString config.priority}"
+        readUrl = mkDerived types.str (appendQuery config.store "priority=${toString config.priority}") // {
+          defaultText = lib.literalMD "the read store URL with its cache priority";
+        };
+        url = mkDerived types.str config.readUrl // {
+          defaultText = lib.literalMD "the read store URL with its cache priority";
+        };
+        writeStore =
+          mkDerived (types.nullOr types.str) (
+            lib.mapNullable (w: appendQuery w.store (uploadParams w)) config.write
+          )
           // {
-            defaultText = lib.literalMD "the store URL with its cache priority";
+            defaultText = lib.literalMD "the authenticated write store URL with upload parameters";
           };
       };
     }
@@ -139,11 +183,12 @@ let
         peerRelayPort = mkDefault 40000;
       };
       caches = {
-        # CI writes signed paths straight to R2; the key name belongs to the signing key, not the address
+        # Public HTTP/3 CDN serves reads everywhere; authenticated S3 uploads go straight to R2
         private = {
-          store = mkDefault "s3://${config.cloudflare.buckets.nixCache}?endpoint=${config.cloudflare.r2Endpoint}";
+          store = mkDefault "https://${config.cloudflare.buckets.nixCache}.${config.domain}";
           publicKey = mkDefault "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
           priority = mkDefault 45;
+          write.store = mkDefault "s3://${config.cloudflare.buckets.nixCache}?endpoint=${config.cloudflare.r2Endpoint}";
         };
         numtide = {
           store = mkDefault "https://cache.numtide.com";

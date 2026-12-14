@@ -91,14 +91,16 @@ lib.optional hk {
     {
       # CI links the baseline from here, as it runs no setup step
       variables.LINT_HOME = "${lintHome}";
-      setup.lint = "nix build --out-link .cache/lint-home ${lintHome} && ln -sfn lint-home/.config .cache/lint";
+      roots.lint-home = lintHome;
+      setup.lint = "mkdir -p .cache && ln -sfn dev-roots/lint-home .cache/lint-home && ln -sfn lint-home/.config .cache/lint";
     }
 # ast-grep trust command requires a TTY, even for approved paths
 ++ lib.optional (has "ast-grep" && libraries != [ ]) {
   variables.AST_GREP_TRUST_DIR = "${root}/${libraryDir}";
+  roots.ast-grep-grammars = languageLibraries;
   setup.ast-grep = ''
     mkdir -p -- "$AST_GREP_TRUST_DIR" && cd -- "$AST_GREP_TRUST_DIR"
-    nix build --out-link grammars ${languageLibraries}
+    ln -sfn ${languageLibraries} grammars
     ln -sf grammars/*.so .
     ${lib.getExe pkgs.jq} -cn --arg config "${root}/sgconfig.yml" '[$config]' >trusted-configs.json
   '';

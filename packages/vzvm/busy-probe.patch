@@ -71,7 +71,7 @@ index f17f700..f8848b8 100644
      self.queue = queue
      self.scheduler = scheduler ?? QueueScheduler(queue: queue)
      self.makeGuest = makeGuest
-@@ -84,14 +90,48 @@ final class Machine {
+@@ -84,14 +90,68 @@ final class Machine {
      guard let idleTimeoutSeconds, state == .running, connections == 0 else { return }
      idleTimer?.cancel()
      let timer = DispatchWorkItem { [weak self] in
@@ -105,17 +105,37 @@ index f17f700..f8848b8 100644
 +      switch result {
 +      case .success(let connection):
 +        DispatchQueue.global().async {
-+          var reply = pollfd(fd: connection.fileDescriptor, events: Int16(POLLIN), revents: 0)
-+          var byte: UInt8 = 0
-+          let busy =
-+            poll(&reply, 1, Self.busyReplyMilliseconds) == 0
-+            || read(connection.fileDescriptor, &byte, 1) == 1
++          let busy = Self.waitForBusyReply(fd: connection.fileDescriptor)
 +          self.queue.async {
 +            connection.close()
 +            answer(busy)
 +          }
 +        }
 +      case .failure: answer(false)
++      }
++    }
++  }
++
++  /// Polls and reads one byte from the guest busy socket, retrying on EINTR until the deadline.
++  private static func waitForBusyReply(fd: Int32) -> Bool {
++    let deadline =
++      DispatchTime.now().uptimeNanoseconds + UInt64(Self.busyReplyMilliseconds) * 1_000_000
++    var reply = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
++    while true {
++      let now = DispatchTime.now().uptimeNanoseconds
++      guard now < deadline else { return true }
++      let remainingMs = Int32(min(Int64(Int32.max), Int64((deadline - now + 999_999) / 1_000_000)))
++      let ready = poll(&reply, 1, remainingMs)
++      if ready == 0 { return true }
++      if ready < 0 {
++        if errno == EINTR { continue }
++        return false
++      }
++      var byte: UInt8 = 0
++      while true {
++        let count = read(fd, &byte, 1)
++        if count < 0 && errno == EINTR { continue }
++        return count == 1
 +      }
 +    }
 +  }

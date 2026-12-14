@@ -104,6 +104,7 @@ in
       extensionsDir = "${config.home.homeDirectory}/${dataFolderName}/extensions";
       extensionsFile = "${extensionsDir}/extensions.json";
       userDataDir = "${config.home.homeDirectory}/${userDataDirectory}";
+      settingsFile = "${userDataDir}/User/settings.json";
       devDir = baseNameOf config.local.host.devRoot;
 
       # --- [APPEARANCE]
@@ -196,7 +197,7 @@ in
         pkl = lib.getExe (pkgFor "pkl");
         "psscriptanalyzer.psd1" = (mkLintFiles pkgs).psscriptanalyzer;
         pwsh = lib.getExe (pkgFor "powershell");
-        tombi = lib.getExe pkgs.local.tombi;
+        tombi = lib.getExe (pkgFor "tombi");
       };
       toolPaths = lib.mapAttrs (name: _: "${config.xdg.dataHome}/vscode/tools/${name}") tools;
       machineSettings = {
@@ -217,9 +218,11 @@ in
         "powershell.powerShellAdditionalExePaths".pwsh = toolPaths.pwsh;
         "powershell.powerShellDefaultVersion" = "pwsh";
         "powershell.scriptAnalysis.settingsPath" = toolPaths."psscriptanalyzer.psd1";
-        # Patched server in place of the one bundled with the extension
+        # Patched server in place of the one bundled with the extension, with its cache pinned to XDG
+        "tombi.env".TOMBI_CACHE_HOME = "${config.xdg.cacheHome}/tombi";
         "tombi.path" = toolPaths.tombi;
       };
+      machineSettingsJson = builtins.toJSON machineSettings;
       settings = {
 
         # --- [APPEARANCE]
@@ -400,12 +403,29 @@ in
 
       # User edits and deletions persist after the first seed, even when defaults change
       local.initialFiles.seedVSCodePreferences = {
-        target = "${userDataDir}/User/settings.json";
+        target = settingsFile;
         source = (pkgs.formats.json { }).generate "vscode-user-defaults.json" (machineSettings // settings);
       };
+      # Nix-managed tool bindings stay synced across switches without touching user preferences
+      local.activationStamps.syncVSCodeMachineSettings = {
+        key = machineSettingsJson;
+      };
+      home.activation.syncVSCodeMachineSettings = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] ''
+        (
+          target=${lib.escapeShellArg settingsFile}
+          [[ ! -v DRY_RUN && -f $target ]] || exit 0
+          tmp=$(${lib.getExe' pkgs.coreutils "mktemp"} "$target.XXXXXX") || exit
+          trap 'rm -f -- "$tmp"' EXIT
+          ${lib.getExe pkgs.jq} --argjson machine ${lib.escapeShellArg machineSettingsJson} '
+            . + $machine
+            | ."settingsSync.ignoredSettings" |= ((. // []) + ($machine | keys) | unique)
+          ' "$target" >"$tmp" || exit
+          ${lib.getExe' pkgs.diffutils "cmp"} -s -- "$tmp" "$target" || run mv -f -- "$tmp" "$target"
+        ) || _stamp_write=0
+      '';
       # Desired set installs once per machine so later uninstalls stay, and the Pkl VSIX follows its pin
       local.activationStamps.installVSCodeExtensions = { };
-      home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] ''
+      home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "syncVSCodeMachineSettings" ] ''
         (
           cli=${lib.escapeShellArg code-insiders} index=${lib.escapeShellArg extensionsFile} bootstrap=false
           code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"

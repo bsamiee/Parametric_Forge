@@ -442,7 +442,11 @@ in
             # --- [TOOLCHAIN]
 
             # Each row's manager installs its newest release; the evaluation runs while the VM is prepared and booted
-            nix eval --json --impure --expr ${lib.escapeShellArg toolchain} | jq -f ${rows} > "$stage/rows.json" &
+            (
+              set -euo pipefail
+              nix eval --json --impure --expr ${lib.escapeShellArg toolchain} > "$stage/toolchain.json"
+              jq -f ${rows} "$stage/toolchain.json" > "$stage/rows.json"
+            ) &
             toolchain=$!
 
             # --- [HOST]
@@ -512,7 +516,7 @@ in
               \$null = New-Item -ItemType Directory -Force '${state}'
               Remove-Item '${state}\exit' -ErrorAction Ignore
               Register-ScheduledTask -TaskName $share -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\$entry.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) | Start-ScheduledTask
-            ")" >/dev/null 2>&1
+            ")" >/dev/null
             deadline=$((SECONDS + 7200))
             until code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ -n $code ]]; do
               ((SECONDS < deadline)) || exit 69
@@ -520,17 +524,25 @@ in
             done
             guest cmd /d /c type '${state}\setup.log' || :
             [[ $entry == setup ]] || exit $((code != 0))
-            # 3010: a computer rename or sign-in policy waits for the restart
-            [[ $code != 3010 ]] || { halt && prl start "$vm" >/dev/null && await && code=0; }
+            # 3010: a computer rename or package install takes effect on the next restart without forcing a disruptive reboot
+            [[ $code != 3010 ]] || {
+              printf '%s: guest apply converged; restart %s to apply pending rename or updates\n' "$share" "$vm" >&2
+              code=0
+            }
             # PowerToys starts at sign-in; a second launch would only open its settings window
             guest --current-user powershell -NoProfile -EncodedCommand "$(encode "\$null = @(Get-Process PowerToys -ErrorAction Ignore).Count -or (Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}')))")"
 
-            # Atuin joins the Mac's synced history; credentials come from 1Password at apply time
+            # Atuin joins the Mac's synced history; credentials come from 1Password at apply time with PowerShell single-quote escaping
             # PowerShell expands these in the guest
             # shellcheck disable=SC2016
             atuin=${lib.escapeShellArg "${machinePath}; atuin"}
-            guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin status")" 2>/dev/null | grep -q Username ||
-              guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin login -u '$(op read ${lib.escapeShellArg refs.ATUIN_USERNAME.ref})' -p '$(op read ${lib.escapeShellArg refs.ATUIN_PASSWORD.ref})' -k '$(op read ${lib.escapeShellArg refs.ATUIN_KEY.ref})'")"
+            ps_quote() { printf "'%s'" "''${1//\'/\'\'}"; }
+            guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin status")" 2>/dev/null | grep -q Username || {
+              atuin_user=$(op read ${lib.escapeShellArg refs.ATUIN_USERNAME.ref})
+              atuin_pass=$(op read ${lib.escapeShellArg refs.ATUIN_PASSWORD.ref})
+              atuin_key=$(op read ${lib.escapeShellArg refs.ATUIN_KEY.ref})
+              guest --current-user powershell -NoProfile -EncodedCommand "$(encode "$atuin login -u $(ps_quote "$atuin_user") -p $(ps_quote "$atuin_pass") -k $(ps_quote "$atuin_key")")"
+            }
 
             # --- [TAILNET]
 

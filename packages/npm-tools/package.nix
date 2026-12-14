@@ -57,7 +57,6 @@ let
     };
     ctx7.env.CTX7_TELEMETRY_DISABLED = "1";
     defuddle = { };
-    oxfmt = { };
   };
 
   workstationTools = {
@@ -100,6 +99,7 @@ let
       mkdir -p "${root}" "${outDir}/bin"
       cp package.json "${root}/"
       mv node_modules "${root}/"
+      rm -rf "${root}/node_modules/oxfmt" "${root}/node_modules/@oxfmt" "${root}/node_modules/.bin/oxfmt"
       find "${root}/node_modules" -name '*.map' -type f -delete
       ${lib.concatMapAttrsStringSep "" (
         name: tool:
@@ -180,7 +180,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     ${installTools "$headless" "headless" headlessTools}
     ${lib.optionalString isDarwin ''
       pnpm install --dev --offline --ignore-scripts --frozen-lockfile ${lib.escapeShellArgs installFlags}
-      patchShebangs node_modules/{*,.*}
+      patchShebangs node_modules/.bin
       ${installTools "$out" "workstation" workstationTools}
     ''}
     runHook postInstall

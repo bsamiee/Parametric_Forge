@@ -1,7 +1,6 @@
 {
   deployBootTimeout,
   deploySettle,
-  deploySshOpts,
   diskUnlock,
   mkDerived,
   siteOptions,
@@ -27,12 +26,21 @@
         inherit (config.local) host user;
         inherit (config.local.site) hosts network;
         inherit (osConfig.nix.settings) connect-timeout stalled-download-timeout;
+        sshCfg = config.local.redeploy.ssh;
         nh = lib.getExe osConfig.programs.nh.package;
         state = "${config.xdg.stateHome}/redeploy";
+        sshControlDir = "${state}/ssh";
         candidates = lib.escapeShellArg "${state}/candidates";
         evaluations = lib.escapeShellArg "${state}/eval";
         profile = "/nix/var/nix/profiles/system";
-        sshOpts = deploySshOpts ++ [ "-oConnectTimeout=${toString connect-timeout}" ];
+        sshOpts = [
+          "-oControlMaster=auto"
+          "-oControlPath=${sshControlDir}/%C"
+          "-oControlPersist=${sshCfg.controlPersist}"
+          "-oServerAliveInterval=${toString sshCfg.serverAliveInterval}"
+          "-oBatchMode=yes"
+          "-oConnectTimeout=${toString connect-timeout}"
+        ];
         option = type: default: lib.mkOption { inherit type default; };
 
         # --- [TARGETS]
@@ -42,13 +50,14 @@
             lib.filterAttrs (_: peer: peer.deploy) hosts
           )
         );
-        # nh activates NixOS in this transient unit, and systemd logs this message id when a unit ends in success
+        # Systemd transient unit activates NixOS and logs this message id when it ends in success
         switchUnit = "nixos-rebuild-switch-to-configuration";
         unitSuccess = "7ad2d189f7e94e70a38c781354912448";
         # Rollback takes the generation the host ran before the switch, journal takes the seconds since the switch began
         classes = {
           darwin = {
             os = "darwin";
+            activate = "nix build --no-link --profile ${profile} \"$out\" && \"$out\"/activate";
             rollback = "darwin-rebuild --switch-generation";
             stale = "false";
             landed = "false";
@@ -56,10 +65,11 @@
           };
           nixos = {
             os = "os";
+            activate = "nix build --no-link --profile ${profile} \"$out\" && systemd-run --unit=${switchUnit} --wait --collect --pipe \"$out\"/bin/switch-to-configuration switch";
             rollback = "nh os rollback --bypass-root-check --to";
             # Kernel, initrd or modules differ from the booted ones as in auto-upgrade's allowReboot, or the switch since epoch $since ended without success, as on a daemon whose reload cannot apply the change
             stale = "[[ $(readlink /run/booted-system/{initrd,kernel,kernel-modules}) != $(readlink /run/current-system/{initrd,kernel,kernel-modules}) || ( -n $since && -z $(journalctl --quiet --output=cat --unit=${switchUnit} --since=@\"$since\" MESSAGE_ID=${unitSuccess}) ) ]]";
-            # Switch that reached $out and left no failed unit gets the profile and boot entry nh skips after a dropped session or a failed reload
+            # Switch that reached $out and left no failed unit gets the profile and boot entry after a dropped session or a failed reload
             landed = "while systemctl is-active --quiet ${switchUnit}; do sleep 1; done; [[ $(readlink -f /run/current-system) == \"$out\" ]] && ${deploySettle} && nix build --no-link --profile ${profile} \"$out\" && \"$out\"/bin/switch-to-configuration boot";
             # Home Manager activates in its own unit on NixOS, so its output reaches the journal alone
             journal = "journalctl --quiet --output=cat --unit='home-manager-*' --since=-";
@@ -132,6 +142,7 @@
           config.local.site.applications
           |> lib.filterAttrs (_: app: app.path != null && app.cask != null)
           |> lib.mapAttrs' (_: app: lib.nameValuePair app.path (baseNameOf (app.cask.name or app.cask)));
+
         # --- [COMMANDS]
 
         commands = {
@@ -162,6 +173,11 @@
           health.description = "Probe every fleet endpoint, host unit state, and the private cache";
         };
 
+        privateCacheStore = network.caches.private.writeStore or network.caches.private.store;
+        nxCacheStatsUrl = lib.optionalString (network.services ? nx-cache) (
+          network.services.nx-cache.url + config.local.redeploy.nxCacheStatsPath
+        );
+
         redeploy = pkgs.writeShellApplication {
           name = "redeploy";
           runtimeInputs = [
@@ -170,7 +186,6 @@
             pkgs.gawk
             pkgs.gnugrep
             pkgs.jq
-            pkgs.lsof
             pkgs.openssh
             pkgs.rom
             pkgs.socat
@@ -179,9 +194,10 @@
           ++ lib.optional (!isDarwin) pkgs.procps;
           text = ''
             shopt -s array_expand_once nullglob
+            mkdir -m 700 -p -- ${lib.escapeShellArg sshControlDir}
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
             status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} log=${lib.escapeShellArg "${state}/log"}
-            declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) rollback=(${table "rollback"}) \
+            declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) activateCmd=(${table "activate"}) rollback=(${table "rollback"}) \
               stale=(${table "stale"}) landed=(${table "landed"}) journal=(${table "journal"}) health=(${table "health"}) unlock=(${table "unlock"}) \
               defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString fleet)})
             declare -a extra=() remove=(rm -rf --)
@@ -195,7 +211,7 @@
               fd --hidden --no-ignore --type f --changed-before "$1d" . "$2" -X "''${remove[@]}"
               (( dry )) || fd --hidden --no-ignore --type d --type e . "$2" -X rmdir 2>/dev/null || :
             }
-            # Direct entries of existing DIRS matching REGEX, older than AGE, held open by no process, passing the row's when
+            # Direct entries of existing DIRS matching REGEX, older than AGE, held by no GC root, passing the row's when
             reap() {
               local path
               local -a doomed=() dirs
@@ -212,7 +228,7 @@
               local -a failed=()
               local pid _
               ${lib.concatMapAttrsStringSep "\n" renderCleaner cleaners}
-              for _ in "''${!jobs[@]}"; do wait -n -p pid || failed+=("''${jobs[$pid]}"); done
+              for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); done
               (( ''${#failed[@]} == 0 )) || { printf 'redeploy: cleaners failed: %s\n' "''${failed[*]}" >&2; return 1; }
             }
 
@@ -247,6 +263,8 @@
               on "$1" ${quote kexecLoad} || :
               # kexec.target runs where systemctl kexec finds no boot loader entries, and systemd-shutdown reboots when kexec fails
               on "$1" 'systemctl start --no-block --job-mode=replace-irreversibly kexec.target' || :
+              # Close the multiplexed master so reach dials the rebooted kernel cleanly
+              [[ -z ''${ssh[$1]} ]] || ssh ${lib.escapeShellArgs sshOpts} -O exit "''${ssh[$1]}" 2>/dev/null || :
               sleep ${toString connect-timeout}
               # Encrypted host whose Tang and TPM pins stay silent takes its disk key through the initrd sshd
               reach "$1" "since=; ! { ''${stale[$1]}; } && ${deploySettle}" \
@@ -254,15 +272,22 @@
             }
             # Verified host retires older generations and a switched host returns to the generation it ran
             activate() {
-              local h=$1 out=$2 ran="" since
+              local h=$1 out=$2 ran="" since qout
               local -a was
+              printf -v qout '%q' "$out"
               mapfile -t was < <(on "$h" 'readlink -f /run/current-system ${profile}; readlink ${profile}; date +%s')
               since=''${was[3]-}
               [[ ''${was[0]-} != "$out" || ''${was[1]-} != "$out" ]] || ran=1 since=
-              # Failed nh run is judged by the host's state once reachable, so a dropped session or failed reload completes and boots instead of rolling back
-              # Remote host is its own build host, so nh activates the candidate already in its store
-              { [[ -n $ran ]] || ${nh} "''${os[$h]}" switch "$flake" -H "$h" ''${ssh[$h]:+--build-host "''${ssh[$h]}" --target-host "''${ssh[$h]}"} "''${extra[@]}" \
-                || reach "$h" "out=$out; ''${landed[$h]}"; } \
+              # Activate the already-built store path directly without re-evaluating the flake, falling back to nh only when extra nh args are passed
+              { [[ -n $ran ]] \
+                || {
+                  if (( ! ''${#extra[@]} )); then
+                    on "$h" "out=$qout; ''${activateCmd[$h]}"
+                  else
+                    ${nh} "''${os[$h]}" switch "$flake" -H "$h" ''${ssh[$h]:+--build-host "''${ssh[$h]}" --target-host "''${ssh[$h]}"} "''${extra[@]}"
+                  fi
+                } \
+                || reach "$h" "out=$qout; ''${landed[$h]}"; } \
                 && boot "$h" "$since" \
                 && probe "''${health[$h]}" \
                 && {
@@ -286,7 +311,7 @@
               # Evaluation cache replays no warnings, so a snapshot keeps the logs of its first evaluations
               memo=''${flake%%\?*} memo=${evaluations}/''${memo##*/}
               [[ -d $memo ]] || { rm -rf -- ${evaluations}; mkdir -p -- "$memo"; }
-              # Each host evaluates, fills the evaluation cache nh reads, roots its derivation, then builds on its own daemon from its own caches, a remote one from the derivations alone; one display follows every build as it starts
+              # Each host evaluates, roots its derivation, then builds on its own daemon from its own caches, a remote one from the derivations alone; one display follows every build as it starts
               for h; do
                 echo 'evaluation failed' >"$log/$h.stage"
                 : >"$log/$h.build.json"
@@ -389,10 +414,14 @@
               [[ $# == 0 || $# == 1 && $1 == @(-n|--dry) ]] || { Cmd.help >&2; return 2; }
               (( ! dry )) || remove=(printf 'Would remove %s\n')
               mapfile -t temp < <(realpath -- "''${TMPDIR:-/tmp}" /tmp | sort -u)
-              # Open paths and their ancestors mark entries in use
-              mapfile -t open < <(lsof -nP -Fn 2>/dev/null | awk '/^n\// { for (p = substr($0, 2); p != ""; sub(/\/[^\/]*$/, "", p)) if (!seen[p]++) print p }')
-              local pairs
-              printf -v pairs '[%q]= ' "''${open[@]}"
+              # GC-rooted paths and their ancestors mark entries in use without whole-machine lsof
+              local -a open=()
+              [[ ! -d /nix/var/nix/gcroots ]] || mapfile -t open < <(
+                fd --hidden --no-ignore --type l . /nix/var/nix/gcroots -X readlink -- 2>/dev/null \
+                  | awk '/^\// { for (p = $0; p != ""; sub(/\/[^\/]*$/, "", p)) if (!seen[p]++) print p }'
+              )
+              local pairs=""
+              (( ! ''${#open[@]} )) || printf -v pairs '[%q]= ' "''${open[@]}"
               local -A held="($pairs)"
               # Tool cleaners drop their own roots before collection frees them
               clean_tools || status=1
@@ -404,15 +433,42 @@
               return "$status"
             }
             ${lib.optionalString (fleet != [ ]) ''
+              ${lib.optionalString (nxCacheStatsUrl != "") ''
+                nx_cache_stats() {
+                  local token=''${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN:-''${NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN:-}}
+                  if [[ -z $token && -r ${lib.escapeShellArg config.local.secrets.sessionCache} ]]; then
+                    # shellcheck source=/dev/null
+                    source ${lib.escapeShellArg config.local.secrets.sessionCache}
+                    token=''${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN:-''${NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN:-}}
+                  fi
+                  [[ -n $token ]] || { printf 'nx-cache: stats skipped (no remote cache token)\n'; return 0; }
+                  curl --fail --silent --show-error --connect-timeout ${toString connect-timeout} \
+                    --max-time ${toString stalled-download-timeout} \
+                    --config - \
+                    ${lib.escapeShellArg nxCacheStatsUrl} <<<"header = \"Authorization: Bearer $token\"" \
+                    | jq -r 'def r1: (. // 0) * 10 | round / 10; "nx-cache: hit_rate=\((.hit_rate // 0) * 100 | r1)% (nvme=\(.nvme_hits) r2=\(.r2_hits) miss=\(.misses)) p50=\(.p50_ms | r1)ms p95=\(.p95_ms | r1)ms disk=\((.nvme_bytes // 0) / 1073741824 | r1)/\((.max_disk_bytes // 0) / 1073741824 | r1)GiB served=\((.bytes_served // 0) / 1048576 | r1)MiB stored=\((.bytes_stored // 0) / 1048576 | r1)MiB queue=\(.upload_queue_depth) fail=\(.upload_failures) corrupt=\(.corrupt_evictions)"'
+                }
+              ''}
               Cmd.health() {
-                local h
-                local -a fleet=(${lib.escapeShellArgs fleet})
-                probe "''${health[*]}" || status=1
+                local h pid _
+                local -A jobs=()
+                local -a fleet=(${lib.escapeShellArgs fleet}) failed=()
+                probe "''${health[*]}" &
+                jobs[$!]=endpoints
                 # Degraded host names its failed units, since a crash-looping backend can sit behind a healthy router
-                for h in "''${fleet[@]}"; do on "$h" ${lib.escapeShellArg deploySettle} || { printf 'redeploy: %s has failed units\n' "$h" >&2; status=1; }; done
-                AWS_SHARED_CREDENTIALS_FILE=${lib.escapeShellArg osConfig.local.nix.secretFiles.awsCredentials} \
-                  nix store info --store ${lib.escapeShellArg network.caches.private.store} >/dev/null || status=1
-                return "$status"
+                for h in "''${fleet[@]}"; do
+                  ( on "$h" ${lib.escapeShellArg deploySettle} || { printf 'redeploy: %s has failed units\n' "$h" >&2; exit 1; } ) &
+                  jobs[$!]=$h
+                done
+                ( AWS_SHARED_CREDENTIALS_FILE=${lib.escapeShellArg osConfig.local.nix.secretFiles.awsCredentials} \
+                  nix store info --store ${lib.escapeShellArg privateCacheStore} >/dev/null ) &
+                jobs[$!]=cache
+                ${lib.optionalString (nxCacheStatsUrl != "") ''
+                  nx_cache_stats &
+                  jobs[$!]=nx-cache-stats
+                ''}
+                for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); done
+                (( ''${#failed[@]} == 0 )) || { printf 'redeploy: health checks failed: %s\n' "''${failed[*]}" >&2; return 1; }
               }
             ''}
             declare -Ar alias=([-h]=help [--help]=help)
@@ -430,6 +486,11 @@
 
         options.local.redeploy = {
           package = mkDerived types.package redeploy;
+          nxCacheStatsPath = option types.str "/stats";
+          ssh = {
+            controlPersist = option types.str "120s";
+            serverAliveInterval = option types.ints.positive 5;
+          };
           cleaners = option (types.attrsOf (
             types.submodule {
               options = {

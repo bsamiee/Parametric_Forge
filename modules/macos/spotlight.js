@@ -20,6 +20,22 @@ const indexPaths = (paths) => new Map(paths.filter((path) => path !== "").map((p
 
 const serialize = (paths) => JSON.stringify([...paths].sort());
 
+// Ancestors sort first, so a covered path never needs a filesystem query; O(N) single pass without cloning Map/Array per entry
+const selectExclusions = (entries, isManual, isVolumeDirectory, isExcludable) => {
+    const desired = new Map();
+    const unsupported = [];
+    [...entries]
+        .sort(([a], [b]) => a.length - b.length)
+        .forEach(([key, path]) =>
+            isManual(key) || ancestors(key).some((parent) => desired.has(parent) || isManual(parent)) || !isVolumeDirectory(path)
+                ? undefined
+                : isExcludable(path)
+                  ? desired.set(key, path)
+                  : unsupported.push([key, path]),
+        );
+    return { desired, unsupported };
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 globalThis.run = ([policyFile, scratch, scan]) => {
@@ -58,17 +74,7 @@ globalThis.run = ([policyFile, scratch, scan]) => {
     const dynamicPaths = indexPaths(scan === "complete" ? readText(`${scratch}/dynamic`).split("\0") : []);
 
     // Ancestors sort first, so a covered path never needs a filesystem query
-    const { desired, unsupported } = [...new Map([...dynamicPaths, ...staticPaths])]
-        .sort(([a], [b]) => a.length - b.length)
-        .reduce(
-            (state, [key, path]) =>
-                manual(key) || ancestors(key).some((parent) => state.desired.has(parent) || manual(parent)) || !isVolumeDirectory(path)
-                    ? state
-                    : excludable(path)
-                      ? { ...state, desired: new Map([...state.desired, [key, path]]) }
-                      : { ...state, unsupported: [...state.unsupported, [key, path]] },
-            { desired: new Map(), unsupported: [] },
-        );
+    const { desired, unsupported } = selectExclusions(new Map([...dynamicPaths, ...staticPaths]), manual, isVolumeDirectory, excludable);
     const skipped = unsupported.filter(([key]) => !staticPaths.has(key)).length;
     const notices = skipped > 0 ? [`skipped ${skipped} dynamic path(s) hitting the mds length limit`] : [];
 

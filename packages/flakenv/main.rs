@@ -5,7 +5,7 @@ mod env;
 
 // --- [IMPORTS] -------------------------------------------------------------------------
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -14,8 +14,8 @@ use std::process::{Command, ExitCode};
 use clap::{Parser, ValueEnum};
 use thiserror::Error;
 
-use crate::checkout::Checkout;
-use crate::env::Env;
+use crate::checkout::{Checkout, Policy};
+use crate::env::{Env, Layer, Patch};
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -84,34 +84,50 @@ enum Format {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // Shells go on with what they have, so a missing environment costs one message and no failure
-fn sync(env: &Env, cwd: &Path, within: &Path, cache: &Path) {
+fn sync(
+    env: &Env,
+    layer: Option<&Layer>,
+    cwd: &Path,
+    within: &Path,
+    cache: &Path,
+    policy: &Policy,
+) {
     let within = within
         .canonicalize()
         .unwrap_or_else(|_| within.to_path_buf());
-    let target = match Checkout::find(cwd, Some(&within), cache, &env::leave(env)) {
-        None => env::leave(env),
-        Some(checkout) => match checkout.serve(&checkout.attr(cwd)) {
-            Ok(shell) => env::enter(env, &checkout.root, &shell),
-            Err(_) if env::resident(env, &checkout.root) => env.clone(),
+    let patch = match Checkout::find(cwd, Some(&within), cache) {
+        None => env::leave_patch(env, layer),
+        Some(checkout) => match checkout.serve(&checkout.attr(cwd), env, policy) {
+            Ok(shell) => env::enter_patch(env, layer, &checkout.root, &shell),
+            Err(_) if layer.is_some_and(|held| held.is_resident(&checkout.root)) => Patch::new(),
             Err(error) => {
                 _ = (!env::reported(env, &checkout.root)).then(|| eprintln!("flakenv: {error}"));
-                env::report(env, &checkout.root)
+                env::report_patch(env, layer, &checkout.root)
             }
         },
     };
-    print!("{}", env::render(&env::diff(env, &target)));
+    print!("{}", env::render(&patch));
 }
 
 // Explicit `nix develop` sessions keep their own environment
-fn project(env: &Env, cwd: &Path, cache: &Path, choice: Option<&str>) -> Result<Env, Error> {
-    let base = env::leave(env);
-    match Checkout::find(cwd, None, cache, &base) {
-        _ if choice.is_none() && env.contains_key("IN_NIX_SHELL") => Ok(env.clone()),
-        Some(checkout) => checkout
-            .wait(cwd, choice)
-            .map(|shell| env::enter(env, &checkout.root, &shell)),
+fn project_patch(
+    env: &Env,
+    layer: Option<&Layer>,
+    cwd: &Path,
+    cache: &Path,
+    choice: Option<&str>,
+    policy: &Policy,
+) -> Result<Patch, Error> {
+    match Checkout::find(cwd, None, cache) {
+        _ if choice.is_none() && env.contains_key("IN_NIX_SHELL") => Ok(Patch::new()),
+        Some(checkout) => {
+            let base = env::leave_with(env, layer);
+            checkout
+                .wait(cwd, choice, &base, policy)
+                .map(|shell| env::enter_patch(env, layer, &checkout.root, &shell))
+        }
         None if choice.is_some() => Err(Error::NoFlake(cwd.to_path_buf())),
-        None => Ok(base),
+        None => Ok(env::leave_patch(env, layer)),
     }
 }
 
@@ -120,6 +136,8 @@ fn run() -> Result<(), Error> {
     let env = std::env::vars_os()
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
         .collect::<Env>();
+    let layer = Layer::of(&env);
+    let policy = Policy::from_env(&env);
     let folder = |key: &str| {
         env.get(key)
             .filter(|value| !value.is_empty())
@@ -131,23 +149,30 @@ fn run() -> Result<(), Error> {
         .join(env!("CARGO_PKG_NAME"));
     // Removed working folder belongs to no project
     let cwd = std::env::current_dir().unwrap_or_default();
-    let checkout = || {
-        Checkout::find(&cwd, None, &cache, &env::leave(&env))
-            .ok_or_else(|| Error::NoFlake(cwd.clone()))
-    };
+    let checkout = || Checkout::find(&cwd, None, &cache).ok_or_else(|| Error::NoFlake(cwd.clone()));
     match action {
         Action::Sync { within } => {
-            sync(&env, &cwd, &within, &cache);
+            sync(&env, layer.as_ref(), &cwd, &within, &cache, &policy);
             Ok(())
         }
         Action::Exec { dev_shell, command } => {
-            let env = project(&env, &cwd, &cache, dev_shell.as_deref())?;
-            let mut words = command.into_iter();
-            let program = words.next().unwrap_or_default();
-            let source = Command::new(&program)
-                .args(words)
+            let patch = project_patch(
+                &env,
+                layer.as_ref(),
+                &cwd,
+                &cache,
+                dev_shell.as_deref(),
+                &policy,
+            )?;
+            let target = env::apply(env, patch);
+            let (program, args) = command.split_first().map_or_else(
+                || (OsStr::new(""), [].as_slice()),
+                |(head, tail)| (head.as_os_str(), tail),
+            );
+            let source = Command::new(program)
+                .args(args)
                 .env_clear()
-                .envs(env)
+                .envs(target)
                 .exec();
             Err(Error::Spawn {
                 program: program.into(),
@@ -157,18 +182,28 @@ fn run() -> Result<(), Error> {
         Action::Export {
             format: Format::Json,
         } => {
-            let target = project(&env, &cwd, &cache, None)?;
-            let patch = env::plain(env::diff(&env, &target));
+            let patch = env::plain(project_patch(
+                &env,
+                layer.as_ref(),
+                &cwd,
+                &cache,
+                None,
+                &policy,
+            )?);
             println!("{}", serde_json::to_string(&patch)?);
             Ok(())
         }
         Action::Reload => {
             let checkout = checkout()?;
-            checkout.build(&checkout.attr(&cwd), true).map(drop)
+            let base = env::leave_with(&env, layer.as_ref());
+            checkout
+                .build(&checkout.attr(&cwd), true, &base, &policy)
+                .map(drop)
         }
         Action::Refresh { attr } => {
             released();
-            checkout()?.refresh(&attr, false).map(drop)
+            let base = env::leave_with(&env, layer.as_ref());
+            checkout()?.refresh(&attr, false, &base, &policy).map(drop)
         }
         Action::Status => {
             let checkout = checkout()?;
@@ -176,16 +211,16 @@ fn run() -> Result<(), Error> {
             println!(
                 "root: {}\nshell: {attr}\nstate: {}\ncache: {}",
                 checkout.root.display(),
-                checkout.status(&attr),
+                checkout.status(&attr, policy.renew),
                 checkout.folder(&attr).display()
             );
             checkout
-                .failure(&attr)
+                .failure(&attr, policy.retry)
                 .into_iter()
                 .for_each(|error| println!("refresh: {error}"));
             Ok(())
         }
-        Action::Prune => checkout::prune(&cache),
+        Action::Prune => checkout::prune(&cache, &policy),
         Action::Hook { .. } => io::copy(&mut io::stdin(), &mut io::sink())
             .map(drop)
             .map_err(|source| Error::Io {

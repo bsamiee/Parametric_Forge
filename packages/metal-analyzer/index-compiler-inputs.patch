@@ -64,7 +64,7 @@ index 668480d..755087b 100644
          "-fsyntax-only".to_string(),
          "-fno-color-diagnostics".to_string(),
 +        "-Wno-unneeded-internal-declaration".to_string(),
-+        "-MD".to_string(),
++        "-MMD".to_string(),
 +        "-MP".to_string(),
 +        "-MF".to_string(),
 +        dep_file.display().to_string(),
@@ -153,14 +153,16 @@ diff --git a/crates/metal-analyzer/src/definition/index_cache.rs b/crates/metal-
 index d678c4e..e540b55 100644
 --- a/crates/metal-analyzer/src/definition/index_cache.rs
 +++ b/crates/metal-analyzer/src/definition/index_cache.rs
-@@ -1,75 +1,101 @@
+@@ -1,75 +1,133 @@
 -use std::path::{Path, PathBuf};
 +use std::{
-+    collections::BTreeMap,
++    collections::{BTreeMap, BTreeSet},
 +    path::{Path, PathBuf},
-+    time::SystemTime,
++    sync::LazyLock,
++    time::{Duration, Instant, SystemTime},
 +};
  
++use dashmap::DashMap;
  use serde::{Deserialize, Serialize};
  use tracing::debug;
  
@@ -172,7 +174,9 @@ index d678c4e..e540b55 100644
 -} else {
 -    1
 -};
-+const CACHE_SCHEMA_VERSION: u32 = 3;
++const CACHE_SCHEMA_VERSION: u32 = 4;
++const STAMP_CACHE_TTL: Duration = Duration::from_millis(250);
++static STAMP_CACHE: LazyLock<DashMap<PathBuf, (Instant, Option<InputStamp>)>> = LazyLock::new(DashMap::new);
  
  #[derive(Debug, Serialize, Deserialize)]
 -struct CachedAstIndex {
@@ -194,7 +198,7 @@ index d678c4e..e540b55 100644
 -    let root = default_cache_dir();
 -    load_from_root(&root, source_file, source_hash, include_paths)
 +#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-+struct InputStamp {
++pub(super) struct InputStamp {
 +    modified: SystemTime,
 +    length: u64,
  }
@@ -209,8 +213,24 @@ index d678c4e..e540b55 100644
 -    save_to_root(&root, source_file, source_hash, include_paths, index);
 +impl InputStamp {
 +    fn read(path: &Path) -> Option<Self> {
-+        let metadata = path.metadata().ok()?;
-+        Some(Self { modified: metadata.modified().ok()?, length: metadata.len() })
++        let now = Instant::now();
++        if let Some(cached) = STAMP_CACHE.get(path)
++            && now.duration_since(cached.0) < STAMP_CACHE_TTL
++        {
++            return cached.1.clone();
++        }
++        let stamp = path
++            .metadata()
++            .ok()
++            .and_then(|metadata| Some(Self { modified: metadata.modified().ok()?, length: metadata.len() }));
++        STAMP_CACHE.insert(path.to_path_buf(), (now, stamp.clone()));
++        stamp
++    }
++
++    pub(super) fn invalidate(paths: &BTreeSet<PathBuf>) {
++        paths.iter().for_each(|path| {
++            STAMP_CACHE.remove(path);
++        });
 +    }
  }
  
@@ -228,10 +248,18 @@ index d678c4e..e540b55 100644
 +}
 +
 +impl IndexKey {
-+    pub(super) fn new(source_hash: String, arguments: &[String]) -> Self {
++    pub(super) fn new(source_hash: String, arguments: &[String], toolchain_signature: Option<&str>) -> Self {
++        let environment = (
++            toolchain_signature,
++            std::env::var("SDKROOT").ok(),
++            std::env::var("DEVELOPER_DIR").ok(),
++            std::env::var("TOOLCHAINS").ok(),
++            std::env::var("MACOSX_DEPLOYMENT_TARGET").ok(),
++            arguments,
++        );
 +        Self {
 +            source_hash,
-+            arguments_hash: stable_hash_hex(&serde_json::to_string(&(std::env::var("SDKROOT").ok(), arguments)).unwrap_or_default()),
++            arguments_hash: stable_hash_hex(&serde_json::to_string(&environment).unwrap_or_default()),
 +            inputs: BTreeMap::new(),
 +        }
 +    }
@@ -255,8 +283,12 @@ index d678c4e..e540b55 100644
 +        self.inputs.values().flatten().all(|stamp| stamp.modified < started) && self.is_current()
 +    }
 +
++    pub(super) fn matches_hashes(&self, key: &Self) -> bool {
++        self.source_hash == key.source_hash && self.arguments_hash == key.arguments_hash
++    }
++
 +    pub(super) fn matches(&self, key: &Self) -> bool {
-+        self.source_hash == key.source_hash && self.arguments_hash == key.arguments_hash && self.is_current()
++        self.matches_hashes(key) && self.is_current()
 +    }
 +}
 +
@@ -383,7 +415,7 @@ index 1103981..3e1cccc 100644
  }
  
  impl Default for ProjectIndex {
-@@ -35,21 +59,108 @@ impl ProjectIndex {
+@@ -35,21 +59,114 @@ impl ProjectIndex {
      pub fn new() -> Self {
          Self {
              files: DashMap::new(),
@@ -461,26 +493,32 @@ index 1103981..3e1cccc 100644
 +        file_id: &FileId,
 +        key: &IndexKey,
 +    ) -> Option<(IndexKey, Arc<AstIndex>)> {
-+        let file = self.files.get(file_id)?;
-+        [file.document.as_ref().and_then(|d| d.index.as_ref()), file.workspace.as_ref()]
-+            .into_iter()
-+            .flatten()
-+            .find(|(cached_key, _)| cached_key.matches(key))
-+            .map(|(key, index)| (key.clone(), Arc::clone(index)))
++        let candidates: Vec<_> = {
++            let file = self.files.get(file_id)?;
++            [file.document.as_ref().and_then(|d| d.index.as_ref()), file.workspace.as_ref()]
++                .into_iter()
++                .flatten()
++                .filter(|(cached_key, _)| cached_key.matches_hashes(key))
++                .map(|(cached_key, index)| (cached_key.clone(), Arc::clone(index)))
++                .collect()
++        };
++        candidates.into_iter().find(|(cached_key, _)| cached_key.is_current())
 +    }
 +
 +    pub(super) fn document_index(
 +        &self,
 +        file_id: &FileId,
 +    ) -> Option<Arc<AstIndex>> {
-+        let file = self.files.get(file_id)?;
-+        let document = file.document.as_ref()?;
-+        document
-+            .index
-+            .as_ref()
-+            .or_else(|| file.workspace.as_ref().filter(|(key, _)| key.source_hash == document.source_hash))
-+            .filter(|(key, _)| key.is_current())
-+            .map(|(_, index)| Arc::clone(index))
++        let candidate = {
++            let file = self.files.get(file_id)?;
++            let document = file.document.as_ref()?;
++            document
++                .index
++                .as_ref()
++                .or_else(|| file.workspace.as_ref().filter(|(key, _)| key.source_hash == document.source_hash))
++                .map(|(key, index)| (key.clone(), Arc::clone(index)))
++        };
++        candidate.filter(|(key, _)| key.is_current()).map(|(_, index)| index)
 +    }
 +
 +    pub(super) fn update_document(
@@ -807,7 +845,7 @@ index db11359..2b16c54 100644
 -            return Some((Arc::clone(&entry.1), IndexLoadSource::Memory));
 +
 +        let inputs = self.compiler.compiler_inputs(uri.as_str(), include_paths);
-+        let mut key = IndexKey::new(content_hash(source), &inputs.arguments);
++        let mut key = IndexKey::new(content_hash(source), &inputs.arguments, inputs.toolchain_signature.as_deref());
 +        if let Some((matched_key, index)) = self.project_index.cached_index(&file_id, &key) {
 +            return Some((index, IndexLoadSource::Memory, Some(matched_key)));
          }
@@ -930,7 +968,7 @@ index 94318aa..55bc7ff 100644
      /// Platform context used to resolve implicit compiler defines.
      platform: RwLock<CompilerPlatform>,
      /// Serializes first-time include discovery so startup races don't trigger
-@@ -335,6 +336,22 @@ pub struct MetalCompiler {
+@@ -335,6 +336,23 @@ pub struct MetalCompiler {
      toolchain_signature: RwLock<Option<String>>,
  }
  
@@ -938,6 +976,7 @@ index 94318aa..55bc7ff 100644
 +pub(crate) struct CompilerInputs {
 +    pub(crate) arguments: Vec<String>,
 +    pub(crate) files: BTreeSet<PathBuf>,
++    pub(crate) toolchain_signature: Option<String>,
 +    source_dir: Option<PathBuf>,
 +    include_paths: Vec<String>,
 +}
@@ -961,7 +1000,7 @@ index 94318aa..55bc7ff 100644
              platform: RwLock::new(CompilerPlatform::Macos),
              include_discovery_lock: tokio::sync::Mutex::new(()),
              toolchain_signature: RwLock::new(None),
-@@ -588,6 +606,62 @@ impl MetalCompiler {
+@@ -588,6 +606,67 @@ impl MetalCompiler {
          self.add_include_paths(paths);
      }
  
@@ -998,7 +1037,6 @@ index 94318aa..55bc7ff 100644
 +                files.insert(path);
 +            }
 +        }
-+        files.extend(self.cached_toolchain_signature().map(PathBuf::from));
 +
 +        let mut arguments = Vec::new();
 +        if let Some(directory) = directory {
@@ -1018,7 +1056,13 @@ index 94318aa..55bc7ff 100644
 +            }
 +        }
 +        arguments.extend(flags);
-+        CompilerInputs { arguments, files, source_dir: directory.map(Path::to_path_buf), include_paths: resolved_paths }
++        CompilerInputs {
++            arguments,
++            files,
++            toolchain_signature: self.cached_toolchain_signature(),
++            source_dir: directory.map(Path::to_path_buf),
++            include_paths: resolved_paths,
++        }
 +    }
 +
      // ── Compilation ──────────────────────────────────────────────────────
@@ -1428,12 +1472,12 @@ diff --git a/crates/metal-analyzer/tests/src/definition/index_cache_tests.rs b/c
 index 4627d00..b36d652 100644
 --- a/crates/metal-analyzer/tests/src/definition/index_cache_tests.rs
 +++ b/crates/metal-analyzer/tests/src/definition/index_cache_tests.rs
-@@ -41,16 +41,17 @@ fn disk_cache_roundtrip_and_invalidation() {
+@@ -41,16 +41,20 @@ fn disk_cache_roundtrip_and_invalidation() {
          file_to_refs: HashMap::from([("/tmp/shader.metal".to_owned(), vec![0])]),
      };
  
 -    save_to_root(&root, &file, "source-hash-1", &include_paths, &index);
-+    let key = IndexKey::new("source-hash-1".to_owned(), &include_paths);
++    let key = IndexKey::new("source-hash-1".to_owned(), &include_paths, Some("metal-1"));
 +    save_to_root(&root, &file, &key, &index);
  
 -    let loaded = load_from_root(&root, &file, "source-hash-1", &include_paths);
@@ -1442,13 +1486,16 @@ index 4627d00..b36d652 100644
      assert_eq!(loaded.expect("cache payload").defs.len(), 1);
  
 -    let stale_source = load_from_root(&root, &file, "source-hash-2", &include_paths);
-+    let stale_source = load_from_root(&root, &file, &IndexKey::new("source-hash-2".to_owned(), &include_paths));
++    let stale_source = load_from_root(&root, &file, &IndexKey::new("source-hash-2".to_owned(), &include_paths, Some("metal-1")));
      assert!(stale_source.is_none(), "cache must invalidate by source hash");
  
 -    let stale_include = load_from_root(&root, &file, "source-hash-1", &["/tmp/other".to_owned()]);
-+    let stale_include = load_from_root(&root, &file, &IndexKey::new("source-hash-1".to_owned(), &["/tmp/other".to_owned()]));
++    let stale_include = load_from_root(&root, &file, &IndexKey::new("source-hash-1".to_owned(), &["/tmp/other".to_owned()], Some("metal-1")));
      assert!(stale_include.is_none(), "cache must invalidate by include path fingerprint");
  
++    let stale_toolchain = load_from_root(&root, &file, &IndexKey::new("source-hash-1".to_owned(), &include_paths, Some("metal-2")));
++    assert!(stale_toolchain.is_none(), "cache must invalidate by toolchain signature");
++
      let _ = std::fs::remove_dir_all(root);
 diff --git a/crates/metal-analyzer/tests/src/definition/provider_tests.rs b/crates/metal-analyzer/tests/src/definition/provider_tests.rs
 index 51a734d..e43091e 100644
@@ -1460,8 +1507,8 @@ index 51a734d..e43091e 100644
      let project_index = ProjectIndex::new();
 -    project_index.update_file(near_file.clone(), mk_index(&near_file, 10));
 -    project_index.update_file(far_file.clone(), mk_index(&far_file, 200));
-+    project_index.update_file(near_file.clone(), IndexKey::new(String::new(), &[]), Arc::new(mk_index(&near_file, 10)));
-+    project_index.update_file(far_file.clone(), IndexKey::new(String::new(), &[]), Arc::new(mk_index(&far_file, 200)));
++    project_index.update_file(near_file.clone(), IndexKey::new(String::new(), &[], None), Arc::new(mk_index(&near_file, 10)));
++    project_index.update_file(far_file.clone(), IndexKey::new(String::new(), &[], None), Arc::new(mk_index(&far_file, 200)));
  
      let project_graph = ProjectGraph::new();
      project_graph.update_file(&main_file, "#include \"near.h\"\n", &include_paths);

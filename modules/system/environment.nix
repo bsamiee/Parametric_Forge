@@ -491,7 +491,14 @@ in
             PKL_CACHE_DIR = "${xdg.cacheHome}/pkl";
           };
           config.systemd.user.sessionVariables = lib.mkIf isLinux (
-            lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v)) resolved
+            lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v)) (
+              resolved
+              // paths
+              // {
+                SESSION_ENV_STAMP = envStamp;
+                SESSION_ENV_NAMES = toString sessionNames;
+              }
+            )
           );
 
           # --- [DIRECTORIES]
@@ -519,7 +526,12 @@ in
         }:
         let
           inherit (config.local) secrets resolvedEnv;
-          inherit (config.local.shell) nixProfiles pathEntries prependPath;
+          inherit (config.local.shell)
+            nixProfiles
+            pathEntries
+            prependPath
+            sessionEnvStamp
+            ;
 
           # --- [GUI_ENV]
 
@@ -528,6 +540,7 @@ in
             // pathState prependPath pathEntries
             // {
               PATH = lib.concatStringsSep ":" (prependPath ++ pathEntries);
+              SESSION_ENV_STAMP = sessionEnvStamp;
               SESSION_ENV_NAMES = toString (builtins.attrNames resolvedEnv);
               SSH_AUTH_SOCK = secrets.sshAgentSocket;
               NIX_PROFILES = nixProfiles;

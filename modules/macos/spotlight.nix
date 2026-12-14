@@ -104,27 +104,33 @@
         inherit volume stateFile;
         paths = lib.unique staticExclusions;
       };
+      cfg = config.local.spotlight;
+      scanRepo = pkgs.writeShellApplication {
+        name = "spotlight-scan-repo";
+        runtimeInputs = [ pkgs.git ];
+        text = ''
+          shopt -s extglob nocasematch
+          repository=''${1%/}
+          repository=''${repository%/.git}
+          git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
+            while IFS= read -r -d "" relative; do
+              case $relative in
+                ?(*/)${artifacts}/) printf '%s\0' "$repository/$relative"{${lib.concatStringsSep "," generatedArtifacts}} ;;
+                ?(*/)@(${lib.concatStringsSep "|" generatedDirectories})/) printf '%s\0' "$repository/''${relative%/}" ;;
+              esac
+            done
+        '';
+      };
       scanRepos = pkgs.writeShellApplication {
         name = "spotlight-scan-repos";
         runtimeInputs = [
           pkgs.fd
-          pkgs.git
+          pkgs.parallel
         ];
         text = ''
-          shopt -s extglob nocasematch
           fd --show-errors --hidden --no-ignore --one-file-system --prune --glob .git --type directory --type file --print0 \
             ${pruneFlags} -- "$1" |
-            while IFS= read -r -d "" repository; do
-              repository=''${repository%/}
-              repository=''${repository%/.git}
-              git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
-                while IFS= read -r -d "" relative; do
-                  case $relative in
-                    ?(*/)${artifacts}/) printf '%s\0' "$repository/$relative"{${lib.concatStringsSep "," generatedArtifacts}} ;;
-                    ?(*/)@(${lib.concatStringsSep "|" generatedDirectories})/) printf '%s\0' "$repository/''${relative%/}" ;;
-                  esac
-                done || exit
-            done
+            parallel --no-notice --no-run-if-empty --null --max-args 1 --halt now,fail=1 ${lib.getExe scanRepo}
         '';
       };
       spotlightCommand = pkgs.writeShellApplication {
@@ -135,7 +141,7 @@
           [[ -d $state_dir ]] || /usr/bin/install -d -m 0700 -o root -g wheel "$state_dir"
           [[ ! -L $state_dir ]]
           exec 9>>"$state_dir/lock"
-          /usr/bin/lockf -t 30 9
+          /usr/bin/lockf -t ${toString cfg.lockTimeout} 9
 
           scratch=''${ mktemp -d; }
           trap 'rm -rf -- "$scratch"' EXIT
@@ -160,13 +166,33 @@
     {
       imports = [ siteOptions ];
 
+      # --- [OPTIONS]
+
+      options.local.spotlight = {
+        lockTimeout = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 30;
+          description = "Seconds to wait for the Spotlight exclusions lock.";
+        };
+        throttleInterval = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 300;
+          description = "Minimum seconds between Spotlight exclusions daemon runs.";
+        };
+        startInterval = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 6 * 60 * 60;
+          description = "Periodic interval in seconds for the Spotlight exclusions daemon.";
+        };
+      };
+
       # --- [PACKAGES]
 
-      environment.systemPackages = [ spotlightCommand ];
+      config.environment.systemPackages = [ spotlightCommand ];
 
       # --- [LAUNCHD]
 
-      launchd.daemons.spotlight-exclusions = {
+      config.launchd.daemons.spotlight-exclusions = {
         command = lib.escapeShellArg (lib.getExe spotlightCommand);
         serviceConfig = {
           Label = "${reverseDns}.spotlight-exclusions";
@@ -177,8 +203,8 @@
           LowPriorityBackgroundIO = true;
           RunAtLoad = true;
           WatchPaths = [ devRoot ];
-          ThrottleInterval = 300;
-          StartInterval = 6 * 60 * 60;
+          ThrottleInterval = cfg.throttleInterval;
+          StartInterval = cfg.startInterval;
           Nice = 15;
         };
       };

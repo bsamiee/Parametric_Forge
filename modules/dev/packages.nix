@@ -48,18 +48,10 @@
           claude = llmAgents.claude-code;
           inherit (llmAgents) codex;
         };
-        # Utility QoS passes to every process the native installs spawn
-        agentLaunchers =
-          pkgs.runCommandLocal "agent-launchers" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
-            ''
-              mkdir -p "$out/bin"
-              # taskpolicy sits outside the store, absent from the build sandbox
-              assertExecutable() { :; }
-              ${lib.concatMapAttrsStringSep "\n" (name: _: ''
-                makeBinaryWrapper /usr/sbin/taskpolicy "$out/bin/${name}" \
-                  --add-flag -c --add-flag utility --add-flag ${lib.escapeShellArg "${config.xdg.binHome}/${name}"}
-              '') agents}
-            '';
+        # Native installs stay ahead of the older CI CLI a project shell can carry
+        agentLaunchers = pkgs.linkFarm "agent-launchers" (
+          lib.mapAttrs' (name: _: lib.nameValuePair "bin/${name}" "${config.xdg.binHome}/${name}") agents
+        );
       in
       {
 
@@ -101,7 +93,7 @@
           pkgs.luajitPackages.luacheck
           pkgs.shellcheck
           pkgs.shfmt
-          pkgs.local.tombi
+          (pkgFor "tombi")
           pkgs.zizmor
 
           # --- [BINARY_INSPECTION]

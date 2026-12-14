@@ -43,38 +43,55 @@
     darwin.base =
       { config, lib, ... }:
       let
+        inherit (lib) mkOption types;
         inherit (config.local) user;
         inherit (config.local.site) network;
+        muxCfg = config.local.ssh.remoteBuilds;
+        option = type: default: mkOption { inherit type default; };
+        muxHosts =
+          lib.optional config.nix.linux-builder.enable "linux-builder"
+          ++ lib.optional (network.tailnet.magicDnsSuffix != null) "*.${network.tailnet.magicDnsSuffix}";
       in
       {
         imports = [ siteOptions ];
 
-        # --- [REMOTE_LOGIN]
+        # --- [OPTIONS]
 
-        services.openssh.extraConfig = ''
-          AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") network.tailnet.cidrs}
-          PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
-        '';
+        options.local.ssh.remoteBuilds = {
+          controlPath = option types.str "/var/run/ssh-%C";
+          controlPersist = option types.str "10m";
+          serverAliveInterval = option types.ints.positive 5;
+        };
 
-        # --- [KEY_EXCHANGE]
+        config = {
 
-        # Apple's crypto.conf pins ecdh-sha2-nistp256 first in 100-macos.conf, and an earlier drop-in wins for client and server alike
-        environment.etc =
-          lib.genAttrs [ "ssh/ssh_config.d/090-kex.conf" "ssh/sshd_config.d/090-kex.conf" ]
-            (_: {
-              text = "KexAlgorithms ^mlkem768x25519-sha256\n";
-            });
+          # --- [REMOTE_LOGIN]
 
-        # --- [REMOTE_BUILDS]
+          services.openssh.extraConfig = ''
+            AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") network.tailnet.cidrs}
+            PerSourcePenaltyExemptList ${lib.concatStringsSep "," network.tailnet.cidrs}
+          '';
 
-        # Daemon dials a tailnet builder as root once per build, so builds within ten minutes share its first connection
-        programs.ssh.extraConfig = lib.optionalString (network.tailnet.magicDnsSuffix != null) ''
-          Match localuser root host *.${network.tailnet.magicDnsSuffix}
-            ControlMaster auto
-            ControlPath /var/run/ssh-%C
-            ControlPersist 10m
-            ServerAliveInterval 5
-        '';
+          # --- [KEY_EXCHANGE]
+
+          # Apple's crypto.conf pins ecdh-sha2-nistp256 first in 100-macos.conf, and an earlier drop-in wins for client and server alike
+          environment.etc =
+            lib.genAttrs [ "ssh/ssh_config.d/090-kex.conf" "ssh/sshd_config.d/090-kex.conf" ]
+              (_: {
+                text = "KexAlgorithms ^mlkem768x25519-sha256\n";
+              });
+
+          # --- [REMOTE_BUILDS]
+
+          # Daemon dials local and tailnet builders as root once per build, so builds within ControlPersist share its first connection
+          programs.ssh.extraConfig = lib.optionalString (muxHosts != [ ]) ''
+            Match localuser root host ${lib.concatStringsSep "," muxHosts}
+              ControlMaster auto
+              ControlPath ${muxCfg.controlPath}
+              ControlPersist ${muxCfg.controlPersist}
+              ServerAliveInterval ${toString muxCfg.serverAliveInterval}
+          '';
+        };
       };
 
     # --- [NIXOS] ------------------------------------------------------------------------

@@ -4,15 +4,15 @@ Date: Sun, 13 Dec 2026 05:08:30 -0600
 Subject: [PATCH] Append finished thread sessions to the store in durable
  batches
 
-Finished sessions within a short window share one append under a REPLAY checkpoint per session, so a crash between projection and checkpoint recounts synthetic IDs from the start; a refused batch falls back to the per-message path.
+Finished sessions within a short window share one append under a REPLAY checkpoint per multi-line session, moving the batch buffer via std::mem::take instead of cloning up to 1 MiB per flush and avoiding duplicate SQLite checkpoints on single-line flushes; a refused batch falls back to the per-message path.
 ---
  .../src/harnesstools/session/checkpoint.rs    |   3 +
  .../src/harnesstools/session/mod.rs           |   4 +-
  .../src/harnesstools/session/synthetic.rs     |  11 +-
- .../src/session_capture/engine/mod.rs         | 133 ++++++++++++++++--
+ .../src/session_capture/engine/mod.rs         | 154 ++++++++++++++++--
  .../src/session_capture/message_enricher.rs   |   6 +-
- .../atuin-daemon/src/session_capture/mod.rs   |  89 ++++++++----
- 6 files changed, 204 insertions(+), 42 deletions(-)
+ .../atuin-daemon/src/session_capture/mod.rs   | 110 ++++++++++---
+ 6 files changed, 246 insertions(+), 42 deletions(-)
 
 diff --git a/crates/atuin-common/src/harnesstools/session/checkpoint.rs b/crates/atuin-common/src/harnesstools/session/checkpoint.rs
 index 419f53ba..49802df5 100644
@@ -110,11 +110,11 @@ index 3f50e995..50f3355a 100644
 +            // A line already read goes before the quiet timer, as it may give rows their timestamp.
              ev = events.next() => {
                  let Some(ev) = ev else { break };
-@@ -203,15 +213,24 @@ async fn capture(
+@@ -203,15 +213,21 @@ async fn capture(
                      }
                      let read = reads.insert(session.clone(), checkpoint.generation);
 +                    let restarted_read = read.is_some_and(|read| read != checkpoint.generation);
-+                    if (opened.is_some() || restarted_read) && batch.pending.contains(&session) {
++                    if (opened.is_some() || restarted_read) && batch.contains(&session) {
 +                        batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
 +                    }
                      if let Some(from) = opened {
@@ -132,29 +132,22 @@ index 3f50e995..50f3355a 100644
                              .await;
                      }
                      let rows = enricher.capture(&session, &message);
-+                    if !rows.is_empty() || enricher.has_untimed(&session) {
-+                        batch.mark(sink, &enricher, &session).await;
-+                    }
                      if rows.is_empty() {
                          if enricher.has_untimed(&session) {
-@@ -221,5 +240,9 @@ async fn capture(
+@@ -221,5 +237,5 @@ async fn capture(
                      }
                      untimed.remove(&session);
 -                    store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
-+                    if batch.pending.contains(&session) {
-+                        batch.push(sink, session.clone(), rows, checkpoint);
-+                    } else {
-+                        store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
-+                    }
++                    batch.push(sink, session.clone(), rows, checkpoint);
                  };
                  if let Err(panic) = AssertUnwindSafe(line).catch_unwind().await {
-@@ -234,4 +257,5 @@ async fn capture(
+@@ -234,4 +250,5 @@ async fn capture(
                      // transcript this is, as the lines after this one follow what is stored. Rows
                      // waiting for a timestamp are stored first, as on a restart.
 +                    batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
                      untimed.remove(&session);
                      let rows = enricher.finish(&session);
-@@ -239,4 +263,7 @@ async fn capture(
+@@ -239,4 +256,7 @@ async fn capture(
                      warm(sink, &mut enricher, &session, Start::Resumed).await;
                  }
 +                if batch.full() {
@@ -162,45 +155,36 @@ index 3f50e995..50f3355a 100644
 +                }
              }
              () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
-@@ -247,6 +274,94 @@ async fn capture(
+@@ -247,8 +267,134 @@ async fn capture(
                      let Some((_, checkpoint)) = untimed.remove(&session) else { continue };
                      let rows = enricher.finish(&session);
 -                    store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
-+                    if !batch.pending.contains(&session) {
-+                        store(sink, &enricher, &mut stuck, &mut held, &session, rows, checkpoint).await;
-+                        continue;
-+                    }
 +                    batch.push(sink, session, rows, checkpoint);
 +                    if batch.full() {
 +                        batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
 +                    }
                  }
 +                batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
-+            }
-+        }
-+    }
+             }
+         }
+     }
 +    batch.flush(sink, &enricher, &mut stuck, &mut held, &untimed).await;
 +}
 +
-+/// One durable replay point per unfinished session. A crash after projection but
-+/// before checkpointing must recount synthetic IDs from the start, not from the tail.
++/// Buffered session lines committed together on deadline, row count, or payload budget.
++/// Multi-line sessions write a REPLAY marker right before batch append so a crash between
++/// projection and final checkpoint recounts synthetic IDs from the start.
 +#[derive(Default)]
 +struct Batch {
 +    rows: Vec<Message>,
 +    lines: Vec<(SessionId, usize, Checkpoint)>,
-+    pending: HashSet<SessionId>,
 +    bytes: usize,
 +    due: Option<Instant>,
 +}
 +
 +impl Batch {
-+    async fn mark(&mut self, sink: &Sink, enricher: &MessageEnricher, id: &SessionId) {
-+        if !self.pending.contains(id) {
-+            match sink.sidecar.set_checkpoint(&enricher.handle(id), Checkpoint::REPLAY).await {
-+                Ok(()) => { self.pending.insert(id.clone()); }
-+                Err(e) => tracing::warn!(?e, "replay marker unavailable; using individual capture"),
-+            }
-+        }
++    fn contains(&self, id: &SessionId) -> bool {
++        self.lines.iter().any(|(session, _, _)| session == id)
 +    }
 +
 +    fn full(&self) -> bool {
@@ -208,7 +192,7 @@ index 3f50e995..50f3355a 100644
 +    }
 +
 +    fn push(&mut self, sink: &Sink, id: SessionId, mut rows: Vec<Message>, at: Checkpoint) {
-+        // IDs include original content. Discard omitted payloads before buffering or cloning.
++        // IDs include original content. Discard omitted payloads before buffering.
 +        for row in &mut rows {
 +            row.content.retain_mut(|block| {
 +                match block {
@@ -239,26 +223,75 @@ index 3f50e995..50f3355a 100644
 +    ) {
 +        self.due = None;
 +        self.bytes = 0;
-+        let rows = std::mem::take(&mut self.rows);
++        let mut rows = std::mem::take(&mut self.rows);
 +        let lines = std::mem::take(&mut self.lines);
-+        let last: HashMap<_, _> = lines.iter().map(|(id, _, at)| (id, *at)).collect();
-+        // Retry a refused batch through the ordinary per-message path. It waits for a
-+        // rebuilding store and holds failures separately, without retiring REPLAY mid-batch.
-+        if last.keys().any(|id| held.contains_key(*id))
-+            || (!rows.is_empty() && sink.append_live(rows.clone()).await.is_err())
-+        {
-+            let mut rows = rows.into_iter();
++        if lines.is_empty() {
++            return;
++        }
++        let mut last: HashMap<&SessionId, (usize, Checkpoint)> = HashMap::new();
++        for (id, _, at) in &lines {
++            last.entry(id)
++                .and_modify(|(count, prev)| {
++                    *count += 1;
++                    *prev = *at;
++                })
++                .or_insert((1, *at));
++        }
++        let has_held = last.keys().any(|id| held.contains_key(*id));
++        if lines.len() == 1 && !has_held {
++            let (id, _, at) = &lines[0];
++            if untimed.contains_key(id) {
++                hold(sink, held, id, std::mem::take(&mut rows)).await;
++            } else {
++                store(sink, enricher, stuck, held, id, std::mem::take(&mut rows), *at).await;
++            }
++            return;
++        }
++        let replay_ready = !has_held && !rows.is_empty() && {
++            let mut ok = true;
++            for (id, (count, _)) in &last {
++                if *count > 1 {
++                    if let Err(e) = sink.sidecar.set_checkpoint(&enricher.handle(id), Checkpoint::REPLAY).await {
++                        tracing::warn!(?e, "replay marker unavailable; using individual capture");
++                        ok = false;
++                        break;
++                    }
++                }
++            }
++            ok
++        };
++        let fallback = if replay_ready {
++            match sink.append_live_batch(std::mem::take(&mut rows)).await {
++                Ok(_) => None,
++                Err(Some(returned)) => Some(returned),
++                Err(None) => {
++                    for id in last.keys() {
++                        stuck.insert((*id).clone());
++                    }
++                    None
++                }
++            }
++        } else if !rows.is_empty() {
++            Some(std::mem::take(&mut rows))
++        } else {
++            None
++        };
++        if let Some(fallback) = fallback {
++            let mut iter = fallback.into_iter();
 +            for (id, count, _) in &lines {
-+                hold(sink, held, id, rows.by_ref().take(*count).collect()).await;
++                hold(sink, held, id, iter.by_ref().take(*count).collect()).await;
 +            }
 +        }
-+        for (id, at) in last {
-+            if !untimed.contains_key(id) && !held.contains_key(id) {
-+                store(sink, enricher, stuck, held, id, Vec::new(), at).await;
-+                self.pending.remove(id);
-             }
-         }
-@@ -392,5 +507,7 @@ impl Start {
++        for (id, (_, at)) in last {
++            if !untimed.contains_key(id) && !held.contains_key(id) && !stuck.contains(id) {
++                if let Err(e) = sink.sidecar.set_checkpoint(&enricher.handle(id), at).await {
++                    tracing::warn!(?e, "failed to record ai-session checkpoint");
++                }
++            }
++        }
++    }
+ }
+@@ -392,5 +538,7 @@ impl Start {
      pub(super) fn of(from: Option<Checkpoint>, first: Checkpoint) -> Self {
          match from {
 -            Some(from) if first.generation == 0 && first.at > from.at => Self::Resumed,
@@ -296,7 +329,36 @@ diff --git a/crates/atuin-daemon/src/session_capture/mod.rs b/crates/atuin-daemo
 index ba517416..114ea6dd 100644
 --- a/crates/atuin-daemon/src/session_capture/mod.rs
 +++ b/crates/atuin-daemon/src/session_capture/mod.rs
-@@ -439,4 +439,11 @@ impl Sink {
+@@ -234,5 +234,28 @@ impl Sink {
+         msgs: Vec<Message>,
+     ) -> Result<Vec<Appended>, AppendError> {
+         self.append_from(Origin::Live, msgs).await
+     }
++
++    /// Like [`Self::append_live`], returning `msgs` untouched when the store is not yet ready so
++    /// batch flushes move the buffer via `std::mem::take` instead of cloning before every append.
++    pub(crate) async fn append_live_batch(
++        &self,
++        msgs: Vec<Message>,
++    ) -> Result<Vec<Appended>, Option<Vec<Message>>> {
++        #[cfg(test)]
++        self.hook(hooks::Point::Appending).await;
++        let Ok(locks) = self.lock_ready().await else {
++            return Err(Some(msgs));
++        };
++        let sink = self.clone();
++        let section = tokio::spawn(async move { sink.append_locked(locks, Origin::Live, msgs).await });
++        match section.await {
++            Ok(Ok(appended)) => Ok(appended),
++            Ok(Err(_)) => Err(None),
++            Err(err) => {
++                tracing::error!(?err, "an ai-session capture stopped unexpectedly");
++                Err(None)
++            }
++        }
++    }
+ 
+@@ -439,4 +462,11 @@ impl Sink {
              stored.entry(&msg.session).or_default().push(&msg.source_id);
          }
 +        let mut reset = ResetPolicy {
@@ -308,22 +370,22 @@ index ba517416..114ea6dd 100644
 +        };
          let mut seen = HashSet::new();
          for (session, source_ids) in stored {
-@@ -452,4 +459,5 @@ impl Sink {
+@@ -452,4 +482,5 @@ impl Sink {
              .unzip();
          if new.is_empty() {
 +            reset.sessions.clear();
              return Ok(appended);
          }
-@@ -518,4 +526,5 @@ impl Sink {
+@@ -518,4 +549,5 @@ impl Sink {
          }
          let pushed = self.records.push_all(&new).await?;
 +        reset.sessions.clear();
          #[cfg(feature = "octavo")]
          upload.start();
-@@ -694,4 +703,24 @@ struct UnsafeCalls {
+@@ -694,4 +726,24 @@ struct UnsafeCalls {
  }
  
-+/// A failed push can leave a prefix stored. Forget tentative policy state while still under
++/// A failed push can leave a prefix stored. Clear tentative policy state while still under
 +/// the capture locks; the next append repairs the projection before rewarming these sessions.
 +struct ResetPolicy<'a> {
 +    calls: &'a parking_lot::Mutex<UnsafeCalls>,
@@ -345,7 +407,7 @@ index ba517416..114ea6dd 100644
 +
  /// `f` on each of `items`, in order: when `heavy`, off the runtime's thread, which the daemon's
  /// every other request shares, and across cores; otherwise (one small row, say) here, as handing
-@@ -717,41 +746,43 @@ where
+@@ -717,41 +769,43 @@ where
  /// the thread's own allocator arena holds on to memory, tens of megabytes across a busy ingest.
  fn bulky(msg: &Message) -> bool {
 -    fn size(value: &serde_json::Value, left: &mut usize) {

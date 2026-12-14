@@ -371,14 +371,19 @@ in
 
     nixos.base.console.colors = map (c: c.bare) (ansi.normal ++ ansi.bright);
 
-    # Linux desktops take Noto Color Emoji from the default set in place of the Apple family
+    # Linux desktops use shipped portable families plus native Linux fallbacks in place of Apple system fonts
     nixos.role-workstation =
       { pkgs, ... }:
       {
         fonts = {
           packages = [ (fonts.package pkgs) ];
           enableDefaultPackages = true;
-          fontconfig.defaultFonts = removeAttrs fonts.defaultFonts [ "emoji" ];
+          fontconfig.defaultFonts = removeAttrs fonts.defaultFonts [ "emoji" ] // {
+            monospace = fonts.chains.portable ++ [
+              "DejaVu Sans Mono"
+              "Noto Color Emoji"
+            ];
+          };
         };
       };
 

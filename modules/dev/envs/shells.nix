@@ -26,6 +26,7 @@ let
     "package.json"
     "pnpm-lock.yaml"
     "pyproject.toml"
+    "rust-toolchain.toml"
     "sgconfig.yml"
     "vcpkg.json"
   ];
@@ -80,6 +81,28 @@ let
         "hk.pkl"
         ".config/hk.pkl"
       ];
+      devEnvRoutes = {
+        inherit routes;
+        route_watches = lib.unique (
+          lib.concatMap (prefix: map (name: normalize "${prefix}/${name}") manifests) (
+            [ "." ] ++ lib.concatLists (lib.attrValues top.routes)
+          )
+          ++ map relative (
+            lib.concatMap (
+              path:
+              {
+                directory = lib.filesystem.listFilesRecursive path;
+              }
+              .${builtins.readFileType path} or [ path ]
+            ) (top.watch ++ lib.optional (top.grammars != null) top.grammars)
+          )
+          # Xcode and xcode-select updates move the SDK that C, C++ and Swift environments name
+          ++ [
+            "/Applications/Xcode.app/Contents/version.plist"
+            "/var/db/xcode_select_link"
+          ]
+        );
+      };
     in
     {
       key = "platform:flakeModules.envs";
@@ -125,7 +148,6 @@ let
           };
           rows = toolchains.rows {
             inherit pkgs exists file;
-            slices = lib.attrValues cfg.slices;
           };
           toolRows = tools {
             inherit
@@ -186,7 +208,6 @@ let
                     lib.optional (spec != null) (
                       rows.${language}.render spec {
                         variables = sliceVariables;
-                        packages = field "packages" slices;
                       }
                     )
                   ) languages
@@ -205,10 +226,17 @@ let
                 ++ lib.concatLists (lib.reverseList (map (s: s.path) slices))
                 ++ [ "${profile}/bin" ];
               # Editors outside any shell run the default shell's executables at `.cache/editor-tools/bin`
+              roots = lib.mergeAttrsList (
+                map (part: part.roots or { }) (slices ++ fragments)
+                ++ lib.optional (name == "default") {
+                  editor-tools = editorTools;
+                }
+              );
+              gcRoots = pkgs.linkFarm "${name}-roots" roots;
               steps = lib.mergeAttrsList (
                 map (part: part.setup or { }) (slices ++ fragments)
                 ++ lib.optional (name == "default") {
-                  editor = "nix build --out-link .cache/editor-tools ${editorTools}";
+                  editor = "ln -sfn dev-roots/editor-tools .cache/editor-tools";
                 }
               );
               referenced = lib.concatLists (lib.filter lib.isList (lib.attrValues steps));
@@ -224,12 +252,22 @@ let
                 ) packages;
                 pathsToLink = [
                   "/bin"
-                  "/share"
+                  "/share/aclocal"
+                  "/share/cmake"
+                  "/share/pkgconfig"
+                  "/share/zsh"
                 ];
                 derivationArgs.allowSubstitutes = true;
               };
+              staticVars = lib.filterAttrs (_: builtins.isString) variables;
+              dynamicVars = lib.filterAttrs (_: builtins.isAttrs) variables;
+              editorDynamicVars = removeAttrs dynamicVars [ "VIRTUAL_ENV" ];
+              editorDynamicHash = builtins.substring 0 16 (
+                builtins.hashString "sha256" (builtins.toJSON editorDynamicVars)
+              );
+              routesFile = (pkgs.formats.json { }).generate "${name}-routes.json" devEnvRoutes;
               # Project root is the nearest locked flake above the working folder, unless the caller names it
-              activate = pkgs.writeText "${name}-activate" ''
+              staticActivate = pkgs.writeText "${name}-static-activate" ''
                 [[ -v dev_root ]] || {
                   dev_root=$(pwd -P)
                   until [[ -f $dev_root/flake.lock || -z $dev_root ]]; do dev_root=''${dev_root%/*}; done
@@ -238,23 +276,64 @@ let
                 export PATH="''${SESSION_PATH_PRIORITY:+$SESSION_PATH_PRIORITY:}${
                   lib.concatMapStringsSep ":" quote path
                 }''${PATH:+:$PATH}"
-                ${lib.concatLines (lib.mapAttrsToList renderVar variables)}
+                ${lib.concatLines (lib.mapAttrsToList renderVar staticVars)}
               '';
-              # Editors start servers from any folder, so a link under the checkout's `.cache` names the root
+              activate = pkgs.writeText "${name}-activate" ''
+                source ${staticActivate}
+                ${lib.concatLines (lib.mapAttrsToList renderVar dynamicVars)}
+              '';
+              # Editors start servers from any folder, so a link under the checkout's `.cache` names the root; dynamic probes bake once per config + Xcode version
               editorTools = pkgs.runCommandLocal "${name}-editor-tools" { } ''
                 mkdir -p "$out/bin"
                 for exe in ${profile}/bin/*; do ln -s ${pkgs.writeShellScript "dev-exec" ''
                   [[ $0 != /*/.cache/* ]] || dev_root=''${0%/.cache/*}
-                  source ${activate}
+                  source ${staticActivate}
+                  ${lib.optionalString (editorDynamicVars != { }) ''
+                    _env_cache="$dev_root/.cache/editor-tools.env"
+                    ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+                      _xcode_link=
+                      [[ -n ''${DEVELOPER_DIR-} || ! -L /var/db/xcode_select_link ]] || _xcode_link=$(/usr/bin/readlink /var/db/xcode_select_link 2>/dev/null || :)
+                      _xcode_dev=''${DEVELOPER_DIR:-''${_xcode_link:-/Applications/Xcode.app/Contents/Developer}}
+                      _xcode_plist="''${_xcode_dev}/../version.plist"
+                    ''}
+                    _env_stamp="# ${editorDynamicHash}:''${HOME-}:''${XDG_DATA_HOME-}${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ":\${_xcode_dev}:\${TOOLCHAINS-}:\${EXTERNAL_TOOLCHAINS_DIR-}"}"
+                    _held_stamp=
+                    [[ -r $_env_cache${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin " && ( ! -e $_xcode_plist || $_env_cache -nt $_xcode_plist )"} ]] && IFS= read -r _held_stamp < "$_env_cache"
+                    if [[ $_held_stamp != "$_env_stamp" ]]; then
+                      _bake_dynamic() {
+                        ${lib.concatLines (lib.mapAttrsToList renderVar editorDynamicVars)}
+                        printf '%s\n' "$_env_stamp"
+                        ${lib.concatMapStrings (varName: ''
+                          [[ ! -v ${varName} ]] || printf 'export %s=%q\n' ${lib.escapeShellArg varName} "''$${varName}"
+                        '') (lib.attrNames editorDynamicVars)}
+                      }
+                      if mkdir -p "$dev_root/.cache" 2>/dev/null && _baked=$(_bake_dynamic); then
+                        _tmp="$_env_cache.$$"
+                        printf '%s\n' "$_baked" > "$_tmp" && mv -f "$_tmp" "$_env_cache" || rm -f "$_tmp"
+                      fi
+                      unset -f _bake_dynamic
+                      unset _baked _tmp
+                    fi
+                    if [[ -r $_env_cache ]]; then
+                      source "$_env_cache"
+                    else
+                      ${lib.concatLines (lib.mapAttrsToList renderVar editorDynamicVars)}
+                    fi
+                    unset _env_cache _env_stamp _held_stamp${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin " _xcode_link _xcode_dev _xcode_plist"}
+                  ''}
                   # One language server can serve several uv workspaces with different interpreters.
                   unset VIRTUAL_ENV
                   exec ${profile}/bin/"''${0##*/}" "$@"
                 ''} "$out/bin/''${exe##*/}"; done
               '';
-              # Each step is a function: a command runs in its folder, a group calls its members in order
+              # Each step is a function: a command runs in its folder, a group calls its members in order; independent top-level steps run in parallel
               setup = pkgs.writeShellScriptBin "dev-setup" ''
-                set -euo pipefail
+                set -Eeuo pipefail
                 source ${activate}
+                ${lib.optionalString (roots != { }) ''
+                  mkdir -p -- "$dev_root/.cache"
+                  nix build --out-link "$dev_root/.cache/dev-roots" ${gcRoots}
+                ''}
                 ${lib.concatMapAttrsStringSep "\n" (
                   step: row:
                   {
@@ -271,7 +350,31 @@ let
                   .${builtins.typeOf row}
                 ) steps}
                 (( $# )) || set -- ${lib.escapeShellArgs (lib.subtractLists referenced (lib.attrNames steps))}
-                for step; do "step.$step"; done
+                if (( $# <= 1 )); then
+                  (( ! $# )) || "step.$1"
+                  exit 0
+                fi
+                logs=$(mktemp -d)
+                trap 'rm -rf -- "$logs"' EXIT
+                declare -A jobs=()
+                declare -a failed=()
+                for step; do
+                  "step.$step" >"$logs/$step.log" 2>&1 &
+                  jobs[$!]=$step
+                done
+                for _ in "''${!jobs[@]}"; do
+                  pid=
+                  if wait -n -p pid "''${!jobs[@]}"; then
+                    step=''${jobs[$pid]}
+                    [[ ! -s $logs/$step.log ]] || { printf '==> %s\n' "$step"; cat -- "$logs/$step.log"; }
+                  else
+                    step=''${jobs[$pid]}
+                    failed+=("$step")
+                    printf '==> %s (failed)\n' "$step" >&2
+                    [[ ! -s $logs/$step.log ]] || cat -- "$logs/$step.log" >&2
+                  fi
+                done
+                (( ''${#failed[@]} == 0 )) || { printf 'dev-setup: failed steps: %s\n' "''${failed[*]}" >&2; exit 1; }
               '';
               entry = pkgs.writeText "${name}-env" ''
                 source ${activate}
@@ -304,6 +407,7 @@ let
                 [[ ''${NIX_BUILD_TOP-} != */nix-shell.* ]] || { rmdir -- "$NIX_BUILD_TOP"; export TMPDIR=''${NIX_BUILD_TOP%/*}; }
                 unset NIX_BUILD_CORES NIX_BUILD_TOP NIX_STORE TEMP TEMPDIR TMP builder dontAddDisableDepTrack name out outputs system
                 export SHELL=${lib.escapeShellArg bash}
+                [[ ! -v _FLAKENV_CAPTURE ]] || export _FLAKENV_ROUTES=${routesFile}
                 source ${entry}
                 unset dev_root
               '';
@@ -350,25 +454,7 @@ let
       # --- [OUTPUTS]
 
       # flakenv routes folders and watches files from this row alone, so evaluating it needs no system
-      config.flake.lib.devEnvRoutes = {
-        inherit routes;
-        route_watches = lib.unique (
-          lib.concatMap (prefix: map (name: normalize "${prefix}/${name}") manifests) (
-            [ "." ] ++ lib.concatLists (lib.attrValues top.routes)
-          )
-          ++ map relative (
-            lib.concatMap (
-              path:
-              {
-                directory = lib.filesystem.listFilesRecursive path;
-              }
-              .${builtins.readFileType path} or [ path ]
-            ) (top.watch ++ lib.optional (top.grammars != null) top.grammars)
-          )
-          # Xcode updates move the SDK that C, C++ and Swift environments name
-          ++ [ "/Applications/Xcode.app/Contents/version.plist" ]
-        );
-      };
+      config.flake.lib.devEnvRoutes = devEnvRoutes;
     };
 in
 {

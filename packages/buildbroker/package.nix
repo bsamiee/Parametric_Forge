@@ -25,7 +25,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     ./wrapper-data-home.patch
   ];
   nativeBuildInputs = [ installShellFiles ];
-  doCheck = false;
+  doCheck = true;
   postInstall = "installManPage man/buildbroker.1";
   passthru.updateScript = nix-update-script {
     extraArgs = [ "--version-regex=^buildbroker-([0-9.]+)$" ];

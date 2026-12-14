@@ -75,6 +75,23 @@
         },
         "version": "21cb7527-1796776518"
     },
+    "carapace": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-JeHLmebnR0r6dolppBhfLMFuWkT4gj1+msBVmi+g04A=",
+                "url": "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.6/carapace-bin_1.8.6_darwin_arm64.tar.gz"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-OHV4RP/Oy3knZ9ZqaEeXEZl0AMNre4vJRobdYIsmaD0=",
+                "url": "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.6/carapace-bin_1.8.6_linux_arm64.tar.gz"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-2eS2b/MIWpJje6p39VQ/Ph0TREFODBCGhx6c1GRVMq4=",
+                "url": "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.6/carapace-bin_1.8.6_linux_amd64.tar.gz"
+            }
+        },
+        "version": "1.8.6"
+    },
     "cargo-dylint": {
         "assets": {
             "aarch64-darwin": {
@@ -209,6 +226,23 @@
             }
         },
         "version": "1.4.0"
+    },
+    "docker-buildx": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-en8QYC8IJtNrBG6NsBK0y/qkulb50qXTdP5bt66GT8Q=",
+                "url": "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.darwin-arm64"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-BciOD5FSgl5gmhzbOR+vFNX5TSPQcersuHuuadmNqLg=",
+                "url": "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-arm64"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-kDCQgW2mj4vBov9TRt0WOlraz85FSNADx130LNR6m/Q=",
+                "url": "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64"
+            }
+        },
+        "version": "0.39.1"
     },
     "doctl": {
         "assets": {
@@ -562,19 +596,6 @@
         "url": "https://maven-central.storage-download.googleapis.com/maven2/com/uber/nullaway/nullaway/0.14.4/nullaway-0.14.4.jar",
         "version": "0.14.4"
     },
-    "nx-cache-server": {
-        "assets": {
-            "aarch64-linux": {
-                "hash": "sha256-zdbWsVKzXfYH0P1dAZaDEb5wAob5gItwk/kCWBZK7Zc=",
-                "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-arm64"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-DLLwJN3+pOHkCVJQUfnMJtHRXO1m6DQpjdNiN1M3BWQ=",
-                "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-x86_64"
-            }
-        },
-        "version": "1.5.0-rc.1"
-    },
     "openstudio": {
         "assets": {
             "aarch64-darwin": {
@@ -875,6 +896,19 @@
             }
         },
         "version": "6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a"
+    },
+    "traefik": {
+        "assets": {
+            "aarch64-linux": {
+                "hash": "sha256-Statf5x2aWFxxnYWxWFiZnEkrd3iK+52c4+5oygrHyU=",
+                "url": "https://github.com/traefik/traefik/releases/download/v3.8.2/traefik_v3.8.2_linux_arm64.tar.gz"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-8uVE8NRFsIQIXO3eYzhYEK0ocT7ey8bzeWm8639AezQ=",
+                "url": "https://github.com/traefik/traefik/releases/download/v3.8.2/traefik_v3.8.2_linux_amd64.tar.gz"
+            }
+        },
+        "version": "3.8.2"
     },
     "tree-sitter-c-sharp": {
         "hash": "sha256-O1gIlpFNJOao/JsKgYkXxwkxLro0y5pPFIlEZhxfQyg=",

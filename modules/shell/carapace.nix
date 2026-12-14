@@ -23,6 +23,7 @@
     let
       inherit (config.local) theme;
       inherit (theme) roles;
+      inherit (config.local.carapace) excludes;
 
       # --- [ZSH_INIT_SCRIPT]
 
@@ -32,8 +33,7 @@
           {
             CARAPACE_BUILTINS = "zsh";
             CARAPACE_ENV = "0";
-            # Zoxide and Cloudflare CLI ship their own Zsh completers
-            CARAPACE_EXCLUDES = "cd,cf,cloudflare";
+            CARAPACE_EXCLUDES = lib.concatStringsSep "," excludes;
             XDG_CONFIG_HOME =
               config.xdg.configFile
               |> lib.filterAttrs (name: file: file.enable && lib.hasPrefix "carapace/" name)
@@ -51,16 +51,86 @@
     in
     {
 
+      # --- [OPTIONS]
+
+      # Native 0ms Zsh builtins, file/text completers, and tools shipping their own Zsh completers stay off carapace
+      options.local.carapace.excludes = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [
+          "alias"
+          "bat"
+          "bg"
+          "builtin"
+          "cat"
+          "cd"
+          "cf"
+          "chdir"
+          "chmod"
+          "chown"
+          "cloudflare"
+          "command"
+          "cp"
+          "cut"
+          "diff"
+          "dirs"
+          "disown"
+          "du"
+          "echo"
+          "eval"
+          "exec"
+          "exit"
+          "export"
+          "eza"
+          "fg"
+          "file"
+          "find"
+          "grep"
+          "head"
+          "jobs"
+          "kill"
+          "less"
+          "ln"
+          "ls"
+          "mkdir"
+          "mv"
+          "open"
+          "popd"
+          "printf"
+          "pushd"
+          "pwd"
+          "read"
+          "rm"
+          "rmdir"
+          "sed"
+          "set"
+          "sort"
+          "source"
+          "stat"
+          "tail"
+          "tee"
+          "touch"
+          "tr"
+          "type"
+          "unalias"
+          "uniq"
+          "unset"
+          "vim"
+          "wc"
+          "which"
+        ];
+        description = "Commands excluded from carapace so native Zsh completers handle them without spawning a subprocess.";
+      };
+
       # --- [CARAPACE]
 
-      programs.carapace = {
+      config.programs.carapace = {
         enable = true;
         package = pkgs.wrapped.carapace;
       };
 
       # --- [CONFIG_FILES]
 
-      xdg.configFile = {
+      config.xdg.configFile = {
         "carapace/styles.json".source = (pkgs.formats.json { }).generate "carapace-styles.json" {
           carapace =
             theme.hexOf {
@@ -105,7 +175,7 @@
 
       # --- [DEFERRED_INIT]
 
-      local.zsh.deferred.carapace = lib.hm.dag.entryAfter [ "compinit" ] ''
+      config.local.zsh.deferred.carapace = lib.hm.dag.entryAfter [ "compinit" ] ''
         source ${carapaceInit}/init.zsh
       '';
     };

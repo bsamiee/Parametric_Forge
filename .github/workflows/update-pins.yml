@@ -41,24 +41,34 @@ jobs:
         permissions:
             contents: read
         steps:
-            - uses: actions/checkout@v7.0.1
+            - name: Checkout repository
+              uses: actions/checkout@v7.0.1
               timeout-minutes: 5
               with:
                   persist-credentials: false
-            - uses: $/.github/actions/nix-env
+            - name: Set up Nix environment
+              uses: $/.github/actions/nix-env
               timeout-minutes: 5
-              with:
-                  cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
-                  cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
             - name: Resolve and format pins
               timeout-minutes: 45
               env:
                   GITHUB_TOKEN: ${{ github.token }}
                   HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
                   FLAKE: ${{ case(github.event_name == 'schedule' || inputs.flake, 'true', '') }}
+                  DRY_RUN: ${{ case(inputs.dry-run, 'true', 'false') }}
               run: |
+                  SECONDS=0
                   nix run .#update-pins -- --actions --packages --pins --tools --casks ${FLAKE:+--flake}
                   nix fmt
+                  git status --short | jq -Rs --argjson duration "$SECONDS" --arg flake "${FLAKE:-false}" --arg dry "$DRY_RUN" '
+                    (split("\n") | map(select(length > 0))) as $files
+                    | "### Update Pins Telemetry",
+                      "",
+                      "| Duration | Flake Inputs | Dry Run | Changed Files |",
+                      "| :---: | :---: | :---: | :---: |",
+                      "| \($duration)s | \($flake) | \($dry) | \($files | length) |",
+                      (if ($files | length) > 0 then "", "```text", ($files[]), "```" else empty end)
+                  ' >>"$GITHUB_STEP_SUMMARY"
             - name: Create pins App token
               id: app-token
               if: ${{ !inputs.dry-run && github.ref_name == github.event.repository.default_branch }}
@@ -70,7 +80,7 @@ jobs:
                   permission-contents: write
                   permission-pull-requests: write
                   permission-workflows: write
-            - name: Refresh the pins pull request
+            - name: Refresh pins pull request
               if: ${{ steps.app-token.outcome == 'success' }}
               uses: peter-evans/create-pull-request@v8.1.3
               timeout-minutes: 5

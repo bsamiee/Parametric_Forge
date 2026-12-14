@@ -1,7 +1,7 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nix environment
-description: Install the fleet Nix release, attach the private cache and enter a project shell
+description: Install the fleet Nix release, attach the public read cache and optional write credentials, and enter a project shell
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
@@ -13,25 +13,25 @@ inputs:
         description: Enable the fleet evaluator policy
         default: "false"
     cache-access-key:
-        description: R2 access key id that reads and writes the private cache for an installed daemon; a host daemon holds its own
+        description: R2 access key id that writes to the private cache on default-branch jobs
     cache-secret-key:
         description: R2 secret access key paired with cache-access-key
     cache-signing-key:
-        description: Nix signing key that publishes paths to the private cache
+        description: Nix signing key that signs paths published to the private cache
     dev-shell:
         description: Local flake shell whose exports and PATH extend later steps
-    upload:
-        description: Publish the entered shell from a default-branch push
+    publish:
+        description: Publish the entered shell from a default-branch push when missing from the read cache
         default: "false"
 
 # --- [OUTPUTS] --------------------------------------------------------------------------
 
 outputs:
     cache:
-        description: Private cache store URL this job reads, empty without cache credentials
-        value: ${{ steps.access.outputs.cache }}
+        description: Public HTTP/3 cache read URL configured for this job
+        value: ${{ steps.settings.outputs.cache }}
     publish-store:
-        description: Store URL that signs and uploads to the private cache, empty without a signing key
+        description: Store URL that signs and uploads to the private cache, empty without default-branch write credentials
         value: ${{ steps.access.outputs.publish }}
 
 # --- [STEPS] ----------------------------------------------------------------------------
@@ -39,26 +39,24 @@ outputs:
 runs:
     using: composite
     steps:
-        - name: Read the fleet Nix settings
+        - name: Read fleet Nix settings
           id: settings
           if: ${{ inputs.install == 'auto' }}
           shell: bash
           env:
               STRICT: ${{ inputs.strict-eval }}
-              PRIVATE: ${{ inputs.cache-access-key != '' }}
           run: |
               # The installer runs under sudo, which keeps only the variables sudoers names
-              printf 'Defaults env_keep += "NIX_INSTALLER_NIX_BUILD_USER_COUNT NIX_INSTALLER_NO_TIME_MACHINE_EXCLUSIONS"\n' | sudo tee /etc/sudoers.d/nix-installer >/dev/null
-              printf 'users=%s\n' "$(getconf _NPROCESSORS_ONLN)" >>"$GITHUB_OUTPUT"
-              jq -r '
-                "version=\(.nixVersion)", "config<<END",
-                (.nixConf as $conf | $conf.base
-                  + ({"true": $conf.strictEval}[env.STRICT] // {})
-                  + ({"true": {
-                      "extra-substituters": ($conf.base."extra-substituters" + [$conf.private.url]),
-                      "extra-trusted-public-keys": ($conf.base."extra-trusted-public-keys" + [$conf.private.publicKey])
-                    }}[env.PRIVATE] // {})
-                  + ($conf.runnerOs[env.RUNNER_OS] // {})
+              printf 'Defaults env_keep += "NIX_INSTALLER_NIX_BUILD_USER_COUNT NIX_INSTALLER_NO_TIME_MACHINE_EXCLUSIONS"\n' >"$RUNNER_TEMP/nix-installer.sudoers"
+              sudo install -m 0440 "$RUNNER_TEMP/nix-installer.sudoers" /etc/sudoers.d/nix-installer
+              jq -r --arg users "$(getconf _NPROCESSORS_ONLN)" '
+                "users=\($users)",
+                "version=\(.nixVersion)",
+                "cache=\(.nixConf.private.readUrl)",
+                "config<<END",
+                (.nixConf | .base
+                  + ((select($ENV.STRICT == "true") | .strictEval) // {})
+                  + (.runnerOs[$ENV.RUNNER_OS] // {})
                   | to_entries[] | "\(.key) = \([.value] | flatten | join(" "))"),
                 "END"
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
@@ -72,16 +70,16 @@ runs:
           with:
               installer-version: ${{ steps.settings.outputs.version }}
               extra-conf: ${{ steps.settings.outputs.config }}
-        - name: Use the host Nix
+        - name: Use host Nix
           if: ${{ inputs.install == 'skip' }}
           shell: bash
           run: |
               profile=/nix/var/nix/profiles/system
               command -v nix >/dev/null || printf '%s/sw/bin\n' "$profile" >>"$GITHUB_PATH"
               [[ -e /etc/nix/nix.conf || ! -e $profile/etc/nix/nix.conf ]] || printf 'NIX_CONF_DIR=%s/etc/nix\n' "$profile" >>"$GITHUB_ENV"
-        - name: Authorize the private cache
+        - name: Authorize private cache writes
           id: access
-          if: ${{ inputs.install == 'auto' && inputs.cache-access-key != '' }}
+          if: ${{ inputs.install == 'auto' && inputs.cache-access-key != '' && inputs.cache-signing-key != '' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
           shell: bash
           env:
               ACCESS: ${{ inputs.cache-access-key }}
@@ -92,13 +90,13 @@ runs:
               credentials=$RUNNER_TEMP/nix-cache-credentials
               printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$ACCESS" "$SECRET" >"$credentials"
               printf 'AWS_SHARED_CREDENTIALS_FILE=%s\n' "$credentials" >>"$GITHUB_ENV"
-              # The installed daemon substitutes as root, which reads its own home's profile
-              sudo sh -c 'mkdir -p ~root/.aws && cp "$1" ~root/.aws/credentials' sh "$credentials"
-              [[ -z $SIGNING ]] || printf '%s' "$SIGNING" >"$RUNNER_TEMP/nix-cache.key"
-              jq -r --arg key "${SIGNING:+$RUNNER_TEMP/nix-cache.key}" '.nixConf.private |
-                "cache=\(.url)", "publish=\(select($key != "") | "\(.publish)&secret-key=\($key)")"
+              # Root-owned uploads read credentials with mode 0600 on default-branch write jobs alone
+              sudo sh -c 'mkdir -p -m 0700 ~root/.aws && install -m 0600 "$1" ~root/.aws/credentials' sh "$credentials"
+              printf '%s' "$SIGNING" >"$RUNNER_TEMP/nix-cache.key"
+              jq -r --arg key "$RUNNER_TEMP/nix-cache.key" '.nixConf.private |
+                "publish=\(.writeStore)&secret-key=\($key)"
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
-        - name: Enter the development shell
+        - name: Enter development shell
           id: shell
           if: ${{ inputs.dev-shell != '' }}
           uses: actions/github-script@v9.0.0
@@ -106,6 +104,7 @@ runs:
               DEV_SHELL: ${{ inputs.dev-shell }}
           with:
               script: |
+                  const startedAt = Date.now();
                   const { mkdtempSync, readFileSync, realpathSync } = require('node:fs');
                   const { join } = require('node:path');
                   const { DEV_SHELL, RUNNER_TEMP, NIX_JOB_TEMP = RUNNER_TEMP, PATH } = process.env;
@@ -130,10 +129,71 @@ runs:
                     await exec.exec('ln', ['-sfn', join(variables.LINT_HOME, '.config'), '.cache/lint']);
                   }
                   core.setOutput('path', realpathSync(profile));
-        - name: Publish the development shell
-          if: ${{ inputs.upload == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
+                  core.setOutput('duration', String(Math.round((Date.now() - startedAt) / 1000)));
+        - name: Publish development shell
+          if: ${{ inputs.publish == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
           shell: bash
           env:
+              DEV_SHELL: ${{ inputs.dev-shell }}
+              SHELL_DURATION: ${{ steps.shell.outputs.duration }}
               STORE: ${{ steps.access.outputs.publish }}
               ROOT: ${{ steps.shell.outputs.path }}
-          run: nix copy --to "$STORE" "$ROOT"
+          run: |
+              SECONDS=0
+              IFS=$'\t' read -r base skip_json conns timeout < <(
+                jq -r '.nixConf.private | "\(.store)\t\(.skipKeyPrefixes | tojson)\t\(.httpConnections)\t\(.connectTimeout)"' \
+                  "$GITHUB_ACTION_PATH/versions.json"
+              )
+              root_hash=${ROOT#/nix/store/}
+              root_code=$(curl -sS --head --connect-timeout "$timeout" -o /dev/null -w '%{http_code}' "$base/${root_hash%%-*}.narinfo") || root_code=000
+              if [[ $root_code == 200 ]]; then
+                [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -rn --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" '
+                  "### Nix Dev Shell (`\($shell)`)",
+                  "",
+                  "| Shell Entry | Cache Status | Uploaded | Closure |",
+                  "| :---: | :---: | :---: | :---: |",
+                  "| \($entry)s | Hit | 0 | 0 MiB |"
+                ' >>"$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              info=$(nix path-info -r --json --json-format 1 -- "$ROOT")
+              candidates=()
+              while IFS= read -r path; do
+                candidates+=("$path")
+              done < <(
+                jq -r --argjson skip "$skip_json" '
+                  to_entries[]
+                  | select(.value | objects and (any(.signatures[]?; . as $sig | $skip | any($sig | startswith(.))) | not))
+                  | .key
+                ' <<<"$info"
+              )
+              missing=()
+              if (( ${#candidates[@]} )); then
+                while IFS=$'\t' read -r code path; do
+                  [[ $code == 200 ]] || missing+=("$path")
+                done < <(
+                  sep=""
+                  for path in "${candidates[@]}"; do
+                    hash=${path#/nix/store/}
+                    printf '%surl = "%s/%s.narinfo"\nhead\noutput = "/dev/null"\nwrite-out = "%%{http_code}\\t%s\\n"\n' \
+                      "$sep" "$base" "${hash%%-*}" "$path"
+                    sep=$'next\n'
+                  done | curl -sS --parallel --parallel-max "$conns" --connect-timeout "$timeout" -K -
+                )
+              fi
+              (( ! ${#missing[@]} )) || nix copy --no-recursive --option http-connections "$conns" --to "$STORE" -- "${missing[@]}"
+              if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+                uploaded_json='[]'
+                (( ! ${#missing[@]} )) || uploaded_json=$(printf '%s\n' "${missing[@]}" | jq -Rn '[inputs]')
+                jq -r --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" \
+                  --argjson upload "$SECONDS" --argjson uploaded "$uploaded_json" '
+                  (length) as $closure
+                  | ($uploaded | length) as $count
+                  | ([.[$uploaded[]].narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)) as $mib
+                  | "### Nix Dev Shell (`\($shell)`)",
+                    "",
+                    "| Shell Entry | Upload | Closure Paths | Uploaded | Uploaded Closure |",
+                    "| :---: | :---: | :---: | :---: | :---: |",
+                    "| \($entry)s | \($upload)s | \($closure) | \($count) | \($mib) MiB |"
+                ' <<<"$info" >>"$GITHUB_STEP_SUMMARY"
+              fi

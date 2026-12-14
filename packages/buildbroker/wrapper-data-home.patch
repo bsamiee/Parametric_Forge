@@ -1,6 +1,8 @@
---- a/src/run.rs
-+++ b/src/run.rs
-@@ -38,7 +38,9 @@
+diff --git i/src/run.rs w/src/run.rs
+index 8f44dd9..4f4c1b4 100644
+--- i/src/run.rs
++++ w/src/run.rs
+@@ -38,7 +38,9 @@ use std::process::Command;
  
  /// Recognizes the managed wrapper directory, including equivalent filesystem paths.
  fn managed(path: &Path, bin: &Path) -> bool {
@@ -11,3 +13,77 @@
          || fs::canonicalize(path)
              .ok()
              .zip(fs::canonicalize(bin).ok())
+@@ -79,12 +81,33 @@ fn resolve(name: &OsStr) -> Result<PathBuf> {
+     bail!("cannot find real command {} in PATH", name.to_string_lossy())
+ }
+ 
++/// Recognizes read-only metadata and diagnostic invocations that need no jobserver slot.
++fn is_metadata_command(name: &OsStr, args: &[OsString]) -> bool {
++    let tool = Path::new(name).file_name().and_then(OsStr::to_str).unwrap_or("");
++    let mut before_sep =
++        args.iter().take_while(|arg| *arg != "--").filter_map(|arg| arg.to_str());
++    let leading_flag =
++        before_sep.clone().any(|arg| matches!(arg, "--version" | "-V" | "--help" | "-h"));
++    let subcommand = before_sep.find(|arg| !(tool == "cargo" && arg.starts_with('+')));
++    tool == "buildbroker"
++        || leading_flag
++        || matches!(
++            (tool, subcommand),
++            ("cargo", Some("help" | "metadata" | "pkgid" | "tree" | "version"))
++                | ("make", Some("-v"))
++        )
++}
++
+ /// Replaces the process with a command using inherited or newly acquired job capacity.
+ pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Result<()> {
+-    let inherited = inherited::import()?;
++    let args: Vec<OsString> = arguments.collect();
+     let executable = resolve(&name)?;
+-    let mut command = Command::new(executable);
+-    command.arg0(name).args(arguments);
++    let mut command = Command::new(executable);
++    command.arg0(&name).args(&args);
++    if is_metadata_command(&name, &args) {
++        return Err(command.exec()).context("cannot execute command");
++    }
++    let inherited = inherited::import()?;
+     if let Some(client) = inherited {
+         inherited::configure(&client, &mut command);
+         return Err(command.exec()).context("cannot execute command");
+@@ -95,3 +118,36 @@ pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Res
+     inherited::flags(&mut command, &flags);
+     Err(command.exec()).context("cannot execute command")
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::is_metadata_command;
++    use std::ffi::{OsStr, OsString};
++
++    fn args(items: &[&str]) -> Vec<OsString> {
++        items.iter().map(OsString::from).collect()
++    }
++
++    #[test]
++    fn test_metadata_bypass_matches_readonly_commands() {
++        assert!(is_metadata_command(OsStr::new("cargo"), &args(&["--version"])));
++        assert!(is_metadata_command(OsStr::new("cargo"), &args(&["+nightly", "-V"])));
++        assert!(is_metadata_command(OsStr::new("cargo"), &args(&["metadata", "--format-version=1"])));
++        assert!(is_metadata_command(OsStr::new("cargo"), &args(&["+nightly", "pkgid"])));
++        assert!(is_metadata_command(OsStr::new("cargo"), &args(&["tree", "--depth", "1"])));
++        assert!(is_metadata_command(OsStr::new("cargo"), &args(&["help", "build"])));
++        assert!(is_metadata_command(OsStr::new("ninja"), &args(&["--version"])));
++        assert!(is_metadata_command(OsStr::new("make"), &args(&["--help"])));
++        assert!(is_metadata_command(OsStr::new("make"), &args(&["-h"])));
++        assert!(is_metadata_command(OsStr::new("buildbroker"), &args(&["status"])));
++    }
++
++    #[test]
++    fn test_metadata_bypass_preserves_build_commands() {
++        assert!(!is_metadata_command(OsStr::new("cargo"), &args(&["build", "--release"])));
++        assert!(!is_metadata_command(OsStr::new("cargo"), &args(&["run", "--", "--version"])));
++        assert!(!is_metadata_command(OsStr::new("ninja"), &args(&["-C", "build"])));
++        assert!(!is_metadata_command(OsStr::new("ninja"), &args(&["help"])));
++        assert!(!is_metadata_command(OsStr::new("make"), &args(&["all"])));
++    }
++}

@@ -126,6 +126,7 @@ in
     }:
     let
       inherit (config.local.applications.acrobat) id;
+      acrobatPlist = "${config.home.homeDirectory}/Library/Preferences/${id}.plist";
       # EX_TEMPFAIL, as sysexits states it
       retry = 75;
       # JSPrefs rows hold [type, value], and entries Acrobat already holds stay
@@ -144,19 +145,23 @@ in
 
       # --- [ACTIVATION]
 
-      # Seed script exits with the retry status until Acrobat has created its preferences and is closed
-      local.activationStamps.seedAcrobatJsPrefs.key = id;
+      # Stamp hashes the seed plist and script; skips spawning JXA while Acrobat prefs are absent or Acrobat is open
+      local.activationStamps.seedAcrobatJsPrefs = { };
       home.activation.seedAcrobatJsPrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        run /usr/bin/osascript -l JavaScript ${./adobe-acrobat.js} ${
-          lib.escapeShellArgs [
-            id
-            (toString retry)
-            "${jsPrefs}"
-          ]
-        } || case $? in
-          ${toString retry}) _stamp_write=0 ;;
-          *) exit "$?" ;;
-        esac
+        if [[ ! -f ${lib.escapeShellArg acrobatPlist} ]] || /usr/bin/pgrep -x AdobeAcrobat >/dev/null; then
+          _stamp_write=0
+        else
+          run /usr/bin/osascript -l JavaScript ${./adobe-acrobat.js} ${
+            lib.escapeShellArgs [
+              id
+              (toString retry)
+              "${jsPrefs}"
+            ]
+          } || case $? in
+            ${toString retry}) _stamp_write=0 ;;
+            *) exit "$?" ;;
+          esac
+        fi
       '';
     };
 }

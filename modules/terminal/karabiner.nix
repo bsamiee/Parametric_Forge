@@ -9,6 +9,7 @@
     }:
     let
       directory = ".config/karabiner";
+      karabinerJson = "${config.home.homeDirectory}/${directory}/karabiner.json";
 
       # --- [KARABINER_JSON] -------------------------------------------------------------
 
@@ -29,11 +30,12 @@
       # --- [ACTIVATION] -----------------------------------------------------------------
 
       # Chord rules stay declared in every profile while devices, other rules and profiles stay editable
+      local.activationStamps.karabiner.paths = [ karabinerJson ];
       home.activation.karabiner = lib.hm.dag.entryAfter [ "linkGeneration" ] (
         lib.hm.generators.mkImpureConfigMerger {
           inherit pkgs;
           format = "json";
-          path = "${config.home.homeDirectory}/${directory}/karabiner.json";
+          path = karabinerJson;
           empty = builtins.toJSON {
             global = {
               check_for_updates = false;

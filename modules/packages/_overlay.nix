@@ -75,7 +75,7 @@ let
       build
       // package
       // {
-        cargoArtifacts = crane.buildDepsOnly (build // deps);
+        cargoArtifacts = crane.buildDepsOnly (build // { doCheck = false; } // deps);
         doCheck = false;
       }
     );
@@ -171,19 +171,26 @@ let
   mkDotnetGlobalTool = final.buildDotnetGlobalTool.override { buildDotnetModule = dotnetModule; };
   mkDotnetTool =
     pname: row:
-    (mkDotnetGlobalTool (
-      {
-        inherit pname;
-        inherit (row) nugetName version;
-        nugetHash = row.hash;
-        dotnet-sdk = dotnetSdk;
-        dotnet-runtime = dotnetSdk;
-      }
-      // lib.optionalAttrs (row.runtimeOnly or false) {
-        dotnet-sdk = sdk_10_0-bin;
-        dotnet-runtime = runtime_10_0-bin;
-      }
-    )).overrideAttrs
+    let
+      runtimeOnly = row.runtimeOnly or false;
+    in
+    (mkDotnetGlobalTool {
+      inherit pname;
+      inherit (row) nugetName version;
+      nugetHash = row.hash;
+      dotnet-sdk =
+        {
+          true = sdk_10_0-bin;
+          false = dotnetSdk;
+        }
+        .${lib.boolToString runtimeOnly};
+      dotnet-runtime =
+        {
+          true = runtime_10_0-bin;
+          false = dotnetSdk;
+        }
+        .${lib.boolToString runtimeOnly};
+    }).overrideAttrs
       (old: {
         useDotnetFromEnv = false;
         passthru = removeAttrs (old.passthru or { }) [ "updateScript" ];
@@ -315,6 +322,11 @@ let
         makeBinaryWrapper "$out/libexec/dncdbg" "$out/bin/dncdbg"
       '';
     };
+    docker-buildx.install = ''
+      install -Dm755 "$src" "$out/libexec/docker/cli-plugins/docker-buildx"
+      mkdir -p "$out/bin"
+      ln -s ../libexec/docker/cli-plugins/docker-buildx "$out/bin/docker-buildx"
+    '';
     fontspector =
       row:
       cli row
@@ -633,8 +645,25 @@ in
         dotnet-sdk = dotnetSdk;
         # Java runtime shared by every local consumer
         jre = final."temurin-jre-bin-${newest prev "temurin-jre-bin-([0-9]+)"}";
-        mpv = final.mpv.override { inherit (self) mpv-unwrapped yt-dlp; };
+        mpv =
+          {
+            true = final.mpv.override { inherit (self) mpv-unwrapped yt-dlp; };
+            false = final.mpv;
+          }
+          .${lib.boolToString isDarwin};
       }
-      // lib.mapAttrsRecursive (_: path: callRecipe path { }) manifest.recipes;
+      // (
+        let
+          # Keep fontheight-cli evaluable for Linux workstation probes while skipping the 16 overridden Darwin media builds on Linux
+          skipOnLinux = lib.remove "fontheight-cli" manifest.darwinOnlyPackages;
+          scopedRecipes =
+            {
+              true = manifest.recipes;
+              false = removeAttrs manifest.recipes skipOnLinux;
+            }
+            .${lib.boolToString isDarwin};
+        in
+        lib.mapAttrsRecursive (_: path: callRecipe path { }) scopedRecipes
+      );
   };
 }

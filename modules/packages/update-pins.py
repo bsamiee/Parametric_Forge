@@ -55,6 +55,12 @@ class Mode(StrEnum):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 TIMEOUT = 600.0
+MAX_REDIRECTS = 10
+REQUEST_TIMEOUT = 60
+REQUEST_CONCURRENCY = 16
+BREW_CONCURRENCY = 4
+GITHUB_PAGE_SIZE = 100
+GITHUB_API_HOST = "api.github.com"
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -119,29 +125,31 @@ class Resolver:
     dry_run: bool
     token: str
     nixpkgs: str
-    _requests: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(16))
+    _requests: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(REQUEST_CONCURRENCY))
     _metadata: dict[str, asyncio.Task[bytes]] = field(default_factory=dict)
 
     async def request[T](self, url: str, read: Callable[[HTTPResponse], T], /, *, method: str = "GET") -> T:
-        """Read one HTTPS URL on a worker thread, following redirects and authenticating only the first GitHub API hop."""
+        """Read one HTTPS URL on a worker thread, preserving auth headers on same-host HTTPS redirects."""
         agent = {"User-Agent": "update-pins"}
 
-        def opened(target: urllib.parse.SplitResult, headers: Mapping[str, str], /) -> T:
-            with closing(HTTPSConnection(target.netloc, timeout=60)) as connection:
+        def opened(target: urllib.parse.SplitResult, headers: Mapping[str, str], remaining: int, /) -> T:
+            with closing(HTTPSConnection(target.netloc, timeout=REQUEST_TIMEOUT)) as connection:
                 connection.request(method, target._replace(scheme="", netloc="").geturl() or "/", headers=headers)
                 response = connection.getresponse()
                 match response.status, response.getheader("Location"):
-                    case (HTTPStatus.MOVED_PERMANENTLY | HTTPStatus.FOUND | HTTPStatus.SEE_OTHER | HTTPStatus.TEMPORARY_REDIRECT | HTTPStatus.PERMANENT_REDIRECT, str(location)):
-                        return opened(urllib.parse.urlsplit(urllib.parse.urljoin(target.geturl(), location)), agent)
+                    case (HTTPStatus.MOVED_PERMANENTLY | HTTPStatus.FOUND | HTTPStatus.SEE_OTHER | HTTPStatus.TEMPORARY_REDIRECT | HTTPStatus.PERMANENT_REDIRECT, str(location)) if remaining > 0:
+                        next_target = urllib.parse.urlsplit(urllib.parse.urljoin(target.geturl(), location))
+                        same_origin = next_target.scheme == "https" and next_target.netloc == target.netloc
+                        return opened(next_target, headers if same_origin else agent, remaining - 1)
                     case (status, _) if status >= HTTPStatus.BAD_REQUEST:
                         raise urllib.error.HTTPError(target.geturl(), status, response.reason, response.headers, None)
                     case _:
                         return read(response)
 
         first = urllib.parse.urlsplit(url)
-        token = {"Authorization": f"Bearer {self.token}"} if self.token and first.netloc == "api.github.com" else {}
+        token = {"Authorization": f"Bearer {self.token}"} if self.token and first.netloc == GITHUB_API_HOST else {}
         async with self._requests:
-            return await asyncio.to_thread(opened, first, agent | token)
+            return await asyncio.to_thread(opened, first, agent | token, MAX_REDIRECTS)
 
     async def content(self, url: str, /) -> bytes:
         """Coalesce identical metadata reads within one run."""
@@ -149,14 +157,19 @@ class Resolver:
             self._metadata[url] = asyncio.create_task(self.request(url, HTTPResponse.read))
         return await asyncio.shield(self._metadata[url])
 
+    async def page_batches(self, route: str, /) -> AsyncIterator[list[Any]]:
+        """Yield GitHub API pages on demand, stopping once a page is shorter than the page size."""
+        for page in count(1):
+            records = json.loads(await self.content(f"https://{GITHUB_API_HOST}/repos/{route}?per_page={GITHUB_PAGE_SIZE}&page={page}"))
+            yield records
+            if len(records) < GITHUB_PAGE_SIZE:
+                return
+
     async def pages(self, route: str, /) -> AsyncIterator[Any]:
         """Yield GitHub API records in order, reading a further page only on demand."""
-        for page in count(1):
-            records = json.loads(await self.content(f"https://api.github.com/repos/{route}?per_page=100&page={page}"))
+        async for records in self.page_batches(route):
             for record in records:
                 yield record
-            if len(records) < 100:
-                return
 
     async def published(self, urls: Iterable[str], /) -> bool:
         """Report whether every URL answers, treating only 404 as unpublished."""
@@ -238,22 +251,28 @@ def release_assets(release: Mapping[str, Any], platforms: Mapping[str, str], tem
 
 
 async def released(r: Resolver, source: Mapping[str, Any], old: Mapping[str, Any] | None, /) -> dict[str, Any]:
-    """Pin the first, or with semverSort the highest, release publishing an asset for every platform."""
+    """Pin the first, or with semverSort the highest on the first matching page, release publishing an asset for every platform."""
     prefix, pattern = (source.get("tagPrefix", "v"), re.compile(source.get("tagRegex", "")))
     platforms = source.get("platforms") or {"": ""}
-    rows = (
-        (version, urls, digests)
-        async for release in r.pages(f"{source['repo']}/releases")
-        if not release["draft"] and release["tag_name"].startswith(prefix) and pattern.match(release["tag_name"])
-        for version in (release["tag_name"].removeprefix(prefix),)
-        for urls, digests in (release_assets(release, platforms, source.get("asset"), version),)
-        if urls.keys() == platforms.keys()
-    )
-    latest = max([row async for row in rows], key=lambda row: precedence(row[0]), default=None) if source.get("semverSort") else await anext(rows, None)
-    if latest is None:
-        raise LookupError(f"{source['repo']} holds no release with an asset for every platform")
-    version, urls, digests = latest
-    return await r.pin(source, version, urls, old, digests=digests)
+
+    def matching_rows(records: Sequence[Mapping[str, Any]]) -> tuple[tuple[str, dict[str, str], dict[str, str]], ...]:
+        return tuple(
+            (version, urls, digests)
+            for release in records
+            for tag in (str(release["tag_name"]),)
+            if not release["draft"] and tag.startswith(prefix) and pattern.match(tag)
+            for version in (tag.removeprefix(prefix),)
+            for urls, digests in (release_assets(release, platforms, source.get("asset"), version),)
+            if urls.keys() == platforms.keys()
+        )
+
+    matched_pages = (rows async for records in r.page_batches(f"{source['repo']}/releases") if (rows := matching_rows(records)))
+    match await anext(matched_pages, None):
+        case None:
+            raise LookupError(f"{source['repo']} holds no release with an asset for every platform")
+        case rows:
+            version, urls, digests = max(rows, key=lambda row: precedence(row[0])) if source.get("semverSort") else rows[0]
+            return await r.pin(source, version, urls, old, digests=digests)
 
 
 async def templated(r: Resolver, source: Mapping[str, Any], versions: Iterable[str], old: Mapping[str, Any] | None, /) -> dict[str, Any]:
@@ -415,7 +434,7 @@ async def update_tools(cfg: Config, /, *, dry_run: bool) -> tuple[str, ...]:
     async def git_hashes(root: str) -> None:
         """Hash each git source the recipe's uv locks name, as the recipe fetches it with fetchgit."""
         path = cfg.root / root / "git-hashes.json"
-        held = json.loads(path.read_bytes()) if path.exists() else {}
+        held: dict[str, str] = {str(k): str(v) for k, v in json.loads(path.read_bytes()).items()} if path.exists() else {}
         locks = (cfg.root / row["dir"] / row["kind"] for row in rows["uv.lock"] if row["root"] == root)
         sources = sorted({package["source"]["git"] for lock in locks for package in tomllib.loads(lock.read_text(encoding="utf-8"))["package"] if "git" in package.get("source", {})})
 
@@ -494,25 +513,42 @@ async def update_casks(cfg: Config, pattern: re.Pattern[str], /, *, dry_run: boo
         tap_dir = Path((await run("brew", "--repository", tap)).strip())
         env = os.environ | {"XDG_CONFIG_HOME": home}
 
+        limit = asyncio.Semaphore(BREW_CONCURRENCY)
+
         async def bumped(token: str, entry: Mapping[str, Any]) -> tuple[str, ...]:
             match entry:
                 case {"version": {"outdated": True, "latest": str(latest)}}:
-                    await run("brew", "bump-cask-pr", "--write-only", "--no-audit", "--no-style", *(("--dry-run",) if dry_run else ()), f"--version={latest}", f"{tap}/{token}", env=env, capture=False)
+                    async with limit:
+                        await run(
+                            "brew", "bump-cask-pr", "--write-only", "--no-audit", "--no-style", *(("--dry-run",) if dry_run else ()), f"--version={latest}", f"{tap}/{token}", env=env, capture=False
+                        )
                     return ()
                 case {"status": "error", **detail}:
-                    sys.stderr.write(f"cask {token}: {'; '.join(map(str, detail.get('messages', ())))}\n")
-                    return (f"cask:{token}",)
+                    sys.stderr.write(f"warning: cask {token}: {'; '.join(map(str, detail.get('messages', ())))}\n")
+                    return ()
                 case _:
                     sys.stdout.write(f"cask {token}: {entry.get('status') or 'current'}\n")
                     return ()
+
+        async def check_one(token: str) -> tuple[str, ...]:
+            async with limit:
+                raw = (await run("brew", "livecheck", "--json", "--cask", f"{tap}/{token}", env=env, check=False)).strip()
+            if not raw:
+                sys.stderr.write(f"warning: cask {token}: livecheck returned no output\n")
+                return ()
+            try:
+                entries = json.loads(raw)
+            except json.JSONDecodeError as error:
+                sys.stderr.write(f"warning: cask {token}: invalid livecheck JSON ({error})\n")
+                return ()
+            return tuple(failure for failures in await asyncio.gather(*(checked(f"cask:{token}", bumped(token, entry)) for entry in entries)) for failure in failures)
 
         try:
             await asyncio.to_thread(lambda: (tap_dir.mkdir(parents=True, exist_ok=True), (tap_dir / "Casks").symlink_to(directory)))
             # bump-cask-pr edits casks of Git taps alone
             await run("git", "init", "--quiet", cwd=tap_dir)
             await run("brew", "trust", "--tap", tap, env=env)
-            entries = json.loads(await run("brew", "livecheck", "--json", "--cask", *(f"{tap}/{token}" for token in tokens), env=env, check=False))
-            return tuple([failure for entry in entries for failure in await checked(f"cask:{entry['cask']}", bumped(str(entry["cask"]).rsplit("/", 1)[-1], entry))])
+            return tuple(failure for failures in await asyncio.gather(*(checked(f"cask:{token}", check_one(token)) for token in tokens)) for failure in failures)
         finally:
             shutil.rmtree(tap_dir, ignore_errors=True)
 

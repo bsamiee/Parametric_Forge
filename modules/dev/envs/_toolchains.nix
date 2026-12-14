@@ -123,7 +123,6 @@ let
     {
       spec,
       interpreter,
-      others,
       environments,
       variables,
       deploymentTarget,
@@ -174,7 +173,7 @@ let
         builtins.hashString "sha256" (
           builtins.toJSON {
             inherit buildVariables;
-            pythons = map toString ([ interpreter ] ++ others);
+            python = interpreter.pythonVersion;
           }
         )
       );
@@ -229,13 +228,7 @@ let
       packages = [
         python
         (lib.hiPrio uv)
-      ]
-      ++ map (
-        py:
-        pkgs.linkFarm "python-${py.pythonVersion}-versioned" {
-          "bin/python${py.pythonVersion}" = "${wrap py}/bin/python${py.pythonVersion}";
-        }
-      ) others;
+      ];
       variables = {
         UV_PYTHON_PREFERENCE = "only-system";
         UV_PYTHON_DOWNLOADS = "never";
@@ -248,13 +241,20 @@ let
       }
       // lib.optionalAttrs (sync && spec.project != ".") { UV_PROJECT = "${root}/${spec.project}"; };
       path = lib.optional sync "${venv}/bin";
-      # GC root for the linked interpreter, even when two store outputs share one hard link
+      roots = lib.optionalAttrs sync {
+        ${
+          "python-"
+          + ({ "." = "root"; }.${spec.project} or (lib.replaceStrings [ "/" "." ] [ "-" "-" ] spec.project))
+        } =
+          python;
+      };
+      # GC root for the linked interpreter lives in the coalesced `.cache/dev-roots`
       setup = lib.optionalAttrs sync {
         ${{ "." = "uv"; }.${spec.project} or (baseNameOf spec.project)} = {
           dir = spec.project;
           run = ''
             UV_PROJECT_ENVIRONMENT=.venv ${lib.getExe' uv "uv"} sync --project . --locked --no-active --all-packages --python ${lib.getExe' python "python${interpreter.pythonVersion}"}
-            nix build --out-link .venv/.nix .venv/bin/python
+            ln -sfn ${python} .venv/.nix
           '';
         };
       };
@@ -283,13 +283,12 @@ in
 
   # --- [ROWS] ---------------------------------------------------------------------------
 
-  # `exists rel` tests and `file rel` locates a project file; `slices` holds every slice of the flake
+  # `exists rel` tests and `file rel` locates a project file
   rows =
     {
       pkgs,
       exists,
       file,
-      slices,
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
@@ -316,13 +315,25 @@ in
         (devEngine "packageManager" "pnpm")
         (packageJson.engines.pnpm or null)
       ];
+      # Strip line comments and block-comment lines so commented `.macOS(...)` entries never mis-match
+      packageSwiftCode =
+        lib.splitString "\n" (text "Package.swift")
+        |> map (line: builtins.head (lib.splitString "//" line))
+        |> lib.filter (
+          line:
+          let
+            trimmed = lib.trim line;
+          in
+          !(lib.hasPrefix "/*" trimmed || lib.hasPrefix "*" trimmed)
+        )
+        |> lib.concatStringsSep "\n";
       # SwiftPM platforms entry `.macOS(.v27)` or `.macOS("27.1")` states the macOS deployment target
       deploymentTarget = lib.mapNullable (
         m:
         lib.versions.pad 2 (
           lib.replaceStrings [ "_" ] [ "." ] (lib.findFirst (v: v != null) "" (lib.tail m))
         )
-      ) (builtins.match ".*\\.macOS\\((\\.v([0-9_]+)|\"([0-9.]+)\")\\).*" (text "Package.swift"));
+      ) (builtins.match ".*\\.macOS\\((\\.v([0-9_]+)|\"([0-9.]+)\")\\).*" packageSwiftCode);
       interpreterFor =
         project:
         let
@@ -342,12 +353,6 @@ in
         lib.findFirst (python: explicit || (parseVersion python.version).pre == null) (lib.head (
           candidates ++ [ (throw "devEnvs: no Python satisfies ${project}") ]
         )) candidates;
-      # Every Python project of the flake adds a versioned interpreter to each Python shell
-      interpreters = lib.unique (
-        map interpreterFor (
-          lib.unique (lib.concatMap (s: lib.optional (s.python != null) (s.python.project or ".")) slices)
-        )
-      );
     in
     {
       rust = {
@@ -384,7 +389,6 @@ in
       };
 
       python = {
-        inherit interpreters;
         resolve =
           spec:
           {
@@ -400,17 +404,13 @@ in
         render =
           spec:
           { variables, ... }:
-          let
-            interpreter = interpreterFor spec.project;
-          in
           mkPython pkgs {
             inherit
               spec
-              interpreter
               variables
               deploymentTarget
               ;
-            others = lib.remove interpreter interpreters;
+            interpreter = interpreterFor spec.project;
             environments = (toml (at spec.project "pyproject.toml")).tool.uv.environments or null;
           };
       };
@@ -489,22 +489,39 @@ in
             DOTNET_ROOT = "${spec.sdk}/share/dotnet";
             DOTNET_CLI_TELEMETRY_OPTOUT = "1";
             DOTNET_NOLOGO = "1";
-            MSBUILDDISABLENODEREUSE = "1";
             # DOTNET_CLI_HOME matches the Home Manager session and holds userlocal workloads and NuGet's default packages folder
             DOTNET_CLI_HOME.command = ''printf %s "''${DOTNET_CLI_HOME:-''${XDG_DATA_HOME:-$HOME/.local/share}/dotnet}"'';
+          }
+          // lib.optionalAttrs isDarwin {
+            MSBUILDDISABLENODEREUSE = "1";
           };
         };
       };
 
-      # Native C and C++ builds: CMake and Ninja, vcpkg for a vcpkg.json manifest, the Xcode toolchain on macOS
+      # Native C and C++ builds: CMake, Ninja, optional vcpkg and sccache, and Xcode's default toolchain on macOS
       cpp = {
-        resolve = spec: { vcpkg = exists "vcpkg.json"; } // spec;
-        render =
+        resolve =
           spec:
-          { packages, ... }:
+          {
+            vcpkg = exists "vcpkg.json";
+            sccache = null;
+            environmentPackages = [ ];
+          }
+          // spec;
+        render =
+          spec: _:
           let
-            xcrun = "/usr/bin/xcrun --sdk macosx";
-            environmentId = builtins.hashString "sha256" (toString packages);
+            useSccache = lib.defaultTo true spec.sccache;
+            xcrun = "/usr/bin/xcrun --sdk macosx --toolchain default";
+            cppPackages = [
+              pkgs.cmake
+              pkgs.ninja
+              pkgs.pkg-config
+            ]
+            ++ lib.optional isLinux (lib.lowPrio pkgs.stdenv.cc)
+            ++ lib.optional spec.vcpkg pkgs.local.vcpkg
+            ++ lib.optional useSccache pkgs.sccache;
+            environmentId = builtins.hashString "sha256" (toString (cppPackages ++ spec.environmentPackages));
             vcpkgCaches = lib.mapAttrs (_: dir: "${root}/.cache/vcpkg/${dir}") {
               VCPKG_DEFAULT_BINARY_CACHE = "archives";
               VCPKG_DOWNLOADS = "downloads";
@@ -512,13 +529,7 @@ in
             };
           in
           {
-            packages = [
-              pkgs.cmake
-              pkgs.ninja
-              pkgs.pkg-config
-            ]
-            ++ lib.optional isLinux (lib.lowPrio pkgs.stdenv.cc)
-            ++ lib.optional spec.vcpkg pkgs.local.vcpkg;
+            packages = cppPackages;
             variables =
               lib.optionalAttrs spec.vcpkg (
                 vcpkgCaches
@@ -528,7 +539,10 @@ in
                   VCPKG_FORCE_SYSTEM_BINARIES = "1";
                 }
               )
-              # CMake refreshes its cached system environment when the shell's tools or the Apple SDK change
+              // lib.optionalAttrs useSccache {
+                SCCACHE_DIR = "${root}/.cache/sccache";
+              }
+              # CMake refreshes its cached system environment when the C/C++ tools or the Apple SDK change
               // lib.optionalAttrs (exists "CMakePresets.json") {
                 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH";
                 CMAKE_SYSTEM_ENVIRONMENT_ID =
@@ -539,17 +553,20 @@ in
               }
               // lib.optionalAttrs isDarwin (
                 {
-                  CC = "/usr/bin/clang";
-                  CXX = "/usr/bin/clang++";
-                  SDKROOT.command = "${xcrun} --show-sdk-path 2>/dev/null";
+                  CC.command = "${xcrun} --find clang 2>/dev/null || printf %s /usr/bin/clang";
+                  CXX.command = "${xcrun} --find clang++ 2>/dev/null || printf %s /usr/bin/clang++";
                 }
                 // lib.optionalAttrs (deploymentTarget != null) { MACOSX_DEPLOYMENT_TARGET = deploymentTarget; }
               );
-            setup = lib.optionalAttrs spec.vcpkg {
-              vcpkg = "mkdir -p -- ${
-                lib.concatMapStringsSep " " (name: ''"''$${name}"'') (lib.attrNames vcpkgCaches)
-              }";
-            };
+            setup =
+              lib.optionalAttrs spec.vcpkg {
+                vcpkg = "mkdir -p -- ${
+                  lib.concatMapStringsSep " " (name: ''"''$${name}"'') (lib.attrNames vcpkgCaches)
+                }";
+              }
+              // lib.optionalAttrs useSccache {
+                sccache = ''mkdir -p -- "$SCCACHE_DIR"'';
+              };
           };
       };
 

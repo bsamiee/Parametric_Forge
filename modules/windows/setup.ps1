@@ -101,17 +101,24 @@ $null = [WindowsSetup.Native]::SystemParametersInfoW(0x57, 0, [IntPtr]::Zero, 3)
 $explorer = { param($units) $units.Where({ $_.properties['keyPath'] -like '*\Explorer*' }) | ConvertTo-Json -Depth 8 -Compress }
 @($Configured).Where({ $_ -eq 0 -and (& $explorer $document) -ne (& $explorer $applied.resources) }).ForEach({ Stop-Process -Name explorer -Force })
 
-# Dev Drive on the second Parallels disk, formatted once, trusted for Defender performance mode
+# Dev Drive on the second Parallels disk, formatted once from a RAW disk only, trusted for Defender performance mode
 $dev = $setup.devDrive
-$null = (Get-Volume -FileSystemLabel $dev.label -ErrorAction Ignore) ?? $(
-    Get-Disk | Where-Object PartitionStyle -EQ RAW | Select-Object -First 1 | Initialize-Disk -PartitionStyle GPT -PassThru |
-        New-Partition -UseMaximumSize -DriveLetter $dev.letter | Out-Null
-    Format-Volume -DriveLetter $dev.letter -DevDrive -NewFileSystemLabel $dev.label -Confirm:$false)
-fsutil.exe devdrv trust "$($dev.letter):" | Out-Null
-Set-MpPreference -PerformanceModeStatus Enabled
+$devVolume = (Get-Volume -FileSystemLabel $dev.label -ErrorAction Ignore) ?? (
+    (Get-Volume -DriveLetter $dev.letter -ErrorAction Ignore) ? $null : (
+        Get-Disk | Where-Object PartitionStyle -EQ RAW | Select-Object -First 1 |
+            Initialize-Disk -PartitionStyle GPT -PassThru |
+            New-Partition -UseMaximumSize -DriveLetter $dev.letter |
+            Format-Volume -DevDrive -NewFileSystemLabel $dev.label -Confirm:$false
+    )
+)
+@($devVolume) | Where-Object { $_ } | ForEach-Object {
+    fsutil.exe devdrv trust "$($dev.letter):" | Out-Null
+    Set-MpPreference -PerformanceModeStatus Enabled
+}
 
 # Prompt and history inits sit beside the shared profile, cached per apply so shells skip a process spawn each
-$setup.inits.ForEach({ & $_.program $_.args }) | Set-Content -LiteralPath (Join-Path (Split-Path $PROFILE.CurrentUserAllHosts) 'init.ps1')
+(($setup.inits.ForEach({ (& $_.program $_.args) -join "`n" }) -join "`n") -replace '(?s)\s*try\s*\{[^{}]*prepare-search-index[^{}]*\}\s*catch\s*\{[^{}]*\}', '') |
+    Set-Content -LiteralPath (Join-Path (Split-Path $PROFILE.CurrentUserAllHosts) 'init.ps1')
 
 # Computer name follows the VM's tailnet hostname; applies at the next restart
 $names = 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName'
@@ -127,5 +134,5 @@ $setup.pins.Where({ $_ -notin $pinned -and (Test-Path -LiteralPath $_) }).ForEac
 
 # Ledger of what this apply owns; resources advance only when configure converged
 @{ resources = $Configured -eq 0 ? $document : $applied.resources; files = @($setup.files.Keys) } | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $ledger
-# 3010: the rename waits for a restart, which the host performs
+# 3010: the rename applies on the next restart
 exit ($Configured -ne 0 ? $Configured : ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? 3010 : 0))

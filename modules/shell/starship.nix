@@ -246,10 +246,11 @@
       # Async render: placeholder keeps the final layout until starship answers, TRAPINT covers reads that skip zle-line-finish
       programs.zsh.initContent = lib.mkOrder zshOrder.starship ''
         ${zshTermGuard} && {
+          zmodload -F zsh/system p:sysparams 2>/dev/null || :
           source ${starshipInit}/init.zsh
           PROMPT='${"$"}{_starship_prompt}'
           RPROMPT=
-          typeset -gi _starship_fd=0
+          typeset -gi _starship_fd=0 _starship_pid=0
           typeset -g _starship_prompt=
           _starship_async_cancel() {
             (( ! _starship_fd )) || {
@@ -257,29 +258,37 @@
               exec {_starship_fd}<&-
               _starship_fd=0
             }
+            (( _starship_pid <= 1 || _starship_pid == $$ )) ||
+              kill -- -"$_starship_pid" 2>/dev/null || {
+                pkill -P "$_starship_pid" 2>/dev/null || :
+                kill "$_starship_pid" 2>/dev/null || :
+              }
+            _starship_pid=0
           }
           _starship_async_cb() {
             local output
             (( _starship_fd == $1 )) || return 0
             IFS= read -r -d "" -u "$1" output
+            _starship_pid=0
             _starship_async_cancel
             [[ -n $output ]] && _starship_prompt=$output && zle && zle .reset-prompt
           }
           _starship_async_render() {
             _starship_async_cancel
             _starship_prompt="%F{${colors.accent}}%~%f"$'\n'"%B${mark}%f%b "
-            exec {_starship_fd}< <(exec ${starship} prompt \
-              --terminal-width="$COLUMNS" --keymap="''${KEYMAP:-}" \
-              --status="''${STARSHIP_CMD_STATUS:-}" --pipestatus="''${STARSHIP_PIPE_STATUS[*]:-}" \
-              --cmd-duration="''${STARSHIP_DURATION:-}" --jobs="$STARSHIP_JOBS_COUNT" 2>/dev/null) || return 0
-            zle -F "$_starship_fd" _starship_async_cb || {
-              exec {_starship_fd}<&-
-              _starship_fd=0
-            }
+            exec {_starship_fd}< <(
+              print -r -- ''${sysparams[pid]:-0}
+              exec ${starship} prompt \
+                --terminal-width="$COLUMNS" --keymap="''${KEYMAP:-}" \
+                --status="''${STARSHIP_CMD_STATUS:-}" --pipestatus="''${STARSHIP_PIPE_STATUS[*]:-}" \
+                --cmd-duration="''${STARSHIP_DURATION:-}" --jobs="$STARSHIP_JOBS_COUNT" 2>/dev/null
+            ) || return 0
+            IFS= read -r -u "$_starship_fd" _starship_pid || _starship_pid=0
+            zle -F "$_starship_fd" _starship_async_cb || _starship_async_cancel
           }
           _transient-prompt-apply() {
             zle || return 0
-            local PROMPT="%F{${colors.muted}}%D{%H:%M}%f %B${mark}%f%b "
+            local _starship_prompt="%F{${colors.muted}}%D{%H:%M}%f %B${mark}%f%b "
             zle .reset-prompt
           }
           TRAPINT() { _transient-prompt-apply; return $(( 128 + $1 )) }

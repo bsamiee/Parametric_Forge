@@ -5,7 +5,7 @@ local act = wezterm.action
 
 -- New children drop terminal, Zellij, Home Manager and agent state the GUI inherited; attached sessions keep theirs
 local launch_environment = [=[
-    unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*' 'CODEX_*' NO_COLOR
+    unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*' 'CODEX_*' 'CLAUDECODE*' 'ANTIGRAVITY_AGENT*' NO_COLOR
     for pager (PAGER GIT_PAGER GH_PAGER) [[ ${(P)pager-} != cat ]] || unset $pager
     exec "$@"
 ]=]
@@ -28,7 +28,7 @@ local function apply_to_config(config, options)
     local function spawn_command(workspace)
         return {
             args = default_prog
-                or { zsh_path, "-lc", "cd || exit\n" .. launch_environment, "zsh", options.paths.zellij, "attach", "--create", workspace },
+                or { zsh_path, "-fc", "cd || exit\n" .. launch_environment, "zsh", options.paths.zellij, "attach", "--create", workspace },
         }
     end
 
@@ -179,15 +179,6 @@ local function apply_to_config(config, options)
         return not pane.is_plugin and attention.status == "NeedsYou" and not attention.muted and not attention.seen
     end
 
-    local function is_blurred(windows)
-        for _, gui in ipairs(windows) do
-            if gui:is_focused() then
-                return false
-            end
-        end
-        return true
-    end
-
     local function notify(window, session, pane)
         local asks, attention, detail = options.asks, pane.attention, pane.attention.detail
         local notification = detail.body and detail.title
@@ -216,7 +207,7 @@ local function apply_to_config(config, options)
             end
             return previous
         end
-        if not is_blurred(wezterm.gui.gui_windows()) then
+        if not window:is_focused() then
             return
         end
         if not panes then
@@ -306,11 +297,7 @@ local function apply_to_config(config, options)
             end
         end,
         ["update-status"] = function(window)
-            if default_prog then
-                return
-            end
-            local windows = wezterm.gui.gui_windows()
-            if windows[1] and windows[1]:window_id() == window:window_id() and is_blurred(windows) then
+            if not default_prog and window:is_focused() then
                 poll_attention(window)
             end
         end,

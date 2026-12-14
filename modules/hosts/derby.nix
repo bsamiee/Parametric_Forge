@@ -29,6 +29,35 @@
     encrypted = false;
     hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMIq+vDotSkv7UyM+kEvYhEKh4gnIz7tRKZ38nuH4OEH";
     builder.speedFactor = 2;
-    os = [ { services.github-runners.unreal.repository = "Rasm"; } ];
+    os = [
+      {
+        services.github-runners.unreal.repository = "Rasm";
+        virtualisation.docker.daemon.settings.cgroup-parent = "ci-heavy.slice";
+        systemd = {
+          slices.ci-heavy.sliceConfig = {
+            MemoryHigh = "18G";
+            MemoryMax = "22G";
+            CPUWeight = 50;
+            IOWeight = 50;
+          };
+          services = {
+            docker.serviceConfig = {
+              Slice = "ci-heavy.slice";
+              OOMScoreAdjust = 300;
+            };
+            atuin.serviceConfig = {
+              MemoryHigh = "1G";
+              MemoryMax = "2G";
+              CPUWeight = 50;
+              IOWeight = 50;
+            };
+            nix-daemon.serviceConfig = {
+              CPUWeight = 75;
+              IOWeight = 75;
+            };
+          };
+        };
+      }
+    ];
   };
 }

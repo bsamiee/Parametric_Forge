@@ -43,7 +43,6 @@ in
         env = {
           path = 500;
           atuinPtyProxy = 600;
-          flakenvRebase = 990;
           session = 1000;
           sessionCache = 1010;
           flakenv = 1050;
@@ -252,7 +251,6 @@ in
               _session-env-refresh() {
                 local REPLY=
                 _session-env-key ${lib.escapeShellArg sessionEnvFile} && [[ $REPLY != "$_session_env_key" ]] || return 0
-                (( ! $+functions[_flakenv_leave] )) || [[ -z ''${_FLAKENV_ACTIVE_DIR-} ]] || _flakenv_leave || return 0
                 source ${lib.escapeShellArg sessionEnvFile} && _session_env_key=$REPLY
                 return 0
               }

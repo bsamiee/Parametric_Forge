@@ -1,84 +1,126 @@
+{ aspects, ... }:
 {
-  flake.modules.homeManager.dev =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    let
+  flake.modules = {
 
-      # --- [PATHS] ----------------------------------------------------------------------
+    # --- [DARWIN] -----------------------------------------------------------------------
 
-      wrapperDir = "buildbroker/bin";
+    darwin = {
+      # Expose user-profile /share/buildbroker/bin so hash-free PATH entries materialize under useUserPackages
+      dev.environment.pathsToLink = [ "/share/buildbroker" ];
+      role-workstation.imports = [ aspects.darwin.dev ];
+      role-agent-sandbox.imports = [ aspects.darwin.dev ];
+    };
 
-      # --- [BUILDBROKER_PACKAGE] --------------------------------------------------------
+    # --- [HOME_MANAGER] -----------------------------------------------------------------
 
-      environment = {
-        # Daemon socket stays outside the temporary-directory cleaner
-        BUILDBROKER_RUNTIME_DIR = "${config.xdg.stateHome}/buildbroker";
-      }
-      // lib.optionalAttrs (config.local.host.cores != null) {
-        BUILDBROKER_JOBS = toString config.local.host.cores;
-      };
-      # Tool wrappers exec buildbroker run directly, in place of upstream's /bin/sh scripts
-      buildbrokerPkg = pkgs.symlinkJoin {
-        name = "buildbroker-wrapped";
-        paths = [ pkgs.local.buildbroker ];
-        nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
-        postBuild =
-          let
-            defaults = lib.concatMapAttrsStringSep " " (
-              name: value: "--set-default ${name} ${lib.escapeShellArg value}"
-            ) environment;
-          in
-          ''
-            wrapProgram "$out/bin/buildbroker" ${defaults}
-            mkdir -p "$out/share/${wrapperDir}"
-          ''
-          +
-            lib.concatMapStrings
-              (tool: ''
-                makeBinaryWrapper ${lib.getExe pkgs.local.buildbroker} "$out/share/${wrapperDir}/${tool}" ${defaults} --add-flags "run ${tool}"
-              '')
-              [
-                "cargo"
-                "make"
-                "ninja"
-              ];
-      };
-    in
-    {
+    homeManager.dev =
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
+      let
+        inherit (lib) mkOption types;
+        cfg = config.local.buildbroker;
 
-      config = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+        # --- [BUILDBROKER_PACKAGE]
 
-        # --- [DEFINITIONS]
+        environment = {
+          # Daemon socket stays outside the temporary-directory cleaner
+          BUILDBROKER_RUNTIME_DIR = cfg.runtimeDir;
+        }
+        // lib.optionalAttrs (cfg.jobs != null) {
+          BUILDBROKER_JOBS = toString cfg.jobs;
+        };
+        # Tool wrappers exec buildbroker run directly, in place of upstream's /bin/sh scripts
+        buildbrokerPkg = pkgs.symlinkJoin {
+          name = "buildbroker-wrapped";
+          paths = [ pkgs.local.buildbroker ];
+          nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+          postBuild =
+            let
+              defaults = lib.concatMapAttrsStringSep " " (
+                name: value: "--set-default ${name} ${lib.escapeShellArg value}"
+              ) environment;
+            in
+            ''
+              wrapProgram "$out/bin/buildbroker" ${defaults}
+              mkdir -p "$out/share/${cfg.wrapperSubdir}"
+            ''
+            + lib.concatMapStrings (tool: ''
+              makeBinaryWrapper ${lib.getExe pkgs.local.buildbroker} "$out/share/${cfg.wrapperSubdir}/${tool}" ${defaults} --add-flags "run ${tool}"
+            '') cfg.tools;
+        };
+      in
+      {
 
-        local.shell.prependPath = [ "${config.home.profileDirectory}/share/${wrapperDir}" ];
+        # --- [OPTIONS]
 
-        # --- [PACKAGES]
-
-        home.packages = [
-          buildbrokerPkg
-          # /usr/bin/make 3.81 predates fifo jobservers and reads the pool's flags as unlimited jobs
-          pkgs.gnumake
-        ];
-
-        # --- [LAUNCHD]
-
-        launchd.agents.buildbroker = {
-          enable = true;
-          config = {
-            ProgramArguments = [
-              (lib.getExe' buildbrokerPkg "buildbroker")
-              "start"
+        options.local.buildbroker = {
+          runtimeDir = mkOption {
+            type = types.str;
+            default = "${config.xdg.stateHome}/buildbroker";
+            description = "Runtime directory for the buildbroker control socket, token FIFO, and locks.";
+          };
+          jobs = mkOption {
+            type = types.nullOr types.ints.positive;
+            default = config.local.host.cores;
+            description = "Maximum concurrent jobserver tokens shared across local builds.";
+          };
+          tools = mkOption {
+            type = types.listOf types.str;
+            default = [
+              "cargo"
+              "make"
+              "ninja"
             ];
-            # start detaches the daemon and exits; a build finding none starts one itself
-            RunAtLoad = true;
-            # Builds wait on the daemon's grants, so it runs ahead of them
-            ProcessType = "Interactive";
+            description = "Jobserver-capable build tools wrapped under the user profile.";
+          };
+          wrapperSubdir = mkOption {
+            type = types.str;
+            default = "buildbroker/bin";
+            description = "Subdirectory under share/ where wrapped tool shims are installed.";
+          };
+          throttleInterval = mkOption {
+            type = types.ints.positive;
+            default = 5;
+            description = "Minimum seconds between launchd restarts of the foreground buildbroker service.";
+          };
+        };
+
+        config = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+
+          # --- [DEFINITIONS]
+
+          local.shell.prependPath = [ "${config.home.profileDirectory}/share/${cfg.wrapperSubdir}" ];
+
+          # --- [PACKAGES]
+
+          home.packages = [
+            buildbrokerPkg
+            # /usr/bin/make 3.81 predates fifo jobservers and reads the pool's flags as unlimited jobs
+            pkgs.gnumake
+          ];
+
+          # --- [LAUNCHD]
+
+          # Foreground serve stays supervised by launchd and cleanly recreates the pool on capacity changes
+          launchd.agents.buildbroker = {
+            enable = true;
+            config = {
+              ProgramArguments = [
+                (lib.getExe' buildbrokerPkg "buildbroker")
+                "serve"
+              ];
+              RunAtLoad = true;
+              KeepAlive = true;
+              ThrottleInterval = cfg.throttleInterval;
+              # Builds wait on the daemon's grants, so it runs ahead of them
+              ProcessType = "Interactive";
+            };
           };
         };
       };
-    };
+  };
 }

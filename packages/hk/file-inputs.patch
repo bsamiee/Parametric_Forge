@@ -1,7 +1,8 @@
 diff --git a/src/config.rs b/src/config.rs
+index c6174c6..0516ddf 100644
 --- a/src/config.rs
 +++ b/src/config.rs
-@@ -76,11 +76,15 @@
+@@ -76,11 +76,15 @@ impl Config {
          // pklr only expands globs written as import declarations, so add the
          // matches here to cover the expression form too.
          local_paths.extend(glob_matches.iter().cloned());
@@ -18,7 +19,7 @@ diff --git a/src/config.rs b/src/config.rs
              has_untracked_imports,
              glob_imports,
              glob_matches,
-@@ -191,6 +195,62 @@
+@@ -191,6 +195,64 @@ impl Config {
          Some(uris)
      }
  
@@ -49,14 +50,16 @@ diff --git a/src/config.rs b/src/config.rs
 +                (0..tokens.len())
 +                    .filter_map(|i| {
 +                        let kind = |offset: usize| tokens.get(i + offset).map(|token| &token.kind);
-+                        match (kind(0), kind(1), kind(2)) {
++                        match (kind(0), kind(1), kind(2), kind(3)) {
 +                            (
 +                                Some(TokenKind::KwRead | TokenKind::KwReadOrNull),
 +                                Some(TokenKind::LParen),
 +                                Some(TokenKind::StringLit(uri)),
++                                Some(TokenKind::RParen),
 +                            ) => Some(ReadResource::resolve(&base, uri)),
 +                            (
 +                                Some(TokenKind::KwRead | TokenKind::KwReadOrNull | TokenKind::KwReadGlob),
++                                _,
 +                                _,
 +                                _,
 +                            ) => Some(ReadResource::Untracked),
@@ -81,7 +84,7 @@ diff --git a/src/config.rs b/src/config.rs
      /// Expand every glob import against the filesystem, sorted and deduplicated
      /// so the result can be compared against a previously recorded expansion.
      fn expand_glob_imports(globs: &[GlobImport]) -> Vec<PathBuf> {
-@@ -520,6 +580,7 @@
+@@ -520,6 +582,7 @@ impl Config {
              // not include the source file in its output, so without this edits
              // to hk.pkl would not invalidate the cache.
              let mut files: IndexSet<PathBuf> = import_analysis.local_paths.clone();
@@ -89,7 +92,7 @@ diff --git a/src/config.rs b/src/config.rs
              files.insert(path.clone());
              (
                  files.into_iter().collect::<Vec<_>>(),
-@@ -1925,6 +1986,11 @@
+@@ -1925,6 +1988,11 @@ impl Serialize for Exclude {
  #[derive(Debug, Clone, Serialize, Deserialize)]
  struct ImportAnalysis {
      local_paths: IndexSet<PathBuf>,
@@ -101,7 +104,7 @@ diff --git a/src/config.rs b/src/config.rs
      has_untracked_imports: bool,
      /// Glob imports found anywhere in the module graph, kept so a later run can
      /// re-expand them and notice files that were added or removed since.
-@@ -1959,6 +2025,42 @@
+@@ -1959,6 +2027,42 @@ impl ImportAnalysis {
      }
  }
  
@@ -144,7 +147,7 @@ diff --git a/src/config.rs b/src/config.rs
  /// The URI of an `amends`, `import` or `import*` clause, and whether it came
  /// from `import*`.
  #[derive(Debug, PartialEq, Eq)]
-@@ -3004,6 +3106,7 @@
+@@ -3004,6 +3108,7 @@ mod tests {
          ImportAnalysis {
              sources_digest: Config::sources_digest(root, &local_paths),
              local_paths,
@@ -152,10 +155,250 @@ diff --git a/src/config.rs b/src/config.rs
              has_untracked_imports: false,
              glob_imports: globs,
              glob_matches,
+diff --git a/src/git.rs b/src/git.rs
+index 4f085dd..2d7fd31 100644
+--- a/src/git.rs
++++ b/src/git.rs
+@@ -286,7 +286,7 @@ where
+ /// Runs git and splits its NUL-separated output into paths, keeping names
+ /// that are not valid UTF-8 as they are. Reading the output as a `String`
+ /// would cut it short at such a name or replace its bytes.
+-fn git_read_raw_paths<I, S>(args: I) -> Result<Vec<PathBuf>>
++pub(crate) fn git_read_raw_paths<I, S>(args: I) -> Result<Vec<PathBuf>>
+ where
+     I: IntoIterator<Item = S>,
+     S: Into<OsString>,
+@@ -3690,7 +3690,12 @@ impl Git {
+         Ok(())
+     }
+ 
+-    pub fn files_between_refs(&self, from_ref: &str, to_ref: Option<&str>) -> Result<Vec<PathBuf>> {
++    pub fn files_between_refs(
++        &self,
++        from_ref: &str,
++        to_ref: Option<&str>,
++        removed: &mut BTreeSet<PathBuf>,
++    ) -> Result<Vec<PathBuf>> {
+         let to_ref = to_ref.unwrap_or("HEAD");
+         if let Some(repo) = &self.repo {
+             let to_obj = repo
+@@ -3715,7 +3720,7 @@ impl Git {
+                     let diff = repo
+                         .diff_tree_to_tree(None, Some(&to_tree), None)
+                         .wrap_err("Failed to diff against empty tree")?;
+-                    return collect_existing_paths_from_diff(diff);
++                    return collect_existing_paths_from_diff(diff, removed);
+                 }
+                 Err(err) => {
+                     return Err(err).wrap_err(format!("Failed to resolve from-ref: {from_ref}"));
+@@ -3764,21 +3769,32 @@ impl Git {
+                 Err(err) => return Err(err).wrap_err("Failed to find merge base"),
+             };
+ 
+-            collect_existing_paths_from_diff(diff)
++            collect_existing_paths_from_diff(diff, removed)
+         } else if git_rev_exists(from_ref)? {
+             let range = match git_merge_base(from_ref, to_ref)? {
+                 Some(merge_base) => format!("{}..{}", merge_base.trim(), to_ref),
+                 None => format!("{from_ref}..{to_ref}"),
+             };
+ 
+-            git_read_raw_paths([
++            let out = git_read_bytes([
+                 "diff",
+                 "-z",
+-                "--name-only",
+-                "--diff-filter=ACMRTUXB",
++                "--name-status",
++                "--no-renames",
+                 "--end-of-options",
+-                range.as_str(),
+-            ])
++                &range,
++            ])?;
++            Ok(out
++                .split(|&byte| byte == 0)
++                .tuples()
++                .filter_map(|(status, path)| match status {
++                    b"D" => {
++                        removed.insert(path_from_raw(path));
++                        None
++                    }
++                    _ => Some(path_from_raw(path)),
++                })
++                .collect())
+         } else {
+             // No resolvable base: lint every file at `to_ref`. `ls-tree` is
+             // object-format agnostic, unlike a hard-coded empty-tree hash.
+@@ -4040,10 +4056,19 @@ fn drop_stash_commit(hash: &str) -> Result<()> {
+     ))
+ }
+ 
+-fn collect_existing_paths_from_diff(diff: Diff<'_>) -> Result<Vec<PathBuf>> {
++fn collect_existing_paths_from_diff(
++    diff: Diff<'_>,
++    removed: &mut BTreeSet<PathBuf>,
++) -> Result<Vec<PathBuf>> {
+     let mut files = BTreeSet::new();
+     diff.foreach(
+         &mut |diff_delta, _| {
++            if matches!(
++                diff_delta.status(),
++                git2::Delta::Deleted | git2::Delta::Renamed
++            ) {
++                removed.extend(diff_delta.old_file().path().map(PathBuf::from));
++            }
+             if diff_delta.status() == git2::Delta::Deleted {
+                 return true;
+             }
+@@ -4111,6 +4136,10 @@ pub(crate) struct GitStatus {
+     pub staged_modified_files: BTreeSet<PathBuf>,
+     pub staged_deleted_files: BTreeSet<PathBuf>,
+     pub staged_renamed_files: BTreeSet<PathBuf>,
++    #[serde(skip)]
++    pub staged_rename_sources: BTreeSet<PathBuf>,
++    #[serde(skip)]
++    pub unstaged_rename_sources: BTreeSet<PathBuf>,
+     pub staged_copied_files: BTreeSet<PathBuf>,
+     // Unstaged classifications
+     pub unstaged_modified_files: BTreeSet<PathBuf>,
+@@ -4181,6 +4210,10 @@ impl GitStatus {
+             .extend(other.staged_modified_files);
+         self.staged_deleted_files.extend(other.staged_deleted_files);
+         self.staged_renamed_files.extend(other.staged_renamed_files);
++        self.staged_rename_sources
++            .extend(other.staged_rename_sources);
++        self.unstaged_rename_sources
++            .extend(other.unstaged_rename_sources);
+         self.staged_copied_files.extend(other.staged_copied_files);
+         self.unstaged_modified_files
+             .extend(other.unstaged_modified_files);
+@@ -4225,6 +4258,9 @@ impl GitStatus {
+                     status.staged_deleted_files.insert(path.clone());
+                 }
+                 b'R' => {
++                    status
++                        .staged_rename_sources
++                        .extend(entry.orig_path.as_deref().map(path_from_raw));
+                     status.staged_renamed_files.insert(path.clone());
+                 }
+                 b'C' => {
+@@ -4258,6 +4294,9 @@ impl GitStatus {
+                     status.unstaged_deleted_files.insert(path);
+                 }
+                 b'R' => {
++                    status
++                        .unstaged_rename_sources
++                        .extend(entry.orig_path.as_deref().map(path_from_raw));
+                     status.unstaged_renamed_files.insert(path);
+                 }
+                 _ => {}
+@@ -4332,6 +4371,9 @@ impl GitStatus {
+                         status.staged_deleted_files.insert(path.clone());
+                     }
+                     b'R' => {
++                        status
++                            .staged_rename_sources
++                            .extend(entry.orig_path.as_deref().map(path_from_raw));
+                         status.staged_renamed_files.insert(path.clone());
+                         // libgit2 also flags a rename that changed the contents
+                         // as modified
+@@ -4417,6 +4459,7 @@ fn read_status_libgit2(
+     let mut staged_modified_files = BTreeSet::new();
+     let mut staged_deleted_files = BTreeSet::new();
+     let mut staged_renamed_files = BTreeSet::new();
++    let mut staged_rename_sources = BTreeSet::new();
+     let staged_copied_files = BTreeSet::new();
+     for s in staged_statuses.iter() {
+         let st = s.status();
+@@ -4445,6 +4488,11 @@ fn read_status_libgit2(
+                 staged_deleted_files.insert(path.clone());
+             }
+             if st.is_index_renamed() {
++                staged_rename_sources.extend(
++                    s.head_to_index()
++                        .and_then(|d| d.old_file().path())
++                        .map(PathBuf::from),
++                );
+                 staged_renamed_files.insert(path.clone());
+             }
+             // libgit2 does not expose an index-copied accessor; keep empty here
+@@ -4465,6 +4513,7 @@ fn read_status_libgit2(
+     let mut unstaged_modified_files = BTreeSet::new();
+     let mut unstaged_deleted_files = BTreeSet::new();
+     let mut unstaged_renamed_files = BTreeSet::new();
++    let mut unstaged_rename_sources = BTreeSet::new();
+     for s in unstaged_statuses.iter() {
+         if let Ok(path) = s.path().map(PathBuf::from) {
+             // Check if path exists (including broken symlinks)
+@@ -4484,6 +4533,11 @@ fn read_status_libgit2(
+             if st == git2::Status::WT_RENAMED {
+                 // Note: s.path() would be the old path here, but WT_RENAMED
+                 // is unreachable while renames_index_to_workdir is not enabled
++                unstaged_rename_sources.extend(
++                    s.index_to_workdir()
++                        .and_then(|d| d.old_file().path())
++                        .map(PathBuf::from),
++                );
+                 unstaged_renamed_files.insert(path.clone());
+             }
+             if exists && st != git2::Status::WT_NEW {
+@@ -4501,10 +4555,12 @@ fn read_status_libgit2(
+         staged_modified_files,
+         staged_deleted_files,
+         staged_renamed_files,
++        staged_rename_sources,
+         staged_copied_files,
+         unstaged_modified_files,
+         unstaged_deleted_files,
+         unstaged_renamed_files,
++        unstaged_rename_sources,
+         // libgit2 skips paths that are not valid UTF-8 without saying so, but
+         // these are queries for paths hk already knows
+         skipped_unstaged: false,
 diff --git a/src/hook.rs b/src/hook.rs
+index 79ae0d1..a38ad6c 100644
 --- a/src/hook.rs
 +++ b/src/hook.rs
-@@ -925,7 +925,7 @@
+@@ -394,6 +394,8 @@ pub struct HookContext {
+     /// The ranges of a `pre-push` that updates more than one ref, which a
+     /// step needing one ref range cannot scan with a single command.
+     pub ref_ranges: Vec<(String, String)>,
++    /// Lazily populated work-tree file list shared across cached check steps.
++    work_tree: std::sync::OnceLock<std::result::Result<Vec<PathBuf>, String>>,
+ }
+ 
+ impl HookContext {
+@@ -459,6 +461,28 @@ impl HookContext {
+             passed_checks: Default::default(),
+             recheck_after_fix: settings.recheck_after_fix,
+             ref_ranges: Vec::new(),
++            work_tree: std::sync::OnceLock::new(),
++        }
++    }
++
++    pub(crate) fn work_tree_files(&self) -> Result<std::borrow::Cow<'_, [PathBuf]>> {
++        let list = || {
++            crate::git::git_read_raw_paths([
++                "ls-files",
++                "-z",
++                "--cached",
++                "--others",
++                "--exclude-standard",
++            ])
++        };
++        if self.run_type == RunType::Check {
++            self.work_tree
++                .get_or_init(|| list().map_err(|err| format!("{err:#}")))
++                .as_deref()
++                .map(std::borrow::Cow::Borrowed)
++                .map_err(|err| eyre::eyre!("{err}"))
++        } else {
++            list().map(std::borrow::Cow::Owned)
+         }
+     }
+ 
+@@ -925,7 +949,7 @@ impl Hook {
          let run_type = self.run_type(&opts);
          self.validate_requested_steps(&opts)?;
          self.warn_unknown_skipped_steps(&opts);
@@ -164,7 +407,7 @@ diff --git a/src/hook.rs b/src/hook.rs
          let repo = Arc::new(Mutex::new(Git::new()?));
          let git_status = repo.lock().await.status()?;
          let stash_method = self.resolve_stash_method_for_opts(&opts)?;
-@@ -933,7 +933,14 @@
+@@ -933,7 +957,14 @@ impl Hook {
              .status(ProgressStatus::Hide)
              .build();
          let files: Vec<PathBuf> = self
@@ -180,7 +423,7 @@ diff --git a/src/hook.rs b/src/hook.rs
              .await?
              .into_iter()
              .collect();
-@@ -1275,8 +1282,17 @@
+@@ -1275,8 +1306,17 @@ impl Hook {
          let progress = ProgressJobBuilder::new()
              .status(ProgressStatus::Hide)
              .build();
@@ -199,7 +442,7 @@ diff --git a/src/hook.rs b/src/hook.rs
              .await?;
          let all_files = files.iter().cloned().collect::<Vec<_>>();
          let total_files = all_files.len();
-@@ -1293,8 +1309,6 @@
+@@ -1293,8 +1333,6 @@ impl Hook {
          println!();
  
          // Collect stats for each step
@@ -208,7 +451,7 @@ diff --git a/src/hook.rs b/src/hook.rs
          let mut step_stats: Vec<(String, usize, Option<SkipReason>)> = Vec::new();
  
          for group in &groups {
-@@ -1431,7 +1445,7 @@
+@@ -1431,7 +1469,7 @@ impl Hook {
              return Err(err);
          }
          self.warn_unknown_skipped_steps(&opts);
@@ -217,7 +460,7 @@ diff --git a/src/hook.rs b/src/hook.rs
          crate::structured_output::emit_run_planned(
              output_format,
              &groups
-@@ -1536,58 +1550,80 @@
+@@ -1536,58 +1574,80 @@ impl Hook {
          // When every step is hidden, text mode (CI, piped stderr) prints no
          // file-collection lines either, so a passing run stays silent.
          let all_steps_hidden = groups.iter().flat_map(|g| g.steps.values()).all(|s| s.hide);
@@ -336,7 +579,7 @@ diff --git a/src/hook.rs b/src/hook.rs
          };
  
          let skip_steps = build_skip_steps(&settings, &opts);
-@@ -1878,8 +1914,9 @@
+@@ -1878,8 +1938,9 @@ impl Hook {
          }
          drop(stash_lock);
          // Capture final git state when its log output or timing span is observable.
@@ -347,7 +590,7 @@ diff --git a/src/hook.rs b/src/hook.rs
                  Ok(s) => {
                      debug!(
                          "final git state: staged={} unstaged={}",
-@@ -2262,8 +2299,16 @@
+@@ -2262,8 +2323,16 @@ impl Hook {
          git_status: &GitStatus,
          stash_method: StashMethod,
          file_progress: &ProgressJob,
@@ -364,7 +607,7 @@ diff --git a/src/hook.rs b/src/hook.rs
          let mut files = if let Some(files) = &opts.files {
              files
                  .iter()
-@@ -2291,6 +2336,7 @@
+@@ -2291,6 +2360,7 @@ impl Hook {
              // programmatically after arg parsing (bypassing the clap conflict),
              // and an explicit `--unstaged` should still win there.
              file_progress.prop("message", "Fetching unstaged files");
@@ -372,7 +615,7 @@ diff --git a/src/hook.rs b/src/hook.rs
              git_status
                  .unstaged_files
                  .iter()
-@@ -2305,7 +2351,7 @@
+@@ -2305,7 +2375,7 @@ impl Hook {
              let repo = repo.lock().await;
              let mut files = BTreeSet::new();
              for (from, to) in &opts.ref_ranges {
@@ -381,7 +624,7 @@ diff --git a/src/hook.rs b/src/hook.rs
              }
              files
          } else if let Some(from) = &opts.from_ref {
-@@ -2323,7 +2369,7 @@
+@@ -2323,7 +2393,7 @@ impl Hook {
                  );
                  repo.lock()
                      .await
@@ -390,7 +633,7 @@ diff --git a/src/hook.rs b/src/hook.rs
                      .into_iter()
                      .collect()
              }
-@@ -2336,9 +2382,11 @@
+@@ -2336,9 +2406,11 @@ impl Hook {
              all_files
          } else if opts.staged || stash || self.defaults_to_staged_files() {
              file_progress.prop("message", "Fetching staged files");
@@ -402,7 +645,7 @@ diff --git a/src/hook.rs b/src/hook.rs
              git_status
                  .staged_files
                  .iter()
-@@ -2348,6 +2396,108 @@
+@@ -2348,6 +2420,116 @@ impl Hook {
                  .collect()
          };
  
@@ -412,7 +655,8 @@ diff --git a/src/hook.rs b/src/hook.rs
 +        files.extend(removed.iter().cloned());
 +
 +        let mut files = Self::eligible_files(opts, files)?;
-+        let (rechecks, sources) = {
++        let skip_steps = build_skip_steps(&crate::settings::Settings::get(), opts);
++        let (rechecks, dep_triggers) = {
 +            let selected = std::cell::LazyCell::new(|| files.iter().cloned().collect_vec());
 +            let checking = self.run_type(opts) == RunType::Check;
 +            groups
@@ -422,7 +666,8 @@ diff --git a/src/hook.rs b/src/hook.rs
 +                    !opts.all
 +                        && !files.is_empty()
 +                        && (step.recheck_on.is_some() || step.dependency_sources.is_some())
-+                        && !opts.skip_step.contains(&step.name)
++                        && !skip_steps.contains_key(&step.name)
++                        && step.profile_skip_reason().is_none()
 +                })
 +                .map(|step| -> Result<_> {
 +                    let recheck = match &step.recheck_on {
@@ -435,7 +680,7 @@ diff --git a/src/hook.rs b/src/hook.rs
 +                        Some(patterns) if !recheck => {
 +                            let matches = step.filter_files(&selected)?;
 +                            (glob::get_matches(patterns, &matches)?.len() < matches.len())
-+                                .then_some(patterns)
++                                .then(|| (step.name.clone(), patterns))
 +                        }
 +                        _ => None,
 +                    };
@@ -444,12 +689,14 @@ diff --git a/src/hook.rs b/src/hook.rs
 +                .collect::<Result<(Vec<_>, Vec<_>)>>()?
 +        };
 +        let rechecks: HashSet<_> = rechecks.into_iter().flatten().collect();
-+        let sources = sources
++        let (dep_steps, sources): (HashSet<_>, Vec<_>) = dep_triggers
 +            .into_iter()
 +            .flatten()
-+            .flatten()
-+            .cloned()
-+            .collect_vec();
++            .fold((HashSet::new(), Vec::new()), |(mut names, mut patterns), (name, step_patterns)| {
++                names.insert(name);
++                patterns.extend(step_patterns.iter().cloned());
++                (names, patterns)
++            });
 +        let related = match (rechecks.is_empty(), sources.is_empty()) {
 +            (true, true) => Vec::new(),
 +            (partial, _) => {
@@ -488,14 +735,18 @@ diff --git a/src/hook.rs b/src/hook.rs
 +            .extract_if(.., |path| removed.contains(path))
 +            .collect_vec();
 +        for step in groups.iter_mut().flat_map(|group| group.steps.values_mut()) {
-+            match (&step.dependency_sources, rechecks.contains(&step.name)) {
-+                (Some(patterns), false) => {
++            match (
++                dep_steps.contains(&step.name),
++                rechecks.contains(&step.name),
++                &step.dependency_sources,
++            ) {
++                (_, true, _) => step.supplemental_files = step.filter_files(&related)?,
++                (true, false, Some(patterns)) => {
 +                    step.related_files =
 +                        step.filter_files(&glob::get_matches(patterns, &related)?)?;
-+                    step.supplemental_files.clone_from(&deleted);
++                    step.supplemental_files = step.filter_files(&deleted)?;
 +                }
-+                (_, true) => step.supplemental_files = step.filter_files(&related)?,
-+                (None, false) => {}
++                _ => {}
 +            }
 +        }
 +        file_progress.prop("files", &files.len());
@@ -511,7 +762,7 @@ diff --git a/src/hook.rs b/src/hook.rs
          // hk passes paths to steps as strings, so it cannot select a file whose
          // name is not valid UTF-8, whichever way it was named or listed.
          let non_utf8 = files.iter().filter(|f| f.to_str().is_none()).collect_vec();
-@@ -2485,9 +2635,6 @@
+@@ -2485,9 +2667,6 @@ impl Hook {
                  files.len()
              );
          }
@@ -521,240 +772,24 @@ diff --git a/src/hook.rs b/src/hook.rs
          Ok(files)
      }
  
-diff --git a/src/git.rs b/src/git.rs
---- a/src/git.rs
-+++ b/src/git.rs
-@@ -286,7 +286,7 @@
- /// Runs git and splits its NUL-separated output into paths, keeping names
- /// that are not valid UTF-8 as they are. Reading the output as a `String`
- /// would cut it short at such a name or replace its bytes.
--fn git_read_raw_paths<I, S>(args: I) -> Result<Vec<PathBuf>>
-+pub(crate) fn git_read_raw_paths<I, S>(args: I) -> Result<Vec<PathBuf>>
- where
-     I: IntoIterator<Item = S>,
-     S: Into<OsString>,
-@@ -3690,7 +3690,12 @@
-         Ok(())
-     }
- 
--    pub fn files_between_refs(&self, from_ref: &str, to_ref: Option<&str>) -> Result<Vec<PathBuf>> {
-+    pub fn files_between_refs(
-+        &self,
-+        from_ref: &str,
-+        to_ref: Option<&str>,
-+        removed: &mut BTreeSet<PathBuf>,
-+    ) -> Result<Vec<PathBuf>> {
-         let to_ref = to_ref.unwrap_or("HEAD");
-         if let Some(repo) = &self.repo {
-             let to_obj = repo
-@@ -3715,7 +3720,7 @@
-                     let diff = repo
-                         .diff_tree_to_tree(None, Some(&to_tree), None)
-                         .wrap_err("Failed to diff against empty tree")?;
--                    return collect_existing_paths_from_diff(diff);
-+                    return collect_existing_paths_from_diff(diff, removed);
-                 }
-                 Err(err) => {
-                     return Err(err).wrap_err(format!("Failed to resolve from-ref: {from_ref}"));
-@@ -3764,21 +3769,32 @@
-                 Err(err) => return Err(err).wrap_err("Failed to find merge base"),
-             };
- 
--            collect_existing_paths_from_diff(diff)
-+            collect_existing_paths_from_diff(diff, removed)
-         } else if git_rev_exists(from_ref)? {
-             let range = match git_merge_base(from_ref, to_ref)? {
-                 Some(merge_base) => format!("{}..{}", merge_base.trim(), to_ref),
-                 None => format!("{from_ref}..{to_ref}"),
-             };
- 
--            git_read_raw_paths([
-+            let out = git_read_bytes([
-                 "diff",
-                 "-z",
--                "--name-only",
--                "--diff-filter=ACMRTUXB",
-+                "--name-status",
-+                "--no-renames",
-                 "--end-of-options",
--                range.as_str(),
--            ])
-+                &range,
-+            ])?;
-+            Ok(out
-+                .split(|&byte| byte == 0)
-+                .tuples()
-+                .filter_map(|(status, path)| match status {
-+                    b"D" => {
-+                        removed.insert(path_from_raw(path));
-+                        None
-+                    }
-+                    _ => Some(path_from_raw(path)),
-+                })
-+                .collect())
-         } else {
-             // No resolvable base: lint every file at `to_ref`. `ls-tree` is
-             // object-format agnostic, unlike a hard-coded empty-tree hash.
-@@ -4040,10 +4056,19 @@
-     ))
- }
- 
--fn collect_existing_paths_from_diff(diff: Diff<'_>) -> Result<Vec<PathBuf>> {
-+fn collect_existing_paths_from_diff(
-+    diff: Diff<'_>,
-+    removed: &mut BTreeSet<PathBuf>,
-+) -> Result<Vec<PathBuf>> {
-     let mut files = BTreeSet::new();
-     diff.foreach(
-         &mut |diff_delta, _| {
-+            if matches!(
-+                diff_delta.status(),
-+                git2::Delta::Deleted | git2::Delta::Renamed
-+            ) {
-+                removed.extend(diff_delta.old_file().path().map(PathBuf::from));
-+            }
-             if diff_delta.status() == git2::Delta::Deleted {
-                 return true;
-             }
-@@ -4111,6 +4136,10 @@
-     pub staged_modified_files: BTreeSet<PathBuf>,
-     pub staged_deleted_files: BTreeSet<PathBuf>,
-     pub staged_renamed_files: BTreeSet<PathBuf>,
-+    #[serde(skip)]
-+    pub staged_rename_sources: BTreeSet<PathBuf>,
-+    #[serde(skip)]
-+    pub unstaged_rename_sources: BTreeSet<PathBuf>,
-     pub staged_copied_files: BTreeSet<PathBuf>,
-     // Unstaged classifications
-     pub unstaged_modified_files: BTreeSet<PathBuf>,
-@@ -4181,6 +4210,10 @@
-             .extend(other.staged_modified_files);
-         self.staged_deleted_files.extend(other.staged_deleted_files);
-         self.staged_renamed_files.extend(other.staged_renamed_files);
-+        self.staged_rename_sources
-+            .extend(other.staged_rename_sources);
-+        self.unstaged_rename_sources
-+            .extend(other.unstaged_rename_sources);
-         self.staged_copied_files.extend(other.staged_copied_files);
-         self.unstaged_modified_files
-             .extend(other.unstaged_modified_files);
-@@ -4225,6 +4258,9 @@
-                     status.staged_deleted_files.insert(path.clone());
-                 }
-                 b'R' => {
-+                    status
-+                        .staged_rename_sources
-+                        .extend(entry.orig_path.as_deref().map(path_from_raw));
-                     status.staged_renamed_files.insert(path.clone());
-                 }
-                 b'C' => {
-@@ -4258,6 +4294,9 @@
-                     status.unstaged_deleted_files.insert(path);
-                 }
-                 b'R' => {
-+                    status
-+                        .unstaged_rename_sources
-+                        .extend(entry.orig_path.as_deref().map(path_from_raw));
-                     status.unstaged_renamed_files.insert(path);
-                 }
-                 _ => {}
-@@ -4332,6 +4371,9 @@
-                         status.staged_deleted_files.insert(path.clone());
-                     }
-                     b'R' => {
-+                        status
-+                            .staged_rename_sources
-+                            .extend(entry.orig_path.as_deref().map(path_from_raw));
-                         status.staged_renamed_files.insert(path.clone());
-                         // libgit2 also flags a rename that changed the contents
-                         // as modified
-@@ -4417,6 +4459,7 @@
-     let mut staged_modified_files = BTreeSet::new();
-     let mut staged_deleted_files = BTreeSet::new();
-     let mut staged_renamed_files = BTreeSet::new();
-+    let mut staged_rename_sources = BTreeSet::new();
-     let staged_copied_files = BTreeSet::new();
-     for s in staged_statuses.iter() {
-         let st = s.status();
-@@ -4445,6 +4488,11 @@
-                 staged_deleted_files.insert(path.clone());
-             }
-             if st.is_index_renamed() {
-+                staged_rename_sources.extend(
-+                    s.head_to_index()
-+                        .and_then(|d| d.old_file().path())
-+                        .map(PathBuf::from),
-+                );
-                 staged_renamed_files.insert(path.clone());
-             }
-             // libgit2 does not expose an index-copied accessor; keep empty here
-@@ -4501,6 +4549,7 @@
-         staged_modified_files,
-         staged_deleted_files,
-         staged_renamed_files,
-+        staged_rename_sources,
-         staged_copied_files,
-         unstaged_modified_files,
-         unstaged_deleted_files,
-diff --git a/src/step/types.rs b/src/step/types.rs
---- a/src/step/types.rs
-+++ b/src/step/types.rs
-@@ -173,6 +173,18 @@
-     #[serde(default)]
-     pub match_any: Option<Vec<FileSelector>>,
- 
-+    /// Check the entire step's source set when any of these configuration inputs change.
-+    #[serde(skip_serializing_if = "Option::is_none")]
-+    pub recheck_on: Option<Vec<String>>,
-+
-+    /// Dependency-aware consumers need removed paths and an eligible source catalog.
-+    #[serde(skip_serializing_if = "Option::is_none")]
-+    pub dependency_sources: Option<Vec<String>>,
-+    #[serde(skip)]
-+    pub(crate) supplemental_files: Vec<PathBuf>,
-+    #[serde(skip)]
-+    pub(crate) related_files: Vec<PathBuf>,
-+
-     /// Whether this step requires interactive terminal input
-     #[serde(default)]
-     pub interactive: bool,
-@@ -428,6 +440,16 @@
-     Argv(Vec<String>),
- }
- 
-+impl CommandPrefix {
-+    /// The Tera templates [`Command::render`] renders from this prefix.
-+    pub(crate) fn templates(&self) -> Vec<String> {
-+        match self {
-+            Self::Shell(prefix) => vec![prefix.clone()],
-+            Self::Argv(prefix) => prefix.clone(),
-+        }
-+    }
-+}
-+
- #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
- #[serde(rename_all = "lowercase")]
- pub enum CommandEffect {
-@@ -529,6 +551,15 @@
-         }
-     }
- 
-+    /// The Tera templates [`Command::render`] renders on this platform.
-+    pub(crate) fn templates(&self) -> Vec<String> {
-+        match self {
-+            Self::Spec(spec) => spec.command.templates(),
-+            Self::Shell(script) => vec![script.to_string()],
-+            Self::Argv(command) => command.argv.clone(),
-+        }
-+    }
-+
-     pub(crate) fn render(
-         &self,
-         tctx: &tera::Context,
+diff --git a/src/lint.rs b/src/lint.rs
+index 4e6275d..3d563d6 100644
+--- a/src/lint.rs
++++ b/src/lint.rs
+@@ -74,6 +74,8 @@ const STEP_KEYS: &[&str] = &[
+     "glob",
+     "types",
+     "match_any",
++    "dependency_sources",
++    "recheck_on",
+     "interactive",
+     "stdin",
+     "required",
 diff --git a/src/step/filtering.rs b/src/step/filtering.rs
+index b49707a..e0c0551 100644
 --- a/src/step/filtering.rs
 +++ b/src/step/filtering.rs
-@@ -19,7 +19,10 @@
+@@ -19,7 +19,10 @@ use std::io::Read;
  use std::path::{Path, PathBuf};
  use std::sync::LazyLock;
  
@@ -766,7 +801,7 @@ diff --git a/src/step/filtering.rs b/src/step/filtering.rs
  
  /// Check if a file is binary by reading the first 8KB and looking for null bytes.
  ///
-@@ -112,6 +115,58 @@
+@@ -112,6 +115,58 @@ impl Step {
          Ok(files)
      }
  
@@ -825,30 +860,249 @@ diff --git a/src/step/filtering.rs b/src/step/filtering.rs
      /// Get the profiles that enable this step.
      ///
      /// Returns profiles from the `profiles` field that don't start with `!`.
-@@ -236,6 +291,7 @@
-     /// The filtered list of files that match all criteria
-     pub fn filter_files(&self, files: &[PathBuf]) -> Result<Vec<PathBuf>> {
-         let mut files = files.to_vec();
-+        files.extend_from_slice(&self.supplemental_files);
-         if let Some(dir) = self.dir_prefix() {
-             files.retain(|f| f.starts_with(dir));
-             if files.is_empty() {
-diff --git a/src/lint.rs b/src/lint.rs
---- a/src/lint.rs
-+++ b/src/lint.rs
-@@ -74,6 +74,8 @@
-     "glob",
-     "types",
-     "match_any",
-+    "dependency_sources",
-+    "recheck_on",
-     "interactive",
-     "stdin",
-     "required",
+@@ -293,6 +348,16 @@ impl Step {
+             });
+         }
+ 
++        if !self.supplemental_files.is_empty() {
++            let seen: HashSet<_> = files.iter().cloned().collect();
++            files.extend(
++                self.supplemental_files
++                    .iter()
++                    .filter(|path| !seen.contains(*path))
++                    .cloned(),
++            );
++        }
++
+         Ok(files)
+     }
+ 
+diff --git a/src/step/result_cache.rs b/src/step/result_cache.rs
+index fb93720..9e14ed9 100644
+--- a/src/step/result_cache.rs
++++ b/src/step/result_cache.rs
+@@ -12,6 +12,7 @@
+ //! processes never see a partial entry, and the directory is pruned to
+ //! [`MAX_ENTRIES`] on write.
+ 
++use std::borrow::Cow;
+ use std::path::{Path, PathBuf};
+ use std::time::{Duration, SystemTime};
+ 
+@@ -35,6 +36,8 @@ pub struct Inputs<'a> {
+     pub files: &'a [PathBuf],
+     /// Globs of files the whole check depends on, replacing `files`.
+     pub cache_inputs: Option<&'a [String]>,
++    /// Globs of configuration inputs hashed alongside `files` under `"recheck:"`.
++    pub recheck_on: Option<&'a [String]>,
+ }
+ 
+ fn dir() -> PathBuf {
+@@ -53,51 +56,44 @@ fn add(buf: &mut Vec<u8>, label: &str, value: &[u8]) {
+     buf.extend(value);
+ }
+ 
+-fn add_file(buf: &mut Vec<u8>, path: &Path) -> Result<()> {
++fn add_file(buf: &mut Vec<u8>, prefix: &str, path: &Path) -> Result<()> {
+     let content = xx::hash::file_hash_sha256(path)?;
+-    add(buf, &path.to_string_lossy(), content.as_bytes());
++    let label = if prefix.is_empty() {
++        path.to_string_lossy()
++    } else {
++        Cow::Owned(format!("{prefix}{}", path.to_string_lossy()))
++    };
++    add(buf, &label, content.as_bytes());
+     Ok(())
+ }
+ 
+-/// Every file in the work tree (tracked, or untracked and not ignored).
+-fn work_tree_files() -> Result<Vec<PathBuf>> {
+-    let output = std::process::Command::new("git")
+-        .args([
+-            "ls-files",
+-            "-z",
+-            "--cached",
+-            "--others",
+-            "--exclude-standard",
+-        ])
+-        .output()?;
+-    if !output.status.success() {
+-        eyre::bail!("git ls-files failed");
+-    }
+-    Ok(output
+-        .stdout
+-        .split(|b| *b == 0)
+-        .filter(|p| !p.is_empty())
+-        .map(|p| PathBuf::from(String::from_utf8_lossy(p).into_owned()))
+-        .collect())
+-}
+-
+ /// The key for a check, or `None` when it cannot be keyed (a file cannot be
+ /// read, or git cannot list the inputs): such a check always runs.
+-pub fn key(inputs: &Inputs) -> Option<String> {
+-    key_result(inputs)
++///
++/// `list_work_tree` is invoked at most once when `cache_inputs` or non-empty
++/// `recheck_on` globs are set.
++pub fn key<'a>(
++    inputs: &Inputs<'a>,
++    list_work_tree: impl FnOnce() -> Result<Cow<'a, [PathBuf]>>,
++) -> Option<String> {
++    key_result(inputs, list_work_tree)
+         .map_err(|err| debug!("{}: not caching: {err:#}", inputs.step))
+         .ok()
+ }
+ 
+-fn key_result(inputs: &Inputs) -> Result<String> {
++fn key_result<'a>(
++    inputs: &Inputs<'a>,
++    list_work_tree: impl FnOnce() -> Result<Cow<'a, [PathBuf]>>,
++) -> Result<String> {
+     let mut buf = Vec::new();
+     add(&mut buf, "hk", env!("CARGO_PKG_VERSION").as_bytes());
+     add(&mut buf, "step", inputs.step.as_bytes());
+     add(&mut buf, "command", inputs.command.as_bytes());
+     add(&mut buf, "dir", inputs.dir.to_string_lossy().as_bytes());
+-    for (k, v) in inputs.env {
+-        add(&mut buf, &format!("env:{k}"), v.as_bytes());
+-    }
++    inputs
++        .env
++        .iter()
++        .for_each(|(k, v)| add(&mut buf, &format!("env:{k}"), v.as_bytes()));
+     add(&mut buf, "clean_git_env", &[u8::from(inputs.clean_git_env)]);
+     add(
+         &mut buf,
+@@ -105,9 +101,13 @@ fn key_result(inputs: &Inputs) -> Result<String> {
+         inputs.shell.as_deref().unwrap_or("").as_bytes(),
+     );
+     add(&mut buf, "stdin", inputs.stdin.unwrap_or("").as_bytes());
+-    let mut files = match inputs.cache_inputs {
+-        Some(globs) => glob::get_matches(globs, &work_tree_files()?)?,
+-        None => inputs.files.to_vec(),
++    let recheck_on = inputs.recheck_on.filter(|globs| !globs.is_empty());
++    let work_tree = (inputs.cache_inputs.is_some() || recheck_on.is_some())
++        .then(list_work_tree)
++        .transpose()?;
++    let mut files = match (inputs.cache_inputs, work_tree.as_deref()) {
++        (Some(globs), Some(tree)) => glob::get_matches(globs, tree)?,
++        _ => inputs.files.to_vec(),
+     };
+     if inputs.cache_inputs.is_some() && files.is_empty() {
+         // A typo in the globs would otherwise key on nothing and skip forever.
+@@ -115,8 +115,16 @@ fn key_result(inputs: &Inputs) -> Result<String> {
+     }
+     files.sort();
+     files.dedup();
+-    for file in &files {
+-        add_file(&mut buf, file)?;
++    files
++        .iter()
++        .try_for_each(|file| add_file(&mut buf, "", file))?;
++    if let (Some(globs), Some(tree)) = (recheck_on, work_tree.as_deref()) {
++        let mut recheck_files = glob::get_matches(globs, tree)?;
++        recheck_files.sort();
++        recheck_files.dedup();
++        recheck_files
++            .iter()
++            .try_for_each(|file| add_file(&mut buf, "recheck:", file))?;
+     }
+     Ok(xx::hash::sha256(&buf))
+ }
+@@ -208,28 +216,83 @@ mod tests {
+             stdin: None,
+             files,
+             cache_inputs: None,
++            recheck_on: None,
+         }
+     }
+ 
++    fn key_only(inputs: &Inputs) -> Option<String> {
++        key(inputs, || eyre::bail!("work tree should not be listed"))
++    }
++
++    #[test]
++    fn key_hashes_recheck_on_files_under_distinct_label() {
++        let tmp = tempfile::tempdir().unwrap();
++        let src = tmp.path().join("a.txt");
++        let cfg = tmp.path().join("tool.cfg");
++        let extra = tmp.path().join("sub.cfg");
++        std::fs::write(&src, "source").unwrap();
++        std::fs::write(&cfg, "rule = 1").unwrap();
++        let files = [src.clone()];
++        let globs = [format!("{}/*.cfg", tmp.path().display())];
++        let mut inp = inputs("lint", &files);
++        inp.recheck_on = Some(&globs);
++
++        let k_base = key_only(&inputs("lint", &files)).unwrap();
++        let tree_two = [src.clone(), cfg.clone()];
++        let k1 = key(&inp, || Ok(Cow::Borrowed(&tree_two))).unwrap();
++        assert_ne!(k1, k_base);
++
++        // Editing a matched recheck_on config invalidates the cache key.
++        std::fs::write(&cfg, "rule = 2").unwrap();
++        let k2 = key(&inp, || Ok(Cow::Borrowed(&tree_two))).unwrap();
++        assert_ne!(k1, k2);
++
++        // Adding another file matched by a recheck_on glob invalidates the cache key.
++        std::fs::write(&extra, "rule = 3").unwrap();
++        let tree_three = [src.clone(), cfg.clone(), extra.clone()];
++        let k3 = key(&inp, || Ok(Cow::Borrowed(&tree_three))).unwrap();
++        assert_ne!(k2, k3);
++
++        // A file matched by both files and recheck_on hashes distinctly from files-only.
++        let both_files = [src.clone(), cfg.clone()];
++        let k_both_plain = key_only(&inputs("lint", &both_files)).unwrap();
++        let mut inp_both = inputs("lint", &both_files);
++        inp_both.recheck_on = Some(&globs);
++        let k_both_recheck = key(&inp_both, || Ok(Cow::Borrowed(&tree_two))).unwrap();
++        assert_ne!(k_both_plain, k_both_recheck);
++    }
++
++    #[test]
++    fn empty_recheck_on_skips_work_tree_listing() {
++        let tmp = tempfile::tempdir().unwrap();
++        let src = tmp.path().join("a.txt");
++        std::fs::write(&src, "source").unwrap();
++        let files = [src];
++        let mut inp = inputs("lint", &files);
++        inp.recheck_on = Some(&[]);
++
++        assert_eq!(key_only(&inp), key_only(&inputs("lint", &files)));
++    }
++
+     #[test]
+     fn key_follows_content_and_command_not_mtime() {
+         let tmp = tempfile::tempdir().unwrap();
+         let f = tmp.path().join("a.txt");
+         std::fs::write(&f, "one").unwrap();
+         let files = [f.clone()];
+-        let k1 = key(&inputs("lint", &files)).unwrap();
++        let k1 = key_only(&inputs("lint", &files)).unwrap();
+         // Rewriting the same bytes changes the mtime only.
+         std::fs::write(&f, "one").unwrap();
+-        assert_eq!(k1, key(&inputs("lint", &files)).unwrap());
+-        assert_ne!(k1, key(&inputs("lint --strict", &files)).unwrap());
++        assert_eq!(k1, key_only(&inputs("lint", &files)).unwrap());
++        assert_ne!(k1, key_only(&inputs("lint --strict", &files)).unwrap());
+         std::fs::write(&f, "two").unwrap();
+-        assert_ne!(k1, key(&inputs("lint", &files)).unwrap());
++        assert_ne!(k1, key_only(&inputs("lint", &files)).unwrap());
+     }
+ 
+     #[test]
+     fn unreadable_file_is_not_cached() {
+         let files = [PathBuf::from("/nonexistent/hk-result-cache")];
+-        assert!(key(&inputs("lint", &files)).is_none());
++        assert!(key_only(&inputs("lint", &files)).is_none());
+     }
+ 
+     #[test]
 diff --git a/src/step/runner.rs b/src/step/runner.rs
+index 2d5a082..bae6520 100644
 --- a/src/step/runner.rs
 +++ b/src/step/runner.rs
-@@ -152,7 +152,7 @@
+@@ -152,7 +152,7 @@ impl Step {
      /// 1. Check if hook has already failed (abort early)
      /// 2. Evaluate condition expression (if configured)
      /// 3. Check profile requirements
@@ -857,7 +1111,7 @@ diff --git a/src/step/runner.rs b/src/step/runner.rs
      /// 5. Acquire file locks and a job slot, then start the job
      /// 6. Render command template
      /// 7. Execute command
-@@ -259,7 +259,9 @@
+@@ -259,7 +259,9 @@ impl Step {
          job.status_start(ctx, semaphore).await?;
          // Filter out files that no longer exist (e.g., deleted by parallel tasks)
          // Use symlink_metadata to check if the path exists as a file/symlink (even if broken)
@@ -868,7 +1122,7 @@ diff --git a/src/step/runner.rs b/src/step/runner.rs
          // Skip this job if all files were deleted
          if job.files.is_empty() && self.has_filters() {
              debug!("{self}: all files deleted before execution");
-@@ -285,6 +287,9 @@
+@@ -285,6 +287,9 @@ impl Step {
              })
              .collect::<Vec<_>>();
          tctx.with_globs(&globs);
@@ -878,10 +1132,100 @@ diff --git a/src/step/runner.rs b/src/step/runner.rs
          let file_msg = |files: &[PathBuf]| {
              format!(
                  "{} file{}",
+@@ -446,17 +451,21 @@ impl Step {
+                 Some(stdin) => Some(tera::render(stdin, &tctx).ok()?),
+                 None => None,
+             };
+-            super::result_cache::key(&super::result_cache::Inputs {
+-                step: &self.name,
+-                command: &run,
+-                dir: &command_dir,
+-                env: &rendered_env,
+-                clean_git_env: self.clean_git_env,
+-                shell: self.shell.as_ref().map(|s| s.to_string()),
+-                stdin: stdin.as_deref(),
+-                files: &job.files,
+-                cache_inputs: self.cache_inputs.as_deref(),
+-            })
++            super::result_cache::key(
++                &super::result_cache::Inputs {
++                    step: &self.name,
++                    command: &run,
++                    dir: &command_dir,
++                    env: &rendered_env,
++                    clean_git_env: self.clean_git_env,
++                    shell: self.shell.as_ref().map(|s| s.to_string()),
++                    stdin: stdin.as_deref(),
++                    files: &job.files,
++                    cache_inputs: self.cache_inputs.as_deref(),
++                    recheck_on: self.recheck_on.as_deref(),
++                },
++                || ctx.hook_ctx.work_tree_files(),
++            )
+         };
+         let cache_key = if self.cache && job.run_type == RunType::Check && !self.interactive {
+             let key = cache_inputs();
+diff --git a/src/step/types.rs b/src/step/types.rs
+index e7c1b5d..bde18ee 100644
+--- a/src/step/types.rs
++++ b/src/step/types.rs
+@@ -173,6 +173,18 @@ pub struct Step {
+     #[serde(default)]
+     pub match_any: Option<Vec<FileSelector>>,
+ 
++    /// Check the entire step's source set when any of these configuration inputs change.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub recheck_on: Option<Vec<String>>,
++
++    /// Dependency-aware consumers need removed paths and an eligible source catalog.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub dependency_sources: Option<Vec<String>>,
++    #[serde(skip)]
++    pub(crate) supplemental_files: Vec<PathBuf>,
++    #[serde(skip)]
++    pub(crate) related_files: Vec<PathBuf>,
++
+     /// Whether this step requires interactive terminal input
+     #[serde(default)]
+     pub interactive: bool,
+@@ -428,6 +440,16 @@ pub enum CommandPrefix {
+     Argv(Vec<String>),
+ }
+ 
++impl CommandPrefix {
++    /// The Tera templates [`Command::render`] renders from this prefix.
++    pub(crate) fn templates(&self) -> Vec<String> {
++        match self {
++            Self::Shell(prefix) => vec![prefix.clone()],
++            Self::Argv(prefix) => prefix.clone(),
++        }
++    }
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+ #[serde(rename_all = "lowercase")]
+ pub enum CommandEffect {
+@@ -529,6 +551,15 @@ impl Command {
+         }
+     }
+ 
++    /// The Tera templates [`Command::render`] renders on this platform.
++    pub(crate) fn templates(&self) -> Vec<String> {
++        match self {
++            Self::Spec(spec) => spec.command.templates(),
++            Self::Shell(script) => vec![script.to_string()],
++            Self::Argv(command) => command.argv.clone(),
++        }
++    }
++
+     pub(crate) fn render(
+         &self,
+         tctx: &tera::Context,
 diff --git a/src/tera.rs b/src/tera.rs
+index 18812e2..83a4f1e 100644
 --- a/src/tera.rs
 +++ b/src/tera.rs
-@@ -11,6 +11,22 @@
+@@ -11,6 +11,24 @@ pub fn render(input: &str, ctx: &Context) -> Result<String> {
      Ok(output)
  }
  
@@ -891,14 +1235,16 @@ diff --git a/src/tera.rs b/src/tera.rs
 +/// context, so a template naming it reads every variable, as does one that
 +/// does not parse, which fails when it renders.
 +pub fn reads_any(input: &str, names: &[&str]) -> bool {
-+    let mut tera = Tera::default();
-+    input.contains("__tera_context")
-+        || tera.add_raw_template("input", input).is_err()
-+        || tera
-+            .get_template_variables("input")
-+            .map_or(true, |variables| {
-+                names.iter().any(|name| variables.contains(name))
-+            })
++    (input.contains("{{") || input.contains("{%"))
++        && (input.contains("__tera_context") || {
++            let mut tera = Tera::default();
++            tera.add_raw_template("input", input).is_err()
++                || tera
++                    .get_template_variables("input")
++                    .map_or(true, |variables| {
++                        names.iter().any(|name| variables.contains(name))
++                    })
++        })
 +}
 +
  static BASE_CONTEXT: LazyLock<tera::Context> = LazyLock::new(|| {

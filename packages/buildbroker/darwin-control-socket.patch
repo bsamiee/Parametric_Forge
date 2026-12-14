@@ -1,16 +1,156 @@
---- a/src/admission.rs
-+++ b/src/admission.rs
-@@ -146,7 +146,6 @@
-     let fifo = shared.lock().unwrap().pool.fifo.clone();
+diff --git i/src/admission.rs w/src/admission.rs
+index bfcf5ac..62585e2 100644
+--- i/src/admission.rs
++++ w/src/admission.rs
+@@ -35,10 +35,12 @@ use nix::sys::socket::{MsgFlags, recv};
+ use std::io::{self, Read};
+ use std::os::fd::AsRawFd;
+ use std::os::unix::net::UnixStream;
+-use std::sync::{Arc, Mutex};
+-use std::thread;
++use std::sync::{Arc, Condvar, Mutex};
+ use std::time::Duration;
+ 
++/// Bound on Condvar wait so FIFO-only token returns and client disconnects are observed promptly without busy-spinning.
++const WAIT_TIMEOUT: Duration = Duration::from_millis(50);
++
+ /// Admission counters and the shared token pool, protected by one mutex.
+ pub(crate) struct State {
+     /// Completed-build counters and daemon snapshot metadata.
+@@ -53,8 +55,20 @@ pub(crate) struct State {
+     pub(crate) waiting: usize,
+ }
+ 
++/// Synchronized admission state paired with a condition variable for event-driven wakeups.
++pub(crate) struct Coordinator {
++    pub(crate) state: Mutex<State>,
++    pub(crate) changed: Condvar,
++}
++
++impl Coordinator {
++    pub(crate) fn new(state: State) -> Arc<Self> {
++        Arc::new(Self { state: Mutex::new(state), changed: Condvar::new() })
++    }
++}
++
+ /// Synchronized admission state shared by connection handlers.
+-pub(crate) type Shared = Arc<Mutex<State>>;
++pub(crate) type Shared = Arc<Coordinator>;
+ 
+ /// Removes a queued request from the waiting count on early exit.
+ struct Waiting<'a> {
+@@ -68,7 +82,8 @@ impl Drop for Waiting<'_> {
+     /// Releases this connection's contribution to admission state.
+     fn drop(&mut self) {
+         if self.queued {
+-            self.shared.lock().unwrap().waiting -= 1;
++            self.shared.state.lock().unwrap().waiting -= 1;
++            self.shared.changed.notify_all();
+         }
+     }
+ }
+@@ -86,7 +101,7 @@ struct Lease {
+ impl Drop for Lease {
+     /// Releases this connection's contribution to admission state.
+     fn drop(&mut self) {
+-        let mut state = self.shared.lock().unwrap();
++        let mut state = self.shared.state.lock().unwrap();
+         let outcome = state.pool.put(self.token);
+         state.active -= 1;
+         if self.granted {
+@@ -99,6 +114,7 @@ impl Drop for Lease {
+             state.draining = true;
+         }
+         drop(state);
++        self.shared.changed.notify_all();
+         if let Err(error) = outcome {
+             error!("cannot return implicit job token: {error}");
+         }
+@@ -119,17 +135,18 @@ fn disconnected(stream: &UnixStream) -> Result<bool> {
+ 
+ /// Waits for an implicit token and retains it until the client disconnects.
+ pub(crate) fn acquire(stream: &mut UnixStream, shared: &Shared) -> Result<()> {
+-    shared.lock().unwrap().waiting += 1;
++    shared.state.lock().unwrap().waiting += 1;
+     let mut waiting = Waiting { shared, queued: true };
+     let mut lease = loop {
+         if disconnected(stream)? {
+             return Ok(());
+         }
+-        let mut state = shared.lock().unwrap();
++        let mut state = shared.state.lock().unwrap();
+         if state.draining {
+             state.waiting -= 1;
+             waiting.queued = false;
+             drop(state);
++            shared.changed.notify_all();
+             send(stream, Response::Error("buildbroker is draining".into()))?;
+             return Ok(());
+         }
+@@ -137,16 +154,16 @@ pub(crate) fn acquire(stream: &mut UnixStream, shared: &Shared) -> Result<()> {
+             state.waiting -= 1;
+             waiting.queued = false;
+             state.active += 1;
++            drop(state);
++            shared.changed.notify_all();
+             break Lease { granted: false, shared: Arc::clone(shared), token };
+         }
+-        drop(state);
+-        thread::sleep(Duration::from_millis(5));
++        let _ = shared.changed.wait_timeout(state, WAIT_TIMEOUT).unwrap();
+     };
+     drop(waiting);
+-    let fifo = shared.lock().unwrap().pool.fifo.clone();
++    let fifo = shared.state.lock().unwrap().pool.fifo.clone();
      send(stream, Response::Granted { fifo })?;
      lease.granted = true;
 -    stream.set_read_timeout(None)?;
      let mut bytes = [0; 256];
      loop {
          match stream.read(&mut bytes) {
---- a/src/client.rs
-+++ b/src/client.rs
-@@ -31,6 +31,7 @@
+@@ -163,12 +180,11 @@ pub(crate) fn acquire(stream: &mut UnixStream, shared: &Shared) -> Result<()> {
+ /// Unit tests for this module.
+ #[cfg(test)]
+ mod tests {
+-    use super::{State, acquire};
++    use super::{Coordinator, State, acquire};
+     use crate::runtime::Paths;
+     use crate::{accounting::Accounting, pool::Pool};
+     use std::net::Shutdown;
+     use std::os::unix::net::UnixStream;
+-    use std::sync::{Arc, Mutex};
+     use std::time::SystemTime;
+     use tempfile::tempdir;
+ 
+@@ -178,17 +194,18 @@ mod tests {
+         let paths = Paths::prepare(root.path().join("runtime")).unwrap();
+         let pool = Pool::create(&paths, 1).unwrap();
+         let accounting = Accounting::new(paths.socket(), SystemTime::now());
+-        let shared = Arc::new(Mutex::new(State {
++        let shared = Coordinator::new(State {
+             accounting,
+             active: 0,
+             draining: false,
+             pool,
+             waiting: 0,
+-        }));
+-        let (client, mut server) = UnixStream::pair().unwrap();
+-        client.shutdown(Shutdown::Read).unwrap();
++        });
++        let (_client, mut server) = UnixStream::pair().unwrap();
++        // Shutting down server write fails send() with EPIPE on both Darwin and Linux while keeping the peer readable.
++        server.shutdown(Shutdown::Write).unwrap();
+         assert!(acquire(&mut server, &shared).is_err());
+-        let state = shared.lock().unwrap();
++        let state = shared.state.lock().unwrap();
+         assert_eq!(0, state.active);
+         assert_eq!(0, state.waiting);
+         let snapshot =
+diff --git i/src/client.rs w/src/client.rs
+index 1e53a6e..a022176 100644
+--- i/src/client.rs
++++ w/src/client.rs
+@@ -31,6 +31,7 @@ use crate::runtime::Paths;
  use crate::snapshot::Stats;
  use anyhow::{Context, Result, bail, ensure};
  use nix::errno::Errno;
@@ -18,7 +158,7 @@
  use nix::poll::{PollFd, PollFlags, poll};
  use nix::sys::socket::{self, AddressFamily, SockFlag, SockType, UnixAddr, sockopt};
  use std::io;
-@@ -41,12 +42,10 @@
+@@ -41,12 +42,10 @@ use std::time::{Duration, Instant};
  
  /// Connects to the control socket with a bounded deadline even under backlog pressure.
  fn connect_bounded(paths: &Paths) -> io::Result<UnixStream> {
@@ -35,9 +175,19 @@
      let address = UnixAddr::new(&paths.socket())?;
      let deadline = Instant::now() + TIMEOUT;
      loop {
---- a/src/daemon.rs
-+++ b/src/daemon.rs
-@@ -34,6 +34,9 @@
+diff --git i/src/daemon.rs w/src/daemon.rs
+index 224d6ed..d0b3bfa 100644
+--- i/src/daemon.rs
++++ w/src/daemon.rs
+@@ -27,19 +27,22 @@
+ //! Control service and synchronized teardown.
+ 
+ use crate::accounting::Accounting;
+-use crate::admission::{self, Shared, State};
++use crate::admission::{self, Coordinator, Shared, State};
+ use crate::pool::Pool;
+ use crate::protocol::{Request, Response, receive, send};
+ use crate::runtime::Paths;
  use anyhow::{Context, Result, ensure};
  use log::warn;
 +use nix::poll::{PollFd, PollFlags, poll};
@@ -47,7 +197,16 @@
 +use std::os::fd::AsFd;
  use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
  use std::os::unix::net::{UnixListener, UnixStream};
-@@ -64,5 +67,7 @@
+-use std::sync::{Arc, Mutex};
++use std::sync::Arc;
+ use std::thread;
+-use std::time::{Duration, SystemTime};
++use std::time::SystemTime;
+ 
+ /// Binds a private control socket after validating any stale socket path.
+ pub(crate) fn listen(paths: &Paths) -> Result<UnixListener> {
+@@ -63,7 +66,9 @@ pub(crate) fn listen(paths: &Paths) -> Result<UnixListener> {
+ }
  
  /// Dispatches one control request against synchronized daemon state.
 -fn handle(mut stream: UnixStream, shared: Shared) -> Result<()> {
@@ -56,20 +215,91 @@
 +    stream.set_nonblocking(false)?;
      let request = match receive(&mut stream) {
          Ok(request) => request,
-@@ -72,5 +77,5 @@
+         Err(error) => {
+@@ -71,9 +76,9 @@ fn handle(mut stream: UnixStream, shared: Shared) -> Result<()> {
+         }
      };
      let response = match request {
 -        Request::Acquire => return admission::acquire(&mut stream, &shared),
 +        Request::Acquire => return admission::acquire(&mut stream, shared),
          Request::Stats { zero } => {
-             let mut state = shared.lock().unwrap();
-@@ -116,17 +121,20 @@
+-            let mut state = shared.lock().unwrap();
++            let mut state = shared.state.lock().unwrap();
+             if zero {
+                 state.accounting.reset(SystemTime::now());
+             }
+@@ -84,7 +89,7 @@ fn handle(mut stream: UnixStream, shared: Shared) -> Result<()> {
+         }
+ 
+         Request::Status => {
+-            let state = shared.lock().unwrap();
++            let state = shared.state.lock().unwrap();
+             Response::Status {
+                 active: state.active,
+                 draining: state.draining,
+@@ -95,64 +100,89 @@ fn handle(mut stream: UnixStream, shared: Shared) -> Result<()> {
+         }
+ 
+         Request::Stop => {
+-            shared.lock().unwrap().draining = true;
+-            loop {
+-                let state = shared.lock().unwrap();
+-                if state.active == 0 && state.waiting == 0 {
+-                    break;
+-                }
+-                drop(state);
+-                thread::sleep(Duration::from_millis(5));
+-            }
++            let mut state = shared.state.lock().unwrap();
++            state.draining = true;
++            shared.changed.notify_all();
++            let _state = shared
++                .changed
++                .wait_while(state, |state| state.active > 0 || state.waiting > 0)
++                .unwrap();
+             Response::Stopped
+         }
+     };
+     send(&mut stream, response)
+ }
+ 
++/// Owns spawned request threads, reaping finished handles and joining all on drop.
++struct JoinSet(Vec<thread::JoinHandle<()>>);
++
++impl JoinSet {
++    fn new() -> Self {
++        Self(Vec::new())
++    }
++
++    fn spawn(&mut self, task: impl FnOnce() + Send + 'static) {
++        self.0.push(thread::spawn(task));
++    }
++
++    fn reap(&mut self) {
++        let (done, pending): (Vec<_>, Vec<_>) =
++            std::mem::take(&mut self.0).into_iter().partition(thread::JoinHandle::is_finished);
++        self.0 = pending;
++        done.into_iter().for_each(|handle| _ = handle.join());
++    }
++}
++
++impl Drop for JoinSet {
++    fn drop(&mut self) {
++        self.0.drain(..).for_each(|handle| _ = handle.join());
++    }
++}
++
+ /// Accepts control connections until shutdown and removes owned runtime endpoints.
+ pub(crate) fn run(paths: &Paths, listener: UnixListener, _owner: File, pool: Pool) -> Result<()> {
+     let accounting = Accounting::new(paths.socket(), SystemTime::now());
      let shared =
-         Arc::new(Mutex::new(State { accounting, active: 0, draining: false, pool, waiting: 0 }));
+-        Arc::new(Mutex::new(State { accounting, active: 0, draining: false, pool, waiting: 0 }));
+-    let mut handlers = Vec::new();
++        Coordinator::new(State { accounting, active: 0, draining: false, pool, waiting: 0 });
 +    // Wake the listener on shutdown or failed FIFO reconciliation, even with no client traffic.
 +    let (shutdown, wake) = UnixStream::pair()?;
 +    let shutdown = Arc::new(shutdown);
-     let mut handlers = Vec::new();
++    let mut handlers = JoinSet::new();
      let outcome = loop {
 -        let state = shared.lock().unwrap();
 -        if state.draining && state.active == 0 && state.waiting == 0 {
@@ -79,21 +309,24 @@
          match listener.accept() {
              Ok((stream, _)) => {
                  let shared = Arc::clone(&shared);
-+                let shutdown = Arc::clone(&shutdown);
-                 handlers.push(thread::spawn(move || {
+-                handlers.push(thread::spawn(move || {
 -                    if let Err(error) = handle(stream, shared) {
++                let shutdown = Arc::clone(&shutdown);
++                handlers.spawn(move || {
 +                    if let Err(error) = handle(stream, &shared) {
                          warn!("control request: {error:#}");
-+                    }
-+                    let state = shared.lock().unwrap();
+                     }
+-                }));
++                    let state = shared.state.lock().unwrap();
 +                    if state.draining && state.active == 0 && state.waiting == 0 {
 +                        let _ = shutdown.shutdown(Shutdown::Write);
-                     }
-                 }));
-@@ -134,5 +142,11 @@
++                    }
++                });
+             }
  
              Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
 -                thread::sleep(Duration::from_millis(5))
++                handlers.reap();
 +                let mut events = [listener.as_fd(), wake.as_fd()]
 +                    .map(|fd| PollFd::new(fd, PollFlags::POLLIN));
 +                match poll(&mut events, None::<u16>) {
@@ -103,9 +336,34 @@
 +                }
              }
  
---- a/src/execution_admission.rs
-+++ b/src/execution_admission.rs
-@@ -53,13 +53,21 @@
+             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+             Err(error) => break Err(error).context("cannot accept control request"),
+         }
+-        let mut index = 0;
+-        while index < handlers.len() {
+-            if handlers[index].is_finished() {
+-                let _ = handlers.swap_remove(index).join();
+-            } else {
+-                index += 1;
+-            }
+-        }
++        handlers.reap();
+     };
+     drop(listener);
+-    for handler in handlers {
+-        let _ = handler.join();
+-    }
++    drop(handlers);
+     fs::remove_file(paths.socket()).context("cannot remove control socket")?;
+-    fs::remove_file(&shared.lock().unwrap().pool.fifo).context("cannot remove token FIFO")?;
++    fs::remove_file(&shared.state.lock().unwrap().pool.fifo).context("cannot remove token FIFO")?;
+     outcome
+ }
+diff --git i/src/execution_admission.rs w/src/execution_admission.rs
+index 39a35c8..7154ead 100644
+--- i/src/execution_admission.rs
++++ w/src/execution_admission.rs
+@@ -53,13 +53,21 @@ pub(crate) struct Allocation {
  /// Starts the service if needed and reserves an implicit token for execution.
  pub(crate) fn acquire(server: &Path) -> Result<Allocation> {
      let paths = Paths::discover()?;
@@ -134,23 +392,107 @@
      let lifecycle = locks::lifecycle(&paths)?;
      let participants = locks::private_file(&paths, "participants.lock", false)?;
      FileExt::lock_shared(&participants)?;
---- a/src/protocol.rs
-+++ b/src/protocol.rs
-@@ -125,10 +125,13 @@
+diff --git i/src/protocol.rs w/src/protocol.rs
+index 9e21253..ed78d70 100644
+--- i/src/protocol.rs
++++ w/src/protocol.rs
+@@ -27,11 +27,12 @@
+ //! Versioned newline-delimited control frames.
+ 
+ use crate::snapshot::Stats;
+-use anyhow::{Result, ensure};
++use anyhow::{Result, bail, ensure};
+ use nix::poll::{PollFd, PollFlags, poll};
++use nix::sys::socket::{MsgFlags, recv};
+ use serde::{Deserialize, Serialize, de::DeserializeOwned};
+ use std::io::{Read, Write};
+-use std::os::fd::AsFd;
++use std::os::fd::{AsFd, AsRawFd};
+ use std::os::unix::net::UnixStream;
+ use std::path::PathBuf;
+ use std::time::{Duration, Instant};
+@@ -124,16 +125,33 @@ pub fn send<T: Serialize>(stream: &mut UnixStream, body: T) -> Result<()> {
+ pub fn receive<T: DeserializeOwned>(stream: &mut UnixStream) -> Result<T> {
      let deadline = Instant::now() + TIMEOUT;
      let mut bytes = Vec::new();
++    let mut chunk = [0u8; 4096];
      loop {
 -        ensure!(Instant::now() < deadline, "control read timed out");
 -        stream.set_read_timeout(Some(
 -            deadline.saturating_duration_since(Instant::now()).max(Duration::from_nanos(1)),
 -        ))?;
+-        let mut byte = [0];
+-        ensure!(stream.read(&mut byte)? == 1, "incomplete control frame");
+-        bytes.push(byte[0]);
 +        // Darwin refuses SO_RCVTIMEO once the peer closes, with its reply still unread.
-+        let remaining = deadline.saturating_duration_since(Instant::now()).as_millis() as u16;
-+        ensure!(remaining > 0, "control read timed out");
-+        match poll(&mut [PollFd::new(stream.as_fd(), PollFlags::POLLIN)], remaining) {
++        let remaining_ms =
++            u64::try_from(deadline.saturating_duration_since(Instant::now()).as_millis())
++                .unwrap_or(u64::MAX);
++        ensure!(remaining_ms > 0, "control read timed out");
++        let timeout = u16::try_from(remaining_ms).unwrap_or(u16::MAX);
++        match poll(&mut [PollFd::new(stream.as_fd(), PollFlags::POLLIN)], timeout) {
 +            Ok(0) | Err(nix::errno::Errno::EINTR) => continue,
 +            result => result?,
 +        };
-         let mut byte = [0];
-         ensure!(stream.read(&mut byte)? == 1, "incomplete control frame");
-         bytes.push(byte[0]);
++        let cap = chunk.len().min((MAX_FRAME + 1).saturating_sub(bytes.len()));
++        let peeked = match recv(stream.as_raw_fd(), &mut chunk[..cap], MsgFlags::MSG_PEEK) {
++            Ok(0) => bail!("incomplete control frame"),
++            Ok(count) => count,
++            Err(nix::errno::Errno::EINTR) => continue,
++            Err(error) => return Err(error.into()),
++        };
++        let (take, complete) = match chunk[..peeked].iter().position(|&b| b == b'\n') {
++            Some(end) => (end + 1, true),
++            None => (peeked, false),
++        };
++        stream.read_exact(&mut chunk[..take])?;
++        bytes.extend_from_slice(&chunk[..take]);
+         ensure!(bytes.len() <= MAX_FRAME, "control message exceeds 8 KiB");
+-        if byte[0] == b'\n' {
++        if complete {
+             break;
+         }
+     }
+@@ -182,9 +200,14 @@ mod tests {
+             vec![b'x'; 8193],
+         ] {
+             let (mut client, mut server) = UnixStream::pair().unwrap();
+-            client.write_all(&bytes).unwrap();
+-            client.shutdown(Shutdown::Write).unwrap();
+-            assert!(receive::<Request>(&mut server).is_err());
++            // Write on a scoped thread so 8193-byte frames never deadlock on Darwin's 8192-byte AF_UNIX SO_SNDBUF.
++            std::thread::scope(|scope| {
++                scope.spawn(|| {
++                    let _ = client.write_all(&bytes);
++                    let _ = client.shutdown(Shutdown::Write);
++                });
++                assert!(receive::<Request>(&mut server).is_err());
++            });
+         }
+     }
+ }
+diff --git i/tests/suites/lifecycle_suite.rs w/tests/suites/lifecycle_suite.rs
+index 8733f00..91987e2 100644
+--- i/tests/suites/lifecycle_suite.rs
++++ w/tests/suites/lifecycle_suite.rs
+@@ -31,7 +31,6 @@ use assert_cmd::Command as AssertCommand;
+ use buildbroker::protocol::{Request, Response, receive, send};
+ use std::fs::{self, Permissions};
+ use std::io::Write;
+-use std::net::Shutdown;
+ use std::os::unix::fs::{PermissionsExt, symlink};
+ use std::os::unix::net::{UnixListener, UnixStream};
+ use std::process::{Command, Stdio};
+@@ -100,9 +99,9 @@ fn test_detached_daemon_log_format() {
+         .success()
+         .stderr("");
+ 
+-    let mut stream = UnixStream::connect(service.runtime.join("control.sock")).unwrap();
+-    stream.shutdown(Shutdown::Read).unwrap();
+-    send(&mut stream, Request::Status).unwrap();
++    // Closing immediately causes the daemon's error reply to fail with EPIPE on both Darwin and Linux.
++    let stream = UnixStream::connect(service.runtime.join("control.sock")).unwrap();
++    drop(stream);
+ 
+     let file = service.runtime.join("daemon.log");
+     wait(|| fs::read_to_string(&file).unwrap().contains("control request:"));

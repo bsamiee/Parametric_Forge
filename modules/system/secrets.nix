@@ -246,13 +246,12 @@ in
               nixTokens = {
                 path = secretFiles.tokens;
                 content = credentials.tokens;
+                # nix-daemon loads !include nix-tokens.conf once at startup, so restart it whenever its hash changes
+                services = [ "nix-daemon" ];
               };
             };
-            # Nix daemon and publisher reread these files per job, so a change only orders them
-            systemdIntegration.services = [
-              "nix-daemon"
-            ]
-            ++ lib.optional config.local.nix.publish "nix-publish";
+            # Publisher rereads AWS credentials per drain run, so a change only orders it
+            systemdIntegration.services = lib.optional config.local.nix.publish "nix-publish";
           };
         };
     };
@@ -397,8 +396,10 @@ in
               local tmp
               tmp=''${| mk_tmp "$2"; }
               printf '%s' "$1" >"$tmp"
-              cmp -s "$tmp" "$2" || mv -fT -- "$tmp" "$2"
+              cmp -s "$tmp" "$2" && { chmod -- 600 "$2"; REPLY=0; return 0; }
+              mv -fT -- "$tmp" "$2"
               chmod -- 600 "$2"
+              REPLY=1
             }
 
             ((!reauth)) || reauth_account || exit 1
@@ -436,6 +437,13 @@ in
             rm -f -- ${lib.escapeShellArg opManifest}
             commit "''${parts[${toString (fileIndex - 2)}]}" ${lib.escapeShellArg secretFiles.awsCredentials}
             commit "''${parts[${toString (fileIndex - 1)}]}" ${lib.escapeShellArg secretFiles.tokens}
+            (( ! REPLY )) || ${
+              {
+                true = "sudo -n /bin/launchctl kickstart -k system/org.nixos.nix-daemon 2>/dev/null || :";
+                false = "sudo -n systemctl try-restart nix-daemon.service 2>/dev/null || :";
+              }
+              .${lib.boolToString isDarwin}
+            }
             commit "''${header//@stamp@/''${stamp:0:16}}"$'\n'"$body" "$cache_file"
             ${lib.concatImapStringsSep "\n" (index: file: ''
               [[ -s ${lib.escapeShellArg file} ]] || { install -d -m 0700 ${lib.escapeShellArg (dirOf file)} && commit "''${parts[${
@@ -530,7 +538,6 @@ in
                 local key=
                 ! zstat -H st -- ${lib.escapeShellArg opCache} 2>/dev/null || key="$st[device]:$st[inode]:$st[mtime]"
                 [[ $key != "$_session_cache_key" ]] || return 0
-                (( ! $+functions[_flakenv_leave] )) || [[ -z ''${_FLAKENV_ACTIVE_DIR-} ]] || _flakenv_leave || return 0
                 _session-cache-load "$key" && _session_cache_key=$key
                 return 0
               }

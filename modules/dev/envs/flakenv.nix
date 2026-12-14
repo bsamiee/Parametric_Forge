@@ -1,4 +1,4 @@
-{ inputs, lib, ... }:
+{ lib, ... }:
 let
   trustedDirs =
     host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
@@ -106,11 +106,15 @@ in
       # --- [DEFINITIONS]
 
       config.local.redeploy.cleaners = {
-        cargo-gc.command = ''
-          ${
-            lib.getExe' (inputs.rust-overlay.lib.mkRustBin { } pkgs).nightly.latest.minimal "cargo"
-          } -Zgc clean gc --max-src-age="7 days"
-        '';
+        cargo-gc = {
+          unlessRunning = "cargo";
+          command = ''
+            cargo_home=''${CARGO_HOME:-${lib.escapeShellArg "${homeDir}/.cargo"}}
+            [[ ! -d $cargo_home/registry/src ]] || fd --hidden --no-ignore --min-depth 2 --max-depth 2 --type d --changed-before 7d . "$cargo_home/registry/src" -X rm -rf --
+            [[ ! -d $cargo_home/registry/cache ]] || fd --hidden --no-ignore --type f --extension crate --changed-before 30d . "$cargo_home/registry/cache" -X rm -f --
+            [[ ! -d $cargo_home/git/checkouts ]] || fd --hidden --no-ignore --min-depth 2 --max-depth 2 --type d --changed-before 30d . "$cargo_home/git/checkouts" -X rm -rf --
+          '';
+        };
         flakenv.command = "${lib.getExe pkgs.local.flakenv} prune";
       };
 

@@ -141,7 +141,17 @@ in
     };
     "%USERPROFILE%\\.config\\starship.toml" =
       toml.generate "starship.toml" config.programs.starship.settings;
-    "%USERPROFILE%\\.config\\atuin\\config.toml" = toml.generate "atuin.toml" (portable atuin.settings);
+    "%USERPROFILE%\\.config\\atuin\\config.toml" = toml.generate "atuin.toml" (
+      (removeAttrs (portable atuin.settings) [
+        "daemon"
+        "interrupt"
+        "output"
+        "threads"
+      ])
+      // {
+        search_mode = "fuzzy";
+      }
+    );
     "%USERPROFILE%\\.config\\atuin\\themes\\${theme.name}.toml" =
       toml.generate "atuin-theme.toml" atuin.constructFiles.theme.value;
     # Guest git signs and pushes through the 1Password agent on the OpenSSH pipe

@@ -34,109 +34,133 @@ in
       ...
     }:
     let
+      inherit (lib) mkOption types;
       inherit (config.nix) linux-builder;
-      inherit (config.local) host user;
+      inherit (config.local) user;
+      inherit (config.local.site.network) caches;
       inherit (pkgs.local) vzvm;
+      cfg = config.local.linuxBuilder;
       guest = linux-builder.package.nixosConfig;
-      # Probe vzvm opens once the idle period ends; a container ID in reply keeps the guest running
-      busyPort = 1024;
+      option = type: default: mkOption { inherit type default; };
+      privateCache = caches.private;
+      privateSubstituter = privateCache.readUrl;
     in
     {
-      # Runner presses the guest's power button and waits 30 s before forcing it off, past launchd's 20 s default
-      launchd.daemons.linux-builder.serviceConfig.ExitTimeOut = 45;
-      # Precedes nix-darwin's 100-linux-builder.conf: the IPv4 loopback skips a refused ::1 dial, and AES-GCM moves 1.5x the bytes ChaCha20 does
-      environment.etc."ssh/ssh_config.d/095-linux-builder.conf".text = ''
-        Host linux-builder
-          Hostname 127.0.0.1
-          Ciphers ^aes128-gcm@openssh.com
-      '';
-      system.activationScripts.preActivation.text = lib.mkAfter (
-        growDisk pkgs (lib.escapeShellArg linux-builder.workingDirectory) guest
-      );
-      nix.linux-builder = {
-        enable = true;
-        package = pkgs.darwin.linux-builder-vz;
-        # Builds share the vCPUs, so memory bounds concurrency at 4 GiB a job
-        maxJobs = lib.mkDefault (lib.max 1 (builtins.div guest.virtualisation.memorySize 4096));
-        # Guest daemon owns its platforms and features, Rosetta adding x86_64-linux and nested virtualization kvm
-        systems = [ guest.nixpkgs.hostPlatform.system ] ++ guest.nix.settings.extra-platforms or [ ];
-        supportedFeatures =
-          guest.nix.settings.system-features ++ guest.nix.settings.extra-system-features or [ ];
-        config =
-          {
-            config,
-            modulesPath,
-            pkgs,
-            ...
-          }:
-          {
-            # Guest evaluates on plain nixpkgs, so the Docker aspect falls back to upstream Docker
-            imports = [
-              (modulesPath + "/profiles/headless.nix")
-            ]
-            ++ (with aspects.nixos; [
-              docker
-              kernel
-              memory
-              vz-guest
-            ]);
-            # Every build takes all vCPUs, as on the host
-            nix.settings = publicNixSettings // {
-              max-jobs = lib.mkDefault linux-builder.maxJobs;
-            };
-            nix.package = nixFor pkgs;
-            virtualisation = {
-              # Idle vCPUs cost the host nothing, so the guest sees every build core
-              inherit (host) cores;
-              darwin-builder = {
-                memorySize = 12 * 1024;
-                diskSize = 96 * 1024;
-                # Host thresholds, since images and the store share the data disk
-                min-free = 10 * 1024 * 1024 * 1024;
-                max-free = 30 * 1024 * 1024 * 1024;
+
+      # --- [OPTIONS]
+
+      options.local.linuxBuilder = {
+        maxJobs = option types.ints.positive 2;
+        cores = option types.ints.positive 6;
+        memorySize = option types.ints.positive (12 * 1024);
+        diskSize = option types.ints.positive (96 * 1024);
+        minFree = option types.ints.positive (10 * 1024 * 1024 * 1024);
+        maxFree = option types.ints.positive (30 * 1024 * 1024 * 1024);
+        busyPort = option types.port 1024;
+        exitTimeout = option types.ints.positive 45;
+      };
+
+      # --- [LINUX_BUILDER]
+
+      config = {
+        # Runner presses the guest's power button and waits 30 s before forcing it off, past launchd's 20 s default
+        launchd.daemons.linux-builder.serviceConfig.ExitTimeOut = cfg.exitTimeout;
+        # Precedes nix-darwin's 100-linux-builder.conf: the IPv4 loopback skips a refused ::1 dial, and AES-GCM moves 1.5x the bytes ChaCha20 does
+        environment.etc."ssh/ssh_config.d/095-linux-builder.conf".text = ''
+          Host linux-builder
+            Hostname 127.0.0.1
+            Ciphers ^aes128-gcm@openssh.com
+        '';
+        system.activationScripts.preActivation.text = lib.mkAfter (
+          growDisk pkgs (lib.escapeShellArg linux-builder.workingDirectory) guest
+        );
+        nix.linux-builder = {
+          enable = true;
+          package = pkgs.darwin.linux-builder-vz;
+          maxJobs = lib.mkDefault cfg.maxJobs;
+          # Guest daemon owns its platforms and features, Rosetta adding x86_64-linux and nested virtualization kvm
+          systems = [ guest.nixpkgs.hostPlatform.system ] ++ guest.nix.settings.extra-platforms or [ ];
+          supportedFeatures =
+            guest.nix.settings.system-features ++ guest.nix.settings.extra-system-features or [ ];
+          config =
+            {
+              config,
+              modulesPath,
+              pkgs,
+              ...
+            }:
+            {
+              # Guest evaluates on plain nixpkgs, so the Docker aspect falls back to upstream Docker
+              imports = [
+                (modulesPath + "/profiles/headless.nix")
+              ]
+              ++ (with aspects.nixos; [
+                docker
+                kernel
+                memory
+                vz-guest
+              ]);
+              nix.settings = publicNixSettings // {
+                max-jobs = lib.mkDefault cfg.maxJobs;
+                cores = lib.mkDefault cfg.cores;
+                extra-substituters = lib.unique (
+                  (publicNixSettings.extra-substituters or [ ]) ++ [ privateSubstituter ]
+                );
+                extra-trusted-public-keys = lib.unique (
+                  (publicNixSettings.extra-trusted-public-keys or [ ]) ++ [ privateCache.publicKey ]
+                );
               };
-              vz = {
-                # Local runner carries the read-only share, fixed MAC and busy probe patches the guest modules write
-                package = vzvm;
-                # Builder profile's 10-minute idle stop waits while a container runs
-                extraConfig.busyVsockPort = busyPort;
-                # M3 or newer under macOS 15 boots the guest at EL2 with a working /dev/kvm
-                nestedVirtualization = true;
+              nix.package = nixFor pkgs;
+              virtualisation = {
+                cores = lib.mkDefault cfg.cores;
+                darwin-builder = {
+                  inherit (cfg) memorySize diskSize;
+                  min-free = cfg.minFree;
+                  max-free = cfg.maxFree;
+                };
+                vz = {
+                  # Local runner carries the read-only share, fixed MAC and busy probe patches the guest modules write
+                  package = vzvm;
+                  # Builder profile's 10-minute idle stop waits while a container runs
+                  extraConfig.busyVsockPort = cfg.busyPort;
+                  # M3 or newer under macOS 15 boots the guest at EL2 with a working /dev/kvm
+                  nestedVirtualization = true;
+                };
+                docker = {
+                  enable = true;
+                  # Each boot serves builds first; the engine starts on the first Docker call
+                  enableOnBoot = false;
+                };
               };
-              docker = {
-                enable = true;
-                # Each boot serves builds first; the engine starts on the first Docker call
-                enableOnBoot = false;
+              # Answers the idle probe with running container IDs, and with nothing while the engine is down
+              systemd.sockets.container-busy = {
+                wantedBy = [ "sockets.target" ];
+                socketConfig = {
+                  ListenStream = "vsock::${toString cfg.busyPort}";
+                  Accept = true;
+                };
               };
-            };
-            # Answers the idle probe with running container IDs, and with nothing while the engine is down
-            systemd.sockets.container-busy = {
-              wantedBy = [ "sockets.target" ];
-              socketConfig = {
-                ListenStream = "vsock::${toString busyPort}";
-                Accept = true;
+              systemd.services."container-busy@" = {
+                serviceConfig = {
+                  ExecStart = "${lib.getExe' config.systemd.package "systemctl"} list-units --type=scope --state=running --plain --no-legend docker-*.scope";
+                  StandardOutput = "socket";
+                  StandardError = "journal";
+                };
               };
-            };
-            systemd.services."container-busy@" = {
-              serviceConfig = {
-                ExecStart = "${lib.getExe' config.systemd.package "systemctl"} list-units --type=scope --state=running --plain --no-legend docker-*.scope";
-                StandardOutput = "socket";
-                StandardError = "journal";
+              # vzvm stops the guest through the ACPI power button, which logind handles without polkit
+              security.polkit.enable = lib.mkForce false;
+              users.users.${user.username} = {
+                isNormalUser = true;
+                extraGroups = [ config.users.groups.docker.name ];
+                openssh.authorizedKeys.keys = [ user.sshPublicKey ];
               };
+              # Builder profile forces its staged key file, and declared account keys join it
+              services.openssh.authorizedKeysFiles = lib.mkOverride 40 [
+                "/run/builder-keys/%u_ed25519.pub"
+                "/etc/ssh/authorized_keys.d/%u"
+              ];
             };
-            # vzvm stops the guest through the ACPI power button, which logind handles without polkit
-            security.polkit.enable = lib.mkForce false;
-            users.users.${user.username} = {
-              isNormalUser = true;
-              extraGroups = [ config.users.groups.docker.name ];
-              openssh.authorizedKeys.keys = [ user.sshPublicKey ];
-            };
-            # Builder profile forces its staged key file, and declared account keys join it
-            services.openssh.authorizedKeysFiles = lib.mkOverride 40 [
-              "/run/builder-keys/%u_ed25519.pub"
-              "/etc/ssh/authorized_keys.d/%u"
-            ];
-          };
+        };
       };
     };
 
@@ -220,16 +244,14 @@ in
           "systemd.tty.rows.console=24"
           "systemd.tty.columns.console=80"
         ];
-        # Runner creates the data disk once, so a larger declared size reaches the filesystem at boot, and discard shrinks the sparse file as the guest frees blocks
+        # Runner creates the data disk once, so a larger declared size reaches the filesystem at boot; weekly fstrim reclaims sparse blocks off the write path
         fileSystems."/nix" = lib.mkIf persistent (
           lib.mkVMOverride {
             autoResize = true;
-            options = [
-              "noatime"
-              "discard"
-            ];
+            options = [ "noatime" ];
           }
         );
+        services.fstrim.enable = lib.mkIf persistent true;
         # Root is tmpfs, so a container engine keeps images and volumes, and persistent timers their last run, on the data disk
         virtualisation.docker.daemon.settings.data-root = lib.mkIf persistent "/nix/var/lib/docker";
         systemd.tmpfiles.settings.vz-guest = lib.mkIf persistent {
@@ -238,8 +260,23 @@ in
           # rosettad creates its cache directory without parents and aborts on a fresh disk
           ${cache}.d = { };
         };
-        # Data disk keeps the path database while each boot brings its own store image, so rows of paths the old image held go
-        systemd.services.register-nix-paths.postStart = lib.mkIf persistent "${lib.getExe' config.nix.package.out "nix-store"} --verify || :";
+        # Verify the persistent path database weekly in the background instead of blocking every guest wake-up
+        systemd.services.nix-store-verify = lib.mkIf persistent {
+          description = "Verify Nix store path database";
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${lib.getExe' config.nix.package.out "nix-store"} --verify";
+            Nice = 15;
+            IOSchedulingClass = "idle";
+          };
+        };
+        systemd.timers.nix-store-verify = lib.mkIf persistent {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = "weekly";
+            Persistent = true;
+          };
+        };
         # Rosetta's ahead-of-time cache answers on the socket the runner's caching option names, kept on the data disk
         systemd.services.rosettad = lib.mkIf (rosetta.enable && persistent) {
           wantedBy = [ "multi-user.target" ];
