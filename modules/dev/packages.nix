@@ -63,30 +63,9 @@ in
       let
         inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux system;
         llmAgents = inputs.llm-agents.packages.${system};
-
-        # --- [AGENT_LAUNCHERS]
-
         agents = agentsFor llmAgents;
-        # Native installs stay ahead of the older CI CLI a project shell can carry; exec keeps argv[0] writable for self-updates
-        agentLaunchers = pkgs.runCommandLocal "agent-launchers" { } (
-          ''
-            mkdir -p "$out/bin"
-          ''
-          + lib.concatMapAttrsStringSep "\n" (name: _: ''
-            cat > "$out/bin/${name}" <<'EOF'
-            #!/bin/sh
-            exec ${lib.escapeShellArg "${config.xdg.binHome}/${name}"} "$@"
-            EOF
-            chmod +x "$out/bin/${name}"
-          '') agents
-        );
       in
       {
-
-        # --- [DEFINITIONS]
-
-        # Native launchers stay ahead of the older CI CLI a project shell can carry
-        local.shell.prependPath = lib.optional isDarwin "${agentLaunchers}/bin";
 
         # --- [PACKAGES]
 
@@ -118,7 +97,6 @@ in
           (pkgFor "hk")
           pkgs.jactionlint
           pkgs.luajitPackages.luacheck
-          pkgs.shellcheck
           pkgs.shfmt
           (pkgFor "tombi")
           pkgs.zizmor
@@ -129,6 +107,10 @@ in
 
         ]
         ++ lib.optionals isDarwin [
+
+          # --- [AGENTS]
+
+          llmAgents.pi
 
           # --- [BUILD_TOOLS]
 

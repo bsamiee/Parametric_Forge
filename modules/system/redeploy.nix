@@ -73,7 +73,7 @@
           };
         };
         kexecLoad = "p=$(readlink -f ${profile}) && install -m 0600 \"$p/initrd\" /run/kexec-initrd && { [[ ! -e $p/append-initrd-secrets ]] || \"$p/append-initrd-secrets\" /run/kexec-initrd; } && kexec --load \"$p/kernel\" --initrd=/run/kexec-initrd --append=\"$(<\"$p/kernel-params\") init=$p/init\"";
-        # Shared 1-state profile-wipe and dead-auto-gcroot cleanup (used on remote hosts post-switch and locally in redeploy clean)
+        # Shared 1-state profile-wipe and dead-auto-gcroot cleanup (0-fork GLOBSORT=-numeric replaces printf | sort -V | tail -n 1)
         wipeProfiles =
           {
             userProfiles,
@@ -85,7 +85,9 @@
           ''
             for p in /nix/var/nix/profiles/* /nix/var/nix/profiles/system-profiles/* /nix/var/nix/profiles/per-user/*/* ${userProfiles}/* ${flakenvRoot}/*/*/profile; do
               [[ -L $p && -e $p && $p != *-link ]] || continue
+              GLOBSORT=-numeric
               gens=("$p"-[0-9]*-link)
+              unset GLOBSORT
               (( ''${#gens[@]} > 1 )) || continue
               sel=$(readlink "$p")
               [[ $sel == "''${p##*/}"-+([0-9])-link || $sel == "$p"-+([0-9])-link ]] || continue
@@ -104,7 +106,7 @@
                   ''
                     nix profile wipe-history --profile "$p"
                     if [[ $p == /nix/var/nix/profiles/system && -x $p/bin/switch-to-configuration ]]; then
-                      newest=$(printf '%s\n' "''${gens[@]}" | sort -V | tail -n 1)
+                      newest=''${gens[0]-}
                       [[ ''${newest##*/} == "''${sel##*/}" ]] || "$p/bin/switch-to-configuration" boot
                     fi
                   ''
@@ -131,7 +133,7 @@
               fi
             ''}
           '';
-        # Post-verified-switch 1-state retirement: unlink remote candidate, wipe prior generations across all profiles, sweep dead auto-gcroots, run full GC
+        # Post-verified-switch clean retirement: immediately drop prior generation (<0.5s) and trigger async store GC with zero terminal block
         retireScript = peer: ''
           set -euo pipefail
           shopt -s extglob nullglob
@@ -142,7 +144,12 @@
             flakeRegistry = lib.escapeShellArg "${peer.homeDir}/.cache/nix/flake-registry.json";
             legacyCandidates = lib.escapeShellArg "${peer.homeDir}/.local/state/redeploy/candidates";
           }}
-          nh clean all
+          ${
+            if peer.class == "darwin" then
+              "/bin/launchctl kickstart system/org.nixos.nh-clean >/dev/null 2>&1 || :"
+            else
+              "systemctl start --no-block nh-clean.service >/dev/null 2>&1 || :"
+          }
         '';
         targets = lib.genAttrs ([ host.name ] ++ fleet) (
           name:
@@ -268,7 +275,8 @@
           ];
           text = ''
             set -Eeuo pipefail
-            shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+            shopt -s array_expand_once bash_source_fullpath extglob inherit_errexit lastpipe nullglob varredir_close
+            enable mkdir mktemp realpath rm stat
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
             declare -ar argv=("$@")
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
@@ -316,15 +324,17 @@
             # Entries of existing DIRS up to MAX_DEPTH matching REGEX, older than AGE, held by no GC root, passing the row's when
             reap() {
               local depth=$1 age=$2 match=$3 path d
-              local -a existing=() dirs=() entries=() doomed=()
+              local -a existing=() resolved=() entries=() doomed=()
               for d in "''${@:4}"; do
                 [[ ! -e $d ]] || existing+=("$d")
               done
               (( ''${#existing[@]} )) || return 0
-              mapfile -t dirs < <(realpath -e -- "''${existing[@]}" | sort -u)
-              wait "$!"
-              (( ''${#dirs[@]} )) || return 0
-              mapfile -t -d "" entries < <(fd --hidden --no-ignore --max-depth "$depth" --owner "$USER" --changed-before "$age" --print0 -- "$match" "''${dirs[@]}")
+              realpath -q -c -a resolved "''${existing[@]}" || :
+              (( ''${#resolved[@]} )) || return 0
+              local pairs=""
+              printf -v pairs '[%q]= ' "''${resolved[@]}"
+              local -A uniq_dirs="($pairs)"
+              mapfile -t -d "" entries < <(fd --hidden --no-ignore --max-depth "$depth" --owner "$USER" --changed-before "$age" --print0 -- "$match" "''${!uniq_dirs[@]}")
               wait "$!"
               for path in "''${entries[@]}"; do
                 path=''${path%/}
@@ -401,12 +411,18 @@
                 ${nh} "''${os[$h]}" switch "$flake" -H "$h" ''${ssh[$h]:+--build-host "''${ssh[$h]}" --target-host "''${ssh[$h]}"} "''${extra[@]}"
               fi
             }
-            # Verified host drops transient candidates, retires prior generations and dead auto-gcroots, and runs full GC; failure reactivates the prior path directly
+            # Verified host drops transient candidates, retires prior generations and triggers async GC; failure reactivates the prior path directly
             activate() {
               local h=$1 out=$2 ran="" since qout qprev
-              local -a was
+              local -a was=()
               printf -v qout '%q' "$out"
-              mapfile -t was < <(on "$h" 'readlink -f /run/current-system ${profile}; readlink ${profile}; date +%s')
+              # Fixed 4-line record with $EPOCHSECONDS eliminates date +%s fork and missing-profile field-shift bug
+              mapfile -t was < <(on "$h" '
+                cur=$(readlink -f /run/current-system 2>/dev/null || :)
+                prof=$(readlink -f ${profile} 2>/dev/null || :)
+                link=$(readlink ${profile} 2>/dev/null || :)
+                printf "%s\n%s\n%s\n%s\n" "$cur" "$prof" "$link" "$EPOCHSECONDS"
+              ')
               wait "$!"
               since=''${was[3]-}
               [[ ''${was[0]-} != "$out" || ''${was[1]-} != "$out" ]] || ran=1 since=
@@ -433,85 +449,107 @@
               return 1
             }
             rollout() {
-              local h memo drv out_path qout rc
-              local -a pids=() logs=()
+              local h memo drv out_path qout rc t_prefetch t_eval t_start pid=""
+              local -a pids=() logs=() eval_attrs=() drvs=()
+              local -A host_jobs=()
               (( $# )) || return 0
+              t_start=$SECONDS
               mkdir -p -- ${lib.escapeShellArg sshControlDir}
               chmod 700 -- ${lib.escapeShellArg sshControlDir}
-              run_dir=''${ mktemp -d; }
+              mktemp -d -v run_dir >/dev/null
               trap cleanup EXIT
               rm -rf -- "$log"
               mkdir -p -- "$log"
               # One locked snapshot of the tree feeds every evaluation, build and activation of the run
               flake=$(nix flake prefetch --json --out-link "$log/source" "$flake" | jq -r '"path:\(.storePath)?narHash=\(.hash)"') || return
+              t_prefetch=$((SECONDS - t_start))
               # Evaluation cache replays no warnings, so a snapshot keeps the logs of its first evaluations
               memo=''${flake%%\?*} memo=${evaluations}/''${memo##*/}
               [[ -d $memo ]] || { rm -rf -- ${evaluations}; mkdir -p -- "$memo"; }
-              # Each host evaluates and builds its realized toplevel with a transient output root (never .drv roots); failed builds skip GC so completed paths resume immediately
+
+              # Evaluate all requested hosts in ONE nix process (zero SQLite eval-cache / fetcher-lock contention)
+              t_eval=$SECONDS
               for h; do
                 echo 'evaluation failed' >"$log/$h.stage"
                 : >"$log/$h.build.json"
-                set -m
-                {
+                : >"$log/$h.log"
+                eval_attrs+=("$flake#''${attr[$h]}")
+              done
+              rc=0
+              "''${Nix[@]}" path-info --derivation --json-log-path "$log/eval.json" "''${eval_attrs[@]}" >"$log/eval.drvs" 2>/dev/null || rc=$?
+              if (( rc == 0 )); then
+                cp --update=none -- "$log/eval.json" "$memo/" && cp -- "$memo/eval.json" "$log/"
+                mapfile -t drvs <"$log/eval.drvs"
+                local idx=0
+                for h; do
+                  printf '%s\n' "''${drvs[$idx]-}" >"$log/$h.drv"
+                  idx=$((idx + 1))
+                done
+              else
+                # Partial multi-host eval failure: fall back serially per host so working hosts proceed with isolated diagnostics
+                for h; do
                   rc=0
                   "''${Nix[@]}" path-info --derivation --json-log-path "$log/$h.json" "$flake#''${attr[$h]}" >"$log/$h.drv" 2>/dev/null || rc=$?
-                  (( rc == 0 || rc < 128 )) || exit "$rc"
+                  (( rc == 0 || rc < 128 )) || return "$rc"
                   cp --update=none -- "$log/$h.json" "$memo/" && cp -- "$memo/$h.json" "$log/"
-                  if [[ -s $log/$h.drv ]]; then
-                    drv=$(<"$log/$h.drv")
-                    echo 'build failed, completed store paths kept for resume' >"$log/$h.stage"
-                    if [[ -z ''${ssh[$h]} ]]; then
-                      "''${Nix[@]}" build "$drv^*" --out-link "$run_dir/$h.out-link" \
-                        --print-out-paths --json-log-path "$log/$h.build.json" >"$log/$h.out" 2>/dev/null
-                    else
-                      "''${Nix[@]}" build "$drv^*" --store "ssh-ng://''${ssh[$h]}" --eval-store auto \
-                        --no-link --print-out-paths --json-log-path "$log/$h.build.json" >"$log/$h.out" 2>/dev/null \
-                        && out_path=$(<"$log/$h.out") \
-                        && printf -v qout '%q' "$out_path" \
-                        && on "$h" "nix-store --add-root /run/redeploy-candidate --realise $qout >/dev/null"
-                    fi
+                done
+              fi
+              t_eval=$((SECONDS - t_eval))
+
+              # Per-host pipelined build -> activate -> verify -> retire (zero global barrier wait between fast and slow hosts!)
+              for h; do
+                [[ -s $log/$h.drv ]] || continue
+                set -m
+                {
+                  local b_start=$SECONDS a_start
+                  drv=$(<"$log/$h.drv")
+                  echo 'build failed, completed store paths kept for resume' >"$log/$h.stage"
+                  if [[ -z ''${ssh[$h]} ]]; then
+                    "''${Nix[@]}" build "$drv^*" --out-link "$run_dir/$h.out-link" \
+                      --print-out-paths --json-log-path "$log/$h.build.json" >"$log/$h.out" 2>/dev/null
+                  else
+                    "''${Nix[@]}" build "$drv^*" --store "ssh-ng://''${ssh[$h]}" --eval-store auto \
+                      --no-link --print-out-paths --json-log-path "$log/$h.build.json" >"$log/$h.out" 2>/dev/null \
+                      && out_path=$(<"$log/$h.out") \
+                      && printf -v qout '%q' "$out_path" \
+                      && on "$h" "nix-store --add-root /run/redeploy-candidate --realise $qout >/dev/null"
+                  fi
+                  printf '%d\n' $((SECONDS - b_start)) >"$log/$h.build_s"
+                  if [[ -s $log/$h.out ]]; then
+                    a_start=$SECONDS
+                    echo 'verification and rollback failed' >"$log/$h.stage"
+                    rc=0
+                    activate "$h" "$(<"$log/$h.out")" >>"$log/$h.log" 2>&1 || rc=$?
+                    (( rc < 128 )) || exit "$rc"
+                    [[ -z ''${journal[$h]} ]] || on "$h" "''${journal[$h]}$((SECONDS - a_start + 1))s" >>"$log/$h.log" 2>&1
+                    printf '%d\n' $((SECONDS - a_start)) >"$log/$h.activate_s"
+                    (( rc == 0 )) || exit "$rc"
                   fi
                 } </dev/null &
                 active_pgids+=("$!")
+                host_jobs[$!]=$h
                 pids+=("--pid=$!")
                 logs+=("$log/$h.build.json")
                 set +m
               done
-              rc=0
-              tail -qn +1 -s 0.1 -f "''${pids[@]}" -- "''${logs[@]}" | rom --json || rc=$?
-              (( rc == 0 || rc < 128 )) || return "$rc"
-              wait || :
-              active_pgids=()
-              # Direct activation needs only realized store paths, so drop $log/source before any host runs post-switch GC
-              (( ''${#extra[@]} )) || rm -f -- "$log/source"
-              pids=() logs=()
-              for h; do
-                [[ -s $log/$h.out ]] || continue
-                echo 'verification and rollback failed' >"$log/$h.stage"
-                : >"$log/$h.log"
-                set -m
-                {
-                  t=$SECONDS
-                  rc=0
-                  activate "$h" "$(<"$log/$h.out")" || rc=$?
-                  (( rc < 128 )) || exit "$rc"
-                  [[ -z ''${journal[$h]} ]] || on "$h" "''${journal[$h]}$((SECONDS - t + 1))s"
-                } </dev/null >>"$log/$h.log" 2>&1 &
-                active_pgids+=("$!")
-                pids+=("--pid=$!")
-                logs+=("$log/$h.log")
-                set +m
-              done
               if (( ''${#pids[@]} )); then
                 rc=0
-                tail -n +1 -f "''${pids[@]}" -- "''${logs[@]}" || rc=$?
+                tail -qn +1 -s 0.1 -f "''${pids[@]}" -- "''${logs[@]}" | rom --json || rc=$?
                 (( rc == 0 || rc < 128 )) || return "$rc"
+                for _ in "''${!host_jobs[@]}"; do
+                  wait -n -p pid "''${!host_jobs[@]}" || :
+                done
               fi
-              wait || :
               active_pgids=()
               rm -f -- "$log/source"
-              printf '\n'
-              for h; do printf '%-12s %s\n' "$h" "$(<"$log/$h.stage")"; done
+              for h; do [[ ! -s $log/$h.log ]] || { printf '\n==> %s\n' "$h"; cat -- "$log/$h.log"; }; done
+              printf '\nredeploy: prefetch=%ds eval=%ds total=%ds\n' "$t_prefetch" "$t_eval" $((SECONDS - t_start))
+              for h; do
+                local bs="" as=""
+                [[ ! -r $log/$h.build_s ]] || bs=" build=$(<"$log/$h.build_s")s"
+                [[ ! -r $log/$h.activate_s ]] || as=" activate=$(<"$log/$h.activate_s")s"
+                printf '%-12s %s%s%s\n' "$h" "$(<"$log/$h.stage")" "$bs" "$as"
+              done
               # Every evaluation, build and activation diagnostic once, after the run
               jq -nRr --arg log "$log" '
                 [inputs | {
@@ -609,13 +647,18 @@
               local pairs=""
               (( ! ''${#open[@]} )) || printf -v pairs '[%q]= ' "''${open[@]}"
               local -A held="($pairs)"
-              # Batch live PIDs once so temporary cleaners never fork ps per entry
-              local -a livePids=()
-              mapfile -t livePids < <(${if isDarwin then "/bin/ps" else "ps"} -eo pid= | awk '{ print $1 }')
+              # Batch live PIDs and command names once so temporary cleaners never fork ps or pgrep per entry
+              local -a pid_rows=()
+              mapfile -t pid_rows < <(${if isDarwin then "/bin/ps" else "ps"} -eo pid=,comm=)
               wait "$!"
-              local pidPairs=""
-              (( ! ''${#livePids[@]} )) || printf -v pidPairs '[%q]= ' "''${livePids[@]}"
-              local -A alive="($pidPairs)"
+              local -A alive=() alive_comm=()
+              local _row _pid _comm
+              for _row in "''${pid_rows[@]}"; do
+                read -r _pid _comm <<<"$_row"
+                [[ -n $_pid ]] || continue
+                alive[$_pid]=1
+                alive_comm[''${_comm##*/}]=1
+              done
               # Bound Unix socket paths normalized to realpath prefixes (/private/tmp, /private/var on Darwin)
               local -a boundSockets=()
               ${
@@ -737,12 +780,12 @@
           };
           "^[[:alnum:]]{6}$" = {
             age = "1h";
-            when = ''[[ -d $path && -z $(ls -A -- "$path") ]]'';
+            when = ''[[ -d $path ]] && (( ''${| shopt -s dotglob nullglob; local -a _e=("$path"/*); REPLY=''${#_e[@]}; } == 0 ))'';
           };
           # swift-driver#2049 leaves a folder per single-job invocation and no compile lasts an hour
           "^(TemporaryDirectory\\.[[:alnum:]]{6}|swift-crash-reproducer\\..+|.+-[[:alnum:]]{6}\\.air|MSBuildTemp[[:alnum:]]+)$".age =
             "1h";
-          "^cargo-mutants-.+\\.tmp$".when = "! pgrep -f cargo-mutants >/dev/null";
+          "^cargo-mutants-.+\\.tmp$".when = "[[ ! -v alive_comm[cargo-mutants] ]]";
           "^(instruments.+\\.ktrace|.+\\.nettrace(\\.etlx\\.new)?|ResultBundle_.+\\.xcresult|playwright_.+_profile-.+|nx-workspace-.+|update-coverage-.+|gate-(all-run|test).*|sr-proj.*|atuin-hook-(toolu|exec)[-_].+|_.+\\.lock|(shtmp|tmp)\\..+|\\.?com\\.openai\\.codex\\..+|pklr-pkg-.+|(${
             lib.concatMapStringsSep "|" lib.toLower (lib.attrNames user.repositories)
           })-.+)$" =
@@ -755,16 +798,15 @@
 
         # --- [COMPLETION]
 
-        config.xdg.configFile."carapace/specs/redeploy.yaml".source =
-          (pkgs.formats.yaml { }).generate "carapace-redeploy.yaml"
-            {
-              name = "redeploy";
-              description = "Activate, clean, and deploy host configuration";
-              flags."-h, --help" = "Show usage";
-              commands = lib.mapAttrsToList (
-                name: command: { inherit name; } // removeAttrs command [ "args" ]
-              ) commands;
-            };
+        # JSON is valid YAML 1.2 and Carapace parses it natively without a Python remarshal build derivation
+        config.xdg.configFile."carapace/specs/redeploy.yaml".text = builtins.toJSON {
+          name = "redeploy";
+          description = "Activate, clean, and deploy host configuration";
+          flags."-h, --help" = "Show usage";
+          commands = lib.mapAttrsToList (
+            name: command: { inherit name; } // removeAttrs command [ "args" ]
+          ) commands;
+        };
       };
 
     # --- [DARWIN] -----------------------------------------------------------------------

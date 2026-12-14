@@ -23,15 +23,22 @@
     let
       app = config.local.applications.parallels or null;
       cfg = config.local.parallels;
+      serverSettings = {
+        cep = "off";
+        verbose-log = "off";
+        allow-attach-screenshots = "off";
+        hide-license-request-params = "on";
+        external-dev-auto-connect = "host";
+      };
     in
     {
       # --- [OPTIONS]
 
       options.local.parallels = {
-        awakeThrottleInterval = lib.mkOption {
+        awakeCheckInterval = lib.mkOption {
           type = lib.types.ints.positive;
-          default = 10;
-          description = "Minimum seconds between relaunches of the Parallels awake agent.";
+          default = 300;
+          description = "Periodic interval in seconds to attach caffeinate to a running Parallels VM.";
         };
       };
 
@@ -41,7 +48,10 @@
         # --- [ACTIVATION]
 
         # Server preferences rerun only when the flags change
-        local.activationStamps.parallelsServer = { };
+        local.activationStamps.parallelsServer.key = builtins.toJSON {
+          inherit serverSettings;
+          inherit (app) path;
+        };
         home.activation.parallelsServer = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           run ${lib.escapeShellArg "${app.path}/Contents/MacOS/prlsrvctl"} set ${
             lib.cli.toCommandLineShell
@@ -50,33 +60,23 @@
                 sep = null;
                 explicitBool = false;
               })
-              {
-                cep = "off";
-                verbose-log = "off";
-                allow-attach-screenshots = "off";
-                hide-license-request-params = "on";
-                external-dev-auto-connect = "host";
-              }
+              serverSettings
           } >/dev/null
         '';
 
         # --- [LAUNCHD]
 
-        # Event-driven sleep assertion while a VM runs (AC idle sleep is already disabled via pmset sleep 0; no periodic polling)
+        # Lightweight sleep assertion while a VM runs without WatchPaths firing on every guest disk write
         launchd.agents.parallels-awake = {
           enable = true;
           config = {
             ProgramArguments = [
-              "/bin/bash"
+              "/bin/sh"
               "-c"
               ''while pid=$(/usr/bin/pgrep -ox prl_vm_app); do /usr/bin/caffeinate -i -w "$pid" || break; done''
             ];
             RunAtLoad = true;
-            WatchPaths = [
-              "${config.home.homeDirectory}/Parallels"
-              "/Library/Preferences/Parallels"
-            ];
-            ThrottleInterval = cfg.awakeThrottleInterval;
+            StartInterval = cfg.awakeCheckInterval;
             ProcessType = "Background";
           };
         };

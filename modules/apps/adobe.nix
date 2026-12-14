@@ -130,7 +130,7 @@ in
       # EX_TEMPFAIL, as sysexits states it
       retry = 75;
       # JSPrefs rows hold [type, value], and entries Acrobat already holds stay
-      jsPrefs = (pkgs.formats.plist { }).generate "acrobat-js-prefs.plist" {
+      jsPrefsData = {
         EnableDebugger = [
           0
           true
@@ -140,13 +140,19 @@ in
           true
         ];
       };
+      jsPrefs = pkgs.writeText "acrobat-js-prefs.plist" (
+        lib.generators.toPlist { escape = true; } jsPrefsData
+      );
     in
     {
 
       # --- [ACTIVATION]
 
-      # Stamp hashes the seed plist and script; skips spawning JXA while Acrobat prefs are absent or Acrobat is open
-      local.activationStamps.seedAcrobatJsPrefs = { };
+      # Stamp hashes the declarative seed plist and script; skips spawning JXA while Acrobat prefs are absent or Acrobat is open
+      local.activationStamps.seedAcrobatJsPrefs.key = builtins.toJSON {
+        inherit id retry jsPrefsData;
+        script = builtins.readFile ./adobe-acrobat.js;
+      };
       home.activation.seedAcrobatJsPrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         if [[ ! -f ${lib.escapeShellArg acrobatPlist} ]] || /usr/bin/pgrep -x AdobeAcrobat >/dev/null; then
           _stamp_write=0

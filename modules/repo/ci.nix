@@ -3,6 +3,7 @@
   lib,
   mkDerived,
   mkHost,
+  nixFor,
   self,
   ...
 }:
@@ -89,8 +90,16 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  # Build jobs hold packages, granular shells/tools, NixOS hosts and builder guests; assemble jobs hold Darwin hosts alone
+  # Build jobs hold packages, granular shells/tools, and NixOS hosts; builders holds Darwin guest VMs separately; assemble holds Darwin hosts
   config.flake.hydraJobs = {
+    builders = lib.genAttrs [ "aarch64-linux" ] (
+      system:
+      lib.mapAttrs (_: darwin: darwin.config.nix.linux-builder) self.darwinConfigurations
+      |> lib.filterAttrs (
+        _: guest: guest.enable && guest.package.nixosConfig.nixpkgs.hostPlatform.system == system
+      )
+      |> lib.mapAttrs (_: guest: guest.package.nixosConfig.system.build.toplevel)
+    );
     build = lib.mapAttrs (
       system: _:
       {
@@ -108,15 +117,9 @@ in
           lib.filterAttrs (_: os: os.config.local.host.deploy) (nixosOn system)
         );
       }
-      # Plan runs on aarch64-linux alone, and Darwin's linux-builder targets aarch64-linux
+      # Plan runs on aarch64-linux alone
       // lib.optionalAttrs (system == "aarch64-linux") {
         inherit (self.legacyPackages.${system}) ci-plan-env;
-        builders =
-          lib.mapAttrs (_: darwin: darwin.config.nix.linux-builder) self.darwinConfigurations
-          |> lib.filterAttrs (
-            _: guest: guest.enable && guest.package.nixosConfig.nixpkgs.hostPlatform.system == system
-          )
-          |> lib.mapAttrs (_: guest: guest.package.nixosConfig.system.build.toplevel);
       }
     ) nixRunners;
     assemble = lib.genAttrs darwinSystems (
@@ -141,33 +144,34 @@ in
   config.perSystem =
     { pkgs, self', ... }:
     let
-      # Shared 0-fork RAM-bounded worker calculation capped at min(maxWorkers, floor(RAM_GiB / workerMemoryGiB))
+      # Shared 0-fork RAM-bounded worker calculation using $OSTYPE (zero uname fork)
       workerBudgetScript = ''
         ram_gib() {
-          case $(uname -s) in
-            Linux)
+          case $OSTYPE in
+            linux*)
               local _ kb
               read -r _ kb _ </proc/meminfo
               REPLY=$((kb / 1048576))
               ;;
-            Darwin)
+            darwin*)
               local bytes
-              bytes=$(/usr/sbin/sysctl -n hw.memsize)
+              bytes=''${ /usr/sbin/sysctl -n hw.memsize; }
               REPLY=$((bytes / 1073741824))
               ;;
             *) REPLY=${toString (ciCfg.maxWorkers * ciCfg.workerMemoryGiB)} ;;
           esac
         }
         ram_gib
+        ram=$REPLY
         max_workers=${toString ciCfg.maxWorkers}
-        budget=$((REPLY / ${toString ciCfg.workerMemoryGiB}))
+        budget=$((ram / ${toString ciCfg.workerMemoryGiB}))
         workers=$((budget < max_workers ? budget : max_workers))
         ((workers >= 1)) || workers=1
         mem=${toString ciCfg.workerMemoryMiB}
       '';
     in
     {
-      # Evaluates every job, emits step-summary telemetry, and prints phase matrices of cache misses
+      # Evaluates every job, emits step-summary telemetry, and prints phase matrices with exact missing leaf attrs
       legacyPackages.ci-plan = pkgs.writeShellApplication {
         name = "ci-plan";
         runtimeInputs = [
@@ -176,69 +180,110 @@ in
           pkgs.nix-eval-jobs
         ];
         text = ''
-          shopt -s array_expand_once
+          set -Eeuo pipefail
+          shopt -s array_expand_once bash_source_fullpath extglob inherit_errexit lastpipe nullglob varredir_close
+          enable mktemp rm
           trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           SECONDS=0
+          mode=all
+          while (($#)); do
+            case $1 in
+              --no-probes) mode=jobs; shift ;;
+              --probes-only) mode=probes; shift ;;
+              *) printf 'ci-plan: unknown argument: %s\n' "$1" >&2; exit 2 ;;
+            esac
+          done
+
           ${workerBudgetScript}
 
-          dir=$(mktemp -d)
+          dir=""
+          mktemp -d -v dir >/dev/null
           trap 'rm -rf -- "$dir"' EXIT
           jobs_out="$dir/jobs.jsonl"
           probes_out="$dir/probes.jsonl"
+          : >"$jobs_out"
+          : >"$probes_out"
 
-          if ((workers == 1)); then
-            nix-eval-jobs --flake .#hydraJobs --select 'jobs: removeAttrs jobs [ "probes" ]' --force-recurse --check-cache-status --workers 1 --max-memory-size "$mem" >"$jobs_out"
-            nix-eval-jobs --flake .#hydraJobs.probes --force-recurse --no-instantiate --workers 1 --max-memory-size "$mem" >"$probes_out"
-          else
-            job_workers=$((workers - 1))
-            nix-eval-jobs --flake .#hydraJobs --select 'jobs: removeAttrs jobs [ "probes" ]' --force-recurse --check-cache-status --workers "$job_workers" --max-memory-size "$mem" >"$jobs_out" &
-            pid_jobs=$!
-            nix-eval-jobs --flake .#hydraJobs.probes --force-recurse --no-instantiate --workers 1 --max-memory-size "$mem" >"$probes_out" &
-            pid_probes=$!
-            eval_rc=0
-            for pid in "$pid_jobs" "$pid_probes"; do
-              wait "$pid" || eval_rc=$?
-            done
-            ((eval_rc == 0))
-          fi
+          eval_jobs() {
+            nix-eval-jobs --flake .#hydraJobs --select 'jobs: removeAttrs jobs [ "probes" ]' \
+              --force-recurse --check-cache-status --option http3 false --option http-connections 16 \
+              --workers "$1" --max-memory-size "$mem" >"$jobs_out"
+          }
+          eval_probes() {
+            nix-eval-jobs --flake .#hydraJobs.probes \
+              --force-recurse --no-instantiate --workers 1 --max-memory-size "$mem" >"$probes_out"
+          }
 
-          # Single jq pass over jobs + probes producing NUL-delimited (errors, step_summary, github_outputs)
+          case $mode in
+            jobs) eval_jobs "$workers" ;;
+            probes) eval_probes ;;
+            all)
+              if ((workers == 1)); then
+                eval_jobs 1 && eval_probes
+              else
+                declare -A jobs=()
+                eval_jobs $((workers - 1)) & jobs[$!]=jobs
+                eval_probes & jobs[$!]=probes
+                eval_rc=0 pid=""
+                for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || eval_rc=$?; done
+                ((eval_rc == 0))
+              fi
+              ;;
+          esac
+
+          # Single-pass reduce jq over jobs + probes producing NUL-delimited (errors, step_summary, github_outputs)
           mapfile -d "" -t parts < <(
             jq -n --raw-output0 --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} \
-              --argjson duration "$SECONDS" --argjson workers "$workers" --argjson mem "$mem" \
+              --arg mode "$mode" --argjson duration "$SECONDS" --argjson workers "$workers" --argjson mem "$mem" \
               --arg gha "''${GITHUB_ACTIONS:-false}" '
-              [inputs] as $all
-              | ($all | map(select(has("error")))) as $errors
-              | ($all | map(select((has("error") | not) and (.attrPath[0] | IN($plan.phases[]))))) as $jobs
-              | ($all | map(select((has("error") | not) and .attrPath[0] == "probes"))) as $probes
+              def rate($c; $n): (select($n > 0) | ($c * 1000 / $n | round / 10)) // 100;
+              (reduce inputs as $x ({errors: [], jobs: [], probes: []};
+                first(
+                  (select($x | has("error")) | .errors[length] = $x),
+                  (select($x.attrPath[0] | IN($plan.phases[])) | .jobs[length] = $x),
+                  (select($x.attrPath[0] == "probes") | .probes[length] = $x),
+                  .
+                ))) as {$errors, $jobs, $probes}
               | ($jobs | length) as $total
-              | ($jobs | map(select(.cacheStatus == "cached")) | length) as $cached
+              | ([$jobs[] | select(.cacheStatus == "cached")] | length) as $cached
               | ($total - $cached) as $missing
-              | (if $total == 0 then 100 else ($cached * 1000 / $total | round / 10) end) as $rate
-              | ($errors | map(if $gha == "true" then "::error title=Nix eval \(.attr)::\(.error | split("\n")[0])" else "\(.attr): \(.error)" end) | join("\n")),
+              | rate($cached; $total) as $rate
+              | ($errors | map((select($gha == "true") | "::error title=Nix eval \(.attr)::\(.error | split("\n")[0])") // "\(.attr): \(.error)") | join("\n")),
                 ([
-                  "### Nix Cache Plan Telemetry",
+                  "### Nix Cache Plan Telemetry (`\($mode)`)",
                   "",
                   "| Duration | Workers | Memory Cap | Evaluated | Cached | Missing | Cache Hit Rate | Probes | Errors |",
                   "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
                   "| \($duration)s | \($workers) | \($mem) MiB | \($total) | \($cached) | \($missing) | \($rate)% | \($probes | length) | \($errors | length) |",
-                  "",
-                  "| Phase | System | Evaluated | Cached | Missing | Hit Rate |",
-                  "| :--- | :--- | :---: | :---: | :---: | :---: |",
-                  (
-                    $jobs | group_by(.attrPath[0:2])[]
-                    | (.[0].attrPath[0]) as $phase | (.[0].attrPath[1]) as $sys
-                    | length as $n | (map(select(.cacheStatus == "cached")) | length) as $c
-                    | "| \($phase) | `\($sys)` | \($n) | \($c) | \($n - $c) | \(if $n == 0 then 100 else ($c * 1000 / $n | round / 10) end)% |"
-                  ),
+                  (select($total > 0) | "", "| Phase | System | Evaluated | Cached | Missing | Hit Rate |", "| :--- | :--- | :---: | :---: | :---: | :---: |",
+                    ($jobs | group_by(.attrPath[0:2])[]
+                      | (.[0].attrPath[0]) as $phase | (.[0].attrPath[1]) as $sys
+                      | length as $n | ([.[] | select(.cacheStatus == "cached")] | length) as $c
+                      | "| \($phase) | `\($sys)` | \($n) | \($c) | \($n - $c) | \(rate($c; $n))% |")),
                   (select(($errors | length) > 0) | "", "#### Evaluation Errors", ($errors[] | "- `\(.attr)`: \(.error | split("\n")[0])"))
                 ] | join("\n")),
-                ([
-                  ($jobs | map(select(.cacheStatus != "cached") | .attrPath[0:2]) | unique
-                    | map({phase: .[0], system: .[1], attr: "hydraJobs.\(join("."))"} + $plan.runners[.[1]])
-                    | $plan.phases[] as $phase | "\($phase)=\(map(select(.phase == $phase)) | tojson)"),
-                  "owner=\($plan.owner)",
-                  "downstream=\($plan.downstream | tojson)"
+                (select($mode != "probes") | [
+                  ([$jobs[] | select(.cacheStatus != "cached")] | group_by(.attrPath[0:2])
+                    | map({
+                        phase: .[0].attrPath[0],
+                        system: .[0].attrPath[1],
+                        attr: "hydraJobs.\(.[0].attrPath[0:2] | join("."))",
+                        attrs: map(.attrPath[2:])
+                      } + $plan.runners[.[0].attrPath[1]])) as $groups
+                  | ($groups | map(select(.phase == "builders"))) as $builders
+                  | ($groups | map(select(.phase == "build" and (.system | endswith("-linux"))))) as $linux
+                  | ([($groups[] | select(.system | endswith("-darwin")) | .system)] | unique
+                      | map(. as $sys
+                        | {
+                            system: $sys,
+                            buildAttrs: ([($groups[] | select(.phase == "build" and .system == $sys) | .attrs[])]),
+                            assembleAttrs: ([($groups[] | select(.phase == "assemble" and .system == $sys) | .attrs[])])
+                          } + $plan.runners[$sys])) as $darwin
+                  | "builders=\($builders | tojson)",
+                    "linux=\($linux | tojson)",
+                    "darwin=\($darwin | tojson)",
+                    "owner=\($plan.owner)",
+                    "downstream=\($plan.downstream | tojson)"
                 ] | join("\n"))
             ' "$jobs_out" "$probes_out"
           )
@@ -249,10 +294,10 @@ in
             printf '%s\n' "''${parts[0]}" >&2
             exit 1
           fi
-          printf '%s\n' "''${parts[2]}"
+          [[ -z ''${parts[2]-} ]] || printf '%s\n' "''${parts[2]}"
         '';
       };
-      # Runs nix-fast-build with shared RAM-bounded eval workers, streaming uploads, and structured CI telemetry
+      # Runs nix-fast-build with RAM-safe eval+build budgets, exact attr selection, and streaming uploads (without --push-build-closure)
       legacyPackages.ci-build = pkgs.writeShellApplication {
         name = "ci-build";
         runtimeInputs = [
@@ -261,17 +306,29 @@ in
           pkgs.nix-fast-build
         ];
         text = ''
-          shopt -s array_expand_once
+          set -Eeuo pipefail
+          shopt -s array_expand_once bash_source_fullpath extglob inherit_errexit lastpipe nullglob varredir_close
+          enable mktemp rm
           trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           SECONDS=0
-          flake=''${1:?usage: ci-build <flake-ref> [--publish <store-url>]}
+          flake=''${1:?usage: ci-build <flake-ref> [--attrs <json>] [--publish <store-url>] [--fail-fast]}
           shift
           publish=""
+          attrs_json=""
+          fail_fast=0
           while (($#)); do
             case $1 in
               --publish)
                 publish=''${2:?--publish requires a store URL}
                 shift 2
+                ;;
+              --attrs)
+                attrs_json=''${2:?--attrs requires a JSON array of attr paths}
+                shift 2
+                ;;
+              --fail-fast)
+                fail_fast=1
+                shift
                 ;;
               *)
                 printf 'ci-build: unknown argument: %s\n' "$1" >&2
@@ -281,7 +338,26 @@ in
           done
 
           ${workerBudgetScript}
-          dir=$(mktemp -d)
+          # Bound eval workers + concurrent builds so 7 GiB xcode-27 & 16 GiB Linux never OOM or swap-thrash
+          if ((ram <= 10)); then
+            eval_workers=1
+            eval_mem=2048
+            max_jobs=1
+            cores=3
+          elif ((ram <= 20)); then
+            eval_workers=2
+            eval_mem=2560
+            max_jobs=2
+            cores=2
+          else
+            eval_workers=$((workers > 2 ? 2 : workers))
+            eval_mem=$mem
+            max_jobs=4
+            cores=4
+          fi
+
+          dir=""
+          mktemp -d -v dir >/dev/null
           trap 'rm -rf -- "$dir"' EXIT
           result_file="$dir/results.json"
 
@@ -289,36 +365,57 @@ in
             --flake "$flake"
             --skip-cached
             --retries ${toString ciCfg.buildRetries}
-            --eval-workers "$workers"
-            --eval-max-memory-size "$mem"
+            --eval-workers "$eval_workers"
+            --eval-max-memory-size "$eval_mem"
+            --option max-jobs "$max_jobs"
+            --option cores "$cores"
+            --option http3 false
+            --option http-connections 16
             --result-file "$result_file"
           )
-          [[ -z $publish ]] || args+=(--copy-to "$publish" --push-build-closure)
+          (( ! fail_fast )) || args+=(--fail-fast)
+          if [[ -n $attrs_json && $attrs_json != "[]" ]]; then
+            select_expr=''${ jq -rn --argjson paths "$attrs_json" '
+              "root: builtins.listToAttrs (map (p: { name = builtins.concatStringsSep \".\" p; value = builtins.foldl\u0027 (acc: k: acc.''${k}) root p; }) ["
+              + ($paths | map("[" + (map(tojson) | join(" ")) + "]") | join(" "))
+              + "])"
+            '; }
+            args+=(--select "$select_expr")
+          fi
+          # Copy built runtime closures only (never --push-build-closure, which uploads 170+ upstream FOD tarballs serially)
+          [[ -z $publish ]] || args+=(--copy-to "$publish")
 
           rc=0
           nix-fast-build "''${args[@]}" || rc=$?
 
           if [[ -f $result_file ]]; then
-            # Single jq pass over results.json producing NUL-delimited (gha_errors, built_paths, summary_template)
+            mapfile -t built_paths < <(jq -r '[.results[] | select(.type == "BUILD" and .success and (.outputs | objects)) | .outputs[]] | unique[]' "$result_file")
+            wait "$!" || :
+            nar_info='{}'
+            if (( ''${#built_paths[@]} )); then
+              nar_info=$(nix path-info --json --json-format 1 -- "''${built_paths[@]}" 2>/dev/null) || nar_info='{}'
+            fi
             mapfile -d "" -t parts < <(
               jq --raw-output0 --arg flake "$flake" --argjson duration "$SECONDS" \
-                --argjson workers "$workers" --argjson mem "$mem" '
-                .results as $r
-                | ($r | map(select(.type == "EVAL"))) as $evals
-                | ($evals | length) as $evaluated
-                | ($evals | map(select(.cacheStatus == "cached")) | length) as $cached
-                | ($r | map(select(.type == "BUILD" and .success))) as $built
-                | ($r | map(select(.type == "UPLOAD" and .success)) | length) as $uploaded
-                | ($r | map(select(.success | not))) as $failed
-                | (if $evaluated == 0 then 100 else ($cached * 1000 / $evaluated | round / 10) end) as $rate
+                --argjson workers "$eval_workers" --argjson mem "$eval_mem" \
+                --argjson jobs "$max_jobs" --argjson cores "$cores" --argjson nar "$nar_info" '
+                def rate($c; $n): (select($n > 0) | ($c * 1000 / $n | round / 10)) // 100;
+                (reduce .results[] as $x ({evals: 0, cached: 0, built: [], uploaded: 0, failed: []};
+                  first(
+                    (select($x.type == "EVAL") | .evals += 1 | (select($x.cacheStatus == "cached") | .cached += 1) // .),
+                    (select($x.type == "BUILD" and $x.success) | .built[length] = $x),
+                    (select($x.type == "UPLOAD" and $x.success) | .uploaded += 1),
+                    (select($x.success | not) | .failed[length] = $x),
+                    .
+                  ))) as {$evals, $cached, $built, $uploaded, $failed}
+                | ([$nar[] | .narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)) as $mib
                 | ($failed | map("::error title=\(.type) \(.attr)::\(.error // "failed" | split("\n")[0])") | join("\n")),
-                  ([$built[] | select(.outputs | objects) | .outputs[]] | unique | join("\n")),
                   ([
                     "### Build & Cache Telemetry (`\($flake)`)",
                     "",
-                    "| Duration | Eval Workers | Memory Cap | Evaluated | Cache Hits | Built | Uploaded | Failed | Hit Rate | Built Outputs |",
+                    "| Duration | Eval / Jobs / Cores | Memory Cap | Evaluated | Cache Hits | Built | Uploaded | Failed | Hit Rate | Built Outputs |",
                     "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
-                    "| \($duration)s | \($workers) | \($mem) MiB | \($evaluated) | \($cached) | \($built | length) | \($uploaded) | \($failed | length) | \($rate)% | @MIB@ MiB |",
+                    "| \($duration)s | \($workers) / \($jobs) / \($cores) | \($mem) MiB | \($evals) | \($cached) | \($built | length) | \($uploaded) | \($failed | length) | \(rate($cached; $evals))% | \($mib) MiB |",
                     (select(($built | length) > 0) |
                       "",
                       "#### Slowest Local Builds",
@@ -330,17 +427,7 @@ in
             )
             wait "$!" || :
             [[ ''${GITHUB_ACTIONS:-false} != true || -z ''${parts[0]-} ]] || printf '%s\n' "''${parts[0]}"
-            closure_mib=0
-            if [[ -n ''${parts[1]-} ]]; then
-              mapfile -t built_paths <<<"''${parts[1]}"
-              closure_mib=$(
-                nix path-info --json --json-format 1 -- "''${built_paths[@]}" 2>/dev/null \
-                  | jq -r '[to_entries[] | .value.narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)'
-              ) || closure_mib=0
-            fi
-            if [[ -n ''${GITHUB_STEP_SUMMARY:-} && -n ''${parts[2]-} ]]; then
-              printf '%s\n' "''${parts[2]/@MIB@/$closure_mib}" >>"$GITHUB_STEP_SUMMARY"
-            fi
+            [[ -z ''${GITHUB_STEP_SUMMARY:-} || -z ''${parts[1]-} ]] || printf '%s\n' "''${parts[1]}" >>"$GITHUB_STEP_SUMMARY"
           fi
           exit "$rc"
         '';
@@ -353,7 +440,7 @@ in
         }
         {
           name = "nix";
-          path = pkgs.local.nix;
+          path = nixFor pkgs;
         }
         {
           name = "jq";

@@ -114,7 +114,6 @@ in
 
       # --- [HANDLERS]
 
-      plist = pkgs.formats.plist { };
       handlers = lib.filterAttrs (_: row: lib.any (field: row.${field} != [ ]) handlerFields) hmApps;
 
       # --- [BUNDLED_CLI]
@@ -139,7 +138,9 @@ in
             name: kind: keys:
             lib.optionalString (keys != [ ]) (
               toString (
-                plist.generate "default-${name}-${kind}.plist" (lib.genAttrs keys (_: handlers.${name}.id))
+                pkgs.writeText "default-${name}-${kind}.plist" (
+                  lib.generators.toPlist { escape = true; } (lib.genAttrs keys (_: handlers.${name}.id))
+                )
               )
             );
           table =
@@ -152,7 +153,7 @@ in
           name = "default-applications";
           runtimeInputs = [ pkgs.local.utiluti ];
           text = ''
-            shopt -s array_expand_once
+            shopt -s array_expand_once inherit_errexit nullglob
             declare -A ids=(${table (_: row: row.id)})
             declare -A types=(${
               table (name: row: plistFile name "types" (row.utis ++ map (ext: "extension:${ext}") row.extensions))
@@ -162,7 +163,9 @@ in
 
             apply_handlers() {
               local registered report
-              local -a args=(''${types[$1]:+--type-file "''${types[$1]}"} ''${urls[$1]:+--url-file "''${urls[$1]}"})
+              local -a args=()
+              [[ -z ''${types[$1]-} ]] || args+=(--type-file "''${types[$1]}")
+              [[ -z ''${urls[$1]-} ]] || args+=(--url-file "''${urls[$1]}")
               (( ''${#args[@]} )) || return 0
               registered=''${ utiluti app for-id "''${ids[$1]}"; } || return
               [[ -d "''${registered%%$'\n'*}" ]] || { printf 'Skipping unregistered app %s\n' "''${ids[$1]}" >&2; return 0; }

@@ -62,7 +62,7 @@ runs:
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Install Nix
           if: ${{ inputs.install == 'auto' }}
-          uses: NixOS/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e # v1.1.0
+          uses: NixOS/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78 # v1.1.1
           env:
               # Build users match max-jobs = auto and hosted runners never back up: on macOS 32 users took 9 s and exclusions 22 s
               NIX_INSTALLER_NIX_BUILD_USER_COUNT: ${{ steps.settings.outputs.users }}
@@ -155,54 +155,38 @@ runs:
               root_hash=${ROOT#/nix/store/}
               root_code=$(curl -sS --head --connect-timeout "$timeout" -o /dev/null -w '%{http_code}' "$base/${root_hash%%-*}.narinfo") || root_code=000
               if [[ $root_code == 200 ]]; then
-                [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -rn --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" '
-                  "### Nix Dev Shell (`\($shell)`)",
-                  "",
-                  "| Shell Entry | Cache Status | Uploaded | Closure |",
-                  "| :---: | :---: | :---: | :---: |",
-                  "| \($entry)s | Hit | 0 | 0 MiB |"
-                ' >>"$GITHUB_STEP_SUMMARY"
+                [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || printf '### Nix Dev Shell (`%s`)\n\n| Shell Entry | Cache Status | Uploaded | Closure |\n| :---: | :---: | :---: | :---: |\n| %ss | Hit | 0 | 0 MiB |\n' \
+                  "$DEV_SHELL" "${SHELL_DURATION:-0}" >>"$GITHUB_STEP_SUMMARY"
                 exit 0
               fi
               info=$(nix path-info -r --json --json-format 1 -- "$ROOT")
-              candidates=()
-              while IFS= read -r path; do
-                candidates+=("$path")
-              done < <(
-                jq -r --argjson skip "$skip_json" '
-                  to_entries[]
+              curl_cfg=$RUNNER_TEMP/nix-publish-curl.cfg
+              jq -r --arg base "$base" --argjson skip "$skip_json" '
+                [to_entries[]
                   | select(.value | objects and (any(.signatures[]?; . as $sig | $skip | any($sig | startswith(.))) | not))
-                  | .key
-                ' <<<"$info"
-              )
+                  | .key]
+                | to_entries[]
+                | (select(.key > 0) | "next"),
+                  "url = \"\($base)/\(.value | ltrimstr("/nix/store/") | split("-")[0]).narinfo\"",
+                  "head",
+                  "output = \"/dev/null\"",
+                  "write-out = \"%{http_code}\\t\(.value)\\n\""
+              ' <<<"$info" >"$curl_cfg"
               missing=()
-              if (( ${#candidates[@]} )); then
+              if [[ -s $curl_cfg ]]; then
                 while IFS=$'\t' read -r code path; do
                   [[ $code == 200 ]] || missing+=("$path")
-                done < <(
-                  sep=""
-                  for path in "${candidates[@]}"; do
-                    hash=${path#/nix/store/}
-                    printf '%surl = "%s/%s.narinfo"\nhead\noutput = "/dev/null"\nwrite-out = "%%{http_code}\\t%s\\n"\n' \
-                      "$sep" "$base" "${hash%%-*}" "$path"
-                    sep=$'next\n'
-                  done | curl -sS --parallel --parallel-max "$conns" --connect-timeout "$timeout" -K -
-                )
+                done < <(curl -sS --parallel --parallel-max "$conns" --connect-timeout "$timeout" -K "$curl_cfg")
               fi
               (( ! ${#missing[@]} )) || env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ENDPOINT_URL -u AWS_REGION \
-                nix copy --option http-connections "$publish_conns" --option http3 false --to "$STORE" -- "${missing[@]}"
-              if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-                uploaded_json='[]'
-                (( ! ${#missing[@]} )) || uploaded_json=$(printf '%s\n' "${missing[@]}" | jq -Rn '[inputs]')
-                jq -r --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" \
-                  --argjson upload "$SECONDS" --argjson uploaded "$uploaded_json" '
-                  (length) as $closure
-                  | ($uploaded | length) as $count
-                  | ([.[$uploaded[]].narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)) as $mib
-                  | "### Nix Dev Shell (`\($shell)`)",
-                    "",
-                    "| Shell Entry | Upload | Closure Paths | Uploaded | Uploaded Closure |",
-                    "| :---: | :---: | :---: | :---: | :---: |",
-                    "| \($entry)s | \($upload)s | \($closure) | \($count) | \($mib) MiB |"
-                ' <<<"$info" >>"$GITHUB_STEP_SUMMARY"
-              fi
+                nix copy --no-recursive --option http-connections "$publish_conns" --option http3 false --to "$STORE" -- "${missing[@]}"
+              [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -r \
+                --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" --argjson upload "$SECONDS" '
+                length as $closure
+                | ($ARGS.positional | length) as $count
+                | ([.[$ARGS.positional[]].narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)) as $mib
+                | "### Nix Dev Shell (`\($shell)`)", "",
+                  "| Shell Entry | Upload | Closure Paths | Uploaded | Uploaded Closure |",
+                  "| :---: | :---: | :---: | :---: | :---: |",
+                  "| \($entry)s | \($upload)s | \($closure) | \($count) | \($mib) MiB |"
+              ' --args "${missing[@]}" <<<"$info" >>"$GITHUB_STEP_SUMMARY"

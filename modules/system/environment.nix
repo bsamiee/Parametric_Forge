@@ -249,8 +249,8 @@ in
           inherit (config.local.shell) prependPath;
           pathEntries = lib.optionals isDarwin (
             [
-              "${config.home.profileDirectory}/bin"
               xdg.binHome
+              "${config.home.profileDirectory}/bin"
             ]
             ++ lib.splitString ":" osConfig.environment.systemPath
             |> lib.unique
@@ -274,12 +274,14 @@ in
           '';
           sessionEnvZshText = ''
             if [[ ''${SESSION_ENV_STAMP-} != ${envStamp} ]]; then
+              _session_prev=''${SESSION_ENV_NAMES-}
+              ${exportSession}
               () {
-                local -a _keep=(${lib.escapeShellArgs sessionNames})
-                local -a _stale=(''${''${=SESSION_ENV_NAMES-}:|_keep})
+                local -a _keep=(''${=SESSION_ENV_NAMES})
+                local -a _stale=(''${''${=_session_prev}:|_keep})
                 (( ! $#_stale )) || unset -- $_stale
               }
-              ${exportSession}
+              unset _session_prev
             fi
             if [[ ''${SESSION_PATH_PRIORITY-} != ${priorityPath} || ( -n ${priorityPath} && "''${PATH-}:" != ${priorityPath}:* ) ]] || {
               [[ ''${IN_NIX_SHELL-} != pure ]] &&
@@ -558,18 +560,20 @@ in
               NIX_PROFILES = nixProfiles;
             };
           allRowNames = lib.attrNames rows ++ secrets.cacheNames;
-          rowNames = pkgs.writeText "gui-env-names" (lib.concatLines allRowNames);
           guiEnv = pkgs.writeShellApplication {
             name = "gui-env";
-            runtimeInputs = [ pkgs.gnugrep ];
             text = ''
-              shopt -s array_expand_once
+              shopt -s array_expand_once inherit_errexit
+              enable mkdir chmod
               ledger=${lib.escapeShellArg "${config.xdg.stateHome}/gui-setenv/gui-env"}
               pairs=(${
                 rows
                 |> lib.concatMapAttrsStringSep " " (
                   name: value: "${lib.escapeShellArg name} ${lib.escapeShellArg value}"
                 )
+              })
+              declare -A keep=(${
+                lib.concatMapStringsSep " " (n: "[${lib.escapeShellArg n}]=1") allRowNames
               })
               cleared=()
               unset ${lib.escapeShellArgs secrets.cacheNames}
@@ -580,11 +584,20 @@ in
                 pairs+=("$k" "''${!k}")
               done
               # Names an earlier generation exported and this one no longer declares
-              [[ ! -f $ledger ]] || mapfile -t -O "''${#cleared[@]}" cleared < <(grep -vxF -f ${rowNames} -- "$ledger")
+              if [[ -f $ledger ]]; then
+                while IFS= read -r k; do
+                  [[ -n $k && ! -v keep[$k] ]] || continue
+                  cleared+=("$k")
+                done <"$ledger"
+              fi
               /bin/launchctl setenv "''${pairs[@]}"
               (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
-              [[ -d ''${ledger%/*} ]] || /bin/mkdir -p "''${ledger%/*}"
-              /usr/bin/install -CS -m 0600 ${rowNames} "$ledger"
+              printf -v expected '%s\n' ${lib.escapeShellArgs allRowNames}
+              if [[ ! -f $ledger || $(<"$ledger")$'\n' != "$expected" ]]; then
+                [[ -d ''${ledger%/*} ]] || mkdir -p -- "''${ledger%/*}"
+                printf '%s' "$expected" >"$ledger"
+                chmod 0600 -- "$ledger"
+              fi
             '';
           };
         in

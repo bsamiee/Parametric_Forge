@@ -28,8 +28,7 @@ let
     # Failed derivation stops nothing else, and a cache that refuses, drops or stalls a transfer falls back to building within seconds
     keep-going = true;
     fallback = true;
-    # 1-state self-vacuuming: drop .drv graphs and build logs; keep-outputs defaults to false
-    keep-derivations = false;
+    # Live eval .drv index (~83 MiB) stays intact while dead outputs & old generations collect asynchronously; keep-outputs defaults to false
     keep-build-log = false;
     always-allow-substitutes = true;
     download-buffer-size = transfer.downloadBufferSize;
@@ -66,8 +65,10 @@ let
 
   # --- [PUBLISH] ------------------------------------------------------------------------
 
-  # Post-build hook only queues outputs since a failing hook stops builds, and a drain job uploads until it succeeds
+  # Post-build hook stages queue files outside the watched directory and pins temporary GC roots until drain completes
   publishQueue = publish.queueDir;
+  publishStaging = "${publish.queueDir}.staging";
+  publishRoots = "/nix/var/nix/gcroots/publish";
   publisher =
     pkgs: nixConfig:
     let
@@ -80,9 +81,19 @@ let
         name = "nix-publish-enqueue";
         runtimeInputs = [ pkgs.coreutils ];
         text = ''
-          mkdir -p ${lib.escapeShellArg publishQueue}
-          printf '%s\n' "''${OUT_PATHS// /$'\n'}" >${lib.escapeShellArg publishQueue}"/.''${DRV_PATH##*/}"
-          mv -f ${lib.escapeShellArg publishQueue}"/.''${DRV_PATH##*/}" ${lib.escapeShellArg publishQueue}"/''${DRV_PATH##*/}"
+          set -Eeuo pipefail
+          shopt -s array_expand_once inherit_errexit nullglob
+          enable ln mkdir
+          drv=''${DRV_PATH##*/}
+          mkdir -p -- ${lib.escapeShellArg publishQueue} ${lib.escapeShellArg publishStaging} ${lib.escapeShellArg publishRoots}/"$drv"
+          idx=0
+          for out_path in ''${OUT_PATHS-}; do
+            [[ -e $out_path ]] || continue
+            ln -sfn "$out_path" ${lib.escapeShellArg publishRoots}/"$drv/$idx" || :
+            idx=$((idx + 1))
+          done
+          printf '%s\n' "''${OUT_PATHS// /$'\n'}" >${lib.escapeShellArg publishStaging}/"$drv"
+          mv -f -- ${lib.escapeShellArg publishStaging}/"$drv" ${lib.escapeShellArg publishQueue}/"$drv"
         '';
       };
       drain = pkgs.writeShellApplication {
@@ -91,36 +102,53 @@ let
           nixConfig.nix.package
           pkgs.coreutils
           pkgs.curl
-          pkgs.gawk
           pkgs.jq
         ];
         runtimeEnv.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
         text = ''
           set -Eeuo pipefail
-          shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
-          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
+          shopt -s array_expand_once bash_source_fullpath extglob inherit_errexit lastpipe nullglob varredir_close
+          enable mkdir mktemp rm
+          stopping=0
+          trap 'stopping=1' TERM
+          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT
           SECONDS=0
           [[ -r ${lib.escapeShellArg secretFiles.signingKey} ]] || { printf 'nix-publish: no signing key at %s\n' ${lib.escapeShellArg secretFiles.signingKey} >&2; exit 1; }
           batch=(${lib.escapeShellArg publishQueue}/[^.]*)
           (( ''${#batch[@]} )) || exit 0
 
-          work=''${ mktemp -d; }
+          work=""
+          mktemp -d -v work >/dev/null
           trap 'rm -rf -- "$work"' EXIT
 
+          drop_batch() {
+            local f
+            for f in "''${batch[@]}"; do
+              rm -rf -- ${lib.escapeShellArg publishRoots}/"''${f##*/}"
+            done
+            rm -f -- "''${batch[@]}"
+          }
+
           quarantine() {
+            local f
             mkdir -p -- ${lib.escapeShellArg publish.quarantineDir}
+            for f in "''${batch[@]}"; do
+              rm -rf -- ${lib.escapeShellArg publishRoots}/"''${f##*/}"
+            done
             mv -f -- "''${batch[@]}" ${lib.escapeShellArg publish.quarantineDir}/
             printf 'nix-publish: quarantined %d queue files (%s) to %s\n' "''${#batch[@]}" "$1" ${lib.escapeShellArg publish.quarantineDir} >&2
           }
 
-          # Outputs collected after queueing leave the batch
-          mapfile -t queued < <(sort -u -- "''${batch[@]}")
-          wait "$!"
-          paths=()
-          for path in "''${queued[@]}"; do
-            [[ ! -e $path ]] || paths+=("$path")
+          # Pure-Bash deduplication and existence check (eliminates sort -u fork)
+          declare -A seen=()
+          local_path=""
+          for f in "''${batch[@]}"; do
+            while IFS= read -r local_path; do
+              [[ -n $local_path && -e $local_path ]] && seen[$local_path]=1
+            done <"$f"
           done
-          (( ''${#paths[@]} )) || { rm -f -- "''${batch[@]}"; exit 0; }
+          paths=("''${!seen[@]}")
+          (( ''${#paths[@]} )) || { drop_batch; exit 0; }
 
           # Query full closure (-r) so eval-added source files enter the unsigned candidate set
           rc=0
@@ -128,61 +156,59 @@ let
           if (( rc )); then
             err=$(<"$work/err")
             printf '%s\n' "$err" >&2
-            if [[ $err =~ cannot[[:space:]]connect|connection[[:space:]]refused|daemon ]]; then
-              exit "$rc"
-            fi
+            [[ $err =~ cannot[[:space:]]connect|connection[[:space:]]refused|daemon ]] && exit "$rc"
             quarantine "path-info exited $rc"
             exit 0
           fi
 
-          # Exclude host-ephemeral paths (plus their referrers) and paths already signed by a trusted cache
-          mapfile -t pairs < <(
-            jq -r \
-              --argjson skip ${lib.escapeShellArg (builtins.toJSON publish.skipKeyPrefixes)} \
-              --argjson exclude ${lib.escapeShellArg (builtins.toJSON publish.excludePatterns)} '
-              [to_entries[] | select(.value != null)] as $entries
-              | ([$entries[] | select(.key as $k | any($exclude[]; $k | test(.))) | .key] | INDEX(.)) as $seed
-              | [$seed, $seed]
-              | until(.[1] == {};
-                  .[0] as $ex
-                  | ([$entries[] | select($ex[.key] == null and any(.value.references[]?; $ex[.] != null)) | .key] | INDEX(.)) as $more
-                  | [$ex + $more, $more]
-                )
-              | .[0] as $excluded
-              | $entries[]
-              | select($excluded[.key] == null)
-              | select(any(.value.signatures[]?; . as $sig | any($skip[]; $sig | startswith(.))) | not)
-              | (.key | ltrimstr("/nix/store/") | split("-")[0]), .key
-            ' "$work/info.json"
-          )
-          wait "$!"
+          # Single jq pass emits curl -K - config directly; lastpipe reads missing paths with zero awk fork
+          jq -r \
+            --arg base ${lib.escapeShellArg private.store} \
+            --argjson skip ${lib.escapeShellArg (builtins.toJSON publish.skipKeyPrefixes)} \
+            --argjson exclude ${lib.escapeShellArg (builtins.toJSON publish.excludePatterns)} '
+            [to_entries[] | select(.value != null)] as $entries
+            | ([$entries[] | select(.key as $k | any($exclude[]; $k | test(.))) | .key] | INDEX(.)) as $seed
+            | [$seed, $seed]
+            | until(.[1] == {};
+                .[0] as $ex
+                | ([$entries[] | select($ex[.key] == null and any(.value.references[]?; $ex[.] != null)) | .key] | INDEX(.)) as $more
+                | [$ex + $more, $more])
+            | .[0] as $excluded
+            | [$entries[]
+                | select($excluded[.key] == null)
+                | select(any(.value.signatures[]?; . as $sig | any($skip[]; $sig | startswith(.))) | not)
+                | .key]
+            | to_entries[]
+            | (select(.key > 0) | "next"),
+              "url = \"\($base)/\(.value | ltrimstr("/nix/store/") | split("-")[0]).narinfo\"",
+              "head",
+              "output = \"/dev/null\"",
+              "write-out = \"%{http_code}\\t\(.value)\\n\""
+          ' "$work/info.json" >"$work/curl.cfg"
 
-          # Check missing narinfos over the public CDN in one multiplexed curl process before S3 writes
           missing=()
-          if (( ''${#pairs[@]} )); then
-            mapfile -t missing < <(
-              {
-                printf ${lib.escapeShellArg "url = \"${lib.replaceStrings [ "%" ] [ "%%" ] private.store}/%s.narinfo\"\nhead\noutput = \"/dev/null\"\nwrite-out = \"%%{http_code}\\\\t%s\\\\n\"\n"} \
-                  "''${pairs[0]}" "''${pairs[1]}"
-                (( ''${#pairs[@]} <= 2 )) || printf ${lib.escapeShellArg "next\nurl = \"${lib.replaceStrings [ "%" ] [ "%%" ] private.store}/%s.narinfo\"\nhead\noutput = \"/dev/null\"\nwrite-out = \"%%{http_code}\\\\t%s\\\\n\"\n"} \
-                  "''${pairs[@]:2}"
-              } \
-                | curl -sS --parallel --parallel-max ${toString transfer.httpConnections} \
-                    --connect-timeout ${toString transfer.connectTimeout} -K - \
-                | awk -F'\t' '$1 != 200 { print $2 }'
-            )
+          if [[ -s $work/curl.cfg ]]; then
+            while IFS=$'\t' read -r code path; do
+              [[ $code == 200 ]] || missing+=("$path")
+            done < <(curl -sS --parallel --parallel-max ${toString transfer.httpConnections} \
+              --connect-timeout ${toString transfer.connectTimeout} -K "$work/curl.cfg")
             wait "$!"
           fi
 
           if (( ''${#missing[@]} )); then
+            # On SIGTERM during an activation reload, leave batch queued cleanly rather than losing uploads
+            (( ! stopping )) || exit 0
             rc=0
-            nix copy \
+            nix copy --no-recursive \
               --option http-connections ${toString transfer.publishHttpConnections} \
               --option http3 false \
               --to ${lib.escapeShellArg writeTarget} -- "''${missing[@]}" 2>"$work/err" || rc=$?
             if (( rc )); then
               err=$(<"$work/err")
               printf '%s\n' "$err" >&2
+              if (( stopping )) || [[ $err =~ interrupted[[:space:]]by[[:space:]]the[[:space:]]user ]]; then
+                exit 0
+              fi
               if [[ $err =~ is[[:space:]]not[[:space:]]valid|no[[:space:]]substituter|is[[:space:]]not[[:space:]]in[[:space:]]the[[:space:]]Nix[[:space:]]store|does[[:space:]]not[[:space:]]exist|cannot[[:space:]]add[[:space:]].*[[:space:]]to[[:space:]]the[[:space:]]binary[[:space:]]cache ]]; then
                 quarantine "permanent nix copy error ($rc)"
                 exit 0
@@ -192,7 +218,7 @@ let
             mib=''${ jq -r '[.[$ARGS.positional[]].narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)' "$work/info.json" --args "''${missing[@]}"; }
             printf 'nix-publish: uploaded %d/%d paths (%s MiB) in %ds\n' "''${#missing[@]}" "''${#paths[@]}" "$mib" "$SECONDS"
           fi
-          rm -f -- "''${batch[@]}"
+          drop_batch
         '';
       };
     };
@@ -263,6 +289,13 @@ in
         "-activation-"
         "-darwin-system-"
         "-home-manager-generation$"
+        "-etc$"
+        "-unit-"
+        "-X-Restart-Triggers"
+        "-boot\\.json$"
+        "-hm-"
+        "-zsh-comp"
+        "-cargo-package-"
       ];
     };
   };
@@ -270,8 +303,8 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config._module.args = {
-    # Patched Nix master for every daemon and guest, called from its recipe so a guest on plain nixpkgs builds the same derivation
-    nixFor = pkgs: pkgs.callPackage config.local.manifest.recipes.nix { };
+    # Upstream cache.nixos.org binary-cached Nix master for every daemon and guest (zero C++ builds)
+    nixFor = pkgs: pkgs.nixVersions.nixComponents_git.nix-everything;
     inherit publicNixSettings;
   };
 
@@ -474,9 +507,18 @@ in
           Minute = 15;
         }
       ];
-      config.launchd.daemons.nh-clean.serviceConfig = lib.mkIf config.programs.nh.clean.enable {
-        StandardOutPath = "/var/log/nh-clean.log";
-        StandardErrorPath = "/var/log/nh-clean.log";
+      config.launchd.daemons.nh-clean = lib.mkIf config.programs.nh.clean.enable {
+        script = lib.mkAfter ''
+          _nix_cache=${lib.escapeShellArg "${config.local.host.homeDir}/.cache/nix"}
+          [[ ! -d $_nix_cache ]] || {
+            /usr/bin/find "$_nix_cache"/eval-cache-v* -maxdepth 1 -type f -name '*.sqlite*' -mtime +7 -delete 2>/dev/null || :
+            /usr/bin/find "$_nix_cache"/tarball-cache-v* -maxdepth 1 -mtime +14 -delete 2>/dev/null || :
+          }
+        '';
+        serviceConfig = {
+          StandardOutPath = "/var/log/nh-clean.log";
+          StandardErrorPath = "/var/log/nh-clean.log";
+        };
       };
 
       # --- [STORE_VOLUME]
@@ -523,12 +565,13 @@ in
           QueueDirectories = [ publishQueue ];
           ProcessType = "Background";
           ThrottleInterval = 30;
+          ExitTimeOut = 120;
           StandardOutPath = "/var/log/nix-publish.log";
           StandardErrorPath = "/var/log/nix-publish.log";
         };
       };
       config.system.activationScripts.postActivation.text =
-        lib.mkIf config.local.nix.publish "mkdir -p ${publishQueue}";
+        lib.mkIf config.local.nix.publish "mkdir -p ${publishQueue} ${publishStaging} ${publishRoots}";
     };
 
   # --- [NIXOS] --------------------------------------------------------------------------
@@ -603,7 +646,6 @@ in
         systemd.services.nix-publish = lib.mkIf config.local.nix.publish {
           after = [ "network-online.target" ];
           wants = [ "network-online.target" ];
-          unitConfig.StartLimitIntervalSec = 0;
           serviceConfig = {
             Type = "oneshot";
             ExecStart = lib.getExe (publisher pkgs config).drain;
@@ -629,7 +671,10 @@ in
         nix = {
           daemonCPUSchedPolicy = "batch";
           daemonIOSchedClass = "idle";
-          settings.timeout = 14400;
+          settings = {
+            auto-optimise-store = true;
+            timeout = 14400;
+          };
         };
       };
   };
@@ -655,6 +700,7 @@ in
         commaPicker = pkgs.writeShellApplication {
           name = "comma-picker";
           text = ''
+            shopt -s array_expand_once
             [[ ! -t 2 || ''${TERM:-dumb} == dumb${
               lib.optionalString (nonInteractiveCheck != "") " || ${nonInteractiveCheck}"
             } ]] \

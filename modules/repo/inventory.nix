@@ -88,7 +88,7 @@ in
           inherit (c)
             store
             priority
-            url
+            readUrl
             authRead
             workstationOnly
             ;

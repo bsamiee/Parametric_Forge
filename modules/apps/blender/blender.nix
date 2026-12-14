@@ -34,7 +34,7 @@
       local.redeploy.cleaners = {
         blender-debug.reap."^([0-9]+)\\.(arming|stacks|listening|port)$" = {
           dirs = [ "blender-debug" ];
-          when = ''! ps -p "''${BASH_REMATCH[1]}" >/dev/null'';
+          when = ''[[ ! -v alive[''${BASH_REMATCH[1]}] ]]'';
         };
         cycles = {
           unlessRunning = "Blender";

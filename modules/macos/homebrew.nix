@@ -52,7 +52,7 @@
         text = ''
           flag=''${ curl -fsSL https://xcodereleases.com/data.json | jq -er '
             max_by(._versionOrder) | objects | .version.release | objects |
-            if has("release") then "--latest" else "--latest-prerelease" end
+            first((select(has("release")) | "--latest"), "--latest-prerelease")
           '; }
           xcodes install "$flag" --experimental-unxip --empty-trash --select
           /usr/bin/xcodebuild -checkFirstLaunchStatus || sudo /usr/bin/xcodebuild -runFirstLaunch
@@ -139,14 +139,24 @@
         lib.mkForce ''
           [[ ${lib.escapeShellArg tapDir} -ef /etc/${tapEtc} ]] ||
             /usr/bin/sudo -u ${lib.escapeShellArg cfg.user} /bin/sh -c 'mkdir -p "''${1%/*}" && ln -sfh /etc/${tapEtc} "$1"' _ ${lib.escapeShellArg tapDir}
+          _brew_watch() {
+            local _p _out=""
+            local -A _st=()
+            for _p; do
+              if stat -A _st "$_p" 2>/dev/null; then
+                _out+="''${_st[device]}:''${_st[inode]}:''${_st[mtime]}"$'\n'
+              fi
+            done
+            REPLY=$_out
+          }
           _brew_stamp=${lib.escapeShellArg stampFile}
-          _brew_sig="${brewfileHash}:''${ /usr/bin/stat -Lf %d:%i:%m -- ${watchPaths} 2>/dev/null || :; }"
+          _brew_sig="${brewfileHash}:''${| _brew_watch ${watchPaths}; }"
           if [[ -n ''${HOMEBREW_FORCE_BUNDLE-} || -n ''${REDEPLOY_UPGRADE-} || ! -f $_brew_stamp || $(<"$_brew_stamp") != "$_brew_sig" ]]; then
             # Homebrew Bundle
             echo >&2 "Homebrew bundle..."
             if [ -f "${cfg.prefix}/bin/brew" ]; then
               ${cfg.onActivation.brewBundleCmd { onlyCheck = false; }}
-              _brew_sig="${brewfileHash}:''${ /usr/bin/stat -Lf %d:%i:%m -- ${watchPaths} 2>/dev/null || :; }"
+              _brew_sig="${brewfileHash}:''${| _brew_watch ${watchPaths}; }"
               [[ -v DRY_RUN ]] || /usr/bin/sudo -u ${lib.escapeShellArg cfg.user} /bin/sh -c 'mkdir -p "''${1%/*}" && printf %s "$2" >"$1"' _ "$_brew_stamp" "$_brew_sig"
             else
               echo -e "\e[1;31merror: Homebrew is not installed, skipping...\e[0m" >&2

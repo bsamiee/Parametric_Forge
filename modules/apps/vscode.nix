@@ -412,9 +412,11 @@ in
       };
       home.activation.syncVSCodeMachineSettings = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] ''
         (
+          enable mktemp rm 2>/dev/null || :
           target=${lib.escapeShellArg settingsFile}
           [[ ! -v DRY_RUN && -f $target ]] || exit 0
-          tmp=$(${lib.getExe' pkgs.coreutils "mktemp"} "$target.XXXXXX") || exit
+          tmp=""
+          mktemp -v tmp "$target.XXXXXX" >/dev/null || exit
           trap 'rm -f -- "$tmp"' EXIT
           ${lib.getExe pkgs.jq} --argjson machine ${lib.escapeShellArg machineSettingsJson} '
             . + $machine
@@ -424,7 +426,9 @@ in
         ) || _stamp_write=0
       '';
       # Desired set installs once per entry so newly added extensions install while manual uninstalls stay; Pkl VSIX follows its pin
-      local.activationStamps.installVSCodeExtensions = { };
+      local.activationStamps.installVSCodeExtensions.key = builtins.toJSON {
+        inherit extensionSpec pklExtension;
+      };
       home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "syncVSCodeMachineSettings" ] ''
         (
           cli=${lib.escapeShellArg code-insiders}
@@ -443,12 +447,8 @@ in
             seen=$(<"$seen_file")
           fi
           [[ -e $index ]] || index=/dev/null
-          {
-            IFS= read -r pin
-            read -ra release
-            read -ra pre
-          } < <(
-            ${lib.getExe pkgs.jq} -rs --argjson bootstrap "$bootstrap" \
+          mapfile -d "" -t ext_plan < <(
+            ${lib.getExe pkgs.jq} --raw-output0 -s --argjson bootstrap "$bootstrap" \
               --argjson seen "$seen" \
               --argjson desired ${lib.escapeShellArg (builtins.toJSON extensionSpec)} \
               --argjson pin ${lib.escapeShellArg (builtins.toJSON pklExtension)} '
@@ -462,10 +462,15 @@ in
                        | select(($bootstrap or ($seen_idx[$id] == null)) and ($installed[$id] == null))
                        | "--install-extension", .
                      )
-                   | join(" "))
+                   | join("\n"))
               ' "$index"
           )
           wait "$!" || exit
+          pin=''${ext_plan[0]-}
+          release=()
+          pre=()
+          [[ -z ''${ext_plan[1]-} ]] || mapfile -t release <<<"''${ext_plan[1]}"
+          [[ -z ''${ext_plan[2]-} ]] || mapfile -t pre <<<"''${ext_plan[2]}"
           [[ -z $pin ]] || run "''${code[@]}" --install-extension "$pin" || exit
           # CLI requests prereleases for the entire Marketplace batch
           (( ! ''${#release[@]} )) || run "''${code[@]}" "''${release[@]}" || exit

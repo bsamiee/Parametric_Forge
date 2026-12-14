@@ -23,7 +23,6 @@
             "http-connections": 64,
             "http3": true,
             "keep-build-log": false,
-            "keep-derivations": false,
             "keep-going": true,
             "max-free": 6442450944,
             "max-jobs": "auto",
@@ -58,5 +57,5 @@
             "lint-url-literals": "fatal"
         }
     },
-    "nixVersion": "2.36.0"
+    "nixVersion": "2.36.1"
 }

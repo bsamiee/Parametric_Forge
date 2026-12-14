@@ -57,6 +57,10 @@
                 AdvertiseExitNode = server;
                 RelayServerPort = relayPort;
               }
+              # The account running the agent service owns its private HTTPS routes.
+              // lib.optionalAttrs (lib.elem "agent-host" (host.roles or [ ])) {
+                OperatorUser = config.local.user.username;
+              }
               # Read only while the node needs login, and the auth key carries the role tag
               // lib.optionalAttrs (host.deploy or false) {
                 AuthKey = "file:${config.local.machineSecrets.tailscaleAuthKey}";

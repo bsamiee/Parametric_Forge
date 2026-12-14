@@ -6,7 +6,7 @@
 }:
 let
   inherit (lib) mkOption types;
-  inherit (config.local.google) slots colabPresets;
+  inherit (config.local.google) slots;
 
   # --- [ORDER] --------------------------------------------------------------------------
 
@@ -74,29 +74,6 @@ in
       );
       default = { };
     };
-    colabPresets = mkOption {
-      type = types.listOf (
-        types.submodule {
-          options = {
-            id = mkOption { type = types.str; };
-            label = mkOption { type = types.str; };
-            repo = mkOption { type = types.str; };
-            engine = mkOption {
-              type = types.enum [
-                "llama"
-                "vllm"
-              ];
-            };
-            gpu = mkOption { type = types.str; };
-            vram_gib = mkOption { type = types.number; };
-            context_len = mkOption { type = types.ints.positive; };
-            vision = mkOption { type = types.bool; };
-            note = mkOption { type = types.str; };
-          };
-        }
-      );
-      default = [ ];
-    };
   };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
@@ -136,52 +113,6 @@ in
         colab = false;
       };
     };
-    colabPresets = [
-      {
-        id = "qwen4-heretic-q8";
-        label = "Qwen4 35B-A3B Heretic v3 · UD-Q8_K_XL";
-        repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF:UD-Q8_K_XL";
-        engine = "llama";
-        gpu = "G4";
-        vram_gib = 58.9;
-        context_len = 131072;
-        vision = true;
-        note = "Flagship · 8-bit + BF16 Vision · ~150+ tok/s · ~36 GiB KV headroom";
-      }
-      {
-        id = "qwen4-sc117-q8";
-        label = "Qwen4 35B-A3B Abliterated · UD-Q8_K_XL";
-        repo = "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF:UD-Q8_K_XL";
-        engine = "llama";
-        gpu = "G4";
-        vram_gib = 58.9;
-        context_len = 131072;
-        vision = true;
-        note = "8-bit + BF16 Vision · standard abliteration";
-      }
-      {
-        id = "qwen38-flash-next-iq3";
-        label = "Qwen3.8-Flash-Next Abliterated · IQ3_S";
-        repo = "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF:IQ3_S";
-        engine = "llama";
-        gpu = "G4";
-        vram_gib = 79.0;
-        context_len = 65536;
-        vision = true;
-        note = "Largest GGUF MoE on 96 GB G4 · +Vision · ~16 GiB KV headroom";
-      }
-      {
-        id = "nemotron-120b-nvfp4";
-        label = "Nemotron 3.5 Super VL 120B-A12B · NVFP4";
-        repo = "armin1/Nemotron-3.5-Super-VL-120B-A12B-NVFP4-abliterated";
-        engine = "vllm";
-        gpu = "G4";
-        vram_gib = 69.8;
-        context_len = 65536;
-        vision = true;
-        note = "120B / 12B active · Native Blackwell NVFP4 + Vision via vLLM";
-      }
-    ];
   };
 
   config.local.secrets.refs =
@@ -212,6 +143,7 @@ in
       googleState = "${config.xdg.stateHome}/google";
       activeApiFile = "${googleState}/active-api-slot";
       sshPubKey = "${config.xdg.configHome}/ssh/id_ed25519.pub";
+      chatEndpoint = "127.0.0.1:9931";
 
       # --- [DASHBOARD]
 
@@ -232,10 +164,8 @@ in
             defaultColabSlot
             activeApiFile
             sessionCache
-            colabPresets
             ;
           colabStateDir = colabState;
-          serveScript = "${./colab-serve.py}";
           uiHtml = "${./google-ui.html}";
           theme = {
             inherit (theme) polarity;
@@ -389,7 +319,8 @@ in
               '  gslot exec [--adc] <slot> [--] <command> [args...]' \
               '  gslot notebook [--json] | <slot> [open [id] | list | api <method> | login | <notebooklm command>]' \
               '  gslot api [gemini-api arguments]' \
-              '  gslot chat [--report] [--port 8787] [--no-open] [--launch] [--slot auto|${lib.concatStringsSep "|" colabSlots}] [--gpu G4] [--model <hf-spec>] [--engine llama|vllm] [--ctx 131072]' \
+              '  gslot chat [--report] [--port 8787] [--no-open]' \
+              '  gslot colab [${lib.concatStringsSep "|" colabSlots}]' \
               '  gslot use <slot>' \
               '  gslot status [--json] [--live]' \
               '  gslot reset' \
@@ -470,6 +401,9 @@ in
               gemini-api) shift; set -- ${lib.escapeShellArg geminiApiBin} "$@" ;;
             esac
             local kv=''${gemini_env[$slot]}
+            case ''${1##*/} in
+              gcloud | bq | gog | colab) kv="" ;;
+            esac
 
             unset GOOGLE_API_KEY GEMINI_ACCESS_TOKEN GOOGLE_GENAI_USE_VERTEXAI \
               CLOUDSDK_CORE_PROJECT CLOUDSDK_CORE_ACCOUNT CLOUDSDK_BILLING_QUOTA_PROJECT \
@@ -519,6 +453,10 @@ in
 
           Cmd.notebook() {
             exec ${lib.getExe googleUi} --notebook "$@"
+          }
+
+          Cmd.colab() {
+            exec ${lib.getExe googleUi} --colab "$@"
           }
 
           Cmd.chat() {
@@ -644,15 +582,21 @@ in
             require_slot "$slot"
             (( colab_ok[$slot] )) || { printf 'gslot: slot %s is not enabled for Colab\n' "$slot" >&2; exit 2; }
             read_gcloud_props "''${gcloud_cfg[$slot]}"
-            [[ -n $gc_project ]] || {
-              printf 'gslot: could not read project from gcloud config %s\n' "''${gcloud_cfg[$slot]}" >&2
+            [[ -n $gc_account && -n $gc_project ]] || {
+              printf 'gslot: could not read account and project from gcloud config %s\n' "''${gcloud_cfg[$slot]}" >&2
               exit 1
             }
             (
               tmp=$(mktemp -d)
               trap 'rm -rf -- "$tmp"' EXIT
-              CLOUDSDK_CONFIG="$tmp" gcloud auth application-default login \
+              CLOUDSDK_CONFIG="$tmp" gcloud auth application-default login "$gc_account" \
                 --scopes=${lib.escapeShellArg colabScopes}
+              identity=$(GOOGLE_APPLICATION_CREDENTIALS="$tmp/application_default_credentials.json" \
+                ${lib.escapeShellArg colabBin} --auth=adc --config "$tmp/sessions.json" whoami)
+              [[ $identity =~ (^|[[:space:]])Email:[[:space:]]+([^[:space:]]+) && ''${BASH_REMATCH[2],,} == "''${gc_account,,}" ]] || {
+                printf 'gslot: Colab did not confirm %s. Kept the existing ADC for %s.\n' "$gc_account" "$slot" >&2
+                exit 1
+              }
               CLOUDSDK_CONFIG="$tmp" gcloud auth application-default set-quota-project "$gc_project"
               install -d -m 700 ${lib.escapeShellArg colabState}/"$slot"
               install -m 600 "$tmp/application_default_credentials.json" ${lib.escapeShellArg colabState}/"$slot/adc.json"
@@ -687,6 +631,44 @@ in
       ]
       ++ lib.optional isDarwin colabWrapped;
 
+      # Pi and T3 can select the same model even before the private tunnel opens.
+      home.file.".pi/agent/models.json" = lib.mkIf isDarwin {
+        text = builtins.toJSON {
+          providers.colab = {
+            baseUrl = "http://${chatEndpoint}/v1";
+            api = "openai-completions";
+            apiKey = "local"; # Pi's placeholder for a keyless loopback endpoint
+            models = [
+              {
+                id = "qwen4-35b-a3b";
+                name = "Qwen4 35B A3B · Colab";
+                contextWindow = 32768;
+                input = [ "text" "image" ];
+                reasoning = true;
+                thinkingLevelMap = {
+                  minimal = null;
+                  medium = null;
+                  xhigh = "xhigh";
+                };
+                compat = {
+                  supportsReasoningEffort = false;
+                  thinkingFormat = "chat-template";
+                  chatTemplateKwargs = {
+                    enable_thinking."$var" = "thinking.enabled";
+                    reasoning_effort."$var" = "thinking.effort";
+                  };
+                };
+                samplingParamsByThinkingLevel.off = {
+                  temperature = 0.7;
+                  top_p = 0.8;
+                  presence_penalty = 1.5;
+                };
+              }
+            ];
+          };
+        };
+      };
+
       # --- [COMPLETION]
 
       xdg.configFile."carapace/specs/gslot.yaml".source =
@@ -712,18 +694,17 @@ in
                 flags."--json" = "Report NotebookLM account and usage windows";
               }
               {
+                name = "colab";
+                description = "Open Google Colab with the selected account without allocating a runtime";
+                completion.positional = [ colabSlots ];
+              }
+              {
                 name = "chat";
-                description = "Open the local authenticated Google API & Colab GPU Web UI dashboard";
+                description = "Open Gemini API chat, Cloud budgets and native notebook links";
                 flags = {
                   "--report" = "Print current slot telemetry as JSON and exit";
                   "--port=" = "Local loopback port (default: 8787)";
                   "--no-open" = "Print URL without launching browser";
-                  "--launch" = "Immediately launch a Colab GPU on startup";
-                  "--slot=" = "Colab account slot when --launch is set (default: auto)";
-                  "--gpu=" = "Colab GPU type when --launch is set";
-                  "--model=" = "Hugging Face model spec when --launch is set";
-                  "--engine=" = "Inference engine when --launch is set (llama or vllm)";
-                  "--ctx=" = "Context length when --launch is set";
                 };
               }
               {

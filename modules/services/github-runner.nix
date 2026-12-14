@@ -53,13 +53,15 @@ let
         ];
         text = ''
           set -Eeuo pipefail
-          shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+          shopt -s array_expand_once bash_source_fullpath extglob inherit_errexit lastpipe nullglob varredir_close
+          enable rm stat
           trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
 
           declare -ir diag_days=${toString cfg.diagRetentionDays}
           declare -ir work_days=${toString cfg.workRetentionDays}
           declare -ir max_kib=$((${toString cfg.maxCacheGiB} * 1024 * 1024))
           declare -ir min_free_kib=$((${toString cfg.minFreeGiB} * 1024 * 1024))
+          declare -ir fast_free_kib=$((min_free_kib + 10 * 1024 * 1024))
           declare -ir grace_secs=$((${toString cfg.activeGraceMinutes} * 60))
           declare -ir started_s=$EPOCHSECONDS
 
@@ -78,28 +80,28 @@ let
             REPLY=''${ { du -sk -- "$@" 2>/dev/null || :; } | awk '{ sum += $1 } END { print sum + 0 }'; }
           }
 
-          # Single batched stat pass over symlinks under work_root (zero per-link readlink forks)
+          # NUL-safe zero-fork stat -L pass over symlinks under work_root (Bash 5.3 loadable stat -L = lstat)
           Gc.prune_nix_links() {
-            local mode=$1 entry mtime link
+            local mode=$1 link=""
             [[ -d $work_root ]] || return 0
             local -a links=() doomed=()
-            mapfile -t links < <(
-              fd --hidden --no-ignore --type l . "$work_root" -X env LC_ALL=C stat -c $'%Y\t%n\t%N' -- 2>/dev/null \
-                | awk -F'\t' '$3 ~ / -> [\x27"]?\/nix\/store\// { print $1 "\t" $2 }'
-            )
+            mapfile -t -d "" links < <(fd --hidden --no-ignore --type l --print0 . "$work_root" 2>/dev/null)
             wait "$!" || :
             local -i cutoff=$((EPOCHSECONDS - work_days * 86400))
-            for entry in "''${links[@]}"; do
-              mtime=''${entry%%$'\t'*}
-              link=''${entry#*$'\t'}
-              if [[ ! -e $link ]] || { [[ $mode == all ]] && (( work_days == 0 || mtime <= cutoff )); }; then
+            local -A st=()
+            for link in "''${links[@]}"; do
+              stat -L -A st "$link" 2>/dev/null || continue
+              [[ ''${st[link]-} == /nix/store/* ]] || continue
+              if [[ ! -e $link ]] || { [[ $mode == all ]] && (( work_days == 0 || st[mtime] <= cutoff )); }; then
                 doomed+=("$link")
               fi
             done
             (( ''${#doomed[@]} == 0 )) || {
-              rm -f -- "''${doomed[@]}" 2>/dev/null \
-                || printf '::warning title=Runner Nix GC-root cleanup::Partial failure removing %d store symlinks under %s\n' "''${#doomed[@]}" "$work_root"
-              pruned_links+=''${#doomed[@]}
+              if rm -f -- "''${doomed[@]}" 2>/dev/null; then
+                pruned_links+=''${#doomed[@]}
+              else
+                printf '::warning title=Runner Nix GC-root cleanup::Partial failure removing %d store symlinks under %s\n' "''${#doomed[@]}" "$work_root"
+              fi
             }
           }
 
@@ -125,8 +127,15 @@ let
             }
             [[ -n $probe ]] || return 0
 
-            local -i free_kib used_kib cutoff entry_kib
+            local -i free_kib used_kib=0 cutoff entry_kib
             free_kib=''${| Disk.free_kib "$probe"; }
+            # Instant <50ms df fast-path: skip expensive multi-GiB du -sk walk when volume has ample free headroom
+            if (( free_kib >= fast_free_kib )); then
+              printf 'github-runner-hook(%s): pruned_links=%d fast-skip (free=%d/%d MiB) elapsed=%ds\n' \
+                "$phase" "$pruned_links" $((free_kib / 1024)) $((min_free_kib / 1024)) $((EPOCHSECONDS - started_s))
+              return 0
+            fi
+
             used_kib=''${| Disk.used_kib "''${du_roots[@]}"; }
 
             if (( used_kib > max_kib || free_kib < min_free_kib )); then
@@ -197,7 +206,9 @@ let
 
           Phase.completed() {
             Gc.prune_stale
-            Cache.evict completed
+            # Run cache eviction asynchronously after job completion so Complete runner never blocks the job
+            Cache.evict completed >/dev/null 2>&1 &
+            disown || :
           }
 
           "Phase.''${1:?usage: github-runner-${name}-hook <started|completed>}"
@@ -444,14 +455,15 @@ in
                   ];
                   # Session tokens stay in the registration subshell, out of the runner's job environment
                   text = ''
-                    config=$(
+                    shopt -s array_expand_once inherit_errexit
+                    config=''${ (
                       # shellcheck source=/dev/null
                       . ${lib.escapeShellArg secrets.sessionCache}
                       gh api --method GET ${repository} --raw-field name=${registration} --jq '.runners[].id' \
-                        | xargs -r -I {} gh api --method DELETE ${repository}/{}
+                        | xargs -r -I {} gh api --method DELETE ${repository}/{} >/dev/null
                       gh api --method POST ${repository}/generate-jitconfig --input ${request} --jq .encoded_jit_config
-                    )
-                    exec Runner.Listener run --jitconfig "$config"
+                    ); }
+                    exec Runner.Listener run --jitconfig "''${config:?missing jitconfig}"
                   '';
                 }
               ))

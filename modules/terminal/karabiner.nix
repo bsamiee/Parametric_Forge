@@ -30,7 +30,10 @@
       # --- [ACTIVATION] -----------------------------------------------------------------
 
       # Chord rules stay declared in every profile while devices, other rules and profiles stay editable
-      local.activationStamps.karabiner.paths = [ karabinerJson ];
+      local.activationStamps.karabiner = {
+        key = builtins.toJSON rules;
+        existPaths = [ karabinerJson ];
+      };
       home.activation.karabiner = lib.hm.dag.entryAfter [ "linkGeneration" ] (
         lib.hm.generators.mkImpureConfigMerger {
           inherit pkgs;

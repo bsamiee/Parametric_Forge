@@ -38,17 +38,20 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
-    update:
-        name: Update pins
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner }}
-        timeout-minutes: 60
-        environment:
+    # --- [UPDATE_LINUX]
+
+    update-linux:
+        name: Update flake, pins, tools, packages & actions
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
+        timeout-minutes: 45
+        environment: &pins-env
             name: pins
             deployment: false
         permissions:
             contents: read
         steps:
-            - name: Checkout repository
+            - &checkout
+              name: Checkout repository
               uses: actions/checkout@v7.0.1
               timeout-minutes: 5
               with:
@@ -56,30 +59,94 @@ jobs:
             - name: Set up Nix environment
               uses: $/.github/actions/nix-env
               timeout-minutes: 5
-            - name: Resolve and format pins
-              timeout-minutes: 45
+            - name: Resolve and format non-cask pins
+              timeout-minutes: 35
               env:
                   GITHUB_TOKEN: ${{ github.token }}
-                  HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
                   CADENCE: ${{ case(github.event_name == 'workflow_dispatch', inputs.cadence, 'stable') }}
                   FLAKE: ${{ case(github.event_name == 'schedule' || inputs.flake, 'true', '') }}
                   DRY_RUN: ${{ case(github.event_name == 'workflow_dispatch' && inputs.dry-run, 'true', 'false') }}
               run: |
                   SECONDS=0
-                  nix run .#update-pins -- --cadence="${CADENCE}" --actions --packages --pins --tools --casks ${FLAKE:+--flake}
+                  nix run .#update-pins -- --cadence="${CADENCE}" --actions --packages --pins --tools ${FLAKE:+--flake}
                   nix fmt
+                  git diff --binary >"$RUNNER_TEMP/linux.patch"
                   git status --short | jq -Rs --argjson duration "$SECONDS" --arg cadence "$CADENCE" --arg flake "${FLAKE:-false}" --arg dry "$DRY_RUN" '
                     (split("\n") | map(select(length > 0))) as $files
-                    | "### Update Pins Telemetry",
+                    | "### Update Pins Telemetry (Linux)",
                       "",
                       "| Duration | Cadence | Flake Inputs | Dry Run | Changed Files |",
                       "| :---: | :---: | :---: | :---: | :---: |",
                       "| \($duration)s | `\($cadence)` | \($flake) | \($dry) | \($files | length) |",
-                      (if ($files | length) > 0 then "", "```text", ($files[]), "```" else empty end)
+                      (select(($files | length) > 0) | "", "```text", ($files[]), "```")
                   ' >>"$GITHUB_STEP_SUMMARY"
+            - name: Upload non-cask patch
+              uses: actions/upload-artifact@v5
+              timeout-minutes: 5
+              with:
+                  name: pins-linux-patch
+                  path: ${{ runner.temp }}/linux.patch
+                  retention-days: 1
+
+    # --- [UPDATE_CASKS]
+
+    update-casks:
+        name: Update local casks
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner }}
+        timeout-minutes: 20
+        environment: *pins-env
+        permissions:
+            contents: read
+        steps:
+            - *checkout
+            - name: Set up Nix environment
+              uses: $/.github/actions/nix-env
+              timeout-minutes: 5
+            - name: Resolve local casks
+              timeout-minutes: 15
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+              run: |
+                  SECONDS=0
+                  nix run .#update-pins -- --casks
+                  git diff --binary -- modules/macos/casks >"$RUNNER_TEMP/casks.patch"
+                  printf '### Update Casks Telemetry\n\n| Duration | Patch Bytes |\n| :---: | :---: |\n| %ss | %s |\n' \
+                    "$SECONDS" "$(wc -c <"$RUNNER_TEMP/casks.patch" | tr -d ' ')" >>"$GITHUB_STEP_SUMMARY"
+            - name: Upload casks patch
+              uses: actions/upload-artifact@v5
+              timeout-minutes: 5
+              with:
+                  name: pins-casks-patch
+                  path: ${{ runner.temp }}/casks.patch
+                  retention-days: 1
+
+    # --- [PULL_REQUEST]
+
+    pull-request:
+        name: Refresh pins pull request
+        needs: [update-linux, update-casks]
+        if: ${{ (github.event_name != 'workflow_dispatch' || !inputs.dry-run) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        runs-on: ubuntu-slim
+        timeout-minutes: 10
+        environment: *pins-env
+        permissions:
+            contents: read
+        steps:
+            - *checkout
+            - name: Download update patches
+              uses: actions/download-artifact@v6
+              timeout-minutes: 5
+              with:
+                  path: ${{ runner.temp }}/patches
+                  merge-multiple: true
+            - name: Apply patches
+              run: |
+                  for patch in "$RUNNER_TEMP"/patches/*.patch; do
+                    [[ ! -s $patch ]] || git apply "$patch"
+                  done
             - name: Create pins App token
               id: app-token
-              if: ${{ (github.event_name != 'workflow_dispatch' || !inputs.dry-run) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
               uses: actions/create-github-app-token@v3.4.0
               timeout-minutes: 5
               with:
@@ -89,7 +156,6 @@ jobs:
                   permission-pull-requests: write
                   permission-workflows: write
             - name: Refresh pins pull request
-              if: ${{ steps.app-token.outcome == 'success' }}
               uses: peter-evans/create-pull-request@v8.1.3
               timeout-minutes: 5
               with:

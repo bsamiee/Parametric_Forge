@@ -100,44 +100,48 @@
 
       # --- [SPOTLIGHT_EXCLUSIONS]
 
-      spotlightPolicy = (pkgs.formats.plist { }).generate "spotlight-exclusions.plist" {
-        inherit volume stateFile;
-        paths = lib.unique staticExclusions;
-      };
+      spotlightPolicy = pkgs.writeText "spotlight-exclusions.plist" (
+        lib.generators.toPlist { escape = true; } {
+          inherit volume stateFile;
+          paths = lib.unique staticExclusions;
+        }
+      );
       cfg = config.local.spotlight;
       scanRepo = pkgs.writeShellApplication {
         name = "spotlight-scan-repo";
         runtimeInputs = [ pkgs.git ];
         text = ''
-          shopt -s extglob nocasematch
+          shopt -s extglob nocasematch lastpipe
           repository=''${1%/}
           repository=''${repository%/.git}
+          emit() {
+            local relative=$2
+            case $relative in
+              ?(*/)${artifacts}/) printf '%s\0' "$repository/$relative"{${lib.concatStringsSep "," generatedArtifacts}} ;;
+              ?(*/)@(${lib.concatStringsSep "|" generatedDirectories})/) printf '%s\0' "$repository/''${relative%/}" ;;
+            esac
+          }
           git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
-            while IFS= read -r -d "" relative; do
-              case $relative in
-                ?(*/)${artifacts}/) printf '%s\0' "$repository/$relative"{${lib.concatStringsSep "," generatedArtifacts}} ;;
-                ?(*/)@(${lib.concatStringsSep "|" generatedDirectories})/) printf '%s\0' "$repository/''${relative%/}" ;;
-              esac
-            done
+            mapfile -d "" -C emit -c 1
         '';
       };
       scanRepos = pkgs.writeShellApplication {
         name = "spotlight-scan-repos";
         runtimeInputs = [
           pkgs.fd
-          pkgs.parallel
+          pkgs.findutils
         ];
         text = ''
           fd --show-errors --hidden --no-ignore --one-file-system --prune --glob .git --type directory --type file --print0 \
             ${pruneFlags} -- "$1" |
-            parallel -j 4 --no-notice --no-run-if-empty --null --max-args 1 --halt now,fail=1 ${lib.getExe scanRepo}
+            xargs -0 -P 4 -n 1 --no-run-if-empty ${lib.getExe scanRepo}
         '';
       };
       spotlightCommand = pkgs.writeShellApplication {
         name = "spotlight-exclusions";
-        runtimeInputs = [ pkgs.coreutils ];
         text = ''
-          shopt -s array_expand_once
+          shopt -s array_expand_once inherit_errexit
+          enable mktemp rm stat
           trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           state_dir=${lib.escapeShellArg (dirOf stateFile)}
           [[ -d $state_dir ]] || /usr/bin/install -d -m 0700 -o root -g wheel "$state_dir"
@@ -145,21 +149,26 @@
           exec 9>>"$state_dir/lock"
           /usr/bin/lockf -t ${toString cfg.lockTimeout} 9
 
-          scratch=''${ mktemp -d; }
+          scratch=""
+          mktemp -d -v scratch >/dev/null
           trap 'rm -rf -- "$scratch"' EXIT
 
           volume=${lib.escapeShellArg volume}
           dev_root=${lib.escapeShellArg devRoot}
           scan=unavailable
+          declare -A dev_st=() vol_st=()
           # Dynamic exclusions apply only while the development root shares the Data volume; stderr warnings never abort a clean scan
-          if [[ -d $dev_root && ! -L $dev_root && ''${ /usr/bin/stat -f %d "$dev_root"; } == "''${ /usr/bin/stat -f %d "$volume"; }" ]]; then
+          if [[ -d $dev_root && ! -L $dev_root ]] && stat -A dev_st "$dev_root" && stat -A vol_st "$volume" &&
+            [[ ''${dev_st[device]} == "''${vol_st[device]}" ]]; then
+            rc=0
             if { /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe scanRepos} "$dev_root"; } >"$scratch/dynamic" 2>"$scratch/scan.err"; then
               scan=complete
             else
+              rc=$?
               scan=failed
-              printf 'spotlight-exclusions: repo scan exited %s\n' "$?" >&2
+              printf 'spotlight-exclusions: repo scan exited %s\n' "$rc" >&2
             fi
-            [[ ! -s $scratch/scan.err ]] || cat -- "$scratch/scan.err" >&2
+            [[ ! -s $scratch/scan.err ]] || /bin/cat -- "$scratch/scan.err" >&2
           fi
 
           /usr/bin/mdutil -P "$volume" >"$scratch/volume.plist"
@@ -207,7 +216,6 @@
           LowPriorityIO = true;
           LowPriorityBackgroundIO = true;
           RunAtLoad = true;
-          WatchPaths = [ devRoot ];
           ThrottleInterval = cfg.throttleInterval;
           StartInterval = cfg.startInterval;
           Nice = 15;

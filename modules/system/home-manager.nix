@@ -16,19 +16,26 @@ in
 
       # --- [STAMP_GATE] -----------------------------------------------------------------
 
-      # Stamp gate reruns an entry when its key or watched files change, and a body clears _stamp_write to retry
+      # Stamp gate reruns an entry when its key, watched path metadata, or file existence changes (zero stat forks via Bash 5.3 loadable)
       wrapStamp =
         name:
-        { key, paths }:
+        {
+          key,
+          paths,
+          existPaths,
+        }:
         body:
         let
           stamp = lib.escapeShellArg "${stampDir}/${name}.stamp";
           files = lib.optionalString (
             paths != [ ]
-          ) "\${ stat -Lc %d:%i:%Y:%Z:%s -- ${lib.escapeShellArgs paths} 2>/dev/null || :; }";
+          ) "\${| _stamp_paths ${lib.escapeShellArgs paths}; }";
+          exists = lib.optionalString (
+            existPaths != [ ]
+          ) "\${| _stamp_exists ${lib.escapeShellArgs existPaths}; }";
         in
         ''
-          _sig="${builtins.hashString "sha256" key}${files}"
+          _sig="${builtins.hashString "sha256" key}${files}${exists}"
           [[ -f ${stamp} && $(<${stamp}) == "$_sig" ]] || {
             _stamp_write=1
             ${body}
@@ -49,6 +56,11 @@ in
                 paths = lib.mkOption {
                   type = lib.types.listOf lib.types.str;
                   default = [ ];
+                };
+                existPaths = lib.mkOption {
+                  type = lib.types.listOf lib.types.str;
+                  default = [ ];
+                  description = "Paths whose existence alone (not mtime/size) gates rerun, for runtime-mutated files.";
                 };
                 key = lib.mkOption {
                   type = lib.types.nullOr lib.types.str;
@@ -84,7 +96,7 @@ in
           // lib.optionalAttrs (activationStamps ? ${name}) {
             data = wrapStamp name {
               key = lib.defaultTo entry.data activationStamps.${name}.key;
-              inherit (activationStamps.${name}) paths;
+              inherit (activationStamps.${name}) paths existPaths;
             } entry.data;
           }
         );
@@ -114,12 +126,36 @@ in
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # Initial files stamp by destination, so deleting one remains a user choice
-      config.local.activationStamps = lib.mapAttrs (_: file: {
-        key = lib.mkDefault file.target;
-      }) initialFiles;
+      # Initial files stamp by destination, so deleting one remains a user choice; Darwin LaunchAgents stamp by declared spec
+      config.local.activationStamps =
+        lib.mapAttrs (_: file: {
+          key = lib.mkDefault file.target;
+        }) initialFiles
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          setupLaunchAgents.key = builtins.toJSON config.launchd.agents;
+        };
 
       config.home.activation = {
+        initStampHelpers = lib.hm.dag.entryBefore [ "checkFilesChanged" ] ''
+          enable stat 2>/dev/null || :
+          _stamp_paths() {
+            local p _out=""
+            local -A _st=()
+            for p; do
+              if stat -A _st "$p" 2>/dev/null; then
+                _out+="''${_st[device]}:''${_st[inode]}:''${_st[mtime]}:''${_st[ctime]}:''${_st[size]}"$'\n'
+              fi
+            done
+            REPLY=$_out
+          }
+          _stamp_exists() {
+            local p _out=""
+            for p; do
+              [[ -e $p ]] && _out+=1 || _out+=0
+            done
+            REPLY=$_out
+          }
+        '';
         pruneActivationStamps = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           [[ -v DRY_RUN || ! -d ${lib.escapeShellArg stampDir} ]] ||
             find ${lib.escapeShellArg stampDir} -mindepth 1 -depth \( -type d -empty -o -type f ${

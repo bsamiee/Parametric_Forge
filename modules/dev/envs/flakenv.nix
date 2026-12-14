@@ -156,9 +156,18 @@ in
       # --- [ACTIVATION]
 
       config.local.activationStamps = {
-        claudeTrust.paths = [ "${homeDir}/.claude.json" ];
-        antigravityTrust.paths = [ "${homeDir}/.gemini/antigravity-cli/settings.json" ];
-        claudeCodeSettings.paths = [ "${homeDir}/.claude/settings.json" ];
+        claudeTrust = {
+          key = builtins.toJSON trusted;
+          existPaths = [ "${homeDir}/.claude.json" ];
+        };
+        antigravityTrust = {
+          key = builtins.toJSON trusted;
+          existPaths = [ "${homeDir}/.gemini/antigravity-cli/settings.json" ];
+        };
+        claudeCodeSettings = {
+          key = builtins.toJSON config.programs.claude-code.settings;
+          existPaths = [ "${homeDir}/.claude/settings.json" ];
+        };
       };
 
       config.home.activation = {

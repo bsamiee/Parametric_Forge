@@ -252,7 +252,9 @@
       # --- [ACTIVATION] -----------------------------------------------------------------
 
       local.activationStamps = {
-        setDarwinDefaults = { };
+        setDarwinDefaults.key = builtins.toJSON {
+          inherit (config.targets.darwin) defaults currentHostDefaults;
+        };
       }
       // lib.mapAttrs' (
         reader: selectors:

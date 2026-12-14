@@ -3,7 +3,7 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>Google Cloud &amp; Private GPU Workspace</title>
+        <title>Google accounts and Gemini API</title>
         <link rel="stylesheet" href="/theme.css" />
         <style>
             * {
@@ -41,32 +41,7 @@
                 gap: 8px;
                 flex-wrap: wrap;
             }
-            .seg {
-                display: inline-flex;
-                background: var(--surface-2);
-                border: 1px solid var(--border);
-                border-radius: 10px;
-                padding: 3px;
-                gap: 2px;
-            }
-            .seg button {
-                border: 0;
-                background: transparent;
-                color: var(--muted);
-                padding: 5px 11px;
-                border-radius: 7px;
-                font: inherit;
-                font-weight: 500;
-                cursor: pointer;
-                transition: 120ms ease;
-            }
-            .seg button.active {
-                background: var(--surface);
-                color: var(--text);
-                box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-            }
-            select,
-            input[type="text"] {
+            select {
                 background: var(--surface);
                 color: var(--text);
                 border: 1px solid var(--border);
@@ -76,7 +51,6 @@
                 outline: none;
             }
             select:focus,
-            input[type="text"]:focus,
             textarea:focus {
                 border-color: var(--border-strong);
             }
@@ -238,35 +212,6 @@
             }
             .slot-links a:hover {
                 text-decoration: underline;
-            }
-
-            .gpu-bar {
-                background: var(--surface-2);
-                border-bottom: 1px solid var(--border);
-                padding: 10px 18px;
-                display: flex;
-                flex-direction: column;
-                gap: 8px;
-            }
-            .gpu-bar.hidden {
-                display: none;
-            }
-            .gpu-meta {
-                font-size: 12px;
-                color: var(--muted);
-            }
-            .log-box {
-                font-family: var(--mono);
-                font-size: 11.5px;
-                line-height: 1.45;
-                max-height: 140px;
-                overflow-y: auto;
-                background: var(--surface);
-                border: 1px solid var(--border);
-                border-radius: 10px;
-                padding: 8px 10px;
-                white-space: pre-wrap;
-                color: var(--muted);
             }
 
             main {
@@ -453,17 +398,12 @@
     <body>
         <header>
             <div class="row">
-                <div class="seg" role="tablist">
-                    <button id="mode-gemini" class="active" type="button">Gemini API</button>
-                    <button id="mode-colab" type="button">Colab GPU</button>
-                </div>
+                <label for="model-select">Gemini API</label>
                 <select id="model-select" aria-label="Model"></select>
-                <input id="custom-model" type="text" placeholder="org/repo:QUANT" style="display: none; width: 260px" />
             </div>
             <div class="row">
                 <span id="speed-pill" class="pill" style="display: none">0 tok/s</span>
                 <span id="status-pill" class="pill"><span class="dot"></span><span id="status-text">Connecting...</span></span>
-                <button id="stop-gpu-btn" class="btn danger" type="button" style="display: none">Stop GPU</button>
                 <button id="toggle-accounts-btn" class="btn" type="button">Accounts &amp; Budgets</button>
                 <button id="refresh-btn" class="btn" type="button">Refresh</button>
                 <button id="new-chat-btn" class="btn" type="button">New</button>
@@ -471,19 +411,6 @@
         </header>
 
         <section id="accounts-strip" class="accounts-strip"></section>
-
-        <section id="gpu-bar" class="gpu-bar hidden">
-            <div class="row" style="justify-content: space-between">
-                <div class="row">
-                    <label for="colab-slot-select" style="font-weight: 500">Colab CU Slot:</label>
-                    <select id="colab-slot-select"></select>
-                    <button id="launch-gpu-btn" class="btn primary" type="button">Launch GPU</button>
-                    <span id="gpu-preset-note" class="gpu-meta"></span>
-                </div>
-                <div class="gpu-meta">Colab runtime · private SSH tunnel · stop the assignment when finished</div>
-            </div>
-            <div id="gpu-logs" class="log-box" style="display: none"></div>
-        </section>
 
         <main id="scroller">
             <div id="thread" class="thread"></div>
@@ -509,17 +436,12 @@
 
         <script>
             const state = {
-                backend: "gemini",
-                backendInitialized: false,
                 status: null,
-                gpu: null,
                 messages: [],
                 threadRoute: null,
                 pendingImages: [],
                 abortController: null,
                 selectedGeminiModel: "",
-                selectedColabPreset: "",
-                selectedColabSlot: "auto",
                 accountsOpen: true,
                 lastAccountsKey: "",
                 lastModelsKey: "",
@@ -572,9 +494,11 @@
             };
             const budgetLabel = (budget) => {
                 const amount = budget.amount == null ? "variable" : `${budget.currency} ${budget.amount}`;
-                const scope = budget.projects.length ? "project selection" : "billing account";
-                const kind = budget.is_spend_cap ? `cap · ${budget.spend_cap_state || "state unknown"}` : "alert";
-                return `${budget.display_name} · ${amount} · ${budget.period.toLowerCase()} · ${kind} · ${scope}`;
+                const scope = budget.projects.length ? budget.projects.join(", ") : "billing account";
+                const service = budget.services.length ? budget.services.join(", ") : "all services";
+                const basis = budget.is_spend_cap ? "gross cap · " + (budget.spend_cap_state || "state unknown")
+                    : budget.credit_treatment === "INCLUDE_ALL_CREDITS" ? "net alert only" : "alert only";
+                return `${budget.display_name} · ${amount}/${budget.period.toLowerCase()} · ${basis} · ${scope} · ${service}`;
             };
 
             function renderAccounts() {
@@ -589,9 +513,10 @@
                     .map((s) => {
                         const notebook = s.notebook;
                         const notebookHref = notebook?.url ? safeHref(notebook.url) : "";
+                        const colabHref = s.colab_url ? safeHref(s.colab_url) : "";
                         const cu =
                             s.colab_usage && s.colab_usage.balance_cu != null
-                                ? `${s.colab_usage.balance_cu.toLocaleString(undefined, { maximumFractionDigits: 0 })} CU`
+                                ? `${s.colab_usage.balance_cu.toLocaleString(undefined, { maximumFractionDigits: 2 })} CU`
                                 : state.status.refreshing
                                   ? "Loading CU..."
                                   : "CU n/a";
@@ -614,10 +539,12 @@
         <div class="slot-metrics">
           <span class="metric">API · ${esc(s.api_project || (state.status.refreshing ? "Reading…" : "project unknown"))}</span>
           <span class="metric">Colab · ${esc(cu + jobs)}</span>
+          <span>${esc(s.colab_usage?.error || s.colab_usage?.eligibility_error || (s.colab_usage?.eligible_gpus ? "Eligible · " + (s.colab_usage.eligible_gpus.join(" / ") || "no GPUs") : ""))}</span>
           <span>Notebook · ${notebook?.owned == null ? "count unavailable" : notebook.owned + " owned"} · CLI ${esc(notebookLabel(notebook))}</span>
-          ${s.budgets.length ? `<details><summary>Cloud budgets (${s.budgets.length})</summary>${s.budgets.map(b => `<p>${esc(budgetLabel(b))}</p>`).join("")}</details>` : ""}
+          ${s.budgets.length ? `<details><summary>Cloud limits and alerts (${s.budgets.length})</summary><p>Caps apply before credits. An alert does not stop spending.</p>${s.budgets.map(b => `<p>${esc(budgetLabel(b))}</p>`).join("")}</details>` : ""}
         </div>
         <div class="slot-links">
+          ${colabHref ? `<a href="${colabHref}" target="_blank" rel="noreferrer">Open Colab</a>` : ""}
           ${notebookHref ? `<a href="${notebookHref}" target="_blank" rel="noreferrer">Notebook</a>` : ""}
           ${creditsHref ? `<a href="${creditsHref}" target="_blank" rel="noreferrer">Cloud credits</a>` : ""}
           ${spendHref ? `<a href="${spendHref}" target="_blank" rel="noreferrer">AI Studio spend</a>` : ""}
@@ -626,117 +553,36 @@
       </div>`;
                     })
                     .join("");
-
-                const colabSelect = el("colab-slot-select");
-                const prev = state.selectedColabSlot;
-                colabSelect.innerHTML =
-                    `<option value="auto">Auto · ${esc(state.status.suggestedColabSlot || "no idle account identified")}</option>` +
-                    state.status.slots
-                        .filter((s) => s.colab_enabled)
-                        .map((s) => {
-                            const cu =
-                                s.colab_usage && s.colab_usage.balance_cu != null
-                                    ? ` (${Math.round(s.colab_usage.balance_cu).toLocaleString()} CU)`
-                                    : "";
-                            return `<option value="${esc(s.slot)}">${esc(s.slot)}${esc(cu)}</option>`;
-                        })
-                        .join("");
-                colabSelect.value = prev;
             }
 
             function renderModelSelect(force = false) {
                 const select = el("model-select");
-                const custom = el("custom-model");
                 if (!state.status) return;
-                const presets = state.status.colabPresets || [];
-                if (!state.selectedColabPreset && presets.length) {
-                    state.selectedColabPreset = presets[0].id;
-                }
-                const modelsKey =
-                    state.backend === "gemini"
-                        ? JSON.stringify(["gemini", activeSlotName(), state.status.refreshing, activeAccount()?.models.map((m) => m.id)])
-                        : JSON.stringify(["colab", state.selectedColabPreset, presets.map((p) => p.id)]);
+                const modelsKey = JSON.stringify([activeSlotName(), state.status.refreshing, activeAccount()?.models.map((m) => m.id)]);
                 if (!force && modelsKey === state.lastModelsKey) return;
                 state.lastModelsKey = modelsKey;
-                if (state.backend === "gemini") {
-                    custom.style.display = "none";
-                    const models = activeAccount()?.models || [];
-                    if (!models.length) {
-                        select.innerHTML = `<option value="">${state.status.refreshing ? "Loading models..." : "No models available"}</option>`;
-                        state.selectedGeminiModel = "";
-                        return;
-                    }
-                    select.innerHTML = models.map((m) => `<option value="${esc(m.id)}">${esc(m.display_name)} (${esc(m.id)})</option>`).join("");
-                    if (!state.selectedGeminiModel || !models.some((m) => m.id === state.selectedGeminiModel)) {
-                        state.selectedGeminiModel = models[0].id;
-                    }
-                    select.value = state.selectedGeminiModel;
-                } else {
-                    select.innerHTML =
-                        presets.map((p) => `<option value="${esc(p.id)}">${esc(p.label)} (${p.vram_gib} GiB)</option>`).join("") +
-                        `<option value="custom">Custom Hugging Face GGUF...</option>`;
-                    select.value = state.selectedColabPreset || "custom";
-                    custom.style.display = select.value === "custom" ? "inline-block" : "none";
-                    const preset = presets.find((p) => p.id === select.value);
-                    el("gpu-preset-note").textContent = preset
-                        ? `${preset.note} · ${Math.round(preset.context_len / 1024)}K ctx`
-                        : "Enter org/repo:QUANT";
+                const models = activeAccount()?.models || [];
+                if (!models.length) {
+                    select.innerHTML = `<option value="">${state.status.refreshing ? "Loading models..." : "No models available"}</option>`;
+                    state.selectedGeminiModel = "";
+                    return;
                 }
+                select.innerHTML = models.map((m) => `<option value="${esc(m.id)}">${esc(m.display_name)} (${esc(m.id)})</option>`).join("");
+                if (!state.selectedGeminiModel || !models.some((m) => m.id === state.selectedGeminiModel)) {
+                    state.selectedGeminiModel = models[0].id;
+                }
+                select.value = state.selectedGeminiModel;
             }
 
             function renderStatusBar() {
                 const pill = el("status-pill");
                 const text = el("status-text");
-                const stopBtn = el("stop-gpu-btn");
-                const launchBtn = el("launch-gpu-btn");
-                const gpuBar = el("gpu-bar");
-                const logsBox = el("gpu-logs");
-                const gpu = state.gpu;
-
-                gpuBar.classList.toggle("hidden", state.backend !== "colab");
-                const gpuActive = gpu && (gpu.state === "starting" || gpu.state === "ready");
-                stopBtn.style.display = gpuActive ? "inline-flex" : "none";
-                launchBtn.disabled = Boolean(gpu && (gpu.state === "starting" || gpu.state === "stopping"));
-
-                if (gpu && gpu.logs && gpu.logs.length) {
-                    logsBox.style.display = "block";
-                    logsBox.textContent = gpu.logs.join("\n");
-                    logsBox.scrollTop = logsBox.scrollHeight;
-                } else {
-                    logsBox.style.display = "none";
-                }
-
-                const active = activeSlotName();
-                pill.className = "pill";
-                if (state.backend === "colab") {
-                    if (!gpu || gpu.state === "stopped") {
-                        text.textContent = "Colab GPU · Stopped";
-                    } else if (gpu.state === "starting") {
-                        pill.classList.add("warn");
-                        text.textContent = `Booting ${gpu.gpu} on ${gpu.slot} (${Math.round(gpu.uptimeSec)}s)...`;
-                    } else if (gpu.state === "ready") {
-                        pill.classList.add("live");
-                        text.textContent = `Live · ${gpu.gpu} (${gpu.slot})`;
-                    } else if (gpu.state === "stopping") {
-                        pill.classList.add("warn");
-                        text.textContent = "Stopping GPU...";
-                    } else {
-                        pill.classList.add("err");
-                        text.textContent = "GPU Error";
-                    }
-                } else {
-                    pill.classList.add("live");
-                    text.textContent = active ? `API · ${active}` : "API";
-                }
-
-                el("composer-hint").textContent =
-                    state.backend === "gemini"
-                        ? active
-                            ? `Gemini API · ${active} · ${activeAccount()?.api_project || "billing project unknown"}`
-                            : "Select an active Gemini API slot above"
-                        : gpu && gpu.state === "ready"
-                          ? `Colab · ${gpu.slot} · ${gpu.gpu} · ${gpu.model}`
-                          : "Launch a Colab GPU above to chat over a private SSH tunnel";
+                const account = activeAccount();
+                pill.classList.toggle("live", Boolean(account?.models.length));
+                text.textContent = account ? `API · ${account.slot}` : "Loading accounts…";
+                el("composer-hint").textContent = account
+                    ? `Gemini API · ${account.slot} · ${account.api_project || "billing project unknown"}`
+                    : "Select an active Gemini API slot above";
             }
 
             function renderThread() {
@@ -744,18 +590,14 @@
                 if (!state.messages.length) {
                     const active = activeSlotName();
                     const account = activeAccount();
-                    const colab = state.status?.suggestedColabSlot;
+                    const balance = account?.colab_usage?.balance_cu;
                     thread.innerHTML = `
       <div class="hero">
-        <h1>${state.backend === "colab" ? "Colab runtime" : "Gemini API"}</h1>
-        <p>${
-            state.backend === "colab"
-                ? "Auto looks for an idle account with enough reported units. A balance cannot guarantee a GPU or a session length."
-                : "Select an account above for Gemini and the gemini-api CLI. Open a new chat to change accounts or backends."
-        }</p>
+        <h1>Gemini API</h1>
+        <p>Messages here spend against the selected project’s Cloud cap before credits. Open Colab above to run a private model on Google’s site. Start a new chat to change accounts.</p>
         <div class="hero-cards">
           <div class="hero-card"><b>Gemini · ${esc(active)}</b><span>${esc(account?.api_project || "Project unknown")} · See Cloud credits for remaining grants.</span></div>
-          <div class="hero-card"><b>Colab · suggested</b><span>${esc(colab || (state.status?.refreshing ? "Reading units…" : "No eligible account found"))}</span></div>
+          <div class="hero-card"><b>Colab · ${esc(active)}</b><span>${balance == null ? "Balance unknown" : balance.toLocaleString() + " CU"} · A runtime spends units until released.</span></div>
           <div class="hero-card"><b>Notebook · ${esc(active)}</b><span>${account?.notebook?.owned == null ? "Library count unknown" : account.notebook.owned + " owned"} · CLI ${esc(notebookLabel(account?.notebook))}</span></div>
         </div>
       </div>`;
@@ -778,17 +620,8 @@
                 el("scroller").scrollTop = el("scroller").scrollHeight;
             }
 
-            function applySnapshot(status, gpu) {
-                if (status) state.status = status;
-                if (gpu) state.gpu = gpu;
-                if (!state.backendInitialized && gpu) {
-                    state.backendInitialized = true;
-                    if (gpu.state && gpu.state !== "stopped") {
-                        state.backend = "colab";
-                        el("mode-colab").classList.add("active");
-                        el("mode-gemini").classList.remove("active");
-                    }
-                }
+            function applySnapshot(status) {
+                state.status = status;
                 renderAccounts();
                 renderModelSelect();
                 renderStatusBar();
@@ -810,8 +643,7 @@
                     const es = new EventSource("/api/events");
                     es.addEventListener("update", (ev) => {
                         retryMs = 1000;
-                        const payload = JSON.parse(ev.data);
-                        applySnapshot(payload.status, payload.gpu);
+                        applySnapshot(JSON.parse(ev.data));
                     });
                     es.onerror = () => {
                         es.close();
@@ -825,36 +657,6 @@
             async function selectActiveSlot(slot) {
                 try {
                     await apiJson("/api/active-slot", { method: "POST", body: JSON.stringify({ slot }) });
-                } catch (err) {
-                    alert(err.message);
-                }
-            }
-
-            async function launchGpu() {
-                const preset = (state.status?.colabPresets || []).find((p) => p.id === state.selectedColabPreset);
-                const repo = state.selectedColabPreset === "custom" ? el("custom-model").value.trim() : preset?.repo;
-                if (!repo) return alert("Enter a Hugging Face model spec first.");
-                try {
-                    const gpu = await apiJson("/api/gpu/start", {
-                        method: "POST",
-                        body: JSON.stringify({
-                            slot: el("colab-slot-select").value,
-                            gpu: preset?.gpu || "G4",
-                            model: repo,
-                            engine: preset?.engine || "llama",
-                            contextLen: preset?.context_len || 131072,
-                        }),
-                    });
-                    applySnapshot(null, gpu);
-                } catch (err) {
-                    alert(err.message);
-                }
-            }
-
-            async function stopGpu() {
-                try {
-                    const gpu = await apiJson("/api/gpu/stop", { method: "POST", body: "{}" });
-                    applySnapshot(null, gpu);
                 } catch (err) {
                     alert(err.message);
                 }
@@ -880,18 +682,11 @@
                 const promptEl = el("prompt");
                 const text = promptEl.value.trim();
                 if (state.abortController || (!text && !state.pendingImages.length)) return;
-                const route = JSON.stringify(
-                    state.backend === "gemini"
-                        ? [state.backend, activeSlotName(), activeAccount()?.api_project]
-                        : [state.backend, state.gpu?.slot, state.gpu?.session],
-                );
+                const route = JSON.stringify([activeSlotName(), activeAccount()?.api_project]);
                 if (state.threadRoute && route !== state.threadRoute) {
-                    return alert("This chat belongs to another account, project or runtime. Restore it or start a new chat before sending.");
+                    return alert("This chat belongs to another account or project. Restore it or start a new chat before sending.");
                 }
-                if (state.backend === "colab" && state.gpu?.state !== "ready") {
-                    return alert("Launch the Colab GPU first and wait for it to show Live.");
-                }
-                if (state.backend === "gemini" && !state.selectedGeminiModel) {
+                if (!state.selectedGeminiModel) {
                     return alert("Wait for Gemini models to finish loading.");
                 }
 
@@ -915,9 +710,8 @@
                         headers: { "Content-Type": "application/json" },
                         signal: controller.signal,
                         body: JSON.stringify({
-                            backend: state.backend,
                             slot: activeSlotName(),
-                            model: state.backend === "gemini" ? state.selectedGeminiModel : state.gpu?.model,
+                            model: state.selectedGeminiModel,
                             messages: state.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.content, images: m.images || [] })),
                         }),
                     });
@@ -979,32 +773,9 @@
                 state.pendingImages.splice(Number(img.dataset.i), 1);
                 renderPendingImages();
             });
-            el("mode-gemini").addEventListener("click", () => {
-                state.backend = "gemini";
-                el("mode-gemini").classList.add("active");
-                el("mode-colab").classList.remove("active");
-                renderModelSelect(true);
-                renderStatusBar();
-                if (!state.messages.length) renderThread();
-            });
-            el("mode-colab").addEventListener("click", () => {
-                state.backend = "colab";
-                el("mode-colab").classList.add("active");
-                el("mode-gemini").classList.remove("active");
-                renderModelSelect(true);
-                renderStatusBar();
-                if (!state.messages.length) renderThread();
-            });
             el("model-select").addEventListener("change", (e) => {
-                if (state.backend === "gemini") state.selectedGeminiModel = e.target.value;
-                else state.selectedColabPreset = e.target.value;
-                renderModelSelect(true);
+                state.selectedGeminiModel = e.target.value;
             });
-            el("colab-slot-select").addEventListener("change", (e) => {
-                state.selectedColabSlot = e.target.value;
-            });
-            el("launch-gpu-btn").addEventListener("click", launchGpu);
-            el("stop-gpu-btn").addEventListener("click", stopGpu);
             el("toggle-accounts-btn").addEventListener("click", () => {
                 state.accountsOpen = !state.accountsOpen;
                 renderAccounts();

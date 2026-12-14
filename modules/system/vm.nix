@@ -200,25 +200,26 @@ in
                 script = ''
                   set -Eeuo pipefail
                   shopt -s array_expand_once inherit_errexit
+                  enable mkdir
                   stamp_dir=/nix/var/lib/systemd/timers
                   mkdir -p -- "$stamp_dir"
-                  due() {
-                    local file=$1 age=$2 last=0
+                  run_if_due() {
+                    local file=$stamp_dir/$1 age=$2 last=0
+                    shift 2
                     [[ ! -r $file ]] || last=$(<"$file")
                     [[ $last =~ ^[0-9]+$ ]] || last=0
-                    (( EPOCHSECONDS - last >= age ))
+                    (( EPOCHSECONDS - last >= age )) || return 0
+                    "$@"
+                    printf '%s\n' "$EPOCHSECONDS" >"$file"
                   }
-                  if due "$stamp_dir/linux-builder-maintenance.stamp" 86400; then
+                  daily_maintenance() {
                     nix store gc
                     docker system prune -af --filter until=24h
                     docker volume prune -f
                     fstrim /nix
-                    printf '%s\n' "$EPOCHSECONDS" >"$stamp_dir/linux-builder-maintenance.stamp"
-                  fi
-                  if due "$stamp_dir/nix-store-verify.stamp" 604800; then
-                    nix-store --verify
-                    printf '%s\n' "$EPOCHSECONDS" >"$stamp_dir/nix-store-verify.stamp"
-                  fi
+                  }
+                  run_if_due linux-builder-maintenance.stamp 86400 daily_maintenance
+                  run_if_due nix-store-verify.stamp 604800 nix-store --verify
                 '';
               };
               systemd.timers.linux-builder-maintenance = {
@@ -409,6 +410,7 @@ in
           };
           # Build users reach the root-owned socket through the sandbox paths below
           postStart = ''
+            enable chmod ln sleep
             until [[ -S ${cache}/uds/rosetta.sock ]]; do
               [[ -n ''${MAINPID-} ]] && kill -0 "$MAINPID" 2>/dev/null || exit 1
               sleep 0.1

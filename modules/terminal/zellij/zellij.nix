@@ -412,7 +412,10 @@ in
       # --- [DEFINITIONS]
 
       config.local.zellij.package = zellijPkg;
-      config.local.activationStamps.zellijPluginGrants.paths = [ permissionsFile ];
+      config.local.activationStamps.zellijPluginGrants = {
+        key = builtins.toJSON grants;
+        existPaths = [ permissionsFile ];
+      };
       config.local.redeploy.cleaners.zellij.reap = {
         # Orphaned Wasmi compiled plugin cache directories accumulate across config/plugin changes
         "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" = {

@@ -313,7 +313,7 @@
           "^(log|pid)$" = {
             dirs = [ weztermData ];
             age = "1d";
-            when = "! pgrep -x wezterm-mux-server >/dev/null";
+            when = "[[ ! -v alive_comm[wezterm-mux-server] ]]";
           };
         };
 
