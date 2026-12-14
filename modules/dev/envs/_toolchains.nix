@@ -137,6 +137,7 @@ let
     {
       spec,
       interpreter,
+      rootInterpreter,
       environments,
       variables,
       deploymentTarget,
@@ -236,10 +237,17 @@ let
       venv = "${root}/${at spec.project ".venv"}";
     in
     {
+      # A member root's shell also holds the checkout root's interpreter, under its versioned name alone, for PEP 723 scripts declaring the root range
       packages = [
         python
         (lib.hiPrio uv)
-      ];
+      ]
+      ++ lib.optional (rootInterpreter.pythonVersion != interpreter.pythonVersion) (
+        pkgs.linkFarm "python${rootInterpreter.pythonVersion}" {
+          "bin/python${rootInterpreter.pythonVersion}" =
+            lib.getExe' (wrap rootInterpreter) "python${rootInterpreter.pythonVersion}";
+        }
+      );
       variables = {
         UV_PYTHON_PREFERENCE = "only-system";
         UV_PYTHON_DOWNLOADS = "never";
@@ -424,6 +432,7 @@ in
               deploymentTarget
               ;
             interpreter = interpreterFor spec.project;
+            rootInterpreter = interpreterFor ".";
             environments = (toml (at spec.project "pyproject.toml")).tool.uv.environments or null;
           };
       };
