@@ -28,6 +28,7 @@ import threading
 import time
 from typing import Any
 import urllib.parse
+from uuid import UUID
 import webbrowser
 
 import msgspec
@@ -69,6 +70,7 @@ class SlotConfig(msgspec.Struct, frozen=True, kw_only=True):
     priority: int | None = None
     gemini_key_env: str | None = msgspec.field(default=None, name="geminiKeyEnv")
     gcloud_config: str = msgspec.field(name="gcloudConfig")
+    notebooklm_profile: str | None = msgspec.field(name="notebooklmProfile")
     colab: bool = False
 
 
@@ -113,12 +115,14 @@ class BudgetEntry(msgspec.Struct, frozen=True, kw_only=True):
     """Live Cloud Billing budget read from billingbudgets/v1."""
 
     display_name: str
-    amount_usd: float
+    amount: float | None
     currency: str
     credit_treatment: str
     is_spend_cap: bool
     spend_cap_state: str | None
     services: tuple[str, ...]
+    projects: tuple[str, ...]
+    period: str
 
 
 class ColabUsage(msgspec.Struct, frozen=True, kw_only=True):
@@ -128,6 +132,53 @@ class ColabUsage(msgspec.Struct, frozen=True, kw_only=True):
     usage_rate: float | None
     active_assignments: int | None
     error: str | None = None
+
+
+class NotebookProfile(msgspec.Struct, frozen=True, kw_only=True):
+    name: str
+    authenticated: bool
+    account: str | None = None
+
+
+class NotebookProfiles(msgspec.Struct, frozen=True, kw_only=True):
+    profiles: tuple[NotebookProfile, ...]
+
+
+class NotebookWindow(msgspec.Struct, frozen=True, kw_only=True):
+    kind: str
+    remaining_percent: float | None = None
+    resets_at: str | None = None
+
+
+class NotebookUsage(msgspec.Struct, frozen=True, kw_only=True):
+    status: str
+    windows: tuple[NotebookWindow, ...] = ()
+    is_exhausted: bool | None = None
+
+
+class NotebookPage(msgspec.Struct, frozen=True, kw_only=True, rename="camel"):
+    notebooks: tuple[msgspec.Raw, ...] = ()
+    next_page_token: str = ""
+
+
+class NotebookRoute(msgspec.Struct, frozen=True, kw_only=True):
+    slot: str
+    profile: str
+    email: str | None
+    url: str | None
+    project: str | None
+    owned: int | None
+    usage: NotebookUsage
+
+
+class GeminiModelInfo(msgspec.Struct, frozen=True, kw_only=True):
+    """Chat-capable Gemini model discovered live from /v1beta/models."""
+
+    id: str
+    display_name: str
+    input_tokens: int
+    output_tokens: int
+    thinking: bool
 
 
 class SlotSnapshot(msgspec.Struct, frozen=True, kw_only=True):
@@ -141,21 +192,15 @@ class SlotSnapshot(msgspec.Struct, frozen=True, kw_only=True):
     key_ready: bool
     colab_enabled: bool
     adc_ready: bool
+    api_project: str | None = None
+    notebook: NotebookRoute | None = None
+    models: tuple[GeminiModelInfo, ...] = ()
+    models_error: str | None = None
     billing_account: str | None = None
     budgets: tuple[BudgetEntry, ...] = ()
     colab_usage: ColabUsage | None = None
     billing_error: str | None = None
     fetched_at: str | None = None
-
-
-class GeminiModelInfo(msgspec.Struct, frozen=True, kw_only=True):
-    """Chat-capable Gemini model discovered live from /v1beta/models."""
-
-    id: str
-    display_name: str
-    input_tokens: int
-    output_tokens: int
-    thinking: bool
 
 
 class GpuStatus(msgspec.Struct, frozen=True, kw_only=True):
@@ -180,8 +225,7 @@ class StatusPayload(msgspec.Struct, frozen=True, kw_only=True):
     default_api_slot: str = msgspec.field(name="defaultApiSlot")
     refreshing: bool
     slots: tuple[SlotSnapshot, ...]
-    gemini_models: tuple[GeminiModelInfo, ...] = msgspec.field(name="geminiModels")
-    gemini_models_error: str | None = msgspec.field(name="geminiModelsError")
+    suggested_colab_slot: str | None = msgspec.field(name="suggestedColabSlot")
     colab_presets: tuple[ColabPreset, ...] = msgspec.field(name="colabPresets")
 
 
@@ -347,18 +391,20 @@ def _decode_budget(item: Mapping[str, Any], /) -> BudgetEntry:
     spend_cap = item.get("spendCap")
     return BudgetEntry(
         display_name=str(item.get("displayName") or "Budget"),
-        amount_usd=round(units + nanos, 2),
-        currency=str(specified.get("currencyCode") or "USD"),
+        amount=round(units + nanos, 2) if specified else None,
+        currency=str(specified.get("currencyCode") or ""),
         credit_treatment=str(bfilter.get("creditTypesTreatment") or ""),
         is_spend_cap=spend_cap is not None,
         spend_cap_state=str(spend_cap.get("outputState")) if isinstance(spend_cap, dict) else None,
-        services=tuple(str(s) for s in (bfilter.get("services") or ())),
+        services=tuple(bfilter.get("services") or ()),
+        projects=tuple(bfilter.get("projects") or ()),
+        period=bfilter.get("calendarPeriod") or "CUSTOM",
     )
 
 
 def parse_budgets(raw_budgets: Sequence[Mapping[str, Any]], /) -> tuple[BudgetEntry, ...]:
     """Decode Cloud Billing budget objects from billingbudgets/v1."""
-    return tuple(sorted((_decode_budget(item) for item in raw_budgets), key=lambda b: (not b.is_spend_cap, -b.amount_usd, b.display_name)))
+    return tuple(sorted((_decode_budget(item) for item in raw_budgets), key=lambda b: (not b.is_spend_cap, -(b.amount or 0), b.display_name)))
 
 
 def _model_sort_key(model: GeminiModelInfo, /) -> tuple[int, tuple[int, ...], int, str]:
@@ -402,25 +448,144 @@ def fetch_adc_access_token(adc_path: Path, /) -> tuple[str, str]:
     return str(msgspec.json.decode(raw)["access_token"]), str(adc.get("quota_project_id") or "")
 
 
-def fetch_slot_billing(adc_path: Path, /) -> tuple[str | None, tuple[BudgetEntry, ...], str | None]:
-    """Query the slot's open Cloud Billing account and live budgets via REST."""
+def fetch_slot_billing(base: SlotSnapshot, adc_path: Path, api_key: str | None, /) -> SlotSnapshot:
+    """Follow the API key's owning project to its billing account. Never infer ownership from visibility."""
+    if not api_key or not base.adc_ready:
+        return copy.replace(base, billing_error="API key or slot credentials unavailable")
     try:
         token, quota_project = fetch_adc_access_token(adc_path)
         headers = {"Authorization": f"Bearer {token}"} | ({"X-Goog-User-Project": quota_project} if quota_project else {})
-        status, raw = https_request("cloudbilling.googleapis.com", "/v1/billingAccounts", headers=headers)
+        query = urllib.parse.urlencode({"keyString": api_key})
+        status, raw = https_request("apikeys.googleapis.com", f"/v2/keys:lookupKey?{query}", headers=headers)
         if status != HTTPStatus.OK:
-            return None, (), f"cloudbilling HTTP {status}"
-        accounts = msgspec.json.decode(raw).get("billingAccounts", ())
-        open_acct = next((str(a["name"]) for a in accounts if a.get("open")), None)
-        if not open_acct:
-            return None, (), None
-        b_status, b_raw = https_request("billingbudgets.googleapis.com", f"/v1/{open_acct}/budgets", headers=headers)
-        acct_id = open_acct.removeprefix("billingAccounts/")
-        if b_status != HTTPStatus.OK:
-            return acct_id, (), f"billingbudgets HTTP {b_status}"
-        return acct_id, parse_budgets(msgspec.json.decode(b_raw).get("budgets", ())), None
-    except NET_ERRORS as exc:
-        return None, (), str(exc)
+            return copy.replace(base, billing_error=f"Key project lookup HTTP {status}")
+        resource = msgspec.json.decode(raw)
+        parent = resource["parent"].partition("/locations/")[0]
+        if not resource.get("name") or not re.fullmatch(r"projects/[0-9]+", parent):
+            return copy.replace(base, billing_error="Unknown key project")
+        status, raw = https_request("cloudbilling.googleapis.com", f"/v1/{parent}/billingInfo", headers=headers)
+        if status != HTTPStatus.OK:
+            return copy.replace(base, api_project=parent, billing_error=f"Project billing HTTP {status}")
+        info = msgspec.json.decode(raw)
+        project = copy.replace(base, api_project=info["projectId"])
+        account = info.get("billingAccountName")
+        if not account or not info.get("billingEnabled"):
+            return copy.replace(project, billing_error="Project billing disabled")
+        linked = copy.replace(project, billing_account=account.removeprefix("billingAccounts/"))
+        status, raw = https_request("billingbudgets.googleapis.com", f"/v1/{account}/budgets", headers=headers)
+        if status != HTTPStatus.OK:
+            return copy.replace(linked, billing_error=f"Budgets HTTP {status}")
+        page = msgspec.json.decode(raw)
+        scoped = tuple(b for b in page.get("budgets", ()) if not (projects := b.get("budgetFilter", {}).get("projects")) or parent in projects)
+        return copy.replace(linked, budgets=parse_budgets(scoped), billing_error="Partial budget list" if page.get("nextPageToken") else None)
+    except NET_ERRORS:
+        return copy.replace(base, billing_error="Project billing unavailable")
+
+
+# --- [NOTEBOOKS] ------------------------------------------------------------------------
+
+
+def notebook_json[T](command: Sequence[str], target: type[T], /) -> T:
+    """Read account metadata only from the selected CLI, never from browser state."""
+    result = subprocess.run(["notebooklm", *command, "--json"], capture_output=True, timeout=25, check=True)
+    return msgspec.json.decode(result.stdout, type=target)
+
+
+def notebook_profiles() -> dict[str, NotebookProfile] | None:
+    try:
+        return {p.name: p for p in notebook_json(("profile", "list"), NotebookProfiles).profiles}
+    except (OSError, subprocess.SubprocessError, msgspec.DecodeError, KeyError):
+        return None
+
+
+def notebook_api(email: str, project: str, method: str, /) -> tuple[str, ...]:
+    """Use the slot's existing gog OAuth account for Google's personal Notebook API."""
+    return (
+        "gog", "api", "call", "notebook", "v1", f"notebook.notebooks.{method}",
+        "--account", email, "--quota-project", project, "--scope", "https://www.googleapis.com/auth/notebook",
+    )
+
+
+def owned_notebooks(email: str, project: str, page: str = "", /) -> int | None:
+    """Shared notebooks count once, at the owner. An incomplete read has no reliable total."""
+    params = {"filter": "notebook.is_owner = true", "pageSize": 100} | ({"pageToken": page} if page else {})
+    try:
+        cmd = (*notebook_api(email, project, "list"), "--params", json.dumps(params), "--json", "--no-input")
+        result = subprocess.run(cmd, capture_output=True, timeout=20, check=True)
+        current = msgspec.json.decode(result.stdout, type=NotebookPage)
+        remaining = owned_notebooks(email, project, current.next_page_token) if current.next_page_token else 0
+        return None if remaining is None else len(current.notebooks) + remaining
+    except (OSError, subprocess.SubprocessError, msgspec.DecodeError):
+        return None
+
+
+def notebook_route(slot: SlotConfig, profiles: Mapping[str, NotebookProfile] | None, /, *, live: bool = True) -> NotebookRoute:
+    """Match the CLI account to the named Cloud login before reading or selecting a notebook."""
+    email, project = read_gcloud_props(slot.gcloud_config)
+    profile = slot.notebooklm_profile
+    if not profile:
+        raise ValueError(f"No NotebookLM profile configured for {slot.name}")
+    url = "https://notebook.google.com/?" + urllib.parse.urlencode({"authuser": email}) if email else None
+    match email, profiles, (profiles or {}).get(profile):
+        case None, _, _:
+            usage = NotebookUsage(status="missing Google account")
+        case _, None, _:
+            usage = NotebookUsage(status="CLI unavailable")
+        case str(owner), _, NotebookProfile(account=str(account)) if account and account.casefold() != owner.casefold():
+            usage = NotebookUsage(status="account mismatch")
+        case _, _, NotebookProfile(authenticated=True, account=str(account)) if account:
+            try:
+                usage = notebook_json(("-p", profile, "usage"), NotebookUsage) if live else NotebookUsage(status="matched")
+            except (OSError, subprocess.SubprocessError, msgspec.DecodeError):
+                usage = NotebookUsage(status="usage unavailable")
+        case _:
+            usage = NotebookUsage(status="login needed")
+    count = owned_notebooks(email, project) if live and email and project else None
+    return NotebookRoute(slot=slot.name, profile=profile, email=email, project=project, url=url, usage=usage, owned=count)
+
+
+def notebook_command(cfg: AppConfig, args: list[str], /) -> int:
+    slots = {s.name: s for s in cfg.slots if s.notebooklm_profile}
+    profiles = notebook_profiles()
+    match args:
+        case [] | ["--json"]:
+            with ThreadPoolExecutor() as pool:
+                rows = tuple(pool.map(lambda s: notebook_route(s, profiles), slots.values()))
+            if args:
+                sys.stdout.buffer.write(msgspec.json.encode(rows) + b"\n")
+            else:
+                sys.stdout.writelines(
+                    f"{r.slot}\t{r.email or '—'}\t{r.owned if r.owned is not None else '—'} owned\tCLI: {r.usage.status}\t"
+                    + " · ".join(f"{w.kind} {w.remaining_percent:g}% left" for w in r.usage.windows if w.remaining_percent is not None)
+                    + "\n"
+                    for r in rows
+                )
+            return 0
+        case [name, *command] if name in slots:
+            route = notebook_route(slots[name], profiles, live=False)
+            match command:
+                case [] | ["open"] if route.url:
+                    return int(not webbrowser.open(route.url))
+                case ["open", notebook] if route.url:
+                    return int(not webbrowser.open(route.url.replace("/?", f"/notebook/{UUID(notebook)}?")))
+                case [] | ["open", *_]:
+                    raise ValueError("Use open with a configured Google account and at most one notebook ID")
+                case ["list"] | ["list", "--json"] if route.email and route.project:
+                    os.execvp("gog", (*notebook_api(route.email, route.project, "list"), *command[1:]))
+                case ["api", method, *options] if route.email and route.project:
+                    os.execvp("gog", (*notebook_api(route.email, route.project, method), *options))
+                case ["api" | "list", *_]:
+                    raise ValueError("Use list [--json] or api <method> with a configured Google account and project")
+                case ["login", *_] if route.usage.status in {"login needed", "matched"}:
+                    sys.stderr.write(f"Sign in as {route.email} for {route.slot} only.\n")
+                case _ if route.usage.status != "matched":
+                    raise ValueError(f"{name}: {route.usage.status}. Use gslot notebook {name} open for the web library")
+                case [option, *_] if option.startswith("-") and option != "--help":
+                    raise ValueError("Specify a notebooklm command after the slot, without a second profile")
+            native = command[1:] if command[0] == "cli" else command
+            os.execvp("notebooklm", ["notebooklm", "-p", route.profile, *native])
+        case _:
+            raise ValueError(f"Use gslot notebook [--json] or gslot notebook <{'|'.join(slots)}> [open [id] | list | api method | login | command]")
 
 
 def fetch_slot_colab_usage(slot: str, /) -> ColabUsage:
@@ -525,8 +690,6 @@ class TelemetryStore:
         self._lock = threading.Lock()
         self._refreshing = False
         self._snapshots: dict[str, SlotSnapshot] = {slot.name: self._static_snapshot(slot) for slot in cfg.slots if slot.priority is not None}
-        self._gemini_models: tuple[GeminiModelInfo, ...] = ()
-        self._models_error: str | None = None
 
     def _static_snapshot(self, slot: SlotConfig, /) -> SlotSnapshot:
         keys = read_session_keys(Path(self.cfg.session_cache))
@@ -550,60 +713,47 @@ class TelemetryStore:
             return None
         return read_session_keys(Path(self.cfg.session_cache)).get(slot.gemini_key_env)
 
-    def default_gemini_model(self) -> str | None:
-        """Return the highest-ranked discovered Gemini model, if available."""
-        with self._lock:
-            return self._gemini_models[0].id if self._gemini_models else None
-
-    def _probe_slot(self, slot: SlotConfig, /) -> SlotSnapshot:
+    def _probe_slot(self, slot: SlotConfig, profiles: Mapping[str, NotebookProfile] | None, /) -> SlotSnapshot:
         base = self._static_snapshot(slot)
         adc_path = Path(self.cfg.colab_state_dir) / slot.name / "adc.json"
-        billing_account: str | None = None
-        budgets: tuple[BudgetEntry, ...] = ()
-        billing_error: str | None = None
-        colab_usage: ColabUsage | None = None
-
-        if base.adc_ready:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                f_bill = pool.submit(fetch_slot_billing, adc_path)
-                f_colab = pool.submit(fetch_slot_colab_usage, slot.name)
-                billing_account, budgets, billing_error = f_bill.result()
-                colab_usage = f_colab.result()
-
-        return copy.replace(base, billing_account=billing_account, budgets=budgets, colab_usage=colab_usage, billing_error=billing_error, fetched_at=datetime.now(UTC).isoformat(timespec="seconds"))
+        key = self.key_for_slot(slot.name)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            billing = pool.submit(fetch_slot_billing, base, adc_path, key)
+            colab = pool.submit(fetch_slot_colab_usage, slot.name) if base.adc_ready else None
+            notebook = pool.submit(notebook_route, slot, profiles) if slot.notebooklm_profile else None
+            try:
+                models = fetch_live_gemini_models(key) if key else ()
+                error = None if models else "No models available for this key"
+            except NET_ERRORS:
+                models, error = (), "Model list unavailable"
+            return copy.replace(
+                billing.result(),
+                colab_usage=colab.result() if colab else None,
+                notebook=notebook.result() if notebook else None,
+                models=models,
+                models_error=error,
+                fetched_at=datetime.now(UTC).isoformat(timespec="seconds"),
+            )
 
     def refresh_async(self) -> bool:
-        """Trigger a background refresh of billing budgets, Colab CU, and Gemini models."""
+        """Refresh each Google account and its independent usage meters."""
         with self._lock:
             if self._refreshing:
                 return False
             self._refreshing = True
         self._hub.notify()
-        threading.Thread(target=self._run_refresh, daemon=True).start()
+        threading.Thread(target=self.refresh, daemon=True).start()
         return True
 
-    def _run_refresh(self) -> None:
+    def refresh(self) -> None:
+        """Publish a single batch of account-scoped results."""
         try:
+            profiles = notebook_profiles()
             ranked = tuple(s for s in self.cfg.slots if s.priority is not None)
             with ThreadPoolExecutor(max_workers=max(1, len(ranked))) as pool:
-                results = tuple(pool.map(self._probe_slot, ranked))
-            models: tuple[GeminiModelInfo, ...] = ()
-            models_error: str | None = None
-            active_slot = read_active_api_slot(self.cfg)
-            key = self.key_for_slot(active_slot) or next((k for s in ranked if (k := self.key_for_slot(s.name))), None)
-            if key:
-                try:
-                    models = fetch_live_gemini_models(key)
-                except NET_ERRORS as exc:
-                    models_error = str(exc)
+                results = tuple(pool.map(lambda slot: self._probe_slot(slot, profiles), ranked))
             with self._lock:
-                for snap in results:
-                    self._snapshots[snap.slot] = snap
-                if models:
-                    self._gemini_models = models
-                    self._models_error = None
-                elif models_error:
-                    self._models_error = models_error
+                self._snapshots = {snap.slot: snap for snap in results}
         finally:
             with self._lock:
                 self._refreshing = False
@@ -612,28 +762,43 @@ class TelemetryStore:
     def snapshot_payload(self) -> StatusPayload:
         """Return the current typed status snapshot."""
         with self._lock:
-            ordered = tuple(self._snapshots[s.name] for s in self.cfg.slots if s.name in self._snapshots)
-            models = self._gemini_models
+            ordered = tuple(self._snapshots.values())
             refreshing = self._refreshing
-            models_error = self._models_error
         return StatusPayload(
             active_api_slot=read_active_api_slot(self.cfg),
             default_api_slot=self.cfg.default_api_slot,
             refreshing=refreshing,
             slots=ordered,
-            gemini_models=models,
-            gemini_models_error=models_error,
+            suggested_colab_slot=pick_colab_slot(ordered),
             colab_presets=self.cfg.colab_presets,
         )
 
-    def pick_auto_colab_slot(self) -> str:
-        """Pick the highest-priority Colab slot with enough CU balance."""
+    def models_for_slot(self, slot: str, /) -> tuple[GeminiModelInfo, ...]:
         with self._lock:
-            candidates = tuple(self._snapshots.values())
-        return next(
-            (snap.slot for snap in sorted(candidates, key=lambda s: s.priority or 999) if snap.adc_ready and snap.colab_usage and (snap.colab_usage.balance_cu or 0.0) >= MIN_AUTO_COLAB_CU),
-            self.cfg.default_colab_slot,
-        )
+            snapshot = self._snapshots.get(slot)
+            return snapshot.models if snapshot else ()
+
+    def pick_auto_colab_slot(self) -> str:
+        """Recheck at launch so a stale balance can never authorize a new assignment."""
+        slots = tuple(self._static_snapshot(s) for s in self.cfg.slots if s.priority is not None and s.colab)
+        with ThreadPoolExecutor() as pool:
+            choice = pick_colab_slot(tuple(pool.map(lambda s: copy.replace(s, colab_usage=fetch_slot_colab_usage(s.slot)), (s for s in slots if s.adc_ready))))
+        if not choice:
+            raise ValueError(f"No idle Colab account reports at least {MIN_AUTO_COLAB_CU:g} CU. Refresh usage or choose explicitly.")
+        return choice
+
+
+def pick_colab_slot(slots: Sequence[SlotSnapshot], /) -> str | None:
+    """Nix supplies priority order. Missing usage or active assignments exclude a slot."""
+    return next(
+        (
+            slot.slot
+            for slot in slots
+            if slot.adc_ready and (usage := slot.colab_usage) and not usage.error
+            and usage.active_assignments == 0 and usage.balance_cu is not None and usage.balance_cu >= MIN_AUTO_COLAB_CU
+        ),
+        None,
+    )
 
 
 class ColabGpuManager:
@@ -1105,7 +1270,8 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 self._stream_colab(messages)
             case Backend.GEMINI:
                 slot = str(body.get("slot") or read_active_api_slot(self.server.cfg))
-                model = str(body.get("model") or self.server.telemetry.default_gemini_model() or "")
+                available = self.server.telemetry.models_for_slot(slot)
+                model = str(body.get("model") or (available[0].id if available else ""))
                 if not model:
                     self._send_text("No Gemini model specified or discovered", status=HTTPStatus.BAD_REQUEST)
                     return
@@ -1171,7 +1337,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             self._send_text(f"API key is unset for slot {slot}; run secrets-refresh", status=HTTPStatus.BAD_REQUEST)
             return
 
-        live_models = self.server.telemetry.snapshot_payload().gemini_models
+        live_models = self.server.telemetry.models_for_slot(slot)
         supports_thinking = any(m.id == model and m.thinking for m in live_models)
         req_body: dict[str, Any] = {"contents": build_gemini_contents(messages)}
         if supports_thinking:
@@ -1222,6 +1388,8 @@ def main() -> int:
     """Start the local loopback dashboard server and release any active Colab GPU on exit."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True, help="JSON config generated by google.nix")
+    parser.add_argument("--notebook", nargs=argparse.REMAINDER, help="Open a notebook or run its slot-specific CLI")
+    parser.add_argument("--report", action="store_true", help="Print a live JSON snapshot without starting a server")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Loopback TCP port (default: 8787)")
     parser.add_argument("--no-open", action="store_true", help="Do not automatically open the browser")
     parser.add_argument("--launch", action="store_true", help="Immediately launch a Colab GPU on startup")
@@ -1233,9 +1401,18 @@ def main() -> int:
     args = parser.parse_args()
 
     cfg = load_config(args.config)
+    if args.notebook is not None:
+        try:
+            return notebook_command(cfg, args.notebook)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
     default_preset = cfg.colab_presets[0]
     hub = EventHub()
     telemetry = TelemetryStore(cfg, hub)
+    if args.report:
+        telemetry.refresh()
+        sys.stdout.buffer.write(msgspec.json.encode(telemetry.snapshot_payload()) + b"\n")
+        return 0
     telemetry.refresh_async()
     gpu = ColabGpuManager(cfg, telemetry, hub)
     token = secrets.token_hex(32)
@@ -1250,8 +1427,12 @@ def main() -> int:
     signal.signal(signal.SIGTERM, handle_exit)
 
     if args.launch:
+        try:
+            selected = telemetry.pick_auto_colab_slot() if args.slot == "auto" else args.slot
+        except ValueError as exc:
+            parser.error(str(exc))
         gpu.launch(
-            slot=args.slot,
+            slot=selected,
             gpu=args.gpu or default_preset.gpu,
             model=args.model or default_preset.repo,
             engine=Engine(args.engine) if args.engine else default_preset.engine,

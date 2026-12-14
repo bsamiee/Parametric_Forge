@@ -31,8 +31,7 @@ let
   assocTable =
     entries:
     lib.concatMapAttrsStringSep " " (k: v: "[${lib.escapeShellArg k}]=${lib.escapeShellArg v}") entries;
-  nextApiMap =
-    lib.zipListsWith lib.nameValuePair (lib.init apiSlots) (lib.tail apiSlots) |> lib.listToAttrs;
+  notebookSlots = lib.filter (name: slots.${name}.notebooklmProfile != null) orderedSlots;
 in
 {
 
@@ -111,6 +110,7 @@ in
         gcloudConfig = "personal";
         gogAccount = "personal";
         colab = true;
+        notebooklmProfile = "default";
       };
       secondary = {
         priority = 2;
@@ -118,6 +118,7 @@ in
         gcloudConfig = "ultra-secondary";
         gogAccount = "secondary";
         colab = true;
+        notebooklmProfile = "secondary";
       };
       tertiary = {
         priority = 3;
@@ -125,6 +126,7 @@ in
         gcloudConfig = "ultra-tertiary";
         gogAccount = "tertiary";
         colab = true;
+        notebooklmProfile = "tertiary";
       };
       work = {
         priority = null;
@@ -221,6 +223,7 @@ in
               priority
               geminiKeyEnv
               gcloudConfig
+              notebooklmProfile
               colab
               ;
           }) orderedSlots;
@@ -274,8 +277,6 @@ in
 
       # --- [TABLES]
 
-      apiKeyTable = assocTable (lib.genAttrs apiSlots (name: slots.${name}.geminiKeyEnv));
-      nextSlotTable = assocTable nextApiMap;
       gcloudCfgTable = assocTable (lib.genAttrs orderedSlots (name: slots.${name}.gcloudConfig));
       gogAcctTable = assocTable (lib.genAttrs orderedSlots (name: slots.${name}.gogAccount));
       colabOkTable = assocTable (
@@ -300,90 +301,8 @@ in
       geminiApiBin = lib.getExe pkgs.local.gemini-api;
       geminiApiWrapped = pkgs.writeShellApplication {
         name = "gemini-api";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.gnugrep
-        ];
         text = ''
-          ${strictHeader}
-          declare -Ar key_var=(${apiKeyTable}) next_slot=(${nextSlotTable})
-          state_file=${lib.escapeShellArg activeApiFile}
-          default_slot=${lib.escapeShellArg defaultApiSlot}
-
-          load_session_cache() {
-            # shellcheck source=/dev/null
-            [[ ! -r ${lib.escapeShellArg sessionCache} ]] || . ${lib.escapeShellArg sessionCache}
-          }
-
-          current_api_slot() {
-            local month saved_month="" saved_slot=""
-            printf -v month '%(%Y-%m)T' -1
-            if [[ -r $state_file ]]; then
-              read -r saved_month saved_slot <"$state_file" || :
-              if [[ $saved_month == "$month" && -v key_var[$saved_slot] ]]; then
-                REPLY=$saved_slot
-                return 0
-              fi
-            fi
-            REPLY=$default_slot
-          }
-
-          save_api_slot() {
-            local month
-            printf -v month '%(%Y-%m)T' -1
-            install -d -m 700 ${lib.escapeShellArg googleState}
-            printf '%s %s\n' "$month" "$1" >"$state_file"
-            chmod 600 "$state_file"
-          }
-
-          # Explicit slot (`gslot exec`) or explicit --api-key passes straight through without rotation
-          explicit=0
-          [[ -z ''${GOOGLE_SLOT-} ]] || explicit=1
-          stateful=0
-          for arg; do
-            case $arg in
-              --api-key | --api-key=*) explicit=1 ;;
-              --previous-interaction-id | --previous-interaction-id=* | files/* | batches/* | cachedContents/* | files | batch | batches | interactions)
-                stateful=1
-                ;;
-            esac
-          done
-
-          (( ! explicit )) || exec ${lib.escapeShellArg geminiApiBin} "$@"
-
-          load_session_cache
-          unset GOOGLE_API_KEY GEMINI_ACCESS_TOKEN GOOGLE_GENAI_USE_VERTEXAI
-
-          slot=''${|current_api_slot;}
-          if (( stateful )); then
-            kv=''${key_var[$slot]}
-            [[ -z ''${!kv-} ]] || export GEMINI_API_KEY="''${!kv}"
-            exec ${lib.escapeShellArg geminiApiBin} "$@"
-          fi
-
-          err_file=$(mktemp)
-          trap 'rm -f -- "$err_file"' EXIT
-
-          while :; do
-            kv=''${key_var[$slot]}
-            if [[ -z ''${!kv-} ]]; then
-              printf 'gemini-api: %s is unset for slot %s; run secrets-refresh\n' "$kv" "$slot" >&2
-              exit 1
-            fi
-            rc=0
-            GEMINI_API_KEY="''${!kv}" ${lib.escapeShellArg geminiApiBin} "$@" 2>"$err_file" || rc=$?
-            [[ ! -s $err_file ]] || cat -- "$err_file" >&2
-            (( rc != 0 )) || exit 0
-            if grep -qiE 'HTTP[[:space:]]+(402|429)|"code":[[:space:]]*(402|429)|RESOURCE_EXHAUSTED|spend cap|quota exceeded|payment required' "$err_file" \
-              && [[ -v next_slot[$slot] ]]; then
-              next=''${next_slot[$slot]}
-              save_api_slot "$next"
-              printf '[gslot] %s hit billing/quota cap; switched active API slot -> %s\n' "$slot" "$next" >&2
-              slot=$next
-              continue
-            fi
-            exit "$rc"
-          done
+          exec ${lib.getExe gslot} api "$@"
         '';
       };
 
@@ -468,7 +387,9 @@ in
             printf '%s\n' \
               'usage:' \
               '  gslot exec [--adc] <slot> [--] <command> [args...]' \
-              '  gslot chat [--port 8787] [--no-open] [--launch] [--slot auto|${lib.concatStringsSep "|" colabSlots}] [--gpu G4] [--model <hf-spec>] [--engine llama|vllm] [--ctx 131072]' \
+              '  gslot notebook [--json] | <slot> [open [id] | list | api <method> | login | <notebooklm command>]' \
+              '  gslot api [gemini-api arguments]' \
+              '  gslot chat [--report] [--port 8787] [--no-open] [--launch] [--slot auto|${lib.concatStringsSep "|" colabSlots}] [--gpu G4] [--model <hf-spec>] [--engine llama|vllm] [--ctx 131072]' \
               '  gslot use <slot>' \
               '  gslot status [--json] [--live]' \
               '  gslot reset' \
@@ -544,12 +465,16 @@ in
             (( $# >= 1 )) || { usage >&2; exit 2; }
 
             require_slot "$slot"
+            case $1 in
+              notebooklm) shift; Cmd.notebook "$slot" cli "$@" ;;
+              gemini-api) shift; set -- ${lib.escapeShellArg geminiApiBin} "$@" ;;
+            esac
             local kv=''${gemini_env[$slot]}
 
             unset GOOGLE_API_KEY GEMINI_ACCESS_TOKEN GOOGLE_GENAI_USE_VERTEXAI \
               CLOUDSDK_CORE_PROJECT CLOUDSDK_CORE_ACCOUNT CLOUDSDK_BILLING_QUOTA_PROJECT \
               CLOUDSDK_AUTH_ACCESS_TOKEN CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE GOOGLE_CLOUD_QUOTA_PROJECT \
-              GOOGLE_APPLICATION_CREDENTIALS
+              GOOGLE_APPLICATION_CREDENTIALS NOTEBOOKLM_PROFILE
 
             if [[ -n $kv ]]; then
               [[ -n ''${!kv-} ]] || load_session_cache
@@ -579,6 +504,21 @@ in
             fi
 
             exec "$@"
+          }
+
+          Cmd.api() {
+            local slot arg
+            for arg; do
+              case $arg in
+                --api-key | --api-key=*) exec ${lib.escapeShellArg geminiApiBin} "$@" ;;
+              esac
+            done
+            slot=''${GOOGLE_SLOT:-''${|read_active_api_slot;}}
+            Cmd.exec "$slot" -- ${lib.escapeShellArg geminiApiBin} "$@"
+          }
+
+          Cmd.notebook() {
+            exec ${lib.getExe googleUi} --notebook "$@"
           }
 
           Cmd.chat() {
@@ -678,7 +618,7 @@ in
                 }
                 ' --args "''${flat_rows[@]}"
             else
-              printf 'Active slot: %s | Auto Gemini API slot: %s\n' "$active_slot" "$active_api"
+              printf 'Active slot: %s | Selected Gemini API slot: %s\n' "$active_slot" "$active_api"
               jq -nr '
                 range(0; $ARGS.positional | length; 11) as $i | $ARGS.positional[$i:$i + 11] | [
                   .[0],
@@ -695,7 +635,7 @@ in
 
           Cmd.reset() {
             rm -f -- ${lib.escapeShellArg activeApiFile}
-            printf 'Reset auto Gemini API slot to %s\n' "$default_api_slot"
+            printf 'Reset Gemini API slot to %s\n' "$default_api_slot"
           }
 
           Cmd.colab-init() {
@@ -762,9 +702,20 @@ in
                 completion.positional = [ orderedSlots ];
               }
               {
+                name = "api";
+                description = "Run gemini-api once on the selected slot";
+              }
+              {
+                name = "notebook";
+                description = "Show per-account NotebookLM usage, open a library or run a profile-scoped command";
+                completion.positional = [ notebookSlots ];
+                flags."--json" = "Report NotebookLM account and usage windows";
+              }
+              {
                 name = "chat";
                 description = "Open the local authenticated Google API & Colab GPU Web UI dashboard";
                 flags = {
+                  "--report" = "Print current slot telemetry as JSON and exit";
                   "--port=" = "Local loopback port (default: 8787)";
                   "--no-open" = "Print URL without launching browser";
                   "--launch" = "Immediately launch a Colab GPU on startup";
@@ -790,7 +741,7 @@ in
               }
               {
                 name = "reset";
-                description = "Reset the auto-rolling Gemini API slot back to primary";
+                description = "Reset the active Gemini API slot to the default";
               }
               {
                 name = "colab-init";

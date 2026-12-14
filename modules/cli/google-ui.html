@@ -227,6 +227,7 @@
             }
             .slot-links {
                 display: flex;
+                flex-wrap: wrap;
                 align-items: center;
                 gap: 10px;
                 font-size: 11.5px;
@@ -479,7 +480,7 @@
                     <button id="launch-gpu-btn" class="btn primary" type="button">Launch GPU</button>
                     <span id="gpu-preset-note" class="gpu-meta"></span>
                 </div>
-                <div class="gpu-meta">Private SSH tunnel · 0 GB local SSD · 30m idle auto-stop</div>
+                <div class="gpu-meta">Colab runtime · private SSH tunnel · stop the assignment when finished</div>
             </div>
             <div id="gpu-logs" class="log-box" style="display: none"></div>
         </section>
@@ -513,6 +514,7 @@
                 status: null,
                 gpu: null,
                 messages: [],
+                threadRoute: null,
                 pendingImages: [],
                 abortController: null,
                 selectedGeminiModel: "",
@@ -556,9 +558,24 @@
                 return text.replace(/\u0000BLOCK(\d+)\u0000/g, (_, i) => blocks[Number(i)]);
             }
 
-            const slotSpendCap = (slot) => (slot.budgets || []).find((b) => b.is_spend_cap);
-            const slotCanary = (slot) => (slot.budgets || []).find((b) => !b.is_spend_cap && b.amount_usd <= 5);
             const activeSlotName = () => state.status?.activeApiSlot || state.status?.defaultApiSlot || "";
+            const activeAccount = () => state.status?.slots.find((s) => s.slot === activeSlotName());
+            const windowLabel = (w) => {
+                const label = w.kind.replaceAll("_", " ");
+                const value = w.remaining_percent == null ? "unknown" : w.remaining_percent.toLocaleString(undefined, { maximumFractionDigits: 2 }) + "% left";
+                return `${label} · ${value}`;
+            };
+            const notebookLabel = (route) => {
+                const usage = route?.usage;
+                if (!usage) return state.status?.refreshing ? "Reading…" : "Unavailable";
+                return usage.is_exhausted ? "Allowance exhausted" : usage.windows.map(windowLabel).join(" / ") || usage.status;
+            };
+            const budgetLabel = (budget) => {
+                const amount = budget.amount == null ? "variable" : `${budget.currency} ${budget.amount}`;
+                const scope = budget.projects.length ? "project selection" : "billing account";
+                const kind = budget.is_spend_cap ? `cap · ${budget.spend_cap_state || "state unknown"}` : "alert";
+                return `${budget.display_name} · ${amount} · ${budget.period.toLowerCase()} · ${kind} · ${scope}`;
+            };
 
             function renderAccounts() {
                 const strip = el("accounts-strip");
@@ -570,18 +587,17 @@
                 const active = activeSlotName();
                 strip.innerHTML = state.status.slots
                     .map((s) => {
-                        const cap = slotSpendCap(s);
-                        const canary = slotCanary(s);
+                        const notebook = s.notebook;
+                        const notebookHref = notebook?.url ? safeHref(notebook.url) : "";
                         const cu =
                             s.colab_usage && s.colab_usage.balance_cu != null
                                 ? `${s.colab_usage.balance_cu.toLocaleString(undefined, { maximumFractionDigits: 0 })} CU`
                                 : state.status.refreshing
                                   ? "Loading CU..."
                                   : "CU n/a";
-                        const activeGpus = s.colab_usage && s.colab_usage.active_assignments != null ? s.colab_usage.active_assignments : 0;
-                        const rate = s.colab_usage && s.colab_usage.usage_rate ? ` · ${s.colab_usage.usage_rate}/hr` : "";
-                        const capText = cap ? `$${cap.amount_usd}/mo cap` : state.status.refreshing ? "Loading cap..." : "No cap found";
-                        const canaryText = canary ? ` · $${canary.amount_usd} canary` : "";
+                        const activeGpus = s.colab_usage?.active_assignments;
+                        const rate = s.colab_usage?.usage_rate;
+                        const jobs = activeGpus == null ? "" : ` · ${activeGpus} active${rate ? " · " + rate + " CU/h" : ""}`;
                         const authQ = s.email ? `?authuser=${encodeURIComponent(s.email)}` : "";
                         const creditsHref = s.billing_account
                             ? safeHref(`https://console.cloud.google.com/billing/${encodeURIComponent(s.billing_account)}/credits${authQ}`)
@@ -594,14 +610,17 @@
           <span class="slot-name">${esc(s.slot)} ${isActive ? '<span class="tag">Active API</span>' : ""}</span>
           <span class="tag ${s.key_ready ? "ok" : "muted"}">${s.key_ready ? "Key Ready" : "Key Unset"}</span>
         </div>
-        <div class="slot-email">${esc(s.email || s.gcloud_config)}${s.project ? ` · ${esc(s.project)}` : ""}</div>
+        <div class="slot-email">${esc(s.email || s.gcloud_config)}${s.project ? ` · gcloud ${esc(s.project)}` : ""}</div>
         <div class="slot-metrics">
-          <span class="metric" title="Live monthly Gemini API Spend Cap from Cloud Billing">${esc(capText)}${esc(canaryText)}</span>
-          <span class="metric" title="Live Colab Compute Units">${esc(cu)}${activeGpus > 0 ? ` (${activeGpus} GPU${esc(rate)})` : ""}</span>
+          <span class="metric">API · ${esc(s.api_project || (state.status.refreshing ? "Reading…" : "project unknown"))}</span>
+          <span class="metric">Colab · ${esc(cu + jobs)}</span>
+          <span>Notebook · ${notebook?.owned == null ? "count unavailable" : notebook.owned + " owned"} · CLI ${esc(notebookLabel(notebook))}</span>
+          ${s.budgets.length ? `<details><summary>Cloud budgets (${s.budgets.length})</summary>${s.budgets.map(b => `<p>${esc(budgetLabel(b))}</p>`).join("")}</details>` : ""}
         </div>
         <div class="slot-links">
-          ${creditsHref ? `<a href="${creditsHref}" target="_blank" rel="noreferrer">Credits Ledger</a>` : ""}
-          ${spendHref ? `<a href="${spendHref}" target="_blank" rel="noreferrer">AI Studio Spend</a>` : ""}
+          ${notebookHref ? `<a href="${notebookHref}" target="_blank" rel="noreferrer">Notebook</a>` : ""}
+          ${creditsHref ? `<a href="${creditsHref}" target="_blank" rel="noreferrer">Cloud credits</a>` : ""}
+          ${spendHref ? `<a href="${spendHref}" target="_blank" rel="noreferrer">AI Studio spend</a>` : ""}
           ${s.billing_error ? `<span style="color:var(--amber)">${esc(s.billing_error.slice(0, 48))}</span>` : ""}
         </div>
       </div>`;
@@ -611,7 +630,7 @@
                 const colabSelect = el("colab-slot-select");
                 const prev = state.selectedColabSlot;
                 colabSelect.innerHTML =
-                    `<option value="auto">Auto (highest priority with CU)</option>` +
+                    `<option value="auto">Auto · ${esc(state.status.suggestedColabSlot || "no idle account identified")}</option>` +
                     state.status.slots
                         .filter((s) => s.colab_enabled)
                         .map((s) => {
@@ -635,13 +654,13 @@
                 }
                 const modelsKey =
                     state.backend === "gemini"
-                        ? JSON.stringify(["gemini", (state.status.geminiModels || []).map((m) => m.id)])
+                        ? JSON.stringify(["gemini", activeSlotName(), state.status.refreshing, activeAccount()?.models.map((m) => m.id)])
                         : JSON.stringify(["colab", state.selectedColabPreset, presets.map((p) => p.id)]);
                 if (!force && modelsKey === state.lastModelsKey) return;
                 state.lastModelsKey = modelsKey;
                 if (state.backend === "gemini") {
                     custom.style.display = "none";
-                    const models = state.status.geminiModels || [];
+                    const models = activeAccount()?.models || [];
                     if (!models.length) {
                         select.innerHTML = `<option value="">${state.status.refreshing ? "Loading models..." : "No models available"}</option>`;
                         state.selectedGeminiModel = "";
@@ -713,10 +732,10 @@
                 el("composer-hint").textContent =
                     state.backend === "gemini"
                         ? active
-                            ? `Drawing from ${active} Gemini API credits · Switch slot above anytime`
+                            ? `Gemini API · ${active} · ${activeAccount()?.api_project || "billing project unknown"}`
                             : "Select an active Gemini API slot above"
                         : gpu && gpu.state === "ready"
-                          ? `Private SSH tunnel to ${gpu.slot} ${gpu.gpu} · ${gpu.model} · 0 GB local SSD`
+                          ? `Colab · ${gpu.slot} · ${gpu.gpu} · ${gpu.model}`
                           : "Launch a Colab GPU above to chat over a private SSH tunnel";
             }
 
@@ -724,22 +743,20 @@
                 const thread = el("thread");
                 if (!state.messages.length) {
                     const active = activeSlotName();
-                    const slots = state.status?.slots || [];
-                    const totalCu = slots.reduce((sum, s) => sum + (s.colab_usage?.balance_cu || 0), 0);
-                    const totalCap = slots.reduce((sum, s) => sum + (slotSpendCap(s)?.amount_usd || 0), 0);
-                    const accountLabel = `${slots.length} ${slots.length === 1 ? "account" : "accounts"}`;
+                    const account = activeAccount();
+                    const colab = state.status?.suggestedColabSlot;
                     thread.innerHTML = `
       <div class="hero">
-        <h1>${state.backend === "colab" ? "Private cloud inference, ready." : "Unified Google API workspace."}</h1>
+        <h1>${state.backend === "colab" ? "Colab runtime" : "Gemini API"}</h1>
         <p>${
             state.backend === "colab"
-                ? "Weights stream directly into Colab GPU VRAM over a private SSH tunnel with zero local SSD storage and 30-minute idle auto-stop."
-                : `Currently drawing from <strong>${esc(active || "unconfigured")}</strong> (also active for <code>gemini-api</code> CLI). Click any account card above to switch.`
+                ? "Auto looks for an idle account with enough reported units. A balance cannot guarantee a GPU or a session length."
+                : "Select an account above for Gemini and the gemini-api CLI. Open a new chat to change accounts or backends."
         }</p>
         <div class="hero-cards">
-          <div class="hero-card"><b>Live Spend Caps</b><span>$${totalCap.toLocaleString()}/mo across ${esc(accountLabel)}</span></div>
-          <div class="hero-card"><b>Live Colab Pool</b><span>${totalCu ? `${Math.round(totalCu).toLocaleString()} CU available` : "Refreshing live CU..."}</span></div>
-          <div class="hero-card"><b>Zero Local Bloat</b><span>0 GB weights on local SSD · Loopback cookie-authenticated server</span></div>
+          <div class="hero-card"><b>Gemini · ${esc(active)}</b><span>${esc(account?.api_project || "Project unknown")} · See Cloud credits for remaining grants.</span></div>
+          <div class="hero-card"><b>Colab · suggested</b><span>${esc(colab || (state.status?.refreshing ? "Reading units…" : "No eligible account found"))}</span></div>
+          <div class="hero-card"><b>Notebook · ${esc(active)}</b><span>${account?.notebook?.owned == null ? "Library count unknown" : account.notebook.owned + " owned"} · CLI ${esc(notebookLabel(account?.notebook))}</span></div>
         </div>
       </div>`;
                     return;
@@ -862,7 +879,15 @@
             async function sendMessage() {
                 const promptEl = el("prompt");
                 const text = promptEl.value.trim();
-                if (!text && !state.pendingImages.length) return;
+                if (state.abortController || (!text && !state.pendingImages.length)) return;
+                const route = JSON.stringify(
+                    state.backend === "gemini"
+                        ? [state.backend, activeSlotName(), activeAccount()?.api_project]
+                        : [state.backend, state.gpu?.slot, state.gpu?.session],
+                );
+                if (state.threadRoute && route !== state.threadRoute) {
+                    return alert("This chat belongs to another account, project or runtime. Restore it or start a new chat before sending.");
+                }
                 if (state.backend === "colab" && state.gpu?.state !== "ready") {
                     return alert("Launch the Colab GPU first and wait for it to show Live.");
                 }
@@ -872,6 +897,7 @@
 
                 const userMsg = { role: "user", content: text, images: [...state.pendingImages] };
                 const asstMsg = { role: "assistant", content: "", thought: "", streaming: true, meta: "" };
+                state.threadRoute = route;
                 state.messages.push(userMsg, asstMsg);
                 promptEl.value = "";
                 state.pendingImages = [];
@@ -943,7 +969,7 @@
             }
 
             el("accounts-strip").addEventListener("click", (e) => {
-                if (e.target.closest("a")) return;
+                if (e.target.closest("a, details")) return;
                 const card = e.target.closest(".slot-card");
                 if (card?.dataset.slot) selectActiveSlot(card.dataset.slot);
             });
@@ -987,6 +1013,8 @@
                 await apiJson("/api/refresh", { method: "POST", body: "{}" });
             });
             el("new-chat-btn").addEventListener("click", () => {
+                if (state.abortController) return;
+                state.threadRoute = null;
                 state.messages = [];
                 renderThread();
             });
