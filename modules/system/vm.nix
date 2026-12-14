@@ -57,6 +57,8 @@ in
         minFree = option types.ints.positive (10 * 1024 * 1024 * 1024);
         maxFree = option types.ints.positive (30 * 1024 * 1024 * 1024);
         busyPort = option types.port 1024;
+        # Address on vmnet's shared network, where the Mac holds the first one
+        address = option types.str "192.168.64.2";
         exitTimeout = option types.ints.positive 45;
       };
 
@@ -91,6 +93,11 @@ in
           };
           StandardErrorPath = "/var/log/docker-socket.log";
         };
+        # macOS DHCP server reserves the guest's address by MAC, so published container ports keep one address across boots
+        environment.etc.bootptab.text = ''
+          %%
+          ${guest.networking.hostName} 1 ${guest.virtualisation.vz.extraConfig.macAddress} ${cfg.address}
+        '';
         system.activationScripts.preActivation.text = lib.mkAfter (
           growDisk pkgs (lib.escapeShellArg linux-builder.workingDirectory) guest
         );
@@ -120,14 +127,7 @@ in
                 memory
                 vz-guest
               ]);
-              # Mac reaches published container ports at linux-builder.local, resolved over IPv4 alone as Docker publishes no port on the guest's IPv6 addresses
               networking.hostName = "linux-builder";
-              networking.firewall.allowedUDPPorts = [ 5353 ];
-              systemd.network.networks."99-ethernet-default-dhcp".networkConfig = {
-                MulticastDNS = true;
-                LinkLocalAddressing = "no";
-                IPv6AcceptRA = false;
-              };
               nix.settings = publicNixSettings // {
                 max-jobs = lib.mkDefault cfg.maxJobs;
                 cores = lib.mkDefault cfg.cores;
@@ -211,7 +211,7 @@ in
         ConnectTimeout = 60;
       };
       # Testcontainers otherwise dials published ports on the Mac's loopback
-      home.sessionVariables.TESTCONTAINERS_HOST_OVERRIDE = "${osConfig.nix.linux-builder.package.nixosConfig.networking.hostName}.local";
+      home.sessionVariables.TESTCONTAINERS_HOST_OVERRIDE = osConfig.local.linuxBuilder.address;
     };
 
   # --- [NIXOS] --------------------------------------------------------------------------
