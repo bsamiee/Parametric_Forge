@@ -202,6 +202,11 @@ in
       cask = "sf-symbols@beta";
       greedy = true;
     };
+    t3Code = {
+      id = "com.t3tools.t3code";
+      path = "/Applications/T3 Code (Nightly).app";
+      cask = "t3-code@nightly";
+    };
 
     # --- [MEDIA]
 
