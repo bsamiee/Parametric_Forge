@@ -176,7 +176,7 @@ let
 
           if (( ''${#missing[@]} )); then
             rc=0
-            nix copy --no-recursive \
+            nix copy \
               --option http-connections ${toString transfer.publishHttpConnections} \
               --option http3 false \
               --to ${lib.escapeShellArg writeTarget} -- "''${missing[@]}" 2>"$work/err" || rc=$?

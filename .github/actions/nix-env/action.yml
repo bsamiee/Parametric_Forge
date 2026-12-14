@@ -190,7 +190,7 @@ runs:
                 )
               fi
               (( ! ${#missing[@]} )) || env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ENDPOINT_URL -u AWS_REGION \
-                nix copy --no-recursive --option http-connections "$publish_conns" --option http3 false --to "$STORE" -- "${missing[@]}"
+                nix copy --option http-connections "$publish_conns" --option http3 false --to "$STORE" -- "${missing[@]}"
               if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
                 uploaded_json='[]'
                 (( ! ${#missing[@]} )) || uploaded_json=$(printf '%s\n' "${missing[@]}" | jq -Rn '[inputs]')
