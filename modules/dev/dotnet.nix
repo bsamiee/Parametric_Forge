@@ -75,8 +75,9 @@ in
         local.redeploy.cleaners.nuget.command =
           "DOTNET_EnableDiagnostics=0 NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
         local.redeploy.cleaners.testing-pipes.reap."." = {
+          age = "1min";
           dirs = [ testingPipes ];
-          when = "[[ -S $path ]]";
+          when = "[[ -S $path && ! -v bound[$path] ]]";
         };
 
         # --- [PACKAGES]

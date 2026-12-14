@@ -173,11 +173,6 @@
           health.description = "Probe every fleet endpoint, host unit state, and the private cache";
         };
 
-        privateCacheStore = network.caches.private.writeStore or network.caches.private.store;
-        nxCacheStatsUrl = lib.optionalString (network.services ? nx-cache) (
-          network.services.nx-cache.url + config.local.redeploy.nxCacheStatsPath
-        );
-
         redeploy = pkgs.writeShellApplication {
           name = "redeploy";
           runtimeInputs = [
@@ -188,13 +183,13 @@
             pkgs.jq
             pkgs.openssh
             pkgs.rom
-            pkgs.socat
             config.programs.fd.package
           ]
           ++ lib.optional (!isDarwin) pkgs.procps;
           text = ''
             shopt -s array_expand_once nullglob
-            mkdir -m 700 -p -- ${lib.escapeShellArg sshControlDir}
+            mkdir -p -- ${lib.escapeShellArg sshControlDir}
+            chmod 700 -- ${lib.escapeShellArg sshControlDir}
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
             status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} log=${lib.escapeShellArg "${state}/log"}
             declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) activateCmd=(${table "activate"}) rollback=(${table "rollback"}) \
@@ -423,6 +418,27 @@
               local pairs=""
               (( ! ''${#open[@]} )) || printf -v pairs '[%q]= ' "''${open[@]}"
               local -A held="($pairs)"
+              # Bound Unix socket paths normalized to realpath prefixes (/private/tmp, /private/var on Darwin)
+              local -a boundSockets=()
+              ${
+                if isDarwin then
+                  ''
+                    mapfile -t boundSockets < <(
+                      /usr/sbin/netstat -anv -f unix 2>/dev/null \
+                        | awk 'match($0, / (\/.+)$/, m) { p = m[1]; gsub(/\/\/+/, "/", p); sub(/^\/tmp\//, "/private/tmp/", p); sub(/^\/var\//, "/private/var/", p); print p }' \
+                        | sort -u
+                    )
+                  ''
+                else
+                  ''
+                    [[ ! -r /proc/net/unix ]] || mapfile -t boundSockets < <(
+                      awk 'NR > 1 && NF >= 8 && $8 ~ /^\// { print $8 }' /proc/net/unix | sort -u
+                    )
+                  ''
+              }
+              local boundPairs=""
+              (( ! ''${#boundSockets[@]} )) || printf -v boundPairs '[%q]= ' "''${boundSockets[@]}"
+              local -A bound="($boundPairs)"
               # Tool cleaners drop their own roots before collection frees them
               clean_tools || status=1
               ${lib.optionalString isDarwin ''
@@ -433,22 +449,6 @@
               return "$status"
             }
             ${lib.optionalString (fleet != [ ]) ''
-              ${lib.optionalString (nxCacheStatsUrl != "") ''
-                nx_cache_stats() {
-                  local token=''${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN:-''${NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN:-}}
-                  if [[ -z $token && -r ${lib.escapeShellArg config.local.secrets.sessionCache} ]]; then
-                    # shellcheck source=/dev/null
-                    source ${lib.escapeShellArg config.local.secrets.sessionCache}
-                    token=''${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN:-''${NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN:-}}
-                  fi
-                  [[ -n $token ]] || { printf 'nx-cache: stats skipped (no remote cache token)\n'; return 0; }
-                  curl --fail --silent --show-error --connect-timeout ${toString connect-timeout} \
-                    --max-time ${toString stalled-download-timeout} \
-                    --config - \
-                    ${lib.escapeShellArg nxCacheStatsUrl} <<<"header = \"Authorization: Bearer $token\"" \
-                    | jq -r 'def r1: (. // 0) * 10 | round / 10; "nx-cache: hit_rate=\((.hit_rate // 0) * 100 | r1)% (nvme=\(.nvme_hits) r2=\(.r2_hits) miss=\(.misses)) p50=\(.p50_ms | r1)ms p95=\(.p95_ms | r1)ms disk=\((.nvme_bytes // 0) / 1073741824 | r1)/\((.max_disk_bytes // 0) / 1073741824 | r1)GiB served=\((.bytes_served // 0) / 1048576 | r1)MiB stored=\((.bytes_stored // 0) / 1048576 | r1)MiB queue=\(.upload_queue_depth) fail=\(.upload_failures) corrupt=\(.corrupt_evictions)"'
-                }
-              ''}
               Cmd.health() {
                 local h pid _
                 local -A jobs=()
@@ -461,12 +461,10 @@
                   jobs[$!]=$h
                 done
                 ( AWS_SHARED_CREDENTIALS_FILE=${lib.escapeShellArg osConfig.local.nix.secretFiles.awsCredentials} \
-                  nix store info --store ${lib.escapeShellArg privateCacheStore} >/dev/null ) &
+                  nix store info --store ${
+                    lib.escapeShellArg (network.caches.private.writeStore or network.caches.private.store)
+                  } >/dev/null ) &
                 jobs[$!]=cache
-                ${lib.optionalString (nxCacheStatsUrl != "") ''
-                  nx_cache_stats &
-                  jobs[$!]=nx-cache-stats
-                ''}
                 for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); done
                 (( ''${#failed[@]} == 0 )) || { printf 'redeploy: health checks failed: %s\n' "''${failed[*]}" >&2; return 1; }
               }
@@ -486,7 +484,6 @@
 
         options.local.redeploy = {
           package = mkDerived types.package redeploy;
-          nxCacheStatsPath = option types.str "/stats";
           ssh = {
             controlPersist = option types.str "120s";
             serverAliveInterval = option types.ints.positive 5;
@@ -518,24 +515,30 @@
         # --- [DEFINITIONS]
 
         # Leftovers of killed or crashed tools in temporary folders
-        config.local.redeploy.cleaners.temporary.reap = {
-          # Socket refusing connections has no listener, and a listener that accepts but never reads ends the probe after a second idle
-          "." = {
-            age = "10min";
-            when = ''[[ -S $path ]] && ! socat -T1 -u OPEN:/dev/null "UNIX-CONNECT:$path" 2>/dev/null'';
+        config.local.redeploy.cleaners = {
+          redeploy-logs.prune."${state}/deploy-runs" = 7;
+          temporary.reap = {
+            "." = {
+              age = "10min";
+              when = "[[ -S $path && ! -v bound[$path] ]]";
+            };
+            "^(dotnet-diagnostic|clr-debug-pipe|metal-analyzer)-([0-9]+)" = {
+              age = "1min";
+              when = ''! ps -p "''${BASH_REMATCH[2]}" >/dev/null'';
+            };
+            "^[[:alnum:]]{6}$" = {
+              age = "1h";
+              when = ''[[ -d $path && -z $(ls -A -- "$path") ]]'';
+            };
+            # swift-driver#2049 leaves a folder per single-job invocation and no compile lasts an hour
+            "^(TemporaryDirectory\\.[[:alnum:]]{6}|swift-crash-reproducer\\..+|.+-[[:alnum:]]{6}\\.air|MSBuildTemp[[:alnum:]]+)$".age =
+              "1h";
+            "^cargo-mutants-.+\\.tmp$".when = "! pgrep -f cargo-mutants >/dev/null";
+            "^(instruments.+\\.ktrace|.+\\.nettrace(\\.etlx\\.new)?|ResultBundle_.+\\.xcresult|playwright_.+_profile-.+|nx-workspace-.+|update-coverage-.+|gate-(all-run|test).*|sr-proj.*|atuin-hook-(toolu|exec)[-_].+|_.+\\.lock|(shtmp|tmp)\\..+|\\.?com\\.openai\\.codex\\..+|pklr-pkg-.+|(${
+              lib.concatMapStringsSep "|" lib.toLower (lib.attrNames user.repositories)
+            })-.+)$" =
+              { };
           };
-          "^(dotnet-diagnostic|clr-debug-pipe|metal-analyzer)-([0-9]+)" = {
-            age = "1min";
-            when = ''! ps -p "''${BASH_REMATCH[2]}" >/dev/null'';
-          };
-          # swift-driver#2049 leaves a folder per single-job invocation and no compile lasts an hour
-          "^(TemporaryDirectory\\.[[:alnum:]]{6}|swift-crash-reproducer\\..+|.+-[[:alnum:]]{6}\\.air)$".age =
-            "1h";
-          "^cargo-mutants-.+\\.tmp$".when = "! pgrep -f cargo-mutants >/dev/null";
-          "^(instruments.+\\.ktrace|.+\\.nettrace(\\.etlx\\.new)?|ResultBundle_.+\\.xcresult|playwright_.+_profile-.+|nx-workspace-.+|update-coverage-.+|gate-(all-run|test).*|sr-proj.*|atuin-hook-(toolu|exec)[-_].+|_.+\\.lock|(shtmp|tmp)\\..+|\\.?com\\.openai\\.codex\\..+|pklr-pkg-.+|(${
-            lib.concatMapStringsSep "|" lib.toLower (lib.attrNames user.repositories)
-          })-.+)$" =
-            { };
         };
 
         # --- [PACKAGES]
