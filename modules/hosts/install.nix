@@ -207,7 +207,7 @@ in
           [[ ''${1-} != --force-wipe ]] || { force_wipe=1; shift; }
           ${lib.concatMapAttrsStringSep "\n" installer deployHosts}
           target=''${1-}
-          [[ -n $target ]] && declare -F "Host.$target" >/dev/null || {
+          declare -F "Host.$target" >/dev/null || {
             printf '%s\n' ${lib.escapeShellArg "usage: install [--force-wipe] {${lib.concatStringsSep "|" (lib.attrNames deployHosts)}} [nixos-anywhere options]"} >&2
             exit 2
           }

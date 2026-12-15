@@ -16,7 +16,7 @@
 
       # --- [DOCKER]
 
-      # Engine policy for every host whose role enables Docker: running containers survive a daemon restart, and the daily prune drops unused images and anonymous volumes older than 24h
+      # Engine policy for every host whose role enables Docker: running containers survive a daemon restart, and the daily prune drops images unused for 24h and unused anonymous volumes
       virtualisation.docker = {
         # linux-builder guest evaluates on plain nixpkgs without the local scope
         package = lib.mkIf (pkgs ? local.docker) (lib.mkDefault pkgs.local.docker);
@@ -29,6 +29,11 @@
             "--all"
             "--filter=until=24h"
           ];
+          # system prune refuses --volumes beside the until filter, and the anonymous label narrows allVolumes' --all back to unnamed volumes
+          allVolumes = {
+            enable = true;
+            flags = [ "--filter=label=com.docker.volume.anonymous" ];
+          };
         };
         daemon.settings = {
           live-restore = true;

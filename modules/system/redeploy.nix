@@ -53,7 +53,7 @@
         # Systemd transient unit activates NixOS and logs this message id when it ends in success
         switchUnit = "nixos-rebuild-switch-to-configuration";
         unitSuccess = "7ad2d189f7e94e70a38c781354912448";
-        # Direct activation serves both the candidate and the rollback, journal takes the seconds since the switch began, collect starts nh's store collection without waiting
+        # Direct activation serves both the candidate and the rollback, journal takes the seconds since the switch began
         classes = {
           darwin = {
             os = "darwin";
@@ -61,7 +61,6 @@
             stale = "false";
             landed = "false";
             journal = "";
-            collect = "/bin/launchctl kickstart system/${osConfig.launchd.daemons.nh-clean.serviceConfig.Label}";
           };
           nixos = {
             os = "os";
@@ -72,32 +71,31 @@
             landed = "while systemctl is-active --quiet ${switchUnit}; do sleep 1; done; [[ $(readlink -f /run/current-system) == \"$out\" ]] && ${deploySettle} && nix build --no-link --profile ${profile} \"$out\" && \"$out\"/bin/switch-to-configuration boot";
             # Home Manager activates in its own unit on NixOS, so its output reaches the journal alone
             journal = "journalctl --quiet --output=cat --unit='home-manager-*' --since=-";
-            collect = "systemctl start --no-block nh-clean.service";
           };
         };
         kexecLoad = "p=$(readlink -f ${profile}) && install -m 0600 \"$p/initrd\" /run/kexec-initrd && { [[ ! -e $p/append-initrd-secrets ]] || \"$p/append-initrd-secrets\" /run/kexec-initrd; } && kexec --load \"$p/kernel\" --initrd=/run/kexec-initrd --append=\"$(<\"$p/kernel-params\") init=$p/init\"";
+        # Failed build roots its derivation and the outputs of derivations it built, read from stdin, in one store file, so the next run resumes from them; pure evaluation reads every store path as absent
+        keepBuilt = ''{ printf '%s\n' "$drv"; xargs -r nix-store --query --outputs; } | nix build --impure --out-link "$root" --arg-from-stdin built kept --expr '{ built }: { kept = let paths = builtins.filter (p: builtins.isString p && p != "" && builtins.pathExists p) (builtins.split "\n" built); in builtins.toFile "redeploy-built" (builtins.appendContext (builtins.concatStringsSep "\n" paths) (builtins.listToAttrs (map (name: { inherit name; value.path = true; }) paths))); }' '';
         targets = lib.genAttrs ([ host.name ] ++ remoteHosts) (
           name:
           let
             peer = hosts.${name};
-            class = classes.${peer.class};
             remote = name != host.name;
-            # Built system stays rooted through failed activations until a verified switch or clean drops it
+            # Built system, or what a failed build finished, stays rooted until a verified switch or clean drops it
             candidate = if remote then "/nix/var/nix/gcroots/redeploy-candidate" else "${state}/candidate";
           in
-          class
+          classes.${peer.class}
           # Host running redeploy never restarts under it
           // lib.optionalAttrs (!remote) { stale = "false"; }
+          # Host without Home Manager has no activation units to read
+          // lib.optionalAttrs (!peer.homeManager) { journal = ""; }
           // {
             inherit candidate;
             attr = "${peer.class}Configurations.${name}.config.system.build.toplevel";
             ssh = lib.optionalString remote "root@${peer.fqdn}";
             unlock = lib.optionalString (remote && peer.encrypted) (diskUnlock name peer);
-            # nh clean retires older generations and dead roots before it collects the store
-            retire = lib.concatStringsSep " && " (
-              [ "rm -f -- ${lib.escapeShellArg candidate}" ]
-              ++ lib.optional (remote || osConfig.programs.nh.clean.enable) class.collect
-            );
+            # Store collection stays with the daily nh-clean job, as one after each switch holds the store database for minutes
+            retire = "rm -f -- ${lib.escapeShellArg candidate} && nh clean all --no-gc >/dev/null";
             health =
               network.services
               |> lib.filterAttrs (_: service: service.health != null && service.owner == name)
@@ -240,7 +238,7 @@
               local pgid
               for pgid in "''${active_pgids[@]}"; do kill -TERM -- "-$pgid" 2>/dev/null || :; done
               (( ! ''${#active_pgids[@]} )) || wait 2>/dev/null || :
-              [[ -z $run ]] || rm -f -- "$run/source"
+              [[ -z $run ]] || rm -rf -- "$run/roots"
             }
 
             ${unlockFunctions}
@@ -325,19 +323,21 @@
               printf -v key '%s+' "$@"
               key=''${key%+}
               for h; do installables+=("$flake#''${attr[$h]}"); done
-              # Offline dry run lists derivations and outputs in installable order, where path-info sorts them by hash
+              # Offline dry run lists derivations, then outputs, in installable order, where path-info sorts them by hash
               mapfile -t paths < <(
                 "''${Nix[@]}" build --dry-run --json --option substitute false --json-log-path "$run/$key.eval.json" "''${installables[@]}" 2>/dev/null \
-                  | jq -r '.[] | .drvPath, .outputs.out'
+                  | jq -r 'map(.drvPath), map(.outputs.out) | .[]'
               )
               wait "$!" || return
+              # Run roots its derivations, so a collection started elsewhere never removes them before their build or copy
+              "''${Nix[@]}" build --out-link "$run/roots/$key" "''${paths[@]::$#}" || return
               # Evaluation cache replays no warnings, so every run of a snapshot links the log of its first evaluation
               mkdir -p -- "$memo"
               cp --link --update=none -- "$run/$key.eval.json" "$memo/"
               cp --link --force -- "$memo/$key.eval.json" "$run/"
               for h; do
-                drv[$h]=''${paths[0]} out[$h]=''${paths[1]}
-                paths=("''${paths[@]:2}")
+                drv[$h]=''${paths[0]} out[$h]=''${paths[$#]}
+                paths=("''${paths[@]:1}")
               done
             }
             realise() {
@@ -348,7 +348,11 @@
                 "''${Nix[@]}" build "''${drv[$h]}^*" --store "ssh-ng://''${ssh[$h]}" --eval-store auto --no-link \
                   --json-log-path "$run/$h.build.json" 2>/dev/null \
                   && on "$h" "nix-store --add-root ''${candidate[$h]@Q} --realise ''${out[$h]@Q} >/dev/null"
-              fi
+              fi || {
+                jq -r 'select(.action == "start" and .type == 105).fields[0]' -- "$run/$h.build.json" \
+                  | on "$h" "drv=''${drv[$h]@Q} root=''${candidate[$h]@Q}; "${quote keepBuilt} || :
+                return 1
+              }
             }
             observe() {
               mapfile -t was < <(on "$1" ${quote ''
@@ -426,7 +430,7 @@
               (( $# )) || return 0
               install -d -m 700 -- ${lib.escapeShellArg sshControlDir}
               printf -v run '%s/%(%Y%m%dT%H%M%S)T-%d' ${lib.escapeShellArg logDir} -1 "$$"
-              mkdir -p -- "$run"
+              mkdir -p -- "$run/roots"
               # Host files fill the run folder before the prefetch, so a concurrent clean finds it in use rather than empty
               for h; do
                 echo 'prefetch failed' >"$run/$h.stage"
@@ -437,7 +441,7 @@
               ln -sfnT -- "$run" ${lib.escapeShellArg "${state}/latest"}
               trap cleanup EXIT
               # One locked snapshot of the tree feeds every evaluation, build and activation of the run
-              flake=$(nix flake prefetch --json --out-link "$run/source" "$flake" | jq -r '"path:\(.storePath)?narHash=\(.hash)"') || return
+              flake=$(nix flake prefetch --json --out-link "$run/roots/source" "$flake" | jq -r '"path:\(.storePath)?narHash=\(.hash)"') || return
               printf -v timings ' prefetch=%ds' $((SECONDS - t))
               memo=''${flake%%\?*} memo=${lib.escapeShellArg evaluations}/''${memo##*/}
               for h; do echo 'evaluation failed' >"$run/$h.stage"; done
@@ -463,12 +467,10 @@
               for h; do [[ ! -s $run/$h.log ]] || { printf '\n==> %s\n' "$h"; cat -- "$run/$h.log"; }; done
               printf '\nredeploy:%s total=%ds\n' "$timings" $((SECONDS - t))
               for h; do printf '%-${toString nameWidth}s %s%s\n' "$h" "$(<"$run/$h.stage")" "$(<"$run/$h.time")"; done
-              # Every evaluation, build and activation diagnostic once, after the run
+              # Every evaluation, build and activation diagnostic once, after the run, where the dry run's error-level listing of paths to build names none
               jq -nRr --arg log "$run" '
-                [inputs | {
-                  json: [fromjson? | select(.action == "msg" and .level <= 1).msg],
-                  log: [select(gsub("\u001b\\[[0-9;?]*[[:alpha:]]"; "") | test("(warning|trace|error):"; "i"))]
-                }[input_filename | split(".")[-1]][] | gsub("\u001b\\[[0-9;?]*[[:alpha:]]"; "")]
+                [inputs | {json: [fromjson? | select(.action == "msg" and .level <= 1).msg], log: [.]}[input_filename | split(".")[-1]][]
+                  | gsub("\u001b\\[[0-9;?]*[[:alpha:]]"; "") | select(test("(warning|trace|error):"; "i"))]
                 | unique | select(length > 0) | "\nredeploy: \(length) diagnostics, logs in \($log)", .[]
               ' -- "$run"/*.json "$run"/*.log </dev/null
               ! grep -qv '^switched' -- "$run"/*.stage
@@ -671,13 +673,16 @@
 
         # --- [DEFINITIONS]
 
-        # Run logs outlive failures for two weeks, first-evaluation logs for one, and clean drops a candidate no switch retired
+        # Run logs outlive failures for two weeks, first-evaluation logs for one, and clean drops a candidate no switch retired and roots of killed runs
         config.local.redeploy.cleaners.redeploy = {
           prune = {
             ${logDir} = 14;
             ${evaluations} = 7;
           };
-          command = "rm -f -- ${lib.escapeShellArg targets.${host.name}.candidate}";
+          command = ''
+            rm -f -- ${lib.escapeShellArg targets.${host.name}.candidate}
+            for dir in ${lib.escapeShellArg logDir}/*-+([0-9]); do [[ -v alive[''${dir##*-}] ]] || rm -rf -- "$dir/roots"; done
+          '';
         };
         # Leftovers of killed or crashed tools in temporary folders
         config.local.redeploy.cleaners.temporary.reap = {
@@ -764,11 +769,11 @@
               };
             };
           };
-          # Collect and trim linux-builder only when already booted (ICMP avoids waking vzvm's TCP listener)
+          # Booted guest collects, drops build cache of a running engine, and trims at once, where its timers wait for the next day or boot; ICMP avoids waking vzvm's TCP listener
           linux-builder = lib.mkIf osConfig.nix.linux-builder.enable {
             command = ''
               /sbin/ping -c 1 -t 1 ${lib.escapeShellArg osConfig.local.linuxBuilder.address} >/dev/null 2>&1 || exit 0
-              ssh -oBatchMode=yes -oConnectTimeout=5 linux-builder 'nix store gc && docker builder prune -af && sudo -n fstrim /nix'
+              ssh -oBatchMode=yes linux-builder 'nix store gc && { ! systemctl is-active --quiet docker.service || docker builder prune -af; } && sudo -n fstrim /nix'
             '';
           };
         };

@@ -180,7 +180,7 @@ let
         peerRelayPort = mkDefault 40000;
       };
       caches = {
-        # Public HTTP/3 CDN serves reads everywhere; authenticated S3 uploads go straight to R2
+        # Cloudflare CDN serves public reads everywhere, and authenticated S3 uploads go straight to R2
         private = {
           store = mkDefault "https://${config.cloudflare.buckets.nixCache}.${config.domain}";
           publicKey = mkDefault "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";

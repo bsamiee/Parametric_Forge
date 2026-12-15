@@ -137,9 +137,9 @@ let
           jq -r \
             --arg base ${lib.escapeShellArg private.store} \
             --argjson skip ${lib.escapeShellArg (builtins.toJSON publish.skipKeyPrefixes)} \
-            --argjson exclude ${lib.escapeShellArg (builtins.toJSON publish.excludePatterns)} '
+            --arg exclude ${lib.escapeShellArg (lib.concatStringsSep "|" publish.excludePatterns)} '
             [to_entries[] | select(.value != null)] as $entries
-            | ([$entries[] | select(.key as $k | any($exclude[]; $k | test(.))) | .key] | INDEX(.)) as $seed
+            | ([$entries[] | select(.key | test($exclude)) | .key] | INDEX(.)) as $seed
             | [$seed, $seed]
             | until(.[1] == {};
                 .[0] as $ex
@@ -148,7 +148,7 @@ let
             | .[0] as $excluded
             | [$entries[]
                 | select($excluded[.key] == null)
-                | select(any(.value.signatures[]?; . as $sig | any($skip[]; $sig | startswith(.))) | not)
+                | select(any(.value.signatures[]?; startswith($skip[])) | not)
                 | .key]
             | to_entries[]
             | (select(.key > 0) | "next"),
@@ -619,10 +619,6 @@ in
       {
         # nh diffs a remote switch on the target, which needs dix there
         environment.systemPackages = [ pkgs.dix ];
-        nixpkgs.flake = {
-          setFlakeRegistry = false;
-          setNixPath = false;
-        };
         nix = {
           daemonCPUSchedPolicy = "batch";
           daemonIOSchedClass = "idle";

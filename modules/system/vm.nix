@@ -74,6 +74,9 @@ in
           # Runner presses the guest's power button and waits 30 s before forcing it off, past launchd's 20 s default
           serviceConfig.ExitTimeOut = cfg.exitTimeout;
         };
+        # Guest image's static host key, which nix-darwin hands only to Nix, so SSH clients and the Docker relay verify it under its host key alias
+        programs.ssh.knownHosts.linux-builder.publicKeyFile =
+          guest.environment.etc."ssh/ssh_host_ed25519_key.pub".source;
         # Precedes nix-darwin's 100-linux-builder.conf: the IPv4 loopback skips a refused ::1 dial, and AES-GCM moves 1.5x the bytes ChaCha20 does
         environment.etc."ssh/ssh_config.d/095-linux-builder.conf".text = ''
           Host linux-builder
@@ -189,10 +192,6 @@ in
                   };
                 }))
                 {
-                  # docker system prune refuses --volumes beside an until filter, so unused anonymous volumes take their own pass
-                  docker-prune.serviceConfig.ExecStart = lib.mkAfter [
-                    "${lib.getExe config.virtualisation.docker.package} volume prune -f"
-                  ];
                   # Answers the idle probe with running container IDs, and with nothing while the engine is down
                   "container-busy@".serviceConfig = {
                     ExecStart = "${lib.getExe' config.systemd.package "systemctl"} list-units --type=scope --state=running --plain --no-legend docker-*.scope";
@@ -255,7 +254,7 @@ in
       programs.ssh.settings.linux-builder = {
         User = config.home.username;
         IdentitiesOnly = true;
-        IdentityFile = "${config.xdg.configHome}/ssh/id_ed25519.pub";
+        IdentityFile = config.local.ssh.identityFile;
         ConnectTimeout = 60;
       };
       # Testcontainers otherwise dials published ports on the Mac's loopback

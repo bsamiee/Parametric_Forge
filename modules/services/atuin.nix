@@ -11,12 +11,8 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  # Server owner password, and the Windows guest's sync login
+  # Owner password and sync encryption key
   local.secrets.refs = {
-    ATUIN_USERNAME = {
-      item = "ATUIN_PASSWORD";
-      field = "username";
-    };
     ATUIN_PASSWORD.field = "credential";
     ATUIN_KEY.field = "credential";
   };
@@ -159,6 +155,7 @@ in
         inherit (config.services) atuin;
         inherit (config.local.site.network.github) owner;
         state = "atuin";
+        database = "/var/lib/${state}/atuin.db";
 
         # Owner account registers once, and later boots reset only its password
         ownerAccount = pkgs.writeShellApplication {
@@ -194,7 +191,7 @@ in
           database = {
             createLocally = false;
             # Server opens the database in WAL mode and creates it when missing
-            uri = "sqlite:///var/lib/${state}/atuin.db";
+            uri = "sqlite://${database}";
           };
         };
 
@@ -210,6 +207,23 @@ in
             StateDirectory = state;
             Restart = "on-failure";
             RestartSec = "5s";
+          };
+        };
+
+        # --- [VACUUM]
+
+        # atuin-server never vacuums, so a daily pass frees pages of deleted records, running as the server's dynamic user to share its state directory mapping
+        systemd.services.atuin-vacuum = {
+          description = "Vacuum the atuin server database";
+          startAt = "daily";
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${lib.getExe pkgs.sqlite} -cmd '.timeout 60000' ${database} VACUUM 'PRAGMA wal_checkpoint(TRUNCATE)'";
+            DynamicUser = true;
+            User = "atuin";
+            StateDirectory = state;
+            Nice = 19;
+            IOSchedulingClass = "idle";
           };
         };
       };
@@ -277,9 +291,13 @@ in
                 config.local.secrets.gamServiceAccount
                 "${configHome}/doppler/**"
                 "${configHome}/rclone/**"
+                # Atuin's built-in credential paths assume each tool's default home, so relocated homes name theirs
                 "${sessionVariables.DOCKER_CONFIG}/config.json"
                 "${sessionVariables.GNUPGHOME}/private-keys-v1.d/**"
-                "${sessionVariables.AWS_CLI_CACHE_DIR}/**"
+                sessionVariables.AWS_SHARED_CREDENTIALS_FILE
+                "${sessionVariables.CARGO_HOME}/credentials.toml"
+                # aws-cli keeps `aws login` tokens under AWS_LOGIN_CACHE_DIRECTORY, else ~/.aws/login/cache, which Atuin lacks
+                "${sessionVariables.AWS_LOGIN_CACHE_DIRECTORY or "~/.aws/login/cache"}/**"
               ];
           };
           daemon.enable = true;
@@ -304,7 +322,7 @@ in
         programs.zsh = {
           # Atuin refuses the proxy under -c or non-interactive harnesses, but only after starting a process to ask
           envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
-            ${zshTermGuard} && source ${ptyProxyInit}/init.zsh
+            if ${zshTermGuard}; then source ${ptyProxyInit}/init.zsh; fi
           '';
           initContent = lib.mkOrder zshOrder.atuin ''
             if ${zshHasEditor}; then

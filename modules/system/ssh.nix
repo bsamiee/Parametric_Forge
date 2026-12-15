@@ -250,18 +250,26 @@
 
         # --- [OPTIONS]
 
-        options.local.ssh.agentSessions = lib.mkOption {
-          type = lib.types.attrsOf (lib.types.listOf lib.types.str);
-          readOnly = true;
-          description = "OpenSSH arguments for attaching to each agent host's main Zellij session.";
-          default = lib.genAttrs (lib.attrNames (lib.filterAttrs (_: isAgentHost) sshPeers)) (name: [
-            "-t"
-            name
-            "zellij"
-            "attach"
-            "--create"
-            "main"
-          ]);
+        options.local.ssh = {
+          agentSessions = lib.mkOption {
+            type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+            readOnly = true;
+            description = "OpenSSH arguments for attaching to each agent host's main Zellij session.";
+            default = lib.genAttrs (lib.attrNames (lib.filterAttrs (_: isAgentHost) sshPeers)) (name: [
+              "-t"
+              name
+              "zellij"
+              "attach"
+              "--create"
+              "main"
+            ]);
+          };
+          identityFile = lib.mkOption {
+            type = lib.types.str;
+            readOnly = true;
+            description = "Public key file that selects the user's agent-held key for an SSH client.";
+            default = "${config.xdg.configHome}/${publicKey}";
+          };
         };
 
         # --- [DEFINITIONS]
@@ -286,7 +294,7 @@
               "github.com" = {
                 User = "git";
                 IdentitiesOnly = true;
-                IdentityFile = "${config.xdg.configHome}/${publicKey}";
+                IdentityFile = config.local.ssh.identityFile;
                 BatchMode = true;
               };
               # SSH_AUTH_SOCK names the agent, and a block above setting ControlPath none opts out of sharing

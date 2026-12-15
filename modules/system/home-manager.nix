@@ -1,4 +1,4 @@
-{ config, ... }:
+{ config, packageFor, ... }:
 let
   inherit (config.local.manifest) pins;
 in
@@ -105,11 +105,7 @@ in
       config._module.args = {
         activationStampDir = stampDir;
 
-        pkgFor =
-          name:
-          lib.findFirst (lib.meta.availableOn pkgs.stdenv.hostPlatform) pkgs.${name} (
-            lib.optional (pkgs.local ? ${name}) pkgs.local.${name}
-          );
+        pkgFor = packageFor pkgs;
 
         # pydevd's compiled tracer cannot load from a zip, so embedded interpreters import an unpacked wheel
         unpackDebugpy =
