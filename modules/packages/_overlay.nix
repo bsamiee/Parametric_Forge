@@ -579,7 +579,7 @@ let
         dmg = bp.fetchurl { inherit (rhino-mac) url hash; };
         project = bp.fetchzip { inherit (rhino-xcode) url hash; };
         major = lib.versions.major rhino-mac.version;
-        # McNeel's stubify_frameworks.sh reads these three binaries. Only the link stubs leave the build.
+        # McNeel's three SDK frameworks plus the RhCommon bridge used by native drawing.
         stub = name: ''
           tapi stubify "Rhino ${major}.app/Contents/Frameworks/${name}.framework/Versions/A/${name}" -o "$out/lib/${name}.tbd"
         '';
@@ -600,6 +600,7 @@ let
             "RhCore"
             "OpenNURBS"
             "RhMaterialEditor"
+            "RhCommon"
           ]}
         '';
       };
