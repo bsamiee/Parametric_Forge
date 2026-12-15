@@ -7,7 +7,7 @@ cask "rhino@daily" do
   desc "3D modeling and computational design"
   homepage "https://www.rhino3d.com/"
 
-  depends_on macos: ">= :sequoia"
+  depends_on macos: :sequoia
 
   app "Rhino #{version.major}.app"
 end

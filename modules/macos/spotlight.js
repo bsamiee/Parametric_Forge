@@ -60,6 +60,14 @@ globalThis.run = ([policyFile, scratch, scan]) => {
         const size = Number($(volume + path).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding)) + 1;
         return size <= 0x400 && (size & 0x80) === 0;
     };
+    // mds refuses to release a missing path, so a vanished directory stands again for its release and leaves with its created parents
+    const releaseVanished = (path) => {
+        const created = [...ancestors(path), path].find((entry) => !fm.fileExistsAtPath(entry));
+        return isVolumeDirectory(created.slice(0, created.lastIndexOf("/"))) &&
+            fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(path, true, $.NSDictionary.dictionary, error)
+            ? ((status) => (fm.removeItemAtPathError(created, error) ? status : raise(`remove ${created}`)))($._MDSetExclusion($(path), false))
+            : null;
+    };
     const persist = (managed, previous) => {
         const serialized = serialize(managed.values());
         return serialized === previous || $(serialized).writeToFileAtomicallyEncodingError(stateFile, true, $.NSUTF8StringEncoding, error)
@@ -100,9 +108,9 @@ globalThis.run = ([policyFile, scratch, scan]) => {
         const path = stored.get(key);
         return path === undefined
             ? { key, status: 0 }
-            : excludable(path) && isVolumeDirectory(path)
-              ? { key, path, status: $._MDSetExclusion($(path), false) }
-              : { key, status: null };
+            : !excludable(path) || (fm.fileExistsAtPath(path) && !isVolumeDirectory(path))
+              ? { key, status: null }
+              : { key, path, status: isVolumeDirectory(path) ? $._MDSetExclusion($(path), false) : releaseVanished(path) };
     });
     const releasedKeys = new Set(released.filter(({ status }) => status === 0).map(({ key }) => key));
     const errors = [...addErrors, ...released.filter(({ status }) => status !== 0 && status !== null)];

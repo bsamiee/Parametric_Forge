@@ -191,10 +191,18 @@ in
         id = 1435957248;
       };
     };
+    atelier = {
+      id = "app.rasm.atelier";
+      path = "/Applications/Atelier.app";
+    };
     rasad = {
       id = "app.rasm.rasad";
       path = "/Applications/Rasad.app";
       appBins.rasad = "Contents/Helpers/server";
+    };
+    relay = {
+      id = "app.rasm.relay";
+      path = "/Applications/Relay.app";
     };
     sfSymbols = {
       id = "com.apple.SFSymbols-beta";
@@ -319,6 +327,7 @@ in
 
     typeface = {
       id = "com.criminalbird.typeface.beta";
+      path = "/Applications/Typeface-beta.app";
       extensions = [
         "otf"
         "ttf"
@@ -388,10 +397,10 @@ in
       cask = "karabiner-elements@beta";
       greedy = true;
     };
-    linearMouse = {
-      id = "com.lujjjh.LinearMouse";
-      path = "/Applications/LinearMouse.app";
-      cask = "linearmouse@beta";
+    logiOptions = {
+      id = "com.logi.optionsplus";
+      path = "/Applications/logioptionsplus.app";
+      cask = "logi-options+";
     };
 
     # --- [APPLE_BUILTINS]
@@ -469,13 +478,11 @@ in
           let
             inherit (pkgs.local) hops;
             directory = "${home}/Library/Application Support/McNeel/Rhinoceros/packages/9.0/Hops";
-            replace =
-              path: binary: symbols:
-              ''
-                if ${lib.getExe' pkgs.diffutils "cmp"} -s "${hops}/stock/${binary}" "$hopsVersion/${path}${binary}"; then
-                  run install -m644 ${hops}/${symbols} ${hops}/${binary} "$hopsVersion/${path}"
-                fi
-              '';
+            replace = path: binary: symbols: ''
+              if ${lib.getExe' pkgs.diffutils "cmp"} -s "${hops}/stock/${binary}" "$hopsVersion/${path}${binary}"; then
+                run install -m644 ${hops}/${symbols} ${hops}/${binary} "$hopsVersion/${path}"
+              fi
+            '';
           in
           lib.hm.dag.entryAfter [ "writeBoundary" ] ''
             hopsPackage=${lib.escapeShellArg directory}

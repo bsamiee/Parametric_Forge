@@ -34,11 +34,15 @@
       local.redeploy.cleaners = {
         blender-debug.reap."^([0-9]+)\\.(arming|stacks|listening|port)$" = {
           dirs = [ "blender-debug" ];
-          when = ''[[ ! -v alive[''${BASH_REMATCH[1]}] ]]'';
+          when = "[[ ! -v alive[\${BASH_REMATCH[1]}] ]]";
         };
-        cycles = {
+        # Blender on macOS writes file browser thumbnails under $HOME/.thumbnails, with no XDG or environment override
+        blender-cache = {
           unlessRunning = "Blender";
-          prune.${"${config.xdg.cacheHome}/cycles"} = 60;
+          prune = {
+            "${config.xdg.cacheHome}/cycles" = 60;
+            "${config.home.homeDirectory}/.thumbnails" = 60;
+          };
         };
       };
 

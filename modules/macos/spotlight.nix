@@ -14,24 +14,27 @@
       inherit (config.local) host user;
       inherit (config.local.site.network) reverseDns;
       inherit (host) homeDir devRoot;
-      inherit (config.home-manager.users.${user.username}) xdg;
+      inherit (config.home-manager.users.${user.username}) xdg home;
       siteApps = config.local.site.applications;
 
       # --- [EXCLUSIONS]
 
       volume = "/System/Volumes/Data";
       stateFile = "/var/db/spotlight-exclusions/state.json";
-      # Cloud drives stay indexed, as File Provider items are found only through their own paths
+      # Cloud drives stay indexed, as File Provider items are found only through their own paths; tool homes hold packages and registries
       staticExclusions = [
         host.logDir
         xdg.cacheHome
         xdg.stateHome
+        "${xdg.dataHome}/uv"
       ]
-      ++ map (path: "${xdg.dataHome}/${path}") [
-        "pnpm"
-        "uv"
-        "nuget"
-      ]
+      ++ lib.attrValues (
+        builtins.intersectAttrs {
+          CARGO_HOME = null;
+          DOTNET_CLI_HOME = null;
+          PNPM_HOME = null;
+        } home.sessionVariables
+      )
       ++ map (path: "${homeDir}/${path}") (
         [
           "Library/Caches"
@@ -43,9 +46,6 @@
           ".gemini"
           ".claude"
           ".codex"
-          ".cargo"
-          ".rustup"
-          ".npm"
         ]
         ++ lib.concatMap (app: app.spotlightExclude) (lib.attrValues siteApps)
       );
