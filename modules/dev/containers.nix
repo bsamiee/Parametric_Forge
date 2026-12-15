@@ -5,6 +5,14 @@
 
   flake.modules.nixos.base.imports = [ aspects.nixos.docker ];
 
+  # Agents run the Testcontainers suites and docker:serve targets of the repositories they work in
+  flake.modules.nixos.role-agent-host =
+    { config, ... }:
+    {
+      virtualisation.docker.enable = true;
+      users.users.${config.local.user.username}.extraGroups = [ config.users.groups.docker.name ];
+    };
+
   flake.modules.nixos.docker =
     {
       config,

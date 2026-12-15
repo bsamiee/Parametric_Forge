@@ -3,7 +3,7 @@ let
 
   # --- [LINT] ---------------------------------------------------------------------------
 
-  # Shell setup links the locked baseline to `.cache/lint`; Python versions and product rules stay in each project
+  # Each shell entry links the locked baseline at `.cache/lint`; Python versions and product rules stay in each project
   lineLength = 200;
   lint = {
     ruff = {

@@ -336,7 +336,7 @@ in
               cacheHeader
               ;
             account = refs.OP_SERVICE_ACCOUNT_TOKEN.ref;
-            cacheFormat = 5;
+            cacheFormat = 6;
           }
           |> builtins.toJSON
           |> builtins.hashString "sha256";
@@ -430,11 +430,12 @@ in
                 lib.concatMapStrings (name: "[ -n \"\${${name}:-}\" ] || export ${name}=%q\\n") tokenNames
               )
             } "''${parts[@]:0:${toString (lib.length sessionNames)}}" "$sa_token"
-            # Names the previous cache exported leave shells along with the current ones on the next stamp change
+            # Names the previous cache exported leave shells along with the current ones on the next stamp change; its export
+            # lines name them, as its unset line would carry every name any earlier cache held, wrapper defaults included
             mapfile -t unset_names < <({
               printf '%s\n' ${lib.escapeShellArgs tokenNames}
-              [[ ! -s $cache_file ]] || { IFS= read -r first <"$cache_file"; tr ' ' '\n' <<<"''${first##*|| unset }"; }
-            } | grep -xE '[A-Za-z_][A-Za-z0-9_]*' | LC_ALL=C sort -u)
+              [[ ! -s $cache_file ]] || sed -nE 's/^.*\|\| export ([A-Za-z_][A-Za-z0-9_]*)=.*$/\1/p' "$cache_file"
+            } | LC_ALL=C sort -u)
             wait "$!"
             # shellcheck disable=SC2016
             header=${lib.escapeShellArg (lib.removeSuffix "\n" cacheHeader)}
