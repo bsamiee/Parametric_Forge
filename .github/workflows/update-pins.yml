@@ -1,7 +1,7 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
 name: Update pins
-run-name: ${{ case(github.event_name == 'workflow_dispatch', format('Update pins ({0}){1}{2}', inputs.cadence, case(inputs.flake, '', ' without flake inputs'), case(inputs.dry-run, ' (dry run)', '')), 'Update pins (scheduled stable)') }}
+run-name: ${{ format('Update pins ({0}){1}{2}', inputs.cadence || 'stable', case(inputs.flake == false, ' without flake inputs', ''), case(inputs.dry-run == true, ' (dry run)', '')) }}
 
 on:
     schedule:
@@ -66,9 +66,9 @@ jobs:
               timeout-minutes: 35
               env:
                   GITHUB_TOKEN: ${{ github.token }}
-                  CADENCE: ${{ case(github.event_name == 'workflow_dispatch', inputs.cadence, 'stable') }}
-                  FLAKE: ${{ case(github.event_name == 'schedule' || inputs.flake, 'true', '') }}
-                  DRY_RUN: ${{ case(github.event_name == 'workflow_dispatch' && inputs.dry-run, 'true', 'false') }}
+                  CADENCE: ${{ inputs.cadence || 'stable' }}
+                  FLAKE: ${{ case(inputs.flake != false, 'true', '') }}
+                  DRY_RUN: ${{ case(inputs.dry-run == true, 'true', 'false') }}
               run: |
                   SECONDS=0
                   # Stages that resolved keep their writes, so the patch carries them beside a failed stage
@@ -144,7 +144,7 @@ jobs:
         name: Refresh pins pull request
         needs: [update-linux, update-casks]
         # Patches of a job that failed in one stage still carry the stages that resolved, and a job that captured none leaves the open pull request as it stands
-        if: ${{ !cancelled() && needs.update-linux.outputs.patch != '' && needs.update-casks.outputs.patch != '' && (github.event_name != 'workflow_dispatch' || !inputs.dry-run) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        if: ${{ !cancelled() && needs.update-linux.outputs.patch != '' && needs.update-casks.outputs.patch != '' && inputs.dry-run != true && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
         environment: *pins-env

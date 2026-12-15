@@ -131,11 +131,6 @@ runs:
                     .filter(([name, value]) => value !== process.env[name] && !ignored.test(name) && /^[A-Za-z_]\w*$/.test(name)
                       && (name !== 'CARGO_HOME' || process.env.CARGO_HOME === undefined))
                     .forEach(([name, value]) => core.exportVariable(name, value));
-                  // Project ruff configurations extend the locked lint baseline at .cache/lint, as shell setup links it
-                  if (variables.LINT_HOME) {
-                    await io.mkdirP('.cache');
-                    await exec.exec('ln', ['-sfn', join(variables.LINT_HOME, '.config'), '.cache/lint']);
-                  }
                   core.setOutput('path', resolved);
                   core.setOutput('duration', String(Math.round((Date.now() - startedAt) / 1000)));
         - name: Publish development shell
