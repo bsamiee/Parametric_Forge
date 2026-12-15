@@ -137,6 +137,7 @@ in
         programs.cargo = {
           enable = true;
           package = null;
+          cargoHome = "${config.xdg.dataHome}/cargo";
           settings.install.root = dirOf config.xdg.binHome;
         };
       };

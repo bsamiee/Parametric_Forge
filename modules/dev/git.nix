@@ -3,7 +3,12 @@
   # --- [AGENT_HOST] ---------------------------------------------------------------------
 
   flake.modules.nixos.role-agent-host =
-    { config, lib, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       inherit (config.local) host user;
     in
@@ -165,8 +170,6 @@
               algorithm = "histogram";
               colorMoved = "default";
               mnemonicPrefix = true;
-              # Copy detection scans every modified file as a source: Rasm diff --stat 504 to 392 ms without it
-              renames = true;
               submodule = "log";
             }
             // lib.mapAttrs (_: row: {

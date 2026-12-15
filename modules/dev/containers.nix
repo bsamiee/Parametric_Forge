@@ -59,10 +59,21 @@
       ...
     }:
     {
+
+      # --- [PACKAGES]
+
       home.packages = [
         (pkgFor "docker-client")
       ]
       ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.docker-credential-helpers;
-      home.sessionVariables.DOCKER_CONFIG = "${config.xdg.configHome}/docker";
+
+      # --- [DOCKER_CLI]
+
+      programs.docker-cli.enable = true;
+
+      # --- [CONFIG_FILES]
+
+      # docker login writes registry entries and the detected credential store into config.json
+      home.file."${config.programs.docker-cli.configDir}/config.json".enable = false;
     };
 }

@@ -1,6 +1,3 @@
-# /// script
-# dependencies = ["defusedxml"]
-# ///
 """Print each part of an InDesign IDML package, XML parts indented, as git textconv input."""
 
 from pathlib import Path

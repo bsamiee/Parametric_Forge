@@ -56,14 +56,18 @@ in
   };
   meta.description = "Cross-platform Node CLI tool bundle built from pnpm-lock.yaml";
 }).overrideAttrs
-  (
-    old:
-    lib.optionalAttrs isDarwin {
+  (old: {
+    postInstall =
+      (old.postInstall or "")
+      # m365 joins its connection and MSAL token files onto os.homedir() with no override
+      + ''
+        substituteInPlace "$out/lib/${old.pname}/node_modules/@pnp/cli-microsoft365/dist/auth/"{FileTokenStorage,msalCachePlugin}.js \
+          --replace-fail "os.homedir(), '.cli-m365-" "process.env.XDG_STATE_HOME ?? path.join(os.homedir(), '.local', 'state'), 'cli-m365-"
+      ''
       # The bundle installs offline with lifecycle scripts disabled.
-      postInstall = (old.postInstall or "") + ''
+      + lib.optionalString isDarwin ''
         tar -xzf "${keytarBinding}" \
           -C "$out/lib/${old.pname}/node_modules/.pnpm/keytar@${keytarVersion}/node_modules/keytar" \
           build/Release/keytar.node
       '';
-    }
-  )
+  })

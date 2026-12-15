@@ -62,10 +62,14 @@
         PYTHON_HISTORY = history;
       };
 
+      # A Nix interpreter serves each request it satisfies; uv downloads only versions Nix leaves out, while project shells refuse downloads
       programs.uv = {
         enable = true;
         package = pkgs.local.uv;
-        settings.preview = true;
+        settings = {
+          preview = true;
+          python-preference = "system";
+        };
       };
 
       # Project ruff configurations extend this lint baseline, and ty merges it beneath project settings

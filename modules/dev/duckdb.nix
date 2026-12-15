@@ -59,31 +59,39 @@ in
             "${dataDir}/extensions"
             "${extensions}"
           ])
+          # Spatial is absent from DuckDB's autoloadable set, so neither its functions nor geometry_always_xy resolve until loaded
+          "LOAD spatial;"
         ]
         ++ lib.mapAttrsToList set settings
       );
       r2Secret = "CREATE SECRET r2 (TYPE r2, KEY_ID getenv('R2_ACCESS_KEY_ID'), SECRET getenv('R2_SECRET_ACCESS_KEY'), ACCOUNT_ID ${sql site.network.cloudflare.accountId});";
       githubSecret = "CREATE SECRET github (TYPE http, BEARER_TOKEN getenv('GITHUB_TOKEN'), SCOPE 'https://api.github.com');";
-      mkRc =
-        name: secrets:
-        pkgs.writeText "duckdbrc-${name}" (
-          baseRc
-          + lib.optionalString (secrets != [ ]) (
-            lib.concatLines ([ ".output /dev/null" ] ++ secrets ++ [ ".output" ])
+      # Credential key the wrapper derives from the environment, each naming the secrets its rc creates
+      rcFiles =
+        lib.mapAttrs
+          (
+            name: secrets:
+            pkgs.writeText "duckdbrc-${name}" (
+              baseRc
+              + lib.optionalString (secrets != [ ]) (
+                lib.concatLines ([ ".output /dev/null" ] ++ secrets ++ [ ".output" ])
+              )
+            )
           )
-        );
-      rcGithub = mkRc "github" [ githubSecret ];
-      rcR2 = mkRc "r2" [ r2Secret ];
-      rcBoth = mkRc "all" [
-        r2Secret
-        githubSecret
-      ];
-      duckdbBin = lib.getExe pkgs.local.duckdb;
+          {
+            base = [ ];
+            r2 = [ r2Secret ];
+            gh = [ githubSecret ];
+            r2gh = [
+              r2Secret
+              githubSecret
+            ];
+          };
       # Guard CREATE SECRET behind non-empty credentials so unset environments skip httpfs autoload and empty secrets; a later -init overrides it
       duckdbWrapped = pkgs.writeShellScriptBin "duckdb" ''
-        declare -A rc=([r2gh]=${rcBoth} [r2]=${rcR2} [gh]=${rcGithub})
+        declare -A rc=(${lib.concatMapAttrsStringSep " " (key: rc: "[${key}]=${rc}") rcFiles})
         key=''${R2_ACCESS_KEY_ID:+''${R2_SECRET_ACCESS_KEY:+r2}}''${GITHUB_TOKEN:+gh}
-        exec ${lib.escapeShellArg duckdbBin} ''${key:+-init "''${rc[$key]}"} "$@"
+        exec ${lib.escapeShellArg (lib.getExe pkgs.local.duckdb)} -init "''${rc[''${key:-base}]}" "$@"
       '';
     in
     {
@@ -104,10 +112,5 @@ in
       # --- [DUCKDB] ---------------------------------------------------------------------
 
       home.sessionVariables.DUCKDB_HISTORY = "${xdg.stateHome}/duckdb_history";
-
-      # --- [CONFIG_FILES] ---------------------------------------------------------------
-
-      # CLI reads ~/.duckdbrc when no secrets wrapper -init applies; spatial autoloads on demand from extension_directories
-      home.file.".duckdbrc".text = baseRc;
     };
 }
