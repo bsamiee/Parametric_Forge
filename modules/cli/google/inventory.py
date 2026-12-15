@@ -30,7 +30,7 @@ class Collection(NamedTuple):
     key: str
     fields: str
     query: tuple[tuple[str, str], ...] = ()
-    cursor: str = "pageToken"
+    knative: bool = False
 
 
 class InventoryError(ValueError):
@@ -94,7 +94,7 @@ def project_collections(project: str, number: str, /) -> dict[str, Collection]:
         "run": Collection(
             "run", f"/v1/{parent}/locations/-/services", "items",
             "items(metadata(name,labels),status(url)),metadata(continue),unreachable",
-            cursor="continue",
+            knative=True,
         ),
         "functions": Collection(
             "cloudfunctions", f"/v2/{parent}/locations/-/functions", "functions",
@@ -136,20 +136,17 @@ def read_cloud(
     except msgspec.DecodeError as exc:
         raise InventoryError(f"Google returned HTTP {status} without a JSON result") from exc
 
-    match status, payload:
-        case HTTPStatus.OK, _:
-            return payload
-        case _, {"error": {"details": list(details)}}:
+    if status == HTTPStatus.OK:
+        return payload
+    match payload:
+        case {"error": {"details": list(details)}}:
             reason = next((
-                reason
-                for item in details
-                if isinstance(item, dict)
-                and isinstance(code := item.get("reason"), str)
-                and (reason := API_REASONS.get(code))
+                API_REASONS[code] for entry in details
+                if isinstance(entry, dict) and isinstance(code := entry.get("reason"), str) and code in API_REASONS
             ), None)
-            raise InventoryError(f"HTTP {status} · {reason}" if reason else f"Google API returned HTTP {status}")
         case _:
-            raise InventoryError(f"Google API returned HTTP {status}")
+            reason = None
+    raise InventoryError(" · ".join(filter(None, (f"Google API HTTP {status}", reason))))
 
 
 def collection_pages(
@@ -159,16 +156,16 @@ def collection_pages(
 ) -> Iterator[tuple[dict[str, Any], str | None]]:
     token = None
     seen: set[str] = set()
-    query = dict(spec.query) | {"fields": spec.fields}
+    query = (*spec.query, ("fields", spec.fields))
+    cursor = "continue" if spec.knative else "pageToken"
     while True:
         try:
-            page = read(spec.service, spec.path, query=tuple((query | ({spec.cursor: token} if token else {})).items()))
+            page = read(spec.service, spec.path, query=(*query, (cursor, token)) if token else query)
         except InventoryError as exc:
             yield {}, str(exc)
             return
         yield page, None
-        continuation = page.get("metadata", {}).get("continue") if spec.cursor == "continue" else page.get("nextPageToken")
-        match continuation:
+        match page.get("metadata", {}).get(cursor) if spec.knative else page.get("nextPageToken"):
             case str(next_token) if next_token and next_token not in seen:
                 seen.add(next_token)
                 token = next_token
@@ -308,7 +305,7 @@ def project_links(
     return (
         {
             name: f"{CONSOLE}{path}?" + urlencode({
-                "project": project, "authuser": accounts.get(scopes.get(scope, {}).get("via"), owner),
+                "project": project, "authuser": accounts.get(scopes.get(scope, {}).get("via", "").split(", ")[0], owner),
             })
             for name, (path, scope) in PROJECT_LINKS.items()
         }
@@ -380,9 +377,9 @@ def visible_read(
             match observed.get("error"), remaining:
                 case str(), [_, *_]:
                     alternative = visible_read(request, tuple(remaining), operation)
-                    return max(
-                        (observed, alternative), key=lambda result: (len(result.get("items", ())), not result.get("error")),
-                    )
+                    return max((observed, alternative), key=lambda result: (
+                        len(result.get("items", ())), not result.get("error"),
+                    ))
                 case _:
                     return observed
 
@@ -410,22 +407,14 @@ def cloud_inventory(
             for visible_rows in (tuple(group),)
         }
 
-        def scope_reads(project: str, row: Mapping[str, Any], /) -> dict[str, Callable[[CloudRead], dict[str, Any]]]:
-            return {
-                "billing": partial(billing_scope, project),
-                **{
-                    name: partial(list_scope, name, spec)
-                    for name, spec in project_collections(project, row["name"].removeprefix("projects/")).items()
-                },
-                "traffic": (lambda read: traffic_scope(read, observed, project)) if traffic else (
-                    lambda _: {"items": [], "skipped": True, "source": "Cloud Monitoring · optional"}
-                ),
-            }
-
         reads = {
             project: {
-                name: pool.submit(visible_read, request, readers, operation, published=name == "produced")
-                for name, operation in scope_reads(project, row).items()
+                "billing": pool.submit(visible_read, request, readers, partial(billing_scope, project)),
+                **{
+                    name: pool.submit(visible_read, request, readers, partial(list_scope, name, spec), published=name == "produced")
+                    for name, spec in project_collections(project, row["name"].removeprefix("projects/")).items()
+                },
+                **({"traffic": pool.submit(visible_read, request, readers, partial(traffic_scope, observed, project))} if traffic else {}),
             }
             for project, (row, readers) in projects.items()
         }
@@ -444,7 +433,9 @@ def cloud_inventory(
                 "name": row.get("displayName") or project,
                 "visible_via": [access.slot for access in readers],
                 "billing": billing,
-                "scopes": scopes,
+                "scopes": scopes if traffic else scopes | {
+                    "traffic": {"items": [], "skipped": True, "source": "Cloud Monitoring · optional"},
+                },
                 "links": project_links(project, readers, scopes, billing),
             }
             for project, (row, readers) in projects.items()

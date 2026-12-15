@@ -251,11 +251,13 @@ COOKIE_NAME = "gslot_session"
 DEFAULT_PORT = 8787
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 SSE_KEEPALIVE_SEC = 25.0
-NET_ERRORS = (OSError, HTTPException, ValueError, KeyError, msgspec.DecodeError, json.JSONDecodeError)
+NET_ERRORS = (OSError, HTTPException, ValueError, KeyError, msgspec.DecodeError)
 EXCLUDED_GEMINI_CAPABILITIES = ("tts", "image", "nano-banana", "lyria", "transcribe", "robotics", "computer-use", "deep-research", "antigravity", "embedding", "aqa")
 GEMINI_HOST = "generativelanguage.googleapis.com"
 GEMINI_BILLING_SERVICE = "services/AEFD-7695-64FA"
 API_SLOT_ENV = "GOOGLE_API_SLOT"
+SCOPED_KEY_SLOT_ENV = "GOOGLE_API_KEY_SLOT"
+GEMINI_KEY_ENV = "GEMINI_API_KEY"
 _CONFIG_DECODER = msgspec.json.Decoder(AppConfig)
 
 SERVICES = {
@@ -281,16 +283,13 @@ SERVICES = {
     "admin": WebService("Workspace Admin", "https://admin.google.com/", "Organization and licenses"),
 }
 SCRUBBED_ENV = frozenset({
-    "CLOUDSDK_AUTH_ACCESS_TOKEN",
-    "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
     "CLOUDSDK_BILLING_QUOTA_PROJECT",
-    "CLOUDSDK_CORE_ACCOUNT",
-    "CLOUDSDK_CORE_PROJECT",
     "GEMINI_ACCESS_TOKEN",
-    "GEMINI_API_KEY",
+    GEMINI_KEY_ENV,
     "GEMINI_SERVER_URL",
     "GEMINI_USER_PROJECT",
     API_SLOT_ENV,
+    SCOPED_KEY_SLOT_ENV,
     "GOOGLE_API_KEY",
     "GOOGLE_APPLICATION_CREDENTIALS",
     "GOOGLE_CLOUD_QUOTA_PROJECT",
@@ -299,9 +298,10 @@ SCRUBBED_ENV = frozenset({
 })
 KEYLESS_COMMANDS = frozenset({"bq", "colab", "gcloud", "gog"})
 NATIVE_AUTH_FLAGS = frozenset({"--api-key", "--access-token"})
-NATIVE_ROUTE_FLAGS = NATIVE_AUTH_FLAGS | {"--server-url", "--user-project"}
-NATIVE_LOCAL_COMMANDS = frozenset({"auth", "completion", "configure", "help", "whoami"})
-NATIVE_LOCAL_FLAGS = frozenset({"-h", "--help", "--usage", "--version"})
+NATIVE_ROUTE_FLAGS = NATIVE_AUTH_FLAGS | {"--no-keyring", "--server-url", "--user-project"}
+NATIVE_ACCOUNT_COMMANDS = frozenset({"auth", "configure", "explore"})
+NATIVE_HELP = frozenset({"-h", "--help", "--help-global", "-v", "--version", "--usage"})
+_NATIVE_HEADER = re.compile(r"^(?:--header(?:=|$)|-[adhrsv]*H=?)")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -368,32 +368,33 @@ def read_gcloud_props(gcloud_config: str, /) -> tuple[str | None, str | None]:
 
 
 def _parse_export_line(raw_line: str, /) -> tuple[str, str] | None:
-    line = raw_line.strip()
-    if not line or line.startswith("#"):
-        return None
-    key, sep, raw_val = line.removeprefix("export ").strip().partition("=")
-    if not sep or not key.isidentifier():
+    line = raw_line.strip().removeprefix("export ")
+    guard, sep, assignment = line.partition(" || export ")
+    key, eq, raw_val = (assignment if sep else line).partition("=")
+    if not eq or not key.isidentifier() or (sep and guard != f'[ -n "${{{key}:-}}" ]'):
         return None
     try:
-        parsed = shlex.split(raw_val)
+        match shlex.split(raw_val):
+            case [value] if value:
+                return key, value
+            case _:
+                return None
     except ValueError:
-        return key, raw_val.strip("'\"")
-    return key, parsed[0] if parsed else ""
+        return None
 
 
 def read_session_keys(cfg: AppConfig, /) -> dict[str, str]:
     """Read each named key with exported values taking precedence over the session cache."""
-    session_cache = Path(cfg.session_cache)
-    names = {s.gemini_key_env for s in cfg.slots if s.gemini_key_env}
-    cached = (
-        dict(
-            pair for line in session_cache.read_text(encoding="utf-8", errors="replace").splitlines()
-            if (pair := _parse_export_line(line)) is not None and pair[0] in names and pair[1]
-        ) if session_cache.is_file() else {}
-    )
-    scoped_key_name = next((s.gemini_key_env for s in cfg.slots if s.name == os.environ.get(API_SLOT_ENV)), None)
-    ambient = {name: value for name in names if (value := os.environ.get(name)) and (name != "GEMINI_API_KEY" or scoped_key_name in (None, name))}
-    scoped = {scoped_key_name: key} if scoped_key_name and (key := os.environ.get("GEMINI_API_KEY")) else {}
+    names = {slot.gemini_key_env for slot in cfg.slots if slot.gemini_key_env}
+    try:
+        lines = Path(cfg.session_cache).read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        lines = ()
+    cached = dict(pair for line in lines if (pair := _parse_export_line(line)) and pair[0] in names)
+    owner = os.environ.get(SCOPED_KEY_SLOT_ENV)
+    scoped_name = next((slot.gemini_key_env for slot in cfg.slots if slot.name == owner), None)
+    ambient = {name: value for name in names if (owner is None or name != GEMINI_KEY_ENV) if (value := os.environ.get(name))}
+    scoped = {scoped_name: key} if scoped_name and (key := os.environ.get(GEMINI_KEY_ENV)) else {}
     return cached | ambient | scoped
 
 

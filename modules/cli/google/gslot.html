@@ -1176,26 +1176,46 @@
 
             async function selectActiveSlot(slot) {
                 try {
-                    await apiJson("/api/active-slot", { method: "POST", body: JSON.stringify({ slot }) });
+                    await post("/api/active-slot", { slot });
                 } catch (err) {
-                    alert(err.message);
+                    statusMessage("chat-error", err.message, true);
                 }
             }
 
             function renderPendingImages() {
                 const box = el("pending-images");
-                if (!state.pendingImages.length) {
-                    box.style.display = "none";
-                    box.innerHTML = "";
-                    return;
+                box.hidden = state.pendingImages.length === 0;
+                box.innerHTML = state.pendingImages.map((image, index) => {
+                    const src = safeDataUrl(image.dataUrl);
+                    return src ? `<button class="btn" type="button" data-image="${index}" aria-label="Remove ${esc(image.name)}"${state.abortController ? " disabled" : ""}>
+                        <img src="${src}" alt="${esc(image.name)}">
+                    </button>` : "";
+                }).join("");
+            }
+
+            const readImage = (file) => new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.addEventListener("load", () => resolve({ mime: file.type, dataUrl: reader.result, name: file.name }));
+                reader.addEventListener("error", () => reject(new Error(`Could not read ${file.name}.`)));
+                reader.readAsDataURL(file);
+            });
+
+            async function attachImages(event) {
+                const input = event.currentTarget;
+                const files = Array.from(input.files).filter((file) => file.type.startsWith("image/"));
+                input.value = "";
+                if (state.abortController || state.readingImages || !files.length) return;
+                state.readingImages = true;
+                renderStatusBar();
+                try {
+                    state.pendingImages = [...state.pendingImages, ...await Promise.all(files.map(readImage))];
+                    renderPendingImages();
+                } catch (error) {
+                    statusMessage("chat-error", error.message, true);
+                } finally {
+                    state.readingImages = false;
+                    renderStatusBar();
                 }
-                box.style.display = "flex";
-                box.innerHTML = state.pendingImages
-                    .map((img, i) => {
-                        const src = safeDataUrl(img.dataUrl);
-                        return src ? `<img src="${src}" title="Click to remove" data-i="${i}" style="cursor:pointer;">` : "";
-                    })
-                    .join("");
             }
 
             async function* assistantEvents(body) {
@@ -1229,19 +1249,22 @@
             async function sendMessage() {
                 const promptEl = el("prompt");
                 const text = promptEl.value.trim();
-                if (state.abortController || (!text && !state.pendingImages.length)) return;
+                if (state.abortController || state.readingImages || (!text && !state.pendingImages.length)) return;
                 const route = chatPayer();
-                if (!samePayer(route, payerIdentity(activeAccount())) || !state.selectedGeminiModel) {
+                const model = state.selectedGeminiModel;
+                if (!samePayer(route, payerIdentity(activeAccount())) || !model) {
                     return statusMessage("chat-error", "Refresh accounts to confirm the Gemini model, project and payer.", true);
                 }
 
                 const userMsg = { role: "user", content: text, images: state.pendingImages };
                 const asstMsg = { role: "assistant", content: "", thought: "", streaming: true, meta: "", complete: false };
-                const messages = [...state.messages.filter((message) => message.complete), userMsg];
+                const history = state.messages.filter((message) => message.complete);
                 const controller = new AbortController();
                 state.abortController = controller;
+                state.pendingRoute = route;
                 statusMessage("chat-error", "");
                 renderStatusBar();
+                renderPendingImages();
                 let accepted = false;
 
                 try {
@@ -1251,37 +1274,43 @@
                         signal: controller.signal,
                         body: JSON.stringify({
                             ...route,
-                            model: state.selectedGeminiModel,
+                            model,
                             job: state.chatJob?.job,
-                            messages: messages.map(({ role, content, images = [] }) => ({ role, content, images })),
+                            messages: [...history, userMsg].map(({ role, content, images = [] }) => ({
+                                role, content, images: images.map(({ dataUrl, mime }) => ({ dataUrl, mime })),
+                            })),
                         }),
                     });
                     if (!res.ok) throw new Error(await res.text());
                     accepted = true;
                     state.chatSlot = route.slot;
                     state.threadRoute = route;
-                    state.messages = [...state.messages, userMsg, asstMsg];
-                    promptEl.value = "";
-                    state.pendingImages = [];
-                    renderStatusBar();
-                    renderPendingImages();
+                    state.messages = [...history, userMsg, asstMsg];
                     renderThread();
                     for await (const event of assistantEvents(res.body)) {
                         assistantEvent(asstMsg, event);
                         if (asstMsg.complete) break;
-                        renderThread();
+                        updateReply(asstMsg, event.type);
                     }
                     if (!asstMsg.complete) throw new Error("Gemini closed the stream before completing the response.");
                     userMsg.complete = true;
+                    promptEl.value = "";
+                    state.pendingImages = [];
                 } catch (err) {
                     const message = err.name === "AbortError" ? "Request canceled" : err.message;
-                    if (accepted) asstMsg.error = message;
-                    else statusMessage("chat-error", message, true);
+                    if (accepted) {
+                        asstMsg.error = message;
+                        updateReply(asstMsg, "error");
+                    } else {
+                        statusMessage("chat-error", message, true);
+                    }
                 } finally {
                     asstMsg.streaming = false;
                     state.abortController = null;
+                    state.pendingRoute = null;
+                    if (accepted) updateReply(asstMsg, "delta");
                     renderStatusBar();
-                    renderThread();
+                    renderPendingImages();
                 }
             }
 
@@ -1290,14 +1319,13 @@
             el("inventory-filter").addEventListener("input", renderInventory);
             el("routing-btn").addEventListener("click", async () => {
                 el("routing").showModal();
-                await routingAction(null, async () => renderLedger(await routeRequest("status")));
+                await routingAction(async () => renderLedger(await routeRequest("status")));
             });
-            ["recommend-form", "reserve-form", "observe-form"].forEach((id) => el(id).addEventListener("submit", submitRoute));
+            Object.keys(routeForms).forEach((id) => el(id).addEventListener("submit", submitRoute));
             el("recommend-form").addEventListener("input", clearRecommendation);
-            el("observe-slot").addEventListener("change", (event) => {
-                const payer = payerIdentity(state.status?.slots.find(({ slot }) => slot === event.target.value));
-                routing.observationPayer = payer;
-                statusMessage("observe-payer", payer ? `${payer.api_project} · Payer ${payer.billing_account}` : "");
+            el("observe-slot").addEventListener("change", () => {
+                routing.observationPayer = currentObservationPayer();
+                renderObservationPayer();
             });
             el("payment-type").addEventListener("change", (event) => {
                 const prepay = event.target.value === "prepay";
@@ -1319,10 +1347,11 @@
                 if (slot && !state.abortController) selectActiveSlot(slot);
             });
             el("pending-images").addEventListener("click", (e) => {
-                const img = e.target.closest("img[data-i]");
-                if (!img) return;
-                state.pendingImages.splice(Number(img.dataset.i), 1);
+                const button = e.target.closest("button[data-image]");
+                if (!button || state.abortController) return;
+                state.pendingImages = state.pendingImages.filter((_, index) => index !== Number(button.dataset.image));
                 renderPendingImages();
+                el("attach-btn").focus();
             });
             el("model-select").addEventListener("change", (e) => {
                 state.selectedGeminiModel = e.target.value;
@@ -1357,19 +1386,9 @@
             el("send-btn").addEventListener("click", sendMessage);
             el("abort-btn").addEventListener("click", () => state.abortController?.abort());
             el("attach-btn").addEventListener("click", () => el("file-input").click());
-            el("file-input").addEventListener("change", (e) => {
-                for (const file of e.target.files || []) {
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                        state.pendingImages.push({ mime: file.type || "image/png", dataUrl: reader.result });
-                        renderPendingImages();
-                    };
-                    reader.readAsDataURL(file);
-                }
-                e.target.value = "";
-            });
+            el("file-input").addEventListener("change", attachImages);
             el("prompt").addEventListener("keydown", (e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
                     e.preventDefault();
                     sendMessage();
                 }

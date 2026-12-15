@@ -126,7 +126,7 @@ def ledger(path: Path, /, *, write: bool = False) -> Iterator[sqlite3.Connection
             pass
     uri = path.absolute().as_uri() + ("?mode=rw" if write else "?mode=ro")
     try:
-        with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
+        with closing(sqlite3.connect(uri, uri=True, autocommit=True)) as db:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             initialized = write or db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'records'").fetchone()
             if write:
@@ -151,7 +151,8 @@ def receipt_for(db: sqlite3.Connection | None, job: str, /) -> Receipt | None:
 
 def save(db: sqlite3.Connection, key: str, value: Observation | Receipt, /) -> None:
     db.execute(
-        "INSERT INTO records VALUES (?, ?, ?) ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data",
+        "INSERT INTO records VALUES (?, ?, ?) ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data "
+        "WHERE records.data != excluded.data",
         (type(value).__name__, key, msgspec.json.encode(value)),
     )
 
@@ -202,10 +203,10 @@ def recorded_observation(
     at = observed_time(now, body.observed_at)
     gross = dollar_text(money(body.gross_spent))
     prepay = dollar_text(money(body.prepay)) if body.prepay is not None else None
-    grants = tuple(
-        Grant(dollar_text(money(grant.amount, positive=True)), grant.expires)
-        for grant in sorted(body.grants, key=lambda grant: (grant.expires, money(grant.amount)))
-    )
+    grants = tuple(sorted(
+        (Grant(dollar_text(money(grant.amount, positive=True)), grant.expires) for grant in body.grants),
+        key=lambda grant: (grant.expires, grant.amount),
+    ))
     same_payer = tuple(row for row in existing if row.payer == route.payer)
     prior = next((row for row in same_payer if row.project == route.project), None)
     match prior:
