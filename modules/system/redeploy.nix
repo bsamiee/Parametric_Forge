@@ -141,7 +141,7 @@
             ) c.prune}
             ${lib.concatMapAttrsStringSep "\n" (match: row: ''
               when() { ${row.when}; }
-              reap ${toString row.maxDepth} ${lib.escapeShellArg row.age} ${lib.escapeShellArg match} ${
+              reap ${toString row.maxDepth} ${lib.escapeShellArg row.age} ${row.clock} ${lib.escapeShellArg match} ${
                 lib.concatMapStringsSep " " reapDir row.dirs
               }
             '') c.reap}
@@ -195,6 +195,7 @@
           runtimeInputs = [
             pkgs.coreutils
             pkgs.curl
+            pkgs.findutils
             pkgs.flock
             pkgs.gawk
             pkgs.gnugrep
@@ -250,11 +251,19 @@
               fd --hidden --no-ignore --type f --type l --changed-before "$1d" . "$2" -X "''${remove[@]}"
               (( dry )) || fd --hidden --no-ignore --type d --type e . "$2" -X rmdir 2>/dev/null || :
             }
-            # Entries of existing DIRS up to MAX_DEPTH matching REGEX, older than AGE, held by no GC root, passing the row's when
+            # Entries of existing DIRS up to MAX_DEPTH matching REGEX, older than AGE on CLOCK, held by no GC root, passing the row's when
+            # The accessed clock keeps an entry while anything inside it was read or changed within AGE, as caches a tool reads in
+            # place (archives, build units) show their use only in access times
             reap() {
-              local depth=$1 age=$2 match=$3 path d
-              local -a existing=() resolved=() entries=() doomed=()
-              for d in "''${@:4}"; do
+              local depth=$1 age=$2 clock=$3 match=$4 path d
+              local -a existing=() resolved=() entries=() doomed=() changed=(--changed-before "$age") recent=()
+              local -Ar minutes=([min]=1 [h]=60 [d]=1440 [w]=10080)
+              if [[ $clock == accessed ]]; then
+                [[ $age =~ ^([0-9]+)(min|h|d|w)$ ]]
+                changed=()
+                recent=(-amin "-$((BASH_REMATCH[1] * minutes[''${BASH_REMATCH[2]}]))" -o -mmin "-$((BASH_REMATCH[1] * minutes[''${BASH_REMATCH[2]}]))")
+              fi
+              for d in "''${@:5}"; do
                 [[ ! -e $d ]] || existing+=("$d")
               done
               (( ''${#existing[@]} )) || return 0
@@ -263,11 +272,12 @@
               local pairs=""
               printf -v pairs '[%q]= ' "''${resolved[@]}"
               local -A uniq_dirs="($pairs)"
-              mapfile -t -d "" entries < <(fd --hidden --no-ignore --max-depth "$depth" --owner "$USER" --changed-before "$age" --print0 -- "$match" "''${!uniq_dirs[@]}")
+              mapfile -t -d "" entries < <(fd --hidden --no-ignore --max-depth "$depth" --owner "$USER" "''${changed[@]}" --print0 -- "$match" "''${!uniq_dirs[@]}")
               wait "$!"
               for path in "''${entries[@]}"; do
                 path=''${path%/}
-                if [[ ! -v held[$path] && ''${path##*/} =~ $match ]] && when; then
+                if [[ ! -v held[$path] && ''${path##*/} =~ $match ]] && when \
+                  && { (( ! ''${#recent[@]} )) || [[ -z $(find "$path" \( "''${recent[@]}" \) -print -quit) ]]; }; then
                   doomed+=("$path")
                 fi
               done
@@ -654,8 +664,12 @@
                 reap = option (types.attrsOf (
                   types.submodule {
                     options = {
-                      # fd duration since entry last changed
+                      # fd duration since entry last changed, or with the accessed clock a count of min, h, d, or w since anything inside it was read
                       age = option types.str "1d";
+                      clock = option (types.enum [
+                        "changed"
+                        "accessed"
+                      ]) "changed";
                       # Shell condition on $path and BASH_REMATCH
                       when = option types.str "true";
                       # Folders whose entries match, relative ones below each temporary folder

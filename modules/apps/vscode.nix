@@ -196,6 +196,7 @@ in
         nixfmt = lib.getExe pkgs.nixfmt;
         nixpkgs = inputs.nixpkgs.outPath;
         pkl = lib.getExe (pkgFor "pkl");
+        "pkl-lsp.jar" = pkgs.fetchurl { inherit (pins.pkl-lsp) url hash; };
         "psscriptanalyzer.psd1" = (mkLintFiles pkgs).psscriptanalyzer;
         pwsh = lib.getExe (pkgFor "powershell");
         tombi = lib.getExe (pkgFor "tombi");
@@ -215,6 +216,7 @@ in
         "dotnetAcquisitionExtension.sharedExistingDotnetPath" = "${toolPaths.dotnet}/dotnet";
         "pkl.cli.path" = toolPaths.pkl;
         "pkl.lsp.java.path" = toolPaths.java;
+        "pkl.lsp.path" = toolPaths."pkl-lsp.jar";
         # Extension finds Homebrew installs alone
         "powershell.powerShellAdditionalExePaths".pwsh = toolPaths.pwsh;
         "powershell.powerShellDefaultVersion" = "pwsh";

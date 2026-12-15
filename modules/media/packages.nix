@@ -35,6 +35,16 @@
         ];
       };
 
+    # diffenator3 and diff3proof write their HTML templates to $HOME/.diffenator3 with no other setting, so their home is a cache folder
+    diffenator3 =
+      { lib, pkgs, ... }:
+      {
+        package = lib.mkDefault pkgs.local.diffenator3;
+        wrapperImplementation = "shell";
+        runShell = [ ''export HOME="''${XDG_CACHE_HOME:-$HOME/.cache}/diffenator3"'' ];
+        wrapperVariants.diff3proof = { };
+      };
+
     pandoc =
       {
         lib,
@@ -142,7 +152,7 @@
         pkgs.assimp
       ]
       ++ lib.filter (lib.meta.availableOn pkgs.stdenv.hostPlatform) [
-        pkgs.local.diffenator3
+        pkgs.wrapped.diffenator3
         pkgs.local.rive-cli
       ];
 

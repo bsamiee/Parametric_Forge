@@ -140,6 +140,11 @@ in
           cargoHome = "${config.xdg.dataHome}/cargo";
           settings.install.root = dirOf config.xdg.binHome;
         };
+        # Rustup proxies a shell outside a project environment reaches keep their home beside cargo's and download no toolchain
+        home.sessionVariables = {
+          RUSTUP_HOME = "${config.xdg.dataHome}/rustup";
+          RUSTUP_AUTO_INSTALL = "0";
+        };
       };
 
     # --- [WORKSTATION] ------------------------------------------------------------------

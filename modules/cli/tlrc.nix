@@ -17,7 +17,9 @@
 
       # --- [TLRC] -----------------------------------------------------------------------
 
-      home.sessionVariables.TLRC_CONFIG = toString (
+      # A stable path outlives the store generation a long-lived shell exported, where tlrc falls back to Library folders on a missing file
+      home.sessionVariables.TLRC_CONFIG = "${config.xdg.configHome}/tlrc/config.toml";
+      xdg.configFile."tlrc/config.toml".source = (
         (pkgs.formats.toml { }).generate "tlrc-config.toml" {
           cache.dir = "${config.xdg.cacheHome}/tlrc";
           output = {

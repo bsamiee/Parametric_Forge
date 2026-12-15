@@ -42,6 +42,8 @@ in
       inherit (config.local.secrets) sessionCache;
       homeDir = config.home.homeDirectory;
       trusted = trustedDirs host user;
+      # Repository tool caches under each checkout's .cache
+      repoCache = tool: map (repo: "${host.devRoot}/${repo}/.cache/${tool}") (lib.attrNames user.repositories);
       agentEnvSh = "${config.home.profileDirectory}/etc/profile.d/agent-env.sh";
       # Open shells follow the selected generation after the previous one is collected
       flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
@@ -121,6 +123,33 @@ in
           command = "RUSTC_BOOTSTRAP=1 ${lib.getExe pkgs.cargo} -Zgc clean gc --quiet --max-src-age=7days --max-crate-age=30days --max-git-co-age=30days";
         };
         flakenv.command = "${lib.getExe pkgs.local.flakenv} prune";
+        # Cargo build folders key a unit folder per settings hash and never drop one; a build reads the fingerprint of each unit it plans
+        cargo-build-dir = {
+          unlessRunning = "cargo";
+          reap = {
+            "^[0-9a-f]{16}$" = {
+              age = "14d";
+              clock = "accessed";
+              dirs = repoCache "cargo";
+              maxDepth = 4;
+              when = "[[ \${path%/*/*} == */build ]]";
+            };
+            "-[0-9a-z]{13}$" = {
+              age = "14d";
+              clock = "accessed";
+              dirs = repoCache "cargo";
+              maxDepth = 3;
+              when = "[[ \${path%/*} == */incremental ]]";
+            };
+          };
+        };
+        # vcpkg writes a binary archive per port ABI and never evicts one; a restore reads the archive in place
+        vcpkg-archives.reap."\\.zip$" = {
+          age = "30d";
+          clock = "accessed";
+          dirs = repoCache "vcpkg/archives";
+          maxDepth = 2;
+        };
       };
 
       config.programs.claude-code = {

@@ -947,6 +947,12 @@ let
       tagPrefix = "";
       asset = "pkl-vscode-{ver}.vsix";
     };
+    # The Pkl extension falls back to its bundled server or downloads newer ones under ~/.pkl, where no setting moves them
+    pkl-lsp = {
+      repo = "apple/pkl-lsp";
+      tagPrefix = "";
+      asset = "pkl-lsp-{ver}.jar";
+    };
     zellij-forgot = {
       repo = "karimould/zellij-forgot";
       tagPrefix = "";

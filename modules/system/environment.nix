@@ -502,7 +502,6 @@ in
             GEM_SPEC_CACHE = "${xdg.cacheHome}/gem/specs";
             PULUMI_HOME = "${xdg.dataHome}/pulumi";
             MCP_REMOTE_CONFIG_DIR = "${xdg.stateHome}/mcp-auth";
-            PKL_CACHE_DIR = "${xdg.cacheHome}/pkl";
           };
           config.systemd.user.sessionVariables = lib.mkIf isLinux (
             lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v)) (
