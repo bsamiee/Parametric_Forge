@@ -35,6 +35,8 @@ in
     {
       imports = [ wlib.wrapperModules.atuin ];
       package = lib.mkOverride 900 (pkgFor "atuin");
+      # The package builds atuin-server on Linux alone, where the NixOS module runs it
+      wrapperVariants.atuin-server.enable = pkgs.stdenv.hostPlatform.isLinux;
       settings = {
         show_whats_new = false;
         # Linux daemons take the systemd user socket and Darwin daemons a launchd agent, so shell autostart stays off

@@ -1,0 +1,13 @@
+--- a/crates/atuin-daemon/src/disk_budget.rs
++++ b/crates/atuin-daemon/src/disk_budget.rs
+@@ -29,9 +29,7 @@
+     }
+ 
+     pub fn sub(&self, bytes: u64) {
+-        let _ = self.0.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |usage| {
+-            Some(usage.saturating_sub(bytes))
+-        });
++        self.0.update(Ordering::Relaxed, Ordering::Relaxed, |usage| usage.saturating_sub(bytes));
+     }
+ 
+     #[must_use]
