@@ -9,7 +9,8 @@ let
     {
       host,
       piColab,
-      terminalAccount ? null,
+      # The account each driver's terminal home stays signed in as, and none where an account switcher replaces that sign-in
+      terminalAccounts ? { },
     }:
     let
       # Labels for accounts whose sentence-case name reads otherwise
@@ -37,9 +38,12 @@ let
             claude_construction = "construction";
             claude_realty = "realty";
           };
-          # The account the terminal signed in on ~/.claude runs there, and every other account in its own directory
+          # The account the terminal keeps on ~/.claude runs there, and every other account in its own directory
           row = signedIn (
-            _: account: lib.optionalAttrs (account != terminalAccount) { homePath = claudeHome account; }
+            _: account:
+            lib.optionalAttrs (account != terminalAccounts.claudeAgent or null) {
+              homePath = claudeHome account;
+            }
           );
           models = {
             pattern = "^claude-(?<family>[a-z]+)-(?<version>[0-9]+(?:-[0-9]+)*)$";
@@ -54,10 +58,11 @@ let
             codex = "personal";
             codex_2 = "behyadehto";
           };
-          # T3 runs the instance named for its driver on ~/.codex, and each other one on a shadow home holding its own sign-in
+          # The account the terminal keeps on ~/.codex runs there, and every other account on a shadow home holding its own sign-in.
+          # A sign-out or sign-in T3 runs on ~/.codex revokes the account a switcher placed there
           row = signedIn (
-            id: account:
-            lib.optionalAttrs (id != "codex") {
+            _: account:
+            lib.optionalAttrs (account != terminalAccounts.codex or null) {
               setupMode = "existing";
               shadowHomePath = "${host.homeDir}/.codex-t3/${account}";
             }
@@ -173,7 +178,7 @@ let
         ] (_: true);
       };
       claudeHomes = map claudeHome (
-        lib.remove terminalAccount (lib.attrValues drivers.claudeAgent.instances)
+        lib.remove (terminalAccounts.claudeAgent or null) (lib.attrValues drivers.claudeAgent.instances)
       );
       # T3 adopts the environment ID it finds, so saved environments and load-balancing weights outlast a reinstall
       environmentId = (lib.importJSON ../hosts/identities.json).${host.name}.t3Environment or null;
@@ -284,8 +289,11 @@ in
       declaration = declarationFor {
         inherit host;
         piColab = "/run/current-system/sw/bin/pi-colab";
-        # Lucky and Derby's terminal Claude is signed in as info
-        terminalAccount = "info";
+        # Lucky and Derby's terminals stay signed in as info on ~/.claude and as personal on ~/.codex
+        terminalAccounts = {
+          claudeAgent = "info";
+          codex = "personal";
+        };
       };
       # Ports Tailscale Funnel also accepts, in order of preference; T3's Serve route takes the first one no listener claims on every address
       servePort = lib.findFirst (port: !(config.local.ports ? ${toString port})) null [
