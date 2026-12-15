@@ -69,6 +69,7 @@
       }:
       let
         inherit (lib) mkDefault mkIf;
+        inherit (pkgs.bashInteractive) shellPath;
         hasBtrfs = lib.any (fs: fs.fsType == "btrfs") (lib.attrValues config.fileSystems);
       in
       {
@@ -138,6 +139,11 @@
             test -f "$out"
           '')
         ];
+
+        # The VS Code Server process monitor uses #!/bin/bash. envfs already resolves that path.
+        systemd.tmpfiles.settings.bash = mkIf (!config.services.envfs.enable) {
+          ${shellPath}.L.argument = "/run/current-system/sw${shellPath}";
+        };
 
         # systemd's credstore tmpfiles write /etc, which an immutable overlay refuses on every boot
         environment.etc."tmpfiles.d/credstore.conf" =
