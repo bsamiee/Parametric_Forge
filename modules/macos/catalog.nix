@@ -459,6 +459,27 @@ in
 
         local.applications.rhino.bins.rhino-mcp-router =
           "${home}/Library/Application Support/McNeel/Rhinoceros/ai/bin/rhino-mcp-router";
+
+        # --- [RHINO]
+
+        # Leave Yak in charge of installation, removal and upgrades. Only the exact
+        # shipped proxy needs the macOS 27 fix for cross-process listener discovery.
+        home.activation.hopsProxy =
+          let
+            inherit (pkgs.local) hops;
+            directory = "${home}/Library/Application Support/McNeel/Rhinoceros/packages/9.0/Hops";
+          in
+          lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+            hopsPackage=${lib.escapeShellArg directory}
+            hopsProxy="$hopsPackage/${hops.version}/rhino.compute"
+            if [[ -f "$hopsPackage/manifest.txt" && $(<"$hopsPackage/manifest.txt") == ${lib.escapeShellArg hops.version} ]] &&
+               ${lib.getExe' pkgs.diffutils "cmp"} -s "${hops}/stock/rhino.compute.dll" "$hopsProxy/rhino.compute.dll"; then
+              run install -m644 -t "$hopsProxy" ${hops}/rhino.compute.{pdb,dll}
+            fi
+          '';
+
+        # --- [ONEDRIVE]
+
         # OneDrive log cleanup matches old log files alone, so general.keystore and telemetryCache.otc* stay intact
         local.redeploy.cleaners.onedrive-logs.reap."\\.(odlgz|odlsent)$" = {
           age = "14d";

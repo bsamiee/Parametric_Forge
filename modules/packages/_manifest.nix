@@ -1020,6 +1020,7 @@ let
     "fonttools"
     "gallery-dl"
     "harfbuzz"
+    "hops"
     "mermaid-cli"
     "npm-tools-workstation"
     "ocrmypdf"

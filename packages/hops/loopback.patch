@@ -1,0 +1,129 @@
+--- a/src/rhino.compute/ComputeChildren.cs
++++ b/src/rhino.compute/ComputeChildren.cs
+@@ -4,5 +4,7 @@
+ using System.Globalization;
+ using System.Linq;
++using System.Net;
+ using System.Net.Http;
++using System.Net.Sockets;
+ using System.Threading;
+ using compute.geometry;
+@@ -369,6 +371,4 @@
+             // pendingSpawnPorts tracks ports currently being started in background tasks so
+             // we do not double-reserve them or exceed SpawnCount.
+-            // Snapshot listening ports before the lock to avoid an OS syscall inside it.
+-            var listeningPorts = GetListeningPorts();
+             int port;
+             lock (lockObject)
+@@ -384,5 +384,5 @@
+                 var usedPorts = new HashSet<int>(computeProcesses.Select(t => t.Item2));
+                 usedPorts.UnionWith(pendingSpawnPorts);
+-                port = FindFreePort(usedPorts, listeningPorts);
++                port = FindFreePort(usedPorts);
+                 if (port == 0) return;
+                 pendingSpawnPorts.Add(port);
+@@ -527,15 +527,11 @@
+         // Returns the first port >= 6001 that is not in usedPorts and is not already listening.
+         // Returns 0 if no free port is found.
+-        // Callers that already hold a lock should pass a pre-fetched listeningPorts snapshot
+-        // to avoid an OS syscall inside the lock.
+-        static int FindFreePort(HashSet<int> usedPorts, HashSet<int> listeningPorts = null)
++        static int FindFreePort(HashSet<int> usedPorts)
+         {
+-            listeningPorts ??= GetListeningPorts();
+-
+             for (int i = 0; i < 256; i++)
+             {
+                 int port = 6001 + i;
+                 if (usedPorts.Contains(port)) continue;
+-                if (listeningPorts.Contains(port)) continue;
++                if (!CanBind(port)) continue;
+                 return port;
+             }
+@@ -583,5 +579,5 @@
+         }
+
+-        // Polls until the child's port is open and its /healthcheck answers 200, or kills the process
++        // Polls the child directly until its /healthcheck answers 200, or kills the process
+         // after timeout. A child whose Rhino failed to load still opens its port, but answers 500.
+         // timeoutSeconds is deliberately required rather than defaulted: the only call site
+@@ -596,16 +592,13 @@
+                     return ChildStartup.Failed;
+
+-                if (IsPortOpen(port))
++                int status = HealthStatus(port);
++                if (status == 200)
++                    return ChildStartup.Ready;
++                if (status != 0)
+                 {
+-                    int status = HealthStatus(port);
+-                    if (status == 200)
+-                        return ChildStartup.Ready;
+-                    if (status != 0)
+-                    {
+-                        Log.Error("compute.geometry on port {Port} started, but its /healthcheck answered {Status}, so Rhino most likely " +
+-                                  "failed to load (its log has the reason). Stopping it so it isn't sent requests.", port, status);
+-                        KillStartingChild(process, port);
+-                        return ChildStartup.Unhealthy;
+-                    }
++                    Log.Error("compute.geometry on port {Port} started, but its /healthcheck answered {Status}, so Rhino most likely " +
++                              "failed to load (its log has the reason). Stopping it so it isn't sent requests.", port, status);
++                    KillStartingChild(process, port);
++                    return ChildStartup.Unhealthy;
+                 }
+
+@@ -657,24 +650,20 @@
+         }
+
+-        // Returns a snapshot of all ports with active TCP listeners.
+-        // Returns an empty set if the OS query fails, so callers degrade gracefully.
+-        static HashSet<int> GetListeningPorts()
++        // macOS 27 reports only our own listeners. Kestrel needs both loopback addresses.
++        static bool CanBind(int port)
+         {
+             try
+             {
+-                var listeners = System.Net.NetworkInformation.IPGlobalProperties
+-                    .GetIPGlobalProperties()
+-                    .GetActiveTcpListeners();
+-                return new HashSet<int>(listeners.Select(ep => ep.Port));
+-            }
+-            catch (System.Net.NetworkInformation.NetworkInformationException ex)
++                using var ipv4 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
++                using var ipv6 = new Socket(AddressFamily.InterNetworkV6, SocketType.Stream, ProtocolType.Tcp);
++                ipv4.Bind(new IPEndPoint(IPAddress.Loopback, port));
++                ipv6.Bind(new IPEndPoint(IPAddress.IPv6Loopback, port));
++                return true;
++            }
++            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+             {
+-                Log.Warning(ex, "Failed to enumerate TCP listeners; treating all ports as available");
+-                return new HashSet<int>();
++                return false;
+             }
+         }
+-
+-        // Returns true if any TCP listener is currently bound to the given port.
+-        static bool IsPortOpen(int port) => GetListeningPorts().Contains(port);
+
+         /// <summary>
+@@ -898,5 +887,4 @@
+                 throw new InvalidOperationException("compute.geometry executable not found.");
+
+-            var listeningPorts = GetListeningPorts();
+             int port;
+             lock (lockObject)
+@@ -917,5 +905,5 @@
+                         throw new InvalidOperationException(
+                             $"Port {requestedPort.Value} is already being spawned.");
+-                    if (listeningPorts.Contains(requestedPort.Value))
++                    if (!CanBind(requestedPort.Value))
+                         throw new InvalidOperationException(
+                             $"Port {requestedPort.Value} is already in use.");
+@@ -926,5 +914,5 @@
+                     var usedPorts = new HashSet<int>(computeProcesses.Select(t => t.Item2));
+                     usedPorts.UnionWith(pendingSpawnPorts);
+-                    port = FindFreePort(usedPorts, listeningPorts);
++                    port = FindFreePort(usedPorts);
+                     if (port == 0)
+                         throw new InvalidOperationException(
