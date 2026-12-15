@@ -42,6 +42,7 @@
                 flex-wrap: wrap;
             }
             select {
+                max-width: min(58vw, 32rem);
                 background: var(--surface);
                 color: var(--text);
                 border: 1px solid var(--border);
@@ -99,29 +100,10 @@
                 color: var(--muted);
                 border: 1px solid var(--border);
             }
-            .pill.live {
-                background: var(--green-bg);
-                color: var(--green);
-                border-color: transparent;
-            }
-            .pill.warn {
-                background: var(--amber-bg);
-                color: var(--amber);
-                border-color: transparent;
-            }
-            .pill.err {
-                background: var(--red-bg);
-                color: var(--red);
-                border-color: transparent;
-            }
-            .dot {
-                width: 7px;
-                height: 7px;
-                border-radius: 50%;
-                background: currentColor;
-            }
 
             .accounts-strip {
+                max-height: 42dvh;
+                overflow: auto;
                 background: var(--surface);
                 border-bottom: 1px solid var(--border);
                 padding: 10px 18px;
@@ -132,12 +114,38 @@
             .accounts-strip.collapsed {
                 display: none;
             }
+            #services {
+                width: min(92vw, 720px);
+                max-height: 82dvh;
+                padding: 20px;
+                background: var(--bg);
+                color: var(--text);
+                border: 1px solid var(--border-strong);
+                border-radius: 16px;
+                box-shadow: var(--shadow);
+            }
+            #services::backdrop {
+                background: rgb(0 0 0 / 36%);
+            }
+            #services h2 {
+                font-size: 15px;
+                margin: 18px 0 8px;
+            }
+            #services a {
+                color: inherit;
+                text-decoration: none;
+            }
+            #services a:is(:hover, :focus-visible) {
+                border-color: var(--blue);
+            }
+            #services .row {
+                justify-content: space-between;
+            }
             .slot-card {
                 border: 1px solid var(--border);
                 border-radius: 12px;
                 padding: 10px 12px;
                 background: var(--bg);
-                cursor: pointer;
                 transition: 120ms ease;
                 display: flex;
                 flex-direction: column;
@@ -403,12 +411,26 @@
             </div>
             <div class="row">
                 <span id="speed-pill" class="pill" style="display: none">0 tok/s</span>
-                <span id="status-pill" class="pill"><span class="dot"></span><span id="status-text">Connecting...</span></span>
+                <label for="chat-owner">This chat</label>
+                <select id="chat-owner" disabled><option>Connecting…</option></select>
+                <button class="btn" type="button" popovertarget="services">Google apps</button>
                 <button id="toggle-accounts-btn" class="btn" type="button">Accounts &amp; Budgets</button>
                 <button id="refresh-btn" class="btn" type="button">Refresh</button>
                 <button id="new-chat-btn" class="btn" type="button">New</button>
             </div>
         </header>
+
+        <nav id="services" popover aria-label="Google apps">
+            <div class="row">
+                <label for="owner">Request browser account</label>
+                <select id="owner"></select>
+                <button class="btn" type="button" popovertarget="services" popovertargetaction="hide">Close</button>
+            </div>
+            <p class="hint">Confirm the owner in the app. This choice leaves the Gemini API project alone.</p>
+            <div id="named-apps" class="hero-cards"></div>
+            <h2>Choose your account inside these apps</h2>
+            <div id="site-apps" class="hero-cards"></div>
+        </nav>
 
         <section id="accounts-strip" class="accounts-strip"></section>
 
@@ -437,6 +459,7 @@
         <script>
             const state = {
                 status: null,
+                chatSlot: "",
                 messages: [],
                 threadRoute: null,
                 pendingImages: [],
@@ -480,7 +503,8 @@
                 return text.replace(/\u0000BLOCK(\d+)\u0000/g, (_, i) => blocks[Number(i)]);
             }
 
-            const activeSlotName = () => state.status?.activeApiSlot || state.status?.defaultApiSlot || "";
+            const defaultSlot = () => state.status?.activeApiSlot || state.status?.defaultApiSlot || "";
+            const activeSlotName = () => state.chatSlot || defaultSlot();
             const activeAccount = () => state.status?.slots.find((s) => s.slot === activeSlotName());
             const windowLabel = (w) => {
                 const label = w.kind.replaceAll("_", " ");
@@ -496,10 +520,28 @@
                 const amount = budget.amount == null ? "variable" : `${budget.currency} ${budget.amount}`;
                 const scope = budget.projects.length ? budget.projects.join(", ") : "billing account";
                 const service = budget.services.length ? budget.services.join(", ") : "all services";
-                const basis = budget.is_spend_cap ? "gross cap · " + (budget.spend_cap_state || "state unknown")
+                const basis = budget.is_spend_cap ? "spend cap · " + (budget.spend_cap_state || "state unknown")
                     : budget.credit_treatment === "INCLUDE_ALL_CREDITS" ? "net alert only" : "alert only";
                 return `${budget.display_name} · ${amount}/${budget.period.toLowerCase()} · ${basis} · ${scope} · ${service}`;
             };
+
+            function renderServices() {
+                const { slots, services } = state.status;
+                const owner = el("owner");
+                const choice = slots.find(s => s.slot === owner.value) || activeAccount() || slots[0];
+                if (!choice) return;
+                owner.replaceChildren(...slots.map(s => new Option(s.email || s.slot, s.slot)));
+                owner.value = choice.slot;
+                const links = named => Object.entries(services)
+                    .filter(([, app]) => app.account === named)
+                    .map(([key, app]) => {
+                        const url = safeHref(named ? choice.links[key] : app.url);
+                        return url ? `<a class="hero-card" href="${url}" target="_blank" rel="noreferrer"><b>${esc(app.name)}</b><span>${esc(app.usage)}</span></a>` : "";
+                    })
+                    .join("");
+                el("named-apps").innerHTML = links(true);
+                el("site-apps").innerHTML = links(false);
+            }
 
             function renderAccounts() {
                 const strip = el("accounts-strip");
@@ -508,7 +550,7 @@
                 const key = JSON.stringify([state.status.activeApiSlot, state.status.refreshing, state.status.slots]);
                 if (key === state.lastAccountsKey) return;
                 state.lastAccountsKey = key;
-                const active = activeSlotName();
+                const active = defaultSlot();
                 strip.innerHTML = state.status.slots
                     .map((s) => {
                         const notebook = s.notebook;
@@ -527,13 +569,14 @@
                         const creditsHref = s.billing_account
                             ? safeHref(`https://console.cloud.google.com/billing/${encodeURIComponent(s.billing_account)}/credits${authQ}`)
                             : "";
-                        const spendHref = safeHref(`https://aistudio.google.com/spend${authQ}`);
+                        const spendHref = safeHref(s.links.spend);
                         const isActive = s.slot === active;
                         return `
       <div class="slot-card ${isActive ? "active" : ""}" data-slot="${esc(s.slot)}">
         <div class="slot-top">
-          <span class="slot-name">${esc(s.slot)} ${isActive ? '<span class="tag">Active API</span>' : ""}</span>
-          <span class="tag ${s.key_ready ? "ok" : "muted"}">${s.key_ready ? "Key Ready" : "Key Unset"}</span>
+          <span class="slot-name">${esc(s.slot)} ${isActive ? '<span class="tag">API default</span>' : ""}</span>
+          ${isActive || !s.key_ready ? `<span class="tag ${s.key_ready ? "ok" : "muted"}">${s.key_ready ? "Key ready" : "No key"}</span>`
+            : `<button type="button" class="btn" data-select="${esc(s.slot)}">Set default</button>`}
         </div>
         <div class="slot-email">${esc(s.email || s.gcloud_config)}${s.project ? ` · gcloud ${esc(s.project)}` : ""}</div>
         <div class="slot-metrics">
@@ -541,14 +584,15 @@
           <span class="metric">Colab · ${esc(cu + jobs)}</span>
           <span>${esc(s.colab_usage?.error || s.colab_usage?.eligibility_error || (s.colab_usage?.eligible_gpus ? "Eligible · " + (s.colab_usage.eligible_gpus.join(" / ") || "no GPUs") : ""))}</span>
           <span>Notebook · ${notebook?.owned == null ? "count unavailable" : notebook.owned + " owned"} · CLI ${esc(notebookLabel(notebook))}</span>
-          ${s.budgets.length ? `<details><summary>Cloud limits and alerts (${s.budgets.length})</summary><p>Caps apply before credits. An alert does not stop spending.</p>${s.budgets.map(b => `<p>${esc(budgetLabel(b))}</p>`).join("")}</details>` : ""}
+          ${s.budgets.map(b => b.is_spend_cap ? `<span class="metric">${esc(budgetLabel(b))}</span>` : "").join("")}
+          ${s.budgets.some(b => !b.is_spend_cap) ? `<details><summary>Billing alerts</summary>${s.budgets.filter(b => !b.is_spend_cap).map(b => `<p>${esc(budgetLabel(b))}</p>`).join("")}</details>` : ""}
         </div>
         <div class="slot-links">
           ${colabHref ? `<a href="${colabHref}" target="_blank" rel="noreferrer">Open Colab</a>` : ""}
           ${notebookHref ? `<a href="${notebookHref}" target="_blank" rel="noreferrer">Notebook</a>` : ""}
           ${creditsHref ? `<a href="${creditsHref}" target="_blank" rel="noreferrer">Cloud credits</a>` : ""}
           ${spendHref ? `<a href="${spendHref}" target="_blank" rel="noreferrer">AI Studio spend</a>` : ""}
-          ${s.billing_error ? `<span style="color:var(--amber)">${esc(s.billing_error.slice(0, 48))}</span>` : ""}
+          ${s.billing_error ? `<span style="color:var(--amber)">${esc(s.billing_error)}</span>` : ""}
         </div>
       </div>`;
                     })
@@ -575,11 +619,14 @@
             }
 
             function renderStatusBar() {
-                const pill = el("status-pill");
-                const text = el("status-text");
+                const owner = el("chat-owner");
                 const account = activeAccount();
-                pill.classList.toggle("live", Boolean(account?.models.length));
-                text.textContent = account ? `API · ${account.slot}` : "Loading accounts…";
+                owner.replaceChildren(
+                    new Option(`Default · ${defaultSlot()}`, ""),
+                    ...state.status.slots.filter(s => s.key_ready || s.slot === state.chatSlot).map(s => new Option(s.slot, s.slot))
+                );
+                owner.value = state.chatSlot;
+                owner.disabled = Boolean(state.threadRoute);
                 el("composer-hint").textContent = account
                     ? `Gemini API · ${account.slot} · ${account.api_project || "billing project unknown"}`
                     : "Select an active Gemini API slot above";
@@ -594,10 +641,10 @@
                     thread.innerHTML = `
       <div class="hero">
         <h1>Gemini API</h1>
-        <p>Messages here spend against the selected project’s Cloud cap before credits. Open Colab above to run a private model on Google’s site. Start a new chat to change accounts.</p>
+        <p>This chat keeps its project from the first message. Set default changes the CLI and new chats for this calendar month. Caps apply before credits. Alerts only send notifications.</p>
         <div class="hero-cards">
           <div class="hero-card"><b>Gemini · ${esc(active)}</b><span>${esc(account?.api_project || "Project unknown")} · See Cloud credits for remaining grants.</span></div>
-          <div class="hero-card"><b>Colab · ${esc(active)}</b><span>${balance == null ? "Balance unknown" : balance.toLocaleString() + " CU"} · A runtime spends units until released.</span></div>
+          <div class="hero-card"><b>Colab · ${esc(active)}</b><span>${balance == null ? "Balance unknown" : balance.toLocaleString() + " CU"} · Open Colab for browser chat. For Mac tools run <code>gslot colab ${esc(active)} --pi</code> in the project.</span></div>
           <div class="hero-card"><b>Notebook · ${esc(active)}</b><span>${account?.notebook?.owned == null ? "Library count unknown" : account.notebook.owned + " owned"} · CLI ${esc(notebookLabel(account?.notebook))}</span></div>
         </div>
       </div>`;
@@ -622,6 +669,7 @@
 
             function applySnapshot(status) {
                 state.status = status;
+                renderServices();
                 renderAccounts();
                 renderModelSelect();
                 renderStatusBar();
@@ -692,7 +740,9 @@
 
                 const userMsg = { role: "user", content: text, images: [...state.pendingImages] };
                 const asstMsg = { role: "assistant", content: "", thought: "", streaming: true, meta: "" };
+                state.chatSlot = activeSlotName();
                 state.threadRoute = route;
+                renderStatusBar();
                 state.messages.push(userMsg, asstMsg);
                 promptEl.value = "";
                 state.pendingImages = [];
@@ -762,10 +812,14 @@
                 }
             }
 
+            el("owner").addEventListener("change", renderServices);
+            el("chat-owner").addEventListener("change", (e) => {
+                state.chatSlot = e.target.value;
+                applySnapshot(state.status);
+            });
             el("accounts-strip").addEventListener("click", (e) => {
-                if (e.target.closest("a, details")) return;
-                const card = e.target.closest(".slot-card");
-                if (card?.dataset.slot) selectActiveSlot(card.dataset.slot);
+                const slot = e.target.closest("button[data-select]")?.dataset.select;
+                if (slot && !state.abortController) selectActiveSlot(slot);
             });
             el("pending-images").addEventListener("click", (e) => {
                 const img = e.target.closest("img[data-i]");
@@ -784,10 +838,15 @@
                 await apiJson("/api/refresh", { method: "POST", body: "{}" });
             });
             el("new-chat-btn").addEventListener("click", () => {
-                if (state.abortController) return;
+                if (state.abortController || !state.status) return;
                 state.threadRoute = null;
+                state.chatSlot = "";
                 state.messages = [];
-                renderThread();
+                state.pendingImages = [];
+                el("prompt").value = "";
+                el("speed-pill").style.display = "none";
+                renderPendingImages();
+                applySnapshot(state.status);
             });
             el("send-btn").addEventListener("click", sendMessage);
             el("abort-btn").addEventListener("click", () => state.abortController?.abort());

@@ -84,8 +84,6 @@ in
       personal = {
         priority = 1;
         geminiKeyEnv = "GEMINI_API_KEY";
-        gcloudConfig = "personal";
-        gogAccount = "personal";
         colab = true;
         notebooklmProfile = "default";
       };
@@ -93,7 +91,6 @@ in
         priority = 2;
         geminiKeyEnv = "GEMINI_API_KEY_SECONDARY";
         gcloudConfig = "ultra-secondary";
-        gogAccount = "secondary";
         colab = true;
         notebooklmProfile = "secondary";
       };
@@ -101,17 +98,10 @@ in
         priority = 3;
         geminiKeyEnv = "GEMINI_API_KEY_TERTIARY";
         gcloudConfig = "ultra-tertiary";
-        gogAccount = "tertiary";
         colab = true;
         notebooklmProfile = "tertiary";
       };
-      work = {
-        priority = null;
-        geminiKeyEnv = null;
-        gcloudConfig = "work";
-        gogAccount = "work";
-        colab = false;
-      };
+      work = { };
     };
   };
 
@@ -121,6 +111,10 @@ in
     |> lib.filter (slot: slot.geminiKeyEnv != null)
     |> map (slot: lib.nameValuePair slot.geminiKeyEnv { session = true; })
     |> lib.listToAttrs;
+
+  # --- [HOMEBREW] -----------------------------------------------------------------------
+
+  config.flake.modules.darwin.base.homebrew.casks = [ "gwscli" ];
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
@@ -143,7 +137,19 @@ in
       googleState = "${config.xdg.stateHome}/google";
       activeApiFile = "${googleState}/active-api-slot";
       sshPubKey = "${config.xdg.configHome}/ssh/id_ed25519.pub";
-      chatEndpoint = "127.0.0.1:9931";
+      notebook = lib.importJSON ./Colab_Private_LLM.ipynb;
+      chat = {
+        id = "qwen4-35b-a3b";
+        contextWindow = 32768;
+        port = 9931;
+        gpu = notebook.metadata.colab.gpuType;
+        identity = sshPubKey;
+        program = pkgs.writeText "colab.py" (
+          notebook.cells
+          |> lib.filter (cell: cell.cell_type == "code")
+          |> lib.concatMapStringsSep "\n" (cell: lib.concatStrings cell.source)
+        );
+      };
 
       # --- [DASHBOARD]
 
@@ -160,6 +166,7 @@ in
               ;
           }) orderedSlots;
           inherit
+            chat
             defaultApiSlot
             defaultColabSlot
             activeApiFile
@@ -305,7 +312,7 @@ in
         runtimeInputs = [
           pkgs.coreutils
           pkgs.jq
-        ];
+        ] ++ lib.optional isDarwin colabWrapped;
         text = ''
           ${strictHeader}
           declare -Ar gemini_env=(${geminiEnvTable}) gcloud_cfg=(${gcloudCfgTable}) \
@@ -319,8 +326,9 @@ in
               '  gslot exec [--adc] <slot> [--] <command> [args...]' \
               '  gslot notebook [--json] | <slot> [open [id] | list | api <method> | login | <notebooklm command>]' \
               '  gslot api [gemini-api arguments]' \
+              '  gslot open [service [slot]]' \
               '  gslot chat [--report] [--port 8787] [--no-open]' \
-              '  gslot colab [${lib.concatStringsSep "|" colabSlots}]' \
+              '  gslot colab [${lib.concatStringsSep "|" colabSlots}] [--pi]' \
               '  gslot use <slot>' \
               '  gslot status [--json] [--live]' \
               '  gslot reset' \
@@ -342,9 +350,8 @@ in
             [[ ! -r ${lib.escapeShellArg sessionCache} ]] || . ${lib.escapeShellArg sessionCache}
           }
 
-          # Pure-Bash [core] INI reader (0 forks per slot)
           read_gcloud_props() {
-            local cfg_file="$HOME/.config/gcloud/configurations/config_$1" section="" line key val
+            local cfg_file="''${CLOUDSDK_CONFIG:-$HOME/.config/gcloud}/configurations/config_$1" section="" line key val
             gc_account="" gc_project=""
             [[ -r $cfg_file ]] || return 0
             while IFS= read -r line || [[ -n $line ]]; do
@@ -403,6 +410,7 @@ in
             local kv=''${gemini_env[$slot]}
             case ''${1##*/} in
               gcloud | bq | gog | colab) kv="" ;;
+              gwscli) printf '%s\n' 'Run gwscli directly. It uses its own Workspace identity.' >&2; exit 2 ;;
             esac
 
             unset GOOGLE_API_KEY GEMINI_ACCESS_TOKEN GOOGLE_GENAI_USE_VERTEXAI \
@@ -453,6 +461,10 @@ in
 
           Cmd.notebook() {
             exec ${lib.getExe googleUi} --notebook "$@"
+          }
+
+          Cmd.open() {
+            exec ${lib.getExe googleUi} --open "$@"
           }
 
           Cmd.colab() {
@@ -635,14 +647,13 @@ in
       home.file.".pi/agent/models.json" = lib.mkIf isDarwin {
         text = builtins.toJSON {
           providers.colab = {
-            baseUrl = "http://${chatEndpoint}/v1";
+            baseUrl = "http://127.0.0.1:${toString chat.port}/v1";
             api = "openai-completions";
             apiKey = "local"; # Pi's placeholder for a keyless loopback endpoint
             models = [
               {
-                id = "qwen4-35b-a3b";
+                inherit (chat) id contextWindow;
                 name = "Qwen4 35B A3B · Colab";
-                contextWindow = 32768;
                 input = [ "text" "image" ];
                 reasoning = true;
                 thinkingLevelMap = {
@@ -694,8 +705,13 @@ in
                 flags."--json" = "Report NotebookLM account and usage windows";
               }
               {
+                name = "open";
+                description = "List web services or open a service with its supported account selection";
+              }
+              {
                 name = "colab";
-                description = "Open Google Colab with the selected account without allocating a runtime";
+                description = "Open the shared Colab notebook in the selected account";
+                flags."--pi" = "Start one Colab GPU runtime for this Pi session on the Mac";
                 completion.positional = [ colabSlots ];
               }
               {

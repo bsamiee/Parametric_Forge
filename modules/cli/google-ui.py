@@ -7,6 +7,7 @@ import configparser
 from contextlib import closing, suppress
 import copy
 from datetime import datetime, UTC
+import fcntl
 import hmac
 from http import HTTPStatus
 from http.client import HTTPException, HTTPSConnection
@@ -16,9 +17,12 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import secrets
 import shlex
+import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -52,6 +56,17 @@ class ThemeConfig(msgspec.Struct, frozen=True, kw_only=True):
     mono_font: str = msgspec.field(name="monoFont")
 
 
+class ColabChat(msgspec.Struct, frozen=True, rename="camel"):
+    """Pi and Colab share the model contract from Home Manager."""
+
+    id: str
+    context_window: int
+    port: int
+    gpu: str
+    identity: str
+    program: str
+
+
 class AppConfig(msgspec.Struct, frozen=True, kw_only=True):
     """Runtime paths, theme and slot registry written by google.nix."""
 
@@ -63,6 +78,7 @@ class AppConfig(msgspec.Struct, frozen=True, kw_only=True):
     session_cache: str = msgspec.field(name="sessionCache")
     ui_html: str = msgspec.field(name="uiHtml")
     theme: ThemeConfig
+    chat: ColabChat
 
 
 class BudgetEntry(msgspec.Struct, frozen=True, kw_only=True):
@@ -147,6 +163,7 @@ class SlotSnapshot(msgspec.Struct, frozen=True, kw_only=True):
     project: str | None
     gcloud_config: str
     key_ready: bool
+    links: dict[str, str]
     colab_url: str | None
     adc_ready: bool
     api_project: str | None = None
@@ -160,6 +177,13 @@ class SlotSnapshot(msgspec.Struct, frozen=True, kw_only=True):
     fetched_at: str | None = None
 
 
+class WebService(msgspec.Struct, frozen=True):
+    name: str
+    url: str
+    usage: str
+    account: bool = False
+
+
 class StatusPayload(msgspec.Struct, frozen=True, kw_only=True):
     """Serialized dashboard status payload."""
 
@@ -167,6 +191,7 @@ class StatusPayload(msgspec.Struct, frozen=True, kw_only=True):
     default_api_slot: str = msgspec.field(name="defaultApiSlot")
     refreshing: bool
     slots: tuple[SlotSnapshot, ...]
+    services: dict[str, WebService]
 
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -178,6 +203,26 @@ SSE_KEEPALIVE_SEC = 25.0
 NET_ERRORS = (OSError, HTTPException, ValueError, KeyError, msgspec.DecodeError, json.JSONDecodeError)
 EXCLUDED_GEMINI_CAPABILITIES = ("tts", "image", "nano-banana", "lyria", "transcribe", "robotics", "computer-use", "deep-research", "antigravity", "embedding", "aqa")
 _CONFIG_DECODER = msgspec.json.Decoder(AppConfig)
+
+SERVICES = {
+    "gemini": WebService("Gemini", "https://gemini.google.com/app", "App limits, including @Google Flow", account=True),
+    "notebook": WebService("Gemini Notebook", "https://notebook.google.com/", "Sources and notebook limits", account=True),
+    "colab": WebService("Colab", "https://colab.research.google.com/", "Compute units on the runtime owner", account=True),
+    "flow": WebService("Flow", "https://flow.google.com/", "Price per take in the chosen project"),
+    "music": WebService("Flow Music", "https://www.flowmusic.app/", "Music, stems and DAW exports"),
+    "genie": WebService("Project Genie", "https://labs.google/projectgenie", "Interactive worlds"),
+    "stitch": WebService("Stitch", "https://stitch.google.com/", "UI design and export"),
+    "vids": WebService("Vids", "https://vids.google.com/", "Workspace video projects"),
+    "studio": WebService("AI Studio", "https://aistudio.google.com/prompts/new_chat", "Check the selected key and project", account=True),
+    "spend": WebService("AI Studio spend", "https://aistudio.google.com/spend", "Gemini API usage and caps", account=True),
+    "cloud": WebService("Cloud APIs", "https://console.cloud.google.com/apis/dashboard", "Services in the named gcloud project", account=True),
+    "benefits": WebService("Developer benefits", "https://me.developers.google.com/benefits", "Grant dates and billing account"),
+    "activity": WebService("AI credit activity", "https://one.google.com/ai/activity", "Google One transactions"),
+    "skills": WebService("Google Skills", "https://www.skills.google/my_account/credits", "Learning credits"),
+    "antigravity": WebService("Antigravity", "https://antigravity.google.com/remote", "Remote agents and home machines"),
+    "youtube": WebService("YouTube", "https://www.youtube.com/paid_memberships", "Premium membership"),
+    "admin": WebService("Workspace Admin", "https://admin.google.com/", "Organization and licenses"),
+}
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -232,7 +277,8 @@ def render_theme_css(theme: ThemeConfig, /) -> str:
 
 def read_gcloud_props(gcloud_config: str, /) -> tuple[str | None, str | None]:
     """Read (account, project) strictly from the [core] section of a gcloud configuration."""
-    path = Path.home() / ".config/gcloud/configurations" / f"config_{gcloud_config}"
+    root = Path(os.environ.get("CLOUDSDK_CONFIG", Path.home() / ".config/gcloud"))
+    path = root / "configurations" / f"config_{gcloud_config}"
     if not path.is_file():
         return None, None
     parser = configparser.ConfigParser(interpolation=None)
@@ -261,7 +307,7 @@ def read_session_keys(session_cache: Path, /) -> dict[str, str]:
     cached = (
         dict(pair for raw_line in session_cache.read_text(encoding="utf-8", errors="replace").splitlines() if (pair := _parse_export_line(raw_line)) is not None) if session_cache.is_file() else {}
     )
-    return cached | {k: v for k, v in os.environ.items() if k.startswith("GEMINI_API_KEY") and v}
+    return {k: v for k, v in os.environ.items() if k.startswith("GEMINI_API_KEY") and v} | cached
 
 
 def current_month() -> str:
@@ -352,30 +398,33 @@ def rank_gemini_models(raw_models: Sequence[Mapping[str, Any]], /) -> tuple[Gemi
     return tuple(sorted(discovered, key=_model_sort_key))
 
 
-def fetch_adc_access_token(adc_path: Path, /) -> tuple[str, str]:
-    """Refresh an OAuth2 access token from a slot's isolated ADC file."""
-    adc = msgspec.json.decode(adc_path.read_bytes())
-    payload = urllib.parse.urlencode({"client_id": adc["client_id"], "client_secret": adc["client_secret"], "refresh_token": adc["refresh_token"], "grant_type": "refresh_token"}).encode()
-    status, raw = https_request("oauth2.googleapis.com", "/token", method="POST", headers={"Content-Type": "application/x-www-form-urlencoded"}, body=payload, timeout=10.0)
-    if status != HTTPStatus.OK:
-        raise HTTPException(f"OAuth2 token refresh HTTP {status}")
-    return str(msgspec.json.decode(raw)["access_token"]), str(adc.get("quota_project_id") or "")
-
-
-def slot_headers(base: SlotSnapshot, adc_path: Path, /) -> dict[str, str]:
-    """Keep usage, runtime eligibility and Cloud queries under the same signed-in owner."""
-    token, project = fetch_adc_access_token(adc_path)
-    headers = {"Authorization": f"Bearer {token}"}
+def slot_headers(config: str, email: str | None, project: str | None, /, *, adc_path: Path | None = None) -> dict[str, str]:
+    """Use the named Cloud login for billing and the isolated application credentials for Colab."""
+    if not email:
+        raise ValueError(f"No Cloud account configured for {config}")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLOUDSDK_AUTH_", "CLOUDSDK_CORE_", "GOOGLE_APPLICATION_CREDENTIALS"))}
+    auth = ["application-default", "print-access-token"] if adc_path else ["print-access-token", email]
+    result = subprocess.run(
+        ["gcloud", "--quiet", "--configuration", config, "auth", *auth],
+        env=env | ({"GOOGLE_APPLICATION_CREDENTIALS": str(adc_path)} if adc_path else {}),
+        text=True, capture_output=True, timeout=20, check=True,
+    )
+    headers = {"Authorization": f"Bearer {result.stdout.strip()}"}
     status, raw = https_request("www.googleapis.com", "/oauth2/v2/userinfo", headers=headers)
-    if status != HTTPStatus.OK or not base.email or msgspec.json.decode(raw).get("email", "").casefold() != base.email.casefold():
-        raise ValueError(f"Colab account not confirmed for {base.slot}")
+    if status != HTTPStatus.OK or msgspec.json.decode(raw).get("email", "").casefold() != email.casefold():
+        raise ValueError(f"Google account not confirmed for {config}")
+    project = msgspec.json.decode(adc_path.read_bytes()).get("quota_project_id") if adc_path else project
     return headers | ({"X-Goog-User-Project": project} if project else {})
 
 
-def fetch_slot_billing(base: SlotSnapshot, headers: Mapping[str, str], api_key: str | None, /) -> SlotSnapshot:
+def fetch_slot_billing(base: SlotSnapshot, api_key: str | None, /) -> SlotSnapshot:
     """Follow the API key's owning project to its billing account. Never infer ownership from visibility."""
-    if not api_key or not headers:
-        return copy.replace(base, billing_error="API key or verified slot credentials unavailable")
+    if not api_key:
+        return copy.replace(base, billing_error="Gemini API key unavailable")
+    try:
+        headers = slot_headers(base.gcloud_config, base.email, base.project)
+    except (*NET_ERRORS, subprocess.SubprocessError):
+        return copy.replace(base, billing_error=f"Cloud login unavailable for {base.gcloud_config}")
     try:
         query = urllib.parse.urlencode({"keyString": api_key})
         status, raw = https_request("apikeys.googleapis.com", f"/v2/keys:lookupKey?{query}", headers=headers)
@@ -428,15 +477,20 @@ def notebook_api(email: str, project: str, method: str, /) -> tuple[str, ...]:
     )
 
 
-def owned_notebooks(email: str, project: str, page: str = "", /) -> int | None:
+def notebook_pages(email: str, project: str, /, *, owned: bool = False, page: str = "") -> Iterator[NotebookPage]:
+    params = {"pageSize": 100} | ({"filter": "notebook.is_owner = true"} if owned else {}) | ({"pageToken": page} if page else {})
+    cmd = (*notebook_api(email, project, "list"), "--params", json.dumps(params), "--json", "--no-input")
+    result = subprocess.run(cmd, capture_output=True, timeout=20, check=True)
+    current = msgspec.json.decode(result.stdout, type=NotebookPage)
+    yield current
+    if current.next_page_token:
+        yield from notebook_pages(email, project, owned=owned, page=current.next_page_token)
+
+
+def owned_notebooks(email: str, project: str, /) -> int | None:
     """Shared notebooks count once, at the owner. An incomplete read has no reliable total."""
-    params = {"filter": "notebook.is_owner = true", "pageSize": 100} | ({"pageToken": page} if page else {})
     try:
-        cmd = (*notebook_api(email, project, "list"), "--params", json.dumps(params), "--json", "--no-input")
-        result = subprocess.run(cmd, capture_output=True, timeout=20, check=True)
-        current = msgspec.json.decode(result.stdout, type=NotebookPage)
-        remaining = owned_notebooks(email, project, current.next_page_token) if current.next_page_token else 0
-        return None if remaining is None else len(current.notebooks) + remaining
+        return sum(len(group.notebooks) for group in notebook_pages(email, project, owned=True))
     except (OSError, subprocess.SubprocessError, msgspec.DecodeError):
         return None
 
@@ -447,7 +501,7 @@ def notebook_route(slot: SlotConfig, profiles: Mapping[str, NotebookProfile] | N
     profile = slot.notebooklm_profile
     if not profile:
         raise ValueError(f"No NotebookLM profile configured for {slot.name}")
-    url = "https://notebook.google.com/?" + urllib.parse.urlencode({"authuser": email}) if email else None
+    url = SERVICES["notebook"].url + "?" + urllib.parse.urlencode({"authuser": email}) if email else None
     match email, profiles, (profiles or {}).get(profile):
         case None, _, _:
             usage = NotebookUsage(status="missing Google account")
@@ -493,7 +547,10 @@ def notebook_command(cfg: AppConfig, args: list[str], /) -> int:
                 case [] | ["open", *_]:
                     raise ValueError("Use open with a configured Google account and at most one notebook ID")
                 case ["list"] | ["list", "--json"] if route.email and route.project:
-                    os.execvp("gog", (*notebook_api(route.email, route.project, "list"), *command[1:]))
+                    items = tuple(item for group in notebook_pages(route.email, route.project) for item in group.notebooks)
+                    listing = msgspec.json.encode({"notebooks": items})
+                    sys.stdout.buffer.write((listing if "--json" in command else msgspec.json.format(listing)) + b"\n")
+                    return 0
                 case ["api", method, *options] if route.email and route.project:
                     if any(flag.partition("=")[0] in {"-a", "--account", "--quota-project", "--scope"} for flag in options):
                         raise ValueError("Choose the notebook account and quota project through the slot")
@@ -519,19 +576,122 @@ def colab_url(cfg: AppConfig, email: str, /) -> str:
     setting = Path(cfg.colab_state_dir) / "notebook"
     notebook = setting.read_text().strip() if setting.is_file() else ""
     path = f"drive/{notebook}" if re.fullmatch(r"[\w-]+", notebook, flags=re.ASCII) else ""
-    target = f"https://colab.research.google.com/{path}"
+    target = SERVICES["colab"].url + path
     return "https://accounts.google.com/AccountChooser?" + urllib.parse.urlencode({"Email": email, "continue": target})
 
 
-def fetch_slot_colab_usage(slot: str, headers: Mapping[str, str], /) -> ColabUsage:
+def account_links(cfg: AppConfig, slot: SlotConfig, email: str | None, project: str | None, /) -> dict[str, str]:
+    if not email:
+        return {}
+    return {
+        name: colab_url(cfg, email) if name == "colab" else service.url + "?" + urllib.parse.urlencode(
+            {"authuser": email} | ({"project": project} if name == "cloud" else {})
+        )
+        for name, service in SERVICES.items()
+        if service.account and (name != "cloud" or project) and (name != "colab" or slot.colab)
+    }
+
+
+def open_service(cfg: AppConfig, args: list[str], /) -> int:
+    """Select the browser owner independently of the API preference."""
+    match args:
+        case []:
+            sys.stdout.writelines(
+                f"{name:<14} {'[slot]' if service.account else 'site':<7} {service.name} · {service.usage}\n"
+                for name, service in SERVICES.items()
+            )
+            return 0
+        case [name, *owner] if name in SERVICES and len(owner) <= 1:
+            service = SERVICES[name]
+        case _:
+            raise ValueError("Use gslot open [service [slot]]. Run gslot open to list services")
+    if name == "colab" and not owner:
+        owner = [cfg.default_colab_slot]
+    if not owner:
+        return int(not webbrowser.open(service.url))
+    if not service.account:
+        raise ValueError(f"Choose the signed-in account inside {service.name}. Use gslot open {name}")
+    slot = next((s for s in cfg.slots if s.name == owner[0]), None)
+    if slot is None:
+        raise ValueError(f"Unknown slot {owner[0]}")
+    email, project = read_gcloud_props(slot.gcloud_config)
+    url = account_links(cfg, slot, email, project).get(name)
+    if not url:
+        raise ValueError(f"{service.name} is not configured for {slot.name}")
+    print(f"{service.name} · requested {email}. Confirm the owner in the app.")
+    return int(not webbrowser.open(url))
+
+
+def colab_usage(slot: str, /) -> ColabUsage:
+    proc = subprocess.run(["colab", "usage"], env=os.environ | {"GOOGLE_SLOT": slot}, capture_output=True, text=True, timeout=25, check=True)
+    return parse_colab_usage(proc.stdout)
+
+
+def colab_pi(cfg: AppConfig, slot: SlotConfig, /) -> int:
+    """The official Colab proxy owns one disposable assignment for the lifetime of Pi."""
+    chat = cfg.chat
+    client = shutil.which("pi")
+    colab = shutil.which("colab")
+    if not client or not colab or not Path(chat.identity).is_file() or not sys.stdin.isatty():
+        raise ValueError("Start Pi in an interactive Mac terminal with Colab and the configured SSH identity")
+    models = Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home() / ".pi/agent")) / "models.json"
+    provider = msgspec.json.decode(models.read_bytes()).get("providers", {}).get("colab", {}) if models.is_file() else {}
+    endpoint = f"127.0.0.1:{chat.port}"
+    if provider.get("baseUrl") != f"http://{endpoint}/v1" or not any(m.get("id") == chat.id for m in provider.get("models", ())):
+        raise ValueError(f"Activate the Colab provider in {models} before allocating a GPU")
+    with (Path(cfg.colab_state_dir) / "pi.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("A Colab Pi session is already starting or running on this Mac") from exc
+        return run_colab(cfg, slot, client, colab, endpoint)
+
+
+def run_colab(cfg: AppConfig, slot: SlotConfig, client: str, colab: str, endpoint: str, /) -> int:
+    chat = cfg.chat
+    email, project = read_gcloud_props(slot.gcloud_config)
+    adc_path = Path(cfg.colab_state_dir) / slot.name / "adc.json"
+    if not adc_path.is_file():
+        raise ValueError(f"Run gslot colab-init {slot.name} to set up this account")
+    slot_headers(slot.gcloud_config, email, project, adc_path=adc_path)
+    usage = colab_usage(slot.name)
+    if usage.active_assignments != 0 or not usage.balance_cu:
+        raise ValueError(f"Need available units and an idle account. See gslot exec {slot.name} -- colab sessions")
+    with socket.create_server(("127.0.0.1", chat.port)):
+        pass
+    session = f"pi-{secrets.token_hex(6)}"
+    proxy = shlex.join([colab, "ssh", "-i", chat.identity, "--proxy-mode", "--rm", "-s", session, "--gpu", chat.gpu])
+    remote = shlex.join(["python3", "-u", "-", chat.id, str(chat.port), str(chat.context_window)])
+    command = [
+        "ssh", "-T", "-i", chat.identity, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ControlPath=none",
+        "-o", "ConnectTimeout=0",
+        "-o", "ExitOnForwardFailure=yes", "-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=accept-new",
+        "-o", f"ProxyCommand={proxy}", "-L", f"{endpoint}:{endpoint}", "root@colab-runtime", remote,
+    ]
+    print(f"{email} · {usage.balance_cu:g} CU · requesting {chat.gpu} for {session}. Exit Pi to release.", flush=True)
+    with Path(chat.program).open("rb") as program, subprocess.Popen(
+        command, stdin=program, stdout=subprocess.PIPE, text=True, env=os.environ | {"GOOGLE_SLOT": slot.name}, start_new_session=True,
+    ) as runtime:
+        try:
+            if not runtime.stdout or not select.select([runtime.stdout], [], [], 22 * 60)[0] or runtime.stdout.readline().strip() != chat.id:
+                raise ValueError(f"Runtime unavailable. Check gslot exec {slot.name} -- colab sessions for {session}")
+            return subprocess.call([client, "--model", f"colab/{chat.id}"])
+        finally:
+            runtime.terminate()
+            try:
+                runtime.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                runtime.kill()
+                sys.stderr.write(f"Check release of {session} with gslot exec {slot.name} -- colab sessions\n")
+
+
+def fetch_slot_colab_usage(base: SlotSnapshot, adc_path: Path, /) -> ColabUsage:
     """Use the CLI for the balance and the Colab API for the eligible accelerators."""
     try:
-        if not headers:
-            raise ValueError(f"Colab account not confirmed for {slot}")
-        proc = subprocess.run(["colab", "usage"], env=os.environ | {"GOOGLE_SLOT": slot}, capture_output=True, text=True, timeout=25, check=True)
-        usage = parse_colab_usage(proc.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        return ColabUsage(balance_cu=None, usage_rate=None, active_assignments=None, error=str(exc))
+        headers = slot_headers(base.gcloud_config, base.email, base.project, adc_path=adc_path)
+        usage = colab_usage(base.slot)
+    except (*NET_ERRORS, subprocess.SubprocessError):
+        return ColabUsage(balance_cu=None, usage_rate=None, active_assignments=None, error=f"Colab usage unavailable for {base.slot}")
     try:
         status, raw = https_request("colaboratory.googleapis.com", "/v1beta/runtimespecs", headers=headers)
         if status != HTTPStatus.OK:
@@ -636,7 +796,8 @@ class TelemetryStore:
             project=project,
             gcloud_config=slot.gcloud_config,
             key_ready=bool(slot.gemini_key_env and keys.get(slot.gemini_key_env)),
-            colab_url=colab_url(self.cfg, email) if slot.colab and email else None,
+            links=(links := account_links(self.cfg, slot, email, project)),
+            colab_url=links.get("colab"),
             adc_ready=slot.colab and adc_path.is_file(),
         )
 
@@ -647,19 +808,12 @@ class TelemetryStore:
             return None
         return read_session_keys(Path(self.cfg.session_cache)).get(slot.gemini_key_env)
 
-    def _headers(self, base: SlotSnapshot, /) -> dict[str, str]:
-        try:
-            return slot_headers(base, Path(self.cfg.colab_state_dir) / base.slot / "adc.json") if base.adc_ready else {}
-        except NET_ERRORS:
-            return {}
-
     def _probe_slot(self, slot: SlotConfig, profiles: Mapping[str, NotebookProfile] | None, /) -> SlotSnapshot:
         base = self._static_snapshot(slot)
-        headers = self._headers(base)
         key = self.key_for_slot(slot.name)
         with ThreadPoolExecutor(max_workers=3) as pool:
-            billing = pool.submit(fetch_slot_billing, base, headers, key)
-            colab = pool.submit(fetch_slot_colab_usage, slot.name, headers) if base.adc_ready else None
+            billing = pool.submit(fetch_slot_billing, base, key)
+            colab = pool.submit(fetch_slot_colab_usage, base, Path(self.cfg.colab_state_dir) / base.slot / "adc.json") if base.adc_ready else None
             notebook = pool.submit(notebook_route, slot, profiles) if slot.notebooklm_profile else None
             try:
                 models = fetch_live_gemini_models(key) if key else ()
@@ -709,6 +863,7 @@ class TelemetryStore:
             default_api_slot=self.cfg.default_api_slot,
             refreshing=refreshing,
             slots=ordered,
+            services=SERVICES,
         )
 
     def models_for_slot(self, slot: str, /) -> tuple[GeminiModelInfo, ...]:
@@ -957,27 +1112,38 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True, help="JSON config generated by google.nix")
     parser.add_argument("--notebook", nargs=argparse.REMAINDER, help="Open a notebook or run its slot-specific CLI")
+    parser.add_argument("--open", nargs=argparse.REMAINDER, help="List or open a browser service")
     parser.add_argument("--report", action="store_true", help="Print a live JSON snapshot without starting a server")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Loopback TCP port (default: 8787)")
     parser.add_argument("--no-open", action="store_true", help="Do not automatically open the browser")
     parser.add_argument("--colab", nargs="?", const="", help="Open Google Colab in the selected account")
+    parser.add_argument("--pi", action="store_true", help="Start a dedicated Colab GPU for the local Pi client")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    if args.notebook is not None:
+    if args.open is not None or args.notebook is not None:
         try:
-            return notebook_command(cfg, args.notebook)
-        except (OSError, ValueError) as exc:
+            return open_service(cfg, args.open) if args.open is not None else notebook_command(cfg, args.notebook)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             parser.error(str(exc))
+    if args.pi and args.colab is None:
+        parser.error("Use gslot colab [slot] --pi")
     if args.colab is not None:
-        slots = {s.name: s.gcloud_config for s in cfg.slots if s.colab}
+        slots = {s.name: s for s in cfg.slots if s.colab}
         name = args.colab or cfg.default_colab_slot
         if name not in slots:
             parser.error(f"Choose a Colab account from {', '.join(slots)}")
-        email, _ = read_gcloud_props(slots[name])
-        if not email:
-            parser.error(f"No Google account configured for {name}")
-        return int(not webbrowser.open(colab_url(cfg, email)))
+        if args.pi:
+            try:
+                return colab_pi(cfg, slots[name])
+            except (*NET_ERRORS, subprocess.SubprocessError) as exc:
+                parser.error(str(exc))
+            except KeyboardInterrupt:
+                return 130
+        try:
+            return open_service(cfg, ["colab", name])
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
     hub = EventHub()
     telemetry = TelemetryStore(cfg, hub)
     if args.report:
