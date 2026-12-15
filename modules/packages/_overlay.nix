@@ -484,6 +484,10 @@ let
           # Xcode links package manifests in an empty environment, where the bundle's clang finds ld only beside itself
           printf '%s\n' '#!/bin/sh' 'exec "$(/usr/bin/xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find ld)" "$@"' > "$bundle/usr/bin/ld"
           chmod 555 "$bundle/usr/bin/ld"
+          # Assertion builds of dsymutil verify each input's DWARF unasked and warn on base types its name index leaves out
+          mv "$bundle/usr/bin/dsymutil" "$bundle/usr/bin/llvm-dsymutil"
+          printf '%s\n' '#!/bin/sh' 'exec "''${0%/*}/llvm-dsymutil" --verify-dwarf=none "$@"' > "$bundle/usr/bin/dsymutil"
+          chmod 555 "$bundle/usr/bin/dsymutil"
           host="$bundle/usr/lib/swift/host"
           ${lib.concatMapAttrsStringSep "\n" (
             file: asset: ''install -D -m 644 ${final.fetchurl asset} "$TMPDIR/host-sources/${file}"''
