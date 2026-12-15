@@ -5,6 +5,7 @@
   local.hosts.derby = {
     system = "x86_64-linux";
     modality = "vps-hostinger";
+    iosSimulatorSsh = "macbook";
     roles = [
       "server"
       "agent-host"
@@ -34,6 +35,7 @@
     builder.speedFactor = 2;
     os = [
       {
+        local.t3.usagePort = 3774;
         services.github-runners.unreal.repository = "Rasm";
         virtualisation.docker.daemon.settings.cgroup-parent = "ci-heavy.slice";
         systemd = {

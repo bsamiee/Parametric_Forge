@@ -10,6 +10,7 @@
       "linux-builder"
       "media"
     ];
+    iosSimulator = true;
     # Bounded to 8 cores × 2 concurrent Nix builds (16 max threads) so root nix-daemon builds do not oversubscribe the 16-core host
     cores = 8;
     jobs = 2;

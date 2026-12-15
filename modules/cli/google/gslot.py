@@ -110,7 +110,7 @@ class BudgetEntry(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class ColabUsage(msgspec.Struct, frozen=True, kw_only=True):
-    """Live Colab compute-unit telemetry from `colab usage`."""
+    """Live Colab compute-unit telemetry from `colab usage --json`."""
 
     balance_cu: float | None
     usage_rate: float | None
@@ -451,19 +451,6 @@ def write_active_api_slot(cfg: AppConfig, slot: str, /) -> None:
     write_private(Path(cfg.active_api_file), f"{current_month()} {slot}\n".encode())
 
 
-def parse_colab_usage(text: str, /) -> ColabUsage:
-    """Parse `colab usage` output into structured compute-unit telemetry."""
-    bal = re.search(r"Current balance:\s*([0-9]+(?:\.[0-9]+)?)", text)
-    rate = re.search(r"Usage rate:\s*([0-9]+(?:\.[0-9]+)?)", text)
-    active = re.search(r"Active assignments:\s*([0-9]+)", text)
-    return ColabUsage(
-        balance_cu=float(bal[1]) if bal else None,
-        usage_rate=float(rate[1]) if rate else None,
-        active_assignments=int(active[1]) if active else None,
-        error=None if bal else "Colab returned no compute-unit balance",
-    )
-
-
 def _decode_budget(item: Mapping[str, Any], /) -> BudgetEntry:
     specified = (item.get("amount") or {}).get("specifiedAmount") or {}
     units = Decimal(int(specified.get("units") or 0))
@@ -774,8 +761,14 @@ def open_service(cfg: AppConfig, args: list[str], /) -> int:
 
 def colab_usage(cfg: AppConfig, slot: SlotConfig, /) -> ColabUsage:
     """Read a slot's balance, rate and assignments from the same CLI as Pi."""
-    usage = subprocess.run([cfg.colab_cli, "usage"], env=ambient_env(cfg) | {"GOOGLE_SLOT": slot.name}, capture_output=True, text=True, timeout=25, check=True)
-    return parse_colab_usage(usage.stdout)
+    usage = subprocess.run(
+        [cfg.colab_cli, "usage", "--json"],
+        env=ambient_env(cfg) | {"GOOGLE_SLOT": slot.name},
+        capture_output=True,
+        timeout=25,
+        check=True,
+    )
+    return msgspec.json.decode(usage.stdout, type=ColabUsage)
 
 
 def fetch_slot_colab_usage(cfg: AppConfig, slot: SlotConfig, base: SlotSnapshot, /) -> ColabUsage:

@@ -84,8 +84,10 @@ let
     );
 
   colabTools =
-    pkgs: identityFile:
+    pkgs: local:
     let
+      identityFile =
+        local.ssh.identityFile or "${pkgs.writeText "id_ed25519.pub" "${local.user.sshPublicKey}\n"}";
       inherit (pkgs.local.uv-tools) colabEnv;
       inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
       notebook = lib.importJSON ./Colab_Private_LLM.ipynb;
@@ -183,7 +185,7 @@ in
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  config._module.args = { inherit colabModel colabSlots; };
+  config._module.args = { inherit colabModel colabSlots colabTools; };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
@@ -237,7 +239,7 @@ in
 
       colabState = "${config.xdg.stateHome}/colab";
       googleState = "${config.xdg.stateHome}/google";
-      tools = colabTools pkgs config.local.ssh.identityFile;
+      tools = colabTools pkgs config.local;
 
       # --- [GSLOT]
 
@@ -500,9 +502,7 @@ in
   config.flake.modules.nixos.role-agent-host =
     { config, pkgs, ... }:
     {
-      environment.systemPackages = [
-        (colabTools pkgs "${pkgs.writeText "id_ed25519.pub" "${config.local.user.sshPublicKey}\n"}")
-      ];
+      environment.systemPackages = [ (colabTools pkgs config.local) ];
       system.userActivationScripts.piColabCompaction = piCompaction pkgs;
     };
 }

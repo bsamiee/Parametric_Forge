@@ -1,7 +1,10 @@
 {
   colabModel,
   colabSlots,
+  colabTools,
   lib,
+  pythonFor,
+  siteOptions,
   ...
 }:
 let
@@ -12,10 +15,17 @@ let
     {
       host,
       piColab,
+      usagePort ? null,
       # The account each driver's terminal home stays signed in as, and none where an account switcher replaces that sign-in
       terminalAccounts ? { },
     }:
     let
+      deviceHosts = lib.optional (host.iosSimulatorSsh != null) {
+        kind = "ssh";
+        id = host.iosSimulatorSsh;
+        label = host.iosSimulatorSsh;
+        target = host.iosSimulatorSsh;
+      };
       # Labels for accounts whose sentence-case name reads otherwise
       displayNames = {
         personal = "Primary";
@@ -123,6 +133,14 @@ let
           ) instances
         )
         |> lib.foldl' lib.attrsets.unionOfDisjoint { };
+      homes =
+        driver: field:
+        instances
+        |> lib.filterAttrs (
+          _: row: row.identity.driver == driver && (row.identity.config.${field} or null) != null
+        )
+        |> lib.mapAttrs (_: row: row.identity.config.${field});
+      shadows = homes "codex" "shadowHomePath";
       invalidIds = lib.filter (id: builtins.match "[a-zA-Z][a-zA-Z0-9_-]{0,63}" id == null) (
         lib.attrNames instances
       );
@@ -163,15 +181,24 @@ let
           "autoResumeLimitedThreads"
           "autoUpdateProviders"
           "backgroundCompactionEnabled"
-          "enableAgentDeviceAccess"
-          "enableDeviceSupport"
           "sidebarAutoSettleKeepPullRequests"
           "snoozeLimitedThreads"
           "threadGroupsEnabled"
-        ] (_: true);
+        ] (_: true)
+        // lib.optionalAttrs (host.iosSimulator || deviceHosts != [ ]) { enableDeviceSupport = true; }
+        // lib.optionalAttrs (deviceHosts != [ ]) { inherit deviceHosts; }
+        // lib.optionalAttrs (usagePort != null) {
+          usageLimitSources.fleet = {
+            kind = "http";
+            label = "Fleet";
+            url = "http://127.0.0.1:${toString usagePort}/v1/limits";
+          };
+        };
       };
-      claudeHomes = map claudeHome (
-        lib.remove (terminalAccounts.claudeAgent or null) (lib.attrValues drivers.claudeAgent.instances)
+      claudeHomes = lib.attrValues (homes "claudeAgent" "homePath");
+      inherit shadows;
+      markerPaths = map (home: "${home}/.sandbox_migration") (
+        [ "${host.homeDir}/.codex" ] ++ lib.attrValues shadows
       );
       # T3 adopts the environment ID it finds, so saved environments and load-balancing weights outlast a reinstall
       environmentId = host.t3Environment;
@@ -183,6 +210,52 @@ let
       ];
     };
 
+  # --- [USAGE] --------------------------------------------------------------------------
+
+  usageFor =
+    pkgs: local:
+    let
+      python = (pythonFor pkgs).withPackages (p: [
+        p.aiohttp
+        p.msgspec
+      ]);
+      source = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./t3_hub.py
+          ./t3_usage.py
+        ];
+      };
+      environments =
+        local.site.hosts
+        |> lib.filterAttrs (name: peer: name == local.host.name || peer.t3Environment != null);
+      args = [
+        "${source}/t3_hub.py"
+        "--host"
+        local.host.name
+      ]
+      ++ lib.concatMap (name: [
+        "--root"
+        name
+        environments.${name}.devRoot
+      ]) (lib.attrNames environments)
+      ++ lib.optionals (colabSlots != [ ]) [
+        "--colab-command"
+        (lib.getExe' (colabTools pkgs local) "colab")
+      ]
+      ++ [ "--" ];
+    in
+    pkgs.runCommandLocal "t3-usage"
+      {
+        nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+        meta.mainProgram = "t3-usage";
+      }
+      ''
+        makeBinaryWrapper ${lib.getExe python} "$out/bin/t3-usage" \
+          --prefix PATH : ${lib.makeBinPath [ pkgs.openssh ]} \
+          ${lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") args}
+      '';
+
   # --- [RECONCILE] ----------------------------------------------------------------------
 
   reconcile =
@@ -190,17 +263,14 @@ let
     {
       document,
       claudeHomes,
+      shadows,
       environmentId,
       desktop ? false,
       ...
     }:
     let
       json = pkgs.formats.json { };
-      # Previously seeded names stay absent after the user deletes them.
-      seeded = json.generate "t3-seeded.json" {
-        instances = lib.attrNames document.instances;
-        settings = lib.attrNames document.settings;
-      };
+      declared = json.generate "t3-declared.json" document;
       # T3 Desktop stores only values that differ from its defaults, which local-only exposure and Serve port 443 are
       desktopSettings = pkgs.writeText "t3-desktop-settings.jq" ''
         input | . as $live | del(.serverExposureMode, .tailscaleServePort) | .tailscaleServeEnabled = true | select(. != $live)
@@ -210,12 +280,14 @@ let
       name = "t3-reconcile";
       runtimeInputs = [
         pkgs.coreutils
+        pkgs.diffutils
         pkgs.jq
       ];
       text = ''
         shopt -s nullglob
         t3=$HOME/.t3
         ledger=$t3/forge-seeded.json
+        settings=$t3/userdata/settings.json
         staged=
         trap '[[ -z $staged ]] || rm -f -- "$staged"' EXIT
         mkdir -p "$t3/caches" "$t3/userdata"
@@ -244,26 +316,64 @@ let
           staged=
         }
 
+        seed_link() {
+          [[ -e $1 && ! -e $2 && ! -L $2 ]] || return 0
+          [[ -d ''${2%/*} ]] || mkdir -p -- "''${2%/*}"
+          ln -sT -- "$1" "$2"
+        }
+
+        # Codex can finish its one-time migration in both homes before T3 next links them.
+        # Exchange only completed v1 markers, preserving the original outside the shadow.
+        reconcile_marker() {
+          local id=$1 home=$2 source=$HOME/.codex/.sandbox_migration marker=$2/.sandbox_migration
+          [[ -f $marker && ! -L $marker && -O $marker && ! -L $home && ! -L ''${home%/*} ]] || return 0
+          [[ -f $source && ! -L $source && -O $source && ! -L $HOME/.codex ]] || return 0
+          printf 'v1\n' | cmp -s - "$source" || return 0
+          cmp -s "$marker" "$source" || return 0
+          jq -e --arg id "$id" --arg home "$home" --arg base "$HOME/.codex" '
+            .providerInstances[$id] | .driver == "codex" and .enabled != false and .config.enabled != false
+            and .config.shadowHomePath == $home and (.config.homePath // $base) == $base
+          ' "$settings" >/dev/null || return 0
+          local state=''${XDG_STATE_HOME:-$HOME/.local/state}/t3-repair backup
+          mkdir -p -- "$state"
+          backup=''${ mktemp -d -- "$state/$id.XXXXXXXX"; }
+          ln -sT -- "$source" "$backup/.sandbox_migration"
+          mv -T --exchange -- "$backup/.sandbox_migration" "$marker"
+          printf 'Saved %s marker in %s\n' "$id" "$backup"
+        }
+
         ${lib.optionalString (environmentId != null) ''
           [[ -s $t3/userdata/environment-id ]] ||
             printf '%s\n' ${lib.escapeShellArg environmentId} >"$t3/userdata/environment-id"
         ''}
-        # Seed missing links only. Existing account files, directories and links belong to the user.
+        ${lib.optionalString (!desktop) ''
+          instructions=$HOME/.codex/AGENTS.md
+          [[ ! -f $instructions ]] || {
+            seed_link "$instructions" "$HOME/.claude/CLAUDE.md"
+            seed_link "$instructions" "$HOME/.gemini/AGENTS.md"
+          }
+        ''}
         for home in ${lib.escapeShellArgs claudeHomes}; do
           mkdir -p "$home"
           for entry in CLAUDE.md settings.json skills agents commands plugins; do
-            shared=$HOME/.claude/$entry
-            link=$home/$entry
-            [[ -e $shared && ! -e $link && ! -L $link ]] || continue
-            ln -sT -- "$shared" "$link"
+            seed_link "$HOME/.claude/$entry" "$home/$entry"
           done
         done
 
         last=$ledger
         [[ -f $ledger ]] || last=/dev/null
-        rewrite_settings "$t3/userdata/settings.json" --slurpfile declared ${json.generate "t3-declared.json" document} \
+        rewrite_settings "$settings" --slurpfile declared ${declared} \
           --slurpfile seeded "$last" --from-file ${./t3-reconcile.jq} - "$t3"/caches/*.json
-        install -C -m 644 ${seeded} "$ledger"
+        # Keep deletions across a temporary change in host capabilities or provider inventory.
+        rewrite_settings "$ledger" --slurpfile declared ${declared} '
+          input as $live | $declared[0] | {instances, settings}
+          | with_entries(.value = ([$live[.key][]?] + (.value | keys) | unique))
+          | $live + .
+          | select(. != $live)
+        ' -
+        ${lib.concatMapAttrsStringSep "\n" (
+          id: path: "reconcile_marker ${lib.escapeShellArg id} ${lib.escapeShellArg path}"
+        ) shadows}
         ${lib.optionalString desktop ''
           rewrite_settings "$t3/userdata/desktop-settings.json" --from-file ${desktopSettings}
         ''}
@@ -283,8 +393,10 @@ in
     }:
     let
       inherit (config.local) host user t3;
+      usage = usageFor pkgs config.local;
       declaration = declarationFor {
         inherit host;
+        usagePort = config.local.servicePorts.t3-usage or null;
         piColab = "/run/current-system/sw/bin/pi-colab";
         # Lucky and Derby's terminals stay signed in as info on ~/.claude and as personal on ~/.codex
         terminalAccounts = {
@@ -314,10 +426,16 @@ in
       };
     in
     {
+      imports = [ siteOptions ];
 
       # --- [OPTIONS]
 
       options.local.t3 = {
+        usagePort = lib.mkOption {
+          type = lib.types.nullOr lib.types.port;
+          default = null;
+          description = "Enable the loopback fleet usage service on this port.";
+        };
         port = lib.mkOption {
           type = lib.types.port;
           default = 3773;
@@ -343,16 +461,36 @@ in
         }
       ];
       # T3's server listens here on loopback, and its Tailscale Serve route forwards to it
-      config.local.ports.${toString t3.port} = "t3code";
+      config.local.ports = {
+        "${toString t3.port}" = "t3code";
+      }
+      // lib.optionalAttrs (t3.usagePort != null) {
+        "127.0.0.1:${toString t3.usagePort}" = "t3-usage";
+      };
+      config.environment.systemPackages = [ usage ];
 
       # --- [USER_SERVICES]
 
       config.systemd.user = {
+        services.t3-usage = lib.mkIf (t3.usagePort != null) {
+          description = "T3 provider limits and Colab compute balances";
+          wantedBy = [ "default.target" ];
+          unitConfig.ConditionUser = user.username;
+          serviceConfig = {
+            ExecStart = "${lib.getExe usage} --fleet ${
+              lib.optionalString (colabSlots != [ ]) "--colab "
+            }serve --port ${toString config.local.servicePorts.t3-usage}";
+            Restart = "on-failure";
+            RestartSec = 30;
+          };
+        };
         # T3 writes and repoints the unit under ~/.config, which a switch never restarts.
         # Its launcher reads this environment at each start beneath ~/.t3/service.env.
         # A Serve route T3 runs itself keeps the X-Forwarded-Proto its DPoP proofs and secure cookies read
         services.t3code = {
           overrideStrategy = "asDropin";
+          wants = [ "t3-reconcile.service" ];
+          after = [ "t3-reconcile.service" ];
           # A PATH here would replace the manager's, which finds tailscale and the providers
           enableDefaultPath = false;
           # NixOS writes its global environment into each unit as store paths, which a launcher no switch restarts would keep past their generation
@@ -365,7 +503,7 @@ in
         };
         services.t3-reconcile = {
           unitConfig.ConditionUser = user.username;
-          description = "T3 Code provider instances, model visibility, settings seed and shared Claude configuration";
+          description = "T3 Code providers, settings and shared account files";
           # One provider check rewrites every cache, and each write starts a run the default start limit would refuse
           startLimitIntervalSec = 0;
           serviceConfig = {
@@ -377,7 +515,11 @@ in
         paths.t3-reconcile = {
           wantedBy = [ "paths.target" ];
           unitConfig.ConditionUser = user.username;
-          pathConfig.PathChanged = "%h/.t3/caches";
+          pathConfig.PathChanged = [
+            "%h/.t3/caches"
+            "%h/.codex/AGENTS.md"
+          ]
+          ++ declaration.markerPaths;
         };
         # A host without T3's unit takes the nightly from T3's installer once, after the reconcile wrote its environment ID.
         # T3's updater owns the runtime from then on
@@ -423,10 +565,11 @@ in
       };
     in
     {
-
       # --- [DEFINITIONS]
 
+      imports = [ siteOptions ];
       inherit (declaration) assertions;
+      home.packages = [ (usageFor pkgs config.local) ];
 
       # --- [ENVIRONMENT]
 
@@ -444,7 +587,8 @@ in
           WatchPaths = [
             "${t3}/caches"
             "${t3}/userdata/desktop-settings.json"
-          ];
+          ]
+          ++ declaration.markerPaths;
         };
       };
     };

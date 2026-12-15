@@ -5,6 +5,7 @@
   local.hosts.lucky = {
     system = "x86_64-linux";
     modality = "vps-hostinger";
+    iosSimulatorSsh = "macbook";
     roles = [
       "server"
       "agent-host"

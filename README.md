@@ -58,17 +58,30 @@ New T3 threads default to a worktree under `.worktrees/t3` in the host's develop
 
 ### [02.2]-[T3]
 
+Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a Mac thread, or select the Mac source in a Derby or Lucky thread. The project stays on its environment server. Give the Simulator a development URL it can reach. Use Browser for responsive layout checks. Separate SSH sessions can control the same device, so choose distinct simulators for parallel work. Simlock pools offer exclusive leases. [T3 devices](https://t3.codes/docs/devices)
+
+Set `iosSimulator` on a Mac and `iosSimulatorSsh` to its host name on each client. Forge seeds device support and the SSH source once and preserves edits and deletions. T3 runs commands as the Mac SSH user and manages its own device helpers. Use Settings → Devices → Test connection on each client and review Agents can use devices separately. [Host options](modules/hosts/hosts.nix)
+
+Use Usage → Limits for provider windows across connected environments. Run `t3-usage --fleet --colab` for host readiness, load, provider windows and the current host’s Colab balances. For a new task, run `t3-usage --fleet place --instance <id> --model <slug> --authorized-host <host>` and repeat `--authorized-host` for each eligible machine. The command recommends a host and keeps the selected account. Existing threads stay where they started. [T3 usage](https://t3.codes/docs/usage)
+
+Add `--start <checkout>` and supply the message on standard input to let T3 start one thread on the selected host. It uses that checkout under the host’s development root. Add `--worktree <revision>` to request a separate worktree. If a connection drops, check the chosen environment for the thread before resubmitting.
+
+`local.t3.usagePort` enables the fleet service on one agent host. Read `/v1/snapshot` on its loopback port over SSH. Forge seeds `/v1/limits` once as the Fleet HTTP source under Settings → Providers → Usage providers on that host. Fleet and a provider’s own view can describe the same allowance. This report contains measured windows only. Colab compute units remain in the snapshot. The service never handles model requests or shares provider logins.
+
 T3 installs and updates its own server and desktop app, and one [module](modules/dev/t3.nix) derives every other T3 value from a host's class, user, roles and port ledger. Activation gives an agent host with no T3 user service one, through T3's nightly installer and `t3 service install` in the user's systemd manager. A drop-in for `t3code.service` sets T3's listening port, turns telemetry off and has T3 publish its own Tailscale Serve route on the first of ports 443, 8443 and 10000 that no listener claims on every address. Deploys never restart the service, and T3 reads the drop-in at its next start, after a nightly update or `t3 service restart`. On the Mac, the session environment turns telemetry off, and the desktop app keeps its server on loopback and publishes the same route once reopened.
 
-`t3-reconcile` runs on deploy, at login and whenever T3 rewrites a provider cache, and writes nothing once a host holds its declaration:
+`t3-reconcile` runs on deploy, at login, before the agent host starts T3, and when a provider cache or Codex migration marker changes. It preserves settings that already match the declaration.
 - Provider instances and settings -> added once to `~/.t3/userdata/settings.json`, so one deleted in T3 stays deleted
 - Instance identity -> Forge restores declared drivers, provider paths and each Pi instance’s Colab slot. When an account moves to the terminal home, Forge drops only its former managed path and leaves a custom path in place
 - Models -> Claude instances show their newest Fable and Opus, Codex instances their newest Astra and Sol, and managed Pi instances the model declared for Colab
 - Default model -> follows the selected family or the configured Colab model once the selected instance offers it
+- Agent host instructions -> Supply `~/.codex/AGENTS.md` privately. Forge links it to missing `~/.claude/CLAUDE.md` and `~/.gemini/AGENTS.md` as the operator
 - Claude accounts -> Forge links missing `CLAUDE.md`, `settings.json`, `skills`, `agents`, `commands` and `plugins` from `~/.claude` into `~/.claude-t3/<account>`. Existing files, directories and links stay in place. Lucky and Derby use the terminal’s Claude home for the info account
 - Codex accounts -> Each Mac instance keeps its sign-in in `~/.codex-t3/<account>`. Lucky and Derby use the terminal’s Codex home for the personal account
 - Environment ID -> written from [host identities](modules/hosts/identities.json) where absent, so a reinstalled host keeps its saved environments
 - Mac desktop route -> `desktop-settings.json` returns to loopback exposure and Tailscale Serve on port 443, read at the app's next start
+
+Codex can finish its [policy migration](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/execpolicy/src/sandbox_migration.rs) separately in two homes. [T3 refuses to replace a local file](https://github.com/pingdotgg/t3code/issues/5817) when linking shared entries. If both homes already hold identical regular `.sandbox_migration` files containing `v1` and a newline, Forge exchanges the managed shadow copy for a link. The original stays under `$XDG_STATE_HOME/t3-repair` (default `~/.local/state/t3-repair`). Missing or different markers stay untouched. Refresh only the affected instance if T3 already disabled it.
 
 Sign in to each unauthenticated instance once per host under Settings → Providers in T3. Forge writes no credential, and each Claude account keeps its own sign-in and sessions. Read the reconcile log with `journalctl --user -u t3-reconcile` on an agent host or in `~/Library/Logs/launchd/t3-reconcile.log` on the Mac. [Remote access](https://t3.codes/docs/remote-access) · [T3 user service](https://t3.codes/docs/background-service) · [Reconcile program](modules/dev/t3-reconcile.jq)
 

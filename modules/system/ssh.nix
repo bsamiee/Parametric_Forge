@@ -79,7 +79,7 @@ let
               settings = {
                 HostName = peer.fqdn;
                 User = peer.user;
-                ForwardAgent = !agentHost peer;
+                ForwardAgent = !agentHost peer && source.iosSimulatorSsh != peer.name;
               }
               // lib.optionalAttrs (agentHost peer) { ServerAliveInterval = 15; };
             }

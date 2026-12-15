@@ -50,6 +50,18 @@ def cli(directory: Path, identity: str, args: list[str], /) -> None:
     )
 
 
+def usage_json() -> None:
+    """Emit Colab's balance, hourly rate and assignment count as JSON."""
+    state.auth_provider = AuthProvider.ADC
+    usage = state.client.get_consumption_user_info()
+    document = {
+        "balance_cu": usage.paid_compute_units_balance,
+        "usage_rate": usage.consumption_rate_hourly,
+        "active_assignments": usage.assignments_count,
+    }
+    sys.stdout.write(json.dumps(document, allow_nan=False) + "\n")
+
+
 # --- [ASSIGNMENT] ------------------------------------------------------------------------
 
 STOP_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
@@ -391,10 +403,12 @@ def main(slots: str, identity: str, mode: str, /, *args: str) -> None:
             raise ValueError(f"Colab account {owner} needs its isolated credentials at {credentials}")
         os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(credentials)
     os.environ.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "90")
-    match mode:
-        case "cli":
+    match mode, args:
+        case "cli", ("usage", "--json"):
+            usage_json()
+        case "cli", _:
             cli(directory, identity, list(args))
-        case "pi":
+        case "pi", _:
             for stop_signal in STOP_SIGNALS:
                 signal.signal(stop_signal, halt)
             with redirect_stdout(sys.stderr):

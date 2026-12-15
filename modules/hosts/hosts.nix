@@ -141,6 +141,24 @@ let
         );
         homeManager = defaultOption types.bool (spec.eval != null && !lib.elem "server" config.roles);
         aspects = listOption (types.enum (selectableAspectsFor config.class config.homeManager));
+        iosSimulator =
+          defaultOption (if config.class == "darwin" then types.bool else types.enum [ false ]) false
+          // {
+            description = "This Mac provides a local iOS Simulator.";
+          };
+        iosSimulatorSsh = nullable (
+          types.enum (
+            hosts
+            |> lib.filterAttrs (
+              peer: machine:
+              peer != name
+              && peer != "local"
+              && builtins.match "[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}" peer != null
+              && machine.iosSimulator
+            )
+            |> lib.attrNames
+          )
+        );
         stateVersion =
           mkOption {
             type =

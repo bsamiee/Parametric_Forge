@@ -28,7 +28,7 @@ $declared[0] as {$instances, $models, $settings}
 | input as $live
 | INDEX(inputs | objects | select(.instanceId | strings); .instanceId) as $caches
 | $live
-# A declared ID the document lacks is seeded unless the last run declared it, and one it holds takes its identity over the owner's row
+# Seed an unseen ID once. Existing instances take their declared identity over the owner's row.
 | reduce ($instances | to_entries[]) as {key: $id, value: $row} (.;
     if .providerInstances[$id] then .providerInstances[$id] |= restore($row)
     elif any($seeded.instances[]?; . == $id) then .
