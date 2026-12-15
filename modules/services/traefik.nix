@@ -43,9 +43,18 @@ in
       # --- [DEFINITIONS]
 
       config = {
-        local.ports = lib.mapAttrs' (
-          name: port: lib.nameValuePair (toString port) "traefik-${name}"
-        ) cfg.ports;
+        # Each uplink address holds both entry points, so the ledger leaves their ports free on the tailnet address
+        local.ports =
+          lib.mapCartesianProduct
+            (
+              { address, entry }:
+              lib.nameValuePair "${bracket address}:${toString cfg.ports.${entry}}" "traefik-${entry}"
+            )
+            {
+              address = config.local.host.addresses;
+              entry = lib.attrNames cfg.ports;
+            }
+          |> lib.listToAttrs;
         services.onepassword-secrets.secrets.cloudflareDnsToken = {
           reference = refs.CLOUDFLARE_DNS_TOKEN.ref;
           services = [ "traefik" ];

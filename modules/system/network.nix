@@ -205,12 +205,17 @@ let
       (
         { config, ... }:
         let
-          inherit (config.local) servicePorts;
+          inherit (config.local) ports servicePorts;
           inherit (config.local.site.network) services;
+          portOf = claim: lib.last (lib.splitString ":" claim);
+          # Claims on one address whose port another claim holds on every address
+          covered = lib.filter (claim: portOf claim != claim && ports ? ${portOf claim}) (
+            lib.attrNames ports
+          );
         in
         {
           options.local = {
-            # Bijective port ledger: "<port>" -> "<owner>"; conflicting claims fail eval with both file+line locations
+            # Port ledger: "<port>" claims a port on every address and "<address>:<port>" on one address, each for one owner; conflicting claims fail eval with both file+line locations
             ports = option (types.attrsOf types.str) { };
             servicePorts = mkOption {
               type = types.attrsOf types.port;
@@ -241,12 +246,16 @@ let
           };
           config = {
             local.servicePorts = lib.mkMerge (
-              [ { } ] ++ lib.mapAttrsToList (port: owner: { ${owner} = lib.toInt port; }) config.local.ports
+              [ { } ] ++ lib.mapAttrsToList (claim: owner: { ${owner} = lib.toInt (portOf claim); }) ports
             );
             assertions = [
               {
                 assertion = builtins.deepSeq config.local.servicePorts true;
                 message = "local.ports: conflicting port allocation";
+              }
+              {
+                assertion = covered == [ ];
+                message = "local.ports: ${lib.concatStringsSep ", " covered} repeat a port claimed on every address";
               }
             ];
           };

@@ -340,6 +340,7 @@ in
         settings = {
           on-unmatched = "fatal";
           excludes = [
+            "*.jq"
             "*.md"
             ".github/actions/nix-env/versions.json"
             "modules/macos/Casks/*.rb"

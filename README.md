@@ -45,26 +45,39 @@ Agent hosts use the [server profile](modules/dev/packages.nix) with native Codex
 Declare the host with the `server` and `agent-host` roles and enroll it under its Forge name in Tailscale. Forge generates an [OpenSSH alias](modules/system/ssh.nix) for the regular user at the host's MagicDNS address. The agent host alias disables SSH agent forwarding. The host's `-direct` alias remains its public root rescue route.
 
 Routes by task:
-- T3 environment -> Settings → Environments → Add environment → SSH, then the short alias (`lucky` or `derby`), and T3 starts or reuses its server there
-- Phone access -> T3's user service keeps the host reachable from its paired phone after the desktop disconnects
+- T3 environment -> Settings → Environments → Add environment → SSH, then the short alias (`lucky` or `derby`), and T3 reuses the host's server
+- Phone access -> `t3 pair --tailscale` on the host prints a pairing code for its Serve route, which T3's user service keeps up without the desktop
 - Remote terminal on the Mac -> Zellij on an agent host in the WezTerm command palette (⇧⌘P), attached over OpenSSH to the server's `main` session
 - Machines from Zellij -> `zellij action new-tab --layout peers`, Enter in a suspended pane, agent hosts attaching to their `main` session
 - Another terminal -> `ssh -t lucky zellij attach --create main`, after `ssh lucky zellij list-sessions` lists the sessions
 - One command, a file copy, or a shell -> plain `lucky` alias, as Forge requests a remote terminal on the Zellij routes alone
 
-Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. T3 threads stay in their own host's T3 state. [Remote access](https://t3.codes/docs/remote-access) · [T3 user service](https://t3.codes/docs/background-service) · [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
+Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. T3 threads stay in their own host's T3 state. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
 
-Select New worktree on each T3 environment for independent changes. A worktree beneath the host's development root stays within the project environment boundary. The agent role supplies Git LFS, `flakenv` and a Git identity scoped to this root. Use `nix develop -c <command>` when the shell has no activation hook. Private remote access is separate from a model login.
+New T3 threads default to a worktree under `.worktrees/t3` in the host's development root, within the project environment boundary. The agent role supplies Git LFS, `flakenv` and a Git identity scoped to this root. Use `nix develop -c <command>` when the shell has no activation hook. Private remote access is separate from a model login.
 
-### [02.2]-[GOOGLE_ON_THE_MAC]
+### [02.2]-[T3]
+
+T3 installs and updates its own server and desktop app, and one [module](modules/dev/t3.nix) derives every other T3 value from a host's class, user, roles and port ledger. Activation gives an agent host with no T3 user service one, through T3's nightly installer and `t3 service install` in the user's systemd manager. A drop-in for `t3code.service` sets T3's listening port, turns telemetry off and has T3 publish its own Tailscale Serve route on the first of ports 443, 8443 and 10000 that no listener claims on every address. Deploys never restart the service, and T3 reads the drop-in at its next start, after a nightly update or `t3 service restart`. On the Mac, the session environment turns telemetry off, and the desktop app keeps its server on loopback and publishes the same route once reopened.
+
+`t3-reconcile` runs on deploy, at login and whenever T3 rewrites a provider cache, and writes nothing once a host holds its declaration:
+- Provider instances and settings -> added once to `~/.t3/userdata/settings.json`, so one deleted in T3 stays deleted
+- Instance identity -> driver, config directory and executable path return to their declared values, and every other edit in T3 stays
+- Models -> Claude instances show their newest Fable and Opus, Codex instances their newest Astra and Sol, and Pi its newest DeepSeek
+- Default model -> moves to the newest model of its family
+- Claude accounts -> `~/.claude-t3/<account>` links `CLAUDE.md`, `settings.json`, `skills`, `agents`, `commands` and `plugins` from `~/.claude`
+- Environment ID -> written from [host identities](modules/hosts/identities.json) where absent, so a reinstalled host keeps its saved environments
+Sign in to each unauthenticated instance once per host under Settings → Providers in T3. Forge writes no credential, and each Claude account keeps its own sign-in and sessions. Read the reconcile log with `journalctl --user -u t3-reconcile` on an agent host or in `~/Library/Logs/launchd/t3-reconcile.log` on the Mac. [Remote access](https://t3.codes/docs/remote-access) · [T3 user service](https://t3.codes/docs/background-service) · [Reconcile program](modules/dev/t3-reconcile.jq)
+
+### [02.3]-[GOOGLE_ON_THE_MAC]
 
 Use `gslot open` for the browser directory. Where a site supports requesting an account, use `gslot open <service> <slot>`. In `gslot chat`, This chat selects a conversation project and Set default sets the month's CLI preference. `gslot notebook <slot> list` reads the chosen library across all pages. The official Workspace client `gwscli` manages its own account.
 
-In T3 on the Mac or Lucky, choose Pi · Colab for the account paying for the turn and send a message. Pi runs tools on that host. A fresh Colab GPU loads the abliterated DeepSeek V4.1 Flash 1214 Uncensored model, keeps the experts it cannot hold in system memory and serves later turns until 15 minutes pass without generation. For terminal use on the Mac, run `gslot colab [slot] --pi` in the checkout.
+In T3 on the Mac or an agent host, choose Pi · Colab for the account paying for the turn and send a message. Pi runs tools on that host. A fresh Colab GPU loads the abliterated DeepSeek V4.1 Flash 1214 Uncensored model, keeps the experts it cannot hold in system memory and serves later turns until 15 minutes pass without generation. For terminal use on the Mac, run `gslot colab [slot] --pi` in the checkout.
 
 `gslot colab [slot]` opens the shared [notebook](modules/cli/google/Colab_Private_LLM.ipynb) in a browser when `$XDG_STATE_HOME/colab/notebook` holds its Drive file ID. The notebook has a separate lifetime. Interrupt its cell to release the GPU. After a disconnect, `gslot exec <slot> -- colab sessions` lists that account’s assignments.
 
-### [02.3]-[GUEST_SANDBOX_AND_INVENTORY]
+### [02.4]-[GUEST_SANDBOX_AND_INVENTORY]
 
 For an isolated sandbox with a read-only project, run `VZVM_SSH_PORT=auto VZVM_WORKSPACE="$PWD" VZVM_WORKSPACE_RO=1 nix run .#vm-sandbox`. Use the reported port with `ssh -p "$port" sandbox`. The guest mounts the share at `/workspace` on first access. Each run has its own state unless you set `VZVM_STATE_DIR` or `VZVM_PERSIST_STATE=1`.
 

@@ -1,14 +1,17 @@
 {
     "derby": {
         "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMIq+vDotSkv7UyM+kEvYhEKh4gnIz7tRKZ38nuH4OEH",
-        "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH4fI2qhJD0H1Xaz5wv9IamsC1pxNRz1nSj4w087pGfI"
+        "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH4fI2qhJD0H1Xaz5wv9IamsC1pxNRz1nSj4w087pGfI",
+        "t3Environment": "24ea85b0-64e5-43d4-8292-e1e039ead94b"
     },
     "lucky": {
         "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE0HDuh5MWCWcHLltVktkShVDmCujlqNXpY2dfD5AtmJ",
-        "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBnv06JJHZXshr6ZPU/Bcu7j3U23YdwbhlL2E5rtXLUU"
+        "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBnv06JJHZXshr6ZPU/Bcu7j3U23YdwbhlL2E5rtXLUU",
+        "t3Environment": "ed9c3aa0-39c0-44e1-be19-da1d51c9589c"
     },
     "macbook": {
-        "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAPsEGnjsTVC9cOJLeZ194vpQwxNOCyVEmrrhLwSiVlX"
+        "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAPsEGnjsTVC9cOJLeZ194vpQwxNOCyVEmrrhLwSiVlX",
+        "t3Environment": "46de69bc-2cfd-4be9-bf8a-16981fd72f76"
     },
     "windows": {
         "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBsDM3fRQyfxktMbpAd6TSclc3LCMyDb0SM0zM4023Lu"
