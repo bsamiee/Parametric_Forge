@@ -65,6 +65,7 @@ let
     "pulumi"
     "rclone"
     "rhino-sdk-cpp"
+    "rhino-sdk-dotnet"
     "ruff"
     "ryl"
     "sparkle-tools"

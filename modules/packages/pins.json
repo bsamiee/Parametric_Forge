@@ -400,6 +400,11 @@
         "url": "https://www.powershellgallery.com/api/v2/package/ExchangeOnlineManagement/3.11.1",
         "version": "3.11.1"
     },
+    "expression": {
+        "hash": "sha256-mycKdYWECoz/Q6cHdYufPDnXlDhKRaNeGLQXUV4w/3k=",
+        "url": "https://files.pythonhosted.org/packages/01/32/cb21e3c6330b55f2ced893105d0cbb11925d3c6b87a1839168b5c2d35650/expression-7.0.0-py3-none-any.whl",
+        "version": "7.0.0"
+    },
     "extendscript-debug": {
         "hash": "sha256-HmkVDHO0ZVWhQQTGq3A2ZWeNFdoqvG3bXR81T+6D6/Y=",
         "url": "https://adobe.gallery.vsassets.io/_apis/public/gallery/publisher/adobe/extension/extendscript-debug/2.1.0/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage",
@@ -481,6 +486,16 @@
             }
         },
         "version": "24.24.0"
+    },
+    "grasshopper": {
+        "hash": "sha256-UbB6pdMFdUrYoKArSe/EEQje5dPcRyNnmbPKH7Q+t5M=",
+        "url": "https://api.nuget.org/v3-flatcontainer/grasshopper/9.3.26342.14001-rc/grasshopper.9.3.26342.14001-rc.nupkg",
+        "version": "9.3.26342.14001-rc"
+    },
+    "grasshopper2": {
+        "hash": "sha256-iGHwhLTPWX4nhYYsV9QcZf48xXqdN3M7XY0WAafZ/74=",
+        "url": "https://api.nuget.org/v3-flatcontainer/grasshopper2/9.3.26342.14001-rc/grasshopper2.9.3.26342.14001-rc.nupkg",
+        "version": "9.3.26342.14001-rc"
     },
     "higgsfield": {
         "assets": {
@@ -789,10 +804,32 @@
         },
         "version": "9.4.26348.18001"
     },
+    "rhino-sdk-dotnet": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-V6P6d3+O8l/QACVxrW5nNc7HpzI3cZ+NvbzugUd2SEk=",
+                "url": "https://files.mcneel.com/dujour/exe/20261214/rhino_9.4.26348.18001.exe"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-V6P6d3+O8l/QACVxrW5nNc7HpzI3cZ+NvbzugUd2SEk=",
+                "url": "https://files.mcneel.com/dujour/exe/20261214/rhino_9.4.26348.18001.exe"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-V6P6d3+O8l/QACVxrW5nNc7HpzI3cZ+NvbzugUd2SEk=",
+                "url": "https://files.mcneel.com/dujour/exe/20261214/rhino_9.4.26348.18001.exe"
+            }
+        },
+        "version": "9.4.26348.18001"
+    },
     "rhino-xcode": {
         "hash": "sha256-0q+ZffpWJNhjx8P+FeH06ctaevHrI9PsKi+Z97p+qcI=",
         "url": "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v9.2.26342.13001.tar.gz",
         "version": "9.2.26342.13001"
+    },
+    "rhinocommon": {
+        "hash": "sha256-BrwdUxu0ThmgBbtqxPS2ObbG2AMLjETOyDoemTxuqhE=",
+        "url": "https://api.nuget.org/v3-flatcontainer/rhinocommon/9.3.26342.14001-rc/rhinocommon.9.3.26342.14001-rc.nupkg",
+        "version": "9.3.26342.14001-rc"
     },
     "rive-cli": {
         "assets": {

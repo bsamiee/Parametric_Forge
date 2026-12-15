@@ -686,6 +686,23 @@ let
           platforms = [ "aarch64-darwin" ];
         };
       };
+      rhino-sdk-dotnet = {
+        mainProgram = null;
+        sourceProvenance = [ "binaryBytecode" ];
+        description = "NuGet packages of the RhinoCommon, Grasshopper, and Grasshopper 2 assemblies in the Rhino daily";
+        homepage = "https://developer.rhino3d.com/guides/rhinocommon/";
+        source = {
+          kind = "rhino-sdk";
+          inherit (rhinoDaily) url cadence regex;
+          index = "https://s3.amazonaws.com/files.na.mcneel.com/?list-type=2&prefix=dujour/exe/{day}/rhino_{line}.";
+          download = "https://files.mcneel.com/";
+          platforms = [
+            "aarch64-darwin"
+            "aarch64-linux"
+            "x86_64-linux"
+          ];
+        };
+      };
       rive-cli = {
         mainProgram = "rive";
         description = "Rive scene build, verify, and capture command line";
@@ -1038,6 +1055,13 @@ let
 
   # --- [SOURCES] ------------------------------------------------------------------------
 
+  nugetSource = id: {
+    kind = "index";
+    url = "https://api.nuget.org/v3-flatcontainer/${id}/index.json";
+    regex = ''"([0-9][^"]*)"'';
+    semverSort = true;
+    assetUrl = "https://api.nuget.org/v3-flatcontainer/${id}/{ver}/${id}.{ver}.nupkg";
+  };
   sources = lib.mapAttrs (_: source: { kind = "github"; } // source) (
     lib.mapAttrs (_: def: def.source) packageDefs
     // lib.mapAttrs' (
@@ -1055,22 +1079,21 @@ let
     // modelSources
     // {
       dotnet-sdk = dotnetSdk;
+      # Repository scripts match Ok and Error as classes, which the nixpkgs release declares as functions
+      expression = {
+        kind = "pypi";
+        pkg = "expression";
+        wheel = "py3-none-any.whl";
+      };
       rhino-mac = rhinoDaily;
       rhino-xcode = rhinoProject;
     }
-    // lib.mapAttrs (
-      _: tool:
-      let
-        id = lib.toLower tool.nugetName;
-      in
-      {
-        kind = "index";
-        url = "https://api.nuget.org/v3-flatcontainer/${id}/index.json";
-        regex = ''"([0-9][^"]*)"'';
-        semverSort = true;
-        assetUrl = "https://api.nuget.org/v3-flatcontainer/${id}/{ver}/${id}.{ver}.nupkg";
-      }
-    ) dotnetTools
+    // lib.genAttrs [
+      "grasshopper"
+      "grasshopper2"
+      "rhinocommon"
+    ] nugetSource
+    // lib.mapAttrs (_: tool: nugetSource (lib.toLower tool.nugetName)) dotnetTools
   );
   # Media, typography, and workstation recipes scoped to Darwin workstations
   darwinOnlyPackages = [

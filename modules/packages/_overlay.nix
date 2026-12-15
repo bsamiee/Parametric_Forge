@@ -627,6 +627,49 @@ let
           ]}
         '';
       };
+    # nuget.org carries McNeel's release candidates alone, so each package it publishes takes the assemblies the daily installs
+    rhino-sdk-dotnet =
+      { version, ... }:
+      let
+        package =
+          id:
+          let
+            published = manifest.pins.${id};
+          in
+          ''
+            unzip -q ${bp.fetchurl { inherit (published) url hash; }} -d ${id} -x .signature.p7s
+            substituteInPlace ${id}/*.nuspec --replace-fail "${published.version}" "${version}-daily"
+            for file in ${id}/{lib,ref}/*/*.{dll,xml}; do
+              framework="$(basename "$(dirname "$file")")"
+              runtime="''${runtimes[$framework]?no Rhino runtime folder holds this framework}"
+              cp "$(find "$app"/Plug-ins/Grasshopper{,2/"$framework"} "$app/System/$runtime" "$app/System" \
+                -maxdepth 1 -iname "$(basename "$file")" -print -quit)" "$file"
+            done
+            find ${id} -type f -exec chmod 644 {} + -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
+            (cd ${id} && find . -type f | sort | TZ=UTC zip -q -X -nw -@ "$out/${id}.${version}-daily.nupkg")
+          '';
+      in
+      {
+        nativeBuildInputs = [
+          bp.cabextract
+          bp.msitools
+          bp.unzip
+          bp.zip
+        ];
+        install = ''
+          shopt -s nullglob
+          cabextract -q -F a0 "$src"
+          msiextract a0 > /dev/null
+          app="PFiles64/Rhino ${lib.versions.major version}"
+          declare -A runtimes=([net48]="" [net8.0]=netcore)
+          mkdir "$out"
+          ${lib.concatMapStrings package [
+            "grasshopper"
+            "grasshopper2"
+            "rhinocommon"
+          ]}
+        '';
+      };
   };
 
   # --- [RELEASES] -----------------------------------------------------------------------
@@ -925,5 +968,13 @@ in
         lib.genAttrs [ "buildPythonApplication" "buildPythonPackage" ] (name: skipChecks pyPrev.${name})
       )
     )
+    (_pyFinal: pyPrev: {
+      expression = pyPrev.expression.overridePythonAttrs {
+        inherit (manifest.pins.expression) version;
+        src = final.fetchurl { inherit (manifest.pins.expression) url hash; };
+        pyproject = null;
+        format = "wheel";
+      };
+    })
   ];
 }

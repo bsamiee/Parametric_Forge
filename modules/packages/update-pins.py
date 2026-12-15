@@ -193,7 +193,7 @@ class BlenderDailySource(SourceBase, frozen=True, rename="camel", tag="blender-d
 
 
 class RhinoSdkSource(SourceBase, frozen=True, rename="camel", tag="rhino-sdk", kw_only=True):
-    """McNeel publishes native SDKs by calendar month and service release."""
+    """McNeel lists Windows installers by day and native SDKs by month, each under its service release."""
 
     url: str
     regex: str
@@ -649,10 +649,7 @@ async def blender_daily(r: Resolver, source: BlenderDailySource, old: Pin | None
     """Pin the newest alpha whose commit is published for every platform the source names."""
     feeds = await gather_map(tuple((url, partial(r.content, url)) for url in source.feeds))
     builds = tuple(
-        row
-        for feed in feeds.values()
-        for row in DECODE_BLENDER(feed)
-        if (row.risk_id, row.branch) == ("alpha", "main") and (row.architecture, row.file_extension) == source.builds.get(row.platform)
+        row for feed in feeds.values() for row in DECODE_BLENDER(feed) if (row.risk_id, row.branch) == ("alpha", "main") and (row.architecture, row.file_extension) == source.builds.get(row.platform)
     )
     commits = frozenset.intersection(*(frozenset(row.hash for row in builds if row.platform == platform) for platform in source.builds))
     match max((row for row in builds if row.hash in commits), key=lambda row: int(row.file_mtime), default=None):
@@ -689,22 +686,23 @@ async def duckdb(r: Resolver, source: DuckDBSource, old: Pin | None, /) -> Pin:
 
 
 async def rhino_sdk(r: Resolver, source: RhinoSdkSource, old: Pin | None, /) -> Pin:
-    """Match the Mac daily to the newest published SDK on its line. The build suffixes differ."""
+    """Pin the newest Windows build no later than the Mac daily, as each platform numbers its own build of one daily."""
     match re.search(source.regex, (await r.content(source.url)).decode()):
         case None:
             raise LookupError(f"{source.url} lists no Rhino daily")
         case version_match:
-            major, minor, day, _ = version_match[1].split(".")
-    month = date.strptime(day, "%y%j").strftime("%Y%m")
-    listing = await r.content(source.index.format(month=month, series=major + minor))
+            daily = version_match[1]
+    major, minor, stamp, _ = daily.split(".")
+    built = date.strptime(stamp, "%y%j")
+    listing = await r.content(source.index.format(day=f"{built:%Y%m%d}", month=f"{built:%Y%m}", line=f"{major}.{minor}", series=major + minor))
     candidates = (
         (version, path)
-        for path, version in re.findall(r"<Key>(dujour/exe/\d+/rh\d+sdk_([0-9.]+)\.msi)</Key>", listing.decode())
-        if version.startswith(f"{major}.{minor}.")
+        for path, version in re.findall(r"<Key>([^<]+_([0-9.]+)\.(?:exe|msi))</Key>", listing.decode())
+        if version.startswith(f"{major}.{minor}.") and precedence(version) <= precedence(daily)
     )
     match max(candidates, key=lambda pair: precedence(pair[0]), default=None):
         case None:
-            raise LookupError(f"McNeel lists no {major}.{minor} SDK for {month}")
+            raise LookupError(f"McNeel lists no Windows build up to {daily}")
         case version, path:
             return await r.pin(source, version, dict.fromkeys(source.platforms, source.download + path), old)
 
