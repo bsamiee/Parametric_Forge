@@ -7,7 +7,7 @@ def restore($row):
   | del(($row.retired | objects | keys[]) as $key | .config[$key] | select(. == $row.retired[$key]))
   | INDEX(.environment[]?; .name) as $own
   | . * $identity
-  | (select($identity.environment).environment) = [$own + INDEX($identity.environment[]?; .name) | .[]];
+  | (select($identity.environment).environment) = [$own * INDEX($identity.environment[]?; .name) | .[]];
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
