@@ -135,6 +135,9 @@ $setup.knownFolders.GetEnumerator() | ForEach-Object {
 $pinned = @($shell.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}').Items() | ForEach-Object Path)
 $setup.pins.Where({ $_ -notin $pinned -and (Test-Path -LiteralPath $_) }).ForEach({ $shell.Namespace($_).Self.InvokeVerb('pintohome') })
 
+# Tools present in the guest prune their own caches and superseded versions
+$setup.clean.Where({ Get-Command $_.program -ErrorAction Ignore }).ForEach({ $null = & $_.program $_.args })
+
 # Ledger of what this apply owns; resources advance only when configure converged
 @{ resources = $Configured -eq 0 ? $document : $applied.resources; files = @($setup.files.Keys) } | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $ledger
 # 3010: the rename applies on the next restart

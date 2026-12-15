@@ -16,7 +16,7 @@ in
     }:
     let
       inherit (config.local) user;
-      app = config.local.applications.parallels or null;
+      app = config.local.applications.parallels;
       json = pkgs.formats.json { };
       powertoys = import ./_powertoys.nix { inherit lib; };
       prlctl = "${app.path}/Contents/MacOS/prlctl";
@@ -178,6 +178,7 @@ in
             "Microsoft.VisualStudio.Workload.VCTools"
             "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
           ];
+          openSshClient = "OpenSSH.Client~~~~0.0.1.0";
 
           # --- [CONFIGURATION]
 
@@ -242,28 +243,22 @@ in
                   status = "Running";
                 };
               }
-              # 1Password's agent serves the OpenSSH pipe only while the stock agent service stays off
+              # 1Password's agent serves the OpenSSH pipe only while no stock agent service holds it
               {
                 type = "Microsoft.Windows/Service";
                 name = "ssh-agent";
                 dependsOn = [ "Microsoft.OpenSSH.Preview" ];
                 properties = {
                   name = "ssh-agent";
-                  startType = "Disabled";
-                  status = "Stopped";
+                  _exist = false;
                 };
               }
-              # Win32-OpenSSH from WinGet replaces the inbox client
-              {
-                type = "Microsoft.Windows/FeatureOnDemandList";
-                name = "capabilities";
-                properties.capabilities = [
-                  {
-                    identity = "OpenSSH.Client~~~~0.0.1.0";
-                    state = "NotPresent";
-                  }
-                ];
-              }
+              # Win32-OpenSSH from WinGet replaces the inbox client; DISM's API refuses the packaged DSC and pwsh
+              # (dism_dsc and the DISM cmdlets fail with REGDB_E_CLASSNOTREG), so the capability goes through Dism.exe
+              (script "openssh-client" [ "Microsoft.OpenSSH.Preview" ]
+                "[bool]((Dism.exe /Online /English /Get-CapabilityInfo /CapabilityName:${openSshClient}) -match '^State : Not Present')"
+                "Dism.exe /Online /English /Quiet /NoRestart /Remove-Capability /CapabilityName:${openSshClient}"
+              )
               (script "experimental-features" [ "Microsoft.PowerShell" ]
                 "-not (Get-ExperimentalFeature | Where-Object Enabled -EQ $false)"
                 "Get-ExperimentalFeature | Where-Object Enabled -EQ $false | Enable-ExperimentalFeature -Scope CurrentUser"
@@ -322,6 +317,56 @@ in
             acl."%ProgramData%\\ssh\\administrators_authorized_keys" =
               "/inheritance:r /grant Administrators:F /grant SYSTEM:F";
             inherit (config.local.powershell) inits;
+            # Each apply ends with the cleaners whose program resolves: superseded app versions, components, and caches
+            clean = [
+              {
+                program = "scoop.cmd";
+                args = [
+                  "cleanup"
+                  "--all"
+                  "--cache"
+                ];
+              }
+              {
+                program = "uv";
+                args = [
+                  "cache"
+                  "prune"
+                ];
+              }
+              {
+                program = "pnpm";
+                args = [
+                  "store"
+                  "prune"
+                ];
+              }
+              {
+                program = "dotnet";
+                args = [
+                  "nuget"
+                  "locals"
+                  "http-cache"
+                  "--clear"
+                ];
+              }
+              {
+                program = "atuin";
+                args = [
+                  "store"
+                  "compact"
+                ];
+              }
+              {
+                program = "Dism.exe";
+                args = [
+                  "/Online"
+                  "/Cleanup-Image"
+                  "/StartComponentCleanup"
+                  "/Quiet"
+                ];
+              }
+            ];
             # Shortcuts installers drop leave both desktops
             desktops = [
               "shell:Desktop"
@@ -463,7 +508,8 @@ in
             prl() { ${lib.escapeShellArg prlctl} "$@"; }
             # prlctl exec reports guest codes above 255 and dropped Tools sessions alike as 255, so every call is bounded
             guest() { timeout ${toString timeouts.guest} ${lib.escapeShellArg prlctl} exec "$vm" "$@"; }
-            encode() { iconv -f UTF-8 -t UTF-16LE <<<"$1" | base64; }
+            # Windows PowerShell serializes progress records to a redirected stderr as CLIXML
+            encode() { iconv -f UTF-8 -t UTF-16LE <<<"\$ProgressPreference = 'SilentlyContinue'; $1" | base64; }
             info() { prl list -i -j "$vm" | jq '.[0]'; }
             stage=''${ mktemp -d; }
             toolchain=""
@@ -562,8 +608,15 @@ in
               Register-ScheduledTask -TaskName $share -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\$entry.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) | Start-ScheduledTask
             "; }" >/dev/null
             deadline=$((SECONDS + ${toString timeouts.apply}))
-            until code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ -n $code ]]; do
+            exited() { code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ -n $code ]]; }
+            # A guest stop or ended session kills the task before it writes the exit file, leaving it Ready with none
+            ended() { [[ $(guest schtasks /query /tn "$share" /fo csv /nh 2>/dev/null) == *'"Ready"'* ]] && ! exited; }
+            until exited; do
               ((SECONDS < deadline)) || exit 69
+              ! ended || {
+                printf '%s: guest task ended without an exit code; rerun %s\n' "$share" "$share" >&2
+                exit 1
+              }
               sleep 5
             done
             guest cmd /d /c type '${state}\setup.log' || :
@@ -612,6 +665,6 @@ in
         };
     in
     {
-      home.packages = lib.optionals (app != null) (lib.mapAttrsToList (_: mkSetup) guests);
+      home.packages = lib.mapAttrsToList (_: mkSetup) guests;
     };
 }
