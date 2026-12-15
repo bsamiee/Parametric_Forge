@@ -200,7 +200,6 @@ in
       id = "com.apple.SFSymbols-beta";
       path = "/Applications/SF Symbols Beta.app";
       cask = "sf-symbols@beta";
-      greedy = true;
     };
     t3Code = {
       id = "com.t3tools.t3code";

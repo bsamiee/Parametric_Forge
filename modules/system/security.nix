@@ -12,29 +12,33 @@
 
         # --- [MCX_PAYLOAD]
 
-        # Payload UUIDs derive from their identifiers, so a profile update replaces the installed one
+        # Installs replace a profile by identifier, and UUIDs derive from content, so an installed
+        # UUID marks the current version
         payload =
           name: settings:
           let
-            id = "${network.reverseDns}.${name}";
-            hash = lib.toUpper (builtins.hashString "sha256" id);
+            body = settings // {
+              PayloadIdentifier = "${network.reverseDns}.${name}";
+              PayloadVersion = 1;
+            };
           in
-          settings
+          body
           // {
-            PayloadIdentifier = id;
-            PayloadVersion = 1;
-            PayloadUUID = builtins.match "(.{8})(.{4})(.{4})(.{4})(.{12}).*" hash |> lib.concatStringsSep "-";
+            PayloadUUID =
+              builtins.toJSON body
+              |> builtins.hashString "sha256"
+              |> lib.toUpper
+              |> builtins.match "(.{8})(.{4})(.{4})(.{4})(.{12}).*"
+              |> lib.concatStringsSep "-";
           };
         profile =
           name: displayName: content:
-          lib.generators.toPlist { escape = true; } (
-            payload name {
-              PayloadType = "Configuration";
-              PayloadDisplayName = displayName;
-              PayloadScope = "System";
-              PayloadContent = map (row: payload "${name}.${row.name}" row.value) content;
-            }
-          );
+          payload name {
+            PayloadType = "Configuration";
+            PayloadDisplayName = displayName;
+            PayloadScope = "System";
+            PayloadContent = map (row: payload "${name}.${row.name}" row.value) content;
+          };
         forced = domain: settings: {
           name = "pref.${domain}";
           value = {
@@ -43,46 +47,21 @@
             PayloadContent.${domain}.Forced = [ { mcx_preference_settings = settings; } ];
           };
         };
-      in
-      {
-        imports = [ siteOptions ];
 
-        # --- [SUDO]
+        # --- [PROFILES]
 
-        # macOS's %admin rule keeps a password on sudo -v, the check xcodes runs before its sudo steps
-        security.sudo.extraConfig = ''
-          Defaults env_keep += "NIX_CONFIG"
-          Defaults always_set_home
-          Defaults verifypw=any
-          ${user.username} ALL=(ALL) NOPASSWD: ALL
-        '';
-        security.pam.services.sudo_local.enable = false;
+        profiles = {
+          unified-log-private-data = profile "logging.private-data" "Unified log private data" [
+            {
+              name = "system";
+              value = {
+                PayloadType = "com.apple.system.logging";
+                System."Enable-Private-Data" = true;
+              };
+            }
+          ];
 
-        # --- [FIREWALL]
-
-        networking.applicationFirewall.enable = false;
-
-        # --- [GATEKEEPER]
-
-        system.defaults.CustomSystemPreferences."/Library/Preferences/com.apple.security".GKAutoRearm =
-          false;
-
-        # --- [CONFIG_FILES]
-
-        environment.etc = {
-          "mobileconfig/unified-log-private-data.mobileconfig".text =
-            profile "logging.private-data" "Unified log private data"
-              [
-                {
-                  name = "system";
-                  value = {
-                    PayloadType = "com.apple.system.logging";
-                    System."Enable-Private-Data" = true;
-                  };
-                }
-              ];
-
-          "mobileconfig/apple-intelligence-off.mobileconfig".text =
+          apple-intelligence-off =
             profile "apple-intelligence-off" "Disable Apple Intelligence, Siri & Time Machine"
               [
                 # Restrictions bind only supervised Macs, and the Forced MCX payloads bind this one
@@ -132,11 +111,58 @@
                 (forced ".GlobalPreferences" { NSAutomaticInlinePredictionEnabled = false; })
               ];
         };
+      in
+      {
+        imports = [ siteOptions ];
 
-        # --- [DEVELOPER_TOOLS]
+        # --- [SUDO]
 
+        # macOS's %admin rule keeps a password on sudo -v, the check xcodes runs before its sudo steps
+        security.sudo.extraConfig = ''
+          Defaults env_keep += "NIX_CONFIG"
+          Defaults always_set_home
+          Defaults verifypw=any
+          ${user.username} ALL=(ALL) NOPASSWD: ALL
+        '';
+        security.pam.services.sudo_local.enable = false;
+
+        # --- [FIREWALL]
+
+        networking.applicationFirewall.enable = false;
+
+        # --- [GATEKEEPER]
+
+        system.defaults.CustomSystemPreferences."/Library/Preferences/com.apple.security".GKAutoRearm =
+          false;
+
+        # --- [CONFIG_FILES]
+
+        environment.etc = lib.mapAttrs' (
+          name: body:
+          lib.nameValuePair "mobileconfig/${name}.mobileconfig" {
+            text = lib.generators.toPlist { escape = true; } body;
+          }
+        ) profiles;
+
+        # --- [ACTIVATION]
+
+        # macOS installs configuration profiles only after the owner approves them in System Settings,
+        # so each profile whose current UUID is missing opens there while the owner holds the console;
+        # a switch from a signed-out or remote session leaves them for the next one
         system.activationScripts.postActivation.text = ''
           [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
+          _profiles=''${ /usr/bin/profiles show -type configuration -output stdout-xml; }
+          _pending=()
+          ${lib.concatMapAttrsStringSep "\n" (
+            name: body:
+            "[[ $_profiles == *${lib.escapeShellArg "<string>${body.PayloadUUID}</string>"}* ]] || _pending+=(${
+              lib.escapeShellArg "/etc/${config.environment.etc."mobileconfig/${name}.mobileconfig".target}"
+            })"
+          ) profiles}
+          (( ! ''${#_pending[@]} )) || [[ ''${ /usr/bin/stat -f %Su /dev/console; } != ${lib.escapeShellArg user.username} ]] ||
+            /bin/launchctl asuser "''${ /usr/bin/id -u ${lib.escapeShellArg user.username}; }" /usr/bin/sudo -u ${lib.escapeShellArg user.username} \
+              /usr/bin/open "''${_pending[@]}" x-apple.systempreferences:com.apple.Profiles-Settings.extension
+          unset _profiles _pending
         '';
       };
 

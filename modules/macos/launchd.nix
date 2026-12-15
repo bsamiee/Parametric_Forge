@@ -37,7 +37,7 @@
                 ProcessType = lib.mkDefault "Background";
                 StandardOutPath = lib.mkDefault "${logDir}/${name}.log";
                 StandardErrorPath = lib.mkDefault "${logDir}/${name}.log";
-                EnvironmentVariables = lib.mkIf (name != "gui-env") (lib.mapAttrs (_: lib.mkDefault) agentBaseEnv);
+                EnvironmentVariables = lib.mapAttrs (_: lib.mkDefault) agentBaseEnv;
               };
             }
           )

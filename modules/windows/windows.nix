@@ -421,9 +421,10 @@ in
             | (.configuration | tojson), (.scoopfile | tojson)
           '';
           separator = builtins.fromJSON ''"\u000c"'';
+          # Sync server registers its owner account under the GitHub owner name
+          atuinOwner = config.local.site.network.github.owner;
           atuinTemplate = pkgs.writeText "${share}-atuin.tpl" (
             lib.concatMapStrings (name: "{{ ${refs.${name}.ref} }}${separator}") [
-              "ATUIN_USERNAME"
               "ATUIN_PASSWORD"
               "ATUIN_KEY"
             ]
@@ -575,15 +576,16 @@ in
             # PowerToys starts at sign-in; a second launch would only open its settings window
             guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "\$null = @(Get-Process PowerToys -ErrorAction Ignore).Count -or (Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}')))"; }"
 
-            # Atuin joins the Mac's synced history; credentials resolve in one batched op inject with PowerShell single-quote escaping
+            # Atuin joins the owner's synced history: a session for another account, or none, logs out and
+            # logs in again, with the password and key from one op inject read through atuin's own variables
             # PowerShell expands these in the guest
             # shellcheck disable=SC2016
-            atuin=${lib.escapeShellArg "${machinePath}; atuin"}
+            guest_path=${lib.escapeShellArg machinePath}
             ps_quote() { printf "'%s'" "''${1//\'/\'\'}"; }
-            guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$atuin status"; }" 2>/dev/null | grep -q Username || {
+            guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$guest_path; exit [int]((atuin status 2>\$null) -cnotcontains 'Username: ${atuinOwner}')"; }" || {
               mapfile -d $'\f' -t atuin_creds < <(op inject --in-file ${atuinTemplate})
               wait "$!"
-              guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$atuin login -u ''${ ps_quote "''${atuin_creds[0]}"; } -p ''${ ps_quote "''${atuin_creds[1]}"; } -k ''${ ps_quote "''${atuin_creds[2]}"; }"; }"
+              guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$guest_path; \$env:ATUIN_PASSWORD = ''${ ps_quote "''${atuin_creds[0]}"; }; \$env:ATUIN_ENCRYPTION_KEY = ''${ ps_quote "''${atuin_creds[1]}"; }; atuin logout; atuin login --username ${atuinOwner}"; }"
             }
 
             # --- [TAILNET]
