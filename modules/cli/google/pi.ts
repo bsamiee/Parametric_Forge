@@ -13,7 +13,7 @@ function connect(id: string, contextWindow: number, ui?: ExtensionContext["ui"])
     const progress = createInterface({ input: owner.stderr })
     progress.on("line", line => {
         diagnostic = (diagnostic + line + "\n").slice(-1600)
-        if (/^(Requesting |Downloading |Loading |Ready |\[colab\])/.test(line)) ui?.setWorkingMessage(line)
+        if (/^(Requesting |Waiting |Downloading |Loading |Ready |\[colab\])/.test(line)) ui?.setWorkingMessage(line)
     })
     const ready = createInterface({ input: owner.stdout })[Symbol.asyncIterator]().next().then(async line => {
         if (line.done) {

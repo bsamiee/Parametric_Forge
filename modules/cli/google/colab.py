@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from contextlib import contextmanager, redirect_stdout, suppress
 import fcntl
+import itertools
 import os
 from pathlib import Path
 import secrets
@@ -12,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 from colab_cli.auth import AuthProvider
 from colab_cli.cli import app
@@ -70,12 +72,13 @@ def assignment(directory: Path, gpu: str, /) -> Generator[str]:
 
 
 def allocate(name: str, gpu: Accelerator, /) -> None:
-    """Change hardware only for a capacity failure with no intervening assignment."""
+    """Change hardware only for a capacity failure with no intervening assignment, and wait out shortages until Pi closes."""
     before = {a.endpoint for a in state.client.list_assignments()}
     os.environ.setdefault("COLAB_CLI_ASSIGN_RETRIES", "1")
     # Smaller Colab machines lack the combined GPU and system memory for the model.
-    devices = dict.fromkeys((gpu, Accelerator.H100))
-    for device in devices:
+    devices = tuple(dict.fromkeys((gpu, Accelerator.H100)))
+    deadline = time.monotonic() + 30 * 60
+    for device in itertools.cycle(devices):
         if select.select([sys.stdin], [], [], 0)[0]:
             raise InterruptedError("Pi closed before allocation")
         try:
@@ -88,11 +91,16 @@ def allocate(name: str, gpu: Accelerator, /) -> None:
                 raise
             if any(a.endpoint not in before for a in state.client.list_assignments()):
                 raise RuntimeError("An assignment appeared during allocation. Inspect colab sessions before retrying.") from error
-    raise RuntimeError("Colab has no capacity for this model right now. Try again later.")
+        if device == devices[-1]:
+            if time.monotonic() > deadline:
+                raise RuntimeError("Colab had no capacity for this model for 30 minutes. Try again later.")
+            print("Waiting for Colab capacity…", flush=True)
+            if select.select([sys.stdin], [], [], 30)[0]:
+                raise InterruptedError("Pi closed before allocation")
 
 
 def serve(directory: Path, program: str, gpu: str, model: str, context: str, /) -> None:
-    """Pi owns stdin. SSH owns the runtime program, with one fresh identity and local port per turn."""
+    """Pi owns stdin. SSH owns the runtime program, with one fresh identity and local port per runtime."""
     with tempfile.TemporaryDirectory() as scratch, socket.create_server(("127.0.0.1", 0)) as listener:
         port = str(listener.getsockname()[1])
         endpoint = f"127.0.0.1:{port}"

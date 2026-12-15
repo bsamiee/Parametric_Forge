@@ -278,7 +278,7 @@ in
               {
                 name = "colab";
                 description = "Open the shared Colab notebook in the selected account";
-                flags."--pi" = "Use Pi with one Colab runtime per turn";
+                flags."--pi" = "Use Pi with a Colab runtime kept until 15 idle minutes";
                 completion.positional = [ colabSlots ];
               }
               {

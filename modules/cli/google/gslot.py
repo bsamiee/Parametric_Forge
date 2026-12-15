@@ -1271,7 +1271,7 @@ def colab_command(cfg: AppConfig, args: list[str], /) -> int:
     """Open the shared notebook or launch Pi on the selected account."""
     parser = argparse.ArgumentParser(prog="gslot colab", description=colab_command.__doc__)
     parser.add_argument("slot", nargs="?", default=cfg.default_colab_slot, choices=tuple(slot.name for slot in cfg.slots if slot.colab))
-    parser.add_argument("--pi", action="store_true", help="Run Pi with a fresh Colab runtime for each turn")
+    parser.add_argument("--pi", action="store_true", help="Run Pi with a Colab runtime kept until 15 idle minutes")
     options = parser.parse_args(args)
     if options.pi:
         os.execve(cfg.pi_colab, [cfg.pi_colab], os.environ | {"GOOGLE_SLOT": options.slot})

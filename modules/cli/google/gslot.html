@@ -644,7 +644,7 @@
         <p>This chat keeps its project from the first message. Set default changes the CLI and new chats for this calendar month. Caps apply before credits. Alerts only send notifications.</p>
         <div class="hero-cards">
           <div class="hero-card"><b>Gemini · ${esc(active)}</b><span>${esc(account?.api_project || "Project unknown")} · See Cloud credits for remaining grants.</span></div>
-          ${account?.colab_url ? `<div class="hero-card"><b>Colab · ${esc(active)}</b><span>${balance == null ? "Balance unknown" : balance.toLocaleString() + " CU"} · Choose Pi · Colab · ${esc(active.charAt(0).toUpperCase() + active.slice(1))} in T3. Each turn starts a GPU and requests release when it finishes. For the terminal, use <code>gslot colab ${esc(active)} --pi</code>.</span></div>` : ""}
+          ${account?.colab_url ? `<div class="hero-card"><b>Colab · ${esc(active)}</b><span>${balance == null ? "Balance unknown" : balance.toLocaleString() + " CU"} · Choose Pi · Colab · ${esc(active.charAt(0).toUpperCase() + active.slice(1))} in T3. The first turn starts a GPU, which stays for later turns until 15 minutes pass without generation. For the terminal, use <code>gslot colab ${esc(active)} --pi</code>.</span></div>` : ""}
           <div class="hero-card"><b>Notebook · ${esc(active)}</b><span>${account?.notebook?.owned == null ? "Library count unknown" : account.notebook.owned + " owned"} · CLI ${esc(notebookLabel(account?.notebook))}</span></div>
         </div>
       </div>`;
