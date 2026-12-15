@@ -549,6 +549,7 @@ in
               )
               // lib.optionalAttrs useSccache {
                 SCCACHE_DIR = "${root}/.cache/sccache";
+                EM_COMPILER_WRAPPER = "sccache";
               }
               # CMake refreshes its cached system environment when the C/C++ tools or the Apple SDK change
               // lib.optionalAttrs (exists "CMakePresets.json") {

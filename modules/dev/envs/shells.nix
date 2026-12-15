@@ -243,12 +243,16 @@ let
 
               profile = pkgs.buildEnv {
                 name = "${name}-env";
-                # First declared provider wins among packages of equal priority
+                # First declared provider wins among packages of equal priority; merging meta keeps the
+                # outputsToInstall that lib.setPrio's overrideAttrs resets to out (shellcheck's binary is in bin)
                 paths = lib.imap0 (
                   index: package:
-                  lib.setPrio (
-                    (package.meta.priority or lib.meta.defaultPriority) * (lib.length packages + 1) + index
-                  ) package
+                  package
+                  // {
+                    meta = package.meta or { } // {
+                      priority = (package.meta.priority or lib.meta.defaultPriority) * (lib.length packages + 1) + index;
+                    };
+                  }
                 ) packages;
                 pathsToLink = [
                   "/bin"
