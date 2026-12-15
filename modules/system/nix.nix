@@ -376,9 +376,11 @@ in
         channel.enable = false;
         extraOptions = "!include ${secretFiles.tokens}";
         # Upstream nixpkgs.flake.setFlakeRegistry registers nixpkgs beside this checkout
-        registry.platform.to = lib.mkIf (!isServer) {
-          type = "git";
-          url = "file://${host.flakeRoot}";
+        registry = lib.optionalAttrs (!isServer) {
+          platform.to = {
+            type = "git";
+            url = "file://${host.flakeRoot}";
+          };
         };
         # Tailnet ACL excludes tag:server -> tag:server SSH; VMs and agent sandboxes build locally
         buildMachines = lib.optionals (!isVm && !isServer && !runsAgents) (
