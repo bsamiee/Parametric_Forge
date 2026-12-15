@@ -151,6 +151,7 @@ in
       # Dependencies install with their dependents, as the .NET runtime does with C#
       extensionSpec = {
         release = [
+          "ast-grep.ast-grep-vscode"
           "astral-sh.ty"
           "charliermarsh.ruff"
           "ctcuff.font-preview"
