@@ -347,11 +347,12 @@ in
       '';
     };
 
+  # Servers carry no Home Manager, so a store copy of the operator's public key selects the forwarded agent key
   config.flake.modules.nixos.role-agent-host =
     { config, pkgs, ... }:
     {
       environment.systemPackages = [
-        (colabTools pkgs config.home-manager.users.${config.local.user.username}.local.ssh.identityFile)
+        (colabTools pkgs "${pkgs.writeText "id_ed25519.pub" "${config.local.user.sshPublicKey}\n"}")
       ];
     };
 }
