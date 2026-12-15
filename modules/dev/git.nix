@@ -36,7 +36,7 @@
       ...
     }:
     let
-      inherit (config.local) host theme user;
+      inherit (config.local) theme user;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (theme) roles;
       inherit (roles) git;
@@ -73,11 +73,6 @@
 
       programs.git =
         let
-          # Recursive worktree includes launch monitors inside dependency caches
-          monitored = lib.optionals isDarwin [
-            "worktree:${host.devRoot}/*"
-            "gitdir:${host.devRoot}/*/.git/modules/"
-          ];
           textconv = lib.optionalAttrs isDarwin {
             pdf = {
               glob = "*.pdf";
@@ -106,11 +101,6 @@
           ];
 
           attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
-
-          includes = map (condition: {
-            inherit condition;
-            contents.core.fsmonitor = true;
-          }) monitored;
 
           signing = {
             key = "key::${user.signingKey}";

@@ -121,7 +121,7 @@
               ?(*/)@(${lib.concatStringsSep "|" generatedDirectories})/) printf '%s\0' "$repository/''${relative%/}" ;;
             esac
           }
-          git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
+          git -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
             mapfile -d "" -C emit -c 1
         '';
       };
