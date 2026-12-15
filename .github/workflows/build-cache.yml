@@ -13,7 +13,7 @@ on:
                 type: string
 
 concurrency:
-    # Runs queue in push order and finish, so each build starts from the paths earlier runs published and no release is skipped
+    # Runs queue in push order and finish, as consumers lock any main revision and each build starts from the paths earlier runs published
     group: ${{ github.workflow }}
     cancel-in-progress: false
     queue: max
@@ -79,7 +79,8 @@ jobs:
                 include: ${{ fromJSON(needs.plan.outputs.builders) }}
         steps: &linux-build
             - *checkout
-            - name: Set up Nix environment
+            - &nix-env
+              name: Set up Nix environment
               id: nix
               uses: $/.github/actions/nix-env
               timeout-minutes: 5
@@ -88,13 +89,13 @@ jobs:
                   cache-access-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_ACCESS_KEY, '') }}
                   cache-secret-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_SECRET_KEY, '') }}
                   cache-signing-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
-            - name: Build and publish missing targets
+            - &build
+              name: Build and publish missing targets
               timeout-minutes: ${{ matrix.timeout }}
               env:
-                  ATTR: ${{ matrix.attr }}
                   ATTRS: ${{ toJSON(matrix.attrs) }}
                   PUBLISH: ${{ steps.nix.outputs.publish-store }}
-              run: nix run --no-update-lock-file .#ci-build -- ".#$ATTR" --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"}
+              run: nix run --no-update-lock-file .#ci-build -- .#hydraJobs --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"}
 
     # --- [BUILD_LINUX]
 
@@ -138,32 +139,9 @@ jobs:
               continue-on-error: true
               background: true
               run: "! command -v xcrun >/dev/null || xcrun simctl runtime delete all"
-            - name: Set up Nix environment
-              id: nix
-              uses: $/.github/actions/nix-env
-              timeout-minutes: 5
-              with:
-                  strict-eval: "true"
-                  cache-access-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_ACCESS_KEY, '') }}
-                  cache-secret-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_SECRET_KEY, '') }}
-                  cache-signing-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
+            - *nix-env
             - wait: simulators
-            - name: Build and publish missing targets
-              if: ${{ toJSON(matrix.buildAttrs) != '[]' }}
-              timeout-minutes: ${{ matrix.timeout }}
-              env:
-                  SYSTEM: ${{ matrix.system }}
-                  ATTRS: ${{ toJSON(matrix.buildAttrs) }}
-                  PUBLISH: ${{ steps.nix.outputs.publish-store }}
-              run: nix run --no-update-lock-file .#ci-build -- ".#hydraJobs.build.$SYSTEM" --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"}
-            - name: Assemble and publish Darwin hosts
-              if: ${{ toJSON(matrix.assembleAttrs) != '[]' }}
-              timeout-minutes: 30
-              env:
-                  SYSTEM: ${{ matrix.system }}
-                  ATTRS: ${{ toJSON(matrix.assembleAttrs) }}
-                  PUBLISH: ${{ steps.nix.outputs.publish-store }}
-              run: nix run --no-update-lock-file .#ci-build -- ".#hydraJobs.assemble.$SYSTEM" --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"}
+            - *build
 
     # --- [GATE]
 

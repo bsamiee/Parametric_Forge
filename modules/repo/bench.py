@@ -490,12 +490,12 @@ def _flake_ref(root: Path, attr: str = "", /) -> str:
 
 
 def _scrubbed_env(extra_strip: Sequence[str], /) -> dict[str, str]:
-    drop = (
-        frozenset(("SESSION_ENV_STAMP", "SESSION_ENV_NAMES", "SESSION_PATH_MANAGED", "SESSION_PATH_PRIORITY", "IN_NIX_SHELL", "NIX_GCROOT"))
-        | frozenset(("ATUIN_PTY_PROXY_ACTIVE", "ATUIN_PTY_PROXY_SOCKET", "ATUIN_SESSION", "ATUIN_SHLVL", "ATUIN_HISTORY_ID"))
-        | frozenset(("DIRENV_DIR", "DIRENV_FILE", "DIRENV_DIFF", "DIRENV_WATCHES", *extra_strip))
-    )
-    return {k: v for k, v in os.environ.items() if k not in drop and not k.startswith(("_FLAKENV_", "_DF_", "__atuin_"))}
+    drop = frozenset((
+        *("SESSION_ENV_STAMP", "SESSION_ENV_NAMES", "SESSION_PATH_MANAGED", "SESSION_PATH_PRIORITY", "IN_NIX_SHELL", "NIX_GCROOT"),
+        *("ATUIN_PTY_PROXY_ACTIVE", "ATUIN_PTY_PROXY_SOCKET", "ATUIN_SESSION", "ATUIN_SHLVL", "ATUIN_HISTORY_ID"),
+        *extra_strip,
+    ))
+    return {k: v for k, v in os.environ.items() if k not in drop and not k.startswith(("_FLAKENV_", "__atuin_"))}
 
 
 def _m(vals: float | Sequence[float], /, *, unit: str | msgspec.UnsetType = msgspec.UNSET, sampling: Sampling = "sampled", polarity: Polarity = "lower", budget: Budget = "latency") -> MetricSeries:
@@ -867,7 +867,7 @@ def run_redeploy_suite(root: Path, cfg: BenchConfig, host: HostInfo, scratch: Pa
         jsons, logs, stages = globs
         read = lambda p: p.read_text("utf-8", "replace")
         log_diags = sum(1 for lf in logs for ln in read(lf).splitlines() if re.search(r"(warning|trace|error):", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", ln), re.IGNORECASE))
-        diags, sw = sum(_count_json_diagnostics(f) for f in jsons) + log_diags, sum(1 for sf in stages if read(sf).strip() == "switched")
+        diags, sw = sum(_count_json_diagnostics(f) for f in jsons) + log_diags, sum(1 for sf in stages if read(sf).startswith("switched"))
         am = {
             "diagnostics_count": _m(diags, unit="count", sampling="exact", budget="zero-tolerance"),
             "switched_hosts": _m(sw, unit="count", sampling="context", polarity="higher"),
@@ -944,7 +944,7 @@ def main(
         sys.stderr.write("bench: --update-baseline requires --baseline <path>\n")
         return 2
     cfg, resolved_root = msgspec.json.decode(config.read_bytes(), type=BenchConfig), (root or Path.cwd()).resolve()
-    log_dir = redeploy_log_dir or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "redeploy" / "log"
+    log_dir = redeploy_log_dir or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "redeploy" / "latest"
     selected = tuple(s for s in SuiteKind if s is not SuiteKind.ALL) if suite is SuiteKind.ALL else (suite,)
     dest = lambda base, sk: base / f"{sk.value}.json" if len(selected) > 1 or base.is_dir() else base
 

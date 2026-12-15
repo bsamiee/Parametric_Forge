@@ -98,25 +98,57 @@
 
   outputs =
     inputs@{ flake-parts, ... }:
-    flake-parts.lib.mkFlake { inherit inputs; } {
-      debug = builtins ? currentSystem;
-      imports = [
-        flake-parts.modules.flake.flakeModules
-        flake-parts.modules.flake.touchup
-        (inputs.import-tree ./modules)
-      ];
-      devEnvs.routes.rust = [
-        "packages/flakenv"
-        "packages/nx-cache"
-      ];
-      perSystem.devEnvs = {
-        slices.rust.rust.components = [
-          "clippy"
-          "rustfmt"
-          "rust-src"
-          "rust-analyzer"
+    flake-parts.lib.mkFlake { inherit inputs; } (
+      { config, lib, ... }:
+      {
+        debug = builtins ? currentSystem;
+        imports = [
+          flake-parts.modules.flake.flakeModules
+          flake-parts.modules.flake.touchup
+          (inputs.import-tree ./modules)
         ];
-        shells.rust = [ "rust" ];
-      };
-    };
+        devEnvs = {
+          repository = lib.head (lib.catAttrs "flakeRepository" (lib.attrValues config.local.users));
+          routes = {
+            rust = [
+              "packages/flakenv"
+              "packages/nx-cache"
+            ];
+            zellij-statusbar = [ "packages/zellij-statusbar" ];
+          };
+          watch = [
+            ./modules/packages/pins.json
+            ./modules/dev/envs
+          ];
+        };
+        perSystem =
+          { pkgs, ... }:
+          {
+            devEnvs = {
+              slices = {
+                # SDK-clean inspection; formatting and workflow lint run through `nix fmt`
+                default.packages = [
+                  pkgs.jq
+                  pkgs.nix-diff
+                  pkgs.nix-tree
+                  pkgs.shellcheck
+                  pkgs.local.ty
+                ];
+                rust.rust.components = [
+                  "clippy"
+                  "rustfmt"
+                  "rust-src"
+                  "rust-analyzer"
+                ];
+                zellij-statusbar.rust.project = "packages/zellij-statusbar";
+              };
+              shells = {
+                default = [ "default" ];
+                rust = [ "rust" ];
+                zellij-statusbar = [ "zellij-statusbar" ];
+              };
+            };
+          };
+      }
+    );
 }

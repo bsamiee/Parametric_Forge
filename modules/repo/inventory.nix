@@ -1,12 +1,16 @@
 {
   config,
   lib,
-  localPackageNames,
   self,
   ...
 }:
 let
-  inherit (config.local) hosts network users;
+  inherit (config.local)
+    hosts
+    manifest
+    network
+    users
+    ;
 
   # --- [SERVICE_DETECTORS] --------------------------------------------------------------
 
@@ -112,9 +116,9 @@ in
         bins = lib.attrNames a.appBins;
       }) config.local.applications;
       packages = {
-        local = localPackageNames;
-        releases = lib.attrNames config.local.manifest.packages;
-        tools = lib.mapAttrs (_: lib.attrNames) config.local.manifest.tools;
+        local = lib.attrNames manifest.recipes;
+        releases = lib.attrNames manifest.packages;
+        tools = lib.mapAttrs (_: lib.attrNames) manifest.tools;
         devShells = lib.mapAttrs (_: lib.attrNames) config.flake.devShells;
       };
     };
@@ -131,7 +135,9 @@ in
         |> lib.head;
       onePasswordVault = config.local.secrets.vault;
       # Item titles and fields the stack writes and every op caller reads
-      secretReferences = lib.mapAttrs (_: row: { inherit (row) item field ref; }) config.local.secrets.refs;
+      secretReferences = lib.mapAttrs (_: row: {
+        inherit (row) item field ref;
+      }) config.local.secrets.refs;
       hosts = lib.mapAttrs (name: host: {
         records =
           lib.partition (lib.hasInfix ":") host.addresses
