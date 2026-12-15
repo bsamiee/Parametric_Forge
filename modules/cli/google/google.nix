@@ -21,13 +21,36 @@ let
 
   # --- [COLAB] --------------------------------------------------------------------------
 
+  model = "deepseek-v4.1-flash-1214";
+  # Every pinned GGUF size declares this window
+  nativeWindow = 1048576;
+  # DeepSeek's minimum output budget with reasoning off
+  replyBudget = 262144;
+
+  # Pi compacts while one full reply still fits the window and keeps the newest eighth verbatim, for this model alone
+  piCompaction =
+    pkgs:
+    pkgs.writeShellScript "pi-colab-compaction" ''
+      settings=''${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json
+      mkdir -p "''${settings%/*}"
+      current=$(cat "$settings" 2>/dev/null || printf '{}')
+      next=$(${lib.getExe pkgs.jq} --argjson budget ${
+        lib.escapeShellArg (
+          builtins.toJSON {
+            reserveTokens = replyBudget;
+            keepRecentTokens = nativeWindow / 8;
+          }
+        )
+      } '.compaction.modelOverrides["colab/${model}"] = $budget' <<<"$current")
+      [[ $next == "$current" ]] || printf '%s\n' "$next" >"$settings"
+    '';
+
   colabTools =
     pkgs: identityFile:
     let
       inherit (pkgs.local.uv-tools) colabEnv;
       inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
       notebook = lib.importJSON ./Colab_Private_LLM.ipynb;
-      model = "deepseek-v4.1-flash-1214";
       program = pkgs.writeText "colab.py" (
         notebook.cells
         |> lib.filter (cell: cell.cell_type == "code")
@@ -43,6 +66,8 @@ let
       # both GUI-launched and remote turns independent of an interactive key agent
       extension = pkgs.replaceVars ./pi.ts {
         inherit model;
+        window = toString nativeWindow;
+        reply = toString replyBudget;
         runtime = pkgs.writeShellScript "colab-runtime" ''
           export PATH=${lib.makeBinPath [ pkgs.openssh ]}:$PATH
           exec ${python} ${lib.escapeShellArgs launcher} pi ${program} ${lib.escapeShellArg notebook.metadata.colab.gpuType} "$@"
@@ -246,6 +271,9 @@ in
         gslot
         tools
       ];
+      home.activation.piColabCompaction = lib.hm.dag.entryAfter [
+        "writeBoundary"
+      ] "run ${piCompaction pkgs}";
 
       # --- [COMPLETION]
 
@@ -354,5 +382,6 @@ in
       environment.systemPackages = [
         (colabTools pkgs "${pkgs.writeText "id_ed25519.pub" "${config.local.user.sshPublicKey}\n"}")
       ];
+      system.userActivationScripts.piColabCompaction = "${piCompaction pkgs}";
     };
 }

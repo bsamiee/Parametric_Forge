@@ -5,6 +5,10 @@ import { lazyStream } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
+// google.nix states the model's native window and the reasoning-off reply budget, which Pi's compaction settings also read
+const nativeWindow = Number("@window@");
+const replyBudget = Number("@reply@");
+
 // T3 can terminate Pi's entire process group. A separate owner sees pipe EOF even on SIGKILL.
 function connect(id: string, contextWindow: number, ui?: ExtensionContext["ui"]) {
     const owner = spawn("@runtime@", [id, String(contextWindow)], { detached: true });
@@ -72,9 +76,9 @@ export default function colab(pi: ExtensionAPI) {
             {
                 id: "@model@",
                 name: "DeepSeek V4.1 Flash 1214 · Uncensored (abliterated)",
-                // Every pinned GGUF size declares this window. The OpenAI transport shares one output budget.
-                contextWindow: 1_048_576,
-                maxTokens: 262_144 + 131_072,
+                // The OpenAI transport shares one output budget, which reasoning extends past a plain reply
+                contextWindow: nativeWindow,
+                maxTokens: replyBudget + 131_072,
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
                 input: ["text", "image"],
                 reasoning: true,
@@ -112,7 +116,7 @@ export default function colab(pi: ExtensionAPI) {
                         ui?.setWorkingMessage();
                         return transport.streamSimple({ ...model, baseUrl }, context, {
                             ...options,
-                            maxTokens: options?.maxTokens ?? (options?.reasoning ? model.maxTokens : 262_144),
+                            maxTokens: options?.maxTokens ?? (options?.reasoning ? model.maxTokens : replyBudget),
                         });
                     } finally {
                         signal?.removeEventListener("abort", active.close);
