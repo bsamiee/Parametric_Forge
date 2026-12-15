@@ -138,9 +138,9 @@ let
           jq -r \
             --arg base ${lib.escapeShellArg private.store} \
             --argjson skip ${lib.escapeShellArg (builtins.toJSON publish.skipKeyPrefixes)} \
-            --arg exclude ${lib.escapeShellArg (lib.concatStringsSep "|" publish.excludePatterns)} '
+            --argjson exclude ${lib.escapeShellArg (builtins.toJSON publish.excludePatterns)} '
             [to_entries[] | select(.value != null)] as $entries
-            | ([$entries[] | select(.key | test($exclude)) | .key] | INDEX(.)) as $seed
+            | INDEX($entries[].key | . as $path | select(any($exclude[]; . as $pattern | $path | test($pattern))); .) as $seed
             | [$seed, $seed]
             | until(.[1] == {};
                 .[0] as $ex
@@ -347,6 +347,11 @@ in
       # --- [OPTIONS]
 
       options.local.nix = {
+        keepGenerations = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 2;
+          description = "Generations to keep in the boot menu and during scheduled or manual nh cleanup.";
+        };
         # Home Manager hosts read the private cache from the file secrets-refresh writes with its credentials, so no daemon queries it without them
         enrollmentCache = mkDerived (lib.types.nullOr lib.types.str) (
           (lib.optionalAttrs (host.homeManager && (hostCaches.private.authRead or false)) hostCaches.private)
@@ -433,7 +438,7 @@ in
         flake = lib.mkIf host.homeManager host.flakeRoot;
         clean = {
           enable = lib.mkDefault true;
-          extraArgs = "--optimise";
+          extraArgs = "--keep ${toString config.local.nix.keepGenerations} --optimise";
         };
       };
       config.environment.variables = {

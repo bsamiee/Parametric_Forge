@@ -89,17 +89,15 @@
 
         # --- [BOOTLOADER]
 
-        # Each limit counts the selected generation, and a zero slice would retain all of them
         boot.loader =
           let
-            current = mkDefault 1;
+            limit = mkDefault config.local.nix.keepGenerations;
           in
           {
-            # Menu lists the one retained generation, so it boots without waiting
             timeout = mkDefault 0;
-            grub.configurationLimit = current;
-            systemd-boot.configurationLimit = current;
-            limine.maxGenerations = current;
+            grub.configurationLimit = limit;
+            systemd-boot.configurationLimit = limit;
+            limine.maxGenerations = limit;
           };
 
         # --- [BTRFS]

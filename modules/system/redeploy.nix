@@ -94,8 +94,6 @@
             attr = "${peer.class}Configurations.${name}.config.system.build.toplevel";
             ssh = lib.optionalString remote "root@${peer.fqdn}";
             unlock = lib.optionalString (remote && peer.encrypted) (diskUnlock name peer);
-            # Store collection stays with the daily nh-clean job, as one after each switch holds the store database for minutes
-            retire = "rm -f -- ${lib.escapeShellArg candidate} && nh clean all --no-gc >/dev/null";
             health =
               network.services
               |> lib.filterAttrs (_: service: service.health != null && service.owner == name)
@@ -164,7 +162,7 @@
 
         commands = {
           switch = {
-            description = "Evaluate, build, activate, verify, then retire older generations of this host or the named hosts";
+            description = "Evaluate, build, activate and verify this host or the named hosts";
             args = "[--force]${lib.optionalString isDarwin " [--upgrade]"} [HOST...] [-- nh switch args]";
             flags = {
               "--force" = "Clear activation stamps before activating";
@@ -214,7 +212,7 @@
             status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} run=""
             declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) activateCmd=(${table "activate"}) \
               stale=(${table "stale"}) landed=(${table "landed"}) journal=(${table "journal"}) health=(${table "health"}) \
-              retireCmd=(${table "retire"}) candidate=(${table "candidate"}) locks=() \
+              candidate=(${table "candidate"}) locks=() \
               defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString remoteHosts)})
             declare -ar order=(${lib.escapeShellArgs (lib.attrNames targets)})
             declare -a extra=() remove=(rm -rf --) active_pgids=()
@@ -303,7 +301,7 @@
             probe() {
               local -a urls
               read -ra urls <<<"$1"
-              (( ! ''${#urls[@]} )) || curl --parallel --fail --silent --show-error --connect-timeout ${toString connect-timeout} \
+              (( ! ''${#urls[@]} )) || curl --parallel --fail-early --fail --silent --show-error --connect-timeout ${toString connect-timeout} \
                 --speed-time ${toString stalled-download-timeout} --retry ${toString stalled-download-timeout} \
                 --retry-max-time ${toString stalled-download-timeout} --retry-all-errors \
                 --write-out '%{stderr}%{http_code} %{url}\n' "''${urls[@]}" >/dev/null
@@ -367,7 +365,7 @@
             observe() {
               mapfile -t was < <(on "$1" ${quote ''
                 printf '%s\n' "$(readlink -f /run/current-system 2>/dev/null || :)" \
-                  "$(readlink -f ${profile} 2>/dev/null || :)" "$(readlink ${profile} 2>/dev/null || :)" "$EPOCHSECONDS"
+                  "$(readlink -f ${profile} 2>/dev/null || :)" "$EPOCHSECONDS"
               ''})
               wait "$!"
             }
@@ -382,8 +380,10 @@
             }
             # Stale host restarts into the switched system, then must answer from a new boot and settle before probes
             boot() {
-              local id settled
-              id=$(on "$1" "since=$2; ''${stale[$1]} && cat /proc/sys/kernel/random/boot_id") || return 0
+              local id settled active="[[ /run/current-system -ef ''${3@Q} ]]" ready=true
+              [[ ''${os[$1]} != os ]] || ready=${quote deploySettle}
+              id=$(reach "$1" "since=$2; $active || exit 1; if ''${stale[$1]}; then cat /proc/sys/kernel/random/boot_id; else $ready; fi") || return
+              [[ -n $id ]] || return 0
               # Kernel loads with the initrd secrets upstream prepare-kexec leaves out, so its already-loaded skip keeps them
               on "$1" ${quote kexecLoad} || :
               # kexec.target runs where systemctl kexec finds no boot loader entries, and systemd-shutdown reboots when kexec fails
@@ -391,24 +391,24 @@
               # Close the multiplexed master so reach dials the rebooted kernel cleanly
               [[ -z ''${ssh[$1]} ]] || ssh ${lib.escapeShellArgs sshOpts} -O exit "''${ssh[$1]}" 2>/dev/null || :
               # Old boot answers as unreachable, so reach dials until the new kernel serves
-              settled="[[ \$(</proc/sys/kernel/random/boot_id) != $id ]] || exit 255; since=; ! { ''${stale[$1]}; } && ${deploySettle}"
+              settled="[[ \$(</proc/sys/kernel/random/boot_id) != $id ]] || exit 255; since=; $active && ! { ''${stale[$1]}; } && $ready"
               # Encrypted host whose Tang and TPM pins stay silent takes its disk key through the initrd sshd
               reach "$1" "$settled" || { declare -F "Unlock.$1" >/dev/null && "Unlock.$1" && reach "$1" "$settled"; }
             }
             # Failed host returns to the system it ran, and restarts into that system's kernel where the candidate's already booted
-            restore() { reach "$1" "out=''${2@Q}; ''${activateCmd[$1]}" && boot "$1" ""; }
-            # Verified host retires its candidate and older generations, and a failed one returns to the system it ran
+            restore() { reach "$1" "out=''${2@Q}; ''${activateCmd[$1]}" && boot "$1" "" "$2"; }
+            # Drop only the candidate root after a verified switch. Profile generations belong to nh clean.
             activate() {
               local h=$1 ran="" since failed now="" outcome
               local -a was=()
               phase "$h" connect observe "$h" || return
-              since=''${was[3]-}
+              since=''${was[2]-}
               [[ ''${was[0]-} != "''${out[$h]}" || ''${was[1]-} != "''${out[$h]}" ]] || ran=1 since=
               { [[ -n $ran ]] || phase "$h" activation land "$h"; } \
-                && phase "$h" boot boot "$h" "$since" \
+                && phase "$h" boot boot "$h" "$since" "''${out[$h]}" \
                 && phase "$h" probe probe "''${health[$h]}" \
                 && {
-                  phase "$h" retire on "$h" "''${retireCmd[$h]}" \
+                  phase "$h" retire on "$h" "rm -f -- ''${candidate[$h]@Q}" \
                     && echo switched >"$run/$h.stage" \
                     || echo 'switched, retire failed' >"$run/$h.stage"
                   return 0
@@ -532,11 +532,13 @@
             Cmd.switch() {
               local f
               local -a picked=() flags=()
+              local -A selected=()
               while (( $# )) && [[ $1 != -- ]]; do
                 if declare -F "Flag.$1" >/dev/null; then
                   flags+=("$1")
                 elif [[ -v os[$1] ]]; then
-                  picked+=("$1")
+                  [[ -v selected[$1] ]] || picked+=("$1")
+                  selected[$1]=1
                 else
                   Cmd.help >&2
                   return 2
@@ -612,7 +614,7 @@
                 brew autoremove ''${1:+--dry-run} || status=1
                 brew cleanup -s --prune=all ''${1:+--dry-run} || status=1
               ''}
-              ${nh} clean all "$@" || status=1
+              ${nh} clean all --keep ${toString osConfig.local.nix.keepGenerations} "$@" || status=1
               return "$status"
             }
             ${lib.optionalString (remoteHosts != [ ]) ''
