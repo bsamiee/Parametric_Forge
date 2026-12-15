@@ -25,6 +25,12 @@ mkPackageOverride pkgs.atuin (old: {
   cargoBuildFlags = map (crate: "--package=${crate}") (
     [ old.pname ] ++ lib.optional stdenv.hostPlatform.isLinux "atuin-server"
   );
+  # Codegen dominates the build: per-crate ThinLTO goes, and downstream crates link upstream generic instances in place of compiling their own
+  env = old.env // {
+    CARGO_PROFILE_RELEASE_LTO = "off";
+    RUSTC_BOOTSTRAP = "1";
+    RUSTFLAGS = "-Zshare-generics=y";
+  };
   patches = [
     ./record-body-limit.patch
     ./record-batch-split.patch
