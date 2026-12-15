@@ -2,7 +2,6 @@
   config,
   inputs,
   lib,
-  pythonFor,
   ...
 }:
 let
@@ -75,7 +74,7 @@ in
       # Host nix and brew come from PATH
       local.apps.update-pins =
         let
-          python = (pythonFor pkgs).withPackages (p: [
+          python = pkgs.local.python.withPackages (p: [
             p.anyio
             p.expression
             p.h2

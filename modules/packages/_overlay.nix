@@ -17,6 +17,15 @@ let
   node = lib.genAttrs [ "nodejs" "nodejs-slim" ] (
     name: lib.addMetaAttrs { hydraPlatforms = [ ]; } final."${name}_${newest prev "nodejs_([0-9]+)"}"
   );
+  # Newest CPython release in nixpkgs, so a new minor arrives with the flake update
+  python =
+    lib.filterAttrs (
+      name: interpreter:
+      builtins.match "python3[0-9]+" name != null && interpreter.sourceVersion.suffix == ""
+    ) final.pythonInterpreters
+    |> lib.attrValues
+    |> lib.sort (a: b: lib.versionOlder a.version b.version)
+    |> lib.last;
 
   # --- [RUST_TOOLING] -------------------------------------------------------------------
 
@@ -343,6 +352,20 @@ let
       chmod -R u+w "$out"
     '';
     pkl = zlibCli;
+    # Scene capture renders through EGL and GLES on an X11 or Wayland surface
+    rive-cli =
+      row:
+      cli row
+      // {
+        buildInputs = lib.optionals isLinux [
+          final.libglvnd
+          final.libx11
+          final.libxkbcommon
+          final.wayland
+          final.zlib
+        ];
+      };
+    vl-convert = zlibCli;
     pnpm_12 =
       row:
       bundle row
@@ -753,6 +776,8 @@ in
               pnpm_config_trust_lockfile = "true";
               pnpm_config_reporter = "append-only";
               pnpm_config_package_import_method = "clone-or-copy";
+              # The fixed-output hash of pnpmDeps already proves every store file
+              pnpm_config_verify_store_integrity = "false";
               npm_config_arch = hostPlatform.node.arch;
               pnpm_config_arch = hostPlatform.node.arch;
               npm_config_platform = hostPlatform.node.platform;
@@ -762,6 +787,12 @@ in
             dontBuild = true;
             dontPatchShebangs = true;
             dontStrip = true;
+            # pnpm links the tree through relative symlinks, so the stdenv hooks that fork per link to relativize and
+            # resolve them give way to one find pass over the finished tree
+            dontRewriteSymlinks = true;
+            dontCheckForBrokenSymlinks = true;
+            # audit-tmpdir reads ELF RPATHs through patchelf, a Linux-only check that walks every file on Darwin for nothing
+            noAuditTmpdir = isDarwin;
             # Bypass pnpmConfigHook's unconditional patchShebangs across all of node_modules and autoPatchelfHook's full-tree walk
             installPhase = ''
               runHook preInstall
@@ -783,6 +814,7 @@ in
               mkdir -p "${rootDir}" "$out/bin"
               cp package.json "${rootDir}/"
               mv node_modules "${rootDir}/"
+              find "${rootDir}" -xtype l -printf 'broken symlink %p -> %l\n' -exec false {} +
               mapfile -t bin_targets < <(find "${rootDir}/node_modules/.bin" -mindepth 1 -maxdepth 1 -exec readlink -f {} + | sort -u)
               (( ''${#bin_targets[@]} )) && patchShebangs "''${bin_targets[@]}"
               ${lib.concatMapAttrsStringSep "" (
@@ -863,10 +895,35 @@ in
           ];
           meta.description = "Wrapped Node CLI tools composed from independent pnpm bundles";
         };
+        inherit python;
       }
       # Darwin workstation recipes stay out of other platforms' scope, where consumers resolve the nixpkgs build
       // lib.mapAttrs (_: path: callRecipe path { }) (
         removeAttrs manifest.recipes (lib.optionals (!isDarwin) manifest.darwinOnlyPackages)
       );
   };
+
+  # --- [PYTHON_PACKAGES] ----------------------------------------------------------------
+
+  # nixpkgs builds and tests the package set of its default interpreter alone, so a newer CPython's set builds here from
+  # source: its packages skip their upstream suites, whose test-only inputs (pandas, mypy, sphinx) would build with
+  # every consumer and fail on interpreter changes the packages' next releases address
+  pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
+    (
+      _pyFinal: pyPrev:
+      let
+        # Builders keep their functor arguments and their own override, which callers such as deepspeed use to swap stdenv
+        skipChecks =
+          build:
+          build
+          // {
+            __functor = _: args: (build args).overridePythonAttrs { doCheck = false; };
+            override = args: skipChecks (build.override args);
+          };
+      in
+      lib.optionalAttrs (lib.versionOlder final.python3.pythonVersion pyPrev.python.pythonVersion) (
+        lib.genAttrs [ "buildPythonApplication" "buildPythonPackage" ] (name: skipChecks pyPrev.${name})
+      )
+    )
+  ];
 }

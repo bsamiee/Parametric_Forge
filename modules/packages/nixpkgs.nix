@@ -20,15 +20,8 @@
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  # Repository Python scripts run on the newest CPython release in nixpkgs, so a new minor arrives with the flake update
-  config._module.args.pythonFor =
-    pkgs:
-    lib.attrNames pkgs.pythonInterpreters
-    |> lib.filter (name: builtins.match "python3[0-9]+" name != null)
-    |> map (name: pkgs.pythonInterpreters.${name})
-    |> lib.filter (python: python.sourceVersion.suffix == "")
-    |> lib.sort (a: b: lib.versionOlder a.version b.version)
-    |> lib.last;
+  # Repository Python scripts run on the overlay's newest CPython release
+  config._module.args.pythonFor = pkgs: pkgs.local.python;
   config.perSystem =
     { system, ... }:
     {
@@ -54,11 +47,10 @@
       local = import ./_overlay.nix (inputs // { packageManifest = config.local.manifest; });
       default = lib.composeExtensions config.flake.overlays.local config.flake.overlays.wrappers;
     };
-    # update-pins derives the CI Nix release and the statusbar Rust channel from these
+    # update-pins derives the statusbar Rust channel from these
     lib.versions = withSystem (lib.head config.systems) (
       { pkgs, ... }:
       {
-        nix = pkgs.nixVersions.latest.version;
         rustOverlayStable = (inputs.rust-overlay.lib.mkRustBin { } pkgs).stable.latest._version;
       }
     );

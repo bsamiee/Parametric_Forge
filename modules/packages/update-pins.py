@@ -92,6 +92,7 @@ GITHUB_PAGE_SIZE = 100
 GITHUB_API_HOST = "api.github.com"
 STREAM_CHUNK_BYTES = 65536
 NIGHTLY_UPDATE_FLAGS = frozenset(("--version=branch", "--version=unstable"))
+NIX_LATEST_INSTALLER = "https://channels.nixos.org/nix-latest/nix-installer"
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -313,7 +314,6 @@ class FlakeLock(msgspec.Struct, frozen=True):
 class FlakeVersions(msgspec.Struct, frozen=True, rename="camel"):
     """Versions record evaluated from flake lib.versions."""
 
-    nix: str
     rust_overlay_stable: str
 
 
@@ -321,7 +321,7 @@ class FlakeMeta(msgspec.Struct, frozen=True, rename="camel"):
     """Flake metadata evaluated for CI versions.json and statusbar toolchain updates."""
 
     versions: FlakeVersions
-    ci_nix_conf: str
+    ci_nix_conf: msgspec.Raw
 
 
 class LivecheckVersion(msgspec.Struct, frozen=True):
@@ -760,23 +760,38 @@ def written(path: Path, text: str, label: str, /, *, dry_run: bool) -> None:
 # --- [STAGES] ---------------------------------------------------------------------------
 
 
-async def update_flake(root: Path, cfg: Config, env: Mapping[str, str], pattern: re.Pattern[str], /, *, dry_run: bool) -> tuple[StageFailure, ...]:
-    """Update flake inputs, then derive the CI Nix release and statusbar Rust channel from the lock."""
+async def newest_nix(r: Resolver, /) -> str:
+    """Read the newest Nix release from the redirect nix-installer-action's latest installer follows."""
+    async with r.limiter:
+        response = await r.client.head(NIX_LATEST_INSTALLER)
+    response.raise_for_status()
+    match re.fullmatch(r"/nix/nix-([^/]+)/nix-installer", response.url.path):
+        case None:
+            raise LookupError(f"{NIX_LATEST_INSTALLER} resolves to {response.url}, which names no Nix release")
+        case release:
+            return release[1]
+
+
+async def update_flake(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[str], /) -> tuple[StageFailure, ...]:
+    """Update flake inputs, then derive the CI Nix release from upstream and the statusbar Rust channel from the lock."""
     lock = DECODE_FLAKE_LOCK((root / "flake.lock").read_bytes())
     root_inputs = lock.nodes[lock.root].inputs
     inputs = tuple(filter(pattern.search, root_inputs)) if pattern.pattern else ()
     if pattern.pattern and not inputs:
         sys.stdout.write(f"nix flake update: no flake input matches {pattern.pattern}\n")
         return ()
-    await effect("nix", "flake", "update", *inputs, cwd=root, env=env, dry_run=dry_run)
-    raw = await run("nix", "eval", "--json", ".#lib", "--apply", "l: { inherit (l) versions ciNixConf; }", cwd=root, env=env)
+    await effect("nix", "flake", "update", *inputs, cwd=root, env=r.env, dry_run=r.dry_run)
+    raw = await run("nix", "eval", "--json", ".#lib", "--apply", "l: { inherit (l) versions ciNixConf; }", cwd=root, env=r.env)
     meta = DECODE_FLAKE_META(raw.encode())
-    nix_ver, stable = meta.versions.nix, meta.versions.rust_overlay_stable
+    nix_ver, stable = await newest_nix(r), meta.versions.rust_overlay_stable
     toolchain = root / cfg.toolchain
     written(
-        root / cfg.versions, msgspec.json.format(msgspec.json.encode({"nixConf": meta.ci_nix_conf, "nixVersion": nix_ver}, order="sorted"), indent=4).decode() + "\n", f"nix {nix_ver}", dry_run=dry_run
+        root / cfg.versions,
+        msgspec.json.format(msgspec.json.encode({"nixConf": meta.ci_nix_conf, "nixVersion": nix_ver}, order="sorted"), indent=4).decode() + "\n",
+        f"nix {nix_ver}",
+        dry_run=r.dry_run,
     )
-    written(toolchain, re.sub(r'^channel = "[^"]*"', f'channel = "{stable}"', toolchain.read_text(encoding="utf-8"), flags=re.MULTILINE), f"rust {stable}", dry_run=dry_run)
+    written(toolchain, re.sub(r'^channel = "[^"]*"', f'channel = "{stable}"', toolchain.read_text(encoding="utf-8"), flags=re.MULTILINE), f"rust {stable}", dry_run=r.dry_run)
     return ()
 
 
@@ -1013,7 +1028,7 @@ async def updated(args: argparse.Namespace, /) -> int:
     ) as client:
         r = Resolver(client=client, limiter=limiter, dry_run=args.dry_run, nixpkgs=cfg.nixpkgs, env=env)
         stages: Mapping[Mode, Callable[[], Awaitable[tuple[StageFailure, ...]]]] = {
-            Mode.FLAKE: partial(update_flake, root, cfg, env, args.filter, dry_run=args.dry_run),
+            Mode.FLAKE: partial(update_flake, root, cfg, r, args.filter),
             Mode.PINS: partial(update_pins, root, cfg, r, args.filter, args.cadence),
             Mode.TOOLS: partial(update_tools, root, cfg, env, limiter, args.filter, deferred_manifests, dry_run=args.dry_run),
             Mode.PACKAGES: partial(update_packages, root, cfg, env, args.filter, args.cadence, args.packages, jobs=args.jobs, dry_run=args.dry_run),
