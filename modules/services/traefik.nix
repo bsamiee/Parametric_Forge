@@ -28,6 +28,9 @@ in
       inherit (config.local) routes;
       inherit (config.local.site.network) domain;
       cfg = config.local.traefik;
+      bindings = map (
+        address: lib.mapAttrs (_: port: "${bracket address}:${toString port}") cfg.ports
+      ) config.local.host.addresses;
       option = type: default: mkOption { inherit type default; };
     in
     {
@@ -44,17 +47,9 @@ in
 
       config = {
         # Each uplink address holds both entry points, so the ledger leaves their ports free on the tailnet address
-        local.ports =
-          lib.mapCartesianProduct
-            (
-              { address, entry }:
-              lib.nameValuePair "${bracket address}:${toString cfg.ports.${entry}}" "traefik-${entry}"
-            )
-            {
-              address = config.local.host.addresses;
-              entry = lib.attrNames cfg.ports;
-            }
-          |> lib.listToAttrs;
+        local.ports = lib.mkMerge (
+          lib.concatMap (lib.mapAttrsToList (entry: socket: { ${socket} = "traefik-${entry}"; })) bindings
+        );
         services.onepassword-secrets.secrets.cloudflareDnsToken = {
           reference = refs.CLOUDFLARE_DNS_TOKEN.ref;
           services = [ "traefik" ];
@@ -69,17 +64,17 @@ in
             global.checkNewVersion = false;
             # Uplink addresses alone, so the tailnet address keeps 443 free for Tailscale Serve
             entryPoints =
-              config.local.host.addresses
+              bindings
               |> lib.imap0 (
-                index: address: {
+                index: { web, websecure }: {
                   "web-${toString index}" = {
-                    address = "${bracket address}:${toString cfg.ports.web}";
+                    address = web;
                     http.redirections.entryPoint.to = "websecure-${toString index}";
                   };
                   "websecure-${toString index}" = {
-                    address = "${bracket address}:${toString cfg.ports.websecure}";
+                    address = websecure;
                     asDefault = true;
-                    # Covers large Nx remote cache artifact uploads, since Traefik v3 refuses router-level respondingTimeouts
+                    # Allow time to receive large Nx cache uploads
                     transport.respondingTimeouts.readTimeout = lib.mkDefault "30m";
                     # One wildcard certificate covers every service host under the site domain
                     http.tls = {
@@ -104,7 +99,7 @@ in
             }) routes;
             services = lib.mapAttrs (_: route: {
               loadBalancer = {
-                servers = [ { url = "http://${route.address}:${toString route.port}"; } ];
+                servers = [ { url = "http://${bracket route.address}:${toString route.port}"; } ];
                 # Streamed responses flush on every write
                 responseForwarding.flushInterval = lib.mkDefault "-1";
               };

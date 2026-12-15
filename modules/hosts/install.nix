@@ -29,7 +29,7 @@ in
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  _module.args = { inherit deployBootTimeout deploySettle deploySshOpts; };
+  _module.args = { inherit deployBootTimeout deploySettle; };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
@@ -47,23 +47,24 @@ in
 
       # --- [IDENTITY]
 
-      # Missing private halves go to 1Password through a scratch directory the subshell removes, and each public half into identities.json in place
+      # Collect each host's public keys before updating its row. A failed read leaves the registry intact.
       identityOf =
         name: host:
         let
           record = kind: source: ''
             key=''${ ${source} | cut -d' ' -f1-2; }
             [[ $key == ssh-ed25519\ * ]] || die ${lib.escapeShellArg "${name} answered no Ed25519 ${kind} key"}
-            json=''${ jq --indent 4 --arg host ${name} --arg kind ${kind} --arg key "$key" '.[$host][$kind] = $key' -- "$identities"; }
-            printf '%s\n' "$json" >"$identities"
+            fields+=(--arg ${kind} "$key")
           '';
         in
         ''
           Identity.${name}() (
             umask 077
+            local -a fields=()
+            local keys key staged=""
             keys=''${ mktemp -d; }
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-            trap 'rm -rf -- "$keys"' EXIT
+            trap 'rm -rf -- "$keys"; [[ -z $staged ]] || rm -f -- "$staged"' EXIT
             ${lib.concatMapAttrsStringSep "\n" (kind: title: ''
               op item get ${title} --vault ${vault} >/dev/null 2>&1 || {
                 ssh-keygen -q -t ed25519 -N "" -C ${title} -f "$keys/${kind}"
@@ -79,6 +80,16 @@ in
               op item get ${item name "ROOT_PASSWORD"} --vault ${vault} >/dev/null 2>&1 ||
                 op item create --vault ${vault} --category password --title ${item name "ROOT_PASSWORD"} --generate-password=32,letters,digits >/dev/null
             ''}
+            # Lock the directory across rename so simultaneous hosts merge into the latest registry.
+            exec 9<"''${identities%/*}"
+            flock 9
+            staged=''${ mktemp "$identities.XXXXXXXX"; }
+            jq --indent 4 "''${fields[@]}" '. as $old | .[${builtins.toJSON name}] += $ARGS.named | select(. != $old)' \
+              -- "$identities" >"$staged"
+            [[ ! -s $staged ]] || {
+              chmod --reference="$identities" "$staged"
+              mv -f -- "$staged" "$identities"
+            }
           )
         '';
       # identities.json sits in the checkout the command runs from, and its hash at start tells whether a run recorded keys
@@ -96,6 +107,7 @@ in
       identityInputs = [
         pkgs._1password-cli
         pkgs.coreutils
+        pkgs.flock
         pkgs.git
         pkgs.jq
         pkgs.openssh

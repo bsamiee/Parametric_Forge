@@ -1,5 +1,19 @@
-{ portOptions, siteOptions, ... }:
 {
+  lib,
+  portOptions,
+  siteOptions,
+  ...
+}:
+let
+  # A runtime config file takes precedence over structured rows in the NixOS Serve module.
+  tailnetServices =
+    { enable, serve, ... }:
+    lib.optionalAttrs (enable && serve.enable && serve.configFile == null) serve.services;
+in
+{
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  config._module.args = { inherit tailnetServices; };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
@@ -35,16 +49,16 @@
               # Stable path keeps the unit unchanged, so a prefs change reloads without ending Tailscale SSH sessions
               extraDaemonFlags = [ "--config=/etc/${prefsFile}" ];
               # Services the host's roles declare reach tailscaled through upstream's set-config unit
-              serve.enable = lib.mkDefault (tailscale.serve.services != { });
+              serve.enable = lib.mkDefault (tailscale.enable && tailscale.serve.services != { });
             };
           }
 
           (lib.mkIf tailscale.enable {
             # Ledger keeps the relay off the Magicsock port (Tailscale #18001)
-            local.ports = {
-              ${toString tailscale.port} = "tailscale";
-            }
-            // lib.optionalAttrs (relayPort != null) { ${toString relayPort} = "tailscale-peer-relay"; };
+            local.ports = lib.mkMerge [
+              { ${toString tailscale.port} = "tailscale"; }
+              (lib.optionalAttrs (relayPort != null) { ${toString relayPort} = "tailscale-peer-relay"; })
+            ];
             networking.firewall.allowedUDPPorts = lib.optional (relayPort != null) relayPort;
 
             # ipn.ConfigVAlpha keeps persisted values for absent fields, so every owned pref is stated, and Locked false keeps tailscale set working
@@ -58,9 +72,11 @@
                 AdvertiseRoutes = [ ];
                 AdvertiseExitNode = server;
                 RelayServerPort = relayPort;
-                # Each load replaces the advertised set, so the file names every Service set-config advertises, which skips those marked unadvertised
+              }
+              # A disabled Serve clears the advertised set. A runtime file manages its own advertisements.
+              // lib.optionalAttrs (!tailscale.serve.enable || tailscale.serve.configFile == null) {
                 AdvertiseServices = lib.mapAttrsToList (name: _: "svc:${name}") (
-                  lib.filterAttrs (_: service: service.advertised != false) tailscale.serve.services
+                  lib.filterAttrs (_: service: service.advertised != false) (tailnetServices tailscale)
                 );
               }
               # The account running the agent service owns its private HTTPS routes.

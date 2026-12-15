@@ -2,6 +2,7 @@
   config,
   lib,
   self,
+  tailnetServices,
   ...
 }:
 let
@@ -55,7 +56,7 @@ let
       tailnetServices = lib.mapAttrs (_: service: {
         ports = lib.attrNames service.endpoints;
         hosts = [ config.local.host.fqdn ];
-      }) config.services.tailscale.serve.services;
+      }) (tailnetServices config.services.tailscale);
     };
 in
 {
@@ -165,9 +166,13 @@ in
       # Port servers serve Tang advertisements on, which encrypted peers fetch over the tailnet at boot
       tangPort =
         lib.attrValues self.nixosConfigurations
-        |> lib.concatMap (host: lib.optional (host.config.local ? disk) host.config.local.disk.tangPort)
+        |> lib.filter (host: host.config.local ? disk)
+        |> lib.concatMap (host: host.config.services.tang.listenStream)
+        |> map (listener: lib.last (lib.splitString ":" listener))
         |> lib.uniqueStrings
-        |> lib.head;
+        |> lib.findSingle (_: true) (throw "No Tang listener configured") (
+          throw "The tailnet policy requires one shared Tang port"
+        );
     };
   };
 }

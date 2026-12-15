@@ -47,12 +47,16 @@ let
     + lib.concatMapAttrsStringSep "" (key: value: "  ${key} ${sshValue value}\n") block.settings
   );
   # Guests with a forwarded port answer only on their launch host's loopback, other peers by tailnet name and uplink
+  sshPeers =
+    source:
+    lib.filterAttrs (
+      name: peer: name != source.name && (peer.sshPort == null || peer.launchHost == source.name)
+    );
+  agentHost = peer: lib.elem "agent-host" peer.roles;
   sshClientBlocks =
     { hosts, network, ... }:
     source:
     let
-      onLoopback = peer: peer.sshPort != null && peer.launchHost == source.name;
-      agentHost = peer: lib.elem "agent-host" peer.roles;
       routes =
         peer:
         {
@@ -89,14 +93,9 @@ let
             };
           };
         }
-        .${lib.boolToString (onLoopback peer)};
+        .${lib.boolToString (peer.sshPort != null)};
     in
-    (
-      removeAttrs hosts [ source.name ]
-      |> lib.filterAttrs (_: peer: peer.sshPort == null || onLoopback peer)
-      |> lib.attrValues
-      |> lib.concatMap routes
-    )
+    (sshPeers source hosts |> lib.attrValues |> lib.concatMap routes)
     ++ [
       {
         pattern = "*";
@@ -322,11 +321,7 @@ in
         publicKey = "ssh/id_ed25519.pub";
         sshDir = "${config.home.homeDirectory}/.ssh";
         # Agent hosts this host dials by name, forwarded guests only from their launch host
-        agentPeers =
-          removeAttrs hosts [ host.name ]
-          |> lib.filterAttrs (
-            _: peer: lib.elem "agent-host" peer.roles && (peer.sshPort == null || peer.launchHost == host.name)
-          );
+        agentPeers = sshPeers host hosts |> lib.filterAttrs (_: agentHost);
       in
       {
         imports = [ siteOptions ];

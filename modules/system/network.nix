@@ -1,13 +1,12 @@
 {
-  config,
   lib,
   mkDerived,
+  self,
   siteOptions,
   ...
 }:
 let
   inherit (lib) mkOption types;
-  inherit (config.local) hosts;
   option = type: default: mkOption { inherit type default; };
 
   # --- [NETWORK_SCHEMA] -----------------------------------------------------------------
@@ -89,6 +88,13 @@ let
     network:
     types.submodule (
       { name, config, ... }:
+      let
+        port =
+          if config.owner == null then
+            443
+          else
+            self.nixosConfigurations.${config.owner}.config.local.traefik.ports.websecure or 443;
+      in
       {
         options = {
           host = mkOption {
@@ -96,13 +102,17 @@ let
             default = "${name}.${network.domain}";
             defaultText = lib.literalMD "the service name under the site domain";
           };
-          url = mkDerived types.str "https://${config.host}" // {
-            defaultText = lib.literalMD "the service host with the HTTPS scheme";
-          };
+          url =
+            mkDerived types.str "https://${config.host}${lib.optionalString (port != 443) ":${toString port}"}"
+            // {
+              defaultText = lib.literalMD "the service host and its public HTTPS port";
+            };
           owner = mkOption {
             type = types.nullOr types.str;
-            default = lib.findFirst (host: lib.elem name hosts.${host}.aspects) null (lib.attrNames hosts);
-            defaultText = lib.literalMD "the host whose aspects include the service name";
+            default = lib.findFirst (host: self.lib.nixosInventory.${host}.routes ? ${name}) null (
+              lib.attrNames self.lib.nixosInventory
+            );
+            defaultText = lib.literalMD "the host serving this route through Traefik";
           };
           # HTTP path that answers 2xx once the service is ready
           health = option (types.nullOr types.str) null;

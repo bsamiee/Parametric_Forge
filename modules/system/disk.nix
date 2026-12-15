@@ -4,6 +4,7 @@
   inputs,
   lib,
   mkDerived,
+  self,
   ...
 }:
 let
@@ -55,7 +56,6 @@ in
     {
       config,
       lib,
-      options,
       pkgs,
       ...
     }:
@@ -63,7 +63,8 @@ in
       inherit (config.local) host;
       inherit (config.local.site) hosts network;
       cfg = config.local.disk;
-      tangPort = lib.head options.services.tang.listenStream.default;
+      # The tailnet policy and every unlock pin use the same port across all listeners.
+      inherit (self.lib.infrastructure) tangPort;
       reachable = removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: peer.uplink != null);
       tangServers = lib.filterAttrs (_: peer: lib.elem "server" peer.roles) reachable;
       tangClients = lib.filterAttrs (_: peer: peer.encrypted) reachable;
@@ -269,7 +270,7 @@ in
             # Advertisements travel the authenticated tailnet in parallel, while the bound URLs stay on the uplinks the initrd reaches
             script = ''
               ${lib.optionalString (tangServers != { }) ''
-                curl --parallel --parallel-immediate -sf --retry 10 --retry-all-errors --retry-delay 5 ${
+                curl --parallel --parallel-immediate --fail-early -sf --retry 10 --retry-all-errors --retry-delay 5 ${
                   lib.concatMapAttrsStringSep " " (
                     name: peer: ''-o "$RUNTIME_DIRECTORY/${name}.jws" http://${peer.fqdn}:${tangPort}/adv''
                   ) tangServers

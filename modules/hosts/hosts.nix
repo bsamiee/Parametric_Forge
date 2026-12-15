@@ -117,8 +117,7 @@ let
     { name, config, ... }:
     let
       spec = classSpec.${config.class};
-      homeDir = "${spec.homePrefix}/${config.user}";
-      devRoot = "${homeDir}/Developer";
+      directory = types.strMatching (if config.class == "windows" then "[A-Za-z]:/.+" else "/.+");
       userNames = lib.attrNames users;
       inherit (network.tailnet) magicDnsSuffix;
     in
@@ -214,9 +213,10 @@ let
         os = listOption types.deferredModule;
         hm = listOption types.deferredModule;
 
-        homeDir = mkDerived types.str homeDir;
-        devRoot = mkDerived types.str devRoot;
-        flakeRoot = mkDerived types.str "${devRoot}/${users.${config.user}.flakeRepository}";
+        homeDir = defaultOption directory "${spec.homePrefix}/${config.user}";
+        devRoot = defaultOption directory "${config.homeDir}/Developer";
+        flakeRoot = mkDerived types.str "${config.devRoot}/${users.${config.user}.flakeRepository}";
+        t3Environment = mkDerived (types.nullOr types.str) (identities.${name}.t3Environment or null);
         shell = mkDerived types.str "/run/current-system/sw/bin/zsh";
         fqdn = mkDerived types.str (
           name + lib.optionalString (magicDnsSuffix != null) ".${magicDnsSuffix}"
@@ -231,7 +231,7 @@ let
           map (cidr: lib.head (lib.splitString "/" cidr)) (config.uplink.addresses or [ ])
         );
         logDir = mkDerived (types.nullOr types.str) (
-          lib.mapNullable (sub: "${homeDir}/${sub}") spec.logSubdir
+          lib.mapNullable (sub: "${config.homeDir}/${sub}") spec.logSubdir
         );
       };
     }
@@ -250,7 +250,7 @@ let
     }
   );
   mkHost =
-    host:
+    _: host:
     let
       spec = classSpec.${host.class};
       requested = [
@@ -280,8 +280,7 @@ let
               config = {
                 local.site = {
                   network = networkDefaults;
-                  # Probes see themselves beside the declared hosts
-                  hosts = lib.mapAttrs (_: lib.mkDefault) (hosts // { ${host.name} = host; });
+                  hosts = lib.mapAttrs (_: lib.mkDefault) hosts;
                   applications = applicationDefaults;
                 };
                 nixpkgs.pkgs = pkgs;
@@ -324,8 +323,7 @@ let
           ++ host.os;
       }
     );
-  configurations =
-    class: lib.filterAttrs (_: host: host.class == class) hosts |> lib.mapAttrs (_: mkHost);
+  configurations = class: lib.filterAttrs (_: host: host.class == class) hosts |> lib.mapAttrs mkHost;
 in
 {
 
@@ -339,11 +337,10 @@ in
 
   config._module.args = {
     bracket =
-      address: { "true" = "[${address}]"; }.${lib.boolToString (lib.hasInfix ":" address)} or address;
+      address: if lib.hasInfix ":" address && !lib.hasPrefix "[" address then "[${address}]" else address;
     inherit
       aspects
       mkDerived
-      mkHost
       siteOptions
       ;
   };
