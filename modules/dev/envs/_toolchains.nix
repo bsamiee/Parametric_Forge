@@ -91,10 +91,12 @@ let
       );
     in
     {
+      # rustc links through `cc`, which Linux hosts take from the Nix compiler wrapper and macOS from Xcode
       packages = [
         pkgs.rustup
         (lib.lowPrio default.toolchain)
-      ];
+      ]
+      ++ lib.optional pkgs.stdenv.hostPlatform.isLinux (lib.lowPrio pkgs.stdenv.cc);
       variables = {
         RUSTUP_HOME = "${rustupHome}";
         RUSTUP_AUTO_INSTALL = "0";
@@ -549,7 +551,6 @@ in
               )
               // lib.optionalAttrs useSccache {
                 SCCACHE_DIR = "${root}/.cache/sccache";
-                EM_COMPILER_WRAPPER = "sccache";
               }
               # CMake refreshes its cached system environment when the C/C++ tools or the Apple SDK change
               // lib.optionalAttrs (exists "CMakePresets.json") {

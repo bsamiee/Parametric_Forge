@@ -201,20 +201,22 @@ let
                 in
                 when (specs != [ ]) (merge specs)
               ) rows;
+              rendered = lib.concatLists (
+                lib.mapAttrsToList (
+                  language: spec:
+                  lib.optional (spec != null) (
+                    rows.${language}.render spec {
+                      variables = sliceVariables;
+                    }
+                  )
+                ) languages
+              );
+              # Tool rows read every package a slice or language row adds, so sccache from either reaches emcc
               fragments =
-                lib.concatLists (
-                  lib.mapAttrsToList (
-                    language: spec:
-                    lib.optional (spec != null) (
-                      rows.${language}.render spec {
-                        variables = sliceVariables;
-                      }
-                    )
-                  ) languages
-                )
+                rendered
                 ++ toolRows {
                   inherit languages;
-                  names = map lib.getName (field "packages" slices);
+                  packages = field "packages" (slices ++ rendered);
                 };
               field = key: lib.concatMap (part: part.${key} or [ ]);
               packages = lib.unique (field "packages" (slices ++ fragments));

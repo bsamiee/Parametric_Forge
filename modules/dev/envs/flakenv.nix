@@ -115,14 +115,10 @@ in
       # --- [DEFINITIONS]
 
       config.local.redeploy.cleaners = {
+        # Cargo's global cache tracker records last use, where file times record extraction; `-Zgc` opens on stable cargo through RUSTC_BOOTSTRAP
         cargo-gc = {
           unlessRunning = "cargo";
-          command = ''
-            cargo_home=''${CARGO_HOME:-${lib.escapeShellArg "${homeDir}/.cargo"}}
-            [[ ! -d $cargo_home/registry/src ]] || fd --hidden --no-ignore --min-depth 2 --max-depth 2 --type d --changed-before 7d . "$cargo_home/registry/src" -X rm -rf --
-            [[ ! -d $cargo_home/registry/cache ]] || fd --hidden --no-ignore --type f --extension crate --changed-before 30d . "$cargo_home/registry/cache" -X rm -f --
-            [[ ! -d $cargo_home/git/checkouts ]] || fd --hidden --no-ignore --min-depth 2 --max-depth 2 --type d --changed-before 30d . "$cargo_home/git/checkouts" -X rm -rf --
-          '';
+          command = "RUSTC_BOOTSTRAP=1 ${lib.getExe pkgs.cargo} -Zgc clean gc --quiet --max-src-age=7days --max-crate-age=30days --max-git-co-age=30days";
         };
         flakenv.command = "${lib.getExe pkgs.local.flakenv} prune";
       };

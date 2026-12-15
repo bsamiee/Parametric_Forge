@@ -5,8 +5,14 @@
     # --- [DARWIN] -----------------------------------------------------------------------
 
     darwin = {
-      # Expose user-profile /share/buildbroker/bin so hash-free PATH entries materialize under useUserPackages
-      dev.environment.pathsToLink = [ "/share/buildbroker" ];
+      # Links the wrapper folder into the user profile, as useUserPackages builds it from these paths
+      dev =
+        { config, ... }:
+        {
+          environment.pathsToLink = [
+            "/share/${config.home-manager.users.${config.local.user.username}.local.buildbroker.wrapperSubdir}"
+          ];
+        };
       role-workstation.imports = [ aspects.darwin.dev ];
     };
 

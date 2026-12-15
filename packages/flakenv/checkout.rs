@@ -14,8 +14,9 @@ use std::time::{Duration, SystemTime};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use siphasher::sip128::{Hash128, SipHasher24};
 
-use crate::env::{EnvMap, PATH, Shell, StableHash, identifier};
+use crate::env::{EnvMap, PATH, Shell, identifier};
 use crate::{Error, MissingReason};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -52,7 +53,7 @@ const CAPTURE: &str = r#"source "$1" </dev/null >&2 && exec env -0"#;
 const INHERITED: &[&str] = &["HOME", "LANG", "LOGNAME", "TERM", "USER"];
 const DEFAULT_HOST_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin";
 
-// Sorted Nix mkDerivation and shell bookkeeping variables no project means to export
+// Nix mkDerivation and shell bookkeeping variables no project means to export
 const BOOKKEEPING: &[&str] = &[
     "CONFIG_SHELL",
     "HOST_PATH",
@@ -146,35 +147,6 @@ const BOOKKEEPING: &[&str] = &[
     "unpackPhase",
     "version",
 ];
-
-const _: () = {
-    const fn bytes_lt(left: &[u8], right: &[u8]) -> bool {
-        match (left, right) {
-            ([a, left @ ..], [b, right @ ..]) => {
-                if *a == *b {
-                    bytes_lt(left, right)
-                } else {
-                    *a < *b
-                }
-            }
-            ([], [_, ..]) => true,
-            _ => false,
-        }
-    }
-    const fn sorted(items: &[&str]) -> bool {
-        match items {
-            [first, rest @ ..] => match rest {
-                [second, ..] => bytes_lt(first.as_bytes(), second.as_bytes()) && sorted(rest),
-                [] => true,
-            },
-            [] => true,
-        }
-    }
-    assert!(
-        sorted(BOOKKEEPING),
-        "BOOKKEEPING must remain strictly sorted for binary_search"
-    );
-};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -374,9 +346,7 @@ fn touch_used(folder: &Path) {
 }
 
 fn cache_key(root: &Path) -> String {
-    let mut hasher = StableHash::new();
-    hasher.update(root.as_os_str().as_bytes());
-    let (low, high) = hasher.finish_u128();
+    let Hash128 { h1, h2 } = SipHasher24::new().hash(root.as_os_str().as_bytes());
     let slug = root
         .file_name()
         .and_then(OsStr::to_str)
@@ -393,7 +363,7 @@ fn cache_key(root: &Path) -> String {
         })
         .filter(|name| !name.is_empty() && !name.starts_with('.'))
         .unwrap_or_else(|| "root".to_owned());
-    format!("{slug}-{low:016x}{high:016x}")
+    format!("{slug}-{h1:016x}{h2:016x}")
 }
 
 fn folders(dir: &Path) -> Vec<PathBuf> {
@@ -805,7 +775,7 @@ impl Checkout {
                 .into_iter_owned()
                 .filter(|(key, value)| {
                     identifier(key)
-                        && BOOKKEEPING.binary_search(&key.as_str()).is_err()
+                        && !BOOKKEEPING.contains(&key.as_str())
                         && input.get(key) != Some(value)
                 })
                 .collect(),
@@ -888,13 +858,6 @@ fn checkout_root(checkout: &Path) -> Option<PathBuf> {
         .ok()
         .filter(|bytes| !bytes.is_empty())
         .map(|bytes| PathBuf::from(OsStr::from_bytes(&bytes)))
-        .or_else(|| {
-            checkout
-                .file_name()?
-                .to_str()
-                .filter(|name| name.contains('%'))
-                .map(|name| PathBuf::from(name.replace('%', "/")))
-        })
 }
 
 fn latest_activity(folder: &Path) -> Option<Duration> {

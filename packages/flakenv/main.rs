@@ -93,7 +93,7 @@ enum Action {
     Refresh { attr: String },
     /// Show this folder's environment
     Status,
-    /// Drop environments without use and replaced ones past their term
+    /// Drop idle environments, deleted checkouts, and replaced profile generations
     Prune,
 }
 

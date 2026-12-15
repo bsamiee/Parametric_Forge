@@ -2,9 +2,11 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use siphasher::sip128::SipHasher24;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,97 +19,9 @@ const PRIORITY: &str = "SESSION_PATH_PRIORITY";
 // Session reload overwrites variables a project also sets, so its stamp is part of a layer's identity
 const SESSION: &str = "SESSION_ENV_STAMP";
 
-// SipHash-2-4-128 standard initialization vectors (fixed zero key for deterministic cross-version hashing)
-const SIP_V0: u64 = 0x736f_6d65_7073_6575;
-const SIP_V1: u64 = 0x646f_7261_6e64_6f6d ^ 0xee;
-const SIP_V2: u64 = 0x6c79_6765_6e65_7261;
-const SIP_V3: u64 = 0x7465_6462_7974_6573;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-// Deterministic SipHash-2-4-128 streaming hasher stable across compiler releases and architectures
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct StableHash {
-    v0: u64,
-    v1: u64,
-    v2: u64,
-    v3: u64,
-    tail: u64,
-    tail_len: u8,
-    total_len: u64,
-}
-
-impl StableHash {
-    pub(crate) const fn new() -> Self {
-        Self {
-            v0: SIP_V0,
-            v1: SIP_V1,
-            v2: SIP_V2,
-            v3: SIP_V3,
-            tail: 0,
-            tail_len: 0,
-            total_len: 0,
-        }
-    }
-
-    const fn sip_round(&mut self) {
-        self.v0 = self.v0.wrapping_add(self.v1);
-        self.v1 = self.v1.rotate_left(13) ^ self.v0;
-        self.v0 = self.v0.rotate_left(32);
-        self.v2 = self.v2.wrapping_add(self.v3);
-        self.v3 = self.v3.rotate_left(16) ^ self.v2;
-        self.v0 = self.v0.wrapping_add(self.v3);
-        self.v3 = self.v3.rotate_left(21) ^ self.v0;
-        self.v2 = self.v2.wrapping_add(self.v1);
-        self.v1 = self.v1.rotate_left(17) ^ self.v2;
-        self.v2 = self.v2.rotate_left(32);
-    }
-
-    const fn compress(&mut self, block: u64) {
-        self.v3 ^= block;
-        self.sip_round();
-        self.sip_round();
-        self.v0 ^= block;
-    }
-
-    pub(crate) fn update(&mut self, bytes: &[u8]) {
-        bytes.iter().copied().for_each(|byte| {
-            self.tail |= u64::from(byte) << (u32::from(self.tail_len) * 8);
-            self.tail_len += 1;
-            self.total_len = self.total_len.wrapping_add(1);
-            if self.tail_len == 8 {
-                let block = self.tail;
-                self.tail = 0;
-                self.tail_len = 0;
-                self.compress(block);
-            }
-        });
-    }
-
-    pub(crate) fn update_field(&mut self, bytes: &[u8]) {
-        let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        self.update(&len.to_le_bytes());
-        self.update(bytes);
-    }
-
-    pub(crate) fn finish_u128(mut self) -> (u64, u64) {
-        let last = self.tail | ((self.total_len & 0xff) << 56);
-        self.compress(last);
-        self.v2 ^= 0xee;
-        (0..4).for_each(|_| self.sip_round());
-        let low = self.v0 ^ self.v1 ^ self.v2 ^ self.v3;
-        self.v1 ^= 0xdd;
-        (0..4).for_each(|_| self.sip_round());
-        let high = self.v0 ^ self.v1 ^ self.v2 ^ self.v3;
-        (low, high)
-    }
-
-    pub(crate) fn finish_u64(self) -> u64 {
-        self.finish_u128().0
-    }
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(transparent)]
 pub(crate) struct EnvMap(BTreeMap<String, String>);
 
@@ -203,7 +117,7 @@ impl FromIterator<(String, Option<String>)> for EnvPatch {
 }
 
 // Everything a development shell adds to its caller
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Hash, Deserialize, Serialize)]
 pub(crate) struct Shell {
     pub(crate) variables: EnvMap,
     pub(crate) path: Vec<String>,
@@ -214,7 +128,6 @@ pub(crate) struct Shell {
 pub(crate) struct Layer {
     id: u64,
     root: PathBuf,
-    #[serde(default)]
     attr: String,
     path: Vec<String>,
     changes: BTreeMap<String, Change>,
@@ -282,24 +195,11 @@ fn stripped_path(env: &EnvMap, added: &[String]) -> Option<String> {
     })
 }
 
+// Hash of what entering applies, so a shell whose layer matches re-enters without a diff
 fn layer_id(root: &Path, attr: &str, session: Option<&String>, shell: &Shell) -> u64 {
-    let mut hasher = StableHash::new();
-    hasher.update_field(root.as_os_str().as_encoded_bytes());
-    hasher.update_field(attr.as_bytes());
-    hasher.update_field(session.map_or(&[], String::as_bytes));
-    let var_count = u64::try_from(shell.variables.0.len()).unwrap_or(u64::MAX);
-    hasher.update(&var_count.to_le_bytes());
-    shell.variables.iter().for_each(|(key, value)| {
-        hasher.update_field(key.as_bytes());
-        hasher.update_field(value.as_bytes());
-    });
-    let path_count = u64::try_from(shell.path.len()).unwrap_or(u64::MAX);
-    hasher.update(&path_count.to_le_bytes());
-    shell
-        .path
-        .iter()
-        .for_each(|entry| hasher.update_field(entry.as_bytes()));
-    hasher.finish_u64()
+    let mut hasher = SipHasher24::new();
+    (root, attr, session, shell).hash(&mut hasher);
+    hasher.finish()
 }
 
 fn report_marker(root: &Path, attr: &str) -> String {

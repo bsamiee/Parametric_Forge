@@ -1,4 +1,5 @@
-# Tool rows a project config file turns on: on-demand hk CLI, the lint baseline, ast-grep custom languages
+# Tool rows a project config file or slice package turns on: on-demand hk CLI, the lint baseline, ast-grep custom
+# languages, the emscripten cache
 { lib }:
 {
   pkgs,
@@ -10,9 +11,14 @@
   hk,
   root,
 }:
-{ names, languages }:
+{ packages, languages }:
 let
-  has = name: lib.elem name names;
+  find = name: lib.findFirst (package: lib.getName package == name) null packages;
+  has = name: find name != null;
+  # One cache folder per emscripten store path, as nixpkgs drops the sanity check clearing a cache another release built
+  emscriptenCache = lib.mapNullable (
+    package: "${root}/.cache/emscripten/${baseNameOf package.outPath}"
+  ) (find "emscripten");
 
   # --- [AST_GREP] -----------------------------------------------------------------------
 
@@ -102,5 +108,18 @@ lib.optional hk {
     ln -sfn ${languageLibraries} grammars
     ln -sf grammars/*.so .
     ${lib.getExe pkgs.jq} -cn --arg config "${root}/sgconfig.yml" '[$config]' >trusted-configs.json
+  '';
+}
+# emcc builds system libraries into EM_CACHE on first use, and setup deletes the folders of replaced releases
+++ lib.optional (emscriptenCache != null) {
+  variables = {
+    EM_CACHE = emscriptenCache;
+  }
+  // lib.optionalAttrs (has "sccache") {
+    EM_COMPILER_WRAPPER = "sccache";
+  };
+  setup.emscripten = ''
+    mkdir -p -- "$EM_CACHE"
+    ${lib.getExe pkgs.fd} --max-depth 1 --hidden --no-ignore --exclude "''${EM_CACHE##*/}" . "''${EM_CACHE%/*}" -X rm -rf --
   '';
 }
