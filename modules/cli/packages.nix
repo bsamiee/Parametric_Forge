@@ -133,10 +133,13 @@ in
 
         # --- [XH]
 
+        # xh reads any stdin that is no terminal as a request body: an empty one turns a bare GET into POST, an open pipe blocks,
+        # and request items abort, in every script and agent shell. Callers piping a body pass --no-ignore-stdin
         home.sessionVariables.XH_CONFIG_DIR = "${config.xdg.configHome}/xh";
         xdg.configFile."xh/config.json".text = builtins.toJSON {
           default_options = [
             "--follow"
+            "--ignore-stdin"
             "--timeout=30"
             "--max-redirects=5"
           ];
