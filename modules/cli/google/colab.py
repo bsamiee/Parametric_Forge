@@ -74,7 +74,7 @@ def allocate(name: str, gpu: Accelerator, /) -> None:
     """Change hardware only for a capacity failure with no intervening assignment."""
     before = {a.endpoint for a in state.client.list_assignments()}
     os.environ.setdefault("COLAB_CLI_ASSIGN_RETRIES", "1")
-    devices = dict.fromkeys((gpu, Accelerator.A100, Accelerator.L4))
+    devices = dict.fromkeys((gpu, Accelerator.H100, Accelerator.A100, Accelerator.L4))
     for device in devices:
         if select.select([sys.stdin], [], [], 0)[0]:
             raise InterruptedError("Pi closed before allocation")

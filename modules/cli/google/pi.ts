@@ -55,8 +55,9 @@ export default function colab(pi: ExtensionAPI) {
         models: [{
             id: "@model@",
             name: "Qwen4 35B A3B · Heretic v3 (abliterated)",
-            contextWindow: 32768,
-            maxTokens: 8192,
+            // Both pinned GGUFs declare this window. The OpenAI transport shares one output budget.
+            contextWindow: 1_048_576,
+            maxTokens: 262_144 + 131_072,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             input: ["text", "image"],
             reasoning: true,
@@ -85,7 +86,10 @@ export default function colab(pi: ExtensionAPI) {
                 const baseUrl = await active.ready
                 signal?.throwIfAborted()
                 ui?.setWorkingMessage()
-                return transport.streamSimple({ ...model, baseUrl }, context, options)
+                return transport.streamSimple({ ...model, baseUrl }, context, {
+                    ...options,
+                    maxTokens: options?.maxTokens ?? (options?.reasoning ? model.maxTokens : 131_072),
+                })
             } finally {
                 signal?.removeEventListener("abort", active.close)
             }
