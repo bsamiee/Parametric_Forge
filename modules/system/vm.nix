@@ -163,8 +163,6 @@ in
                   enable = true;
                   # Each boot serves builds first; the engine starts on the first Docker call
                   enableOnBoot = false;
-                  # Maintenance unit runs stamped Docker prune + GC + fstrim within the 10-minute idle window
-                  autoPrune.enable = lib.mkForce false;
                   daemon.settings.builder.gc.policy = [
                     {
                       all = true;
@@ -175,75 +173,39 @@ in
                   ];
                 };
               };
-              # Maintenance unit owns GC, prune, fstrim, and verify on a 10-minute idle-stop VM
-              services.fstrim.enable = lib.mkForce false;
-              systemd.timers.nix-store-verify.enable = lib.mkForce false;
-              systemd.services.linux-builder-maintenance = {
-                description = "Stamped daily GC, Docker prune, fstrim, and weekly store verification";
-                after = [
-                  "chronyd.service"
-                  "network-online.target"
-                ];
-                wants = [ "network-online.target" ];
-                path = [
-                  config.nix.package
-                  config.virtualisation.docker.package
-                  pkgs.coreutils
-                  pkgs.util-linux
-                ];
-                serviceConfig = {
-                  Type = "oneshot";
-                  Nice = 19;
-                  CPUSchedulingPolicy = "idle";
-                  IOSchedulingClass = "idle";
-                };
-                script = ''
-                  set -Eeuo pipefail
-                  shopt -s array_expand_once inherit_errexit
-                  enable mkdir
-                  stamp_dir=/nix/var/lib/systemd/timers
-                  mkdir -p -- "$stamp_dir"
-                  run_if_due() {
-                    local file=$stamp_dir/$1 age=$2 last=0
-                    shift 2
-                    [[ ! -r $file ]] || last=$(<"$file")
-                    [[ $last =~ ^[0-9]+$ ]] || last=0
-                    (( EPOCHSECONDS - last >= age )) || return 0
-                    "$@"
-                    printf '%s\n' "$EPOCHSECONDS" >"$file"
-                  }
-                  daily_maintenance() {
-                    nix store gc
-                    docker system prune -af --filter until=24h
-                    docker volume prune -f
-                    fstrim /nix
-                  }
-                  run_if_due linux-builder-maintenance.stamp 86400 daily_maintenance
-                  run_if_due nix-store-verify.stamp 604800 nix-store --verify
-                '';
+              # Persistent timers keep their last run on the data disk (vz-guest), so a pass due while the guest slept runs on its next boot
+              nix.gc = {
+                automatic = true;
+                dates = "daily";
               };
-              systemd.timers.linux-builder-maintenance = {
-                wantedBy = [ "timers.target" ];
-                timerConfig = {
-                  OnStartupSec = "2min";
-                  OnUnitActiveSec = "24h";
-                  AccuracySec = "1s";
-                  RandomizedDelaySec = 0;
-                };
-              };
-              # Answers the idle probe with running container IDs, and with nothing while the engine is down
+              services.fstrim.interval = "daily";
+              systemd.services = lib.mkMerge [
+                # Passes yield to the builds that woke the guest
+                (lib.genAttrs [ "nix-gc" "docker-prune" "fstrim" ] (_: {
+                  serviceConfig = {
+                    Nice = 19;
+                    CPUSchedulingPolicy = "idle";
+                    IOSchedulingClass = "idle";
+                  };
+                }))
+                {
+                  # docker system prune refuses --volumes beside an until filter, so unused anonymous volumes take their own pass
+                  docker-prune.serviceConfig.ExecStart = lib.mkAfter [
+                    "${lib.getExe config.virtualisation.docker.package} volume prune -f"
+                  ];
+                  # Answers the idle probe with running container IDs, and with nothing while the engine is down
+                  "container-busy@".serviceConfig = {
+                    ExecStart = "${lib.getExe' config.systemd.package "systemctl"} list-units --type=scope --state=running --plain --no-legend docker-*.scope";
+                    StandardOutput = "socket";
+                    StandardError = "journal";
+                  };
+                }
+              ];
               systemd.sockets.container-busy = {
                 wantedBy = [ "sockets.target" ];
                 socketConfig = {
                   ListenStream = "vsock::${toString cfg.busyPort}";
                   Accept = true;
-                };
-              };
-              systemd.services."container-busy@" = {
-                serviceConfig = {
-                  ExecStart = "${lib.getExe' config.systemd.package "systemctl"} list-units --type=scope --state=running --plain --no-legend docker-*.scope";
-                  StandardOutput = "socket";
-                  StandardError = "journal";
                 };
               };
               # vzvm stops the guest through the ACPI power button, which logind handles without polkit
@@ -369,7 +331,12 @@ in
             options = [ "noatime" ];
           }
         );
-        services.fstrim.enable = lib.mkIf persistent true;
+        services.fstrim.enable = persistent;
+        # util-linux's timer spreads its run over 100 random minutes and coalesces within an hour, past the uptime of a guest that stops when idle
+        systemd.timers.fstrim.timerConfig = lib.mkIf persistent {
+          RandomizedDelaySec = 0;
+          AccuracySec = "1s";
+        };
         # Root is tmpfs, so a container engine keeps images and volumes, and persistent timers their last run, on the data disk
         virtualisation.docker.daemon.settings.data-root = lib.mkIf persistent "/nix/var/lib/docker";
         systemd.tmpfiles.settings.vz-guest = lib.mkIf persistent {
@@ -463,14 +430,11 @@ in
         }";
         # Allow VZ guest toplevels (e.g. sandbox) to substitute directly from R2 instead of rebuilding locally
         config.system.systemBuilderArgs.allowSubstitutes = true;
-        # Ephemeral tmpfs store resets on exit, so skip scheduled store GC, dedupe, and trim timers
+        # Ephemeral tmpfs store resets on exit, so skip scheduled store GC and dedupe timers
         config.programs.nh.clean.enable = lib.mkIf config.virtualisation.writableStoreUseTmpfs (
           lib.mkForce false
         );
         config.nix.optimise.automatic = lib.mkIf config.virtualisation.writableStoreUseTmpfs (
-          lib.mkForce false
-        );
-        config.services.fstrim.enable = lib.mkIf config.virtualisation.writableStoreUseTmpfs (
           lib.mkForce false
         );
         # Writable store shares guest RAM through a tmpfs the kernel caps at half of it

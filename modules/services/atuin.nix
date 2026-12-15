@@ -41,7 +41,7 @@ in
       package = lib.mkOverride 900 (pkgFor "atuin");
       settings = {
         show_whats_new = false;
-        # Linux daemons take the systemd user socket; Darwin uses launchd (`--force`), so shell autostart stays off
+        # Linux daemons take the systemd user socket and Darwin daemons a launchd agent, so shell autostart stays off
         daemon = {
           enabled = true;
           systemd_socket = lib.mkIf pkgs.stdenv.hostPlatform.isLinux true;
@@ -224,6 +224,7 @@ in
         zshHasEditor,
         zshInit,
         zshOrder,
+        zshTermGuard,
         ...
       }:
       let
@@ -232,9 +233,6 @@ in
         # Session id and proxy probe read no configuration, so each shell start skips the wrapper
         bare = lib.getExe atuinPkg.configuration.package;
         probe = lib.escapeShellArg "${bare} __internal pty-proxy-active";
-        nonInteractiveGuard = lib.concatMapStrings (
-          v: "\${${v}-}"
-        ) config.local.shell.nonInteractiveEnvVars;
 
         # --- [ZSH_INIT_SCRIPT]
 
@@ -245,6 +243,7 @@ in
             --replace-fail 'atuin __internal pty-proxy-active' ${probe} \
             --replace-fail 'exec atuin pty-proxy' ${lib.escapeShellArg "exec ${atuin} pty-proxy"}
         '';
+        # Daemon builds its startup index for `search.shells = "all"`, so each shell's index request changes nothing
         shellInit = zshInit "atuin-init" { } ''
           HOME="$TMPDIR" ATUIN_CONFIG_DIR=${lib.escapeShellArg atuinPkg.ATUIN_CONFIG_DIR} ${bare} init zsh > $out/init.zsh
           substituteInPlace $out/init.zsh \
@@ -260,7 +259,7 @@ in
 
         # --- [PACKAGES]
 
-        # Stable XDG ATUIN_CONFIG_DIR prevents long-lived panes from pinning garbage-collected /nix/store generation paths
+        # Pinned path outlives generations in shells the proxy starts, and Atuin never creates a ~/.atuin config that shadows it
         programs.atuin = {
           enable = true;
           package = pkgs.wrapped.atuin.wrap {
@@ -284,40 +283,28 @@ in
               ];
           };
           daemon.enable = true;
+          forceOverwriteSettings = true;
         };
 
         # --- [CONFIG_FILES]
 
         xdg.configFile = {
-          "atuin/config.toml" = {
-            source = lib.mkForce "${atuinPkg.ATUIN_CONFIG_DIR}/config.toml";
-            force = lib.mkForce true;
-          };
-          "atuin/themes/${config.local.theme.name}.toml" = {
-            source = "${atuinPkg.ATUIN_CONFIG_DIR}/themes/${config.local.theme.name}.toml";
-            force = lib.mkForce true;
-          };
+          "atuin/config.toml".source = lib.mkForce "${atuinPkg.ATUIN_CONFIG_DIR}/config.toml";
+          "atuin/themes/${config.local.theme.name}.toml".source =
+            "${atuinPkg.ATUIN_CONFIG_DIR}/themes/${config.local.theme.name}.toml";
         };
 
         # --- [LAUNCHD]
 
-        # --force takes over any stray daemon; builds that saturate the machine must not throttle interactive preexec hooks
+        # Builds that saturate the machine must not throttle the daemon each preexec hook waits on
         launchd.agents.atuin-daemon.config.ProcessType = lib.mkForce "Interactive";
-        launchd.agents.atuin-daemon.config.ProgramArguments = lib.mkForce [
-          atuin
-          "daemon"
-          "start"
-          "--force"
-        ];
 
         # --- [ZSH_INIT]
 
         programs.zsh = {
           # Atuin refuses the proxy under -c or non-interactive harnesses, but only after starting a process to ask
           envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
-            [[ ! -o interactive || ! -t 0 || ! -t 1 || -n ''${ZSH_EXECUTION_STRING+x} || ''${TERM-} == (dumb|linux)${
-              lib.optionalString (nonInteractiveGuard != "") " || -n ${nonInteractiveGuard}"
-            } ]] || source ${ptyProxyInit}/init.zsh
+            ${zshTermGuard} && source ${ptyProxyInit}/init.zsh
           '';
           initContent = lib.mkOrder zshOrder.atuin ''
             if ${zshHasEditor}; then

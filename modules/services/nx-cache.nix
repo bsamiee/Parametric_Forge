@@ -36,7 +36,7 @@ in
     let
       inherit (lib) mkOption types;
       inherit (config.local.site.network) cloudflare;
-      cfg = config.local.nxCache;
+      cfg = config.services.nx-cache;
       opnix = config.services.onepassword-secrets;
       name = "nx-cache";
       option = type: default: mkOption { inherit type default; };
@@ -53,34 +53,37 @@ in
 
       # --- [OPTIONS]
 
-      options.services.nx-cache.enable = lib.mkEnableOption "Nx remote cache server";
-
-      options.local.nxCache = {
-        address = option types.str "127.0.0.1";
-        port = option types.port 3000;
-        region = option types.str "auto";
-        bucket = option types.str cloudflare.buckets.nxCache;
-        endpoint = option types.str cloudflare.r2Endpoint;
-        maxDiskBytes = option types.ints.positive (150 * 1024 * 1024 * 1024);
-        uploadPartBytes = option types.ints.positive (64 * 1024 * 1024);
-        uploadConcurrency = option types.ints.positive 4;
-        uploadQueueCapacity = option types.ints.positive 512;
-        healthCacheSecs = option types.ints.positive 30;
-        shutdownDrainSecs = option types.ints.positive 120;
-        memoryMax = option types.str "2G";
-        cpuWeight = option types.ints.positive 200;
-        oomScoreAdjust = option types.int (-200);
-        limitNoFile = option types.ints.positive 65536;
-        restartSec = option types.str "2s";
+      options.services.nx-cache = {
+        enable = lib.mkEnableOption "Nx remote cache server";
+        # Server variables by name: typed rows are the ones this module reads or the server requires, and the server's own defaults hold every variable left unset
+        settings = mkOption {
+          type = types.submodule {
+            freeformType = types.attrsOf (
+              types.oneOf [
+                types.str
+                types.int
+              ]
+            );
+            options = {
+              BIND_ADDRESS = option types.str "127.0.0.1";
+              PORT = option types.port 3000;
+              S3_BUCKET_NAME = option types.str cloudflare.buckets.nxCache;
+              S3_ENDPOINT_URL = option types.str cloudflare.r2Endpoint;
+              AWS_REGION = option types.str "auto";
+              SHUTDOWN_DRAIN_SECS = option types.ints.positive 120;
+            };
+          };
+          default = { };
+        };
       };
 
       # --- [DEFINITIONS]
 
       config = lib.mkMerge [
         { services.nx-cache.enable = lib.mkDefault true; }
-        (lib.mkIf config.services.nx-cache.enable {
-          local.ports.${toString cfg.port} = name;
-          local.routes.${name}.address = cfg.address;
+        (lib.mkIf cfg.enable {
+          local.ports.${toString cfg.settings.PORT} = name;
+          local.routes.${name}.address = cfg.settings.BIND_ADDRESS;
 
           # --- [SECRETS]
 
@@ -105,32 +108,22 @@ in
             wantedBy = [ "multi-user.target" ];
             wants = [ "network-online.target" ];
             after = [ "network-online.target" ];
-            environment = {
-              BIND_ADDRESS = cfg.address;
-              PORT = toString cfg.port;
-              S3_BUCKET_NAME = cfg.bucket;
-              S3_ENDPOINT_URL = cfg.endpoint;
-              AWS_REGION = cfg.region;
-              MAX_DISK_BYTES = toString cfg.maxDiskBytes;
-              UPLOAD_PART_BYTES = toString cfg.uploadPartBytes;
-              UPLOAD_CONCURRENCY = toString cfg.uploadConcurrency;
-              UPLOAD_QUEUE_CAPACITY = toString cfg.uploadQueueCapacity;
-              HEALTH_CACHE_SECS = toString cfg.healthCacheSecs;
-              SHUTDOWN_DRAIN_SECS = toString cfg.shutdownDrainSecs;
-            };
+            environment = lib.mapAttrs (_: toString) cfg.settings;
             serviceConfig = {
               ExecStart = lib.getExe pkgs.local.nx-cache;
               EnvironmentFile = opnix.templatePaths.${name};
               DynamicUser = true;
               CacheDirectory = name;
-              StateDirectory = name;
-              LimitNOFILE = cfg.limitNoFile;
-              OOMScoreAdjust = cfg.oomScoreAdjust;
-              CPUWeight = cfg.cpuWeight;
-              MemoryMax = cfg.memoryMax;
               Restart = "on-failure";
-              RestartSec = cfg.restartSec;
-              TimeoutStopSec = "${toString (cfg.shutdownDrainSecs + 15)}s";
+              # Stop waits out the server's upload drain
+              TimeoutStopSec = "${toString (cfg.settings.SHUTDOWN_DRAIN_SECS + 15)}s";
+            }
+            // lib.mapAttrs (_: lib.mkDefault) {
+              LimitNOFILE = 65536;
+              OOMScoreAdjust = -200;
+              CPUWeight = 200;
+              MemoryMax = "2G";
+              RestartSec = "2s";
             };
           };
         })

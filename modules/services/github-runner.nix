@@ -276,16 +276,6 @@ in
               type = types.nullOr (types.enum (lib.attrNames user.repositories));
               default = null;
             };
-            restartSec = mkOption {
-              type = types.str;
-              default = "3s";
-              description = "Systemd RestartSec delay between ephemeral runner restarts.";
-            };
-            oomScoreAdjust = mkOption {
-              type = types.int;
-              default = 500;
-              description = "OOMScoreAdjust priority for runner units under memory pressure.";
-            };
           }
           // retentionOptions;
           config = {
@@ -313,10 +303,6 @@ in
               PrivateUsers = false;
               # Job containers run as their image's own uid, so runner-created workspace files stay writable to any uid
               UMask = "0000";
-              # Successful jobs and failed registrations share systemd's restart counter, so a fixed delay above two seconds keeps instant failures under the default five starts in ten seconds
-              Restart = lib.mkForce "always";
-              RestartSec = config.restartSec;
-              OOMScoreAdjust = config.oomScoreAdjust;
             };
           };
         };
@@ -362,10 +348,16 @@ in
             entry:
             lib.nameValuePair entry.unit {
               restartIfChanged = false;
-              serviceConfig.CacheDirectory = [
-                "${entry.unit}/work"
-                "github-runner-${entry.name}/tools"
-              ];
+              serviceConfig = {
+                CacheDirectory = [
+                  "${entry.unit}/work"
+                  "github-runner-${entry.name}/tools"
+                ];
+                # Successful jobs and failed registrations share systemd's restart counter, so a fixed delay above two seconds keeps instant failures under the default five starts in ten seconds
+                Restart = lib.mkForce "always";
+                RestartSec = mkDefault "3s";
+                OOMScoreAdjust = mkDefault 500;
+              };
             }
           ) unitEntries
         );
@@ -410,11 +402,6 @@ in
               extraLabels = mkOption {
                 type = types.listOf types.str;
                 default = [ ];
-              };
-              throttleInterval = mkOption {
-                type = types.ints.positive;
-                default = 10;
-                description = "Minimum seconds between launchd restarts of the runner agent.";
               };
             }
             // retentionOptions;
@@ -472,7 +459,6 @@ in
             Nice = 10;
             LowPriorityIO = true;
             KeepAlive = true;
-            ThrottleInterval = runner.throttleInterval;
             StandardOutPath = "${logDir}/github-runner-${name}.log";
             StandardErrorPath = "${logDir}/github-runner-${name}.log";
             EnvironmentVariables = {

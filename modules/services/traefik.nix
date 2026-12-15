@@ -30,20 +30,9 @@ in
 
       # --- [OPTIONS]
 
-      options.local.traefik = {
-        ports = {
-          web = option types.port 80;
-          websecure = option types.port 443;
-        };
-        flushInterval = option types.str "-1";
-        respondingTimeouts = {
-          # Covers large Nx remote cache artifact uploads across the websecure entrypoint (Traefik v3 rejects router-level respondingTimeouts)
-          readTimeout = option types.str "30m";
-          writeTimeout = option types.str "600s";
-          idleTimeout = option types.str "180s";
-        };
-        oomScoreAdjust = option types.int (-300);
-        cpuWeight = option types.ints.positive 200;
+      options.local.traefik.ports = {
+        web = option types.port 80;
+        websecure = option types.port 443;
       };
 
       # --- [DEFINITIONS]
@@ -72,9 +61,8 @@ in
               websecure = {
                 address = ":${toString cfg.ports.websecure}";
                 asDefault = true;
-                transport.respondingTimeouts = {
-                  inherit (cfg.respondingTimeouts) readTimeout writeTimeout idleTimeout;
-                };
+                # Covers large Nx remote cache artifact uploads, since Traefik v3 refuses router-level respondingTimeouts
+                transport.respondingTimeouts.readTimeout = lib.mkDefault "30m";
                 # One wildcard certificate covers every service host under the site domain
                 http.tls = {
                   certResolver = "acme";
@@ -97,7 +85,8 @@ in
             services = lib.mapAttrs (_: route: {
               loadBalancer = {
                 servers = [ { url = "http://${route.address}:${toString route.port}"; } ];
-                responseForwarding.flushInterval = cfg.flushInterval;
+                # Streamed responses flush on every write
+                responseForwarding.flushInterval = lib.mkDefault "-1";
               };
             }) routes;
           };
@@ -117,8 +106,10 @@ in
             LoadCredential = [
               "cloudflare:${config.services.onepassword-secrets.secretPaths.cloudflareDnsToken}"
             ];
-            OOMScoreAdjust = cfg.oomScoreAdjust;
-            CPUWeight = cfg.cpuWeight;
+          }
+          // lib.mapAttrs (_: lib.mkDefault) {
+            OOMScoreAdjust = -300;
+            CPUWeight = 200;
           };
         };
       };
