@@ -58,8 +58,10 @@
                 AdvertiseRoutes = [ ];
                 AdvertiseExitNode = server;
                 RelayServerPort = relayPort;
-                # Each load replaces the advertised set, so the file names every Service set-config serves
-                AdvertiseServices = map (name: "svc:${name}") (lib.attrNames tailscale.serve.services);
+                # Each load replaces the advertised set, so the file names every Service set-config advertises, which skips those marked unadvertised
+                AdvertiseServices = lib.mapAttrsToList (name: _: "svc:${name}") (
+                  lib.filterAttrs (_: service: service.advertised != false) tailscale.serve.services
+                );
               }
               # The account running the agent service owns its private HTTPS routes.
               // lib.optionalAttrs (lib.elem "agent-host" (host.roles or [ ])) {
@@ -97,9 +99,11 @@
                 ManagedOOMPreference = lib.mkDefault "omit";
               };
             };
-            # set-config reads the tailnet's MagicDNS suffix, which exists once the config-file auth key has logged in
-            systemd.services.tailscale-serve.serviceConfig.ExecStartPre =
-              lib.mkIf tailscale.serve.enable "${lib.getExe tailscale.package} wait";
+            # set-config reads the tailnet's MagicDNS suffix, which exists once the config-file auth key has logged in, and the package's online target waits for that
+            systemd.services.tailscale-serve = lib.mkIf tailscale.serve.enable {
+              wants = [ "tailscale-online.target" ];
+              after = [ "tailscale-online.target" ];
+            };
           })
         ];
       };
