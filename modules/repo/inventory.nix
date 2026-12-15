@@ -147,6 +147,12 @@ in
       ciRunners = self.lib.ciPlan.runners;
       repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users));
       nxCacheUrl = network.services.nx-cache.url;
+      # Port servers serve Tang advertisements on, which encrypted peers fetch over the tailnet at boot
+      tangPort =
+        lib.attrValues self.nixosConfigurations
+        |> lib.concatMap (host: lib.optional (host.config.local ? disk) host.config.local.disk.tangPort)
+        |> lib.uniqueStrings
+        |> lib.head;
     };
   };
 }
