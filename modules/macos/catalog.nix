@@ -343,6 +343,7 @@ in
       id = "com.mcneel.rhinoceros.9";
       path = "/Applications/Rhino 9.app";
       cask = "rhino@daily";
+      defaults.NSAppSleepDisabled = true;
       extensions = [
         "stl"
         "dwg"
