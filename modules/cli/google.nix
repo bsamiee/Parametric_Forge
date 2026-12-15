@@ -312,7 +312,8 @@ in
         runtimeInputs = [
           pkgs.coreutils
           pkgs.jq
-        ] ++ lib.optional isDarwin colabWrapped;
+        ]
+        ++ lib.optional isDarwin colabWrapped;
         text = ''
           ${strictHeader}
           declare -Ar gemini_env=(${geminiEnvTable}) gcloud_cfg=(${gcloudCfgTable}) \
@@ -588,33 +589,35 @@ in
             printf 'Reset Gemini API slot to %s\n' "$default_api_slot"
           }
 
-          Cmd.colab-init() {
-            (( $# == 1 )) || { usage >&2; exit 2; }
-            local slot=$1 gc_account gc_project
-            require_slot "$slot"
-            (( colab_ok[$slot] )) || { printf 'gslot: slot %s is not enabled for Colab\n' "$slot" >&2; exit 2; }
-            read_gcloud_props "''${gcloud_cfg[$slot]}"
-            [[ -n $gc_account && -n $gc_project ]] || {
-              printf 'gslot: could not read account and project from gcloud config %s\n' "''${gcloud_cfg[$slot]}" >&2
-              exit 1
-            }
-            (
-              tmp=$(mktemp -d)
-              trap 'rm -rf -- "$tmp"' EXIT
-              CLOUDSDK_CONFIG="$tmp" gcloud auth application-default login "$gc_account" \
-                --scopes=${lib.escapeShellArg colabScopes}
-              identity=$(GOOGLE_APPLICATION_CREDENTIALS="$tmp/application_default_credentials.json" \
-                ${lib.escapeShellArg colabBin} --auth=adc --config "$tmp/sessions.json" whoami)
-              [[ $identity =~ (^|[[:space:]])Email:[[:space:]]+([^[:space:]]+) && ''${BASH_REMATCH[2],,} == "''${gc_account,,}" ]] || {
-                printf 'gslot: Colab did not confirm %s. Kept the existing ADC for %s.\n' "$gc_account" "$slot" >&2
+          ${lib.optionalString isDarwin ''
+            Cmd.colab-init() {
+              (( $# == 1 )) || { usage >&2; exit 2; }
+              local slot=$1 gc_account gc_project
+              require_slot "$slot"
+              (( colab_ok[$slot] )) || { printf 'gslot: slot %s is not enabled for Colab\n' "$slot" >&2; exit 2; }
+              read_gcloud_props "''${gcloud_cfg[$slot]}"
+              [[ -n $gc_account && -n $gc_project ]] || {
+                printf 'gslot: could not read account and project from gcloud config %s\n' "''${gcloud_cfg[$slot]}" >&2
                 exit 1
               }
-              CLOUDSDK_CONFIG="$tmp" gcloud auth application-default set-quota-project "$gc_project"
-              install -d -m 700 ${lib.escapeShellArg colabState}/"$slot"
-              install -m 600 "$tmp/application_default_credentials.json" ${lib.escapeShellArg colabState}/"$slot/adc.json"
-            )
-            printf 'Saved isolated Colab ADC for %s (quota_project=%s)\n' "$slot" "$gc_project"
-          }
+              (
+                tmp=$(mktemp -d)
+                trap 'rm -rf -- "$tmp"' EXIT
+                CLOUDSDK_CONFIG="$tmp" gcloud auth application-default login "$gc_account" \
+                  --scopes=${lib.escapeShellArg colabScopes}
+                identity=$(GOOGLE_APPLICATION_CREDENTIALS="$tmp/application_default_credentials.json" \
+                  ${lib.escapeShellArg colabBin} --auth=adc --config "$tmp/sessions.json" whoami)
+                [[ $identity =~ (^|[[:space:]])Email:[[:space:]]+([^[:space:]]+) && ''${BASH_REMATCH[2],,} == "''${gc_account,,}" ]] || {
+                  printf 'gslot: Colab did not confirm %s. Kept the existing ADC for %s.\n' "$gc_account" "$slot" >&2
+                  exit 1
+                }
+                CLOUDSDK_CONFIG="$tmp" gcloud auth application-default set-quota-project "$gc_project"
+                install -d -m 700 ${lib.escapeShellArg colabState}/"$slot"
+                install -m 600 "$tmp/application_default_credentials.json" ${lib.escapeShellArg colabState}/"$slot/adc.json"
+              )
+              printf 'Saved isolated Colab ADC for %s (quota_project=%s)\n' "$slot" "$gc_project"
+            }
+          ''}
 
           case ''${1-} in
             -h | --help | "") usage; exit 0 ;;
@@ -654,7 +657,10 @@ in
               {
                 inherit (chat) id contextWindow;
                 name = "Qwen4 35B A3B · Colab";
-                input = [ "text" "image" ];
+                input = [
+                  "text"
+                  "image"
+                ];
                 reasoning = true;
                 thinkingLevelMap = {
                   minimal = null;
