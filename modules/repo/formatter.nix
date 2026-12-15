@@ -362,6 +362,8 @@ in
                       pull-request-only = true;
                     };
                     timeout-too-long.max = 120;
+                    # Pedantic checks name create-pull-request, whose signed API commits as the App gh lacks
+                    superfluous-actions.pedantic = false;
                     # Every CI job reads and publishes the private cache
                     secrets-outside-env.allow = lib.filter (lib.hasPrefix "NIX_CACHE_") (
                       lib.attrNames config.local.secrets.refs

@@ -60,7 +60,7 @@ Select **New worktree** on each T3 environment for independent changes. A worktr
 
 Use `gslot open` for the browser directory. Where a site supports requesting an account, use `gslot open <service> <slot>`. In `gslot chat`, **This chat** selects a conversation project and **Set default** sets the month's CLI preference. `gslot notebook <slot> list` reads the chosen library across all pages. The official Workspace client `gwscli` manages its own account.
 
-`gslot colab [slot]` opens Colab in the browser. To open a shared notebook directly, store its Drive file ID in `$XDG_STATE_HOME/colab/notebook`. For local tools run `gslot colab [slot] --pi` from a project instead. The launcher starts an attended runtime, loads the same model from the [notebook](modules/cli/Colab_Private_LLM.ipynb) on the remote GPU and opens Pi locally. Quit Pi to release the assignment. After a disconnect, use `gslot exec <slot> -- colab sessions` to find the job by name.
+`gslot colab [slot]` opens Colab in the browser. To open a shared notebook directly, store its Drive file ID in `$XDG_STATE_HOME/colab/notebook`. For local tools run `gslot colab [slot] --pi` from a project instead. The launcher starts an attended runtime, loads the same model from the [notebook](modules/cli/google/Colab_Private_LLM.ipynb) on the remote GPU and opens Pi locally. Quit Pi to release the assignment. After a disconnect, use `gslot exec <slot> -- colab sessions` to find the job by name.
 
 ### Guest sandbox and inventory
 

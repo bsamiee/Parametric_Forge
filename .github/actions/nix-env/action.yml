@@ -28,7 +28,7 @@ inputs:
 
 outputs:
     cache:
-        description: Public HTTP/3 cache read URL configured for this job
+        description: Public cache read URL configured for this job
         value: ${{ steps.settings.outputs.cache }}
     publish-store:
         description: Store URL that signs and uploads to the private cache, empty without default-branch write credentials
@@ -137,11 +137,11 @@ runs:
                     await exec.exec('ln', ['-sfn', join(variables.LINT_HOME, '.config'), '.cache/lint']);
                   }
                   core.setOutput('path', resolved);
-                  core.setOutput('bash', variables.SHELL);
                   core.setOutput('duration', String(Math.round((Date.now() - startedAt) / 1000)));
         - name: Publish development shell
           if: ${{ steps.shell.outputs.path != '' && inputs.publish == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-          shell: ${{ steps.shell.outputs.bash }} --noprofile --norc -e -o pipefail {0}
+          # The runner resolves bash through the PATH the shell step prepended, so the upload runs on the shell's bash
+          shell: bash
           env:
               DEV_SHELL: ${{ inputs.dev-shell }}
               SHELL_DURATION: ${{ steps.shell.outputs.duration }}
@@ -150,10 +150,10 @@ runs:
           run: |
               SECONDS=0
               IFS=$'\t' read -r base skip_json conns publish_conns timeout < <(
-                jq -r '.nixConf.private | "\(.store)\t\(.skipKeyPrefixes | tojson)\t\(.httpConnections)\t\(.publishHttpConnections // .httpConnections)\t\(.connectTimeout)"' \
+                jq -r '.nixConf.private | "\(.store)\t\(.skipKeyPrefixes | tojson)\t\(.httpConnections)\t\(.publishHttpConnections)\t\(.connectTimeout)"' \
                   "$GITHUB_ACTION_PATH/versions.json"
               )
-              root_hash=${ROOT#/nix/store/}
+              root_hash=${ROOT##*/}
               root_code=$(curl -sS --head --connect-timeout "$timeout" -o /dev/null -w '%{http_code}' "$base/${root_hash%%-*}.narinfo") || root_code=000
               if [[ $root_code == 200 ]]; then
                 [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -rn --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" '
@@ -172,7 +172,7 @@ runs:
                   | .key]
                 | to_entries[]
                 | (select(.key > 0) | "next"),
-                  "url = \"\($base)/\(.value | ltrimstr("/nix/store/") | split("-")[0]).narinfo\"",
+                  "url = \"\($base)/\(.value | split("/") | last | split("-")[0]).narinfo\"",
                   "head",
                   "output = \"/dev/null\"",
                   "write-out = \"%{http_code}\\t\(.value)\\n\""

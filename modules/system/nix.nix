@@ -152,7 +152,7 @@ let
                 | .key]
             | to_entries[]
             | (select(.key > 0) | "next"),
-              "url = \"\($base)/\(.value | ltrimstr("/nix/store/") | split("-")[0]).narinfo\"",
+              "url = \"\($base)/\(.value | split("/") | last | split("-")[0]).narinfo\"",
               "head",
               "output = \"/dev/null\"",
               "write-out = \"%{http_code}\\t\(.value)\\n\""
@@ -197,12 +197,12 @@ let
 
   # --- [OPTIONS_DOC] --------------------------------------------------------------------
 
-  # Strip /nix/store/<hash>-<name>/ prefixes so option docs stay commit-invariant
+  # Strip <store>/<hash>-<name>/ prefixes so option docs stay commit-invariant
   stripStorePrefix =
     p:
     let
       s = builtins.unsafeDiscardStringContext (toString p);
-      m = builtins.match "/nix/store/[a-z0-9]{32}-[^/]+/(.*)" s;
+      m = builtins.match "${lib.escapeRegex builtins.storeDir}/[a-z0-9]{32}-[^/]+/(.*)" s;
     in
     builtins.head (lib.defaultTo [ s ] m);
 
@@ -266,7 +266,7 @@ in
 
   config._module.args = {
     # Upstream cache.nixos.org binary-cached Nix master for every daemon and guest (zero C++ builds)
-    nixFor = pkgs: pkgs.nixVersions.nixComponents_git.nix-everything;
+    nixFor = pkgs: pkgs.nixVersions.git;
     inherit publicNixSettings;
   };
 
@@ -286,7 +286,7 @@ in
     };
     # Settings layered by the runner's RUNNER_OS
     runnerOs.macOS = darwinSettings;
-    # Public HTTP/3 read store plus authenticated write store for default-branch publishing
+    # Public read store plus authenticated write store for default-branch publishing
     private = {
       inherit (config.local.network.caches.private)
         store

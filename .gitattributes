@@ -9,4 +9,4 @@
 .github/actions/nix-env/versions.json linguist-generated=true
 .github/workflows/actions.lock linguist-generated=true
 modules/packages/pins.json linguist-generated=true
-packages/npm-tools/pnpm-lock.yaml linguist-generated=true
+packages/*/pnpm-lock.yaml linguist-generated=true

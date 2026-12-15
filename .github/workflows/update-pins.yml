@@ -49,6 +49,8 @@ jobs:
             deployment: false
         permissions:
             contents: read
+        outputs:
+            patch: ${{ steps.upload.outputs.artifact-id }}
         steps:
             - &checkout
               name: Checkout repository
@@ -60,6 +62,7 @@ jobs:
               uses: $/.github/actions/nix-env
               timeout-minutes: 5
             - name: Resolve and format non-cask pins
+              id: resolve
               timeout-minutes: 35
               env:
                   GITHUB_TOKEN: ${{ github.token }}
@@ -68,7 +71,9 @@ jobs:
                   DRY_RUN: ${{ case(github.event_name == 'workflow_dispatch' && inputs.dry-run, 'true', 'false') }}
               run: |
                   SECONDS=0
-                  nix run .#update-pins -- --cadence="${CADENCE}" --actions --packages --pins --tools ${FLAKE:+--flake}
+                  # Stages that resolved keep their writes, so the patch carries them beside a failed stage
+                  rc=0
+                  nix run .#update-pins -- --cadence="${CADENCE}" --actions --packages --pins --tools ${FLAKE:+--flake} || rc=$?
                   nix fmt
                   git diff --binary >"$RUNNER_TEMP/linux.patch"
                   git status --short | jq -Rs --argjson duration "$SECONDS" --arg cadence "$CADENCE" --arg flake "${FLAKE:-false}" --arg dry "$DRY_RUN" '
@@ -80,12 +85,16 @@ jobs:
                       "| \($duration)s | `\($cadence)` | \($flake) | \($dry) | \($files | length) |",
                       (select(($files | length) > 0) | "", "```text", ($files[]), "```")
                   ' >>"$GITHUB_STEP_SUMMARY"
+                  exit "$rc"
             - name: Upload non-cask patch
+              id: upload
+              if: ${{ !cancelled() && steps.resolve.outcome != 'skipped' }}
               uses: actions/upload-artifact@v7
               timeout-minutes: 5
               with:
                   name: pins-linux-patch
                   path: ${{ runner.temp }}/linux.patch
+                  if-no-files-found: error
                   retention-days: 1
 
     # --- [UPDATE_CASKS]
@@ -97,28 +106,36 @@ jobs:
         environment: *pins-env
         permissions:
             contents: read
+        outputs:
+            patch: ${{ steps.upload.outputs.artifact-id }}
         steps:
             - *checkout
             - name: Set up Nix environment
               uses: $/.github/actions/nix-env
               timeout-minutes: 5
             - name: Resolve local casks
+              id: resolve
               timeout-minutes: 15
               env:
                   GITHUB_TOKEN: ${{ github.token }}
                   HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
               run: |
                   SECONDS=0
-                  nix run .#update-pins -- --casks
+                  rc=0
+                  nix run .#update-pins -- --casks || rc=$?
                   git diff --binary >"$RUNNER_TEMP/casks.patch"
                   printf '### Update Casks Telemetry\n\n| Duration | Patch Bytes |\n| :---: | :---: |\n| %ss | %s |\n' \
                     "$SECONDS" "$(wc -c <"$RUNNER_TEMP/casks.patch" | tr -d ' ')" >>"$GITHUB_STEP_SUMMARY"
+                  exit "$rc"
             - name: Upload casks patch
+              id: upload
+              if: ${{ !cancelled() && steps.resolve.outcome != 'skipped' }}
               uses: actions/upload-artifact@v7
               timeout-minutes: 5
               with:
                   name: pins-casks-patch
                   path: ${{ runner.temp }}/casks.patch
+                  if-no-files-found: error
                   retention-days: 1
 
     # --- [PULL_REQUEST]
@@ -126,7 +143,8 @@ jobs:
     pull-request:
         name: Refresh pins pull request
         needs: [update-linux, update-casks]
-        if: ${{ (github.event_name != 'workflow_dispatch' || !inputs.dry-run) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        # Patches of a job that failed in one stage still carry the stages that resolved, and a job that captured none leaves the open pull request as it stands
+        if: ${{ !cancelled() && needs.update-linux.outputs.patch != '' && needs.update-casks.outputs.patch != '' && (github.event_name != 'workflow_dispatch' || !inputs.dry-run) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
         environment: *pins-env
@@ -138,6 +156,7 @@ jobs:
               uses: actions/download-artifact@v8
               timeout-minutes: 5
               with:
+                  artifact-ids: ${{ needs.update-linux.outputs.patch }},${{ needs.update-casks.outputs.patch }}
                   path: ${{ runner.temp }}/patches
                   merge-multiple: true
             - name: Apply patches

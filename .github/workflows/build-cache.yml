@@ -64,7 +64,8 @@ jobs:
     builders:
         name: Build ${{ matrix.system }} guest
         needs: plan
-        if: ${{ needs.plan.outputs.builders != '[]' }}
+        # Jobs that evaluated build beside a plan that failed on another job's evaluation error
+        if: ${{ !cancelled() && (needs.plan.outputs.builders || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         environment: &cache-env
@@ -100,7 +101,7 @@ jobs:
     build-linux:
         name: Build ${{ matrix.system }}
         needs: plan
-        if: ${{ needs.plan.outputs.linux != '[]' }}
+        if: ${{ !cancelled() && (needs.plan.outputs.linux || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         environment: *cache-env
@@ -116,8 +117,9 @@ jobs:
 
     build-darwin:
         name: Build & assemble ${{ matrix.system }}
+        # Builders finish first so assembly substitutes their guests, and a failed guest stops only the assembly reading it
         needs: [plan, builders]
-        if: ${{ !cancelled() && needs.plan.outputs.darwin != '[]' && needs.builders.result != 'failure' }}
+        if: ${{ !cancelled() && (needs.plan.outputs.darwin || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         environment: *cache-env
@@ -205,7 +207,7 @@ jobs:
             name: pins
             deployment: false
         permissions:
-            contents: write
+            contents: write # Publishes the GitHub release of the tag
         steps:
             - name: Create pins App token
               id: app-token

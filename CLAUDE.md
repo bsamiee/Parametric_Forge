@@ -102,11 +102,11 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 
 Run each build, install, cleanup, and prune in its own background terminal.
 
-| [INDEX] | [PURPOSE]           | [COMMAND]                                                                  |
-| :-----: | :------------------ | :------------------------------------------------------------------------- |
-|  [01]   | Format              | `nix fmt`                                                                  |
-|  [02]   | Effective option    | `nix eval .#darwinConfigurations.macbook.config.<attr>`                    |
-|  [03]   | CI jobs and cache   | `nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status`   |
-|  [04]   | Preview pin updates | `nix run .#update-pins -- --dry-run`                                       |
+| [INDEX] | [PURPOSE]           | [COMMAND]                                               |
+| :-----: | :------------------ | :------------------------------------------------------ |
+|  [01]   | Format              | `nix fmt`                                               |
+|  [02]   | Effective option    | `nix eval .#darwinConfigurations.macbook.config.<attr>` |
+|  [03]   | CI jobs and cache   | `nix run .#ci-plan`                                     |
+|  [04]   | Preview pin updates | `nix run .#update-pins -- --dry-run`                    |
 
 [Cache workflow](.github/workflows/build-cache.yml) selects the runners for each system.

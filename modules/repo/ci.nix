@@ -2,13 +2,13 @@
   config,
   lib,
   mkDerived,
-  nixFor,
   self,
   ...
 }:
 let
   inherit (lib) mkOption types;
   inherit (config.local) hosts network users;
+  inherit (config.local.nix) transfer;
   ciCfg = config.local.ci;
   option = type: default: mkOption { inherit type default; };
 
@@ -34,7 +34,8 @@ let
       timeout = 30;
     };
   };
-  nixRunners = removeAttrs runners [ "x86_64-windows" ];
+  # Runners of the systems this flake evaluates, as the Windows row serves consumer workflows alone
+  nixRunners = lib.getAttrs config.systems runners;
   darwinSystems = lib.unique (
     lib.catAttrs "system" (lib.attrValues (lib.filterAttrs (_: host: host.class == "darwin") hosts))
   );
@@ -75,6 +76,19 @@ let
 
   onSystem = system: lib.filterAttrs (name: _: hosts.${name}.system == system);
   nixosOn = system: onSystem system self.nixosConfigurations;
+
+  # Plan evaluation applies the strict settings the runners receive, so a local run reports what CI reports
+  strictOptions =
+    config.flake.lib.ciNixConf.strictEval
+    |> lib.mapAttrsToList (
+      name: value: [
+        "--option"
+        name
+        (lib.generators.mkValueStringDefault { } value)
+      ]
+    )
+    |> lib.concatLists
+    |> lib.escapeShellArgs;
 in
 {
 
@@ -89,38 +103,35 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  # Build jobs hold packages, granular shells/tools, and NixOS hosts; builders holds Darwin guest VMs separately; assemble holds Darwin hosts
+  # Build jobs hold packages, granular shells/tools, and NixOS hosts; builders holds Darwin guest VMs by guest system; assemble holds Darwin hosts
   config.flake.hydraJobs = {
-    builders = lib.genAttrs [ "aarch64-linux" ] (
-      system:
-      lib.mapAttrs (_: darwin: darwin.config.nix.linux-builder) self.darwinConfigurations
-      |> lib.filterAttrs (
-        _: guest: guest.enable && guest.package.nixosConfig.nixpkgs.hostPlatform.system == system
+    builders =
+      lib.filterAttrs (_: darwin: darwin.config.nix.linux-builder.enable) self.darwinConfigurations
+      |> lib.mapAttrsToList (
+        name: darwin:
+        let
+          guest = darwin.config.nix.linux-builder.package.nixosConfig;
+        in
+        {
+          ${guest.nixpkgs.hostPlatform.system}.${name} = guest.system.build.toplevel;
+        }
       )
-      |> lib.mapAttrs (_: guest: guest.package.nixosConfig.system.build.toplevel)
-    );
-    build = lib.mapAttrs (
-      system: _:
-      {
-        inherit (self.legacyPackages.${system}) ci-build;
-        shells = self.devShells.${system};
-        tools = self.legacyPackages.${system}.ci-tools;
-        packages = lib.filterAttrs (
-          _: pkg:
-          (pkg.meta.available or true)
-          && lib.elem system (pkg.meta.hydraPlatforms or [ system ])
-          && (pkg.allowSubstitutes or true)
-        ) self.packages.${system};
-        hosts = lib.mapAttrs (_: os: os.config.system.build.toplevel) (nixosOn system);
-        disks = lib.mapAttrs (_: os: os.config.system.build.diskoScript) (
-          lib.filterAttrs (_: os: os.config.local.host.deploy) (nixosOn system)
-        );
-      }
-      # Plan runs on aarch64-linux alone
-      // lib.optionalAttrs (system == "aarch64-linux") {
-        inherit (self.legacyPackages.${system}) ci-plan-env;
-      }
-    ) nixRunners;
+      |> lib.zipAttrsWith (_: lib.mergeAttrsList);
+    build = lib.mapAttrs (system: _: {
+      inherit (self.legacyPackages.${system}) ci-build ci-plan;
+      shells = self.devShells.${system};
+      tools = self.legacyPackages.${system}.ci-tools;
+      packages = lib.filterAttrs (
+        _: pkg:
+        (pkg.meta.available or true)
+        && lib.elem system (pkg.meta.hydraPlatforms or [ system ])
+        && (pkg.allowSubstitutes or true)
+      ) self.packages.${system};
+      hosts = lib.mapAttrs (_: os: os.config.system.build.toplevel) (nixosOn system);
+      disks = lib.mapAttrs (_: os: os.config.system.build.diskoScript) (
+        lib.filterAttrs (_: os: os.config.local.host.deploy) (nixosOn system)
+      );
+    }) nixRunners;
     assemble = lib.genAttrs darwinSystems (
       system: lib.mapAttrs (_: darwin: darwin.system) (onSystem system self.darwinConfigurations)
     );
@@ -137,7 +148,7 @@ in
   };
 
   config.perSystem =
-    { pkgs, self', ... }:
+    { pkgs, ... }:
     let
       # Shared 0-fork RAM-bounded worker calculation using $OSTYPE (zero uname fork)
       workerBudgetScript = ''
@@ -166,7 +177,7 @@ in
       '';
     in
     {
-      # Evaluates every job, emits step-summary telemetry, and prints phase matrices with exact missing leaf attrs
+      # Evaluates every job, emits step-summary telemetry, and prints phase matrices with exact missing leaf attrs before failing on evaluation errors
       legacyPackages.ci-plan = pkgs.writeShellApplication {
         name = "ci-plan";
         runtimeInputs = [
@@ -181,7 +192,7 @@ in
 
           # One jq pass over the evaluated jobs yields NUL-delimited errors, step summary, and GitHub outputs
           mapfile -d "" -t parts < <(
-            nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status --option http3 false --option http-connections 16 \
+            nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status ${strictOptions} \
               --workers "$workers" --max-memory-size "$mem" |
               jq -n --raw-output0 --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} \
                 --argjson started "$EPOCHSECONDS" --argjson workers "$workers" --argjson mem "$mem" \
@@ -234,9 +245,10 @@ in
           )
           wait "$!"
 
+          # Matrices print first, so jobs that evaluated still build and publish beside an evaluation error
           [[ -z ''${GITHUB_STEP_SUMMARY:-} ]] || printf '%s\n' "''${parts[1]}" >>"$GITHUB_STEP_SUMMARY"
-          [[ -z ''${parts[0]} ]] || { printf '%s\n' "''${parts[0]}" >&2; exit 1; }
           printf '%s\n' "''${parts[2]}"
+          [[ -z ''${parts[0]} ]] || { printf '%s\n' "''${parts[0]}" >&2; exit 1; }
         '';
       };
       # Runs nix-fast-build with RAM-safe eval+build budgets, exact attr selection, and streaming uploads (without --push-build-closure)
@@ -248,7 +260,6 @@ in
           pkgs.nix-fast-build
         ];
         text = ''
-          set -Eeuo pipefail
           shopt -s array_expand_once bash_source_fullpath extglob inherit_errexit lastpipe nullglob varredir_close
           enable mktemp rm
           trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
@@ -306,8 +317,6 @@ in
             --eval-max-memory-size "$eval_mem"
             --option max-jobs "$max_jobs"
             --option cores "$cores"
-            --option http3 false
-            --option http-connections 16
             --result-file "$result_file"
           )
           if [[ -n $attrs_json && $attrs_json != "[]" ]]; then
@@ -319,7 +328,12 @@ in
             args+=(--select "$select_expr")
           fi
           # Copy built runtime closures only (never --push-build-closure, which uploads 170+ upstream FOD tarballs serially)
-          [[ -z $publish ]] || args+=(--copy-to "$publish")
+          # The R2 S3 endpoint answers no QUIC, so uploads take the publish transfer settings of host drains
+          [[ -z $publish ]] || args+=(
+            --copy-to "$publish"
+            --option http3 false
+            --option http-connections ${toString transfer.publishHttpConnections}
+          )
 
           rc=0
           nix-fast-build "''${args[@]}" || rc=$?
@@ -368,25 +382,6 @@ in
           exit "$rc"
         '';
       };
-      # Minimal cached closure for the aarch64-linux plan job alone
-      legacyPackages.ci-plan-env = pkgs.linkFarm "ci-plan-env" [
-        {
-          name = "ci-plan";
-          path = self'.legacyPackages.ci-plan;
-        }
-        {
-          name = "nix";
-          path = nixFor pkgs;
-        }
-        {
-          name = "jq";
-          path = pkgs.jq;
-        }
-        {
-          name = "gh";
-          path = pkgs.gh;
-        }
-      ];
       # Granular per-tool attributes so each cached tool builds, substitutes, and reports telemetry independently
       legacyPackages.ci-tools =
         extraPackages
