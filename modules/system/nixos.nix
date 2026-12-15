@@ -61,7 +61,12 @@
     # --- [BASE] -------------------------------------------------------------------------
 
     base =
-      { config, lib, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         inherit (lib) mkDefault mkIf;
         hasBtrfs = lib.any (fs: fs.fsType == "btrfs") (lib.attrValues config.fileSystems);
@@ -120,6 +125,19 @@
         };
 
         # --- [COMPAT_AND_XDG]
+
+        # Overlay activation skips setup-etc.pl, which creates the NixOS marker Remote-SSH reads.
+        environment.etc.NIXOS = mkIf config.system.etc.overlay.enable {
+          text = "";
+          mode = "0444";
+        };
+        system.checks = mkIf config.system.etc.overlay.enable [
+          (pkgs.runCommandLocal "nixos-etc-marker" { } ''
+            ${lib.getExe' pkgs.buildPackages.erofs-utils "fsck.erofs"} \
+              --path=/NIXOS --extract="$out" ${config.system.build.etcMetadataImage}
+            test -f "$out"
+          '')
+        ];
 
         # systemd's credstore tmpfiles write /etc, which an immutable overlay refuses on every boot
         environment.etc."tmpfiles.d/credstore.conf" =
