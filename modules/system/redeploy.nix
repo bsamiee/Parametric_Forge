@@ -349,7 +349,7 @@
               local -a failed=()
               local pid _
               ${lib.concatMapAttrsStringSep "\n" renderCleaner cleaners}
-              for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); done
+              for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); unset 'jobs[$pid]'; done
               (( ''${#failed[@]} == 0 )) || { printf 'redeploy: cleaners failed: %s\n' "''${failed[*]}" >&2; return 1; }
             }
             retire_local() {
@@ -416,13 +416,11 @@
               local h=$1 out=$2 ran="" since qout qprev
               local -a was=()
               printf -v qout '%q' "$out"
-              # Fixed 4-line record with $EPOCHSECONDS eliminates date +%s fork and missing-profile field-shift bug
-              mapfile -t was < <(on "$h" '
-                cur=$(readlink -f /run/current-system 2>/dev/null || :)
-                prof=$(readlink -f ${profile} 2>/dev/null || :)
-                link=$(readlink ${profile} 2>/dev/null || :)
-                printf "%s\n%s\n%s\n%s\n" "$cur" "$prof" "$link" "$EPOCHSECONDS"
-              ')
+              # Expand the host's clock and keep missing profile fields in their original positions.
+              mapfile -t was < <(on "$h" ${quote ''
+                printf '%s\n' "$(readlink -f /run/current-system 2>/dev/null || :)" \
+                  "$(readlink -f ${profile} 2>/dev/null || :)" "$(readlink ${profile} 2>/dev/null || :)" "$EPOCHSECONDS"
+              ''})
               wait "$!"
               since=''${was[3]-}
               [[ ''${was[0]-} != "$out" || ''${was[1]-} != "$out" ]] || ran=1 since=
@@ -449,7 +447,7 @@
               return 1
             }
             rollout() {
-              local h memo drv out_path qout rc t_prefetch t_eval t_start pid=""
+              local h memo drv out_path qout rc t_prefetch t_eval t_start
               local -a pids=() logs=() eval_attrs=() drvs=()
               local -A host_jobs=()
               (( $# )) || return 0
@@ -536,9 +534,7 @@
                 rc=0
                 tail -qn +1 -s 0.1 -f "''${pids[@]}" -- "''${logs[@]}" | rom --json || rc=$?
                 (( rc == 0 || rc < 128 )) || return "$rc"
-                for _ in "''${!host_jobs[@]}"; do
-                  wait -n -p pid "''${!host_jobs[@]}" || :
-                done
+                wait "''${!host_jobs[@]}" || :
               fi
               active_pgids=()
               rm -f -- "$log/source"
@@ -713,7 +709,7 @@
                     lib.escapeShellArg (network.caches.private.writeStore or network.caches.private.store)
                   } >/dev/null ) &
                 jobs[$!]=cache
-                for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); done
+                for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); unset 'jobs[$pid]'; done
                 (( ''${#failed[@]} == 0 )) || { printf 'redeploy: health checks failed: %s\n' "''${failed[*]}" >&2; return 1; }
               }
             ''}
