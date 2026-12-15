@@ -4,7 +4,7 @@
   config,
   vm,
   paths,
-  home,
+  pwsh,
 }:
 {
   "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection" = {
@@ -48,7 +48,6 @@
       // lib.mapAttrs (_: dir: "${vm.devDrive.letter}:\\packages\\${dir}") {
         NUGET_PACKAGES = "nuget";
         npm_config_cache = "npm";
-        npm_config_store_dir = "pnpm-store";
         UV_CACHE_DIR = "uv";
         PIP_CACHE_DIR = "pip";
         SCOOP_CACHE = "scoop";
@@ -66,8 +65,7 @@
   "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem".LongPathsEnabled = 1;
   # Inline sudo
   "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo".Enabled = 3;
-  "HKLM\\SOFTWARE\\OpenSSH".DefaultShell =
-    "${home}\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe";
+  "HKLM\\SOFTWARE\\OpenSSH".DefaultShell = pwsh.exe;
   # Tailscale system policies: https://tailscale.com/kb/1315/mdm-keys
   "HKLM\\SOFTWARE\\Policies\\Tailscale" = {
     UnattendedMode = "always";

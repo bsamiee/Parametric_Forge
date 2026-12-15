@@ -27,7 +27,14 @@ in
       mkSetup =
         row:
         let
-          home = lib.replaceStrings [ "/" ] [ "\\" ] row.homeDir;
+          # PowerShell 7.7 ships its release zip and an MSIX, no MSI; Scoop's install of the zip keeps a real pwsh.exe behind
+          # the junction each update retargets, where the MSIX alias activates a package container per sshd logon
+          pwsh = rec {
+            app = "main/pwsh";
+            name = baseNameOf app;
+            dir = "${lib.replaceStrings [ "/" ] [ "\\" ] row.homeDir}\\scoop\\apps\\${name}\\current";
+            exe = "${dir}\\pwsh.exe";
+          };
           share = "${row.name}-setup";
           state = "C:\\ProgramData\\${share}";
           paths = lib.mapAttrs (_: file: "${state}\\${file}") {
@@ -111,7 +118,6 @@ in
 
           packages = {
             present = [
-              "Microsoft.PowerShell"
               "Microsoft.PowerToys"
               "Microsoft.OpenSSH.Preview"
               "Tailscale.Tailscale"
@@ -127,11 +133,13 @@ in
               "AgileBits.1Password"
               "AgileBits.1Password.CLI"
             ];
-            absent = [
-              "Microsoft.OneDrive"
-              "Microsoft.Outlook"
-              "Microsoft.Teams"
-            ];
+            # Each absent package goes once the units it names hold; the MSIX PowerShell yields to the Scoop build
+            absent = {
+              "Microsoft.OneDrive" = [ ];
+              "Microsoft.Outlook" = [ ];
+              "Microsoft.Teams" = [ ];
+              "Microsoft.PowerShell" = [ pwsh.name ];
+            };
             # Each toolchain row names its manager; WinGet lags Node majors and CMake releases, which Scoop buckets carry
             toolchain = {
               node.scoop = "versions/nodejs{major}";
@@ -159,20 +167,30 @@ in
                     set = "cargo install {id} --version {version} --locked";
                   };
                 };
-            # Scoop's own pre-release channel; units join the document only when a row names Scoop
-            # Installer and scoop.cmd run as child console hosts, since both read console colors the DSC host lacks
-            scoop = {
-              config.scoop_branch = "develop";
-              units = [
-                (script "scoop" [ "Git.Git" ] "[bool](Get-Command scoop.cmd -ErrorAction Ignore)"
-                  "pwsh -NoProfile -ExecutionPolicy Bypass -File \\\\Mac\\${share}\\scoop-install.ps1 -RunAsAdmin; $null = $LASTEXITCODE -eq 0 -or $(throw \"Scoop installer exited $LASTEXITCODE\")"
-                )
-                (script "scoop-apps" [ "scoop" ]
-                  "$want = (Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps.Name; -not $want.Where({ -not (Test-Path -LiteralPath \"$env:USERPROFILE\\scoop\\apps\\$_\\current\") }) -and [bool]((scoop.cmd status) -match 'Everything is ok')"
-                  "scoop.cmd import '${scoopfile}'; scoop.cmd update @((Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps.Name)"
-                )
-              ];
-            };
+            # Scoop's own pre-release channel; Scoop and its pwsh always join, the apps unit only when a row names Scoop
+            # Installer and Scoop run as child console hosts, since both read console colors the DSC host lacks
+            scoop =
+              let
+                # Windows PowerShell hosts Scoop for pwsh, which Scoop refuses to replace while a pwsh of its own runs it
+                inbox = "powershell -NoProfile -ExecutionPolicy Bypass -File (Get-Command scoop.ps1).Source";
+              in
+              {
+                config.scoop_branch = "develop";
+                units = [
+                  (unit "WindowsPowerShellScript" "scoop" [ "Git.Git" ]
+                    "[bool](Get-Command scoop.cmd -ErrorAction Ignore)"
+                    "powershell -NoProfile -ExecutionPolicy Bypass -File \\\\Mac\\${share}\\scoop-install.ps1 -RunAsAdmin; $null = $LASTEXITCODE -eq 0 -or $(throw \"Scoop installer exited $LASTEXITCODE\")"
+                  )
+                  (unit "WindowsPowerShellScript" pwsh.name [ "scoop" ]
+                    "(Test-Path -LiteralPath '${pwsh.exe}') -and -not ((${inbox} status) -match '^${pwsh.name}\\s')"
+                    "${inbox} @(if (Test-Path -LiteralPath '${pwsh.exe}') { 'update', '${pwsh.name}' } else { 'install', '${pwsh.app}' }); $null = $LASTEXITCODE -eq 0 -or $(throw \"Scoop exited $LASTEXITCODE\")"
+                  )
+                ];
+                apps =
+                  script "scoop-apps" [ "scoop" ]
+                    "$want = (Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps.Name; -not $want.Where({ -not (Test-Path -LiteralPath \"$env:USERPROFILE\\scoop\\apps\\$_\\current\") }) -and [bool]((scoop.cmd status) -match 'Everything is ok')"
+                    "scoop.cmd import '${scoopfile}'; scoop.cmd update @((Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps.Name)";
+              };
           };
           msvc.components = [
             "Microsoft.VisualStudio.Workload.VCTools"
@@ -188,7 +206,7 @@ in
               config
               vm
               paths
-              home
+              pwsh
               ;
           };
           guest = import ./_files.nix {
@@ -203,14 +221,16 @@ in
           };
           # Processes started before an install see its PATH entries only after a reread
           machinePath = "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')";
-          script = name: dependsOn: test: set: {
-            type = "Microsoft.DSC.Transitional/PowerShellScript";
+          # PowerShellScript units run on the pwsh unit's build; WindowsPowerShellScript units run on the inbox host ahead of it
+          unit = host: name: dependsOn: test: set: {
+            type = "Microsoft.DSC.Transitional/${host}";
             inherit name dependsOn;
             properties = lib.mapAttrs (_: body: "${machinePath}; ${body}") {
               testScript = test;
               setScript = set;
             };
           };
+          script = unit "PowerShellScript";
           scoopfile = "\\\\Mac\\${share}\\scoopfile.json";
           debloat = import ./_debloat.nix { inherit lib; };
           debloatStamp = "$os = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'; $stamp = '${builtins.hashString "sha256" "${manifest.pins.win11debloat.hash}${builtins.toJSON debloat}"} {0}.{1}' -f $os.CurrentBuildNumber, $os.UBR";
@@ -259,7 +279,7 @@ in
                 "[bool]((Dism.exe /Online /English /Get-CapabilityInfo /CapabilityName:${openSshClient}) -match '^State : Not Present')"
                 "Dism.exe /Online /English /Quiet /NoRestart /Remove-Capability /CapabilityName:${openSshClient}"
               )
-              (script "experimental-features" [ "Microsoft.PowerShell" ]
+              (script "experimental-features" [ ]
                 "-not (Get-ExperimentalFeature | Where-Object Enabled -EQ $false)"
                 "Get-ExperimentalFeature | Where-Object Enabled -EQ $false | Enable-ExperimentalFeature -Scope CurrentUser"
               )
@@ -317,6 +337,21 @@ in
             acl."%ProgramData%\\ssh\\administrators_authorized_keys" =
               "/inheritance:r /grant Administrators:F /grant SYSTEM:F";
             inherit (config.local.powershell) inits;
+            # Tools whose program resolves take their global settings before the cleaners run
+            configure = [
+              # pnpm ranks its global config beneath each pnpm-workspace.yaml, which an npm_config_store_dir variable would outrank
+              {
+                program = "pnpm";
+                args = [
+                  "config"
+                  "set"
+                  "--location"
+                  "global"
+                  "store-dir"
+                  "${vm.devDrive.letter}:\\packages\\pnpm-store"
+                ];
+              }
+            ];
             # Each apply ends with the cleaners whose program resolves: superseded app versions, components, and caches
             clean = [
               {
@@ -395,6 +430,8 @@ in
               crlf "setup.cmd" [
                 "@echo off"
                 "set here=%~dp0"
+                # Scoop's pwsh leads PATH, so DSC script units and setup.ps1 take it once the pwsh unit installs it, the next pwsh until then
+                "set \"PATH=${pwsh.dir};%PATH%\""
                 "call :apply %1 > ${state}\\setup.log 2>&1"
                 "> ${state}\\exit echo %errorlevel%"
                 "exit /b"
@@ -403,7 +440,7 @@ in
                 "if not \"%1\"==\"\" exit /b %errorlevel%"
                 "set configured=%errorlevel%"
                 "taskkill /f ${lib.concatMapStringsSep " " (exe: "/im ${exe}") powertoys.processes} >nul 2>&1"
-                "%LOCALAPPDATA%\\Microsoft\\WindowsApps\\pwsh.exe -NoProfile -ExecutionPolicy Bypass -File %here%setup.ps1 -Configured %configured%"
+                "pwsh -NoProfile -ExecutionPolicy Bypass -File %here%setup.ps1 -Configured %configured%"
               ]
             } $out/setup.cmd
             cp ${crlf "plan.cmd" [ "@call %~dp0setup.cmd test" ]} $out/plan.cmd
@@ -452,10 +489,11 @@ in
             | [$rows[] | select(.manager == "winget") | .id] as $winget
             | [$rows[] | select(.manager == "scoop") | .id | split("/") | {Name: .[1], Source: .[0]}] as $apps
             | ${builtins.toJSON configuration}
-            | .resources += [($packages.present[] | package(.; true)), ($packages.absent[] | package(.; false)), ($winget[] | package(.; true))]
-            | .resources += [$apps | select(length > 0) | $packages.scoop.units[]]
+            | .resources += [($packages.present[] | package(.; true)), ($packages.absent | to_entries[] | .value as $after | package(.key; false) | .dependsOn += $after), ($winget[] | package(.; true))]
+            | .resources += $packages.scoop.units + [$apps | select(length > 0) | $packages.scoop.apps]
             | .resources += [$rows[] | . as $row | $packages.tools[.manager] // empty
                 | (.. | strings) |= (gsub("\\{id\\}"; $row.id) | gsub("\\{version\\}"; $row.version)) | .dependsOn += $winget]
+            | (.resources[] | select(.type == "Microsoft.DSC.Transitional/PowerShellScript") | .dependsOn) += ["${pwsh.name}"]
             | .resources |= unique_by(.name)
             | (.resources | INDEX(identity | tojson)) as $current
             | [($ledger.resources // [])[] | select(.properties._exist != false and ($current[identity | tojson] == null))
