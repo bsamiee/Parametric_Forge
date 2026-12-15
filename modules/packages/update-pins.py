@@ -11,7 +11,6 @@ from enum import auto, StrEnum
 from functools import partial
 from http import HTTPStatus
 from itertools import count
-import json
 import os
 from pathlib import Path
 import re
@@ -736,7 +735,9 @@ async def update_flake(root: Path, cfg: Config, env: Mapping[str, str], pattern:
     meta = DECODE_FLAKE_META(raw.encode())
     nix_ver, stable = meta.versions.nix, meta.versions.rust_overlay_stable
     toolchain = root / cfg.toolchain
-    written(root / cfg.versions, json.dumps({"nixConf": meta.ci_nix_conf, "nixVersion": nix_ver}, indent=4, sort_keys=True) + "\n", f"nix {nix_ver}", dry_run=dry_run)
+    written(
+        root / cfg.versions, msgspec.json.format(msgspec.json.encode({"nixConf": meta.ci_nix_conf, "nixVersion": nix_ver}, order="sorted"), indent=4).decode() + "\n", f"nix {nix_ver}", dry_run=dry_run
+    )
     written(toolchain, re.sub(r'^channel = "[^"]*"', f'channel = "{stable}"', toolchain.read_text(encoding="utf-8"), flags=re.MULTILINE), f"rust {stable}", dry_run=dry_run)
     return ()
 
@@ -765,7 +766,7 @@ async def update_pins(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[
     prune_dropped = not pattern.pattern and cadence is Cadence.ALL
     held = {name: pin for name, pin in pins.items() if name in cfg.spec} if prune_dropped else pins
     merged = msgspec.to_builtins(held | changed)
-    written(path, json.dumps(merged, indent=4, sort_keys=True) + "\n", "release pins", dry_run=r.dry_run)
+    written(path, msgspec.json.format(msgspec.json.encode(merged, order="sorted"), indent=4).decode() + "\n", "release pins", dry_run=r.dry_run)
     return tuple(failures)
 
 
@@ -804,7 +805,7 @@ async def update_tools(
         if failures:
             return failures
         if hashes or path.exists():
-            written(path, json.dumps(hashes, indent=4, sort_keys=True) + "\n", "uv git sources", dry_run=dry_run)
+            written(path, msgspec.json.format(msgspec.json.encode(hashes, order="sorted"), indent=4).decode() + "\n", "uv git sources", dry_run=dry_run)
         return ()
 
     async def uv_update(uv_root: str) -> tuple[StageFailure, ...]:
@@ -981,15 +982,14 @@ async def updated(args: argparse.Namespace, /) -> int:
             Mode.ACTIONS: partial(update_actions, root, cfg, env, dry_run=args.dry_run),
             Mode.CASKS: partial(update_casks, root, cfg, env, args.filter, dry_run=args.dry_run),
         }
-        failures: list[StageFailure] = []
-        for mode in Mode:
-            if mode not in selected:
-                continue
+
+        async def staged(mode: Mode, /) -> tuple[StageFailure, ...]:
             try:
-                failures.extend(await stages[mode]())
+                return await stages[mode]()
             except EXPECTED_ERRORS as error:
-                detail = "".join(traceback.format_exception_only(error)).strip()
-                failures.append(StageFailure(label=str(mode), detail=detail))
+                return (StageFailure(label=str(mode), detail="".join(traceback.format_exception_only(error)).strip()),)
+
+        failures = [failure for mode in Mode if mode in selected for failure in await staged(mode)]
 
     sys.stderr.writelines(f"{failure.label}: {failure.detail}\n" for failure in failures)
     if failures:

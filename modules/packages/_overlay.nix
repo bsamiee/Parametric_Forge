@@ -416,6 +416,8 @@ let
       nativeBuildInputs = [
         bp.xar
         bp.cpio
+        bp.xcbuild
+        bp.jq
       ];
       # Fixup would rewrite the signed Mach-O files and scripts of the bundle
       dontFixup = true;
@@ -427,6 +429,8 @@ let
         # Xcode links package manifests in an empty environment, where the bundle's clang finds ld only beside itself
         printf '%s\n' '#!/bin/sh' 'exec "$(/usr/bin/xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find ld)" "$@"' > "$bundle/usr/bin/ld"
         chmod 555 "$bundle/usr/bin/ld"
+        # Bundle identifier TOOLCHAINS names, read from the bundle once
+        plutil -extract CFBundleIdentifier json -o - "$bundle/Info.plist" | jq -jr . > "$out/bundle-id"
       '';
     };
     ty =
@@ -702,11 +706,8 @@ in
               rm -f node_modules/.modules.yaml node_modules/.pnpm-workspace-state-v1.json
               find node_modules -name '*.map' -type f -delete
               ${lib.optionalString isLinux ''
-                while IFS= read -r -d "" native; do
-                  if isELF "$native"; then
-                    patchelf --add-rpath ${lib.escapeShellArg rpath} "$native"
-                  fi
-                done < <(find node_modules -name '*.node' -type f -print0)
+                find node_modules -name '*.node' -type f -exec sh -c '[ "$(head -c4 "$1")" = "$(printf "\177ELF")" ]' _ {} ';' \
+                  -exec patchelf --add-rpath ${lib.escapeShellArg rpath} {} +
               ''}
               mkdir -p "${rootDir}" "$out/bin"
               cp package.json "${rootDir}/"

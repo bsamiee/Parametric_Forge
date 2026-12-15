@@ -6,8 +6,6 @@ run-name: ${{ case(inputs.release != '', format('Release {0}', inputs.release), 
 on:
     push:
         branches: [main]
-    pull_request:
-        branches: [main]
     workflow_dispatch:
         inputs:
             release:
@@ -15,9 +13,10 @@ on:
                 type: string
 
 concurrency:
-    # Pull requests supersede older runs; main pushes run independently while nix-fast-build streams content-addressed paths idempotently
-    group: ${{ format('build-cache-{0}', case(github.event_name == 'pull_request', github.event.pull_request.number, github.run_id)) }}
-    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    # Runs queue in push order and finish, so each build starts from the paths earlier runs published and no release is skipped
+    group: ${{ github.workflow }}
+    cancel-in-progress: false
+    queue: max
 
 permissions: {}
 
@@ -58,26 +57,7 @@ jobs:
             - name: Evaluate jobs and plan cache matrix
               id: plan
               timeout-minutes: 10
-              run: nix run --no-update-lock-file .#ci-plan -- --no-probes >>"$GITHUB_OUTPUT"
-
-    # --- [PROBES]
-
-    probes:
-        name: Evaluate probes
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
-        timeout-minutes: 10
-        permissions:
-            contents: read
-        steps:
-            - *checkout
-            - name: Set up Nix environment
-              uses: $/.github/actions/nix-env
-              timeout-minutes: 5
-              with:
-                  strict-eval: "true"
-            - name: Evaluate probe hosts
-              timeout-minutes: 5
-              run: nix run --no-update-lock-file .#ci-plan -- --probes-only
+              run: nix run --no-update-lock-file .#ci-plan >>"$GITHUB_OUTPUT"
 
     # --- [BUILDERS]
 
@@ -88,7 +68,7 @@ jobs:
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         environment: &cache-env
-            name: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', 'cache', '') }}
+            name: ${{ case(github.ref == 'refs/heads/main', 'cache', '') }}
             deployment: false
         permissions:
             contents: read
@@ -104,17 +84,16 @@ jobs:
               timeout-minutes: 5
               with:
                   strict-eval: "true"
-                  cache-access-key: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_ACCESS_KEY, '') }}
-                  cache-secret-key: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_SECRET_KEY, '') }}
-                  cache-signing-key: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
+                  cache-access-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_ACCESS_KEY, '') }}
+                  cache-secret-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_SECRET_KEY, '') }}
+                  cache-signing-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
             - name: Build and publish missing targets
               timeout-minutes: ${{ matrix.timeout }}
               env:
                   ATTR: ${{ matrix.attr }}
                   ATTRS: ${{ toJSON(matrix.attrs) }}
                   PUBLISH: ${{ steps.nix.outputs.publish-store }}
-                  FAIL_FAST: ${{ case(github.event_name == 'pull_request', '1', '') }}
-              run: nix run --no-update-lock-file .#ci-build -- ".#$ATTR" --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"} ${FAIL_FAST:+--fail-fast}
+              run: nix run --no-update-lock-file .#ci-build -- ".#$ATTR" --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"}
 
     # --- [BUILD_LINUX]
 
@@ -163,9 +142,9 @@ jobs:
               timeout-minutes: 5
               with:
                   strict-eval: "true"
-                  cache-access-key: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_ACCESS_KEY, '') }}
-                  cache-secret-key: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_SECRET_KEY, '') }}
-                  cache-signing-key: ${{ case(github.event_name != 'pull_request' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
+                  cache-access-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_ACCESS_KEY, '') }}
+                  cache-secret-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_SECRET_KEY, '') }}
+                  cache-signing-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
             - wait: simulators
             - name: Build and publish missing targets
               if: ${{ toJSON(matrix.buildAttrs) != '[]' }}
@@ -174,8 +153,7 @@ jobs:
                   SYSTEM: ${{ matrix.system }}
                   ATTRS: ${{ toJSON(matrix.buildAttrs) }}
                   PUBLISH: ${{ steps.nix.outputs.publish-store }}
-                  FAIL_FAST: ${{ case(github.event_name == 'pull_request', '1', '') }}
-              run: nix run --no-update-lock-file .#ci-build -- ".#hydraJobs.build.$SYSTEM" --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"} ${FAIL_FAST:+--fail-fast}
+              run: nix run --no-update-lock-file .#ci-build -- ".#hydraJobs.build.$SYSTEM" --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"}
             - name: Assemble and publish Darwin hosts
               if: ${{ toJSON(matrix.assembleAttrs) != '[]' }}
               timeout-minutes: 30
@@ -183,14 +161,13 @@ jobs:
                   SYSTEM: ${{ matrix.system }}
                   ATTRS: ${{ toJSON(matrix.assembleAttrs) }}
                   PUBLISH: ${{ steps.nix.outputs.publish-store }}
-                  FAIL_FAST: ${{ case(github.event_name == 'pull_request', '1', '') }}
-              run: nix run --no-update-lock-file .#ci-build -- ".#hydraJobs.assemble.$SYSTEM" --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"} ${FAIL_FAST:+--fail-fast}
+              run: nix run --no-update-lock-file .#ci-build -- ".#hydraJobs.assemble.$SYSTEM" --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"}
 
     # --- [GATE]
 
     gate:
         name: CI
-        needs: [plan, probes, builders, build-linux, build-darwin]
+        needs: [plan, builders, build-linux, build-darwin]
         if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 1
@@ -224,14 +201,11 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main' && needs.gate.result == 'success' }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
-        concurrency:
-            group: release
-            queue: max
         environment:
             name: pins
             deployment: false
         permissions:
-            contents: write # publishes the requested release
+            contents: write
         steps:
             - name: Create pins App token
               id: app-token

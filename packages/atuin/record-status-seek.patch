@@ -1,13 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: owner <owner@localhost>
 Date: Sun, 13 Dec 2026 09:30:00 -0600
-Subject: [PATCH] Seek each record series in the local status query instead of
- scanning the store index
+Subject: [PATCH] Seek each record series in the client and server status
+ queries instead of scanning the store index
 
-GROUP BY over record_uniq reads every index entry, 190 MiB and seconds on a store of 3.2 million records, on each sync; a recursive walk of the distinct hosts and tags seeks once per series and returns the same rows.
+GROUP BY over record_uniq reads every index entry, 190 MiB and seconds on a store of 3.2 million records, on each sync; a recursive walk of the distinct hosts and tags seeks once per series and returns the same rows, on the client store and on the server's per-user store alike.
 ---
  .../atuin-client/src/record/sqlite_store.rs   | 23 +++++++++++++++----
- 1 file changed, 19 insertions(+), 4 deletions(-)
+ crates/atuin-server/src/db/mod.rs             | 17 ++++++++++++++--
+ 2 files changed, 35 insertions(+), 5 deletions(-)
 
 diff --git a/crates/atuin-client/src/record/sqlite_store.rs b/crates/atuin-client/src/record/sqlite_store.rs
 index db8b07d..29d1fc6 100644
@@ -43,3 +44,28 @@ index db8b07d..29d1fc6 100644
  
          let res = match res {
              Err(e) => return Err(eyre!("failed to fetch local store status: {}", e)),
+diff --git a/crates/atuin-server/src/db/mod.rs b/crates/atuin-server/src/db/mod.rs
+--- a/crates/atuin-server/src/db/mod.rs
++++ b/crates/atuin-server/src/db/mod.rs
+@@ -204,5 +204,20 @@ impl Dialect for OrdinalBindingDialect {
+                                         data, cek FROM store
+         WHERE user_id = $1 AND tag = $2 AND host = $3 AND idx >= $4 ORDER BY idx ASC LIMIT $5";
+     const STATUS: &'static str =
+-        "SELECT host, tag, MAX(idx) AS idx FROM store WHERE user_id = $1 GROUP BY host, tag";
++        "WITH RECURSIVE
++           hosts(host) AS (
++             SELECT (SELECT host FROM store WHERE user_id = $1 ORDER BY host LIMIT 1)
++             UNION ALL
++             SELECT (SELECT host FROM store WHERE user_id = $1 AND host > hosts.host ORDER BY host LIMIT 1)
++             FROM hosts WHERE host IS NOT NULL
++           ),
++           series(host, tag) AS (
++             SELECT host, (SELECT MIN(tag) FROM store WHERE user_id = $1 AND host = hosts.host)
++             FROM hosts WHERE host IS NOT NULL
++             UNION ALL
++             SELECT host, (SELECT MIN(tag) FROM store WHERE user_id = $1 AND host = series.host AND tag > series.tag)
++             FROM series WHERE tag IS NOT NULL
++           )
++         SELECT host, tag, (SELECT MAX(idx) FROM store WHERE user_id = $1 AND host = series.host AND tag = series.tag) AS idx
++         FROM series WHERE tag IS NOT NULL";
+ }

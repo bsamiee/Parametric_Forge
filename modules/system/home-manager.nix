@@ -27,9 +27,7 @@ in
         body:
         let
           stamp = lib.escapeShellArg "${stampDir}/${name}.stamp";
-          files = lib.optionalString (
-            paths != [ ]
-          ) "\${| _stamp_paths ${lib.escapeShellArgs paths}; }";
+          files = lib.optionalString (paths != [ ]) "\${| _stamp_paths ${lib.escapeShellArgs paths}; }";
           exists = lib.optionalString (
             existPaths != [ ]
           ) "\${| _stamp_exists ${lib.escapeShellArgs existPaths}; }";
@@ -137,7 +135,7 @@ in
 
       config.home.activation = {
         initStampHelpers = lib.hm.dag.entryBefore [ "checkFilesChanged" ] ''
-          enable stat 2>/dev/null || :
+          enable stat
           _stamp_paths() {
             local p _out=""
             local -A _st=()

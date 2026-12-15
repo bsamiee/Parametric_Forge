@@ -2,7 +2,6 @@
   config,
   lib,
   mkDerived,
-  mkHost,
   nixFor,
   self,
   ...
@@ -125,15 +124,11 @@ in
     assemble = lib.genAttrs darwinSystems (
       system: lib.mapAttrs (_: darwin: darwin.system) (onSystem system self.darwinConfigurations)
     );
-    # Probe hosts evaluate with every plan and never build
-    probes = lib.mapAttrs (_: host: (mkHost host).config.system.build.toplevel) config.local.probes;
   };
 
   config.flake.lib.ciPlan = {
     inherit runners;
     inherit (network.github) owner;
-    # Job phases the plan schedules, as probe hosts only evaluate
-    phases = lib.attrNames (removeAttrs config.flake.hydraJobs [ "probes" ]);
     # Repositories whose pinned platform revision follows each release
     downstream =
       lib.attrValues users
@@ -180,81 +175,31 @@ in
           pkgs.nix-eval-jobs
         ];
         text = ''
-          set -Eeuo pipefail
-          shopt -s array_expand_once bash_source_fullpath extglob inherit_errexit lastpipe nullglob varredir_close
-          enable mktemp rm
-          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-          SECONDS=0
-          mode=all
-          while (($#)); do
-            case $1 in
-              --no-probes) mode=jobs; shift ;;
-              --probes-only) mode=probes; shift ;;
-              *) printf 'ci-plan: unknown argument: %s\n' "$1" >&2; exit 2 ;;
-            esac
-          done
+          shopt -s array_expand_once inherit_errexit
 
           ${workerBudgetScript}
 
-          dir=""
-          mktemp -d -v dir >/dev/null
-          trap 'rm -rf -- "$dir"' EXIT
-          jobs_out="$dir/jobs.jsonl"
-          probes_out="$dir/probes.jsonl"
-          : >"$jobs_out"
-          : >"$probes_out"
-
-          eval_jobs() {
-            nix-eval-jobs --flake .#hydraJobs --select 'jobs: removeAttrs jobs [ "probes" ]' \
-              --force-recurse --check-cache-status --option http3 false --option http-connections 16 \
-              --workers "$1" --max-memory-size "$mem" >"$jobs_out"
-          }
-          eval_probes() {
-            nix-eval-jobs --flake .#hydraJobs.probes \
-              --force-recurse --no-instantiate --workers 1 --max-memory-size "$mem" >"$probes_out"
-          }
-
-          case $mode in
-            jobs) eval_jobs "$workers" ;;
-            probes) eval_probes ;;
-            all)
-              if ((workers == 1)); then
-                eval_jobs 1 && eval_probes
-              else
-                declare -A jobs=()
-                eval_jobs $((workers - 1)) & jobs[$!]=jobs
-                eval_probes & jobs[$!]=probes
-                eval_rc=0 pid=""
-                for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || eval_rc=$?; done
-                ((eval_rc == 0))
-              fi
-              ;;
-          esac
-
-          # Single-pass reduce jq over jobs + probes producing NUL-delimited (errors, step_summary, github_outputs)
+          # One jq pass over the evaluated jobs yields NUL-delimited errors, step summary, and GitHub outputs
           mapfile -d "" -t parts < <(
-            jq -n --raw-output0 --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} \
-              --arg mode "$mode" --argjson duration "$SECONDS" --argjson workers "$workers" --argjson mem "$mem" \
-              --arg gha "''${GITHUB_ACTIONS:-false}" '
+            nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status --option http3 false --option http-connections 16 \
+              --workers "$workers" --max-memory-size "$mem" |
+              jq -n --raw-output0 --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} \
+                --argjson started "$EPOCHSECONDS" --argjson workers "$workers" --argjson mem "$mem" \
+                --arg gha "''${GITHUB_ACTIONS:-false}" '
               def rate($c; $n): (select($n > 0) | ($c * 1000 / $n | round / 10)) // 100;
-              (reduce inputs as $x ({errors: [], jobs: [], probes: []};
-                first(
-                  (select($x | has("error")) | .errors[length] = $x),
-                  (select($x.attrPath[0] | IN($plan.phases[])) | .jobs[length] = $x),
-                  (select($x.attrPath[0] == "probes") | .probes[length] = $x),
-                  .
-                ))) as {$errors, $jobs, $probes}
+              [inputs] | map(select(has("error"))) as $errors | map(select(has("error") | not)) as $jobs
+              | (now - $started | floor) as $duration
               | ($jobs | length) as $total
               | ([$jobs[] | select(.cacheStatus == "cached")] | length) as $cached
               | ($total - $cached) as $missing
               | rate($cached; $total) as $rate
               | ($errors | map((select($gha == "true") | "::error title=Nix eval \(.attr)::\(.error | split("\n")[0])") // "\(.attr): \(.error)") | join("\n")),
                 ([
-                  "### Nix Cache Plan Telemetry (`\($mode)`)",
+                  "### Nix Cache Plan Telemetry",
                   "",
-                  "| Duration | Workers | Memory Cap | Evaluated | Cached | Missing | Cache Hit Rate | Probes | Errors |",
-                  "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
-                  "| \($duration)s | \($workers) | \($mem) MiB | \($total) | \($cached) | \($missing) | \($rate)% | \($probes | length) | \($errors | length) |",
+                  "| Duration | Workers | Memory Cap | Evaluated | Cached | Missing | Cache Hit Rate | Errors |",
+                  "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+                  "| \($duration)s | \($workers) | \($mem) MiB | \($total) | \($cached) | \($missing) | \($rate)% | \($errors | length) |",
                   (select($total > 0) | "", "| Phase | System | Evaluated | Cached | Missing | Hit Rate |", "| :--- | :--- | :---: | :---: | :---: | :---: |",
                     ($jobs | group_by(.attrPath[0:2])[]
                       | (.[0].attrPath[0]) as $phase | (.[0].attrPath[1]) as $sys
@@ -262,7 +207,7 @@ in
                       | "| \($phase) | `\($sys)` | \($n) | \($c) | \($n - $c) | \(rate($c; $n))% |")),
                   (select(($errors | length) > 0) | "", "#### Evaluation Errors", ($errors[] | "- `\(.attr)`: \(.error | split("\n")[0])"))
                 ] | join("\n")),
-                (select($mode != "probes") | [
+                ([
                   ([$jobs[] | select(.cacheStatus != "cached")] | group_by(.attrPath[0:2])
                     | map({
                         phase: .[0].attrPath[0],
@@ -285,16 +230,13 @@ in
                     "owner=\($plan.owner)",
                     "downstream=\($plan.downstream | tojson)"
                 ] | join("\n"))
-            ' "$jobs_out" "$probes_out"
+            '
           )
           wait "$!"
 
           [[ -z ''${GITHUB_STEP_SUMMARY:-} ]] || printf '%s\n' "''${parts[1]}" >>"$GITHUB_STEP_SUMMARY"
-          if [[ -n ''${parts[0]} ]]; then
-            printf '%s\n' "''${parts[0]}" >&2
-            exit 1
-          fi
-          [[ -z ''${parts[2]-} ]] || printf '%s\n' "''${parts[2]}"
+          [[ -z ''${parts[0]} ]] || { printf '%s\n' "''${parts[0]}" >&2; exit 1; }
+          printf '%s\n' "''${parts[2]}"
         '';
       };
       # Runs nix-fast-build with RAM-safe eval+build budgets, exact attr selection, and streaming uploads (without --push-build-closure)
@@ -311,11 +253,10 @@ in
           enable mktemp rm
           trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           SECONDS=0
-          flake=''${1:?usage: ci-build <flake-ref> [--attrs <json>] [--publish <store-url>] [--fail-fast]}
+          flake=''${1:?usage: ci-build <flake-ref> [--attrs <json>] [--publish <store-url>]}
           shift
           publish=""
           attrs_json=""
-          fail_fast=0
           while (($#)); do
             case $1 in
               --publish)
@@ -325,10 +266,6 @@ in
               --attrs)
                 attrs_json=''${2:?--attrs requires a JSON array of attr paths}
                 shift 2
-                ;;
-              --fail-fast)
-                fail_fast=1
-                shift
                 ;;
               *)
                 printf 'ci-build: unknown argument: %s\n' "$1" >&2
@@ -373,7 +310,6 @@ in
             --option http-connections 16
             --result-file "$result_file"
           )
-          (( ! fail_fast )) || args+=(--fail-fast)
           if [[ -n $attrs_json && $attrs_json != "[]" ]]; then
             select_expr=''${ jq -rn --argjson paths "$attrs_json" '
               "root: builtins.listToAttrs (map (p: { name = builtins.concatStringsSep \".\" p; value = builtins.foldl\u0027 (acc: k: acc.''${k}) root p; }) ["

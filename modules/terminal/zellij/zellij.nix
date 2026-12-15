@@ -250,7 +250,7 @@ in
                 command = "ssh";
                 start_suspended = true;
               };
-              args = [ peer ];
+              args = config.peerSessions.${peer} or [ peer ];
             };
           }) config.peers;
         };
@@ -345,6 +345,11 @@ in
           type = lib.types.listOf lib.types.str;
           default = [ ];
         };
+        peerSessions = lib.mkOption {
+          type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+          default = { };
+          description = "OpenSSH arguments for peers that attach to a remote Zellij session.";
+        };
       };
       config = {
         package = lib.mkDefault (pkgFor "zellij-unwrapped");
@@ -393,7 +398,8 @@ in
           ZELLIJ_DEFAULT_CONFIG_FILE = "${settingsDir}/${defaultsFile}";
         };
         defaultShell = host.shell;
-        inherit (host) peers;
+        peers = lib.unique (host.peers ++ lib.attrNames config.local.ssh.agentSessions);
+        peerSessions = config.local.ssh.agentSessions;
         inherit chords;
       };
 

@@ -71,6 +71,7 @@
           tools = mkOption {
             type = types.listOf types.str;
             default = [
+              "cargo"
               "make"
               "ninja"
             ];

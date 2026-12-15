@@ -15,22 +15,9 @@ let
   mkRustToolchains =
     pkgs: rows:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       host = pkgs.stdenv.hostPlatform.rust.rustcTarget;
       rustBin = inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages;
       toml = (pkgs.formats.toml { }).generate;
-      # Route cargo through buildbroker only inside Rust shells on Darwin; fall back to rustup on hosts without the daemon (e.g. CI)
-      cargoBroker = pkgs.runCommandLocal "cargo-buildbroker" { } ''
-        mkdir -p "$out/share/buildbroker/bin"
-        cat >"$out/share/buildbroker/bin/cargo" <<'EOF'
-        #!/bin/sh
-        if command -v buildbroker >/dev/null 2>&1; then
-          exec buildbroker run cargo "$@"
-        fi
-        exec ${lib.escapeShellArg (lib.getExe' pkgs.rustup "cargo")} "$@"
-        EOF
-        chmod +x "$out/share/buildbroker/bin/cargo"
-      '';
       resolved = lib.mapAttrs (
         _: selection:
         let
@@ -108,7 +95,6 @@ let
         pkgs.rustup
         (lib.lowPrio default.toolchain)
       ];
-      path = lib.optional isDarwin "${cargoBroker}/share/buildbroker/bin";
       variables = {
         RUSTUP_HOME = "${rustupHome}";
         RUSTUP_AUTO_INSTALL = "0";
@@ -556,8 +542,9 @@ in
                 vcpkgCaches
                 // {
                   VCPKG_ROOT = pkgs.local.vcpkg.root;
-                  VCPKG_DISABLE_METRICS = "1";
                   VCPKG_FORCE_SYSTEM_BINARIES = "1";
+                  # Compiler and sysroot packages alone key port ABIs, so CMake, Ninja, sccache, and vcpkg releases keep binary caches
+                  VCPKG_ABI_ENVIRONMENT_ID = builtins.hashString "sha256" (toString spec.environmentPackages);
                 }
               )
               // lib.optionalAttrs useSccache {
@@ -601,7 +588,7 @@ in
           lib.optionalAttrs isDarwin {
             variables = {
               EXTERNAL_TOOLCHAINS_DIR = "${spec.toolchain}";
-              TOOLCHAINS.command = "/usr/bin/plutil -extract CFBundleIdentifier raw ${spec.toolchain}/*.xctoolchain/Info.plist";
+              TOOLCHAINS.command = ''printf %s "$(<${spec.toolchain}/bundle-id)"'';
             };
           };
       };

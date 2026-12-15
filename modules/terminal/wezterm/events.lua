@@ -152,6 +152,18 @@ local function apply_to_config(config, options)
             action = command.destructive and act.Confirmation({ message = "Run " .. command.label .. "?", action = run }) or run,
         })
     end
+    for _, session in ipairs(options.remote_sessions) do
+        table.insert(palette, {
+            brief = "Zellij on " .. session.name,
+            icon = "md_terminal",
+            action = wezterm.action_callback(function()
+                local _, _, window = wezterm.mux.spawn_window({
+                    args = managed_args(table.unpack(session.args)),
+                })
+                window:set_title(session.name)
+            end),
+        })
+    end
     for _, pattern in ipairs(options.quick_select) do
         local open = open_with[pattern.select]
         table.insert(palette, {

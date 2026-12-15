@@ -100,7 +100,7 @@ in
         ((pythonFor pkgs).override {
           packageOverrides =
             _: prev:
-            lib.genAttrs [ "anyio" "cyclopts" "httpcore" "markdown-it-py" ] (
+            lib.genAttrs [ "anyio" "cyclopts" "httpcore" "markdown-it-py" "rich" ] (
               name: prev.${name}.overridePythonAttrs { doCheck = false; }
             );
         }).withPackages

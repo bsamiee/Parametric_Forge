@@ -1,8 +1,28 @@
-{ mkPnpmTools }:
+{
+  fetchurl,
+  lib,
+  mkPnpmTools,
+  stdenv,
+}:
+let
+  inherit (stdenv.hostPlatform) isDarwin node;
+
+  # Match the Keytar package in the pnpm lock. macOS MSAL requires its native Keychain binding.
+  keytarVersion = "7.9.0";
+  keytarBinding = fetchurl {
+    url = "https://github.com/atom/node-keytar/releases/download/v${keytarVersion}/keytar-v${keytarVersion}-napi-v3-darwin-${node.arch}.tar.gz";
+    hash =
+      {
+        arm64 = "sha256-GV8IVeJvg+DWHiKNG2HHdpuqmTJEUY3Jh52dVxBMfOw=";
+        x64 = "sha256-TOVuOJbnai3q7xP4o2IH76bZTZZnjTAgCVLYPTJ+tfk=";
+      }
+      .${node.arch};
+  };
+in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-mkPnpmTools {
+(mkPnpmTools {
   root = ./.;
   hash = "sha256-eDD056Y+Ki9/ZgCpSf3rTrJFBPWZuQJStIqfrK/Pi5c=";
   tools = {
@@ -35,4 +55,15 @@ mkPnpmTools {
     defuddle = { };
   };
   meta.description = "Cross-platform Node CLI tool bundle built from pnpm-lock.yaml";
-}
+}).overrideAttrs
+  (
+    old:
+    lib.optionalAttrs isDarwin {
+      # The bundle installs offline with lifecycle scripts disabled.
+      postInstall = (old.postInstall or "") + ''
+        tar -xzf "${keytarBinding}" \
+          -C "$out/lib/${old.pname}/node_modules/.pnpm/keytar@${keytarVersion}/node_modules/keytar" \
+          build/Release/keytar.node
+      '';
+    }
+  )

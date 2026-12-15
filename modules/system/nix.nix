@@ -28,7 +28,6 @@ let
     # Failed derivation stops nothing else, and a cache that refuses, drops or stalls a transfer falls back to building within seconds
     keep-going = true;
     fallback = true;
-    # Live eval .drv index (~83 MiB) stays intact while dead outputs & old generations collect asynchronously; keep-outputs defaults to false
     keep-build-log = false;
     always-allow-substitutes = true;
     download-buffer-size = transfer.downloadBufferSize;
@@ -65,7 +64,7 @@ let
 
   # --- [PUBLISH] ------------------------------------------------------------------------
 
-  # Post-build hook stages queue files outside the watched directory and pins temporary GC roots until drain completes
+  # Post-build hook stages each queue file beside the watched directory and roots its outputs until the drain retires it
   publishQueue = publish.queueDir;
   publishStaging = "${publish.queueDir}.staging";
   publishRoots = "/nix/var/nix/gcroots/publish";
@@ -81,18 +80,13 @@ let
         name = "nix-publish-enqueue";
         runtimeInputs = [ pkgs.coreutils ];
         text = ''
-          set -Eeuo pipefail
-          shopt -s array_expand_once inherit_errexit nullglob
+          shopt -s array_expand_once inherit_errexit
           enable ln mkdir
           drv=''${DRV_PATH##*/}
+          read -ra outputs <<<"$OUT_PATHS"
           mkdir -p -- ${lib.escapeShellArg publishQueue} ${lib.escapeShellArg publishStaging} ${lib.escapeShellArg publishRoots}/"$drv"
-          idx=0
-          for out_path in ''${OUT_PATHS-}; do
-            [[ -e $out_path ]] || continue
-            ln -sfn "$out_path" ${lib.escapeShellArg publishRoots}/"$drv/$idx" || :
-            idx=$((idx + 1))
-          done
-          printf '%s\n' "''${OUT_PATHS// /$'\n'}" >${lib.escapeShellArg publishStaging}/"$drv"
+          ln -sf -- "''${outputs[@]}" ${lib.escapeShellArg publishRoots}/"$drv"/
+          printf '%s\n' "''${outputs[@]}" >${lib.escapeShellArg publishStaging}/"$drv"
           mv -f -- ${lib.escapeShellArg publishStaging}/"$drv" ${lib.escapeShellArg publishQueue}/"$drv"
         '';
       };
@@ -102,66 +96,44 @@ let
           nixConfig.nix.package
           pkgs.coreutils
           pkgs.curl
+          pkgs.gawk
           pkgs.jq
         ];
         runtimeEnv.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
         text = ''
-          set -Eeuo pipefail
-          shopt -s array_expand_once bash_source_fullpath extglob inherit_errexit lastpipe nullglob varredir_close
+          shopt -s array_expand_once inherit_errexit nullglob
           enable mkdir mktemp rm
-          stopping=0
-          trap 'stopping=1' TERM
-          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT
+          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           SECONDS=0
           [[ -r ${lib.escapeShellArg secretFiles.signingKey} ]] || { printf 'nix-publish: no signing key at %s\n' ${lib.escapeShellArg secretFiles.signingKey} >&2; exit 1; }
           batch=(${lib.escapeShellArg publishQueue}/[^.]*)
           (( ''${#batch[@]} )) || exit 0
-
-          work=""
-          mktemp -d -v work >/dev/null
+          work=''${ mktemp -d; }
           trap 'rm -rf -- "$work"' EXIT
 
-          drop_batch() {
-            local f
-            for f in "''${batch[@]}"; do
-              rm -rf -- ${lib.escapeShellArg publishRoots}/"''${f##*/}"
-            done
-            rm -f -- "''${batch[@]}"
-          }
-
+          # Queue files leave with their GC roots, uploaded or quarantined
+          retire() { "$@" && rm -rf -- "''${batch[@]/#*\//${publishRoots}/}"; }
           quarantine() {
-            local f
             mkdir -p -- ${lib.escapeShellArg publish.quarantineDir}
-            for f in "''${batch[@]}"; do
-              rm -rf -- ${lib.escapeShellArg publishRoots}/"''${f##*/}"
-            done
-            mv -f -- "''${batch[@]}" ${lib.escapeShellArg publish.quarantineDir}/
+            retire mv -f -- "''${batch[@]}" ${lib.escapeShellArg publish.quarantineDir}/
             printf 'nix-publish: quarantined %d queue files (%s) to %s\n' "''${#batch[@]}" "$1" ${lib.escapeShellArg publish.quarantineDir} >&2
           }
 
-          # Pure-Bash deduplication and existence check (eliminates sort -u fork)
-          declare -A seen=()
-          local_path=""
-          for f in "''${batch[@]}"; do
-            while IFS= read -r local_path; do
-              [[ -n $local_path && -e $local_path ]] && seen[$local_path]=1
-            done <"$f"
-          done
-          paths=("''${!seen[@]}")
-          (( ''${#paths[@]} )) || { drop_batch; exit 0; }
+          # Queued outputs stay rooted, so every path the batch names is valid
+          mapfile -t paths < <(sort -u -- "''${batch[@]}")
+          wait "$!"
 
-          # Query full closure (-r) so eval-added source files enter the unsigned candidate set
-          rc=0
-          nix path-info -r --json --json-format 1 -- "''${paths[@]}" >"$work/info.json" 2>"$work/err" || rc=$?
-          if (( rc )); then
+          # Full closure (-r) puts eval-added source files in the unsigned candidate set
+          nix path-info -r --json --json-format 1 -- "''${paths[@]}" >"$work/info.json" 2>"$work/err" || {
+            rc=$?
             err=$(<"$work/err")
             printf '%s\n' "$err" >&2
-            [[ $err =~ cannot[[:space:]]connect|connection[[:space:]]refused|daemon ]] && exit "$rc"
+            [[ ! $err =~ cannot[[:space:]]connect|connection[[:space:]]refused|daemon ]] || exit "$rc"
             quarantine "path-info exited $rc"
             exit 0
-          fi
+          }
 
-          # Single jq pass emits curl -K - config directly; lastpipe reads missing paths with zero awk fork
+          # Host-ephemeral paths and their referrers, and paths a trusted cache signed, stay local; the rest probe the public CDN
           jq -r \
             --arg base ${lib.escapeShellArg private.store} \
             --argjson skip ${lib.escapeShellArg (builtins.toJSON publish.skipKeyPrefixes)} \
@@ -185,40 +157,32 @@ let
               "output = \"/dev/null\"",
               "write-out = \"%{http_code}\\t\(.value)\\n\""
           ' "$work/info.json" >"$work/curl.cfg"
-
           missing=()
-          if [[ -s $work/curl.cfg ]]; then
-            while IFS=$'\t' read -r code path; do
-              [[ $code == 200 ]] || missing+=("$path")
-            done < <(curl -sS --parallel --parallel-max ${toString transfer.httpConnections} \
-              --connect-timeout ${toString transfer.connectTimeout} -K "$work/curl.cfg")
+          [[ ! -s $work/curl.cfg ]] || {
+            mapfile -t missing < <(
+              curl -sS --parallel --parallel-max ${toString transfer.httpConnections} \
+                --connect-timeout ${toString transfer.connectTimeout} -K "$work/curl.cfg" | awk -F '\t' '$1 != 200 { print $2 }'
+            )
             wait "$!"
-          fi
+          }
 
-          if (( ''${#missing[@]} )); then
-            # On SIGTERM during an activation reload, leave batch queued cleanly rather than losing uploads
-            (( ! stopping )) || exit 0
-            rc=0
-            nix copy --no-recursive \
+          # References upload with each missing path, as a binary cache refuses a path lacking one
+          (( ! ''${#missing[@]} )) || {
+            nix copy \
               --option http-connections ${toString transfer.publishHttpConnections} \
               --option http3 false \
-              --to ${lib.escapeShellArg writeTarget} -- "''${missing[@]}" 2>"$work/err" || rc=$?
-            if (( rc )); then
+              --to ${lib.escapeShellArg writeTarget} -- "''${missing[@]}" 2>"$work/err" || {
+              rc=$?
               err=$(<"$work/err")
               printf '%s\n' "$err" >&2
-              if (( stopping )) || [[ $err =~ interrupted[[:space:]]by[[:space:]]the[[:space:]]user ]]; then
-                exit 0
-              fi
-              if [[ $err =~ is[[:space:]]not[[:space:]]valid|no[[:space:]]substituter|is[[:space:]]not[[:space:]]in[[:space:]]the[[:space:]]Nix[[:space:]]store|does[[:space:]]not[[:space:]]exist|cannot[[:space:]]add[[:space:]].*[[:space:]]to[[:space:]]the[[:space:]]binary[[:space:]]cache ]]; then
-                quarantine "permanent nix copy error ($rc)"
-                exit 0
-              fi
-              exit "$rc"
-            fi
-            mib=''${ jq -r '[.[$ARGS.positional[]].narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)' "$work/info.json" --args "''${missing[@]}"; }
-            printf 'nix-publish: uploaded %d/%d paths (%s MiB) in %ds\n' "''${#missing[@]}" "''${#paths[@]}" "$mib" "$SECONDS"
-          fi
-          drop_batch
+              [[ $err =~ is[[:space:]]not[[:space:]]valid|no[[:space:]]substituter|is[[:space:]]not[[:space:]]in[[:space:]]the[[:space:]]Nix[[:space:]]store|does[[:space:]]not[[:space:]]exist|cannot[[:space:]]add[[:space:]].*[[:space:]]to[[:space:]]the[[:space:]]binary[[:space:]]cache ]] || exit "$rc"
+              quarantine "permanent nix copy error ($rc)"
+              exit 0
+            }
+            printf 'nix-publish: uploaded %d/%d paths (%s MiB) in %ds\n' "''${#missing[@]}" "''${#paths[@]}" \
+              "''${ jq -r '[.[$ARGS.positional[]].narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)' "$work/info.json" --args "''${missing[@]}"; }" "$SECONDS"
+          }
+          retire rm -f -- "''${batch[@]}"
         '';
       };
     };
@@ -293,9 +257,7 @@ in
         "-unit-"
         "-X-Restart-Triggers"
         "-boot\\.json$"
-        "-hm-"
         "-zsh-comp"
-        "-cargo-package-"
       ];
     };
   };
@@ -507,18 +469,9 @@ in
           Minute = 15;
         }
       ];
-      config.launchd.daemons.nh-clean = lib.mkIf config.programs.nh.clean.enable {
-        script = lib.mkAfter ''
-          _nix_cache=${lib.escapeShellArg "${config.local.host.homeDir}/.cache/nix"}
-          [[ ! -d $_nix_cache ]] || {
-            /usr/bin/find "$_nix_cache"/eval-cache-v* -maxdepth 1 -type f -name '*.sqlite*' -mtime +7 -delete 2>/dev/null || :
-            /usr/bin/find "$_nix_cache"/tarball-cache-v* -maxdepth 1 -mtime +14 -delete 2>/dev/null || :
-          }
-        '';
-        serviceConfig = {
-          StandardOutPath = "/var/log/nh-clean.log";
-          StandardErrorPath = "/var/log/nh-clean.log";
-        };
+      config.launchd.daemons.nh-clean.serviceConfig = lib.mkIf config.programs.nh.clean.enable {
+        StandardOutPath = "/var/log/nh-clean.log";
+        StandardErrorPath = "/var/log/nh-clean.log";
       };
 
       # --- [STORE_VOLUME]
@@ -671,10 +624,7 @@ in
         nix = {
           daemonCPUSchedPolicy = "batch";
           daemonIOSchedClass = "idle";
-          settings = {
-            auto-optimise-store = true;
-            timeout = 14400;
-          };
+          settings.timeout = 14400;
         };
       };
   };

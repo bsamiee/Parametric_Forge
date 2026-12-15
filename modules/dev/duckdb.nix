@@ -79,23 +79,11 @@ in
         githubSecret
       ];
       duckdbBin = lib.getExe pkgs.local.duckdb;
-      # Guard CREATE SECRET behind non-empty credentials so unset environments skip httpfs autoload and empty secrets
+      # Guard CREATE SECRET behind non-empty credentials so unset environments skip httpfs autoload and empty secrets; a later -init overrides it
       duckdbWrapped = pkgs.writeShellScriptBin "duckdb" ''
-        for arg; do
-          case $arg in
-            -init | --init | -init=* | --init=*) exec ${lib.escapeShellArg duckdbBin} "$@" ;;
-          esac
-        done
-        has_r2=0
-        [[ -z ''${R2_ACCESS_KEY_ID-} || -z ''${R2_SECRET_ACCESS_KEY-} ]] || has_r2=1
-        has_gh=0
-        [[ -z ''${GITHUB_TOKEN-} ]] || has_gh=1
-        case "$has_r2$has_gh" in
-          11) exec ${lib.escapeShellArg duckdbBin} -init ${rcBoth} "$@" ;;
-          10) exec ${lib.escapeShellArg duckdbBin} -init ${rcR2} "$@" ;;
-          01) exec ${lib.escapeShellArg duckdbBin} -init ${rcGithub} "$@" ;;
-          *) exec ${lib.escapeShellArg duckdbBin} "$@" ;;
-        esac
+        declare -A rc=([r2gh]=${rcBoth} [r2]=${rcR2} [gh]=${rcGithub})
+        key=''${R2_ACCESS_KEY_ID:+''${R2_SECRET_ACCESS_KEY:+r2}}''${GITHUB_TOKEN:+gh}
+        exec ${lib.escapeShellArg duckdbBin} ''${key:+-init "''${rc[$key]}"} "$@"
       '';
     in
     {

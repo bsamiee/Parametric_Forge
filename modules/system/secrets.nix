@@ -561,15 +561,14 @@ in
 
         # --- [COMPLETION]
 
-        config.xdg.configFile."carapace/specs/secrets-refresh.yaml".source =
-          (pkgs.formats.yaml { }).generate "carapace-secrets-refresh.yaml"
-            {
-              name = "secrets-refresh";
-              description = "Refresh the 1Password session cache, Nix credentials, and secret files";
-              flags = refreshFlags // {
-                "-h, --help" = "Show usage";
-              };
-            };
+        # JSON is YAML 1.2, which Carapace reads
+        config.xdg.configFile."carapace/specs/secrets-refresh.yaml".text = builtins.toJSON {
+          name = "secrets-refresh";
+          description = "Refresh the 1Password session cache, Nix credentials, and secret files";
+          flags = refreshFlags // {
+            "-h, --help" = "Show usage";
+          };
+        };
       };
   };
 }

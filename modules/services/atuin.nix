@@ -41,6 +41,7 @@ in
       package = lib.mkOverride 900 (pkgFor "atuin");
       settings = {
         show_whats_new = false;
+        threads.enabled = false;
         # Linux daemons take the systemd user socket; Darwin uses launchd (`--force`), so shell autostart stays off
         daemon = {
           enabled = true;
@@ -235,17 +236,15 @@ in
         nonInteractiveGuard = lib.concatMapStrings (
           v: "\${${v}-}"
         ) config.local.shell.nonInteractiveEnvVars;
-        # Pure-Zsh RFC 9562 simple UUIDv7 (0 forks vs 22.4ms bare atuin uuid spawn)
-        pureZshUuidv7 = "() { zmodload -F zsh/datetime p:EPOCHREALTIME; local _t=$EPOCHREALTIME _ms; _ms=\${_t#*.}; printf -v ATUIN_SESSION '%012x7%03x%04x%04x%04x%04x' $(( \${_t%.*} * 1000 + 10#\${_ms[1,3]} )) $(( RANDOM & 0xfff )) $(( 0x8000 | (RANDOM & 0x3fff) )) $(( ((RANDOM << 1) | (RANDOM & 1)) & 0xffff )) $(( ((RANDOM << 1) | (RANDOM & 1)) & 0xffff )) $(( ((RANDOM << 1) | (RANDOM & 1)) & 0xffff )); export ATUIN_SESSION; }";
 
         # --- [ZSH_INIT_SCRIPT]
 
-        # Probe and exec name the same closure; exporting __atuin_pty_proxy_owns_tty=1 skips the inner shell's duplicate probe
+        # Probe and exec name the same closure, as the probe exists to prove the exec target runs
         ptyProxyInit = zshInit "atuin-pty-proxy-init" { } ''
           ATUIN_CONFIG_DIR=${lib.escapeShellArg atuinPkg.ATUIN_CONFIG_DIR} ${bare} pty-proxy init zsh > $out/init.zsh
           substituteInPlace $out/init.zsh \
             --replace-fail 'atuin __internal pty-proxy-active' ${probe} \
-            --replace-fail 'exec atuin pty-proxy' ${lib.escapeShellArg "export __atuin_pty_proxy_owns_tty=1; exec ${atuin} pty-proxy"}
+            --replace-fail 'exec atuin pty-proxy' ${lib.escapeShellArg "exec ${atuin} pty-proxy"}
         '';
         shellInit = zshInit "atuin-init" { } ''
           HOME="$TMPDIR" ATUIN_CONFIG_DIR=${lib.escapeShellArg atuinPkg.ATUIN_CONFIG_DIR} ${bare} init zsh > $out/init.zsh
@@ -254,22 +253,11 @@ in
               '(ATUIN_SHELL=zsh atuin __internal prepare-search-index >/dev/null 2>&1 &)' \
               "" \
             --replace-fail 'atuin __internal pty-proxy-active' ${probe} \
-            --replace-fail 'export ATUIN_SESSION=$(atuin uuid)' ${lib.escapeShellArg pureZshUuidv7}
+            --replace-fail '$(atuin uuid)' ${lib.escapeShellArg "$(${bare} uuid)"}
         '';
       in
       {
         imports = [ siteOptions ];
-
-        # --- [DEFINITIONS]
-
-        # Reclaim WAL/freelist bloat across SQLite stores and clear obsolete thread capture databases
-        local.redeploy.cleaners.atuin.command = ''
-          atuin_data=${lib.escapeShellArg "${config.xdg.dataHome}/atuin"}
-          rm -f -- "$atuin_data"/threads.db{,-shm,-wal}
-          for db in "$atuin_data"/{history,records,kv,scripts,meta}.db; do
-            [[ ! -f $db ]] || ${lib.getExe pkgs.sqlite} -ifexists "$db" '.timeout 5000' 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;' >/dev/null
-          done
-        '';
 
         # --- [PACKAGES]
 
@@ -334,9 +322,7 @@ in
           '';
           initContent = lib.mkOrder zshOrder.atuin ''
             if ${zshHasEditor}; then
-              [[ -z ''${ATUIN_PTY_PROXY_FAILED-} ]] || unset __atuin_pty_proxy_owns_tty
               source ${shellInit}/init.zsh
-              [[ -z ''${__atuin_pty_proxy_owns_tty+x} ]] || typeset +x __atuin_pty_proxy_owns_tty
               ZSH_AUTOSUGGEST_STRATEGY=(history)
             fi
           '';

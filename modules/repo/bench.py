@@ -595,26 +595,18 @@ def _eval_jobs(stage: str, args: tuple[str, ...], timeout: float, /) -> Result[t
 
 
 def run_ci_plan_suite(root: Path, cfg: BenchConfig, host: HostInfo, /) -> Result[SuiteReport, str]:
-    """Benchmark nix-eval-jobs JSONL throughput, worker RSS, cache hit rate, and probes."""
-    base, common = _flake_ref(root), ("--force-recurse", "--max-memory-size", str(cfg.worker_memory_mib))
-    j_args = ("--flake", f"{base}#hydraJobs", "--select", 'jobs: removeAttrs jobs ["probes"]', "--check-cache-status", "--workers", str(cfg.max_workers), *common)
+    """Benchmark nix-eval-jobs JSONL throughput, worker RSS, and cache hit rate."""
+    j_args = ("--flake", f"{_flake_ref(root)}#hydraJobs", "--check-cache-status", "--workers", str(cfg.max_workers), "--force-recurse", "--max-memory-size", str(cfg.worker_memory_mib))
     if isinstance(j := _eval_jobs("ci-plan", j_args, 600.0), Error):
         return j
-    if isinstance(p := _eval_jobs("ci-plan:probes", ("--flake", f"{base}#hydraJobs.probes", "--no-instantiate", "--workers", "1", *common), 300.0), Error):
-        return p
-    (jr, ev, cached, missing, errs), (pr, p_ev, _, _, p_err) = j.ok, p.ok
+    jr, ev, cached, missing, errs = j.ok
     jc = {"evaluated_jobs": _m(ev, unit="count", sampling="exact"), "cached_jobs": _m(cached, unit="count"), "missing_jobs": _m(missing, unit="count")}
     jr_m = {
         "cache_hit_pct": _m((cached / ev * 100.0) if ev > 0 else 0.0, unit="percent", sampling="context", polarity="higher"),
         "jobs_per_sec": _m(ev / (jr.wall_ns / 1e9) if jr.wall_ns > 0 else 0.0, unit="jobs/s", sampling="context", polarity="higher"),
         "eval_errors": _m(errs, unit="count", sampling="exact", budget="zero-tolerance"),
     }
-    pm = _proc_metrics((pr,)) | {"evaluated_probes": _m(p_ev, unit="count", sampling="exact"), "eval_errors": _m(p_err, unit="count", sampling="exact", budget="zero-tolerance")}
-    return Ok(
-        SuiteReport(
-            suite=SuiteKind.CI_PLAN.value, host=host, benchmarks=(_entry("ci-plan:hydra-jobs", _proc_metrics((jr,)) | jc | jr_m, "ci-plan", str(cfg.max_workers)), _entry("ci-plan:probes", pm))
-        )
-    )
+    return Ok(SuiteReport(suite=SuiteKind.CI_PLAN.value, host=host, benchmarks=(_entry("ci-plan:hydra-jobs", _proc_metrics((jr,)) | jc | jr_m, "ci-plan", str(cfg.max_workers)),)))
 
 
 # --- [SUITE_CACHE] ----------------------------------------------------------------------

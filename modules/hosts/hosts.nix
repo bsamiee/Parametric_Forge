@@ -314,8 +314,6 @@ in
 
   options.local = {
     hosts = mkOption { type = types.attrsOf hostType; };
-    # Probe hosts keep unused host modules evaluated in checks and never become configurations
-    probes = mkOption { type = types.attrsOf hostType; };
   };
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
@@ -327,7 +325,6 @@ in
       mkHost
       siteOptions
       ;
-    modalityNames = modalityNames "nixos";
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

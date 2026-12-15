@@ -57,6 +57,11 @@ let
                   type = types.bool;
                   default = false;
                 };
+                # The flake's legacyPackages.<system>.windows-toolchain lists releases the Windows guest installs
+                windowsToolchain = mkOption {
+                  type = types.bool;
+                  default = false;
+                };
               };
             }
           );
@@ -102,6 +107,7 @@ in
           deploy.branchPattern = "main";
         };
         ciCache = true;
+        windowsToolchain = true;
       };
       zirbana = {
         doppler = {

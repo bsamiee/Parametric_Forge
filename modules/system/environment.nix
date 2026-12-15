@@ -560,20 +560,18 @@ in
               NIX_PROFILES = nixProfiles;
             };
           allRowNames = lib.attrNames rows ++ secrets.cacheNames;
+          rowNames = pkgs.writeText "gui-env-names" (lib.concatLines allRowNames);
           guiEnv = pkgs.writeShellApplication {
             name = "gui-env";
+            runtimeInputs = [ pkgs.gnugrep ];
             text = ''
-              shopt -s array_expand_once inherit_errexit
-              enable mkdir chmod
+              shopt -s array_expand_once
               ledger=${lib.escapeShellArg "${config.xdg.stateHome}/gui-setenv/gui-env"}
               pairs=(${
                 rows
                 |> lib.concatMapAttrsStringSep " " (
                   name: value: "${lib.escapeShellArg name} ${lib.escapeShellArg value}"
                 )
-              })
-              declare -A keep=(${
-                lib.concatMapStringsSep " " (n: "[${lib.escapeShellArg n}]=1") allRowNames
               })
               cleared=()
               unset ${lib.escapeShellArgs secrets.cacheNames}
@@ -584,20 +582,11 @@ in
                 pairs+=("$k" "''${!k}")
               done
               # Names an earlier generation exported and this one no longer declares
-              if [[ -f $ledger ]]; then
-                while IFS= read -r k; do
-                  [[ -n $k && ! -v keep[$k] ]] || continue
-                  cleared+=("$k")
-                done <"$ledger"
-              fi
+              [[ ! -f $ledger ]] || mapfile -t -O "''${#cleared[@]}" cleared < <(grep -vxF -f ${rowNames} -- "$ledger")
               /bin/launchctl setenv "''${pairs[@]}"
               (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
-              printf -v expected '%s\n' ${lib.escapeShellArgs allRowNames}
-              if [[ ! -f $ledger || $(<"$ledger")$'\n' != "$expected" ]]; then
-                [[ -d ''${ledger%/*} ]] || mkdir -p -- "''${ledger%/*}"
-                printf '%s' "$expected" >"$ledger"
-                chmod 0600 -- "$ledger"
-              fi
+              [[ -d ''${ledger%/*} ]] || /bin/mkdir -p "''${ledger%/*}"
+              /usr/bin/install -CS -m 0600 ${rowNames} "$ledger"
             '';
           };
         in

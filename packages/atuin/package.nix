@@ -21,7 +21,6 @@ mkPackageOverride pkgs.atuin (old: {
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   cargoBuildFeatures = lib.remove "clipboard" old.cargoBuildFeatures;
   patches = [
-    ./disable-agent-hook.patch
     ./record-body-limit.patch
     ./record-batch-split.patch
     ./pty-stop-signals.patch

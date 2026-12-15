@@ -155,8 +155,12 @@ runs:
               root_hash=${ROOT#/nix/store/}
               root_code=$(curl -sS --head --connect-timeout "$timeout" -o /dev/null -w '%{http_code}' "$base/${root_hash%%-*}.narinfo") || root_code=000
               if [[ $root_code == 200 ]]; then
-                [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || printf '### Nix Dev Shell (`%s`)\n\n| Shell Entry | Cache Status | Uploaded | Closure |\n| :---: | :---: | :---: | :---: |\n| %ss | Hit | 0 | 0 MiB |\n' \
-                  "$DEV_SHELL" "${SHELL_DURATION:-0}" >>"$GITHUB_STEP_SUMMARY"
+                [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -rn --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" '
+                  "### Nix Dev Shell (`\($shell)`)", "",
+                  "| Shell Entry | Cache Status | Uploaded | Closure |",
+                  "| :---: | :---: | :---: | :---: |",
+                  "| \($entry)s | Hit | 0 | 0 MiB |"
+                ' >>"$GITHUB_STEP_SUMMARY"
                 exit 0
               fi
               info=$(nix path-info -r --json --json-format 1 -- "$ROOT")
@@ -173,13 +177,14 @@ runs:
                   "write-out = \"%{http_code}\\t\(.value)\\n\""
               ' <<<"$info" >"$curl_cfg"
               missing=()
-              if [[ -s $curl_cfg ]]; then
-                while IFS=$'\t' read -r code path; do
-                  [[ $code == 200 ]] || missing+=("$path")
-                done < <(curl -sS --parallel --parallel-max "$conns" --connect-timeout "$timeout" -K "$curl_cfg")
-              fi
+              [[ ! -s $curl_cfg ]] || {
+                mapfile -t missing < <(
+                  curl -sS --parallel --parallel-max "$conns" --connect-timeout "$timeout" -K "$curl_cfg" | awk -F '\t' '$1 != 200 { print $2 }'
+                )
+                wait "$!"
+              }
               (( ! ${#missing[@]} )) || env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ENDPOINT_URL -u AWS_REGION \
-                nix copy --no-recursive --option http-connections "$publish_conns" --option http3 false --to "$STORE" -- "${missing[@]}"
+                nix copy --option http-connections "$publish_conns" --option http3 false --to "$STORE" -- "${missing[@]}"
               [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -r \
                 --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" --argjson upload "$SECONDS" '
                 length as $closure

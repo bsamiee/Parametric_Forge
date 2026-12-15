@@ -127,8 +127,7 @@ in
         in
         assert lib.assertMsg (host.hostKey != null) "${name} deploys without a hostKey";
         ''
-          ${lib.escapeShellArg name})
-            shift
+          Host.${name}() {
             # Exit 255 means no session under the configured host key, as on a provider image or installer
             ${ssh} root@${host.address} ${lib.escapeShellArg booted} 2>/dev/null || {
               case $?:$force_wipe in
@@ -151,7 +150,7 @@ in
                 ''}
                 mapfile -d $'\f' -t value < <(op inject -i ${template})
                 wait "$!"
-                mkdir -p ${dirs}
+                mkdir -p -- ${dirs}
                 ${lib.concatImapStringsSep "\n" (
                   index: secret:
                   "${secret.value.render "\"\${value[${toString (index - 1)}]}\""} >${lib.escapeShellArg secret.value.path}"
@@ -177,7 +176,7 @@ in
               xargs -r -I{} tscli delete device --device {}
             tscli set device name --device "$id" --name ${name}
             printf '%s\n' ${lib.escapeShellArg "install: ${name} runs ${out.toplevel}"} >&2
-            ;;
+          }
         '';
 
       # --- [INSTALL]
@@ -201,17 +200,19 @@ in
         text = ''
           set -Eeuo pipefail
           shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+          enable mkdir mktemp rm
           trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           die() { printf 'install: %s\n' "$*" >&2; exit 1; }
           force_wipe=0
           [[ ''${1-} != --force-wipe ]] || { force_wipe=1; shift; }
-          case ''${1-} in
-            ${lib.concatMapAttrsStringSep "\n" installer deployHosts}
-            *)
-              printf '%s\n' ${lib.escapeShellArg "usage: install [--force-wipe] {${lib.concatStringsSep "|" (lib.attrNames deployHosts)}} [nixos-anywhere options]"} >&2
-              exit 2
-              ;;
-          esac
+          ${lib.concatMapAttrsStringSep "\n" installer deployHosts}
+          target=''${1-}
+          [[ -n $target ]] && declare -F "Host.$target" >/dev/null || {
+            printf '%s\n' ${lib.escapeShellArg "usage: install [--force-wipe] {${lib.concatStringsSep "|" (lib.attrNames deployHosts)}} [nixos-anywhere options]"} >&2
+            exit 2
+          }
+          shift
+          "Host.$target" "$@"
         '';
         meta.description = "Install a deployable NixOS host from this flake";
       };

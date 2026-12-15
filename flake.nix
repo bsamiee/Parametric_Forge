@@ -71,7 +71,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # Host kinds no machine uses yet stay evaluated through the probe hosts
+    # Apple silicon machines boot NixOS on the Asahi kernel and firmware
     nixos-apple-silicon = {
       url = "github:nix-community/nixos-apple-silicon";
       inputs.nixpkgs.follows = "nixpkgs";

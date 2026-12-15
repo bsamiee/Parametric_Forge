@@ -164,7 +164,7 @@
             [[ ! -e /run/booted-system || ( -s ${hostKeyPath}${
               lib.optionalString (
                 expectedHostKey != null
-              ) " && $(${keygen} -y -P '' -f ${hostKeyPath}) == ${lib.escapeShellArg expectedHostKey}*"
+              ) " && \${ ${keygen} -y -P \"\" -f ${hostKeyPath}; } == ${lib.escapeShellArg expectedHostKey}*"
             } ) ]] || {
               printf 'error: %s is missing or differs from the declared SSH host identity\n' ${hostKeyPath} >&2
               exit 1
@@ -205,6 +205,7 @@
 
         # Guests with a forwarded port are reachable only from their launch host, others by their own name
         isLocalVm = peer: peer.launchHost != null && peer.sshPort != null;
+        isAgentHost = peer: lib.elem "agent-host" peer.roles;
         sshPeers =
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (_: peer: !isLocalVm peer || peer.launchHost == host.name);
@@ -215,7 +216,7 @@
               User = peer.user;
               HostName = "127.0.0.1";
               Port = peer.sshPort;
-              ForwardAgent = true;
+              ForwardAgent = !isAgentHost peer;
               StrictHostKeyChecking = "no";
               UserKnownHostsFile = "/dev/null";
             };
@@ -224,7 +225,10 @@
                 header = "Host ${name} ${peer.fqdn}";
                 HostName = peer.fqdn;
                 User = peer.user;
-                ForwardAgent = lib.mkIf (lib.elem "agent-host" peer.roles) false;
+              }
+              // lib.optionalAttrs (isAgentHost peer) {
+                ForwardAgent = false;
+                ServerAliveInterval = 15;
               };
             }
             // lib.optionalAttrs (peer.address != null) {
@@ -244,16 +248,32 @@
       {
         imports = [ siteOptions ];
 
+        # --- [OPTIONS]
+
+        options.local.ssh.agentSessions = lib.mkOption {
+          type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+          readOnly = true;
+          description = "OpenSSH arguments for attaching to each agent host's main Zellij session.";
+          default = lib.genAttrs (lib.attrNames (lib.filterAttrs (_: isAgentHost) sshPeers)) (name: [
+            "-t"
+            name
+            "zellij"
+            "attach"
+            "--create"
+            "main"
+          ]);
+        };
+
         # --- [DEFINITIONS]
 
-        local.directories."700" = [
+        config.local.directories."700" = [
           sshDir
           socketDir
         ];
 
         # --- [SSH]
 
-        programs.ssh = {
+        config.programs.ssh = {
           enable = true;
           enableDefaultConfig = false;
           package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
@@ -288,7 +308,7 @@
 
         # --- [PUBLIC_KEY]
 
-        xdg.configFile.${publicKey}.text = "${user.sshPublicKey}\n";
+        config.xdg.configFile.${publicKey}.text = "${user.sshPublicKey}\n";
       };
   };
 }

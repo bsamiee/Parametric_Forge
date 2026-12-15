@@ -364,32 +364,37 @@ in
             cp ${crlf "plan.cmd" [ "@call %~dp0setup.cmd test" ]} $out/plan.cmd
             cp ${fonts}/share/fonts/truetype/* ${fonts}/share/windows/fonts.json $out/fonts/
           '';
-          # Project flakes name their Windows toolchain, merged in repository order
-          toolchain = ''
-            builtins.foldl' (merged: dir: merged // (builtins.getFlake ("git+file://" + dir)).legacyPackages.${pkgs.stdenv.hostPlatform.system}.windows-toolchain or { }) { } (builtins.filter (dir: builtins.pathExists (dir + "/flake.nix")) ${
-              lib.generators.toPretty { multiline = false; } (
-                map (repo: "${config.local.host.devRoot}/${repo}") (lib.attrNames user.repositories)
-              )
-            })
-          '';
+          # Repositories declaring a Windows toolchain each evaluate it as a flake attribute, merged in repository order
+          toolchain =
+            user.repositories
+            |> lib.filterAttrs (_: repository: repository.windowsToolchain)
+            |> lib.mapAttrsToList (
+              repo: _:
+              "nix eval --json ${lib.escapeShellArg "git+file://${config.local.host.devRoot}/${repo}#legacyPackages.${pkgs.stdenv.hostPlatform.system}.windows-toolchain"}"
+            )
+            |> lib.concatMapStrings (command: "${command}; ");
           # Toolchain rows expand to one row per version; a row without a manager stops the apply
           rows = pkgs.writeText "rows.jq" ''
             ${builtins.toJSON packages.toolchain} as $managers
+            | reduce inputs as $toolchain ({}; . + $toolchain)
             | [to_entries[] | .key as $row
               | ($managers[$row] // error("${share}: no manager for toolchain row \($row)") | to_entries[0]) as {key: $manager, value: $pattern}
               | (.value | arrays[], strings) as $version
               | {$manager, id: ($pattern | sub("\\{major\\}"; $version | split(".")[0])), $version}]
           '';
-          # Declared shares are added or corrected, and shares nothing declares go, as NUL-delimited argc+argv records
+          # One read of the VM yields whether it holds cdrom0 and hdd1, then the share plan: declared shares are added or corrected
+          # and shares nothing declares go, as NUL-delimited argc+argv records
           shares = pkgs.writeText "shares.jq" ''
-            ."Host Shared Folders" | del(.enabled) as $hosted
-            | ($ARGS.positional | INDEX(split("/")[-1])) as $declared
-            | ($declared | to_entries[] | .key as $name | .value as $path | $hosted[$name] as $held
-                | (select($held == null) | ["--shf-host-add", $name, "--path", $path, "--mode", "rw"])
-                  // (select($held | .path != $path or (.enabled | not) or .mode != "rw")
-                    | ["--shf-host-set", $name, "--path", $path, "--mode", "rw", "--enable"])),
-              ($hosted | keys[] | select(. != $share and $declared[.] == null) | ["--shf-host-del", .])
-            | (length | tostring), .[]
+            .[0] as $vm
+            | ($vm.Hardware | has("cdrom0", "hdd1") | tostring),
+              (($vm."Host Shared Folders" | del(.enabled)) as $hosted
+                | ($ARGS.positional | INDEX(split("/")[-1])) as $declared
+                | (($declared | to_entries[] | .key as $name | .value as $path | $hosted[$name] as $held
+                    | (select($held == null) | ["--shf-host-add", $name, "--path", $path, "--mode", "rw"])
+                      // (select($held | .path != $path or (.enabled | not) or .mode != "rw")
+                        | ["--shf-host-set", $name, "--path", $path, "--mode", "rw", "--enable"])),
+                  ($hosted | keys[] | select(. != $share and $declared[.] == null) | ["--shf-host-del", .]))
+                | (length | tostring), .[])
           '';
           # Undeclared units of the last successful apply become _exist false units ahead of the rest
           document = pkgs.writeText "document.jq" ''
@@ -413,6 +418,7 @@ in
             | (.resources[] | select(.name == "win11debloat") | .dependsOn) += [$prune[].name]
             | .resources = $prune + .resources
             | {configuration: ., scoopfile: {config: $packages.scoop.config, buckets: ($apps | map(.Source) | unique | map({Name: ., Source: "https://github.com/ScoopInstaller/\(.[:1] | ascii_upcase)\(.[1:])"})), apps: $apps}}
+            | (.configuration | tojson), (.scoopfile | tojson)
           '';
           separator = builtins.fromJSON ''"\u000c"'';
           atuinTemplate = pkgs.writeText "${share}-atuin.tpl" (
@@ -461,7 +467,7 @@ in
             stage=''${ mktemp -d; }
             toolchain=""
             cleanup() {
-              [[ -z $toolchain ]] || kill "$toolchain" 2>/dev/null || :
+              [[ -z $toolchain ]] || kill -- "-$toolchain" 2>/dev/null || :
               prl set "$vm" --shf-host-del "$share" >/dev/null 2>&1 || :
               rm -rf -- "$stage"
             }
@@ -470,13 +476,11 @@ in
 
             # --- [TOOLCHAIN]
 
-            # Each row's manager installs its newest release; the evaluation runs while the VM is prepared and booted
-            (
-              set -euo pipefail
-              nix eval --json --impure --expr ${lib.escapeShellArg toolchain} > "$stage/toolchain.json"
-              jq -f ${rows} "$stage/toolchain.json" > "$stage/rows.json"
-            ) &
+            # Each row's manager installs its newest release; the evaluation runs in its own process group while the VM is prepared and booted
+            set -m
+            ({ :; ${toolchain}} | jq -n -f ${rows} >"$stage/rows.json") &
             toolchain=$!
+            set +m
 
             # --- [HOST]
 
@@ -500,21 +504,20 @@ in
                   explicitBool = false;
                 }) vm.settings
               }
-              held=''${ info; }
-              ! jq -e '.Hardware | has("cdrom0")' <<<"$held" >/dev/null || configure --device-del cdrom0
-              jq -e '.Hardware | has("hdd1")' <<<"$held" >/dev/null ||
-                configure --device-add hdd --type expand --size ${toString vm.devDrive.sizeMiB} --iface sata
               # Existing directories alone; trailing slash matches directories under nullglob
               folders=()
               for d in ${lib.concatMapStringsSep " " expandFolder vm.folders}; do
                 [[ ! -d $d ]] || folders+=("''${d%/}")
               done
-              mapfile -t -d "" share_tokens < <(jq --raw-output0 --arg share "$share" -f ${shares} --args "''${folders[@]}" <<<"$held")
+              mapfile -t -d "" plan < <(prl list -i -j "$vm" | jq --raw-output0 --arg share "$share" -f ${shares} --args "''${folders[@]}")
               wait "$!"
-              i=0
-              while (( i < ''${#share_tokens[@]} )); do
-                n=''${share_tokens[i]}
-                prl set "$vm" "''${share_tokens[@]:i+1:n}" >/dev/null
+              [[ ''${plan[0]} != true ]] || configure --device-del cdrom0
+              [[ ''${plan[1]} == true ]] ||
+                configure --device-add hdd --type expand --size ${toString vm.devDrive.sizeMiB} --iface sata
+              i=2
+              while (( i < ''${#plan[@]} )); do
+                n=''${plan[i]}
+                prl set "$vm" "''${plan[@]:i+1:n}" >/dev/null
                 i+=$((n + 1))
               done
               jq '.pins = [$ARGS.positional[] | "\\\\Mac\\" + split("/")[-1]]' "$stage/setup.json" --args "''${folders[@]}" > "$stage/setup.json.new"
@@ -546,9 +549,10 @@ in
             until guest cmd /d /c type '${state}\applied.json' >"$stage/applied.json" 2>/dev/null || (($? == 1)); do sleep 5; done
             wait "$toolchain"
             toolchain=""
-            jq -n --slurpfile rows "$stage/rows.json" --slurpfile ledger "$stage/applied.json" -f ${document} > "$stage/document.json"
-            jq .configuration "$stage/document.json" > "$stage/configuration.winget"
-            jq .scoopfile "$stage/document.json" > "$stage/scoopfile.json"
+            mapfile -t -d "" documents < <(jq -n --raw-output0 --slurpfile rows "$stage/rows.json" --slurpfile ledger "$stage/applied.json" -f ${document})
+            wait "$!"
+            printf '%s\n' "''${documents[0]}" >"$stage/configuration.winget"
+            printf '%s\n' "''${documents[1]}" >"$stage/scoopfile.json"
             # Elevated task in the signed-in session: no consent prompt, no stored password, no window, and it outlives any Tools drop
             guest powershell -NoProfile -EncodedCommand "''${ encode "
               \$ErrorActionPreference = 'Stop'

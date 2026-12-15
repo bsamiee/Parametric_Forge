@@ -275,6 +275,10 @@
         };
         commands = commandRows;
         quick_select = quickSelectRows;
+        remote_sessions = lib.mapAttrsToList (name: args: {
+          inherit name;
+          args = [ (lib.getExe' config.programs.ssh.package "ssh") ] ++ args;
+        }) config.local.ssh.agentSessions;
       };
       weztermLua = pkgs.writeText "wezterm.lua" ''
         local wezterm = require("wezterm")

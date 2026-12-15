@@ -8,7 +8,7 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 
 | [INDEX] | [DIRECTORY]                                  | [OWNER]                                            |
 | :-----: | :------------------------------------------- | :------------------------------------------------- |
-|  [01]   | [`modules/hosts/`](modules/hosts/)           | Host schema, compositions, probes, and VPS install |
+|  [01]   | [`modules/hosts/`](modules/hosts/)           | Host schema, compositions, and VPS install         |
 |  [02]   | [`modules/system/`](modules/system/)         | OS and Home Manager, networking, and redeploy      |
 |  [03]   | [`modules/services/`](modules/services/)     | NixOS services                                     |
 |  [04]   | [`modules/macos/`](modules/macos/)           | App catalog, Homebrew, and desktop preferences     |

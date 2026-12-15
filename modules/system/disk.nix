@@ -10,16 +10,22 @@ let
   item = name: suffix: "${lib.toUpper name}_${suffix}";
   # Initrd sshd answers unlock prompts on its own port, so clients keep a separate known-hosts entry
   initrdSshPort = 2222;
-  # Disk key reaches a waiting initrd over sshd, pinned to the public half of the 1Password initrd host key
+  # Disk key reaches a waiting initrd over sshd, pinned to the public half of the 1Password initrd host key, both read in one op inject
   diskUnlock =
     name: host:
     let
       port = toString initrdSshPort;
+      # ASCII form feed between op inject bundle values, since op strips other control characters
+      separator = builtins.fromJSON ''"\u000c"'';
+      tpl = "{{ ${refs.${item name "DISK_KEY"}.ref} }}${separator}{{ ${
+        refs.${item name "INITRD_SSH_HOST_KEY"}.ref
+      } }}${separator}";
     in
     lib.concatStringsSep " && " [
-      "key=$(op read --no-newline ${refs.${item name "DISK_KEY"}.ref})"
-      "known=$(op read ${refs.${item name "INITRD_SSH_HOST_KEY"}.ref} | ssh-keygen -y -f /dev/stdin)"
-      "printf '%s' \"$key\" | ssh -p ${port} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=<(printf '[%s]:%s %s\\n' ${host.address} ${port} \"$known\") root@${host.address} luks-unlock"
+      "mapfile -d $'\\f' -t _du < <(printf ${lib.escapeShellArg tpl} | op inject)"
+      "wait \"$!\""
+      "known=$(printf '%s\\n' \"\${_du[1]}\" | ssh-keygen -y -f /dev/stdin)"
+      "printf '%s' \"\${_du[0]}\" | ssh -p ${port} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=<(printf '[%s]:%s %s\\n' ${host.address} ${port} \"$known\") root@${host.address} luks-unlock"
     ];
 in
 {
@@ -30,9 +36,9 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  # Encrypted rows read their disk key and initrd host key from 1Password, probes included so they evaluate
+  # Encrypted rows read their disk key and initrd host key from 1Password
   local.secrets.refs =
-    config.local.hosts // config.local.probes
+    config.local.hosts
     |> lib.filterAttrs (_: host: host.encrypted)
     |> lib.concatMapAttrs (
       name: _: {
@@ -219,16 +225,17 @@ in
             };
             systemd = {
               network.networks."10-uplink" = config.systemd.network.networks."10-uplink";
-              # Each pending LUKS prompt takes the passphrase arriving on stdin
+              # Each pending LUKS prompt takes the passphrase arriving on stdin, at the socket its ask file names
               extraBin.luks-unlock = lib.getExe (
                 pkgs.writeShellApplication {
                   name = "luks-unlock";
-                  runtimeInputs = [ pkgs.gnused ];
                   text = ''
                     shopt -s array_expand_once nullglob
                     IFS= read -r key || [[ -n $key ]]
+                    socket=$'(^|\n)Socket=([^\n]+)'
                     for ask in /run/systemd/ask-password/ask.*; do
-                      printf '%s' "$key" | ${config.systemd.package}/lib/systemd/systemd-reply-password 1 "$(sed -n 's/^Socket=//p' "$ask")"
+                      [[ ! $(<"$ask") =~ $socket ]] ||
+                        printf '%s' "$key" | ${config.systemd.package}/lib/systemd/systemd-reply-password 1 "''${BASH_REMATCH[2]}"
                     done
                   '';
                 }
@@ -260,12 +267,15 @@ in
               RemainAfterExit = true;
               RuntimeDirectory = "luks-bind";
             };
-            # Advertisements travel the authenticated tailnet, while the bound URLs stay on the uplinks the initrd reaches
+            # Advertisements travel the authenticated tailnet in parallel, while the bound URLs stay on the uplinks the initrd reaches
             script = ''
-              ${lib.concatMapAttrsStringSep "\n" (
-                name: peer:
-                "curl -sf --retry 10 --retry-all-errors --retry-delay 5 -o \"$RUNTIME_DIRECTORY/${name}.jws\" http://${peer.fqdn}:${tangPort}/adv"
-              ) tangServers}
+              ${lib.optionalString (tangServers != { }) ''
+                curl --parallel --parallel-immediate -sf --retry 10 --retry-all-errors --retry-delay 5 ${
+                  lib.concatMapAttrsStringSep " " (
+                    name: peer: ''-o "$RUNTIME_DIRECTORY/${name}.jws" http://${peer.fqdn}:${tangPort}/adv''
+                  ) tangServers
+                }
+              ''}
               ${lib.getExe luksBind} ${root} ${config.services.onepassword-secrets.secrets.diskKey.path} "$RUNTIME_DIRECTORY"
             '';
           };
