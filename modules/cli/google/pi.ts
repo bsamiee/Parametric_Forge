@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { createInterface } from "node:readline"
-import { lazyStream, openAICompletionsApi } from "@earendil-works/pi-ai"
+import { lazyStream } from "@earendil-works/pi-ai"
+import { openAICompletionsApi } from "@earendil-works/pi-ai/compat"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 
 // T3 can terminate Pi's entire process group. A separate owner sees pipe EOF even on SIGKILL.
