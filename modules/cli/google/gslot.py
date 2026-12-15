@@ -7,7 +7,7 @@ import configparser
 from contextlib import closing, suppress
 import copy
 from datetime import datetime, UTC
-from decimal import Decimal, ROUND_FLOOR
+from decimal import Decimal
 from functools import partial
 import hmac
 from http import HTTPStatus
@@ -99,7 +99,7 @@ class BudgetEntry(msgspec.Struct, frozen=True, kw_only=True):
     """Live Cloud Billing budget read from billingbudgets/v1."""
 
     display_name: str
-    amount: float | None
+    amount: Decimal | None
     currency: str
     credit_treatment: str
     is_spend_cap: bool
@@ -208,6 +208,17 @@ class StatusPayload(msgspec.Struct, frozen=True, kw_only=True):
     services: dict[str, WebService]
 
 
+class ChatImage(msgspec.Struct, frozen=True, rename="camel"):
+    data_url: str
+    mime: str = "image/png"
+
+
+class ChatMessage(msgspec.Struct, frozen=True):
+    role: Literal["user", "assistant"]
+    content: str
+    images: tuple[ChatImage, ...] = ()
+
+
 class SlotStatus(msgspec.Struct, frozen=True, kw_only=True, rename="camel"):
     """Local identity, key, and Colab state of one slot, read without network calls unless live."""
 
@@ -259,6 +270,7 @@ API_SLOT_ENV = "GOOGLE_API_SLOT"
 SCOPED_KEY_SLOT_ENV = "GOOGLE_API_KEY_SLOT"
 GEMINI_KEY_ENV = "GEMINI_API_KEY"
 _CONFIG_DECODER = msgspec.json.Decoder(AppConfig)
+_STATUS_ENCODER = msgspec.json.Encoder(decimal_format="number")
 
 SERVICES = {
     "gemini": WebService("Gemini", "https://gemini.google.com/app", "App limits, including @Google Flow", account=True),
@@ -453,8 +465,8 @@ def parse_colab_usage(text: str, /) -> ColabUsage:
 
 def _decode_budget(item: Mapping[str, Any], /) -> BudgetEntry:
     specified = (item.get("amount") or {}).get("specifiedAmount") or {}
-    units = float(specified.get("units") or 0)
-    nanos = float(specified.get("nanos") or 0) / 1e9
+    units = Decimal(int(specified.get("units") or 0))
+    nanos = Decimal(int(specified.get("nanos") or 0)).scaleb(-9)
     bfilter = item.get("budgetFilter") or {}
     spend_cap = item.get("spendCap")
     return BudgetEntry(
@@ -817,7 +829,7 @@ def route_candidate(snapshot: SlotSnapshot, /) -> Route | None:
     amount = min(budget.amount for budget in caps if budget.amount is not None) if usable else None
     return Route(
         snapshot.slot, snapshot.api_project, snapshot.billing_account,
-        str(Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_FLOOR)) if amount is not None else None,
+        format(amount, "f") if amount is not None else None,
     )
 
 
@@ -842,25 +854,23 @@ def split_data_url(data_url: str, fallback_mime: str, /) -> tuple[str, str]:
     return header.removeprefix("data:").partition(";")[0] or fallback_mime, body
 
 
-def _gemini_content(msg: Mapping[str, Any], /) -> dict[str, Any]:
-    image_parts = tuple(
-        {"inlineData": {"mimeType": mime, "data": b64}} for img in (msg.get("images") or ()) for mime, b64 in (split_data_url(str(img["dataUrl"]), str(img.get("mime") or "image/png")),)
+def _gemini_content(message: ChatMessage, /) -> dict[str, Any]:
+    images = (
+        {"inlineData": {"mimeType": mime, "data": data}}
+        for image in message.images
+        for mime, data in (split_data_url(image.data_url, image.mime),)
     )
-    text_part = ({"text": str(msg["content"])},) if msg.get("content") else ()
-    return {"role": "model" if msg.get("role") == "assistant" else "user", "parts": [*image_parts, *text_part]}
+    text_part = ({"text": message.content},) if message.content else ()
+    return {"role": "model" if message.role == "assistant" else "user", "parts": [*images, *text_part]}
 
 
-def build_gemini_contents(messages: Sequence[Mapping[str, Any]], /) -> tuple[dict[str, Any], ...]:
-    """Convert browser chat messages into Gemini generateContent contents array."""
-    return tuple(_gemini_content(msg) for msg in messages)
-
-
-def iter_gemini_parts(chunk: Mapping[str, Any], /) -> Iterator[tuple[str, str]]:
-    """Yield (event_kind, text) pairs from one Gemini SSE chunk."""
-    for cand in chunk.get("candidates") or ():
-        for part in (cand.get("content") or {}).get("parts") or ():
-            if text := part.get("text"):
-                yield ("thought" if part.get("thought") else "delta"), str(text)
+def iter_gemini_parts(candidate: Mapping[str, Any], /) -> Iterator[dict[str, str]]:
+    """Yield the candidate's text and reasoning updates."""
+    return (
+        {"type": "thought" if part.get("thought") else "delta", "text": text}
+        for part in (candidate.get("content") or {}).get("parts") or ()
+        if (text := part.get("text"))
+    )
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -1028,7 +1038,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_json(self, payload: Any, /, *, status: HTTPStatus = HTTPStatus.OK) -> None:
-        self._send_bytes(msgspec.json.encode(payload), status=status, content_type="application/json; charset=utf-8")
+        self._send_bytes(_STATUS_ENCODER.encode(payload), status=status, content_type="application/json; charset=utf-8")
 
     def _send_text(self, text: str, /, *, status: HTTPStatus = HTTPStatus.OK, content_type: str = "text/plain; charset=utf-8") -> None:
         self._send_bytes(text.encode("utf-8"), status=status, content_type=content_type)
@@ -1052,22 +1062,25 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
 
     def _sse_send(self, event: Any, /, *, name: str | None = None) -> None:
         prefix = f"event: {name}\n".encode() if name else b""
-        self.wfile.write(prefix + b"data: " + msgspec.json.encode(event) + b"\n\n")
+        self.wfile.write(prefix + b"data: " + _STATUS_ENCODER.encode(event) + b"\n\n")
         self.wfile.flush()
 
     def _stream_events(self) -> None:
         self._sse_start()
         seen = -1
-        with suppress(OSError, BrokenPipeError):
+        with suppress(OSError):
+            self._sse_send(self.server.telemetry.snapshot_payload(), name="update")
             while True:
-                self._sse_send(self.server.telemetry.snapshot_payload(), name="update")
                 next_seq, closed = self.server.hub.wait_after(seen)
                 if closed:
                     return
-                if next_seq == seen:
-                    self.wfile.write(b": ping\n\n")
-                    self.wfile.flush()
-                seen = next_seq
+                match next_seq == seen:
+                    case True:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                    case False:
+                        seen = next_seq
+                        self._sse_send(self.server.telemetry.snapshot_payload(), name="update")
 
     def do_GET(self) -> None:
         """Serve dashboard resources and account reads."""
