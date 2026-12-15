@@ -271,6 +271,13 @@ let
     let
       json = pkgs.formats.json { };
       declared = json.generate "t3-declared.json" document;
+      # Keep deletions across a temporary change in host capabilities or provider inventory.
+      seedLedger = pkgs.writeText "t3-seed-ledger.jq" ''
+        input as $live | $declared[0] | {instances, settings}
+        | with_entries(.value = ([$live[.key][]?] + (.value | keys) | unique))
+        | $live + .
+        | select(. != $live)
+      '';
       # T3 Desktop stores only values that differ from its defaults, which local-only exposure and Serve port 443 are
       desktopSettings = pkgs.writeText "t3-desktop-settings.jq" ''
         input | . as $live | del(.serverExposureMode, .tailscaleServePort) | .tailscaleServeEnabled = true | select(. != $live)
@@ -364,13 +371,7 @@ let
         [[ -f $ledger ]] || last=/dev/null
         rewrite_settings "$settings" --slurpfile declared ${declared} \
           --slurpfile seeded "$last" --from-file ${./t3-reconcile.jq} - "$t3"/caches/*.json
-        # Keep deletions across a temporary change in host capabilities or provider inventory.
-        rewrite_settings "$ledger" --slurpfile declared ${declared} '
-          input as $live | $declared[0] | {instances, settings}
-          | with_entries(.value = ([$live[.key][]?] + (.value | keys) | unique))
-          | $live + .
-          | select(. != $live)
-        ' -
+        rewrite_settings "$ledger" --slurpfile declared ${declared} --from-file ${seedLedger} -
         ${lib.concatMapAttrsStringSep "\n" (
           id: path: "reconcile_marker ${lib.escapeShellArg id} ${lib.escapeShellArg path}"
         ) shadows}

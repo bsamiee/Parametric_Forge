@@ -45,14 +45,14 @@ let
           umask 077
           directory=''${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
           case $directory in
-            "~"|"~/"*) directory=$HOME''${directory:1} ;;
+            \~|\~/*) directory=$HOME''${directory:1} ;;
           esac
           settings=$directory/settings.json
           lock=$settings.lock
           mkdir -p -- "$directory"
           deadline=$(( SECONDS + 2 ))
           until mkdir -- "$lock" 2>/dev/null; do
-            [[ -d $lock && SECONDS -lt deadline ]] || {
+            [[ -d $lock && $SECONDS -lt $deadline ]] || {
               printf 'Could not lock Pi settings at %s\n' "$settings" >&2
               exit 1
             }
