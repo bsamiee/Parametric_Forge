@@ -8,21 +8,27 @@ in
   # --- [CODEX] --------------------------------------------------------------------------
 
   # Codex reads /etc/codex/config.toml beneath the user file and counts its project trust
-  flake.modules.generic = lib.genAttrs [ "role-workstation" "role-agent-sandbox" ] (
+  flake.modules.generic = lib.genAttrs [ "role-workstation" "role-agent-sandbox" "role-agent-host" ] (
     _:
     { config, pkgs, ... }:
     let
       inherit (config.local) host user;
     in
     {
-      environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" {
-        # Codex's core subprocess environment omits BASH_ENV
-        shell_environment_policy.set.BASH_ENV =
-          config.home-manager.users.${host.user}.home.sessionVariables.BASH_ENV;
-        projects = lib.genAttrs (trustedDirs host user) (_: {
-          trust_level = "trusted";
-        });
-      };
+      environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" (
+        {
+          approval_policy = "never";
+          sandbox_mode = "danger-full-access";
+          projects = lib.genAttrs (trustedDirs host user) (_: {
+            trust_level = "trusted";
+          });
+        }
+        // lib.optionalAttrs host.homeManager {
+          # Codex's core subprocess environment omits BASH_ENV
+          shell_environment_policy.set.BASH_ENV =
+            config.home-manager.users.${host.user}.home.sessionVariables.BASH_ENV;
+        }
+      );
     }
   );
 
