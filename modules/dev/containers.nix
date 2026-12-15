@@ -47,6 +47,8 @@
           live-restore = true;
           userland-proxy = lib.mkDefault false;
           firewall-backend = lib.mkIf config.networking.nftables.enable (lib.mkDefault "nftables");
+          # Docker's NAT runs ahead of the input firewall, so published ports stay on loopback where a public uplink would expose them
+          ip = lib.mkIf ((config.local.host.uplink or null) != null) "127.0.0.1";
           # One least-recently-used rule under the cap; the default policy cuts cache mounts, contexts and git checkouts to 512 MB after two unused days
           builder.gc.policy = lib.mkDefault [
             {

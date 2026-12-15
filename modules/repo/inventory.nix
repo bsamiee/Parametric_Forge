@@ -51,6 +51,10 @@ let
         |> lib.catAttrs "reference"
         |> lib.uniqueStrings;
       inherit (config.local) ports;
+      # Tailscale Services the host serves, keyed by name, with their tcp:<port> keys
+      tailnetServices = lib.mapAttrs (
+        _: service: lib.attrNames service.endpoints
+      ) config.services.tailscale.serve.services;
     };
 in
 {
@@ -151,6 +155,9 @@ in
         lib.mergeAttrsList (lib.catAttrs "runners" (lib.attrValues self.lib.nixosInventory))
       );
       ciRunners = self.lib.ciPlan.runners;
+      tailnetServices = lib.mergeAttrsList (
+        lib.catAttrs "tailnetServices" (lib.attrValues self.lib.nixosInventory)
+      );
       repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users));
       nxCacheUrl = network.services.nx-cache.url;
       # Port servers serve Tang advertisements on, which encrypted peers fetch over the tailnet at boot

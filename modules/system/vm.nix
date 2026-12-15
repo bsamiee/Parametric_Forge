@@ -6,6 +6,7 @@
   nixFor,
   publicNixSettings,
   self,
+  sshAuthorizedKeys,
   withSystem,
   ...
 }:
@@ -38,6 +39,7 @@ in
       inherit (config.nix) linux-builder;
       inherit (config.local) user;
       inherit (config.local.site.network) caches;
+      authorizedKeys = sshAuthorizedKeys config.local;
       inherit (pkgs.local) vzvm;
       cfg = config.local.linuxBuilder;
       guest = linux-builder.package.nixosConfig;
@@ -228,7 +230,7 @@ in
               users.users.${user.username} = {
                 isNormalUser = true;
                 extraGroups = [ config.users.groups.docker.name ];
-                openssh.authorizedKeys.keys = [ user.sshPublicKey ];
+                openssh.authorizedKeys.keys = authorizedKeys;
               };
               # Builder profile forces its staged key file, and declared account keys join it
               services.openssh.authorizedKeysFiles = lib.mkOverride 40 [

@@ -34,6 +34,8 @@
               useRoutingFeatures = lib.mkIf server (lib.mkDefault "server");
               # Stable path keeps the unit unchanged, so a prefs change reloads without ending Tailscale SSH sessions
               extraDaemonFlags = [ "--config=/etc/${prefsFile}" ];
+              # Services the host's roles declare reach tailscaled through upstream's set-config unit
+              serve.enable = lib.mkDefault (tailscale.serve.services != { });
             };
           }
 
@@ -56,6 +58,8 @@
                 AdvertiseRoutes = [ ];
                 AdvertiseExitNode = server;
                 RelayServerPort = relayPort;
+                # Each load replaces the advertised set, so the file names every Service set-config serves
+                AdvertiseServices = map (name: "svc:${name}") (lib.attrNames tailscale.serve.services);
               }
               # The account running the agent service owns its private HTTPS routes.
               // lib.optionalAttrs (lib.elem "agent-host" (host.roles or [ ])) {
@@ -93,6 +97,9 @@
                 ManagedOOMPreference = lib.mkDefault "omit";
               };
             };
+            # set-config reads the tailnet's MagicDNS suffix, which exists once the config-file auth key has logged in
+            systemd.services.tailscale-serve.serviceConfig.ExecStartPre =
+              lib.mkIf tailscale.serve.enable "${lib.getExe tailscale.package} wait";
           })
         ];
       };

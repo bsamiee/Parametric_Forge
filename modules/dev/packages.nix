@@ -11,8 +11,18 @@ in
   # --- [REMOTE_AGENTS] ------------------------------------------------------------------
 
   flake.modules.nixos.role-agent-host =
-    { lib, pkgs, ... }:
     {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    {
+      # T3's server port, which its Tailscale Service forwards to
+      local.ports."3773" = "t3code";
+      # tailscaled terminates TLS and offers no ALPN, so T3's HTTP/1.1 and WebSocket traffic passes unchanged
+      services.tailscale.serve.services."t3-${config.local.host.name}".endpoints."tcp:443" =
+        "tls-terminated-tcp://127.0.0.1:${toString config.local.servicePorts.t3code}";
       # T3 Desktop supplies its matching SSH server. The host owns the native providers.
       environment.systemPackages =
         lib.attrValues (agentsFor inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system})
