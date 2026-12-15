@@ -1029,6 +1029,16 @@
         },
         "version": "1.0.0"
     },
+    "whisper-large-v3-turbo": {
+        "hash": "sha256-OUIhcJzVrR9AxG5gMcphvOiJMebgiMGIKUxtWlX/p+I=",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+        "version": "5359861c739e955e79d9a303bcbc70fb988958b1"
+    },
+    "whisper-vad": {
+        "hash": "sha256-KqJpt4XutTqCmDogUB3ffB2cSOM6tjpBORrGyff7aYc=",
+        "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin",
+        "version": "6.2.0"
+    },
     "win11debloat": {
         "hash": "sha256-a/FPLbsaJDztNwBk+Zp/VQWlsx8Fx+mQNhHkddDi7UU=",
         "url": "https://github.com/Raphire/Win11Debloat/releases/download/2026.12.09/Win11Debloat.zip",

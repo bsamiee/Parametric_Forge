@@ -1008,6 +1008,28 @@ let
     };
   };
 
+  # --- [MODEL_SOURCES] ------------------------------------------------------------------
+
+  # Hugging Face model repositories whisper-cpp loads from share/whisper
+  modelSources = {
+    # The turbo quantization keeps one file name across revisions, so the pin follows the repository head
+    whisper-large-v3-turbo = {
+      kind = "index";
+      url = "https://huggingface.co/api/models/ggerganov/whisper.cpp";
+      regex = ''"sha":"([0-9a-f]{40})"'';
+      followPointer = true;
+      assetUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/{ver}/ggml-large-v3-turbo-q5_0.bin";
+    };
+    # Silero releases add a versioned file beside earlier ones
+    whisper-vad = {
+      kind = "index";
+      url = "https://huggingface.co/api/models/ggml-org/whisper-vad";
+      regex = ''"rfilename":"ggml-silero-v([0-9.]+)\.bin"'';
+      semverSort = true;
+      assetUrl = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v{ver}.bin";
+    };
+  };
+
   # --- [SOURCES] ------------------------------------------------------------------------
 
   sources = lib.mapAttrs (_: source: { kind = "github"; } // source) (
@@ -1024,6 +1046,7 @@ let
     // extensionSources
     // grammarSources
     // guestSources
+    // modelSources
     // {
       dotnet-sdk = dotnetSdk;
       rhino-mac = rhinoDaily;

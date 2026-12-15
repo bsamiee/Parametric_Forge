@@ -7,7 +7,6 @@ in
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
   _module.args = {
-    localPackageNames = lib.attrNames manifest.recipes;
     # Local build where the package set holds one for its platform, else the nixpkgs build
     packageFor =
       pkgs: name:
