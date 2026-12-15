@@ -41,7 +41,8 @@
                 gap: 8px;
                 flex-wrap: wrap;
             }
-            select {
+            select,
+            input:not([type="file"], [type="checkbox"]) {
                 max-width: min(58vw, 32rem);
                 background: var(--surface);
                 color: var(--text);
@@ -52,7 +53,8 @@
                 outline: none;
             }
             select:focus,
-            textarea:focus {
+            textarea:focus,
+            input:focus {
                 border-color: var(--border-strong);
             }
             .btn {
@@ -114,7 +116,8 @@
             .accounts-strip.collapsed {
                 display: none;
             }
-            #services {
+            #services,
+            dialog {
                 width: min(92vw, 720px);
                 max-height: 82dvh;
                 padding: 20px;
@@ -124,8 +127,74 @@
                 border-radius: 16px;
                 box-shadow: var(--shadow);
             }
-            #services::backdrop {
+            #services::backdrop,
+            dialog::backdrop {
                 background: rgb(0 0 0 / 36%);
+            }
+            dialog {
+                width: min(94vw, 880px);
+            }
+            dialog h1 {
+                font-size: 20px;
+                margin: 0;
+            }
+            dialog h2 {
+                font-size: 15px;
+                margin: 0;
+            }
+            dialog p {
+                margin: 6px 0;
+            }
+            .dialog-heading,
+            .panel-heading {
+                justify-content: space-between;
+            }
+            .dialog-heading {
+                margin-bottom: 16px;
+            }
+            .panel {
+                display: grid;
+                gap: 10px;
+                margin-top: 12px;
+                padding: 12px;
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                background: var(--surface);
+                overflow-wrap: anywhere;
+            }
+            .panel summary {
+                cursor: pointer;
+            }
+            .panel details ul {
+                margin: 8px 0 0;
+                padding-inline-start: 22px;
+            }
+            .panel details li {
+                margin-bottom: 4px;
+            }
+            .fields {
+                display: flex;
+                align-items: end;
+                flex-wrap: wrap;
+                gap: 8px 12px;
+            }
+            .fields label {
+                display: grid;
+                gap: 4px;
+                font-size: 12px;
+                color: var(--muted);
+            }
+            .fields input[type="number"] {
+                width: 8rem;
+            }
+            .spaced {
+                margin-top: 10px;
+            }
+            .warning {
+                color: var(--amber);
+            }
+            [hidden] {
+                display: none !important;
             }
             #services h2 {
                 font-size: 15px;
@@ -414,9 +483,11 @@
                 <label for="chat-owner">This chat</label>
                 <select id="chat-owner" disabled><option>Connecting…</option></select>
                 <button class="btn" type="button" popovertarget="services">Google apps</button>
-                <button id="toggle-accounts-btn" class="btn" type="button">Accounts &amp; Budgets</button>
-                <button id="refresh-btn" class="btn" type="button">Refresh</button>
-                <button id="new-chat-btn" class="btn" type="button">New</button>
+                <button id="inventory-btn" class="btn" type="button">Cloud inventory</button>
+                <button id="routing-btn" class="btn" type="button">Gemini jobs</button>
+                <button id="toggle-accounts-btn" class="btn" type="button" aria-expanded="true" aria-controls="accounts-strip">Accounts &amp; budgets</button>
+                <button id="refresh-btn" class="btn" type="button">Refresh accounts</button>
+                <button id="new-chat-btn" class="btn" type="button">New chat</button>
             </div>
         </header>
 
@@ -432,7 +503,69 @@
             <div id="site-apps" class="hero-cards"></div>
         </nav>
 
-        <section id="accounts-strip" class="accounts-strip"></section>
+        <dialog id="inventory" aria-labelledby="inventory-title">
+            <div class="row dialog-heading">
+                <h1 id="inventory-title">Cloud inventory</h1>
+                <form method="dialog"><button class="btn">Close</button></form>
+            </div>
+            <form id="inventory-form" class="fields">
+                <label>Cloud profile <select id="inventory-slot"><option value="">All profiles</option></select></label>
+                <label title="Cloud Monitoring read charges can apply"><span><input id="inventory-traffic" type="checkbox" /> Include recent API traffic</span></label>
+                <button class="btn primary">Read projects</button>
+                <label>Filter results <input id="inventory-filter" type="search" placeholder="Project or service" /></label>
+            </form>
+            <p id="inventory-status" class="hint" role="status">Read project resources and API activity with named Cloud profiles.</p>
+            <div id="inventory-projects"></div>
+        </dialog>
+
+        <dialog id="routing" aria-labelledby="routing-title">
+            <div class="row dialog-heading">
+                <h1 id="routing-title">Gemini jobs</h1>
+                <form method="dialog"><button class="btn">Close</button></form>
+            </div>
+            <p class="hint">Compare dated Cloud credit balances and Gemini spend. Reservations and receipts are local records.</p>
+            <p id="routing-status" role="status"></p>
+            <section class="panel" aria-labelledby="recommend-title">
+                <h2 id="recommend-title">Find a payer</h2>
+                <form id="recommend-form" class="fields">
+                    <label>Gross estimate (USD) <input name="estimate" type="number" min="0.01" step="0.01" required /></label>
+                    <label>Complete by <input name="complete_by" type="date" /></label>
+                    <label>Account <select id="recommend-slot" name="slot"><option value="">Any eligible account</option></select></label>
+                    <button class="btn primary">Compare</button>
+                </form>
+                <div id="route-candidates"></div>
+                <form id="reserve-form" class="fields" hidden>
+                    <label>Job ID <input name="job" required /></label>
+                    <button class="btn primary">Reserve estimate</button>
+                </form>
+            </section>
+            <details class="panel">
+                <summary>Record balances</summary>
+                <p class="hint">Read eligible grants in Cloud credits and current-month gross Gemini usage in AI Studio Spend. Leave grants empty if the eligible balance is zero.</p>
+                <form id="observe-form">
+                    <div class="fields">
+                        <label>Account <select id="observe-slot" name="slot" required></select></label>
+                        <label>Gross spent this month (USD) <input name="gross_spent" type="number" min="0" step="0.01" required /></label>
+                        <label>Billing <select id="payment-type" name="payment_type"><option value="prepay">Prepay</option><option value="postpay">Postpay</option></select></label>
+                        <label id="prepay-field">Paid balance (USD) <input name="prepay" type="number" min="0" step="0.01" required /></label>
+                        <label>Observed at (local) <input name="observed_at" type="datetime-local" /></label>
+                    </div>
+                    <p id="observe-payer" class="hint"></p>
+                    <div id="grant-fields"></div>
+                    <div class="row spaced">
+                        <button class="btn" id="add-grant" type="button">Add grant</button>
+                        <button class="btn primary">Save balances</button>
+                    </div>
+                </form>
+                <div id="route-observations"></div>
+            </details>
+            <section class="panel" aria-labelledby="receipts-title">
+                <h2 id="receipts-title">Receipts</h2>
+                <div id="route-receipts"><p class="hint">Reading receipts…</p></div>
+            </section>
+        </dialog>
+
+        <section id="accounts-strip" class="accounts-strip" aria-label="Accounts and budgets"></section>
 
         <main id="scroller">
             <div id="thread" class="thread"></div>
@@ -441,7 +574,8 @@
         <footer>
             <div class="composer">
                 <div id="pending-images" class="thumbs" style="display: none"></div>
-                <textarea id="prompt" rows="2" placeholder="Ask anything... (Enter to send, Shift+Enter for newline)"></textarea>
+                <textarea id="prompt" rows="2" aria-label="Message" placeholder="Enter to send · Shift+Enter for a new line"></textarea>
+                <span id="chat-error" class="hint warning" role="status" hidden></span>
                 <div class="composer-foot">
                     <div class="row">
                         <input id="file-input" type="file" accept="image/*" multiple style="display: none" />
@@ -449,8 +583,8 @@
                         <span id="composer-hint" class="hint"></span>
                     </div>
                     <div class="row">
-                        <button id="abort-btn" class="btn danger" type="button" style="display: none">Stop</button>
-                        <button id="send-btn" class="btn primary" type="button">Send</button>
+                        <button id="abort-btn" class="btn danger" type="button" hidden>Stop</button>
+                        <button id="send-btn" class="btn primary" type="button" disabled>Send</button>
                     </div>
                 </div>
             </div>
@@ -462,6 +596,7 @@
                 chatSlot: "",
                 messages: [],
                 threadRoute: null,
+                chatJob: null,
                 pendingImages: [],
                 abortController: null,
                 selectedGeminiModel: "",
@@ -469,6 +604,8 @@
                 lastAccountsKey: "",
                 lastModelsKey: "",
             };
+            const inventory = { snapshot: null };
+            const routing = { recommendation: null };
 
             const el = (id) => document.getElementById(id);
 
@@ -506,6 +643,30 @@
             const defaultSlot = () => state.status?.activeApiSlot || state.status?.defaultApiSlot || "";
             const activeSlotName = () => state.chatSlot || defaultSlot();
             const activeAccount = () => state.status?.slots.find((s) => s.slot === activeSlotName());
+            const payerIdentity = (account) => account?.api_project && account?.billing_account
+                ? { slot: account.slot, api_project: account.api_project, billing_account: account.billing_account }
+                : null;
+            const samePayer = (left, right) => left && right &&
+                left.slot === right.slot && left.api_project === right.api_project && left.billing_account === right.billing_account;
+            const receiptPayer = ({ slot, project, payer }) => ({ slot, api_project: project, billing_account: payer });
+            const chatPayer = () => state.threadRoute ?? (state.chatJob ? receiptPayer(state.chatJob) : payerIdentity(activeAccount()));
+            const money = (value) => value == null ? "Unknown" : `USD ${value}`;
+            const observed = (value) => value ? new Date(value).toLocaleString() : "Unknown";
+            const nativeLink = (label, url) => {
+                const href = safeHref(url);
+                return href ? `<a href="${href}" target="_blank" rel="noreferrer">${esc(label)}</a>` : "";
+            };
+            const options = (select, slots, first) => {
+                const selected = select.value;
+                select.replaceChildren(new Option(first, ""), ...slots.map(({ slot }) => new Option(slot, slot)));
+                select.value = slots.some(({ slot }) => slot === selected) ? selected : "";
+            };
+            function statusMessage(id, message, warning = false) {
+                const target = el(id);
+                target.textContent = message;
+                target.hidden = !message;
+                target.classList.toggle("warning", warning);
+            }
             const windowLabel = (w) => {
                 const label = w.kind.replaceAll("_", " ");
                 const value = w.remaining_percent == null ? "unknown" : w.remaining_percent.toLocaleString(undefined, { maximumFractionDigits: 2 }) + "% left";
@@ -559,9 +720,7 @@
                         const cu =
                             s.colab_usage && s.colab_usage.balance_cu != null
                                 ? `${s.colab_usage.balance_cu.toLocaleString(undefined, { maximumFractionDigits: 2 })} CU`
-                                : state.status.refreshing
-                                  ? "Loading CU..."
-                                  : "CU n/a";
+                                : s.colab_usage ? "Balance unknown" : "Balance not loaded";
                         const activeGpus = s.colab_usage?.active_assignments;
                         const rate = s.colab_usage?.usage_rate;
                         const jobs = activeGpus == null ? "" : ` · ${activeGpus} active${rate ? " · " + rate + " CU/h" : ""}`;
@@ -578,9 +737,9 @@
           ${isActive || !s.key_ready ? `<span class="tag ${s.key_ready ? "ok" : "muted"}">${s.key_ready ? "Key ready" : "No key"}</span>`
             : `<button type="button" class="btn" data-select="${esc(s.slot)}">Set default</button>`}
         </div>
-        <div class="slot-email">${esc(s.email || s.gcloud_config)}${s.project ? ` · gcloud ${esc(s.project)}` : ""}</div>
+        <div class="slot-email">${esc(s.email || s.gcloud_config)}${s.project ? ` · Cloud default ${esc(s.project)}` : ""}</div>
         <div class="slot-metrics">
-          <span class="metric">API · ${esc(s.api_project || (state.status.refreshing ? "Reading…" : "project unknown"))}</span>
+          <span class="metric">Gemini project · ${esc(s.api_project || (state.status.refreshing ? "Reading…" : "Unknown"))}</span>
           <span class="metric">Colab · ${esc(cu + jobs)}</span>
           <span>${esc(s.colab_usage?.error || s.colab_usage?.eligibility_error || (s.colab_usage?.eligible_gpus ? "Eligible · " + (s.colab_usage.eligible_gpus.join(" / ") || "no GPUs") : ""))}</span>
           <span>Notebook · ${notebook?.owned == null ? "count unavailable" : notebook.owned + " owned"} · CLI ${esc(notebookLabel(notebook))}</span>
@@ -620,33 +779,27 @@
 
             function renderStatusBar() {
                 const owner = el("chat-owner");
-                const account = activeAccount();
-                owner.replaceChildren(
-                    new Option(`Default · ${defaultSlot()}`, ""),
-                    ...state.status.slots.filter(s => s.key_ready || s.slot === state.chatSlot).map(s => new Option(s.slot, s.slot))
-                );
+                const route = chatPayer();
+                const pending = Boolean(state.abortController);
+                const current = samePayer(route, payerIdentity(activeAccount()));
+                options(owner, state.status.slots.filter(s => s.key_ready || s.slot === state.chatSlot), `Default · ${defaultSlot()}`);
                 owner.value = state.chatSlot;
-                owner.disabled = Boolean(state.threadRoute);
-                el("composer-hint").textContent = account
-                    ? `Gemini API · ${account.slot} · ${account.api_project || "billing project unknown"}`
-                    : "Select an active Gemini API slot above";
+                owner.disabled = pending || Boolean(state.threadRoute || state.chatJob);
+                el("send-btn").disabled = pending || !state.selectedGeminiModel || !current;
+                el("abort-btn").hidden = !pending;
+                el("composer-hint").textContent = route
+                    ? [route.slot, route.api_project, `Payer ${route.billing_account}`, state.chatJob && `Job ${state.chatJob.job}`,
+                        !current && "Refresh accounts to verify payer"].filter(Boolean).join(" · ")
+                    : "Waiting for a verified Gemini project and payer";
             }
 
             function renderThread() {
                 const thread = el("thread");
                 if (!state.messages.length) {
-                    const active = activeSlotName();
-                    const account = activeAccount();
-                    const balance = account?.colab_usage?.balance_cu;
                     thread.innerHTML = `
       <div class="hero">
         <h1>Gemini API</h1>
-        <p>This chat keeps its project from the first message. Set default changes the CLI and new chats for this calendar month. Caps apply before credits. Alerts only send notifications.</p>
-        <div class="hero-cards">
-          <div class="hero-card"><b>Gemini · ${esc(active)}</b><span>${esc(account?.api_project || "Project unknown")} · See Cloud credits for remaining grants.</span></div>
-          ${account?.colab_url ? `<div class="hero-card"><b>Colab · ${esc(active)}</b><span>${balance == null ? "Balance unknown" : balance.toLocaleString() + " CU"} · Choose Pi · Colab · ${esc(active.charAt(0).toUpperCase() + active.slice(1))} in T3. The first turn starts a GPU, which stays for later turns until 15 minutes pass without generation. For the terminal, use <code>gslot colab ${esc(active)} --pi</code>.</span></div>` : ""}
-          <div class="hero-card"><b>Notebook · ${esc(active)}</b><span>${account?.notebook?.owned == null ? "Library count unknown" : account.notebook.owned + " owned"} · CLI ${esc(notebookLabel(account?.notebook))}</span></div>
-        </div>
+        <p>Select an account before sending. Chat keeps its project and payer throughout the conversation. Set default applies to new chats and CLI requests for this calendar month.</p>
       </div>`;
                     return;
                 }
@@ -661,7 +814,8 @@
                         const body =
                             m.role === "user" ? esc(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content || (m.streaming ? "..." : ""));
                         const meta = m.meta ? `<div class="msg-meta">${esc(m.meta)}</div>` : "";
-                        return `<div class="msg ${esc(m.role)}"><div class="bubble">${imgsHtml}${thought}${body}</div>${meta}</div>`;
+                        const error = m.error ? `<div class="msg-meta warning">${esc(m.error)}</div>` : "";
+                        return `<div class="msg ${esc(m.role)}"><div class="bubble">${imgsHtml}${thought}${body}</div>${meta}${error}</div>`;
                     })
                     .join("");
                 el("scroller").scrollTop = el("scroller").scrollHeight;
@@ -673,6 +827,10 @@
                 renderAccounts();
                 renderModelSelect();
                 renderStatusBar();
+                options(el("inventory-slot"), status.slots, "All profiles");
+                const apiSlots = status.slots.filter((slot) => payerIdentity(slot));
+                options(el("recommend-slot"), apiSlots, "Any eligible account");
+                options(el("observe-slot"), apiSlots, "Select account");
                 if (!state.messages.length) renderThread();
             }
 
@@ -685,21 +843,244 @@
                 return res.json();
             }
 
-            function connectEvents() {
-                let retryMs = 1000;
-                function open() {
-                    const es = new EventSource("/api/events");
-                    es.addEventListener("update", (ev) => {
-                        retryMs = 1000;
-                        applySnapshot(JSON.parse(ev.data));
-                    });
-                    es.onerror = () => {
-                        es.close();
-                        setTimeout(open, retryMs);
-                        retryMs = Math.min(retryMs * 2, 15000);
-                    };
+            const post = (path, body) => apiJson(path, { method: "POST", body: JSON.stringify(body) });
+
+            // --- [INVENTORY] -------------------------------------------------------------------
+
+            const inventoryLinks = {
+                console: "Project",
+                services: "APIs & services",
+                credentials: "Credentials",
+                endpoints: "Cloud Endpoints",
+                gateway: "API Gateway",
+                run: "Cloud Run",
+                apps_script: "Apps Script",
+                billing: "Billing",
+            };
+            const inventoryScopes = {
+                produced: "Published APIs",
+                enabled: "Enabled APIs",
+                traffic: "API requests",
+                keys: "API key metadata",
+                run: "Cloud Run",
+                gateway_apis: "API Gateway definitions",
+                gateways: "Deployed gateways",
+            };
+
+            function inventoryScope(label, scope = {}) {
+                const { items = [], source, error } = scope;
+                const count = scope.skipped ? "Not requested" : error ? (items.length ? `${items.length}+ · Incomplete` : "Unavailable") : items.length;
+                return `<details>
+                    <summary>${esc(label)} · ${count}</summary>
+                    ${source ? `<p class="hint">${esc(source)}</p>` : ""}
+                    ${error ? `<p class="hint warning">${esc(error)}</p>` : ""}
+                    ${items.length ? `<ul>${items.map((item) => {
+                        const title = item.display_name || item.name;
+                        const caption = [item.display_name && item.display_name !== item.name && item.name, item.location, item.detail,
+                            item.count == null ? null : `${item.count.toLocaleString()} requests`].filter(Boolean).join(" · ");
+                        return `<li>${nativeLink(title, item.url) || esc(title)}${caption ? ` <span class="hint">${esc(caption)}</span>` : ""}</li>`;
+                    }).join("")}</ul>` : ""}
+                </details>`;
+            }
+
+            function renderInventory() {
+                const snapshot = inventory.snapshot;
+                if (!snapshot) return;
+                const query = el("inventory-filter").value.trim().toLowerCase();
+                const matches = (project) => [project.id, project.number, project.name, ...Object.values(project.scopes)
+                    .flatMap((scope) => (scope.items ?? []).flatMap((item) => [item.name, item.display_name]))]
+                    .some((value) => String(value ?? "").toLowerCase().includes(query));
+                const projects = snapshot.projects.filter(matches);
+                const failures = snapshot.profiles.filter(({ error }) => error);
+                statusMessage("inventory-status", [
+                    `${projects.length} of ${snapshot.projects.length} projects · Read ${observed(snapshot.observed_at)}`,
+                    ...failures.map(({ slot, error }) => `${slot} · ${error}`),
+                ].join(" / "), failures.length > 0);
+                el("inventory-projects").innerHTML = projects.map((project) => {
+                    const payer = project.billing.error || project.billing.account || (project.billing.enabled === false ? "Billing disabled" : "Payer unknown");
+                    return `<article class="panel">
+                        <div class="row panel-heading"><h2>${esc(project.name || project.id)}</h2><span class="metric">${esc(project.id)}</span></div>
+                        <div class="hint">${esc([project.number, `Visible through ${project.visible_via.join(", ")}`, payer].filter(Boolean).join(" · "))}</div>
+                        <nav class="slot-links" aria-label="Google Cloud console">${Object.entries(inventoryLinks).map(([key, label]) => nativeLink(label, project.links[key])).join("")}</nav>
+                        ${Object.entries(inventoryScopes).map(([key, label]) => inventoryScope(label, project.scopes[key] ?? { error: "Scope unavailable" })).join("")}
+                    </article>`;
+                }).join("") || `<p class="hint spaced">${query ? "No projects match the filter." : "No visible projects in the selected profiles."}</p>`;
+            }
+
+            async function loadInventory(event) {
+                event.preventDefault();
+                const button = event.submitter;
+                const slot = el("inventory-slot").value;
+                button.disabled = true;
+                el("inventory-filter").disabled = true;
+                statusMessage("inventory-status", "Reading Cloud projects…");
+                try {
+                    const query = new URLSearchParams(slot ? { slot } : {});
+                    if (el("inventory-traffic").checked) query.set("traffic", "1");
+                    inventory.snapshot = await apiJson(`/api/inventory?${query}`);
+                    renderInventory();
+                } catch (error) {
+                    statusMessage("inventory-status", error.message, true);
+                } finally {
+                    button.disabled = false;
+                    el("inventory-filter").disabled = false;
                 }
-                open();
+            }
+
+            // --- [GEMINI_JOBS] -----------------------------------------------------------------
+
+            const routeRequest = (action, values = {}) => post("/api/route", { action, ...values });
+            const receiptCommand = (job) => `gslot api --job '${job.replaceAll("'", "'\\''")}' …`;
+            const pendingReceipt = (receipt) => receipt.status === "reserved";
+
+            function renderLedger({ observations, receipts }) {
+                el("route-observations").innerHTML = observations.map((row) => `
+                    <p class="hint">${esc([row.slot, row.project, observed(row.observed_at),
+                        `Gross ${money(row.gross_spent)}`, row.prepay == null ? "Postpay" : `Prepay ${money(row.prepay)}`].join(" · "))}</p>
+                    <p class="hint">${esc(row.grants.map(({ amount, expires }) => `${money(amount)} through ${expires}`).join(" · ") || "No eligible grants recorded")}</p>`).join("");
+                el("route-receipts").innerHTML = receipts.map((receipt) => `
+                    <details class="spaced">
+                        <summary>${esc([receipt.job, receipt.slot, receipt.status, money(receipt.estimate)].join(" · "))}</summary>
+                        <p class="hint">${esc([receipt.project, `Payer ${receipt.payer}`, `Complete by ${receipt.complete_by}`].join(" · "))}</p>
+                        ${pendingReceipt(receipt) ? `
+                            <p class="hint"><code>${esc(receiptCommand(receipt.job))}</code></p>
+                            <form class="fields" data-job="${esc(receipt.job)}">
+                                <label>Posted gross (USD) <input name="gross" type="number" min="0" step="0.01" required /></label>
+                                <label>Applied credits (USD) <input name="credits" type="number" min="0" step="0.01" required /></label>
+                                <label title="Use the posting time when a saved balance already includes the charge">Posted at (local) <input name="posted_at" type="datetime-local" /></label>
+                                <label>Provider job ID <input name="provider_id" /></label>
+                                <button class="btn" value="settle">Record actuals</button>
+                                <button class="btn" value="cancel" formnovalidate>Cancel reservation</button>
+                                <button class="btn" type="button" data-chat-job="${esc(receipt.job)}">Use in new chat</button>
+                            </form>` : receipt.gross != null ? `<p class="hint">Gross ${esc(money(receipt.gross))} · Credits ${esc(money(receipt.credits))}</p>` : ""}
+                    </details>`).join("") || '<p class="hint">No job receipts</p>';
+                routing.receipts = receipts;
+            }
+
+            function clearRecommendation() {
+                routing.recommendation = null;
+                el("route-candidates").replaceChildren();
+                el("reserve-form").hidden = true;
+            }
+
+            function renderRecommendation(result, estimate) {
+                const selected = result.recommendation;
+                routing.recommendation = selected ? { estimate, selected } : null;
+                el("reserve-form").hidden = !selected;
+                el("route-candidates").innerHTML = `
+                    <p>${selected ? `Recommended payer · ${esc(selected.slot)} · ${esc(selected.project)}` : "No eligible payer for the estimate"}</p>
+                    ${result.candidates.map((row) => `<p class="hint">${esc([row.slot, row.project, row.reason,
+                        row.headroom != null && `Cap remaining ${money(row.headroom)}`,
+                        row.grant_remaining != null && `Eligible credit ${money(row.grant_remaining)}`, row.expires && `Expires ${row.expires}`]
+                        .filter(Boolean).join(" · "))}</p>`).join("")}`;
+            }
+
+            async function routingAction(button, action, success = "") {
+                if (routing.pending) return;
+                routing.pending = true;
+                if (button) button.disabled = true;
+                statusMessage("routing-status", "Reading job records…");
+                try {
+                    await action();
+                    statusMessage("routing-status", success);
+                } catch (error) {
+                    statusMessage("routing-status", error.message, true);
+                } finally {
+                    routing.pending = false;
+                    if (button) button.disabled = false;
+                }
+            }
+
+            function addGrant() {
+                el("grant-fields").insertAdjacentHTML("beforeend", `<div class="fields spaced">
+                    <label>Remaining grant (USD) <input name="amount" type="number" min="0.01" step="0.01" required /></label>
+                    <label>Expires <input name="expires" type="date" required /></label>
+                    <button class="btn" type="button" data-remove-grant>Remove grant</button>
+                </div>`);
+                el("grant-fields").lastElementChild.querySelector("input").focus();
+            }
+
+            async function submitRoute(event) {
+                event.preventDefault();
+                const form = event.currentTarget;
+                const fields = new FormData(form);
+                const button = event.submitter;
+                const date = fields.get("observed_at");
+                const actions = {
+                    "recommend-form": async () => {
+                        const revision = JSON.stringify(Array.from(fields));
+                        const values = { estimate: fields.get("estimate"), slot: fields.get("slot") || undefined, complete_by: fields.get("complete_by") || undefined };
+                        const result = await routeRequest("recommend", values);
+                        if (revision === JSON.stringify(Array.from(new FormData(form)))) renderRecommendation(result, values);
+                    },
+                    "observe-form": async () => {
+                        const expires = fields.getAll("expires");
+                        const grants = fields.getAll("amount").map((amount, i) => ({ amount, expires: expires[i] }));
+                        const payer = routing.observationPayer;
+                        if (!payer) throw new Error("Select the account from your balance reading.");
+                        await routeRequest("observe", {
+                            slot: payer.slot, project: payer.api_project, payer: payer.billing_account,
+                            gross_spent: fields.get("gross_spent"), grants,
+                            prepay: fields.get("payment_type") === "postpay" ? null : fields.get("prepay"),
+                            observed_at: date ? new Date(date).toISOString() : undefined,
+                        });
+                        clearRecommendation();
+                        renderLedger(await routeRequest("status"));
+                    },
+                    "reserve-form": async () => {
+                        const recommendation = routing.recommendation;
+                        if (!recommendation) return;
+                        const { slot, project, payer } = recommendation.selected;
+                        await routeRequest("reserve", { ...recommendation.estimate, job: fields.get("job"), slot, project, payer });
+                        form.reset();
+                        clearRecommendation();
+                        renderLedger(await routeRequest("status"));
+                    },
+                };
+                const success = { "observe-form": "Balances saved", "reserve-form": "Estimate reserved" };
+                await routingAction(button, actions[form.id], success[form.id]);
+            }
+
+            async function reconcileReceipt(event) {
+                event.preventDefault();
+                const form = event.target;
+                const button = event.submitter;
+                const values = new FormData(form);
+                const posted = values.get("posted_at");
+                await routingAction(button, async () => {
+                    await routeRequest(button.value, button.value === "cancel" ? { job: form.dataset.job } : {
+                        job: form.dataset.job, gross: values.get("gross"), credits: values.get("credits"),
+                        posted_at: posted ? new Date(posted).toISOString() : undefined, provider_id: values.get("provider_id") || undefined,
+                    });
+                    clearRecommendation();
+                    renderLedger(await routeRequest("status"));
+                }, button.value === "cancel" ? "Reservation canceled" : "Actuals recorded");
+            }
+
+            function selectJob(event) {
+                const button = event.target.closest("[data-chat-job]");
+                if (!button) return;
+                const receipt = routing.receipts?.find(({ job }) => job === button.dataset.chatJob);
+                const actual = state.status?.slots.find(({ slot }) => slot === receipt?.slot);
+                if (state.messages.length || state.abortController) {
+                    return statusMessage("routing-status", "Open a new chat before applying a reservation.", true);
+                }
+                if (!receipt || !samePayer(receiptPayer(receipt), payerIdentity(actual))) {
+                    return statusMessage("routing-status", "Refresh accounts. The reservation’s project or payer has changed.", true);
+                }
+                state.chatJob = receipt;
+                state.chatSlot = receipt.slot;
+                statusMessage("chat-error", "");
+                applySnapshot(state.status);
+                el("routing").close();
+                el("prompt").focus();
+            }
+
+            // --- [CHAT] ------------------------------------------------------------------------
+
+            function connectEvents() {
+                const events = new EventSource("/api/events");
+                events.addEventListener("update", (event) => applySnapshot(JSON.parse(event.data)));
             }
 
             async function selectActiveSlot(slot) {
@@ -726,33 +1107,51 @@
                     .join("");
             }
 
+            async function* assistantEvents(body) {
+                let remaining = "";
+                for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
+                    const frames = (remaining + chunk).split("\n\n");
+                    remaining = frames.at(-1);
+                    yield* frames.slice(0, -1).flatMap((frame) => frame.split("\n")
+                        .filter((line) => line.startsWith("data: "))
+                        .map((line) => JSON.parse(line.slice(6))));
+                }
+            }
+
+            function assistantEvent(message, event) {
+                const actions = {
+                    thought: () => { message.thought += event.text; },
+                    delta: () => { message.content += event.text; },
+                    meta: () => {
+                        const speed = event.tokPerSec ? `${event.tokPerSec.toFixed(1)} tok/s` : "";
+                        el("speed-pill").textContent = speed;
+                        el("speed-pill").style.display = speed ? "inline-flex" : "none";
+                        message.meta = [event.slot, event.model, event.promptTokens == null ? "" :
+                            `${event.promptTokens}→${event.outputTokens} tok`, speed].filter(Boolean).join(" · ");
+                    },
+                    done: () => { message.complete = true; },
+                    error: () => { throw new Error(event.message); },
+                };
+                if (Object.hasOwn(actions, event.type)) actions[event.type]();
+            }
+
             async function sendMessage() {
                 const promptEl = el("prompt");
                 const text = promptEl.value.trim();
                 if (state.abortController || (!text && !state.pendingImages.length)) return;
-                const route = JSON.stringify([activeSlotName(), activeAccount()?.api_project]);
-                if (state.threadRoute && route !== state.threadRoute) {
-                    return alert("This chat belongs to another account or project. Restore it or start a new chat before sending.");
-                }
-                if (!state.selectedGeminiModel) {
-                    return alert("Wait for Gemini models to finish loading.");
+                const route = chatPayer();
+                if (!samePayer(route, payerIdentity(activeAccount())) || !state.selectedGeminiModel) {
+                    return statusMessage("chat-error", "Refresh accounts to confirm the Gemini model, project and payer.", true);
                 }
 
-                const userMsg = { role: "user", content: text, images: [...state.pendingImages] };
-                const asstMsg = { role: "assistant", content: "", thought: "", streaming: true, meta: "" };
-                state.chatSlot = activeSlotName();
-                state.threadRoute = route;
-                renderStatusBar();
-                state.messages.push(userMsg, asstMsg);
-                promptEl.value = "";
-                state.pendingImages = [];
-                renderPendingImages();
-                renderThread();
-
+                const userMsg = { role: "user", content: text, images: state.pendingImages };
+                const asstMsg = { role: "assistant", content: "", thought: "", streaming: true, meta: "", complete: false };
+                const messages = [...state.messages.filter((message) => message.complete), userMsg];
                 const controller = new AbortController();
                 state.abortController = controller;
-                el("send-btn").disabled = true;
-                el("abort-btn").style.display = "inline-flex";
+                statusMessage("chat-error", "");
+                renderStatusBar();
+                let accepted = false;
 
                 try {
                     const res = await fetch("/api/chat", {
@@ -760,61 +1159,68 @@
                         headers: { "Content-Type": "application/json" },
                         signal: controller.signal,
                         body: JSON.stringify({
-                            slot: activeSlotName(),
+                            ...route,
                             model: state.selectedGeminiModel,
-                            messages: state.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.content, images: m.images || [] })),
+                            job: state.chatJob?.job,
+                            messages: messages.map(({ role, content, images = [] }) => ({ role, content, images })),
                         }),
                     });
                     if (!res.ok) throw new Error(await res.text());
-                    const reader = res.body.getReader();
-                    const decoder = new TextDecoder();
-                    let buffer = "";
-                    while (true) {
-                        const { value, done } = await reader.read();
-                        if (done) break;
-                        buffer += decoder.decode(value, { stream: true });
-                        const frames = buffer.split("\n\n");
-                        buffer = frames.pop() || "";
-                        for (const frame of frames) {
-                            for (const line of frame.split("\n")) {
-                                if (!line.startsWith("data: ")) continue;
-                                const ev = JSON.parse(line.slice(6));
-                                if (ev.type === "thought") asstMsg.thought += ev.text;
-                                else if (ev.type === "delta") asstMsg.content += ev.text;
-                                else if (ev.type === "meta") {
-                                    const speed = ev.tokPerSec ? `${ev.tokPerSec.toFixed(1)} tok/s` : "";
-                                    if (speed) {
-                                        el("speed-pill").textContent = speed;
-                                        el("speed-pill").style.display = "inline-flex";
-                                    }
-                                    const parts = [
-                                        ev.slot,
-                                        ev.model,
-                                        ev.promptTokens != null ? `${ev.promptTokens}->${ev.outputTokens} tok` : "",
-                                        speed,
-                                    ].filter(Boolean);
-                                    asstMsg.meta = parts.join(" · ");
-                                } else if (ev.type === "error") {
-                                    asstMsg.content += `\n\nError: ${ev.message}`;
-                                }
-                                renderThread();
-                            }
-                        }
+                    accepted = true;
+                    state.chatSlot = route.slot;
+                    state.threadRoute = route;
+                    state.messages = [...state.messages, userMsg, asstMsg];
+                    promptEl.value = "";
+                    state.pendingImages = [];
+                    renderStatusBar();
+                    renderPendingImages();
+                    renderThread();
+                    for await (const event of assistantEvents(res.body)) {
+                        assistantEvent(asstMsg, event);
+                        if (asstMsg.complete) break;
+                        renderThread();
                     }
+                    if (!asstMsg.complete) throw new Error("Gemini closed the stream before completing the response.");
+                    userMsg.complete = true;
                 } catch (err) {
-                    if (err.name !== "AbortError") asstMsg.content += `\n\nError: ${err.message}`;
+                    const message = err.name === "AbortError" ? "Request canceled" : err.message;
+                    if (accepted) asstMsg.error = message;
+                    else statusMessage("chat-error", message, true);
                 } finally {
                     asstMsg.streaming = false;
                     state.abortController = null;
-                    el("send-btn").disabled = false;
-                    el("abort-btn").style.display = "none";
+                    renderStatusBar();
                     renderThread();
                 }
             }
 
+            el("inventory-btn").addEventListener("click", () => el("inventory").showModal());
+            el("inventory-form").addEventListener("submit", loadInventory);
+            el("inventory-filter").addEventListener("input", renderInventory);
+            el("routing-btn").addEventListener("click", async () => {
+                el("routing").showModal();
+                await routingAction(null, async () => renderLedger(await routeRequest("status")));
+            });
+            ["recommend-form", "reserve-form", "observe-form"].forEach((id) => el(id).addEventListener("submit", submitRoute));
+            el("recommend-form").addEventListener("input", clearRecommendation);
+            el("observe-slot").addEventListener("change", (event) => {
+                const payer = payerIdentity(state.status?.slots.find(({ slot }) => slot === event.target.value));
+                routing.observationPayer = payer;
+                statusMessage("observe-payer", payer ? `${payer.api_project} · Payer ${payer.billing_account}` : "");
+            });
+            el("payment-type").addEventListener("change", (event) => {
+                const prepay = event.target.value === "prepay";
+                el("prepay-field").hidden = !prepay;
+                el("observe-form").elements.prepay.disabled = !prepay;
+            });
+            el("add-grant").addEventListener("click", addGrant);
+            el("grant-fields").addEventListener("click", (event) => event.target.closest("[data-remove-grant]")?.parentElement.remove());
+            el("route-receipts").addEventListener("submit", reconcileReceipt);
+            el("route-receipts").addEventListener("click", selectJob);
             el("owner").addEventListener("change", renderServices);
             el("chat-owner").addEventListener("change", (e) => {
                 state.chatSlot = e.target.value;
+                statusMessage("chat-error", "");
                 applySnapshot(state.status);
             });
             el("accounts-strip").addEventListener("click", (e) => {
@@ -829,22 +1235,31 @@
             });
             el("model-select").addEventListener("change", (e) => {
                 state.selectedGeminiModel = e.target.value;
+                statusMessage("chat-error", "");
+                renderStatusBar();
             });
             el("toggle-accounts-btn").addEventListener("click", () => {
                 state.accountsOpen = !state.accountsOpen;
+                el("toggle-accounts-btn").setAttribute("aria-expanded", String(state.accountsOpen));
                 renderAccounts();
             });
             el("refresh-btn").addEventListener("click", async () => {
-                await apiJson("/api/refresh", { method: "POST", body: "{}" });
+                try {
+                    await post("/api/refresh", {});
+                } catch (error) {
+                    statusMessage("chat-error", error.message, true);
+                }
             });
             el("new-chat-btn").addEventListener("click", () => {
                 if (state.abortController || !state.status) return;
                 state.threadRoute = null;
                 state.chatSlot = "";
+                state.chatJob = null;
                 state.messages = [];
                 state.pendingImages = [];
                 el("prompt").value = "";
                 el("speed-pill").style.display = "none";
+                statusMessage("chat-error", "");
                 renderPendingImages();
                 applySnapshot(state.status);
             });

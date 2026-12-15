@@ -15,35 +15,68 @@ let
   ranks = lib.partition (name: slots.${name}.priority != null) (lib.attrNames slots);
   rankedSlots = lib.sortOn (name: slots.${name}.priority) ranks.right;
   orderedSlots = rankedSlots ++ ranks.wrong;
-  apiSlots = lib.filter (name: slots.${name}.geminiKeyEnv != null) rankedSlots;
+  apiSlots = lib.filter (name: slots.${name}.geminiKeyEnv != null) orderedSlots;
   colabSlots = lib.filter (name: slots.${name}.colab) orderedSlots;
   notebookSlots = lib.filter (name: slots.${name}.notebooklmProfile != null) orderedSlots;
 
   # --- [COLAB] --------------------------------------------------------------------------
 
-  model = "deepseek-v4.1-flash-1214";
-  # Every pinned GGUF size declares this window
-  nativeWindow = 1048576;
-  # DeepSeek's minimum output budget with reasoning off
-  replyBudget = 262144;
+  model = {
+    provider = "colab";
+    id = "deepseek-v4.1-flash-1214";
+    # The pinned weights declare this window for each quantization.
+    window = 1048576;
+    # DeepSeek's minimum plain reply budget and the larger combined reasoning and reply budget.
+    reply = 262144;
+    reasoning = 393216;
+  };
+  colabModel = "${model.provider}/${model.id}";
 
-  # Pi compacts while one full reply still fits the window and keeps the newest eighth verbatim, for this model alone
+  # Use Pi's settings lock and fill missing values for this model. Pi clamps a longer reply to the remaining context.
   piCompaction =
     pkgs:
-    pkgs.writeShellScript "pi-colab-compaction" ''
-      settings=''${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json
-      mkdir -p "''${settings%/*}"
-      current=$(cat "$settings" 2>/dev/null || printf '{}')
-      next=$(${lib.getExe pkgs.jq} --argjson budget ${
-        lib.escapeShellArg (
-          builtins.toJSON {
-            reserveTokens = replyBudget;
-            keepRecentTokens = nativeWindow / 8;
-          }
-        )
-      } '.compaction.modelOverrides["colab/${model}"] = $budget' <<<"$current")
-      [[ $next == "$current" ]] || printf '%s\n' "$next" >"$settings"
-    '';
+    lib.getExe (
+      pkgs.writeShellApplication {
+        name = "pi-colab-compaction";
+        runtimeInputs = [ pkgs.coreutils pkgs.jq ];
+        text = ''
+          umask 077
+          directory=''${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+          settings=$directory/settings.json
+          lock=$settings.lock
+          mkdir -p -- "$directory"
+          deadline=$(( SECONDS + 2 ))
+          until mkdir -- "$lock" 2>/dev/null; do
+            [[ -d $lock && $SECONDS -lt $deadline ]] || {
+              printf 'Could not lock Pi settings at %s\n' "$settings" >&2
+              exit 1
+            }
+            sleep 0.02
+          done
+          trap 'rmdir -- "$lock"' EXIT
+          settings=$(realpath --canonicalize-missing -- "$settings")
+          source=-
+          [[ ! -e $settings ]] || source=$settings
+          next=$(jq --slurp --arg model ${lib.escapeShellArg colabModel} --argjson budget ${
+            lib.escapeShellArg (builtins.toJSON {
+              reserveTokens = model.reply;
+              keepRecentTokens = model.window / 8;
+            })
+          } '
+            first((select(length == 1) | .[] | objects), error("Expected one Pi settings object"))
+            | . as $current
+            | .compaction.modelOverrides[$model] |= $budget + (. // {})
+            | select(. != $current)
+          ' -- "$source" <<<'{}')
+          [[ -n $next ]] || exit 0
+          staged=$(mktemp -- "$settings.XXXXXX")
+          trap 'rm -f -- "$staged"; rmdir -- "$lock"' EXIT
+          printf '%s\n' "$next" >"$staged"
+          [[ ! -e $settings ]] || chmod --reference="$settings" -- "$staged"
+          mv -T -- "$staged" "$settings"
+        '';
+      }
+    );
 
   colabTools =
     pkgs: identityFile:
@@ -51,40 +84,55 @@ let
       inherit (pkgs.local.uv-tools) colabEnv;
       inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
       notebook = lib.importJSON ./Colab_Private_LLM.ipynb;
-      program = pkgs.writeText "colab.py" (
-        notebook.cells
-        |> lib.filter (cell: cell.cell_type == "code")
-        |> lib.concatMapStringsSep "\n" (cell: lib.concatStrings cell.source)
-      );
+      inherit (notebook.metadata.colab) gpuType fallbackGpuType;
+      servingCell =
+        lib.findFirst (cell: cell.cell_type == "code" && (cell.id or null) == "chat")
+          (throw "Colab_Private_LLM.ipynb must contain its chat cell")
+          notebook.cells;
+      program = pkgs.writeText "colab-server.py" (lib.concatStrings servingCell.source);
       python = lib.getExe' colabEnv "python";
       launcher = [
         ./colab.py
         (lib.concatStringsSep " " colabSlots)
         identityFile
       ];
-      # Pi instantiates this only on an inference request. A fresh SSH identity keeps
-      # both GUI-launched and remote turns independent of an interactive key agent
+      ssh = [ pkgs.openssh ];
       extension = pkgs.replaceVars ./pi.ts {
-        inherit model;
-        window = toString nativeWindow;
-        reply = toString replyBudget;
-        runtime = pkgs.writeShellScript "colab-runtime" ''
-          export PATH=${lib.makeBinPath [ pkgs.openssh ]}:$PATH
-          exec ${python} ${lib.escapeShellArgs launcher} pi ${program} ${lib.escapeShellArg notebook.metadata.colab.gpuType} "$@"
-        '';
+        inherit (model) provider;
+        model = model.id;
+        window = toString model.window;
+        reply = toString model.reply;
+        reasoning = toString model.reasoning;
+        runtime = lib.getExe (
+          pkgs.writeShellApplication {
+            name = "colab-runtime";
+            runtimeInputs = ssh;
+            text = ''
+              exec ${python} ${
+                lib.escapeShellArgs (launcher ++ [
+                  "pi"
+                  program
+                  (lib.concatStringsSep " " [ gpuType fallbackGpuType ])
+                ])
+              } "$@"
+            '';
+          }
+        );
       };
     in
     pkgs.runCommandLocal "colab-tools" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
-      makeBinaryWrapper ${python} "$out/bin/colab" \
+      makeBinaryWrapper ${python} "$out/bin/colab" --prefix PATH : ${lib.makeBinPath ssh} \
         ${
           lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") launcher
         } --add-flag cli
-      # Pi discovers unrelated Bedrock and Gemini models from the workstation environment.
-      # Scope the dedicated picker without touching the user's normal Pi configuration.
       makeBinaryWrapper ${lib.getExe pi} "$out/bin/pi-colab" \
         --unset AWS_ACCESS_KEY_ID --unset AWS_SECRET_ACCESS_KEY --unset AWS_PROFILE \
-        --unset AWS_BEARER_TOKEN_BEDROCK --unset GEMINI_API_KEY \
-        --add-flag --extension --add-flag ${extension} --add-flag --model --add-flag colab/${model}
+        --unset AWS_BEARER_TOKEN_BEDROCK \
+        ${
+          lib.concatMapStringsSep " " (slot: "--unset ${lib.escapeShellArg slots.${slot}.geminiKeyEnv}") apiSlots
+        } \
+        --add-flag --extension --add-flag ${extension} \
+        --add-flag --model --add-flag ${colabModel} --add-flag --models --add-flag ${colabModel}
     '';
 in
 {
@@ -129,6 +177,10 @@ in
       default = { };
     };
   };
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  config._module.args = { inherit colabModel colabSlots; };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
@@ -191,6 +243,14 @@ in
 
       # --- [GSLOT]
 
+      gslotSource = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./gslot.py
+          ./inventory.py
+          ./routing.py
+        ];
+      };
       gslotConfig = (pkgs.formats.json { }).generate "gslot.json" {
         slots = map (name: slots.${name} // { inherit name; }) orderedSlots;
         piColab = lib.getExe' tools "pi-colab";
@@ -243,7 +303,7 @@ in
                 } \"$out/bin\"/${name} ${
                   lib.concatMapStringsSep " " (flag: "--add-flag ${lib.escapeShellArg flag}") (
                     [
-                      "${./gslot.py}"
+                      "${gslotSource}/gslot.py"
                       "${gslotConfig}"
                     ]
                     ++ command
@@ -291,7 +351,71 @@ in
               }
               {
                 name = "api";
-                description = "Run gemini-api once on the selected slot";
+                description = "Run gemini-api on the selected slot or reserved job";
+                flags."--job=" = "Use the project's pinned route for this job";
+              }
+              {
+                name = "inventory";
+                description = "List visible Cloud projects, deployed APIs, services and billing links";
+                flags = {
+                  "--json" = "Output JSON";
+                  "--traffic" = "Include metered Cloud Monitoring traffic reads";
+                };
+                completion.positional = [ orderedSlots ];
+              }
+              {
+                name = "route";
+                description = "Compare Gemini payer capacity and manage workload reservations";
+                commands = [
+                  {
+                    name = "status";
+                    description = "Show recorded billing readings and active reservations";
+                  }
+                  {
+                    name = "recommend";
+                    description = "Find eligible routes for a new estimate";
+                    flags = {
+                      "--slot=" = "Consider only the selected slot";
+                      "--complete-by=" = "Expected completion date";
+                    };
+                  }
+                  {
+                    name = "observe";
+                    description = "Record the observed billing state of a Gemini slot";
+                    flags = {
+                      "--gross-spent=" = "Posted gross costs so far this month";
+                      "--prepay=" = "Remaining paid balance";
+                      "--postpay" = "The payer uses postpay";
+                      "--grant=" = "Remaining eligible grant as amount:YYYY-MM-DD";
+                      "--observed-at=" = "Time of the billing reading";
+                    };
+                    completion.positional = [ apiSlots ];
+                  }
+                  {
+                    name = "reserve";
+                    description = "Pin an estimate and verified payer to a new job";
+                    flags = {
+                      "--slot=" = "Use the selected slot";
+                      "--project=" = "Require the observed project";
+                      "--payer=" = "Require the observed payer";
+                      "--complete-by=" = "Expected completion date";
+                    };
+                  }
+                  {
+                    name = "settle";
+                    description = "Record posted gross cost and applied credits";
+                    flags = {
+                      "--gross=" = "Posted gross job cost";
+                      "--credits=" = "Credits applied to the job";
+                      "--posted-at=" = "Time Google posted the job cost";
+                      "--provider-id=" = "Google job or resource identifier";
+                    };
+                  }
+                  {
+                    name = "cancel";
+                    description = "Cancel a reservation";
+                  }
+                ];
               }
               {
                 name = "notebook";
@@ -306,14 +430,15 @@ in
               {
                 name = "colab";
                 description = "Open the shared Colab notebook in the selected account";
-                flags."--pi" = "Use Pi with a Colab runtime kept until 15 idle minutes";
+                flags."--pi" = "Use the selected account's Colab runtime from Pi";
                 completion.positional = [ colabSlots ];
               }
               {
                 name = "chat";
-                description = "Open Gemini API chat, Cloud budgets and native notebook links";
+                description = "Open Gemini chat and the Google dashboard";
                 flags = {
                   "--report" = "Print current slot telemetry as JSON and exit";
+                  "--include-colab" = "Read Colab compute-unit balances";
                   "--port=" = "Local loopback port";
                   "--no-open" = "Print URL without launching browser";
                 };
@@ -382,6 +507,6 @@ in
       environment.systemPackages = [
         (colabTools pkgs "${pkgs.writeText "id_ed25519.pub" "${config.local.user.sshPublicKey}\n"}")
       ];
-      system.userActivationScripts.piColabCompaction = "${piCompaction pkgs}";
+      system.userActivationScripts.piColabCompaction = piCompaction pkgs;
     };
 }

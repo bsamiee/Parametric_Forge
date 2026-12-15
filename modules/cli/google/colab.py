@@ -1,167 +1,374 @@
-"""Run the Google CLI or own one named Colab runtime until Pi closes its control pipe."""
+"""Run the Google CLI or own a Colab assignment and tunnel for Pi."""
 
 from collections.abc import Generator
 from contextlib import contextmanager, redirect_stdout, suppress
 import fcntl
-import itertools
+from http import HTTPStatus
+from http.client import HTTPConnection
+import json
 import os
 from pathlib import Path
-import secrets
 import select
 import shlex
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from typing import BinaryIO
+from uuid import UUID, uuid4
 
 from colab_cli.auth import AuthProvider
 from colab_cli.cli import app
-from colab_cli.client import Accelerator, ColabRequestError
-from colab_cli.commands.session import new, stop
-from colab_cli.common import setup_logging, state
+from colab_cli.client import (
+    Accelerator,
+    Assignment,
+    ColabRequestError,
+    GetAssignmentResponse,
+    PostAssignmentResponse,
+    Variant,
+    resolve_assign_shape,
+)
+from colab_cli.commands.ssh import _CMD_SSH_MODE, _proxy_command
+from colab_cli.common import state
+from colab_cli.state import SessionState, private_opener
 from colab_cli.utils import get_status_code
+from pydantic import BaseModel, PydanticUserError, ValidationError
 from requests.exceptions import RequestException
 from typer import Exit
 
 
+# --- [CLI] -------------------------------------------------------------------------------
+
 def cli(directory: Path, identity: str, args: list[str], /) -> None:
     """Keep explicit Google CLI options and use the selected account for every default."""
-    flags = {arg.partition("=")[0] for arg in args}
-    insert = args.index("ssh") + 1 if "ssh" in args and flags.isdisjoint({"-i", "--identity"}) else 0
     app(
         prog_name="colab",
-        args=[
-            *([] if "--auth" in flags else ["--auth=adc"]),
-            *([] if "--config" in flags else ["--config", str(directory / "sessions.json")]),
-            *args[:insert],
-            *(["-i", identity] if insert else []),
-            *args[insert:],
-        ],
+        args=args,
+        default_map={"auth": AuthProvider.ADC.value, "config": str(directory / "sessions.json"), "ssh": {"identity": identity}},
     )
 
 
+# --- [ASSIGNMENT] ------------------------------------------------------------------------
+
+STOP_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+
+
+class Claim(BaseModel, frozen=True):
+    request: UUID
+    gpu: Accelerator
+    endpoint: str | None = None
+    prior_endpoints: frozenset[str] = frozenset()
+
+    @property
+    def name(self) -> str:
+        return f"pi-{self.request.hex}"
+
+
+def remember(path: Path, claim: Claim, /) -> None:
+    """Keep the previous complete record if interrupted while writing the endpoint."""
+    staging = path.with_suffix(".tmp")
+    try:
+        with open(staging, "w", opener=private_opener) as file:
+            file.write(claim.model_dump_json())
+            file.flush()
+            os.fsync(file.fileno())
+        staging.replace(path)
+        fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def lookup(claim: Claim, /) -> Assignment | GetAssignmentResponse:
+    match state.client._get_assignment(claim.request, Variant.GPU, claim.gpu, resolve_assign_shape(claim.gpu)):
+        case (Assignment() | GetAssignmentResponse()) as result:
+            return result
+        case _:
+            raise RuntimeError(f"Colab did not resolve assignment {claim.name}")
+
+
+def endpoints() -> frozenset[str]:
+    return frozenset(assignment.endpoint for assignment in state.client.list_assignments())
+
+
+def allocate(path: Path, claim: Claim, /) -> PostAssignmentResponse | Assignment | None:
+    print(f"Requesting Colab {claim.gpu.value}…", flush=True)
+    match lookup(claim):
+        case Assignment() as result:
+            return result
+        case GetAssignmentResponse(token=token):
+            pending = claim.model_copy(update={"prior_endpoints": endpoints()})
+            remember(path, pending)
+            try:
+                result = state.client._post_assignment(claim.request, token, Variant.GPU, claim.gpu, resolve_assign_shape(claim.gpu))
+            except ColabRequestError as error:
+                match get_status_code(error):
+                    case HTTPStatus.SERVICE_UNAVAILABLE:
+                        match lookup(claim):
+                            case Assignment() as assigned:
+                                return assigned
+                            case GetAssignmentResponse() if endpoints() <= pending.prior_endpoints:
+                                path.unlink()
+                                return None
+                            case GetAssignmentResponse():
+                                raise RuntimeError(f"Another Colab assignment appeared while requesting {claim.gpu.value}.") from error
+                    case 400 | 401 | 403 | 404 | 412 | 429:
+                        path.unlink()
+                        raise
+                    case _:
+                        raise
+            if not isinstance(result, PostAssignmentResponse):
+                raise RuntimeError(f"Colab returned no assignment for {claim.name}")
+            return result
+
+
+def unassign(name: str, endpoint: str, /) -> None:
+    try:
+        state.client.unassign(endpoint)
+    except (ColabRequestError, RequestException, ValueError, AttributeError, PydanticUserError) as error:
+        # A second observation settles a lost unassign response or an already ended assignment.
+        if endpoint in endpoints():
+            raise RuntimeError(f"Colab could not confirm release of {name}. The assignment remains recorded.") from error
+    state.store.remove(name)
+    print(f"[colab] Released {name}", flush=True)
+
+
+def release(path: Path, /, *, recovering: bool = False) -> None:
+    try:
+        claim = Claim.model_validate_json(path.read_bytes())
+    except FileNotFoundError:
+        return
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        match claim.endpoint or lookup(claim):
+            case (str() as endpoint) | Assignment(endpoint=endpoint):
+                unassign(claim.name, endpoint)
+                path.unlink()
+            case GetAssignmentResponse() if recovering and endpoints() <= claim.prior_endpoints:
+                path.unlink()
+            case GetAssignmentResponse():
+                message = f"[colab] No endpoint confirmed for {claim.name}. Inspect this account's Colab sessions. The request remains recorded."
+                if recovering:
+                    raise RuntimeError(message)
+                print(message, flush=True)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
 @contextmanager
-def assignment(directory: Path, gpu: str, /) -> Generator[str]:
-    """The CLI persists the assignment before SSH starts. Only release this owner's named session."""
+def assignment(path: Path, gpu: Accelerator, /) -> Generator[SessionState | None]:
+    claim = Claim(request=uuid4(), gpu=gpu)
+    try:
+        match allocate(path, claim):
+            case None:
+                print(f"[colab] {gpu.value} is unavailable", flush=True)
+                yield None
+            case (Assignment() | PostAssignmentResponse()) as result:
+                remember(path, Claim(request=claim.request, gpu=gpu, endpoint=result.endpoint))
+                proxy = result.runtime_proxy_info
+                session = SessionState(
+                    name=claim.name,
+                    endpoint=result.endpoint,
+                    token=proxy.token,
+                    url=proxy.url,
+                    token_expires_at=proxy.expires_at(),
+                    variant=Variant.GPU.value,
+                    accelerator=result.accelerator.value if isinstance(result, PostAssignmentResponse) else gpu.value,
+                    machine_shape=resolve_assign_shape(gpu).name,
+                )
+                state.store.add(session)
+                yield session
+    finally:
+        release(path)
+
+
+# --- [SSH] --------------------------------------------------------------------------------
+
+def read_ready(control: BinaryIO, runtime: subprocess.Popen[bytes], model: str, /) -> bytes | None:
+    remote = runtime.stdout
+    if remote is None:
+        raise RuntimeError("Colab control pipe unavailable")
+    limit = 47 * 60
+    deadline = time.monotonic() + limit
+    line = bytearray()
+    while len(line) < 4096:
+        match select.select([control, remote], [], [], max(0, deadline - time.monotonic()))[0]:
+            case [first, *_] if first is control:
+                return None
+            case []:
+                raise RuntimeError(f"Colab did not finish loading {model} within {limit // 60} minutes")
+            case _:
+                if not (chunk := remote.read(4096 - len(line))):
+                    raise RuntimeError(f"Colab SSH ended during setup (exit {runtime.wait(timeout=5)})")
+                line.extend(chunk)
+                if b"\n" in line:
+                    return bytes(line).rstrip(b"\r\n")
+    raise RuntimeError("Colab sent an invalid readiness message")
+
+
+def wait_for_idle(control: BinaryIO, runtime: subprocess.Popen[bytes], idle_seconds: int, /) -> None:
+    remote = runtime.stdout
+    if remote is None:
+        raise RuntimeError("Colab control pipe unavailable")
+    deadline: float | None = time.monotonic() + idle_seconds
+    streams = [control, remote]
+    while True:
+        remaining = max(0, deadline - time.monotonic()) if deadline is not None else None
+        match select.select(streams, [], [], remaining)[0]:
+            case []:
+                print("[colab] Idle limit reached", flush=True)
+                return
+            case [first, *_] if first is control:
+                match control.readline():
+                    case b"":
+                        return
+                    case b"busy\n":
+                        deadline = None
+                    case b"idle\n":
+                        deadline = time.monotonic() + idle_seconds
+                    case _:
+                        raise RuntimeError("Invalid Pi control message")
+            case _:
+                if remote.read(1):
+                    raise RuntimeError("Colab sent unexpected output after readiness")
+                raise RuntimeError(f"Colab SSH ended during the session (exit {runtime.wait(timeout=5)})")
+
+
+def forward(ssh: list[str], host: str, port: int, /) -> str:
+    loopback = "127.0.0.1"
+    with socket.create_server((loopback, 0)) as listener:
+        local_port = listener.getsockname()[1]
+    subprocess.run(
+        [*ssh, "-O", "forward", "-L", f"{loopback}:{local_port}:{loopback}:{port}", host],
+        check=True,
+        timeout=15,
+    )
+    health = HTTPConnection(loopback, local_port, timeout=10)
+    try:
+        health.request("GET", "/health")
+        status = health.getresponse().status
+        if status != HTTPStatus.OK:
+            raise RuntimeError(f"Colab server failed its health request through SSH (HTTP {status})")
+    finally:
+        health.close()
+    return f"http://{loopback}:{local_port}/v1"
+
+
+def tunnel(control: BinaryIO, program: Path, model: str, context: str, identity: Path, gpu: Accelerator, session: SessionState, /) -> bool:
+    """Return false when the notebook rejects the assigned hardware before loading."""
+    with program.open("rb") as source:
+        ssh = ["ssh", "-F", os.devnull, "-S", str(identity.with_name("mux")), "-o", "BatchMode=yes"]
+        host = "root@colab-runtime"
+        command = [
+            *ssh,
+            "-M",
+            "-T",
+            "-i",
+            str(identity),
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            f"UserKnownHostsFile={identity.with_name('known_hosts')}",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            f"ProxyCommand={_proxy_command(session, str(identity), _CMD_SSH_MODE)}",
+            host,
+            shlex.join(["python3", "-u", "-", model, "0", context, gpu.value]),
+        ]
+        with subprocess.Popen(command, stdin=source, stdout=subprocess.PIPE, bufsize=0) as runtime:
+            try:
+                match read_ready(control, runtime, model):
+                    case None:
+                        return True
+                    case b"UNSUITABLE":
+                        return False
+                    case line:
+                        ready = json.loads(line)
+                match ready:
+                    case {"model": returned, "port": int(port), "idle_minutes": int(minutes)} if returned == model and 0 < port <= 65535 and minutes > 0:
+                        print(forward(ssh, host, port), file=sys.__stdout__, flush=True)
+                    case _:
+                        raise RuntimeError("Colab sent an invalid readiness message")
+                try:
+                    wait_for_idle(control, runtime, minutes * 60)
+                finally:
+                    with suppress(BrokenPipeError):
+                        print("closing", file=sys.__stdout__, flush=True)
+                return True
+            finally:
+                with suppress(ProcessLookupError):
+                    runtime.terminate()
+                try:
+                    runtime.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    runtime.kill()
+
+
+# --- [LAUNCHER] ---------------------------------------------------------------------------
+
+def serve(directory: Path, program: str, gpus: str, model: str, context: str, /) -> None:
     state.auth_provider = AuthProvider.ADC
     state.config_path = str(directory / "sessions.json")
-    with (directory / "pi.lock").open("a+") as lock:
+    state.use_public_api = False
+    journal = directory / "pi-assignment.json"
+
+    with (
+        open(directory / "pi.lock", "a+", opener=private_opener) as lock,
+        open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as control,
+        tempfile.TemporaryDirectory(prefix="colab-", dir="/tmp") as scratch,
+    ):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise RuntimeError("A Colab turn is running on this account. Wait for it to finish.") from exc
+        except BlockingIOError as error:
+            raise RuntimeError("A Pi session already owns Colab on this host and account.") from error
 
-        # A machine restart can interrupt release. The exclusive lock proves its previous owner exited.
         lock.seek(0)
-        previous = lock.read()
-        if previous and previous in state.store.list():
-            sessions, _ = state.sync_sessions()
-            if previous in sessions:
-                stop(session=previous)
+        match lock.read().strip():
+            case previous if previous:
+                match state.store.get(previous):
+                    case SessionState(endpoint=endpoint):
+                        unassign(previous, endpoint)
+                    case None:
+                        print(f"[colab] The previous launcher left no endpoint for {previous}. Inspect Colab sessions.", flush=True)
+                lock.truncate(0)
+        release(journal, recovering=True)
 
-        usage = state.client.get_consumption_user_info()
-        if usage.paid_compute_units_balance <= 0:
-            raise RuntimeError("Interactive Colab SSH requires a positive paid compute-unit balance.")
-        name = f"pi-{secrets.token_hex(8)}"
-        lock.truncate(0)
-        lock.write(name)
-        lock.flush()
-        try:
-            allocate(name, Accelerator(gpu))
-            yield name
-        finally:
-            if state.store.get(name) is not None:
-                stop(session=name)
-            lock.truncate(0)
-
-
-def allocate(name: str, gpu: Accelerator, /) -> None:
-    """Change hardware only for a capacity failure with no intervening assignment, and wait out shortages until Pi closes.
-
-    Colab denylists accounts that request runtimes in tight loops (googlecolab/colabtools#6438), so rounds stay five minutes apart.
-    """
-    before = {a.endpoint for a in state.client.list_assignments()}
-    os.environ.setdefault("COLAB_CLI_ASSIGN_RETRIES", "1")
-    # Smaller Colab machines lack the combined GPU and system memory for the model.
-    devices = tuple(dict.fromkeys((gpu, Accelerator.H100)))
-    deadline = time.monotonic() + 30 * 60
-    for device in itertools.cycle(devices):
-        if select.select([sys.stdin], [], [], 0)[0]:
-            raise InterruptedError("Pi closed before allocation")
-        try:
-            print(f"Requesting Colab {device.value}…", flush=True)
-            new(session=name, gpu=device.value)
+        if select.select([control], [], [], 0)[0]:
             return
-        except Exit as error:
-            cause = error.__context__
-            if not isinstance(cause, ColabRequestError) or get_status_code(cause) != 503:
-                raise
-            if any(a.endpoint not in before for a in state.client.list_assignments()):
-                raise RuntimeError("An assignment appeared during allocation. Inspect colab sessions before retrying.") from error
-        if device == devices[-1]:
-            if time.monotonic() > deadline:
-                raise RuntimeError("Colab had no capacity for this model for 30 minutes. Try again later.")
-            print("Waiting for Colab capacity…", flush=True)
-            if select.select([sys.stdin], [], [], 5 * 60)[0]:
-                raise InterruptedError("Pi closed before allocation")
-
-
-def serve(directory: Path, program: str, gpu: str, model: str, context: str, /) -> None:
-    """Pi owns stdin. SSH owns the runtime program, with one fresh identity and local port per runtime."""
-    with tempfile.TemporaryDirectory() as scratch, socket.create_server(("127.0.0.1", 0)) as listener:
-        port = str(listener.getsockname()[1])
-        endpoint = f"127.0.0.1:{port}"
-        identity = str(Path(scratch, "runtime"))
+        if state.client.get_consumption_user_info().paid_compute_units_balance <= 0:
+            raise RuntimeError("Interactive Colab SSH requires a positive paid compute-unit balance.")
+        identity = Path(scratch, "identity")
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-f", identity, "-N", ""], check=True)
-        with assignment(directory, gpu) as name:
-            if select.select([sys.stdin], [], [], 0)[0]:
-                return
-            proxy = shlex.join([sys.executable, "-m", "colab_cli.cli", "--auth=adc", "--config", str(directory / "sessions.json"), "ssh", "-i", identity, "--proxy-mode", "-s", name])
-            command = [
-                "ssh",
-                "-F",
-                "/dev/null",
-                "-T",
-                "-i",
-                identity,
-                "-o",
-                "IdentitiesOnly=yes",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ExitOnForwardFailure=yes",
-                "-o",
-                f"UserKnownHostsFile={scratch}/known_hosts",
-                "-o",
-                "StrictHostKeyChecking=accept-new",
-                "-o",
-                f"ProxyCommand={proxy}",
-                "-L",
-                f"{endpoint}:{endpoint}",
-                "root@colab-runtime",
-                shlex.join(["python3", "-u", "-", model, port, context]),
-            ]
-            listener.close()
-            with Path(program).open("rb") as source, subprocess.Popen(command, stdin=source, stdout=subprocess.PIPE, text=True) as runtime:
-                try:
-                    if runtime.stdout is None:
-                        raise RuntimeError("Colab control pipe unavailable")
-                    streams = [sys.stdin, runtime.stdout]
-                    ready, _, _ = select.select(streams, [], [], 47 * 60)
-                    if sys.stdin in ready:
-                        return
-                    if not ready or runtime.stdout.readline().strip() != model:
-                        raise RuntimeError(f"Colab could not start {model}")
-                    print(f"http://{endpoint}/v1", file=sys.__stdout__, flush=True)
-                    select.select(streams, [], [])
-                finally:
-                    with suppress(ProcessLookupError):
-                        runtime.terminate()
-                    try:
-                        runtime.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        runtime.kill()
+
+        def use(gpu: Accelerator, /) -> bool:
+            if select.select([control], [], [], 0)[0]:
+                return True
+            with assignment(journal, gpu) as session:
+                return session is not None and (
+                    bool(select.select([control], [], [], 0)[0])
+                    or tunnel(control, Path(program), model, context, identity, gpu, session)
+                )
+
+        devices = tuple(map(Accelerator, gpus.split()))
+        if not any(map(use, devices)):
+            raise RuntimeError(f"Colab could not provide suitable hardware for {model} ({' → '.join(gpus.split())}).")
+
+
+def halt(signum: int, _frame: object, /) -> None:
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    raise SystemExit(128 + signum)
 
 
 def main(slots: str, identity: str, mode: str, /, *args: str) -> None:
@@ -171,9 +378,10 @@ def main(slots: str, identity: str, mode: str, /, *args: str) -> None:
     if owner not in accounts:
         raise ValueError(f"Colab account must be one of {', '.join(accounts)}")
     directory = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"), "colab", owner)
-    if "--auth" not in {arg.partition("=")[0] for arg in args}:
+    options = args[: args.index("--")] if "--" in args else args
+    if mode == "pi" or "--auth" not in {arg.partition("=")[0] for arg in options}:
         credentials = directory / "adc.json"
-        if not credentials.is_file() and not {"--help", "--version"}.intersection(args):
+        if not credentials.is_file() and not {"help", "-h", "--help", "version", "--version"}.intersection(options):
             raise ValueError(f"Colab account {owner} needs its isolated credentials at {credentials}")
         os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(credentials)
     os.environ.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "90")
@@ -181,8 +389,8 @@ def main(slots: str, identity: str, mode: str, /, *args: str) -> None:
         case "cli":
             cli(directory, identity, list(args))
         case "pi":
-            # The CLI callback configures colab.log, which the launcher's direct calls skip
-            setup_logging(False)
+            for stop_signal in STOP_SIGNALS:
+                signal.signal(stop_signal, halt)
             with redirect_stdout(sys.stderr):
                 serve(directory, *args)
 
@@ -192,5 +400,14 @@ if __name__ == "__main__":
         main(*sys.argv[1:])
     except Exit as error:
         sys.exit(error.exit_code)
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, ColabRequestError, RequestException) as error:
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except ColabRequestError as error:
+        status = get_status_code(error)
+        sys.exit(f"Colab refused the operation (HTTP {status})" if status else "Colab refused the operation")
+    except RequestException:
+        sys.exit("The Colab service did not return a complete response")
+    except (ValidationError, PydanticUserError, json.JSONDecodeError):
+        sys.exit("Colab returned invalid state or an invalid response")
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

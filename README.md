@@ -38,7 +38,7 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 |  [03]   | [`derby`](modules/hosts/derby.nix)     | Services, CI, builds, T3  | `nixosConfigurations.derby`    |
 |  [04]   | [`lucky`](modules/hosts/lucky.nix)     | Remote agent sessions     | `nixosConfigurations.lucky`    |
 
-Agent hosts use the [server profile](modules/dev/packages.nix) with native Codex, Claude Code and Antigravity providers, GitHub CLI and Zellij. Provider sign-ins and project files belong to the remote user. Agent hosts send no builds to remote builders and read binary caches. An agent host that takes remote builds, as Derby does, still publishes them to the private cache.
+Agent hosts use the [server profile](modules/dev/packages.nix) with native Codex, Claude Code and Antigravity providers, GitHub CLI and Zellij. Provider sign-ins and project files belong to the remote user. Nix reads binary caches and can send work to other hosts that declare builder capacity. Lucky can send x86_64 Linux builds to Derby. Derby publishes builds to the private cache.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
@@ -62,10 +62,11 @@ T3 installs and updates its own server and desktop app, and one [module](modules
 
 `t3-reconcile` runs on deploy, at login and whenever T3 rewrites a provider cache, and writes nothing once a host holds its declaration:
 - Provider instances and settings -> added once to `~/.t3/userdata/settings.json`, so one deleted in T3 stays deleted
-- Instance identity -> driver, config directory, executable path and Pi's Colab slot return to their declared values, and every other edit stays
-- Models -> Claude instances show their newest Fable and Opus, Codex instances their newest Astra and Sol, and Pi its newest DeepSeek
-- Default model -> moves to the newest model of its family
-- Claude accounts -> `~/.claude-t3/<account>` links `CLAUDE.md`, `settings.json`, `skills`, `agents`, `commands` and `plugins` from `~/.claude`, and Lucky and Derby run the info account on `~/.claude`, where their terminal signed in
+- Instance identity -> Forge restores declared drivers, provider paths and each Pi instance’s Colab slot. When an account moves to the terminal home, Forge drops only its former managed path and leaves a custom path in place
+- Models -> Claude instances show their newest Fable and Opus, Codex instances their newest Astra and Sol, and managed Pi instances the model declared for Colab
+- Default model -> follows the selected family or the configured Colab model once the selected instance offers it
+- Claude accounts -> Forge links missing `CLAUDE.md`, `settings.json`, `skills`, `agents`, `commands` and `plugins` from `~/.claude` into `~/.claude-t3/<account>`. Existing files, directories and links stay in place. Lucky and Derby use the terminal’s Claude home for the info account
+- Codex accounts -> Each Mac instance keeps its sign-in in `~/.codex-t3/<account>`. Lucky and Derby use the terminal’s Codex home for the personal account
 - Environment ID -> written from [host identities](modules/hosts/identities.json) where absent, so a reinstalled host keeps its saved environments
 - Mac desktop route -> `desktop-settings.json` returns to loopback exposure and Tailscale Serve on port 443, read at the app's next start
 
@@ -81,7 +82,7 @@ In T3 on the Mac or an agent host, choose Pi · Colab for the account paying for
 
 ### [02.4]-[GUEST_SANDBOX_AND_INVENTORY]
 
-For an isolated sandbox with a read-only project, run `VZVM_SSH_PORT=auto VZVM_WORKSPACE="$PWD" VZVM_WORKSPACE_RO=1 nix run .#vm-sandbox`. Use the reported port with `ssh -p "$port" sandbox`. The guest mounts the share at `/workspace` on first access. Each run has its own state unless you set `VZVM_STATE_DIR` or `VZVM_PERSIST_STATE=1`.
+Run `VZVM_WORKSPACE="$PWD" nix run .#vm-sandbox` and connect with `ssh sandbox`. The alias uses the [guest’s forwarded port](modules/hosts/sandbox.nix). The guest mounts the project read-only at `/workspace` on first access. Its writable filesystem lasts for the session. The [VZ runner](modules/system/vm.nix) keeps the store image under `$XDG_STATE_HOME/vzvm/sandbox` unless you set `VZVM_STATE_DIR`.
 
 Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Derby serves Atuin and Nx Cache and runs the Unreal GitHub Actions runner. The binary cache is an `s3://` store on Cloudflare R2. [Inventory](modules/repo/inventory.nix) · [Endpoints and substituters](modules/system/network.nix)
 
@@ -120,7 +121,7 @@ Use `redeploy <command> --help` for options on the managed host. [Command defini
 
 Each run writes its logs to `$XDG_STATE_HOME/redeploy/log/<run>/` for 14 days, and `$XDG_STATE_HOME/redeploy/latest` names the newest run. A host's summary line shows its last phase and the seconds of each phase, and a failed host adds `candidate active`, `previous <system> active`, `running <system>` or `host unreachable`. A failed host returns to the system it ran, restarting into that system's kernel if the candidate's kernel had booted. A built system that fails activation stays rooted until the next verified switch or `redeploy clean`. A failed build roots its derivations and finished outputs at the candidate until the next verified switch or `redeploy clean`. Each run roots its source and derivations under `<run>/roots` until it exits.
 
-Successful switches keep only the selected generation. Run `redeploy clean` separately to clear tool caches and collect unused store paths. To restore an earlier configuration after cleanup, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
+Successful switches release the candidate root and leave profile generations intact. The NixOS boot menu and scheduled and manual `nh` cleanup use `local.nix.keepGenerations`, which defaults to two. Daily cleanup can retire older generations. Use `redeploy clean --dry` to preview a manual cleanup, including tool caches. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 
 ## [05]-[CONTRIBUTING]
 
