@@ -39,6 +39,7 @@ let
         components = lib.subtractLists ideComponents (spec.components or [ ]);
       }
     );
+  # crane-utils compiles from source for each toolchain, while remarshal substitutes from the binary cache
   craneBase = (flakeInputs.crane.mkLib final).overrideScope (
     this: _: {
       writeTOML = this.writeTOMLViaRemarshal;
@@ -255,7 +256,8 @@ let
     in
     {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
-      buildInputs = lib.optional isLinux final.zlib;
+      # Linux libraries the bundle's executables and loadable modules link
+      buildInputs = lib.optionals isLinux ([ final.zlib ] ++ row.bundle.libs or [ ]);
       install = ''
         shopt -s extglob
         mkdir -p "${root}"
@@ -268,8 +270,7 @@ let
           } ${lib.escapeShellArgs wrap}''
         ) (binsOf row)}
       '';
-    }
-    // lib.optionalAttrs isLinux { autoPatchelfIgnoreMissingDeps = [ "*" ]; };
+    };
 
   jar = row: { install = ''install -Dm644 "$src" "$out/share/java/${row.pname}.jar"''; };
 
@@ -303,7 +304,7 @@ let
         mkdir -p "$out/libexec/chrome-devtools-mcp"
         tar -xzf "$src" -C "$out/libexec/chrome-devtools-mcp" --strip-components=1
         for cmd in chrome-devtools chrome-devtools-mcp; do
-          makeBinaryWrapper ${lib.getExe node.nodejs} "$out/bin/$cmd" \
+          makeBinaryWrapper ${lib.getExe node.nodejs-slim} "$out/bin/$cmd" \
             --set-default CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS 1 \
             --add-flag "$out/libexec/chrome-devtools-mcp/out/Default/gen/src/bin/$cmd.js"
         done
@@ -346,8 +347,8 @@ let
       row:
       bundle row
       // {
-        # fetchPnpmDeps normalizes the store with npm from this build-side Node
-        passthru.nodejs-slim = bp.local.nodejs-slim;
+        # fetchPnpmDeps builds its store normalizer with this Node, and the nixpkgs default substitutes that build from the binary cache
+        passthru.nodejs-slim = bp.nodejs-slim;
       };
     powershell =
       row:
@@ -483,37 +484,36 @@ let
             "--suffix"
             "VK_ADD_DRIVER_FILES"
             ":"
-            "${final.mesa}/share/vulkan/icd.d/lvp_icd.${final.stdenv.hostPlatform.uname.processor}.json"
+            "${final.mesa}/share/vulkan/icd.d/lvp_icd.${hostPlatform.uname.processor}.json"
             "--set-default"
             "__EGL_VENDOR_LIBRARY_DIRS"
             "${final.libglvnd.driverLink}/share/glvnd/egl_vendor.d:${final.mesa}/share/glvnd/egl_vendor.d"
           ];
+          bundle.libs = with final; [
+            alsa-lib
+            level-zero
+            libdrm
+            libglvnd
+            libice
+            libjack2
+            libpulseaudio
+            libsm
+            libuuid
+            libx11
+            libxcursor
+            libxext
+            libxfixes
+            libxi
+            libxkbcommon
+            libxrandr
+            libxrender
+            libxt
+            ncurses
+            udev
+          ];
         }
       )
       // {
-        buildInputs = with final; [
-          zlib
-          alsa-lib
-          level-zero
-          libdrm
-          libglvnd
-          libice
-          libjack2
-          libpulseaudio
-          libsm
-          libuuid
-          libx11
-          libxcursor
-          libxext
-          libxfixes
-          libxi
-          libxkbcommon
-          libxrandr
-          libxrender
-          libxt
-          ncurses
-          udev
-        ];
         # The OpenGL backend opens libEGL.so.1 by name, which no linked library names as a dependency
         runtimeDependencies = [ final.libglvnd ];
         # SDL probes PowerVR and Steam, and Open Image Denoise loads HIP and CUDA on demand
@@ -535,8 +535,44 @@ let
         unzip -q "$src" -d "$out/opt/codelldb"
         makeBinaryWrapper "$out/opt/codelldb/extension/adapter/codelldb" "$out/bin/codelldb"
       '';
-    }
-    // lib.optionalAttrs isLinux { autoPatchelfIgnoreMissingDeps = [ "*" ]; };
+      # Bundled LLDB links zlib on Linux
+      buildInputs = lib.optional isLinux final.zlib;
+    };
+    # EnergyPlus API links X11, and the bundled Python standard library modules link their system libraries
+    energyplus =
+      row:
+      bundle (
+        lib.recursiveUpdate row {
+          bundle.libs = with final; [
+            bzip2
+            fontconfig
+            gdbm
+            libffi
+            libuuid
+            libx11
+            libxcrypt-legacy
+            libxft
+            libxscrnsaver
+            ncurses
+            openssl
+            readline
+            sqlite
+            tcl
+            xz
+          ];
+        }
+      );
+    # OCCT exchange and visualization libraries link libglvnd, and geometry serializers link SQLite
+    ifcconvert =
+      row:
+      bundle (
+        lib.recursiveUpdate row {
+          bundle.libs = [
+            final.libglvnd
+            final.sqlite
+          ];
+        }
+      );
     rhino-sdk-cpp.install = ''cp -a "$src/." "$out"'';
   };
 
@@ -575,7 +611,13 @@ let
       // {
         inherit pname;
         inherit (row) version;
-        src = lib.mapNullable ({ url, hash, ... }: fetch { inherit url hash; }) asset;
+        src = lib.mapNullable (
+          { url, hash, ... }:
+          fetch {
+            inherit hash;
+            urls = (row.mirrors or lib.singleton) url;
+          }
+        ) asset;
         nativeBuildInputs =
           lib.optional (isLinux && native) bp.autoPatchelfHook
           ++ recipe.nativeBuildInputs or [ ]
@@ -660,7 +702,7 @@ in
                 (root + "/pnpm-workspace.yaml")
               ];
             };
-            pnpmDeps = self.fetchPnpmDeps {
+            pnpmDeps = final.fetchPnpmDeps {
               inherit (finalAttrs) pname version src;
               pnpm = bp.local.pnpm_12;
               fetcherVersion = 5;
@@ -689,7 +731,6 @@ in
             dontConfigure = true;
             dontBuild = true;
             dontPatchShebangs = true;
-            dontPnpmStripInstallState = true;
             dontStrip = true;
             # Bypass pnpmConfigHook's unconditional patchShebangs across all of node_modules and autoPatchelfHook's full-tree walk
             installPhase = ''
@@ -771,38 +812,14 @@ in
       // dotnetTools
       // node
       // {
-        # nixpkgs' npm install hook indexes `npm pack --json` as an array, which npm 12 keys by package name
-        buildNpmPackage = lib.extendMkDerivation {
-          constructDrv = final.buildNpmPackage;
-          extendDrvArgs =
-            _:
-            {
-              nodejs ? final.nodejs,
-              ...
-            }:
-            {
-              npmInstallHook = (bp.npmHooks.override { inherit nodejs; }).npmInstallHook.overrideAttrs (old: {
-                buildCommand = old.buildCommand + ''
-                  substituteInPlace "$out/nix-support/setup-hook" --replace-fail "'.[0].files" "'first(.[]).files"
-                '';
-              });
-            };
-        };
-        # pnpm fetchers build their store fixup with the Node pnpm carries, so it installs through the npm 12 builder
-        pnpm-fixup-state-db = final.pnpm-fixup-state-db.override { inherit (self) buildNpmPackage; };
-        fetchPnpmDeps = final.fetchPnpmDeps.override { inherit (self) pnpm-fixup-state-db; };
         # Docker follows nixpkgs, with the local buildx release as its plugin
         docker = final.docker.override { inherit (self) docker-buildx; };
         docker-client = self.docker.override { clientOnly = true; };
         dotnet-sdk = dotnetSdk;
         # Java runtime shared by every local consumer
         jre = final."temurin-jre-bin-${newest prev "temurin-jre-bin-([0-9]+)"}";
-        mpv =
-          {
-            true = final.mpv.override { inherit (self) yt-dlp; };
-            false = lib.addMetaAttrs { hydraPlatforms = [ ]; } final.mpv;
-          }
-          .${lib.boolToString isDarwin};
+        # Player resolving URLs through the local yt-dlp where this platform holds one, else the nixpkgs build
+        mpv = final.mpv.override { yt-dlp = self.yt-dlp or final.yt-dlp; };
         # Composed view of the independently locked pnpm bundles for home-manager callers
         npm-tools = final.symlinkJoin {
           name = "npm-tools";
@@ -814,28 +831,12 @@ in
             self.mermaid-cli
             self.npm-tools-workstation
           ];
-          meta = {
-            description = "Wrapped Node CLI tools composed from independent pnpm bundles";
-            hydraPlatforms = [ ];
-          };
+          meta.description = "Wrapped Node CLI tools composed from independent pnpm bundles";
         };
       }
-      // (
-        let
-          # Keep fontheight-cli evaluable for Linux workstation probes while skipping Darwin-only builds on Linux
-          skipOnLinux = lib.remove "fontheight-cli" manifest.darwinOnlyPackages;
-          scopedRecipes =
-            {
-              true = manifest.recipes;
-              false = removeAttrs manifest.recipes skipOnLinux;
-            }
-            .${lib.boolToString isDarwin};
-          builtRecipes = lib.mapAttrsRecursive (_: path: callRecipe path { }) scopedRecipes;
-        in
-        builtRecipes
-        // {
-          tailnet-key = lib.addMetaAttrs { hydraPlatforms = [ ]; } builtRecipes.tailnet-key;
-        }
+      # Darwin workstation recipes stay out of other platforms' scope, where consumers resolve the nixpkgs build
+      // lib.mapAttrs (_: path: callRecipe path { }) (
+        removeAttrs manifest.recipes (lib.optionals (!isDarwin) manifest.darwinOnlyPackages)
       );
   };
 }

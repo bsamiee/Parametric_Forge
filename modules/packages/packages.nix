@@ -1,16 +1,20 @@
 { config, lib, ... }:
 let
   inherit (config.local) manifest;
-
-  # --- [PACKAGE_GRAPH] ------------------------------------------------------------------
-
-  localPackageNames = lib.attrNames manifest.recipes;
 in
 {
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  _module.args = { inherit localPackageNames; };
+  _module.args = {
+    localPackageNames = lib.attrNames manifest.recipes;
+    # Local build where the package set holds one for its platform, else the nixpkgs build
+    packageFor =
+      pkgs: name:
+      lib.findFirst (lib.meta.availableOn pkgs.stdenv.hostPlatform) pkgs.${name} (
+        lib.optional (pkgs.local or { } ? ${name}) pkgs.local.${name}
+      );
+  };
 
   # --- [LOCAL_PACKAGES] -----------------------------------------------------------------
 
@@ -18,10 +22,8 @@ in
     { config, pkgs, ... }:
     let
       available = lib.filterAttrs (_: lib.meta.availableOn pkgs.stdenv.hostPlatform);
-      platformPackageNames =
-        lib.subtractLists manifest.darwinOnlyPackages localPackageNames
-        ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin manifest.darwinOnlyPackages;
-      localPackages = available (lib.getAttrs platformPackageNames pkgs.local);
+      # Overlay scopes recipes per platform, so the scope's recipes are this system's local packages
+      localPackages = available (lib.intersectAttrs manifest.recipes pkgs.local);
       transitiveDeps =
         builtins.genericClosure {
           startSet = lib.mapAttrsToList (key: _: { inherit key; }) localPackages;

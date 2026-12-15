@@ -2,6 +2,7 @@
   config,
   inputs,
   lib,
+  packageFor,
   ...
 }:
 let
@@ -47,12 +48,7 @@ let
           mod
         ];
         _module.args = {
-          pkgFor = lib.mkDefault (
-            name:
-            lib.findFirst (lib.meta.availableOn config.pkgs.stdenv.hostPlatform) config.pkgs.${name} (
-              lib.optional (config.pkgs.local or { } ? ${name}) config.pkgs.local.${name}
-            )
-          );
+          pkgFor = lib.mkDefault (packageFor config.pkgs);
           wrapped = lib.mkDefault (
             config.pkgs.wrapped or (lib.fix (self: wrapPackages config.pkgs { _module.args.wrapped = self; }))
           );

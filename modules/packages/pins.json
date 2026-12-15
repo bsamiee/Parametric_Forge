@@ -42,11 +42,11 @@
     "blender-daily-linux": {
         "assets": {
             "x86_64-linux": {
-                "hash": "sha256-Xe9svdqrKBV5LJ4uzrPJnxtjiCEysAlF6L/m6jURnIQ=",
-                "url": "https://cdn.builder.blender.org/download/daily/archive/blender-5.4.0-alpha+main.7946f97e8a80-linux.x86_64-release.tar.xz"
+                "hash": "sha256-DXDcOf0/EaDwh8VTDlAWYBbAjPc2lQDgXftantwBr9w=",
+                "url": "https://cdn.builder.blender.org/download/daily/archive/blender-5.4.0-alpha+main.19b49268ac05-linux.x86_64-release.tar.xz"
             }
         },
-        "version": "5.4.0-alpha+main.7946f97e8a80"
+        "version": "5.4.0-alpha+main.19b49268ac05"
     },
     "blender-debugpy": {
         "hash": "sha256-wh3X4ewiVWu0HcO/a4bGA+RA7IicSssn1yBjVLIQbFQ=",

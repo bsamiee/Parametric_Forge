@@ -182,9 +182,19 @@ let
         versionCheck = false;
         description = "Blender daily alpha release for headless Linux CI";
         homepage = "https://builder.blender.org/";
+        # A daily build moves to the archive once its platform's next build lands
+        mirrors =
+          url:
+          lib.unique [
+            url
+            "${lib.removeSuffix "/archive" (dirOf url)}/archive/${baseNameOf url}"
+          ];
         source = {
           kind = "blender-daily";
-          url = "https://builder.blender.org/download/daily/archive/?format=json&v=1";
+          feeds = map (path: "https://builder.blender.org/download/daily/${path}?format=json&v=1") [
+            ""
+            "archive/"
+          ];
           platforms.x86_64-linux = "linux";
           # Commits count once every platform Blender runs on here holds a build
           builds = {
@@ -606,7 +616,7 @@ let
       inherit pnpm;
       pnpm_12 = pnpm // {
         mainProgram = "pnpm";
-        # Nx 24 canary reads the v9 lockfile that pnpm 12 writes
+        # Projects and recipe lockfiles naming pnpm 12 resolve this release line while `pnpm` follows prereleases
         source = pnpm.source // {
           tagRegex = "^v12\\.";
         };

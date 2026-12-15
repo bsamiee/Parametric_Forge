@@ -183,9 +183,9 @@ class PyPISource(SourceBase, frozen=True, rename="camel", tag="pypi", kw_only=Tr
 
 
 class BlenderDailySource(SourceBase, frozen=True, rename="camel", tag="blender-daily", kw_only=True):
-    """Blender daily alpha archive source requiring every declared platform build."""
+    """Blender daily feeds requiring a common alpha build across the declared platforms."""
 
-    url: str
+    feeds: tuple[str, ...]
     platforms: Mapping[str, str]
     builds: Mapping[str, tuple[str, str]]
 
@@ -251,7 +251,7 @@ class GitHubRelease(msgspec.Struct, frozen=True):
 
 
 class BlenderBuild(msgspec.Struct, frozen=True):
-    """One row from builder.blender.org's daily archive JSON."""
+    """One build row of a builder.blender.org daily or archive feed."""
 
     risk_id: str
     branch: str
@@ -636,8 +636,12 @@ async def templated(r: Resolver, source: IndexSource | GitSource, versions: Iter
 
 async def blender_daily(r: Resolver, source: BlenderDailySource, old: Pin | None, /) -> Pin:
     """Pin the newest alpha whose commit is published for every platform the source names."""
+    feeds = await gather_map(tuple((url, partial(r.content, url)) for url in source.feeds))
     builds = tuple(
-        row for row in DECODE_BLENDER(await r.content(source.url)) if (row.risk_id, row.branch) == ("alpha", "main") and (row.architecture, row.file_extension) == source.builds.get(row.platform)
+        row
+        for feed in feeds.values()
+        for row in DECODE_BLENDER(feed)
+        if (row.risk_id, row.branch) == ("alpha", "main") and (row.architecture, row.file_extension) == source.builds.get(row.platform)
     )
     commits = frozenset.intersection(*(frozenset(row.hash for row in builds if row.platform == platform) for platform in source.builds))
     match max((row for row in builds if row.hash in commits), key=lambda row: int(row.file_mtime), default=None):

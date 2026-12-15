@@ -20,8 +20,15 @@
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  # Repository Python scripts run on this interpreter
-  config._module.args.pythonFor = pkgs: pkgs.python315;
+  # Repository Python scripts run on the newest CPython release in nixpkgs, so a new minor arrives with the flake update
+  config._module.args.pythonFor =
+    pkgs:
+    lib.attrNames pkgs.pythonInterpreters
+    |> lib.filter (name: builtins.match "python3[0-9]+" name != null)
+    |> map (name: pkgs.pythonInterpreters.${name})
+    |> lib.filter (python: python.sourceVersion.suffix == "")
+    |> lib.sort (a: b: lib.versionOlder a.version b.version)
+    |> lib.last;
   config.perSystem =
     { system, ... }:
     {
