@@ -39,7 +39,7 @@ let
         (lib.concatStringsSep " " colabSlots)
       ];
       # Pi instantiates this only on an inference request. A fresh SSH identity keeps
-      # both GUI-launched and remote turns independent of an interactive key agent.
+      # both GUI-launched and remote turns independent of an interactive key agent
       extension = pkgs.replaceVars ./pi.ts {
         inherit model;
         runtime = pkgs.writeShellScript "colab-runtime" ''
@@ -50,7 +50,9 @@ let
     in
     pkgs.runCommandLocal "colab-tools" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
       makeBinaryWrapper ${python} "$out/bin/colab" \
-        ${lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") launcher} --add-flag cli
+        ${
+          lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") launcher
+        } --add-flag cli
       # Pi discovers unrelated Bedrock and Gemini models from the workstation environment.
       # Scope the dedicated picker without touching the user's normal Pi configuration.
       makeBinaryWrapper ${lib.getExe pi} "$out/bin/pi-colab" \
@@ -239,7 +241,10 @@ in
 
       # --- [PACKAGES]
 
-      home.packages = [ gslot tools ];
+      home.packages = [
+        gslot
+        tools
+      ];
 
       # --- [COMPLETION]
 
@@ -308,6 +313,37 @@ in
               }
             ];
           };
+    };
+
+  config.flake.modules.homeManager.darwin =
+    {
+      config,
+      lib,
+      osConfig,
+      ...
+    }:
+    let
+
+      # --- [PATHS]
+
+      gwscli = "${osConfig.homebrew.prefix}/bin/gwscli";
+      gwscliClient = "${config.home.homeDirectory}/Library/Application Support/gwscli/client_credentials.json";
+      gamClient = "${config.home.sessionVariables.GAMCFGDIR}/client_secrets.json";
+    in
+    {
+
+      # --- [ENVIRONMENT]
+
+      # Overrides the config.json switch `gwscli logging` writes
+      home.sessionVariables.GWSCLI_TELEMETRY_ENABLED = "false";
+
+      # --- [ACTIVATION]
+
+      # Workspace sign-in uses GAM's desktop OAuth client. Setup asks before logging out, and with no client yet no session exists
+      home.activation.seedGwscliClient = lib.hm.dag.entryAfter [ "injectSecretsFromVault" ] ''
+        [[ -e ${lib.escapeShellArg gwscliClient} || ! -r ${lib.escapeShellArg gamClient} || ! -x ${lib.escapeShellArg gwscli} ]] ||
+          run --quiet ${lib.escapeShellArg gwscli} auth setup --oauth_client_file=${lib.escapeShellArg gamClient} <<<Y
+      '';
     };
 
   config.flake.modules.nixos.role-agent-host =

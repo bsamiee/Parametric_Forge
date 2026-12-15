@@ -11,9 +11,11 @@ const report = (text) => $.NSFileHandle.fileHandleWithStandardError.writeData($(
 const evict = (raw) => {
     const url = $.NSURL.fileURLWithPath($(raw).stringByExpandingTildeInPath.js).URLByResolvingSymlinksInPath;
     const error = $();
-    const message = !fm.isUbiquitousItemAtURL(url)
-        ? "use the provider's Remove Download or Free Up Space action in Finder"
-        : !fm.evictUbiquitousItemAtURLError(url, error) && (error.localizedDescription ? error.localizedDescription.js : "eviction failed");
+    const message = !url.checkResourceIsReachableAndReturnError(error)
+        ? error.localizedDescription.js
+        : !fm.isUbiquitousItemAtURL(url)
+          ? "use the provider's Remove Download or Free Up Space action in Finder"
+          : !fm.evictUbiquitousItemAtURLError(url, error) && (error.localizedDescription ? error.localizedDescription.js : "eviction failed");
     return message && `${raw}: ${message}`;
 };
 
