@@ -607,6 +607,7 @@
                 chatSlot: "",
                 messages: [],
                 threadRoute: null,
+                pendingRoute: null,
                 chatJob: null,
                 pendingImages: [],
                 readingImages: false,
@@ -653,7 +654,7 @@
             }
 
             const defaultSlot = () => state.status?.activeApiSlot || state.status?.defaultApiSlot || "";
-            const activeSlotName = () => state.chatSlot || defaultSlot();
+            const activeSlotName = () => state.pendingRoute?.slot ?? (state.chatSlot || defaultSlot());
             const activeAccount = () => state.status?.slots.find((s) => s.slot === activeSlotName());
             const payerIdentity = (account) => account?.api_project && account?.billing_account
                 ? { slot: account.slot, api_project: account.api_project, billing_account: account.billing_account }
@@ -661,7 +662,7 @@
             const samePayer = (left, right) => left && right &&
                 left.slot === right.slot && left.api_project === right.api_project && left.billing_account === right.billing_account;
             const receiptPayer = ({ slot, project, payer }) => ({ slot, api_project: project, billing_account: payer });
-            const chatPayer = () => state.threadRoute ?? (state.chatJob ? receiptPayer(state.chatJob) : payerIdentity(activeAccount()));
+            const chatPayer = () => state.pendingRoute ?? state.threadRoute ?? (state.chatJob ? receiptPayer(state.chatJob) : payerIdentity(activeAccount()));
             const money = (value) => value == null ? "Unknown" : `USD ${value}`;
             const observed = (value) => value ? new Date(value).toLocaleString() : "Unknown";
             const nativeLink = (label, url) => {
@@ -802,7 +803,7 @@
                 const pending = Boolean(state.abortController);
                 const current = samePayer(route, payerIdentity(activeAccount()));
                 options(owner, (state.status?.slots ?? []).filter(s => s.key_ready || s.slot === state.chatSlot), `Default · ${defaultSlot()}`);
-                owner.value = state.chatSlot;
+                owner.value = state.pendingRoute?.slot ?? state.chatSlot;
                 owner.disabled = pending || !state.status || Boolean(state.threadRoute || state.chatJob);
                 el("model-select").disabled = pending || !state.selectedGeminiModel;
                 el("send-btn").disabled = pending || state.readingImages || !state.selectedGeminiModel || !current;
@@ -827,23 +828,52 @@
                     return;
                 }
 
-                thread.innerHTML = state.messages
-                    .map((m) => {
-                        const imgs = (m.images || []).map((img) => safeDataUrl(img.dataUrl)).filter(Boolean);
-                        const imgsHtml = imgs.length ? `<div class="thumbs">${imgs.map((src) => `<img src="${src}" alt="">`).join("")}</div>` : "";
-                        const thought = m.thought
-                            ? `<details class="thought"><summary>Reasoning</summary><pre>${esc(m.thought)}</pre></details>`
-                            : "";
-                        const body =
-                            m.role === "user" ? esc(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content || (m.streaming ? "..." : ""));
-                        const meta = m.meta ? `<div class="msg-meta">${esc(m.meta)}</div>` : "";
-                        const error = m.error ? `<div class="msg-meta warning">${esc(m.error)}</div>` : "";
-                        return `<div class="msg ${esc(m.role)}"><div class="bubble">${imgsHtml}${thought}${body}</div>${meta}${error}</div>`;
-                    })
-                    .join("");
-                el("scroller").scrollTop = el("scroller").scrollHeight;
+                thread.innerHTML = state.messages.map(renderMessage).join("");
+                followThread();
             }
 
+            const followThread = () => { el("scroller").scrollTop = el("scroller").scrollHeight; };
+            const messageBody = (message) => renderMarkdown(message.content || (message.streaming ? "…" : ""));
+            function renderMessage(message) {
+                const images = (message.images ?? []).map((image) => safeDataUrl(image.dataUrl)).filter(Boolean);
+                const attachments = images.length ? `<div class="thumbs">${images.map((src) => `<img src="${src}" alt="Attached image">`).join("")}</div>` : "";
+                const assistant = message.role === "assistant";
+                return `<div class="msg ${assistant ? "assistant" : "user"}">
+                    <div class="bubble">
+                        ${attachments}
+                        ${assistant ? `<details class="thought"${message.thought ? "" : " hidden"}><summary>Reasoning</summary><pre>${esc(message.thought)}</pre></details>` : ""}
+                        <div data-content>${assistant ? messageBody(message) : esc(message.content).replace(/\n/g, "<br>")}</div>
+                    </div>
+                    ${assistant ? `<div class="msg-meta" data-meta${message.meta ? "" : " hidden"}>${esc(message.meta)}</div>
+                        <div class="msg-meta warning" role="status" data-error${message.error ? "" : " hidden"}>${esc(message.error ?? "")}</div>` : ""}
+                </div>`;
+            }
+
+            function updateReply(message, field) {
+                const scroller = el("scroller");
+                const following = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 32;
+                const messageNode = el("thread").lastElementChild;
+                const targets = {
+                    thought: () => {
+                        const details = messageNode.querySelector(".thought");
+                        details.hidden = !message.thought;
+                        details.querySelector("pre").textContent = message.thought;
+                    },
+                    delta: () => { messageNode.querySelector("[data-content]").innerHTML = messageBody(message); },
+                    meta: () => {
+                        const node = messageNode.querySelector("[data-meta]");
+                        node.textContent = message.meta;
+                        node.hidden = !message.meta;
+                    },
+                    error: () => {
+                        const node = messageNode.querySelector("[data-error]");
+                        node.hidden = false;
+                        node.textContent = message.error;
+                    },
+                };
+                if (Object.hasOwn(targets, field)) targets[field]();
+                if (following) followThread();
+            }
             function applySnapshot(status) {
                 state.status = status;
                 renderServices();
@@ -961,7 +991,7 @@
             // --- [GEMINI_JOBS] -----------------------------------------------------------------
 
             const routeRequest = (action, values = {}) => post("/api/route", { action, ...values });
-            const receiptCommand = (job) => `gslot api --job ${job}`;
+            const receiptCommand = (job) => `gslot api --job=${job}`;
             const pendingReceipt = (receipt) => receipt.status === "reserved";
 
             function renderLedger({ observations = routing.observations, receipts = routing.receipts } = {}) {
@@ -1021,15 +1051,14 @@
                         .filter(Boolean).join(" · "))}</p>`).join("")}`;
             }
 
-            async function routingAction(action, success = "") {
+            async function routingAction(action) {
                 if (routing.pending) return;
                 routing.pending = true;
                 const buttons = Array.from(el("routing").querySelectorAll("form:not([method=dialog]) button:not([disabled])"));
                 buttons.forEach((button) => { button.disabled = true; });
                 statusMessage("routing-status", "Working…");
                 try {
-                    await action();
-                    statusMessage("routing-status", success);
+                    statusMessage("routing-status", (await action()) ?? "");
                 } catch (error) {
                     statusMessage("routing-status", error.message, true);
                 } finally {
@@ -1047,68 +1076,83 @@
                 el("grant-fields").lastElementChild.querySelector("input").focus();
             }
 
-            async function submitRoute(event) {
-                event.preventDefault();
-                const form = event.currentTarget;
-                const fields = new FormData(form);
-                const button = event.submitter;
-                const date = fields.get("observed_at");
-                const actions = {
-                    "recommend-form": async () => {
-                        const revision = JSON.stringify(Array.from(fields));
-                        const values = { estimate: fields.get("estimate"), slot: fields.get("slot") || undefined, complete_by: fields.get("complete_by") || undefined };
-                        const result = await routeRequest("recommend", values);
-                        if (revision === JSON.stringify(Array.from(new FormData(form)))) renderRecommendation(result, values);
-                    },
-                    "observe-form": async () => {
-                        const expires = fields.getAll("expires");
-                        const grants = fields.getAll("amount").map((amount, i) => ({ amount, expires: expires[i] }));
-                        const payer = routing.observationPayer;
-                        if (!payer) throw new Error("Select the account from your balance reading.");
-                        await routeRequest("observe", {
-                            slot: payer.slot, project: payer.api_project, payer: payer.billing_account,
-                            gross_spent: fields.get("gross_spent"), grants,
-                            prepay: fields.get("payment_type") === "postpay" ? null : fields.get("prepay"),
-                            observed_at: date ? new Date(date).toISOString() : undefined,
-                        });
-                        clearRecommendation();
-                        renderLedger(await routeRequest("status"));
-                    },
-                    "reserve-form": async () => {
-                        const recommendation = routing.recommendation;
-                        if (!recommendation) return;
-                        const { slot, project, payer } = recommendation.selected;
-                        await routeRequest("reserve", { ...recommendation.estimate, job: fields.get("job"), slot, project, payer });
-                        form.reset();
-                        clearRecommendation();
-                        renderLedger(await routeRequest("status"));
-                    },
-                };
-                const success = { "observe-form": "Balances saved", "reserve-form": "Estimate reserved" };
-                await routingAction(button, actions[form.id], success[form.id]);
+            const formValues = (form) => Object.fromEntries(new FormData(form));
+            const localInstant = (value) => new Date(value).toISOString();
+            const currentObservationPayer = () => payerIdentity(account(el("observe-slot").value));
+            function renderObservationPayer() {
+                const payer = routing.observationPayer;
+                const current = samePayer(payer, currentObservationPayer());
+                statusMessage("observe-payer", !payer ? "" : current ? `${payer.api_project} · Payer ${payer.billing_account}`
+                    : "The account’s project or payer changed. Reselect the account before saving.", Boolean(payer && !current));
             }
 
-            async function reconcileReceipt(event) {
-                event.preventDefault();
-                const form = event.target;
-                const button = event.submitter;
-                const values = new FormData(form);
-                const posted = values.get("posted_at");
-                await routingAction(button, async () => {
-                    await routeRequest(button.value, button.value === "cancel" ? { job: form.dataset.job } : {
-                        job: form.dataset.job, gross: values.get("gross"), credits: values.get("credits"),
-                        posted_at: posted ? new Date(posted).toISOString() : undefined, provider_id: values.get("provider_id") || undefined,
+            const routeForms = {
+                "recommend-form": async (form, { estimate, slot, complete_by }) => {
+                    const revision = JSON.stringify(formValues(form));
+                    const values = { estimate, slot: slot || undefined, complete_by: complete_by || undefined };
+                    clearRecommendation();
+                    const result = await routeRequest("recommend", values);
+                    if (revision === JSON.stringify(formValues(form))) renderRecommendation(result, values);
+                },
+                "observe-form": async (form, { gross_spent, payment_type, prepay, observed_at }) => {
+                    const payer = routing.observationPayer;
+                    if (!samePayer(payer, currentObservationPayer())) throw new Error("Select the account from your balance reading.");
+                    const grants = Array.from(el("grant-fields").children, (row) => ({
+                        amount: row.querySelector("[name=amount]").value,
+                        expires: row.querySelector("[name=expires]").value,
+                    }));
+                    const { observation } = await routeRequest("observe", {
+                        slot: payer.slot, project: payer.api_project, payer: payer.billing_account, gross_spent, grants,
+                        prepay: payment_type === "postpay" ? null : prepay,
+                        observed_at: localInstant(observed_at),
                     });
                     clearRecommendation();
-                    renderLedger(await routeRequest("status"));
-                }, button.value === "cancel" ? "Reservation canceled" : "Actuals recorded");
+                    renderLedger({ observations: upsert(routing.observations, observation,
+                        (left, right) => left.project === right.project && left.payer === right.payer) });
+                    return "Balances saved";
+                },
+                "reserve-form": async (form, { job }) => {
+                    const recommendation = routing.recommendation;
+                    if (!recommendation) return "";
+                    const { slot, project, payer } = recommendation.selected;
+                    const { receipt } = await routeRequest("reserve", { ...recommendation.values, job: job.trim(), slot, project, payer });
+                    form.reset();
+                    clearRecommendation();
+                    renderReceipt(receipt);
+                    return "Estimate reserved";
+                },
+            };
+
+            function submitRoute(event) {
+                event.preventDefault();
+                const form = event.currentTarget;
+                const values = formValues(form);
+                return routingAction(() => routeForms[form.id](form, values));
+            }
+
+            function reconcileReceipt(event) {
+                event.preventDefault();
+                const form = event.target;
+                const action = event.submitter?.value ?? "settle";
+                const job = form.dataset.job;
+                const { gross, credits, posted_at, provider_id, used_on } = formValues(form);
+                return routingAction(async () => {
+                    if (state.abortController && state.chatJob?.job === job) throw new Error("Wait for this job’s chat request to finish.");
+                    const { receipt } = await routeRequest(action, action === "cancel" ? { job } : {
+                        job, gross, credits, posted_at: localInstant(posted_at),
+                        provider_id: provider_id.trim() || undefined, used_on: used_on || undefined,
+                    });
+                    clearRecommendation();
+                    renderReceipt(receipt);
+                    return action === "cancel" ? "Reservation canceled" : "Actuals recorded";
+                });
             }
 
             function selectJob(event) {
                 const button = event.target.closest("[data-chat-job]");
                 if (!button) return;
-                const receipt = routing.receipts?.find(({ job }) => job === button.dataset.chatJob);
-                const actual = state.status?.slots.find(({ slot }) => slot === receipt?.slot);
+                const receipt = routing.receipts.find(({ job }) => job === button.dataset.chatJob);
+                const actual = account(receipt?.slot);
                 if (state.messages.length || state.abortController) {
                     return statusMessage("routing-status", "Open a new chat before applying a reservation.", true);
                 }

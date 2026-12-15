@@ -107,7 +107,7 @@ async function* relay(
             yield event;
             continue;
         }
-        const failure = await runtime.closed;
+        const failure = await waitFor(runtime.closed, signal);
         yield {
             type: "error",
             reason: "error",
@@ -131,6 +131,9 @@ export default function colab(pi: ExtensionAPI) {
     let inTurn = false;
     let runtime: ReturnType<typeof connect> | undefined;
 
+    const forget = (active: ReturnType<typeof connect>) => {
+        if (runtime === active) runtime = undefined;
+    };
     const acquire = async (model: Parameters<typeof connect>[0], signal?: AbortSignal) => {
         const prior = runtime;
         if (prior && !prior.signal.aborted) return prior;
@@ -140,7 +143,8 @@ export default function colab(pi: ExtensionAPI) {
         if (runtime) return runtime;
         const active = connect(model, context, () => inTurn);
         runtime = active;
-        void active.closed.then(() => { if (runtime === active) runtime = undefined; });
+        // Pi may continue a failed run before it emits agent_settled.
+        void active.closed.then((failure) => { if (!failure || !inTurn) forget(active); });
         return active;
     };
     const release = async () => {
@@ -156,7 +160,12 @@ export default function colab(pi: ExtensionAPI) {
     });
     pi.on("agent_settled", ({ aborted }) => {
         inTurn = false;
-        return aborted ? runtime?.close() : runtime?.idle();
+        const active = runtime;
+        if (active?.signal.aborted) {
+            void active.closed.then(() => forget(active));
+            return;
+        }
+        return aborted ? active?.close() : active?.idle();
     });
     pi.on("session_shutdown", release);
     pi.on("session_tree", release);

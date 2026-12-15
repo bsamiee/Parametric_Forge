@@ -13,7 +13,7 @@ from http.client import HTTPException
 from itertools import groupby
 from subprocess import SubprocessError
 import sys
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 from urllib.parse import quote, urlencode
 
 import msgspec
@@ -43,14 +43,20 @@ class ProjectAccess(NamedTuple):
     headers: Mapping[str, str]
 
 
+class CloudRead(Protocol):
+    def __call__(
+        self, service: str, path: str, /, *, query: tuple[tuple[str, str], ...] = (),
+    ) -> dict[str, Any]: ...
+
+
 CONSOLE = "https://console.cloud.google.com"
-CLOUD_LINKS = {
-    "console": "/home/dashboard",
-    "services": "/apis/dashboard",
-    "credentials": "/apis/credentials",
-    "endpoints": "/endpoints",
-    "gateway": "/api-gateway",
-    "run": "/run",
+PROJECT_LINKS = {
+    "console": ("/home/dashboard", None),
+    "services": ("/apis/dashboard", "enabled"),
+    "credentials": ("/apis/credentials", "keys"),
+    "endpoints": ("/endpoints", "produced"),
+    "gateway": ("/api-gateway", "gateway_apis"),
+    "run": ("/run", "run"),
 }
 PROJECTS = Collection(
     "cloudresourcemanager",
@@ -64,6 +70,7 @@ API_REASONS = {
     "USER_PROJECT_DENIED": "Calling project rejects this identity for quota",
     "ACCESS_TOKEN_SCOPE_INSUFFICIENT": "Credential lacks the required OAuth scope",
 }
+TRAFFIC_WINDOW = timedelta(days=30)
 
 
 def project_collections(project: str, number: str, /) -> dict[str, Collection]:
@@ -83,7 +90,7 @@ def project_collections(project: str, number: str, /) -> dict[str, Collection]:
             "apikeys", f"/v2/projects/{number}/locations/global/keys", "keys",
             "keys(name,displayName),nextPageToken",
         ),
-        # The v1 wildcard lists all regions, as used by gcloud run services list.
+        # The Cloud SDK uses the v1 global list and its Knative continuation.
         "run": Collection(
             "run", f"/v1/{parent}/locations/-/services", "items",
             "items(metadata(name,labels),status(url)),metadata(continue),unreachable",
@@ -99,7 +106,7 @@ def project_collections(project: str, number: str, /) -> dict[str, Collection]:
         ),
         "gateways": Collection(
             "apigateway", f"/v1/{parent}/locations/-/gateways", "gateways",
-            "gateways(name,displayName,apiConfig,state),nextPageToken,unreachableLocations",
+            "gateways(name,displayName,apiConfig,defaultHostname,state),nextPageToken,unreachableLocations",
         ),
     }
 
@@ -112,6 +119,7 @@ def read_cloud(
     service: str,
     path: str,
     /,
+    *,
     query: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, Any]:
     try:
@@ -128,57 +136,68 @@ def read_cloud(
     except msgspec.DecodeError as exc:
         raise InventoryError(f"Google returned HTTP {status} without a JSON result") from exc
 
-    match status:
-        case HTTPStatus.OK:
+    match status, payload:
+        case HTTPStatus.OK, _:
             return payload
-        case _:
+        case _, {"error": {"details": list(details)}}:
             reason = next((
-                API_REASONS[reason]
-                for item in payload.get("error", {}).get("details", ())
-                if (reason := item.get("reason")) in API_REASONS
+                reason
+                for item in details
+                if isinstance(item, dict)
+                and isinstance(code := item.get("reason"), str)
+                and (reason := API_REASONS.get(code))
             ), None)
             raise InventoryError(f"HTTP {status} · {reason}" if reason else f"Google API returned HTTP {status}")
+        case _:
+            raise InventoryError(f"Google API returned HTTP {status}")
 
 
 def collection_pages(
-    read: Callable[..., dict[str, Any]],
+    read: CloudRead,
     spec: Collection,
     /,
-) -> Iterator[dict[str, Any]]:
-    token = ""
+) -> Iterator[tuple[dict[str, Any], str | None]]:
+    token = None
     seen: set[str] = set()
-    while token not in seen:
-        seen.add(token)
-        query = (*spec.query, ("fields", spec.fields), *(((spec.cursor, token),) if token else ()))
+    query = dict(spec.query) | {"fields": spec.fields}
+    while True:
         try:
-            page = read(spec.service, spec.path, query=query)
+            page = read(spec.service, spec.path, query=tuple((query | ({spec.cursor: token} if token else {})).items()))
         except InventoryError as exc:
-            yield {"error": str(exc)}
+            yield {}, str(exc)
             return
-        yield page
-        match page.get("nextPageToken") or page.get("metadata", {}).get("continue"):
-            case str(next_token) if next_token:
+        yield page, None
+        continuation = page.get("metadata", {}).get("continue") if spec.cursor == "continue" else page.get("nextPageToken")
+        match continuation:
+            case str(next_token) if next_token and next_token not in seen:
+                seen.add(next_token)
                 token = next_token
-            case _:
+            case str(next_token) if next_token:
+                yield {}, "Google returned a repeated page token"
                 return
-    yield {"error": "Google returned a repeated page token"}
+            case None | "":
+                return
+            case _:
+                yield {}, "Google returned an invalid page token"
+                return
 
 
 def read_collection(
-    read: Callable[..., dict[str, Any]],
+    read: CloudRead,
     spec: Collection,
     /,
 ) -> tuple[list[dict[str, Any]], str | None]:
     pages = tuple(collection_pages(read, spec))
-    items = [item for page in pages for item in page.get(spec.key, ())]
+    items = [item for page, _ in pages for item in page.get(spec.key, ())]
     errors = dict.fromkeys(
-        str(problem)
-        for page in pages
+        problem
+        for page, error in pages
         for problem in (
-            *((page["error"],) if "error" in page else ()),
+            error,
             *(f"Region unavailable: {region}" for region in (*page.get("unreachable", ()), *page.get("unreachableLocations", ()))),
-            *("Monitoring reported a partial result" for _ in page.get("executionErrors", ())),
+            "Monitoring reported a partial result" if page.get("executionErrors") else None,
         )
+        if problem
     )
     return items, " · ".join(errors) or None
 
@@ -201,38 +220,37 @@ def scope_item(scope: str, row: Mapping[str, Any], /) -> dict[str, Any]:
             return {
                 "name": row["metadata"]["name"],
                 "location": row["metadata"].get("labels", {}).get("cloud.googleapis.com/location"),
-                "detail": row.get("status", {}).get("url"),
+                "url": row.get("status", {}).get("url"),
             }
         case "functions" | "gateway_apis" | "gateways":
             return {
                 "name": row["name"].rsplit("/", 1)[-1],
                 "display_name": row.get("displayName"),
                 "location": location(row["name"]),
-                "detail": " · ".join(filter(None, (
-                    row.get("state"), row.get("environment") or row.get("managedService") or row.get("apiConfig"),
-                ))),
+                "detail": " · ".join(filter(None, (row.get(key) for key in (
+                    "state", "environment", "managedService", "apiConfig", "defaultHostname",
+                )))),
             }
         case _:
             raise ValueError(f"Unknown inventory scope {scope}")
 
 
 def traffic_scope(
-    read: Callable[..., dict[str, Any]],
+    read: CloudRead,
     observed: datetime,
     project: str,
     /,
 ) -> dict[str, Any]:
-    window = timedelta(days=30)
-    start = observed - window
+    start = observed - TRAFFIC_WINDOW
     spec = Collection(
         "monitoring", f"/v3/projects/{project}/timeSeries", "timeSeries",
-        "timeSeries(resource(labels),points(value(int64Value)),valueType),nextPageToken,executionErrors",
+        "timeSeries(resource(labels),points(value(int64Value))),nextPageToken,executionErrors",
         (
             ("filter", 'metric.type = "serviceruntime.googleapis.com/api/request_count" '
              f'AND resource.type = "consumed_api" AND resource.labels.project_id = "{project}"'),
             ("interval.startTime", start.isoformat()),
             ("interval.endTime", observed.isoformat()),
-            ("aggregation.alignmentPeriod", f"{int(window.total_seconds())}s"),
+            ("aggregation.alignmentPeriod", f"{int(TRAFFIC_WINDOW.total_seconds())}s"),
             ("aggregation.perSeriesAligner", "ALIGN_SUM"),
             ("aggregation.crossSeriesReducer", "REDUCE_SUM"),
             ("aggregation.groupByFields", "resource.labels.service"),
@@ -254,11 +272,11 @@ def traffic_scope(
     ]
     return {
         "items": sorted(items, key=lambda row: (-row["count"], row["name"])),
-        "source": f"Cloud Monitoring · completed requests · {start.date()} to {observed.date()} UTC",
+        "source": f"Cloud Monitoring · consumed API requests · {start.date()} to {observed.date()} UTC",
     } | ({"error": error} if error else {})
 
 
-def list_scope(name: str, spec: Collection, read: Callable[..., dict[str, Any]], /) -> dict[str, Any]:
+def list_scope(name: str, spec: Collection, read: CloudRead, /) -> dict[str, Any]:
     rows, error = read_collection(read, spec)
     return {
         "items": [scope_item(name, row) for row in rows],
@@ -266,9 +284,9 @@ def list_scope(name: str, spec: Collection, read: Callable[..., dict[str, Any]],
     } | ({"error": error} if error else {})
 
 
-def billing_scope(read: Callable[..., dict[str, Any]], project: str, /) -> dict[str, Any]:
+def billing_scope(project: str, read: CloudRead, /) -> dict[str, Any]:
     try:
-        data = read("cloudbilling", f"/v1/projects/{project}/billingInfo")
+        data = read("cloudbilling", f"/v1/projects/{project}/billingInfo", query=(("fields", "billingAccountName,billingEnabled"),))
         return {
             "account": data.get("billingAccountName", "").removeprefix("billingAccounts/") or None,
             "enabled": data.get("billingEnabled", False),
@@ -277,13 +295,28 @@ def billing_scope(read: Callable[..., dict[str, Any]], project: str, /) -> dict[
         return {"account": None, "enabled": None, "error": str(exc)}
 
 
-def project_links(project: str, owner: str, billing: str | None, /) -> dict[str, str]:
-    query = urlencode({"project": project, "authuser": owner})
+def project_links(
+    project: str,
+    readers: tuple[ProjectAccess, ...],
+    scopes: dict[str, dict[str, Any]],
+    billing: dict[str, Any],
+    /,
+) -> dict[str, str]:
+    accounts = {reader.slot: reader.account for reader in readers}
+    owner = readers[0].account
     account_query = urlencode({"authuser": owner})
     return (
-        {name: f"{CONSOLE}{path}?{query}" for name, path in CLOUD_LINKS.items()}
+        {
+            name: f"{CONSOLE}{path}?" + urlencode({
+                "project": project, "authuser": accounts.get(scopes.get(scope, {}).get("via"), owner),
+            })
+            for name, (path, scope) in PROJECT_LINKS.items()
+        }
         | {"apps_script": f"https://script.google.com/home?{account_query}"}
-        | ({"billing": f"{CONSOLE}/billing/{quote(billing, safe='')}?{account_query}"} if billing else {})
+        | (
+            {"billing": f"{CONSOLE}/billing/{quote(payer, safe='')}?" + urlencode({"authuser": accounts[billing["via"]]})}
+            if (payer := billing.get("account")) else {}
+        )
     )
 
 
@@ -317,22 +350,41 @@ def load_profile(
 def visible_read(
     request: Callable[..., tuple[int, bytes]],
     readers: tuple[ProjectAccess, ...],
-    operation: Callable[[Callable[..., dict[str, Any]]], dict[str, Any]],
+    operation: Callable[[CloudRead], dict[str, Any]],
     /,
+    *,
+    published: bool = False,
 ) -> dict[str, Any]:
-    """Try another visible Cloud identity only for an unavailable metadata read."""
-    first, *remaining = readers
-    try:
-        result = operation(partial(read_cloud, request, first.headers)) | {"via": first.slot}
-    except (KeyError, TypeError, ValueError) as exc:
-        error = str(exc) if isinstance(exc, InventoryError) else "Google returned an unexpected result"
-        result = {"items": [], "error": error, "via": first.slot}
-    match result.get("error"), remaining:
-        case str(), [_, *_]:
-            alternative = visible_read(request, tuple(remaining), operation)
-            return alternative if not alternative.get("error") or len(alternative.get("items", ())) > len(result.get("items", ())) else result
-        case _:
-            return result
+    def by_profile(access: ProjectAccess) -> dict[str, Any]:
+        try:
+            return operation(partial(read_cloud, request, access.headers)) | {"via": access.slot}
+        except (KeyError, TypeError, ValueError) as exc:
+            error = str(exc) if isinstance(exc, InventoryError) else "Google returned an unexpected result"
+            return {"items": [], "error": error, "via": access.slot}
+
+    match published:
+        case True:
+            # The producer query applies per-service IAM, even on successful pages.
+            results = tuple(map(by_profile, readers))
+            items = {row["name"]: row for result in results for row in result["items"]}
+            errors = [f"{result['via']} · {problem}" for result in results if (problem := result.get("error"))]
+            via = ", ".join(result["via"] for result in results if not result.get("error") or result["items"])
+            return {
+                "items": [items[name] for name in sorted(items)],
+                "source": "servicemanagement.googleapis.com · services visible to these profiles",
+                "via": via or results[0]["via"],
+            } | ({"error": " / ".join(errors)} if errors else {})
+        case False:
+            first, *remaining = readers
+            observed = by_profile(first)
+            match observed.get("error"), remaining:
+                case str(), [_, *_]:
+                    alternative = visible_read(request, tuple(remaining), operation)
+                    return max(
+                        (observed, alternative), key=lambda result: (len(result.get("items", ())), not result.get("error")),
+                    )
+                case _:
+                    return observed
 
 
 def cloud_inventory(
@@ -358,9 +410,9 @@ def cloud_inventory(
             for visible_rows in (tuple(group),)
         }
 
-        def scope_reads(project: str, row: Mapping[str, Any], /) -> dict[str, Callable]:
+        def scope_reads(project: str, row: Mapping[str, Any], /) -> dict[str, Callable[[CloudRead], dict[str, Any]]]:
             return {
-                "billing": lambda read: billing_scope(read, project),
+                "billing": partial(billing_scope, project),
                 **{
                     name: partial(list_scope, name, spec)
                     for name, spec in project_collections(project, row["name"].removeprefix("projects/")).items()
@@ -371,11 +423,16 @@ def cloud_inventory(
             }
 
         reads = {
-            (project, name): pool.submit(visible_read, request, readers, operation)
+            project: {
+                name: pool.submit(visible_read, request, readers, operation, published=name == "produced")
+                for name, operation in scope_reads(project, row).items()
+            }
             for project, (row, readers) in projects.items()
-            for name, operation in scope_reads(project, row).items()
         }
-        results = {key: pending.result() for key, pending in reads.items()}
+        results = {
+            project: {name: pending.result() for name, pending in scopes.items()}
+            for project, scopes in reads.items()
+        }
 
     return {
         "observed_at": observed.isoformat(),
@@ -387,15 +444,13 @@ def cloud_inventory(
                 "name": row.get("displayName") or project,
                 "visible_via": [access.slot for access in readers],
                 "billing": billing,
-                "scopes": {name: data for (pid, name), data in results.items() if pid == project and name != "billing"},
-                "links": project_links(
-                    project,
-                    next(access.account for access in readers if access.slot == billing["via"]),
-                    billing.get("account"),
-                ),
+                "scopes": scopes,
+                "links": project_links(project, readers, scopes, billing),
             }
             for project, (row, readers) in projects.items()
-            for billing in (results[project, "billing"],)
+            for billing, scopes in (
+                (results[project]["billing"], {name: data for name, data in results[project].items() if name != "billing"}),
+            )
         ],
     }
 

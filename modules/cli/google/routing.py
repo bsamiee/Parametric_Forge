@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import reduce
 from itertools import accumulate
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ import msgspec
 
 # --- [MODELS] ----------------------------------------------------------------------------
 
-type Name = Annotated[str, msgspec.Meta(min_length=1, max_length=200, pattern=r"^[a-zA-Z0-9_.:/-]+$")]
+type Name = Annotated[str, msgspec.Meta(min_length=1, max_length=200, pattern=r"^[a-zA-Z0-9_.:/-]+\Z")]
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 MAX_OBSERVATION_AGE = timedelta(days=1)
@@ -61,6 +62,7 @@ class Receipt(msgspec.Struct, frozen=True):
     credits: str | None = None
     posted_at: datetime | None = None
     provider_id: Name | None = None
+    used_on: date | None = None
 
 
 class Request(msgspec.Struct, frozen=True, tag=str.lower, tag_field="action", forbid_unknown_fields=True):
@@ -102,6 +104,7 @@ class Settle(Request):
     credits: str
     posted_at: Annotated[datetime, msgspec.Meta(tz=True)] | None = None
     provider_id: Name | None = None
+    used_on: date | None = None
 
 
 class Cancel(Request):
@@ -172,6 +175,10 @@ def billing_day(at: datetime, /) -> date:
     return at.astimezone(PACIFIC).date()
 
 
+def billing_month(day: date, /) -> date:
+    return day.replace(day=1)
+
+
 def observed_time(now: datetime, at: datetime | None, /) -> datetime:
     latest = (at or now).astimezone(UTC)
     if latest > now:
@@ -193,13 +200,63 @@ def recorded_observation(
     route: Route, now: datetime, existing: Sequence[Observation], body: Observe, /,
 ) -> Observation:
     at = observed_time(now, body.observed_at)
-    if any(row.payer == route.payer and row.observed_at >= at for row in existing):
-        raise ValueError("A newer or equal observation already exists for this payer.")
-    return Observation(
-        route.slot, route.project, route.payer, at, dollar_text(money(body.gross_spent)),
-        dollar_text(money(body.prepay)) if body.prepay is not None else None,
-        tuple(Grant(dollar_text(money(grant.amount, positive=True)), grant.expires) for grant in body.grants),
+    gross = dollar_text(money(body.gross_spent))
+    prepay = dollar_text(money(body.prepay)) if body.prepay is not None else None
+    grants = tuple(
+        Grant(dollar_text(money(grant.amount, positive=True)), grant.expires)
+        for grant in sorted(body.grants, key=lambda grant: (grant.expires, money(grant.amount)))
     )
+    same_payer = tuple(row for row in existing if row.payer == route.payer)
+    prior = next((row for row in same_payer if row.project == route.project), None)
+    match prior:
+        case Observation(observed_at=when, gross_spent=spent, prepay=paid, grants=saved) if (when, spent, paid, saved) == (at, gross, prepay, grants):
+            return prior
+        case Observation(observed_at=when) if when >= at:
+            raise ValueError("A newer or conflicting observation already exists for this project.")
+    if any(row.observed_at == at and (row.prepay, row.grants) != (prepay, grants) for row in same_payer):
+        raise ValueError("Payer balances disagree for the same observation time.")
+    return Observation(route.slot, route.project, route.payer, at, gross, prepay, grants)
+
+
+def deduct_grants(
+    grants: tuple[tuple[date, Decimal], ...], after: date, amount: Decimal, /,
+) -> tuple[tuple[date, Decimal], ...]:
+    eligible = tuple(balance if expires > after else ZERO for expires, balance in grants)
+    return tuple(
+        (expires, balance - min(usable, max(ZERO, amount - preceding)))
+        for (expires, balance), usable, preceding in zip(grants, eligible, accumulate(eligible, initial=ZERO))
+    )
+
+
+def available_grants(
+    payer: Observation,
+    pending: Sequence[Receipt],
+    posted_credits: Decimal,
+    today: date,
+    complete_by: date,
+    /,
+) -> tuple[Decimal, date | None]:
+    # Without grant-level posted attribution, debit longest-lived grants first.
+    ordered = tuple(sorted(((grant.expires, money(grant.amount)) for grant in payer.grants), reverse=True))
+    unspent = tuple(reversed(deduct_grants(ordered, date.min, posted_credits)))
+    free = reduce(
+        lambda balances, row: deduct_grants(balances, max(today, row.complete_by), money(row.estimate)),
+        sorted(pending, key=lambda row: row.complete_by, reverse=True),
+        unspent,
+    )
+    eligible = tuple((expires, amount) for expires, amount in free if expires > complete_by and amount > ZERO)
+    return sum((amount for _, amount in eligible), ZERO), next((expires for expires, _ in eligible), None)
+
+
+def in_usage_month(month: date, row: Receipt, /) -> bool:
+    match row.used_on, row.posted_at:
+        case date() as used_on, _:
+            return billing_month(used_on) == month
+        case None, datetime() as posted_at:
+            # A month between reservation and posting may contain this usage.
+            return billing_month(billing_day(row.reserved_at)) <= month <= billing_month(billing_day(posted_at))
+        case _:
+            return False
 
 
 def candidate(
@@ -214,16 +271,14 @@ def candidate(
 ) -> dict[str, object]:
     payer_observations = tuple(row for row in observations if row.payer == route.payer)
     project_view = next((row for row in payer_observations if row.project == route.project), None)
-    payer_view = max(payer_observations, key=lambda row: row.observed_at, default=None)
     identity = msgspec.to_builtins(route)
-    match route.gross_cap, project_view, payer_view:
-        case None, _, _:
+    match route.gross_cap, project_view:
+        case None, _:
             return identity | {"reason": "No current USD Gemini spend cap confirmed."}
-        case _, None, _:
+        case _, None:
             return identity | {"reason": "Record this project's month-to-date gross spend and payer balances."}
-        case _, _, None:
-            return identity | {"reason": "Record this payer's balances."}
-        case cap, project, payer:
+        case cap, project:
+            payer = max(payer_observations, key=lambda row: row.observed_at)
             return assess(identity, money(cap), project, payer, receipts, now, evidence_max_age, complete_by, estimate)
 
 
@@ -239,27 +294,27 @@ def assess(
     estimate: Decimal,
     /,
 ) -> dict[str, object]:
-    month = billing_day(now).replace(day=1)
+    today = billing_day(now)
+    month = billing_month(today)
     pending = tuple(row for row in receipts if row.payer == payer.payer and row.status == "reserved")
-    settled = tuple(row for row in receipts if row.payer == payer.payer and row.status == "settled" and row.posted_at is not None)
-    since_payer = tuple(row for row in settled if row.posted_at and row.posted_at > payer.observed_at)
-    after_project = tuple(
-        row for row in settled if row.project == project.project and row.posted_at and row.posted_at > project.observed_at
+    settled = tuple(row for row in receipts if row.payer == payer.payer and row.status == "settled")
+    since_payer = tuple(row for row in settled if row.posted_at is not None and row.posted_at > payer.observed_at)
+    gross = money(project.gross_spent) + sum(
+        money(row.gross) for row in settled
+        if row.project == project.project and row.gross is not None
+        and row.posted_at is not None and row.posted_at > project.observed_at and in_usage_month(month, row)
     )
-    gross = money(project.gross_spent) + sum(money(row.gross) for row in after_project if row.gross is not None)
     headroom = max(ZERO, cap - gross - sum(money(row.estimate) for row in pending if row.project == project.project))
-    committed = sum(money(row.estimate) for row in pending) + sum(money(row.credits) for row in since_payer if row.credits is not None)
+    posted_credits = sum((money(row.credits) for row in since_payer if row.credits is not None), ZERO)
     prepay = None if payer.prepay is None else money(payer.prepay) - sum(
         money(row.gross) - money(row.credits) for row in since_payer if row.gross is not None and row.credits is not None
     )
-    grants = sorted((row for row in payer.grants if row.expires > complete_by), key=lambda row: row.expires)
-    cumulative = tuple(accumulate(money(row.amount) for row in grants))
-    credit = max(ZERO, (cumulative[-1] if cumulative else ZERO) - committed)
-    expiry = next((row.expires.isoformat() for row, amount in zip(grants, cumulative) if amount > committed), None)
+    credit, expiry = available_grants(payer, pending, posted_credits, today, complete_by)
+    oldest = min(project.observed_at, payer.observed_at)
     reason = next(
         (message for refused, message in (
-            (billing_day(project.observed_at).replace(day=1) != month, "Read gross spend for the current Pacific billing month."),
-            (min(project.observed_at, payer.observed_at) < now - evidence_max_age, "The billing observation has expired. Read current spend and balances."),
+            (billing_month(billing_day(project.observed_at)) != month, "Read gross spend for the current Pacific billing month."),
+            (oldest < now - evidence_max_age, "The billing observation has expired. Read current spend and balances."),
             (prepay is not None and prepay <= 0, "The paid Prepay balance must be positive."),
             (headroom < estimate, "The estimate exceeds the uncommitted gross cap."),
             (credit < estimate, "Eligible grants available through completion do not cover the estimate."),
@@ -267,8 +322,9 @@ def assess(
         None,
     )
     return identity | {
-        "headroom": dollar_text(headroom), "grant_remaining": dollar_text(credit), "expires": expiry,
-        "observed_at": min(project.observed_at, payer.observed_at).isoformat(), "reason": reason,
+        "headroom": dollar_text(headroom), "grant_remaining": dollar_text(credit),
+        "expires": expiry.isoformat() if expiry is not None else None,
+        "observed_at": oldest.isoformat(), "reason": reason,
     }
 
 
@@ -285,11 +341,15 @@ def closing_receipt(now: datetime, prior: Receipt, body: Settle | Cancel, /) -> 
         case Settle(gross=gross, credits=credits):
             posted = observed_time(now, body.posted_at or prior.posted_at)
             gross_amount, credit_amount = money(gross), money(credits)
+            used_on = body.used_on or prior.used_on
             if credit_amount > gross_amount or posted < prior.reserved_at:
                 raise ValueError("Credits cannot exceed gross cost. Posting must follow the reservation.")
+            if used_on is not None and not billing_day(prior.reserved_at) <= used_on <= billing_day(posted):
+                raise ValueError("The usage date must be between reservation and posting in Pacific time.")
             closed = msgspec.structs.replace(
                 prior, status="settled", closed_at=prior.closed_at or now, gross=dollar_text(gross_amount),
-                credits=dollar_text(credit_amount), posted_at=posted, provider_id=body.provider_id,
+                credits=dollar_text(credit_amount), posted_at=posted, provider_id=body.provider_id or prior.provider_id,
+                used_on=used_on,
             )
         case Cancel():
             closed = msgspec.structs.replace(prior, status="cancelled", closed_at=prior.closed_at or now)
@@ -310,7 +370,6 @@ def route_request(
 ) -> dict[str, object]:
     """Read or update the local ledger, verifying live route identity where needed."""
     request = msgspec.convert(body, type=Status | Observe | Recommend | Reserve | Settle | Cancel, strict=False)
-    now = datetime.now(UTC)
     match request:
         case Status():
             with ledger(path) as db:
@@ -320,10 +379,11 @@ def route_request(
                 }
         case Recommend(slot=slot):
             estimate = money(request.estimate, positive=True)
-            complete_by = deadline(now, request.complete_by)
             routes = load_routes(slot)
             with ledger(path) as db:
                 observations, receipts = records(db, Observation), records(db, Receipt)
+            now = datetime.now(UTC)
+            complete_by = deadline(now, request.complete_by)
             candidates = tuple(
                 candidate(observations, receipts, now, evidence_max_age, complete_by, estimate, route)
                 for route in routes if slot is None or route.slot == slot
@@ -333,12 +393,12 @@ def route_request(
                 key=lambda row: str(row["expires"]),
                 default=None,
             )
-            return {"recommendation": preferred, "candidates": candidates}
+            return {"recommendation": preferred, "candidates": candidates, "complete_by": complete_by.isoformat()}
         case Observe(slot=slot):
             route = route_for(load_routes(slot), slot, project=request.project, payer=request.payer)
             with ledger(path, write=True) as db:
                 assert db is not None
-                observed = recorded_observation(route, now, records(db, Observation), request)
+                observed = recorded_observation(route, datetime.now(UTC), records(db, Observation), request)
                 save(db, f"{route.project}/{route.payer}", observed)
             return {"observation": msgspec.to_builtins(observed)}
         case Reserve(slot=slot, job=job):
@@ -347,12 +407,14 @@ def route_request(
             with ledger(path, write=True) as db:
                 assert db is not None
                 prior = receipt_for(db, job)
-                if prior is not None:
-                    if (prior.slot, prior.project, prior.payer, money(prior.estimate), prior.complete_by) == (
+                match prior:
+                    case Receipt(status="reserved") if (prior.slot, prior.project, prior.payer, money(prior.estimate), prior.complete_by) == (
                         slot, route.project, route.payer, amount, request.complete_by or prior.complete_by,
-                    ) and prior.status == "reserved":
+                    ):
                         return {"receipt": msgspec.to_builtins(prior)}
-                    raise ValueError(f"Job ID {job} already has a route or has closed.")
+                    case Receipt():
+                        raise ValueError(f"Job ID {job} already has a route or has closed.")
+                now = datetime.now(UTC)
                 end = deadline(now, request.complete_by)
                 selected = candidate(records(db, Observation), records(db, Receipt), now, evidence_max_age, end, amount, route)
                 if reason := selected.get("reason"):
@@ -368,7 +430,7 @@ def route_request(
                 prior = receipt_for(db, job)
                 if prior is None:
                     raise ValueError(f"No reservation for job {job}.")
-                closed = closing_receipt(now, prior, request)
+                closed = closing_receipt(datetime.now(UTC), prior, request)
                 if closed.provider_id and any(
                     row.job != job and row.project == closed.project and row.provider_id == closed.provider_id
                     for row in records(db, Receipt)
@@ -444,8 +506,9 @@ def route_command(
     settle.add_argument("job")
     settle.add_argument("--gross", required=True, metavar="USD")
     settle.add_argument("--credits", required=True, metavar="USD")
-    settle.add_argument("--posted-at", metavar="TIMESTAMP")
+    settle.add_argument("--posted-at", metavar="TIMESTAMP", help="When the figures appeared in billing evidence")
     settle.add_argument("--provider-id")
+    settle.add_argument("--used-on", metavar="YYYY-MM-DD", help="Pacific usage date when the whole receipt belongs to one usage month")
     commands.add_parser("cancel", help="Release the reservation for an unused job").add_argument("job")
     params = vars(parser.parse_args(args))
     response = route_request(path, load_routes, params | {"action": params.get("action") or "status"}, evidence_max_age=evidence_max_age)
