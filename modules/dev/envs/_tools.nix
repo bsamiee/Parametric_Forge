@@ -1,5 +1,5 @@
 # Tool rows a project config file or slice package turns on: on-demand hk CLI, the lint baseline, ast-grep custom
-# languages, the emscripten cache
+# languages, the emscripten cache, the uv cache of shells without a Python row
 { lib }:
 {
   pkgs,
@@ -10,15 +10,18 @@
   lintHome,
   hk,
   root,
+  abiOf,
+  uvCache,
 }:
-{ packages, languages }:
+{
+  packages,
+  languages,
+  variables,
+}:
 let
   find = name: lib.findFirst (package: lib.getName package == name) null packages;
   has = name: find name != null;
-  # One cache folder per emscripten store path, as nixpkgs drops the sanity check clearing a cache another release built
-  emscriptenCache = lib.mapNullable (
-    package: "${root}/.cache/emscripten/${baseNameOf package.outPath}"
-  ) (find "emscripten");
+  emscripten = find "emscripten";
 
   # --- [AST_GREP] -----------------------------------------------------------------------
 
@@ -94,10 +97,7 @@ lib.optional hk {
       ]
     )
     {
-      # CI links the baseline from here, as it runs no setup step
-      variables.LINT_HOME = "${lintHome}";
-      roots.lint-home = lintHome;
-      setup.lint = "mkdir -p .cache && ln -sfn dev-roots/lint-home .cache/lint-home && ln -sfn lint-home/.config .cache/lint";
+      links.".cache/lint" = "${lintHome}/.config";
     }
 # ast-grep trust command requires a TTY, even for approved paths
 ++ lib.optional (has "ast-grep" && libraries != [ ]) {
@@ -110,16 +110,17 @@ lib.optional hk {
     ${lib.getExe pkgs.jq} -cn --arg config "${root}/sgconfig.yml" '[$config]' >trusted-configs.json
   '';
 }
-# emcc builds system libraries into EM_CACHE on first use, and setup deletes the folders of replaced releases
-++ lib.optional (emscriptenCache != null) {
-  variables = {
-    EM_CACHE = emscriptenCache;
-  }
-  // lib.optionalAttrs (has "sccache") {
-    EM_COMPILER_WRAPPER = "sccache";
+# emcc creates EM_CACHE and builds system libraries into it on first use, one folder per emscripten store path, as nixpkgs
+# drops the sanity check clearing a cache another release built
+++ lib.optional (emscripten != null) {
+  caches.emscripten = {
+    variable = "EM_CACHE";
+    dir = "${root}/.cache/emscripten";
+    key = baseNameOf emscripten.outPath;
+    remove = ''rm -rf -- "$1"'';
   };
-  setup.emscripten = ''
-    mkdir -p -- "$EM_CACHE"
-    ${lib.getExe pkgs.fd} --max-depth 1 --hidden --no-ignore --exclude "''${EM_CACHE##*/}" . "''${EM_CACHE%/*}" -X rm -rf --
-  '';
+}
+# uv without a Python row resolves interpreters and compilers from outside the shell, an ABI of its own
+++ lib.optional (languages.python == null && has "uv") {
+  caches = uvCache (find "uv") variables (abiOf { });
 }

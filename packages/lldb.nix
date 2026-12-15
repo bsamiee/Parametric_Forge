@@ -1,22 +1,24 @@
 {
+  darwin,
   lib,
-  pkgs,
+  llvm23-sysroot,
+  mkPackageOverride,
   stdenv,
 }:
 let
 
   # --- [LLDB] ---------------------------------------------------------------------------
 
-  # Xcode's LLDB misreads newer LLVM libc++ layouts; nixpkgs llvmPackages_23.lldb fails on Darwin
-  # from upstream's LLVM_CODESIGNING_IDENTITY, so Darwin selects the newest Hydra-cached LLDB
-  lldb =
-    {
-      darwin = pkgs.llvmPackages_22.lldb;
-      linux = pkgs.llvmPackages_latest.lldb;
-    }
-    .${stdenv.hostPlatform.parsed.kernel.name};
+  # Debugger of the compiler's own LLVM, as Xcode's LLDB misreads newer libc++ layouts
+  inherit (llvm23-sysroot.llvmPackages) lldb;
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-lib.addMetaAttrs { hydraPlatforms = [ ]; } lldb
+if stdenv.hostPlatform.isDarwin then
+  mkPackageOverride lldb (old: {
+    # Upstream signs the driver through `xcrun codesign`, which resolves sigtool's codesign from PATH
+    nativeBuildInputs = old.nativeBuildInputs ++ [ darwin.sigtool ];
+  })
+else
+  lib.addMetaAttrs { hydraPlatforms = [ ]; } lldb

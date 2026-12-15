@@ -23,6 +23,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     ./index-compiler-inputs.patch
     ./watch-compiler-inputs.patch
     ./save-index-scope.patch
+    ./xdg-cache-home.patch
   ];
   buildAndTestSubdir = "crates/metal-analyzer";
   doCheck = false;

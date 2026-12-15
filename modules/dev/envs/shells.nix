@@ -139,6 +139,8 @@ let
               requires = option (types.listOf types.str) [ ];
               packages = option (types.listOf types.package) [ ];
               path = option (types.listOf types.str) [ ];
+              # Root-relative symlinks to store paths that every shell entry writes, rooted by the shell's own profile
+              links = option (types.attrsOf types.str) { };
               variables = option (types.attrsOf (
                 types.nullOr (types.either types.str (types.attrTag { command = mkOption { type = types.str; }; }))
               )) { };
@@ -158,6 +160,7 @@ let
               hk
               root
               ;
+            inherit (toolchains) abiOf uvCache;
             inherit (top) grammars;
             lintHome = mkLintHome pkgs;
           };
@@ -180,8 +183,9 @@ let
 
           # --- [ENVIRONMENT]
 
+          # `live` maps each keyed cache folder to the keys every shell of the flake holds in it
           mkShell =
-            name: requested:
+            live: name: requested:
             let
               closure = slice: lib.concatMap closure cfg.slices.${slice}.requires ++ [ slice ];
               slices = map (slice: cfg.slices.${slice}) (lib.unique (lib.concatMap closure requested));
@@ -211,37 +215,50 @@ let
                   )
                 ) languages
               );
-              # Tool rows read every package a slice or language row adds, so sccache from either reaches emcc
+              # Tool rows read every package a slice or language row adds
               fragments =
                 rendered
                 ++ toolRows {
                   inherit languages;
+                  variables = sliceVariables;
                   packages = field "packages" (slices ++ rendered);
                 };
               field = key: lib.concatMap (part: part.${key} or [ ]);
               packages = lib.unique (field "packages" (slices ++ fragments));
+              # Each keyed cache points its variable at this shell's own child folder
               variables = lib.filterAttrs (_: value: value != null) (
-                lib.mergeAttrsList ([ sliceVariables ] ++ map (f: f.variables or { }) fragments)
+                lib.mergeAttrsList (
+                  [ sliceVariables ]
+                  ++ map (f: f.variables or { }) fragments
+                  ++ lib.mapAttrsToList (_: cache: { ${cache.variable} = "${cache.dir}/${cache.key}"; }) caches
+                )
               );
               path =
                 field "path" fragments
                 ++ lib.concatLists (lib.reverseList (map (s: s.path) slices))
                 ++ [ "${profile}/bin" ];
-              # Editors outside any shell run the default shell's executables at `.cache/editor-tools/bin`
-              roots = lib.mergeAttrsList (
-                map (part: part.roots or { }) (slices ++ fragments)
-                ++ lib.optional (name == "default") {
-                  editor-tools = editorTools;
-                }
-              );
+              roots = lib.mergeAttrsList (map (part: part.roots or { }) (slices ++ fragments));
               gcRoots = pkgs.linkFarm "${name}-roots" roots;
+              # Keyed cache folders `{ variable, dir, key, remove }` hold one child per key, and each cache's setup step removes
+              # every child no shell of the flake keys through its own command on `$1`
+              caches = lib.mergeAttrsList (map (part: part.caches or { }) fragments);
               steps = lib.mergeAttrsList (
                 map (part: part.setup or { }) (slices ++ fragments)
-                ++ lib.optional (name == "default") {
-                  editor = "ln -sfn dev-roots/editor-tools .cache/editor-tools";
-                }
+                ++ [
+                  (lib.mapAttrs (
+                    _: cache:
+                    ''[[ ! -d "${cache.dir}" ]] || ${lib.getExe pkgs.fd} --max-depth 1 --type directory --hidden --no-ignore ${
+                      lib.concatMapStringsSep " " (key: "--exclude ${lib.escapeShellArg key}") live.${cache.dir}
+                    } . "${cache.dir}" -x ${bash} -c ${lib.escapeShellArg cache.remove} remove''
+                  ) caches)
+                ]
               );
               referenced = lib.concatLists (lib.filter lib.isList (lib.attrValues steps));
+              # Editors outside any shell run the default shell's executables at `.cache/editor-tools/bin`
+              links = lib.mergeAttrsList (
+                map (part: part.links or { }) (slices ++ fragments)
+                ++ lib.optional (name == "default") { ".cache/editor-tools" = "${editorTools}"; }
+              );
 
               profile = pkgs.buildEnv {
                 name = "${name}-env";
@@ -389,10 +406,16 @@ let
               '';
               entry = pkgs.writeText "${name}-env" ''
                 source ${activate}
+                ${lib.concatLines (
+                  lib.mapAttrsToList (
+                    link: target:
+                    ''mkdir -p -- "${quote "${root}/${dirOf link}"}" && ln -sfn -- ${lib.escapeShellArg target} "${quote "${root}/${link}"}"''
+                  ) links
+                )}
                 ${lib.optionalString (steps != { }) ''export PATH="${setup}/bin:$PATH"''}
               '';
               passthru = {
-                inherit languages editorTools;
+                inherit languages editorTools caches;
                 # Release of each executable, which runners outside Nix install to match the shell
                 versions = lib.listToAttrs (
                   map (p: lib.nameValuePair (p.meta.mainProgram or (lib.getName p)) (p.versions or p.version)) (
@@ -436,8 +459,13 @@ let
           };
           config =
             let
-              shells = lib.mapAttrs mkShell (
+              shells = lib.mapAttrs (mkShell live) (
                 lib.mapAttrs' (slice: _: lib.nameValuePair "ci-${slice}" [ slice ]) cfg.slices // cfg.shells
+              );
+              live = lib.zipAttrsWith (_: lib.unique) (
+                lib.concatMap (shell: lib.mapAttrsToList (_: cache: { ${cache.dir} = cache.key; }) shell.caches) (
+                  lib.attrValues shells
+                )
               );
               setupApps = lib.mapAttrs' (name: shell: {
                 name = "${name}-setup";
@@ -470,41 +498,6 @@ let
 in
 {
   imports = [ envsFlakeModule ];
-
-  # --- [DEFINITIONS] --------------------------------------------------------------------
-
-  devEnvs = {
-    repository = lib.head (lib.catAttrs "flakeRepository" (lib.attrValues config.local.users));
-    routes.zellij-statusbar = [ "packages/zellij-statusbar" ];
-    watch = [
-      ../../packages/pins.json
-      ./.
-    ];
-  };
-
-  perSystem =
-    { pkgs, ... }:
-    {
-      devEnvs = {
-        slices = {
-          # SDK-clean inspection; formatting and workflow lint run through `nix fmt`
-          default = {
-            packages = [
-              pkgs.jq
-              pkgs.nix-diff
-              pkgs.nix-tree
-              pkgs.shellcheck
-              pkgs.local.ty
-            ];
-          };
-          zellij-statusbar.rust.project = "packages/zellij-statusbar";
-        };
-        shells = {
-          default = [ "default" ];
-          zellij-statusbar = [ "zellij-statusbar" ];
-        };
-      };
-    };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 

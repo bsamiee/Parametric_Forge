@@ -1,4 +1,5 @@
 {
+  lib,
   makeBinaryWrapper,
   mkPackageOverride,
   pkgs,
@@ -6,24 +7,17 @@
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-# Reuse cached upstream vcpkg-tool's unwrapped binary instead of recompiling vcpkg-tool locally
+# vcpkg-tool reports and writes into SBOMs the release VCPKG_BASE_VERSION states, which nixpkgs leaves at a development
+# placeholder; shells set the cache folders the unwrapped tool reads
 mkPackageOverride
   (pkgs.vcpkg.override {
-    doWrap = false;
     makeWrapper = makeBinaryWrapper;
+    vcpkg-tool = (pkgs.vcpkg-tool.override { doWrap = false; }).overrideAttrs (old: {
+      cmakeFlags = old.cmakeFlags ++ [ (lib.cmakeFeature "VCPKG_BASE_VERSION" old.version) ];
+    });
   })
   (
-    finalAttrs: old: {
-      preferLocalBuild = true;
-      disallowedReferences = [ pkgs.vcpkg-tool ];
-      postInstall = (old.postInstall or "") + ''
-        install -Dm755 "${pkgs.vcpkg-tool}/bin/.vcpkg-wrapped" "$out/libexec/vcpkg"
-        makeBinaryWrapper "$out/libexec/vcpkg" "$out/bin/vcpkg" \
-          --set-default VCPKG_ROOT "$out/share/vcpkg"
-      '';
+    finalAttrs: _: {
       passthru.root = "${finalAttrs.finalPackage}/share/vcpkg";
-      meta = old.meta // {
-        hydraPlatforms = [ ];
-      };
     }
   )

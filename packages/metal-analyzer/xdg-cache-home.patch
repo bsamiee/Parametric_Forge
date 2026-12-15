@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Mon, 14 Dec 2026 21:00:00 -0600
+Subject: [PATCH] Keep the index cache and log under the XDG cache home
+
+Both lived in ~/.metal-analyzer, a fixed folder outside every cache cleaner. They move to $XDG_CACHE_HOME/metal-analyzer, or ~/.cache/metal-analyzer when XDG_CACHE_HOME is unset or relative.
+---
+ crates/metal-analyzer/src/definition/index_cache.rs |  5 +----
+ crates/metal-analyzer/src/main.rs                   | 10 ++++------
+ crates/metal-analyzer/src/vfs/mod.rs                | 10 ++++++++++
+ 3 files changed, 15 insertions(+), 10 deletions(-)
+
+diff --git a/crates/metal-analyzer/src/definition/index_cache.rs b/crates/metal-analyzer/src/definition/index_cache.rs
+index 7a2d7d7..0ebd54f 100644
+--- a/crates/metal-analyzer/src/definition/index_cache.rs
++++ b/crates/metal-analyzer/src/definition/index_cache.rs
+@@ -171,10 +171,7 @@ fn save_to_root(root: &Path, source_file: &Path, key: &IndexKey, index: &AstInde
+ }
+ 
+ fn default_cache_dir() -> PathBuf {
+-    if let Some(home) = std::env::home_dir() {
+-        return home.join(".metal-analyzer").join("index-cache");
+-    }
+-    crate::vfs::temp_dir().join("metal-analyzer-index-cache")
++    crate::vfs::cache_dir().join("index-cache")
+ }
+ 
+ fn cache_file_path(
+diff --git a/crates/metal-analyzer/src/main.rs b/crates/metal-analyzer/src/main.rs
+index c9e6487..d04aa82 100644
+--- a/crates/metal-analyzer/src/main.rs
++++ b/crates/metal-analyzer/src/main.rs
+@@ -55,13 +55,11 @@ fn default_log_path() -> std::path::PathBuf {
+ }
+ 
+ fn log_directory() -> std::path::PathBuf {
+-    if let Some(home) = std::env::home_dir() {
+-        let directory = home.join(".metal-analyzer");
+-        if std::fs::create_dir_all(&directory).is_ok() {
+-            return directory;
+-        }
++    let directory = metal_analyzer::vfs::cache_dir();
++    match std::fs::create_dir_all(&directory) {
++        Ok(()) => directory,
++        Err(_) => metal_analyzer::vfs::temp_dir(),
+     }
+-    metal_analyzer::vfs::temp_dir()
+ }
+ 
+ #[tokio::main]
+diff --git a/crates/metal-analyzer/src/vfs/mod.rs b/crates/metal-analyzer/src/vfs/mod.rs
+index 78fb3e5..6fab374 100644
+--- a/crates/metal-analyzer/src/vfs/mod.rs
++++ b/crates/metal-analyzer/src/vfs/mod.rs
+@@ -43,6 +43,16 @@ pub fn normalized_path(path: &Path) -> PathBuf {
+     dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+ }
+ 
++/// Folder for the index cache and log: `$XDG_CACHE_HOME/metal-analyzer`, `~/.cache/metal-analyzer`, else the temporary folder.
++pub fn cache_dir() -> PathBuf {
++    std::env::var_os("XDG_CACHE_HOME")
++        .map(PathBuf::from)
++        .filter(|dir| dir.is_absolute())
++        .or_else(|| std::env::home_dir().map(|home| home.join(".cache")))
++        .unwrap_or_else(temp_dir)
++        .join("metal-analyzer")
++}
++
+ pub fn temp_dir() -> PathBuf {
+     let dir = std::env::temp_dir();
+     if cfg!(windows) {

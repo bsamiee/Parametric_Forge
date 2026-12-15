@@ -119,6 +119,22 @@ let
 
   # --- [PYTHON] -------------------------------------------------------------------------
 
+  # Build ABI a uv cache serves: the interpreter release and wheel build variables a shell holds, empty where it holds neither
+  abiOf = attrs: builtins.substring 0 24 (builtins.hashString "sha256" (builtins.toJSON attrs));
+
+  # A slice's UV_CACHE_DIR names the folder holding one uv cache per ABI; uv's clean of a retired ABI waits until no uv
+  # process reads it, then the folder its lock file leaves goes
+  uvCache =
+    uv: variables: key:
+    lib.optionalAttrs (builtins.isString (variables.UV_CACHE_DIR or null)) {
+      uv-cache = {
+        variable = "UV_CACHE_DIR";
+        dir = variables.UV_CACHE_DIR;
+        inherit key;
+        remove = ''${lib.getExe' uv "uv"} cache clean --quiet --cache-dir "$1" && rm -f -- "$1/.lock" && rmdir -- "$1"'';
+      };
+    };
+
   # Source-built wheels retain compiler and native library store paths, so each build ABI owns its interpreter, uv cache and uv
   mkPython =
     pkgs:
@@ -172,13 +188,9 @@ let
           MACOSX_DEPLOYMENT_TARGET = deploymentTarget;
         };
       build = native || spec.compiler != null || spec.sdk != null || spec.variables != { };
-      abi = builtins.substring 0 24 (
-        builtins.hashString "sha256" (
-          builtins.toJSON {
-            inherit buildVariables;
-            python = interpreter.pythonVersion;
-          }
-        )
+      # Shells building no wheels key their ABI by interpreter release alone
+      abi = abiOf (
+        { python = interpreter.pythonVersion; } // lib.optionalAttrs build { inherit buildVariables; }
       );
       loader = if isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH";
       wrap =
@@ -240,14 +252,12 @@ let
         UV_PYTHON_PREFERENCE = "only-system";
         UV_PYTHON_DOWNLOADS = "never";
       }
-      // lib.optionalAttrs (build && builtins.isString (variables.UV_CACHE_DIR or null)) {
-        UV_CACHE_DIR = "${variables.UV_CACHE_DIR}/${abi}";
-      }
       // lib.optionalAttrs sync {
         VIRTUAL_ENV.command = "[[ ! -d ${venv} ]] || printf %s ${venv}";
       }
       // lib.optionalAttrs (sync && spec.project != ".") { UV_PROJECT = "${root}/${spec.project}"; };
       path = lib.optional sync "${venv}/bin";
+      caches = uvCache uv variables abi;
       roots = lib.optionalAttrs sync {
         ${
           "python-"
@@ -268,7 +278,12 @@ let
     };
 in
 {
-  inherit root when;
+  inherit
+    abiOf
+    root
+    uvCache
+    when
+    ;
 
   fetchRustcSource =
     pkgs:

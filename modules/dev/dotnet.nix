@@ -49,6 +49,7 @@ in
       let
         inherit (config) xdg;
         dotnetSdk = pkgs.local.dotnet-sdk;
+        cliHome = "${xdg.dataHome}/dotnet";
 
         # --- [NUGET]
 
@@ -72,13 +73,26 @@ in
 
         # --- [DEFINITIONS]
 
-        local.redeploy.cleaners.nuget.command =
-          "[[ ! -d ${lib.escapeShellArg nugetHttpCache} ]] || DOTNET_EnableDiagnostics=0 NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
-        local.redeploy.cleaners.testing-pipes.reap."." = {
-          age = "1min";
-          dirs = [ testingPipes ];
-          when = "[[ -S $path && ! -v bound[$path] ]]";
+        local.redeploy.cleaners = {
+          nuget.command = "[[ ! -d ${lib.escapeShellArg nugetHttpCache} ]] || DOTNET_EnableDiagnostics=0 NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
+          # Workload updates leave superseded packs in the user-local install beside the read-only SDK
+          workloads.command = "[[ ! -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || DOTNET_EnableDiagnostics=0 DOTNET_CLI_HOME=${lib.escapeShellArg cliHome} ${lib.getExe dotnetSdk} workload clean >/dev/null";
+          testing-pipes.reap."." = {
+            age = "1min";
+            dirs = [ testingPipes ];
+            when = "[[ -S $path && ! -v bound[$path] ]]";
+          };
         };
+
+        # NuGet merges additional user-wide configs beneath the NuGet.Config it writes and beneath each repository NuGet.config naming its own package folder
+        home.file."${cliHome}/.nuget/NuGet/config/packages-folder.config".source =
+          (pkgs.formats.xml { }).generate "packages-folder.config"
+            {
+              configuration.config.add = {
+                "@key" = "globalPackagesFolder";
+                "@value" = "${nugetCache}/packages";
+              };
+            };
 
         # --- [PACKAGES]
 
@@ -90,7 +104,7 @@ in
           DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = "true";
           DOTNET_NOLOGO = "1";
           DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";
-          DOTNET_CLI_HOME = "${xdg.dataHome}/dotnet";
+          DOTNET_CLI_HOME = cliHome;
           NUGET_HTTP_CACHE_PATH = nugetHttpCache;
           NUGET_PLUGINS_CACHE_PATH = "${nugetCache}/plugins-cache";
           NUGET_SCRATCH = "${nugetCache}/scratch";
