@@ -1,0 +1,50 @@
+--- a/src/hops/RemoteDefinition.cs
++++ b/src/hops/RemoteDefinition.cs
+@@ -640,13 +640,3 @@
+-                var inputSuffix = String.Empty;
+-                var outputSuffix = String.Empty;
+-                var fileNameMsg = String.Empty;
+-                if (responseSchema.InputNames.Count > 1)
+-                    inputSuffix = "s";
+-                if (responseSchema.OutputNames.Count > 1)
+-                    outputSuffix = "s";
+-                if (!String.IsNullOrEmpty(responseSchema.FileName))
+-                    fileNameMsg = $" in {responseSchema.FileName}";
+-                HopsLog.Log.Debug($"Compute.Geometry found {responseSchema.InputNames.Count} input{inputSuffix} and {responseSchema.OutputNames.Count} output{outputSuffix}{fileNameMsg}");
+                 // Assigned only once complete, so a failure part way leaves no partial set for later solves to send.
+                 var inputs = new Dictionary<string, Tuple<InputParamSchema, IGH_Param>>();
+                 var outputs = new Dictionary<string, IGH_Param>();
+@@ -672,6 +662,7 @@
+                     }
+                     outputs[outputParamName] = ParamFromIoResponseSchema(output);
+                 }
++                HopsLog.Log.Debug("Hops found {Inputs} inputs and {Outputs} outputs at {Path}", inputs.Count, outputs.Count, Path);
+                 inputParams = inputs;
+                 outputParams = outputs;
+                 parentComponent.HttpRecord.IoResponseSchema = responseSchema;
+@@ -881,8 +872,9 @@
+             if (!string.IsNullOrEmpty(filename)) inputSchema.FileName = filename;
+             string inputJson = JsonConvert.SerializeObject(inputSchema);
+-            if (useMemoryCache && inputSchema.Algo == null)
+-            {
+-                var cachedResults = Hops.MemoryCache.Get(inputJson);
++            string resultKey = useMemoryCache && inputSchema.Algo == null ? solveUrl + "\n" + inputJson : null;
++            if (resultKey != null)
++            {
++                var cachedResults = Hops.MemoryCache.Get(resultKey);
+                 if (cachedResults != null)
+                 {
+                     return cachedResults;
+@@ -1032,9 +1024,9 @@
+                 {
+                     if (responseMessage.StatusCode == System.Net.HttpStatusCode.OK)
+                     {
+-                        if (useMemoryCache && inputSchema.Algo == null)
+-                        {
+-                            Hops.MemoryCache.Set(inputJson, schema);
++                        if (resultKey != null && inputSchema.Algo == null)
++                        {
++                            Hops.MemoryCache.Set(resultKey, schema);
+                         }
+                     }
+                 }

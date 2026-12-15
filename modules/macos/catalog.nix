@@ -462,19 +462,25 @@ in
 
         # --- [RHINO]
 
-        # Leave Yak in charge of installation, removal and upgrades. Only the exact
-        # shipped proxy needs the macOS 27 fix for cross-process listener discovery.
-        home.activation.hopsProxy =
+        # Apply each fix only to the exact Mac binary shipped by the active Yak.
+        home.activation.hops =
           let
             inherit (pkgs.local) hops;
             directory = "${home}/Library/Application Support/McNeel/Rhinoceros/packages/9.0/Hops";
+            replace =
+              path: binary: symbols:
+              ''
+                if ${lib.getExe' pkgs.diffutils "cmp"} -s "${hops}/stock/${binary}" "$hopsVersion/${path}${binary}"; then
+                  run install -m644 ${hops}/${symbols} ${hops}/${binary} "$hopsVersion/${path}"
+                fi
+              '';
           in
           lib.hm.dag.entryAfter [ "writeBoundary" ] ''
             hopsPackage=${lib.escapeShellArg directory}
-            hopsProxy="$hopsPackage/${hops.version}/rhino.compute"
-            if [[ -f "$hopsPackage/manifest.txt" && $(<"$hopsPackage/manifest.txt") == ${lib.escapeShellArg hops.version} ]] &&
-               ${lib.getExe' pkgs.diffutils "cmp"} -s "${hops}/stock/rhino.compute.dll" "$hopsProxy/rhino.compute.dll"; then
-              run install -m644 -t "$hopsProxy" ${hops}/rhino.compute.{pdb,dll}
+            hopsVersion="$hopsPackage/${hops.version}"
+            if [[ -f "$hopsPackage/manifest.txt" && $(<"$hopsPackage/manifest.txt") == ${lib.escapeShellArg hops.version} ]]; then
+              ${replace "rhino.compute/" "rhino.compute.dll" "rhino.compute.pdb"}
+              ${replace "" "Hops.gha" "Hops.gha.pdb"}
             fi
           '';
 
