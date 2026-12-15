@@ -31,6 +31,13 @@ export default function colab(pi: ExtensionAPI) {
     let ui: ExtensionContext["ui"] | undefined
     let runtime: ReturnType<typeof connect> | undefined
 
+    const open = (id: string, contextWindow: number) => {
+        const next = connect(id, contextWindow, ui)
+        // The runtime ends itself after its idle limit. The next request then starts a fresh one.
+        void next.closed.then(() => { if (runtime === next) runtime = undefined })
+        return next
+    }
+
     const release = async () => {
         const current = runtime
         if (!current) return
@@ -42,7 +49,6 @@ export default function colab(pi: ExtensionAPI) {
     }
 
     pi.on("session_start", async (_, ctx) => { ui = ctx.ui })
-    pi.on("agent_settled", release)
     pi.on("session_shutdown", release)
     pi.on("session_tree", release)
     pi.on("session_compact", event => event.reason === "manual" ? release() : undefined)
@@ -55,14 +61,15 @@ export default function colab(pi: ExtensionAPI) {
         baseUrl: "http://127.0.0.1",
         models: [{
             id: "@model@",
-            name: "Qwen4 35B A3B · Heretic v3 (abliterated)",
-            // Both pinned GGUFs declare this window. The OpenAI transport shares one output budget.
+            name: "DeepSeek V4.1 Flash 1214 · Uncensored (abliterated)",
+            // Every pinned GGUF size declares this window. The OpenAI transport shares one output budget.
             contextWindow: 1_048_576,
             maxTokens: 262_144 + 131_072,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             input: ["text", "image"],
             reasoning: true,
-            thinkingLevelMap: { minimal: null, medium: null, xhigh: "xhigh" },
+            // The chat template distinguishes three reasoning budgets.
+            thinkingLevelMap: { minimal: null, low: "low", medium: null, high: "high", max: "max" },
             compat: {
                 supportsReasoningEffort: false,
                 thinkingFormat: "chat-template",
@@ -71,7 +78,6 @@ export default function colab(pi: ExtensionAPI) {
                     reasoning_effort: { $var: "thinking.effort" },
                 },
             },
-            samplingParamsByThinkingLevel: { off: { temperature: 0.7, top_p: 0.8, presence_penalty: 1.5 } },
         }],
         streamSimple: (model, context, options) => lazyStream(model, async () => {
             // Titles, background summaries and suggested prompts must not start paid assignments.
@@ -81,7 +87,7 @@ export default function colab(pi: ExtensionAPI) {
             }
             const signal = options?.signal
             signal?.throwIfAborted()
-            const active = runtime ??= connect(model.id, model.contextWindow, ui)
+            const active = runtime ??= open(model.id, model.contextWindow)
             signal?.addEventListener("abort", active.close, { once: true })
             try {
                 const baseUrl = await active.ready

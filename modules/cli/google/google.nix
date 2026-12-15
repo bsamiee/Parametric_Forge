@@ -27,7 +27,7 @@ let
       inherit (pkgs.local.uv-tools) colabEnv;
       inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
       notebook = lib.importJSON ./Colab_Private_LLM.ipynb;
-      model = "qwen4-35b-a3b";
+      model = "deepseek-v4.1-flash-1214";
       program = pkgs.writeText "colab.py" (
         notebook.cells
         |> lib.filter (cell: cell.cell_type == "code")

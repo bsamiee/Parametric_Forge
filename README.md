@@ -60,7 +60,7 @@ Select New worktree on each T3 environment for independent changes. A worktree b
 
 Use `gslot open` for the browser directory. Where a site supports requesting an account, use `gslot open <service> <slot>`. In `gslot chat`, This chat selects a conversation project and Set default sets the month's CLI preference. `gslot notebook <slot> list` reads the chosen library across all pages. The official Workspace client `gwscli` manages its own account.
 
-In T3 on the Mac or Lucky, choose Pi · Colab for the account paying for the turn and send a message. Pi runs tools on that host. A fresh Colab GPU loads the abliterated Qwen4 Heretic v3 model for the whole turn, including tool calls. Pi requests release when the turn settles. For terminal use on the Mac, run `gslot colab [slot] --pi` in the checkout.
+In T3 on the Mac or Lucky, choose Pi · Colab for the account paying for the turn and send a message. Pi runs tools on that host. A fresh Colab GPU loads the abliterated DeepSeek V4.1 Flash 1214 Uncensored model, keeps the experts it cannot hold in system memory and serves later turns until 15 minutes pass without generation. For terminal use on the Mac, run `gslot colab [slot] --pi` in the checkout.
 
 `gslot colab [slot]` opens the shared [notebook](modules/cli/google/Colab_Private_LLM.ipynb) in a browser when `$XDG_STATE_HOME/colab/notebook` holds its Drive file ID. The notebook has a separate lifetime. Interrupt its cell to release the GPU. After a disconnect, `gslot exec <slot> -- colab sessions` lists that account’s assignments.
 

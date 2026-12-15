@@ -73,7 +73,8 @@ def allocate(name: str, gpu: Accelerator, /) -> None:
     """Change hardware only for a capacity failure with no intervening assignment."""
     before = {a.endpoint for a in state.client.list_assignments()}
     os.environ.setdefault("COLAB_CLI_ASSIGN_RETRIES", "1")
-    devices = dict.fromkeys((gpu, Accelerator.H100, Accelerator.A100, Accelerator.L4))
+    # Smaller Colab machines lack the combined GPU and system memory for the model.
+    devices = dict.fromkeys((gpu, Accelerator.H100))
     for device in devices:
         if select.select([sys.stdin], [], [], 0)[0]:
             raise InterruptedError("Pi closed before allocation")
@@ -114,7 +115,7 @@ def serve(directory: Path, program: str, gpu: str, model: str, context: str, /) 
                     if runtime.stdout is None:
                         raise RuntimeError("Colab control pipe unavailable")
                     streams = [sys.stdin, runtime.stdout]
-                    ready, _, _ = select.select(streams, [], [], 22 * 60)
+                    ready, _, _ = select.select(streams, [], [], 47 * 60)
                     if sys.stdin in ready:
                         return
                     if not ready or runtime.stdout.readline().strip() != model:
