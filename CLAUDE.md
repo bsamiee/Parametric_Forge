@@ -6,27 +6,27 @@ Repository conventions for agents. `AGENTS.md` points to this file. Use the [REA
 
 Keep `modules/` and `packages/` as the visible root directories. The root flake loads the module tree with `import-tree`, which skips paths beginning with `_`. [Flake](flake.nix)
 
-| [INDEX] | [DIRECTORY]                                  | [OWNER]                                            |
-| :-----: | :------------------------------------------- | :------------------------------------------------- |
-|  [01]   | [`modules/hosts/`](modules/hosts/)           | Host schema, compositions, and VPS install         |
-|  [02]   | [`modules/system/`](modules/system/)         | OS and Home Manager, networking, and redeploy      |
-|  [03]   | [`modules/services/`](modules/services/)     | NixOS services                                     |
-|  [04]   | [`modules/macos/`](modules/macos/)           | App catalog, Homebrew, and desktop preferences     |
-|  [05]   | [`modules/windows/`](modules/windows/)       | Windows guest packages, policy, files, and apply   |
-|  [06]   | [`modules/apps/`](modules/apps/)             | Application-specific integrations and settings     |
-|  [07]   | [`modules/dev/`](modules/dev/)               | Toolchains and project development environments    |
-|  [08]   | [`modules/cli/`](modules/cli/)               | Command-line tools and wrappers                    |
-|  [09]   | [`modules/media/`](modules/media/)           | Media tools and wrappers                           |
-|  [10]   | [`modules/shell/`](modules/shell/)           | Shell initialization, prompt, and completion       |
-|  [11]   | [`modules/terminal/`](modules/terminal/)     | Terminal profiles, key chords, and multiplexers    |
-|  [12]   | [`modules/theme/`](modules/theme/)           | Theme colors and fonts                             |
-|  [13]   | [`modules/packages/`](modules/packages/)     | Package sets, overlays, manifest, and pins         |
-|  [14]   | [`modules/repo/`](modules/repo/)             | Outputs, checks, formatter, inventory, and CI      |
-|  [15]   | [`packages/`](packages/)                     | Local recipes and their sources                    |
+| [INDEX] | [DIRECTORY]                              | [OWNER]                                          |
+| :-----: | :--------------------------------------- | :----------------------------------------------- |
+|  [01]   | [`modules/hosts/`](modules/hosts/)       | Host schema, compositions, and VPS install       |
+|  [02]   | [`modules/system/`](modules/system/)     | OS and Home Manager, networking, and redeploy    |
+|  [03]   | [`modules/services/`](modules/services/) | NixOS services                                   |
+|  [04]   | [`modules/macos/`](modules/macos/)       | App catalog, Homebrew, and desktop preferences   |
+|  [05]   | [`modules/windows/`](modules/windows/)   | Windows guest packages, policy, files, and apply |
+|  [06]   | [`modules/apps/`](modules/apps/)         | Application-specific integrations and settings   |
+|  [07]   | [`modules/dev/`](modules/dev/)           | Toolchains and project development environments  |
+|  [08]   | [`modules/cli/`](modules/cli/)           | Command-line tools and wrappers                  |
+|  [09]   | [`modules/media/`](modules/media/)       | Media tools and wrappers                         |
+|  [10]   | [`modules/shell/`](modules/shell/)       | Shell initialization, prompt, and completion     |
+|  [11]   | [`modules/terminal/`](modules/terminal/) | Terminal profiles, key chords, and multiplexers  |
+|  [12]   | [`modules/theme/`](modules/theme/)       | Theme colors and fonts                           |
+|  [13]   | [`modules/packages/`](modules/packages/) | Package sets, overlays, manifest, and pins       |
+|  [14]   | [`modules/repo/`](modules/repo/)         | Outputs, checks, formatter, inventory, and CI    |
+|  [15]   | [`packages/`](packages/)                 | Local recipes and their sources                  |
 
 - Keep one subject per module. Declare typed `local` options in the scope of their consumer
 - Place contributions under the appropriate `flake.modules` class or `local.wrappers`
-- Keep flake modules and overlays independent of any host. Hide internal outputs through flake-parts `touchup`; host aspects stay internal. [Exports](modules/repo/exports.nix)
+- Keep flake modules and overlays independent of any host, and hide host aspects through flake-parts `touchup`. [Exports](modules/repo/exports.nix)
 - Import `siteOptions` when an OS or Home Manager module needs site data, then read `config.local.site`
 - Derive OS, Home Manager, SSH, and inventory data from the resolved host. Preserve caller overrides at typed leaves. [Hosts](modules/hosts/hosts.nix)
 - Use the `local.ports` and `local.servicePorts` assertions for listeners. [Network and service owners](modules/system/network.nix)
@@ -81,8 +81,8 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 - Delete a recipe or override once nixpkgs-unstable ships its version, and keep only the patches and features nixpkgs lacks
 - Keep `version` and `src` literal in `nix-update` recipes, flags in `passthru.updateScript = nix-update-script { extraArgs = [ ... ]; }`
 - Give every pin an update path: a manifest row for release assets, `passthru.updateScript` for recipes, a lock file for tool bundles
-- Read the Node major through `pkgs.local.nodejs` and `pkgs.local.nodejs-slim`, which the manifest's `toolchains.node` selects
-- Use `meta.hydraPlatforms = [ ]` to exclude an upstream-identical build from the cache plan
+- Read the Node major through `pkgs.local.nodejs` and `pkgs.local.nodejs-slim`, which take the highest `nodejs_N` in nixpkgs
+- Use `meta.hydraPlatforms = [ ]` to keep a build out of the cache plan when it matches nixpkgs or copies one fetched file
 - Use `makeBinaryWrapper` for static wrappers and `makeShellWrapper` for wrappers with `--run`
 - Use `writeShellApplication` for scripts with runtime inputs and `writeShellScriptBin` for a raw script
 - Keep the flakenv crate free of a local `.cargo/` directory. Match the status bar's Zellij crates to the packaged Zellij release
