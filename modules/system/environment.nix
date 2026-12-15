@@ -68,7 +68,7 @@ in
 
           # --- [VERSION_CONTROL]
 
-          GIT_CONFIG_NOSYSTEM = "1";
+          GIT_CONFIG_NOSYSTEM = lib.mkIf (!(lib.elem "agent-host" host.roles)) "1";
 
           # --- [DIAGNOSTICS]
 
