@@ -72,13 +72,17 @@ T3 installs and updates its own server and desktop app, and one [module](modules
 
 Sign in to each unauthenticated instance once per host under Settings → Providers in T3. Forge writes no credential, and each Claude account keeps its own sign-in and sessions. Read the reconcile log with `journalctl --user -u t3-reconcile` on an agent host or in `~/Library/Logs/launchd/t3-reconcile.log` on the Mac. [Remote access](https://t3.codes/docs/remote-access) · [T3 user service](https://t3.codes/docs/background-service) · [Reconcile program](modules/dev/t3-reconcile.jq)
 
-### [02.3]-[GOOGLE_ON_THE_MAC]
+### [02.3]-[GOOGLE_AND_COLAB]
 
-Use `gslot open` for the browser directory. Where a site supports requesting an account, use `gslot open <service> <slot>`. In `gslot chat`, This chat selects a conversation project and Set default sets the month's CLI preference. `gslot notebook <slot> list` reads the chosen library across all pages. The official Workspace client `gwscli` manages its own account.
+Use `gslot open` to list browser destinations and `gslot open <service> <slot>` for destinations that accept an account. Use `gslot notebook <slot> list` for the selected NotebookLM library. Run `gwscli` directly with its own Workspace sign-in.
 
-In T3 on the Mac or an agent host, choose Pi · Colab for the account paying for the turn and send a message. Pi runs tools on that host. A fresh Colab GPU loads the abliterated DeepSeek V4.1 Flash 1214 Uncensored model, keeps the experts it cannot hold in system memory and serves later turns until 15 minutes pass without generation. For terminal use on the Mac, run `gslot colab [slot] --pi` in the checkout.
+Open Cloud inventory in `gslot chat` or run `gslot inventory [slot] --json` to list projects, enabled services, published APIs, deployments and API key metadata visible to the selected Cloud profiles. Include `--traffic` only when you need recent request counts. Cloud Monitoring read charges can apply.
 
-`gslot colab [slot]` opens the shared [notebook](modules/cli/google/Colab_Private_LLM.ipynb) in a browser when `$XDG_STATE_HOME/colab/notebook` holds its Drive file ID. The notebook has a separate lifetime. Interrupt its cell to release the GPU. After a disconnect, `gslot exec <slot> -- colab sessions` lists that account’s assignments.
+In `gslot chat`, This chat selects the conversation’s project and payer. Set default applies to new chats and CLI calls for the calendar month. Use Gemini jobs or `gslot route --help` to record dated balances, compare payers and reserve a job. Run `gslot api --job <job> <gemini-api arguments>` to reuse the reserved project and payer. The ledger records local estimates and receipts. Google bills each project through its linked account.
+
+Select Pi · Colab for the paying account in T3 and send a message. From a project terminal on the Mac, run `gslot colab [slot] --pi`. On an agent host, use `GOOGLE_SLOT=<slot> pi-colab`. Pi runs tools on the selected host and sends prompts and tool results over SSH to llama.cpp in Colab. Forge requests G4 first and tries H100 if G4 is unavailable or fails hardware preflight. The serving cell selects the highest-ranked quantization that fits and keeps the abliterated DeepSeek V4.1 Flash 1214 model’s 1,048,576-token context and vision support. Pi keeps the runtime through tool calls and requests release on cancellation, session close, model switch or 15 minutes idle. Colab meters setup and idle time too. [Launcher](modules/cli/google/colab.py)
+
+`gslot colab [slot]` opens Colab in the browser, using the shared Drive notebook when `$XDG_STATE_HOME/colab/notebook` holds its file ID. The Drive copy has its own revision, runtime and chat history. Save results, interrupt the cell and confirm release under Manage sessions. Use `GOOGLE_SLOT=<slot> colab sessions` to inspect account assignments after a disconnect. [Notebook source](modules/cli/google/Colab_Private_LLM.ipynb)
 
 ### [02.4]-[GUEST_SANDBOX_AND_INVENTORY]
 

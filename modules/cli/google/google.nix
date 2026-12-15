@@ -11,11 +11,12 @@ let
 
   # --- [ORDER] --------------------------------------------------------------------------
 
-  # Ranked slots in priority order precede unranked ones, and gslot reads its defaults from this order
+  # gslot reads defaults in priority order, with unranked slots last
   ranks = lib.partition (name: slots.${name}.priority != null) (lib.attrNames slots);
   rankedSlots = lib.sortOn (name: slots.${name}.priority) ranks.right;
   orderedSlots = rankedSlots ++ ranks.wrong;
   apiSlots = lib.filter (name: slots.${name}.geminiKeyEnv != null) orderedSlots;
+  apiKeyVariables = lib.unique (map (name: slots.${name}.geminiKeyEnv) apiSlots);
   colabSlots = lib.filter (name: slots.${name}.colab) orderedSlots;
   notebookSlots = lib.filter (name: slots.${name}.notebooklmProfile != null) orderedSlots;
 
@@ -24,6 +25,7 @@ let
   model = {
     provider = "colab";
     id = "deepseek-v4.1-flash-1214";
+    name = "DeepSeek V4.1 Flash 1214 · Abliterated";
     # The pinned weights declare this window for each quantization.
     window = 1048576;
     # DeepSeek's minimum plain reply budget and the larger combined reasoning and reply budget.
@@ -42,18 +44,22 @@ let
         text = ''
           umask 077
           directory=''${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+          case $directory in
+            "~"|"~/"*) directory=$HOME''${directory:1} ;;
+          esac
           settings=$directory/settings.json
           lock=$settings.lock
           mkdir -p -- "$directory"
           deadline=$(( SECONDS + 2 ))
           until mkdir -- "$lock" 2>/dev/null; do
-            [[ -d $lock && $SECONDS -lt $deadline ]] || {
+            [[ -d $lock && SECONDS -lt deadline ]] || {
               printf 'Could not lock Pi settings at %s\n' "$settings" >&2
               exit 1
             }
             sleep 0.02
           done
-          trap 'rmdir -- "$lock"' EXIT
+          staged=
+          trap '[[ -z $staged ]] || rm -f -- "$staged"; rmdir -- "$lock"' EXIT
           settings=$(realpath --canonicalize-missing -- "$settings")
           source=-
           [[ ! -e $settings ]] || source=$settings
@@ -70,7 +76,6 @@ let
           ' -- "$source" <<<'{}')
           [[ -n $next ]] || exit 0
           staged=$(mktemp -- "$settings.XXXXXX")
-          trap 'rm -f -- "$staged"; rmdir -- "$lock"' EXIT
           printf '%s\n' "$next" >"$staged"
           [[ ! -e $settings ]] || chmod --reference="$settings" -- "$staged"
           mv -T -- "$staged" "$settings"
@@ -98,7 +103,7 @@ let
       ];
       ssh = [ pkgs.openssh ];
       extension = pkgs.replaceVars ./pi.ts {
-        inherit (model) provider;
+        inherit (model) provider name;
         model = model.id;
         window = toString model.window;
         reply = toString model.reply;
@@ -128,9 +133,7 @@ let
       makeBinaryWrapper ${lib.getExe pi} "$out/bin/pi-colab" \
         --unset AWS_ACCESS_KEY_ID --unset AWS_SECRET_ACCESS_KEY --unset AWS_PROFILE \
         --unset AWS_BEARER_TOKEN_BEDROCK \
-        ${
-          lib.concatMapStringsSep " " (slot: "--unset ${lib.escapeShellArg slots.${slot}.geminiKeyEnv}") apiSlots
-        } \
+        ${lib.concatMapStringsSep " " (name: "--unset ${lib.escapeShellArg name}") apiKeyVariables} \
         --add-flag --extension --add-flag ${extension} \
         --add-flag --model --add-flag ${colabModel} --add-flag --models --add-flag ${colabModel}
     '';
@@ -211,12 +214,7 @@ in
     };
   };
 
-  config.local.secrets.refs =
-    slots
-    |> lib.attrValues
-    |> lib.filter (slot: slot.geminiKeyEnv != null)
-    |> map (slot: lib.nameValuePair slot.geminiKeyEnv { session = true; })
-    |> lib.listToAttrs;
+  config.local.secrets.refs = lib.genAttrs apiKeyVariables (_: { session = true; });
 
   # --- [CATALOG] ------------------------------------------------------------------------
 
@@ -404,6 +402,7 @@ in
                     flags = {
                       "--gross=" = "Posted gross job cost";
                       "--credits=" = "Credits applied to the job";
+                      "--used-on=" = "Date of the reported usage";
                       "--posted-at=" = "Time Google posted the job cost";
                       "--provider-id=" = "Google job or resource identifier";
                     };

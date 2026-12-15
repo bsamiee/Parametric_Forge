@@ -98,7 +98,13 @@ def endpoints() -> frozenset[str]:
 
 def allocate(path: Path, claim: Claim, /) -> PostAssignmentResponse | Assignment | None:
     print(f"Requesting Colab {claim.gpu.value}…", flush=True)
-    match lookup(claim):
+    try:
+        offer = lookup(claim)
+    except ColabRequestError as error:
+        if get_status_code(error) == HTTPStatus.SERVICE_UNAVAILABLE:
+            return None
+        raise
+    match offer:
         case Assignment() as result:
             return result
         case GetAssignmentResponse(token=token):
@@ -263,7 +269,7 @@ def tunnel(control: BinaryIO, program: Path, model: str, context: str, identity:
     """Return false when the notebook rejects the assigned hardware before loading."""
     with program.open("rb") as source:
         ssh = ["ssh", "-F", os.devnull, "-S", str(identity.with_name("mux")), "-o", "BatchMode=yes"]
-        host = "root@colab-runtime"
+        host = f"root@{session.name}"
         command = [
             *ssh,
             "-M",
