@@ -5,6 +5,10 @@
   local.hosts.derby = {
     system = "x86_64-linux";
     modality = "vps-hostinger";
+    roles = [
+      "server"
+      "agent-host"
+    ];
     aspects = [
       "traefik"
       "atuin"

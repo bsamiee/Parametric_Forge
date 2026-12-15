@@ -35,19 +35,19 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 | :-----: | :------------------------------------- | :------------------------ | :----------------------------- |
 |  [01]   | [`macbook`](modules/hosts/macbook.nix) | Apple Silicon workstation | `darwinConfigurations.macbook` |
 |  [02]   | [`sandbox`](modules/hosts/sandbox.nix) | Disposable Linux guest    | `nix run .#vm-sandbox`         |
-|  [03]   | [`derby`](modules/hosts/derby.nix)     | Services, CI and builds   | `nixosConfigurations.derby`    |
+|  [03]   | [`derby`](modules/hosts/derby.nix)     | Services, CI, builds, T3  | `nixosConfigurations.derby`    |
 |  [04]   | [`lucky`](modules/hosts/lucky.nix)     | Remote agent sessions     | `nixosConfigurations.lucky`    |
 
-Agent hosts use the [server profile](modules/dev/packages.nix) with native Codex, Claude Code and Antigravity providers, GitHub CLI and Zellij. Provider sign-ins and project files belong to the remote user. Agent hosts read binary caches and stay outside the remote builder list.
+Agent hosts use the [server profile](modules/dev/packages.nix) with native Codex, Claude Code and Antigravity providers, GitHub CLI and Zellij. Provider sign-ins and project files belong to the remote user. Agent hosts send no builds to remote builders and read binary caches. An agent host that takes remote builds, as Derby does, still publishes them to the private cache.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
 Declare the host with the `server` and `agent-host` roles and enroll it under its Forge name in Tailscale. Forge generates an [OpenSSH alias](modules/system/ssh.nix) for the regular user at the host's MagicDNS address. The agent host alias disables SSH agent forwarding. The host's `-direct` alias remains its public root rescue route.
 
 Routes by task:
-- T3 environment -> Settings → Environments → Add environment → SSH, then the short alias (`lucky`), and T3 starts or reuses its server there
+- T3 environment -> Settings → Environments → Add environment → SSH, then the short alias (`lucky` or `derby`), and T3 starts or reuses its server there
 - Phone access -> T3's user service keeps the host reachable from its paired phone after the desktop disconnects
-- Remote terminal on the Mac -> Zellij on lucky in the WezTerm command palette (⇧⌘P), attached over OpenSSH to the server's `main` session
+- Remote terminal on the Mac -> Zellij on an agent host in the WezTerm command palette (⇧⌘P), attached over OpenSSH to the server's `main` session
 - Machines from Zellij -> `zellij action new-tab --layout peers`, Enter in a suspended pane, agent hosts attaching to their `main` session
 - Another terminal -> `ssh -t lucky zellij attach --create main`, after `ssh lucky zellij list-sessions` lists the sessions
 - One command, a file copy, or a shell -> plain `lucky` alias, as Forge requests a remote terminal on the Zellij routes alone

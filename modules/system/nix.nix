@@ -352,11 +352,13 @@ in
           .readUrl or null
         );
         secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
-        # Guests build through their host or not at all
+        # Guests build through their host or not at all, and a remote builder publishes what it builds for its peers whatever else it runs
         publish =
-          mkDerived lib.types.bool (!isVm && !runsAgents && (hostCaches.private.writeStore or null) != null)
+          mkDerived lib.types.bool (
+            !isVm && (host.builder != null || !runsAgents) && (hostCaches.private.writeStore or null) != null
+          )
           // {
-            defaultText = lib.literalMD "whether a host outside the guest and agent roles has a private write store";
+            defaultText = lib.literalMD "whether a host outside the guest role, and outside the agent roles unless it builds for peers, has a private write store";
           };
         # internal/visible=false prevent self-recursion; hosts.nix identity sets defaultText on local.{host,user}
         optionsDoc = lib.mkOption {
