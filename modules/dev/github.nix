@@ -1,6 +1,6 @@
 {
   flake.modules.homeManager.base =
-    { config, ... }:
+    { config, pkgs, ... }:
     {
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
@@ -9,6 +9,10 @@
         "${config.xdg.cacheHome}/gh" = 14;
         "${config.xdg.cacheHome}/github-actions" = 14;
       };
+
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = [ pkgs.gh-token ];
 
       # --- [GH] -------------------------------------------------------------------------
 
