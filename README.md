@@ -62,11 +62,13 @@ T3 installs and updates its own server and desktop app, and one [module](modules
 
 `t3-reconcile` runs on deploy, at login and whenever T3 rewrites a provider cache, and writes nothing once a host holds its declaration:
 - Provider instances and settings -> added once to `~/.t3/userdata/settings.json`, so one deleted in T3 stays deleted
-- Instance identity -> driver, config directory and executable path return to their declared values, and every other edit in T3 stays
+- Instance identity -> driver, config directory, executable path and Pi's Colab slot return to their declared values, and every other edit stays
 - Models -> Claude instances show their newest Fable and Opus, Codex instances their newest Astra and Sol, and Pi its newest DeepSeek
 - Default model -> moves to the newest model of its family
-- Claude accounts -> `~/.claude-t3/<account>` links `CLAUDE.md`, `settings.json`, `skills`, `agents`, `commands` and `plugins` from `~/.claude`
+- Claude accounts -> `~/.claude-t3/<account>` links `CLAUDE.md`, `settings.json`, `skills`, `agents`, `commands` and `plugins` from `~/.claude`, and Lucky and Derby run the info account on `~/.claude`, where their terminal signed in
 - Environment ID -> written from [host identities](modules/hosts/identities.json) where absent, so a reinstalled host keeps its saved environments
+- Mac desktop route -> `desktop-settings.json` returns to loopback exposure and Tailscale Serve on port 443, read at the app's next start
+
 Sign in to each unauthenticated instance once per host under Settings → Providers in T3. Forge writes no credential, and each Claude account keeps its own sign-in and sessions. Read the reconcile log with `journalctl --user -u t3-reconcile` on an agent host or in `~/Library/Logs/launchd/t3-reconcile.log` on the Mac. [Remote access](https://t3.codes/docs/remote-access) · [T3 user service](https://t3.codes/docs/background-service) · [Reconcile program](modules/dev/t3-reconcile.jq)
 
 ### [02.3]-[GOOGLE_ON_THE_MAC]

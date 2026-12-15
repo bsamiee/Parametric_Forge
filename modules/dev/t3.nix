@@ -6,7 +6,11 @@ let
 
   # T3 keys threads, caches, model preferences and provider homes by instance ID, so each ID stays as T3 first wrote it
   declarationFor =
-    { host, piColab }:
+    {
+      host,
+      piColab,
+      terminalAccount ? null,
+    }:
     let
       # Labels for accounts whose sentence-case name reads otherwise
       displayNames = {
@@ -33,8 +37,10 @@ let
             claude_construction = "construction";
             claude_realty = "realty";
           };
-          # ~/.claude stays the terminal's own
-          row = signedIn (_: account: { homePath = claudeHome account; });
+          # The account the terminal signed in on ~/.claude runs there, and every other account in its own directory
+          row = signedIn (
+            _: account: lib.optionalAttrs (account != terminalAccount) { homePath = claudeHome account; }
+          );
           models = {
             pattern = "^claude-(?<family>[a-z]+)-(?<version>[0-9]+(?:-[0-9]+)*)$";
             keep = [
@@ -80,15 +86,13 @@ let
           };
           row = _: slot: {
             config.binaryPath = piColab;
-            seed = {
-              displayName = "Colab · ${lib.toSentenceCase slot}";
-              environment = [
-                {
-                  name = "GOOGLE_SLOT";
-                  value = slot;
-                }
-              ];
-            };
+            environment = [
+              {
+                name = "GOOGLE_SLOT";
+                value = slot;
+              }
+            ];
+            seed.displayName = "Colab · ${lib.toSentenceCase slot}";
           };
           models = {
             pattern = "(?<family>deepseek)-v(?<version>.+)$";
@@ -111,7 +115,7 @@ let
               identity = {
                 inherit driver;
               }
-              // lib.optionalAttrs (declared.config != { }) { inherit (declared) config; };
+              // lib.filterAttrs (_: value: value != { }) (removeAttrs declared [ "seed" ]);
               # Added with the instance and the owner's from then on
               seed = declared.seed // {
                 usageAccess = "allowed";
@@ -168,7 +172,9 @@ let
           "threadGroupsEnabled"
         ] (_: true);
       };
-      claudeHomes = map claudeHome (lib.attrValues drivers.claudeAgent.instances);
+      claudeHomes = map claudeHome (
+        lib.remove terminalAccount (lib.attrValues drivers.claudeAgent.instances)
+      );
       # T3 adopts the environment ID it finds, so saved environments and load-balancing weights outlast a reinstall
       environmentId = (lib.importJSON ../hosts/identities.json).${host.name}.t3Environment or null;
       assertions = [
@@ -234,7 +240,7 @@ let
         }
 
         ${lib.optionalString (environmentId != null) ''
-          [[ -e $t3/userdata/environment-id ]] ||
+          [[ -s $t3/userdata/environment-id ]] ||
             printf '%s\n' ${lib.escapeShellArg environmentId} >"$t3/userdata/environment-id"
         ''}
         # Each account home shares the terminal's instructions, settings, skills, agents, commands and plugins, and keeps its own sign-in and sessions
@@ -278,8 +284,10 @@ in
       declaration = declarationFor {
         inherit host;
         piColab = "/run/current-system/sw/bin/pi-colab";
+        # Lucky and Derby's terminal Claude is signed in as info
+        terminalAccount = "info";
       };
-      # Ports Tailscale Funnel also accepts, in order of preference; the first one no listener claims on every address carries T3's Serve route
+      # Ports Tailscale Funnel also accepts, in order of preference; T3's Serve route takes the first one no listener claims on every address
       servePort = lib.findFirst (port: !(config.local.ports ? ${toString port})) null [
         443
         8443
@@ -337,12 +345,14 @@ in
         };
         services.t3-reconcile = {
           description = "T3 Code provider instances, model visibility, settings seed and shared Claude configuration";
+          # One provider check rewrites every cache, and each write starts a run the default start limit would refuse
+          startLimitIntervalSec = 0;
           serviceConfig = {
             Type = "oneshot";
             ExecStart = lib.getExe (reconcile pkgs declaration);
           };
         };
-        # T3 rewrites an instance's cache when its sign-in or model catalog changes
+        # T3 rewrites each instance's cache at every provider check, where a changed sign-in or model catalog arrives
         paths.t3-reconcile = {
           wantedBy = [ "paths.target" ];
           unitConfig.ConditionUser = user.username;

@@ -1,5 +1,13 @@
 # Prints the settings.json document the declared tables call for, and nothing when $live already holds it.
-# $declared carries instances, model rules and settings; $seeded the names the last run declared; the inputs are provider caches
+# $declared holds instances, model rules and settings; $seeded the names the last run declared; the inputs are provider caches
+
+# --- [INSTANCES] ------------------------------------------------------------------------
+
+# A row takes its identity's driver and config, and each variable the identity names keeps that value beside the owner's variables
+def restore($identity):
+  ([.environment[]?] | INDEX(.name)) as $own
+  | . * $identity
+  | if $identity.environment then .environment = [$own * ($identity.environment | INDEX(.name)) | .[]] end;
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -20,7 +28,7 @@ $declared[0] as {$instances, $models, $settings}
 | $live
 # A declared ID the document lacks is seeded unless the last run declared it, and one it holds takes its identity over the owner's row
 | reduce ($instances | to_entries[]) as {key: $id, value: $row} (.;
-    if .providerInstances[$id] then .providerInstances[$id] *= $row.identity
+    if .providerInstances[$id] then .providerInstances[$id] |= restore($row.identity)
     elif any($seeded.instances[]?; . == $id) then .
     else .providerInstances[$id] = $row.identity * $row.seed
     end)
