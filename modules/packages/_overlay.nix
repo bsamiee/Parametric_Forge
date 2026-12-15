@@ -436,27 +436,73 @@ let
       };
     sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${hostPlatform.extensions.sharedLibrary}'';
     # Toolchains folder holding the installer's bundle, the layout EXTERNAL_TOOLCHAINS_DIR names
-    swift-toolchain = row: {
-      nativeBuildInputs = [
-        bp.xar
-        bp.cpio
-        bp.xcbuild
-        bp.jq
-      ];
-      # Fixup would rewrite the signed Mach-O files and scripts of the bundle
-      dontFixup = true;
-      install = ''
-        bundle="$out/swift-${row.version}.xctoolchain"
-        xar -xf "$src"
-        mkdir -p "$bundle"
-        gzip -dc ./*.pkg/Payload | cpio -idm --quiet -D "$bundle"
-        # Xcode links package manifests in an empty environment, where the bundle's clang finds ld only beside itself
-        printf '%s\n' '#!/bin/sh' 'exec "$(/usr/bin/xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find ld)" "$@"' > "$bundle/usr/bin/ld"
-        chmod 555 "$bundle/usr/bin/ld"
-        # Bundle identifier TOOLCHAINS names, read from the bundle once
-        plutil -extract CFBundleIdentifier json -o - "$bundle/Info.plist" | jq -jr . > "$out/bundle-id"
-      '';
-    };
+    swift-toolchain =
+      row:
+      let
+        sources = manifest.pins.swift-host-sources;
+        # Host libraries rebuilt from the snapshot's patched sources, each with its folder under usr/lib/swift/host and its links
+        rebuilt = {
+          # Observation's generated withMutation rethrows an untyped closure, which UntypedThrows refuses in every @Observable class
+          ObservationMacros = {
+            folder = "plugins";
+            links = [
+              "SwiftSyntaxMacros"
+              "SwiftSyntaxBuilder"
+              "SwiftSyntax"
+              "SwiftDiagnostics"
+            ];
+            rpaths = [ ];
+          };
+          # SourceKit expands macros from concurrent requests through one shared handler whose caches serve one message at a time
+          SwiftInProcPluginServer = {
+            folder = ".";
+            links = [
+              "SwiftCompilerPluginMessageHandling"
+              "SwiftLibraryPluginProvider"
+            ];
+            rpaths = [ "@loader_path" ];
+          };
+        };
+      in
+      assert lib.assertMsg (
+        sources.version == row.version
+      ) "swift-host-sources pins ${sources.version}, swift-toolchain ${row.version}";
+      {
+        nativeBuildInputs = [
+          bp.xar
+          bp.cpio
+          bp.xcbuild
+          bp.jq
+        ];
+        # Fixup would rewrite the signed Mach-O files and scripts of the bundle
+        dontFixup = true;
+        install = ''
+          bundle="$out/swift-${row.version}.xctoolchain"
+          xar -xf "$src"
+          mkdir -p "$bundle"
+          gzip -dc ./*.pkg/Payload | cpio -idm --quiet -D "$bundle"
+          # Xcode links package manifests in an empty environment, where the bundle's clang finds ld only beside itself
+          printf '%s\n' '#!/bin/sh' 'exec "$(/usr/bin/xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find ld)" "$@"' > "$bundle/usr/bin/ld"
+          chmod 555 "$bundle/usr/bin/ld"
+          host="$bundle/usr/lib/swift/host"
+          ${lib.concatMapAttrsStringSep "\n" (
+            file: asset: ''install -D -m 644 ${final.fetchurl asset} "$TMPDIR/host-sources/${file}"''
+          ) sources.assets}
+          patch -d "$TMPDIR/host-sources" -p1 -i ${./patches/swift-toolchain-host.patch}
+          # Synchronization's Mutex sets the deployment floor
+          ${lib.concatMapAttrsStringSep "\n" (module: library: ''
+            "$bundle/usr/bin/swiftc" -sdk ${bp.apple-sdk_27.sdkroot} -target arm64-apple-macos15.0 -swift-version 5 -O \
+              -module-cache-path "$TMPDIR/module-cache" -ld-path=${bp.ld64}/bin/ld \
+              -parse-as-library -emit-library -module-name ${module} -I "$host" -L "$host" \
+              ${lib.concatMapStringsSep " " (link: "-l${link}") library.links} \
+              ${lib.concatMapStringsSep " " (rpath: "-Xlinker -rpath -Xlinker ${rpath}") library.rpaths} \
+              -Xlinker -install_name -Xlinker @rpath/lib${module}.dylib \
+              "$TMPDIR/host-sources/${module}"/*.swift -o "$host/${library.folder}/lib${module}.dylib"
+          '') rebuilt}
+          # Bundle identifier TOOLCHAINS names, read from the bundle once
+          plutil -extract CFBundleIdentifier json -o - "$bundle/Info.plist" | jq -jr . > "$out/bundle-id"
+        '';
+      };
     ty =
       row:
       cli row

@@ -1,0 +1,162 @@
+{
+  "object": {
+    "artifacts": [],
+    "dependencies": [
+      {
+        "basedOn": null,
+        "packageRef": {
+          "identity": "collectionconcurrencykit",
+          "kind": "remoteSourceControl",
+          "location": "https://github.com/JohnSundell/CollectionConcurrencyKit.git",
+          "name": "CollectionConcurrencyKit"
+        },
+        "state": {
+          "checkoutState": {
+            "revision": "b4f23e24b5a1bff301efc5e70871083ca029ff95",
+            "version": "0.2.0"
+          },
+          "name": "sourceControlCheckout"
+        },
+        "subpath": "CollectionConcurrencyKit"
+      },
+      {
+        "basedOn": null,
+        "packageRef": {
+          "identity": "cryptoswift",
+          "kind": "remoteSourceControl",
+          "location": "https://github.com/krzyzanowskim/CryptoSwift.git",
+          "name": "CryptoSwift"
+        },
+        "state": {
+          "checkoutState": {
+            "revision": "f2a627b84c1ff96f21ac2fcb623ab36142dd5512",
+            "version": "1.10.0"
+          },
+          "name": "sourceControlCheckout"
+        },
+        "subpath": "CryptoSwift"
+      },
+      {
+        "basedOn": null,
+        "packageRef": {
+          "identity": "sourcekitten",
+          "kind": "remoteSourceControl",
+          "location": "https://github.com/jpsim/SourceKitten.git",
+          "name": "SourceKitten"
+        },
+        "state": {
+          "checkoutState": {
+            "revision": "821fc0eaa7c07fc98df1e9d3d43371cace697644",
+            "version": "0.38.0"
+          },
+          "name": "sourceControlCheckout"
+        },
+        "subpath": "SourceKitten"
+      },
+      {
+        "basedOn": null,
+        "packageRef": {
+          "identity": "swift-argument-parser",
+          "kind": "remoteSourceControl",
+          "location": "https://github.com/apple/swift-argument-parser.git",
+          "name": "swift-argument-parser"
+        },
+        "state": {
+          "checkoutState": {
+            "revision": "6a52f3251125d74daf04fcbd5e6f08a75d074382",
+            "version": "1.8.2"
+          },
+          "name": "sourceControlCheckout"
+        },
+        "subpath": "swift-argument-parser"
+      },
+      {
+        "basedOn": null,
+        "packageRef": {
+          "identity": "swift-filename-matcher",
+          "kind": "remoteSourceControl",
+          "location": "https://github.com/ileitch/swift-filename-matcher",
+          "name": "swift-filename-matcher"
+        },
+        "state": {
+          "checkoutState": {
+            "revision": "eef5ac0b6b3cdc64b3039b037bed2def8a1edaeb",
+            "version": "2.0.1"
+          },
+          "name": "sourceControlCheckout"
+        },
+        "subpath": "swift-filename-matcher"
+      },
+      {
+        "basedOn": null,
+        "packageRef": {
+          "identity": "swift-syntax",
+          "kind": "remoteSourceControl",
+          "location": "https://github.com/swiftlang/swift-syntax.git",
+          "name": "swift-syntax"
+        },
+        "state": {
+          "checkoutState": {
+            "revision": "a8b1c535647243d603b6772e7e8306c993a0c188",
+            "version": "605.0.0-prerelease-2026-06-26"
+          },
+          "name": "sourceControlCheckout"
+        },
+        "subpath": "swift-syntax"
+      },
+      {
+        "basedOn": null,
+        "packageRef": {
+          "identity": "swiftytexttable",
+          "kind": "remoteSourceControl",
+          "location": "https://github.com/scottrhoyt/SwiftyTextTable.git",
+          "name": "SwiftyTextTable"
+        },
+        "state": {
+          "checkoutState": {
+            "revision": "c6df6cf533d120716bff38f8ff9885e1ce2a4ac3",
+            "version": "0.9.0"
+          },
+          "name": "sourceControlCheckout"
+        },
+        "subpath": "SwiftyTextTable"
+      },
+      {
+        "basedOn": null,
+        "packageRef": {
+          "identity": "swxmlhash",
+          "kind": "remoteSourceControl",
+          "location": "https://github.com/drmohundro/SWXMLHash.git",
+          "name": "SWXMLHash"
+        },
+        "state": {
+          "checkoutState": {
+            "revision": "a853604c9e9a83ad9954c7e3d2a565273982471f",
+            "version": "7.0.2"
+          },
+          "name": "sourceControlCheckout"
+        },
+        "subpath": "SWXMLHash"
+      },
+      {
+        "basedOn": null,
+        "packageRef": {
+          "identity": "yams",
+          "kind": "remoteSourceControl",
+          "location": "https://github.com/jpsim/Yams.git",
+          "name": "Yams"
+        },
+        "state": {
+          "checkoutState": {
+            "revision": "a27b21e0c81c5bf42049b897a62aaf387e80f279",
+            "version": "6.2.2"
+          },
+          "name": "sourceControlCheckout"
+        },
+        "subpath": "Yams"
+      }
+    ],
+    "prebuilts": []
+  },
+  "version": 7
+}

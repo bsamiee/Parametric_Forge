@@ -1,0 +1,66 @@
+--- a/ObservationMacros/ObservableMacro.swift
++++ b/ObservationMacros/ObservableMacro.swift
+@@ -58,13 +58,16 @@
+   static func withMutationFunction(_ observableType: TokenSyntax, context: some MacroExpansionContext) -> DeclSyntax {
+     let memberGeneric = context.makeUniqueName("Member")
+     let mutationGeneric = context.makeUniqueName("MutationResult")
+-    return
+-      """
+-      internal nonisolated func withMutation<\(memberGeneric), \(mutationGeneric)>(
++    let failureGeneric = context.makeUniqueName("MutationFailure")
++    return
++      """
++      internal nonisolated func withMutation<\(memberGeneric), \(mutationGeneric), \(failureGeneric): Error>(
+         keyPath: KeyPath<\(observableType), \(memberGeneric)>,
+-        _ mutation: () throws -> \(mutationGeneric)
+-      ) rethrows -> \(mutationGeneric) {
+-        try \(raw: registrarVariableName).withMutation(of: self, keyPath: keyPath, mutation)
++        _ mutation: () throws(\(failureGeneric)) -> \(mutationGeneric)
++      ) throws(\(failureGeneric)) -> \(mutationGeneric) {
++        \(raw: registrarVariableName).willSet(self, keyPath: keyPath)
++        defer { \(raw: registrarVariableName).didSet(self, keyPath: keyPath) }
++        return try mutation()
+       }
+       """
+   }
+--- a/SwiftInProcPluginServer/InProcPluginServer.swift
++++ b/SwiftInProcPluginServer/InProcPluginServer.swift
+@@ -12,6 +12,7 @@
+ 
+ @_spi(PluginMessage) import SwiftCompilerPluginMessageHandling
+ @_spi(PluginMessage) import SwiftLibraryPluginProvider
++import Synchronization
+ 
+ #if canImport(Darwin)
+ import Darwin
+@@ -68,23 +69,24 @@
+ }
+ 
+ /// Singleton "plugin server".
+-struct InProcPluginServer {
+-  private let handler: PluginProviderMessageHandler<LibraryPluginProvider>
++// SourceKit sends messages from concurrent requests, so one handler and its caches serve one message at a time
++final class InProcPluginServer {
++  private let handler: Mutex<PluginProviderMessageHandler<LibraryPluginProvider>>
+ 
+   @MainActor
+   private init() {
+-    self.handler = PluginProviderMessageHandler(
++    self.handler = Mutex(PluginProviderMessageHandler(
+       provider: LibraryPluginProvider.shared
+-    )
++    ))
+   }
+ 
+   func handleMessage(_ input: UnsafeBufferPointer<UInt8>) throws -> [UInt8] {
+     let request = try JSON.decode(HostToPluginMessage.self, from: input)
+-    let response =  handler.handleMessage(request)
++    let response = handler.withLock { handler in handler.handleMessage(request) }
+     return try JSON.encode(response)
+   }
+ 
+   @MainActor
+-  static let shared = Self()
++  static let shared = InProcPluginServer()
+ }
+ 

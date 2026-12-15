@@ -783,23 +783,15 @@ let
           platforms.aarch64-darwin = "macos-universal";
         };
       };
-      swift-toolchain =
-        let
-          branch = "6.5.x";
-        in
-        {
-          mainProgram = null;
-          description = "Swift ${branch} development snapshot toolchain that xcrun and xcodebuild select by bundle identifier";
-          homepage = "https://www.swift.org/install/macos/";
-          source = {
-            kind = "index";
-            cadence = "nightly";
-            url = "https://www.swift.org/api/v1/install/dev/${branch}/macos.json";
-            regex = ''"dir":"swift-(${lib.escapeRegex branch}-DEVELOPMENT-SNAPSHOT-[0-9-]+-[a-z])"'';
-            assetUrl = "https://download.swift.org/swift-${branch}-branch/xcode/swift-{ver}/swift-{ver}-osx.pkg";
-            platforms.aarch64-darwin = "";
-          };
+      swift-toolchain = {
+        mainProgram = null;
+        description = "Swift ${swiftBranch} development snapshot toolchain that xcrun and xcodebuild select by bundle identifier";
+        homepage = "https://www.swift.org/install/macos/";
+        source = swiftSnapshot // {
+          assetUrl = "https://download.swift.org/swift-${swiftBranch}-branch/xcode/swift-{ver}/swift-{ver}-osx.pkg";
+          platforms.aarch64-darwin = "";
         };
+      };
       traefik = {
         versionCheckArg = "version";
         description = "Cloud-native edge reverse proxy";
@@ -1053,6 +1045,29 @@ let
     };
   };
 
+  # --- [SWIFT_SNAPSHOT] -----------------------------------------------------------------
+
+  # Nightly snapshot of one Swift branch, read once for the toolchain installer and the host library sources it rebuilds
+  swiftBranch = "6.5.x";
+  swiftSnapshot = {
+    kind = "index";
+    cadence = "nightly";
+    url = "https://www.swift.org/api/v1/install/dev/${swiftBranch}/macos.json";
+    regex = ''"dir":"swift-(${lib.escapeRegex swiftBranch}-DEVELOPMENT-SNAPSHOT-[0-9-]+-[a-z])"'';
+  };
+  # Host library sources at the snapshot's tag, one asset per file, keyed by module folder and file name
+  swiftHostSources = swiftSnapshot // {
+    assetUrl = "https://raw.githubusercontent.com/swiftlang/swift/swift-{ver}/{plat}";
+    platforms = {
+      "ObservationMacros/Availability.swift" = "lib/Macros/Sources/ObservationMacros/Availability.swift";
+      "ObservationMacros/Extensions.swift" = "lib/Macros/Sources/ObservationMacros/Extensions.swift";
+      "ObservationMacros/ObservableMacro.swift" =
+        "lib/Macros/Sources/ObservationMacros/ObservableMacro.swift";
+      "SwiftInProcPluginServer/InProcPluginServer.swift" =
+        "tools/swift-plugin-server/Sources/SwiftInProcPluginServer/InProcPluginServer.swift";
+    };
+  };
+
   # --- [SOURCES] ------------------------------------------------------------------------
 
   nugetSource = id: {
@@ -1087,6 +1102,7 @@ let
       };
       rhino-mac = rhinoDaily;
       rhino-xcode = rhinoProject;
+      swift-host-sources = swiftHostSources;
     }
     // lib.genAttrs [
       "grasshopper"
@@ -1107,6 +1123,7 @@ let
     "mermaid-cli"
     "npm-tools-workstation"
     "ocrmypdf"
+    "swiftlint"
     "tesseract"
     "yt-dlp"
   ];

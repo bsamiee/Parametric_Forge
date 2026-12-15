@@ -940,6 +940,27 @@
         },
         "version": "0.28.0"
     },
+    "swift-host-sources": {
+        "assets": {
+            "ObservationMacros/Availability.swift": {
+                "hash": "sha256-/0g0lSGfcq9wuQqR+O3/tGpZCxCnZ5s6FdrHI8Hwuf0=",
+                "url": "https://raw.githubusercontent.com/swiftlang/swift/swift-6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a/lib/Macros/Sources/ObservationMacros/Availability.swift"
+            },
+            "ObservationMacros/Extensions.swift": {
+                "hash": "sha256-eFZ/9j7QFwlXOHFckOr/xrRHdRV7UJh62TN2ShMH7E0=",
+                "url": "https://raw.githubusercontent.com/swiftlang/swift/swift-6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a/lib/Macros/Sources/ObservationMacros/Extensions.swift"
+            },
+            "ObservationMacros/ObservableMacro.swift": {
+                "hash": "sha256-E8l92ZenVURTDj1eRnIEEkPPEYyDbo+0pSX9xglat44=",
+                "url": "https://raw.githubusercontent.com/swiftlang/swift/swift-6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a/lib/Macros/Sources/ObservationMacros/ObservableMacro.swift"
+            },
+            "SwiftInProcPluginServer/InProcPluginServer.swift": {
+                "hash": "sha256-veOwvERnaM0n3ED5oHs49zjluICGDYjgUSeC1PYcWpM=",
+                "url": "https://raw.githubusercontent.com/swiftlang/swift/swift-6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a/tools/swift-plugin-server/Sources/SwiftInProcPluginServer/InProcPluginServer.swift"
+            }
+        },
+        "version": "6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a"
+    },
     "swift-toolchain": {
         "assets": {
             "aarch64-darwin": {
