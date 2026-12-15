@@ -241,7 +241,7 @@ def traffic_scope(
     start = observed - TRAFFIC_WINDOW
     spec = Collection(
         "monitoring", f"/v3/projects/{project}/timeSeries", "timeSeries",
-        "timeSeries(resource(labels),points(value(int64Value))),nextPageToken,executionErrors",
+        "timeSeries(resource(labels),points(value(int64Value))),nextPageToken,executionErrors,unreachable",
         (
             ("filter", 'metric.type = "serviceruntime.googleapis.com/api/request_count" '
              f'AND resource.type = "consumed_api" AND resource.labels.project_id = "{project}"'),
@@ -302,11 +302,13 @@ def project_links(
     accounts = {reader.slot: reader.account for reader in readers}
     owner = readers[0].account
     account_query = urlencode({"authuser": owner})
+    def scope_owner(scope: str | None, /) -> str:
+        profile = scopes.get(scope, {}).get("via", "").partition(", ")[0] if scope else ""
+        return accounts.get(profile, owner)
+
     return (
         {
-            name: f"{CONSOLE}{path}?" + urlencode({
-                "project": project, "authuser": accounts.get(scopes.get(scope, {}).get("via", "").split(", ")[0], owner),
-            })
+            name: f"{CONSOLE}{path}?" + urlencode({"project": project, "authuser": scope_owner(scope)})
             for name, (path, scope) in PROJECT_LINKS.items()
         }
         | {"apps_script": f"https://script.google.com/home?{account_query}"}
@@ -338,7 +340,7 @@ def load_profile(
 
     rows, error = read_collection(partial(read_cloud, request, headers), PROJECTS)
     return (
-        profile | ({"error": error} if error else {}),
+        profile | {"quota_project": project} | ({"error": error} if error else {}),
         ProjectAccess(slot.name, account, headers),
         [row for row in rows if row.get("state") == "ACTIVE"],
     )
@@ -448,6 +450,20 @@ def cloud_inventory(
 
 # --- [COMMAND] ---------------------------------------------------------------------------
 
+def billing_label(billing: Mapping[str, Any], /) -> str:
+    match billing:
+        case {"error": str(error)}:
+            return error
+        case {"account": str(account), "enabled": False}:
+            return f"{account} · disabled"
+        case {"account": str(account)}:
+            return account
+        case {"enabled": False}:
+            return "Unlinked"
+        case _:
+            return "Unknown"
+
+
 def inventory_command(
     cfg: AppConfig,
     args: list[str],
@@ -475,7 +491,7 @@ def inventory_command(
                 *(f"{profile['slot']} · {profile['error']}\n" for profile in report["profiles"] if profile.get("error")),
                 *(
                     f"{project['id']} · {', '.join(project['visible_via'])}\n"
-                    f"  billing · {project['billing'].get('error') or project['billing'].get('account') or 'unlinked'}\n"
+                    f"  billing · {billing_label(project['billing'])}\n"
                     + "".join(
                         f"  {name} · {len(scope.get('items', ()))}"
                         f"{' · ' + scope['error'] if scope.get('error') else ''}\n"
@@ -486,4 +502,4 @@ def inventory_command(
                     for project in report["projects"]
                 ),
             ))
-    return int(all(profile.get("error") for profile in report["profiles"]))
+    return int(not report["projects"] and all(profile.get("error") for profile in report["profiles"]))

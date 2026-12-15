@@ -223,7 +223,8 @@ def deduct_grants(
     grants: tuple[tuple[date, Decimal], ...], after: date, amount: Decimal, /,
 ) -> tuple[tuple[date, Decimal], ...]:
     eligible = tuple(balance if expires > after else ZERO for expires, balance in grants)
-    return tuple(
+    # An updated balance can leave an existing commitment unfunded. Do not offer the remainder twice.
+    return () if amount > sum(eligible, ZERO) else tuple(
         (expires, balance - min(usable, max(ZERO, amount - preceding)))
         for (expires, balance), usable, preceding in zip(grants, eligible, accumulate(eligible, initial=ZERO))
     )

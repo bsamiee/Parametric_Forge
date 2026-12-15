@@ -358,13 +358,15 @@ def read_gcloud_props(gcloud_config: str, /) -> tuple[str | None, str | None]:
     """Read (account, project) strictly from the [core] section of a gcloud configuration."""
     root = Path(os.environ.get("CLOUDSDK_CONFIG", Path.home() / ".config/gcloud"))
     path = root / "configurations" / f"config_{gcloud_config}"
-    if not path.is_file():
-        return None, None
     parser = configparser.ConfigParser(interpolation=None)
-    parser.read(path, encoding="utf-8")
-    account = parser.get("core", "account", fallback="").strip() or None
-    project = parser.get("core", "project", fallback="").strip() or None
-    return account, project
+    try:
+        parser.read(path, encoding="utf-8")
+        return (
+            parser.get("core", "account", fallback="").strip() or None,
+            parser.get("core", "project", fallback="").strip() or None,
+        )
+    except (configparser.Error, UnicodeError):
+        return None, None
 
 
 def _parse_export_line(raw_line: str, /) -> tuple[str, str] | None:
@@ -407,11 +409,15 @@ def read_active_api_slot(cfg: AppConfig, /) -> str:
     """Read the persisted active Gemini API slot, resetting to default_api_slot each calendar month."""
     api_slots = {slot.name for slot in cfg.slots if slot.gemini_key_env}
     active_file = Path(cfg.active_api_file)
-    if active_file.is_file():
-        parts = active_file.read_text(encoding="utf-8", errors="replace").strip().split()
-        if len(parts) == 2 and parts[0] == current_month() and parts[1] in api_slots:
-            return parts[1]
-    return cfg.default_api_slot
+    try:
+        parts = active_file.read_text(encoding="utf-8", errors="replace").split()
+    except FileNotFoundError:
+        return cfg.default_api_slot
+    match parts:
+        case [month, slot] if month == current_month() and slot in api_slots:
+            return slot
+        case _:
+            return cfg.default_api_slot
 
 
 def write_private(target: Path, content: bytes, /) -> None:
@@ -497,7 +503,7 @@ def slot_headers(config: str, email: str | None, project: str | None, /, *, adc_
     """Use the named Cloud login for billing and the isolated application credentials for Colab."""
     if not email:
         raise ValueError(f"No Cloud account configured for {config}")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLOUDSDK_AUTH_", "CLOUDSDK_CORE_", "GOOGLE_APPLICATION_CREDENTIALS"))}
+    env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV and not k.startswith(("CLOUDSDK_AUTH_", "CLOUDSDK_CORE_", "GEMINI_API_KEY_"))}
     auth = ["application-default", "print-access-token"] if adc_path else ["print-access-token", email]
     result = subprocess.run(
         ["gcloud", "--quiet", "--configuration", config, "auth", *auth],
@@ -507,11 +513,15 @@ def slot_headers(config: str, email: str | None, project: str | None, /, *, adc_
         timeout=20,
         check=True,
     )
-    headers = {"Authorization": f"Bearer {result.stdout.strip()}"}
+    match result.stdout.split():
+        case [token]:
+            headers = {"Authorization": f"Bearer {token}"}
+        case _:
+            raise ValueError(f"Cloud login unavailable for {config}")
     status, raw = https_request("www.googleapis.com", "/oauth2/v2/userinfo", headers=headers)
     if status != HTTPStatus.OK or msgspec.json.decode(raw).get("email", "").casefold() != email.casefold():
         raise ValueError(f"Google account not confirmed for {config}")
-    project = msgspec.json.decode(adc_path.read_bytes()).get("quota_project_id") if adc_path else project
+    project = adc_quota_project(adc_path) if adc_path else project
     return headers | ({"X-Goog-User-Project": project} if project else {})
 
 
@@ -536,25 +546,34 @@ def resolve_slot_billing(base: SlotSnapshot, api_key: str | None, /) -> tuple[Sl
         if status != HTTPStatus.OK:
             return copy.replace(base, billing_error=f"Project billing HTTP {status}"), headers, None
         info = msgspec.json.decode(raw)
-        project = copy.replace(base, api_project=info["projectId"], links=base.links | {"cloud": console_link(base.email, "cloud", info["projectId"])})
-        account = info.get("billingAccountName")
-        if not account or not info.get("billingEnabled"):
-            return copy.replace(project, billing_error="Project billing disabled"), headers, None
-        return copy.replace(project, billing_account=account.removeprefix("billingAccounts/")), headers, parent
+        project_id = info["projectId"]
+        project = copy.replace(base, api_project=project_id, links=base.links | {"cloud": console_link(base.email, "cloud", project_id)})
+        match info:
+            case {"billingEnabled": True, "billingAccountName": str(account)} if account.startswith("billingAccounts/"):
+                return copy.replace(project, billing_account=account.split("/", 1)[1]), headers, parent
+            case _:
+                return copy.replace(project, billing_error="Project billing disabled"), headers, None
     except NET_ERRORS:
         return copy.replace(base, billing_error="Project billing unavailable"), headers, None
 
 
 def google_collection(host: str, path: str, key: str, headers: Mapping[str, str], /, **params: Any) -> Iterator[Mapping[str, Any]]:
     """Follow Google collection pages under the same credential."""
-    query = urllib.parse.urlencode(params)
-    status, raw = https_request(host, f"{path}?{query}" if query else path, headers=headers)
-    if status != HTTPStatus.OK:
-        raise HTTPException(f"{key} list HTTP {status}")
-    page = msgspec.json.decode(raw)
-    yield from page.get(key, ())
-    if token := page.get("nextPageToken"):
-        yield from google_collection(host, path, key, headers, **(params | {"pageToken": token}))
+    token = ""
+    while True:
+        query = urllib.parse.urlencode(params | ({"pageToken": token} if token else {}))
+        status, raw = https_request(host, f"{path}?{query}" if query else path, headers=headers)
+        if status != HTTPStatus.OK:
+            raise HTTPException(f"{key} list HTTP {status}")
+        page = msgspec.json.decode(raw, type=dict[str, Any])
+        yield from page.get(key, ())
+        match page.get("nextPageToken"):
+            case str(next_token) if next_token and next_token != token:
+                token = next_token
+            case None | "":
+                return
+            case _:
+                raise HTTPException(f"{key} list returned an invalid page token")
 
 
 def fetch_slot_billing(base: SlotSnapshot, api_key: str | None, /) -> SlotSnapshot:
@@ -562,12 +581,8 @@ def fetch_slot_billing(base: SlotSnapshot, api_key: str | None, /) -> SlotSnapsh
     if not parent:
         return linked
     try:
-        rows = google_collection("billingbudgets.googleapis.com", f"/v1/billingAccounts/{linked.billing_account}/budgets", "budgets", headers)
-        projects = {parent, f"projects/{linked.api_project}"}
-        return copy.replace(linked, budgets=parse_budgets(tuple(
-            budget for budget in rows
-            if not (scope := budget.get("budgetFilter", {}).get("projects")) or projects.intersection(scope)
-        )))
+        rows = google_collection("billingbudgets.googleapis.com", f"/v1/billingAccounts/{linked.billing_account}/budgets", "budgets", headers, scope=parent)
+        return copy.replace(linked, budgets=parse_budgets(tuple(rows)))
     except HTTPException as exc:
         return copy.replace(linked, billing_error=str(exc))
     except NET_ERRORS:
@@ -1221,8 +1236,12 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
 # --- [COMMANDS] -------------------------------------------------------------------------
 
 
-def ambient_env() -> dict[str, str]:
-    return {name: value for name, value in os.environ.items() if name not in SCRUBBED_ENV and not name.startswith("GEMINI_API_KEY_")}
+def ambient_env(cfg: AppConfig, /) -> dict[str, str]:
+    scrubbed = SCRUBBED_ENV | {slot.gemini_key_env for slot in cfg.slots}
+    return {
+        name: value for name, value in os.environ.items()
+        if name not in scrubbed and not name.startswith(("CLOUDSDK_AUTH_", "CLOUDSDK_CORE_", "GEMINI_API_KEY_"))
+    }
 
 
 def scoped_env(cfg: AppConfig, slot: SlotConfig, key: str | None, /, *, adc: bool) -> dict[str, str]:
@@ -1234,9 +1253,9 @@ def scoped_env(cfg: AppConfig, slot: SlotConfig, key: str | None, /, *, adc: boo
         case True, True, False:
             raise ValueError(f"missing ADC at {credentials}; run gslot colab-init {slot.name}")
     return (
-        ambient_env()
-        | {"GEMINI_NO_KEYRING": "1"}
-        | ({"GEMINI_API_KEY": key, API_SLOT_ENV: slot.name} if key else {})
+        ambient_env(cfg)
+        | {"GEMINI_NO_KEYRING": "true"}
+        | ({GEMINI_KEY_ENV: key, API_SLOT_ENV: slot.name, SCOPED_KEY_SLOT_ENV: slot.name} if key else {})
         | {"CLOUDSDK_ACTIVE_CONFIG_NAME": slot.gcloud_config, "GOG_ACCOUNT": slot.gog_account, "GOOGLE_SLOT": slot.name}
         | ({"NOTEBOOKLM_PROFILE": slot.notebooklm_profile} if slot.notebooklm_profile else {})
         | ({"GOOGLE_APPLICATION_CREDENTIALS": str(credentials)} if adc else {})
@@ -1275,26 +1294,15 @@ def exec_command(cfg: AppConfig, args: list[str], /) -> int:
 def overrides_route(args: Sequence[str], flags: frozenset[str], /) -> bool:
     headers = {"authorization", "host", "x-goog-api-key", "x-goog-user-project"}
     values = (
-        following if arg in ("--header", "-H") else arg.removeprefix("--header=").removeprefix("-H").removeprefix("=")
+        arg[prefix.end():] or following
         for arg, following in zip(args, (*args[1:], ""))
-        if arg.startswith(("--header", "-H"))
+        if (prefix := _NATIVE_HEADER.match(arg))
     )
     return bool(flags & NATIVE_ROUTE_FLAGS) or any(value.partition(":")[0].strip().casefold() in headers for value in values)
 
 
-def configured_quota_project(executable: str, env: Mapping[str, str], /) -> str | None:
-    """Read the native CLI's saved quota override from its offline configuration report."""
-    if not (Path.home() / ".config/gemini-api/config.yaml").is_file():
-        return None
-    report = subprocess.run(
-        [executable, "whoami", "--dry-run", "--output-format", "json"],
-        env=env, capture_output=True, timeout=10, check=True,
-    )
-    return msgspec.json.decode(report.stdout).get("global_parameters", {}).get("user-project", {}).get("value") or None
-
-
 def launch_gemini(cfg: AppConfig, args: list[str], /, *, slot: SlotConfig | None = None, adc: bool = False) -> int:
-    """Launch with the resolved key and payer associated with the selected route."""
+    """Launch on the selected key's project or on the verified project of a job."""
     first, equals, inline = args[0].partition("=") if args else ("", "", "")
     match first, equals, args[1:]:
         case "--job", "=", native if inline and native:
@@ -1309,46 +1317,50 @@ def launch_gemini(cfg: AppConfig, args: list[str], /, *, slot: SlotConfig | None
     before_positionals = native[:native.index("--")] if "--" in native else native
     options = {name: value if equals else "true" for arg in before_positionals if arg.startswith("-") for name, equals, value in (arg.partition("="),)}
     flags = frozenset(options)
-    local = any(options.get(flag) == "true" for flag in NATIVE_LOCAL_FLAGS)
-    if job is None and slot is None and (flags & NATIVE_AUTH_FLAGS or native[:1] in (["auth"], ["configure"])):
+    root_command = native[0] if native else ""
+    scoped = slot is not None or job is not None or SCOPED_KEY_SLOT_ENV in os.environ
+    if not scoped and (flags & NATIVE_AUTH_FLAGS or root_command in NATIVE_ACCOUNT_COMMANDS):
         os.execv(cfg.gemini_api, command)
-    if local or not native:
-        os.execve(cfg.gemini_api, command, ambient_env() | {"GEMINI_NO_KEYRING": "1"})
+    if root_command in NATIVE_ACCOUNT_COMMANDS or (job and (not root_command or root_command.startswith("-"))):
+        raise ValueError("Use a Gemini API command under a slot or job. Run native account commands separately.")
     if overrides_route(before_positionals, flags):
         raise ValueError("Remove credential, quota project and endpoint overrides from a scoped Gemini command.")
 
+    # The pinned CLI treats an explicitly empty quota flag as no override, even with a saved quota project.
+    # Keep the selected API key as the sole source of the request's project.
+    routed = [cfg.gemini_api, "--user-project=", *native]
+    if not job and (not native or (len(native) == 1 and root_command in NATIVE_HELP) or root_command in {"help", "completion"}):
+        os.execve(cfg.gemini_api, routed if native else [*routed, "--help"], ambient_env(cfg))
+
     keys = read_session_keys(cfg)
 
-    def resolve(name: str, /) -> SlotSnapshot:
-        selected = cfg.slot(name)
-        key = keys.get(selected.gemini_key_env or "")
-        snapshot, *_ = resolve_slot_billing(slot_snapshot(cfg, selected, key), key)
-        return snapshot
-
     if job:
-        if native[0] in NATIVE_LOCAL_COMMANDS - {"whoami"}:
-            raise ValueError("Use the reservation with a Gemini API command.")
+        def resolve(name: str, /) -> Route | None:
+            if slot and slot.name != name:
+                return None
+            selected = cfg.slot(name)
+            key = keys.get(selected.gemini_key_env or "")
+            linked, *_ = resolve_slot_billing(slot_snapshot(cfg, selected, key), key)
+            return route_candidate(linked)
+
         receipt = reserved_route(
-            route_file(cfg), job,
-            lambda name: route_candidate(resolve(name)) if slot is None or slot.name == name else None,
+            route_file(cfg), job, resolve,
         )
         selected = cfg.slot(receipt.slot)
-        project = receipt.project
     else:
         selected = slot or cfg.slot(os.environ.get(API_SLOT_ENV) or read_active_api_slot(cfg))
-        project = None
-        if native[0] not in NATIVE_LOCAL_COMMANDS and options.get("--dry-run") != "true":
-            snapshot = resolve(selected.name)
-            if not snapshot.billing_account:
-                raise ValueError(snapshot.billing_error or "Gemini billing unavailable")
-            project = snapshot.api_project
 
     key = keys.get(selected.gemini_key_env or "")
-    if not key:
-        raise ValueError(f"No Gemini API key for {selected.name}")
     env = scoped_env(cfg, selected, key, adc=adc)
-    quota = {"GEMINI_USER_PROJECT": project} if project and configured_quota_project(cfg.gemini_api, env) else {}
-    os.execve(cfg.gemini_api, command, env | quota)
+    match key, job:
+        case str(), str():
+            os.execve(cfg.gemini_api, [cfg.gemini_api, "--no-retries", *routed[1:]], env)
+        case str(), None:
+            os.execve(cfg.gemini_api, routed, env)
+        case None, None if options.get("--dry-run", "").casefold() in {"1", "t", "true"}:
+            os.execve(cfg.gemini_api, [cfg.gemini_api, "--dry-run", *routed[1:]], env)
+        case _:
+            raise ValueError(f"No Gemini API key for {selected.name}")
 
 
 def api_command(cfg: AppConfig, args: list[str], /) -> int:

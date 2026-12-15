@@ -557,8 +557,8 @@
                     <div class="fields">
                         <label>Account <select id="observe-slot" name="slot" required></select></label>
                         <label>Gross spent this month (USD) <input name="gross_spent" type="number" min="0" step="any" required /></label>
-                        <label>Billing <select id="payment-type" name="payment_type"><option value="prepay">Prepay</option><option value="postpay">Postpay</option></select></label>
-                        <label id="prepay-field">Paid balance (USD) <input name="prepay" type="number" min="0" step="any" required /></label>
+                        <label>Billing <select id="payment-type" name="payment_type" required><option value="">Select payment mode</option><option value="prepay">Prepay</option><option value="postpay">Postpay</option></select></label>
+                        <label id="prepay-field" hidden>Paid balance (USD) <input name="prepay" type="number" min="0" step="any" required disabled /></label>
                         <label>Read at (local time) <input name="observed_at" type="datetime-local" step="1" required /></label>
                     </div>
                     <p id="observe-payer" class="hint"></p>
@@ -778,11 +778,11 @@
                     .join("");
             }
 
-            function renderModelSelect(force = false) {
+            function renderModelSelect() {
                 const select = el("model-select");
                 if (!state.status) return;
                 const modelsKey = JSON.stringify([activeSlotName(), state.status.refreshing, activeAccount()?.models.map((m) => m.id)]);
-                if (!force && modelsKey === state.lastModelsKey) return;
+                if (modelsKey === state.lastModelsKey) return;
                 state.lastModelsKey = modelsKey;
                 const models = activeAccount()?.models || [];
                 if (!models.length) {
@@ -908,7 +908,6 @@
                 endpoints: "Cloud Endpoints",
                 gateway: "API Gateway",
                 run: "Cloud Run",
-                functions: "Cloud Run functions",
                 apps_script: "Apps Script",
                 billing: "Billing",
             };
@@ -951,6 +950,7 @@
                 const failures = snapshot.profiles.filter(({ error }) => error);
                 statusMessage("inventory-status", [
                     `${projects.length} of ${snapshot.projects.length} projects · Read ${observed(snapshot.observed_at)}`,
+                    `Profiles ${snapshot.profiles.map(({ slot }) => slot).join(", ")}`,
                     ...failures.map(({ slot, error }) => `${slot} · ${error}`),
                 ].join(" / "), failures.length > 0);
                 el("inventory-projects").innerHTML = projects.map((project) => {
@@ -958,7 +958,7 @@
                     return `<article class="panel">
                         <div class="row panel-heading"><h2>${esc(project.name || project.id)}</h2><span class="metric">${esc(project.id)}</span></div>
                         <div class="hint">${esc([project.number, `Visible through ${project.visible_via.join(", ")}`,
-                            enabled === false ? "Billing disabled" : payer ? `Payer ${payer}` : "Payer unavailable"].filter(Boolean).join(" · "))}</div>
+                            payer && `Payer ${payer}`, enabled === false ? "Billing disabled" : !payer && "Payer unavailable"].filter(Boolean).join(" · "))}</div>
                         ${error ? `<p class="hint warning">${esc(error)}</p>` : ""}
                         <nav class="slot-links" aria-label="Google Cloud console">${Object.entries(inventoryLinks).map(([key, label]) => nativeLink(label, project.links[key])).join("")}</nav>
                         ${Object.entries(inventoryScopes).map(([key, label]) => inventoryScope(label, project.scopes[key] ?? { error: "Scope unavailable" })).join("")}
@@ -994,13 +994,17 @@
             const receiptCommand = (job) => `gslot api --job=${job}`;
             const pendingReceipt = (receipt) => receipt.status === "reserved";
 
-            function renderLedger({ observations = routing.observations, receipts = routing.receipts } = {}) {
-                const openJobs = new Set(Array.from(el("route-receipts").querySelectorAll("details[open]"), (row) => row.dataset.job));
-                Object.assign(routing, { observations, receipts });
+            function renderObservations(observations) {
+                routing.observations = observations;
                 el("route-observations").innerHTML = observations.map((row) => `
                     <p class="hint">${esc([row.slot, row.project, `Payer ${row.payer}`, `Read ${observed(row.observed_at)}`,
                         `Gross ${money(row.gross_spent)}`, row.prepay == null ? "Postpay" : `Prepay ${money(row.prepay)}`,
                         ...row.grants.map(({ amount, expires }) => `${money(amount)} expires ${expires}`)].join(" · "))}</p>`).join("");
+            }
+
+            function renderReceipts(receipts) {
+                const openJobs = new Set(Array.from(el("route-receipts").querySelectorAll("details[open]"), (row) => row.dataset.job));
+                routing.receipts = receipts;
                 el("route-receipts").innerHTML = receipts.map((receipt) => `
                     <details class="spaced" data-job="${esc(receipt.job)}"${openJobs.has(receipt.job) ? " open" : ""}>
                         <summary>${esc([receipt.job, receipt.slot, receipt.status, money(receipt.estimate)].join(" · "))}</summary>
@@ -1011,7 +1015,7 @@
                                 <label>Posted gross (USD) <input name="gross" type="number" min="0" step="any" required /></label>
                                 <label>Applied credits (USD) <input name="credits" type="number" min="0" step="any" required /></label>
                                 <label>Posted at (local time) <input name="posted_at" type="datetime-local" step="1" required /></label>
-                                <label>Usage date (Pacific) <input name="used_on" type="date" /></label>
+                                <label title="Enter a date when the entire receipt belongs to one Pacific billing month">Usage date (Pacific) <input name="used_on" type="date" /></label>
                                 <label>Provider job ID <input name="provider_id" maxlength="200" /></label>
                                 <button class="btn" value="settle">Record actuals</button>
                                 <button class="btn" value="cancel" formnovalidate>Cancel reservation</button>
@@ -1026,10 +1030,10 @@
             }
 
             const upsert = (rows, row, sameKey) => [...rows.filter((value) => !sameKey(value, row)), row];
-            const renderReceipt = (receipt) => renderLedger({
-                receipts: upsert(routing.receipts, receipt, (left, right) => left.job === right.job)
+            const renderReceipt = (receipt) => renderReceipts(
+                upsert(routing.receipts, receipt, (left, right) => left.job === right.job)
                     .toSorted((left, right) => right.reserved_at.localeCompare(left.reserved_at)),
-            });
+            );
 
             function clearRecommendation() {
                 routing.recommendation = null;
@@ -1094,7 +1098,7 @@
                     const result = await routeRequest("recommend", values);
                     if (revision === JSON.stringify(formValues(form))) renderRecommendation(result, values);
                 },
-                "observe-form": async (form, { gross_spent, payment_type, prepay, observed_at }) => {
+                "observe-form": async (_form, { gross_spent, payment_type, prepay, observed_at }) => {
                     const payer = routing.observationPayer;
                     if (!samePayer(payer, currentObservationPayer())) throw new Error("Select the account from your balance reading.");
                     const grants = Array.from(el("grant-fields").children, (row) => ({
@@ -1107,8 +1111,8 @@
                         observed_at: localInstant(observed_at),
                     });
                     clearRecommendation();
-                    renderLedger({ observations: upsert(routing.observations, observation,
-                        (left, right) => left.project === right.project && left.payer === right.payer) });
+                    renderObservations(upsert(routing.observations, observation,
+                        (left, right) => left.project === right.project && left.payer === right.payer));
                     return "Balances saved";
                 },
                 "reserve-form": async (form, { job }) => {
@@ -1171,7 +1175,12 @@
 
             function connectEvents() {
                 const events = new EventSource("/api/events");
-                events.addEventListener("update", (event) => applySnapshot(JSON.parse(event.data)));
+                let previous;
+                events.addEventListener("update", ({ data }) => {
+                    if (data === previous) return;
+                    previous = data;
+                    applySnapshot(JSON.parse(data));
+                });
             }
 
             async function selectActiveSlot(slot) {
@@ -1319,7 +1328,11 @@
             el("inventory-filter").addEventListener("input", renderInventory);
             el("routing-btn").addEventListener("click", async () => {
                 el("routing").showModal();
-                await routingAction(async () => renderLedger(await routeRequest("status")));
+                await routingAction(async () => {
+                    const { observations, receipts } = await routeRequest("status");
+                    renderObservations(observations);
+                    renderReceipts(receipts);
+                });
             });
             Object.keys(routeForms).forEach((id) => el(id).addEventListener("submit", submitRoute));
             el("recommend-form").addEventListener("input", clearRecommendation);
