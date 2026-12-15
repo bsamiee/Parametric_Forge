@@ -1,4 +1,13 @@
-{ config, fleetSsh, ... }:
+{
+  config,
+  renderKnownHosts,
+  renderSshConfig,
+  sshAuthorizedKeys,
+  sshClientBlocks,
+  sshKnownHosts,
+  withSystem,
+  ...
+}:
 let
   inherit (config.local.secrets) refs;
   inherit (config.local) manifest;
@@ -20,6 +29,7 @@ in
       json = pkgs.formats.json { };
       powertoys = import ./_powertoys.nix { inherit lib; };
       prlctl = "${app.path}/Contents/MacOS/prlctl";
+      identity = withSystem pkgs.stdenv.hostPlatform.system ({ config, ... }: config.local.apps.identity);
       # Parallels rows this host launches; each row names its VM, tailnet node, guest account and apply command
       guests = lib.filterAttrs (
         _: row: row.modality == "vm-parallels" && row.launchHost == config.local.host.name
@@ -214,7 +224,11 @@ in
               lib
               pkgs
               config
-              fleetSsh
+              renderKnownHosts
+              renderSshConfig
+              sshAuthorizedKeys
+              sshClientBlocks
+              sshKnownHosts
               row
               share
               paths
@@ -701,6 +715,11 @@ in
             for snap in "''${snaps[@]}"; do
               prl snapshot-delete "$vm" -i "$snap" >/dev/null
             done
+
+            # --- [IDENTITY]
+
+            # Guest OpenSSH makes its own host key, which identity records in the checkout for the next redeploy
+            (cd ${lib.escapeShellArg config.local.host.flakeRoot} && ${lib.getExe identity} ${lib.escapeShellArg row.name})
           '';
         };
     in

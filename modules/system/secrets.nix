@@ -189,7 +189,7 @@ in
                 secrets.${cfg.dir}.d = secretDirAccess // {
                   user = "root";
                 };
-                ssh."${host.homeDir}/.ssh".d = lib.mkIf (host.keys.items ? operator) {
+                ssh."${host.homeDir}/.ssh".d = lib.mkIf (host.keys.items ? user) {
                   user = user.username;
                   group = "users";
                   mode = "0700";
@@ -199,12 +199,12 @@ in
               services.onepassword-secrets = {
                 enable = opnix.secrets != { };
                 # OpenSSH reads a private key only with its closing newline, which 1Password drops
-                secrets.operatorSshKey = lib.mkIf (host.keys.items ? operator) {
-                  reference = refs.${host.keys.items.operator}.ref;
+                secrets.userSshKey = lib.mkIf (host.keys.items ? user) {
+                  reference = refs.${host.keys.items.user}.ref;
                 };
-                templates.operatorSshKey = lib.mkIf (host.keys.items ? operator) {
+                templates.userSshKey = lib.mkIf (host.keys.items ? user) {
                   path = "${host.homeDir}/.ssh/id_ed25519";
-                  content = "${opnix.placeholder.operatorSshKey}\n";
+                  content = "${opnix.placeholder.userSshKey}\n";
                   owner = user.username;
                   group = "users";
                   mode = "0600";

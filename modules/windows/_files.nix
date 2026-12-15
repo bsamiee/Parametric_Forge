@@ -3,7 +3,11 @@
   lib,
   pkgs,
   config,
-  fleetSsh,
+  renderKnownHosts,
+  renderSshConfig,
+  sshAuthorizedKeys,
+  sshClientBlocks,
+  sshKnownHosts,
   row,
   share,
   paths,
@@ -100,14 +104,14 @@ in
         AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys
     '';
     "%ProgramData%\\ssh\\administrators_authorized_keys" = pkgs.writeText "authorized_keys" (
-      lib.concatLines (fleetSsh.authorizedKeys config.local)
+      lib.concatLines (sshAuthorizedKeys config.local)
     );
     "%ProgramData%\\ssh\\ssh_known_hosts" = pkgs.writeText "ssh_known_hosts" (
-      fleetSsh.renderKnownHosts (fleetSsh.knownHosts config.local.site)
+      renderKnownHosts (sshKnownHosts config.local.site)
     );
     # Win32-OpenSSH has no connection sharing
     "%ProgramData%\\ssh\\ssh_config" = pkgs.writeText "ssh_config" (
-      fleetSsh.clientBlocks config.local.site row
+      sshClientBlocks config.local.site row
       |> map (
         block:
         block
@@ -119,7 +123,7 @@ in
           ];
         }
       )
-      |> fleetSsh.renderBlocks
+      |> renderSshConfig
     );
     # Tailscale logging off, as on the Mac
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" =

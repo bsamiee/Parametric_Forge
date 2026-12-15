@@ -6,17 +6,10 @@
 }:
 let
 
-  # --- [FLEET_VIEW] ---------------------------------------------------------------------
+  # --- [KEYS] ---------------------------------------------------------------------------
 
-  sshValue = value: { bool = lib.boolToYesNo value; }.${builtins.typeOf value} or (toString value);
-  # Blocks keep their list order, since ssh_config applies the first value it reads for each keyword
-  renderBlocks = lib.concatMapStringsSep "\n" (
-    block:
-    "Host ${block.pattern}\n"
-    + lib.concatMapAttrsStringSep "" (key: value: "  ${key} ${sshValue value}\n") block.settings
-  );
   # Root's daemon reads this file too, so remote builds verify peers without accept-new
-  knownHosts =
+  sshKnownHosts =
     { hosts, network, ... }:
     {
       "github.com".publicKey =
@@ -39,12 +32,22 @@ let
   renderKnownHosts = lib.concatMapAttrsStringSep "" (
     name: entry: "${lib.concatStringsSep "," (entry.hostNames or [ name ])} ${entry.publicKey}\n"
   );
-  # Every host's operator identity beside the agent-held key, so each host reaches every other
-  authorizedKeys =
+  # Every host's user key beside the agent-held key, so each host reaches every other
+  sshAuthorizedKeys =
     { user, site, ... }:
-    lib.unique ([ user.signingKey ] ++ lib.mapAttrsToList (_: peer: peer.keys.operator) site.hosts);
+    lib.unique ([ user.signingKey ] ++ lib.mapAttrsToList (_: peer: peer.keys.user) site.hosts);
+
+  # --- [CLIENT_BLOCKS] ------------------------------------------------------------------
+
+  sshValue = value: { bool = lib.boolToYesNo value; }.${builtins.typeOf value} or (toString value);
+  # Blocks keep their list order, since ssh_config applies the first value it reads for each keyword
+  renderSshConfig = lib.concatMapStringsSep "\n" (
+    block:
+    "Host ${block.pattern}\n"
+    + lib.concatMapAttrsStringSep "" (key: value: "  ${key} ${sshValue value}\n") block.settings
+  );
   # Guests with a forwarded port answer only on their launch host's loopback, other peers by tailnet name and uplink
-  clientBlocks =
+  sshClientBlocks =
     { hosts, network, ... }:
     source:
     let
@@ -88,38 +91,36 @@ let
         }
         .${lib.boolToString (onLoopback peer)};
     in
-    removeAttrs hosts [ source.name ]
-    |> lib.filterAttrs (_: peer: peer.sshPort == null || onLoopback peer)
-    |> lib.attrValues
-    |> lib.concatMap routes
-    |> (
-      blocks:
-      blocks
-      ++ [
-        {
-          pattern = "*";
-          # Per-user socket path under /tmp needs no directory on any account, root included
-          settings = {
-            ControlMaster = "auto";
-            ControlPath = "/tmp/ssh-%i-%C";
-            ControlPersist = "10m";
-            ServerAliveInterval = 60;
-          };
-        }
-      ]
-    );
+    (
+      removeAttrs hosts [ source.name ]
+      |> lib.filterAttrs (_: peer: peer.sshPort == null || onLoopback peer)
+      |> lib.attrValues
+      |> lib.concatMap routes
+    )
+    ++ [
+      {
+        pattern = "*";
+        # Per-user socket path under /tmp needs no directory on any account, root included
+        settings = {
+          ControlMaster = "auto";
+          ControlPath = "/tmp/ssh-%i-%C";
+          ControlPersist = "10m";
+          ServerAliveInterval = 60;
+        };
+      }
+    ];
 in
 {
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  _module.args.fleetSsh = {
+  _module.args = {
     inherit
-      authorizedKeys
-      clientBlocks
-      knownHosts
-      renderBlocks
       renderKnownHosts
+      renderSshConfig
+      sshAuthorizedKeys
+      sshClientBlocks
+      sshKnownHosts
       ;
   };
 
@@ -154,7 +155,7 @@ in
 
           # --- [KNOWN_HOSTS]
 
-          programs.ssh.knownHosts = knownHosts config.local.site;
+          programs.ssh.knownHosts = sshKnownHosts config.local.site;
 
           # --- [REMOTE_BUILDS]
 
@@ -187,7 +188,7 @@ in
 
         # --- [CLIENT]
 
-        programs.ssh.extraConfig = renderBlocks (clientBlocks config.local.site config.local.host);
+        programs.ssh.extraConfig = renderSshConfig (sshClientBlocks config.local.site config.local.host);
 
         # --- [REMOTE_LOGIN]
 
@@ -220,7 +221,7 @@ in
           # --- [CLIENT]
 
           programs.ssh.hosts =
-            clientBlocks config.local.site config.local.host
+            sshClientBlocks config.local.site config.local.host
             |> lib.imap1 (
               index: block: lib.nameValuePair block.pattern (block.settings // { order = 100 * index; })
             )
@@ -228,7 +229,7 @@ in
 
           # --- [OPENSSH]
 
-          # Declared keys alone log in, so a key dropped from the fleet stops working on the next switch
+          # Declared keys alone log in, so a key removed from identities.json stops working on the next switch
           services.openssh = {
             authorizedKeysInHomedir = false;
             settings = {

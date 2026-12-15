@@ -1,10 +1,10 @@
 {
   config,
-  fleetSsh,
   inputs,
   lib,
   mkDerived,
   nixFor,
+  sshAuthorizedKeys,
   siteOptions,
   ...
 }:
@@ -385,7 +385,7 @@ in
             url = "file://${host.flakeRoot}";
           };
         };
-        # Every host but a guest offloads to the fleet's builders, which serve their store to nix-ssh over Tailscale SSH
+        # Every host but a guest offloads to hosts with a builder row, which serve their store to nix-ssh over Tailscale SSH
         buildMachines = lib.optionals (!isVm) (
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (_: peer: peer.builder != null)
@@ -582,12 +582,12 @@ in
             );
           };
         };
-        # Builders take fleet builds as the trusted nix-ssh user, its forced daemon command covering logins past Tailscale SSH
+        # Builders take peers' builds as the trusted nix-ssh user, its forced daemon command covering logins past Tailscale SSH
         nix.sshServe = lib.mkIf (host.builder != null) {
           enable = true;
           protocol = "ssh-ng";
           trusted = true;
-          keys = fleetSsh.authorizedKeys config.local;
+          keys = sshAuthorizedKeys config.local;
         };
         programs.nh.clean.dates = "daily";
         systemd.services.nh-clean.serviceConfig = lib.mkIf config.programs.nh.clean.enable {

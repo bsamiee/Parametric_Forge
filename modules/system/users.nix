@@ -1,12 +1,11 @@
 {
-  fleetSsh,
+  sshAuthorizedKeys,
   lib,
   mkDerived,
   ...
 }:
 let
   inherit (lib) mkOption types;
-  inherit (fleetSsh) authorizedKeys;
 
   # --- [USER_SCHEMA] --------------------------------------------------------------------
 
@@ -144,7 +143,7 @@ in
 
         users.users.${user.username} = {
           home = host.homeDir;
-          openssh.authorizedKeys.keys = authorizedKeys config.local;
+          openssh.authorizedKeys.keys = sshAuthorizedKeys config.local;
         };
       };
 
@@ -202,7 +201,7 @@ in
             linger = host.homeManager || lib.elem "agent-host" host.roles;
           };
           root = {
-            openssh.authorizedKeys.keys = authorizedKeys config.local;
+            openssh.authorizedKeys.keys = sshAuthorizedKeys config.local;
             # Provider console logs in with this install-placed hash when neither SSH path answers
             hashedPasswordFile = lib.mkIf host.deploy config.local.machineSecrets.rootPassword;
           };

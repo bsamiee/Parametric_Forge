@@ -347,7 +347,7 @@ in
       '';
     };
 
-  # Servers carry no Home Manager, so a store copy of the operator's public key selects the forwarded agent key
+  # Servers carry no Home Manager, so a store copy of the user's public key selects the forwarded agent key
   config.flake.modules.nixos.role-agent-host =
     { config, pkgs, ... }:
     {

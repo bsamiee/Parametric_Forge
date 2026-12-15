@@ -12,7 +12,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config) systems;
-  # Public halves the identity app records, while 1Password holds each private half
+  # Public halves the identity app records, while 1Password holds each private half it generates
   identities = lib.importJSON ./identities.json;
   sshKey = types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}";
   inherit (config.local)
@@ -173,22 +173,21 @@ let
         # Memory and persistent data disk in MiB a guest's launcher allocates, and a guest without a disk keeps no state
         memory = nullable types.ints.positive;
         disk = nullable types.ints.positive;
-        # Install generates a deployed host's key, and a NixOS host without Home Manager has no agent to sign with
+        # The identity app generates a deployed host's key, and a NixOS host without Home Manager has no agent to sign with
         keys =
           let
             generated =
-              lib.optional config.deploy "host"
-              ++ lib.optional (spec.eval != null && !config.homeManager) "operator";
+              lib.optional config.deploy "host" ++ lib.optional (spec.eval != null && !config.homeManager) "user";
           in
           mkDerived
             (record {
-              host = nullable sshKey;
-              operator = mkOption { type = sshKey; };
-              items = defaultOption (types.attrsOf types.str) { };
+              host = mkOption { type = types.nullOr sshKey; };
+              user = mkOption { type = sshKey; };
+              items = mkOption { type = types.attrsOf types.str; };
             })
             {
               host = identities.${name}.host or null;
-              operator = identities.${name}.operator or users.${config.user}.signingKey;
+              user = identities.${name}.user or users.${config.user}.signingKey;
               items = lib.genAttrs generated (kind: "${lib.toUpper name}_SSH_${lib.toUpper kind}_KEY");
             };
         # Root partition LUKS state the install wrote, which only a reinstall changes

@@ -47,21 +47,23 @@ in
 
       # --- [IDENTITY]
 
-      # Missing private halves go to 1Password, each public half into identities.json, and a change returns 1
+      # Missing private halves go to 1Password through a scratch directory the subshell removes, and each public half into identities.json in place
       identityOf =
         name: host:
         let
           record = kind: source: ''
             key=''${ ${source} | cut -d' ' -f1-2; }
             [[ $key == ssh-ed25519\ * ]] || die ${lib.escapeShellArg "${name} answered no Ed25519 ${kind} key"}
-            jq --arg host ${name} --arg kind ${kind} --arg key "$key" '.[$host][$kind] = $key' -- "$identities" >"$identities.new"
-            mv -f -- "$identities.new" "$identities"
+            json=''${ jq --indent 4 --arg host ${name} --arg kind ${kind} --arg key "$key" '.[$host][$kind] = $key' -- "$identities"; }
+            printf '%s\n' "$json" >"$identities"
           '';
         in
         ''
-          Identity.${name}() {
-            local before key
-            before=''${ sha256sum -- "$identities"; }
+          Identity.${name}() (
+            umask 077
+            keys=''${ mktemp -d; }
+            trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
+            trap 'rm -rf -- "$keys"' EXIT
             ${lib.concatMapAttrsStringSep "\n" (kind: title: ''
               op item get ${title} --vault ${vault} >/dev/null 2>&1 || {
                 ssh-keygen -q -t ed25519 -N "" -C ${title} -f "$keys/${kind}"
@@ -77,21 +79,18 @@ in
               op item get ${item name "ROOT_PASSWORD"} --vault ${vault} >/dev/null 2>&1 ||
                 op item create --vault ${vault} --category password --title ${item name "ROOT_PASSWORD"} --generate-password=32,letters,digits >/dev/null
             ''}
-            [[ ''${ sha256sum -- "$identities"; } == "$before" ]]
-          }
+          )
         '';
-      # Keys land in a private scratch directory, and identities.json sits in the checkout the command runs from
+      # identities.json sits in the checkout the command runs from, and its hash at start tells whether a run recorded keys
       identityPreamble = name: ''
         set -Eeuo pipefail
         shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
         enable mkdir mktemp rm
         trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
         die() { printf '${name}: %s\n' "$*" >&2; exit 1; }
-        umask 077
         root=''${ git rev-parse --show-toplevel; }
         identities=$root/modules/hosts/identities.json
-        keys=''${ mktemp -d; }
-        trap 'rm -rf -- "$keys"' EXIT
+        before=''${ sha256sum -- "$identities"; }
         ${lib.concatMapAttrsStringSep "\n" identityOf config.local.hosts}
       '';
       identityInputs = [
@@ -185,8 +184,9 @@ in
         in
         ''
           Host.${name}() {
+            Identity.${name}
             # Keys recorded now reach the configuration only through a fresh evaluation
-            Identity.${name} || exec nix run "$root#install" -- "''${argv[@]}"
+            [[ ''${ sha256sum -- "$identities"; } == "$before" ]] || exec nix run "$root#install" -- "''${argv[@]}"
         ''
         + lib.optionalString (host.keys.host != null) ''
           # Exit 255 means no session under the configured host key, as on a provider image or installer
@@ -284,7 +284,9 @@ in
               printf '%s\n' ${lib.escapeShellArg "usage: identity {${lib.concatStringsSep "|" (lib.attrNames config.local.hosts)}}"} >&2
               exit 2
             }
-            "Identity.$target" || printf 'identity: recorded new keys for %s in %s\n' "$target" "$identities" >&2
+            "Identity.$target"
+            [[ ''${ sha256sum -- "$identities"; } == "$before" ]] ||
+              printf 'identity: recorded new keys for %s in %s\n' "$target" "$identities" >&2
           '';
           meta.description = "Record a host's SSH identities and create its missing 1Password items";
         };
