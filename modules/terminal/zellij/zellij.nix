@@ -312,10 +312,6 @@ in
             settings = statusbar.settingsJson;
           }
         );
-      }
-      // lib.optionalAttrs isDarwin {
-        # WezTerm strips TERM_PROGRAM across reattaches, so Darwin selects OSC 9 while Linux keeps Zellij's auto detection
-        host_notification_protocol = "osc9";
       };
       configDir = pkgs.linkFarm "zellij-config" (
         lib.mapAttrs' (name: plugin: lib.nameValuePair pluginPaths.${name} plugin.source) plugins

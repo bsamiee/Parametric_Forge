@@ -268,6 +268,26 @@
       # --- [WEZTERM_LUA] ----------------------------------------------------------------
 
       eventOptions = {
+        # New children drop terminal, Zellij, Home Manager and agent state the GUI inherited, and each variable that makes zsh skip its prompt; attached sessions keep theirs
+        launch_environment = ''
+          unset -m ${
+            lib.escapeShellArgs (
+              [
+                "WEZTERM_*"
+                "TERM_PROGRAM*"
+                "__HM_*"
+                "ZELLIJ*"
+                "CODEX_*"
+                "CLAUDECODE*"
+                "ANTIGRAVITY_AGENT*"
+                "NO_COLOR"
+              ]
+              ++ config.local.shell.nonInteractiveEnvVars
+            )
+          }
+          for pager (PAGER GIT_PAGER GH_PAGER) [[ ''${(P)pager-} != cat ]] || unset $pager
+          exec "$@"
+        '';
         paths = {
           zsh = host.shell;
           zellij = "${config.home.profileDirectory}/bin/${baseNameOf (lib.getExe config.local.zellij.package)}";

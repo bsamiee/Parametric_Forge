@@ -1,15 +1,6 @@
 local wezterm = require("wezterm")
 local act = wezterm.action
 
--- --- [LAUNCH_ENVIRONMENT] --------------------------------------------------------------
-
--- New children drop terminal, Zellij, Home Manager and agent state the GUI inherited; attached sessions keep theirs
-local launch_environment = [=[
-    unset -m 'WEZTERM_*' 'TERM_PROGRAM*' '__HM_*' 'ZELLIJ*' 'CODEX_*' 'CLAUDECODE*' 'ANTIGRAVITY_AGENT*' NO_COLOR
-    for pager (PAGER GIT_PAGER GH_PAGER) [[ ${(P)pager-} != cat ]] || unset $pager
-    exec "$@"
-]=]
-
 -- --- [COMPOSITION] ---------------------------------------------------------------------
 
 local function apply_to_config(config, options)
@@ -17,7 +8,7 @@ local function apply_to_config(config, options)
 
     local zsh_path = options.paths.zsh
     local function managed_args(...)
-        return { zsh_path, "-fc", launch_environment, "zsh", ... }
+        return { zsh_path, "-fc", options.launch_environment, "zsh", ... }
     end
 
     local function zellij(...)
@@ -30,7 +21,7 @@ local function apply_to_config(config, options)
             args = default_prog or {
                 zsh_path,
                 "-fc",
-                "cd || exit\n" .. launch_environment,
+                "cd || exit\n" .. options.launch_environment,
                 "zsh",
                 options.paths.zellij,
                 "attach",
