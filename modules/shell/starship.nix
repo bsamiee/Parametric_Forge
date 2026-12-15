@@ -135,7 +135,7 @@
           };
           git_state.style = "attention";
           git_status = {
-            # Gitoxide misses the counts of the largest repository; git returns them, faster without fsmonitor under load
+            # Git reads its untracked cache where gitoxide walks every folder, halving the prompt in the largest repository
             use_git_executable = true;
             ignore_submodules = true;
             format = "([\\[ ](muted)$all_status$ahead_behind[\\]](muted) )";
@@ -238,7 +238,7 @@
 
       # Async render: placeholder keeps the final layout until starship answers, TRAPINT covers reads that skip zle-line-finish
       programs.zsh.initContent = lib.mkOrder zshOrder.starship ''
-        ${zshTermGuard} && {
+        if ${zshTermGuard}; then
           zmodload -F zsh/system p:sysparams 2>/dev/null || :
           source ${starshipInit}/init.zsh
           PROMPT='${"$"}{_starship_prompt}'
@@ -290,7 +290,7 @@
           autoload -Uz add-zle-hook-widget
           add-zle-hook-widget zle-line-finish _starship_async_cancel
           add-zle-hook-widget zle-line-finish _transient-prompt-apply
-        }
+        fi
       '';
     };
 }

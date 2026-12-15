@@ -1,7 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     mem,
-    time::{Duration, Instant},
 };
 
 use zellij_tile::prelude::{
@@ -9,7 +8,7 @@ use zellij_tile::prelude::{
     PermissionStatus, PipeMessage, RenderResponse, Slot, SlotId, SlotKind, TabInfo,
     ZellijSharedPlugin, actions::Action, focus_pane_with_id, get_plugin_ids,
     highlight_and_unhighlight_panes, list_clients, rebind_keys, register_shared_plugin,
-    request_permission, run_action, set_selectable, set_timeout, subscribe,
+    request_permission, run_action, set_selectable, subscribe, switch_tab_to,
 };
 
 use crate::{
@@ -18,10 +17,6 @@ use crate::{
     config::Config,
     line::{Hit, Line},
 };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const HOVER_TIMEOUT: Duration = Duration::from_secs(10);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -45,7 +40,7 @@ enum Effect {
     },
     Act(Box<Action>),
     FocusPane(PaneId),
-    SetTimeout(Duration),
+    SwitchTab(u32),
 }
 
 #[derive(Default)]
@@ -66,12 +61,6 @@ impl Outcome {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Hover {
-    hit: Hit,
-    until: Instant,
-}
-
 #[derive(Clone, Default, PartialEq)]
 struct Mode {
     input: InputMode,
@@ -82,7 +71,7 @@ struct Mode {
 struct Client {
     mode: Mode,
     tabs: Vec<TabInfo>,
-    hover: Option<Hover>,
+    hover: Option<Hit>,
 }
 
 #[derive(Default)]
@@ -101,7 +90,6 @@ struct StatusBar {
     clients: BTreeMap<ClientId, Client>,
     attention: Attention,
     focus: BTreeMap<ClientId, PaneId>,
-    hover_timer_pending: bool,
     list_clients_pending: bool,
     highlighted: Option<BTreeSet<PaneId>>,
     rebound: RebindState,
@@ -147,7 +135,7 @@ impl StatusBar {
 
     // --- [EVENTS]
 
-    fn update(&mut self, event: Event, context: EventContext, now: Instant) -> Outcome {
+    fn update(&mut self, event: Event, context: EventContext) -> Outcome {
         match event {
             Event::PermissionRequestResult(PermissionStatus::Granted) => {
                 self.rebound = RebindState::Granted {
@@ -156,7 +144,6 @@ impl StatusBar {
                 };
                 Outcome::new(None, [Effect::RebindNextKeys])
             }
-            Event::Timer(_) => self.expire(now),
             Event::ModeUpdate(info) => {
                 let mode = Mode {
                     input: info.mode,
@@ -196,7 +183,7 @@ impl StatusBar {
                 let highlight = (moved && self.highlighted.is_some()).then(|| self.highlight());
                 Outcome::new(None, highlight.flatten())
             }
-            Event::Mouse(mouse) => self.track_mouse(mouse, context, now),
+            Event::Mouse(mouse) => self.track_mouse(mouse, context),
             _ => Outcome::default(),
         }
     }
@@ -229,7 +216,7 @@ impl StatusBar {
             mode: client.mode.input,
             session: &client.mode.session,
             tabs: &client.tabs,
-            hover: client.hover.map(|hover| hover.hit),
+            hover: client.hover,
         };
         let line = bar.draw(config, &self.attention, view, cols);
         Some(
@@ -275,23 +262,6 @@ impl StatusBar {
         }
     }
 
-    fn expire(&mut self, now: Instant) -> Outcome {
-        let render = merged(self.clients.iter_mut().filter_map(|(&client_id, client)| {
-            client
-                .hover
-                .take_if(|hover| hover.until <= now)
-                .map(|_| RenderResponse::Client(client_id))
-        }));
-        let pending = self
-            .clients
-            .values()
-            .filter_map(|client| client.hover)
-            .map(|hover| hover.until.saturating_duration_since(now))
-            .min();
-        self.hover_timer_pending = pending.is_some();
-        Outcome::new([render], pending.map(Effect::SetTimeout))
-    }
-
     fn track_panes(&mut self, manifest: &PaneManifest) -> Outcome {
         let next = self.attention.update(manifest);
         let first = self.highlighted.is_none();
@@ -331,7 +301,8 @@ impl StatusBar {
 
     // --- [POINTER]
 
-    fn track_mouse(&mut self, mouse: Mouse, context: EventContext, now: Instant) -> Outcome {
+    /// Zellij reports the pointer leaving a bar as a hover past its last column, which clears the hit.
+    fn track_mouse(&mut self, mouse: Mouse, context: EventContext) -> Outcome {
         context.slot_id.zip(context.client_id).map_or_else(
             Outcome::default,
             |drawn @ (slot_id, client_id)| {
@@ -343,16 +314,10 @@ impl StatusBar {
                     (Mouse::Hover(_, column), Some(Bar::Top)) => {
                         let hit = hit(column);
                         let client = self.clients.entry(client_id).or_default();
-                        let changed = client.hover.map(|hover| hover.hit) != hit;
-                        client.hover = hit.map(|hit| Hover {
-                            hit,
-                            until: now + HOVER_TIMEOUT,
-                        });
-                        let schedule = hit.is_some() && !self.hover_timer_pending;
-                        self.hover_timer_pending |= schedule;
                         Outcome::new(
-                            changed.then_some(RenderResponse::Client(client_id)),
-                            schedule.then_some(Effect::SetTimeout(HOVER_TIMEOUT)),
+                            (mem::replace(&mut client.hover, hit) != hit)
+                                .then_some(RenderResponse::Client(client_id)),
+                            None,
                         )
                     }
                     _ => Outcome::default(),
@@ -370,9 +335,14 @@ impl StatusBar {
                 client_id,
                 self.attention.counted(count).map(|(item, _)| item.id),
             ),
-            Hit::Tab(id) => u64::try_from(id)
-                .ok()
-                .map(|id| Effect::Act(Box::new(Action::GoToTabById { id }))),
+            Hit::Tab(id) => self
+                .clients
+                .get(&client_id)?
+                .tabs
+                .iter()
+                .find(|tab| tab.tab_id == id)
+                .and_then(|tab| u32::try_from(tab.position + 1).ok())
+                .map(Effect::SwitchTab),
             Hit::Session => Some(Effect::Act(Box::new(Action::ToggleSessionCard))),
         }
     }
@@ -420,7 +390,7 @@ fn execute(config: &Config, effects: impl IntoIterator<Item = Effect>) {
         } => highlight_and_unhighlight_panes(highlight, unhighlight),
         Effect::Act(action) => run_action(*action, BTreeMap::new()),
         Effect::FocusPane(id) => focus_pane_with_id(id, false, false),
-        Effect::SetTimeout(wait) => set_timeout(wait.as_secs_f64()),
+        Effect::SwitchTab(index) => switch_tab_to(index),
     });
 }
 
@@ -465,7 +435,6 @@ impl ZellijSharedPlugin for Plugin {
                     EventType::PaneUpdate,
                     EventType::ListClients,
                     EventType::Mouse,
-                    EventType::Timer,
                 ]);
                 self.0 = Some((config, StatusBar::default()));
             }
@@ -491,7 +460,7 @@ impl ZellijSharedPlugin for Plugin {
     }
 
     fn update(&mut self, event: Event, context: EventContext) -> RenderResponse {
-        self.run(|_, bar| bar.update(event, context, Instant::now()))
+        self.run(|_, bar| bar.update(event, context))
     }
 
     fn pipe(&mut self, message: PipeMessage, context: EventContext) -> RenderResponse {

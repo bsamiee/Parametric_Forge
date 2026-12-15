@@ -149,7 +149,6 @@ in
 
         # --- [SHELL_OPTIONS]
 
-        defaultKeymap = "emacs";
         autocd = true;
         setOptions = [
           "AUTO_PUSHD"
@@ -197,17 +196,21 @@ in
           (lib.mkOrder zshOrder.fpathPreinit ''
             autoload -Uz add-zsh-hook
           '')
+          # bindkey loads zsh/zle, so keymaps bind only where a line gets edited, and -e stays explicit as an EDITOR path holding vi selects viins
           (lib.mkOrder zshOrder.keys ''
-            bindkey -M emacs '^[[H' beginning-of-line
-            bindkey -M emacs '^[[F' end-of-line
-            bindkey -M emacs '^[[1~' beginning-of-line
-            bindkey -M emacs '^[[4~' end-of-line
-            bindkey -M emacs '^[[3~' delete-char
-            bindkey -M emacs '^[[5~' beginning-of-buffer-or-history
-            bindkey -M emacs '^[[6~' end-of-buffer-or-history
+            if ${zshHasEditor} && [[ -z ''${ZSH_EXECUTION_STRING+x} ]]; then
+              bindkey -e
+              bindkey -M emacs '^[[H' beginning-of-line
+              bindkey -M emacs '^[[F' end-of-line
+              bindkey -M emacs '^[[1~' beginning-of-line
+              bindkey -M emacs '^[[4~' end-of-line
+              bindkey -M emacs '^[[3~' delete-char
+              bindkey -M emacs '^[[5~' beginning-of-buffer-or-history
+              bindkey -M emacs '^[[6~' end-of-buffer-or-history
+            fi
           '')
           (lib.mkOrder zshOrder.deferredLoader ''
-            ${zshHasEditor} && {
+            if ${zshHasEditor}; then
               autoload -Uz add-zle-hook-widget
               _zsh-deferred-load() {
                 add-zle-hook-widget -d line-init _zsh-deferred-load
@@ -216,10 +219,10 @@ in
                 source ${deferredInit}/init.zsh
               }
               add-zle-hook-widget line-init _zsh-deferred-load
-            }
+            fi
           '')
           (lib.mkOrder zshOrder.terminalMarks ''
-            ${zshTermGuard} && {
+            if ${zshTermGuard}; then
               typeset -gi _terminal_command=0
               _terminal-encode() {
                 local LC_ALL=C
@@ -244,11 +247,11 @@ in
               add-zsh-hook precmd _terminal-marks-precmd
               add-zsh-hook preexec _terminal-marks-preexec
               PROMPT=$'%{\e]133;A;k=i\a%}'$PROMPT$'%{\e]133;B\a%}'
-            }
+            fi
           '')
           (lib.mkOrder zshOrder.sessionEnvRefresh ''
             # Seed key comes from the generation embedded in .zshenv, even during a profile switch
-            zmodload -F zsh/stat b:zstat 2>/dev/null && {
+            if zmodload -F zsh/stat b:zstat 2>/dev/null; then
               _session-env-key() { local -A st; zstat -H st -- $1 2>/dev/null && REPLY=$st[device]:$st[inode]:$st[mtime] }
               () { local REPLY=; _session-env-key "$_session_env_source"; typeset -g _session_env_key=$REPLY }
               _session-env-refresh() {
@@ -258,7 +261,7 @@ in
                 return 0
               }
               add-zsh-hook precmd _session-env-refresh
-            }
+            fi
           '')
         ];
       };
