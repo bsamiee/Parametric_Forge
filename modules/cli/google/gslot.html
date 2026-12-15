@@ -617,7 +617,7 @@
                 lastModelsKey: "",
             };
             const inventory = { snapshot: null };
-            const routing = { recommendation: null };
+            const routing = { recommendation: null, observations: [], receipts: [] };
 
             const el = (id) => document.getElementById(id);
 
@@ -801,9 +801,9 @@
                 const route = chatPayer();
                 const pending = Boolean(state.abortController);
                 const current = samePayer(route, payerIdentity(activeAccount()));
-                options(owner, state.status.slots.filter(s => s.key_ready || s.slot === state.chatSlot), `Default · ${defaultSlot()}`);
+                options(owner, (state.status?.slots ?? []).filter(s => s.key_ready || s.slot === state.chatSlot), `Default · ${defaultSlot()}`);
                 owner.value = state.chatSlot;
-                owner.disabled = pending || Boolean(state.threadRoute || state.chatJob);
+                owner.disabled = pending || !state.status || Boolean(state.threadRoute || state.chatJob);
                 el("model-select").disabled = pending || !state.selectedGeminiModel;
                 el("send-btn").disabled = pending || state.readingImages || !state.selectedGeminiModel || !current;
                 el("attach-btn").disabled = pending || state.readingImages;
@@ -961,32 +961,45 @@
             // --- [GEMINI_JOBS] -----------------------------------------------------------------
 
             const routeRequest = (action, values = {}) => post("/api/route", { action, ...values });
-            const receiptCommand = (job) => `gslot api --job '${job.replaceAll("'", "'\\''")}' …`;
+            const receiptCommand = (job) => `gslot api --job ${job}`;
             const pendingReceipt = (receipt) => receipt.status === "reserved";
 
-            function renderLedger({ observations, receipts }) {
+            function renderLedger({ observations = routing.observations, receipts = routing.receipts } = {}) {
+                const openJobs = new Set(Array.from(el("route-receipts").querySelectorAll("details[open]"), (row) => row.dataset.job));
+                Object.assign(routing, { observations, receipts });
                 el("route-observations").innerHTML = observations.map((row) => `
-                    <p class="hint">${esc([row.slot, row.project, observed(row.observed_at),
-                        `Gross ${money(row.gross_spent)}`, row.prepay == null ? "Postpay" : `Prepay ${money(row.prepay)}`].join(" · "))}</p>
-                    <p class="hint">${esc(row.grants.map(({ amount, expires }) => `${money(amount)} through ${expires}`).join(" · ") || "No eligible grants recorded")}</p>`).join("");
+                    <p class="hint">${esc([row.slot, row.project, `Payer ${row.payer}`, `Read ${observed(row.observed_at)}`,
+                        `Gross ${money(row.gross_spent)}`, row.prepay == null ? "Postpay" : `Prepay ${money(row.prepay)}`,
+                        ...row.grants.map(({ amount, expires }) => `${money(amount)} expires ${expires}`)].join(" · "))}</p>`).join("");
                 el("route-receipts").innerHTML = receipts.map((receipt) => `
-                    <details class="spaced">
+                    <details class="spaced" data-job="${esc(receipt.job)}"${openJobs.has(receipt.job) ? " open" : ""}>
                         <summary>${esc([receipt.job, receipt.slot, receipt.status, money(receipt.estimate)].join(" · "))}</summary>
-                        <p class="hint">${esc([receipt.project, `Payer ${receipt.payer}`, `Complete by ${receipt.complete_by}`].join(" · "))}</p>
+                        <p class="hint">${esc([receipt.project, `Payer ${receipt.payer}`, `Complete by ${receipt.complete_by} Pacific`].join(" · "))}</p>
                         ${pendingReceipt(receipt) ? `
-                            <p class="hint"><code>${esc(receiptCommand(receipt.job))}</code></p>
+                            <p class="hint">Prefix Gemini CLI arguments with <code>${esc(receiptCommand(receipt.job))}</code></p>
                             <form class="fields" data-job="${esc(receipt.job)}">
-                                <label>Posted gross (USD) <input name="gross" type="number" min="0" step="0.01" required /></label>
-                                <label>Applied credits (USD) <input name="credits" type="number" min="0" step="0.01" required /></label>
-                                <label title="Use the posting time when a saved balance already includes the charge">Posted at (local) <input name="posted_at" type="datetime-local" /></label>
-                                <label>Provider job ID <input name="provider_id" /></label>
+                                <label>Posted gross (USD) <input name="gross" type="number" min="0" step="any" required /></label>
+                                <label>Applied credits (USD) <input name="credits" type="number" min="0" step="any" required /></label>
+                                <label>Posted at (local time) <input name="posted_at" type="datetime-local" step="1" required /></label>
+                                <label>Usage date (Pacific) <input name="used_on" type="date" /></label>
+                                <label>Provider job ID <input name="provider_id" maxlength="200" /></label>
                                 <button class="btn" value="settle">Record actuals</button>
                                 <button class="btn" value="cancel" formnovalidate>Cancel reservation</button>
                                 <button class="btn" type="button" data-chat-job="${esc(receipt.job)}">Use in new chat</button>
-                            </form>` : receipt.gross != null ? `<p class="hint">Gross ${esc(money(receipt.gross))} · Credits ${esc(money(receipt.credits))}</p>` : ""}
+                            </form>` : receipt.gross != null ? `<p class="hint">${esc([
+                                `Gross ${money(receipt.gross)}`, `Credits ${money(receipt.credits)}`,
+                                receipt.posted_at && `Posted ${observed(receipt.posted_at)}`,
+                                receipt.used_on && `Used ${receipt.used_on} Pacific`,
+                                receipt.provider_id && `Provider job ${receipt.provider_id}`,
+                            ].filter(Boolean).join(" · "))}</p>` : ""}
                     </details>`).join("") || '<p class="hint">No job receipts</p>';
-                routing.receipts = receipts;
             }
+
+            const upsert = (rows, row, sameKey) => [...rows.filter((value) => !sameKey(value, row)), row];
+            const renderReceipt = (receipt) => renderLedger({
+                receipts: upsert(routing.receipts, receipt, (left, right) => left.job === right.job)
+                    .toSorted((left, right) => right.reserved_at.localeCompare(left.reserved_at)),
+            });
 
             function clearRecommendation() {
                 routing.recommendation = null;
@@ -996,21 +1009,24 @@
 
             function renderRecommendation(result, estimate) {
                 const selected = result.recommendation;
-                routing.recommendation = selected ? { estimate, selected } : null;
+                routing.recommendation = selected ? { values: { ...estimate, complete_by: result.complete_by }, selected } : null;
                 el("reserve-form").hidden = !selected;
                 el("route-candidates").innerHTML = `
-                    <p>${selected ? `Recommended payer · ${esc(selected.slot)} · ${esc(selected.project)}` : "No eligible payer for the estimate"}</p>
+                    <p>${selected ? esc([`Recommended ${selected.slot}`, selected.project, `Payer ${selected.payer}`,
+                        `Complete by ${result.complete_by} Pacific`].join(" · ")) : "No eligible payer for the estimate"}</p>
                     ${result.candidates.map((row) => `<p class="hint">${esc([row.slot, row.project, row.reason,
-                        row.headroom != null && `Cap remaining ${money(row.headroom)}`,
+                        row.observed_at && `Read ${observed(row.observed_at)}`,
+                        row.headroom != null && `Uncommitted gross cap ${money(row.headroom)}`,
                         row.grant_remaining != null && `Eligible credit ${money(row.grant_remaining)}`, row.expires && `Expires ${row.expires}`]
                         .filter(Boolean).join(" · "))}</p>`).join("")}`;
             }
 
-            async function routingAction(button, action, success = "") {
+            async function routingAction(action, success = "") {
                 if (routing.pending) return;
                 routing.pending = true;
-                if (button) button.disabled = true;
-                statusMessage("routing-status", "Reading job records…");
+                const buttons = Array.from(el("routing").querySelectorAll("form:not([method=dialog]) button:not([disabled])"));
+                buttons.forEach((button) => { button.disabled = true; });
+                statusMessage("routing-status", "Working…");
                 try {
                     await action();
                     statusMessage("routing-status", success);
@@ -1018,13 +1034,13 @@
                     statusMessage("routing-status", error.message, true);
                 } finally {
                     routing.pending = false;
-                    if (button) button.disabled = false;
+                    buttons.forEach((button) => { button.disabled = false; });
                 }
             }
 
             function addGrant() {
                 el("grant-fields").insertAdjacentHTML("beforeend", `<div class="fields spaced">
-                    <label>Remaining grant (USD) <input name="amount" type="number" min="0.01" step="0.01" required /></label>
+                    <label>Remaining grant (USD) <input name="amount" type="number" min="0" step="any" required /></label>
                     <label>Expires <input name="expires" type="date" required /></label>
                     <button class="btn" type="button" data-remove-grant>Remove grant</button>
                 </div>`);
