@@ -80,13 +80,13 @@ Open Cloud inventory in `gslot chat` or run `gslot inventory [slot] --json` to l
 
 Choose an account under This chat before sending. The conversation keeps its verified project and payer. Set default or `gslot use <slot>` sets the default for new chats and Gemini CLI calls for the calendar month.
 
-Use Gemini jobs or `gslot route --help` to record dated balances, compare payers and reserve an estimate. Apply the reservation to a new chat or run `gslot api --job <job> <gemini-api arguments>`. Use `gslot route settle` to record gross cost and applied credits, with `--used-on` for usage date and `--posted-at` for posting time. Reservations stay on the host. Google bills each project through its linked account. [Routing ledger](modules/cli/google/routing.py)
+Use Gemini jobs or `gslot route --help` to record dated balances, compare payers and reserve an estimate. Apply the reservation to a new chat or run `gslot api --job <job> <gemini-api arguments>`. Record gross cost and applied credits with `gslot route settle`. For late charges, `--used-on` records the Pacific usage date and `--posted-at` records when charges appeared. Reservations stay on the host. Google bills each project through its linked account. [Routing ledger](modules/cli/google/routing.py)
 
 Select the `Colab · <slot>` Pi instance in T3. In a project terminal, use `gslot colab <slot> --pi` on the Mac or `GOOGLE_SLOT=<slot> pi-colab` on an agent host. Pi uses the selected slot’s Colab credentials and needs a positive compute-unit balance. Pi runs tools on the selected host and sends prompts, images and tool results to llama.cpp over SSH.
 
 Forge packages the notebook’s serving cell for Pi and requests G4 first. H100 follows confirmed G4 unavailability or release of a G4 that fails hardware preflight. The cell picks the highest-fidelity quantization that fits and serves abliterated DeepSeek V4.1 Flash 1214 with vision and its full 1,048,576-token context. Prompts, images, reasoning and replies share the window.
 
-Colab meters setup and idle time. Pi keeps the GPU through tool calls and requests release on cancellation, session close, a provider switch or 15 idle minutes. If release is uncertain, inspect assignments with `GOOGLE_SLOT=<slot> colab sessions` and stop the identified assignment with `GOOGLE_SLOT=<slot> colab stop -s <session-or-endpoint>`. [Launcher](modules/cli/google/colab.py)
+Colab meters setup and idle time. Pi keeps the GPU through tool calls and requests release on cancellation, session close, a provider switch or 15 idle minutes. If release is uncertain, inspect assignments with `GOOGLE_SLOT=<slot> colab sessions`. Request release of the identified assignment with `GOOGLE_SLOT=<slot> colab stop -s <session-or-endpoint>`. [Launcher](modules/cli/google/colab.py)
 
 `gslot colab [slot]` opens Colab in the browser and loads the Drive notebook if `$XDG_STATE_HOME/colab/notebook` holds its file ID. The Drive copy has its own revision, runtime and chat history. Save results, interrupt the cell and confirm release under Manage sessions. [Notebook source](modules/cli/google/Colab_Private_LLM.ipynb)
 
