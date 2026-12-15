@@ -195,6 +195,7 @@ in
         text = ''
           shopt -s array_expand_once inherit_errexit
           enable mktemp rm
+          SECONDS=0
 
           ${workerBudgetScript}
           dir=""
@@ -210,7 +211,7 @@ in
           mapfile -d "" -t parts < <(
             jq -n --raw-output0 --slurpfile derivations "$dir/derivations" \
               --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} \
-              --argjson started "$EPOCHSECONDS" --argjson workers "$workers" --argjson mem "$mem" \
+              --argjson duration "$SECONDS" --argjson workers "$workers" --argjson mem "$mem" \
               --arg gha "''${GITHUB_ACTIONS:-false}" '
               def rate($c; $n): (select($n > 0) | ($c * 1000 / $n | round / 10)) // 100;
               def tally: reduce .[].state as $s ({cached: 0, deferred: 0, missing: 0}; .[$s] += 1);
@@ -222,7 +223,6 @@ in
                   (select(.cacheStatus == "cached") | "cached"),
                   (select(.attrPath[0] == "assemble" and all(.neededBuilds[]; $covered[.] or $local[split("/") | last])) | "deferred"),
                   "missing"))) as $jobs
-              | (now - $started | floor) as $duration
               | ($jobs | length) as $total
               | ($jobs | tally) as {$cached, $deferred, $missing}
               | ($errors | map((select($gha == "true") | "::error title=Nix eval \(.attr)::\(.error | split("\n")[0])") // "\(.attr): \(.error)") | join("\n")),
@@ -302,10 +302,11 @@ in
 
           # nix-fast-build runs one nix build per attr, each with its own max-jobs, so the daemon's count splits between them
           slots=''${ nix config show max-jobs; }
-          attrs=$slots
-          [[ -z $attrs_json || $attrs_json == "[]" ]] || attrs=''${ jq length <<<"$attrs_json"; }
-          attr_jobs=$((attrs < slots ? attrs : slots))
-          build_jobs=$(((slots + attr_jobs - 1) / attr_jobs))
+          attrs=0
+          [[ -z $attrs_json ]] || attrs=''${ jq length <<<"$attrs_json"; }
+          attr_jobs=$((attrs && attrs < slots ? attrs : slots))
+          ((attr_jobs)) || attr_jobs=1
+          build_jobs=$((slots / attr_jobs))
 
           args=(
             --flake "$flake"
@@ -317,7 +318,7 @@ in
             --option max-jobs "$build_jobs"
             --result-file "$result_file"
           )
-          if [[ -n $attrs_json && $attrs_json != "[]" ]]; then
+          if ((attrs)); then
             select_expr=''${ jq -rn --argjson paths "$attrs_json" '
               "root: builtins.listToAttrs (map (p: { name = builtins.concatStringsSep \".\" p; value = builtins.foldl\u0027 (acc: k: acc.''${k}) root p; }) ["
               + ($paths | map("[" + (map(tojson) | join(" ")) + "]") | join(" "))
@@ -345,13 +346,12 @@ in
                 --argjson attrJobs "$attr_jobs" --argjson buildJobs "$build_jobs" --argjson cores "''${ nix config show cores; }" '
                 def rate($c; $n): (select($n > 0) | ($c * 1000 / $n | round / 10)) // 100;
                 (reduce .results[] as $x ({evals: 0, cached: 0, built: [], uploaded: 0, failed: []};
-                  first(
-                    (select($x.type == "EVAL") | .evals += 1 | (select($x.cacheStatus == "cached") | .cached += 1) // .),
-                    (select($x.type == "BUILD" and $x.success) | (.built | .[length]) = $x),
-                    (select($x.type == "UPLOAD" and $x.success) | .uploaded += 1),
-                    (select($x.success | not) | (.failed | .[length]) = $x),
-                    .
-                  ))) as {$evals, $cached, $built, $uploaded, $failed}
+                  (select($x.type == "EVAL").evals) += 1
+                  | (select($x.type == "EVAL" and $x.cacheStatus == "cached").cached) += 1
+                  | (select($x.type == "BUILD" and $x.success).built | .[length]) = $x
+                  | (select($x.type == "UPLOAD" and $x.success).uploaded) += 1
+                  | (select($x.success | not).failed | .[length]) = $x
+                )) as {$evals, $cached, $built, $uploaded, $failed}
                 | (add(0, ($nar[][] | .narSize // 0)) / 1048576 * 10 | round / 10) as $mib
                 | ($failed | map("::error title=\(.type) \(.attr)::\(.error // "failed" | split("\n")[0])") | join("\n")),
                   ([
