@@ -41,7 +41,6 @@ in
       package = lib.mkOverride 900 (pkgFor "atuin");
       settings = {
         show_whats_new = false;
-        threads.enabled = false;
         # Linux daemons take the systemd user socket; Darwin uses launchd (`--force`), so shell autostart stays off
         daemon = {
           enabled = true;

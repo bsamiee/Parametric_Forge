@@ -58,7 +58,7 @@
               rm -f -- "$stamp"
               ;;
             *)
-              read -r foreground < <(${ps} -o tpgid= -p "$$") || exit 0
+              read -r foreground < <(${ps} -o tpgid= -p "$pgid") || exit 0
               [[ $foreground == "$pgid" ]] || exit 0
               has_ended && exit 0
               next="$stamp.$$"
@@ -84,12 +84,12 @@
           [[ $harness != agy ]] || printf '{}\n'
           pane_session=''${ZELLIJ_SESSION_ID:-''${ZELLIJ_SESSION_NAME-}}
           [[ ''${ZELLIJ_PANE_ID-} =~ ^[0-9]+$ && -n $pane_session && -z ''${CLAUDE_JOB_DIR-} ]] || exit 0
-          mapfile -d "" -t meta < <(jq --raw-output0 '((.hook_event_name // .hookEventName // ""), (.session_id // .conversationId // ""), (.cwd // ""), (.invocationNum // 0)) | tostring')
+          mapfile -d "" -t meta < <(jq --raw-output0 '(.hook_event_name // .hookEventName // ""), (.session_id // .conversationId // ""), (.cwd // "")')
           wait "$!" || exit 0
-          ((''${#meta[@]} == 4)) || exit 0
+          ((''${#meta[@]} == 3)) || exit 0
           event=''${meta[0]} id=''${meta[1]} cwd=''${meta[2]}
-          [[ ''${meta[3]} == 0 && -n $id && ($event == SessionEnd || -n $cwd) ]] || exit 0
-          read -ra proc < <(${ps} -o pgid=,tpgid=,args= -p "''${AGENT_PID:-$PPID}") || exit 0
+          [[ -n $id && ($event == SessionEnd || -n $cwd) ]] || exit 0
+          read -ra proc < <(${ps} -o pgid=,tpgid=,args= -p "$PPID") || exit 0
           [[ ''${proc[0]-} =~ ^[1-9][0-9]*$ && ''${proc[0]} == "''${proc[1]-}" ]] || exit 0
           pgid=''${proc[0]}
           one_shot_re="^(''${one_shots[$harness]})$"
