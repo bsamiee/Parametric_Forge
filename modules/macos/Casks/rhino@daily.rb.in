@@ -1,0 +1,13 @@
+cask "rhino@daily" do
+  version "@version@"
+  sha256 "@sha256@"
+
+  url "@url@"
+  name "Rhino"
+  desc "3D modeling and computational design"
+  homepage "https://www.rhino3d.com/"
+
+  depends_on macos: ">= :sequoia"
+
+  app "Rhino #{version.major}.app"
+end

@@ -1,4 +1,7 @@
-{ siteOptions, ... }:
+{ config, siteOptions, ... }:
+let
+  inherit (config.local.manifest.pins) rhino-mac;
+in
 {
   flake.modules.darwin.base =
     {
@@ -20,9 +23,26 @@
 
       # --- [CATALOG] --------------------------------------------------------------------
 
-      localCasks = lib.mapAttrs' (file: _: lib.nameValuePair (lib.removeSuffix ".rb" file) file) (
+      localCasks =
         builtins.readDir ./Casks
-      );
+        |> lib.mapAttrs' (
+          file: _: lib.nameValuePair (lib.removeSuffix ".rb" (lib.removeSuffix ".in" file)) file
+        );
+      # Share the signed desktop image with the native SDK's link stubs.
+      tapCasks =
+        pkgs.runCommandLocal "homebrew-casks"
+          {
+            inherit (rhino-mac) version url;
+            sha256 = builtins.convertHash {
+              inherit (rhino-mac) hash;
+              toHashFormat = "base16";
+            };
+          }
+          ''
+            mkdir "$out"
+            cp ${./Casks}/*.rb "$out/"
+            substitute ${./Casks}/rhino@daily.rb.in "$out/rhino@daily.rb" --subst-var version --subst-var sha256 --subst-var url
+          '';
       caskApps = lib.filter (app: app.cask != null) (lib.attrValues siteApps);
       caskToken = app: app.cask.name or app.cask;
       caskEntry =
@@ -121,7 +141,7 @@
 
       config.environment.etc = {
         ${brewfile}.text = cfg.brewfile;
-        "${tapEtc}/Casks".source = ./Casks;
+        "${tapEtc}/Casks".source = tapCasks;
         "homebrew/brew.env".text = brewEnv;
       };
 
@@ -134,7 +154,7 @@
       config.system.activationScripts.homebrew.text =
         let
           bundle = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
-          key = builtins.hashString "sha256" "${bundle}${./Casks}${brewEnv}";
+          key = builtins.hashString "sha256" "${bundle}${tapCasks}${brewEnv}";
           stamp = lib.escapeShellArg "${xdg.stateHome}/activation/homebrew.stamp";
           asUser = "/usr/bin/sudo -u ${lib.escapeShellArg cfg.user}";
         in

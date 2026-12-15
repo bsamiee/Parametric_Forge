@@ -7,6 +7,7 @@
 import argparse
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
+from datetime import date
 from enum import auto, StrEnum
 from functools import partial
 from http import HTTPStatus
@@ -190,6 +191,16 @@ class BlenderDailySource(SourceBase, frozen=True, rename="camel", tag="blender-d
     builds: Mapping[str, tuple[str, str]]
 
 
+class RhinoSdkSource(SourceBase, frozen=True, rename="camel", tag="rhino-sdk", kw_only=True):
+    """McNeel publishes native SDKs by calendar month and service release."""
+
+    url: str
+    regex: str
+    index: str
+    download: str
+    platforms: tuple[str, ...]
+
+
 class DuckDBSource(SourceBase, frozen=True, rename="camel", tag="duckdb", kw_only=True):
     """DuckDB CLI plus ABI-matched extension archive source."""
 
@@ -220,7 +231,7 @@ class CrateLink(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class Config(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """Repository-relative paths and update metadata written by update-pins.nix."""
 
-    spec: Mapping[str, GitHubSource | IndexSource | GitSource | PyPISource | BlenderDailySource | DuckDBSource]
+    spec: Mapping[str, GitHubSource | IndexSource | GitSource | PyPISource | BlenderDailySource | RhinoSdkSource | DuckDBSource]
     recipes: Mapping[str, tuple[str, ...]]
     crate_links: Mapping[str, CrateLink]
     system: str
@@ -677,7 +688,28 @@ async def duckdb(r: Resolver, source: DuckDBSource, old: Pin | None, /) -> Pin:
     return Pin(version=cli_pin.version, assets=cli_pin.assets, extensions={extension: {system: found[extension, system] for system in source.ext_platforms} for extension in source.extensions})
 
 
-async def resolve(r: Resolver, source: GitHubSource | IndexSource | GitSource | PyPISource | BlenderDailySource | DuckDBSource, old: Pin | None, /) -> Pin:
+async def rhino_sdk(r: Resolver, source: RhinoSdkSource, old: Pin | None, /) -> Pin:
+    """Match the Mac daily to the newest published SDK on its line. The build suffixes differ."""
+    match re.search(source.regex, (await r.content(source.url)).decode()):
+        case None:
+            raise LookupError(f"{source.url} lists no Rhino daily")
+        case version_match:
+            major, minor, day, _ = version_match[1].split(".")
+    month = date.strptime(day, "%y%j").strftime("%Y%m")
+    listing = await r.content(source.index.format(month=month, series=major + minor))
+    candidates = (
+        (version, path)
+        for path, version in re.findall(r"<Key>(dujour/exe/\d+/rh\d+sdk_([0-9.]+)\.msi)</Key>", listing.decode())
+        if version.startswith(f"{major}.{minor}.")
+    )
+    match max(candidates, key=lambda pair: precedence(pair[0]), default=None):
+        case None:
+            raise LookupError(f"McNeel lists no {major}.{minor} SDK for {month}")
+        case version, path:
+            return await r.pin(source, version, dict.fromkeys(source.platforms, source.download + path), old)
+
+
+async def resolve(r: Resolver, source: GitHubSource | IndexSource | GitSource | PyPISource | BlenderDailySource | RhinoSdkSource | DuckDBSource, old: Pin | None, /) -> Pin:
     """Resolve one typed manifest source under its producer's release policy."""
     match source:
         case GitHubSource():
@@ -694,6 +726,8 @@ async def resolve(r: Resolver, source: GitHubSource | IndexSource | GitSource | 
                     raise LookupError(f"{source.pkg} publishes no {source.wheel} wheel")
                 case wheel:
                     return Pin(version=project.info.version, url=wheel.url, hash=sri(wheel.digests["sha256"]))
+        case RhinoSdkSource():
+            return await rhino_sdk(r, source, old)
         case BlenderDailySource():
             return await blender_daily(r, source, old)
         case DuckDBSource():

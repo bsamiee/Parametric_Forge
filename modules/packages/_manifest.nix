@@ -676,16 +676,14 @@ let
       };
       rhino-sdk-cpp = {
         mainProgram = null;
-        description = "McNeel Rhino C++ SDK headers";
+        description = "Rhino C++ SDK with matching Mac framework stubs";
+        homepage = "https://developer.rhino3d.com/guides/cpp/installing-tools-mac/";
         source = {
-          kind = "git";
-          url = "https://github.com/mcneel/rhino_sdk_cpp.git";
-          ref = "refs/tags/v*";
-          regex = "refs/tags/v([0-9]+(?:\\.[0-9]+){3})$";
-          semverSort = true;
-          unpack = true;
-          assetUrl = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{ver}.tar.gz";
-          platforms.aarch64-darwin = "";
+          kind = "rhino-sdk";
+          inherit (rhinoDaily) url cadence regex;
+          index = "https://s3.amazonaws.com/files.na.mcneel.com/?list-type=2&prefix=dujour/exe/{month}/rh{series}sdk_";
+          download = "https://files.mcneel.com/";
+          platforms = [ "aarch64-darwin" ];
         };
       };
       rive-cli = {
@@ -919,6 +917,27 @@ let
     platforms = targets.dotnet;
   };
 
+  # --- [RHINO] --------------------------------------------------------------------------
+
+  rhinoDaily = {
+    kind = "index";
+    url = "https://files.mcneel.com/rhino/9/mac/updates/commercialBleedingEdgeUpdates.xml";
+    regex = ''sparkle:version="([0-9.]+)"'';
+    cadence = "nightly";
+    assetUrl = "https://files.mcneel.com/dujour/dmg/rhino_{ver}.dmg";
+  };
+
+  # McNeel publishes its Xcode settings separately from the daily SDK.
+  rhinoProject = {
+    kind = "git";
+    url = "https://github.com/mcneel/rhino_sdk_cpp.git";
+    ref = "refs/tags/v*";
+    regex = "refs/tags/v([0-9]+(?:\\.[0-9]+){3})$";
+    semverSort = true;
+    unpack = true;
+    assetUrl = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{ver}.tar.gz";
+  };
+
   # --- [EXTENSION_SOURCES] --------------------------------------------------------------
 
   extensionSources = {
@@ -1007,6 +1026,8 @@ let
     // guestSources
     // {
       dotnet-sdk = dotnetSdk;
+      rhino-mac = rhinoDaily;
+      rhino-xcode = rhinoProject;
     }
     // lib.mapAttrs (
       _: tool:

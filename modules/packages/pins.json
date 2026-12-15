@@ -770,13 +770,23 @@
         },
         "version": "1.77.0-beta.10908.193e9b5ce"
     },
+    "rhino-mac": {
+        "hash": "sha256-H/OItQGxTX72+ywFqUvy1RluPK3AmW7RN0AExQepb6g=",
+        "url": "https://files.mcneel.com/dujour/dmg/rhino_9.4.26348.18002.dmg",
+        "version": "9.4.26348.18002"
+    },
     "rhino-sdk-cpp": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-0q+ZffpWJNhjx8P+FeH06ctaevHrI9PsKi+Z97p+qcI=",
-                "url": "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v9.2.26342.13001.tar.gz"
+                "hash": "sha256-JLe5/QdbdA07fVXVbsnFCuxuqfeg6YHcxOGuQRaOnwo=",
+                "url": "https://files.mcneel.com/dujour/exe/202612/rh94sdk_9.4.26348.18001.msi"
             }
         },
+        "version": "9.4.26348.18001"
+    },
+    "rhino-xcode": {
+        "hash": "sha256-0q+ZffpWJNhjx8P+FeH06ctaevHrI9PsKi+Z97p+qcI=",
+        "url": "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v9.2.26342.13001.tar.gz",
         "version": "9.2.26342.13001"
     },
     "rive-cli": {

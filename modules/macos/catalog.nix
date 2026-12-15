@@ -341,6 +341,8 @@ in
     };
     rhino = {
       id = "com.mcneel.rhinoceros.9";
+      path = "/Applications/Rhino 9.app";
+      cask = "rhino@daily";
       extensions = [
         "stl"
         "dwg"
