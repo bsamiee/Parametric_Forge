@@ -137,10 +137,11 @@ runs:
                     await exec.exec('ln', ['-sfn', join(variables.LINT_HOME, '.config'), '.cache/lint']);
                   }
                   core.setOutput('path', resolved);
+                  core.setOutput('bash', variables.SHELL);
                   core.setOutput('duration', String(Math.round((Date.now() - startedAt) / 1000)));
         - name: Publish development shell
-          if: ${{ inputs.publish == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-          shell: bash
+          if: ${{ steps.shell.outputs.path != '' && inputs.publish == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          shell: ${{ steps.shell.outputs.bash }} --noprofile --norc -e -o pipefail {0}
           env:
               DEV_SHELL: ${{ inputs.dev-shell }}
               SHELL_DURATION: ${{ steps.shell.outputs.duration }}

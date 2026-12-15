@@ -276,7 +276,7 @@
           text = ''
             set -Eeuo pipefail
             shopt -s array_expand_once bash_source_fullpath extglob inherit_errexit lastpipe nullglob varredir_close
-            enable mkdir mktemp realpath rm stat
+            enable mktemp realpath rm stat
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
             declare -ar argv=("$@")
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
