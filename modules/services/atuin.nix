@@ -296,8 +296,7 @@ in
                 "${sessionVariables.GNUPGHOME}/private-keys-v1.d/**"
                 sessionVariables.AWS_SHARED_CREDENTIALS_FILE
                 "${sessionVariables.CARGO_HOME}/credentials.toml"
-                # aws-cli keeps `aws login` tokens under AWS_LOGIN_CACHE_DIRECTORY, else ~/.aws/login/cache, which Atuin lacks
-                "${sessionVariables.AWS_LOGIN_CACHE_DIRECTORY or "~/.aws/login/cache"}/**"
+                "${sessionVariables.AWS_LOGIN_CACHE_DIRECTORY}/**"
               ];
           };
           daemon.enable = true;

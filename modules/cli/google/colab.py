@@ -23,15 +23,14 @@ from requests.exceptions import RequestException
 from typer import Exit
 
 
-def cli(directory: Path, args: list[str], /) -> None:
+def cli(directory: Path, identity: str, args: list[str], /) -> None:
     """Keep explicit Google CLI options and use the selected account for every default."""
     flags = {arg.partition("=")[0] for arg in args}
-    identity = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"), "ssh", "id_ed25519.pub")
-    insert = args.index("ssh") + 1 if "ssh" in args and flags.isdisjoint({"-i", "--identity"}) and identity.is_file() else 0
+    insert = args.index("ssh") + 1 if "ssh" in args and flags.isdisjoint({"-i", "--identity"}) else 0
     app(prog_name="colab", args=[
         *([] if "--auth" in flags else ["--auth=adc"]),
         *([] if "--config" in flags else ["--config", str(directory / "sessions.json")]),
-        *args[:insert], *(["-i", str(identity)] if insert else []), *args[insert:],
+        *args[:insert], *(["-i", identity] if insert else []), *args[insert:],
     ])
 
 
@@ -131,7 +130,7 @@ def serve(directory: Path, program: str, gpu: str, model: str, context: str, /) 
                         runtime.kill()
 
 
-def main(slots: str, mode: str, /, *args: str) -> None:
+def main(slots: str, identity: str, mode: str, /, *args: str) -> None:
     """Select one account without changing the machine's Cloud configuration."""
     accounts = slots.split()
     owner = os.environ.get("GOOGLE_SLOT") or accounts[0]
@@ -146,7 +145,7 @@ def main(slots: str, mode: str, /, *args: str) -> None:
     os.environ.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "90")
     match mode:
         case "cli":
-            cli(directory, list(args))
+            cli(directory, identity, list(args))
         case "pi":
             with redirect_stdout(sys.stderr):
                 serve(directory, *args)

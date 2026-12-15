@@ -22,7 +22,7 @@ let
   # --- [COLAB] --------------------------------------------------------------------------
 
   colabTools =
-    pkgs:
+    pkgs: identityFile:
     let
       inherit (pkgs.local.uv-tools) colabEnv;
       inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
@@ -37,6 +37,7 @@ let
       launcher = [
         ./colab.py
         (lib.concatStringsSep " " colabSlots)
+        identityFile
       ];
       # Pi instantiates this only on an inference request. A fresh SSH identity keeps
       # both GUI-launched and remote turns independent of an interactive key agent
@@ -161,7 +162,7 @@ in
 
       colabState = "${config.xdg.stateHome}/colab";
       googleState = "${config.xdg.stateHome}/google";
-      tools = colabTools pkgs;
+      tools = colabTools pkgs config.local.ssh.identityFile;
 
       # --- [GSLOT]
 
@@ -347,8 +348,10 @@ in
     };
 
   config.flake.modules.nixos.role-agent-host =
-    { pkgs, ... }:
+    { config, pkgs, ... }:
     {
-      environment.systemPackages = [ (colabTools pkgs) ];
+      environment.systemPackages = [
+        (colabTools pkgs config.home-manager.users.${config.local.user.username}.local.ssh.identityFile)
+      ];
     };
 }

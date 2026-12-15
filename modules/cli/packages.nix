@@ -99,7 +99,7 @@ in
           enable = true;
           package = pkgFor "awscli2";
         };
-        home.sessionVariables.AWS_CLI_CACHE_DIR = "${config.xdg.cacheHome}/aws/cache";
+        home.sessionVariables.AWS_LOGIN_CACHE_DIRECTORY = "${config.xdg.cacheHome}/aws/login";
 
         # --- [JQ]
 
