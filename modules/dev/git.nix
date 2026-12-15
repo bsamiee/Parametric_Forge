@@ -1,5 +1,27 @@
 { pythonFor, ... }:
 {
+  # --- [AGENT_HOST] ---------------------------------------------------------------------
+
+  flake.modules.nixos.role-agent-host =
+    { config, lib, pkgs, ... }:
+    let
+      inherit (config.local) host user;
+    in
+    {
+      programs.git = {
+        enable = true;
+        package = pkgs.gitMinimal;
+        config.includeIf."gitdir:${host.devRoot}/".path = pkgs.writeText "git-identity" (
+          lib.generators.toGitINI {
+            user = {
+              name = user.fullName;
+              email = user.personalEmail;
+            };
+          }
+        );
+      };
+    };
+
   flake.modules.homeManager.base =
     {
       config,

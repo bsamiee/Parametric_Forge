@@ -38,7 +38,31 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 |  [03]   | [`derby`](modules/hosts/derby.nix)     | Services, CI and builds   | `nixosConfigurations.derby`    |
 |  [04]   | [`lucky`](modules/hosts/lucky.nix)     | Remote agent sessions     | `nixosConfigurations.lucky`    |
 
-The [agent host](modules/dev/packages.nix) uses the server profile with native Codex, Claude Code and Antigravity providers, GitHub CLI and Zellij. Connect T3 Code over SSH as the host user. The desktop supplies its matching server build. Provider sign-ins and project files belong to the remote user. Agent hosts read binary caches and stay outside the remote builder list.
+The [agent host](modules/dev/packages.nix) uses the server profile with native Codex, Claude Code and Antigravity providers, GitHub CLI and Zellij. Provider sign-ins and project files belong to the remote user. Agent hosts read binary caches and stay outside the remote builder list.
+
+### Remote agent hosts
+
+Declare the host with the `server` and `agent-host` roles and enroll it under its Forge name in Tailscale. Forge generates an [OpenSSH alias](modules/system/ssh.nix) for the regular user at the host's MagicDNS address. The agent host alias disables SSH agent forwarding. The host's `-direct` alias remains its public root rescue route.
+
+| Task | Route |
+| --- | --- |
+| Start a T3 environment | **Settings → Environments → Add environment → SSH**, then select or enter the short alias, such as `lucky`. The desktop discovers OpenSSH aliases and starts or reuses its matching T3 server. A T3 user service keeps the host reachable from its paired phone after the desktop disconnects. |
+| Open the remote terminal on the Mac | In the WezTerm command palette (⇧⌘P), select **Zellij on lucky**. The titled window connects over OpenSSH to the server's `main` session. |
+| Open several machines from Zellij | Run `zellij action new-tab --layout peers` inside local Zellij. Press Enter in a suspended pane to connect. Agent hosts attach to their remote `main` session. Other server panes keep their ordinary shell. |
+| Reattach from another terminal | Run `ssh -t lucky zellij attach --create main`. Run `ssh lucky zellij list-sessions` to inspect its sessions first. |
+| Run one command, copy files or open an SSH shell | Use the plain `lucky` alias. Forge requests a remote terminal only on the interactive Zellij routes. |
+
+Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. T3 threads stay in their own host's T3 state. [Remote access](https://t3.codes/docs/remote-access) · [T3 user service](https://t3.codes/docs/background-service) · [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
+
+Select **New worktree** on each T3 environment for independent changes. A worktree beneath the host's development root stays within the project environment boundary. The agent role supplies Git LFS, `flakenv` and a Git identity scoped to this root. Use `nix develop -c <command>` when the shell has no activation hook. Private remote access is separate from a model login.
+
+### Google on the Mac
+
+Use `gslot open` for the browser directory. Where a site supports requesting an account, use `gslot open <service> <slot>`. In `gslot chat`, **This chat** selects a conversation project and **Set default** sets the month's CLI preference. `gslot notebook <slot> list` reads the chosen library across all pages. The official Workspace client `gwscli` manages its own account.
+
+`gslot colab [slot]` opens Colab in the browser. To open a shared notebook directly, store its Drive file ID in `$XDG_STATE_HOME/colab/notebook`. For local tools run `gslot colab [slot] --pi` from a project instead. The launcher starts an attended runtime, loads the same model from the [notebook](modules/cli/Colab_Private_LLM.ipynb) on the remote GPU and opens Pi locally. Quit Pi to release the assignment. After a disconnect, use `gslot exec <slot> -- colab sessions` to find the job by name.
+
+### Guest sandbox and inventory
 
 For an isolated sandbox with a read-only project, run `VZVM_SSH_PORT=auto VZVM_WORKSPACE="$PWD" VZVM_WORKSPACE_RO=1 nix run .#vm-sandbox`. Use the reported port with `ssh -p "$port" sandbox`. The guest mounts the share at `/workspace` on first access. Each run has its own state unless you set `VZVM_STATE_DIR` or `VZVM_PERSIST_STATE=1`.
 

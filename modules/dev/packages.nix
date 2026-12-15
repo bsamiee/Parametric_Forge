@@ -18,6 +18,8 @@ in
         lib.attrValues (agentsFor inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system})
         ++ [
           pkgs.gh
+          pkgs.git-lfs
+          pkgs.local.flakenv
           pkgs.local.nodejs-slim # T3 runs the Antigravity sign-in flow with Node.
           pkgs.zellij
         ];
