@@ -4,6 +4,7 @@
   mkPackageOverride,
   nix-update-script,
   pkgs,
+  stdenv,
 }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -20,6 +21,10 @@ mkPackageOverride pkgs.atuin (old: {
   cargoHash = "sha256-jStFR1P+qEoUj1ibrV0f6yn1j9zptkEq57o0EORx7dU=";
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   cargoBuildFeatures = lib.remove "clipboard" old.cargoBuildFeatures;
+  # A whole-workspace build compiles the wgpu shader player and Octavo client these features leave out and unifies Luau into the client; only the NixOS module runs the server
+  cargoBuildFlags = map (crate: "--package=${crate}") (
+    [ old.pname ] ++ lib.optional stdenv.hostPlatform.isLinux "atuin-server"
+  );
   patches = [
     ./record-body-limit.patch
     ./record-batch-split.patch
