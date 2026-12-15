@@ -313,6 +313,7 @@ NATIVE_AUTH_FLAGS = frozenset({"--api-key", "--access-token"})
 NATIVE_ROUTE_FLAGS = NATIVE_AUTH_FLAGS | {"--no-keyring", "--server-url", "--user-project"}
 NATIVE_ACCOUNT_COMMANDS = frozenset({"auth", "configure", "explore"})
 NATIVE_HELP = frozenset({"-h", "--help", "--help-global", "-v", "--version", "--usage"})
+NATIVE_TRUE = frozenset({"1", "t", "true"})
 _NATIVE_HEADER = re.compile(r"^(?:--header(?:=|$)|-[adhrsv]*H=?)")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -459,7 +460,7 @@ def parse_colab_usage(text: str, /) -> ColabUsage:
         balance_cu=float(bal[1]) if bal else None,
         usage_rate=float(rate[1]) if rate else None,
         active_assignments=int(active[1]) if active else None,
-        error=None if bal else (text.strip() or "unparseable colab usage output"),
+        error=None if bal else "Colab returned no compute-unit balance",
     )
 
 
@@ -509,6 +510,12 @@ def rank_gemini_models(raw_models: Sequence[Mapping[str, Any]], /) -> tuple[Gemi
         if not any(bad in model_id.casefold() for bad in EXCLUDED_GEMINI_CAPABILITIES)
     )
     return tuple(sorted(discovered, key=_model_sort_key))
+
+
+def adc_quota_project(path: Path, /) -> str | None:
+    with suppress(OSError, msgspec.DecodeError):
+        return msgspec.json.decode(path.read_bytes(), type=dict[str, Any]).get("quota_project_id")
+    return None
 
 
 def slot_headers(config: str, email: str | None, project: str | None, /, *, adc_path: Path | None = None) -> dict[str, str]:
@@ -767,7 +774,7 @@ def open_service(cfg: AppConfig, args: list[str], /) -> int:
 
 def colab_usage(cfg: AppConfig, slot: SlotConfig, /) -> ColabUsage:
     """Read a slot's balance, rate and assignments from the same CLI as Pi."""
-    usage = subprocess.run([cfg.colab_cli, "usage"], env=os.environ | {"GOOGLE_SLOT": slot.name}, capture_output=True, text=True, timeout=25, check=True)
+    usage = subprocess.run([cfg.colab_cli, "usage"], env=ambient_env(cfg) | {"GOOGLE_SLOT": slot.name}, capture_output=True, text=True, timeout=25, check=True)
     return parse_colab_usage(usage.stdout)
 
 
@@ -816,17 +823,15 @@ def slot_snapshot(cfg: AppConfig, slot: SlotConfig, key: str | None, /) -> SlotS
 def route_candidate(snapshot: SlotSnapshot, /) -> Route | None:
     if not (snapshot.api_project and snapshot.billing_account):
         return None
-    caps = tuple(
-        budget for budget in snapshot.budgets
-        if budget.is_spend_cap and budget.services == (GEMINI_BILLING_SERVICE,) and len(budget.projects) == 1
+    amount = min(
+        (
+            budget.amount for budget in snapshot.budgets
+            if budget.is_spend_cap and budget.spend_cap_state == "CONFIGURED" and budget.period == "MONTH"
+            if budget.services == (GEMINI_BILLING_SERVICE,) and len(budget.projects) == 1
+            if budget.currency == "USD" and budget.credit_treatment == "EXCLUDE_ALL_CREDITS" and budget.amount is not None
+        ),
+        default=None,
     )
-    usable = caps and all(
-        budget.spend_cap_state == "CONFIGURED" and budget.period == "MONTH"
-        and budget.currency == "USD" and budget.credit_treatment == "EXCLUDE_ALL_CREDITS"
-        and budget.amount is not None
-        for budget in caps
-    )
-    amount = min(budget.amount for budget in caps if budget.amount is not None) if usable else None
     return Route(
         snapshot.slot, snapshot.api_project, snapshot.billing_account,
         format(amount, "f") if amount is not None else None,
@@ -1069,7 +1074,6 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         self._sse_start()
         seen = -1
         with suppress(OSError):
-            self._sse_send(self.server.telemetry.snapshot_payload(), name="update")
             while True:
                 next_seq, closed = self.server.hub.wait_after(seen)
                 if closed:
@@ -1170,9 +1174,12 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         if body.get("backend", "gemini") != "gemini":
             self._send_text("Open the notebook on Colab. This chat bills the Gemini API.", status=HTTPStatus.BAD_REQUEST)
             return
-        messages = body.get("messages") or ()
-        if not isinstance(messages, list) or not messages:
-            self._send_text("messages must be a non-empty list", status=HTTPStatus.BAD_REQUEST)
+        try:
+            messages = msgspec.convert(body.get("messages"), type=tuple[ChatMessage, ...])
+            if not messages or any(not (message.content or message.images) for message in messages):
+                raise ValueError("Provide non-empty chat messages")
+        except (ValueError, msgspec.DecodeError) as exc:
+            self._send_text(str(exc), status=HTTPStatus.BAD_REQUEST)
             return
         cfg = self.server.cfg
         slot_name = body.get("slot")
@@ -1200,50 +1207,66 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             return
         self._stream_gemini(slot_name, model, api_key, messages)
 
-    def _stream_gemini(self, slot: str, model: str, api_key: str, messages: Sequence[Mapping[str, Any]], /) -> None:
+    def _stream_gemini(self, slot: str, model: str, api_key: str, messages: Sequence[ChatMessage], /) -> None:
         live_models = self.server.telemetry.models_for_slot(slot)
         supports_thinking = any(m.id == model and m.thinking for m in live_models)
-        req_body: dict[str, Any] = {"contents": build_gemini_contents(messages)}
-        if supports_thinking:
-            req_body["generationConfig"] = {"thinkingConfig": {"includeThoughts": True}}
+        req_body = {"contents": tuple(map(_gemini_content, messages))} | (
+            {"generationConfig": {"thinkingConfig": {"includeThoughts": True}}} if supports_thinking else {}
+        )
 
         path = f"/v1beta/models/{urllib.parse.quote(model, safe='')}:streamGenerateContent?alt=sse"
         payload = msgspec.json.encode(req_body)
-        self._sse_start()
         t0 = time.monotonic()
-        prompt_tokens = output_tokens = None
+        started = False
         try:
             with closing(HTTPSConnection(GEMINI_HOST, timeout=300)) as conn:
                 conn.request("POST", path, body=payload, headers={"x-goog-api-key": api_key, "Content-Type": "application/json"})
                 resp = conn.getresponse()
                 if resp.status != HTTPStatus.OK:
-                    detail = resp.read().decode("utf-8", errors="replace")
-                    self._sse_send({"type": "error", "message": f"HTTP {resp.status}: {detail.replace(api_key, '[credential]')[:500]}"})
+                    detail = ""
+                    with suppress(msgspec.DecodeError):
+                        error = msgspec.json.decode(resp.read(16 * 1024), type=dict[str, dict[str, Any]])
+                        detail = str(error.get("error", {}).get("message") or "").replace(api_key, "[credential]")[:500]
+                    self._send_text(f"Gemini HTTP {resp.status}" + (f" · {detail}" if detail else ""), status=HTTPStatus.BAD_GATEWAY)
                     return
+                started = True
+                self._sse_start()
+                usage, finish = {}, None
                 for raw_line in resp:
-                    line = raw_line.decode("utf-8", errors="replace").strip()
-                    if not line.startswith("data: "):
+                    if not raw_line.startswith(b"data:"):
                         continue
-                    chunk = msgspec.json.decode(line.removeprefix("data: "))
-                    if usage := chunk.get("usageMetadata"):
-                        prompt_tokens = usage.get("promptTokenCount")
-                        output_tokens = (usage.get("candidatesTokenCount") or 0) + (usage.get("thoughtsTokenCount") or 0)
-                    for kind, text in iter_gemini_parts(chunk):
-                        self._sse_send({"type": kind, "text": text})
+                    chunk = msgspec.json.decode(raw_line.removeprefix(b"data:"), type=dict[str, Any])
+                    if reason := (chunk.get("promptFeedback") or {}).get("blockReason"):
+                        self._sse_send({"type": "error", "message": f"Gemini blocked the prompt ({reason})"})
+                        return
+                    usage = chunk.get("usageMetadata") or usage
+                    candidate = next(iter(chunk.get("candidates") or ()), {})
+                    finish = candidate.get("finishReason") or finish
+                    for event in iter_gemini_parts(candidate):
+                        self._sse_send(event)
+                if finish != "STOP":
+                    message = f"Gemini ended the response ({finish})" if finish else "Gemini closed the stream before completing the response"
+                    self._sse_send({"type": "error", "message": message})
+                    return
             elapsed = max(time.monotonic() - t0, 0.01)
+            output_tokens = (usage.get("candidatesTokenCount") or 0) + (usage.get("thoughtsTokenCount") or 0)
             self._sse_send({
                 "type": "meta",
                 "slot": f"api:{slot}",
                 "model": model,
-                "promptTokens": prompt_tokens,
+                "promptTokens": usage.get("promptTokenCount"),
                 "outputTokens": output_tokens,
-                "tokPerSec": (output_tokens or 0) / elapsed if output_tokens else 0.0,
+                "tokPerSec": output_tokens / elapsed,
                 "elapsedSec": round(elapsed, 2),
             })
             self._sse_send({"type": "done"})
-        except NET_ERRORS as exc:
+        except NET_ERRORS:
             with suppress(OSError):
-                self._sse_send({"type": "error", "message": str(exc).replace(api_key, "[credential]")})
+                message = "The Gemini connection ended unexpectedly"
+                if started:
+                    self._sse_send({"type": "error", "message": message})
+                else:
+                    self._send_text(message, status=HTTPStatus.BAD_GATEWAY)
 
 
 # --- [COMMANDS] -------------------------------------------------------------------------
@@ -1278,7 +1301,7 @@ def scoped_env(cfg: AppConfig, slot: SlotConfig, key: str | None, /, *, adc: boo
 def exec_slot(cfg: AppConfig, slot: SlotConfig, argv: list[str], /, *, adc: bool) -> int:
     """Replace this process with a command under the slot's identity, its Gemini API key, and optional isolated credentials."""
     match argv:
-        case ["notebooklm", *options]:
+        case [command, *options] if Path(command).name == "notebooklm":
             return notebook_command(cfg, [slot.name, "cli", *options])
         case [command, *options] if Path(command).name == "gemini-api":
             return launch_gemini(cfg, options, slot=slot, adc=adc)
@@ -1332,18 +1355,24 @@ def launch_gemini(cfg: AppConfig, args: list[str], /, *, slot: SlotConfig | None
     flags = frozenset(options)
     root_command = native[0] if native else ""
     scoped = slot is not None or job is not None or SCOPED_KEY_SLOT_ENV in os.environ
-    if not scoped and (flags & NATIVE_AUTH_FLAGS or root_command in NATIVE_ACCOUNT_COMMANDS):
+    if not scoped and (root_command.partition("=")[0] in NATIVE_AUTH_FLAGS or root_command in NATIVE_ACCOUNT_COMMANDS):
         os.execv(cfg.gemini_api, command)
     if root_command in NATIVE_ACCOUNT_COMMANDS or (job and (not root_command or root_command.startswith("-"))):
         raise ValueError("Use a Gemini API command under a slot or job. Run native account commands separately.")
     if overrides_route(before_positionals, flags):
         raise ValueError("Remove credential, quota project and endpoint overrides from a scoped Gemini command.")
+    if job and options.get("--no-retries", "true").casefold() not in NATIVE_TRUE:
+        raise ValueError("Automatic HTTP retries are disabled for reserved jobs. Check the original project before retrying.")
 
     # The pinned CLI treats an explicitly empty quota flag as no override, even with a saved quota project.
     # Keep the selected API key as the sole source of the request's project.
     routed = [cfg.gemini_api, "--user-project=", *native]
-    if not job and (not native or (len(native) == 1 and root_command in NATIVE_HELP) or root_command in {"help", "completion"}):
-        os.execve(cfg.gemini_api, routed if native else [*routed, "--help"], ambient_env(cfg))
+    if not job:
+        if not native or native == ["models"] or root_command in {"help", "completion"} or (len(native) == 1 and root_command in NATIVE_HELP):
+            os.execve(cfg.gemini_api, routed if native else [*routed, "--help"], ambient_env(cfg))
+        help_values = {options[flag].casefold() for flag in ("--help", "-h") if flag in options}
+        if help_values and help_values <= NATIVE_TRUE:
+            os.execve(cfg.gemini_api, [cfg.gemini_api, "--help", *routed[1:]], ambient_env(cfg))
 
     keys = read_session_keys(cfg)
 
@@ -1356,9 +1385,7 @@ def launch_gemini(cfg: AppConfig, args: list[str], /, *, slot: SlotConfig | None
             linked, *_ = resolve_slot_billing(slot_snapshot(cfg, selected, key), key)
             return route_candidate(linked)
 
-        receipt = reserved_route(
-            route_file(cfg), job, resolve,
-        )
+        receipt = reserved_route(route_file(cfg), job, resolve)
         selected = cfg.slot(receipt.slot)
     else:
         selected = slot or cfg.slot(os.environ.get(API_SLOT_ENV) or read_active_api_slot(cfg))
@@ -1370,7 +1397,7 @@ def launch_gemini(cfg: AppConfig, args: list[str], /, *, slot: SlotConfig | None
             os.execve(cfg.gemini_api, [cfg.gemini_api, "--no-retries", *routed[1:]], env)
         case str(), None:
             os.execve(cfg.gemini_api, routed, env)
-        case None, None if options.get("--dry-run", "").casefold() in {"1", "t", "true"}:
+        case None, None if options.get("--dry-run", "").casefold() in NATIVE_TRUE:
             os.execve(cfg.gemini_api, [cfg.gemini_api, "--dry-run", *routed[1:]], env)
         case _:
             raise ValueError(f"No Gemini API key for {selected.name}")
@@ -1415,8 +1442,8 @@ def probe_colab_usage(cfg: AppConfig, slot: SlotConfig, /) -> ColabUsage:
     """Return the slot's compute-unit telemetry, or the failure in place of it."""
     try:
         return colab_usage(cfg, slot)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        return ColabUsage(balance_cu=None, usage_rate=None, active_assignments=None, error=str(exc))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ColabUsage(balance_cu=None, usage_rate=None, active_assignments=None, error=f"Colab usage unavailable for {slot.name}")
 
 
 def slot_status(cfg: AppConfig, slot: SlotConfig, keys: Mapping[str, str], /, *, live: bool) -> SlotStatus:
@@ -1434,7 +1461,7 @@ def slot_status(cfg: AppConfig, slot: SlotConfig, keys: Mapping[str, str], /, *,
         gemini_key_state="none" if slot.gemini_key_env is None else "set" if keys.get(slot.gemini_key_env) else "unset",
         colab=slot.colab,
         colab_adc_ready=ready,
-        colab_quota_project=msgspec.json.decode(credentials.read_bytes()).get("quota_project_id") if ready else None,
+        colab_quota_project=adc_quota_project(credentials) if ready else None,
         colab_usage=probe_colab_usage(cfg, slot) if live and ready else None,
     )
 
@@ -1457,7 +1484,7 @@ def status_command(cfg: AppConfig, args: list[str], /) -> int:
         slots = tuple(pool.map(lambda slot: slot_status(cfg, slot, keys, live=options.live), cfg.slots))
     report = StatusReport(
         active_slot=os.environ.get("GOOGLE_SLOT") or cfg.slots[0].name,
-        active_api_slot=read_active_api_slot(cfg),
+        active_api_slot=os.environ.get(API_SLOT_ENV) or read_active_api_slot(cfg),
         active_gcloud=os.environ.get("CLOUDSDK_ACTIVE_CONFIG_NAME") or None,
         active_gog=os.environ.get("GOG_ACCOUNT") or None,
         slots=slots,
@@ -1482,12 +1509,12 @@ def colab_init(cfg: AppConfig, args: list[str], /) -> int:
     if not (account and project):
         raise ValueError(f"could not read account and project from gcloud config {slot.gcloud_config}")
     with tempfile.TemporaryDirectory() as scratch:
-        scratch_env = os.environ | {"CLOUDSDK_CONFIG": scratch}
+        scratch_env = ambient_env(cfg) | {"CLOUDSDK_CONFIG": scratch, "CLOUDSDK_ACTIVE_CONFIG_NAME": "default"}
         credentials = Path(scratch, "application_default_credentials.json")
         subprocess.run(["gcloud", "auth", "application-default", "login", account, f"--scopes={','.join(cfg.colab_scopes)}"], env=scratch_env, check=True)
         identity = subprocess.run(
             [cfg.colab_cli, "--auth=adc", "--config", str(Path(scratch, "sessions.json")), "whoami"],
-            env=os.environ | {"GOOGLE_APPLICATION_CREDENTIALS": str(credentials)},
+            env=ambient_env(cfg) | {"GOOGLE_APPLICATION_CREDENTIALS": str(credentials), "GOOGLE_SLOT": name},
             stdout=subprocess.PIPE,
             text=True,
             check=True,
@@ -1508,7 +1535,7 @@ def colab_command(cfg: AppConfig, args: list[str], /) -> int:
     parser.add_argument("--pi", action="store_true", help="Run Pi with a Colab runtime kept until 15 idle minutes")
     options = parser.parse_args(args)
     if options.pi:
-        os.execve(cfg.pi_colab, [cfg.pi_colab], ambient_env() | {"GOOGLE_SLOT": options.slot})
+        os.execve(cfg.pi_colab, [cfg.pi_colab], ambient_env(cfg) | {"GOOGLE_SLOT": options.slot})
     return open_service(cfg, ["colab", options.slot])
 
 
@@ -1524,7 +1551,7 @@ def chat_command(cfg: AppConfig, args: list[str], /) -> int:
     telemetry = TelemetryStore(cfg, hub, include_colab=options.include_colab)
     if options.report:
         telemetry.refresh()
-        sys.stdout.buffer.write(msgspec.json.encode(telemetry.snapshot_payload()) + b"\n")
+        sys.stdout.buffer.write(_STATUS_ENCODER.encode(telemetry.snapshot_payload()) + b"\n")
         return 0
     telemetry.refresh_async()
     token = secrets.token_hex(32)
