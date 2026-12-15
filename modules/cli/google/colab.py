@@ -19,7 +19,7 @@ from colab_cli.auth import AuthProvider
 from colab_cli.cli import app
 from colab_cli.client import Accelerator, ColabRequestError
 from colab_cli.commands.session import new, stop
-from colab_cli.common import state
+from colab_cli.common import setup_logging, state
 from colab_cli.utils import get_status_code
 from requests.exceptions import RequestException
 from typer import Exit
@@ -29,11 +29,16 @@ def cli(directory: Path, identity: str, args: list[str], /) -> None:
     """Keep explicit Google CLI options and use the selected account for every default."""
     flags = {arg.partition("=")[0] for arg in args}
     insert = args.index("ssh") + 1 if "ssh" in args and flags.isdisjoint({"-i", "--identity"}) else 0
-    app(prog_name="colab", args=[
-        *([] if "--auth" in flags else ["--auth=adc"]),
-        *([] if "--config" in flags else ["--config", str(directory / "sessions.json")]),
-        *args[:insert], *(["-i", identity] if insert else []), *args[insert:],
-    ])
+    app(
+        prog_name="colab",
+        args=[
+            *([] if "--auth" in flags else ["--auth=adc"]),
+            *([] if "--config" in flags else ["--config", str(directory / "sessions.json")]),
+            *args[:insert],
+            *(["-i", identity] if insert else []),
+            *args[insert:],
+        ],
+    )
 
 
 @contextmanager
@@ -72,7 +77,10 @@ def assignment(directory: Path, gpu: str, /) -> Generator[str]:
 
 
 def allocate(name: str, gpu: Accelerator, /) -> None:
-    """Change hardware only for a capacity failure with no intervening assignment, and wait out shortages until Pi closes."""
+    """Change hardware only for a capacity failure with no intervening assignment, and wait out shortages until Pi closes.
+
+    Colab denylists accounts that request runtimes in tight loops (googlecolab/colabtools#6438), so rounds stay five minutes apart.
+    """
     before = {a.endpoint for a in state.client.list_assignments()}
     os.environ.setdefault("COLAB_CLI_ASSIGN_RETRIES", "1")
     # Smaller Colab machines lack the combined GPU and system memory for the model.
@@ -95,7 +103,7 @@ def allocate(name: str, gpu: Accelerator, /) -> None:
             if time.monotonic() > deadline:
                 raise RuntimeError("Colab had no capacity for this model for 30 minutes. Try again later.")
             print("Waiting for Colab capacity…", flush=True)
-            if select.select([sys.stdin], [], [], 30)[0]:
+            if select.select([sys.stdin], [], [], 5 * 60)[0]:
                 raise InterruptedError("Pi closed before allocation")
 
 
@@ -111,10 +119,27 @@ def serve(directory: Path, program: str, gpu: str, model: str, context: str, /) 
                 return
             proxy = shlex.join([sys.executable, "-m", "colab_cli.cli", "--auth=adc", "--config", str(directory / "sessions.json"), "ssh", "-i", identity, "--proxy-mode", "-s", name])
             command = [
-                "ssh", "-F", "/dev/null", "-T", "-i", identity,
-                "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-                "-o", f"UserKnownHostsFile={scratch}/known_hosts", "-o", "StrictHostKeyChecking=accept-new",
-                "-o", f"ProxyCommand={proxy}", "-L", f"{endpoint}:{endpoint}", "root@colab-runtime",
+                "ssh",
+                "-F",
+                "/dev/null",
+                "-T",
+                "-i",
+                identity,
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-o",
+                f"UserKnownHostsFile={scratch}/known_hosts",
+                "-o",
+                "StrictHostKeyChecking=accept-new",
+                "-o",
+                f"ProxyCommand={proxy}",
+                "-L",
+                f"{endpoint}:{endpoint}",
+                "root@colab-runtime",
                 shlex.join(["python3", "-u", "-", model, port, context]),
             ]
             listener.close()
@@ -156,6 +181,8 @@ def main(slots: str, identity: str, mode: str, /, *args: str) -> None:
         case "cli":
             cli(directory, identity, list(args))
         case "pi":
+            # The CLI callback configures colab.log, which the launcher's direct calls skip
+            setup_logging(False)
             with redirect_stdout(sys.stderr):
                 serve(directory, *args)
 
