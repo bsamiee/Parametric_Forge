@@ -1234,7 +1234,8 @@ def scoped_env(cfg: AppConfig, slot: SlotConfig, key: str | None, /, *, adc: boo
             raise ValueError(f"missing ADC at {credentials}; run gslot colab-init {slot.name}")
     return (
         ambient_env()
-        | ({"GEMINI_API_KEY": key, API_SLOT_ENV: slot.name} if key else {"GEMINI_NO_KEYRING": "1"})
+        | {"GEMINI_NO_KEYRING": "1"}
+        | ({"GEMINI_API_KEY": key, API_SLOT_ENV: slot.name} if key else {})
         | {"CLOUDSDK_ACTIVE_CONFIG_NAME": slot.gcloud_config, "GOG_ACCOUNT": slot.gog_account, "GOOGLE_SLOT": slot.name}
         | ({"NOTEBOOKLM_PROFILE": slot.notebooklm_profile} if slot.notebooklm_profile else {})
         | ({"GOOGLE_APPLICATION_CREDENTIALS": str(credentials)} if adc else {})
@@ -1278,6 +1279,17 @@ def overrides_route(args: Sequence[str], flags: frozenset[str], /) -> bool:
         if arg.startswith(("--header", "-H"))
     )
     return bool(flags & NATIVE_ROUTE_FLAGS) or any(value.partition(":")[0].strip().casefold() in headers for value in values)
+
+
+def configured_quota_project(executable: str, env: Mapping[str, str], /) -> str | None:
+    """Read the native CLI's saved quota override from its offline configuration report."""
+    if not (Path.home() / ".config/gemini-api/config.yaml").is_file():
+        return None
+    report = subprocess.run(
+        [executable, "whoami", "--dry-run", "--output-format", "json"],
+        env=env, capture_output=True, timeout=10, check=True,
+    )
+    return msgspec.json.decode(report.stdout).get("global_parameters", {}).get("user-project", {}).get("value") or None
 
 
 def launch_gemini(cfg: AppConfig, args: list[str], /, *, slot: SlotConfig | None = None, adc: bool = False) -> int:
@@ -1333,8 +1345,9 @@ def launch_gemini(cfg: AppConfig, args: list[str], /, *, slot: SlotConfig | None
     key = keys.get(selected.gemini_key_env or "")
     if not key:
         raise ValueError(f"No Gemini API key for {selected.name}")
-    env = scoped_env(cfg, selected, key, adc=adc) | ({"GEMINI_USER_PROJECT": project} if project else {})
-    os.execve(cfg.gemini_api, command, env)
+    env = scoped_env(cfg, selected, key, adc=adc)
+    quota = {"GEMINI_USER_PROJECT": project} if project and configured_quota_project(cfg.gemini_api, env) else {}
+    os.execve(cfg.gemini_api, command, env | quota)
 
 
 def api_command(cfg: AppConfig, args: list[str], /) -> int:

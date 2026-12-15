@@ -246,6 +246,7 @@ in
       gslotSource = lib.fileset.toSource {
         root = ./.;
         fileset = lib.fileset.unions [
+          ./gslot.html
           ./gslot.py
           ./inventory.py
           ./routing.py
@@ -257,7 +258,7 @@ in
         inherit (config.local.secrets) sessionCache;
         activeApiFile = "${googleState}/active-api-slot";
         colabStateDir = colabState;
-        uiHtml = "${./gslot.html}";
+        uiHtml = "${gslotSource}/gslot.html";
         geminiApi = lib.getExe pkgs.local.gemini-api;
         colabCli = lib.getExe' tools "colab";
         colabScopes = [
@@ -289,32 +290,24 @@ in
         };
       };
       gslot =
-        pkgs.runCommandLocal "gslot"
-          {
-            nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
-            meta.mainProgram = "gslot";
+        let
+          python = lib.getExe ((pythonFor pkgs).withPackages (p: [ p.msgspec ]));
+          launcher = [
+            "${gslotSource}/gslot.py"
+            gslotConfig
+          ];
+        in
+        pkgs.runCommandLocal "gslot" {
+          nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+          meta.mainProgram = "gslot";
+        } (lib.concatMapAttrsStringSep "\n" (name: command: ''
+          makeBinaryWrapper ${python} "$out/bin/${name}" ${
+            lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") (launcher ++ command)
           }
-          (
-            lib.concatMapAttrsStringSep "\n"
-              (
-                name: command:
-                "makeBinaryWrapper ${
-                  lib.getExe ((pythonFor pkgs).withPackages (p: [ p.msgspec ]))
-                } \"$out/bin\"/${name} ${
-                  lib.concatMapStringsSep " " (flag: "--add-flag ${lib.escapeShellArg flag}") (
-                    [
-                      "${gslotSource}/gslot.py"
-                      "${gslotConfig}"
-                    ]
-                    ++ command
-                  )
-                }"
-              )
-              {
-                gslot = [ ];
-                gemini-api = [ "api" ];
-              }
-          );
+        '') {
+          gslot = [ ];
+          gemini-api = [ "api" ];
+        });
     in
     {
 
@@ -378,6 +371,7 @@ in
                       "--slot=" = "Consider only the selected slot";
                       "--complete-by=" = "Expected completion date";
                     };
+                    completion.flag.slot = apiSlots;
                   }
                   {
                     name = "observe";
@@ -386,8 +380,10 @@ in
                       "--gross-spent=" = "Posted gross costs so far this month";
                       "--prepay=" = "Remaining paid balance";
                       "--postpay" = "The payer uses postpay";
-                      "--grant=" = "Remaining eligible grant as amount:YYYY-MM-DD";
+                      "--grant*=" = "Remaining eligible grant as amount:YYYY-MM-DD";
                       "--observed-at=" = "Time of the billing reading";
+                      "--project=" = "Require the observed project";
+                      "--payer=" = "Require the observed payer";
                     };
                     completion.positional = [ apiSlots ];
                   }
@@ -400,6 +396,7 @@ in
                       "--payer=" = "Require the observed payer";
                       "--complete-by=" = "Expected completion date";
                     };
+                    completion.flag.slot = apiSlots;
                   }
                   {
                     name = "settle";
