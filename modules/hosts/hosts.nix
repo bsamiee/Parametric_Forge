@@ -12,6 +12,9 @@
 let
   inherit (lib) mkOption types;
   inherit (config) systems;
+  # Public halves the identity app records, while 1Password holds each private half
+  identities = lib.importJSON ./identities.json;
+  sshKey = types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}";
   inherit (config.local)
     hosts
     network
@@ -170,9 +173,24 @@ let
         # Memory and persistent data disk in MiB a guest's launcher allocates, and a guest without a disk keeps no state
         memory = nullable types.ints.positive;
         disk = nullable types.ints.positive;
-        hostKey = nullable (types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}");
-        # Operator key generated on the host, which every peer authorizes for its operator and root
-        userKey = nullable (types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}");
+        # Install generates a deployed host's key, and a NixOS host without Home Manager has no agent to sign with
+        keys =
+          let
+            generated =
+              lib.optional config.deploy "host"
+              ++ lib.optional (spec.eval != null && !config.homeManager) "operator";
+          in
+          mkDerived
+            (record {
+              host = nullable sshKey;
+              operator = mkOption { type = sshKey; };
+              items = defaultOption (types.attrsOf types.str) { };
+            })
+            {
+              host = identities.${name}.host or null;
+              operator = identities.${name}.operator or users.${config.user}.signingKey;
+              items = lib.genAttrs generated (kind: "${lib.toUpper name}_SSH_${lib.toUpper kind}_KEY");
+            };
         # Root partition LUKS state the install wrote, which only a reinstall changes
         encrypted = defaultOption types.bool config.deploy;
         builder = nullable (record {
@@ -321,6 +339,8 @@ in
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
   config._module.args = {
+    bracket =
+      address: { "true" = "[${address}]"; }.${lib.boolToString (lib.hasInfix ":" address)} or address;
     inherit
       aspects
       mkDerived

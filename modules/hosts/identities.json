@@ -1,0 +1,16 @@
+{
+  "derby": {
+    "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMIq+vDotSkv7UyM+kEvYhEKh4gnIz7tRKZ38nuH4OEH",
+    "operator": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH4fI2qhJD0H1Xaz5wv9IamsC1pxNRz1nSj4w087pGfI"
+  },
+  "lucky": {
+    "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE0HDuh5MWCWcHLltVktkShVDmCujlqNXpY2dfD5AtmJ",
+    "operator": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBnv06JJHZXshr6ZPU/Bcu7j3U23YdwbhlL2E5rtXLUU"
+  },
+  "macbook": {
+    "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAPsEGnjsTVC9cOJLeZ194vpQwxNOCyVEmrrhLwSiVlX"
+  },
+  "windows": {
+    "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBsDM3fRQyfxktMbpAd6TSclc3LCMyDb0SM0zM4023Lu"
+  }
+}

@@ -1,4 +1,9 @@
-{ config, portOptions, ... }:
+{
+  bracket,
+  config,
+  portOptions,
+  ...
+}:
 let
   inherit (config.local.secrets) refs;
 in
@@ -53,24 +58,30 @@ in
           package = pkgs.local.traefik;
           staticConfigOptions = {
             global.checkNewVersion = false;
-            entryPoints = {
-              web = {
-                address = ":${toString cfg.ports.web}";
-                http.redirections.entryPoint.to = "websecure";
-              };
-              websecure = {
-                address = ":${toString cfg.ports.websecure}";
-                asDefault = true;
-                # Covers large Nx remote cache artifact uploads, since Traefik v3 refuses router-level respondingTimeouts
-                transport.respondingTimeouts.readTimeout = lib.mkDefault "30m";
-                # One wildcard certificate covers every service host under the site domain
-                http.tls = {
-                  certResolver = "acme";
-                  domains = [ { main = "*.${domain}"; } ];
-                };
-                http3 = { };
-              };
-            };
+            # Uplink addresses alone, so the tailnet address keeps 443 free for Tailscale Serve
+            entryPoints =
+              config.local.host.addresses
+              |> lib.imap0 (
+                index: address: {
+                  "web-${toString index}" = {
+                    address = "${bracket address}:${toString cfg.ports.web}";
+                    http.redirections.entryPoint.to = "websecure-${toString index}";
+                  };
+                  "websecure-${toString index}" = {
+                    address = "${bracket address}:${toString cfg.ports.websecure}";
+                    asDefault = true;
+                    # Covers large Nx remote cache artifact uploads, since Traefik v3 refuses router-level respondingTimeouts
+                    transport.respondingTimeouts.readTimeout = lib.mkDefault "30m";
+                    # One wildcard certificate covers every service host under the site domain
+                    http.tls = {
+                      certResolver = "acme";
+                      domains = [ { main = "*.${domain}"; } ];
+                    };
+                    http3 = { };
+                  };
+                }
+              )
+              |> lib.mergeAttrsList;
             # DNS-01 issues wherever the records point, and acme.json stays in the unit's working directory
             certificatesResolvers.acme.acme = {
               dnsChallenge.provider = "cloudflare";

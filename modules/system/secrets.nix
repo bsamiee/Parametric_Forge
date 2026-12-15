@@ -158,6 +158,7 @@ in
         let
           cfg = config.local.machineSecrets;
           opnix = config.services.onepassword-secrets;
+          inherit (config.local) host user;
           # Deployed hosts keep the install-placed directory root-only, and others share it with wheel
           secretDirAccess =
             {
@@ -184,12 +185,30 @@ in
 
           config = lib.mkMerge [
             {
-              systemd.tmpfiles.settings.secrets.${cfg.dir}.d = secretDirAccess // {
-                user = "root";
+              systemd.tmpfiles.settings = {
+                secrets.${cfg.dir}.d = secretDirAccess // {
+                  user = "root";
+                };
+                ssh."${host.homeDir}/.ssh".d = lib.mkIf (host.keys.items ? operator) {
+                  user = user.username;
+                  group = "users";
+                  mode = "0700";
+                };
               };
               # One ResolveAll per run, hashes on tmpfs so a boot restarts nothing twice, and a poll picks up rotations
               services.onepassword-secrets = {
                 enable = opnix.secrets != { };
+                # OpenSSH reads a private key only with its closing newline, which 1Password drops
+                secrets.operatorSshKey = lib.mkIf (host.keys.items ? operator) {
+                  reference = refs.${host.keys.items.operator}.ref;
+                };
+                templates.operatorSshKey = lib.mkIf (host.keys.items ? operator) {
+                  path = "${host.homeDir}/.ssh/id_ed25519";
+                  content = "${opnix.placeholder.operatorSshKey}\n";
+                  owner = user.username;
+                  group = "users";
+                  mode = "0600";
+                };
                 tokenFile = cfg.opServiceAccount;
                 outputDir = "/run/secrets";
                 systemdIntegration = {

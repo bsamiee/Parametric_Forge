@@ -33,16 +33,74 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  local.secrets.refs = lib.concatMapAttrs (name: _: {
-    ${item name "SSH_HOST_KEY"} = { };
-    ${item name "ROOT_PASSWORD"}.field = "password";
-  }) deployHosts;
+  local.secrets.refs =
+    lib.concatMapAttrs (
+      _: host: lib.genAttrs (lib.attrValues host.keys.items) (_: { })
+    ) config.local.hosts
+    // lib.concatMapAttrs (name: _: { ${item name "ROOT_PASSWORD"}.field = "password"; }) deployHosts;
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   perSystem =
     { pkgs, ... }:
     let
+
+      # --- [IDENTITY]
+
+      # Missing private halves go to 1Password, each public half into identities.json, and a change returns 1
+      identityOf =
+        name: host:
+        let
+          record = kind: source: ''
+            key=''${ ${source} | cut -d' ' -f1-2; }
+            [[ $key == ssh-ed25519\ * ]] || die ${lib.escapeShellArg "${name} answered no Ed25519 ${kind} key"}
+            jq --arg host ${name} --arg kind ${kind} --arg key "$key" '.[$host][$kind] = $key' -- "$identities" >"$identities.new"
+            mv -f -- "$identities.new" "$identities"
+          '';
+        in
+        ''
+          Identity.${name}() {
+            local before key
+            before=''${ sha256sum -- "$identities"; }
+            ${lib.concatMapAttrsStringSep "\n" (kind: title: ''
+              op item get ${title} --vault ${vault} >/dev/null 2>&1 || {
+                ssh-keygen -q -t ed25519 -N "" -C ${title} -f "$keys/${kind}"
+                op item create --vault ${vault} --category "API Credential" --title ${title} "token[concealed]=$(<"$keys/${kind}")" >/dev/null
+              }
+              printf '%s\n' "''${ op read ${lib.escapeShellArg refs.${title}.ref}; }" >"$keys/${kind}.key"
+              ${record kind "ssh-keygen -y -f \"$keys/${kind}.key\""}
+            '') host.keys.items}
+            ${lib.optionalString (!host.keys.items ? host) (
+              record "host" "ssh-keyscan -q -t ed25519 ${host.fqdn} | cut -d' ' -f2-"
+            )}
+            ${lib.optionalString host.deploy ''
+              op item get ${item name "ROOT_PASSWORD"} --vault ${vault} >/dev/null 2>&1 ||
+                op item create --vault ${vault} --category password --title ${item name "ROOT_PASSWORD"} --generate-password=32,letters,digits >/dev/null
+            ''}
+            [[ ''${ sha256sum -- "$identities"; } == "$before" ]]
+          }
+        '';
+      # Keys land in a private scratch directory, and identities.json sits in the checkout the command runs from
+      identityPreamble = name: ''
+        set -Eeuo pipefail
+        shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+        enable mkdir mktemp rm
+        trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
+        die() { printf '${name}: %s\n' "$*" >&2; exit 1; }
+        umask 077
+        root=''${ git rev-parse --show-toplevel; }
+        identities=$root/modules/hosts/identities.json
+        keys=''${ mktemp -d; }
+        trap 'rm -rf -- "$keys"' EXIT
+        ${lib.concatMapAttrsStringSep "\n" identityOf config.local.hosts}
+      '';
+      identityInputs = [
+        pkgs._1password-cli
+        pkgs.coreutils
+        pkgs.git
+        pkgs.jq
+        pkgs.openssh
+      ];
 
       # --- [INSTALLERS]
 
@@ -58,7 +116,7 @@ in
           derivations = lib.escapeShellArgs (
             lib.mapAttrsToList (_: drv: "${builtins.unsafeDiscardOutputDependency drv.drvPath}^*") systemBuild
           );
-          knownHosts = pkgs.writeText "${name}-known-hosts" "${host.address} ${host.hostKey}\n";
+          knownHosts = pkgs.writeText "${name}-known-hosts" "${host.address} ${host.keys.host}\n";
           ssh = "ssh ${lib.escapeShellArgs deploySshOpts} -oStrictHostKeyChecking=yes -oUserKnownHostsFile=${knownHosts}";
           booted = "test /run/booted-system -ef ${out.toplevel} -a /run/current-system -ef ${out.toplevel}";
           ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && tailscale status --json --peers=false";
@@ -75,7 +133,7 @@ in
           line = value: "printf '%s\\n' ${value}";
           secrets = lib.attrsToList (
             {
-              ${item name "SSH_HOST_KEY"} = {
+              ${host.keys.items.host} = {
                 path = "files${hostKeyFile}";
                 render = line;
               };
@@ -125,84 +183,79 @@ in
           diskKey = refs.${item name "DISK_KEY"}.item;
           initrdKey = refs.${item name "INITRD_SSH_HOST_KEY"}.item;
         in
-        assert lib.assertMsg (host.hostKey != null) "${name} deploys without a hostKey";
         ''
           Host.${name}() {
-            # Exit 255 means no session under the configured host key, as on a provider image or installer
-            ${ssh} root@${host.address} ${lib.escapeShellArg booted} 2>/dev/null || {
-              case $?:$force_wipe in
-                255:* | *:1) ;;
-                *) die "${name} runs another system; pass --force-wipe to reinstall it" ;;
-              esac
-              (
-                umask 077
-                scratch=''${ mktemp -d; }
-                trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-                trap 'rm -rf -- "$scratch"' EXIT
-                cd "$scratch" || exit
-                ${lib.optionalString host.encrypted ''
-                  op item get ${diskKey} --vault ${vault} >/dev/null 2>&1 ||
-                    op item create --vault ${vault} --category password --title ${diskKey} --generate-password=64,letters,digits >/dev/null
-                  op item get ${initrdKey} --vault ${vault} >/dev/null 2>&1 || {
-                    ssh-keygen -q -t ed25519 -N "" -C ${initrdKey} -f initrd-key
-                    op item create --vault ${vault} --category "API Credential" --title ${initrdKey} "token[concealed]=$(<initrd-key)" >/dev/null
-                  }
-                ''}
-                mapfile -d $'\f' -t value < <(op inject -i ${template})
-                wait "$!"
-                mkdir -p -- ${dirs}
-                ${lib.concatImapStringsSep "\n" (
-                  index: secret:
-                  "${secret.value.render "\"\${value[${toString (index - 1)}]}\""} >${lib.escapeShellArg secret.value.path}"
-                ) secrets}
-                [[ ''${ ssh-keygen -y -f files${hostKeyFile} | tee files${hostKeyFile}.pub; } == ${lib.escapeShellArg host.hostKey}* ]] ||
-                  die "${name} key in 1Password differs from its configured identity"
-                ${lib.concatMapAttrsStringSep "\n" (fqdn: path: ''
-                  ssh root@${fqdn} curl -sf http://127.0.0.1:${disk.tangPort}/adv >keys${path} ||
-                    die "${fqdn} serves no Tang advertisement; add ${name} to the hosts and deploy it first"
-                '') advertisements}
-                rom --platform nix build -- --out-link result ${derivations}
-                # Auth key expires an hour after minting, so minting follows the build
-                tailnet-key ${lib.escapeShellArgs ([ "install ${name}" ] ++ tags)} >${authKeyFile}
-                nixos-anywhere ${sshOptionArgs} --target-host root@${host.address} --build-on local \
-                  --store-paths ${out.diskoScript} ${out.toplevel} --extra-files files ${encryptionArgs} "$@"
-              )
-            }
-            # Encrypted host whose Tang and TPM pins stay silent takes its disk key through the initrd sshd
-            ${joined} || ${lib.optionalString host.encrypted "{ ${diskUnlock name host} && ${joined}; } ||"} die "${name} did not boot ${out.toplevel}, settle, and join the tailnet"
-            # Reinstall joins as a new device, which takes the host's tailnet name from the old one
-            tscli list devices -o json |
-              jq -r --arg id "$id" --arg fqdn ${lib.escapeShellArg host.fqdn} '.[] | select(.nodeId != $id and .name == $fqdn).nodeId' |
-              xargs -r -I{} tscli delete device --device {}
-            tscli set device name --device "$id" --name ${name}
-            printf '%s\n' ${lib.escapeShellArg "install: ${name} runs ${out.toplevel}"} >&2
+            # Keys recorded now reach the configuration only through a fresh evaluation
+            Identity.${name} || exec nix run "$root#install" -- "''${argv[@]}"
+        ''
+        + lib.optionalString (host.keys.host != null) ''
+          # Exit 255 means no session under the configured host key, as on a provider image or installer
+          ${ssh} root@${host.address} ${lib.escapeShellArg booted} 2>/dev/null || {
+            case $?:$force_wipe in
+              255:* | *:1) ;;
+              *) die "${name} runs another system; pass --force-wipe to reinstall it" ;;
+            esac
+            (
+              umask 077
+              scratch=''${ mktemp -d; }
+              trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
+              trap 'rm -rf -- "$scratch"' EXIT
+              cd "$scratch" || exit
+              ${lib.optionalString host.encrypted ''
+                op item get ${diskKey} --vault ${vault} >/dev/null 2>&1 ||
+                  op item create --vault ${vault} --category password --title ${diskKey} --generate-password=64,letters,digits >/dev/null
+                op item get ${initrdKey} --vault ${vault} >/dev/null 2>&1 || {
+                  ssh-keygen -q -t ed25519 -N "" -C ${initrdKey} -f initrd-key
+                  op item create --vault ${vault} --category "API Credential" --title ${initrdKey} "token[concealed]=$(<initrd-key)" >/dev/null
+                }
+              ''}
+              mapfile -d $'\f' -t value < <(op inject -i ${template})
+              wait "$!"
+              mkdir -p -- ${dirs}
+              ${lib.concatImapStringsSep "\n" (
+                index: secret:
+                "${secret.value.render "\"\${value[${toString (index - 1)}]}\""} >${lib.escapeShellArg secret.value.path}"
+              ) secrets}
+              [[ ''${ ssh-keygen -y -f files${hostKeyFile} | tee files${hostKeyFile}.pub; } == ${lib.escapeShellArg host.keys.host}* ]] ||
+                die "${name} key in 1Password differs from its configured identity"
+              ${lib.concatMapAttrsStringSep "\n" (fqdn: path: ''
+                ssh root@${fqdn} curl -sf http://127.0.0.1:${disk.tangPort}/adv >keys${path} ||
+                  die "${fqdn} serves no Tang advertisement; add ${name} to the hosts and deploy it first"
+              '') advertisements}
+              rom --platform nix build -- --out-link result ${derivations}
+              # Auth key expires an hour after minting, so minting follows the build
+              tailnet-key ${lib.escapeShellArgs ([ "install ${name}" ] ++ tags)} >${authKeyFile}
+              nixos-anywhere ${sshOptionArgs} --target-host root@${host.address} --build-on local \
+                --store-paths ${out.diskoScript} ${out.toplevel} --extra-files files ${encryptionArgs} "$@"
+            )
           }
-        '';
+          # Encrypted host whose Tang and TPM pins stay silent takes its disk key through the initrd sshd
+          ${joined} || ${lib.optionalString host.encrypted "{ ${diskUnlock name host} && ${joined}; } ||"} die "${name} did not boot ${out.toplevel}, settle, and join the tailnet"
+          # Reinstall joins as a new device, which takes the host's tailnet name from the old one
+          tscli list devices -o json |
+            jq -r --arg id "$id" --arg fqdn ${lib.escapeShellArg host.fqdn} '.[] | select(.nodeId != $id and .name == $fqdn).nodeId' |
+            xargs -r -I{} tscli delete device --device {}
+          tscli set device name --device "$id" --name ${name}
+          printf '%s\n' ${lib.escapeShellArg "install: ${name} runs ${out.toplevel}"} >&2
+        ''
+        + "}\n";
 
       # --- [INSTALL]
 
       nix = nixFor pkgs;
       install = pkgs.writeShellApplication {
         name = "install";
-        runtimeInputs = [
-          pkgs._1password-cli
-          pkgs.coreutils
+        runtimeInputs = identityInputs ++ [
           pkgs.findutils
-          pkgs.jq
           pkgs.mkpasswd
           nix
           (pkgs.nixos-anywhere.override { inherit nix; })
-          pkgs.openssh
           pkgs.local.tailnet-key
           pkgs.local.tscli
           pkgs.rom
         ];
-        text = ''
-          set -Eeuo pipefail
-          shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
-          enable mkdir mktemp rm
-          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-          die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+        text = identityPreamble "install" + ''
+          argv=("$@")
           force_wipe=0
           [[ ''${1-} != --force-wipe ]] || { force_wipe=1; shift; }
           ${lib.concatMapAttrsStringSep "\n" installer deployHosts}
@@ -217,10 +270,25 @@ in
         meta.description = "Install a deployable NixOS host from this flake";
       };
     in
-    lib.mkIf (deployHosts != { }) {
+    {
 
       # --- [APPS]
 
-      local.apps.install = install;
+      local.apps = {
+        identity = pkgs.writeShellApplication {
+          name = "identity";
+          runtimeInputs = identityInputs;
+          text = identityPreamble "identity" + ''
+            target=''${1-}
+            declare -F "Identity.$target" >/dev/null || {
+              printf '%s\n' ${lib.escapeShellArg "usage: identity {${lib.concatStringsSep "|" (lib.attrNames config.local.hosts)}}"} >&2
+              exit 2
+            }
+            "Identity.$target" || printf 'identity: recorded new keys for %s in %s\n' "$target" "$identities" >&2
+          '';
+          meta.description = "Record a host's SSH identities and create its missing 1Password items";
+        };
+      }
+      // lib.optionalAttrs (deployHosts != { }) { inherit install; };
     };
 }

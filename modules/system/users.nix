@@ -1,18 +1,12 @@
 {
+  fleetSsh,
   lib,
   mkDerived,
   ...
 }:
 let
   inherit (lib) mkOption types;
-
-  # Operator's agent-held key, then each peer's own operator key, so every host reaches every other
-  authorizedKeys =
-    { host, user, site, ... }:
-    [ user.sshPublicKey ]
-    ++ lib.mapAttrsToList (_: peer: peer.userKey) (
-      lib.filterAttrs (name: peer: name != host.name && peer.userKey != null) site.hosts
-    );
+  inherit (fleetSsh) authorizedKeys;
 
   # --- [USER_SCHEMA] --------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-{ config, ... }:
+{ config, fleetSsh, ... }:
 let
   inherit (config.local.secrets) refs;
   inherit (config.local) manifest;
@@ -214,6 +214,8 @@ in
               lib
               pkgs
               config
+              fleetSsh
+              row
               share
               paths
               pins

@@ -3,12 +3,14 @@
   lib,
   pkgs,
   config,
+  fleetSsh,
+  row,
   share,
   paths,
   pins,
 }:
 let
-  inherit (config.local) theme user;
+  inherit (config.local) theme;
   toml = pkgs.formats.toml { };
   json = pkgs.formats.json { };
   atuin = config.programs.atuin.package.configuration;
@@ -59,12 +61,6 @@ let
       MasterThemeSelector.MTSM = "RJSPBS";
     }
     |> crlf;
-  # Win32-OpenSSH has no connection sharing
-  sshClient = removeAttrs config.programs.ssh.settings."*".data [
-    "ControlMaster"
-    "ControlPath"
-    "ControlPersist"
-  ];
   slots = [
     "black"
     "red"
@@ -103,8 +99,28 @@ in
       Match Group administrators
         AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys
     '';
-    "%ProgramData%\\ssh\\administrators_authorized_keys" =
-      pkgs.writeText "authorized_keys" "${user.sshPublicKey}\n";
+    "%ProgramData%\\ssh\\administrators_authorized_keys" = pkgs.writeText "authorized_keys" (
+      lib.concatLines (fleetSsh.authorizedKeys config.local)
+    );
+    "%ProgramData%\\ssh\\ssh_known_hosts" = pkgs.writeText "ssh_known_hosts" (
+      fleetSsh.renderKnownHosts (fleetSsh.knownHosts config.local.site)
+    );
+    # Win32-OpenSSH has no connection sharing
+    "%ProgramData%\\ssh\\ssh_config" = pkgs.writeText "ssh_config" (
+      fleetSsh.clientBlocks config.local.site row
+      |> map (
+        block:
+        block
+        // {
+          settings = removeAttrs block.settings [
+            "ControlMaster"
+            "ControlPath"
+            "ControlPersist"
+          ];
+        }
+      )
+      |> fleetSsh.renderBlocks
+    );
     # Tailscale logging off, as on the Mac
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" =
       pkgs.writeText "tailscaled-env.txt" "TS_NO_LOGS_NO_SUPPORT=true\r\n";
@@ -175,15 +191,6 @@ in
     "%USERPROFILE%\\.config\\git\\allowed_signers" = config.xdg.configFile."git/allowed_signers".source;
     "%LOCALAPPDATA%\\1Password\\config\\ssh\\agent.toml" =
       config.xdg.configFile."1Password/ssh/agent.toml".source;
-    "%USERPROFILE%\\.ssh\\config" = pkgs.writeText "ssh_config" (
-      lib.concatLines (
-        [ sshClient.header ]
-        ++ lib.mapAttrsToList (
-          key: value:
-          "  ${key} ${{ bool = lib.boolToYesNo value; }.${builtins.typeOf value} or (toString value)}"
-        ) (removeAttrs sshClient [ "header" ])
-      )
-    );
     "%DOCUMENTS%\\PowerShell\\profile.ps1" = config.xdg.configFile."powershell/profile.ps1".source;
     "%LOCALAPPDATA%\\Microsoft\\Windows Terminal\\Fragments\\${share}\\theme.json" =
       json.generate "terminal-theme.json"

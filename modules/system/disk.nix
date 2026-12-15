@@ -1,4 +1,5 @@
 {
+  bracket,
   config,
   inputs,
   lib,
@@ -63,8 +64,6 @@ in
       inherit (config.local.site) hosts network;
       cfg = config.local.disk;
       tangPort = lib.head options.services.tang.listenStream.default;
-      bracket =
-        address: { "true" = "[${address}]"; }.${lib.boolToString (lib.hasInfix ":" address)} or address;
       reachable = removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: peer.uplink != null);
       tangServers = lib.filterAttrs (_: peer: lib.elem "server" peer.roles) reachable;
       tangClients = lib.filterAttrs (_: peer: peer.encrypted) reachable;

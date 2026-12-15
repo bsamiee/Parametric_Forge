@@ -1,5 +1,6 @@
 {
   config,
+  fleetSsh,
   inputs,
   lib,
   mkDerived,
@@ -384,14 +385,14 @@ in
             url = "file://${host.flakeRoot}";
           };
         };
-        # Tailnet ACL excludes tag:server -> tag:server SSH; VMs and agent sandboxes build locally
-        buildMachines = lib.optionals (!isVm && !isServer && !runsAgents) (
+        # Every host but a guest offloads to the fleet's builders, which serve their store to nix-ssh over Tailscale SSH
+        buildMachines = lib.optionals (!isVm) (
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (_: peer: peer.builder != null)
           |> lib.mapAttrsToList (
             _: peer: {
               hostName = peer.fqdn;
-              sshUser = peer.user;
+              sshUser = "nix-ssh";
               systems = [ peer.system ];
               protocol = "ssh-ng";
               inherit (peer.builder) speedFactor;
@@ -580,6 +581,13 @@ in
               )
             );
           };
+        };
+        # Builders take fleet builds as the trusted nix-ssh user, its forced daemon command covering logins past Tailscale SSH
+        nix.sshServe = lib.mkIf (host.builder != null) {
+          enable = true;
+          protocol = "ssh-ng";
+          trusted = true;
+          keys = fleetSsh.authorizedKeys config.local;
         };
         programs.nh.clean.dates = "daily";
         systemd.services.nh-clean.serviceConfig = lib.mkIf config.programs.nh.clean.enable {
