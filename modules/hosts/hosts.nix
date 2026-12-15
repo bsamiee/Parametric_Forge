@@ -171,6 +171,8 @@ let
         memory = nullable types.ints.positive;
         disk = nullable types.ints.positive;
         hostKey = nullable (types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}");
+        # Operator key generated on the host, which every peer authorizes for its operator and root
+        userKey = nullable (types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}");
         # Root partition LUKS state the install wrote, which only a reinstall changes
         encrypted = defaultOption types.bool config.deploy;
         builder = nullable (record {

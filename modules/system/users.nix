@@ -6,6 +6,14 @@
 let
   inherit (lib) mkOption types;
 
+  # Operator's agent-held key, then each peer's own operator key, so every host reaches every other
+  authorizedKeys =
+    { host, user, site, ... }:
+    [ user.sshPublicKey ]
+    ++ lib.mapAttrsToList (_: peer: peer.userKey) (
+      lib.filterAttrs (name: peer: name != host.name && peer.userKey != null) site.hosts
+    );
+
   # --- [USER_SCHEMA] --------------------------------------------------------------------
 
   userType = types.submodule (
@@ -142,7 +150,7 @@ in
 
         users.users.${user.username} = {
           home = host.homeDir;
-          openssh.authorizedKeys.keys = [ user.sshPublicKey ];
+          openssh.authorizedKeys.keys = authorizedKeys config.local;
         };
       };
 
@@ -200,7 +208,7 @@ in
             linger = host.homeManager || lib.elem "agent-host" host.roles;
           };
           root = {
-            openssh.authorizedKeys.keys = [ user.sshPublicKey ];
+            openssh.authorizedKeys.keys = authorizedKeys config.local;
             # Provider console logs in with this install-placed hash when neither SSH path answers
             hashedPasswordFile = lib.mkIf host.deploy config.local.machineSecrets.rootPassword;
           };

@@ -24,5 +24,6 @@
       ];
     };
     hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE0HDuh5MWCWcHLltVktkShVDmCujlqNXpY2dfD5AtmJ";
+    userKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBnv06JJHZXshr6ZPU/Bcu7j3U23YdwbhlL2E5rtXLUU";
   };
 }
