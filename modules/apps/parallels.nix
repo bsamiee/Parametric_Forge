@@ -21,7 +21,7 @@
       ...
     }:
     let
-      app = config.local.applications.parallels or null;
+      app = config.local.applications.parallels;
       cfg = config.local.parallels;
       serverSettings = {
         cep = "off";
@@ -42,8 +42,11 @@
         };
       };
 
-      config = lib.mkIf (app != null) {
-        home.packages = lib.optional (lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.local.pdfm-mcp) pkgs.local.pdfm-mcp;
+      config = {
+
+        # --- [PACKAGES]
+
+        home.packages = [ pkgs.local.pdfm-mcp ];
 
         # --- [ACTIVATION]
 
@@ -54,13 +57,11 @@
         };
         home.activation.parallelsServer = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           run ${lib.escapeShellArg "${app.path}/Contents/MacOS/prlsrvctl"} set ${
-            lib.cli.toCommandLineShell
-              (option: {
-                option = "--${option}";
-                sep = null;
-                explicitBool = false;
-              })
-              serverSettings
+            lib.cli.toCommandLineShell (option: {
+              option = "--${option}";
+              sep = null;
+              explicitBool = false;
+            }) serverSettings
           } >/dev/null
         '';
 

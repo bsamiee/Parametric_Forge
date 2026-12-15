@@ -151,13 +151,13 @@ in
       # Stamp hashes the declarative seed plist and script; skips spawning JXA while Acrobat prefs are absent or Acrobat is open
       local.activationStamps.seedAcrobatJsPrefs.key = builtins.toJSON {
         inherit id retry jsPrefsData;
-        script = builtins.readFile ./adobe-acrobat.js;
+        script = builtins.readFile ./acrobat.js;
       };
       home.activation.seedAcrobatJsPrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         if [[ ! -f ${lib.escapeShellArg acrobatPlist} ]] || /usr/bin/pgrep -x AdobeAcrobat >/dev/null; then
           _stamp_write=0
         else
-          run /usr/bin/osascript -l JavaScript ${./adobe-acrobat.js} ${
+          run /usr/bin/osascript -l JavaScript ${./acrobat.js} ${
             lib.escapeShellArgs [
               id
               (toString retry)

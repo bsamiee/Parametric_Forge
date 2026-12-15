@@ -59,7 +59,7 @@
             name: _:
             "makeBinaryWrapper ${lib.getExe (pythonFor pkgs)} \"$out/bin\"/${lib.escapeShellArg name} ${
               lib.concatMapStringsSep " " (flag: "--add-flag ${lib.escapeShellArg flag}") [
-                "${./unreal-engine-cli.py}"
+                "${./engine-cli.py}"
                 "${engineConfig}"
                 name
               ]

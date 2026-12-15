@@ -91,10 +91,7 @@
             lib.filterAttrs (_: lib.isAttrs) remoteEnv
           );
         })
-      ]
-      ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin (
-        pkgs.writeScriptBin "cloud-evict" (builtins.readFile ./cloud-evict.js)
-      );
+      ];
 
       # --- [CONFIG_FILES]
 
@@ -102,5 +99,13 @@
       home.file.".popt".text = "rsync alias -a -a ${
         lib.escapeShellArgs (map (dir: "--exclude=${baseNameOf dir}/") fileProviderDirectories)
       }\n";
+    };
+
+  # --- [DARWIN] -------------------------------------------------------------------------
+
+  flake.modules.homeManager.darwin =
+    { pkgs, ... }:
+    {
+      home.packages = [ (pkgs.writeScriptBin "cloud-evict" (builtins.readFile ./cloud-evict.js)) ];
     };
 }
