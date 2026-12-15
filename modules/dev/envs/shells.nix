@@ -373,18 +373,15 @@ let
                   "step.$step" >"$logs/$step.log" 2>&1 &
                   jobs[$!]=$step
                 done
-                for _ in "''${!jobs[@]}"; do
-                  pid=
-                  if wait -n -p pid "''${!jobs[@]}"; then
-                    step=''${jobs[$pid]}
+                for pid in "''${!jobs[@]}"; do
+                  step=''${jobs[$pid]}
+                  if wait "$pid"; then
                     [[ ! -s $logs/$step.log ]] || { printf '==> %s\n' "$step"; cat -- "$logs/$step.log"; }
                   else
-                    step=''${jobs[$pid]}
                     failed+=("$step")
                     printf '==> %s (failed)\n' "$step" >&2
                     [[ ! -s $logs/$step.log ]] || cat -- "$logs/$step.log" >&2
                   fi
-                  unset 'jobs[$pid]'
                 done
                 (( ''${#failed[@]} == 0 )) || { printf 'dev-setup: failed steps: %s\n' "''${failed[*]}" >&2; exit 1; }
               '';

@@ -566,6 +566,8 @@ in
                 {
                   CC = "/usr/bin/clang";
                   CXX = "/usr/bin/clang++";
+                  # Nixpkgs LLVM tools find no macOS SDK without SDKROOT, and CMake seeds CMAKE_OSX_SYSROOT from it
+                  SDKROOT.command = "/usr/bin/xcrun --sdk macosx --show-sdk-path 2>/dev/null";
                 }
                 // lib.optionalAttrs (deploymentTarget != null) { MACOSX_DEPLOYMENT_TARGET = deploymentTarget; }
               );
