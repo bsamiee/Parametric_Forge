@@ -94,7 +94,6 @@ Resolve-Target $setup.theme | Where-Object { (Get-ItemProperty 'HKCU:\Software\M
         Start-Sleep -Milliseconds 100
     }
     Get-Process SystemSettings -ErrorAction Ignore | Stop-Process -Force
-    Get-ChildItem -LiteralPath (Split-Path $_) -Exclude (Split-Path -Leaf $_) | Remove-Item
 }
 
 # Pointer, time format, environment and policy rows take effect in the running session without a sign-out
@@ -107,8 +106,12 @@ $explorer = { param($units) $units.Where({ $_.properties['keyPath'] -like '*\Exp
 # Dev Drive on the second Parallels disk, formatted once from a RAW disk only, trusted for Defender performance mode
 $dev = $setup.devDrive
 $devVolume = (Get-Volume -FileSystemLabel $dev.label -ErrorAction Ignore) ?? (
-    (Get-Volume -DriveLetter $dev.letter -ErrorAction Ignore) ? $null : (
-        Get-Disk | Where-Object PartitionStyle -EQ RAW | Select-Object -First 1 |
+    (Get-Volume -DriveLetter $dev.letter -ErrorAction Ignore) ? $null : $(
+        $raw = @(Get-Disk | Where-Object PartitionStyle -EQ RAW)
+        if ($raw.Count -ne 1 -or $raw[0].Size -ne $dev.sizeMiB * 1MB) {
+            throw "Expected one uninitialized disk of $($dev.sizeMiB) MiB for the Dev Drive."
+        }
+        $raw |
             Initialize-Disk -PartitionStyle GPT -PassThru |
             New-Partition -UseMaximumSize -DriveLetter $dev.letter |
             Format-Volume -DevDrive -NewFileSystemLabel $dev.label -Confirm:$false

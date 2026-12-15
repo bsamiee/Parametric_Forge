@@ -422,7 +422,7 @@ in
           mktemp -v tmp "$target.XXXXXX" >/dev/null || exit
           trap 'rm -f -- "$tmp"' EXIT
           ${lib.getExe pkgs.jq} --argjson machine ${lib.escapeShellArg machineSettingsJson} '
-            . + $machine
+            . * $machine
             | ."settingsSync.ignoredSettings" |= ((. // []) + ($machine | keys) | unique)
           ' "$target" >"$tmp" || exit
           ${lib.getExe' pkgs.diffutils "cmp"} -s -- "$tmp" "$target" || run mv -f -- "$tmp" "$target"

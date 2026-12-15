@@ -448,6 +448,7 @@ in
                 "set here=%~dp0"
                 # Scoop's pwsh leads PATH, so DSC script units and setup.ps1 take it once the pwsh unit installs it, the next pwsh until then
                 "set \"PATH=${pwsh.dir};%PATH%\""
+                "> ${state}\\exit echo running"
                 "call :apply %1 > ${state}\\setup.log 2>&1"
                 "> ${state}\\exit echo %errorlevel%"
                 "exit /b"
@@ -543,7 +544,7 @@ in
         in
         pkgs.writeShellApplication {
           name = share;
-          meta.description = "Apply the ${row.name} Parallels VM and its Windows guest configuration; --plan tests the guest without changing it";
+          meta.description = "Apply the ${row.name} Parallels VM and guest configuration or run WinGet configuration test with --plan";
           runtimeInputs = [
             pkgs.coreutils
             pkgs.findutils
@@ -564,7 +565,6 @@ in
             guest() { timeout ${toString timeouts.guest} ${lib.escapeShellArg prlctl} exec "$vm" "$@"; }
             # Windows PowerShell serializes progress records to a redirected stderr as CLIXML
             encode() { iconv -f UTF-8 -t UTF-16LE <<<"\$ProgressPreference = 'SilentlyContinue'; $1" | base64; }
-            info() { prl list -i -j "$vm" | jq '.[0]'; }
             stage=''${ mktemp -d; }
             toolchain=""
             cleanup() {
@@ -629,25 +629,16 @@ in
               *stopped) prl start "$vm" >/dev/null ;;
               *suspended | *paused) prl resume "$vm" >/dev/null ;;
             esac
-            # Tools mid-update or a session not yet signed in drops exec, so each gate retries until all three pass
-            ready() {
-              [[ $(info | jq -r .GuestTools.state) == installed ]] &&
-                guest cmd /c ver >/dev/null 2>&1 &&
-                guest --current-user cmd /c ver >/dev/null 2>&1
-            }
-            await() {
-              local deadline=$((SECONDS + ${toString timeouts.ready}))
-              until ready; do
-                ((SECONDS < deadline)) || exit 69
-                sleep 5
-              done
-            }
-            await
-
             # --- [GUEST]
 
-            # Ledger of the last converged apply; type exits 1 when none exists, 255 when Tools dropped the call
-            until guest cmd /d /c type '${state}\applied.json' >"$stage/applied.json" 2>/dev/null || (($? == 1)); do sleep 5; done
+            # Read the ledger through Tools and wait for the interactive desktop under the same deadline.
+            # cmd returns 1 on the first run, when the ledger does not exist.
+            deadline=$((SECONDS + ${toString timeouts.ready}))
+            until guest --current-user cmd /c ver >/dev/null 2>&1 &&
+              { guest cmd /d /c type '${state}\applied.json' >"$stage/applied.json" 2>/dev/null || (($? == 1)); }; do
+              ((SECONDS < deadline)) || exit 69
+              sleep 5
+            done
             wait "$toolchain"
             toolchain=""
             mapfile -t -d "" documents < <(jq -n --raw-output0 --slurpfile rows "$stage/rows.json" --slurpfile ledger "$stage/applied.json" -f ${document})
@@ -662,9 +653,9 @@ in
               Register-ScheduledTask -TaskName $share -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\$entry.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) | Start-ScheduledTask
             "; }" >/dev/null
             deadline=$((SECONDS + ${toString timeouts.apply}))
-            exited() { code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ -n $code ]]; }
-            # A guest stop or ended session kills the task before it writes the exit file, leaving it Ready with none
-            ended() { [[ $(guest schtasks /query /tn "$share" /fo csv /nh 2>/dev/null) == *'"Ready"'* ]] && ! exited; }
+            exited() { code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ $code =~ ^-?[0-9]+$ ]]; }
+            # A newly queued task can still read Ready. Only the running marker belongs to this invocation.
+            ended() { [[ $code == running && $(guest schtasks /query /tn "$share" /fo csv /nh 2>/dev/null) == *'"Ready"'* ]] && ! exited; }
             until exited; do
               ((SECONDS < deadline)) || exit 69
               ! ended || {
@@ -679,6 +670,12 @@ in
             [[ $code != 3010 ]] || {
               printf '%s: guest apply converged; restart %s to apply pending rename or updates\n' "$share" "$vm" >&2
               code=0
+            }
+            mapfile -t snaps < <(snapshots)
+            wait "$!"
+            [[ $code == 0 ]] || {
+              printf '%s: guest apply exited %s; snapshot kept for prlctl snapshot-switch %q -i %s\n' "$share" "$code" "$vm" "''${snaps[0]-}" >&2
+              exit 1
             }
             # PowerToys starts at sign-in; a second launch would only open its settings window
             guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "\$null = @(Get-Process PowerToys -ErrorAction Ignore).Count -or (Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}')))"; }"
@@ -706,12 +703,6 @@ in
               tscli set device key --device "''${ guest "$tailscale" status --json | jq -jer .Self.ID; }" --disable-expiry >/dev/null
             }
 
-            mapfile -t snaps < <(snapshots)
-            wait "$!"
-            [[ $code == 0 ]] || {
-              printf '%s: guest apply exited %s; snapshot kept for prlctl snapshot-switch %q -i %s\n' "$share" "$code" "$vm" "''${snaps[0]-}" >&2
-              exit 1
-            }
             for snap in "''${snaps[@]}"; do
               prl snapshot-delete "$vm" -i "$snap" >/dev/null
             done

@@ -60,14 +60,6 @@ globalThis.run = ([policyFile, scratch, scan]) => {
         const size = Number($(volume + path).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding)) + 1;
         return size <= 0x400 && (size & 0x80) === 0;
     };
-    // mds refuses to release a missing path, so a vanished directory stands again for its release and leaves with its created parents
-    const releaseVanished = (path) => {
-        const created = [...ancestors(path), path].find((entry) => !fm.fileExistsAtPath(entry));
-        return isVolumeDirectory(created.slice(0, created.lastIndexOf("/"))) &&
-            fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(path, true, $.NSDictionary.dictionary, error)
-            ? ((status) => (fm.removeItemAtPathError(created, error) ? status : raise(`remove ${created}`)))($._MDSetExclusion($(path), false))
-            : null;
-    };
     const persist = (managed, previous) => {
         const serialized = serialize(managed.values());
         return serialized === previous || $(serialized).writeToFileAtomicallyEncodingError(stateFile, true, $.NSUTF8StringEncoding, error)
@@ -106,11 +98,8 @@ globalThis.run = ([policyFile, scratch, scan]) => {
     // Replacements land before their former ancestors or descendants leave
     const released = (addErrors.length === 0 && scan === "complete" ? [...recorded.keys()].filter((key) => !desired.has(key)) : []).map((key) => {
         const path = stored.get(key);
-        return path === undefined
-            ? { key, status: 0 }
-            : !excludable(path) || (fm.fileExistsAtPath(path) && !isVolumeDirectory(path))
-              ? { key, status: null }
-              : { key, path, status: isVolumeDirectory(path) ? $._MDSetExclusion($(path), false) : releaseVanished(path) };
+        // mds needs a live directory. Keep missing paths in the ledger until they return or mds drops them.
+        return { key, path, status: path === undefined ? 0 : excludable(path) && isVolumeDirectory(path) ? $._MDSetExclusion($(path), false) : null };
     });
     const releasedKeys = new Set(released.filter(({ status }) => status === 0).map(({ key }) => key));
     const errors = [...addErrors, ...released.filter(({ status }) => status !== 0 && status !== null)];

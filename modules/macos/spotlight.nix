@@ -121,7 +121,7 @@
               ?(*/)@(${lib.concatStringsSep "|" generatedDirectories})/) printf '%s\0' "$repository/''${relative%/}" ;;
             esac
           }
-          git -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
+          git -c core.fsmonitor=false -C "$repository" ls-files --others --ignored --exclude-standard --directory -z </dev/null |
             mapfile -d "" -C emit -c 1
         '';
       };
@@ -129,12 +129,12 @@
         name = "spotlight-scan-repos";
         runtimeInputs = [
           pkgs.fd
-          pkgs.findutils
+          pkgs.parallel
         ];
         text = ''
           fd --show-errors --hidden --no-ignore --one-file-system --prune --glob .git --type directory --type file --print0 \
             ${pruneFlags} -- "$1" |
-            xargs -0 -P 4 -n 1 --no-run-if-empty ${lib.getExe scanRepo}
+            parallel --plain --null --jobs ${toString cfg.scanJobs} --halt soon,fail=1 ${lib.getExe scanRepo}
         '';
       };
       spotlightCommand = pkgs.writeShellApplication {
@@ -183,6 +183,11 @@
       # --- [OPTIONS]
 
       options.local.spotlight = {
+        scanJobs = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 4;
+          description = "Concurrent repository scans, with each repository's NUL-delimited output kept together.";
+        };
         lockTimeout = lib.mkOption {
           type = lib.types.ints.positive;
           default = 30;

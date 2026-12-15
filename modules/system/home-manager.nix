@@ -120,14 +120,10 @@ in
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # Initial files stamp by destination, so deleting one remains a user choice; Darwin LaunchAgents stamp by declared spec
-      config.local.activationStamps =
-        lib.mapAttrs (_: file: {
-          key = lib.mkDefault file.target;
-        }) initialFiles
-        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-          setupLaunchAgents.key = builtins.toJSON config.launchd.agents;
-        };
+      # Stamp seeds by destination so deleting one remains a user choice. Home Manager reconciles live LaunchAgents.
+      config.local.activationStamps = lib.mapAttrs (_: file: {
+        key = lib.mkDefault file.target;
+      }) initialFiles;
 
       config.home.activation = {
         initStampHelpers = lib.hm.dag.entryBefore [ "checkFilesChanged" ] ''

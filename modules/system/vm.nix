@@ -18,8 +18,10 @@ let
       inherit (guest.virtualisation) diskSize vz;
     in
     lib.optionalString (vz.diskImage != null) ''
-      disk=${dir}/${lib.removePrefix "./" vz.diskImage}
-      [[ ! -e $disk ]] || ${lib.getExe' pkgs.coreutils "truncate"} -s '>${toString diskSize}M' "$disk"
+      disk=${
+        lib.optionalString (!lib.hasPrefix "/" vz.diskImage) "${dir}/"
+      }${lib.escapeShellArg (lib.removePrefix "./" vz.diskImage)}
+      ${lib.getExe' pkgs.coreutils "truncate"} --no-create -s '>${toString diskSize}M' "$disk"
     '';
 in
 {
@@ -45,7 +47,6 @@ in
       guest = linux-builder.package.nixosConfig;
       option = type: default: mkOption { inherit type default; };
       privateCache = caches.private;
-      privateSubstituter = privateCache.readUrl;
     in
     {
 
@@ -139,10 +140,10 @@ in
               ]);
               networking.hostName = "linux-builder";
               nix.settings = publicNixSettings // {
-                max-jobs = lib.mkDefault cfg.maxJobs;
-                cores = lib.mkDefault cfg.cores;
+                max-jobs = lib.mkDefault linux-builder.maxJobs;
+                cores = lib.mkDefault config.virtualisation.cores;
                 extra-substituters = lib.unique (
-                  (publicNixSettings.extra-substituters or [ ]) ++ [ privateSubstituter ]
+                  (publicNixSettings.extra-substituters or [ ]) ++ [ privateCache.readUrl ]
                 );
                 extra-trusted-public-keys = lib.unique (
                   (publicNixSettings.extra-trusted-public-keys or [ ]) ++ [ privateCache.publicKey ]

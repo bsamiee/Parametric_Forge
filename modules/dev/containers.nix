@@ -24,22 +24,22 @@
 
       # --- [DOCKER]
 
-      # Engine policy for every host whose role enables Docker: running containers survive a daemon restart, and the daily prune drops images unused for 24h and unused anonymous volumes
+      # Daily pruning selects unused images created over 24 hours ago and handles anonymous volumes separately.
       virtualisation.docker = {
         # linux-builder guest evaluates on plain nixpkgs without the local scope
         package = lib.mkIf (pkgs ? local.docker) (lib.mkDefault pkgs.local.docker);
         logDriver = lib.mkDefault "local";
         extraPackages = lib.optional config.networking.nftables.enable pkgs.nftables;
         autoPrune = {
-          enable = true;
-          dates = "daily";
-          flags = [
+          enable = lib.mkDefault true;
+          dates = lib.mkDefault "daily";
+          flags = lib.mkDefault [
             "--all"
             "--filter=until=24h"
           ];
           # system prune refuses --volumes beside the until filter, and the anonymous label narrows allVolumes' --all back to unnamed volumes
           allVolumes = {
-            enable = true;
+            enable = lib.mkDefault true;
             flags = [ "--filter=label=com.docker.volume.anonymous" ];
           };
         };
@@ -47,7 +47,7 @@
           live-restore = true;
           userland-proxy = lib.mkDefault false;
           firewall-backend = lib.mkIf config.networking.nftables.enable (lib.mkDefault "nftables");
-          # Docker's NAT runs ahead of the input firewall, so published ports stay on loopback where a public uplink would expose them
+          # On public uplinks, default bridge publishes bind to loopback unless the caller chooses an address.
           ip = lib.mkIf ((config.local.host.uplink or null) != null) "127.0.0.1";
           # One least-recently-used rule under the cap; the default policy cuts cache mounts, contexts and git checkouts to 512 MB after two unused days
           builder.gc.policy = lib.mkDefault [
