@@ -1,0 +1,140 @@
+diff --git a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift
+index 64bfca0..f2550b1 100644
+--- a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift
++++ b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift
+@@ -90,7 +90,9 @@ struct UnusedImportRule: CorrectableRule, AnalyzerRule {
+ 
+ private extension SwiftLintFile {
+     func getImportUsage(compilerArguments: [String], configuration: UnusedImportConfiguration) -> [ImportUsage] {
+-        var (imports, usrFragments) = getImportsAndUSRFragments(compilerArguments: compilerArguments)
++        var (imports, usrFragments) = getImportsAndUSRFragments(
++            compilerArguments: compilerArguments, configuration: configuration
++        )
+ 
+         // Always disallow 'Swift' and 'SwiftShims' because they're always available without importing.
+         usrFragments.remove("Swift")
+@@ -155,10 +157,12 @@ private extension SwiftLintFile {
+             : unusedImportUsages
+     }
+ 
+-    func getImportsAndUSRFragments(compilerArguments: [String]) -> (imports: Set<String>, usrFragments: Set<String>) {
++    func getImportsAndUSRFragments(compilerArguments: [String], configuration: UnusedImportConfiguration)
++        -> (imports: Set<String>, usrFragments: Set<String>) {
+         var imports = Set<String>()
+         var usrFragments = Set<String>()
+         var nextIsModuleImport = false
++        var usageTokens = [SwiftLintSyntaxToken]()
+         for token in syntaxMap.tokens {
+             guard let tokenKind = token.kind else {
+                 continue
+@@ -170,6 +174,11 @@ private extension SwiftLintFile {
+             if SyntaxKind.kindsWithoutModuleInfo.contains(tokenKind) {
+                 continue
+             }
++            guard nextIsModuleImport else {
++                usageTokens.append(token)
++                continue
++            }
++            nextIsModuleImport = false
+             let cursorInfoRequest = Request.cursorInfoWithoutSymbolGraph(
+                 file: path!.filepath, offset: token.offset, arguments: compilerArguments
+             )
+@@ -177,13 +186,26 @@ private extension SwiftLintFile {
+                 Issue.missingCursorInfo(path: path, ruleID: UnusedImportRule.identifier).print()
+                 continue
+             }
+-            if nextIsModuleImport {
+-                nextIsModuleImport = false
+-                if let importedModule = cursorInfo.moduleName,
+-                   cursorInfo.kind == "source.lang.swift.ref.module" {
+-                    imports.insert(importedModule)
+-                    continue
+-                }
++            if let importedModule = cursorInfo.moduleName,
++               cursorInfo.kind == "source.lang.swift.ref.module" {
++                imports.insert(importedModule)
++            } else {
++                usageTokens.append(token)
++            }
++        }
++
++        // Further tokens change no finding once each import has a use, unless missing imports are findings too
++        for token in usageTokens {
++            guard configuration.requireExplicitImports
++                    || !imports.subtracting(usrFragments).isSubset(of: configuration.alwaysKeepImports) else {
++                break
++            }
++            let cursorInfoRequest = Request.cursorInfoWithoutSymbolGraph(
++                file: path!.filepath, offset: token.offset, arguments: compilerArguments
++            )
++            guard let cursorInfo = (try? cursorInfoRequest.sendIfNotDisabled()).map(SourceKittenDictionary.init) else {
++                Issue.missingCursorInfo(path: path, ruleID: UnusedImportRule.identifier).print()
++                continue
+             }
+ 
+             appendUsedImports(cursorInfo: cursorInfo, usrFragments: &usrFragments)
+@@ -197,19 +219,21 @@ private extension SwiftLintFile {
+         return (imports: imports, usrFragments: usrFragments)
+     }
+ 
++    // The compiler reports a public or package import no declaration of that access uses
+     func rangedAndSortedUnusedImports(of unusedImports: [String]) -> [(String, NSRange)] {
+         unusedImports
+             .compactMap { module in
+                 match(
+                     pattern:
+-                          "^((?:open|public|package|internal|fileprivate|private) +)?"
++                          "^((?:internal|fileprivate|private) +)?"
+                         + "(@(?!_exported)\\w+ +)?import +\(module)\\b.*?\n"
+                 ).first.map { (module, $0.0) }
+             }
+             .sorted(by: { $0.1.location < $1.1.location })
+     }
+ 
+-    // Operators are omitted in the editor.open request and thus have to be looked up by the indexsource request
++    // Operators and subscripts are omitted in the editor.open request and thus have to be looked up by the
++    // indexsource request
+     func operatorImports(arguments: [String], processedTokenOffsets: Set<ByteCount>) -> Set<String> {
+         guard let index = (try? Request.index(file: path!.filepath, arguments: arguments).sendIfNotDisabled())
+                 .map(SourceKittenDictionary.init) else {
+@@ -227,8 +251,16 @@ private extension SwiftLintFile {
+                let lineOffset = offsetPerLine[Int(line) - 1] {
+                 let offset = lineOffset + column - 1
+ 
+-                // Filter already processed tokens such as static methods that are not operators
+-                guard !processedTokenOffsets.contains(ByteCount(offset)) else { continue }
++                // Filter already processed tokens such as static methods that are not operators. A dynamic member
++                // shares its token with the subscript it reads through.
++                guard entity.kind?.hasPrefix("source.lang.swift.ref.function.subscript") == true
++                        || !processedTokenOffsets.contains(ByteCount(offset)) else { continue }
++
++                // Cursor info at a dynamic member names the member it reaches, and the subscript's USR opens with
++                // the module declaring it
++                if let module = (entity.value["key.usr"] as? String).flatMap(leadingModule(ofSwiftUSR:)) {
++                    imports.insert(module)
++                }
+ 
+                 let cursorInfoRequest = Request.cursorInfoWithoutSymbolGraph(
+                     file: path!.filepath, offset: ByteCount(offset), arguments: arguments
+@@ -246,6 +278,13 @@ private extension SwiftLintFile {
+         return imports
+     }
+ 
++    func leadingModule(ofSwiftUSR usr: String) -> String? {
++        guard usr.hasPrefix("s:") else { return nil }
++        let mangled = usr.dropFirst(2)
++        let digits = mangled.prefix(while: \.isWholeNumber)
++        return Int(digits).map { String(mangled.dropFirst(digits.count).prefix($0)) }
++    }
++
+     func flatEntities(entity: SourceKittenDictionary) -> [SourceKittenDictionary] {
+         let entities = entity.entities
+         if entities.isEmpty {
+@@ -275,6 +314,7 @@ private extension SwiftLintFile {
+         return [
+             "source.lang.swift.ref.function.operator",
+             "source.lang.swift.ref.function.method.static",
++            "source.lang.swift.ref.function.subscript",
+         ].contains { kind.hasPrefix($0) }
+     }
+ 

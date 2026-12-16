@@ -1,0 +1,46 @@
+diff --git a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
+index bc03854..1fdc929 100644
+--- a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
++++ b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
+@@ -110,8 +110,8 @@ private extension SwiftLintFile {
+                       editorOpen: SourceKittenDictionary,
+                       compilerArguments: [String],
+                       configuration: UnusedDeclarationConfiguration) -> Set<UnusedDeclarationRule.DeclaredUSR> {
+-        Set(index.traverseEntitiesDepthFirst { _, indexEntity in
+-            self.declaredUSR(indexEntity: indexEntity, editorOpen: editorOpen, compilerArguments: compilerArguments,
++        Set(index.traverseEntitiesDepthFirst { parent, indexEntity in
++            parent.reads(implicitly: indexEntity) ? nil : self.declaredUSR(indexEntity: indexEntity, editorOpen: editorOpen, compilerArguments: compilerArguments,
+                              configuration: configuration)
+         })
+     }
+@@ -155,7 +155,7 @@ private extension SwiftLintFile {
+         }
+ 
+         if !configuration.includePublicAndOpen,
+-           [.public, .open].contains(editorOpen.propertyAtOffset(nameOffset, property: \.accessibility)) {
++           [.package, .public, .open].contains(editorOpen.propertyAtOffset(nameOffset, property: \.accessibility)) {
+             return nil
+         }
+ 
+@@ -261,6 +261,21 @@ private extension SourceKittenDictionary {
+         value["key.is_implicit"] as? Bool == true
+     }
+ 
++    /// Whether synthesized code of this type reads a member, which the index leaves without a reference: stored
++    /// properties written by a synthesized `encode(to:)`, and the `main()` an `@main` type starts at.
++    func reads(implicitly member: Self) -> Bool {
++        switch member.declarationKind {
++        case .varInstance:
++            !member.entities.contains { $0.declarationKind == .functionAccessorGetter && !$0.isImplicit }
++                && entities.contains { ["s:SE", "s:s7Codablea"].contains($0.usr) }
++                && !entities.contains { $0.name == "encode(to:)" && !$0.isImplicit }
++        case .functionMethodStatic:
++            member.name == "main()" && enclosedSwiftAttributes.contains(.main)
++        default:
++            false
++        }
++    }
++
+     func propertyAtOffset<T>(_ offset: ByteCount, property: KeyPath<Self, T?>) -> T? {
+         if let nameOffset,
+            nameOffset == offset,
