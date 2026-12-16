@@ -112,7 +112,6 @@ let
       };
     };
     ty = {
-      environment.python-platform = "all";
       project-manager.script = "uv";
       analysis = {
         return-type-inference = "always";
