@@ -1,0 +1,66 @@
+diff --git i/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs w/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs
+index f211e3c..649af65 100644
+--- i/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs	
++++ w/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs	
+@@ -157,11 +157,23 @@ internal class SeqConcat<A>(Seq<ISeqInternal<A>> ms) : ISeqInternal<A>
+ 
+     public ISeqInternal<A> Strict()
+     {
++        var total = Count;
++        var cap   = 8;
++        while(cap < total)
++        {
++            cap <<= 1;
++        }
++
++        var data    = new A[cap];
++        var start   = (cap - total) >> 1;
++        var current = start;
+         foreach(var s in ms)
+         {
+-            s.Strict();
++            var items = s.AsSpan();
++            items.CopyTo(data.AsSpan(current));
++            current += items.Length;
+         }
+-        return this;
++        return new SeqStrict<A>(data, start, total, 0, 0);
+     }
+ 
+     public ISeqInternal<A> Take(int amount)
+@@ -188,35 +200,6 @@ internal class SeqConcat<A>(Seq<ISeqInternal<A>> ms) : ISeqInternal<A>
+         }
+     }
+ 
+-    ISeqInternal<A> Flatten()
+-    {
+-        var total = 0;
+-        foreach (var s in ms)
+-        {
+-            s.Strict();
+-            total = s.Count;
+-        }
+-
+-        var cap = 8;
+-        while(cap < total)
+-        {
+-            cap <<= 1;
+-        }
+-
+-        var data    = new A[cap];
+-        var start   = (cap - total) >> 1;
+-        var current = start;
+-
+-        foreach(var s in ms)
+-        {
+-            var strict = (SeqStrict<A>)s;
+-            Array.Copy(strict.data, strict.start, data, current, strict.count);
+-            current += strict.count;
+-        }
+-        return new SeqStrict<A>(data, start, total, 0, 0);
+-    }
+-        
+-
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     public override int GetHashCode() =>
+         selfHash == 0
