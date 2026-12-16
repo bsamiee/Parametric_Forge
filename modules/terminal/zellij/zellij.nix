@@ -419,12 +419,6 @@ in
         existPaths = [ permissionsFile ];
       };
       config.local.redeploy.cleaners.zellij.reap = {
-        # Orphaned Wasmi compiled plugin cache directories accumulate across config/plugin changes
-        "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" = {
-          dirs = [ cacheDir ];
-          age = "1d";
-          when = "[[ -d $path ]]";
-        };
         # Dead session resurrect directories whose server socket is no longer bound
         "." = {
           dirs = [ "zellij-resurrect" ];

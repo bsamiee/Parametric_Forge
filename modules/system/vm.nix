@@ -203,21 +203,6 @@ in
               };
               # vzvm stops the guest through the ACPI power button, which logind handles without polkit
               security.polkit.enable = lib.mkForce false;
-              # Allow redeploy clean on the host to trim /nix over the user SSH session when the VM is already running
-              security.sudo.extraRules = [
-                {
-                  users = [
-                    user.username
-                    "builder"
-                  ];
-                  commands = [
-                    {
-                      command = "/run/current-system/sw/bin/fstrim /nix";
-                      options = [ "NOPASSWD" ];
-                    }
-                  ];
-                }
-              ];
               users.users.builder.extraGroups = [ config.users.groups.docker.name ];
               users.users.${user.username} = {
                 isNormalUser = true;
@@ -338,23 +323,14 @@ in
           # rosettad creates its cache directory without parents and aborts on a fresh disk
           ${cache}.d = { };
         };
-        # Verify the persistent path database weekly in the background instead of blocking every guest wake-up
-        systemd.services.nix-store-verify = lib.mkIf persistent {
-          description = "Verify Nix store path database";
-          serviceConfig = {
-            Type = "oneshot";
-            ExecStart = "${lib.getExe' config.nix.package.out "nix-store"} --verify";
-            Nice = 15;
-            IOSchedulingClass = "idle";
-          };
-        };
-        systemd.timers.nix-store-verify = lib.mkIf persistent {
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnCalendar = "weekly";
-            Persistent = true;
-          };
-        };
+        # Data disk keeps the path database while each guest update boots a new store image, so the first boot of an image, before the daemon serves builds, drops rows of paths only the old image held
+        systemd.services.register-nix-paths.postStart = lib.mkIf persistent ''
+          [[ $(</proc/cmdline) =~ regInfo=([^ ]*) ]] || exit 0
+          regInfo=''${BASH_REMATCH[1]} stamp=/nix/var/nix/db/reg-info
+          if [[ ! -e $stamp || $(<"$stamp") != "$regInfo" ]] && ${lib.getExe' config.nix.package.out "nix-store"} --verify; then
+            printf '%s' "$regInfo" >"$stamp"
+          fi
+        '';
         # Rosetta's ahead-of-time cache answers on the socket the runner's caching option names, kept on the data disk
         systemd.services.rosettad = lib.mkIf (rosetta.enable && persistent) {
           wantedBy = [ "multi-user.target" ];

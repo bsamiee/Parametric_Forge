@@ -26,19 +26,15 @@
         inherit (config.local) host user;
         inherit (config.local.site) hosts network;
         inherit (osConfig.nix.settings) connect-timeout stalled-download-timeout;
-        sshCfg = config.local.redeploy.ssh;
         nh = lib.getExe osConfig.programs.nh.package;
         nhVariables = lib.filterAttrs (name: _: lib.hasPrefix "NH_" name) osConfig.environment.variables;
         state = "${config.xdg.stateHome}/redeploy";
-        sshControlDir = "${state}/ssh";
         evaluations = "${state}/eval";
         logDir = "${state}/log";
         profile = "/nix/var/nix/profiles/system";
+        # Connections share the master of the system client's Host * block, and a dropped activation session ends within 15 seconds
         sshOpts = [
-          "-oControlMaster=auto"
-          "-oControlPath=${sshControlDir}/%C"
-          "-oControlPersist=${sshCfg.controlPersist}"
-          "-oServerAliveInterval=${toString sshCfg.serverAliveInterval}"
+          "-oServerAliveInterval=5"
           "-oBatchMode=yes"
           "-oConnectTimeout=${toString connect-timeout}"
         ];
@@ -412,6 +408,8 @@
                 && phase "$h" boot boot "$h" "$since" "''${out[$h]}" \
                 && phase "$h" probe probe "''${health[$h]}" \
                 && {
+                  # Shared connections opened before the switch keep its old login session
+                  [[ -z ''${ssh[$h]} ]] || ssh -O stop "$h" 2>/dev/null || :
                   phase "$h" retire on "$h" "rm -f -- ''${candidate[$h]@Q}" \
                     && echo switched >"$run/$h.stage" \
                     || echo 'switched, retire failed' >"$run/$h.stage"
@@ -442,7 +440,6 @@
               local -A drv=() out=()
               local -a logs=() pids=()
               (( $# )) || return 0
-              install -d -m 700 -- ${lib.escapeShellArg sshControlDir}
               printf -v run '%s/%(%Y%m%dT%H%M%S)T-%d' ${lib.escapeShellArg logDir} -1 "$$"
               mkdir -p -- "$run/roots"
               # Host files fill the run folder before the prefetch, so a concurrent clean finds it in use rather than empty
@@ -623,7 +620,6 @@
             }
             ${lib.optionalString (remoteHosts != [ ]) ''
               Cmd.health() {
-                install -d -m 700 -- ${lib.escapeShellArg sshControlDir}
                 local h pid _
                 local -A jobs=()
                 local -a remoteHosts=(${lib.escapeShellArgs remoteHosts}) failed=()
@@ -635,9 +631,7 @@
                   jobs[$!]=$h
                 done
                 ( AWS_SHARED_CREDENTIALS_FILE=${lib.escapeShellArg osConfig.local.nix.secretFiles.awsCredentials} \
-                  nix store info --store ${
-                    lib.escapeShellArg (network.caches.private.writeStore or network.caches.private.store)
-                  } >/dev/null ) &
+                  nix store info --store ${lib.escapeShellArg network.caches.private.writeStore} >/dev/null ) &
                 jobs[$!]=cache
                 for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); unset 'jobs[$pid]'; done
                 (( ''${#failed[@]} == 0 )) || { printf 'redeploy: health checks failed: %s\n' "''${failed[*]}" >&2; return 1; }
@@ -658,10 +652,6 @@
 
         options.local.redeploy = {
           package = mkDerived types.package redeploy;
-          ssh = {
-            controlPersist = option types.str "120s";
-            serverAliveInterval = option types.ints.positive 5;
-          };
           cleaners = option (types.attrsOf (
             types.submodule {
               options = {
@@ -776,12 +766,7 @@
     # --- [DARWIN] -----------------------------------------------------------------------
 
     darwin =
-      {
-        config,
-        lib,
-        osConfig,
-        ...
-      }:
+      { config, lib, ... }:
       let
         derivedData = "${config.home.homeDirectory}/Library/Developer/Xcode/DerivedData";
       in
@@ -831,13 +816,6 @@
                 ];
               };
             };
-          };
-          # Booted guest collects, drops build cache of a running engine, and trims at once, where its timers wait for the next day or boot; ICMP avoids waking vzvm's TCP listener
-          linux-builder = lib.mkIf osConfig.nix.linux-builder.enable {
-            command = ''
-              /sbin/ping -c 1 -t 1 ${lib.escapeShellArg osConfig.local.linuxBuilder.address} >/dev/null 2>&1 || exit 0
-              ssh -oBatchMode=yes linux-builder 'nix store gc && { ! systemctl is-active --quiet docker.service || docker builder prune -af; } && sudo -n fstrim /nix'
-            '';
           };
         };
       };

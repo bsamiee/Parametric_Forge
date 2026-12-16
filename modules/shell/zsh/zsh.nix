@@ -179,7 +179,6 @@ in
             ulimit -Sn 65536 2>/dev/null || ulimit -Sn hard 2>/dev/null || :
 
             typeset -U PATH path
-            [[ -z ''${TERMINFO_DIRS-} ]] || export TERMINFO_DIRS=''${(j.:.)''${(us.:.)TERMINFO_DIRS}}
           '')
           (lib.mkOrder zshOrder.env.session ''
             ${sessionEnvZsh}

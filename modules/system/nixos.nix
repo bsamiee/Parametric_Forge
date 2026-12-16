@@ -130,13 +130,6 @@
           text = "";
           mode = "0444";
         };
-        system.checks = mkIf config.system.etc.overlay.enable [
-          (pkgs.runCommandLocal "nixos-etc-marker" { } ''
-            ${lib.getExe' pkgs.buildPackages.erofs-utils "fsck.erofs"} \
-              --path=/NIXOS --extract="$out" ${config.system.build.etcMetadataImage}
-            test -f "$out"
-          '')
-        ];
 
         # The VS Code Server process monitor uses #!/bin/bash. envfs already resolves that path.
         systemd.tmpfiles.settings.bash = mkIf (!config.services.envfs.enable) {

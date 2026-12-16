@@ -155,9 +155,7 @@
           _pending=()
           ${lib.concatMapAttrsStringSep "\n" (
             name: body:
-            "[[ $_profiles == *${lib.escapeShellArg "<string>${body.PayloadUUID}</string>"}* ]] || _pending+=(${
-              lib.escapeShellArg "/etc/${config.environment.etc."mobileconfig/${name}.mobileconfig".target}"
-            })"
+            "[[ $_profiles == *${lib.escapeShellArg "<string>${body.PayloadUUID}</string>"}* ]] || _pending+=(${lib.escapeShellArg "/etc/${config.environment.etc."mobileconfig/${name}.mobileconfig".target}"})"
           ) profiles}
           (( ! ''${#_pending[@]} )) || [[ ''${ /usr/bin/stat -f %Su /dev/console; } != ${lib.escapeShellArg user.username} ]] ||
             /bin/launchctl asuser "''${ /usr/bin/id -u ${lib.escapeShellArg user.username}; }" /usr/bin/sudo -u ${lib.escapeShellArg user.username} \

@@ -70,6 +70,7 @@ mkPackageOverride
           ./shell-pane-resurrection.patch
           ./default-config-layer.patch
           ./client-readiness.patch
+          ./session-cache-removal.patch
         ];
     }
     // lib.optionalAttrs stdenv.hostPlatform.isDarwin {

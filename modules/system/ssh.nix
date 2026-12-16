@@ -67,10 +67,10 @@ let
                 HostName = "127.0.0.1";
                 Port = peer.sshPort;
                 User = peer.user;
-                ForwardAgent = !agentHost peer;
                 StrictHostKeyChecking = "no";
                 UserKnownHostsFile = "/dev/null";
-              };
+              }
+              // lib.optionalAttrs (!agentHost peer) { ForwardAgent = true; };
             }
           ];
           false = [
@@ -79,7 +79,10 @@ let
               settings = {
                 HostName = peer.fqdn;
                 User = peer.user;
-                ForwardAgent = !agentHost peer && source.iosSimulatorSsh != peer.name;
+              }
+              # Agent hosts and the Simulator Mac keep OpenSSH's default of no agent forwarding
+              // lib.optionalAttrs (!agentHost peer && source.iosSimulatorSsh != peer.name) {
+                ForwardAgent = true;
               }
               // lib.optionalAttrs (agentHost peer) { ServerAliveInterval = 15; };
             }

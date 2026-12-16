@@ -1,23 +1,13 @@
 {
-  lib,
   portOptions,
   siteOptions,
   ...
 }:
-let
-  # A runtime config file takes precedence over structured rows in the NixOS Serve module.
-  tailnetServices =
-    { enable, serve, ... }:
-    lib.optionalAttrs (enable && serve.enable && serve.configFile == null) serve.services;
-in
 {
-  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
-
-  config._module.args = { inherit tailnetServices; };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  config.flake.modules = {
+  flake.modules = {
 
     # --- [NIXOS]
 
@@ -47,8 +37,6 @@ in
               useRoutingFeatures = lib.mkIf server (lib.mkDefault "server");
               # Stable path keeps the unit unchanged, so a prefs change reloads without ending Tailscale SSH sessions
               extraDaemonFlags = [ "--config=/etc/${prefsFile}" ];
-              # Services the host's roles declare reach tailscaled through upstream's set-config unit
-              serve.enable = lib.mkDefault (tailscale.enable && tailscale.serve.services != { });
             };
           }
 
@@ -71,12 +59,6 @@ in
                 AdvertiseRoutes = [ ];
                 AdvertiseExitNode = server;
                 RelayServerPort = relayPort;
-              }
-              # A disabled Serve clears the advertised set. A runtime file manages its own advertisements.
-              // lib.optionalAttrs (!tailscale.serve.enable || tailscale.serve.configFile == null) {
-                AdvertiseServices = lib.mapAttrsToList (name: _: "svc:${name}") (
-                  lib.filterAttrs (_: service: service.advertised != false) (tailnetServices tailscale)
-                );
               }
               # The account running the agent service owns its private HTTPS routes.
               // lib.optionalAttrs (lib.elem "agent-host" host.roles) {
@@ -113,11 +95,6 @@ in
                 OOMScoreAdjust = lib.mkDefault (-500);
                 ManagedOOMPreference = lib.mkDefault "omit";
               };
-            };
-            # set-config reads the tailnet's MagicDNS suffix, which exists once the config-file auth key has logged in, and the package's online target waits for that
-            systemd.services.tailscale-serve = lib.mkIf tailscale.serve.enable {
-              wants = [ "tailscale-online.target" ];
-              after = [ "tailscale-online.target" ];
             };
           })
         ];

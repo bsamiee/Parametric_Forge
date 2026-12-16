@@ -8,188 +8,11 @@ let
   inherit (config.local.secrets) refs;
   inherit (lib) mkOption types;
 
-  # --- [RETENTION_OPTIONS] --------------------------------------------------------------
-
-  retentionOptions = {
-    diagRetentionDays = mkOption {
-      type = types.ints.positive;
-      default = 7;
-      description = "Days to retain GitHub runner _diag log files.";
-    };
-    workRetentionDays = mkOption {
-      type = types.ints.unsigned;
-      default = 0;
-      description = "Days to retain stale _work/_temp entries and Nix GC-root symlinks (0 tears down immediately on job completion).";
-    };
-    maxCacheGiB = mkOption {
-      type = types.ints.positive;
-      default = 32;
-      description = "Tool cache GiB limit when the runner volume is under disk pressure.";
-    };
-    minFreeGiB = mkOption {
-      type = types.ints.positive;
-      default = 20;
-      description = "Minimum free GiB on the runner volume; triggers LRU eviction over local caches when breached.";
-    };
-    activeGraceMinutes = mkOption {
-      type = types.ints.positive;
-      default = 10;
-      description = "Minimum age in minutes before a cache entry is eligible for LRU eviction, protecting concurrent replicas.";
-    };
+  # Logs and tool versions nobody used for this long go; the runner empties _temp around every job, and each NixOS start empties the work folder
+  retention = {
+    logDays = 7;
+    toolAge = "30d";
   };
-
-  # --- [JOB_HOOKS] ----------------------------------------------------------------------
-
-  # Official GitHub Actions Runner hooks (.sh extension required by Runner.Worker); exec hands off to Bash 5.3 + pinned GNU tools
-  mkJobHooks =
-    pkgs: name: cfg:
-    let
-      hookBin = pkgs.writeShellApplication {
-        name = "github-runner-${name}-hook";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.fd
-          pkgs.gawk
-        ];
-        text = ''
-          set -Eeuo pipefail
-          shopt -s array_expand_once bash_source_fullpath extglob inherit_errexit lastpipe nullglob varredir_close
-          enable rm stat
-          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-
-          declare -ir diag_days=${toString cfg.diagRetentionDays}
-          declare -ir work_days=${toString cfg.workRetentionDays}
-          declare -ir max_kib=$((${toString cfg.maxCacheGiB} * 1024 * 1024))
-          declare -ir min_free_kib=$((${toString cfg.minFreeGiB} * 1024 * 1024))
-          declare -ir fast_free_kib=$((min_free_kib + 10 * 1024 * 1024))
-          declare -ir grace_secs=$((${toString cfg.activeGraceMinutes} * 60))
-          declare -ir started_s=$EPOCHSECONDS
-
-          work_root=''${RUNNER_WORK_DIR-}
-          [[ -n $work_root || ''${RUNNER_TEMP-} != */_temp ]] || work_root=''${RUNNER_TEMP%/_temp}
-          work_root=''${work_root:-''${RUNNER_ROOT:+$RUNNER_ROOT/_work}}
-          diag_root=''${LOGS_DIRECTORY:-''${RUNNER_ROOT:+$RUNNER_ROOT/_diag}}
-          tool_cache=''${RUNNER_TOOL_CACHE:-''${work_root:+$work_root/_tool}}
-
-          declare -i pruned_links=0 evicted_count=0 evicted_kib=0
-
-          Disk.free_kib() { REPLY=''${ df -Pk -- "$1" | awk 'NR == 2 { print $4 + 0 }'; }; }
-          Disk.used_kib() { REPLY=''${ { du -sk -- "$1" 2>/dev/null || :; } | awk 'NR == 1 { print $1 }'; }; }
-
-          # NUL-safe zero-fork stat -L pass over symlinks under work_root (Bash 5.3 loadable stat -L = lstat)
-          Gc.prune_nix_links() {
-            local mode=$1 link=""
-            [[ -d $work_root ]] || return 0
-            local -a links=() doomed=()
-            mapfile -t -d "" links < <(fd --hidden --no-ignore --type l --print0 . "$work_root" 2>/dev/null)
-            wait "$!" || :
-            local -i cutoff=$((EPOCHSECONDS - work_days * 86400))
-            local -A st=()
-            for link in "''${links[@]}"; do
-              stat -L -A st "$link" 2>/dev/null || continue
-              [[ ''${st[link]-} == /nix/store/* ]] || continue
-              if [[ ! -e $link ]] || { [[ $mode == all ]] && (( work_days == 0 || st[mtime] <= cutoff )); }; then
-                doomed+=("$link")
-              fi
-            done
-            (( ''${#doomed[@]} == 0 )) || {
-              if rm -f -- "''${doomed[@]}" 2>/dev/null; then
-                pruned_links+=''${#doomed[@]}
-              else
-                printf '::warning title=Runner Nix GC-root cleanup::Partial failure removing %d store symlinks under %s\n' "''${#doomed[@]}" "$work_root"
-              fi
-            }
-          }
-
-          Gc.prune_stale() {
-            [[ ! -d $diag_root ]] || fd --hidden --no-ignore --type f --changed-before "''${diag_days}d" . "$diag_root" -X rm -f -- 2>/dev/null \
-              || printf '::warning title=Runner _diag cleanup::Partial failure pruning logs under %s\n' "$diag_root"
-            if [[ -n $work_root && -d $work_root/_temp ]]; then
-              local -a age_flag=()
-              (( ! work_days )) || age_flag=(--changed-before "''${work_days}d")
-              fd --hidden --no-ignore --max-depth 1 "''${age_flag[@]}" . "$work_root/_temp" -X rm -rf -- 2>/dev/null \
-                || printf '::warning title=Runner _temp cleanup::Partial failure pruning %s/_temp\n' "$work_root"
-            fi
-            Gc.prune_nix_links all
-          }
-
-          Cache.evict() {
-            local phase=$1 entry
-            [[ -d $tool_cache && ! -L $tool_cache && $tool_cache != / && $tool_cache != "$HOME" ]] || return 0
-            local -i free_kib used_kib cutoff entry_kib
-            free_kib=''${| Disk.free_kib "$tool_cache"; }
-            # Instant <50ms df fast-path: skip expensive multi-GiB du -sk walk when volume has ample free headroom
-            if (( free_kib >= fast_free_kib )); then
-              printf 'github-runner-hook(%s): pruned_links=%d fast-skip (free=%d/%d MiB) elapsed=%ds\n' \
-                "$phase" "$pruned_links" $((free_kib / 1024)) $((min_free_kib / 1024)) $((EPOCHSECONDS - started_s))
-              return 0
-            fi
-
-            # Workspaces belong to their jobs. Rank only tool versions, before du reads the directories.
-            cutoff=$((EPOCHSECONDS - grace_secs))
-            local -a ordered=()
-            mapfile -d "" -t ordered < <(
-              declare -A st=()
-              for tool in "$tool_cache"/*; do
-                [[ -d $tool && ! -L $tool ]] || continue
-                for entry in "$tool"/*; do
-                  stat -L -A st "$entry" 2>/dev/null || continue
-                  touched=$((st[atime] > st[mtime] ? st[atime] : st[mtime]))
-                  (( touched > cutoff )) || printf '%s\t%s\0' "$touched" "$entry"
-                done
-              done | sort -zn | cut -z -f2-
-            )
-            wait "$!"
-            used_kib=''${| Disk.used_kib "$tool_cache"; }
-
-            for entry in "''${ordered[@]}"; do
-              (( used_kib > max_kib || free_kib < min_free_kib )) || break
-              [[ ! -L ''${entry%/*} ]] || continue
-              entry_kib=''${| Disk.used_kib "$entry"; }
-              rm -rf -- "$entry" 2>/dev/null || {
-                printf '::warning title=Runner cache eviction (%s)::Unable to evict %s\n' "$phase" "$entry"
-                continue
-              }
-              evicted_count+=1
-              evicted_kib+=entry_kib
-              used_kib=$((used_kib > entry_kib ? used_kib - entry_kib : 0))
-              free_kib+=entry_kib
-              printf 'github-runner-hook(%s): evicted %s (%d MiB) [cache=%d/%d MiB free=%d/%d MiB]\n' \
-                "$phase" "$entry" $((entry_kib / 1024)) $((used_kib / 1024)) $((max_kib / 1024)) $((free_kib / 1024)) $((min_free_kib / 1024))
-            done
-            (( evicted_count == 0 )) || free_kib=''${| Disk.free_kib "$tool_cache"; }
-
-            (( evicted_count == 0 )) || printf '::notice title=Runner cache LRU eviction (%s)::Evicted %d entries (%d MiB); cache=%d/%d MiB, free=%d/%d MiB\n' \
-            "$phase" "$evicted_count" $((evicted_kib / 1024)) $((used_kib / 1024)) $((max_kib / 1024)) $((free_kib / 1024)) $((min_free_kib / 1024))
-            (( free_kib >= min_free_kib )) || printf '::warning title=Runner low disk space (%s)::Free space %d MiB remains below %d MiB watermark after cache eviction (cache=%d/%d MiB)\n' \
-            "$phase" $((free_kib / 1024)) $((min_free_kib / 1024)) $((used_kib / 1024)) $((max_kib / 1024))
-
-            printf 'github-runner-hook(%s): pruned_links=%d evicted=%d (%d MiB) cache=%d/%d MiB free=%d/%d MiB elapsed=%ds\n' \
-              "$phase" "$pruned_links" "$evicted_count" $((evicted_kib / 1024)) $((used_kib / 1024)) $((max_kib / 1024)) $((free_kib / 1024)) $((min_free_kib / 1024)) $((EPOCHSECONDS - started_s))
-          }
-
-          Phase.started() {
-            Gc.prune_nix_links broken
-            Cache.evict started
-          }
-
-          Phase.completed() {
-            Gc.prune_stale
-            # Run cache eviction asynchronously after job completion so Complete runner never blocks the job
-            Cache.evict completed >/dev/null 2>&1 &
-            disown || :
-          }
-
-          "Phase.''${1:?usage: github-runner-${name}-hook <started|completed>}"
-        '';
-      };
-    in
-    lib.genAttrs [ "started" "completed" ] (
-      phase:
-      pkgs.writeShellScript "github-runner-${name}-job-${phase}.sh" ''
-        exec ${lib.getExe hookBin} ${phase} "$@"
-      ''
-    );
 in
 {
 
@@ -237,16 +60,12 @@ in
         let
           cache = "/var/cache/github-runner-${name}";
           multi = config.count > 1;
-          hooks = mkJobHooks pkgs name config;
         in
         {
-          options = {
-            repository = mkOption {
-              type = types.nullOr (types.enum (lib.attrNames user.repositories));
-              default = null;
-            };
-          }
-          // retentionOptions;
+          options.repository = mkOption {
+            type = types.nullOr (types.enum (lib.attrNames user.repositories));
+            default = null;
+          };
           config = {
             enable = mkDefault true;
             name = lib.mkIf multi (mkDefault name);
@@ -264,8 +83,6 @@ in
             extraLabels = [ name ];
             extraEnvironment = nixLd // {
               RUNNER_TOOL_CACHE = "${cache}/tools";
-              ACTIONS_RUNNER_HOOK_JOB_STARTED = "${hooks.started}";
-              ACTIONS_RUNNER_HOOK_JOB_COMPLETED = "${hooks.completed}";
             };
             serviceOverrides = {
               # Docker socket group grants access only outside a user namespace
@@ -330,6 +147,19 @@ in
             }
           ) unitEntries
         );
+
+        # --- [RETENTION]
+
+        # systemd-tmpfiles ages each runner's logs and its tool cache, which outlive the per-start work folder
+        systemd.tmpfiles.settings.github-runner = lib.mergeAttrsList (
+          map (entry: {
+            "/var/log/${lib.head config.systemd.services.${entry.unit}.serviceConfig.LogsDirectory}".e.age =
+              "${toString retention.logDays}d";
+          }) unitEntries
+          ++ lib.mapAttrsToList (_: runner: {
+            ${runner.extraEnvironment.RUNNER_TOOL_CACHE}.e.age = retention.toolAge;
+          }) runners
+        );
       };
     };
 
@@ -372,12 +202,29 @@ in
                 type = types.listOf types.str;
                 default = [ ];
               };
-            }
-            // retentionOptions;
+            };
           }
         );
         default = { };
       };
+
+      # --- [DEFINITIONS]
+
+      # The daily clean ages each runner's logs and the tool versions under its work folder's default _tool
+      config.local.redeploy.cleaners = lib.mapAttrs' (
+        name: _:
+        let
+          runnerRoot = runnerRootOf name;
+        in
+        lib.nameValuePair "github-runner-${name}" {
+          prune.${"${runnerRoot}/_diag"} = retention.logDays;
+          reap."." = {
+            age = retention.toolAge;
+            clock = "accessed";
+            dirs = [ "${runnerRoot}/_work/_tool" ];
+          };
+        }
+      ) runners;
 
       # --- [LAUNCHD]
 
@@ -387,7 +234,6 @@ in
           repository = "repos/${owner}/${runner.repository}/actions/runners";
           registration = "${host.name}-${name}";
           runnerRoot = runnerRootOf name;
-          hooks = mkJobHooks pkgs name runner;
           request = pkgs.writeText "github-runner-${name}.json" (
             builtins.toJSON {
               name = registration;
@@ -432,10 +278,7 @@ in
             StandardErrorPath = "${logDir}/github-runner-${name}.log";
             EnvironmentVariables = {
               RUNNER_ROOT = runnerRoot;
-              RUNNER_TOOL_CACHE = "${runnerRoot}/_work/_tool";
               PATH = runnerPath;
-              ACTIONS_RUNNER_HOOK_JOB_STARTED = "${hooks.started}";
-              ACTIONS_RUNNER_HOOK_JOB_COMPLETED = "${hooks.completed}";
             };
           };
         }

@@ -353,15 +353,18 @@ in
           description = "Generations to keep in the boot menu and during scheduled or manual nh cleanup.";
         };
         # Home Manager hosts read the private cache from the file secrets-refresh writes with its credentials, so no daemon queries it without them
-        enrollmentCache = mkDerived (lib.types.nullOr lib.types.str) (
-          (lib.optionalAttrs (host.homeManager && (hostCaches.private.authRead or false)) hostCaches.private)
-          .readUrl or null
-        );
+        enrollmentCache =
+          mkDerived (lib.types.nullOr lib.types.str)
+            {
+              true = hostCaches.private.readUrl;
+              false = null;
+            }
+            .${lib.boolToString (host.homeManager && hostCaches.private.authRead)};
         secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
         # Guests build through their host or not at all, and a remote builder publishes what it builds for its peers whatever else it runs
         publish =
           mkDerived lib.types.bool (
-            !isVm && (host.builder != null || !runsAgents) && (hostCaches.private.writeStore or null) != null
+            !isVm && (host.builder != null || !runsAgents) && hostCaches.private.writeStore != null
           )
           // {
             defaultText = lib.literalMD "whether a host outside the guest role, and outside the agent roles unless it builds for peers, has a private write store";

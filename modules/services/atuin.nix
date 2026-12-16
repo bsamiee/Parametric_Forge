@@ -211,23 +211,6 @@ in
             RestartSec = "5s";
           };
         };
-
-        # --- [VACUUM]
-
-        # atuin-server never vacuums, so a daily pass frees pages of deleted records, running as the server's dynamic user to share its state directory mapping
-        systemd.services.atuin-vacuum = {
-          description = "Vacuum the atuin server database";
-          startAt = "daily";
-          serviceConfig = {
-            Type = "oneshot";
-            ExecStart = "${lib.getExe pkgs.sqlite} -cmd '.timeout 60000' ${database} VACUUM 'PRAGMA wal_checkpoint(TRUNCATE)'";
-            DynamicUser = true;
-            User = "atuin";
-            StateDirectory = state;
-            Nice = 19;
-            IOSchedulingClass = "idle";
-          };
-        };
       };
 
     # --- [HOME_MANAGER]

@@ -10,13 +10,11 @@
       ...
     }:
     let
-      inherit (config.local) host theme;
+      inherit (config.local) theme;
       inherit (theme) roles;
-      isServer = lib.elem "server" host.roles;
       pointer = "❯";
       mark = "%F{\${\${\${\${STARSHIP_CMD_STATUS:-0}:#0}:+${colors.danger}}:-${colors.success}}}${pointer}";
       colors = theme.hexOf {
-        primary = roles.text.primary;
         muted = roles.text.muted;
         toolchain = roles.text.subtle;
         accent = roles.accent.primary;
@@ -67,7 +65,6 @@
           continuation_prompt = "[${pointer}](muted) ";
           # Toolchain versions come from pinned project shells, so language modules show symbols without running compilers
           format = lib.concatStrings [
-            "$username"
             "$hostname"
             "$container"
             "$directory"
@@ -87,12 +84,6 @@
           character = {
             success_symbol = "[${pointer}](bold success)";
             error_symbol = "[${pointer}](bold danger)";
-          };
-          username = {
-            disabled = !isServer;
-            style_user = "primary";
-            style_root = "bold danger";
-            format = "[$user]($style) ";
           };
           hostname = {
             ssh_symbol = "󰣀 ";

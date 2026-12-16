@@ -12,5 +12,9 @@
       targets.darwin.defaults."com.apple.dt.Xcode" = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         DVTExternalToolchainsDir = "${pkgs.local.swift-toolchain}";
       };
+      # xcrun keeps resolving a rebuilt toolchain of the same bundle id to the store path it saw first
+      home.activation = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+        xcrunCache = lib.hm.dag.entryAfter [ "writeBoundary" ] "run /usr/bin/xcrun --kill-cache";
+      };
     };
 }

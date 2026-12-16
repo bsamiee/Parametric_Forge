@@ -315,32 +315,6 @@
     in
     {
 
-      # --- [DEFINITIONS] ----------------------------------------------------------------
-
-      local.redeploy.cleaners.wezterm.reap =
-        let
-          weztermData = "${config.xdg.dataHome}/wezterm";
-        in
-        {
-          "^(gui-sock-|default-)" = {
-            dirs = [ weztermData ];
-            age = "1min";
-            when = ''
-              [[ ( -S $path || -L $path ) && $(realpath -m -- "$path") =~ /gui-sock-([0-9]+)$ ]] &&
-                [[ ! -v alive[''${BASH_REMATCH[1]}] ]]'';
-          };
-          "^(agent\\.|wezterm(-gui)?-log-)([0-9]+)" = {
-            dirs = [ weztermData ];
-            age = "1min";
-            when = "[[ ! -v alive[\${BASH_REMATCH[3]}] ]]";
-          };
-          "^(log|pid)$" = {
-            dirs = [ weztermData ];
-            age = "1d";
-            when = "[[ ! -v alive_comm[wezterm-mux-server] ]]";
-          };
-        };
-
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       xdg.configFile = {

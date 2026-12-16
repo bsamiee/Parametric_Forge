@@ -171,7 +171,7 @@ in
                 group = "wheel";
               };
             }
-            .${lib.boolToString (config.local.host.deploy or true)};
+            .${lib.boolToString host.deploy};
         in
         {
           imports = [ inputs.opnix.nixosModules.default ];
@@ -220,22 +220,9 @@ in
             (lib.mkIf opnix.enable {
               # Watcher reruns the whole resolution after every write it makes
               systemd.paths.opnix-secrets-watcher.enable = false;
-              # Wait for network-online and step-retry transient resolution failures (including daily cap exit 75)
               # Upstream unit scripts leave command substitutions unquoted, which strict checks refuse
+              systemd.services.opnix-secrets.enableStrictShellChecks = false;
               systemd.services.opnix-secrets-poll.enableStrictShellChecks = false;
-              systemd.services.opnix-secrets = {
-                enableStrictShellChecks = false;
-                wants = [ "network-online.target" ];
-                after = [ "network-online.target" ];
-                unitConfig.StartLimitIntervalSec = lib.mkForce 0;
-                serviceConfig = {
-                  Restart = lib.mkForce "on-failure";
-                  RestartPreventExitStatus = lib.mkForce "65";
-                  RestartSec = lib.mkForce "15s";
-                  RestartSteps = 5;
-                  RestartMaxDelaySec = "5min";
-                };
-              };
             })
           ];
         };

@@ -589,6 +589,8 @@ in
           };
         in
         {
+          # nix-darwin exports the same terminfo folders
+          disabledModules = [ "targets/darwin/terminfo.nix" ];
 
           # --- [LAUNCHD]
 

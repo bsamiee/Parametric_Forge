@@ -36,6 +36,5 @@ mkPackageOverride pkgs.atuin (old: {
     ./record-batch-split.patch
     ./pty-stop-signals.patch
     ./record-status-seek.patch
-    ./atomic-update.patch
   ];
 })
