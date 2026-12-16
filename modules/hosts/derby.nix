@@ -5,7 +5,6 @@
   local.hosts.derby = {
     system = "x86_64-linux";
     modality = "vps-hostinger";
-    iosSimulatorSsh = "macbook";
     roles = [
       "server"
       "agent-host"
@@ -27,7 +26,6 @@
         "2a02:4780:10::1"
       ];
     };
-    cores = 8;
     # Its system's small derivations finish a fifth sooner at four than at two, while each build keeps every core
     jobs = 4;
     # Installed before disk encryption, and its first Tang peer is the occasion to reinstall it encrypted

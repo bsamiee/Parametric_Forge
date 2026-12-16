@@ -524,6 +524,7 @@ in
       };
 
       # Native C and C++ builds: CMake, Ninja, optional vcpkg and sccache, and on macOS the clang of the selected Swift toolchain
+      # `environmentPackages` are the compilers, sysroots, and libraries the shell holds, which key port and CMake ABIs
       cpp = {
         resolve =
           spec:
@@ -553,7 +554,7 @@ in
             };
           in
           {
-            packages = cppPackages;
+            packages = spec.environmentPackages ++ cppPackages;
             variables =
               lib.optionalAttrs spec.vcpkg (
                 vcpkgCaches

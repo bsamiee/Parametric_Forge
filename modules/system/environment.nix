@@ -498,7 +498,6 @@ in
 
             DYLINT_HOME = "${xdg.cacheHome}/dylint";
             MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
-            DRJIT_CACHE_DIR = "${xdg.cacheHome}/drjit";
             GEM_SPEC_CACHE = "${xdg.cacheHome}/gem/specs";
             PULUMI_HOME = "${xdg.dataHome}/pulumi";
             MCP_REMOTE_CONFIG_DIR = "${xdg.stateHome}/mcp-auth";

@@ -6,7 +6,7 @@
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-# OAuth-client keys must carry tags, so a caller names the device's tags
+# OAuth-client keys must carry tags, so a caller passes tscli's --tags for the device's role, and any other create key flag
 writeShellApplication {
   name = "tailnet-key";
   runtimeInputs = [
@@ -14,13 +14,7 @@ writeShellApplication {
     tscli
   ];
   text = ''
-    flags=()
-    while [[ ''${1-} == --* ]]; do flags+=("$1"); shift; done
-    (($# >= 2)) || { printf 'usage: tailnet-key [--ephemeral|--reusable|--expiry=DURATION]... DESCRIPTION TAG...\n' >&2; exit 2; }
-    description=$1
-    shift
-    tscli create key --type authkey --description "$description" --expiry 1h --preauthorized \
-      "''${@/#/--tags=}" "''${flags[@]}" -o json | jq -jer .key
+    tscli create key --expiry 1h --preauthorized "$@" -o json | jq -jer .key
   '';
   meta.description = "Mint a preauthorized tagged Tailscale auth key with the session OAuth client";
 }

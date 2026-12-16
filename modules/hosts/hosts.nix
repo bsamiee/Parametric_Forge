@@ -120,6 +120,16 @@ let
       directory = types.strMatching (if config.class == "windows" then "[A-Za-z]:/.+" else "/.+");
       userNames = lib.attrNames users;
       inherit (network.tailnet) magicDnsSuffix;
+      simulatorPeers =
+        hosts
+        |> lib.filterAttrs (
+          peer: machine:
+          peer != name
+          && peer != "local"
+          && builtins.match "[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}" peer != null
+          && machine.iosSimulator
+        )
+        |> lib.attrNames;
     in
     {
       options = {
@@ -146,19 +156,12 @@ let
           // {
             description = "This Mac provides a local iOS Simulator.";
           };
-        iosSimulatorSsh = nullable (
-          types.enum (
-            hosts
-            |> lib.filterAttrs (
-              peer: machine:
-              peer != name
-              && peer != "local"
-              && builtins.match "[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}" peer != null
-              && machine.iosSimulator
-            )
-            |> lib.attrNames
-          )
-        );
+        # An agent host reaches the sole peer Mac providing a Simulator
+        iosSimulatorSsh =
+          nullable (types.enum simulatorPeers)
+          // lib.optionalAttrs (lib.elem "agent-host" config.roles) {
+            default = lib.findSingle (_: true) null null simulatorPeers;
+          };
         stateVersion =
           mkOption {
             type =

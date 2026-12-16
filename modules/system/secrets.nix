@@ -505,13 +505,8 @@ in
           sessionCache = mkDerived lib.types.str opCache;
           gamServiceAccount = mkDerived lib.types.str gamServiceAccount;
           cacheNames = mkDerived (lib.types.listOf lib.types.str) (tokenNames ++ [ stampName ]);
-          sshAgentSocket =
-            mkDerived (lib.types.nullOr lib.types.str)
-              {
-                true = "${config.home.homeDirectory}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock";
-                false = null;
-              }
-              .${lib.boolToString isDarwin};
+          # Socket of the macOS 1Password app, which the Darwin GUI session exports
+          sshAgentSocket = mkDerived lib.types.str "${config.home.homeDirectory}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock";
         };
 
         # --- [PACKAGES]

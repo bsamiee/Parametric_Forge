@@ -130,10 +130,7 @@ in
     generic.base =
       { config, lib, ... }:
       let
-        inherit (lib) mkOption types;
-        muxCfg = config.local.ssh.remoteBuilds;
-        option = type: default: mkOption { inherit type default; };
-        muxHosts =
+        builderHosts =
           config.nix.buildMachines
           |> lib.filter (machine: machine.protocol != null)
           |> map (machine: machine.hostName)
@@ -144,10 +141,9 @@ in
 
         # --- [OPTIONS]
 
-        options.local.ssh.remoteBuilds = {
-          controlPath = option types.str "/var/run/ssh-%C";
-          controlPersist = option types.str "10m";
-          serverAliveInterval = option types.ints.positive 5;
+        options.local.ssh.remoteBuilds.serverAliveInterval = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 5;
         };
 
         config = {
@@ -158,14 +154,11 @@ in
 
           # --- [REMOTE_BUILDS]
 
-          # Root's daemon shares one master per builder, matched on the name Nix dials before a HostName rewrite
+          # Root's daemon shares the per-user master of the client blocks, and builders, matched on the name Nix dials before a HostName rewrite, find a dead link sooner
           programs.ssh.extraConfig = lib.mkBefore (
-            lib.optionalString (muxHosts != [ ]) ''
-              Match localuser root originalhost ${lib.concatStringsSep "," muxHosts}
-                ControlMaster auto
-                ControlPath ${muxCfg.controlPath}
-                ControlPersist ${muxCfg.controlPersist}
-                ServerAliveInterval ${toString muxCfg.serverAliveInterval}
+            lib.optionalString (builderHosts != [ ]) ''
+              Match localuser root originalhost ${lib.concatStringsSep "," builderHosts}
+                ServerAliveInterval ${toString config.local.ssh.remoteBuilds.serverAliveInterval}
             ''
           );
 

@@ -37,32 +37,22 @@ in
       ...
     }:
     let
-      inherit (lib) mkOption types;
       inherit (config.nix) linux-builder;
       inherit (config.local) user;
       inherit (config.local.site.network) caches;
       authorizedKeys = sshAuthorizedKeys config.local;
       inherit (pkgs.local) vzvm;
-      cfg = config.local.linuxBuilder;
       guest = linux-builder.package.nixosConfig;
-      option = type: default: mkOption { inherit type default; };
       privateCache = caches.private;
     in
     {
 
       # --- [OPTIONS]
 
-      options.local.linuxBuilder = {
-        maxJobs = option types.ints.positive 2;
-        cores = option types.ints.positive 6;
-        memorySize = option types.ints.positive (12 * 1024);
-        diskSize = option types.ints.positive (32 * 1024);
-        minFree = option types.ints.positive (16 * 1024 * 1024 * 1024);
-        maxFree = option types.ints.positive (26 * 1024 * 1024 * 1024);
-        busyPort = option types.port 1024;
-        # Address on vmnet's shared network, where the Mac holds the first one
-        address = option types.str "192.168.64.2";
-        exitTimeout = option types.ints.positive 45;
+      # Address on vmnet's shared network, where the Mac holds the first one
+      options.local.linuxBuilder.address = lib.mkOption {
+        type = lib.types.str;
+        default = "192.168.64.2";
       };
 
       # --- [LINUX_BUILDER]
@@ -75,7 +65,7 @@ in
             ${growDisk pkgs (lib.escapeShellArg linux-builder.workingDirectory) guest}
           '';
           # Runner presses the guest's power button and waits 30 s before forcing it off, past launchd's 20 s default
-          serviceConfig.ExitTimeOut = cfg.exitTimeout;
+          serviceConfig.ExitTimeOut = lib.mkDefault 45;
         };
         # Guest image's static host key, which nix-darwin hands only to Nix, so SSH clients and the Docker relay verify it under its host key alias
         programs.ssh.knownHosts.linux-builder.publicKeyFile =
@@ -111,12 +101,12 @@ in
         # macOS DHCP server reserves the guest's address by MAC, so published container ports keep one address across boots
         environment.etc.bootptab.text = ''
           %%
-          ${guest.networking.hostName} 1 ${guest.virtualisation.vz.extraConfig.macAddress} ${cfg.address}
+          ${guest.networking.hostName} 1 ${guest.virtualisation.vz.extraConfig.macAddress} ${config.local.linuxBuilder.address}
         '';
         nix.linux-builder = {
           enable = true;
           package = pkgs.darwin.linux-builder-vz;
-          maxJobs = lib.mkDefault cfg.maxJobs;
+          maxJobs = lib.mkDefault 2;
           # Keep default native system (aarch64-linux) so x86_64-linux Nix builds route natively to derby; Rosetta stays enabled in guest for docker --platform linux/amd64
           supportedFeatures =
             guest.nix.settings.system-features ++ guest.nix.settings.extra-system-features or [ ];
@@ -151,17 +141,18 @@ in
               };
               nix.package = nixFor pkgs;
               virtualisation = {
-                cores = lib.mkDefault cfg.cores;
+                cores = lib.mkDefault 6;
                 darwin-builder = {
-                  inherit (cfg) memorySize diskSize;
-                  min-free = cfg.minFree;
-                  max-free = cfg.maxFree;
+                  memorySize = lib.mkDefault (12 * 1024);
+                  diskSize = lib.mkDefault (32 * 1024);
+                  min-free = lib.mkDefault (16 * 1024 * 1024 * 1024);
+                  max-free = lib.mkDefault (26 * 1024 * 1024 * 1024);
                 };
                 vz = {
                   # Local runner carries the read-only share, fixed MAC and busy probe patches the guest modules write
                   package = vzvm;
                   # Builder profile's 10-minute idle stop waits while a container runs
-                  extraConfig.busyVsockPort = cfg.busyPort;
+                  extraConfig.busyVsockPort = 1024;
                   # M3 or newer under macOS 15 boots the guest at EL2 with a working /dev/kvm
                   nestedVirtualization = true;
                 };
@@ -206,7 +197,7 @@ in
               systemd.sockets.container-busy = {
                 wantedBy = [ "sockets.target" ];
                 socketConfig = {
-                  ListenStream = "vsock::${toString cfg.busyPort}";
+                  ListenStream = "vsock::${toString config.virtualisation.vz.extraConfig.busyVsockPort}";
                   Accept = true;
                 };
               };

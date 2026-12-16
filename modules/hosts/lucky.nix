@@ -5,12 +5,10 @@
   local.hosts.lucky = {
     system = "x86_64-linux";
     modality = "vps-hostinger";
-    iosSimulatorSsh = "macbook";
     roles = [
       "server"
       "agent-host"
     ];
-    cores = 2;
     # The existing installation uses an unencrypted Btrfs root
     encrypted = false;
     stateVersion = "27.05";

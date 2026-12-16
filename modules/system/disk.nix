@@ -155,7 +155,6 @@ in
       options.local.disk = {
         keyFile = mkDerived lib.types.str "/tmp/disk.key";
         advertisementDir = mkDerived lib.types.str "/tmp/tang";
-        tangPort = mkDerived lib.types.str tangPort;
         # Tang server name to the advertisement install fetches from it over verified SSH
         advertisements = mkDerived (lib.types.attrsOf lib.types.str) (
           lib.mapAttrs (name: _: "${cfg.advertisementDir}/${name}.jws") tangServers

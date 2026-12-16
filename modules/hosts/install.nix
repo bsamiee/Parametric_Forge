@@ -231,12 +231,14 @@ in
               [[ ''${ ssh-keygen -y -f files${hostKeyFile} | tee files${hostKeyFile}.pub; } == ${lib.escapeShellArg host.keys.host}* ]] ||
                 die "${name} key in 1Password differs from its configured identity"
               ${lib.concatMapAttrsStringSep "\n" (fqdn: path: ''
-                ssh root@${fqdn} curl -sf http://127.0.0.1:${disk.tangPort}/adv >keys${path} ||
+                ssh root@${fqdn} curl -sf http://127.0.0.1:${self.lib.infrastructure.tangPort}/adv >keys${path} ||
                   die "${fqdn} serves no Tang advertisement; add ${name} to the hosts and deploy it first"
               '') advertisements}
               rom --platform nix build -- --out-link result ${derivations}
               # Auth key expires an hour after minting, so minting follows the build
-              tailnet-key ${lib.escapeShellArgs ([ "install ${name}" ] ++ tags)} >${authKeyFile}
+              tailnet-key ${
+                lib.escapeShellArgs ([ "--description=install ${name}" ] ++ map (tag: "--tags=${tag}") tags)
+              } >${authKeyFile}
               nixos-anywhere ${sshOptionArgs} --target-host root@${host.address} --build-on local \
                 --store-paths ${out.diskoScript} ${out.toplevel} --extra-files files ${encryptionArgs} "$@"
             )

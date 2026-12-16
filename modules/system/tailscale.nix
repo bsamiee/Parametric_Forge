@@ -24,13 +24,12 @@ in
     nixos.tailscale =
       { config, lib, ... }:
       let
-        # Exported modules run without a declared host's identity
-        host = config.local.host or { };
-        server = lib.elem "server" (host.roles or [ ]);
+        inherit (config.local) host;
+        server = lib.elem "server" host.roles;
         inherit (config.local.site.network) tailnet;
         inherit (config.services) tailscale;
         # Hosts with a static public uplink relay for NATed peers, and null disables the relay
-        relayPort = lib.mapNullable (_: tailnet.peerRelayPort) (host.uplink or null);
+        relayPort = lib.mapNullable (_: tailnet.peerRelayPort) host.uplink;
         prefsFile = "tailscale/tailscaled.json";
       in
       {
@@ -80,11 +79,11 @@ in
                 );
               }
               # The account running the agent service owns its private HTTPS routes.
-              // lib.optionalAttrs (lib.elem "agent-host" (host.roles or [ ])) {
+              // lib.optionalAttrs (lib.elem "agent-host" host.roles) {
                 OperatorUser = config.local.user.username;
               }
               # Read only while the node needs login, and the auth key carries the role tag
-              // lib.optionalAttrs (host.deploy or false) {
+              // lib.optionalAttrs host.deploy {
                 AuthKey = "file:${config.local.machineSecrets.tailscaleAuthKey}";
               }
             );
