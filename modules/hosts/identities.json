@@ -11,7 +11,8 @@
     },
     "macbook": {
         "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAPsEGnjsTVC9cOJLeZ194vpQwxNOCyVEmrrhLwSiVlX",
-        "t3Environment": "46de69bc-2cfd-4be9-bf8a-16981fd72f76"
+        "t3Environment": "46de69bc-2cfd-4be9-bf8a-16981fd72f76",
+        "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPZ2rVwRMdjo4LsUyMD0q6TKwHarVk5tiFAutdcLvUd0"
     },
     "windows": {
         "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBsDM3fRQyfxktMbpAd6TSclc3LCMyDb0SM0zM4023Lu",

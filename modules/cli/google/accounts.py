@@ -83,6 +83,7 @@ def login(name: str, services: list[str], adc: Path, client: str | None, /) -> N
         subprocess.run([*consent, "login", email, f"--scopes={scope}", *flags], env=env, check=True)
         subprocess.run([*consent, "set-quota-project", project], env=env, check=True)
         Path(directory, "application_default_credentials.json").replace(adc)
+    subprocess.run(["secrets-refresh", "--publish"], check=True)
 
 
 def browse(name: str, service: str, state: Path, /) -> None:
@@ -170,8 +171,8 @@ def main(settings: str, /, *args: str) -> None:
         case name, "notebooklm", *_ if name in accounts and "notebook" not in accounts[name]:
             raise ValueError(f"No Notebook profile for {name}")
         case name, command, *rest if name in accounts and command not in {"open", "login"}:
-            env = environment(name) | {"GOOGLE_APPLICATION_CREDENTIALS": str(profiles[name])}
-            os.execvpe(command, [command, *rest], env)
+            adc = {"GOOGLE_APPLICATION_CREDENTIALS": str(profiles[name])} if profiles[name].is_file() else {}
+            os.execvpe(command, [command, *rest], environment(name) | adc)
         case _:
             raise ValueError("Run google to list accounts and commands")
 

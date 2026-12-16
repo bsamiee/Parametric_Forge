@@ -32,15 +32,20 @@ let
   googleFiles = {
     GOOGLE_ADC = cfg: "${cfg.xdg.configHome}/gcloud/application_default_credentials.json";
     RCLONE_CONF = cfg: "${cfg.xdg.configHome}/rclone/rclone.conf";
-    ANTIGRAVITY_OAUTH_PERSONAL =
+    # The sign-in of the Mac's default Antigravity profile, whichever account holds it
+    ANTIGRAVITY_OAUTH =
       cfg: "${cfg.home.homeDirectory}/.gemini/antigravity-cli/antigravity-oauth-token";
   }
-  // lib.mapAttrs' (
-    name: slot:
-    lib.nameValuePair "GOOGLE_${lib.optionalString slot.colab "COLAB_"}ADC_${lib.toUpper name}" (
-      cfg: "${cfg.xdg.stateHome}/${if slot.colab then "colab" else "google"}/${name}/adc.json"
+  // (
+    config.local.google.slots
+    |> lib.filterAttrs (_: slot: slot.colab)
+    |> lib.mapAttrs' (
+      name: _:
+      lib.nameValuePair "GOOGLE_COLAB_ADC_${lib.toUpper name}" (
+        cfg: "${cfg.xdg.stateHome}/colab/${name}/adc.json"
+      )
     )
-  ) config.local.google.slots;
+  );
 in
 {
 
@@ -370,23 +375,28 @@ in
 
         opBin = lib.getExe pkgs._1password-cli;
         serviceAccountFallback = osConfig.local.machineSecrets.opServiceAccount;
-        refreshFlags."--reauth" = "Re-authenticate 1Password service account token";
+        refreshFlags = {
+          "--reauth" = "Re-authenticate 1Password service account token";
+          "--publish" = "Store this host's sign-in files in the vault, where every other host seeds them";
+        };
         secretsRefreshWorker = pkgs.writeShellApplication {
           name = "secrets-refresh-worker";
           runtimeInputs = [
             pkgs.coreutils
             pkgs.diffutils
             pkgs.gnugrep
+            pkgs.jq
           ];
           text = ''
             set -Eeuo pipefail
             umask 077
             shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-            usage='usage: secrets-refresh [--reauth]'
-            reauth=0
+            usage='usage: secrets-refresh [--reauth | --publish]'
+            reauth=0 publish=0
             case ''${1-} in
               --reauth) reauth=1 ;;
+              --publish) publish=1 ;;
               -h | --help) printf '%s\n' "$usage"; exit 0 ;;
               "") ;;
               *) printf '%s\n' "$usage" >&2; exit 2 ;;
@@ -440,12 +450,32 @@ in
             }
             sa_token=$(<"$token_file")
             # env expands the selected variable before clearing the inherited environment, keeping the token out of argv
-            inject() {
+            op() {
               # shellcheck disable=SC2016
               OP_SERVICE_ACCOUNT_TOKEN="$sa_token" env -i -S 'OP_SERVICE_ACCOUNT_TOKEN=''${OP_SERVICE_ACCOUNT_TOKEN}' \
-                HOME="$HOME" TMPDIR="$op_tmp" ${opBin} inject
+                HOME="$HOME" TMPDIR="$op_tmp" ${opBin} "$@"
             }
-            mapfile -d $'\f' -t parts < <(inject <${pkgs.writeText "session-secrets.tpl" bundleText})
+
+            # The owner signs in on one host. That host stores the files, and each other host seeds the ones it lacks.
+            ((!publish)) || {
+              titles=''${ op item list --vault ${lib.escapeShellArg vault} --format json | jq -r '.[].title'; }
+              store() {
+                local template
+                local -a verb=(create)
+                template=''${| mk_tmp "$2"; }
+                # A template file keeps the sign-in out of argv
+                jq -n --arg title "$1" --rawfile value "$2" \
+                  '{title: $title, category: "SECURE_NOTE", fields: [{id: "notesPlain", type: "STRING", purpose: "NOTES", value: $value}]}' >"$template"
+                ! grep -Fxq -- "$1" <<<"$titles" || verb=(edit "$1")
+                op item "''${verb[@]}" --vault ${lib.escapeShellArg vault} --template "$template" >/dev/null
+              }
+              ${lib.concatMapAttrsStringSep "\n" (name: path: ''
+                [[ ! -s ${lib.escapeShellArg (path config)} ]] || store ${name} ${lib.escapeShellArg (path config)}
+              '') googleFiles}
+              exit 0
+            }
+
+            mapfile -d $'\f' -t parts < <(op inject <${pkgs.writeText "session-secrets.tpl" bundleText})
             wait "$!" || {
               printf 'WARNING: op inject failed; %s keeps its previous tokens. After rotating the service-account token, %s.\n' "$cache_file" ${
                 lib.escapeShellArg (
@@ -504,7 +534,7 @@ in
               '') fileRows}
             }
             [[ -z ''${seeds//$'\f'/} ]] || {
-              mapfile -d $'\f' -t files < <(printf %s "$seeds" | inject)
+              mapfile -d $'\f' -t files < <(printf %s "$seeds" | op inject)
               wait "$!"
               ${lib.concatImapStringsSep "\n" (index: path: ''
                 [[ -s ${lib.escapeShellArg path} || -z ''${files[${toString (index - 1)}]} ]] || {
