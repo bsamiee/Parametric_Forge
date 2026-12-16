@@ -2,6 +2,7 @@
 
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager, redirect_stdout, suppress
+from datetime import datetime
 import fcntl
 import json
 import os
@@ -14,20 +15,20 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import BinaryIO, TextIO
+from typing import Any, BinaryIO, TextIO
+from urllib.parse import urljoin
 from uuid import uuid4
 
 from colab_cli.auth import AuthProvider
 from colab_cli.cli import app
-from colab_cli.client import ColabRequestError
-from colab_cli.commands.session import new, stop
+from colab_cli.client import ColabRequestError, Operation, PublicShape, Runtime, Shape, Status, Variant
 from colab_cli.commands.ssh import _CMD_SSH_MODE, _proxy_command  # ruff: ignore[import-private-name]
 from colab_cli.common import State, state
 from colab_cli.consumption import ConsumptionUserInfo
 from colab_cli.state import private_opener, SessionState
 from colab_cli.utils import get_status_code
 from google.auth.exceptions import GoogleAuthError
-from pydantic import PydanticUserError, ValidationError
+from pydantic import BaseModel, Field, PydanticUserError, TypeAdapter, ValidationError
 from requests.exceptions import RequestException
 from typer import Exit
 
@@ -39,7 +40,7 @@ def use(account: State, directory: Path, /) -> State:
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(directory / "adc.json")
     account.auth_provider = AuthProvider.ADC
     account.config_path = str(directory / "sessions.json")
-    account.use_public_api = False
+    account.use_public_api = True
     return account
 
 
@@ -80,6 +81,8 @@ def owned(directories: Iterable[Path], /) -> Generator[Path]:
 
 STOP_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
 PREFIX = "pi-"
+# Colab's own search for a machine ends within about 30 seconds, so six waits cover a slow grant
+WAITS = 6
 
 
 @contextmanager
@@ -92,19 +95,77 @@ def uninterrupted() -> Generator[None]:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
+def call[T: BaseModel](path: str, schema: type[T] | None = None, /, **request: Any) -> T | None:
+    """Send one request to the Colab API, the route Colab documents for creating runtimes.
+
+    The CLI's own `new` still asks through the tunnel endpoint, which answers a premium GPU with a
+    30-second timeout page. Replace this with `new` once the CLI assigns through the API (its #260).
+    """
+    client = state.client
+    return client._issue_request(urljoin(client.colab_public_api, path), schema=schema, **request)  # ruff: ignore[private-member-access]
+
+
+def label(spec: dict[str, str], /) -> str:
+    return spec["accelerator"] + (" high-memory" if spec["shape"] == PublicShape.SHAPE_HIGHMEM else "")
+
+
+def request(name: str, spec: dict[str, str], /) -> Runtime | None:
+    """Ask once for one machine, printing Colab's reason when it refuses."""
+    print(f"Requesting Colab {label(spec)}…", flush=True)
+    created = call("/v1beta/runtimes", Operation, method="POST", params={"runtimeId": name, "requestId": str(uuid4())}, json={"runtimeSpec": spec})
+    waits = (call(f"/v1/{created.name}:wait", Operation, params={"timeout": "30s"}) for _ in range(WAITS))
+    match created if created.done else next((wait for wait in waits if wait.done), created):
+        case Operation(done=True, error=None, response=granted):
+            return Runtime.model_validate(granted)
+        case Operation(done=True, error=Status(details=details, message=message)):
+            reason = next((detail["reason"] for detail in details or () if "reason" in detail), message)
+            print(f"[colab] {label(spec)} refused: {reason}", flush=True)
+            return None
+        case _:
+            raise RuntimeError(f"Colab left the {label(spec)} request unanswered")
+
+
+def release(name: str, /) -> None:
+    """Delete a runtime by the name this launcher chose, whether or not Colab still holds it."""
+    call(f"/v1beta/runtimes/{name}", method="DELETE", params={"allowMissing": "true"})
+    state.store.remove(name)
+    state.history.log_event(name, "session_terminated", {"reason": "launcher"})
+
+
+def record(name: str, granted: Runtime, /) -> SessionState:
+    """Store the runtime under the name the CLI's SSH bridge looks up."""
+    spec, link = granted.runtime_spec, granted.connection_info
+    session = SessionState(
+        name=name,
+        token=link.token,
+        url=link.url,
+        endpoint=name,
+        token_expires_at=datetime.fromisoformat(link.expire_time),
+        variant=Variant.GPU.value,
+        accelerator=spec.accelerator,
+        machine_shape=(Shape.HIGH_RAM if spec.shape == PublicShape.SHAPE_HIGHMEM else Shape.STANDARD).name,
+    )
+    state.store.add(session)
+    state.history.log_event(name, "session_created", {"accelerator": spec.accelerator, "machine_shape": session.machine_shape, "url": link.url})
+    print(f"[colab] {label(spec.model_dump(mode='json'))} granted", flush=True)
+    return session
+
+
 @contextmanager
-def runtime(gpu: str, /) -> Generator[SessionState | None]:
-    """Yield no session when Colab refuses the hardware, whose reason the CLI prints."""
+def runtime(specs: Iterable[dict[str, str]], /) -> Generator[SessionState | None]:
+    """Hold the first machine Colab grants from a model's list, asking for each once.
+
+    Colab's guidance for a refused machine is another eligible one or a later try, never a repeat.
+    """
     name = f"{PREFIX}{uuid4().hex[:12]}"
-    print(f"Requesting Colab {gpu}…", flush=True)
-    with uninterrupted(), suppress(Exit):
-        new(session=name, gpu=gpu)
     try:
-        yield state.store.get(name)
+        with uninterrupted():
+            granted = next(filter(None, (request(name, spec) for spec in specs)), None)
+            session = granted and record(name, granted)
+        yield session
     finally:
         with uninterrupted():
-            if state.store.get(name):
-                stop(session=name)
+            release(name)
 
 
 # --- [TUNNEL] ----------------------------------------------------------------------------
@@ -112,12 +173,6 @@ def runtime(gpu: str, /) -> Generator[SessionState | None]:
 LOOPBACK = "127.0.0.1"
 SERVER_PORT = 18080
 SETUP_SECONDS = 47 * 60
-# Between rounds of requests, each of which the CLI already repeats for about a minute
-CAPACITY_SECONDS = 30
-
-
-def ended(control: BinaryIO, wait: float = 0, /) -> bool:
-    return bool(select.select([control], [], [], wait)[0])
 
 
 def read_ready(control: BinaryIO, remote: BinaryIO, server: subprocess.Popen[bytes], model: str, /) -> bytes | None:
@@ -157,8 +212,8 @@ def wait_for_idle(control: BinaryIO, remote: BinaryIO, server: subprocess.Popen[
                 raise RuntimeError(f"Colab SSH ended during the session (exit {server.wait(timeout=5)})")
 
 
-def tunnel(control: BinaryIO, program: Path, model: str, context: str, identity: Path, gpu: str, session: SessionState, /) -> bool:
-    """Serve until Pi leaves or goes idle, or return false when the notebook rejects the hardware."""
+def tunnel(control: BinaryIO, program: Path, model: str, identity: Path, session: SessionState, /) -> None:
+    """Serve until Pi leaves or goes idle."""
     with socket.create_server((LOOPBACK, 0)) as listener:
         port = listener.getsockname()[1]
     options = {
@@ -175,26 +230,21 @@ def tunnel(control: BinaryIO, program: Path, model: str, context: str, identity:
         *("ssh", "-F", os.devnull, "-T", "-i", str(identity), "-L", f"{LOOPBACK}:{port}:{LOOPBACK}:{SERVER_PORT}"),
         *(argument for name, value in options.items() for argument in ("-o", f"{name}={value}")),
         f"root@{session.name}",
-        shlex.join(["python3", "-u", "-", model, str(SERVER_PORT), context, gpu]),
+        shlex.join(["python3", "-u", "-", model, str(SERVER_PORT)]),
     ]
     with program.open("rb") as source, subprocess.Popen(command, stdin=source, stdout=subprocess.PIPE, bufsize=0) as server:
         if (remote := server.stdout) is None:
             raise RuntimeError("SSH has no output to read")
         try:
-            match read_ready(control, remote, server, model):
-                case None:
-                    return True
-                case b"UNSUITABLE":
-                    return False
-                case line:
-                    idle_minutes = json.loads(line)["idle_minutes"]
+            if (line := read_ready(control, remote, server, model)) is None:
+                return
+            idle_minutes = json.loads(line)["idle_minutes"]
             print(f"http://{LOOPBACK}:{port}/v1", file=sys.__stdout__, flush=True)
             try:
                 wait_for_idle(control, remote, server, idle_minutes * 60)
             finally:
                 with suppress(BrokenPipeError):
                     print("closing", file=sys.__stdout__, flush=True)
-            return True
         finally:
             server.terminate()
 
@@ -202,36 +252,29 @@ def tunnel(control: BinaryIO, program: Path, model: str, context: str, identity:
 # --- [COMMANDS] --------------------------------------------------------------------------
 
 
-def serve(directories: Iterable[Path], program: str, gpus: str, model: str, context: str, /) -> None:
+def serve(directories: Iterable[Path], program: str, catalog_path: str, model: str, /) -> None:
+    catalog = json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+    row = next((entry for entry in catalog if entry["id"] == model), None)
+    if row is None:
+        raise ValueError(f"Unknown Colab model: {model}")
     with open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as control, owned(directories) as directory, tempfile.TemporaryDirectory(prefix="colab-", dir="/tmp") as scratch:
         use(state, directory)
         print(f"[colab] {directory.name} pays for this runtime", flush=True)
-        # A launcher that died left its session in the store
+        # A launcher that died left its runtime in the store
         for abandoned in filter(lambda name: name.startswith(PREFIX), state.store.list()):
-            stop(session=abandoned)
+            release(abandoned)
         identity = Path(scratch, "identity")
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-f", identity, "-N", ""], check=True)
-
-        wanted = gpus.split()
-
-        def attempt(gpu: str, /) -> bool:
-            if ended(control):
-                return True
-            with runtime(gpu) as session:
-                if session is None:
-                    return False
-                if ended(control) or tunnel(control, Path(program), model, context, identity, gpu, session):
-                    return True
-            wanted.remove(gpu)
-            return False
-
-        # Colab can run out of every large GPU for hours, so the request stands until Pi ends the turn
-        while not any(map(attempt, tuple(wanted))):
-            if not wanted:
-                raise RuntimeError(f"{model} does not fit the hardware Colab assigned ({gpus}).")
-            print(f"[colab] No {' or '.join(wanted)} is free. Asking again until you stop this turn.", flush=True)
-            if ended(control, CAPACITY_SECONDS):
-                return
+        with runtime(row["specs"]) as session:
+            if session is None:
+                machines = " or ".join(map(label, row["specs"]))
+                others = ", ".join(entry["name"] for entry in catalog if entry["id"] != model)
+                message = f"Colab has no {machines} free now; switch to {others} or try again later."
+                print(f"error {message}", file=sys.__stdout__, flush=True)
+                raise RuntimeError(message)
+            # Input that is readable before the tunnel opens is Pi closing its side
+            if not select.select([control], [], [], 0)[0]:
+                tunnel(control, Path(program), model, identity, session)
 
 
 def usage_json() -> None:
@@ -263,6 +306,8 @@ def main(slots: str, identity: str, mode: str, /, *args: str) -> None:
             # Options given on the command line win over these defaults
             app(prog_name="colab", args=list(args), default_map={"auth": AuthProvider.ADC.value, "config": str(directory / "sessions.json"), "ssh": {"identity": identity}})
         case "pi", _:
+            # The SSH bridge is a fresh CLI process, which must look the runtime up through the same API
+            os.environ["COLAB_CLI_PUBLIC_API"] = "true"
             for stop_signal in STOP_SIGNALS:
                 signal.signal(stop_signal, halt)
             with redirect_stdout(sys.stderr):

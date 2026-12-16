@@ -1,6 +1,5 @@
 {
   config,
-  inputs,
   lib,
   pythonFor,
   ...
@@ -19,92 +18,6 @@ let
   apiKeyVariables = lib.unique (map (name: slots.${name}.geminiKeyEnv) apiSlots);
   colabSlots = lib.filter (name: slots.${name}.colab) orderedSlots;
   notebookSlots = lib.filter (name: slots.${name}.notebooklmProfile != null) orderedSlots;
-
-  # --- [COLAB] --------------------------------------------------------------------------
-
-  provider = "colab";
-  # Pi's first model is its default. The notebook maps each ID to its weights
-  models = [
-    {
-      id = "deepseek-v4.1-flash-1214";
-      name = "DeepSeek V4.1 Flash 1214 · Abliterated";
-    }
-    {
-      id = "deepseek-v4.1-flash-1214-fast";
-      name = "DeepSeek V4.1 Flash 1214 · Abliterated · Fast";
-    }
-  ];
-  modelIds = map (model: "${provider}/${model.id}") models;
-  # Context the weights declare, and DeepSeek's budgets for a plain reply and for reasoning with its reply
-  window = 1048576;
-  reply = 262144;
-  reasoning = 393216;
-  # Pi compacts while a full reply still fits
-  compaction = lib.genAttrs modelIds (_: {
-    reserveTokens = reply;
-    keepRecentTokens = window / 8;
-  });
-
-  colabTools =
-    pkgs: local:
-    let
-      inherit (local.ssh) identityFile;
-      inherit (pkgs.local.uv-tools) colabEnv;
-      inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
-      notebook = lib.importJSON ./Colab_Private_LLM.ipynb;
-      inherit (notebook.metadata.colab) gpuType fallbackGpuType;
-      servingCell = lib.findFirst (
-        cell: cell.cell_type == "code" && (cell.id or null) == "chat"
-      ) (throw "Colab_Private_LLM.ipynb must contain its chat cell") notebook.cells;
-      program = pkgs.writeText "colab-server.py" (lib.concatStrings servingCell.source);
-      python = lib.getExe' colabEnv "python";
-      launcher = [
-        ./colab.py
-        (lib.concatStringsSep " " colabSlots)
-        identityFile
-      ];
-      ssh = [ pkgs.openssh ];
-      extension = pkgs.replaceVars ./pi.ts {
-        inherit provider;
-        models = (pkgs.formats.json { }).generate "colab-models.json" models;
-        window = toString window;
-        reply = toString reply;
-        reasoning = toString reasoning;
-        runtime = lib.getExe (
-          pkgs.writeShellApplication {
-            name = "colab-runtime";
-            runtimeInputs = ssh;
-            text = ''
-              exec ${python} ${
-                lib.escapeShellArgs (
-                  launcher
-                  ++ [
-                    "pi"
-                    program
-                    (lib.concatStringsSep " " [
-                      gpuType
-                      fallbackGpuType
-                    ])
-                  ]
-                )
-              } "$@"
-            '';
-          }
-        );
-      };
-    in
-    pkgs.runCommandLocal "colab-tools" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
-      makeBinaryWrapper ${python} "$out/bin/colab" --prefix PATH : ${lib.makeBinPath ssh} \
-        ${
-          lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") launcher
-        } --add-flag cli
-      makeBinaryWrapper ${lib.getExe pi} "$out/bin/pi-colab" \
-        --unset AWS_ACCESS_KEY_ID --unset AWS_SECRET_ACCESS_KEY --unset AWS_PROFILE \
-        --unset AWS_BEARER_TOKEN_BEDROCK \
-        ${lib.concatMapStringsSep " " (name: "--unset ${lib.escapeShellArg name}") apiKeyVariables} \
-        --add-flag --extension --add-flag ${extension} \
-        --add-flag --model --add-flag ${lib.head modelIds} --add-flag --models --add-flag ${lib.concatStringsSep "," modelIds}
-    '';
 in
 {
 
@@ -203,7 +116,6 @@ in
 
       colabState = "${config.xdg.stateHome}/colab";
       googleState = "${config.xdg.stateHome}/google";
-      tools = colabTools pkgs config.local;
 
       # --- [GSLOT]
 
@@ -217,13 +129,13 @@ in
       };
       gslotConfig = (pkgs.formats.json { }).generate "gslot.json" {
         slots = map (name: slots.${name} // { inherit name; }) orderedSlots;
-        piColab = lib.getExe' tools "pi-colab";
+        piColab = "${config.home.profileDirectory}/bin/pi-colab";
         inherit (config.local.secrets) sessionCache;
         activeApiFile = "${googleState}/active-api-slot";
         colabStateDir = colabState;
         uiHtml = "${gslotSource}/gslot.html";
         geminiApi = lib.getExe pkgs.local.gemini-api;
-        colabCli = lib.getExe' tools "colab";
+        colabCli = "${config.home.profileDirectory}/bin/colab";
         colabScopes = [
           "openid"
           "https://www.googleapis.com/auth/cloud-platform"
@@ -282,30 +194,11 @@ in
 
       # --- [DEFINITIONS]
 
-      local.directories."700" = [
-        colabState
-        googleState
-      ];
+      local.directories."700" = [ googleState ];
 
       # --- [PACKAGES]
 
-      home.packages = [
-        gslot
-        tools
-      ];
-      # Pi owns this file, and a budget already in it stays
-      home.activation.piColabCompaction =
-        let
-          settings = "${config.home.homeDirectory}/.pi/agent/settings.json";
-          budgets = (pkgs.formats.json { }).generate "pi-compaction.json" compaction;
-        in
-        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          run mkdir -p "${dirOf settings}"
-          [[ -s "${settings}" ]] || run tee "${settings}" <<<'{}' >/dev/null
-          merged=$(${lib.getExe pkgs.jq} --slurpfile budgets ${budgets} \
-            '.compaction.modelOverrides |= $budgets[0] + (. // {})' "${settings}")
-          run tee "${settings}" <<<"$merged" >/dev/null
-        '';
+      home.packages = [ gslot ];
 
       # --- [COMPLETION]
 

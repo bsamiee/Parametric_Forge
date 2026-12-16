@@ -7,9 +7,8 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const provider = "@provider@";
-const localKey = "local";
-const replyBudget = Number("@reply@");
-const models: { id: string; name: string }[] = JSON.parse(readFileSync("@models@", "utf8"));
+const catalog: { id: string; reply: number }[] = JSON.parse(readFileSync("@models@", "utf8"));
+const replies = new Map(catalog.map((model) => [model.id, model.reply]));
 
 // --- [RUNTIME] ---------------------------------------------------------------------------
 
@@ -27,11 +26,12 @@ async function waitFor<T>(result: Promise<T>, signal?: AbortSignal): Promise<T> 
 }
 
 // The detached owner can finish releasing the GPU after Pi exits.
-function connect(model: { id: string; contextWindow: number }, context: ExtensionContext | undefined, inTurn: () => boolean) {
-    const owner = spawn("@runtime@", [model.id, String(model.contextWindow)], { detached: true });
+function connect(model: string, context: ExtensionContext | undefined, inTurn: () => boolean) {
+    const owner = spawn("@runtime@", [model], { detached: true });
     const { promise: address, resolve: announce } = Promise.withResolvers<string | Error>();
     const closing = new AbortController();
     let diagnostic = "";
+    let refusal: Error | undefined;
     let opened = false;
     let releasing = false;
     let active = 0;
@@ -49,35 +49,41 @@ function connect(model: { id: string; contextWindow: number }, context: Extensio
         if (!releasing && /^(Requesting |Downloading |Loading |Ready |\[colab\])/.test(line)) progress(context, line);
     });
     const control = createInterface({ input: owner.stdout });
-    control.once("line", (url) => {
-        if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(url)) {
+    control.once("line", (line) => {
+        if (line.startsWith("error ")) {
+            refusal = new Error(line.slice(6));
+            invalidate();
+            return announce(refusal);
+        }
+        if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(line)) {
             announce(runtimeError("The launcher returned an invalid loopback endpoint."));
             return close();
         }
         opened = true;
         control.once("line", invalidate);
-        announce(url);
+        announce(line);
     });
     control.once("close", invalidate);
     owner.stdin.on("error", invalidate);
 
     const closed = once(owner, "close")
         .then(
-            ([code, signal]) => (code === 0 ? undefined : diagnostic.trim() || `Colab exited with ${signal ?? code}`),
-            (error: unknown) => (error instanceof Error ? error.message : String(error)),
+            ([code, signal]) =>
+                refusal ?? (code === 0 ? undefined : runtimeError(diagnostic.trim() || `Colab exited with ${signal ?? code}`)),
+            (error: unknown) => (error instanceof Error ? error : runtimeError(String(error))),
         )
         .then((failure) => {
             invalidate();
             if (failure && (opened || releasing)) {
-                progress(context, failure.split("\n").at(-1));
-                context?.ui.notify(failure, "error");
+                progress(context, failure.message.split("\n").at(-1));
+                context?.ui.notify(failure.message, "error");
             } else {
                 progress(context);
             }
             return failure;
         });
 
-    const ready = Promise.race([address, closed.then((failure) => runtimeError(failure ?? "The runtime ended during setup."))]);
+    const ready = Promise.race([address, closed.then((failure) => failure ?? runtimeError("The runtime ended during setup."))]);
     const activity = (next: boolean) => {
         if (!opened || busy === next || closing.signal.aborted) return;
         busy = next;
@@ -86,15 +92,15 @@ function connect(model: { id: string; contextWindow: number }, context: Extensio
     const idle = () => {
         if (active === 0 && !inTurn()) activity(false);
     };
+    // A stopped turn keeps the machine for its idle window, since Colab may not grant the same GPU twice
     const retain = () => {
         active += 1;
-        return (aborted: boolean) => {
+        return () => {
             active -= 1;
-            if (aborted && active === 0) close();
-            else idle();
+            idle();
         };
     };
-    return { model: model.id, ready, closed, close, idle, retain, activity, signal: closing.signal };
+    return { model, ready, closed, close, idle, retain, activity, signal: closing.signal };
 }
 
 async function* relay(
@@ -114,7 +120,7 @@ async function* relay(
             error: {
                 ...event.error,
                 stopReason: "error",
-                errorMessage: runtimeError(failure ?? "The runtime closed during inference.").message,
+                errorMessage: (failure ?? runtimeError("The runtime closed during inference.")).message,
             },
         };
     }
@@ -136,18 +142,19 @@ export default function colab(pi: ExtensionAPI) {
     const forget = (active: ReturnType<typeof connect>) => {
         if (runtime === active) runtime = undefined;
     };
-    const acquire = async (model: Parameters<typeof connect>[0], signal?: AbortSignal) => {
+    const acquire = async (model: string, signal?: AbortSignal) => {
         const prior = runtime;
-        if (prior && !prior.signal.aborted) return prior;
+        if (prior && prior.model === model && !prior.signal.aborted) return prior;
+        if (prior && prior.model !== model) prior.close();
         const failure = prior && (await waitFor(prior.closed, signal));
         signal?.throwIfAborted();
-        if (failure) throw runtimeError(failure);
-        if (runtime) return runtime;
+        if (failure && prior.model === model) throw failure;
+        if (runtime && runtime.model === model) return runtime;
         const active = connect(model, context, () => inTurn);
         runtime = active;
         // Pi may continue a failed run before it emits agent_settled.
-        void active.closed.then((failure) => {
-            if (!failure || !inTurn) forget(active);
+        void active.closed.then((closedFailure) => {
+            if (!closedFailure || !inTurn) forget(active);
         });
         return active;
     };
@@ -171,7 +178,7 @@ export default function colab(pi: ExtensionAPI) {
             void active.closed.then(() => forget(active));
             return;
         }
-        return aborted ? active?.close() : active?.idle();
+        return active?.idle();
     });
     pi.on("session_shutdown", release);
     pi.on("session_tree", release);
@@ -179,55 +186,35 @@ export default function colab(pi: ExtensionAPI) {
     pi.on("session_compact", ({ reason }) => (reason === "manual" ? release() : undefined));
     pi.on("session_compact_failed", ({ reason }) => (reason === "manual" ? release() : undefined));
 
+    // Models, auth, compat and thinking effort maps live in ~/.pi/agent/models.json; this extension supplies the ephemeral runtime and plain-reply cap.
     pi.registerProvider(provider, {
-        name: "Colab",
         api: "openai-completions",
-        apiKey: localKey,
-        baseUrl: "http://127.0.0.1",
-        models: models.map((model) => ({
-            ...model,
-            contextWindow: Number("@window@"),
-            maxTokens: Number("@reasoning@"),
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            input: ["text", "image"],
-            reasoning: true,
-            thinkingLevelMap: { minimal: null, low: "low", medium: null, high: "high", max: "max" },
-            compat: {
-                supportsReasoningEffort: false,
-                thinkingFormat: "chat-template",
-                chatTemplateKwargs: {
-                    enable_thinking: { $var: "thinking.enabled" },
-                    reasoning_effort: { $var: "thinking.effort" },
-                },
-            },
-        })),
         streamSimple: (model, transcript, options) => {
             const signal = options?.signal;
-            let finish: ((aborted: boolean) => void) | undefined;
+            let finish: (() => void) | undefined;
             return lazyStream(
                 model,
                 async () => {
                     if (!interactive) throw new Error("Colab opens for interactive turns only.");
                     signal?.throwIfAborted();
-                    const active = await acquire(model, signal);
+                    const active = await acquire(model.id, signal);
                     finish = active.retain();
                     const baseUrl = await waitFor(active.ready, signal);
                     if (baseUrl instanceof Error) throw baseUrl;
                     if (active.signal.aborted) {
-                        throw runtimeError((await waitFor(active.closed, signal)) ?? "The runtime closed before inference.");
+                        throw (await waitFor(active.closed, signal)) ?? runtimeError("The runtime closed before inference.");
                     }
                     active.activity(true);
                     progress(context);
                     const events = transport.streamSimple({ ...model, baseUrl }, transcript, {
                         ...options,
-                        apiKey: localKey,
                         signal: signal ? AbortSignal.any([signal, active.signal]) : active.signal,
                         maxRetries: 0,
-                        maxTokens: options?.maxTokens ?? (options?.reasoning ? model.maxTokens : replyBudget),
+                        maxTokens: options?.maxTokens ?? (options?.reasoning ? model.maxTokens : (replies.get(model.id) ?? model.maxTokens)),
                     });
                     return relay(events, active, signal);
                 },
-                { onResult: () => finish?.(signal?.aborted ?? false) },
+                { onResult: () => finish?.() },
                 signal,
             );
         },
