@@ -600,10 +600,18 @@ index b49707a..15a34e9 100644
      }
  
 diff --git a/src/step/result_cache.rs b/src/step/result_cache.rs
-index fb93720..9e14ed9 100644
+index fb93720..d0a7fae 100644
 --- a/src/step/result_cache.rs
 +++ b/src/step/result_cache.rs
-@@ -12,6 +12,7 @@
+@@ -5,13 +5,14 @@
+ //! is recorded, and only a check is ever skipped: a fixer always runs.
+ //!
+ //! An entry is an empty file named after a key. The key is a SHA-256 over the
+-//! hk version, the step's rendered command, working directory, environment,
++//! hk version, `PATH`, the step's rendered command, working directory, environment,
+ //! shell and stdin, and the content (not the mtime) of the files the check
+ //! reads: the job's files, or, when the step sets `cache_inputs`, the files
+ //! those globs match. Entries are renamed into place, so concurrent hk
  //! processes never see a partial entry, and the directory is pruned to
  //! [`MAX_ENTRIES`] on write.
  
@@ -620,7 +628,7 @@ index fb93720..9e14ed9 100644
  }
  
  fn dir() -> PathBuf {
-@@ -53,51 +56,44 @@ fn add(buf: &mut Vec<u8>, label: &str, value: &[u8]) {
+@@ -53,51 +56,47 @@ fn add(buf: &mut Vec<u8>, label: &str, value: &[u8]) {
      buf.extend(value);
  }
  
@@ -682,6 +690,9 @@ index fb93720..9e14ed9 100644
 +) -> Result<String> {
      let mut buf = Vec::new();
      add(&mut buf, "hk", env!("CARGO_PKG_VERSION").as_bytes());
++    // A tool upgrade names another environment folder on `PATH`, so the pass of an older tool never counts
++    let path = std::env::var_os("PATH").unwrap_or_default();
++    add(&mut buf, "path", path.as_encoded_bytes());
      add(&mut buf, "step", inputs.step.as_bytes());
      add(&mut buf, "command", inputs.command.as_bytes());
      add(&mut buf, "dir", inputs.dir.to_string_lossy().as_bytes());
@@ -695,7 +706,7 @@ index fb93720..9e14ed9 100644
      add(&mut buf, "clean_git_env", &[u8::from(inputs.clean_git_env)]);
      add(
          &mut buf,
-@@ -105,9 +101,13 @@ fn key_result(inputs: &Inputs) -> Result<String> {
+@@ -105,9 +104,13 @@ fn key_result(inputs: &Inputs) -> Result<String> {
          inputs.shell.as_deref().unwrap_or("").as_bytes(),
      );
      add(&mut buf, "stdin", inputs.stdin.unwrap_or("").as_bytes());
@@ -712,7 +723,7 @@ index fb93720..9e14ed9 100644
      };
      if inputs.cache_inputs.is_some() && files.is_empty() {
          // A typo in the globs would otherwise key on nothing and skip forever.
-@@ -115,8 +115,16 @@ fn key_result(inputs: &Inputs) -> Result<String> {
+@@ -115,8 +118,16 @@ fn key_result(inputs: &Inputs) -> Result<String> {
      }
      files.sort();
      files.dedup();
@@ -731,7 +742,7 @@ index fb93720..9e14ed9 100644
      }
      Ok(xx::hash::sha256(&buf))
  }
-@@ -208,28 +216,83 @@ mod tests {
+@@ -208,28 +219,83 @@ mod tests {
              stdin: None,
              files,
              cache_inputs: None,
