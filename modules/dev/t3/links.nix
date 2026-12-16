@@ -1,6 +1,6 @@
 { self, siteOptions, ... }:
-{
-  flake.modules.homeManager.role-agent-host =
+let
+  home =
     {
       config,
       lib,
@@ -13,37 +13,63 @@
       coordinator = lib.findFirst (
         peer: lib.elem "agent-host" peer.roles && lib.elem "server" peer.roles
       ) null (lib.attrValues environments);
-
-      # --- [LINKS] ----------------------------------------------------------------------
-
+      service = peer: self."${peer.class}Configurations".${peer.name}.config.local.t3;
+      https =
+        peer:
+        let
+          inherit (service peer) servePort;
+        in
+        "https://${peer.fqdn}${lib.optionalString (servePort != 443) ":${toString servePort}"}";
       t3 =
         peer:
         lib.escapeShellArgs (
           lib.optionals (peer.name != host.name) [
             "ssh"
+            "-T"
             "-o"
             "BatchMode=yes"
             peer.name
           ]
           ++ [ "${peer.homeDir}/.local/bin/t3" ]
         );
+      runtimeInputs = [
+        pkgs.jq
+        pkgs.openssh
+      ];
+
+      # --- [PAIRING] --------------------------------------------------------------------
+
+      desktop = pkgs.writeShellApplication {
+        name = "t3-pair";
+        inherit runtimeInputs;
+        text = ''
+          case "''${1-}" in
+            ${lib.concatMapAttrsStringSep "\n" (
+              name: peer:
+              let
+                address =
+                  if name == host.name then "http://localhost:${toString (service peer).port}" else https peer;
+              in
+              "${name}) ${t3 peer} auth pairing create --json --base-url ${lib.escapeShellArg address} ;;"
+            ) environments}
+            *) echo 'Usage: t3-pair ${lib.concatStringsSep "|" (lib.attrNames environments)}' >&2; exit 2 ;;
+          esac | jq -er '@uri "t3code://pair?pairingUrl=\(.pairUrl)"' |
+            xargs -n 1 /usr/bin/open -a ${lib.escapeShellArg config.local.applications.t3Code.path}
+        '';
+      };
+
+      # --- [LINKS] ----------------------------------------------------------------------
+
       links = pkgs.writeShellApplication {
         name = "t3-link-renew";
-        runtimeInputs = [
-          pkgs.jq
-          pkgs.openssh
-        ];
-        # Batch linking skips live links, which expire after 30 idle days.
+        inherit runtimeInputs;
+        # Single-target linking replaces a live link. Batch linking skips it until it expires.
         text = lib.concatMapAttrsStringSep "\n" (
           name: target:
-          let
-            inherit (self."${target.class}Configurations".${name}.config.local.t3) servePort;
-            url = "https://${target.fqdn}${lib.optionalString (servePort != 443) ":${toString servePort}"}";
-          in
           lib.concatMapAttrsStringSep "\n" (from: source: ''
             {
               code=$(${t3 target} auth pairing create --json | jq -er .credential) &&
-                ${t3 source} environment link ${lib.escapeShellArg url} --access full-access --pairing-code "$code"
+                ${t3 source} environment link ${lib.escapeShellArg (https target)} --access full-access --pairing-code "$code"
             } || echo ${lib.escapeShellArg "Skipped T3 link from ${from} to ${name}"} >&2
           '') (removeAttrs environments [ name ])
         ) environments;
@@ -52,8 +78,15 @@
     {
       imports = [ siteOptions ];
 
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = lib.optional pkgs.stdenv.hostPlatform.isDarwin desktop;
+
       # --- [USER_SERVICES] --------------------------------------------------------------
 
+      programs.t3code.userSettings = lib.optionalAttrs (host.name == (coordinator.name or null)) {
+        workflowsEnabled = true;
+      };
       systemd.user = lib.mkIf (host.name == (coordinator.name or null)) {
         services.t3-link-renew = {
           Unit.Description = "Renew full-access T3 environment links";
@@ -64,11 +97,18 @@
         };
         timers.t3-link-renew = {
           Timer = {
-            OnCalendar = "weekly";
+            OnActiveSec = "5min";
+            OnCalendar = "Sun *-*-* 18:00:00 UTC";
             Persistent = true;
           };
           Install.WantedBy = [ "timers.target" ];
         };
       };
     };
+in
+{
+  flake.modules.homeManager = {
+    darwin = home;
+    role-agent-host = home;
+  };
 }

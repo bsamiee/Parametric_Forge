@@ -11,12 +11,14 @@ let
     let
       inherit (config.local) host;
       hasGateway = modelGateway != null;
+      studio = "${host.devRoot}/Studio";
 
       # --- [ACCOUNTS] -------------------------------------------------------------------
 
       # Threads, model preferences and sign-ins follow the original instance IDs.
       accounts = {
         personal = {
+          label = "Primary";
           codex = "codex";
           claudeAgent = "claude_personal";
           antigravity = "antigravity_personal";
@@ -30,23 +32,23 @@ let
           claudeAgent = "claude_asghar";
           antigravity = "antigravity_asghar";
         };
-        work.claudeAgent = "claudeAgent";
+        work = {
+          label = "Group";
+          claudeAgent = "claudeAgent";
+        };
         info.claudeAgent = "claude_info";
         design.claudeAgent = "claude_design";
         construction.claudeAgent = "claude_construction";
         realty.claudeAgent = "claude_realty";
+        # One entry for every Colab account: the launcher picks the one holding a fitting machine, then the fullest balance.
         colab.pi = "pi_colab";
       }
       // lib.optionalAttrs hasGateway {
         api = {
+          label = "API credit";
           claudeAgent = "claude_api";
           pi = "pi_api";
         };
-      };
-      displayNames = {
-        personal = "Primary";
-        work = "Group";
-        api = "API credit";
       };
 
       # --- [PROVIDERS] ------------------------------------------------------------------
@@ -78,7 +80,12 @@ let
           config =
             {
               colab.binaryPath = "${config.home.profileDirectory}/bin/pi-colab";
-              api.launchArgs = "--models openai/*,google/*";
+              api.launchArgs =
+                config.programs.pi-coding-agent.models.providers
+                |> lib.filterAttrs (_: provider: lib.hasPrefix "${modelGateway}/" provider.baseUrl)
+                |> lib.attrNames
+                |> lib.concatMapStringsSep "," (name: "${name}/*")
+                |> (models: "--models ${models}");
             }
             .${account};
         };
@@ -86,23 +93,20 @@ let
       providerInstances =
         accounts
         |> lib.mapAttrsToList (
-          account:
+          account: row:
           lib.mapAttrs' (
             driver: id:
             lib.nameValuePair id (
               {
                 inherit driver;
-                displayName = displayNames.${account} or (lib.toSentenceCase account);
+                displayName = row.label or (lib.toSentenceCase account);
                 usageAccess = "allowed";
               }
               // lib.optionalAttrs (account != (terminalAccounts.${driver} or null)) (drivers.${driver} account)
             )
-          )
+          ) (removeAttrs row [ "label" ])
         )
         |> lib.foldl' lib.attrsets.unionOfDisjoint { };
-      invalidIds = lib.filter (id: builtins.match "[a-zA-Z][a-zA-Z0-9_-]{0,63}" id == null) (
-        lib.attrNames providerInstances
-      );
 
       # --- [SETTINGS] -------------------------------------------------------------------
 
@@ -139,11 +143,24 @@ let
       ];
     in
     {
-      assertions = [
-        {
-          assertion = invalidIds == [ ];
-          message = "t3: ${lib.concatStringsSep ", " invalidIds} break T3's instance ID pattern, a letter then at most 63 letters, digits, underscores or hyphens";
-        }
+      local.directories."755" = [ studio ];
+
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      # Enrollment asks the account owner once. A home switch must never replace a pending code.
+      home.packages = [
+        (pkgs.writeShellApplication {
+          name = "t3-enroll";
+          runtimeInputs = [ pkgs.fd ];
+          text = ''
+            cli="$HOME/.local/bin/t3"
+            "$cli" connect --for "''${1:?Pass the verified T3 Connect email}"
+            "$cli" connect publish
+            # The project follows every checkout the host holds, so no file names them.
+            mapfile -t tracked < <(fd -HI --exact-depth 2 --glob .git --format $'--track\n{//}' ${lib.escapeShellArg host.devRoot})
+            "$cli" project add ${lib.escapeShellArg studio} "''${tracked[@]}"
+          '';
+        })
       ];
 
       # --- [T3CODE] ---------------------------------------------------------------------
@@ -151,12 +168,18 @@ let
       programs.t3code = {
         enable = true;
         package = null;
+        clientSettings = lib.optionalAttrs (host.class == "darwin") {
+          browserLinkTarget = "app";
+          loadBalancingEnabled = true;
+        };
         userSettings = {
           inherit providerInstances defaultModelSelection;
           environmentName = host.name;
+          # A thread whose account is limited continues on the second Codex account.
           fallbackModelSelection = defaultModelSelection // {
             instanceId = accounts.behyadehto.codex;
           };
+          addProjectBaseDirectory = host.devRoot;
           worktreesDirectory = "${host.devRoot}/.worktrees/t3";
           defaultThreadEnvMode = "worktree";
           promptSuggestionsEnabled = false;
@@ -167,12 +190,17 @@ let
           sidebarAutoSettleKeepPullRequests = true;
           snoozeLimitedThreads = true;
           threadGroupsEnabled = true;
-          # A new worktree runs the setup of each flake it holds before the agent starts
+          # T3 lays out tracked repositories beside the plain project folder.
           defaultProjectScripts = [
             {
               id = "setup";
               name = "Setup";
-              command = ''sh -c 'for d in . */; do [ ! -e "$d/flake.nix" ] || (cd "$d" && nix run .#setup) || exit; done' '';
+              command = lib.concatStringsSep " " [
+                ''case "$T3CODE_PROJECT_ROOT" in''
+                "${lib.escapeShellArg studio})"
+                "fd -HI -j 1 --exact-depth 2 -t f '^flake[.]nix$' .. -x env -C {//} nix run .#setup ;;"
+                "*) [[ ! -f flake.nix ]] || nix run .#setup ;; esac"
+              ];
               icon = "configure";
               runOnWorktreeCreate = true;
               async = false;
@@ -204,7 +232,10 @@ let
             model = "gemini/gemini-3.8-flash";
           };
         }
-        // lib.optionalAttrs (host.iosSimulator || deviceHosts != [ ]) { enableDeviceSupport = true; }
+        // lib.optionalAttrs (host.iosSimulator || deviceHosts != [ ]) {
+          enableDeviceSupport = true;
+          enableAgentDeviceAccess = true;
+        }
         // lib.optionalAttrs (deviceHosts != [ ]) { inherit deviceHosts; };
       };
 
