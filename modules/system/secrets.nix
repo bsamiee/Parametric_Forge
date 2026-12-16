@@ -9,7 +9,7 @@
 }:
 let
   inherit (lib) mkOption types;
-  inherit (config.local.secrets) refs vault;
+  inherit (config.local.secrets) refs signIns vault;
 
   # --- [NIX_CREDENTIALS] ----------------------------------------------------------------
 
@@ -26,26 +26,6 @@ let
   };
   # ASCII form feed between the values of one op inject bundle, since op strips other control characters
   separator = builtins.fromJSON ''"\u000c"'';
-
-  # --- [GOOGLE] -------------------------------------------------------------------------
-
-  googleFiles = {
-    GOOGLE_ADC = cfg: "${cfg.xdg.configHome}/gcloud/application_default_credentials.json";
-    RCLONE_CONF = cfg: "${cfg.xdg.configHome}/rclone/rclone.conf";
-    # The sign-in of the Mac's default Antigravity profile, whichever account holds it
-    ANTIGRAVITY_OAUTH =
-      cfg: "${cfg.home.homeDirectory}/.gemini/antigravity-cli/antigravity-oauth-token";
-  }
-  // (
-    config.local.google.slots
-    |> lib.filterAttrs (_: slot: slot.colab)
-    |> lib.mapAttrs' (
-      name: _:
-      lib.nameValuePair "GOOGLE_COLAB_ADC_${lib.toUpper name}" (
-        cfg: "${cfg.xdg.stateHome}/colab/${name}/adc.json"
-      )
-    )
-  );
 in
 {
 
@@ -78,6 +58,12 @@ in
           }
         )
       );
+      default = { };
+    };
+    # Sign-in files by vault item, each given the Home Manager configuration; owner files add their rows
+    # The host the owner signed in on publishes them, and every other host writes the ones it lacks
+    signIns = mkOption {
+      type = types.attrsOf (types.functionTo types.str);
       default = { };
     };
   };
@@ -142,7 +128,7 @@ in
           };
         }
       )
-      // lib.mapAttrs (_: _: { field = "notesPlain"; }) googleFiles
+      // lib.mapAttrs (_: _: { field = "notesPlain"; }) signIns
       // {
         NIX_CACHE_R2_ACCESS_KEY = {
           item = "NIX_CACHE_R2";
@@ -319,7 +305,7 @@ in
           "${gamDir}/client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
           ${gamServiceAccount} = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
         }
-        // lib.mapAttrs' (name: path: lib.nameValuePair (path config) name) googleFiles;
+        // lib.mapAttrs' (name: path: lib.nameValuePair (path config) name) signIns;
         sessionNames = lib.attrNames (lib.filterAttrs (_: row: row.session) refs);
         tokenNames = sessionNames ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
         inject = name: "{{ ${refs.${name}.ref} }}";
@@ -471,7 +457,7 @@ in
               }
               ${lib.concatMapAttrsStringSep "\n" (name: path: ''
                 [[ ! -s ${lib.escapeShellArg (path config)} ]] || store ${name} ${lib.escapeShellArg (path config)}
-              '') googleFiles}
+              '') signIns}
               exit 0
             }
 

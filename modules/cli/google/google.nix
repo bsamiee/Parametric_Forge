@@ -65,18 +65,34 @@ in
     };
     behyadehto = {
       priority = 2;
-      geminiKeyEnv = "GEMINI_API_KEY_SECONDARY";
+      geminiKeyEnv = "GEMINI_API_KEY_BEHYADEHTO";
       colab = true;
       notebook = true;
     };
     asghar = {
       priority = 3;
-      geminiKeyEnv = "GEMINI_API_KEY_TERTIARY";
+      geminiKeyEnv = "GEMINI_API_KEY_ASGHAR";
       colab = true;
       notebook = true;
     };
     work = { };
   };
+  config.local.secrets.signIns = {
+    GOOGLE_ADC = cfg: "${cfg.xdg.configHome}/gcloud/application_default_credentials.json";
+    # The Antigravity command's own profile, whichever account holds it
+    ANTIGRAVITY_OAUTH =
+      cfg: "${cfg.home.homeDirectory}/.gemini/antigravity-cli/antigravity-oauth-token";
+  }
+  // (
+    slots
+    |> lib.filterAttrs (_: slot: slot.colab)
+    |> lib.mapAttrs' (
+      name: _:
+      lib.nameValuePair "GOOGLE_COLAB_ADC_${lib.toUpper name}" (
+        cfg: "${cfg.xdg.stateHome}/colab/${name}/adc.json"
+      )
+    )
+  );
 
   # --- [CATALOG] ------------------------------------------------------------------------
 

@@ -1,5 +1,45 @@
-{ modelGateway, ... }:
+{ lib, modelGateway, ... }:
 let
+  hasGateway = modelGateway != null;
+
+  # --- [ACCOUNTS] -----------------------------------------------------------------------
+
+  # Threads, model preferences and sign-ins follow the original instance IDs.
+  accounts = {
+    personal = {
+      label = "Primary";
+      codex = "codex";
+      claudeAgent = "claude_personal";
+      antigravity = "antigravity_personal";
+    };
+    behyadehto = {
+      codex = "codex_2";
+      claudeAgent = "claude_behyadehto";
+      antigravity = "antigravity_behyadehto";
+    };
+    asghar = {
+      claudeAgent = "claude_asghar";
+      antigravity = "antigravity_asghar";
+    };
+    work = {
+      label = "Group";
+      claudeAgent = "claudeAgent";
+    };
+    info.claudeAgent = "claude_info";
+    design.claudeAgent = "claude_design";
+    construction.claudeAgent = "claude_construction";
+    realty.claudeAgent = "claude_realty";
+    # One entry for every Colab account: the launcher picks the one holding a fitting machine, then the fullest balance.
+    colab.pi = "pi_colab";
+  }
+  // lib.optionalAttrs hasGateway {
+    api = {
+      label = "API credit";
+      claudeAgent = "claude_api";
+      pi = "pi_api";
+    };
+  };
+
   homeFor =
     terminalAccounts:
     {
@@ -10,46 +50,7 @@ let
     }:
     let
       inherit (config.local) host;
-      hasGateway = modelGateway != null;
       studio = "${host.devRoot}/Studio";
-
-      # --- [ACCOUNTS] -------------------------------------------------------------------
-
-      # Threads, model preferences and sign-ins follow the original instance IDs.
-      accounts = {
-        personal = {
-          label = "Primary";
-          codex = "codex";
-          claudeAgent = "claude_personal";
-          antigravity = "antigravity_personal";
-        };
-        behyadehto = {
-          codex = "codex_2";
-          claudeAgent = "claude_behyadehto";
-          antigravity = "antigravity_behyadehto";
-        };
-        asghar = {
-          claudeAgent = "claude_asghar";
-          antigravity = "antigravity_asghar";
-        };
-        work = {
-          label = "Group";
-          claudeAgent = "claudeAgent";
-        };
-        info.claudeAgent = "claude_info";
-        design.claudeAgent = "claude_design";
-        construction.claudeAgent = "claude_construction";
-        realty.claudeAgent = "claude_realty";
-        # One entry for every Colab account: the launcher picks the one holding a fitting machine, then the fullest balance.
-        colab.pi = "pi_colab";
-      }
-      // lib.optionalAttrs hasGateway {
-        api = {
-          label = "API credit";
-          claudeAgent = "claude_api";
-          pi = "pi_api";
-        };
-      };
 
       # --- [PROVIDERS] ------------------------------------------------------------------
 
@@ -293,6 +294,20 @@ let
     };
 in
 {
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  # T3 names each Antigravity profile by the SHA-256 of its instance ID.
+  local.secrets.signIns =
+    accounts
+    |> lib.filterAttrs (_: row: row ? antigravity)
+    |> lib.mapAttrs' (
+      account: row:
+      lib.nameValuePair "T3_ANTIGRAVITY_OAUTH_${lib.toUpper account}" (
+        cfg:
+        "${cfg.home.homeDirectory}/.t3/userdata/providers/antigravity/${builtins.hashString "sha256" row.antigravity}/antigravity-acp/antigravity-oauth-token"
+      )
+    );
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 

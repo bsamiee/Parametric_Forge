@@ -1,6 +1,10 @@
 { fileProviderDirectories, siteOptions, ... }:
 {
 
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  local.secrets.signIns.RCLONE_CONF = cfg: "${cfg.xdg.configHome}/rclone/rclone.conf";
+
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
   local.wrappers.rclone =
