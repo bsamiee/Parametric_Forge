@@ -7,7 +7,6 @@
   renderSshConfig,
   renderSshdConfig,
   sshClientBlocks,
-  sshEnvironments,
   sshKnownHosts,
   sshLoginKeys,
   row,
@@ -115,9 +114,6 @@ in
     );
     "%ProgramData%\\ssh\\ssh_config" = pkgs.writeText "ssh_config" (
       renderSshConfig (sshClientBlocks config.local.site row)
-    );
-    "%USERPROFILE%\\.codex\\environments.toml" = toml.generate "environments.toml" (
-      sshEnvironments config.local.site row
     );
     # Tailscale logging off, as on the Mac
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" =

@@ -4,7 +4,6 @@
   renderSshConfig,
   renderSshdConfig,
   sshClientBlocks,
-  sshEnvironments,
   sshKnownHosts,
   sshLoginKeys,
   tailnetPolicy,
@@ -254,7 +253,6 @@ in
               renderSshConfig
               renderSshdConfig
               sshClientBlocks
-              sshEnvironments
               sshKnownHosts
               sshLoginKeys
               row

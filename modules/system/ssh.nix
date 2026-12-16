@@ -74,33 +74,6 @@ let
   renderSshdConfig =
     site: lib.concatMapAttrsStringSep "" (key: value: "${key} ${toString value}\n") (sshdSettings site);
 
-  # --- [CODEX] --------------------------------------------------------------------------
-
-  # The calling process keeps the model session. Each peer serves tools over SSH stdio.
-  sshEnvironments = site: source: {
-    environments =
-      lib.getAttrs source.peers site.hosts
-      |> lib.filterAttrs (
-        _: peer:
-        peer.modality == "vm-parallels"
-        || lib.any (role: lib.elem role peer.roles) [
-          "workstation"
-          "agent-host"
-        ]
-      )
-      |> lib.mapAttrsToList (
-        name: _: {
-          id = name;
-          program = "ssh";
-          args = [
-            "-T"
-            name
-            "codex exec-server --listen stdio"
-          ];
-        }
-      );
-  };
-
   # --- [CLIENT_BLOCKS] ------------------------------------------------------------------
 
   sshValue = value: { bool = lib.boolToYesNo value; }.${builtins.typeOf value} or (toString value);
@@ -196,7 +169,6 @@ in
       renderSshdConfig
       sshAuthorizedKeys
       sshClientBlocks
-      sshEnvironments
       sshKnownHosts
       sshLoginKeys
       ;
@@ -366,14 +338,6 @@ in
     };
 
     # --- [HOME_MANAGER] -----------------------------------------------------------------
-
-    homeManager.dev =
-      { config, pkgs, ... }:
-      {
-        home.file.".codex/environments.toml".source = (pkgs.formats.toml { }).generate "environments.toml" (
-          sshEnvironments config.local.site config.local.host
-        );
-      };
 
     homeManager.base =
       {
