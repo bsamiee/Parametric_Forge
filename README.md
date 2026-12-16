@@ -144,7 +144,7 @@ Use `redeploy <command> --help` for options on the managed host. [Command defini
 
 Each run writes its logs to `$XDG_STATE_HOME/redeploy/log/<run>/` for 14 days, and `$XDG_STATE_HOME/redeploy/latest` names the newest run. A host's summary line shows its last phase and the seconds of each phase, and a failed host adds `candidate active`, `previous <system> active`, `running <system>` or `host unreachable`. A failed host returns to the system it ran, restarting into that system's kernel if the candidate's kernel had booted. A built system that fails activation stays rooted until the next verified switch or `redeploy clean`. A failed build roots its derivations and finished outputs at the candidate until the next verified switch or `redeploy clean`. Each run roots its source and derivations under `<run>/roots` until it exits.
 
-Successful switches release the candidate root and leave profile generations intact. The NixOS boot menu and scheduled and manual `nh` cleanup use `local.nix.keepGenerations`, which defaults to two. Daily cleanup can retire older generations. Use `redeploy clean --dry` to preview a manual cleanup, including tool caches. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
+Successful switches release the candidate root and leave profile generations intact. The NixOS boot menu and `nh` cleanup use `local.nix.keepGenerations`, which defaults to two. Each host with Home Manager runs `redeploy clean` daily, which retires older generations, removes idle tool caches and collects the store. Use `redeploy clean --dry` to preview it. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 
 ## [05]-[CONTRIBUTING]
 

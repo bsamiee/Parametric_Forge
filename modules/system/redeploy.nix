@@ -28,6 +28,7 @@
         inherit (osConfig.nix.settings) connect-timeout stalled-download-timeout;
         sshCfg = config.local.redeploy.ssh;
         nh = lib.getExe osConfig.programs.nh.package;
+        nhVariables = lib.filterAttrs (name: _: lib.hasPrefix "NH_" name) osConfig.environment.variables;
         state = "${config.xdg.stateHome}/redeploy";
         sshControlDir = "${state}/ssh";
         evaluations = "${state}/eval";
@@ -208,6 +209,9 @@
             shopt -s array_expand_once extglob inherit_errexit nullglob
             enable realpath rm
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
+            # Scheduled runs start outside a login shell
+            ${lib.toShellVars nhVariables}
+            export ${toString (lib.attrNames nhVariables)}
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
             status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} run=""
             declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) activateCmd=(${table "activate"}) \
@@ -614,7 +618,7 @@
                 brew autoremove ''${1:+--dry-run} || status=1
                 brew cleanup -s --prune=all ''${1:+--dry-run} || status=1
               ''}
-              ${nh} clean all --keep ${toString osConfig.local.nix.keepGenerations} "$@" || status=1
+              ${nh} clean all ${osConfig.programs.nh.clean.extraArgs} "$@" || status=1
               return "$status"
             }
             ${lib.optionalString (remoteHosts != [ ]) ''
@@ -733,6 +737,29 @@
 
         config.home.packages = [ redeploy ];
 
+        # --- [SYSTEMD]
+
+        config.systemd.user = lib.mkIf (!isDarwin) {
+          services.redeploy-clean = {
+            Unit.Description = commands.clean.description;
+            Service = {
+              Type = "oneshot";
+              ExecStart = "${lib.getExe redeploy} clean";
+              Nice = 19;
+              CPUSchedulingPolicy = "idle";
+              IOSchedulingClass = "idle";
+            };
+          };
+          timers.redeploy-clean = {
+            Unit.Description = commands.clean.description;
+            Timer = {
+              OnCalendar = "daily";
+              Persistent = true;
+            };
+            Install.WantedBy = [ "timers.target" ];
+          };
+        };
+
         # --- [COMPLETION]
 
         # JSON is valid YAML 1.2 and Carapace parses it natively without a Python remarshal build derivation
@@ -759,6 +786,26 @@
         derivedData = "${config.home.homeDirectory}/Library/Developer/Xcode/DerivedData";
       in
       {
+
+        # --- [LAUNCHD]
+
+        launchd.agents.redeploy-clean = {
+          enable = true;
+          config = {
+            ProgramArguments = [
+              (lib.getExe config.local.redeploy.package)
+              "clean"
+            ];
+            StartCalendarInterval = [
+              {
+                Hour = 3;
+                Minute = 15;
+              }
+            ];
+            LowPriorityIO = true;
+            LowPriorityBackgroundIO = true;
+          };
+        };
 
         # --- [DEFINITIONS]
 

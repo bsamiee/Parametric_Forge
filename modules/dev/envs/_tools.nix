@@ -10,6 +10,7 @@
   lintHome,
   hk,
   root,
+  cacheRoot,
   abiOf,
   uvCache,
 }:
@@ -115,7 +116,7 @@ lib.optional hk {
 ++ lib.optional (emscripten != null) {
   caches.emscripten = {
     variable = "EM_CACHE";
-    dir = "${root}/.cache/emscripten";
+    dir = "${cacheRoot}/emscripten";
     key = baseNameOf emscripten.outPath;
     remove = ''rm -rf -- "$1"'';
   };

@@ -1,8 +1,13 @@
 # Language rows: `resolve` completes a slice spec from project manifests, `render` turns a shell's merged spec into fragments
 # Variables are strings or `{ command }`, whose output in the checkout root sets them and whose empty output leaves them unset
-{ inputs, lib }:
+{
+  checkoutCache,
+  inputs,
+  lib,
+}:
 let
   root = "@root@";
+  cacheRoot = "${root}/${checkoutCache}";
   at = dir: name: lib.removePrefix "./" "${dir}/${name}";
   when = condition: value: if condition then value else null;
 
@@ -280,6 +285,7 @@ in
 {
   inherit
     abiOf
+    cacheRoot
     root
     uvCache
     when
@@ -547,7 +553,7 @@ in
             ++ lib.optional spec.vcpkg pkgs.local.vcpkg
             ++ lib.optional useSccache pkgs.sccache;
             environmentId = builtins.hashString "sha256" (toString (cppPackages ++ spec.environmentPackages));
-            vcpkgCaches = lib.mapAttrs (_: dir: "${root}/.cache/vcpkg/${dir}") {
+            vcpkgCaches = lib.mapAttrs (_: dir: "${cacheRoot}/vcpkg/${dir}") {
               VCPKG_DEFAULT_BINARY_CACHE = "archives";
               VCPKG_DOWNLOADS = "downloads";
               X_VCPKG_REGISTRIES_CACHE = "registries";
@@ -566,7 +572,7 @@ in
                 }
               )
               // lib.optionalAttrs useSccache {
-                SCCACHE_DIR = "${root}/.cache/sccache";
+                SCCACHE_DIR = "${cacheRoot}/sccache";
               }
               # CMake refreshes its cached system environment when the C/C++ tools or the Apple SDK change
               // lib.optionalAttrs (exists "CMakePresets.json") {

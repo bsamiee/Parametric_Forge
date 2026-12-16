@@ -9,9 +9,11 @@ let
   inherit (config.local.manifest) pins;
   inherit (config.flake.lib) mkLintHome treefmt;
   option = type: default: mkOption { inherit type default; };
-  toolchains = import ./_toolchains.nix { inherit inputs lib; };
+  # Xcode opens every folder below a root Package.swift except ones named `.build`, so checkout caches sit in one
+  checkoutCache = ".cache/.build";
+  toolchains = import ./_toolchains.nix { inherit checkoutCache inputs lib; };
   tools = import ./_tools.nix { inherit lib; };
-  inherit (toolchains) root when;
+  inherit (toolchains) cacheRoot root when;
   repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues config.local.users));
 
   # Manifests a toolchain row or tool row reads, watched in the root and every route prefix, existing or not
@@ -160,7 +162,7 @@ let
               hk
               root
               ;
-            inherit (toolchains) abiOf uvCache;
+            inherit (toolchains) abiOf cacheRoot uvCache;
             inherit (top) grammars;
             lintHome = mkLintHome pkgs;
           };
@@ -191,6 +193,7 @@ let
               slices = map (slice: cfg.slices.${slice}) (lib.unique (lib.concatMap closure requested));
               sliceVariables = lib.mergeAttrsList (
                 [
+                  { CACHE_DIR = cacheRoot; }
                   (lib.optionalAttrs (doppler != null) {
                     DOPPLER_PROJECT = doppler.project;
                     DOPPLER_CONFIG = doppler.config;
@@ -501,6 +504,7 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
+  _module.args = { inherit checkoutCache; };
   flake.flakeModules.envs = envsFlakeModule;
   flake.lib.envs = { inherit (toolchains) fetchRustcSource; };
 }

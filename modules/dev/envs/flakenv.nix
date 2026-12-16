@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ checkoutCache, lib, ... }:
 let
   trustedDirs =
     host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
@@ -48,8 +48,9 @@ in
       inherit (config.local.secrets) sessionCache;
       homeDir = config.home.homeDirectory;
       trusted = trustedDirs host user;
-      # Repository tool caches under each checkout's .cache
-      repoCache = tool: map (repo: "${host.devRoot}/${repo}/.cache/${tool}") (lib.attrNames user.repositories);
+      repoCache =
+        tool:
+        map (repo: "${host.devRoot}/${repo}/${checkoutCache}/${tool}") (lib.attrNames user.repositories);
       agentEnvSh = "${config.home.profileDirectory}/etc/profile.d/agent-env.sh";
       # Open shells follow the selected generation after the previous one is collected
       flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
@@ -134,20 +135,58 @@ in
           unlessRunning = "cargo";
           reap = {
             "^[0-9a-f]{16}$" = {
-              age = "14d";
+              age = "2d";
               clock = "accessed";
               dirs = repoCache "cargo";
-              maxDepth = 4;
+              maxDepth = 5;
               when = "[[ \${path%/*/*} == */build ]]";
             };
             "-[0-9a-z]{13}$" = {
-              age = "14d";
+              age = "2d";
               clock = "accessed";
               dirs = repoCache "cargo";
-              maxDepth = 3;
+              maxDepth = 4;
               when = "[[ \${path%/*} == */incremental ]]";
             };
           };
+        };
+        # Package restores read each version's metadata in place and never drop a superseded one
+        nuget-packages.reap."^[0-9]" = {
+          age = "14d";
+          clock = "accessed";
+          dirs = [ "${config.xdg.cacheHome}/nuget/packages" ] ++ repoCache "nuget/packages";
+          maxDepth = 2;
+        };
+        # Pulumi installs a plugin per provider release and executes it in place
+        pulumi-plugins.reap."^resource-.+-v[0-9]" = {
+          age = "7d";
+          clock = "accessed";
+          dirs = [ "${config.home.sessionVariables.PULUMI_HOME}/plugins" ];
+        };
+        # Environments key a folder per toolchain, package selection, and dependency group, rebuilt from the uv cache
+        uv-environments.reap."." = {
+          age = "7d";
+          clock = "accessed";
+          dirs = repoCache "uv/envs";
+          maxDepth = 3;
+          when = "[[ \${path%/*/*/*} == */uv/envs ]]";
+        };
+        # Xcode keys a module folder per set of compiler flags and never drops one
+        xcode-modules.reap."." = {
+          age = "2d";
+          clock = "accessed";
+          dirs = lib.concatMap repoCache (
+            lib.mapCartesianProduct ({ data, modules }: "xcode/${data}/${modules}") {
+              data = [
+                "Analysis"
+                "DerivedData"
+              ];
+              modules = [
+                "ModuleCache.noindex"
+                "SDKExplicitPrecompiledModules"
+              ];
+            }
+          );
         };
         # vcpkg writes a binary archive per port ABI and never evicts one; a restore reads the archive in place
         vcpkg-archives.reap."\\.zip$" = {

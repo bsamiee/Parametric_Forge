@@ -432,12 +432,13 @@ in
 
       # --- [NH]
 
-      # Daily GC chained with --optimise replaces independent nix-optimise so deduplication never hashes dead paths
+      # Hosts with Home Manager collect through `redeploy clean`, whose tool cleaners drop their roots first
+      # GC chained with --optimise replaces independent nix-optimise so deduplication never hashes dead paths
       config.programs.nh = {
         enable = true;
         flake = lib.mkIf host.homeManager host.flakeRoot;
         clean = {
-          enable = lib.mkDefault true;
+          enable = lib.mkDefault (!host.homeManager);
           extraArgs = "--keep ${toString config.local.nix.keepGenerations} --optimise";
         };
       };
@@ -471,17 +472,6 @@ in
 
       config.nix.settings = darwinSettings // {
         trusted-users = [ "@admin" ];
-      };
-      # Daily GC+dedupe at 03:15; upstream nh.nix already sets LowPriorityIO, LowPriorityBackgroundIO, and ProcessType = "Background"
-      config.programs.nh.clean.interval = [
-        {
-          Hour = 3;
-          Minute = 15;
-        }
-      ];
-      config.launchd.daemons.nh-clean.serviceConfig = lib.mkIf config.programs.nh.clean.enable {
-        StandardOutPath = "/var/log/nh-clean.log";
-        StandardErrorPath = "/var/log/nh-clean.log";
       };
 
       # --- [STORE_VOLUME]
