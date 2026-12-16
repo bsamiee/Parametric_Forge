@@ -61,6 +61,8 @@ pub(crate) enum Error {
     NoFlake(PathBuf),
     #[error("HOME and XDG_CACHE_HOME are unset")]
     NoCache,
+    #[error("{} cache folders stayed:\n  {}", .0.len(), .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n  "))]
+    Prune(Vec<Self>),
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -96,7 +98,7 @@ enum Action {
     Refresh { attr: String },
     /// Show this folder's environment
     Status,
-    /// Drop idle environments, deleted checkouts, and replaced profile generations
+    /// Drop idle environments and deleted checkouts
     Prune,
 }
 

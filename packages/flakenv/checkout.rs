@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
@@ -621,7 +621,18 @@ impl Checkout {
         policy: &Policy,
     ) -> Result<Shell, Error> {
         let lock = self.lock(attr)?;
-        lock.lock().map_err(at(&self.folder(attr)))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(()),
+            Err(TryLockError::WouldBlock) => {
+                eprintln!(
+                    "flakenv: waiting for another process building environment of {} ({attr})",
+                    self.root.display()
+                );
+                lock.lock()
+            }
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+        .map_err(at(&self.folder(attr)))?;
         match self
             .built(attr)
             .filter(|built| !force && built.current(policy.renew))
@@ -656,6 +667,10 @@ impl Checkout {
                 Built { sources, ..built }
             }
             _ => {
+                eprintln!(
+                    "flakenv: building environment of {} ({attr})",
+                    self.root.display()
+                );
                 self.evaluate(attr, &routes, sources, env, policy)
                     .map_err(|(error, stamped)| {
                         _ = serde_json::to_vec(&Failure {
@@ -878,23 +893,35 @@ fn retire(folder: &Path) -> Result<(), Error> {
     .map(drop)
 }
 
-// Garbage collection drops deleted checkouts immediately and retires superseded/idle generations
+// Refreshes retire replaced generations, and the generation a failed capture leaves roots the environment still served
 pub(crate) fn prune(cache: &Path, policy: &Policy) -> Result<(), Error> {
-    folders(cache).iter().try_for_each(|checkout| {
-        if checkout_root(checkout).is_some_and(|root| !root.join("flake.nix").is_file()) {
-            fs::remove_dir_all(checkout).map_err(at(checkout))
-        } else {
-            folders(checkout)
-                .iter()
-                .try_for_each(|folder| match latest_activity(folder) {
-                    Some(last_age) if last_age < policy.idle => retire(folder),
-                    _ => fs::remove_dir_all(folder).map_err(at(folder)),
-                })?;
-            if folders(checkout).is_empty() {
-                fs::remove_dir_all(checkout).map_err(at(checkout))
+    let remove = |path: &Path| fs::remove_dir_all(path).map_err(at(path)).err();
+    let failures = folders(cache)
+        .into_iter()
+        .flat_map(|checkout| {
+            if checkout_root(&checkout).is_some_and(|root| !root.join("flake.nix").is_file()) {
+                remove(&checkout).into_iter().collect::<Vec<_>>()
             } else {
-                Ok(())
+                let failed = folders(&checkout)
+                    .into_iter()
+                    .filter(|folder| latest_activity(folder).is_none_or(|last| last >= policy.idle))
+                    .filter_map(|folder| remove(&folder))
+                    .collect::<Vec<_>>();
+                failed
+                    .into_iter()
+                    .chain(
+                        folders(&checkout)
+                            .is_empty()
+                            .then(|| remove(&checkout))
+                            .flatten(),
+                    )
+                    .collect()
             }
-        }
-    })
+        })
+        .collect::<Vec<_>>();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Prune(failures))
+    }
 }

@@ -355,13 +355,18 @@ let
                 trap 'rm -rf -- "$logs"' EXIT
                 declare -A jobs=()
                 declare -a failed=()
+                printf 'dev-setup: running %s\n' "$*" >&2
                 for step; do
                   "step.$step" >"$logs/$step.log" 2>&1 &
                   jobs[$!]=$step
                 done
-                for pid in "''${!jobs[@]}"; do
+                # Each step reports as it finishes, so a long one holds back no finished step's output
+                while (( ''${#jobs[@]} )); do
+                  status=0
+                  wait -n -p pid "''${!jobs[@]}" || status=$?
                   step=''${jobs[$pid]}
-                  if wait "$pid"; then
+                  unset "jobs[$pid]"
+                  if (( ! status )); then
                     [[ ! -s $logs/$step.log ]] || { printf '==> %s\n' "$step"; cat -- "$logs/$step.log"; }
                   else
                     failed+=("$step")
