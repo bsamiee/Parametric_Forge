@@ -46,7 +46,11 @@
               { ${toString tailscale.port} = "tailscale"; }
               (lib.optionalAttrs (relayPort != null) { ${toString relayPort} = "tailscale-peer-relay"; })
             ];
-            networking.firewall.allowedUDPPorts = lib.optional (relayPort != null) relayPort;
+            networking.firewall = {
+              # Tailnet policy decides who reaches which port, so a server any member starts answers the others
+              trustedInterfaces = [ tailscale.interfaceName ];
+              allowedUDPPorts = lib.optional (relayPort != null) relayPort;
+            };
 
             # ipn.ConfigVAlpha keeps persisted values for absent fields, so every owned pref is stated, and Locked false keeps tailscale set working
             environment.etc.${prefsFile}.text = builtins.toJSON (

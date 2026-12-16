@@ -30,7 +30,6 @@
             "max-substitution-jobs": 64,
             "min-free": 2147483648,
             "narinfo-cache-negative-ttl": 0,
-            "stalled-download-timeout": 30,
             "warn-dirty": false
         },
         "private": {

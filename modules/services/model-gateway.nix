@@ -44,7 +44,7 @@ in
       {
         imports = [ portOptions ];
 
-        # The firewall opens no port for it, so the tailnet alone reaches it
+        # The firewall opens it to the tailnet alone
         local.ports.${toString port} = name;
 
         # --- [SECRETS]
