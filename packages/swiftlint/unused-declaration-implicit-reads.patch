@@ -1,5 +1,5 @@
 diff --git a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
-index bc03854..446b170 100644
+index bc03854..fbec795 100644
 --- a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
 +++ b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
 @@ -91,6 +91,9 @@ private extension SwiftLintFile {
@@ -47,12 +47,13 @@ index bc03854..446b170 100644
              return nil
          }
  
-@@ -261,6 +272,21 @@ private extension SourceKittenDictionary {
+@@ -261,6 +272,24 @@ private extension SourceKittenDictionary {
          value["key.is_implicit"] as? Bool == true
      }
  
 +    /// Whether synthesized code of this type reads a member, which the index leaves without a reference: stored
-+    /// properties written by a synthesized `encode(to:)`, and the `main()` an `@main` type starts at.
++    /// properties written by a synthesized `encode(to:)`, the `main()` an `@main` type starts at, and overloads of
++    /// the keyed container members synthesized coders call.
 +    func reads(implicitly member: Self) -> Bool {
 +        switch member.declarationKind {
 +        case .varInstance:
@@ -61,6 +62,8 @@ index bc03854..446b170 100644
 +                && !entities.contains { $0.name == "encode(to:)" && !$0.isImplicit }
 +        case .functionMethodStatic:
 +            member.name == "main()" && enclosedSwiftAttributes.contains(.main)
++        case .functionMethodInstance:
++            ["KeyedDecodingContainer", "KeyedEncodingContainer"].contains(name) && member.name?.hasSuffix("forKey:)") == true
 +        default:
 +            false
 +        }
