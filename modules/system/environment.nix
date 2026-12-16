@@ -211,6 +211,11 @@ in
       # Base turns zsh enableCompletion off, which on NixOS also drops this link
       environment.pathsToLink = [ "/share/zsh" ];
       environment.localBinInPath = true;
+
+      # --- [LOCALE]
+
+      # T3 reads the server's own zone for scheduled tasks and daily workflow triggers
+      time.timeZone = "America/Chicago";
     };
 
     # --- [HOME_MANAGER] -----------------------------------------------------------------
