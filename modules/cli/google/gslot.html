@@ -184,9 +184,6 @@
                 font-size: 12px;
                 color: var(--muted);
             }
-            .fields input[type="number"] {
-                width: 8rem;
-            }
             fieldset {
                 min-inline-size: 0;
                 margin: 0;
@@ -495,7 +492,6 @@
                 </select>
                 <button class="btn" type="button" popovertarget="services">Google apps</button>
                 <button id="inventory-btn" class="btn" type="button">Cloud inventory</button>
-                <button id="routing-btn" class="btn" type="button">Gemini jobs</button>
                 <button id="toggle-accounts-btn" class="btn" type="button" aria-expanded="true" aria-controls="accounts-strip">
                     Accounts &amp; budgets
                 </button>
@@ -541,70 +537,6 @@
             <div id="inventory-projects"></div>
         </dialog>
 
-        <dialog id="routing" aria-labelledby="routing-title">
-            <div class="row dialog-heading">
-                <h1 id="routing-title">Gemini jobs</h1>
-                <form method="dialog"><button class="btn">Close</button></form>
-            </div>
-            <p class="hint">Compare dated Cloud credit balances and Gemini spend. Reservations and receipts are local records.</p>
-            <p id="routing-status" role="status"></p>
-            <section class="panel" aria-labelledby="recommend-title">
-                <h2 id="recommend-title">Find a payer</h2>
-                <form id="recommend-form" class="fields">
-                    <label>Gross estimate (USD) <input name="estimate" type="number" min="0" step="any" required /></label>
-                    <label>Complete by (Pacific) <input name="complete_by" type="date" /></label>
-                    <label
-                        >Account
-                        <select id="recommend-slot" name="slot">
-                            <option value="">Any eligible account</option>
-                        </select></label
-                    >
-                    <button class="btn primary">Compare</button>
-                </form>
-                <div id="route-candidates"></div>
-                <form id="reserve-form" class="fields" hidden>
-                    <label>Job ID <input name="job" maxlength="200" required /></label>
-                    <button class="btn primary">Reserve estimate</button>
-                </form>
-            </section>
-            <details class="panel">
-                <summary>Record balances</summary>
-                <p class="hint">Read grants in Cloud credits and gross Gemini usage for the current Pacific billing month in AI Studio Spend.</p>
-                <form id="observe-form">
-                    <div class="fields">
-                        <label
-                            >Account
-                            <select id="observe-slot" name="slot" required></select
-                        ></label>
-                        <label>Gross spent this month (USD) <input name="gross_spent" type="number" min="0" step="any" required /></label>
-                        <label
-                            >Billing
-                            <select id="payment-type" name="payment_type" required>
-                                <option value="">Select payment mode</option>
-                                <option value="prepay">Prepay</option>
-                                <option value="postpay">Postpay</option>
-                            </select></label
-                        >
-                        <label id="prepay-field" hidden
-                            >Paid balance (USD) <input name="prepay" type="number" min="0" step="any" required disabled
-                        /></label>
-                        <label>Read at (local time) <input name="observed_at" type="datetime-local" step="1" required /></label>
-                    </div>
-                    <p id="observe-payer" class="hint"></p>
-                    <div id="grant-fields"></div>
-                    <div class="row spaced">
-                        <button class="btn" id="add-grant" type="button">Add grant</button>
-                        <button class="btn primary">Save balances</button>
-                    </div>
-                </form>
-                <div id="route-observations"></div>
-            </details>
-            <section class="panel" aria-labelledby="receipts-title">
-                <h2 id="receipts-title">Receipts</h2>
-                <div id="route-receipts"><p class="hint">Reading receipts…</p></div>
-            </section>
-        </dialog>
-
         <section id="accounts-strip" class="accounts-strip" aria-label="Accounts and budgets"></section>
 
         <main id="scroller">
@@ -637,7 +569,6 @@
                 messages: [],
                 threadRoute: null,
                 pendingRoute: null,
-                chatJob: null,
                 pendingImages: [],
                 readingImages: false,
                 abortController: null,
@@ -647,7 +578,6 @@
                 lastModelsKey: "",
             };
             const inventory = { snapshot: null };
-            const routing = { recommendation: null, observations: [], receipts: [] };
 
             const el = (id) => document.getElementById(id);
 
@@ -691,16 +621,12 @@
                     : null;
             const samePayer = (left, right) =>
                 left && right && left.slot === right.slot && left.api_project === right.api_project && left.billing_account === right.billing_account;
-            const receiptPayer = ({ slot, project, payer }) => ({ slot, api_project: project, billing_account: payer });
-            const chatPayer = () =>
-                state.pendingRoute ?? state.threadRoute ?? (state.chatJob ? receiptPayer(state.chatJob) : payerIdentity(activeAccount()));
-            const money = (value) => (value == null ? "Unknown" : `USD ${value}`);
+            const chatPayer = () => state.pendingRoute ?? state.threadRoute ?? payerIdentity(activeAccount());
             const observed = (value) => (value ? new Date(value).toLocaleString() : "Unknown");
             const nativeLink = (label, url) => {
                 const href = safeHref(url);
                 return href ? `<a href="${href}" target="_blank" rel="noreferrer">${esc(label)}</a>` : "";
             };
-            const account = (slot) => state.status?.slots.find((value) => value.slot === slot);
             const options = (select, slots, first) => {
                 const choices = ["", ...slots.map(({ slot }) => slot)];
                 const existing = Array.from(select.options, (option) => option.value);
@@ -858,7 +784,7 @@
                     `Default · ${defaultSlot()}`,
                 );
                 owner.value = state.pendingRoute?.slot ?? state.chatSlot;
-                owner.disabled = pending || !state.status || Boolean(state.threadRoute || state.chatJob);
+                owner.disabled = pending || !state.status || Boolean(state.threadRoute);
                 el("model-select").disabled = pending || !state.selectedGeminiModel;
                 el("send-btn").disabled = pending || state.readingImages || !state.selectedGeminiModel || !current;
                 el("attach-btn").disabled = pending || state.readingImages;
@@ -866,13 +792,7 @@
                 el("prompt").readOnly = pending;
                 el("abort-btn").hidden = !pending;
                 el("composer-hint").textContent = route
-                    ? [
-                          route.slot,
-                          route.api_project,
-                          `Payer ${route.billing_account}`,
-                          state.chatJob && `Job ${state.chatJob.job}`,
-                          !current && "Refresh accounts to verify payer",
-                      ]
+                    ? [route.slot, route.api_project, `Payer ${route.billing_account}`, !current && "Refresh accounts to verify payer"]
                           .filter(Boolean)
                           .join(" · ")
                     : "Waiting for a verified Gemini project and payer";
@@ -952,10 +872,6 @@
                 renderModelSelect();
                 renderStatusBar();
                 options(el("inventory-slot"), status.slots, "All profiles");
-                const apiSlots = status.slots.filter((slot) => payerIdentity(slot));
-                options(el("recommend-slot"), apiSlots, "Any eligible account");
-                options(el("observe-slot"), apiSlots, "Select account");
-                renderObservationPayer();
                 if (!state.messages.length) renderThread();
             }
 
@@ -1110,270 +1026,6 @@
                 }
             }
 
-            // --- [GEMINI_JOBS] -----------------------------------------------------------------
-
-            const routeRequest = (action, values = {}) => post("/api/route", { action, ...values });
-            const receiptCommand = (job) => `gslot api --job=${job}`;
-            const pendingReceipt = (receipt) => receipt.status === "reserved";
-
-            function renderObservations(observations) {
-                routing.observations = observations;
-                el("route-observations").innerHTML = observations
-                    .map(
-                        (row) => `
-                    <p class="hint">${esc(
-                        [
-                            row.slot,
-                            row.project,
-                            `Payer ${row.payer}`,
-                            `Read ${observed(row.observed_at)}`,
-                            `Gross ${money(row.gross_spent)}`,
-                            row.prepay == null ? "Postpay" : `Prepay ${money(row.prepay)}`,
-                            ...row.grants.map(({ amount, expires }) => `${money(amount)} expires ${expires}`),
-                        ].join(" · "),
-                    )}</p>`,
-                    )
-                    .join("");
-            }
-
-            function renderReceipts(receipts) {
-                const openJobs = new Set(Array.from(el("route-receipts").querySelectorAll("details[open]"), (row) => row.dataset.job));
-                routing.receipts = receipts;
-                el("route-receipts").innerHTML =
-                    receipts
-                        .map(
-                            (receipt) => `
-                    <details class="spaced" data-job="${esc(receipt.job)}"${openJobs.has(receipt.job) ? " open" : ""}>
-                        <summary>${esc([receipt.job, receipt.slot, receipt.status, money(receipt.estimate)].join(" · "))}</summary>
-                        <p class="hint">${esc([receipt.project, `Payer ${receipt.payer}`, `Complete by ${receipt.complete_by} Pacific`].join(" · "))}</p>
-                        ${
-                            pendingReceipt(receipt)
-                                ? `
-                            <p class="hint">Prefix Gemini CLI arguments with <code>${esc(receiptCommand(receipt.job))}</code></p>
-                            <form class="fields" data-job="${esc(receipt.job)}">
-                                <label>Posted gross (USD) <input name="gross" type="number" min="0" step="any" required /></label>
-                                <label>Applied credits (USD) <input name="credits" type="number" min="0" step="any" required /></label>
-                                <label>Posted at (local time) <input name="posted_at" type="datetime-local" step="1" required /></label>
-                                <label title="Enter a date when the entire receipt belongs to one Pacific billing month">Usage date (Pacific) <input name="used_on" type="date" /></label>
-                                <label>Provider job ID <input name="provider_id" maxlength="200" /></label>
-                                <button class="btn" value="settle">Record actuals</button>
-                                <button class="btn" value="cancel" formnovalidate>Cancel reservation</button>
-                                <button class="btn" type="button" data-chat-job="${esc(receipt.job)}">Use in new chat</button>
-                            </form>`
-                                : receipt.gross != null
-                                  ? `<p class="hint">${esc(
-                                        [
-                                            `Gross ${money(receipt.gross)}`,
-                                            `Credits ${money(receipt.credits)}`,
-                                            receipt.posted_at && `Posted ${observed(receipt.posted_at)}`,
-                                            receipt.used_on && `Used ${receipt.used_on} Pacific`,
-                                            receipt.provider_id && `Provider job ${receipt.provider_id}`,
-                                        ]
-                                            .filter(Boolean)
-                                            .join(" · "),
-                                    )}</p>`
-                                  : ""
-                        }
-                    </details>`,
-                        )
-                        .join("") || '<p class="hint">No job receipts</p>';
-            }
-
-            const upsert = (rows, row, sameKey) => [...rows.filter((value) => !sameKey(value, row)), row];
-            const renderReceipt = (receipt) =>
-                renderReceipts(
-                    upsert(routing.receipts, receipt, (left, right) => left.job === right.job).toSorted((left, right) =>
-                        right.reserved_at.localeCompare(left.reserved_at),
-                    ),
-                );
-
-            function clearRecommendation() {
-                routing.recommendation = null;
-                el("route-candidates").replaceChildren();
-                el("reserve-form").hidden = true;
-            }
-
-            function renderRecommendation(result, estimate) {
-                const selected = result.recommendation;
-                routing.recommendation = selected ? { values: { ...estimate, complete_by: result.complete_by }, selected } : null;
-                el("reserve-form").hidden = !selected;
-                el("route-candidates").innerHTML = `
-                    <p>${
-                        selected
-                            ? esc(
-                                  [
-                                      `Recommended ${selected.slot}`,
-                                      selected.project,
-                                      `Payer ${selected.payer}`,
-                                      `Complete by ${result.complete_by} Pacific`,
-                                  ].join(" · "),
-                              )
-                            : "No eligible payer for the estimate"
-                    }</p>
-                    ${result.candidates
-                        .map(
-                            (row) =>
-                                `<p class="hint">${esc(
-                                    [
-                                        row.slot,
-                                        row.project,
-                                        row.reason,
-                                        row.observed_at && `Read ${observed(row.observed_at)}`,
-                                        row.headroom != null && `Uncommitted gross cap ${money(row.headroom)}`,
-                                        row.grant_remaining != null && `Eligible credit ${money(row.grant_remaining)}`,
-                                        row.expires && `Expires ${row.expires}`,
-                                    ]
-                                        .filter(Boolean)
-                                        .join(" · "),
-                                )}</p>`,
-                        )
-                        .join("")}`;
-            }
-
-            async function routingAction(action) {
-                if (routing.pending) return;
-                routing.pending = true;
-                const buttons = Array.from(el("routing").querySelectorAll("form:not([method=dialog]) button:not([disabled])"));
-                buttons.forEach((button) => {
-                    button.disabled = true;
-                });
-                statusMessage("routing-status", "Working…");
-                try {
-                    statusMessage("routing-status", (await action()) ?? "");
-                } catch (error) {
-                    statusMessage("routing-status", error.message, true);
-                } finally {
-                    routing.pending = false;
-                    buttons.forEach((button) => {
-                        button.disabled = false;
-                    });
-                }
-            }
-
-            function addGrant() {
-                el("grant-fields").insertAdjacentHTML(
-                    "beforeend",
-                    `<div class="fields spaced">
-                    <label>Remaining grant (USD) <input name="amount" type="number" min="0" step="any" required /></label>
-                    <label>Expires <input name="expires" type="date" required /></label>
-                    <button class="btn" type="button" data-remove-grant>Remove grant</button>
-                </div>`,
-                );
-                el("grant-fields").lastElementChild.querySelector("input").focus();
-            }
-
-            const formValues = (form) => Object.fromEntries(new FormData(form));
-            const localInstant = (value) => new Date(value).toISOString();
-            const currentObservationPayer = () => payerIdentity(account(el("observe-slot").value));
-            function renderObservationPayer() {
-                const payer = routing.observationPayer;
-                const current = samePayer(payer, currentObservationPayer());
-                statusMessage(
-                    "observe-payer",
-                    !payer
-                        ? ""
-                        : current
-                          ? `${payer.api_project} · Payer ${payer.billing_account}`
-                          : "The account’s project or payer changed. Reselect the account before saving.",
-                    Boolean(payer && !current),
-                );
-            }
-
-            const routeForms = {
-                "recommend-form": async (form, { estimate, slot, complete_by }) => {
-                    const revision = JSON.stringify(formValues(form));
-                    const values = { estimate, slot: slot || undefined, complete_by: complete_by || undefined };
-                    clearRecommendation();
-                    const result = await routeRequest("recommend", values);
-                    if (revision === JSON.stringify(formValues(form))) renderRecommendation(result, values);
-                },
-                "observe-form": async (_form, { gross_spent, payment_type, prepay, observed_at }) => {
-                    const payer = routing.observationPayer;
-                    if (!samePayer(payer, currentObservationPayer())) throw new Error("Select the account from your balance reading.");
-                    const grants = Array.from(el("grant-fields").children, (row) => ({
-                        amount: row.querySelector("[name=amount]").value,
-                        expires: row.querySelector("[name=expires]").value,
-                    }));
-                    const { observation } = await routeRequest("observe", {
-                        slot: payer.slot,
-                        project: payer.api_project,
-                        payer: payer.billing_account,
-                        gross_spent,
-                        grants,
-                        prepay: payment_type === "postpay" ? null : prepay,
-                        observed_at: localInstant(observed_at),
-                    });
-                    clearRecommendation();
-                    renderObservations(
-                        upsert(routing.observations, observation, (left, right) => left.project === right.project && left.payer === right.payer),
-                    );
-                    return "Balances saved";
-                },
-                "reserve-form": async (form, { job }) => {
-                    const recommendation = routing.recommendation;
-                    if (!recommendation) return "";
-                    const { slot, project, payer } = recommendation.selected;
-                    const { receipt } = await routeRequest("reserve", { ...recommendation.values, job: job.trim(), slot, project, payer });
-                    form.reset();
-                    clearRecommendation();
-                    renderReceipt(receipt);
-                    return "Estimate reserved";
-                },
-            };
-
-            function submitRoute(event) {
-                event.preventDefault();
-                const form = event.currentTarget;
-                const values = formValues(form);
-                return routingAction(() => routeForms[form.id](form, values));
-            }
-
-            function reconcileReceipt(event) {
-                event.preventDefault();
-                const form = event.target;
-                const action = event.submitter?.value ?? "settle";
-                const job = form.dataset.job;
-                const { gross, credits, posted_at, provider_id, used_on } = formValues(form);
-                return routingAction(async () => {
-                    if (state.abortController && state.chatJob?.job === job) throw new Error("Wait for this job’s chat request to finish.");
-                    const { receipt } = await routeRequest(
-                        action,
-                        action === "cancel"
-                            ? { job }
-                            : {
-                                  job,
-                                  gross,
-                                  credits,
-                                  posted_at: localInstant(posted_at),
-                                  provider_id: provider_id.trim() || undefined,
-                                  used_on: used_on || undefined,
-                              },
-                    );
-                    clearRecommendation();
-                    renderReceipt(receipt);
-                    return action === "cancel" ? "Reservation canceled" : "Actuals recorded";
-                });
-            }
-
-            function selectJob(event) {
-                const button = event.target.closest("[data-chat-job]");
-                if (!button) return;
-                const receipt = routing.receipts.find(({ job }) => job === button.dataset.chatJob);
-                const actual = account(receipt?.slot);
-                if (state.messages.length || state.abortController) {
-                    return statusMessage("routing-status", "Open a new chat before applying a reservation.", true);
-                }
-                if (!receipt || !samePayer(receiptPayer(receipt), payerIdentity(actual))) {
-                    return statusMessage("routing-status", "Refresh accounts. The reservation’s project or payer has changed.", true);
-                }
-                state.chatJob = receipt;
-                state.chatSlot = receipt.slot;
-                statusMessage("chat-error", "");
-                applySnapshot(state.status);
-                el("routing").close();
-                el("prompt").focus();
-            }
-
             // --- [CHAT] ------------------------------------------------------------------------
 
             function connectEvents() {
@@ -1509,7 +1161,6 @@
                         body: JSON.stringify({
                             ...route,
                             model,
-                            job: state.chatJob?.job,
                             messages: [...history, userMsg].map(({ role, content, images = [] }) => ({
                                 role,
                                 content,
@@ -1553,29 +1204,6 @@
             el("inventory-btn").addEventListener("click", () => el("inventory").showModal());
             el("inventory-form").addEventListener("submit", loadInventory);
             el("inventory-filter").addEventListener("input", renderInventory);
-            el("routing-btn").addEventListener("click", async () => {
-                el("routing").showModal();
-                await routingAction(async () => {
-                    const { observations, receipts } = await routeRequest("status");
-                    renderObservations(observations);
-                    renderReceipts(receipts);
-                });
-            });
-            Object.keys(routeForms).forEach((id) => el(id).addEventListener("submit", submitRoute));
-            el("recommend-form").addEventListener("input", clearRecommendation);
-            el("observe-slot").addEventListener("change", () => {
-                routing.observationPayer = currentObservationPayer();
-                renderObservationPayer();
-            });
-            el("payment-type").addEventListener("change", (event) => {
-                const prepay = event.target.value === "prepay";
-                el("prepay-field").hidden = !prepay;
-                el("observe-form").elements.prepay.disabled = !prepay;
-            });
-            el("add-grant").addEventListener("click", addGrant);
-            el("grant-fields").addEventListener("click", (event) => event.target.closest("[data-remove-grant]")?.parentElement.remove());
-            el("route-receipts").addEventListener("submit", reconcileReceipt);
-            el("route-receipts").addEventListener("click", selectJob);
             el("owner").addEventListener("change", renderServices);
             el("chat-owner").addEventListener("change", (e) => {
                 state.chatSlot = e.target.value;
@@ -1614,7 +1242,6 @@
                 if (state.abortController || !state.status) return;
                 state.threadRoute = null;
                 state.chatSlot = "";
-                state.chatJob = null;
                 state.messages = [];
                 state.pendingImages = [];
                 el("prompt").value = "";

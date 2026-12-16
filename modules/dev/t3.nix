@@ -1,4 +1,4 @@
-{ colabSlots, lib, ... }:
+{ lib, ... }:
 let
   # --- [PROVIDERS] ----------------------------------------------------------------------
 
@@ -61,20 +61,9 @@ let
           row = _: { };
         };
         pi = {
-          # The original instance predates named slots. Its ID must survive changes in priority.
-          instances = lib.genAttrs' colabSlots (
-            slot: lib.nameValuePair ("pi_colab" + lib.optionalString (slot != "personal") "_${slot}") slot
-          );
-          name = slot: "Colab · ${lib.toSentenceCase slot}";
-          row = slot: {
-            config.binaryPath = piColab;
-            environment = [
-              {
-                name = "GOOGLE_SLOT";
-                value = slot;
-              }
-            ];
-          };
+          # The launcher picks the paying account at each start
+          instances.pi_colab = "colab";
+          row = _: { config.binaryPath = piColab; };
         };
       };
       instances =
@@ -212,6 +201,40 @@ let
         ) shadows}
       '';
     };
+
+  # --- [HOME] ---------------------------------------------------------------------------
+
+  homeFor =
+    {
+      desktop ? false,
+      terminalAccounts ? { },
+    }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      declaration = declarationFor {
+        inherit (config.local) host;
+        inherit terminalAccounts;
+        piColab = "${config.home.profileDirectory}/bin/pi-colab";
+      };
+    in
+    {
+      inherit (declaration) assertions;
+      # Account homes link ~/.claude entries, so the seed follows the settings Claude's own activation writes
+      home.activation.t3Seed =
+        lib.hm.dag.entryAfter
+          [
+            "writeBoundary"
+            "claudeCodeSettings"
+          ]
+          ''
+            run ${lib.getExe (seed pkgs (declaration // { inherit desktop; }))}
+          '';
+    };
 in
 {
 
@@ -225,16 +248,7 @@ in
       ...
     }:
     let
-      inherit (config.local) host user t3;
-      declaration = declarationFor {
-        inherit host;
-        piColab = "/run/current-system/sw/bin/pi-colab";
-        # Lucky and Derby's terminals stay signed in as info on ~/.claude and as personal on ~/.codex
-        terminalAccounts = {
-          claudeAgent = "info";
-          codex = "personal";
-        };
-      };
+      inherit (config.local) user t3;
       # Ports Tailscale Funnel also accepts, in order of preference; T3's Serve route takes the first one no listener claims on every address
       servePort = lib.findFirst (port: !(config.local.ports ? ${toString port})) null t3.servePorts;
       # T3's installer and `t3 service install` fetch, unpack and register the runtime with these
@@ -278,7 +292,7 @@ in
 
       # --- [DEFINITIONS]
 
-      config.assertions = declaration.assertions ++ [
+      config.assertions = [
         {
           assertion = servePort != null;
           message = "t3: listeners claim every configured Serve port (${toString t3.servePorts})";
@@ -286,6 +300,34 @@ in
       ];
       # T3's server listens here on loopback, and its Tailscale Serve route forwards to it
       config.local.ports.${toString t3.port} = "t3code";
+
+      # --- [MEMORY]
+
+      # The settings `t3 service protect` writes into /etc, so the kernel reclaims from agents and kills them before T3's server
+      config.systemd = {
+        slices = {
+          user.sliceConfig.MemoryLow = "2G";
+          user- = {
+            overrideStrategy = "asDropin";
+            sliceConfig.MemoryLow = "2G";
+          };
+        };
+        services."user@".serviceConfig = {
+          MemoryLow = "2G";
+          OOMScoreAdjust = -900;
+        };
+        user = {
+          settings.Manager.DefaultOOMScoreAdjust = 200;
+          slices.app.sliceConfig.MemoryLow = "1536M";
+          units."init.scope" = {
+            overrideStrategy = "asDropin";
+            text = ''
+              [Scope]
+              MemoryLow=256M
+            '';
+          };
+        };
+      };
 
       # --- [USER_SERVICES]
 
@@ -297,6 +339,10 @@ in
           overrideStrategy = "asDropin";
           # A PATH here would replace the manager's, which finds tailscale and the providers
           enableDefaultPath = false;
+          serviceConfig = {
+            OOMScoreAdjust = -900;
+            ManagedOOMPreference = "avoid";
+          };
           # NixOS writes its global environment into each unit as store paths, which a launcher no switch restarts would keep past their generation
           environment = lib.mapAttrs (_: _: null) config.systemd.globalEnvironment // {
             T3CODE_PORT = toString config.local.servicePorts.t3code;
@@ -305,20 +351,10 @@ in
             T3CODE_TELEMETRY_ENABLED = "false";
           };
         };
-        services.t3-seed = {
-          description = "T3 Code home and shared account files";
-          unitConfig.ConditionUser = user.username;
-          serviceConfig = {
-            Type = "oneshot";
-            ExecStart = lib.getExe (seed pkgs declaration);
-          };
-        };
         # A host without T3's unit takes the nightly from T3's installer once, after the seed wrote its environment ID.
         # T3's updater owns the runtime from then on
         services.t3-install = {
           description = "T3 Code runtime and user service";
-          requires = [ "t3-seed.service" ];
-          after = [ "t3-seed.service" ];
           unitConfig = {
             ConditionUser = user.username;
             ConditionPathExists = "!%h/.config/systemd/user/t3code.service";
@@ -332,43 +368,39 @@ in
           };
         };
       };
-
-      # --- [ACTIVATION]
-
-      # Queued in the user manager, so a failed run fails its own unit and never the switch
-      config.system.userActivationScripts.t3 = "${lib.getExe' config.systemd.package "systemctl"} --user start --no-block t3-seed.service t3-install.service";
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
-  flake.modules.homeManager.darwin =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    let
-      declaration = declarationFor {
-        inherit (config.local) host;
-        piColab = "${config.home.profileDirectory}/bin/pi-colab";
-      };
-    in
-    {
-      # --- [DEFINITIONS]
-
-      inherit (declaration) assertions;
+  flake.modules.homeManager = {
+    darwin = {
+      imports = [ (homeFor { desktop = true; }) ];
 
       # --- [ENVIRONMENT]
 
       # T3 Desktop holds no telemetry setting and reads the opt-out from the login shell
       home.sessionVariables.T3CODE_TELEMETRY_ENABLED = "false";
-
-      # --- [ACTIVATION]
-
-      # T3 Desktop owns its runtime and its Tailscale Serve route, and reads its settings documents at start
-      home.activation.t3Seed = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        run ${lib.getExe (seed pkgs (declaration // { desktop = true; }))}
-      '';
     };
+
+    role-agent-host =
+      { lib, ... }:
+      {
+        # Lucky and Derby's terminals stay signed in as info on ~/.claude and as personal on ~/.codex
+        imports = [
+          (homeFor {
+            terminalAccounts = {
+              claudeAgent = "info";
+              codex = "personal";
+            };
+          })
+        ];
+
+        # --- [ACTIVATION]
+
+        # Queued in the user manager, so a failed run fails its own unit and never the switch
+        home.activation.t3Install = lib.hm.dag.entryAfter [ "t3Seed" "reloadSystemd" ] ''
+          run systemctl --user start --no-block t3-install.service
+        '';
+      };
+  };
 }

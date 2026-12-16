@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { addAbortListener, once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { lazyStream, type AssistantMessageEvent } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
@@ -8,6 +9,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 const provider = "@provider@";
 const localKey = "local";
 const replyBudget = Number("@reply@");
+const models: { id: string; name: string }[] = JSON.parse(readFileSync("@models@", "utf8"));
 
 // --- [RUNTIME] ---------------------------------------------------------------------------
 
@@ -92,7 +94,7 @@ function connect(model: { id: string; contextWindow: number }, context: Extensio
             else idle();
         };
     };
-    return { ready, closed, close, idle, retain, activity, signal: closing.signal };
+    return { model: model.id, ready, closed, close, idle, retain, activity, signal: closing.signal };
 }
 
 async function* relay(
@@ -173,7 +175,7 @@ export default function colab(pi: ExtensionAPI) {
     });
     pi.on("session_shutdown", release);
     pi.on("session_tree", release);
-    pi.on("model_select", ({ model }) => (model.provider === provider ? undefined : release()));
+    pi.on("model_select", ({ model }) => (model.provider === provider && model.id === runtime?.model ? undefined : release()));
     pi.on("session_compact", ({ reason }) => (reason === "manual" ? release() : undefined));
     pi.on("session_compact_failed", ({ reason }) => (reason === "manual" ? release() : undefined));
 
@@ -182,26 +184,23 @@ export default function colab(pi: ExtensionAPI) {
         api: "openai-completions",
         apiKey: localKey,
         baseUrl: "http://127.0.0.1",
-        models: [
-            {
-                id: "@model@",
-                name: "@name@",
-                contextWindow: Number("@window@"),
-                maxTokens: Number("@reasoning@"),
-                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-                input: ["text", "image"],
-                reasoning: true,
-                thinkingLevelMap: { minimal: null, low: "low", medium: null, high: "high", max: "max" },
-                compat: {
-                    supportsReasoningEffort: false,
-                    thinkingFormat: "chat-template",
-                    chatTemplateKwargs: {
-                        enable_thinking: { $var: "thinking.enabled" },
-                        reasoning_effort: { $var: "thinking.effort" },
-                    },
+        models: models.map((model) => ({
+            ...model,
+            contextWindow: Number("@window@"),
+            maxTokens: Number("@reasoning@"),
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            input: ["text", "image"],
+            reasoning: true,
+            thinkingLevelMap: { minimal: null, low: "low", medium: null, high: "high", max: "max" },
+            compat: {
+                supportsReasoningEffort: false,
+                thinkingFormat: "chat-template",
+                chatTemplateKwargs: {
+                    enable_thinking: { $var: "thinking.enabled" },
+                    reasoning_effort: { $var: "thinking.effort" },
                 },
             },
-        ],
+        })),
         streamSimple: (model, transcript, options) => {
             const signal = options?.signal;
             let finish: ((aborted: boolean) => void) | undefined;

@@ -33,7 +33,6 @@ import webbrowser
 
 from inventory import cloud_inventory, inventory_command
 import msgspec
-from routing import reserved_route, Route, route_command as routing_command, route_request
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -265,7 +264,6 @@ SSE_KEEPALIVE_SEC = 25.0
 NET_ERRORS = (OSError, HTTPException, ValueError, KeyError, msgspec.DecodeError)
 EXCLUDED_GEMINI_CAPABILITIES = ("tts", "image", "nano-banana", "lyria", "transcribe", "robotics", "computer-use", "deep-research", "antigravity", "embedding", "aqa")
 GEMINI_HOST = "generativelanguage.googleapis.com"
-GEMINI_BILLING_SERVICE = "services/AEFD-7695-64FA"
 API_SLOT_ENV = "GOOGLE_API_SLOT"
 SCOPED_KEY_SLOT_ENV = "GOOGLE_API_KEY_SLOT"
 GEMINI_KEY_ENV = "GEMINI_API_KEY"
@@ -804,34 +802,6 @@ def slot_snapshot(cfg: AppConfig, slot: SlotConfig, key: str | None, /) -> SlotS
     )
 
 
-def route_candidate(snapshot: SlotSnapshot, /) -> Route | None:
-    if not (snapshot.api_project and snapshot.billing_account):
-        return None
-    amount = min(
-        (
-            budget.amount
-            for budget in snapshot.budgets
-            if budget.is_spend_cap and budget.spend_cap_state == "CONFIGURED" and budget.period == "MONTH"
-            if budget.services == (GEMINI_BILLING_SERVICE,) and len(budget.projects) == 1
-            if budget.currency == "USD" and budget.credit_treatment == "EXCLUDE_ALL_CREDITS" and budget.amount is not None
-        ),
-        default=None,
-    )
-    return Route(snapshot.slot, snapshot.api_project, snapshot.billing_account, format(amount, "f") if amount is not None else None)
-
-
-def route_candidates(cfg: AppConfig, slot_name: str | None, /) -> tuple[Route, ...]:
-    keys = read_session_keys(cfg)
-    rows = (cfg.slot(slot_name),) if slot_name else cfg.slots
-    return tuple(
-        route for slot in rows if slot.gemini_key_env and (key := keys.get(slot.gemini_key_env)) if (route := route_candidate(fetch_slot_billing(slot_snapshot(cfg, slot, key), key))) is not None
-    )
-
-
-def route_file(cfg: AppConfig, /) -> Path:
-    return Path(cfg.active_api_file).with_name("routing.sqlite3")
-
-
 def split_data_url(data_url: str, fallback_mime: str, /) -> tuple[str, str]:
     """Split a base64 data URL into (mime_type, base64_data)."""
     header, sep, body = data_url.partition(",")
@@ -981,7 +951,7 @@ class WorkspaceServer(ThreadingHTTPServer):
 
 
 class WorkspaceHandler(BaseHTTPRequestHandler):
-    """Authenticated handler for dashboard state, inventory, routing and Gemini chat."""
+    """Authenticated handler for dashboard state, inventory and Gemini chat."""
 
     server: WorkspaceServer
 
@@ -1130,14 +1100,6 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 self._send_json({"refreshing": True})
             case "/api/chat":
                 self._handle_chat(body)
-            case "/api/route":
-                cfg = self.server.cfg
-                try:
-                    self._send_json(route_request(route_file(cfg), partial(route_candidates, cfg), body))
-                except ValueError as exc:
-                    self._send_text(str(exc), status=HTTPStatus.BAD_REQUEST)
-                except (OSError, HTTPException):
-                    self._send_text("Routing evidence unavailable", status=HTTPStatus.SERVICE_UNAVAILABLE)
             case _:
                 self._send_text("Not found", status=HTTPStatus.NOT_FOUND)
 
@@ -1169,16 +1131,6 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         if not api_key or (linked.api_project, linked.billing_account) != expected:
             self._send_text(linked.billing_error or "This Gemini route changed. Refresh and start a new chat.", status=HTTPStatus.CONFLICT)
             return
-        match body.get("job"):
-            case str(job) if job:
-                try:
-                    reserved_route(route_file(cfg), job, lambda name: route_candidate(linked) if name == slot.name else None)
-                except (ValueError, OSError) as exc:
-                    self._send_text(str(exc), status=HTTPStatus.CONFLICT)
-                    return
-            case job if job:
-                self._send_text("Invalid reservation ID", status=HTTPStatus.CONFLICT)
-                return
         available = self.server.telemetry.models_for_slot(slot_name)
         model = str(body.get("model") or (available[0].id if available else ""))
         if not model:
@@ -1308,83 +1260,42 @@ def overrides_route(args: Sequence[str], flags: frozenset[str], /) -> bool:
 
 
 def launch_gemini(cfg: AppConfig, args: list[str], /, *, slot: SlotConfig | None = None, adc: bool = False) -> int:
-    """Launch on the selected key's project or on the verified project of a job."""
-    first, equals, inline = args[0].partition("=") if args else ("", "", "")
-    match first, equals, args[1:]:
-        case "--job", "=", native if inline and native:
-            job = inline
-        case "--job", "", [job, *native] if job and native:
-            pass
-        case "--job", _, _:
-            raise ValueError("Use gslot api --job JOB <gemini-api command>")
-        case _:
-            job, native = None, args
-    command = [cfg.gemini_api, *native]
-    before_positionals = native[: native.index("--")] if "--" in native else native
+    """Launch gemini-api on the project of the named slot's key, or of the active slot's."""
+    before_positionals = args[: args.index("--")] if "--" in args else args
     options = {name: value if equals else "true" for arg in before_positionals if arg.startswith("-") for name, equals, value in (arg.partition("="),)}
     flags = frozenset(options)
-    root_command = native[0] if native else ""
-    scoped = slot is not None or job is not None or SCOPED_KEY_SLOT_ENV in os.environ
+    root_command = args[0] if args else ""
+    scoped = slot is not None or SCOPED_KEY_SLOT_ENV in os.environ
     if not scoped and (root_command.partition("=")[0] in NATIVE_AUTH_FLAGS or root_command in NATIVE_ACCOUNT_COMMANDS):
-        os.execv(cfg.gemini_api, command)
-    if root_command in NATIVE_ACCOUNT_COMMANDS or (job and (not root_command or root_command.startswith("-"))):
-        raise ValueError("Use a Gemini API command under a slot or job. Run native account commands separately.")
+        os.execv(cfg.gemini_api, [cfg.gemini_api, *args])
+    if root_command in NATIVE_ACCOUNT_COMMANDS:
+        raise ValueError("Use a Gemini API command under a slot. Run native account commands separately.")
     if overrides_route(before_positionals, flags):
         raise ValueError("Remove credential, quota project and endpoint overrides from a scoped Gemini command.")
-    if job and options.get("--no-retries", "true").casefold() not in NATIVE_TRUE:
-        raise ValueError("Automatic HTTP retries are disabled for reserved jobs. Check the original project before retrying.")
 
     # The pinned CLI treats an explicitly empty quota flag as no override, even with a saved quota project.
     # Keep the selected API key as the sole source of the request's project.
-    routed = [cfg.gemini_api, "--user-project=", *native]
-    if not job:
-        if not native or native == ["models"] or root_command in {"help", "completion"} or (len(native) == 1 and root_command in NATIVE_HELP):
-            os.execve(cfg.gemini_api, routed if native else [*routed, "--help"], ambient_env(cfg))
-        help_values = {options[flag].casefold() for flag in ("--help", "-h") if flag in options}
-        if help_values and help_values <= NATIVE_TRUE:
-            os.execve(cfg.gemini_api, [cfg.gemini_api, "--help", *routed[1:]], ambient_env(cfg))
+    routed = [cfg.gemini_api, "--user-project=", *args]
+    if not args or args == ["models"] or root_command in {"help", "completion"} or (len(args) == 1 and root_command in NATIVE_HELP):
+        os.execve(cfg.gemini_api, routed if args else [*routed, "--help"], ambient_env(cfg))
+    help_values = {options[flag].casefold() for flag in ("--help", "-h") if flag in options}
+    if help_values and help_values <= NATIVE_TRUE:
+        os.execve(cfg.gemini_api, [cfg.gemini_api, "--help", *routed[1:]], ambient_env(cfg))
 
-    keys = read_session_keys(cfg)
-
-    if job:
-
-        def resolve(name: str, /) -> Route | None:
-            if slot and slot.name != name:
-                return None
-            selected = cfg.slot(name)
-            key = keys.get(selected.gemini_key_env or "")
-            linked, *_ = resolve_slot_billing(slot_snapshot(cfg, selected, key), key)
-            return route_candidate(linked)
-
-        receipt = reserved_route(route_file(cfg), job, resolve)
-        selected = cfg.slot(receipt.slot)
-    else:
-        selected = slot or cfg.slot(os.environ.get(API_SLOT_ENV) or read_active_api_slot(cfg))
-
-    key = keys.get(selected.gemini_key_env or "")
+    selected = slot or cfg.slot(os.environ.get(API_SLOT_ENV) or read_active_api_slot(cfg))
+    key = read_session_keys(cfg).get(selected.gemini_key_env or "")
     env = scoped_env(cfg, selected, key, adc=adc)
-    match key, job:
-        case str(), str():
-            os.execve(cfg.gemini_api, [cfg.gemini_api, "--no-retries", *routed[1:]], env)
-        case str(), None:
+    match key:
+        case str():
             os.execve(cfg.gemini_api, routed, env)
-        case None, None if options.get("--dry-run", "").casefold() in NATIVE_TRUE:
+        case None if options.get("--dry-run", "").casefold() in NATIVE_TRUE:
             os.execve(cfg.gemini_api, [cfg.gemini_api, "--dry-run", *routed[1:]], env)
         case _:
             raise ValueError(f"No Gemini API key for {selected.name}")
 
 
-def api_command(cfg: AppConfig, args: list[str], /) -> int:
-    """Run gemini-api under the selected slot or a reserved job."""
-    return launch_gemini(cfg, args)
-
-
 def cloud_inventory_command(cfg: AppConfig, args: list[str], /) -> int:
     return inventory_command(cfg, args, read_gcloud=read_gcloud_props, cloud_headers=slot_headers, request=https_request)
-
-
-def route_cli(cfg: AppConfig, args: list[str], /) -> int:
-    return routing_command(route_file(cfg), partial(route_candidates, cfg), args)
 
 
 def use_command(cfg: AppConfig, args: list[str], /) -> int:
@@ -1500,14 +1411,14 @@ def colab_init(cfg: AppConfig, args: list[str], /) -> int:
 
 
 def colab_command(cfg: AppConfig, args: list[str], /) -> int:
-    """Open the shared notebook or launch Pi on the selected account."""
+    """Open the shared notebook, or launch Pi on the named account or the best funded one."""
     parser = argparse.ArgumentParser(prog="gslot colab", description=colab_command.__doc__)
-    parser.add_argument("slot", nargs="?", default=cfg.default_colab_slot, choices=tuple(slot.name for slot in cfg.slots if slot.colab))
+    parser.add_argument("slot", nargs="?", choices=tuple(slot.name for slot in cfg.slots if slot.colab))
     parser.add_argument("--pi", action="store_true", help="Run Pi with a Colab runtime kept until 15 idle minutes")
     options = parser.parse_args(args)
     if options.pi:
-        os.execve(cfg.pi_colab, [cfg.pi_colab], ambient_env(cfg) | {"GOOGLE_SLOT": options.slot})
-    return open_service(cfg, ["colab", options.slot])
+        os.execve(cfg.pi_colab, [cfg.pi_colab], ambient_env(cfg) | ({"GOOGLE_SLOT": options.slot} if options.slot else {}))
+    return open_service(cfg, ["colab", options.slot or cfg.default_colab_slot])
 
 
 def chat_command(cfg: AppConfig, args: list[str], /) -> int:
@@ -1553,11 +1464,10 @@ def chat_command(cfg: AppConfig, args: list[str], /) -> int:
 COMMANDS = {
     "exec": Command(exec_command, "[--adc] <slot> [--] <command> [args...]"),
     "notebook": Command(notebook_command, "[--json] | <slot> [open [id] | list | api <method> | login | <notebooklm command>]"),
-    "api": Command(api_command, "[--job JOB] [gemini-api arguments]"),
+    "api": Command(launch_gemini, "[gemini-api arguments]"),
     "open": Command(open_service, "[service [slot]]"),
     "chat": Command(chat_command, "[--report] [--port <port>] [--no-open] [--include-colab]"),
     "inventory": Command(cloud_inventory_command, "[slot] [--json] [--traffic]"),
-    "route": Command(route_cli, "[status | observe | recommend | reserve | settle | cancel]"),
     "colab": Command(colab_command, "[slot] [--pi]"),
     "use": Command(use_command, "<slot>"),
     "status": Command(status_command, "[--json] [--live]"),
