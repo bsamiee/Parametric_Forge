@@ -13,6 +13,9 @@
         DVTExternalToolchainsDir = "${pkgs.local.swift-toolchain}";
       };
       # xcrun keeps resolving a rebuilt toolchain of the same bundle id to the store path it saw first
+      local.activationStamps.xcrunCache = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+        key = "${pkgs.local.swift-toolchain}";
+      };
       home.activation = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         xcrunCache = lib.hm.dag.entryAfter [ "writeBoundary" ] "run /usr/bin/xcrun --kill-cache";
       };

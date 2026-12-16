@@ -462,7 +462,9 @@ in
       }:
       let
         inherit (config.local) theme;
+        inherit (pkgs.local) hops;
         home = config.home.homeDirectory;
+        hopsDirectory = "${home}/Library/Application Support/McNeel/Rhinoceros/packages/9.0/Hops";
       in
       {
 
@@ -473,11 +475,14 @@ in
 
         # --- [RHINO]
 
-        # Apply each fix only to the exact Mac binary shipped by the active Yak.
+        # Each fix replaces only the exact Mac binary the active Yak installed, and reruns when Yak or the fix changes
+        local.activationStamps.hops.paths = [
+          "${hopsDirectory}/manifest.txt"
+          "${hopsDirectory}/${hops.version}/rhino.compute/rhino.compute.dll"
+          "${hopsDirectory}/${hops.version}/Hops.gha"
+        ];
         home.activation.hops =
           let
-            inherit (pkgs.local) hops;
-            directory = "${home}/Library/Application Support/McNeel/Rhinoceros/packages/9.0/Hops";
             replace = path: binary: symbols: ''
               if ${lib.getExe' pkgs.diffutils "cmp"} -s "${hops}/stock/${binary}" "$hopsVersion/${path}${binary}"; then
                 run install -m644 ${hops}/${symbols} ${hops}/${binary} "$hopsVersion/${path}"
@@ -485,7 +490,7 @@ in
             '';
           in
           lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            hopsPackage=${lib.escapeShellArg directory}
+            hopsPackage=${lib.escapeShellArg hopsDirectory}
             hopsVersion="$hopsPackage/${hops.version}"
             if [[ -f "$hopsPackage/manifest.txt" && $(<"$hopsPackage/manifest.txt") == ${lib.escapeShellArg hops.version} ]]; then
               ${replace "rhino.compute/" "rhino.compute.dll" "rhino.compute.pdb"}

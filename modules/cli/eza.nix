@@ -132,8 +132,6 @@
 
       # --- [EZA] ------------------------------------------------------------------------
 
-      home.sessionVariables.EZA_CONFIG_DIR = "${config.xdg.configHome}/eza";
-
       programs.eza = {
         enable = true;
         package = pkgFor "eza";

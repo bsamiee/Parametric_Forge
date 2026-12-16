@@ -78,7 +78,6 @@
             ];
             RunAtLoad = true;
             StartInterval = cfg.awakeCheckInterval;
-            ProcessType = "Background";
           };
         };
 
