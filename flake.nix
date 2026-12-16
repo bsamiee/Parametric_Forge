@@ -84,9 +84,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # Persistent VZ guests keep declared state on their data disk without activation scripts
-    preservation.url = "github:nix-community/preservation";
-
     nixos-wsl = {
       url = "github:nix-community/NixOS-WSL";
       inputs.nixpkgs.follows = "nixpkgs";

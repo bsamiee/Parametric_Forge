@@ -136,10 +136,6 @@
         ];
       };
 
-    # --- [AGENT_SANDBOX]
-
-    role-agent-sandbox.imports = [ aspects.homeManager.dev ];
-
     # --- [AGENT_HOST]
 
     role-agent-host.imports = [ aspects.homeManager.dev ];

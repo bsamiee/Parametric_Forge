@@ -46,9 +46,7 @@
         # --- [TARGETS]
 
         remoteHosts = lib.attrNames (
-          lib.optionalAttrs (!lib.elem "agent-sandbox" host.roles) (
-            removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: peer.deploy)
-          )
+          removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: peer.deploy)
         );
         # Systemd transient unit activates NixOS and logs this message id when it ends in success
         switchUnit = "nixos-rebuild-switch-to-configuration";
@@ -528,7 +526,7 @@
                   failed+=(update)
                 fi
                 sudo ${lib.getExe pkgs.mas} upgrade || failed+=(mas)
-                ${lib.getExe osConfig.local.homebrew.xcodeLatest} || failed+=(xcode)
+                ${lib.getExe osConfig.local.xcode.installer} || failed+=(xcode)
                 (( ! ''${#failed[@]} )) || { printf 'redeploy: upgrade failed: %s\n' "''${failed[*]}" >&2; return 1; }
               }
             ''}

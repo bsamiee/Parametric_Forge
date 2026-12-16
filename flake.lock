@@ -312,21 +312,6 @@
         "type": "github"
       }
     },
-    "preservation": {
-      "locked": {
-        "lastModified": 1792953443,
-        "narHash": "sha256-s/A2rSO2Ndf8Y5yiouesnI/3Zkn9pmVGF2NxFxOUvx8=",
-        "owner": "nix-community",
-        "repo": "preservation",
-        "rev": "00be7f7dd1a11ae0605386f2272288de7cf33abe",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nix-community",
-        "repo": "preservation",
-        "type": "github"
-      }
-    },
     "pyproject-nix": {
       "inputs": {
         "nixpkgs": [
@@ -362,7 +347,6 @@
         "nixos-wsl": "nixos-wsl",
         "nixpkgs": "nixpkgs_2",
         "opnix": "opnix",
-        "preservation": "preservation",
         "pyproject-nix": "pyproject-nix",
         "rust-overlay": "rust-overlay",
         "treefmt-nix": "treefmt-nix",

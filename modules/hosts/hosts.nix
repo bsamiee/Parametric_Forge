@@ -106,10 +106,7 @@ let
   # Guest OSes without a Nix system of their own run on the CPUs of the declared hosts
   guestSystems = map (system: "${(parse system).cpu.name}-windows") systems |> lib.unique;
   # Hypervisor modalities and the class of host that launches their guests
-  launchers = {
-    vm-vz = "darwin";
-    vm-parallels = "darwin";
-  };
+  launchers.vm-parallels = "darwin";
 
   # --- [HOST_SCHEMA] --------------------------------------------------------------------
 

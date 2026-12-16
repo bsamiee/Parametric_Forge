@@ -2,7 +2,6 @@
 let
   agentRoles = [
     "role-workstation"
-    "role-agent-sandbox"
     "role-agent-host"
   ];
   # Managed settings reach every Claude Code config directory on the machine, T3's per-account homes included

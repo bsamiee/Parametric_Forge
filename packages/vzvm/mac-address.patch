@@ -13,28 +13,26 @@ diff --git a/Sources/vzvm/Config.swift b/Sources/vzvm/Config.swift
 index 859a9d9..25ae570 100644
 --- a/Sources/vzvm/Config.swift
 +++ b/Sources/vzvm/Config.swift
-@@ -12,6 +12,8 @@ struct Config: Decodable {
+@@ -12,5 +12,7 @@ struct Config: Decodable {
    var disks: [Disk] = []
    var shares: [Share] = []
-   var readOnlyShares: [String] = []
 +  /// Fixed guest MAC address, so the host DHCP server keeps one lease per guest across boots.
 +  var macAddress: String?
    /// Expose Rosetta to the guest. The mount tag is always "rosetta".
    var rosetta: Bool = false
    /// Boot the guest at EL2 so it gets a working /dev/kvm. macOS 15+ and M3 or newer.
-@@ -24,7 +26,7 @@ struct Config: Decodable {
+@@ -23,7 +25,7 @@ struct Config: Decodable {
  
    enum CodingKeys: String, CodingKey, CaseIterable {
      case cpuCount, memorySizeMiB, kernel, initrd, cmdline
--    case disks, shares, readOnlyShares, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds
-+    case disks, shares, readOnlyShares, macAddress, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds
+-    case disks, shares, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds
++    case disks, shares, macAddress, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds
    }
  
    init(from decoder: Decoder) throws {
-@@ -38,6 +40,7 @@ struct Config: Decodable {
+@@ -37,5 +39,6 @@ struct Config: Decodable {
      disks = try container.decodeIfPresent([Disk].self, forKey: .disks) ?? []
      shares = try container.decodeIfPresent([Share].self, forKey: .shares) ?? []
-     readOnlyShares = try container.decodeIfPresent([String].self, forKey: .readOnlyShares) ?? []
 +    macAddress = try container.decodeIfPresent(String.self, forKey: .macAddress)
      rosetta = try container.decodeIfPresent(Bool.self, forKey: .rosetta) ?? false
      nestedVirtualization =

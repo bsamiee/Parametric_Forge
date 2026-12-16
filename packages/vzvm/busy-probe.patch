@@ -14,7 +14,7 @@ diff --git a/Sources/vzvm/Config.swift b/Sources/vzvm/Config.swift
 index 25ae570..672c5d1 100644
 --- a/Sources/vzvm/Config.swift
 +++ b/Sources/vzvm/Config.swift
-@@ -22,11 +22,13 @@ struct Config: Decodable {
+@@ -21,11 +21,13 @@ struct Config: Decodable {
    var console: Console = Console()
    /// Run the guest on demand, shut down after timeout seconds. None means guest runs always.
    var idleTimeoutSeconds: Int?
@@ -24,12 +24,12 @@ index 25ae570..672c5d1 100644
  
    enum CodingKeys: String, CodingKey, CaseIterable {
      case cpuCount, memorySizeMiB, kernel, initrd, cmdline
--    case disks, shares, readOnlyShares, macAddress, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds
-+    case disks, shares, readOnlyShares, macAddress, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds, busyVsockPort
+-    case disks, shares, macAddress, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds
++    case disks, shares, macAddress, rosetta, nestedVirtualization, vsock, console, idleTimeoutSeconds, busyVsockPort
    }
  
    init(from decoder: Decoder) throws {
-@@ -47,6 +49,7 @@ struct Config: Decodable {
+@@ -45,6 +47,7 @@ struct Config: Decodable {
      vsock = try container.decodeIfPresent(Vsock.self, forKey: .vsock) ?? Vsock()
      console = try container.decodeIfPresent(Console.self, forKey: .console) ?? Console()
      idleTimeoutSeconds = try container.decodeIfPresent(Int.self, forKey: .idleTimeoutSeconds)

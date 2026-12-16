@@ -29,6 +29,9 @@
           "net.ipv4.tcp_fastopen" = mkDefault 3;
           "net.ipv4.tcp_mtu_probing" = mkDefault 1;
         };
+        # Services and sessions take the descriptor limit from their manager, as no shell raises it
+        systemd.settings.Manager.DefaultLimitNOFILE = mkDefault "65536:524288";
+        systemd.user.settings.Manager.DefaultLimitNOFILE = mkDefault "65536:524288";
       };
 
     # --- [MEMORY] -----------------------------------------------------------------------

@@ -8,7 +8,7 @@ in
   # --- [CODEX] --------------------------------------------------------------------------
 
   # Codex reads /etc/codex/config.toml beneath the user file and counts its project trust
-  flake.modules.generic = lib.genAttrs [ "role-workstation" "role-agent-sandbox" "role-agent-host" ] (
+  flake.modules.generic = lib.genAttrs [ "role-workstation" "role-agent-host" ] (
     _:
     { config, pkgs, ... }:
     let

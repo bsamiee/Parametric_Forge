@@ -1,29 +1,10 @@
 {
   aspects,
-  config,
-  inputs,
-  lib,
   nixFor,
   publicNixSettings,
-  self,
   sshAuthorizedKeys,
-  withSystem,
   ...
 }:
-let
-  # Runner creates a VZ guest's data disk once, so a larger declared size grows the sparse file before the guest boots
-  growDisk =
-    pkgs: dir: guest:
-    let
-      inherit (guest.virtualisation) diskSize vz;
-    in
-    lib.optionalString (vz.diskImage != null) ''
-      disk=${
-        lib.optionalString (!lib.hasPrefix "/" vz.diskImage) "${dir}/"
-      }${lib.escapeShellArg (lib.removePrefix "./" vz.diskImage)}
-      ${lib.getExe' pkgs.coreutils "truncate"} --no-create -s '>${toString diskSize}M' "$disk"
-    '';
-in
 {
 
   # --- [DARWIN] -------------------------------------------------------------------------
@@ -38,7 +19,7 @@ in
     }:
     let
       inherit (config.nix) linux-builder;
-      inherit (config.local) user;
+      inherit (config.local) host user;
       inherit (config.local.site.network) caches;
       authorizedKeys = sshAuthorizedKeys config.local;
       inherit (pkgs.local) vzvm;
@@ -59,14 +40,30 @@ in
 
       config = {
         launchd.daemons.linux-builder = {
-          # Grow the sparse disk and drop any stale SSH master before create-builder launches vzvm
-          script = lib.mkBefore ''
-            /usr/bin/ssh -O exit linux-builder 2>/dev/null || :
-            ${growDisk pkgs (lib.escapeShellArg linux-builder.workingDirectory) guest}
+          # Each step execs the next, so vzvm becomes the job's process and macOS charges the guest's requests to it, never to a shell
+          script = lib.mkForce ''
+            export TMPDIR=$PWD/run
+            rm -rf "$TMPDIR"
+            mkdir -p "$TMPDIR/keys"
+            ${lib.optionalString linux-builder.ephemeral "rm -f ${lib.escapeShellArg guest.virtualisation.vz.diskImage}"}
+            # Runner creates the data disk once, so a larger declared size grows the sparse file before the guest boots
+            ${lib.getExe' pkgs.coreutils "truncate"} --no-create -s '>${toString guest.virtualisation.diskSize}M' ${lib.escapeShellArg guest.virtualisation.vz.diskImage}
+            ${lib.getExe linux-builder.package.add-keys}
+            # Guest reads the public key alone
+            install -m 0444 keys/*.pub "$TMPDIR/keys/"
+            KEYS=$TMPDIR/keys exec ${lib.getExe guest.system.build.vm}
           '';
-          # Runner presses the guest's power button and waits 30 s before forcing it off, past launchd's 20 s default
-          serviceConfig.ExitTimeOut = lib.mkDefault 45;
+          serviceConfig = {
+            # Virtualization.framework reads and writes shared folders as the VM process's user, so files containers write in the owner's folders stay the owner's
+            UserName = user.username;
+            # Runner presses the guest's power button and waits 30 s before forcing it off, past launchd's 20 s default
+            ExitTimeOut = lib.mkDefault 45;
+          };
         };
+        # nix-darwin creates the builder's folder as root
+        system.activationScripts.preActivation.text = lib.mkAfter ''
+          /usr/sbin/chown -R ${lib.escapeShellArg user.username} ${lib.escapeShellArg linux-builder.workingDirectory}
+        '';
         # Guest image's static host key, which nix-darwin hands only to Nix, so SSH clients and the Docker relay verify it under its host key alias
         programs.ssh.knownHosts.linux-builder.publicKeyFile =
           guest.environment.etc."ssh/ssh_host_ed25519_key.pub".source;
@@ -129,6 +126,11 @@ in
                 vz-guest
               ]);
               networking.hostName = "linux-builder";
+              # Bind mounts of the owner's projects resolve at the same path in the guest's engine
+              virtualisation.sharedDirectories.developer = {
+                source = lib.escapeShellArg host.devRoot;
+                target = host.devRoot;
+              };
               nix.settings = publicNixSettings // {
                 max-jobs = lib.mkDefault linux-builder.maxJobs;
                 cores = lib.mkDefault config.virtualisation.cores;
@@ -246,12 +248,11 @@ in
 
     # --- [VZ]
 
-    # Guest shared by every VZ runner: clock, stable lease, console, disk growth, container storage, and Rosetta's translation cache
+    # Builder guest's clock, stable lease, console, disk growth, container storage, and Rosetta's translation cache
     vz-guest =
       { config, lib, ... }:
       let
         inherit (config.virtualisation) rosetta vz;
-        persistent = vz.diskImage != null && !config.virtualisation.writableStoreUseTmpfs;
         hash = builtins.hashString "sha256" config.networking.hostName;
         cache = "/nix/var/cache/rosettad";
       in
@@ -303,28 +304,26 @@ in
           "systemd.tty.columns.console=80"
         ];
         # Runner creates the data disk once, so a larger declared size reaches the filesystem at boot; weekly fstrim reclaims sparse blocks off the write path
-        fileSystems."/nix" = lib.mkIf persistent (
-          lib.mkVMOverride {
-            autoResize = true;
-            options = [ "noatime" ];
-          }
-        );
-        services.fstrim.enable = persistent;
+        fileSystems."/nix" = lib.mkVMOverride {
+          autoResize = true;
+          options = [ "noatime" ];
+        };
+        services.fstrim.enable = true;
         # util-linux's timer spreads its run over 100 random minutes and coalesces within an hour, past the uptime of a guest that stops when idle
-        systemd.timers.fstrim.timerConfig = lib.mkIf persistent {
+        systemd.timers.fstrim.timerConfig = {
           RandomizedDelaySec = 0;
           AccuracySec = "1s";
         };
         # Root is tmpfs, so a container engine keeps images and volumes, and persistent timers their last run, on the data disk
-        virtualisation.docker.daemon.settings.data-root = lib.mkIf persistent "/nix/var/lib/docker";
-        systemd.tmpfiles.settings.vz-guest = lib.mkIf persistent {
+        virtualisation.docker.daemon.settings.data-root = "/nix/var/lib/docker";
+        systemd.tmpfiles.settings.vz-guest = {
           "/nix/var/lib/systemd/timers".d = { };
           "/var/lib/systemd/timers"."L+".argument = "/nix/var/lib/systemd/timers";
           # rosettad creates its cache directory without parents and aborts on a fresh disk
           ${cache}.d = { };
         };
         # Data disk keeps the path database while each guest update boots a new store image, so the first boot of an image, before the daemon serves builds, drops rows of paths only the old image held
-        systemd.services.register-nix-paths.postStart = lib.mkIf persistent ''
+        systemd.services.register-nix-paths.postStart = ''
           [[ $(</proc/cmdline) =~ regInfo=([^ ]*) ]] || exit 0
           regInfo=''${BASH_REMATCH[1]} stamp=/nix/var/nix/db/reg-info
           if [[ ! -e $stamp || $(<"$stamp") != "$regInfo" ]] && ${lib.getExe' config.nix.package.out "nix-store"} --verify; then
@@ -332,7 +331,7 @@ in
           fi
         '';
         # Rosetta's ahead-of-time cache answers on the socket the runner's caching option names, kept on the data disk
-        systemd.services.rosettad = lib.mkIf (rosetta.enable && persistent) {
+        systemd.services.rosettad = lib.mkIf rosetta.enable {
           wantedBy = [ "multi-user.target" ];
           before = [ "nix-daemon.service" ];
           unitConfig.RequiresMountsFor = [
@@ -355,88 +354,10 @@ in
             ln -sf ${cache}/uds/rosetta.sock /run/rosettad/rosetta.sock
           '';
         };
-        nix.settings.extra-sandbox-paths = lib.optionals (rosetta.enable && persistent) [
+        nix.settings.extra-sandbox-paths = lib.optionals rosetta.enable [
           "/run/rosettad"
           "${cache}/uds"
         ];
-      };
-
-    modality-vm-vz =
-      {
-        config,
-        lib,
-        modulesPath,
-        ...
-      }:
-      let
-        inherit (config.local) host;
-        persistent = host.disk != null;
-        persist = "/nix/persist";
-      in
-      {
-        imports = [
-          (modulesPath + "/virtualisation/vz-vm.nix")
-          aspects.nixos.vz-guest
-          inputs.preservation.nixosModules.default
-        ];
-        # Guest with a data disk keeps homes, service state, journal, host key, and machine id there while root stays tmpfs
-        config.preservation = lib.mkIf persistent {
-          enable = true;
-          preserveAt.${persist}.directories = [
-            "/home"
-            "/var/lib"
-            "/var/log"
-          ];
-        };
-        config.services.openssh.hostKeys = lib.mkIf persistent [
-          {
-            path = "${persist}/ssh/ssh_host_ed25519_key";
-            type = "ed25519";
-          }
-        ];
-        config.boot.kernelParams = lib.optional persistent "systemd.machine_id=${
-          builtins.substring 0 32 (builtins.hashString "sha256" config.networking.hostName)
-        }";
-        # Allow VZ guest toplevels (e.g. sandbox) to substitute directly from R2 instead of rebuilding locally
-        config.system.systemBuilderArgs.allowSubstitutes = true;
-        # Ephemeral tmpfs store resets on exit, so skip scheduled store GC and dedupe timers
-        config.programs.nh.clean.enable = lib.mkIf config.virtualisation.writableStoreUseTmpfs (
-          lib.mkForce false
-        );
-        config.nix.optimise.automatic = lib.mkIf config.virtualisation.writableStoreUseTmpfs (
-          lib.mkForce false
-        );
-        # Writable store shares guest RAM through a tmpfs the kernel caps at half of it
-        config.nix.settings = lib.mkIf config.virtualisation.writableStoreUseTmpfs {
-          min-free = "${toString (config.virtualisation.memorySize / 16)}M";
-          max-free = "${toString (config.virtualisation.memorySize / 4)}M";
-        };
-        # Row's cores, memory, and data disk size the guest, and a row without a disk keeps its store in guest RAM
-        config.virtualisation = {
-          # vz-vm.nix asserts an aarch64-darwin launcher
-          host.pkgs = withSystem config.local.site.hosts.${host.launchHost}.system ({ pkgs, ... }: pkgs);
-          cores = lib.mkIf (host.cores != null) host.cores;
-          memorySize = lib.mkIf (host.memory != null) host.memory;
-          diskSize = lib.mkIf persistent host.disk;
-          writableStoreUseTmpfs = !persistent;
-          # Caller's directory, or VZVM_WORKSPACE, expands when the runner starts
-          sharedDirectories.workspace = {
-            source = ''"''${VZVM_WORKSPACE:-$PWD}"'';
-            target = "/workspace";
-          };
-          vz = {
-            package = config.virtualisation.host.pkgs.local.vzvm;
-            # Upstream runner writes shares without access modes, so the patched vzvm opens the workspace read-only by tag
-            extraConfig.readOnlyShares = [ config.virtualisation.sharedDirectories.workspace.tag ];
-            rosetta.enable = lib.mkDefault false;
-            diskImage = lib.mkIf (!persistent) null;
-            # systemd-ssh-generator serves SSH on the guest's vsock port 22
-            forwardPorts = lib.optional (host.sshPort != null) {
-              host.port = host.sshPort;
-              guest.port = 22;
-            };
-          };
-        };
       };
 
     # --- [QEMU]
@@ -453,31 +374,6 @@ in
         services.udev.extraRules = ''
           ACTION=="add|change", SUBSYSTEM=="block", KERNEL!="zram*", ENV{DEVTYPE}=="disk", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
         '';
-      };
-
-    # --- [AGENT_SANDBOX]
-
-    role-agent-sandbox =
-      { lib, modulesPath, ... }:
-      {
-        imports = [ (modulesPath + "/profiles/minimal.nix") ];
-        services.envfs.enable = lib.mkDefault true;
-        system.etc.overlay.mutable = false;
-        services.openssh.hostKeys = [
-          {
-            path = "/run/ssh/ssh_host_ed25519_key";
-            type = "ed25519";
-          }
-        ];
-        services.journald.settings.Journal = {
-          Storage = lib.mkOverride 900 "volatile";
-          RuntimeMaxUse = lib.mkOverride 900 "64M";
-        };
-        systemd.coredump.settings.Coredump = {
-          Storage = lib.mkOverride 900 "none";
-          ProcessSizeMax = lib.mkOverride 900 0;
-        };
-        boot.tmp.useTmpfs = true;
       };
 
     # --- [BARE_METAL]
@@ -523,40 +419,4 @@ in
         ];
       };
   };
-
-  # --- [OUTPUTS] ------------------------------------------------------------------------
-
-  # Runner keeps each guest's store image in VZVM_STATE_DIR, which upstream defaults to the caller's directory
-  perSystem =
-    { pkgs, system, ... }:
-    {
-      local.apps =
-        config.local.hosts
-        |> lib.filterAttrs (
-          _: guest:
-          guest.modality == "vm-vz"
-          && guest.launchHost != null
-          && config.local.hosts.${guest.launchHost}.system == system
-        )
-        |> lib.mapAttrs' (
-          name: _:
-          let
-            guest = self.nixosConfigurations.${name}.config;
-          in
-          lib.nameValuePair "vm-${name}" (
-            pkgs.writeShellApplication {
-              name = "vm-${name}";
-              meta = {
-                description = "Run the ${name} Virtualization.framework guest";
-                hydraPlatforms = [ ];
-              };
-              text = ''
-                export VZVM_STATE_DIR="''${VZVM_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/vzvm/${name}}"
-                ${growDisk pkgs ''"$VZVM_STATE_DIR"'' guest}
-                exec ${lib.getExe guest.system.build.vm} "$@"
-              '';
-            }
-          )
-        );
-    };
 }

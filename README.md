@@ -34,9 +34,8 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 | [INDEX] | [HOST]                                 | [ROLE]                    | [ENTRY_POINT]                  |
 | :-----: | :------------------------------------- | :------------------------ | :----------------------------- |
 |  [01]   | [`macbook`](modules/hosts/macbook.nix) | Apple Silicon workstation | `darwinConfigurations.macbook` |
-|  [02]   | [`sandbox`](modules/hosts/sandbox.nix) | Disposable Linux guest    | `nix run .#vm-sandbox`         |
-|  [03]   | [`derby`](modules/hosts/derby.nix)     | Services, CI, builds, T3  | `nixosConfigurations.derby`    |
-|  [04]   | [`lucky`](modules/hosts/lucky.nix)     | Remote agent sessions     | `nixosConfigurations.lucky`    |
+|  [02]   | [`derby`](modules/hosts/derby.nix)     | Services, CI, builds, T3  | `nixosConfigurations.derby`    |
+|  [03]   | [`lucky`](modules/hosts/lucky.nix)     | Remote agent sessions     | `nixosConfigurations.lucky`    |
 
 Agent hosts use the [server profile](modules/dev/packages.nix) with native Codex, Claude Code and Antigravity providers, GitHub CLI and Zellij. Provider sign-ins and project files belong to the remote user. Nix reads binary caches and can send work to other hosts that declare builder capacity. Lucky can send x86_64 Linux builds to Derby. Derby publishes builds to the private cache.
 
@@ -93,9 +92,7 @@ Colab meters setup and idle time. Pi keeps the GPU through tool calls and reques
 
 `gslot colab [slot]` opens Colab in the browser and loads the Drive notebook if `$XDG_STATE_HOME/colab/notebook` holds its file ID. The Drive copy has its own revision, runtime and chat history. Save results, interrupt the cell and confirm release under Manage sessions. [Notebook source](modules/cli/google/Colab_Private_LLM.ipynb)
 
-### [02.4]-[GUEST_SANDBOX_AND_INVENTORY]
-
-Run `VZVM_WORKSPACE="$PWD" nix run .#vm-sandbox` and connect with `ssh sandbox`. The alias uses the [guest’s forwarded port](modules/hosts/sandbox.nix). The guest mounts the project read-only at `/workspace` on first access. Its writable filesystem lasts for the session. The [VZ runner](modules/system/vm.nix) keeps the store image under `$XDG_STATE_HOME/vzvm/sandbox` unless you set `VZVM_STATE_DIR`.
+### [02.4]-[INVENTORY]
 
 Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Derby serves Atuin, Nx Cache and the [model gateway](modules/services/model-gateway.nix) and runs the Unreal GitHub Actions runner. The gateway holds one API key per organization, reaches the tailnet alone and takes `http://derby:8080/{anthropic,openai,genai}` as a base URL. It spends the credit that expires first and moves a session to the next key when a provider reports empty credit. The binary cache is an `s3://` store on Cloudflare R2. [Inventory](modules/repo/inventory.nix) · [Endpoints and substituters](modules/system/network.nix)
 

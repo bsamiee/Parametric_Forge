@@ -240,9 +240,9 @@ in
               '') advertisements}
               rom --platform nix build -- --out-link result ${installables}
               # Auth key expires an hour after minting, so minting follows the build
-              tailnet-key ${
+              tscli create key --expiry 1h --preauthorized ${
                 lib.escapeShellArgs ([ "--description=install ${name}" ] ++ map (tag: "--tags=${tag}") tags)
-              } >${authKeyFile}
+              } -o json | jq -jer .key >${authKeyFile}
               nixos-anywhere ${sshOptionArgs} --target-host root@${host.address} --build-on local \
                 --store-paths ${out.diskoScript} ${out.toplevel} --extra-files files ${encryptionArgs} "$@"
             )
@@ -268,7 +268,6 @@ in
           pkgs.mkpasswd
           nix
           (pkgs.nixos-anywhere.override { inherit nix; })
-          pkgs.local.tailnet-key
           pkgs.local.tscli
           pkgs.rom
         ];

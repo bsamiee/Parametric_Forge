@@ -43,7 +43,7 @@ let
     warn-dirty = false;
   };
 
-  # Public caches shared by CI runners, builder guests, sandboxes, and hosts without workstation-only lookup latency
+  # Public caches shared by CI runners, builder guests, and hosts without workstation-only lookup latency
   publicCaches =
     lib.attrValues config.local.network.caches
     |> lib.filter (cache: !cache.authRead && !cache.workstationOnly);
@@ -311,12 +311,7 @@ in
       inherit (config.local) host user;
       inherit (config.local.site) network hosts;
       isServer = lib.elem "server" host.roles;
-      # Guest launched by a declared host builds through that host
-      isVm = host.launchHost != null;
-      runsAgents = lib.any (role: lib.elem role host.roles) [
-        "agent-sandbox"
-        "agent-host"
-      ];
+      runsAgents = lib.elem "agent-host" host.roles;
       # Workstations and agent hosts consume llm-agents binaries
       hostCaches = lib.filterAttrs (
         _: cache:
@@ -361,13 +356,13 @@ in
             }
             .${lib.boolToString (secretsRefresh && hostCaches.private.authRead)};
         secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
-        # Guests build through their host or not at all, and a remote builder publishes what it builds for its peers whatever else it runs
+        # A remote builder publishes what it builds for its peers whatever else it runs
         publish =
           mkDerived lib.types.bool (
-            !isVm && (host.builder != null || !runsAgents) && hostCaches.private.writeStore != null
+            (host.builder != null || !runsAgents) && hostCaches.private.writeStore != null
           )
           // {
-            defaultText = lib.literalMD "whether a host outside the guest role, and outside the agent roles unless it builds for peers, has a private write store";
+            defaultText = lib.literalMD "whether a host outside the agent role, unless it builds for peers, has a private write store";
           };
         # internal/visible=false prevent self-recursion; hosts.nix identity sets defaultText on local.{host,user}
         optionsDoc = lib.mkOption {
@@ -393,8 +388,8 @@ in
             url = "file://${host.flakeRoot}";
           };
         };
-        # Every host but a guest offloads to hosts with a builder row, which serve their store to nix-ssh over Tailscale SSH
-        buildMachines = lib.optionals (!isVm) (
+        # Every host offloads to hosts with a builder row, which serve their store to nix-ssh over Tailscale SSH
+        buildMachines =
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (_: peer: peer.builder != null)
           |> lib.mapAttrsToList (
@@ -407,8 +402,7 @@ in
               maxJobs = peer.jobs;
               supportedFeatures = peer.builder.features ++ lib.optionals (peer.class == "nixos") nixosFeatures;
             }
-          )
-        );
+          );
         distributedBuilds = config.nix.buildMachines != [ ];
         # Daemon signs private cache reads only when an authenticated read store is configured
         envVars.AWS_SHARED_CREDENTIALS_FILE = lib.mkIf (lib.any (cache: cache.authRead) (
@@ -517,7 +511,6 @@ in
       config.launchd.daemons.nix-publish = lib.mkIf config.local.nix.publish {
         command = lib.getExe (publisher pkgs config).drain;
         serviceConfig = {
-          Label = "${config.local.site.network.reverseDns}.nix-publish";
           QueueDirectories = [ publishQueue ];
           ProcessType = "Background";
           ThrottleInterval = 30;
@@ -709,7 +702,7 @@ in
 
     # --- [ROLE_WORKSTATION]
 
-    # Library and header lookups serve recipe work, while agent sandboxes find commands in the small DB
+    # Library and header lookups serve recipe work, while agent hosts find commands in the small DB
     role-workstation =
       { pkgs, ... }:
       {
