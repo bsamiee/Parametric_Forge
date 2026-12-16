@@ -112,10 +112,12 @@ def runtime(gpu: str, /) -> Generator[SessionState | None]:
 LOOPBACK = "127.0.0.1"
 SERVER_PORT = 18080
 SETUP_SECONDS = 47 * 60
+# Between rounds of requests, each of which the CLI already repeats for about a minute
+CAPACITY_SECONDS = 30
 
 
-def ended(control: BinaryIO, /) -> bool:
-    return bool(select.select([control], [], [], 0)[0])
+def ended(control: BinaryIO, wait: float = 0, /) -> bool:
+    return bool(select.select([control], [], [], wait)[0])
 
 
 def read_ready(control: BinaryIO, remote: BinaryIO, server: subprocess.Popen[bytes], model: str, /) -> bytes | None:
@@ -210,14 +212,26 @@ def serve(directories: Iterable[Path], program: str, gpus: str, model: str, cont
         identity = Path(scratch, "identity")
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-f", identity, "-N", ""], check=True)
 
+        wanted = gpus.split()
+
         def attempt(gpu: str, /) -> bool:
             if ended(control):
                 return True
             with runtime(gpu) as session:
-                return session is not None and (ended(control) or tunnel(control, Path(program), model, context, identity, gpu, session))
+                if session is None:
+                    return False
+                if ended(control) or tunnel(control, Path(program), model, context, identity, gpu, session):
+                    return True
+            wanted.remove(gpu)
+            return False
 
-        if not any(map(attempt, gpus.split())):
-            raise RuntimeError(f"Colab has no suitable hardware for {model} right now ({' → '.join(gpus.split())}).")
+        # Colab can run out of every large GPU for hours, so the request stands until Pi ends the turn
+        while not any(map(attempt, tuple(wanted))):
+            if not wanted:
+                raise RuntimeError(f"{model} does not fit the hardware Colab assigned ({gpus}).")
+            print(f"[colab] No {' or '.join(wanted)} is free. Asking again until you stop this turn.", flush=True)
+            if ended(control, CAPACITY_SECONDS):
+                return
 
 
 def usage_json() -> None:
