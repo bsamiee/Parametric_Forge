@@ -18,33 +18,31 @@ let
 
   # --- [KEYS] ---------------------------------------------------------------------------
 
-  # API keys by Bifrost provider name, one 1Password item title per paying organization or project.
-  # Subscription sign-ins stay in their own clients, since Anthropic, OpenAI and Google bar routing them through a proxy
+  # Bifrost indexes names across providers. Only Gemini uses the bare account name.
   keys = {
-    anthropic = [
-      "ANTHROPIC_API_KEY"
-    ]
-    ++ map (organization: "ANTHROPIC_API_KEY_${organization}") [
-      "INFO"
-      "ASGHAR"
-      "CONSTRUCTION"
-      "DESIGN"
-      "BEHYADEHTO"
-      "REALTY"
-      "PERSONAL"
-    ];
-    openai = [
-      "OPENAI_API_KEY"
-      "OPENAI_API_KEY_BEHYADEHTO"
-    ];
+    anthropic = lib.genAttrs (
+      [ "ANTHROPIC_API_KEY" ]
+      ++ map (organization: "ANTHROPIC_API_KEY_${organization}") [
+        "INFO"
+        "ASGHAR"
+        "CONSTRUCTION"
+        "DESIGN"
+        "BEHYADEHTO"
+        "REALTY"
+        "PERSONAL"
+      ]
+    ) (_: { });
+    openai = {
+      OPENAI_API_KEY = { };
+      # Enable when the organization receives its first grant.
+      OPENAI_API_KEY_BEHYADEHTO.enabled = false;
+    };
     gemini =
       config.local.google.slots
-      |> lib.attrValues
-      |> lib.catAttrs "geminiKeyEnv"
-      |> lib.filter (variable: variable != null)
-      |> lib.unique;
+      |> lib.filterAttrs (_: slot: slot.geminiKeyEnv != null)
+      |> lib.mapAttrs' (account: slot: lib.nameValuePair slot.geminiKeyEnv { name = account; });
   };
-  variables = lib.unique (lib.concatLists (lib.attrValues keys));
+  variables = lib.concatMap lib.attrNames (lib.attrValues keys);
 in
 {
 
@@ -101,21 +99,24 @@ in
               # Every tailnet device belongs to the owner, so neither inference nor the management API asks who is calling
               enforce_auth_on_inference = false;
               whitelisted_routes = [ "/api/*" ];
-              # Spend by key needs counts and prices, not prompts
               disable_content_logging = true;
             };
-            # Keys are drawn evenly. A session stays on its key, which keeps its prompt cache, and moves when the provider refuses that key
+            # An explicit key pin takes precedence over session affinity and the random draw.
             providers =
               keys
-              |> lib.filterAttrs (_: names: names != [ ])
+              |> lib.filterAttrs (_: rows: rows != { })
               |> lib.mapAttrs (
-                _: names: {
-                  keys = map (key: {
-                    name = key;
-                    value = "env.${key}";
-                    models = [ "*" ];
-                    use_for_batch_api = true;
-                  }) names;
+                _: rows: {
+                  keys = lib.mapAttrsToList (
+                    variable: settings:
+                    {
+                      name = variable;
+                      value = "env.${variable}";
+                      models = [ "*" ];
+                      use_for_batch_api = true;
+                    }
+                    // settings
+                  ) rows;
                 }
               );
           };
