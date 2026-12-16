@@ -224,9 +224,10 @@ let
     in
     {
       inherit (declaration) assertions;
-      # Account homes link ~/.claude entries, so the seed follows the settings Claude's own activation writes
+      # Account homes link ~/.claude entries, so the seed follows the settings Claude's own activation writes and precedes the units that read it
       home.activation.t3Seed =
-        lib.hm.dag.entryAfter
+        lib.hm.dag.entryBetween
+          [ "reloadSystemd" ]
           [
             "writeBoundary"
             "claudeCodeSettings"
@@ -244,31 +245,12 @@ in
     {
       config,
       lib,
-      pkgs,
       ...
     }:
     let
-      inherit (config.local) user t3;
+      inherit (config.local) t3;
       # Ports Tailscale Funnel also accepts, in order of preference; T3's Serve route takes the first one no listener claims on every address
       servePort = lib.findFirst (port: !(config.local.ports ? ${toString port})) null t3.servePorts;
-      # T3's installer and `t3 service install` fetch, unpack and register the runtime with these
-      install = pkgs.writeShellApplication {
-        name = "t3-install";
-        runtimeInputs = [
-          pkgs.bash
-          pkgs.coreutils
-          pkgs.curl
-          pkgs.gnugrep
-          pkgs.gnused
-          pkgs.gnutar
-          pkgs.gzip
-          config.systemd.package
-        ];
-        text = ''
-          [[ -x $HOME/.local/bin/t3 ]] || curl -fsSL https://t3.codes/install.sh | T3CODE_CHANNEL=nightly sh
-          exec "$HOME/.local/bin/t3" service install
-        '';
-      };
     in
     {
       # --- [OPTIONS]
@@ -351,22 +333,6 @@ in
             T3CODE_TELEMETRY_ENABLED = "false";
           };
         };
-        # A host without T3's unit takes the nightly from T3's installer once, after the seed wrote its environment ID.
-        # T3's updater owns the runtime from then on
-        services.t3-install = {
-          description = "T3 Code runtime and user service";
-          unitConfig = {
-            ConditionUser = user.username;
-            ConditionPathExists = "!%h/.config/systemd/user/t3code.service";
-          };
-          serviceConfig = {
-            Type = "oneshot";
-            ExecStart = lib.getExe install;
-            # The user manager starts ahead of the network on boot
-            Restart = "on-failure";
-            RestartSec = 30;
-          };
-        };
       };
     };
 
@@ -383,7 +349,7 @@ in
     };
 
     role-agent-host =
-      { lib, ... }:
+      { lib, pkgs, ... }:
       {
         # Lucky and Derby's terminals stay signed in as info on ~/.claude and as personal on ~/.codex
         imports = [
@@ -395,12 +361,43 @@ in
           })
         ];
 
-        # --- [ACTIVATION]
+        # --- [USER_SERVICES]
 
-        # Queued in the user manager, so a failed run fails its own unit and never the switch
-        home.activation.t3Install = lib.hm.dag.entryAfter [ "t3Seed" "reloadSystemd" ] ''
-          run systemctl --user start --no-block t3-install.service
-        '';
+        # A host without T3's unit takes the nightly from T3's installer once, and T3's updater owns the runtime from then on
+        systemd.user.services.t3-install = {
+          Unit = {
+            Description = "T3 Code runtime and user service";
+            ConditionPathExists = "!%h/.config/systemd/user/t3code.service";
+          };
+          Service = {
+            # A switch waits for the start alone, not for the download
+            Type = "exec";
+            # T3's installer and `t3 service install` fetch, unpack and register the runtime with these
+            ExecStart = lib.getExe (
+              pkgs.writeShellApplication {
+                name = "t3-install";
+                runtimeInputs = [
+                  pkgs.bash
+                  pkgs.coreutils
+                  pkgs.curl
+                  pkgs.gnugrep
+                  pkgs.gnused
+                  pkgs.gnutar
+                  pkgs.gzip
+                  pkgs.systemd
+                ];
+                text = ''
+                  [[ -x $HOME/.local/bin/t3 ]] || curl -fsSL https://t3.codes/install.sh | T3CODE_CHANNEL=nightly sh
+                  exec "$HOME/.local/bin/t3" service install
+                '';
+              }
+            );
+            # The user manager starts ahead of the network on boot
+            Restart = "on-failure";
+            RestartSec = 30;
+          };
+          Install.WantedBy = [ "default.target" ];
+        };
       };
   };
 }

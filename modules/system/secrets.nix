@@ -234,33 +234,36 @@ in
           );
         in
         {
-          services.onepassword-secrets = lib.mkIf config.local.nix.publish {
-            secrets = lib.mkMerge [
-              (lib.genAttrs' [ "NIX_CACHE_R2_ACCESS_KEY" "NIX_CACHE_R2_SECRET_KEY" "GITHUB_TOKEN" ] (
-                name: lib.nameValuePair (lib.toCamelCase name) { reference = refs.${name}.ref; }
-              ))
-              {
-                nixCacheSigningKey = {
-                  reference = refs.NIX_CACHE_SIGNING_KEY.ref;
-                  path = secretFiles.signingKey;
-                };
-              }
-            ];
-            templates = {
-              nixAwsCredentials = {
-                path = secretFiles.awsCredentials;
-                content = credentials.aws;
-              };
-              nixTokens = {
+          services.onepassword-secrets = lib.mkMerge [
+            # Every daemon fetches flake inputs from GitHub, and an anonymous one shares a rate limit with its address
+            {
+              secrets.githubToken.reference = refs.GITHUB_TOKEN.ref;
+              templates.nixTokens = {
                 path = secretFiles.tokens;
                 content = credentials.tokens;
                 # nix-daemon loads !include nix-tokens.conf once at startup, so restart it whenever its hash changes
                 services = [ "nix-daemon" ];
               };
-            };
-            # Publisher rereads AWS credentials per drain run, so a change only orders it
-            systemdIntegration.services = [ "nix-publish" ];
-          };
+            }
+            (lib.mkIf config.local.nix.publish {
+              secrets =
+                lib.genAttrs' [ "NIX_CACHE_R2_ACCESS_KEY" "NIX_CACHE_R2_SECRET_KEY" ] (
+                  name: lib.nameValuePair (lib.toCamelCase name) { reference = refs.${name}.ref; }
+                )
+                // {
+                  nixCacheSigningKey = {
+                    reference = refs.NIX_CACHE_SIGNING_KEY.ref;
+                    path = secretFiles.signingKey;
+                  };
+                };
+              templates.nixAwsCredentials = {
+                path = secretFiles.awsCredentials;
+                content = credentials.aws;
+              };
+              # Publisher rereads AWS credentials per drain run, so a change only orders it
+              systemdIntegration.services = [ "nix-publish" ];
+            })
+          ];
         };
     };
 
@@ -431,7 +434,14 @@ in
             mapfile -d $'\f' -t parts < <(OP_SERVICE_ACCOUNT_TOKEN="$sa_token" env -i -S 'OP_SERVICE_ACCOUNT_TOKEN=''${OP_SERVICE_ACCOUNT_TOKEN}' \
               HOME="$HOME" TMPDIR="$op_tmp" ${opBin} inject --in-file ${pkgs.writeText "session-secrets.tpl" bundleText})
             wait "$!" || {
-              printf 'WARNING: op inject failed; %s keeps its previous tokens. After rotating the service-account token, run secrets-refresh --reauth.\n' "$cache_file" >&2
+              printf 'WARNING: op inject failed; %s keeps its previous tokens. After rotating the service-account token, %s.\n' "$cache_file" ${
+                lib.escapeShellArg (
+                  if isDarwin then
+                    "run secrets-refresh --reauth"
+                  else
+                    "write the new one to ${serviceAccountFallback}"
+                )
+              } >&2
               exit 1
             }
 
