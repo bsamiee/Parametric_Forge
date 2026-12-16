@@ -20,6 +20,11 @@
       pkgs,
       ...
     }:
+    let
+      inherit (config.local.host) uplink;
+      inherit (config.local.site.network.tailnet) magicDnsSuffix;
+      tailnet = config.services.tailscale.enable;
+    in
     {
 
       # --- [DOCKER]
@@ -47,8 +52,14 @@
           live-restore = true;
           userland-proxy = lib.mkDefault false;
           firewall-backend = lib.mkIf config.networking.nftables.enable (lib.mkDefault "nftables");
-          # On public uplinks, default bridge publishes bind to loopback unless the caller chooses an address.
-          ip = lib.mkIf ((config.local.host.uplink or null) != null) "127.0.0.1";
+          # MagicDNS answers tailnet names, and Docker's resolver and libc move to the uplink resolvers on its SERVFAIL for others
+          dns = lib.mkIf (tailnet && uplink != null) (
+            [ "100.100.100.100" ]
+            ++ map (
+              server: lib.head (lib.splitString "#" server)
+            ) config.systemd.network.networks."10-uplink".dns
+          );
+          dns-search = lib.mkIf (tailnet && magicDnsSuffix != null) [ magicDnsSuffix ];
           # One least-recently-used rule under the cap; the default policy cuts cache mounts, contexts and git checkouts to 512 MB after two unused days
           builder.gc.policy = lib.mkDefault [
             {
@@ -60,6 +71,24 @@
           ];
         };
       };
+
+      # --- [NFTABLES]
+
+      # Docker's NAT passes published ports around the input firewall, so new connections from the public uplink stop before
+      # its forward chain while tailnet and loopback clients reach them
+      networking.nftables.tables.docker-uplink =
+        lib.mkIf (config.networking.nftables.enable && uplink != null)
+          {
+            family = "inet";
+            content = ''
+              chain forward {
+                type filter hook forward priority filter - 1; policy accept;
+                iifname "${
+                  config.systemd.network.networks."10-uplink".matchConfig.Name
+                }" ct status dnat ct state new drop
+              }
+            '';
+          };
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------

@@ -12,7 +12,6 @@
       }:
       {
         package = lib.mkDefault (pkgFor "exiftool");
-        wrapperImplementation = "shell";
         constructFiles.shortcuts = {
           relPath = "etc/.ExifTool_config";
           content = ''
@@ -24,15 +23,13 @@
                                   File:BitsPerSample IFD0:BitsPerSample PNG:BitDepth File:YCbCrSubSampling IFD0:YCbCrSubSampling
                                   XMP-dc:Creator XMP-dc:Source XMP-dc:Rights)],
             );
+            my $user = "$ENV{HOME}/.ExifTool_config";
+            do $user or die($@ || "$user: $!\n") if -r $user;
             1;
           '';
         };
-        runShell = [
-          ''
-            [[ -v EXIFTOOL_HOME || -r ''${HOME:-.}/.ExifTool_config ]] ||
-              export EXIFTOOL_HOME=${lib.escapeShellArg (dirOf config.constructFiles.shortcuts.path)}
-          ''
-        ];
+        # ExifTool reads EXIFTOOL_HOME in place of HOME, so this config loads the user's own after its shortcuts
+        envDefault.EXIFTOOL_HOME = dirOf config.constructFiles.shortcuts.path;
       };
 
     # diffenator3 and diff3proof write their HTML templates to $HOME/.diffenator3 with no other setting, so their home is a cache folder

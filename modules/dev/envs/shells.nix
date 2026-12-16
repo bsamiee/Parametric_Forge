@@ -319,11 +319,34 @@ let
                   mkdir -p "$out/bin"
                   for exe in ${profile}/bin/*; do ln -s ${devExec} "$out/bin/''${exe##*/}"; done
                 '';
+              # One clonefile call copies a whole APFS folder at once, btrfs and XFS share each file's blocks
+              cloneTree =
+                if pkgs.stdenv.hostPlatform.isDarwin then
+                  lib.getExe (
+                    pkgs.writeCBin "clone-tree" ''
+                      #include <stdio.h>
+                      #include <sys/clonefile.h>
+
+                      int main(int argc, char **argv) {
+                        if (argc == 3 && clonefile(argv[1], argv[2], 0) == 0) return 0;
+                        perror("clonefile");
+                        return 1;
+                      }
+                    ''
+                  )
+                else
+                  "${lib.getExe' pkgs.coreutils "cp"} --archive --reflink=always --";
               # Each step is a function: a command runs in its folder, a group calls its members in order; independent top-level steps run in parallel
               setup = pkgs.writeShellScriptBin "dev-setup" ''
                 set -Eeuo pipefail
                 shopt -s array_expand_once
                 source ${activate}
+                # A linked worktree starts from its primary checkout's caches
+                primary=$(git -C "$dev_root" rev-parse --path-format=absolute --git-common-dir)/..
+                [[ -e $dev_root/${checkoutCache} || ! -d $primary/${checkoutCache} ]] || {
+                  mkdir -p -- "$dev_root/${dirOf checkoutCache}"
+                  ${cloneTree} "$primary/${checkoutCache}" "$dev_root/${checkoutCache}"
+                }
                 ${lib.optionalString (roots != { }) ''
                   mkdir -p -- "$dev_root/.cache"
                   nix build --out-link "$dev_root/.cache/dev-roots" ${gcRoots}
@@ -394,7 +417,7 @@ let
                     lib.filter (p: p ? version) packages
                   )
                 );
-                setup = when (steps != { }) setup;
+                inherit setup;
               };
             in
             # Output links the environment through bash's own ln, as coreutils ln closes the log pipe before exit and Nix kills a builder whose log ends
@@ -445,7 +468,7 @@ let
                   program = shell.setup;
                   meta.description = "Idempotent workspace setup for ${name}";
                 };
-              }) (lib.filterAttrs (_: shell: shell.setup != null) shells);
+              }) shells;
             in
             {
               devShells = shells;

@@ -33,47 +33,11 @@
       table =
         field: lib.concatMapAttrsStringSep " " (h: v: "[${h}]=${lib.escapeShellArg v.${field}}") harnesses;
       usage = "usage: zellij-agent-resume ${lib.concatStringsSep "|" (lib.attrNames harnesses)}";
-      declarePane = pkgs.writeShellApplication {
-        name = "zellij-declare-agent-pane";
-        runtimeInputs = [ pkgs.coreutils ];
-        text = ''
-          shopt -s array_expand_once
-          stamp=$1 event=$2 pgid=$3 conversation=$4 cwd=$5 resume=$6
-          identity="$pgid $conversation"
-          ended="$stamp.ended"
-          shell=${lib.escapeShellArg host.shell}
-          has_ended() { [[ -r $ended ]] && [[ $'\n'$(<"$ended")$'\n' == *$'\n'"$identity"$'\n'* ]]; }
-          # Pane session IDs win across renames and fail closed after exit
-          action=(${lib.escapeShellArg zellij})
-          [[ -n ''${ZELLIJ_SESSION_ID-} ]] || action+=(--session "$ZELLIJ_SESSION_NAME")
-          action+=(action set-resurrect-command --pane-id "$ZELLIJ_PANE_ID")
-          case $event in
-            SessionEnd)
-              # Delayed starts of this process must not recreate an ended session
-              has_ended || printf '%s\n' "$identity" >>"$ended"
-              [[ -f $stamp ]] || exit 0
-              current=$(<"$stamp")
-              [[ $current == "$identity" || $current == "$resume" ]] || exit 0
-              "''${action[@]}" --clear
-              rm -f -- "$stamp"
-              ;;
-            *)
-              read -r foreground < <(${ps} -o tpgid= -p "$pgid") || exit 0
-              [[ $foreground == "$pgid" ]] || exit 0
-              has_ended && exit 0
-              next="$stamp.$$"
-              trap 'rm -f -- "$next"' EXIT
-              printf '%s\n' "$identity" >"$next"
-              "''${action[@]}" --cwd "$cwd" -- "$shell" -ic "$resume; exec \"\$1\"" zsh "$shell"
-              mv -f -- "$next" "$stamp"
-              ;;
-          esac
-        '';
-      };
       agentResume = pkgs.writeShellApplication {
         name = "zellij-agent-resume";
         runtimeInputs = [
           pkgs.coreutils
+          pkgs.flock
           pkgs.jq
         ];
         text = ''
@@ -104,10 +68,38 @@
           umask 077
           mkdir -p -- "$stamp_dir"
           stamp="$stamp_dir/''${ZELLIJ_PANE_ID}.cmd"
-          lock="$stamp_dir/''${ZELLIJ_PANE_ID}.lock"
+          ended="$stamp.ended"
+          identity="$pgid $harness/$quoted_id"
+          shell=${lib.escapeShellArg host.shell}
+          has_ended() { [[ -r $ended ]] && [[ $'\n'$(<"$ended")$'\n' == *$'\n'"$identity"$'\n'* ]]; }
+          # Pane session IDs win across renames and fail closed after exit
+          action=(${lib.escapeShellArg zellij})
+          [[ -n ''${ZELLIJ_SESSION_ID-} ]] || action+=(--session "$ZELLIJ_SESSION_NAME")
+          action+=(action set-resurrect-command --pane-id "$ZELLIJ_PANE_ID")
           declare_pane() {
-            unset BASH_ENV
-            exec ${lib.getExe' pkgs.flock "flock"} "$lock" ${lib.getExe declarePane} "$stamp" "$event" "$pgid" "$harness/$quoted_id" "$cwd" "$resume"
+            exec {lock}>"$stamp_dir/''${ZELLIJ_PANE_ID}.lock"
+            flock "$lock"
+            case $event in
+              SessionEnd)
+                # Delayed starts of this process must not recreate an ended session
+                has_ended || printf '%s\n' "$identity" >>"$ended"
+                [[ -f $stamp ]] || exit 0
+                current=$(<"$stamp")
+                [[ $current == "$identity" || $current == "$resume" ]] || exit 0
+                "''${action[@]}" --clear
+                rm -f -- "$stamp"
+                ;;
+              *)
+                read -r foreground < <(${ps} -o tpgid= -p "$pgid") || exit 0
+                [[ $foreground == "$pgid" ]] || exit 0
+                has_ended && exit 0
+                next="$stamp.$$"
+                trap 'rm -f -- "$next"' EXIT
+                printf '%s\n' "$identity" >"$next"
+                "''${action[@]}" --cwd "$cwd" -- "$shell" -ic "$resume; exec \"\$1\"" zsh "$shell"
+                mv -f -- "$next" "$stamp"
+                ;;
+            esac
           }
           case $harness in
             agy) declare_pane >/dev/null 2>&1 & ;;

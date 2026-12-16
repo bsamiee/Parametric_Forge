@@ -79,43 +79,9 @@ in
         HOMEBREW_CLEANUP_MAX_AGE_DAYS = 7;
         HOMEBREW_UPGRADE_GREEDY_CASKS = lib.concatStringsSep " " greedyCasks;
       };
-
-      # --- [XCODE_LATEST] ---------------------------------------------------------------
-
-      # xcodes --latest skips prereleases and --latest-prerelease skips releases, so Xcode Releases' own order picks the flag
-      xcodeLatest = pkgs.writeShellApplication {
-        name = "xcode-latest";
-        runtimeInputs = [
-          pkgs.jq
-          pkgs.aria2
-          pkgs.curl
-          pkgs.local.xcodes
-        ];
-        text = ''
-          flag=''${ curl -fsSL https://xcodereleases.com/data.json | jq -er '
-            max_by(._versionOrder) | objects | .version.release | objects |
-            first((select(has("release")) | "--latest"), "--latest-prerelease")
-          '; }
-          xcodes install "$flag" --experimental-unxip --empty-trash --select
-          /usr/bin/xcodebuild -checkFirstLaunchStatus || sudo /usr/bin/xcodebuild -runFirstLaunch
-          /usr/bin/xcrun metal --version >/dev/null 2>&1 || /usr/bin/xcodebuild -downloadComponent MetalToolchain
-        '';
-      };
     in
     {
       imports = [ siteOptions ];
-
-      # --- [OPTIONS] --------------------------------------------------------------------
-
-      options.local.homebrew.xcodeLatest = lib.mkOption {
-        type = lib.types.package;
-        readOnly = true;
-        default = xcodeLatest;
-      };
-
-      # --- [PACKAGES] -------------------------------------------------------------------
-
-      config.environment.systemPackages = [ xcodeLatest ];
 
       # --- [HOMEBREW] -------------------------------------------------------------------
 

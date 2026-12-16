@@ -125,8 +125,10 @@ in
             # Wrapped CLIs live in app installs outside the store, absent from the build sandbox
             assertExecutable() { :; }
             ${lib.concatMapAttrsStringSep "\n" (
-              name: target:
-              "makeBinaryWrapper ${lib.escapeShellArg target} \"$out/bin\"/${lib.escapeShellArg name}"
+              name: bin:
+              "makeBinaryWrapper ${lib.escapeShellArg bin.path} \"$out/bin\"/${lib.escapeShellArg name} ${
+                lib.concatMapStringsSep " " (flag: "--add-flag ${lib.escapeShellArg flag}") bin.flags
+              }"
             ) (lib.concatMapAttrs (_: app: app.bins) hmApps)}
           '';
 
@@ -202,7 +204,19 @@ in
                   default = null;
                 };
                 bins = lib.mkOption {
-                  type = lib.types.attrsOf lib.types.str;
+                  type = lib.types.attrsOf (
+                    lib.types.coercedTo lib.types.str (path: { inherit path; }) (
+                      lib.types.submodule {
+                        options = {
+                          path = lib.mkOption { type = lib.types.str; };
+                          flags = lib.mkOption {
+                            type = lib.types.listOf lib.types.str;
+                            default = [ ];
+                          };
+                        };
+                      }
+                    )
+                  );
                   default = { };
                 };
               };

@@ -1,4 +1,4 @@
-{ pythonFor, ... }:
+{ pythonFor, sshAuthorizedKeys, ... }:
 {
   flake.modules.homeManager.base =
     {
@@ -86,12 +86,9 @@
               .${lib.boolToString ownKey};
             format = "ssh";
             signByDefault = isDarwin || ownKey;
-            allowedSigners =
-              [ user.signingKey ] ++ lib.mapAttrsToList (_: peer: peer.keys.user) config.local.site.hosts
-              |> lib.uniqueStrings
-              |> lib.concatMapStrings (
-                key: "${user.personalEmail},${user.workEmail} namespaces=\"git\" ${key}\n"
-              );
+            allowedSigners = lib.concatMapStrings (
+              key: "${user.personalEmail},${user.workEmail} namespaces=\"git\" ${key}\n"
+            ) (sshAuthorizedKeys config.local);
           }
           // lib.optionalAttrs isDarwin {
             signer = "${config.local.applications.onePassword.path}/Contents/MacOS/op-ssh-sign";

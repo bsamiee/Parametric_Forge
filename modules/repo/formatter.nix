@@ -361,10 +361,10 @@ in
             "modules/macos/Casks/*.rb"
           ];
           formatter.jactionlint = {
-            command = lib.getExe' pkgs.coreutils "env";
+            command = lib.getExe pkgs.jactionlint;
             options = [
-              "PATH=${lib.makeBinPath [ pkgs.shellcheck ]}"
-              (lib.getExe pkgs.jactionlint)
+              "--shellcheck=${lib.getExe pkgs.shellcheck}"
+              "--ruff=${lib.getExe pkgs.local.ruff}"
               "--config-file"
               "${pkgs.writeText "jactionlint.yaml" (
                 builtins.toJSON {

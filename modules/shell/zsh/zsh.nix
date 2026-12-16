@@ -176,7 +176,6 @@ in
           (lib.mkOrder zshOrder.env.path ''
             setopt no_global_rcs no_equals no_nomatch
             ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "disable log"}
-            ulimit -Sn 65536 2>/dev/null || ulimit -Sn hard 2>/dev/null || :
 
             typeset -U PATH path
           '')

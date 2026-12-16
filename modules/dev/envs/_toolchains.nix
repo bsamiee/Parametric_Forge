@@ -596,15 +596,12 @@ in
                 }
                 // lib.optionalAttrs (deploymentTarget != null) { MACOSX_DEPLOYMENT_TARGET = deploymentTarget; }
               );
-            setup =
-              lib.optionalAttrs spec.vcpkg {
-                vcpkg = "mkdir -p -- ${
-                  lib.concatMapStringsSep " " (name: ''"''$${name}"'') (lib.attrNames vcpkgCaches)
-                }";
-              }
-              // lib.optionalAttrs useSccache {
-                sccache = ''mkdir -p -- "$SCCACHE_DIR"'';
-              };
+            # vcpkg refuses a binary or registries cache folder that does not exist
+            setup = lib.optionalAttrs spec.vcpkg {
+              vcpkg = "mkdir -p -- ${
+                lib.concatMapStringsSep " " (name: ''"''$${name}"'') (lib.attrNames vcpkgCaches)
+              }";
+            };
           };
       };
 

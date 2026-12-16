@@ -89,6 +89,7 @@ in
 
   flake.modules.homeManager.darwin =
     {
+      activationStampDir,
       config,
       lib,
       pkgFor,
@@ -97,7 +98,7 @@ in
     }:
     let
       inherit (config.local) theme;
-      inherit (config.local.applications.vscode.bins) code-insiders;
+      code-insiders = config.local.applications.vscode.bins.code-insiders.path;
 
       # --- [PATHS]
 
@@ -225,7 +226,6 @@ in
         "tombi.env".TOMBI_CACHE_HOME = "${config.xdg.cacheHome}/tombi";
         "tombi.path" = toolPaths.tombi;
       };
-      machineSettingsJson = builtins.toJSON machineSettings;
       settings = {
 
         # --- [APPEARANCE]
@@ -381,20 +381,21 @@ in
         # Machine scope, so VS Code ignores it in workspace settings
         "cmake.languageServerOnlyMode" = true;
       };
-
-      # --- [CODE_WAIT]
-
-      codeWait = pkgs.writeShellScriptBin "code-wait" ''exec ${lib.escapeShellArg code-insiders} --wait "$@"'';
     in
     {
 
-      # --- [PACKAGES]
+      # --- [DEFINITIONS]
 
-      home.packages = [ codeWait ];
-      home.sessionVariables = {
-        EDITOR = lib.getExe codeWait;
-        VISUAL = lib.getExe codeWait;
+      local.applications.vscode.bins.code-wait = {
+        path = code-insiders;
+        flags = [ "--wait" ];
       };
+
+      # --- [SESSION_VARIABLES]
+
+      home.sessionVariables = lib.genAttrs [ "EDITOR" "VISUAL" ] (
+        _: "${config.home.profileDirectory}/bin/code-wait"
+      );
 
       # --- [CONFIG_FILES]
 
@@ -410,22 +411,17 @@ in
         source = (pkgs.formats.json { }).generate "vscode-user-defaults.json" (machineSettings // settings);
       };
       # Nix-managed tool bindings stay synced across switches without touching user preferences
-      local.activationStamps.syncVSCodeMachineSettings = {
-        key = machineSettingsJson;
-      };
-      home.activation.syncVSCodeMachineSettings = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] ''
-        enable mktemp rm
-        target=${lib.escapeShellArg settingsFile}
-        [[ ! -v DRY_RUN && -f $target ]] || exit 0
-        tmp=""
-        mktemp -v tmp "$target.XXXXXX" >/dev/null || exit
-        trap 'rm -f -- "$tmp"' EXIT
-        ${lib.getExe pkgs.jq} --argjson machine ${lib.escapeShellArg machineSettingsJson} '
-          . * $machine
-          | ."settingsSync.ignoredSettings" |= ((. // []) + ($machine | keys) | unique)
-        ' "$target" >"$tmp" || exit
-        ${lib.getExe' pkgs.diffutils "cmp"} -s -- "$tmp" "$target" || run mv -f -- "$tmp" "$target"
-      '';
+      local.activationStamps.syncVSCodeMachineSettings = { };
+      home.activation.syncVSCodeMachineSettings = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] (
+        lib.hm.generators.mkImpureConfigMerger {
+          inherit pkgs;
+          format = "json";
+          empty = "{}";
+          path = settingsFile;
+          staticSettings = (pkgs.formats.json { }).generate "vscode-machine-settings.json" machineSettings;
+          jqOperation = ''$dynamic * $static | ."settingsSync.ignoredSettings" |= ((. // []) + ($static | keys) | unique)'';
+        }
+      );
       # Desired set installs once per entry so newly added extensions install while manual uninstalls stay; Pkl VSIX follows its pin
       local.activationStamps.installVSCodeExtensions.key = builtins.toJSON {
         inherit extensionSpec pklExtension;
@@ -433,7 +429,7 @@ in
       home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "syncVSCodeMachineSettings" ] ''
         cli=${lib.escapeShellArg code-insiders}
         index=${lib.escapeShellArg extensionsFile}
-        stamp=${lib.escapeShellArg "${config.xdg.stateHome}/activation/installVSCodeExtensions.stamp"}
+        stamp=${lib.escapeShellArg "${activationStampDir}/installVSCodeExtensions.stamp"}
         seen_file=${lib.escapeShellArg "${config.xdg.stateHome}/vscode/desired-extensions.json"}
         code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"
           --user-data-dir ${lib.escapeShellArg userDataDir} --extensions-dir ${lib.escapeShellArg extensionsDir})
