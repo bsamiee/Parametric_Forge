@@ -1,8 +1,22 @@
 diff --git a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
-index bc03854..fbec795 100644
+index bc03854..26ffa62 100644
 --- a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
 +++ b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
-@@ -91,6 +91,9 @@ private extension SwiftLintFile {
+@@ -71,8 +71,12 @@ struct UnusedDeclarationRule: AnalyzerRule, CollectingRule {
+         // Unused declarations are:
+         // 1. all declarations
+         // 2. minus all references
++        // 3. minus enums whose cases are referenced, as the index leaves out a type named inside generic arguments
+         declaredUSRs
+-            .filter { !allReferencedUSRs.contains($0.usr) }
++            .filter { declared in
++                !allReferencedUSRs.contains(declared.usr)
++                    && !(declared.usr.hasSuffix("O") && allReferencedUSRs.contains { $0.hasPrefix(declared.usr) })
++            }
+             .map(\.nameOffset)
+             .sorted()
+     }
+@@ -91,6 +95,9 @@ private extension SwiftLintFile {
  
      func referencedUSRs(index: SourceKittenDictionary, editorOpen: SourceKittenDictionary) -> Set<String> {
          Set(index.traverseEntitiesDepthFirst { parent, entity -> String? in
@@ -12,7 +26,7 @@ index bc03854..fbec795 100644
              if let usr = entity.usr,
                 let kind = entity.kind,
                 kind.starts(with: "source.lang.swift.ref"),
-@@ -110,8 +113,14 @@ private extension SwiftLintFile {
+@@ -110,8 +117,14 @@ private extension SwiftLintFile {
                        editorOpen: SourceKittenDictionary,
                        compilerArguments: [String],
                        configuration: UnusedDeclarationConfiguration) -> Set<UnusedDeclarationRule.DeclaredUSR> {
@@ -29,7 +43,7 @@ index bc03854..fbec795 100644
                               configuration: configuration)
          })
      }
-@@ -132,6 +141,8 @@ private extension SwiftLintFile {
+@@ -132,6 +145,8 @@ private extension SwiftLintFile {
              .functionDestructor,
              .functionSubscript,
              .genericTypeParam,
@@ -38,7 +52,7 @@ index bc03854..fbec795 100644
          ]
  
          guard let stringKind = indexEntity.kind,
-@@ -155,7 +166,7 @@ private extension SwiftLintFile {
+@@ -155,7 +170,7 @@ private extension SwiftLintFile {
          }
  
          if !configuration.includePublicAndOpen,
@@ -47,7 +61,7 @@ index bc03854..fbec795 100644
              return nil
          }
  
-@@ -261,6 +272,24 @@ private extension SourceKittenDictionary {
+@@ -261,6 +276,24 @@ private extension SourceKittenDictionary {
          value["key.is_implicit"] as? Bool == true
      }
  

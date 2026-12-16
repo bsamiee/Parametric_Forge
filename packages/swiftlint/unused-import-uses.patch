@@ -1,5 +1,5 @@
 diff --git a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift
-index 64bfca0..f2550b1 100644
+index 64bfca0..6bccdcb 100644
 --- a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift
 +++ b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift
 @@ -90,7 +90,9 @@ struct UnusedImportRule: CorrectableRule, AnalyzerRule {
@@ -130,7 +130,7 @@ index 64bfca0..f2550b1 100644
      func flatEntities(entity: SourceKittenDictionary) -> [SourceKittenDictionary] {
          let entities = entity.entities
          if entities.isEmpty {
-@@ -275,6 +314,7 @@ private extension SwiftLintFile {
+@@ -275,10 +314,15 @@ private extension SwiftLintFile {
          return [
              "source.lang.swift.ref.function.operator",
              "source.lang.swift.ref.function.method.static",
@@ -138,3 +138,11 @@ index 64bfca0..f2550b1 100644
          ].contains { kind.hasPrefix($0) }
      }
  
+     func appendUsedImports(cursorInfo: SourceKittenDictionary, usrFragments: inout Set<String>) {
++        // Each C header of the SDK's include folder is a module of its own, which `Darwin` reexports
++        if (cursorInfo.value["key.filepath"] as? String)?.contains("/usr/include/") == true {
++            usrFragments.insert("Darwin")
++        }
+         if let rootModuleName = cursorInfo.moduleName?.split(separator: ".").first.map(String.init) {
+             usrFragments.insert(rootModuleName)
+             if rootModuleName == moduleToLog, let filePath = path, let usr = cursorInfo.value["key.usr"] as? String {
