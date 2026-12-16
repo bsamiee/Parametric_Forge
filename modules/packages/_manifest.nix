@@ -244,15 +244,6 @@ let
           platforms = targets.rust;
         };
       };
-      carapace = {
-        description = "Multi-shell multi-command argument completer";
-        homepage = "https://carapace.sh/";
-        source = {
-          repo = "carapace-sh/carapace-bin";
-          asset = "carapace-bin_{ver}_{plat}.tar.gz";
-          platforms = targets.go;
-        };
-      };
       cargo-dylint = {
         versionCheckArg = [
           "dylint"
@@ -565,17 +556,6 @@ let
           platforms.aarch64-darwin = "-Darwin-arm64\\.tar\\.gz$";
         };
       };
-      oxfmt = {
-        bin.oxfmt = "oxfmt-*";
-        description = "Oxc formatter for the JavaScript ecosystem and JSON";
-        homepage = "https://oxc.rs/docs/guide/usage/formatter";
-        source = {
-          repo = "oxc-project/oxc";
-          tagPrefix = "oxfmt_v";
-          asset = "oxfmt-{plat}.tar.gz";
-          platforms = targets.rust;
-        };
-      };
       pandoc = {
         description = "Universal document converter";
         homepage = "https://pandoc.org/";
@@ -619,19 +599,6 @@ let
         # Projects and recipe lockfiles naming pnpm 12 resolve this release line while `pnpm` follows prereleases
         source = pnpm.source // {
           tagRegex = "^v12\\.";
-        };
-      };
-      powershell = {
-        mainProgram = "pwsh";
-        description = "Cross-platform shell and scripting language based on .NET, bundled with PowerShell Gallery modules";
-        homepage = "https://microsoft.com/PowerShell";
-        modules = lib.mapAttrs (_: pin: pins.${pin}) psModules;
-        source = {
-          repo = "PowerShell/PowerShell";
-          tagRegex = "^v[0-9.]+(-[a-z]+\\.[0-9]+)?$";
-          semverSort = true;
-          asset = "powershell-{ver}-{plat}.tar.gz";
-          platforms = targets.dotnet;
         };
       };
       pulumi = {
@@ -1114,7 +1081,6 @@ let
   # Media, typography, and workstation recipes scoped to Darwin workstations
   darwinOnlyPackages = [
     "aio-cli"
-    "auto-editor"
     "fontheight-cli"
     "fonttools"
     "gallery-dl"
@@ -1152,5 +1118,6 @@ in
     }
   ) packageDefs;
 
+  tools.powershell = lib.mapAttrs (name: pin: pins.${pin} // { inherit name; }) psModules;
   tools.dotnet = lib.mapAttrs (name: tool: tool // pins.${name}) dotnetTools;
 }

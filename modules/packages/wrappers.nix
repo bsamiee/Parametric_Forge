@@ -49,9 +49,6 @@ let
         ];
         _module.args = {
           pkgFor = lib.mkDefault (packageFor config.pkgs);
-          wrapped = lib.mkDefault (
-            config.pkgs.wrapped or (lib.fix (self: wrapPackages config.pkgs { _module.args.wrapped = self; }))
-          );
           manifest = lib.mkDefault flakeCfg.local.manifest;
           theme = lib.mkDefault flakeCfg.local.theme;
           zellij = lib.mkDefault flakeCfg.local.zellij;
@@ -61,10 +58,6 @@ let
     );
 
   exportedModules = lib.mapAttrs (_: exportModule) config.local.wrappers;
-
-  # Standalone wrapper modules share one package set when one wrapper depends on another
-  wrapPackages =
-    pkgs: args: lib.mapAttrs (_: mod: mod.wrap ({ inherit pkgs; } // args)) exportedModules;
 in
 {
 
@@ -83,7 +76,7 @@ in
     overlays.wrappers = final: prev: {
       wrapped = prev.makeScopeWithSplicing' {
         otherSplices = final.generateSplicesForMkScope "wrapped";
-        f = _: wrapPackages final { };
+        f = _: lib.mapAttrs (_: mod: mod.wrap { pkgs = final; }) exportedModules;
       };
     };
   };

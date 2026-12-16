@@ -75,23 +75,6 @@
         },
         "version": "21cb7527-1796776518"
     },
-    "carapace": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-JeHLmebnR0r6dolppBhfLMFuWkT4gj1+msBVmi+g04A=",
-                "url": "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.6/carapace-bin_1.8.6_darwin_arm64.tar.gz"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-OHV4RP/Oy3knZ9ZqaEeXEZl0AMNre4vJRobdYIsmaD0=",
-                "url": "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.6/carapace-bin_1.8.6_linux_arm64.tar.gz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-2eS2b/MIWpJje6p39VQ/Ph0TREFODBCGhx6c1GRVMq4=",
-                "url": "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.6/carapace-bin_1.8.6_linux_amd64.tar.gz"
-            }
-        },
-        "version": "1.8.6"
-    },
     "cargo-dylint": {
         "assets": {
             "aarch64-darwin": {
@@ -620,23 +603,6 @@
         },
         "version": "4.0.0-alpha"
     },
-    "oxfmt": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-zy4zKmtTuYHKSOVoyfOJHcYH1t7B5gyxt6VAT2i4mGY=",
-                "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-aarch64-apple-darwin.tar.gz"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-8PlcDJPkmO2mRVrHOpYma2211U0F8uHkAQc2+LdTeyQ=",
-                "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-aarch64-unknown-linux-musl.tar.gz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-ePIMUutrpYD+hWx674qPR3iXETejFcYzjpsnHkN9lXk=",
-                "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-x86_64-unknown-linux-musl.tar.gz"
-            }
-        },
-        "version": "0.82.0"
-    },
     "pandoc": {
         "assets": {
             "aarch64-darwin": {
@@ -733,23 +699,6 @@
             }
         },
         "version": "12.29.0"
-    },
-    "powershell": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-P1LfqSRgQcBU9QFPQ2YuCCPCWtSg5hQByHitFbeGPic=",
-                "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-osx-arm64.tar.gz"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-5AbTKe3+wKfBS5es/OacWDZaTHCci2gvG09xwJiNjqE=",
-                "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-linux-arm64.tar.gz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-plqMgeUdvE1PSSxzewoMY1REEHdIv7RwsEgZky3eees=",
-                "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-linux-x64.tar.gz"
-            }
-        },
-        "version": "7.7.1"
     },
     "psscriptanalyzer": {
         "hash": "sha256-FOY0yCjrmO+59AspGLqQ8TntXszfZjoqdHc22ZaZXWA=",

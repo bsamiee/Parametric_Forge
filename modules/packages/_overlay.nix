@@ -212,6 +212,30 @@ let
     versionCheckKeepEnvironment = "HOME DOTNET_SYSTEM_GLOBALIZATION_INVARIANT";
   };
 
+  # --- [POWERSHELL] ---------------------------------------------------------------------
+
+  # The formatter needs only PSScriptAnalyzer. Interactive shells load the full Gallery set.
+  withModules =
+    select:
+    mkPackageOverride (final.powershell.override { makeWrapper = bp.makeBinaryWrapper; }) (old: {
+      nativeBuildInputs = old.nativeBuildInputs ++ [ bp.unzip ];
+      postInstall =
+        lib.concatMapStrings (
+          module:
+          let
+            dir = "$out/share/powershell/Modules/${module.name}/${lib.head (lib.splitString "-" module.version)}";
+          in
+          ''
+            mkdir -p "${dir}"
+            unzip -q ${final.fetchurl { inherit (module) url hash; }} \
+              -d "${dir}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
+          ''
+        ) (select manifest.tools.powershell)
+        # MSAL's Linux broker requires a desktop session. The browser and device flows work without it.
+        + lib.optionalString isLinux ''find "$out/share/powershell/Modules" -name libmsalruntime.so -delete'';
+      passthru = { inherit withModules; };
+    });
+
   # --- [BUILDERS] -----------------------------------------------------------------------
 
   binsOf = row: row.bin or { ${row.mainProgram} = row.mainProgram; };
@@ -372,59 +396,6 @@ let
         # fetchPnpmDeps builds its store normalizer with this Node, and the nixpkgs default substitutes that build from the binary cache
         passthru.nodejs-slim = bp.nodejs-slim;
       };
-    powershell =
-      row:
-      let
-        libs = [
-          final.stdenv.cc.cc.lib
-          final.icu
-          final.openssl
-          final.zlib
-          final.curl
-          final.libuuid
-          final.libunwind
-          final.pam
-        ];
-        # Each gallery module unpacks to <Name>/<version>, the layout $PSHOME/Modules expects
-        modules = lib.mapAttrs (
-          name: module:
-          let
-            dir = "$out/${name}/${lib.head (lib.splitString "-" module.version)}";
-          in
-          bp.runCommandLocal "pwsh-${name}-${module.version}" { nativeBuildInputs = [ bp.unzip ]; } ''
-            mkdir -p "${dir}"
-            unzip -q ${
-              final.fetchurl { inherit (module) url hash; }
-            } -d "${dir}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
-          ''
-        ) row.modules;
-      in
-      {
-        nativeBuildInputs = [ bp.makeBinaryWrapper ];
-        buildInputs = lib.optionals isLinux libs;
-        dontStrip = true;
-        psModules = lib.attrValues modules;
-        # Consumers select modules, so lint and formatting carry PSScriptAnalyzer without the Microsoft 365 set
-        passthru.withModules = select: final.local.powershell.overrideAttrs { psModules = select modules; };
-        install = ''
-          mkdir -p "$out/share/powershell"
-          tar -xzf "$src" -C "$out/share/powershell"
-          makeBinaryWrapper "$out/share/powershell/pwsh" "$out/bin/pwsh" \
-            --set POWERSHELL_TELEMETRY_OPTOUT 1 \
-            --set POWERSHELL_UPDATECHECK Off \
-            --set DOTNET_CLI_TELEMETRY_OPTOUT 1 ${lib.optionalString isLinux "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath libs}"}
-          for module in $psModules; do cp -r --no-preserve=mode "$module/." "$out/share/powershell/Modules"; done
-          ${lib.optionalString isLinux ''find "$out/share/powershell/Modules" -name libmsalruntime.so -delete''}
-        '';
-      }
-      // lib.optionalAttrs isLinux {
-        # MSAL's Linux broker links WebKitGTK and a D-Bus desktop session, and MSAL signs in through the browser or device code without it
-        autoPatchelfIgnoreMissingDeps = [
-          "liblttng-ust.so.0"
-          "liblttng-ust.so.1"
-        ];
-      }
-      // darwinDotnetCheck;
     single-file-cli =
       row:
       cli row
@@ -971,6 +942,7 @@ in
         docker = final.docker.override { inherit (self) docker-buildx; };
         docker-client = self.docker.override { clientOnly = true; };
         dotnet-sdk = dotnetSdk;
+        powershell = withModules lib.attrValues;
         # Java runtime shared by every local consumer
         jre = final."temurin-jre-bin-${newest prev "temurin-jre-bin-([0-9]+)"}";
         # Player resolving URLs through the local yt-dlp where this platform holds one, else the nixpkgs build
