@@ -185,6 +185,8 @@ in
           pkgs.nss
           pkgs.pango
         ];
+        # Playwright checks libraries through ldd, which never sees the ones nix-ld supplies.
+        environment.variables.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
 
         # --- [MEMORY]
 
