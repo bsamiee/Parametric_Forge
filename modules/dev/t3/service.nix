@@ -1,0 +1,249 @@
+{
+  lib,
+  mkDerived,
+  portOptions,
+  pythonFor,
+  ...
+}:
+let
+  # --- [PORTS] --------------------------------------------------------------------------
+
+  ports =
+    { config, lib, ... }:
+    let
+      inherit (config.local) t3;
+    in
+    {
+      imports = [ portOptions ];
+
+      options.local.t3 = {
+        port = lib.mkOption {
+          type = lib.types.port;
+          default = 3773;
+          description = "Loopback port of the T3 user service.";
+        };
+        servePorts = lib.mkOption {
+          type = lib.types.nonEmptyListOf lib.types.port;
+          default = [
+            443
+            8443
+            10000
+          ];
+          description = "Tailscale Serve HTTPS ports in preference order.";
+        };
+        servePort = mkDerived (lib.types.nullOr lib.types.port) (
+          lib.findFirst (port: !(config.local.ports ? ${toString port})) null t3.servePorts
+        );
+      };
+
+      config.assertions = [
+        {
+          assertion = t3.servePort != null;
+          message = "t3: listeners claim every configured Serve port (${toString t3.servePorts})";
+        }
+      ];
+      config.local.ports.${toString t3.port} = "t3code";
+    };
+
+  # --- [SERVICE] ------------------------------------------------------------------------
+
+  environment = local: {
+    T3CODE_PORT = toString local.servicePorts.t3code;
+    T3CODE_TAILSCALE_SERVE = "true";
+    T3CODE_TAILSCALE_SERVE_PORT = toString local.t3.servePort;
+    T3CODE_TELEMETRY_ENABLED = "false";
+  };
+
+  installer =
+    pkgs: shell:
+    let
+      inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
+      inherit (shell) prependPath pathEntries;
+    in
+    pkgs.writeShellApplication {
+      name = "t3-install";
+      runtimeInputs = [
+        pkgs.bash
+        pkgs.coreutils
+        pkgs.curl
+        pkgs.gnugrep
+        pkgs.gnused
+        pkgs.gnutar
+        pkgs.gzip
+      ]
+      ++ lib.optional isLinux pkgs.systemd;
+      text = ''
+        [[ -x $HOME/.local/bin/t3 ]] || curl -fsSL https://t3.codes/install.sh | T3CODE_CHANNEL=nightly sh
+        ${lib.optionalString isDarwin ''
+          # T3 records the installer's PATH in the LaunchAgent.
+          export PATH=${lib.escapeShellArg (lib.concatStringsSep ":" (prependPath ++ pathEntries))}
+        ''}
+        exec "$HOME/.local/bin/t3" service install
+      '';
+    };
+in
+{
+  flake.modules = {
+
+    # --- [DARWIN] -----------------------------------------------------------------------
+
+    darwin.base = ports;
+
+    homeManager.darwin =
+      {
+        config,
+        lib,
+        osConfig,
+        pkgs,
+        ...
+      }:
+      let
+        variables = environment osConfig.local;
+        python = lib.getExe (
+          (pythonFor pkgs).withPackages (
+            ps: [ ps.python-dotenv ] ++ ps.python-dotenv.optional-dependencies.cli
+          )
+        );
+        plist = "${config.local.applications.t3Code.id}.service.plist";
+      in
+      {
+        # --- [ENVIRONMENT]
+
+        home.sessionVariables = { inherit (variables) T3CODE_TELEMETRY_ENABLED; };
+
+        # --- [ACTIVATION]
+
+        # Only the background service can own this T3 home while the desktop is open.
+        home.activation.t3Service = lib.hm.dag.entryAfter [ "t3Environment" ] ''
+          ${lib.hm.generators.mkImpureConfigMerger {
+            inherit pkgs;
+            format = "json";
+            empty = "{}";
+            mode = "600";
+            path = "${config.home.homeDirectory}/.t3/userdata/desktop-settings.json";
+            jqOperation = "($dynamic | del(.tailscaleServeEnabled)) * $static";
+            staticSettings = (pkgs.formats.json { }).generate "t3-desktop-settings.json" {
+              localEnvironmentEnabled = false;
+            };
+          }}
+          # T3 writes its own network settings here on install and on 't3 up'.
+          ${lib.concatMapAttrsStringSep "\n" (
+            name: value:
+            ''run --quiet ${python} -m dotenv -f "$HOME/.t3/service.env" -q never set ${
+              lib.escapeShellArgs [
+                name
+                value
+              ]
+            }''
+          ) variables}
+          [[ -f $HOME/Library/LaunchAgents/${plist} ]] ||
+            run ${lib.getExe (installer pkgs config.local.shell)}
+        '';
+      };
+
+    # --- [NIXOS] ------------------------------------------------------------------------
+
+    nixos.role-agent-host =
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
+      {
+        imports = [ ports ];
+
+        # --- [BROWSER]
+
+        # T3 downloads chrome-headless-shell for streamed tabs and HTML renders.
+        programs.nix-ld.libraries = [
+          pkgs.alsa-lib
+          pkgs.at-spi2-core
+          pkgs.cairo
+          pkgs.cups
+          pkgs.dbus
+          pkgs.expat
+          pkgs.glib
+          pkgs.libdrm
+          pkgs.libgbm
+          pkgs.libx11
+          pkgs.libxcb
+          pkgs.libxcomposite
+          pkgs.libxdamage
+          pkgs.libxext
+          pkgs.libxfixes
+          pkgs.libxkbcommon
+          pkgs.libxrandr
+          pkgs.nspr
+          pkgs.nss
+          pkgs.pango
+        ];
+
+        # --- [MEMORY]
+
+        # NixOS owns the /etc drop-ins that 't3 service protect' would write.
+        systemd = {
+          slices = {
+            user.sliceConfig.MemoryLow = "2G";
+            user- = {
+              overrideStrategy = "asDropin";
+              sliceConfig.MemoryLow = "2G";
+            };
+          };
+          services."user@".serviceConfig = {
+            MemoryLow = "2G";
+            OOMScoreAdjust = -900;
+          };
+          user = {
+            settings.Manager.DefaultOOMScoreAdjust = 200;
+            slices.app.sliceConfig.MemoryLow = "1536M";
+            units."init.scope" = {
+              overrideStrategy = "asDropin";
+              text = ''
+                [Scope]
+                MemoryLow=256M
+              '';
+            };
+          };
+        };
+
+        # --- [USER_SERVICES]
+
+        # T3 owns the unit and its update cycle. Keep the user manager's provider paths across switches.
+        systemd.user.services.t3code = {
+          overrideStrategy = "asDropin";
+          enableDefaultPath = false;
+          serviceConfig = {
+            OOMScoreAdjust = -900;
+            ManagedOOMPreference = "avoid";
+          };
+          environment =
+            lib.mapAttrs (_: _: null) config.systemd.globalEnvironment // environment config.local;
+        };
+      };
+
+    homeManager.role-agent-host =
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
+      {
+        systemd.user.services.t3-install = {
+          Unit = {
+            Description = "T3 Code runtime and user service";
+            ConditionPathExists = "!%h/.config/systemd/user/t3code.service";
+          };
+          Service = {
+            Type = "exec";
+            ExecStart = lib.getExe (installer pkgs config.local.shell);
+            # The user manager starts ahead of the network on boot.
+            Restart = "on-failure";
+            RestartSec = 30;
+          };
+          Install.WantedBy = [ "default.target" ];
+        };
+      };
+  };
+}
