@@ -29,6 +29,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
     ./process-lease.patch
     # Queued runs start in arrival order, and each says on stderr which pool it waits for and how many runs go first
     ./admission-queue.patch
+    # Builds of a pool a supervisor serves wait for its daemon in place of starting one beside it
+    ./supervised-pool.patch
   ];
   nativeBuildInputs = [ installShellFiles ];
   doCheck = true;

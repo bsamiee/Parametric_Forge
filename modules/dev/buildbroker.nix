@@ -39,6 +39,8 @@
           BUILDBROKER_JOBS = toString pool.jobs;
           # A build killed while its compilers run would take shared job tokens with it, so each tool schedules its own jobs
           BUILDBROKER_JOBSERVER = "0";
+          # launchd alone starts the daemon, and a build waits out its restart
+          BUILDBROKER_SUPERVISED = toString (cfg.throttleInterval * 3);
         };
         pinned =
           pool:
