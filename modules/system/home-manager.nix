@@ -41,6 +41,23 @@ in
           }
         '';
 
+      # --- [ENTRY_ISOLATION] ------------------------------------------------------------
+
+      # Redeploy finds failed entries by this label in the activation output
+      failureLabel = "failed activation entries";
+
+      # Subshell keeps errexit for the entry while its failure leaves the run going
+      isolate = name: body: ''
+        set +e
+        (
+          set -e
+          ${body}
+        )
+        _entryStatus=$?
+        set -e
+        (( ! _entryStatus )) || failedActivations+=(${lib.escapeShellArg name})
+      '';
+
     in
     {
 
@@ -87,23 +104,51 @@ in
           default = { };
         };
       };
+      # Entries linkGeneration waits on stop the run, and every other failed entry keeps the switch and appears in the line the last entry prints
       options.home.activation = lib.mkOption {
-        apply = lib.mapAttrs (
-          name: entry:
-          entry
-          // lib.optionalAttrs (activationStamps ? ${name}) {
-            data = wrapStamp name {
-              key = lib.defaultTo entry.data activationStamps.${name}.key;
-              inherit (activationStamps.${name}) paths existPaths;
-            } entry.data;
-          }
-        );
+        apply =
+          entries:
+          let
+            required =
+              lib.genericClosure {
+                startSet = [ { key = "linkGeneration"; } ];
+                operator =
+                  { key }:
+                  entries.${key}.after
+                  ++ lib.attrNames (lib.filterAttrs (_: entry: lib.elem key entry.before) entries)
+                  |> lib.filter (lib.flip lib.hasAttr entries)
+                  |> map (name: {
+                    key = name;
+                  });
+              }
+              |> map (node: node.key);
+          in
+          lib.mapAttrs (
+            name: entry:
+            let
+              stamped =
+                if activationStamps ? ${name} then
+                  wrapStamp name {
+                    key = lib.defaultTo entry.data activationStamps.${name}.key;
+                    inherit (activationStamps.${name}) paths existPaths;
+                  } entry.data
+                else
+                  entry.data;
+            in
+            entry // { data = if lib.elem name required then stamped else isolate name stamped; }
+          ) entries
+          // {
+            reportActivationFailures = lib.hm.dag.entryAfter (lib.attrNames entries) ''
+              [[ ! -v failedActivations ]] || printf 'error: ${failureLabel}: %s\n' "''${failedActivations[*]}" >&2
+            '';
+          };
       };
 
       # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
 
       config._module.args = {
         activationStampDir = stampDir;
+        activationFailureLabel = failureLabel;
 
         pkgFor = packageFor pkgs;
 

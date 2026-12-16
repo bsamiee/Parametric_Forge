@@ -269,7 +269,7 @@ in
             # Advertisements travel the authenticated tailnet in parallel, while the bound URLs stay on the uplinks the initrd reaches
             script = ''
               ${lib.optionalString (tangServers != { }) ''
-                curl --parallel --parallel-immediate --fail-early -sf --retry 10 --retry-all-errors --retry-delay 5 ${
+                curl --parallel --parallel-immediate -sSf --retry 10 --retry-all-errors --retry-delay 5 ${
                   lib.concatMapAttrsStringSep " " (
                     name: peer: ''-o "$RUNTIME_DIRECTORY/${name}.jws" http://${peer.fqdn}:${tangPort}/adv''
                   ) tangServers

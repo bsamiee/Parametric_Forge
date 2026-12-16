@@ -13,6 +13,7 @@
 
     base =
       {
+        activationFailureLabel,
         activationStampDir,
         config,
         lib,
@@ -129,23 +130,25 @@
           .${lib.boolToString (lib.hasPrefix "/" dir)};
         renderCleaner = name: c: ''
           (
+            rc=0
             ${lib.optionalString (c.unlessRunning != null) ''
               process=${lib.escapeShellArg c.unlessRunning}
               [[ ! -v alive_comm[$process] ]] || exit 0
             ''}
             ${lib.concatMapAttrsStringSep "\n" (
-              dir: days: "prune ${toString days} ${lib.escapeShellArg dir}"
+              dir: days: "prune ${toString days} ${lib.escapeShellArg dir} || rc=1"
             ) c.prune}
             ${lib.concatMapAttrsStringSep "\n" (match: row: ''
               when() { ${row.when}; }
               reap ${toString row.maxDepth} ${lib.escapeShellArg row.age} ${row.clock} ${lib.escapeShellArg match} ${
                 lib.concatMapStringsSep " " reapDir row.dirs
-              }
+              } || rc=1
             '') c.reap}
             ${lib.optionalString (c.command != null) ''
-              (( ! dry )) || { printf 'Would run cleaner %s\n' ${lib.escapeShellArg name}; exit 0; }
+              (( ! dry )) || { printf 'Would run cleaner %s\n' ${lib.escapeShellArg name}; exit "$rc"; }
               ${c.command}
             ''}
+            exit "$rc"
           ) &
           jobs[$!]=${lib.escapeShellArg name}
         '';
@@ -207,11 +210,12 @@
             shopt -s array_expand_once extglob inherit_errexit nullglob
             enable realpath rm
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-            # Scheduled runs start outside a login shell
-            ${lib.toShellVars nhVariables}
-            export ${toString (lib.attrNames nhVariables)}
+            # Scheduled runs start outside a login shell, and a caller's value wins
+            ${lib.concatMapAttrsStringSep "\n" (
+              name: value: "export ${name}=\${${name}-${lib.escapeShellArg (toString value)}}"
+            ) nhVariables}
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
-            status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=''${NH_FLAKE:-${lib.escapeShellArg host.flakeRoot}} run=""
+            status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=$NH_FLAKE run=""
             declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) activateCmd=(${table "activate"}) \
               stale=(${table "stale"}) landed=(${table "landed"}) journal=(${table "journal"}) health=(${table "health"}) \
               candidate=(${table "candidate"}) locks=() \
@@ -248,7 +252,7 @@
 
             prune() {
               [[ -d $2 ]] || return 0
-              fd --hidden --no-ignore --type f --type l --changed-before "$1d" . "$2" -X "''${remove[@]}"
+              fd --hidden --no-ignore --type f --type l --changed-before "$1d" . "$2" -X "''${remove[@]}" || return
               (( dry )) || fd --hidden --no-ignore --type d --type e . "$2" -X rmdir 2>/dev/null || :
             }
             # Entries of existing DIRS up to MAX_DEPTH matching REGEX, older than AGE on CLOCK, held by no GC root, passing the row's when
@@ -273,7 +277,7 @@
               printf -v pairs '[%q]= ' "''${resolved[@]}"
               local -A uniq_dirs="($pairs)"
               mapfile -t -d "" entries < <(fd --hidden --no-ignore --max-depth "$depth" --owner "$USER" "''${changed[@]}" --print0 -- "$match" "''${!uniq_dirs[@]}")
-              wait "$!"
+              wait "$!" || return
               for path in "''${entries[@]}"; do
                 path=''${path%/}
                 if [[ ! -v held[$path] && ''${path##*/} =~ $match ]] && when \
@@ -285,11 +289,9 @@
             }
             clean_tools() {
               local -A jobs=()
-              local -a failed=()
               local pid _
               ${lib.concatMapAttrsStringSep "\n" renderCleaner cleaners}
               for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); unset 'jobs[$pid]'; done
-              (( ''${#failed[@]} == 0 )) || { printf 'redeploy: cleaners failed: %s\n' "''${failed[*]}" >&2; return 1; }
             }
 
             # --- [ROLLOUT]
@@ -302,10 +304,8 @@
             probe() {
               local -a urls
               read -ra urls <<<"$1"
-              (( ! ''${#urls[@]} )) || curl --parallel --fail-early --fail --silent --show-error --connect-timeout ${toString connect-timeout} \
-                --speed-time ${toString probeTimeout} --retry ${toString probeTimeout} \
-                --retry-max-time ${toString probeTimeout} --retry-all-errors \
-                --write-out '%{stderr}%{http_code} %{url}\n' "''${urls[@]}" >/dev/null
+              (( ! ''${#urls[@]} )) || curl --parallel --fail --silent --show-error --connect-timeout ${toString connect-timeout} \
+                --speed-time ${toString probeTimeout} "''${@:2}" --write-out '%{stderr}%{http_code} %{url}\n' "''${urls[@]}" >/dev/null
             }
             # Unreachable host, ssh status 255, is retried until the boot bound, as across a reboot or a tailscaled restart
             reach() {
@@ -407,10 +407,10 @@
               [[ ''${was[0]-} != "''${out[$h]}" || ''${was[1]-} != "''${out[$h]}" ]] || ran=1 since=
               { [[ -n $ran ]] || phase "$h" activation land "$h"; } \
                 && phase "$h" boot boot "$h" "$since" "''${out[$h]}" \
-                && phase "$h" probe probe "''${health[$h]}" \
+                && phase "$h" probe probe "''${health[$h]}" --retry ${toString probeTimeout} --retry-max-time ${toString probeTimeout} --retry-all-errors \
                 && {
                   # Shared connections opened before the switch keep its old login session
-                  [[ -z ''${ssh[$h]} ]] || ssh -O stop "$h" 2>/dev/null || :
+                  [[ -z ''${ssh[$h]} ]] || ssh -O stop "''${ssh[$h]}" 2>/dev/null || :
                   phase "$h" retire on "$h" "rm -f -- ''${candidate[$h]@Q}" \
                     && echo switched >"$run/$h.stage" \
                     || echo 'switched, retire failed' >"$run/$h.stage"
@@ -428,12 +428,15 @@
               printf '%s, %s\n' "$failed" "$outcome" >"$run/$h.stage"
               return 1
             }
+            # Home Manager entries that fail keep the switch and print their names, which fail the host here
             deliver() {
-              local h=$1 t
+              local h=$1 t failed
               phase "$h" build realise "$h" || return 0
               t=$SECONDS
               activate "$h" || :
               [[ -z ''${journal[$h]} ]] || on "$h" "''${journal[$h]}$((SECONDS - t + 1))s"
+              failed=$(grep -o -e ${lib.escapeShellArg "${activationFailureLabel}: "}'.*' -- "$run/$h.log" | tail -n 1) || :
+              [[ -z $failed || $(<"$run/$h.stage") != switched* ]] || printf '%s after switch\n' "$failed" >"$run/$h.stage"
             }
             # Each run keeps its own logs, and latest names the newest
             rollout() {
@@ -493,14 +496,15 @@
               Cmd.upgrade() {
                 lock ${host.name}
                 local updates installed running
-                local -a ready
-                brew update --quiet
-                brew upgrade --formula
-                # Homebrew --no-quit still replaces open bundles and runs service uninstall steps
-                updates=''${ brew outdated --cask --json=v2; }
-                installed=''${ brew info --installed --cask --json=v2; }
-                running=''${ /bin/ps -Aww -o comm=; }
-                mapfile -t ready < <(
+                local -a ready=() failed=()
+                # Formula and cask upgrades read the index brew update fetches
+                if brew update --quiet; then
+                  brew upgrade --formula || failed+=(formulae)
+                  # Homebrew --no-quit still replaces open bundles and runs service uninstall steps
+                  updates=''${ brew outdated --cask --json=v2; } \
+                    && installed=''${ brew info --installed --cask --json=v2; } \
+                    && running=''${ /bin/ps -Aww -o comm=; } \
+                    && mapfile -t ready < <(
                   jq -rs --arg running "$running" --argjson casks ${lib.escapeShellArg (builtins.toJSON casks)} '
                     def app_only:
                       (keys - ["app","binary","command_wrapper","target","zap","preflight_steps","uninstall"] == [])
@@ -516,12 +520,16 @@
                     ($deferred | select(length > 0) | "Deferred open or service-managed casks: \(join(", "))\n" | stderr | empty),
                     ($updates - $deferred)[]
                   ' <<<"$updates $installed"
-                )
-                wait "$!"
-                (( ''${#ready[@]} == 0 )) || brew upgrade --cask --skip-cask-deps "''${ready[@]}"
-                sudo ${lib.getExe pkgs.mas} upgrade
-                brew cleanup -s
-                ${lib.getExe osConfig.local.homebrew.xcodeLatest}
+                    ) \
+                    && wait "$!" \
+                    && { (( ''${#ready[@]} == 0 )) || brew upgrade --cask --skip-cask-deps "''${ready[@]}"; } \
+                    || failed+=(casks)
+                else
+                  failed+=(update)
+                fi
+                sudo ${lib.getExe pkgs.mas} upgrade || failed+=(mas)
+                ${lib.getExe osConfig.local.homebrew.xcodeLatest} || failed+=(xcode)
+                (( ! ''${#failed[@]} )) || { printf 'redeploy: upgrade failed: %s\n' "''${failed[*]}" >&2; return 1; }
               }
             ''}
             # --- [COMMANDS]
@@ -611,13 +619,14 @@
               (( ! ''${#boundSockets[@]} )) || printf -v boundPairs '[%q]= ' "''${boundSockets[@]}"
               local -A bound="($boundPairs)"
               # Tool cleaners drop their own roots before collection frees them
-              clean_tools || status=1
+              local -a failed=()
+              clean_tools
               ${lib.optionalString isDarwin ''
-                brew autoremove ''${1:+--dry-run} || status=1
-                brew cleanup -s --prune=all ''${1:+--dry-run} || status=1
+                brew autoremove ''${1:+--dry-run} || failed+=(brew-autoremove)
+                brew cleanup -s --prune=all ''${1:+--dry-run} || failed+=(brew-cleanup)
               ''}
-              ${nh} clean all ${osConfig.programs.nh.clean.extraArgs} "$@" || status=1
-              return "$status"
+              ${nh} clean all ${osConfig.programs.nh.clean.extraArgs} "$@" || failed+=(nh-clean)
+              (( ! ''${#failed[@]} )) || { printf 'redeploy: clean failed: %s\n' "''${failed[*]}" >&2; return 1; }
             }
             ${lib.optionalString (remoteHosts != [ ]) ''
               Cmd.health() {
