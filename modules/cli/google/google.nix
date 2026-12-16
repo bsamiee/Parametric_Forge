@@ -40,7 +40,10 @@ let
     lib.getExe (
       pkgs.writeShellApplication {
         name = "pi-colab-compaction";
-        runtimeInputs = [ pkgs.coreutils pkgs.jq ];
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.jq
+        ];
         text = ''
           umask 077
           directory=''${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
@@ -64,10 +67,12 @@ let
           source=-
           [[ ! -e $settings ]] || source=$settings
           next=$(jq --slurp --arg model ${lib.escapeShellArg colabModel} --argjson budget ${
-            lib.escapeShellArg (builtins.toJSON {
-              reserveTokens = model.reply;
-              keepRecentTokens = model.window / 8;
-            })
+            lib.escapeShellArg (
+              builtins.toJSON {
+                reserveTokens = model.reply;
+                keepRecentTokens = model.window / 8;
+              }
+            )
           } '
             first((select(length == 1) | .[] | objects), error("Expected one Pi settings object"))
             | . as $current
@@ -92,10 +97,9 @@ let
       inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
       notebook = lib.importJSON ./Colab_Private_LLM.ipynb;
       inherit (notebook.metadata.colab) gpuType fallbackGpuType;
-      servingCell =
-        lib.findFirst (cell: cell.cell_type == "code" && (cell.id or null) == "chat")
-          (throw "Colab_Private_LLM.ipynb must contain its chat cell")
-          notebook.cells;
+      servingCell = lib.findFirst (
+        cell: cell.cell_type == "code" && (cell.id or null) == "chat"
+      ) (throw "Colab_Private_LLM.ipynb must contain its chat cell") notebook.cells;
       program = pkgs.writeText "colab-server.py" (lib.concatStrings servingCell.source);
       python = lib.getExe' colabEnv "python";
       launcher = [
@@ -116,11 +120,17 @@ let
             runtimeInputs = ssh;
             text = ''
               exec ${python} ${
-                lib.escapeShellArgs (launcher ++ [
-                  "pi"
-                  program
-                  (lib.concatStringsSep " " [ gpuType fallbackGpuType ])
-                ])
+                lib.escapeShellArgs (
+                  launcher
+                  ++ [
+                    "pi"
+                    program
+                    (lib.concatStringsSep " " [
+                      gpuType
+                      fallbackGpuType
+                    ])
+                  ]
+                )
               } "$@"
             '';
           }
@@ -185,7 +195,7 @@ in
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  config._module.args = { inherit colabModel colabSlots colabTools; };
+  config._module.args = { inherit colabSlots; };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
@@ -216,7 +226,9 @@ in
     };
   };
 
-  config.local.secrets.refs = lib.genAttrs apiKeyVariables (_: { session = true; });
+  config.local.secrets.refs = lib.genAttrs apiKeyVariables (_: {
+    session = true;
+  });
 
   # --- [CATALOG] ------------------------------------------------------------------------
 
@@ -297,17 +309,23 @@ in
             gslotConfig
           ];
         in
-        pkgs.runCommandLocal "gslot" {
-          nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
-          meta.mainProgram = "gslot";
-        } (lib.concatMapAttrsStringSep "\n" (name: command: ''
-          makeBinaryWrapper ${python} "$out/bin/${name}" ${
-            lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") (launcher ++ command)
+        pkgs.runCommandLocal "gslot"
+          {
+            nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+            meta.mainProgram = "gslot";
           }
-        '') {
-          gslot = [ ];
-          gemini-api = [ "api" ];
-        });
+          (
+            lib.concatMapAttrsStringSep "\n"
+              (name: command: ''
+                makeBinaryWrapper ${python} "$out/bin/${name}" ${
+                  lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") (launcher ++ command)
+                }
+              '')
+              {
+                gslot = [ ];
+                gemini-api = [ "api" ];
+              }
+          );
     in
     {
 

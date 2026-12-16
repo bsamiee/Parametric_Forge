@@ -33,7 +33,6 @@
     builder.speedFactor = 2;
     os = [
       {
-        local.t3.usagePort = 3774;
         services.github-runners.unreal.repository = "Rasm";
         virtualisation.docker.daemon.settings.cgroup-parent = "ci-heavy.slice";
         systemd = {
