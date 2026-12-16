@@ -3,7 +3,19 @@
   siteOptions,
   ...
 }:
+let
+  tailnetPolicy = {
+    AllowIncomingConnections = "always";
+    UseTailscaleDNSSettings = "always";
+    PostureChecking = "never";
+  };
+in
 {
+
+  # --- [SYSTEM_POLICY] ------------------------------------------------------------------
+
+  _module.args = { inherit tailnetPolicy; };
+  local.applications.tailscale.defaults = tailnetPolicy;
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
@@ -21,6 +33,7 @@
         # Hosts with a static public uplink relay for NATed peers, and null disables the relay
         relayPort = lib.mapNullable (_: tailnet.peerRelayPort) host.uplink;
         prefsFile = "tailscale/tailscaled.json";
+        policyFile = "tailscale/syspolicy.json";
       in
       {
         imports = [ portOptions ];
@@ -51,13 +64,12 @@
               allowedUDPPorts = lib.optional (relayPort != null) relayPort;
             };
 
-            # ipn.ConfigVAlpha keeps persisted values for absent fields, so every owned pref is stated, and Locked false keeps tailscale set working
+            environment.etc.${policyFile}.text = builtins.toJSON tailnetPolicy;
+            # ConfigVAlpha keeps persisted values for absent fields. Locked false keeps tailscale set working.
             environment.etc.${prefsFile}.text = builtins.toJSON (
               {
                 Version = "alpha0";
                 Locked = false;
-                # tailscaled programs resolved over D-Bus and answers its MagicDNS zone authoritatively instead of forwarding without upstreams
-                acceptDNS = true;
                 RunSSHServer = false;
                 AdvertiseRoutes = [ ];
                 AdvertiseExitNode = server;
@@ -85,7 +97,10 @@
                 };
 
             systemd.services.tailscaled = {
-              restartTriggers = [ config.environment.etc.${prefsFile}.source ];
+              restartTriggers = map (path: config.environment.etc.${path}.source) [
+                prefsFile
+                policyFile
+              ];
               # Tailscale picks iptables unless told the firewall backend
               environment.TS_DEBUG_FIREWALL_MODE = config.networking.firewall.package.pname;
               serviceConfig = {

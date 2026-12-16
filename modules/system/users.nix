@@ -1,5 +1,6 @@
 {
   sshAuthorizedKeys,
+  sshLoginKeys,
   lib,
   mkDerived,
   ...
@@ -17,13 +18,11 @@ let
         fullName = mkOption { type = types.str; };
         personalEmail = mkOption { type = types.str; };
         workEmail = mkOption { type = types.str; };
-        sshPublicKey = mkOption { type = types.str; };
-        signingKey = mkDerived types.str (
-          config.sshPublicKey
-          |> lib.splitString " "
-          |> lib.take 2
-          |> lib.concatStringsSep " "
-        );
+        sshClients = mkOption {
+          type = types.attrsOf types.singleLineStr;
+          default = { };
+          description = "Public login keys for clients without an SSH server, such as an iPhone.";
+        };
         repositories = mkOption {
           type = types.attrsOf (
             types.submodule {
@@ -81,7 +80,6 @@ in
     fullName = "Bardia Samiee";
     personalEmail = "b.samiee93@gmail.com";
     workEmail = "b.samiee@mzn-group.com";
-    sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ13xqqm/BVTzJNN/V0Cukvk4xAentt3qqE525URRqwS Bardia SSH Key";
     repositories = {
       Parametric_Forge = {
         doppler = {
@@ -135,7 +133,7 @@ in
 
         users.users.${user.username} = {
           home = host.homeDir;
-          openssh.authorizedKeys.keys = sshAuthorizedKeys config.local;
+          openssh.authorizedKeys.keys = sshLoginKeys config.local;
         };
       };
 

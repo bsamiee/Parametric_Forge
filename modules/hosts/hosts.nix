@@ -229,8 +229,6 @@ let
               && (parse hosts.${peer}.system).cpu.name == (parse config.system).cpu.name
             ) null null (lib.attrNames hosts);
           };
-        # Launch host port forwarded to the guest's SSH
-        sshPort = nullable (types.ints.between 1 65535);
         os = listOption types.deferredModule;
         hm = listOption types.deferredModule;
 
@@ -242,11 +240,7 @@ let
         fqdn = mkDerived types.str (
           name + lib.optionalString (magicDnsSuffix != null) ".${magicDnsSuffix}"
         );
-        peers = mkDerived (types.listOf types.str) (
-          removeAttrs hosts [ name ]
-          |> lib.filterAttrs (_: peer: lib.elem "server" peer.roles)
-          |> lib.attrNames
-        );
+        peers = mkDerived (types.listOf types.str) (lib.remove name (lib.attrNames hosts));
         address = mkDerived (types.nullOr types.str) (lib.findFirst (_: true) null config.addresses);
         addresses = mkDerived (types.listOf types.str) (
           map (cidr: lib.head (lib.splitString "/" cidr)) (config.uplink.addresses or [ ])

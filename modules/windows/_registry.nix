@@ -2,6 +2,7 @@
 {
   lib,
   config,
+  tailnetPolicy,
   vm,
   paths,
   pwsh,
@@ -45,6 +46,9 @@
         POWERSHELL_TELEMETRY_OPTOUT = "1";
         POWERSHELL_UPDATECHECK = "Off";
       }
+      // lib.optionalAttrs (config.programs.docker-cli.contexts ? ${config.local.host.name}) {
+        DOCKER_CONTEXT = config.local.host.name;
+      }
       // lib.mapAttrs (_: dir: "${vm.devDrive.letter}:\\packages\\${dir}") {
         NUGET_PACKAGES = "nuget";
         npm_config_cache = "npm";
@@ -67,7 +71,7 @@
   "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo".Enabled = 3;
   "HKLM\\SOFTWARE\\OpenSSH".DefaultShell = pwsh.exe;
   # Tailscale system policies: https://tailscale.com/kb/1315/mdm-keys
-  "HKLM\\SOFTWARE\\Policies\\Tailscale" = {
+  "HKLM\\SOFTWARE\\Policies\\Tailscale" = tailnetPolicy // {
     UnattendedMode = "always";
     OnboardingFlow = "hide";
     InstallUpdates = "always";

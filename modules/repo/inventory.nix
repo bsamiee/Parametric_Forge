@@ -80,7 +80,6 @@ in
           stateVersion
           builder
           launchHost
-          sshPort
           ;
       }) hosts;
       network = {

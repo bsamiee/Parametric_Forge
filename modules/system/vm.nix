@@ -2,7 +2,7 @@
   aspects,
   nixFor,
   publicNixSettings,
-  sshAuthorizedKeys,
+  sshLoginKeys,
   ...
 }:
 {
@@ -20,8 +20,8 @@
     let
       inherit (config.nix) linux-builder;
       inherit (config.local) host user;
-      inherit (config.local.site.network) caches;
-      authorizedKeys = sshAuthorizedKeys config.local;
+      inherit (config.local.site.network) caches tailnet;
+      authorizedKeys = sshLoginKeys config.local;
       inherit (pkgs.local) vzvm;
       guest = linux-builder.package.nixosConfig;
       privateCache = caches.private;
@@ -64,37 +64,12 @@
         system.activationScripts.preActivation.text = lib.mkAfter ''
           /usr/sbin/chown -R ${lib.escapeShellArg user.username} ${lib.escapeShellArg linux-builder.workingDirectory}
         '';
-        # Guest image's static host key, which nix-darwin hands only to Nix, so SSH clients and the Docker relay verify it under its host key alias
-        programs.ssh.knownHosts.linux-builder.publicKeyFile =
-          guest.environment.etc."ssh/ssh_host_ed25519_key.pub".source;
         # Precedes nix-darwin's 100-linux-builder.conf: the IPv4 loopback skips a refused ::1 dial, and AES-GCM moves 1.5x the bytes ChaCha20 does
         environment.etc."ssh/ssh_config.d/095-linux-builder.conf".text = ''
           Host linux-builder
             Hostname 127.0.0.1
             Ciphers ^aes128-gcm@openssh.com
         '';
-        # Docker clients find the guest engine at their default socket: launchd runs one SSH relay per connection with the builder's root-only key, which boots the guest on demand
-        launchd.daemons.docker-socket.serviceConfig = {
-          ProgramArguments = [
-            "/usr/bin/ssh"
-            "-T"
-            # Reuses the builds' shared connection without starting one that outlives the client
-            "-oControlMaster=no"
-            "-oConnectionAttempts=30"
-            "-oConnectTimeout=5"
-            "linux-builder"
-            "docker"
-            "system"
-            "dial-stdio"
-          ];
-          inetdCompatibility.Wait = false;
-          Sockets.Listeners = {
-            SockPathName = "/var/run/docker.sock";
-            # Property lists take the mode in decimal, 0666 here
-            SockPathMode = 438;
-          };
-          StandardErrorPath = "/var/log/docker-socket.log";
-        };
         # macOS DHCP server reserves the guest's address by MAC, so published container ports keep one address across boots
         environment.etc.bootptab.text = ''
           %%
@@ -126,6 +101,8 @@
                 vz-guest
               ]);
               networking.hostName = "linux-builder";
+              # vmnet forwards DNS to the Mac. Quad100 belongs to the Mac's network extension.
+              networking.search = lib.optional (tailnet.magicDnsSuffix != null) tailnet.magicDnsSuffix;
               # Bind mounts of the owner's projects resolve at the same path in the guest's engine
               virtualisation.sharedDirectories.developer = {
                 source = lib.escapeShellArg host.devRoot;
@@ -151,7 +128,7 @@
                   max-free = lib.mkDefault (26 * 1024 * 1024 * 1024);
                 };
                 vz = {
-                  # Local runner carries the read-only share, fixed MAC and busy probe patches the guest modules write
+                  # The local runner supports a fixed MAC and the container activity probe.
                   package = vzvm;
                   # Builder profile's 10-minute idle stop waits while a container runs
                   extraConfig.busyVsockPort = 1024;
@@ -162,6 +139,7 @@
                   enable = true;
                   # Each boot serves builds first; the engine starts on the first Docker call
                   enableOnBoot = false;
+                  daemon.settings.dns-search = config.networking.search;
                   daemon.settings.builder.gc.policy = [
                     {
                       all = true;
@@ -287,16 +265,12 @@
           };
         };
         # Static ed25519 key alone: root is tmpfs, so any other type regenerates on the boot path
-        services.openssh = {
-          hostKeys = lib.mkDefault [
-            {
-              path = "/etc/ssh/ssh_host_ed25519_key";
-              type = "ed25519";
-            }
-          ];
-          # Docker clients multiplex every API call over one master connection
-          settings.MaxSessions = 64;
-        };
+        services.openssh.hostKeys = lib.mkDefault [
+          {
+            path = "/etc/ssh/ssh_host_ed25519_key";
+            type = "ed25519";
+          }
+        ];
         # Headless consoles answer no terminal size probe, which systemd otherwise waits on
         boot.kernelParams = lib.optionals (vz.console != "stdio") [
           "systemd.tty.term.console=linux"

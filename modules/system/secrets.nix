@@ -35,16 +35,12 @@ let
     ANTIGRAVITY_OAUTH_PERSONAL =
       cfg: "${cfg.home.homeDirectory}/.gemini/antigravity-cli/antigravity-oauth-token";
   }
-  // (
-    config.local.google.slots
-    |> lib.filterAttrs (_: slot: slot.colab)
-    |> lib.mapAttrs' (
-      name: _:
-      lib.nameValuePair "GOOGLE_COLAB_ADC_${lib.toUpper name}" (
-        cfg: "${cfg.xdg.stateHome}/colab/${name}/adc.json"
-      )
+  // lib.mapAttrs' (
+    name: slot:
+    lib.nameValuePair "GOOGLE_${lib.optionalString slot.colab "COLAB_"}ADC_${lib.toUpper name}" (
+      cfg: "${cfg.xdg.stateHome}/${if slot.colab then "colab" else "google"}/${name}/adc.json"
     )
-  );
+  ) config.local.google.slots;
 in
 {
 
@@ -318,9 +314,7 @@ in
           "${gamDir}/client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
           ${gamServiceAccount} = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
         }
-        // lib.mapAttrs' (name: path: lib.nameValuePair (path config) name) googleFiles
-        // lib.optionalAttrs isDarwin { ${host.keys.identityFile} = host.keys.items.user; }
-        // lib.optionalAttrs writesNixFiles { ${secretFiles.signingKey} = "NIX_CACHE_SIGNING_KEY"; };
+        // lib.mapAttrs' (name: path: lib.nameValuePair (path config) name) googleFiles;
         sessionNames = lib.attrNames (lib.filterAttrs (_: row: row.session) refs);
         tokenNames = sessionNames ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
         inject = name: "{{ ${refs.${name}.ref} }}";
@@ -338,16 +332,15 @@ in
               + lib.optionalString (enrollmentCache != null) "extra-substituters = ${enrollmentCache}\n";
           }
         ];
-        # Session values, then the Nix credential files, then the seeded files, resolved by one op inject
+        # A missing application sign-in must never block the SSH key or the session cache.
+        keys =
+          lib.optionalAttrs isDarwin { ${host.keys.identityFile} = "${inject host.keys.items.user}\n"; }
+          // lib.optionalAttrs writesNixFiles { ${secretFiles.signingKey} = inject "NIX_CACHE_SIGNING_KEY"; };
         bundleText = lib.concatMapStrings (part: part + separator) (
-          map inject sessionNames
-          ++ lib.catAttrs "text" nixFiles
-          ++ lib.mapAttrsToList (
-            path: name: inject name + lib.optionalString (path == host.keys.identityFile) "\n"
-          ) fileRows
+          map inject sessionNames ++ lib.catAttrs "text" nixFiles ++ lib.attrValues keys
         );
         nixIndex = lib.length sessionNames;
-        fileIndex = nixIndex + lib.length nixFiles;
+        keyIndex = nixIndex + lib.length nixFiles;
 
         # --- [SESSION_CACHE]
 
@@ -362,10 +355,11 @@ in
           {
             inherit
               bundleText
-              fileRows
+              keys
               tokenNames
               cacheHeader
               ;
+            seeds = lib.mapAttrs (_: inject) fileRows;
             account = refs.OP_SERVICE_ACCOUNT_TOKEN.ref;
             cacheFormat = 6;
           }
@@ -446,9 +440,12 @@ in
             }
             sa_token=$(<"$token_file")
             # env expands the selected variable before clearing the inherited environment, keeping the token out of argv
-            # shellcheck disable=SC2016
-            mapfile -d $'\f' -t parts < <(OP_SERVICE_ACCOUNT_TOKEN="$sa_token" env -i -S 'OP_SERVICE_ACCOUNT_TOKEN=''${OP_SERVICE_ACCOUNT_TOKEN}' \
-              HOME="$HOME" TMPDIR="$op_tmp" ${opBin} inject --in-file ${pkgs.writeText "session-secrets.tpl" bundleText})
+            inject() {
+              # shellcheck disable=SC2016
+              OP_SERVICE_ACCOUNT_TOKEN="$sa_token" env -i -S 'OP_SERVICE_ACCOUNT_TOKEN=''${OP_SERVICE_ACCOUNT_TOKEN}' \
+                HOME="$HOME" TMPDIR="$op_tmp" ${opBin} inject
+            }
+            mapfile -d $'\f' -t parts < <(inject <${pkgs.writeText "session-secrets.tpl" bundleText})
             wait "$!" || {
               printf 'WARNING: op inject failed; %s keeps its previous tokens. After rotating the service-account token, %s.\n' "$cache_file" ${
                 lib.escapeShellArg (
@@ -494,11 +491,28 @@ in
               .${lib.boolToString isDarwin}
             } || printf 'secrets-refresh: WARNING: unable to restart nix-daemon; reload manually for updated nix-tokens.conf\n' >&2
             commit "''${header//@stamp@/''${stamp:0:16}}"$'\n'"$body" "$cache_file"
-            ${lib.concatImapStringsSep "\n" (index: file: ''
-              [[ -s ${lib.escapeShellArg file} ]] || { install -d -m 0700 ${lib.escapeShellArg (dirOf file)} && commit "''${parts[${
-                toString (fileIndex + index - 1)
-              }]}" ${lib.escapeShellArg file}; }
-            '') (lib.attrNames fileRows)}
+            ${lib.concatImapStringsSep "\n" (index: path: ''
+              [[ -s ${lib.escapeShellArg path} ]] ||
+                commit "''${parts[${toString (keyIndex + index - 1)}]}" ${lib.escapeShellArg path}
+            '') (lib.attrNames keys)}
+
+            # Empty fields preserve the position of files the client has already refreshed.
+            seeds=''${
+              ${lib.concatMapAttrsStringSep "\n" (path: name: ''
+                [[ -s ${lib.escapeShellArg path} ]] || printf %s ${lib.escapeShellArg (inject name)}
+                printf '\f'
+              '') fileRows}
+            }
+            [[ -z ''${seeds//$'\f'/} ]] || {
+              mapfile -d $'\f' -t files < <(printf %s "$seeds" | inject)
+              wait "$!"
+              ${lib.concatImapStringsSep "\n" (index: path: ''
+                [[ -s ${lib.escapeShellArg path} || -z ''${files[${toString (index - 1)}]} ]] || {
+                  install -d -m 0700 ${lib.escapeShellArg (dirOf path)}
+                  commit "''${files[${toString (index - 1)}]}" ${lib.escapeShellArg path}
+                }
+              '') (lib.attrNames fileRows)}
+            }
             commit ${lib.escapeShellArg "${manifestHash}\n"} ${lib.escapeShellArg opManifest}
           '';
         };
@@ -552,6 +566,7 @@ in
                     opManifest
                   ]
                   ++ lib.catAttrs "path" nixFiles
+                  ++ lib.attrNames keys
                   ++ lib.attrNames fileRows
                 )
               } && $(<${lib.escapeShellArg opManifest}) == ${lib.escapeShellArg manifestHash} ]] || {

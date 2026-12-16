@@ -6,8 +6,16 @@
 }:
 let
   inherit (config.local.secrets) refs;
+  webPorts = {
+    web = 80;
+    websecure = 443;
+  };
 in
 {
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  _module.args = { inherit webPorts; };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
@@ -24,24 +32,25 @@ in
       ...
     }:
     let
-      inherit (lib) mkOption types;
       inherit (config.local) routes;
       inherit (config.local.site.network) domain;
       cfg = config.local.traefik;
       bindings = map (
         address: lib.mapAttrs (_: port: "${bracket address}:${toString port}") cfg.ports
       ) config.local.host.addresses;
-      option = type: default: mkOption { inherit type default; };
     in
     {
       imports = [ portOptions ];
 
       # --- [OPTIONS]
 
-      options.local.traefik.ports = {
-        web = option types.port 80;
-        websecure = option types.port 443;
-      };
+      options.local.traefik.ports = lib.mapAttrs (
+        _: default:
+        lib.mkOption {
+          type = lib.types.port;
+          inherit default;
+        }
+      ) webPorts;
 
       # --- [DEFINITIONS]
 

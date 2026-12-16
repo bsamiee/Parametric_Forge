@@ -3,9 +3,11 @@
   renderKnownHosts,
   renderSshConfig,
   renderSshdConfig,
-  sshAuthorizedKeys,
   sshClientBlocks,
+  sshEnvironments,
   sshKnownHosts,
+  sshLoginKeys,
+  tailnetPolicy,
   ...
 }:
 let
@@ -130,6 +132,10 @@ in
               "Microsoft.PowerToys"
               "Microsoft.OpenSSH.Preview"
               "Tailscale.Tailscale"
+              "Docker.DockerCLI"
+              "Docker.Buildx"
+              "Docker.DockerCompose"
+              "OpenAI.Codex"
               "Git.Git"
               "Starship.Starship"
               "Rustlang.Rustup"
@@ -233,6 +239,7 @@ in
             inherit
               lib
               config
+              tailnetPolicy
               vm
               paths
               pwsh
@@ -246,9 +253,10 @@ in
               renderKnownHosts
               renderSshConfig
               renderSshdConfig
-              sshAuthorizedKeys
               sshClientBlocks
+              sshEnvironments
               sshKnownHosts
+              sshLoginKeys
               row
               share
               paths
@@ -304,6 +312,18 @@ in
               (script "openssh-client" [ "Microsoft.OpenSSH.Preview" ]
                 "[bool]((Dism.exe /Online /English /Get-CapabilityInfo /CapabilityName:${openSshClient}) -match '^State : Not Present')"
                 "Dism.exe /Online /English /Quiet /NoRestart /Remove-Capability /CapabilityName:${openSshClient}"
+              )
+              # An SSH logon has no desktop. The vendor's logon task owns the interactive named pipe.
+              (script "cua-driver" [ ]
+                "[bool](Get-Command cua-driver.exe -ErrorAction Ignore) -and [bool](Get-ScheduledTask -TaskName cua-driver-serve -ErrorAction Ignore)"
+                ''
+                  $directory = New-Item -Force -ItemType Directory -Path (Join-Path $env:TEMP 'cua-driver')
+                  'install.ps1', '_install-common.psm1' | ForEach-Object {
+                    Invoke-WebRequest "https://raw.githubusercontent.com/trycua/cua/main/libs/cua-driver/scripts/$_" -OutFile (Join-Path $directory.FullName $_)
+                  }
+                  & '${pwsh.exe}' -NoProfile -File (Join-Path $directory.FullName 'install.ps1') -Channel nightly -AutoStart -NoConnect -NoTest
+                  $null = $LASTEXITCODE -eq 0 -or $(throw "Cua Driver installer exited $LASTEXITCODE")
+                ''
               )
               (script "experimental-features" [ ]
                 "-not (Get-ExperimentalFeature | Where-Object Enabled -EQ $false)"
@@ -437,6 +457,21 @@ in
           };
           files =
             guest.files
+            // (
+              # The guest uses its launch host's SSH contexts, including its local linux-builder alias.
+              config.home.file
+              |> lib.filterAttrs (
+                path: _: lib.hasPrefix "${config.programs.docker-cli.configDir}/contexts/meta/" path
+              )
+              |> lib.mapAttrs' (
+                path: file:
+                lib.nameValuePair (lib.replaceStrings
+                  [ config.programs.docker-cli.configDir "/" ]
+                  [ "%USERPROFILE%\\.docker" "\\" ]
+                  path
+                ) file.source
+              )
+            )
             // lib.mapAttrs' (
               kind: key:
               lib.nameValuePair "${key.path}.pub" (pkgs.writeText "${kind}.pub" "${row.keys.${kind}}\n")
@@ -568,7 +603,6 @@ in
             pkgs.coreutils
             pkgs.findutils
             pkgs.jq
-            pkgs.local.tscli
             pkgs._1password-cli
           ];
           text = ''
@@ -583,7 +617,7 @@ in
             # prlctl exec reports guest codes above 255 and dropped Tools sessions alike as 255, so every call is bounded
             guest() { timeout ${toString timeouts.guest} ${lib.escapeShellArg prlctl} exec "$vm" "$@"; }
             # Windows PowerShell serializes progress records to a redirected stderr as CLIXML
-            encode() { iconv -f UTF-8 -t UTF-16LE <<<"\$ProgressPreference = 'SilentlyContinue'; $1" | base64; }
+            encode() { iconv -f UTF-8 -t UTF-16LE <<<"\$ProgressPreference = 'SilentlyContinue'; $1" | base64 --wrap=0; }
             stage=''${ mktemp -d; }
             toolchain=""
             cleanup() {
@@ -750,13 +784,11 @@ in
 
             # --- [TAILNET]
 
-            # Personal device enrolls untagged: the native login's auth URL opens in the Mac's signed-in browser, the one consent, and the tailnet admin client lifts key expiry
-            # Unattended mode and the hostname come from the Tailscale policy rows
+            # Native login keeps the guest user-owned. Pulumi manages expiry on subsequent deployments.
             tailscale='C:\Program Files\Tailscale\tailscale.exe'
             guest "$tailscale" status --json 2>/dev/null | jq -e '.BackendState == "Running"' >/dev/null || {
               timeout ${toString timeouts.tailscale} ${lib.escapeShellArg prlctl} exec "$vm" "$tailscale" up --reset --json |
                 jq --unbuffered -r '.AuthURL // empty' | xargs -r -L 1 open
-              tscli set device key --device "''${ guest "$tailscale" status --json | jq -jer .Self.ID; }" --disable-expiry >/dev/null
             }
 
             for snap in "''${snaps[@]}"; do

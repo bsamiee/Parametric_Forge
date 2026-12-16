@@ -97,7 +97,14 @@ in
               ${record entry.name "ssh-keygen -y -f \"$keys/${entry.name}\""}
             '') items}
             ${lib.optionalString (!host.keys.items ? host) (
-              record "host" "ssh-keyscan -q -t ed25519 ${host.fqdn} | cut -d' ' -f2-"
+              record "host" (
+                lib.removeSuffix "\n" ''
+                  case ''${HOSTNAME%%.*} in
+                    ${lib.escapeShellArg name}) cat /etc/ssh/ssh_host_ed25519_key.pub ;;
+                    *) ssh-keyscan -q -t ed25519 ${lib.escapeShellArg host.fqdn} | cut -d' ' -f2- ;;
+                  esac
+                ''
+              )
             )}
             ${lib.optionalString host.deploy ''
               grep -Fxq -- ${item name "ROOT_PASSWORD"} <<<"$titles" ||

@@ -2,10 +2,20 @@
   lib,
   mkDerived,
   portOptions,
+  self,
   siteOptions,
   ...
 }:
 let
+
+  # --- [LINUX_BUILDER] ------------------------------------------------------------------
+
+  builders =
+    hosts:
+    lib.filterAttrs (_: host: lib.elem "linux-builder" host.aspects) hosts
+    |> lib.mapAttrs (
+      name: _: self.darwinConfigurations.${name}.config.nix.linux-builder.package.nixosConfig
+    );
 
   # --- [KEYS] ---------------------------------------------------------------------------
 
@@ -16,6 +26,19 @@ let
       "github.com".publicKey =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
     }
+    // lib.mapAttrs' (
+      name: guest:
+      lib.nameValuePair "${name}-builder" {
+        # nix-darwin sets HostKeyAlias for the local builder.
+        hostNames = [
+          "linux-builder"
+          "${name}-builder"
+        ];
+        publicKey = lib.removeSuffix "\n" (
+          builtins.readFile guest.environment.etc."ssh/ssh_host_ed25519_key.pub".source
+        );
+      }
+    ) (builders hosts)
     // (
       lib.filterAttrs (_: peer: peer.keys.host != null) hosts
       |> lib.mapAttrs (
@@ -34,10 +57,9 @@ let
     name: entry: "${lib.concatStringsSep "," (entry.hostNames or [ name ])} ${entry.publicKey}\n"
   );
   sshAuthorizedKeys =
-    { user, site, ... }:
-    lib.uniqueStrings (
-      [ user.signingKey ] ++ lib.remove null (lib.mapAttrsToList (_: peer: peer.keys.user) site.hosts)
-    );
+    { site, ... }:
+    lib.mapAttrsToList (_: peer: peer.keys.user) site.hosts |> lib.remove null |> lib.uniqueStrings;
+  sshLoginKeys = local: sshAuthorizedKeys local ++ lib.attrValues local.user.sshClients;
 
   # --- [SERVER_SETTINGS] -----------------------------------------------------------------
 
@@ -52,6 +74,33 @@ let
   renderSshdConfig =
     site: lib.concatMapAttrsStringSep "" (key: value: "${key} ${toString value}\n") (sshdSettings site);
 
+  # --- [CODEX] --------------------------------------------------------------------------
+
+  # The calling process keeps the model session. Each peer serves tools over SSH stdio.
+  sshEnvironments = site: source: {
+    environments =
+      lib.getAttrs source.peers site.hosts
+      |> lib.filterAttrs (
+        _: peer:
+        peer.modality == "vm-parallels"
+        || lib.any (role: lib.elem role peer.roles) [
+          "workstation"
+          "agent-host"
+        ]
+      )
+      |> lib.mapAttrsToList (
+        name: _: {
+          id = name;
+          program = "ssh";
+          args = [
+            "-T"
+            name
+            "codex exec-server --listen stdio"
+          ];
+        }
+      );
+  };
+
   # --- [CLIENT_BLOCKS] ------------------------------------------------------------------
 
   sshValue = value: { bool = lib.boolToYesNo value; }.${builtins.typeOf value} or (toString value);
@@ -65,7 +114,8 @@ let
     { hosts, network, ... }:
     source:
     let
-      peers = lib.attrValues (removeAttrs hosts [ source.name ]);
+      peers = lib.attrVals source.peers hosts;
+      guests = builders hosts;
       # Win32-OpenSSH has no connection sharing.
       multiplex = lib.optionalAttrs (source.class != "windows");
     in
@@ -76,14 +126,43 @@ let
         User = peer.user;
       };
     }) peers
-    ++ map (peer: {
-      pattern = "${peer.name}-direct ${peer.name}.${network.domain} ${peer.address}";
+    ++ lib.concatMap (
+      peer:
+      lib.optionals peer.deploy [
+        {
+          pattern = "${peer.name}-direct ${peer.name}.${network.domain}";
+          settings.HostName = peer.address;
+        }
+        {
+          pattern = lib.concatStringsSep " " (
+            [
+              "${peer.name}-direct"
+              "${peer.name}.${network.domain}"
+            ]
+            ++ peer.addresses
+          );
+          settings = {
+            User = "root";
+          }
+          // multiplex { ControlPath = "none"; };
+        }
+      ]
+    ) peers
+    ++ lib.mapAttrsToList (name: guest: {
+      pattern =
+        "${name}-builder"
+        + lib.optionalString (
+          source.launchHost == name || lib.length (lib.attrNames guests) == 1
+        ) " linux-builder";
       settings = {
-        HostName = peer.address;
-        User = "root";
-      }
-      // multiplex { ControlPath = "none"; };
-    }) (lib.filter (peer: peer.address != null) peers)
+        ProxyJump = name;
+        HostName = "127.0.0.1";
+        HostKeyAlias = "${name}-builder";
+        Port = guest.virtualisation.darwin-builder.hostPort;
+        User = hosts.${name}.user;
+        ConnectTimeout = 60;
+      };
+    }) (removeAttrs guests [ source.name ])
     ++ [
       {
         pattern = "github.com";
@@ -93,6 +172,7 @@ let
         pattern = "*";
         settings = {
           BatchMode = true;
+          ConnectTimeout = 10;
           ServerAliveInterval = 15;
           ExitOnForwardFailure = true;
           IdentityAgent = "none";
@@ -116,7 +196,9 @@ in
       renderSshdConfig
       sshAuthorizedKeys
       sshClientBlocks
+      sshEnvironments
       sshKnownHosts
+      sshLoginKeys
       ;
   };
 
@@ -142,9 +224,9 @@ in
         # NixOS renders extraConfig before its ordered Host blocks.
         programs.ssh.extraConfig = lib.mkBefore (
           ''
-            Match sessiontype subsystem
+            Match sessiontype subsystem,none
               ControlPath none
-            Match command "rsync --server*,docker system dial-stdio*,nix-daemon --stdio*,nix-store --serve*"
+            Match command "rsync --server*,docker *dial-stdio*,nix-daemon --stdio*,nix-store --serve*"
               ControlPath none
           ''
           + lib.optionalString (builderHosts != [ ]) ''
@@ -161,11 +243,7 @@ in
     # --- [DARWIN] -----------------------------------------------------------------------
 
     darwin.base =
-      { config, lib, ... }:
-      let
-        inherit (config.local) user;
-        inherit (config.local.site.network.tailnet) cidrs;
-      in
+      { config, ... }:
       {
 
         # --- [CLIENT]
@@ -174,11 +252,10 @@ in
 
         # --- [REMOTE_LOGIN]
 
-        services.openssh.extraConfig =
-          renderSshdConfig config.local.site
-          + lib.optionalString (cidrs != [ ]) ''
-            AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") cidrs}
-          '';
+        services.openssh.extraConfig = renderSshdConfig config.local.site + ''
+          AuthenticationMethods publickey
+          AuthorizedKeysFile none
+        '';
 
         # --- [KEY_EXCHANGE]
 
@@ -262,14 +339,6 @@ in
             user = "root";
             group = "root";
           };
-          # Keep the standard OpenSSH paths pointed at the persistent host key.
-          environment.etc = lib.genAttrs' [ "" ".pub" ] (
-            suffix:
-            lib.nameValuePair "ssh/ssh_host_ed25519_key${suffix}" {
-              source = hostKeyPath + suffix;
-              mode = "direct-symlink";
-            }
-          );
 
           # --- [SWITCH_CHECKS]
 
@@ -297,6 +366,14 @@ in
     };
 
     # --- [HOME_MANAGER] -----------------------------------------------------------------
+
+    homeManager.dev =
+      { config, pkgs, ... }:
+      {
+        home.file.".codex/environments.toml".source = (pkgs.formats.toml { }).generate "environments.toml" (
+          sshEnvironments config.local.site config.local.host
+        );
+      };
 
     homeManager.base =
       {
@@ -347,7 +424,6 @@ in
           package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
           settings."*" = {
             StrictHostKeyChecking = "accept-new";
-            ConnectTimeout = 10;
           }
           // lib.optionalAttrs (magicDnsSuffix != null) {
             CanonicalizeHostname = true;

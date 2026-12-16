@@ -31,12 +31,18 @@
         "sha256"
       ];
       remotes =
-        lib.genAttrs host.peers (name: {
-          type = "sftp";
-          ssh = "${lib.getExe' (lib.defaultTo pkgs.openssh config.programs.ssh.package) "ssh"} -oBatchMode=yes -oControlPath=none ${name}";
-          # External ssh validates host keys, and rclone notices their absence on every call unless told none
-          known_hosts_file = "none";
-        })
+        lib.genAttrs host.peers (
+          name:
+          {
+            type = "sftp";
+            ssh = "${lib.getExe' (lib.defaultTo pkgs.openssh config.programs.ssh.package) "ssh"} -oControlPath=none ${name}";
+            # External ssh verifies the host against the system file.
+            known_hosts_file = "none";
+          }
+          // lib.optionalAttrs (config.local.site.hosts.${name}.class == "windows") {
+            shell_type = "powershell";
+          }
+        )
         // {
           b2 = {
             type = "b2";

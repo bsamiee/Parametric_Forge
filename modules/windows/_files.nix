@@ -6,9 +6,10 @@
   renderKnownHosts,
   renderSshConfig,
   renderSshdConfig,
-  sshAuthorizedKeys,
   sshClientBlocks,
+  sshEnvironments,
   sshKnownHosts,
+  sshLoginKeys,
   row,
   share,
   paths,
@@ -101,18 +102,22 @@ in
     "%ProgramData%\\ssh\\sshd_config" = pkgs.writeText "sshd_config" (
       renderSshdConfig config.local.site
       + ''
+        HostKey __PROGRAMDATA__/ssh/ssh_host_ed25519_key
         PasswordAuthentication no
         Include "${openssh}/sshd_config_default"
       ''
     );
     "%ProgramData%\\ssh\\administrators_authorized_keys" = pkgs.writeText "authorized_keys" (
-      lib.concatLines (sshAuthorizedKeys config.local)
+      lib.concatLines (sshLoginKeys config.local)
     );
     "%ProgramData%\\ssh\\ssh_known_hosts" = pkgs.writeText "ssh_known_hosts" (
       renderKnownHosts (sshKnownHosts config.local.site)
     );
     "%ProgramData%\\ssh\\ssh_config" = pkgs.writeText "ssh_config" (
       renderSshConfig (sshClientBlocks config.local.site row)
+    );
+    "%USERPROFILE%\\.codex\\environments.toml" = toml.generate "environments.toml" (
+      sshEnvironments config.local.site row
     );
     # Tailscale logging off, as on the Mac
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" =
