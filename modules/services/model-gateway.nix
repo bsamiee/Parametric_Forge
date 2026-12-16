@@ -10,43 +10,59 @@ let
 
   name = "model-gateway";
   port = 8080;
-  # One address for every client, on the first host that runs the gateway
-  host = lib.findFirst (host: lib.elem name hosts.${host}.aspects) null (lib.attrNames hosts);
+  # One address for every client, on the sole host that runs the gateway
+  host = lib.findSingle (
+    peer: lib.elem name hosts.${peer}.aspects
+  ) null (throw "${name}: more than one host enables ${name}") (lib.attrNames hosts);
+  url = lib.mapNullable (peer: "http://${peer}:${toString port}") host;
 
   # --- [KEYS] ---------------------------------------------------------------------------
 
-  # API keys by provider, one per paying organization or project, in the order their credit expires.
-  # Subscription sign-ins stay in their own clients, since Anthropic and Google bar routing them through a proxy
+  # API keys by Bifrost provider name, one 1Password item title per paying organization or project.
+  # Subscription sign-ins stay in their own clients, since Anthropic, OpenAI and Google bar routing them through a proxy
   keys = {
-    anthropic = [ "ANTHROPIC_API_KEY" ];
-    gemini = [
-      "GEMINI_API_KEY"
-      "GEMINI_API_KEY_SECONDARY"
-      "GEMINI_API_KEY_TERTIARY"
+    anthropic = [
+      "ANTHROPIC_API_KEY"
+    ]
+    ++ map (organization: "ANTHROPIC_API_KEY_${organization}") [
+      "INFO"
+      "ASGHAR"
+      "CONSTRUCTION"
+      "DESIGN"
+      "BEHYADEHTO"
+      "REALTY"
+      "PERSONAL"
     ];
+    openai = [
+      "OPENAI_API_KEY"
+      "OPENAI_API_KEY_BEHYADEHTO"
+    ];
+    gemini =
+      config.local.google.slots
+      |> lib.attrValues
+      |> lib.catAttrs "geminiKeyEnv"
+      |> lib.filter (variable: variable != null)
+      |> lib.unique;
   };
-  password = "MODEL_GATEWAY_PASSWORD";
-  # Server variables, each one an opnix secret under its camel-case name
-  variables = lib.concatLists (lib.attrValues keys) ++ [ password ];
+  variables = lib.unique (lib.concatLists (lib.attrValues keys));
 in
 {
 
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  _module.args.modelGateway = url;
+
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  config = {
-    local.secrets.refs = {
-      ANTHROPIC_API_KEY = { };
-      # Spend by key reads back under the owner's username with this password
-      ${password} = {
-        field = "password";
-        session = true;
-      };
-    };
-    _module.args.modelGateway = lib.mapNullable (host: "http://${host}:${toString port}") host;
+  local.secrets.refs = lib.genAttrs variables (_: { });
 
-    # --- [OUTPUTS] ----------------------------------------------------------------------
+  # --- [OUTPUTS] ------------------------------------------------------------------------
 
-    flake.modules.nixos.${name} =
+  flake.modules = {
+
+    # --- [NIXOS]
+
+    nixos.${name} =
       { config, ... }:
       let
         opnix = config.services.onepassword-secrets;
@@ -82,28 +98,44 @@ in
           settings = {
             source_of_truth = "config.json";
             client = {
-              # Every tailnet device belongs to the owner
+              # Every tailnet device belongs to the owner, so neither inference nor the management API asks who is calling
               enforce_auth_on_inference = false;
+              whitelisted_routes = [ "/api/*" ];
               # Spend by key needs counts and prices, not prompts
               disable_content_logging = true;
             };
-            governance.auth_config = {
-              is_enabled = true;
-              admin_username = config.local.user.username;
-              admin_password = "env.${password}";
-            };
-            # A session stays on one key, which keeps its prompt cache, and moves when the provider reports empty credit.
-            # Each weight is a millionth of the one before it, so a new session takes the first key that still has credit
-            providers = lib.mapAttrs (_: names: {
-              keys = lib.imap0 (index: key: {
-                name = key;
-                value = "env.${key}";
-                models = [ "*" ];
-                weight = lib.foldl' (weight: _: weight * 1.0e-6) 1.0 (lib.range 1 index);
-              }) names;
-            }) keys;
+            # Keys are drawn evenly. A session stays on its key, which keeps its prompt cache, and moves when the provider refuses that key
+            providers =
+              keys
+              |> lib.filterAttrs (_: names: names != [ ])
+              |> lib.mapAttrs (
+                _: names: {
+                  keys = map (key: {
+                    name = key;
+                    value = "env.${key}";
+                    models = [ "*" ];
+                    use_for_batch_api = true;
+                  }) names;
+                }
+              );
           };
         };
       };
+
+    # --- [HOME_MANAGER]
+
+    homeManager.base = lib.optionalAttrs (url != null) {
+      # Pi sends every OpenAI and Gemini request to the gateway, which adds the paying key
+      programs.pi-coding-agent.models.providers =
+        lib.mapAttrs
+          (_: path: {
+            baseUrl = "${url}${path}";
+            apiKey = "gateway";
+          })
+          {
+            openai = "/openai/v1";
+            google = "/genai/v1beta";
+          };
+    };
   };
 }
