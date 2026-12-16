@@ -62,16 +62,11 @@
             name: value:
             if value == null then "--unset ${name}" else "--set ${name} ${lib.escapeShellArg value}"
           ) (settings pool);
-        defaulted =
-          pool:
-          lib.concatMapAttrsStringSep " " (name: value: "--set-default ${name} ${lib.escapeShellArg value}") (
-            environment pool
-          );
 
         # --- [BUILDBROKER_PACKAGE]
 
         # Tool wrappers exec buildbroker run directly, in place of upstream's /bin/sh scripts
-        # Each pool's command defaults to its pool and its wrappers pin it, while a nested run joins the jobserver it
+        # Each pool's command and wrappers are pinned to it, while a nested run joins the jobserver it
         # inherits or the admission an ancestor in its own pool holds
         buildbrokerPkg = pkgs.symlinkJoin {
           name = "buildbroker-wrapped";
@@ -84,7 +79,7 @@
             pool:
             ''
               rm -f "$out/bin/${pool.program}"
-              makeBinaryWrapper ${lib.getExe pkgs.local.buildbroker} "$out/bin/${pool.program}" ${defaulted pool}
+              makeBinaryWrapper ${lib.getExe pkgs.local.buildbroker} "$out/bin/${pool.program}" ${pinned pool}
             ''
             + lib.concatMapStrings (tool: ''
               makeBinaryWrapper ${lib.getExe pkgs.local.buildbroker} "$out/share/${cfg.wrapperSubdir}/${tool}" ${pinned pool} --add-flags "run ${tool}"
