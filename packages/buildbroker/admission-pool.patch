@@ -1,0 +1,138 @@
+diff --git a/src/run.rs b/src/run.rs
+index 8fa983b..5351a6f 100644
+--- a/src/run.rs
++++ b/src/run.rs
+@@ -26,12 +26,13 @@
+ 
+ //! Shared-budget execution with OS-string argument forwarding.
+ 
+-use crate::{execution_admission, inherited, wrapper_paths};
++use crate::{execution_admission, inherited, runtime::Paths, wrapper_paths};
+ use anyhow::{Context, Result, ensure};
+ use std::env;
+ use std::ffi::{OsStr, OsString};
+ use std::fmt;
+ use std::fs;
++use std::iter;
+ use std::ops::ControlFlow;
+ use std::os::unix::fs::PermissionsExt;
+ use std::os::unix::process::CommandExt;
+@@ -178,15 +179,59 @@ fn is_flag_metadata<'a>(
+     )
+ }
+ 
+-/// Recognizes read-only metadata and diagnostic invocations that need no jobserver slot.
++/// Recognizes invocations outside a tool's build subcommands, or asking one of them for help.
++///
++/// Tools that parallelize internally and serve long-lived work (servers, REPLs, scripts, apps) through the
++/// same executable take a slot only for the subcommands that build, so a slot never outlives a build.
++fn is_outside_builds(args: &[&str], builds: &[&str]) -> bool {
++    args.iter().any(|arg| matches!(*arg, "--help" | "-h" | "-?"))
++        || !args.iter().find(|arg| !arg.starts_with('-')).is_some_and(|verb| builds.contains(verb))
++}
++
++/// Recognizes invocations that need no slot: metadata, diagnostics, and work outside a tool's builds.
+ fn is_metadata_command(name: &OsStr, args: &[OsString]) -> bool {
+     let tool = Path::new(name).file_name().and_then(OsStr::to_str).unwrap_or("");
+-    let mut before_sep = args.iter().take_while(|arg| *arg != "--").filter_map(|arg| arg.to_str());
++    let before_sep: Vec<&str> =
++        args.iter().take_while(|arg| *arg != "--").filter_map(|arg| arg.to_str()).collect();
++    let mut flags = before_sep.iter().copied();
+     match tool {
+         "buildbroker" => true,
+-        "cargo" => is_cargo_metadata(before_sep),
++        "cargo" => is_cargo_metadata(flags),
++        "dotnet" => is_outside_builds(
++            &before_sep,
++            &["build", "clean", "format", "msbuild", "pack", "publish", "restore", "test"],
++        ),
++        "swift" => is_outside_builds(&before_sep, &["build", "test"]),
++        "swiftlint" => is_outside_builds(&before_sep, &["analyze"]),
++        "xcodebuild" => is_flag_metadata(
++            flags,
++            &[
++                "-checkFirstLaunchStatus",
++                "-create-xcframework",
++                "-downloadAllPlatforms",
++                "-downloadComponent",
++                "-downloadPlatform",
++                "-exportArchive",
++                "-exportNotarizedApp",
++                "-help",
++                "-importComponent",
++                "-importPlatform",
++                "-license",
++                "-list",
++                "-resolvePackageDependencies",
++                "-runFirstLaunch",
++                "-showBuildSettings",
++                "-showComponent",
++                "-showdestinations",
++                "-showsdks",
++                "-showTestPlans",
++                "-usage",
++                "-version",
++            ],
++            &[],
++        ),
+         "make" => is_flag_metadata(
+-            before_sep,
++            flags,
+             &["-v", "--version", "-h", "--help"],
+             &[
+                 "-C",
+@@ -203,15 +248,25 @@ fn is_metadata_command(name: &OsStr, args: &[OsString]) -> bool {
+                 "--what-if",
+             ],
+         ),
++        // Subtools under -t inspect or clean the build graph and run no build edge.
+         "ninja" => is_flag_metadata(
+-            before_sep,
+-            &["--version", "-h", "--help"],
+-            &["-C", "-f", "-d", "-t", "-w", "-j", "-k", "-l"],
++            flags,
++            &["--version", "-h", "--help", "-t"],
++            &["-C", "-f", "-d", "-w", "-j", "-k", "-l"],
+         ),
+-        _ => before_sep.any(|arg| matches!(arg, "--version" | "-V" | "--help" | "-h")),
++        _ => flags.any(|arg| matches!(arg, "--version" | "-V" | "--help" | "-h")),
+     }
+ }
+ 
++/// Runtime directories of the pools whose admissions the calling process tree holds.
++const ADMITTED: &str = "BUILDBROKER_ADMITTED";
++
++/// Whether admitted commands receive the pool as their jobserver, which a pool that only admits withholds:
++/// a slot it grants is the whole of a run, and its holder leaves no token for jobserver clients beneath it.
++fn advertises() -> bool {
++    env::var_os("BUILDBROKER_JOBSERVER").is_none_or(|value| value != "0")
++}
++
+ /// Replaces the process with a command using inherited or newly acquired job capacity.
+ pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Result<()> {
+     let args: Vec<OsString> = arguments.collect();
+@@ -226,10 +281,21 @@ pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Res
+         inherited::configure(&client, &mut command);
+         return Err(command.exec()).context("cannot execute command");
+     }
++    let runtime = Paths::locate()?;
++    let admitted = env::var_os(ADMITTED).unwrap_or_default();
++    let held: Vec<_> =
++        env::split_paths(&admitted).filter(|directory| !directory.as_os_str().is_empty()).collect();
++    // A command its own pool admitted further up the tree runs on that admission, as waiting would never end.
++    if held.contains(&runtime) {
++        return Err(command.exec()).context("cannot execute command");
++    }
+     let allocation = execution_admission::acquire(&env::current_exe()?)?;
+-    let mut flags = OsString::from("-j --jobserver-auth=fifo:");
+-    flags.push(&allocation.fifo);
+-    inherited::flags(&mut command, &flags);
++    command.env(ADMITTED, env::join_paths(iter::once(runtime).chain(held))?);
++    if advertises() {
++        let mut flags = OsString::from("-j --jobserver-auth=fifo:");
++        flags.push(&allocation.fifo);
++        inherited::flags(&mut command, &flags);
++    }
+     Err(command.exec()).context("cannot execute command")
+ }
+ 
