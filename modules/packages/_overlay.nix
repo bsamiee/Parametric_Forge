@@ -717,6 +717,7 @@ let
             "grasshopper2"
             "rhinocommon"
           ]}
+          cp ${final.local.language-ext}/*.nupkg "$out/"
         '';
       };
   };

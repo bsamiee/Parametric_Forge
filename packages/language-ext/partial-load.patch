@@ -1,0 +1,32 @@
+diff --git a/LanguageExt.Core/Traits/Resolve/Resolver.cs b/LanguageExt.Core/Traits/Resolve/Resolver.cs
+index adc01450..7f82aa2c 100644
+--- a/LanguageExt.Core/Traits/Resolve/Resolver.cs
++++ b/LanguageExt.Core/Traits/Resolve/Resolver.cs
+@@ -35,7 +35,7 @@ internal static class Resolver
+     static Type? FindType(Assembly? asm, string name)
+     {
+         if (asm is null) return null;
+-        var types = asm.DefinedTypes
++        var types = LoadedTypes(asm)
+                        .Where(t => t.IsClass || t.IsValueType)
+                        .Where(t => t.Name == name)
+                        .ToArray();
+@@ -48,6 +48,18 @@ internal static class Resolver
+                };
+     }
+ 
++    static IEnumerable<Type> LoadedTypes(Assembly asm)
++    {
++        try
++        {
++            return asm.GetTypes();
++        }
++        catch (ReflectionTypeLoadException partial)
++        {
++            return partial.Types.OfType<Type>();
++        }
++    }
++
+     static Assembly? LoadAssembly(AssemblyName name)
+     {
+         try
