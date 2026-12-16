@@ -76,6 +76,10 @@ in
             ${lib.optionalString (!host.keys.items ? host) (
               record "host" "ssh-keyscan -q -t ed25519 ${host.fqdn} | cut -d' ' -f2-"
             )}
+            # A guest makes its own user key during setup
+            ${lib.optionalString (host.launchHost != null && !host.keys.items ? user) (
+              record "user" "ssh ${host.fqdn} ssh-keygen -y -f .ssh/id_ed25519"
+            )}
             ${lib.optionalString host.deploy ''
               op item get ${item name "ROOT_PASSWORD"} --vault ${vault} >/dev/null 2>&1 ||
                 op item create --vault ${vault} --category password --title ${item name "ROOT_PASSWORD"} --generate-password=32,letters,digits >/dev/null

@@ -14,6 +14,7 @@
         "t3Environment": "46de69bc-2cfd-4be9-bf8a-16981fd72f76"
     },
     "windows": {
-        "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBsDM3fRQyfxktMbpAd6TSclc3LCMyDb0SM0zM4023Lu"
+        "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBsDM3fRQyfxktMbpAd6TSclc3LCMyDb0SM0zM4023Lu",
+        "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIITBAUFWdGx6cx1zC0f5a4Bi6ZoJVIg0Vwx8yBfGql9D"
     }
 }

@@ -279,6 +279,10 @@ in
                   status = "Running";
                 };
               }
+              # Other hosts know the guest by its own key, since an agent locked in the desktop session leaves SSH waiting
+              (script "ssh-key" [ "Microsoft.OpenSSH.Preview" ] "Test-Path -LiteralPath $HOME\\.ssh\\id_ed25519"
+                "ssh-keygen -q -t ed25519 -N '' -C $env:USERNAME@${row.name} -f $HOME\\.ssh\\id_ed25519"
+              )
               # 1Password's agent serves the OpenSSH pipe only while no stock agent service holds it
               {
                 type = "Microsoft.Windows/Service";

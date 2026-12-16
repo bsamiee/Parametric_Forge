@@ -116,11 +116,14 @@ in
         block:
         block
         // {
-          settings = removeAttrs block.settings [
-            "ControlMaster"
-            "ControlPath"
-            "ControlPersist"
-          ];
+          settings =
+            removeAttrs block.settings [
+              "ControlMaster"
+              "ControlPath"
+              "ControlPersist"
+            ]
+            # Hosts take the guest's own key, and GitHub stays with 1Password's agent
+            // lib.optionalAttrs (block.settings ? HostName) { IdentityAgent = "none"; };
         }
       )
       |> renderSshConfig
