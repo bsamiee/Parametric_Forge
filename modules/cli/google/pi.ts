@@ -68,8 +68,7 @@ function connect(model: string, context: ExtensionContext | undefined, inTurn: (
 
     const closed = once(owner, "close")
         .then(
-            ([code, signal]) =>
-                refusal ?? (code === 0 ? undefined : runtimeError(diagnostic.trim() || `Colab exited with ${signal ?? code}`)),
+            ([code, signal]) => refusal ?? (code === 0 ? undefined : runtimeError(diagnostic.trim() || `Colab exited with ${signal ?? code}`)),
             (error: unknown) => (error instanceof Error ? error : runtimeError(String(error))),
         )
         .then((failure) => {
@@ -171,7 +170,7 @@ export default function colab(pi: ExtensionAPI) {
         inTurn = true;
         runtime?.activity(true);
     });
-    pi.on("agent_settled", ({ aborted }) => {
+    pi.on("agent_settled", () => {
         inTurn = false;
         const active = runtime;
         if (active?.signal.aborted) {

@@ -21,14 +21,14 @@ from uuid import uuid4
 
 from colab_cli.auth import AuthProvider
 from colab_cli.cli import app
-from colab_cli.client import ColabRequestError, Operation, PublicShape, Runtime, Shape, Status, Variant
+from colab_cli.client import ColabRequestError, ListRuntimesResponse, Operation, PublicShape, Runtime, Shape, Status, Variant
 from colab_cli.commands.ssh import _CMD_SSH_MODE, _proxy_command  # ruff: ignore[import-private-name]
 from colab_cli.common import State, state
 from colab_cli.consumption import ConsumptionUserInfo
 from colab_cli.state import private_opener, SessionState
 from colab_cli.utils import get_status_code
 from google.auth.exceptions import GoogleAuthError
-from pydantic import BaseModel, Field, PydanticUserError, TypeAdapter, ValidationError
+from pydantic import BaseModel, PydanticUserError, ValidationError
 from requests.exceptions import RequestException
 from typer import Exit
 
@@ -67,9 +67,9 @@ def locked(lock: TextIO, /) -> bool:
 
 
 @contextmanager
-def owned(directories: Iterable[Path], /) -> Generator[Path]:
-    """Hold the first account no other Pi session on this host serves from."""
-    for directory in funded(directories):
+def owned(directories: Iterable[Path], specs: list[dict[str, str]], /) -> Generator[Path]:
+    """Hold the first account no other Pi session on this host serves from, one that holds a fitting machine first."""
+    for directory in sorted(funded(directories), key=lambda directory: held(use(State(), directory), specs) is None):
         with open(directory / "pi.lock", "a", encoding="utf-8", opener=private_opener) as lock:
             if locked(lock):
                 yield directory
@@ -81,6 +81,7 @@ def owned(directories: Iterable[Path], /) -> Generator[Path]:
 
 STOP_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
 PREFIX = "pi-"
+SITE = "https://colab.research.google.com/#create=true"
 # Colab's own search for a machine ends within about 30 seconds, so six waits cover a slow grant
 WAITS = 6
 
@@ -95,14 +96,23 @@ def uninterrupted() -> Generator[None]:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
-def call[T: BaseModel](path: str, schema: type[T] | None = None, /, **request: Any) -> T | None:
+def call[T: BaseModel](account: State, path: str, schema: type[T] | None = None, /, **request: Any) -> T | None:
     """Send one request to the Colab API, the route Colab documents for creating runtimes.
 
     The CLI's own `new` still asks through the tunnel endpoint, which answers a premium GPU with a
     30-second timeout page. Replace this with `new` once the CLI assigns through the API (its #260).
+
+    Returns:
+        The decoded reply, or None for a request with no schema.
     """
-    client = state.client
+    client = account.client
     return client._issue_request(urljoin(client.colab_public_api, path), schema=schema, **request)  # ruff: ignore[private-member-access]
+
+
+def held(account: State, specs: list[dict[str, str]], /) -> Runtime | None:
+    """Find a fitting machine the account holds that no launcher made, such as one connected on the Colab site."""
+    listed = call(account, "/v1beta/runtimes", ListRuntimesResponse).runtimes or ()
+    return next((machine for machine in listed if not machine.name.startswith(f"runtimes/{PREFIX}") and machine.runtime_spec.model_dump(mode="json") in specs), None)
 
 
 def label(spec: dict[str, str], /) -> str:
@@ -112,8 +122,8 @@ def label(spec: dict[str, str], /) -> str:
 def request(name: str, spec: dict[str, str], /) -> Runtime | None:
     """Ask once for one machine, printing Colab's reason when it refuses."""
     print(f"Requesting Colab {label(spec)}…", flush=True)
-    created = call("/v1beta/runtimes", Operation, method="POST", params={"runtimeId": name, "requestId": str(uuid4())}, json={"runtimeSpec": spec})
-    waits = (call(f"/v1/{created.name}:wait", Operation, params={"timeout": "30s"}) for _ in range(WAITS))
+    created = call(state, "/v1beta/runtimes", Operation, method="POST", params={"runtimeId": name, "requestId": str(uuid4())}, json={"runtimeSpec": spec})
+    waits = (call(state, f"/v1/{created.name}:wait", Operation, params={"timeout": "30s"}) for _ in range(WAITS))
     match created if created.done else next((wait for wait in waits if wait.done), created):
         case Operation(done=True, error=None, response=granted):
             return Runtime.model_validate(granted)
@@ -126,8 +136,8 @@ def request(name: str, spec: dict[str, str], /) -> Runtime | None:
 
 
 def release(name: str, /) -> None:
-    """Delete a runtime by the name this launcher chose, whether or not Colab still holds it."""
-    call(f"/v1beta/runtimes/{name}", method="DELETE", params={"allowMissing": "true"})
+    """Delete a runtime by name, whether or not Colab still holds it."""
+    call(state, f"/v1beta/runtimes/{name}", method="DELETE", params={"allowMissing": "true"})
     state.store.remove(name)
     state.history.log_event(name, "session_terminated", {"reason": "launcher"})
 
@@ -147,20 +157,26 @@ def record(name: str, granted: Runtime, /) -> SessionState:
     )
     state.store.add(session)
     state.history.log_event(name, "session_created", {"accelerator": spec.accelerator, "machine_shape": session.machine_shape, "url": link.url})
-    print(f"[colab] {label(spec.model_dump(mode='json'))} granted", flush=True)
+    print(f"[colab] {label(spec.model_dump(mode='json'))} {'granted' if name.startswith(PREFIX) else 'taken over from the Colab site'}", flush=True)
     return session
 
 
 @contextmanager
-def runtime(specs: Iterable[dict[str, str]], /) -> Generator[SessionState | None]:
-    """Hold the first machine Colab grants from a model's list, asking for each once.
+def runtime(specs: list[dict[str, str]], /) -> Generator[SessionState | None]:
+    """Hold a fitting machine the account already has, or the first one Colab grants from a model's list.
 
-    Colab's guidance for a refused machine is another eligible one or a later try, never a repeat.
+    The Colab site is granted machines the API is refused, so one connected there is taken over and
+    released like any other. Each machine is asked for once: Colab's guidance for a refusal is another
+    eligible machine or a later try, never a repeat.
+
+    Yields:
+        The session on the held machine, or None when Colab granted none.
     """
-    name = f"{PREFIX}{uuid4().hex[:12]}"
+    found = held(state, specs)
+    name = found.name.removeprefix("runtimes/") if found else f"{PREFIX}{uuid4().hex[:12]}"
     try:
         with uninterrupted():
-            granted = next(filter(None, (request(name, spec) for spec in specs)), None)
+            granted = found or next(filter(None, (request(name, spec) for spec in specs)), None)
             session = granted and record(name, granted)
         yield session
     finally:
@@ -257,7 +273,7 @@ def serve(directories: Iterable[Path], program: str, catalog_path: str, model: s
     row = next((entry for entry in catalog if entry["id"] == model), None)
     if row is None:
         raise ValueError(f"Unknown Colab model: {model}")
-    with open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as control, owned(directories) as directory, tempfile.TemporaryDirectory(prefix="colab-", dir="/tmp") as scratch:
+    with open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as control, owned(directories, row["specs"]) as directory, tempfile.TemporaryDirectory(prefix="colab-", dir="/tmp") as scratch:
         use(state, directory)
         print(f"[colab] {directory.name} pays for this runtime", flush=True)
         # A launcher that died left its runtime in the store
@@ -269,7 +285,7 @@ def serve(directories: Iterable[Path], program: str, catalog_path: str, model: s
             if session is None:
                 machines = " or ".join(map(label, row["specs"]))
                 others = ", ".join(entry["name"] for entry in catalog if entry["id"] != model)
-                message = f"Colab has no {machines} free now; switch to {others} or try again later."
+                message = f"The Colab API has no {machines} free now. The Colab site is granted machines the API is refused: connect one at {SITE} and send again, or switch to {others}."
                 print(f"error {message}", file=sys.__stdout__, flush=True)
                 raise RuntimeError(message)
             # Input that is readable before the tunnel opens is Pi closing its side
