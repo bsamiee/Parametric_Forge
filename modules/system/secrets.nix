@@ -461,7 +461,7 @@ in
               exit 0
             }
 
-            mapfile -d $'\f' -t parts < <(op inject --in-file ${pkgs.writeText "session-secrets.tpl" bundleText})
+            mapfile -d $'\f' -t parts < <(op inject --no-warning --in-file ${pkgs.writeText "session-secrets.tpl" bundleText})
             wait "$!" || {
               printf 'WARNING: op inject failed; %s keeps its previous tokens. After rotating the service-account token, %s.\n' "$cache_file" ${
                 lib.escapeShellArg (
@@ -520,7 +520,7 @@ in
               '') fileRows}
             }
             [[ -z ''${seeds//$'\f'/} ]] || {
-              mapfile -d $'\f' -t files < <(printf %s "$seeds" | op inject)
+              mapfile -d $'\f' -t files < <(printf %s "$seeds" | op inject --no-warning)
               wait "$!"
               ${lib.concatImapStringsSep "\n" (index: path: ''
                 [[ -s ${lib.escapeShellArg path} || -z ''${files[${toString (index - 1)}]} ]] || {

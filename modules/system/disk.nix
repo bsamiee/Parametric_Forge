@@ -24,7 +24,7 @@ let
       } }}${separator}";
     in
     lib.concatStringsSep " && " [
-      "mapfile -d $'\\f' -t _du < <(printf ${lib.escapeShellArg tpl} | op inject)"
+      "mapfile -d $'\\f' -t _du < <(printf ${lib.escapeShellArg tpl} | op inject --no-warning)"
       "wait \"$!\""
       "known=$(printf '%s\\n' \"\${_du[1]}\" | ssh-keygen -y -f /dev/stdin)"
       "printf '%s' \"\${_du[0]}\" | ssh -p ${port} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=<(printf '[%s]:%s %s\\n' ${host.address} ${port} \"$known\") root@${host.address} luks-unlock"

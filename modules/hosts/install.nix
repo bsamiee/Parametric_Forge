@@ -90,7 +90,7 @@ in
                 op item create --vault ${vault} --category "API Credential" --title ${lib.escapeShellArg title} "token[concealed]=$(<"$keys/${kind}")" >/dev/null
               }
             '') host.keys.items}
-            mapfile -d $'\f' -t private < <(op inject --in-file ${template})
+            mapfile -d $'\f' -t private < <(op inject --no-warning --in-file ${template})
             wait "$!"
             ${lib.concatImapStringsSep "\n" (index: entry: ''
               printf '%s\n' "''${private[${toString (index - 1)}]}" >"$keys/${entry.name}"
@@ -253,7 +253,7 @@ in
                   op item create --vault ${vault} --category "API Credential" --title ${initrdKey} "token[concealed]=$(<initrd-key)" >/dev/null
                 }
               ''}
-              mapfile -d $'\f' -t value < <(op inject -i ${template})
+              mapfile -d $'\f' -t value < <(op inject --no-warning --in-file ${template})
               wait "$!"
               mkdir -p -- ${dirs}
               ${lib.concatImapStringsSep "\n" (

@@ -711,7 +711,7 @@ in
             # Only public keys cross the shared folder. Tools writes each private key as its owner before sshd starts.
             ps_quote() { printf "'%s'" "''${1//\'/\'\'}"; }
             [[ $entry == plan ]] || {
-              mapfile -d $'\f' -t secrets < <(op inject --in-file ${credentials})
+              mapfile -d $'\f' -t secrets < <(op inject --no-warning --in-file ${credentials})
               wait "$!"
               ${lib.concatImapStringsSep "\n" (
                 index: kind:
