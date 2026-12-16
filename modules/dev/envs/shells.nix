@@ -152,6 +152,9 @@ let
           };
           rows = toolchains.rows {
             inherit pkgs exists file;
+            uvRoots = lib.filter (prefix: exists "${prefix}/uv.lock") (
+              lib.concatLists (lib.attrValues top.routes)
+            );
           };
           toolRows = tools {
             inherit
@@ -285,15 +288,10 @@ let
                 ];
                 derivationArgs.allowSubstitutes = true;
               };
-              staticVars = lib.filterAttrs (_: builtins.isString) variables;
-              dynamicVars = lib.filterAttrs (_: builtins.isAttrs) variables;
-              editorDynamicVars = removeAttrs dynamicVars [ "VIRTUAL_ENV" ];
-              editorDynamicHash = builtins.substring 0 16 (
-                builtins.hashString "sha256" (builtins.toJSON editorDynamicVars)
-              );
               routesFile = (pkgs.formats.json { }).generate "${name}-routes.json" devEnvRoutes;
-              # Project root is the nearest locked flake above the working folder, unless the caller names it
-              staticActivate = pkgs.writeText "${name}-static-activate" ''
+              # Project root is the nearest locked flake above the working folder, unless the caller names it; commands run
+              # once every literal value is set
+              activate = pkgs.writeText "${name}-activate" ''
                 [[ -v dev_root ]] || {
                   dev_root=$(pwd -P)
                   until [[ -f $dev_root/flake.lock || -z $dev_root ]]; do dev_root=''${dev_root%/*}; done
@@ -302,53 +300,19 @@ let
                 export PATH="''${SESSION_PATH_PRIORITY:+$SESSION_PATH_PRIORITY:}${
                   lib.concatMapStringsSep ":" quote path
                 }''${PATH:+:$PATH}"
-                ${lib.concatLines (lib.mapAttrsToList renderVar staticVars)}
+                ${lib.concatLines (lib.mapAttrsToList renderVar (lib.filterAttrs (_: builtins.isString) variables))}
+                ${lib.concatLines (lib.mapAttrsToList renderVar (lib.filterAttrs (_: builtins.isAttrs) variables))}
               '';
-              activate = pkgs.writeText "${name}-activate" ''
-                source ${staticActivate}
-                ${lib.concatLines (lib.mapAttrsToList renderVar dynamicVars)}
-              '';
-              # Editors start servers from any folder; dynamic probes bake once per config + Xcode version
+              # Editors start servers from any folder, and each runs in the environment flakenv holds for this shell
               editorTools =
                 let
-                  bakeDynamic = pkgs.writeShellScript "bake-editor-env" ''
-                    set -Eeuo pipefail
-                    dev_root=$1 cache=$2 stamp=$3
-                    source ${staticActivate}
-                    ${lib.concatLines (lib.mapAttrsToList renderVar editorDynamicVars)}
-                    mkdir -p -- "''${cache%/*}"
-                    tmp="$cache.$$"
-                    trap 'rm -f -- "$tmp"' EXIT
-                    {
-                      printf '%s\n' "$stamp"
-                      ${lib.concatMapStrings (varName: ''
-                        [[ ! -v ${varName} ]] || printf 'export %s=%q\n' ${lib.escapeShellArg varName} "''$${varName}"
-                      '') (lib.attrNames editorDynamicVars)}
-                    } >"$tmp"
-                    mv -f -- "$tmp" "$cache"
-                  '';
                   devExec = pkgs.writeShellScript "dev-exec" ''
                     case $0 in
-                      /*/.cache/*) dev_root=''${0%/.cache/*} ;;
-                      */.cache/*) dev_root=$(cd -- "''${0%/.cache/*}" && pwd -P) ;;
+                      */.cache/*) root=(--root "''${0%/.cache/*}") ;;
+                      *) root=() ;;
                     esac
-                    source ${staticActivate}
-                    ${lib.optionalString (editorDynamicVars != { }) ''
-                      _cache="$dev_root/.cache/editor-tools.env"
-                      ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
-                        _xdev=''${DEVELOPER_DIR:-''${ /usr/bin/readlink /var/db/xcode_select_link 2>/dev/null || printf /Applications/Xcode.app/Contents/Developer; }}
-                        _xplist="$_xdev/../version.plist"
-                      ''}
-                      _stamp="# ${editorDynamicHash}:''${HOME-}:''${XDG_DATA_HOME-}${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ":\${_xdev}:\${TOOLCHAINS-}:\${EXTERNAL_TOOLCHAINS_DIR-}"}"
-                      _held=
-                      [[ -r $_cache${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin " && ( ! -e $_xplist || $_cache -nt $_xplist )"} ]] && IFS= read -r _held <"$_cache"
-                      [[ $_held == "$_stamp" ]] || ${bakeDynamic} "$dev_root" "$_cache" "$_stamp" 2>/dev/null || :
-                      if [[ -r $_cache ]]; then source "$_cache"; else ${lib.concatLines (lib.mapAttrsToList renderVar editorDynamicVars)} fi
-                      unset _cache _stamp _held${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin " _xdev _xplist"}
-                    ''}
-                    # One language server can serve several uv workspaces with different interpreters.
-                    unset VIRTUAL_ENV
-                    exec ${profile}/bin/"''${0##*/}" "$@"
+                    # One language server can serve several uv workspaces with different interpreters
+                    exec ${lib.getExe pkgs.local.flakenv} exec "''${root[@]}" --dev-shell ${name} -- ${lib.getExe' pkgs.coreutils "env"} -u VIRTUAL_ENV ${profile}/bin/"''${0##*/}" "$@"
                   '';
                 in
                 pkgs.runCommandLocal "${name}-editor-tools" { } ''

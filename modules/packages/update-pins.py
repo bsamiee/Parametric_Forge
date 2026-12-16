@@ -39,7 +39,7 @@ import msgspec
 class Mode(StrEnum):
     """Update stages in execution order, each holding its help text."""
 
-    FLAKE = (auto(), "update flake.lock, versions.json, and the statusbar toolchain channel")
+    FLAKE = (auto(), "update flake.lock and versions.json")
     PINS = auto(), "update release pins in pins.json"
     TOOLS = auto(), "update the Cargo, pnpm, and uv locks of local recipes"
     PACKAGES = auto(), "run the updateScript of each local recipe"
@@ -239,7 +239,6 @@ class Config(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     nixpkgs: str
     pins: str
     versions: str
-    toolchain: str
     casks: str
     locks: tuple[LockRow, ...]
     actions_lock: str
@@ -311,19 +310,6 @@ class FlakeLock(msgspec.Struct, frozen=True):
     nodes: Mapping[str, FlakeNode]
 
 
-class FlakeVersions(msgspec.Struct, frozen=True, rename="camel"):
-    """Versions record evaluated from flake lib.versions."""
-
-    rust_overlay_stable: str
-
-
-class FlakeMeta(msgspec.Struct, frozen=True, rename="camel"):
-    """Flake metadata evaluated for CI versions.json and statusbar toolchain updates."""
-
-    versions: FlakeVersions
-    ci_nix_conf: msgspec.Raw
-
-
 class LivecheckVersion(msgspec.Struct, frozen=True):
     """Version block inside a brew livecheck JSON entry."""
 
@@ -347,7 +333,6 @@ DECODE_RELEASES = msgspec.json.Decoder(tuple[GitHubRelease, ...]).decode
 DECODE_BLENDER = msgspec.json.Decoder(tuple[BlenderBuild, ...]).decode
 DECODE_PYPI = msgspec.json.Decoder(PyPIProject).decode
 DECODE_FLAKE_LOCK = msgspec.json.Decoder(FlakeLock).decode
-DECODE_FLAKE_META = msgspec.json.Decoder(FlakeMeta).decode
 DECODE_LIVECHECK = msgspec.json.Decoder(tuple[LivecheckEntry, ...]).decode
 DECODE_STR_MAP = msgspec.json.Decoder(dict[str, str]).decode
 
@@ -771,7 +756,7 @@ async def newest_nix(r: Resolver, /) -> str:
 
 
 async def update_flake(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[str], /) -> tuple[StageFailure, ...]:
-    """Update flake inputs, then derive the CI Nix release from upstream and the statusbar Rust channel from the lock."""
+    """Update flake inputs, then write the CI Nix release from upstream and the CI Nix settings from the flake."""
     lock = DECODE_FLAKE_LOCK((root / "flake.lock").read_bytes())
     root_inputs = lock.nodes[lock.root].inputs
     inputs = tuple(filter(pattern.search, root_inputs)) if pattern.pattern else ()
@@ -779,17 +764,9 @@ async def update_flake(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern
         sys.stdout.write(f"nix flake update: no flake input matches {pattern.pattern}\n")
         return ()
     await effect("nix", "flake", "update", *inputs, cwd=root, env=r.env, dry_run=r.dry_run)
-    raw = await run("nix", "eval", "--json", ".#lib", "--apply", "l: { inherit (l) versions ciNixConf; }", cwd=root, env=r.env)
-    meta = DECODE_FLAKE_META(raw.encode())
-    nix_ver, stable = await newest_nix(r), meta.versions.rust_overlay_stable
-    toolchain = root / cfg.toolchain
-    written(
-        root / cfg.versions,
-        msgspec.json.format(msgspec.json.encode({"nixConf": meta.ci_nix_conf, "nixVersion": nix_ver}, order="sorted"), indent=4).decode() + "\n",
-        f"nix {nix_ver}",
-        dry_run=r.dry_run,
-    )
-    written(toolchain, re.sub(r'^channel = "[^"]*"', f'channel = "{stable}"', toolchain.read_text(encoding="utf-8"), flags=re.MULTILINE), f"rust {stable}", dry_run=r.dry_run)
+    nix_conf = msgspec.Raw((await run("nix", "eval", "--json", ".#lib.ciNixConf", cwd=root, env=r.env)).encode())
+    nix_ver = await newest_nix(r)
+    written(root / cfg.versions, msgspec.json.format(msgspec.json.encode({"nixConf": nix_conf, "nixVersion": nix_ver}, order="sorted"), indent=4).decode() + "\n", f"nix {nix_ver}", dry_run=r.dry_run)
     return ()
 
 

@@ -701,7 +701,7 @@ index 79ae0d1..a38ad6c 100644
 +            (true, true) => Vec::new(),
 +            (partial, _) => {
 +                let catalog = if !stash
-+                    && *env::HK_STASH_UNTRACKED
++                    && Settings::get().stash_untracked
 +                    && !file_selection_reads_untracked(opts, self.defaults_to_staged_files())
 +                {
 +                    crate::git::git_read_raw_paths([

@@ -60,7 +60,6 @@ in
           nixpkgs = inputs.nixpkgs.outPath;
           pins = repoPath ./pins.json;
           versions = repoPath ../../.github/actions/nix-env/versions.json;
-          toolchain = repoPath ../../packages/zellij-statusbar/rust-toolchain.toml;
           casks = repoPath ../macos/Casks;
           locks = recipeLocks;
           actions_lock = repoPath ../../.github/workflows/actions.lock;

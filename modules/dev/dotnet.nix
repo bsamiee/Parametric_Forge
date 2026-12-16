@@ -113,6 +113,8 @@ in
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
           # MSBuild node reuse leaves orphaned processes and sockets on macOS
           MSBUILDDISABLENODEREUSE = "1";
+          # Workers run as threads of one process in place of a process per core
+          MSBUILDENABLEMULTITHREADED = "1";
         };
       };
   };

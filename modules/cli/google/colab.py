@@ -21,44 +21,28 @@ from uuid import UUID, uuid4
 
 from colab_cli.auth import AuthProvider
 from colab_cli.cli import app
-from colab_cli.client import (
-    Accelerator,
-    Assignment,
-    ColabRequestError,
-    GetAssignmentResponse,
-    PostAssignmentResponse,
-    Variant,
-    resolve_assign_shape,
-)
-from colab_cli.commands.ssh import _CMD_SSH_MODE, _proxy_command
+from colab_cli.client import Accelerator, Assignment, ColabRequestError, GetAssignmentResponse, PostAssignmentResponse, resolve_assign_shape, Variant
+from colab_cli.commands.ssh import _CMD_SSH_MODE, _proxy_command  # ruff: ignore[import-private-name]
 from colab_cli.common import state
-from colab_cli.state import SessionState, private_opener
+from colab_cli.state import private_opener, SessionState
 from colab_cli.utils import get_status_code
 from pydantic import BaseModel, PydanticUserError, ValidationError
 from requests.exceptions import RequestException
 from typer import Exit
 
-
 # --- [CLI] -------------------------------------------------------------------------------
+
 
 def cli(directory: Path, identity: str, args: list[str], /) -> None:
     """Keep explicit Google CLI options and use the selected account for every default."""
-    app(
-        prog_name="colab",
-        args=args,
-        default_map={"auth": AuthProvider.ADC.value, "config": str(directory / "sessions.json"), "ssh": {"identity": identity}},
-    )
+    app(prog_name="colab", args=args, default_map={"auth": AuthProvider.ADC.value, "config": str(directory / "sessions.json"), "ssh": {"identity": identity}})
 
 
 def usage_json() -> None:
     """Emit Colab's balance, hourly rate and assignment count as JSON."""
     state.auth_provider = AuthProvider.ADC
     usage = state.client.get_consumption_user_info()
-    document = {
-        "balance_cu": usage.paid_compute_units_balance,
-        "usage_rate": usage.consumption_rate_hourly,
-        "active_assignments": usage.assignments_count,
-    }
+    document = {"balance_cu": usage.paid_compute_units_balance, "usage_rate": usage.consumption_rate_hourly, "active_assignments": usage.assignments_count}
     sys.stdout.write(json.dumps(document, allow_nan=False) + "\n")
 
 
@@ -82,7 +66,7 @@ def remember(path: Path, claim: Claim, /) -> None:
     """Keep the previous complete record if interrupted while writing the endpoint."""
     staging = path.with_suffix(".tmp")
     try:
-        with open(staging, "w", opener=private_opener) as file:
+        with open(staging, "w", encoding="utf-8", opener=private_opener) as file:
             file.write(claim.model_dump_json())
             file.flush()
             os.fsync(file.fileno())
@@ -97,7 +81,7 @@ def remember(path: Path, claim: Claim, /) -> None:
 
 
 def lookup(claim: Claim, /) -> Assignment | GetAssignmentResponse:
-    match state.client._get_assignment(claim.request, Variant.GPU, claim.gpu, resolve_assign_shape(claim.gpu)):
+    match state.client._get_assignment(claim.request, Variant.GPU, claim.gpu, resolve_assign_shape(claim.gpu)):  # ruff: ignore[private-member-access]
         case (Assignment() | GetAssignmentResponse()) as result:
             return result
         case _:
@@ -123,7 +107,7 @@ def allocate(path: Path, claim: Claim, /) -> PostAssignmentResponse | Assignment
             pending = claim.model_copy(update={"prior_endpoints": endpoints()})
             remember(path, pending)
             try:
-                result = state.client._post_assignment(claim.request, token, Variant.GPU, claim.gpu, resolve_assign_shape(claim.gpu))
+                result = state.client._post_assignment(claim.request, token, Variant.GPU, claim.gpu, resolve_assign_shape(claim.gpu))  # ruff: ignore[private-member-access]
             except ColabRequestError as error:
                 match get_status_code(error):
                     case HTTPStatus.SERVICE_UNAVAILABLE:
@@ -140,9 +124,11 @@ def allocate(path: Path, claim: Claim, /) -> PostAssignmentResponse | Assignment
                         raise
                     case _:
                         raise
-            if not isinstance(result, PostAssignmentResponse):
-                raise RuntimeError(f"Colab returned no assignment for {claim.name}")
-            return result
+            match result:
+                case PostAssignmentResponse():
+                    return result
+                case _:
+                    raise RuntimeError(f"Colab returned no assignment for {claim.name}")
 
 
 def unassign(name: str, endpoint: str, /) -> None:
@@ -207,6 +193,7 @@ def assignment(path: Path, gpu: Accelerator, /) -> Generator[SessionState | None
 
 # --- [SSH] --------------------------------------------------------------------------------
 
+
 def read_ready(control: BinaryIO, runtime: subprocess.Popen[bytes], model: str, /) -> bytes | None:
     remote = runtime.stdout
     if remote is None:
@@ -261,11 +248,7 @@ def forward(ssh: list[str], host: str, port: int, /) -> str:
     loopback = "127.0.0.1"
     with socket.create_server((loopback, 0)) as listener:
         local_port = listener.getsockname()[1]
-    subprocess.run(
-        [*ssh, "-O", "forward", "-L", f"{loopback}:{local_port}:{loopback}:{port}", host],
-        check=True,
-        timeout=15,
-    )
+    subprocess.run([*ssh, "-O", "forward", "-L", f"{loopback}:{local_port}:{loopback}:{port}", host], check=True, timeout=15)
     health = HTTPConnection(loopback, local_port, timeout=10)
     try:
         health.request("GET", "/health")
@@ -336,6 +319,7 @@ def tunnel(control: BinaryIO, program: Path, model: str, context: str, identity:
 
 # --- [LAUNCHER] ---------------------------------------------------------------------------
 
+
 def serve(directory: Path, program: str, gpus: str, model: str, context: str, /) -> None:
     state.auth_provider = AuthProvider.ADC
     state.config_path = str(directory / "sessions.json")
@@ -343,7 +327,7 @@ def serve(directory: Path, program: str, gpus: str, model: str, context: str, /)
     journal = directory / "pi-assignment.json"
 
     with (
-        open(directory / "pi.lock", "a+", opener=private_opener) as lock,
+        open(directory / "pi.lock", "a+", encoding="utf-8", opener=private_opener) as lock,
         open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as control,
         tempfile.TemporaryDirectory(prefix="colab-", dir="/tmp") as scratch,
     ):
@@ -374,10 +358,7 @@ def serve(directory: Path, program: str, gpus: str, model: str, context: str, /)
             if select.select([control], [], [], 0)[0]:
                 return True
             with assignment(journal, gpu) as session:
-                return session is not None and (
-                    bool(select.select([control], [], [], 0)[0])
-                    or tunnel(control, Path(program), model, context, identity, gpu, session)
-                )
+                return session is not None and (bool(select.select([control], [], [], 0)[0]) or tunnel(control, Path(program), model, context, identity, gpu, session))
 
         devices = tuple(map(Accelerator, gpus.split()))
         if not any(map(use, devices)):

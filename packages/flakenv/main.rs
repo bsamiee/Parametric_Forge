@@ -79,6 +79,9 @@ enum Action {
     },
     /// Run a command in the environment, building a missing one first
     Exec {
+        /// Folder whose project environment applies, the working folder by default
+        #[arg(long)]
+        root: Option<PathBuf>,
         #[arg(long)]
         dev_shell: Option<String>,
         #[arg(last = true, required = true)]
@@ -188,14 +191,20 @@ fn run() -> Result<(), Error> {
             sync(&cwd, &within, &cache);
             Ok(())
         }
-        Action::Exec { dev_shell, command } => {
+        Action::Exec {
+            root,
+            dev_shell,
+            command,
+        } => {
             let env = EnvMap::from_process();
             let layer = Layer::of(&env);
             let policy = Policy::from_env(&env);
+            let folder =
+                root.map_or_else(|| cwd.clone(), |root| root.canonicalize().unwrap_or(root));
             let patch = project_patch(
                 &env,
                 layer.as_ref(),
-                &cwd,
+                &folder,
                 &cache,
                 dev_shell.as_deref(),
                 &policy,

@@ -113,6 +113,6 @@ def executable_for(config_file: Path, command: str, arguments: list[str], /) -> 
 _, config_file, command, *arguments = sys.argv
 try:
     executable = executable_for(Path(config_file), command, arguments)
-    execv(executable, [str(executable), *arguments])  # ruff: ignore[start-process-with-no-shell]
+    execv(executable, [str(executable), *arguments])
 except (ConfigError, OSError, ValueError, KeyError) as error:
     raise SystemExit(f"{command}: {error}") from None

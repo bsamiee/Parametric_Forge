@@ -868,30 +868,14 @@ fn latest_activity(folder: &Path) -> Option<Duration> {
         .min()
 }
 
-// Strict 1-state GC root hygiene: keep only the active profile generation link
+// `--profile` roots every generation it writes, and Nix drops all but the current one
 fn retire(folder: &Path) -> Result<(), Error> {
-    let active_target = fs::read_link(folder.join("profile"))
-        .ok()
-        .and_then(|target| target.file_name().map(OsStr::to_os_string));
-    let mut generations = fs::read_dir(folder)
-        .map_err(at(folder))?
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let number = name
-                .strip_prefix("profile-")?
-                .strip_suffix("-link")?
-                .parse::<u64>()
-                .ok()?;
-            Some((number, entry.file_name(), entry.path()))
-        })
-        .collect::<Vec<_>>();
-    generations.sort_by_key(|(number, _, _)| *number);
-    let keep = active_target.or_else(|| generations.last().map(|(_, name, _)| name.clone()));
-    generations
-        .iter()
-        .filter(|(_, name, _)| keep.as_ref() != Some(name))
-        .try_for_each(|(_, _, old)| fs::remove_file(old).map_err(at(old)))
+    output(
+        Command::new(NIX)
+            .args(["profile", "wipe-history", "--profile"])
+            .arg(folder.join("profile")),
+    )
+    .map(drop)
 }
 
 // Garbage collection drops deleted checkouts immediately and retires superseded/idle generations

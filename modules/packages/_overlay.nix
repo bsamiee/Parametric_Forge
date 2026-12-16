@@ -175,7 +175,6 @@ let
       dotnetFlags = [ "--disable-build-servers" ] ++ old.dotnetFlags;
       env = old.env or { } // {
         DOTNET_EnableDiagnostics = "0";
-        MSBUILDUSESERVER = "0";
       };
     });
   mkDotnetGlobalTool = final.buildDotnetGlobalTool.override { buildDotnetModule = dotnetModule; };
@@ -975,19 +974,6 @@ in
         jre = final."temurin-jre-bin-${newest prev "temurin-jre-bin-([0-9]+)"}";
         # Player resolving URLs through the local yt-dlp where this platform holds one, else the nixpkgs build
         mpv = final.mpv.override { yt-dlp = self.yt-dlp or final.yt-dlp; };
-        # Composed view of the independently locked pnpm bundles for home-manager callers
-        npm-tools = final.symlinkJoin {
-          name = "npm-tools";
-          paths = [
-            self.npm-tools-headless
-          ]
-          ++ lib.optionals isDarwin [
-            self.aio-cli
-            self.mermaid-cli
-            self.npm-tools-workstation
-          ];
-          meta.description = "Wrapped Node CLI tools composed from independent pnpm bundles";
-        };
         inherit python;
       }
       # Darwin workstation recipes stay out of other platforms' scope, where consumers resolve the nixpkgs build

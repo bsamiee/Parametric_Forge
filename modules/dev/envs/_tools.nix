@@ -1,5 +1,5 @@
-# Tool rows a project config file or slice package turns on: on-demand hk CLI, the lint baseline, ast-grep custom
-# languages, the emscripten cache, the uv cache of shells without a Python row
+# Tool rows a project config file or slice package turns on: hk, the lint baseline, ast-grep custom languages, the
+# emscripten cache, the uv cache of shells without a Python row
 { lib }:
 {
   pkgs,
@@ -80,13 +80,8 @@ let
     )
   );
 in
-# hk evaluates its configuration through the pkl CLI (invoked on-demand, zero git hooks installed)
-lib.optional hk {
-  packages = [
-    pkgs.local.hk
-    pkgs.local.pkl
-  ];
-}
+# hk evaluates its configuration with its own Pkl evaluator
+lib.optional hk { packages = [ pkgs.local.hk ]; }
 # Python and PowerShell linters read the baseline of the locked platform revision at `.cache/lint`
 ++
   lib.optional

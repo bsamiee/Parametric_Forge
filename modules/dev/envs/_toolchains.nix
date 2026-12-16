@@ -146,7 +146,7 @@ let
     {
       spec,
       interpreter,
-      rootInterpreter,
+      interpreters,
       environments,
       variables,
       deploymentTarget,
@@ -242,17 +242,17 @@ let
       venv = "${root}/${at spec.project ".venv"}";
     in
     {
-      # A member root's shell also holds the checkout root's interpreter, under its versioned name alone, for PEP 723 scripts declaring the root range
+      # Every uv root of the checkout finds its interpreter in this shell, others under their versioned names alone
       packages = [
         python
         (lib.hiPrio uv)
       ]
-      ++ lib.optional (rootInterpreter.pythonVersion != interpreter.pythonVersion) (
-        pkgs.linkFarm "python${rootInterpreter.pythonVersion}" {
-          "bin/python${rootInterpreter.pythonVersion}" =
-            lib.getExe' (wrap rootInterpreter) "python${rootInterpreter.pythonVersion}";
+      ++ map (
+        other:
+        pkgs.linkFarm "python${other.pythonVersion}" {
+          "bin/python${other.pythonVersion}" = lib.getExe' (wrap other) "python${other.pythonVersion}";
         }
-      );
+      ) (lib.filter (other: other.pythonVersion != interpreter.pythonVersion) interpreters);
       variables = {
         UV_PYTHON_PREFERENCE = "only-system";
         UV_PYTHON_DOWNLOADS = "never";
@@ -311,12 +311,13 @@ in
 
   # --- [ROWS] ---------------------------------------------------------------------------
 
-  # `exists rel` tests and `file rel` locates a project file
+  # `exists rel` tests and `file rel` locates a project file, and `uvRoots` names the routed folders holding a uv lock
   rows =
     {
       pkgs,
       exists,
       file,
+      uvRoots,
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
@@ -441,7 +442,7 @@ in
               deploymentTarget
               ;
             interpreter = interpreterFor spec.project;
-            rootInterpreter = interpreterFor ".";
+            interpreters = lib.unique (map interpreterFor ([ "." ] ++ uvRoots));
             environments = (toml (at spec.project "pyproject.toml")).tool.uv.environments or null;
           };
       };
@@ -525,6 +526,7 @@ in
           }
           // lib.optionalAttrs isDarwin {
             MSBUILDDISABLENODEREUSE = "1";
+            MSBUILDENABLEMULTITHREADED = "1";
           };
         };
       };

@@ -31,9 +31,9 @@ import urllib.parse
 from uuid import UUID
 import webbrowser
 
-import msgspec
 from inventory import cloud_inventory, inventory_command
-from routing import Route, reserved_route, route_command as routing_command, route_request
+import msgspec
+from routing import reserved_route, Route, route_command as routing_command, route_request
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -74,12 +74,12 @@ class AppConfig(msgspec.Struct, frozen=True, kw_only=True, rename="camel"):
 
     @property
     def default_api_slot(self) -> str:
-        """Return the highest-priority slot holding a Gemini API key."""
+        """Highest-priority slot holding a Gemini API key."""
         return next(slot.name for slot in self.slots if slot.priority is not None and slot.gemini_key_env)
 
     @property
     def default_colab_slot(self) -> str:
-        """Return the first slot enabled for Colab."""
+        """First slot enabled for Colab."""
         return next(slot.name for slot in self.slots if slot.colab)
 
     def slot(self, name: str, /) -> SlotConfig:
@@ -374,10 +374,7 @@ def read_gcloud_props(gcloud_config: str, /) -> tuple[str | None, str | None]:
     parser = configparser.ConfigParser(interpolation=None)
     try:
         parser.read(path, encoding="utf-8")
-        return (
-            parser.get("core", "account", fallback="").strip() or None,
-            parser.get("core", "project", fallback="").strip() or None,
-        )
+        return (parser.get("core", "account", fallback="").strip() or None, parser.get("core", "project", fallback="").strip() or None)
     except (configparser.Error, UnicodeError):
         return None, None
 
@@ -659,7 +656,7 @@ def notebook_route(slot: SlotConfig, profiles: Mapping[str, NotebookProfile] | N
     return NotebookRoute(slot=slot.name, profile=profile, email=email, project=project, url=url, usage=usage, owned=count)
 
 
-def notebook_command(cfg: AppConfig, args: list[str], /) -> int:
+def notebook_command(cfg: AppConfig, args: list[str], /) -> int:  # ruff: ignore[implicit-return]
     slots = {s.name: s for s in cfg.slots if s.notebooklm_profile}
     profiles = notebook_profiles()
     match args:
@@ -761,13 +758,7 @@ def open_service(cfg: AppConfig, args: list[str], /) -> int:
 
 def colab_usage(cfg: AppConfig, slot: SlotConfig, /) -> ColabUsage:
     """Read a slot's balance, rate and assignments from the same CLI as Pi."""
-    usage = subprocess.run(
-        [cfg.colab_cli, "usage", "--json"],
-        env=ambient_env(cfg) | {"GOOGLE_SLOT": slot.name},
-        capture_output=True,
-        timeout=25,
-        check=True,
-    )
+    usage = subprocess.run([cfg.colab_cli, "usage", "--json"], env=ambient_env(cfg) | {"GOOGLE_SLOT": slot.name}, capture_output=True, timeout=25, check=True)
     return msgspec.json.decode(usage.stdout, type=ColabUsage)
 
 
@@ -818,25 +809,22 @@ def route_candidate(snapshot: SlotSnapshot, /) -> Route | None:
         return None
     amount = min(
         (
-            budget.amount for budget in snapshot.budgets
+            budget.amount
+            for budget in snapshot.budgets
             if budget.is_spend_cap and budget.spend_cap_state == "CONFIGURED" and budget.period == "MONTH"
             if budget.services == (GEMINI_BILLING_SERVICE,) and len(budget.projects) == 1
             if budget.currency == "USD" and budget.credit_treatment == "EXCLUDE_ALL_CREDITS" and budget.amount is not None
         ),
         default=None,
     )
-    return Route(
-        snapshot.slot, snapshot.api_project, snapshot.billing_account,
-        format(amount, "f") if amount is not None else None,
-    )
+    return Route(snapshot.slot, snapshot.api_project, snapshot.billing_account, format(amount, "f") if amount is not None else None)
 
 
 def route_candidates(cfg: AppConfig, slot_name: str | None, /) -> tuple[Route, ...]:
     keys = read_session_keys(cfg)
     rows = (cfg.slot(slot_name),) if slot_name else cfg.slots
     return tuple(
-        route for slot in rows if slot.gemini_key_env and (key := keys.get(slot.gemini_key_env))
-        if (route := route_candidate(fetch_slot_billing(slot_snapshot(cfg, slot, key), key))) is not None
+        route for slot in rows if slot.gemini_key_env and (key := keys.get(slot.gemini_key_env)) if (route := route_candidate(fetch_slot_billing(slot_snapshot(cfg, slot, key), key))) is not None
     )
 
 
@@ -853,22 +841,14 @@ def split_data_url(data_url: str, fallback_mime: str, /) -> tuple[str, str]:
 
 
 def _gemini_content(message: ChatMessage, /) -> dict[str, Any]:
-    images = (
-        {"inlineData": {"mimeType": mime, "data": data}}
-        for image in message.images
-        for mime, data in (split_data_url(image.data_url, image.mime),)
-    )
+    images = ({"inlineData": {"mimeType": mime, "data": data}} for image in message.images for mime, data in (split_data_url(image.data_url, image.mime),))
     text_part = ({"text": message.content},) if message.content else ()
     return {"role": "model" if message.role == "assistant" else "user", "parts": [*images, *text_part]}
 
 
 def iter_gemini_parts(candidate: Mapping[str, Any], /) -> Iterator[dict[str, str]]:
     """Yield the candidate's text and reasoning updates."""
-    return (
-        {"type": "thought" if part.get("thought") else "delta", "text": text}
-        for part in (candidate.get("content") or {}).get("parts") or ()
-        if (text := part.get("text"))
-    )
+    return ({"type": "thought" if part.get("thought") else "delta", "text": text} for part in (candidate.get("content") or {}).get("parts") or () if (text := part.get("text")))
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -913,9 +893,7 @@ class TelemetryStore:
         self._lock = threading.Lock()
         self._refreshing = False
         keys = read_session_keys(cfg)
-        self._snapshots: dict[str, SlotSnapshot] = {
-            slot.name: slot_snapshot(cfg, slot, keys.get(slot.gemini_key_env or "")) for slot in cfg.slots if slot.priority is not None
-        }
+        self._snapshots: dict[str, SlotSnapshot] = {slot.name: slot_snapshot(cfg, slot, keys.get(slot.gemini_key_env or "")) for slot in cfg.slots if slot.priority is not None}
 
     def _probe_slot(self, keys: Mapping[str, str], profiles: Mapping[str, NotebookProfile] | None, slot: SlotConfig, /) -> SlotSnapshot:
         key = keys.get(slot.gemini_key_env or "")
@@ -1108,11 +1086,11 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 self._send_json(self.server.telemetry.snapshot_payload())
             case "/api/inventory":
                 try:
-                    self._send_json(cloud_inventory(
-                        self.server.cfg, query.get("slot", [None])[0],
-                        read_gcloud=read_gcloud_props, cloud_headers=slot_headers, request=https_request,
-                        traffic=query.get("traffic") == ["1"],
-                    ))
+                    self._send_json(
+                        cloud_inventory(
+                            self.server.cfg, query.get("slot", [None])[0], read_gcloud=read_gcloud_props, cloud_headers=slot_headers, request=https_request, traffic=query.get("traffic") == ["1"]
+                        )
+                    )
                 except ValueError as exc:
                     self._send_text(str(exc), status=HTTPStatus.BAD_REQUEST)
             case _:
@@ -1169,10 +1147,11 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             return
         try:
             messages = msgspec.convert(body.get("messages"), type=tuple[ChatMessage, ...])
-            if not messages or any(not (message.content or message.images) for message in messages):
-                raise ValueError("Provide non-empty chat messages")
         except (ValueError, msgspec.DecodeError) as exc:
             self._send_text(str(exc), status=HTTPStatus.BAD_REQUEST)
+            return
+        if not messages or any(not (message.content or message.images) for message in messages):
+            self._send_text("Provide non-empty chat messages", status=HTTPStatus.BAD_REQUEST)
             return
         cfg = self.server.cfg
         slot_name = body.get("slot")
@@ -1184,15 +1163,22 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             slot = cfg.slot(slot_name)
             api_key = read_session_keys(cfg).get(slot.gemini_key_env or "")
             linked, *_ = resolve_slot_billing(slot_snapshot(cfg, slot, api_key), api_key)
-            if not api_key or (linked.api_project, linked.billing_account) != expected:
-                raise ValueError(linked.billing_error or "This Gemini route changed. Refresh and start a new chat.")
-            if job := body.get("job"):
-                if not isinstance(job, str):
-                    raise ValueError("Invalid reservation ID")
-                reserved_route(route_file(cfg), job, lambda name: route_candidate(linked) if name == slot.name else None)
         except (ValueError, OSError) as exc:
             self._send_text(str(exc), status=HTTPStatus.CONFLICT)
             return
+        if not api_key or (linked.api_project, linked.billing_account) != expected:
+            self._send_text(linked.billing_error or "This Gemini route changed. Refresh and start a new chat.", status=HTTPStatus.CONFLICT)
+            return
+        match body.get("job"):
+            case str(job) if job:
+                try:
+                    reserved_route(route_file(cfg), job, lambda name: route_candidate(linked) if name == slot.name else None)
+                except (ValueError, OSError) as exc:
+                    self._send_text(str(exc), status=HTTPStatus.CONFLICT)
+                    return
+            case job if job:
+                self._send_text("Invalid reservation ID", status=HTTPStatus.CONFLICT)
+                return
         available = self.server.telemetry.models_for_slot(slot_name)
         model = str(body.get("model") or (available[0].id if available else ""))
         if not model:
@@ -1203,9 +1189,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
     def _stream_gemini(self, slot: str, model: str, api_key: str, messages: Sequence[ChatMessage], /) -> None:
         live_models = self.server.telemetry.models_for_slot(slot)
         supports_thinking = any(m.id == model and m.thinking for m in live_models)
-        req_body = {"contents": tuple(map(_gemini_content, messages))} | (
-            {"generationConfig": {"thinkingConfig": {"includeThoughts": True}}} if supports_thinking else {}
-        )
+        req_body = {"contents": tuple(map(_gemini_content, messages))} | ({"generationConfig": {"thinkingConfig": {"includeThoughts": True}}} if supports_thinking else {})
 
         path = f"/v1beta/models/{urllib.parse.quote(model, safe='')}:streamGenerateContent?alt=sse"
         payload = msgspec.json.encode(req_body)
@@ -1267,10 +1251,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
 
 def ambient_env(cfg: AppConfig, /) -> dict[str, str]:
     scrubbed = SCRUBBED_ENV | {slot.gemini_key_env for slot in cfg.slots}
-    return {
-        name: value for name, value in os.environ.items()
-        if name not in scrubbed and not name.startswith(("CLOUDSDK_AUTH_", "CLOUDSDK_CORE_", "GEMINI_API_KEY_"))
-    }
+    return {name: value for name, value in os.environ.items() if name not in scrubbed and not name.startswith(("CLOUDSDK_AUTH_", "CLOUDSDK_CORE_", "GEMINI_API_KEY_"))}
 
 
 def scoped_env(cfg: AppConfig, slot: SlotConfig, key: str | None, /, *, adc: bool) -> dict[str, str]:
@@ -1291,7 +1272,7 @@ def scoped_env(cfg: AppConfig, slot: SlotConfig, key: str | None, /, *, adc: boo
     )
 
 
-def exec_slot(cfg: AppConfig, slot: SlotConfig, argv: list[str], /, *, adc: bool) -> int:
+def exec_slot(cfg: AppConfig, slot: SlotConfig, argv: list[str], /, *, adc: bool) -> int:  # ruff: ignore[implicit-return]
     """Replace this process with a command under the slot's identity, its Gemini API key, and optional isolated credentials."""
     match argv:
         case [command, *options] if Path(command).name == "notebooklm":
@@ -1322,11 +1303,7 @@ def exec_command(cfg: AppConfig, args: list[str], /) -> int:
 
 def overrides_route(args: Sequence[str], flags: frozenset[str], /) -> bool:
     headers = {"authorization", "host", "x-goog-api-key", "x-goog-user-project"}
-    values = (
-        arg[prefix.end():] or following
-        for arg, following in zip(args, (*args[1:], ""))
-        if (prefix := _NATIVE_HEADER.match(arg))
-    )
+    values = (arg[prefix.end() :] or following for arg, following in zip(args, (*args[1:], "")) if (prefix := _NATIVE_HEADER.match(arg)))
     return bool(flags & NATIVE_ROUTE_FLAGS) or any(value.partition(":")[0].strip().casefold() in headers for value in values)
 
 
@@ -1343,7 +1320,7 @@ def launch_gemini(cfg: AppConfig, args: list[str], /, *, slot: SlotConfig | None
         case _:
             job, native = None, args
     command = [cfg.gemini_api, *native]
-    before_positionals = native[:native.index("--")] if "--" in native else native
+    before_positionals = native[: native.index("--")] if "--" in native else native
     options = {name: value if equals else "true" for arg in before_positionals if arg.startswith("-") for name, equals, value in (arg.partition("="),)}
     flags = frozenset(options)
     root_command = native[0] if native else ""
@@ -1370,6 +1347,7 @@ def launch_gemini(cfg: AppConfig, args: list[str], /, *, slot: SlotConfig | None
     keys = read_session_keys(cfg)
 
     if job:
+
         def resolve(name: str, /) -> Route | None:
             if slot and slot.name != name:
                 return None

@@ -34,12 +34,15 @@ let
           "lambda-assignment"
           "magic-value-comparison"
           "raise-exception-with-message"
+          # Operator getters return untyped results where a lambda keeps its type
+          "reimplemented-operator"
           "string-literal-in-exception"
           # Fixes mark always-loaded modules lazy
           "typing-only-first-party-import"
           "typing-only-standard-library-import"
           "typing-only-third-party-import"
           # Commands resolve tools on the shell's PATH through argument vectors
+          "start-process-with-no-shell"
           "start-process-with-partial-path"
           "subprocess-without-shell-equals-true"
           "suspicious-subprocess-import"
@@ -248,14 +251,25 @@ let
             priority = -5;
           };
           nixfmt.enable = true;
+          # Notebook code cells are Python that ruff lints and formats in place
           ruff-check = {
             enable = true;
             package = ruff;
             priority = -5;
+            includes = [
+              "*.py"
+              "*.pyi"
+              "*.ipynb"
+            ];
           };
           ruff-format = {
             enable = true;
             package = ruff;
+            includes = [
+              "*.py"
+              "*.pyi"
+              "*.ipynb"
+            ];
           };
           tombi = {
             enable = true;
@@ -278,16 +292,18 @@ let
             ".gitattributes"
             ".gitignore"
             ".gitmodules"
+            # Templates a build fills in
+            "*.rb.in"
             "LICENSE"
             "go.mod"
             "go.sum"
             "package-lock.json"
             "pnpm-lock.yaml"
           ];
-          # Fixes apply without failing on findings that need an edit
+          # Scripts print their results, and no module imports a documented API from them
           formatter.ruff-check.options = [
-            "--fix-only"
             "--no-cache"
+            "--extend-ignore=D1,T201"
           ];
           formatter.ruff-format.options = [ "--no-cache" ];
           # Invoke-Formatter rewrites changed files alone, then any analyzer finding fails the run

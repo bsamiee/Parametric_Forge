@@ -2,7 +2,6 @@
   config,
   inputs,
   lib,
-  withSystem,
   ...
 }:
 {
@@ -47,12 +46,5 @@
       local = import ./_overlay.nix (inputs // { packageManifest = config.local.manifest; });
       default = lib.composeExtensions config.flake.overlays.local config.flake.overlays.wrappers;
     };
-    # update-pins derives the statusbar Rust channel from these
-    lib.versions = withSystem (lib.head config.systems) (
-      { pkgs, ... }:
-      {
-        rustOverlayStable = (inputs.rust-overlay.lib.mkRustBin { } pkgs).stable.latest._version;
-      }
-    );
   };
 }

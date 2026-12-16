@@ -1,9 +1,9 @@
 """Recommend and retain Gemini API job routes using dated USD billing evidence."""
 
 import argparse
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import closing, contextmanager
-from datetime import UTC, date, datetime, timedelta
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import closing, contextmanager, nullcontext
+from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
 from functools import reduce
 from itertools import accumulate
@@ -15,7 +15,6 @@ from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 import msgspec
-
 
 # --- [MODELS] ----------------------------------------------------------------------------
 
@@ -113,35 +112,36 @@ class Cancel(Request):
 
 # --- [LEDGER] ----------------------------------------------------------------------------
 
+
 @contextmanager
-def ledger(path: Path, /, *, write: bool = False) -> Iterator[sqlite3.Connection | None]:
-    match write, path.exists():
-        case False, False:
-            yield None
-            return
-        case True, _:
-            path.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
-            os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
-        case _:
-            pass
+def transaction(path: Path, /, *, write: bool) -> Generator[sqlite3.Connection]:
     uri = path.absolute().as_uri() + ("?mode=rw" if write else "?mode=ro")
     try:
         with closing(sqlite3.connect(uri, uri=True, autocommit=True)) as db:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            initialized = write or db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'records'").fetchone()
-            if write:
-                db.execute("CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, data BLOB NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID")
-            yield db if initialized else None
+            yield db
             db.execute("COMMIT")
     except sqlite3.Error as error:
         raise ValueError(f"Could not access the routing ledger: {error}") from error
 
 
+@contextmanager
+def ledger(path: Path, /) -> Generator[sqlite3.Connection | None]:
+    with transaction(path, write=False) if path.exists() else nullcontext() as db:
+        yield db if db is not None and db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'records'").fetchone() else None
+
+
+@contextmanager
+def writable_ledger(path: Path, /) -> Generator[sqlite3.Connection]:
+    path.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+    os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+    with transaction(path, write=True) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, data BLOB NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID")
+        yield db
+
+
 def records[T: (Observation, Receipt)](db: sqlite3.Connection | None, model: type[T], /) -> tuple[T, ...]:
-    return () if db is None else tuple(
-        msgspec.json.decode(data, type=model)
-        for (data,) in db.execute("SELECT data FROM records WHERE kind = ? ORDER BY id", (model.__name__,))
-    )
+    return () if db is None else tuple(msgspec.json.decode(data, type=model) for (data,) in db.execute("SELECT data FROM records WHERE kind = ? ORDER BY id", (model.__name__,)))
 
 
 def receipt_for(db: sqlite3.Connection | None, job: str, /) -> Receipt | None:
@@ -151,13 +151,12 @@ def receipt_for(db: sqlite3.Connection | None, job: str, /) -> Receipt | None:
 
 def save(db: sqlite3.Connection, key: str, value: Observation | Receipt, /) -> None:
     db.execute(
-        "INSERT INTO records VALUES (?, ?, ?) ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data "
-        "WHERE records.data != excluded.data",
-        (type(value).__name__, key, msgspec.json.encode(value)),
+        "INSERT INTO records VALUES (?, ?, ?) ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data WHERE records.data != excluded.data", (type(value).__name__, key, msgspec.json.encode(value))
     )
 
 
 # --- [BILLING] ---------------------------------------------------------------------------
+
 
 def money(value: str, /, *, positive: bool = False) -> Decimal:
     if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,9})?", value):
@@ -197,16 +196,11 @@ def route_for(routes: Sequence[Route], slot: str, /, *, project: str | None = No
             raise ValueError(f"Could not confirm the expected project and payer for {slot}.")
 
 
-def recorded_observation(
-    route: Route, now: datetime, existing: Sequence[Observation], body: Observe, /,
-) -> Observation:
+def recorded_observation(route: Route, now: datetime, existing: Sequence[Observation], body: Observe, /) -> Observation:
     at = observed_time(now, body.observed_at)
     gross = dollar_text(money(body.gross_spent))
     prepay = dollar_text(money(body.prepay)) if body.prepay is not None else None
-    grants = tuple(sorted(
-        (Grant(dollar_text(money(grant.amount, positive=True)), grant.expires) for grant in body.grants),
-        key=lambda grant: (grant.expires, grant.amount),
-    ))
+    grants = tuple(sorted((Grant(dollar_text(money(grant.amount, positive=True)), grant.expires) for grant in body.grants), key=lambda grant: (grant.expires, grant.amount)))
     same_payer = tuple(row for row in existing if row.payer == route.payer)
     prior = next((row for row in same_payer if row.project == route.project), None)
     match prior:
@@ -219,33 +213,21 @@ def recorded_observation(
     return Observation(route.slot, route.project, route.payer, at, gross, prepay, grants)
 
 
-def deduct_grants(
-    grants: tuple[tuple[date, Decimal], ...], after: date, amount: Decimal, /,
-) -> tuple[tuple[date, Decimal], ...]:
+def deduct_grants(grants: tuple[tuple[date, Decimal], ...], after: date, amount: Decimal, /) -> tuple[tuple[date, Decimal], ...]:
     eligible = tuple(balance if expires > after else ZERO for expires, balance in grants)
     # An updated balance can leave an existing commitment unfunded. Do not offer the remainder twice.
-    return () if amount > sum(eligible, ZERO) else tuple(
-        (expires, balance - min(usable, max(ZERO, amount - preceding)))
-        for (expires, balance), usable, preceding in zip(grants, eligible, accumulate(eligible, initial=ZERO))
+    return (
+        ()
+        if amount > sum(eligible, ZERO)
+        else tuple((expires, balance - min(usable, max(ZERO, amount - preceding))) for (expires, balance), usable, preceding in zip(grants, eligible, accumulate(eligible, initial=ZERO)))
     )
 
 
-def available_grants(
-    payer: Observation,
-    pending: Sequence[Receipt],
-    posted_credits: Decimal,
-    today: date,
-    complete_by: date,
-    /,
-) -> tuple[Decimal, date | None]:
+def available_grants(payer: Observation, pending: Sequence[Receipt], posted_credits: Decimal, today: date, complete_by: date, /) -> tuple[Decimal, date | None]:
     # Without grant-level posted attribution, debit longest-lived grants first.
     ordered = tuple(sorted(((grant.expires, money(grant.amount)) for grant in payer.grants), reverse=True))
     unspent = tuple(reversed(deduct_grants(ordered, date.min, posted_credits)))
-    free = reduce(
-        lambda balances, row: deduct_grants(balances, max(today, row.complete_by), money(row.estimate)),
-        sorted(pending, key=lambda row: row.complete_by, reverse=True),
-        unspent,
-    )
+    free = reduce(lambda balances, row: deduct_grants(balances, max(today, row.complete_by), money(row.estimate)), sorted(pending, key=lambda row: row.complete_by, reverse=True), unspent)
     eligible = tuple((expires, amount) for expires, amount in free if expires > complete_by and amount > ZERO)
     return sum((amount for _, amount in eligible), ZERO), next((expires for expires, _ in eligible), None)
 
@@ -261,16 +243,7 @@ def in_usage_month(month: date, row: Receipt, /) -> bool:
             return False
 
 
-def candidate(
-    observations: Sequence[Observation],
-    receipts: Sequence[Receipt],
-    now: datetime,
-    evidence_max_age: timedelta,
-    complete_by: date,
-    estimate: Decimal,
-    route: Route,
-    /,
-) -> dict[str, object]:
+def candidate(observations: Sequence[Observation], receipts: Sequence[Receipt], now: datetime, evidence_max_age: timedelta, complete_by: date, estimate: Decimal, route: Route, /) -> dict[str, object]:
     payer_observations = tuple(row for row in observations if row.payer == route.payer)
     project_view = next((row for row in payer_observations if row.project == route.project), None)
     identity = msgspec.to_builtins(route)
@@ -302,31 +275,35 @@ def assess(
     settled = tuple(row for row in receipts if row.payer == payer.payer and row.status == "settled")
     since_payer = tuple(row for row in settled if row.posted_at is not None and row.posted_at > payer.observed_at)
     gross = money(project.gross_spent) + sum(
-        money(row.gross) for row in settled
-        if row.project == project.project and row.gross is not None
-        and row.posted_at is not None and row.posted_at > project.observed_at and in_usage_month(month, row)
+        money(row.gross)
+        for row in settled
+        if row.project == project.project and row.gross is not None and row.posted_at is not None and row.posted_at > project.observed_at and in_usage_month(month, row)
     )
     headroom = max(ZERO, cap - gross - sum(money(row.estimate) for row in pending if row.project == project.project))
     posted_credits = sum((money(row.credits) for row in since_payer if row.credits is not None), ZERO)
-    prepay = None if payer.prepay is None else money(payer.prepay) - sum(
-        money(row.gross) - money(row.credits) for row in since_payer if row.gross is not None and row.credits is not None
-    )
+    prepay = None if payer.prepay is None else money(payer.prepay) - sum(money(row.gross) - money(row.credits) for row in since_payer if row.gross is not None and row.credits is not None)
     credit, expiry = available_grants(payer, pending, posted_credits, today, complete_by)
     oldest = min(project.observed_at, payer.observed_at)
     reason = next(
-        (message for refused, message in (
-            (billing_month(billing_day(project.observed_at)) != month, "Read gross spend for the current Pacific billing month."),
-            (oldest < now - evidence_max_age, "The billing observation has expired. Read current spend and balances."),
-            (prepay is not None and prepay <= 0, "The paid Prepay balance must be positive."),
-            (headroom < estimate, "The estimate exceeds the uncommitted gross cap."),
-            (credit < estimate, "Eligible grants available through completion do not cover the estimate."),
-        ) if refused),
+        (
+            message
+            for refused, message in (
+                (billing_month(billing_day(project.observed_at)) != month, "Read gross spend for the current Pacific billing month."),
+                (oldest < now - evidence_max_age, "The billing observation has expired. Read current spend and balances."),
+                (prepay is not None and prepay <= 0, "The paid Prepay balance must be positive."),
+                (headroom < estimate, "The estimate exceeds the uncommitted gross cap."),
+                (credit < estimate, "Eligible grants available through completion do not cover the estimate."),
+            )
+            if refused
+        ),
         None,
     )
     return identity | {
-        "headroom": dollar_text(headroom), "grant_remaining": dollar_text(credit),
+        "headroom": dollar_text(headroom),
+        "grant_remaining": dollar_text(credit),
         "expires": expiry.isoformat() if expiry is not None else None,
-        "observed_at": oldest.isoformat(), "reason": reason,
+        "observed_at": oldest.isoformat(),
+        "reason": reason,
     }
 
 
@@ -349,8 +326,13 @@ def closing_receipt(now: datetime, prior: Receipt, body: Settle | Cancel, /) -> 
             if used_on is not None and not billing_day(prior.reserved_at) <= used_on <= billing_day(posted):
                 raise ValueError("The usage date must be between reservation and posting in Pacific time.")
             closed = msgspec.structs.replace(
-                prior, status="settled", closed_at=prior.closed_at or now, gross=dollar_text(gross_amount),
-                credits=dollar_text(credit_amount), posted_at=posted, provider_id=body.provider_id or prior.provider_id,
+                prior,
+                status="settled",
+                closed_at=prior.closed_at or now,
+                gross=dollar_text(gross_amount),
+                credits=dollar_text(credit_amount),
+                posted_at=posted,
+                provider_id=body.provider_id or prior.provider_id,
                 used_on=used_on,
             )
         case Cancel():
@@ -362,23 +344,14 @@ def closing_receipt(now: datetime, prior: Receipt, body: Settle | Cancel, /) -> 
 
 # --- [OPERATIONS] ------------------------------------------------------------------------
 
-def route_request(
-    path: Path,
-    load_routes: Callable[[str | None], tuple[Route, ...]],
-    body: Mapping[str, object],
-    /,
-    *,
-    evidence_max_age: timedelta = MAX_OBSERVATION_AGE,
-) -> dict[str, object]:
+
+def route_request(path: Path, load_routes: Callable[[str | None], tuple[Route, ...]], body: Mapping[str, object], /, *, evidence_max_age: timedelta = MAX_OBSERVATION_AGE) -> dict[str, object]:
     """Read or update the local ledger, verifying live route identity where needed."""
     request = msgspec.convert(body, type=Status | Observe | Recommend | Reserve | Settle | Cancel, strict=False)
     match request:
         case Status():
             with ledger(path) as db:
-                return {
-                    "observations": msgspec.to_builtins(records(db, Observation)),
-                    "receipts": msgspec.to_builtins(records(db, Receipt)),
-                }
+                return {"observations": msgspec.to_builtins(records(db, Observation)), "receipts": msgspec.to_builtins(records(db, Receipt))}
         case Recommend(slot=slot):
             estimate = money(request.estimate, positive=True)
             routes = load_routes(slot)
@@ -386,32 +359,27 @@ def route_request(
                 observations, receipts = records(db, Observation), records(db, Receipt)
             now = datetime.now(UTC)
             complete_by = deadline(now, request.complete_by)
-            candidates = tuple(
-                candidate(observations, receipts, now, evidence_max_age, complete_by, estimate, route)
-                for route in routes if slot is None or route.slot == slot
-            )
-            preferred = min(
-                (row for row in candidates if row.get("reason") is None),
-                key=lambda row: str(row["expires"]),
-                default=None,
-            )
+            candidates = tuple(candidate(observations, receipts, now, evidence_max_age, complete_by, estimate, route) for route in routes if slot is None or route.slot == slot)
+            preferred = min((row for row in candidates if row.get("reason") is None), key=lambda row: str(row["expires"]), default=None)
             return {"recommendation": preferred, "candidates": candidates, "complete_by": complete_by.isoformat()}
         case Observe(slot=slot):
             route = route_for(load_routes(slot), slot, project=request.project, payer=request.payer)
-            with ledger(path, write=True) as db:
-                assert db is not None
+            with writable_ledger(path) as db:
                 observed = recorded_observation(route, datetime.now(UTC), records(db, Observation), request)
                 save(db, f"{route.project}/{route.payer}", observed)
             return {"observation": msgspec.to_builtins(observed)}
         case Reserve(slot=slot, job=job):
             amount = money(request.estimate, positive=True)
             route = route_for(load_routes(slot), slot, project=request.project, payer=request.payer)
-            with ledger(path, write=True) as db:
-                assert db is not None
+            with writable_ledger(path) as db:
                 prior = receipt_for(db, job)
                 match prior:
                     case Receipt(status="reserved") if (prior.slot, prior.project, prior.payer, money(prior.estimate), prior.complete_by) == (
-                        slot, route.project, route.payer, amount, request.complete_by or prior.complete_by,
+                        slot,
+                        route.project,
+                        route.payer,
+                        amount,
+                        request.complete_by or prior.complete_by,
                     ):
                         return {"receipt": msgspec.to_builtins(prior)}
                     case Receipt():
@@ -427,25 +395,19 @@ def route_request(
         case Settle(job=job) | Cancel(job=job):
             if not path.exists():
                 raise ValueError(f"No reservation for job {job}.")
-            with ledger(path, write=True) as db:
-                assert db is not None
+            with writable_ledger(path) as db:
                 prior = receipt_for(db, job)
                 if prior is None:
                     raise ValueError(f"No reservation for job {job}.")
                 closed = closing_receipt(datetime.now(UTC), prior, request)
-                if closed.provider_id and any(
-                    row.job != job and row.project == closed.project and row.provider_id == closed.provider_id
-                    for row in records(db, Receipt)
-                ):
+                if closed.provider_id and any(row.job != job and row.project == closed.project and row.provider_id == closed.provider_id for row in records(db, Receipt)):
                     raise ValueError("This provider job is already recorded on another receipt.")
                 if closed != prior:
                     save(db, job, closed)
             return {"receipt": msgspec.to_builtins(closed)}
 
 
-def reserved_route(
-    path: Path, job: str, load_route: Callable[[str], Route | None], /,
-) -> Route:
+def reserved_route(path: Path, job: str, load_route: Callable[[str], Route | None], /) -> Route:
     """Load the same live project and payer recorded when reserving the job."""
     with ledger(path) as db:
         receipt = receipt_for(db, job)
@@ -462,6 +424,7 @@ def reserved_route(
 
 # --- [CLI] -------------------------------------------------------------------------------
 
+
 def grant_arg(value: str, /) -> dict[str, str]:
     match value.partition(":"):
         case amount, ":", expiry:
@@ -470,14 +433,7 @@ def grant_arg(value: str, /) -> dict[str, str]:
             raise argparse.ArgumentTypeError("Expected USD:YYYY-MM-DD.")
 
 
-def route_command(
-    path: Path,
-    load_routes: Callable[[str | None], tuple[Route, ...]],
-    args: list[str],
-    /,
-    *,
-    evidence_max_age: timedelta = MAX_OBSERVATION_AGE,
-) -> int:
+def route_command(path: Path, load_routes: Callable[[str | None], tuple[Route, ...]], args: list[str], /, *, evidence_max_age: timedelta = MAX_OBSERVATION_AGE) -> int:
     """Operate the same ledger as the local Google dashboard."""
     parser = argparse.ArgumentParser(prog="gslot route", description="Recommend and track budgeted Gemini API jobs in USD.")
     parser.set_defaults(action="status")
