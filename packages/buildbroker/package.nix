@@ -27,6 +27,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
     ./admission-pool.patch
     # Leases end with the admitted process, and participant locks stay out of the servers it leaves running
     ./process-lease.patch
+    # Queued runs start in arrival order, and each says on stderr which pool it waits for and how many runs go first
+    ./admission-queue.patch
   ];
   nativeBuildInputs = [ installShellFiles ];
   doCheck = true;
