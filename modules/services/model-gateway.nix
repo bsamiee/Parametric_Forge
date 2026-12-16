@@ -25,13 +25,23 @@ let
       "GEMINI_API_KEY_TERTIARY"
     ];
   };
+  password = "MODEL_GATEWAY_PASSWORD";
+  # Server variables, each one an opnix secret under its camel-case name
+  variables = lib.concatLists (lib.attrValues keys) ++ [ password ];
 in
 {
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   config = {
-    local.secrets.refs.ANTHROPIC_API_KEY = { };
+    local.secrets.refs = {
+      ANTHROPIC_API_KEY = { };
+      # Spend by key reads back under the owner's username with this password
+      ${password} = {
+        field = "password";
+        session = true;
+      };
+    };
     _module.args.modelGateway = lib.mapNullable (host: "http://${host}:${toString port}") host;
 
     # --- [OUTPUTS] ----------------------------------------------------------------------
@@ -50,15 +60,13 @@ in
         # --- [SECRETS]
 
         services.onepassword-secrets = {
-          secrets = lib.genAttrs' (lib.concatLists (lib.attrValues keys)) (
-            key: lib.nameValuePair (lib.toCamelCase key) { reference = refs.${key}.ref; }
+          secrets = lib.genAttrs' variables (
+            variable: lib.nameValuePair (lib.toCamelCase variable) { reference = refs.${variable}.ref; }
           );
           templates.${name} = {
             path = "${name}.env";
             content = lib.concatLines (
-              map (key: "${key}=${opnix.placeholder.${lib.toCamelCase key}}") (
-                lib.concatLists (lib.attrValues keys)
-              )
+              map (variable: "${variable}=${opnix.placeholder.${lib.toCamelCase variable}}") variables
             );
             services = [ "bifrost" ];
           };
@@ -78,6 +86,11 @@ in
               enforce_auth_on_inference = false;
               # Spend by key needs counts and prices, not prompts
               disable_content_logging = true;
+            };
+            governance.auth_config = {
+              is_enabled = true;
+              admin_username = config.local.user.username;
+              admin_password = "env.${password}";
             };
             # A session stays on one key, which keeps its prompt cache, and moves when the provider reports empty credit.
             # Each weight is a millionth of the one before it, so a new session takes the first key that still has credit
