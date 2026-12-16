@@ -589,6 +589,15 @@ in
 
             # --- [HOST]
 
+            # Parallels' service runs while its app does
+            prl list >/dev/null 2>&1 || {
+              open -g ${lib.escapeShellArg app.path}
+              deadline=$((SECONDS + ${toString timeouts.ready}))
+              until prl list >/dev/null 2>&1; do
+                ((SECONDS < deadline)) || exit 69
+                sleep 2
+              done
+            }
             halt() {
               case ''${ prl status "$vm"; } in
                 *running) prl stop "$vm" ;;
