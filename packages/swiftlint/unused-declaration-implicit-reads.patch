@@ -1,19 +1,44 @@
 diff --git a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
-index bc03854..1fdc929 100644
+index bc03854..446b170 100644
 --- a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
 +++ b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
-@@ -110,8 +110,8 @@ private extension SwiftLintFile {
+@@ -91,6 +91,9 @@ private extension SwiftLintFile {
+ 
+     func referencedUSRs(index: SourceKittenDictionary, editorOpen: SourceKittenDictionary) -> Set<String> {
+         Set(index.traverseEntitiesDepthFirst { parent, entity -> String? in
++            // A conforming type states each default implementation it takes as an implicit entity related to its requirement
++            if entity.isImplicit, entity.value["key.related"] != nil { return entity.usr }
++
+             if let usr = entity.usr,
+                let kind = entity.kind,
+                kind.starts(with: "source.lang.swift.ref"),
+@@ -110,8 +113,14 @@ private extension SwiftLintFile {
                        editorOpen: SourceKittenDictionary,
                        compilerArguments: [String],
                        configuration: UnusedDeclarationConfiguration) -> Set<UnusedDeclarationRule.DeclaredUSR> {
 -        Set(index.traverseEntitiesDepthFirst { _, indexEntity in
 -            self.declaredUSR(indexEntity: indexEntity, editorOpen: editorOpen, compilerArguments: compilerArguments,
-+        Set(index.traverseEntitiesDepthFirst { parent, indexEntity in
-+            parent.reads(implicitly: indexEntity) ? nil : self.declaredUSR(indexEntity: indexEntity, editorOpen: editorOpen, compilerArguments: compilerArguments,
++        // `$name` reads a wrapped property through a declaration of its own, which the index names and nothing declares
++        let projected = Set(index.traverseEntitiesDepthFirst { _, entity -> String? in
++            entity.kind?.hasPrefix("source.lang.swift.ref") == true && entity.name?.hasPrefix("$") == true
++                ? entity.name.map { String($0.dropFirst()) } : nil
++        })
++        return Set(index.traverseEntitiesDepthFirst { parent, indexEntity in
++            parent.reads(implicitly: indexEntity) || indexEntity.name.map(projected.contains) == true
++                ? nil : self.declaredUSR(indexEntity: indexEntity, editorOpen: editorOpen, compilerArguments: compilerArguments,
                               configuration: configuration)
          })
      }
-@@ -155,7 +155,7 @@ private extension SwiftLintFile {
+@@ -132,6 +141,8 @@ private extension SwiftLintFile {
+             .functionDestructor,
+             .functionSubscript,
+             .genericTypeParam,
++            // The syntax structure holds no access level for a macro
++            .macro,
+         ]
+ 
+         guard let stringKind = indexEntity.kind,
+@@ -155,7 +166,7 @@ private extension SwiftLintFile {
          }
  
          if !configuration.includePublicAndOpen,
@@ -22,7 +47,7 @@ index bc03854..1fdc929 100644
              return nil
          }
  
-@@ -261,6 +261,21 @@ private extension SourceKittenDictionary {
+@@ -261,6 +272,21 @@ private extension SourceKittenDictionary {
          value["key.is_implicit"] as? Bool == true
      }
  
