@@ -65,7 +65,7 @@ Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Ope
 
 Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. Set the email and project in gcloud before running `google <account> login`. Include a desktop OAuth client file with `google <account> login CLIENT.json` for Drive. [Account selection](modules/cli/google/accounts.py)
 
-Sign in on one host. `google <account> login` stores that host's Google, rclone and Antigravity sign-in files in the vault, as `secrets-refresh --publish` does on its own, and `secrets-refresh` on every other host writes the files it lacks. [Secret refresh](modules/system/secrets.nix)
+Sign in on one host. `google <account> login` stores that host's Google, rclone, Antigravity and T3 Antigravity profile sign-in files in the vault, as `secrets-refresh --publish` does on its own, and `secrets-refresh` on every other host writes the files it lacks. [Secret refresh](modules/system/secrets.nix)
 
 - Run `google <account> notebooklm list` for notebooks or `google <account> open colab` for the browser. The latter opens the Drive copy when `$XDG_STATE_HOME/colab/notebook` holds its file ID.
 - Run `google <account> gemini-api <arguments>` to select the payer at the [model gateway](modules/services/model-gateway.nix).
