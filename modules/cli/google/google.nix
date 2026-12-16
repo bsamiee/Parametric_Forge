@@ -85,12 +85,16 @@ in
   }
   // (
     slots
-    |> lib.filterAttrs (_: slot: slot.colab)
     |> lib.mapAttrs' (
-      name: _:
-      lib.nameValuePair "GOOGLE_COLAB_ADC_${lib.toUpper name}" (
-        cfg: "${cfg.xdg.stateHome}/colab/${name}/adc.json"
-      )
+      name: slot:
+      lib.nameValuePair (lib.concatStringsSep "_" (
+        [ "GOOGLE" ]
+        ++ lib.optional slot.colab "COLAB"
+        ++ [
+          "ADC"
+          (lib.toUpper name)
+        ]
+      )) (cfg: "${cfg.xdg.stateHome}/${if slot.colab then "colab" else "google"}/${name}/adc.json")
     )
   );
 
