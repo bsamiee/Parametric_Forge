@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ lib, modelGateway, ... }:
 let
   # --- [PROVIDERS] ----------------------------------------------------------------------
 
@@ -21,6 +21,7 @@ let
       displayNames = {
         personal = "Primary";
         work = "Group";
+        api = "API credit";
       };
       accountName = account: displayNames.${account} or (lib.toSentenceCase account);
       # Instance IDs persist across account priority changes.
@@ -35,9 +36,31 @@ let
             claude_design = "design";
             claude_construction = "construction";
             claude_realty = "realty";
-          };
+          }
+          // lib.optionalAttrs (modelGateway != null) { claude_api = "api"; };
           # The account the terminal keeps on ~/.claude runs there, and every other account in its own directory
-          row = account: { config.homePath = "${host.homeDir}/.claude-t3/${account}"; };
+          row =
+            account:
+            {
+              config.homePath = "${host.homeDir}/.claude-t3/${account}";
+            }
+            # The gateway pays with the organizations' monthly API credit, which covers the Agent SDK T3 runs Claude through
+            // lib.optionalAttrs (account == "api") {
+              environment =
+                lib.mapAttrsToList
+                  (name: value: {
+                    inherit name value;
+                    sensitive = false;
+                  })
+                  {
+                    ANTHROPIC_BASE_URL = "${modelGateway}/anthropic";
+                    # Claude Code starts with any token, and the gateway puts the paying key in its place
+                    ANTHROPIC_AUTH_TOKEN = "gateway";
+                    ANTHROPIC_API_KEY = "";
+                    # Claude Code turns tool search off for an address other than Anthropic's
+                    ENABLE_TOOL_SEARCH = "true";
+                  };
+            };
         };
         codex = {
           instances = {
@@ -121,6 +144,8 @@ let
         };
         idleCompaction = "onReturn";
         promptSuggestionsEnabled = false;
+        # Claude deletes its own history after 30 days, and T3 keeps 92 unless told otherwise
+        usageHistoryRetentionDays = "unlimited";
       }
       // lib.genAttrs [
         "autoResumeLimitedThreads"

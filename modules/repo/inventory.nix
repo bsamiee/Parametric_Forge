@@ -15,7 +15,9 @@ let
   # --- [SERVICE_DETECTORS] --------------------------------------------------------------
 
   serviceDetectors =
-    lib.genAttrs [ "atuin" "openssh" "tailscale" "traefik" ] (name: os: os.services.${name}.enable)
+    lib.genAttrs [ "atuin" "bifrost" "openssh" "tailscale" "traefik" ] (
+      name: os: os.services.${name}.enable
+    )
     // {
       docker = os: os.virtualisation.docker.enable || os.virtualisation.docker.rootless.enable;
       github-runner = os: lib.any (runner: runner.enable) (lib.attrValues os.services.github-runners);

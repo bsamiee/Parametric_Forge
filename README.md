@@ -97,7 +97,7 @@ Colab meters setup and idle time. Pi keeps the GPU through tool calls and reques
 
 Run `VZVM_WORKSPACE="$PWD" nix run .#vm-sandbox` and connect with `ssh sandbox`. The alias uses the [guest’s forwarded port](modules/hosts/sandbox.nix). The guest mounts the project read-only at `/workspace` on first access. Its writable filesystem lasts for the session. The [VZ runner](modules/system/vm.nix) keeps the store image under `$XDG_STATE_HOME/vzvm/sandbox` unless you set `VZVM_STATE_DIR`.
 
-Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Derby serves Atuin and Nx Cache and runs the Unreal GitHub Actions runner. The binary cache is an `s3://` store on Cloudflare R2. [Inventory](modules/repo/inventory.nix) · [Endpoints and substituters](modules/system/network.nix)
+Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Derby serves Atuin, Nx Cache and the [model gateway](modules/services/model-gateway.nix) and runs the Unreal GitHub Actions runner. The gateway holds one API key per organization, reaches the tailnet alone and takes `http://derby:8080/{anthropic,openai,genai}` as a base URL. It spends the credit that expires first and moves a session to the next key when a provider reports empty credit. The binary cache is an `s3://` store on Cloudflare R2. [Inventory](modules/repo/inventory.nix) · [Endpoints and substituters](modules/system/network.nix)
 
 ## [03]-[MAC_BOOTSTRAP]
 
