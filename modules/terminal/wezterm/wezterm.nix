@@ -290,7 +290,7 @@
         '';
         paths = {
           zsh = host.shell;
-          zellij = "${config.home.profileDirectory}/bin/${baseNameOf (lib.getExe config.local.zellij.package)}";
+          zellij = "${config.home.profileDirectory}/bin/${baseNameOf (lib.getExe config.programs.zellij.finalPackage)}";
           code = config.local.applications.vscode.bins.${chords.editorCli}.path;
         };
         commands = commandRows;

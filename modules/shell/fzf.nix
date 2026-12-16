@@ -80,7 +80,7 @@
           command = fdFiles;
           options = pathWidgetOptions ++ [
             "--border-label='[FILES]'"
-            "--preview='${lib.getExe pkgs.wrapped.bat} --color=always --style=numbers --line-range=:500 -- {}'"
+            "--preview='${lib.getExe config.programs.bat.package} --color=always --style=numbers --line-range=:500 -- {}'"
           ];
         };
         changeDirWidget = {

@@ -3,7 +3,6 @@
     {
       config,
       lib,
-      pkgFor,
       zshInit,
       zshOrder,
       ...
@@ -43,7 +42,6 @@
 
       programs.zoxide = {
         enable = true;
-        package = pkgFor "zoxide";
         options = [
           "--cmd=cd"
           "--hook=none"

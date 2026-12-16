@@ -6,7 +6,6 @@
     {
       config,
       lib,
-      pkgFor,
       pkgs,
       ...
     }:
@@ -37,7 +36,7 @@
       };
     in
     {
-      package = lib.mkDefault (pkgFor "svgo");
+      package = lib.mkDefault pkgs.svgo;
       flags."--config" = pkgs.writeText "svgo.config.mjs" ''
         import { loadConfig } from '${config.package}/lib/svgo/lib/svgo-node.js';
 

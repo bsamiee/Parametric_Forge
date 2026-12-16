@@ -38,11 +38,6 @@ let
 
   # environment.d preserves newlines inside a quoted value and expands dollars after parsing
   escapeEnvironmentD = v: ''"${lib.replaceStrings [ "\\" "\"" "$" ] [ "\\\\" "\\\"" "$$" ] v}"'';
-
-  pathState = prependPath: pathEntries: {
-    SESSION_PATH_MANAGED = lib.concatStringsSep ":" pathEntries;
-    SESSION_PATH_PRIORITY = lib.concatStringsSep ":" prependPath;
-  };
 in
 {
   flake.modules = {
@@ -261,7 +256,21 @@ in
             |> lib.subtractLists prependPath
           );
           sessionNames = builtins.attrNames resolved;
-          paths = pathState prependPath pathEntries;
+          paths = {
+            SESSION_PATH_MANAGED = lib.concatStringsSep ":" pathEntries;
+            SESSION_PATH_PRIORITY = lib.concatStringsSep ":" prependPath;
+          };
+          session =
+            resolved
+            // paths
+            // {
+              SESSION_ENV_STAMP = envStamp;
+              SESSION_ENV_NAMES = toString sessionNames;
+            }
+            // lib.optionalAttrs isDarwin {
+              PATH = lib.concatStringsSep ":" (prependPath ++ pathEntries);
+              NIX_PROFILES = nixProfiles;
+            };
           basePath = lib.escapeShellArg paths.SESSION_PATH_MANAGED;
           priorityPath = lib.escapeShellArg paths.SESSION_PATH_PRIORITY;
           baselinePath = lib.escapeShellArg (lib.concatStringsSep ":" (prependPath ++ pathEntries));
@@ -398,9 +407,7 @@ in
               type = lib.types.attrsOf (lib.types.listOf lib.types.str);
               default = { };
             };
-            resolvedEnv = mkInternal (lib.types.attrsOf lib.types.str) resolved;
             shell = {
-              nixProfiles = mkInternal lib.types.str nixProfiles;
               nonInteractiveEnvVars = lib.mkOption {
                 type = lib.types.listOf lib.types.str;
                 default = [
@@ -421,7 +428,7 @@ in
               };
               sessionEnvZsh = mkInternal lib.types.str sessionEnvZshText;
               sessionEnvPkg = mkInternal lib.types.package sessionEnvPkg;
-              sessionEnvStamp = mkInternal lib.types.str envStamp;
+              session = mkInternal (lib.types.attrsOf lib.types.str) session;
             };
           };
 
@@ -507,15 +514,12 @@ in
             MCP_REMOTE_CONFIG_DIR = "${xdg.stateHome}/mcp-auth";
           };
           config.systemd.user.sessionVariables = lib.mkIf isLinux (
-            lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v)) (
-              resolved
-              // paths
-              // {
-                SESSION_ENV_STAMP = envStamp;
-                SESSION_ENV_NAMES = toString sessionNames;
-              }
-            )
+            lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v)) config.local.shell.session
           );
+          # NixOS writes the system PATH at 50-systemd-path.conf. localBinInPath covers shells only.
+          config.xdg.configFile."environment.d/60-user-path.conf" = lib.mkIf isLinux {
+            text = ''PATH="${xdg.binHome}:$PATH"'';
+          };
 
           # --- [DIRECTORIES]
 
@@ -541,26 +545,12 @@ in
           ...
         }:
         let
-          inherit (config.local) secrets resolvedEnv;
-          inherit (config.local.shell)
-            nixProfiles
-            pathEntries
-            prependPath
-            sessionEnvStamp
-            ;
+          inherit (config.local) secrets;
+          inherit (config.local.shell) session;
 
           # --- [GUI_ENV]
 
-          rows =
-            resolvedEnv
-            // pathState prependPath pathEntries
-            // {
-              PATH = lib.concatStringsSep ":" (prependPath ++ pathEntries);
-              SESSION_ENV_STAMP = sessionEnvStamp;
-              SESSION_ENV_NAMES = toString (builtins.attrNames resolvedEnv);
-              NIX_PROFILES = nixProfiles;
-            };
-          allRowNames = lib.attrNames rows ++ secrets.cacheNames;
+          allRowNames = lib.attrNames session ++ secrets.cacheNames;
           rowNames = pkgs.writeText "gui-env-names" (lib.concatLines allRowNames);
           guiEnv = pkgs.writeShellApplication {
             name = "gui-env";
@@ -569,7 +559,7 @@ in
               shopt -s array_expand_once
               ledger=${lib.escapeShellArg "${config.xdg.stateHome}/gui-setenv/gui-env"}
               pairs=(${
-                rows
+                session
                 |> lib.concatMapAttrsStringSep " " (
                   name: value: "${lib.escapeShellArg name} ${lib.escapeShellArg value}"
                 )

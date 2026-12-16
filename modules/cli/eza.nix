@@ -1,11 +1,6 @@
 {
   flake.modules.homeManager.base =
-    {
-      config,
-      lib,
-      pkgFor,
-      ...
-    }:
+    { config, lib, ... }:
     let
       inherit (config.local) theme;
       inherit (theme) palette roles;
@@ -134,7 +129,6 @@
 
       programs.eza = {
         enable = true;
-        package = pkgFor "eza";
         git = true;
         icons = "auto";
         extraOptions = [

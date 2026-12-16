@@ -1,11 +1,6 @@
 {
   flake.modules.homeManager.base =
-    {
-      config,
-      pkgFor,
-      pkgs,
-      ...
-    }:
+    { config, pkgs, ... }:
     let
       hex = config.local.theme.hexOf config.local.theme.palette;
     in
@@ -13,7 +8,7 @@
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      home.packages = [ (pkgFor "tlrc") ];
+      home.packages = [ pkgs.tlrc ];
 
       # --- [TLRC] -----------------------------------------------------------------------
 

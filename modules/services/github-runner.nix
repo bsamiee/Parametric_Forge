@@ -178,7 +178,6 @@ in
       inherit (config.local.shell) prependPath pathEntries;
       inherit (config.local.site.network.github) owner;
       inherit (pkgs.stdenv.hostPlatform.parsed) cpu kernel;
-      logDir = "${host.logDir}/launchd";
       runnerPath = lib.concatStringsSep ":" (prependPath ++ pathEntries);
       # Just-in-time registrations carry no default labels, so each states the ones config.sh would add
       platformLabels = [
@@ -274,8 +273,6 @@ in
             Nice = 10;
             LowPriorityIO = true;
             KeepAlive = true;
-            StandardOutPath = "${logDir}/github-runner-${name}.log";
-            StandardErrorPath = "${logDir}/github-runner-${name}.log";
             EnvironmentVariables = {
               RUNNER_ROOT = runnerRoot;
               PATH = runnerPath;

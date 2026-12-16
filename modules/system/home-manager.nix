@@ -93,11 +93,6 @@ in
               options = {
                 target = lib.mkOption { type = lib.types.str; };
                 source = lib.mkOption { type = lib.types.path; };
-                existing = lib.mkOption {
-                  type = lib.types.listOf lib.types.str;
-                  default = [ ];
-                  description = "Other configuration paths that take precedence over initialization.";
-                };
               };
             }
           );
@@ -202,12 +197,11 @@ in
       }
       // lib.mapAttrs (
         _: file:
+        let
+          target = lib.escapeShellArg file.target;
+        in
         lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          [[ ${
-            lib.concatMapStringsSep " || " (p: "-e ${p} || -L ${p}") (
-              map lib.escapeShellArg ([ file.target ] ++ file.existing)
-            )
-          } ]] || run install -Dm600 -T -- ${lib.escapeShellArg file.source} ${lib.escapeShellArg file.target}
+          [[ -e ${target} || -L ${target} ]] || run install -Dm600 -T -- ${lib.escapeShellArg file.source} ${target}
         ''
       ) initialFiles;
 

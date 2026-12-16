@@ -37,19 +37,15 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 |  [02]   | [`derby`](modules/hosts/derby.nix)     | Services, CI, builds, T3  | `nixosConfigurations.derby`    |
 |  [03]   | [`lucky`](modules/hosts/lucky.nix)     | Remote agent sessions     | `nixosConfigurations.lucky`    |
 
-Agent hosts use the [server profile](modules/dev/packages.nix) with native Codex, Claude Code and Antigravity providers, GitHub CLI and Zellij. Provider sign-ins and project files belong to the remote user. Nix reads binary caches and can send work to other hosts that declare builder capacity. Lucky can send x86_64 Linux builds to Derby. Derby publishes builds to the private cache.
+The [development profile](modules/dev/packages.nix) supplies GitHub CLI, Zellij and Herdr Core on the Mac and the agent hosts. The servers also get Codex, Claude Code and Antigravity from Nix. Lucky can send x86_64 Linux builds to Derby. Derby publishes builds to the private cache.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
-Declare the host with the `server` and `agent-host` roles and enroll it under its Forge name in Tailscale. Forge generates an [OpenSSH alias](modules/system/ssh.nix) for the regular user at the host's MagicDNS address. The agent host alias disables SSH agent forwarding. The host's `-direct` alias remains its public root rescue route.
+Declare the `server` and `agent-host` roles and enroll the machine under its Forge name in Tailscale. [OpenSSH](modules/system/ssh.nix) connects each short name to the regular user over the tailnet with the calling machine's own key. The `-direct` alias reaches root at the public address.
 
-Routes by task:
-- T3 environment -> Settings → Environments → Add environment → SSH, then the short alias (`lucky` or `derby`), and T3 reuses the host's server
-- Phone access -> `t3 pair --tailscale` on the host prints a pairing code for its Serve route, which T3's user service keeps up without the desktop
-- Remote terminal on the Mac -> Zellij on an agent host in the WezTerm command palette (⇧⌘P), attached over OpenSSH to the server's `main` session
-- Machines from Zellij -> `zellij action new-tab --layout peers`, Enter in a suspended pane, agent hosts attaching to their `main` session
-- Another terminal -> `ssh -t lucky zellij attach --create main`, after `ssh lucky zellij list-sessions` lists the sessions
-- One command, a file copy, or a shell -> plain `lucky` alias, as Forge requests a remote terminal on the Zellij routes alone
+- Run a command with `ssh lucky <command>` or copy files with `rsync` using the same alias.
+- Attach to a terminal with `ssh -t lucky zellij attach --create main`. The WezTerm command palette offers the same connection. Within Zellij, open `zellij action new-tab --layout peers` and press Enter in the pane for the host.
+- For a background terminal, run `hc machine add lucky` once on the calling host after both machines have the profile. Use `hc run --bg --on lucky --cwd <remote-directory> <command>`. [Herdr machines](https://github.com/herdrdev/herdr-core/blob/main/docs/machines.md)
 
 Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. T3 threads stay in their own host's T3 state. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
 
@@ -57,51 +53,36 @@ New T3 threads default to a worktree under `.worktrees/t3` in the host's develop
 
 ### [02.2]-[T3]
 
-Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a Mac thread, or select the Mac source in a Derby or Lucky thread. The project stays on its environment server. Give the Simulator a development URL it can reach. Use Browser for responsive layout checks. Separate SSH sessions can control the same device, so choose distinct simulators for parallel work. Simlock pools offer exclusive leases. [T3 devices](https://t3.codes/docs/devices)
+The [T3 service](modules/dev/t3/service.nix) runs in the user session on each host. T3 installs and updates its own runtime. The Mac desktop connects to the background service, so quit the desktop before switching an existing local environment to this setup. After activation, restart an existing service with `t3 service restart` to pick up its port and Tailscale Serve settings.
 
-Set `iosSimulator` on a Mac. Agent hosts take the only such Mac, and `iosSimulatorSsh` names one for any other client or where several exist. A new T3 home starts with device support and the SSH source, and T3 keeps later edits and deletions. T3 runs commands as the Mac SSH user and manages its own device helpers. Use Settings → Devices → Test connection on each client and review Agents can use devices separately. [Host options](modules/hosts/hosts.nix)
+Run `t3-enroll <verified-email>` on each host to enroll it in T3 Connect, publish the environment and add the Studio project with its tracked repositories. On the Mac, run `t3-pair macbook`, `t3-pair derby` or `t3-pair lucky` to open that environment in the desktop app. The [link service](modules/dev/t3/links.nix) renews links between servers and the Mac. [Remote access](https://t3.codes/docs/remote-access)
 
-Usage → Limits pools provider windows across connected environments and counts an account signed in on several hosts once. Settings → Environments → Load balancing picks a host for new threads, and existing threads stay where they started. `gslot status --live` reads each slot’s Colab compute units on any host. [T3 usage](https://t3.codes/docs/usage) · [Load balancing](https://t3.codes/docs/remote-access)
+Home Manager merges [provider instances and thread defaults](modules/dev/t3.nix) into T3 settings on each switch. Change declared settings there. Sign in to each instance that needs it under Settings → Providers. On the servers, the primary Codex account and the info Claude account share their respective terminal homes. Other Codex and Claude accounts use separate homes under `~/.codex-t3` and `~/.claude-t3`. Supply `~/.codex/AGENTS.md` privately on each server for the Claude and Gemini instruction links.
 
-T3 installs and updates its own server and desktop app, and one [module](modules/dev/t3.nix) derives every other T3 value from a host's class, user, roles and port ledger. Activation gives an agent host with no T3 user service one, through T3's nightly installer and `t3 service install` in the user's systemd manager. A drop-in for `t3code.service` sets T3's listening port, turns telemetry off and has T3 publish its own Tailscale Serve route on the first of ports 443, 8443 and 10000 that no listener claims on every address. The module also declares the memory protection `t3 service protect` writes into `/etc`, which NixOS keeps read-only. Deploys never restart the service, and T3 reads the drop-in at its next start, after a nightly update or `t3 service restart`. On the Mac, the session environment turns telemetry off, and the desktop app keeps its server on loopback and publishes the same route once reopened.
-
-Home Manager runs `t3-seed` at each deploy, on agent hosts ahead of the T3 install. It fills only what is missing, and T3 owns each file from then on:
-- Settings -> a new `~/.t3/userdata/settings.json` starts with every provider instance, its account home, one Colab instance and the declared defaults. Instances, models, default model and later edits are made in T3
-- Environment ID -> written from [host identities](modules/hosts/identities.json) where absent or empty, so a reinstalled host keeps its saved environments
-- Mac desktop route -> a new `desktop-settings.json` turns on Tailscale Serve, with loopback exposure and port 443 left at T3’s defaults
-- Agent host instructions -> Supply `~/.codex/AGENTS.md` privately. Forge links it to missing `~/.claude/CLAUDE.md` and `~/.gemini/AGENTS.md` as the operator
-- Claude accounts -> Forge links missing `CLAUDE.md`, `settings.json`, `skills`, `agents`, `commands` and `plugins` from `~/.claude` into `~/.claude-t3/<account>`. Existing files, directories and links stay in place. Lucky and Derby use the terminal’s Claude home for the info account
-- Codex accounts -> Each Mac instance keeps its sign-in in `~/.codex-t3/<account>`. Lucky and Derby use the terminal’s Codex home for the personal account
-- Codex migration marker -> each shadow home links `.sandbox_migration` to `~/.codex` before Codex starts there. Codex writes its [one-time policy migration](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/execpolicy/src/sandbox_migration.rs) marker into every home lacking one, and [T3 disables a shadow instance holding its own copy of a shared entry](https://github.com/pingdotgg/t3code/issues/5817). A shadow that already holds a regular marker stays untouched: move it aside and refresh that instance in T3
-
-Sign in to each unauthenticated instance once per host under Settings → Providers in T3. Forge writes no credential, and each Claude account keeps its own sign-in and sessions. [Remote access](https://t3.codes/docs/remote-access) · [T3 user service](https://t3.codes/docs/background-service)
+Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a Mac thread or select the Mac source from a remote thread. Give the Simulator a development URL it can reach. Use distinct simulators for parallel sessions. [T3 devices](https://t3.codes/docs/devices) · [Host options](modules/hosts/hosts.nix)
 
 ### [02.3]-[GOOGLE_AND_COLAB]
 
-Use `gslot open` to list browser destinations, `gslot open <service> <slot>` to select a supported account, and `gslot notebook <slot> list` to list notebooks. Run `gwscli` with its own Workspace sign-in.
+Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. Set the email and project in gcloud before running `google <account> login`. Include a desktop OAuth client file with `google <account> login CLIENT.json` for Drive. [Account selection](modules/cli/google/accounts.py)
 
-Open Cloud inventory in `gslot chat` or run `gslot inventory [slot] --json` to list visible Cloud projects, billing links, enabled services, published APIs, deployments and API key metadata. Use `--traffic` for 30-day request counts. Cloud Monitoring can charge for reads. [Inventory](modules/cli/google/inventory.py)
+- Run `google <account> notebooklm list` for notebooks or `google <account> open colab` for the browser. The latter opens the Drive copy when `$XDG_STATE_HOME/colab/notebook` holds its file ID.
+- Run `google <account> gemini-api <arguments>` to select the payer at the [model gateway](modules/services/model-gateway.nix).
+- Run `google <account> colab usage --json` for available compute units and assignments.
 
-Choose an account under This chat before sending. The conversation keeps its verified project and payer. Set default or `gslot use <slot>` sets the default for new chats and Gemini CLI calls for the calendar month.
+Select a Colab account in T3 or run `google <account> pi-colab` in a project terminal. Plain `pi-colab` looks for a funded account with a matching runtime first, then favors idle accounts and higher balances. The [notebook](modules/cli/google/Colab_Private_LLM.ipynb) defines each model and its supported GPUs. Pi runs tools on the project host and sends model requests through SSH.
 
-Select Colab in T3 and one of its two models, or run `pi-colab` in a project terminal on any host. Pi starts on the account with the most compute units left, passes over an account another Pi session on that host already uses, and stops when every account is empty. `GOOGLE_SLOT=<slot> pi-colab` or `gslot colab <slot> --pi` names one. Pi runs tools on the selected host and sends prompts, images and tool results to llama.cpp over SSH.
-
-Both models are abliterated DeepSeek V4.1 Flash 1214 with vision and the full 1,048,576-token context, which prompts, images, reasoning and replies share. `deepseek-v4.1-flash-1214` is the closest to the original one Colab GPU holds, and `deepseek-v4.1-flash-1214-fast` trades a little of that for DeepSeek’s drafter. The unquantized weights take 510 GB and fit no Colab machine. Forge packages the notebook’s serving cell for Pi and requests G4 first. H100 follows when G4 is unavailable or fails the hardware preflight.
-
-Colab meters setup and idle time. Pi keeps the GPU through tool calls and requests release on cancellation, session close, a model switch or 15 idle minutes. If release is uncertain, inspect assignments with `GOOGLE_SLOT=<slot> colab sessions`. Request release of the identified assignment with `GOOGLE_SLOT=<slot> colab stop -s <session-or-endpoint>`. [Launcher](modules/cli/google/colab.py)
-
-`gslot colab [slot]` opens Colab in the browser and loads the Drive notebook if `$XDG_STATE_HOME/colab/notebook` holds its file ID. The Drive copy has its own revision, runtime and chat history. Save results, interrupt the cell and confirm release under Manage sessions. [Notebook source](modules/cli/google/Colab_Private_LLM.ipynb)
+**Save any open notebook work first.** The [launcher](modules/cli/google/colab.py) can reuse a matching runtime from the Colab site and request its release when Pi finishes. Setup and idle time consume units. Check Manage sessions in Colab if the connection ends unexpectedly.
 
 ### [02.4]-[INVENTORY]
 
-Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Derby serves Atuin, Nx Cache and the [model gateway](modules/services/model-gateway.nix) and runs the Unreal GitHub Actions runner. The gateway holds one API key per organization, reaches the tailnet alone and takes `http://derby:8080/{anthropic,openai,genai}` as a base URL. It spends the credit that expires first and moves a session to the next key when a provider reports empty credit. The binary cache is an `s3://` store on Cloudflare R2. [Inventory](modules/repo/inventory.nix) · [Endpoints and substituters](modules/system/network.nix)
+Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Derby serves Atuin, Nx Cache and the [model gateway](modules/services/model-gateway.nix) and runs the Unreal GitHub Actions runner. Bifrost holds the provider keys. Clients reach its Anthropic, OpenAI and Gemini routes over the tailnet. The binary cache is an `s3://` store on Cloudflare R2. [Inventory](modules/repo/inventory.nix) · [Endpoints and substituters](modules/system/network.nix)
 
 ## [03]-[MAC_BOOTSTRAP]
 
 1. Enable FileVault and install [upstream Nix for macOS](https://nix.dev/manual/nix/latest/installation/installing-binary#macos-installation)
 2. Enable `nix-command`, `flakes`, and `pipe-operators` in the Nix configuration and open a new shell
 3. Install Xcode Command Line Tools with `xcode-select --install` and install Homebrew
-4. Sign in to 1Password and enable its CLI integration and SSH agent
+4. Sign in to 1Password and enable its CLI integration
 5. Check out Forge at the location declared by the [site user](modules/system/users.nix)
 6. Set `local.nix.storeUuid` in the [Mac host](modules/hosts/macbook.nix) to the encrypted store volume UUID
 
@@ -135,4 +116,4 @@ Successful switches release the candidate root and leave profile generations int
 
 ## [05]-[CONTRIBUTING]
 
-Use [CLAUDE.md](CLAUDE.md) for module ownership, focused checks, formatting, and cross-system verification.
+See [CLAUDE.md](CLAUDE.md) for module ownership, package updates and repository commands.

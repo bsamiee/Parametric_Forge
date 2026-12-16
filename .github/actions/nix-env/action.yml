@@ -21,7 +21,7 @@ inputs:
     dev-shell:
         description: Local flake shell whose exports and PATH extend later steps
     publish:
-        description: Publish the entered shell from a default-branch push when missing from the read cache
+        description: Copy the entered shell and its missing dependencies to the private store on a default-branch push
         default: "false"
 
 # --- [OUTPUTS] --------------------------------------------------------------------------
@@ -93,6 +93,7 @@ runs:
               sudo sh -c 'mkdir -p -m 0700 ~root/.aws && install -m 0600 "$1" ~root/.aws/credentials' sh "$credentials"
               printf '%s' "$SIGNING" >"$RUNNER_TEMP/nix-cache.key"
               jq -r --arg key "$RUNNER_TEMP/nix-cache.key" '.nixConf.private |
+                "connections=\(.publishHttpConnections)",
                 "publish=\(.writeStore)&secret-key=\($key)"
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Enter development shell
@@ -139,54 +140,19 @@ runs:
           env:
               DEV_SHELL: ${{ inputs.dev-shell }}
               SHELL_DURATION: ${{ steps.shell.outputs.duration }}
+              CONNECTIONS: ${{ steps.access.outputs.connections }}
               STORE: ${{ steps.access.outputs.publish }}
               ROOT: ${{ steps.shell.outputs.path }}
           run: |
               SECONDS=0
-              IFS=$'\t' read -r base skip_json conns publish_conns timeout < <(
-                jq -r '.nixConf.private | "\(.store)\t\(.skipKeyPrefixes | tojson)\t\(.httpConnections)\t\(.publishHttpConnections)\t\(.connectTimeout)"' \
-                  "$GITHUB_ACTION_PATH/versions.json"
-              )
-              root_hash=${ROOT##*/}
-              root_code=$(curl -sS --head --connect-timeout "$timeout" -o /dev/null -w '%{http_code}' "$base/${root_hash%%-*}.narinfo") || root_code=000
-              if [[ $root_code == 200 ]]; then
-                [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -rn --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" '
-                  "### Nix Dev Shell (`\($shell)`)", "",
-                  "| Shell Entry | Cache Status | Uploaded | Closure |",
-                  "| :---: | :---: | :---: | :---: |",
-                  "| \($entry)s | Hit | 0 | 0 MiB |"
-                ' >>"$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
-              info=$(nix path-info -r --json --json-format 1 -- "$ROOT")
-              curl_cfg=$RUNNER_TEMP/nix-publish-curl.cfg
-              jq -r --arg base "$base" --argjson skip "$skip_json" '
-                [to_entries[]
-                  | select(.value | objects and (any(.signatures[]?; startswith($skip[])) | not))
-                  | .key]
-                | to_entries[]
-                | (select(.key > 0) | "next"),
-                  "url = \"\($base)/\(.value | split("/") | last | split("-")[0]).narinfo\"",
-                  "head",
-                  "output = \"/dev/null\"",
-                  "write-out = \"%{http_code}\\t\(.value)\\n\""
-              ' <<<"$info" >"$curl_cfg"
-              missing=()
-              [[ ! -s $curl_cfg ]] || {
-                mapfile -t missing < <(
-                  curl -sS --parallel --parallel-max "$conns" --connect-timeout "$timeout" -K "$curl_cfg" | awk -F '\t' '$1 != 200 { print $2 }'
-                )
-                wait "$!"
-              }
-              (( ! ${#missing[@]} )) || env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ENDPOINT_URL -u AWS_REGION \
-                nix copy --option http-connections "$publish_conns" --option http3 false --to "$STORE" -- "${missing[@]}"
-              [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -r \
+              store=(env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ENDPOINT_URL -u AWS_REGION nix)
+              # A shell the store already holds costs one lookup, where a copy asks about every path of its closure
+              "${store[@]}" path-info --store "$STORE" -- "$ROOT" &>/dev/null ||
+                "${store[@]}" copy --option http-connections "$CONNECTIONS" --option http3 false --to "$STORE" -- "$ROOT"
+              [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -nr \
                 --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" --argjson upload "$SECONDS" '
-                length as $closure
-                | ($ARGS.positional | length) as $count
-                | ([.[$ARGS.positional[]].narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)) as $mib
-                | "### Nix Dev Shell (`\($shell)`)", "",
-                  "| Shell Entry | Upload | Closure Paths | Uploaded | Uploaded Closure |",
-                  "| :---: | :---: | :---: | :---: | :---: |",
-                  "| \($entry)s | \($upload)s | \($closure) | \($count) | \($mib) MiB |"
-              ' --args "${missing[@]}" <<<"$info" >>"$GITHUB_STEP_SUMMARY"
+                "### Nix Dev Shell (`\($shell)`)", "",
+                "| Shell Entry | Cache Sync |",
+                "| :---: | :---: |",
+                "| \($entry)s | \($upload)s |"
+              ' >>"$GITHUB_STEP_SUMMARY"

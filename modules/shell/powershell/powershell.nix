@@ -3,7 +3,6 @@
     {
       config,
       lib,
-      pkgFor,
       pkgs,
       ...
     }:
@@ -50,7 +49,8 @@
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      config.home.packages = [ (pkgFor "powershell") ];
+      config.home.packages = [ pkgs.local.powershell ];
+      config.home.sessionVariables.POWERSHELL_UPDATECHECK = "Off";
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 

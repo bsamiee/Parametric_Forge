@@ -4,7 +4,6 @@
     {
       config,
       lib,
-      pkgFor,
       pkgs,
       ...
     }:
@@ -16,17 +15,7 @@
 
       # --- [IDML_TEXT] ------------------------------------------------------------------
 
-      idmlText =
-        pkgs.runCommandLocal "idml-text"
-          {
-            nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
-            meta.mainProgram = "idml-text";
-          }
-          ''
-            makeBinaryWrapper ${
-              lib.getExe ((pythonFor pkgs).withPackages (p: [ p.defusedxml ]))
-            } "$out/bin/idml-text" --add-flag ${./idml-text.py}
-          '';
+      idmlPython = (pythonFor pkgs).withPackages (p: [ p.defusedxml ]);
     in
     {
 
@@ -49,7 +38,7 @@
           textconv = lib.optionalAttrs isDarwin {
             pdf = {
               glob = "*.pdf";
-              command = "${lib.getExe' (pkgFor "mupdf") "mutool"} draw -F txt -o -";
+              command = "${lib.getExe' pkgs.mupdf "mutool"} draw -F txt -o -";
             };
             exif = {
               glob = "*.psd";
@@ -57,7 +46,7 @@
             };
             idml = {
               glob = "*.idml";
-              command = lib.getExe idmlText;
+              command = "${lib.getExe idmlPython} ${./idml-text.py}";
             };
           };
         in
@@ -191,10 +180,10 @@
 
       programs.delta = {
         enable = true;
-        package = pkgs.wrapped.delta;
         enableGitIntegration = true;
 
         options = {
+          pager = config.programs.bat.config.pager;
           navigate = true;
           ${theme.polarity} = true;
           side-by-side = "hunk,140";

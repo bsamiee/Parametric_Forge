@@ -6,7 +6,6 @@
     {
       lib,
       manifest,
-      pkgFor,
       pkgs,
       ...
     }:
@@ -17,7 +16,7 @@
       };
     in
     {
-      package = lib.mkDefault (pkgFor "whisper-cpp");
+      package = lib.mkDefault pkgs.whisper-cpp;
       flags = models // {
         "--language" = "auto";
         "--vad" = true;

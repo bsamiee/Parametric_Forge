@@ -53,6 +53,7 @@
           llmAgents.mcp-remote
           llmAgents.officecli
           llmAgents.pi
+          pkgs.herdr-core
 
           # --- [BUILD_TOOLS]
 
@@ -126,12 +127,12 @@
     # --- [WORKSTATION] ------------------------------------------------------------------
 
     role-workstation =
-      { pkgFor, pkgs, ... }:
+      { pkgs, ... }:
       {
         imports = [ aspects.homeManager.dev ];
         home.packages = [
           pkgs.slidev-cli
-          (pkgFor "gdal")
+          pkgs.gdal
           pkgs.pdal
         ];
       };

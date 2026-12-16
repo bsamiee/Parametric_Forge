@@ -7,11 +7,11 @@
       {
         config,
         lib,
-        pkgFor,
+        pkgs,
         ...
       }:
       {
-        package = lib.mkDefault (pkgFor "exiftool");
+        package = lib.mkDefault pkgs.exiftool;
         constructFiles.shortcuts = {
           relPath = "etc/.ExifTool_config";
           content = ''
@@ -86,7 +86,7 @@
 
         (pkgFor "fontc")
         pkgs.fontconfig
-        (pkgFor "fontforge")
+        pkgs.fontforge
         pkgs.local.fontheight-cli
         (pkgFor "fonttools")
         pkgs.fribidi
@@ -107,9 +107,9 @@
         pkgs.jpegli
         pkgs.libjpeg_turbo
         pkgs.librsvg
-        (pkgFor "opencolorio")
+        pkgs.opencolorio
         pkgs.openexr
-        (pkgFor "openimageio")
+        pkgs.openimageio
         pkgs.oxipng
         pkgs.potrace
         pkgs.resvg
@@ -124,18 +124,18 @@
         pkgs.ab-av1
         pkgs.asciinema
         pkgs.asciinema-agg
-        (pkgFor "auto-editor")
+        (pkgs.auto-editor.override { yt-dlp = pkgFor "yt-dlp"; })
         pkgs.charm-freeze
-        (pkgFor "ffmpeg-full")
+        pkgs.ffmpeg-full
         pkgs.gifsicle
         pkgs.local.higgsfield
-        (pkgFor "manim")
+        pkgs.manim
         pkgs.vhs
 
         # --- [DOCUMENTS]
 
         pkgs.graphviz
-        (pkgFor "mupdf")
+        pkgs.mupdf
         (pkgFor "ocrmypdf")
         pkgs.wrapped.pandoc
         pkgs.pdfcpu

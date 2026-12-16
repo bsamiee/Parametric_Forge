@@ -276,10 +276,7 @@ let
           };
           stylua.enable = true;
           rustfmt.enable = true;
-          oxfmt = {
-            enable = true;
-            package = pkgs.local.oxfmt;
-          };
+          oxfmt.enable = true;
         };
         settings = {
           excludes = [

@@ -1,19 +1,18 @@
 {
   config,
   lib,
-  mkDerived,
   self,
   withSystem,
   ...
 }:
 let
-  inherit (lib) mkOption types;
   inherit (config.local) hosts network users;
-  inherit (config.local.nix) transfer;
-  ciCfg = config.local.ci;
-  option = type: default: mkOption { inherit type default; };
 
   # --- [RUNNERS] ------------------------------------------------------------------------
+
+  maxWorkers = 4;
+  workerMemoryGiB = 3;
+  workerMemoryMib = workerMemoryGiB * 1024;
 
   # Hosted runner label and job timeout in minutes by target system (exported via ciPlan.runners and lib.infrastructure.ciRunners)
   runners = {
@@ -59,7 +58,6 @@ let
     "fontspector"
     "jscpd"
     "mq"
-    "oxfmt"
     "pkl"
     "pnpm"
     "pulumi"
@@ -94,13 +92,9 @@ let
 in
 {
 
-  # --- [OPTIONS] ------------------------------------------------------------------------
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  options.local.ci = {
-    maxWorkers = option types.ints.positive 4;
-    workerMemoryGiB = option types.ints.positive 3;
-    workerMemoryMiB = mkDerived types.ints.positive (ciCfg.workerMemoryGiB * 1024);
-  };
+  config._module.args.ciWorkers = { inherit maxWorkers workerMemoryMib; };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
@@ -170,16 +164,16 @@ in
               bytes=''${ /usr/sbin/sysctl -n hw.memsize; }
               REPLY=$((bytes / 1073741824))
               ;;
-            *) REPLY=${toString (ciCfg.maxWorkers * ciCfg.workerMemoryGiB)} ;;
+            *) REPLY=${toString (maxWorkers * workerMemoryGiB)} ;;
           esac
         }
         ram_gib
         ram=$REPLY
-        max_workers=${toString ciCfg.maxWorkers}
-        budget=$((ram / ${toString ciCfg.workerMemoryGiB}))
+        max_workers=${toString maxWorkers}
+        budget=$((ram / ${toString workerMemoryGiB}))
         workers=$((budget < max_workers ? budget : max_workers))
         ((workers >= 1)) || workers=1
-        mem=${toString ciCfg.workerMemoryMiB}
+        mem=${toString workerMemoryMib}
       '';
     in
     {
@@ -329,7 +323,7 @@ in
           [[ -z $publish ]] || args+=(
             --copy-to "$publish"
             --option http3 false
-            --option http-connections ${toString transfer.publishHttpConnections}
+            --option http-connections ${toString config.flake.lib.ciNixConf.private.publishHttpConnections}
           )
 
           rc=0

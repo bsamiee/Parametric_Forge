@@ -42,31 +42,18 @@
         // {
           UnrealInsights = "Binaries/Mac/UnrealInsights.app/Contents/MacOS/UnrealInsights";
         };
-      engineConfig = (pkgs.formats.json { }).generate "unreal-engine-cli.json" {
-        bins = engineBins;
-        launcher = "${support}/Epic/UnrealEngineLauncher/LauncherInstalled.dat";
-        registrations = "${support}/Epic/UnrealEngine/Install.ini";
-      };
     in
     {
 
-      # --- [PACKAGES]
+      # --- [PACKAGES] -------------------------------------------------------------------
 
-      # Each tool is a binary wrapper handing the dispatcher its own name as the command argument
-      home.packages = [
-        (pkgs.runCommandLocal "unreal-engine-cli" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } (
-          lib.concatMapAttrsStringSep "\n" (
-            name: _:
-            "makeBinaryWrapper ${lib.getExe (pythonFor pkgs)} \"$out/bin\"/${lib.escapeShellArg name} ${
-              lib.concatMapStringsSep " " (flag: "--add-flag ${lib.escapeShellArg flag}") [
-                "${./engine-cli.py}"
-                "${engineConfig}"
-                name
-              ]
-            }"
-          ) engineBins
-        ))
-      ];
+      home.packages = lib.mapAttrsToList (
+        name: binary:
+        pkgs.writeScriptBin name ''
+          #!${lib.getExe (pythonFor pkgs)}
+          ${builtins.replaceStrings [ "@binary@" ] [ binary ] (builtins.readFile ./engine-cli.py)}
+        ''
+      ) engineBins;
 
       # --- [CONFIG_FILES]
 

@@ -50,11 +50,7 @@
       config.launchd.labelPrefix = reverseDns;
       # Launchers are copies, as a link into the store is dead until the store volume mounts
       config.system.activationScripts.launchd.text = lib.mkBefore ''
-        /bin/rm -rf ${lib.escapeShellArg "${launcherDir}.new"}
-        /bin/mkdir -p ${lib.escapeShellArg (dirOf launcherDir)}
-        /bin/cp -RL ${launchers} ${lib.escapeShellArg "${launcherDir}.new"}
-        /bin/rm -rf ${lib.escapeShellArg launcherDir}
-        /bin/mv ${lib.escapeShellArg "${launcherDir}.new"} ${lib.escapeShellArg launcherDir}
+        ${lib.getExe pkgs.rsync} -rLpc --mkpath --delete-after ${launchers}/ ${lib.escapeShellArg "${launcherDir}/"}
       '';
     };
 
@@ -69,7 +65,7 @@
       agy = "${config.xdg.binHome}/agy";
       agentBaseEnv = {
         PATH = lib.concatStringsSep ":" config.local.shell.pathEntries;
-        NIX_PROFILES = config.local.shell.nixProfiles;
+        inherit (config.local.shell.session) NIX_PROFILES;
         XDG_CONFIG_HOME = config.xdg.configHome;
         XDG_CACHE_HOME = config.xdg.cacheHome;
         XDG_DATA_HOME = config.xdg.dataHome;
@@ -129,7 +125,6 @@
             "serve"
           ];
           ProcessType = "Standard";
-          RunAtLoad = true;
           KeepAlive.SuccessfulExit = false;
         };
       };

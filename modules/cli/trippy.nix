@@ -1,11 +1,6 @@
 {
   flake.modules.homeManager.base =
-    {
-      config,
-      lib,
-      pkgFor,
-      ...
-    }:
+    { config, lib, ... }:
     let
       inherit (config.local) theme;
       inherit (theme) palette roles;
@@ -17,7 +12,6 @@
 
       programs.trippy = {
         enable = true;
-        package = pkgFor "trippy";
         forceUserConfig = false;
         settings.trippy.unprivileged = true;
         settings.strategy.addr-family = "system";

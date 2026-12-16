@@ -1,14 +1,15 @@
 {
+  ciWorkers,
   config,
   lib,
   nixFor,
+  publicNixSettings,
   pythonFor,
   self,
   ...
 }:
 let
   inherit (config.local.network.caches) private;
-  inherit (config.local.nix) transfer;
   publicCaches = lib.attrValues config.local.network.caches |> lib.filter (cache: !cache.authRead);
 
   # --- [HOSTS] --------------------------------------------------------------------------
@@ -80,10 +81,10 @@ in
       benchConfig = pkgs.writeText "bench-config.json" (
         builtins.toJSON {
           inherit evalTargets closureTargets;
-          inherit (config.local.ci) maxWorkers;
-          inherit (transfer) httpConnections connectTimeout;
+          inherit (ciWorkers) maxWorkers workerMemoryMib;
+          httpConnections = publicNixSettings.http-connections;
+          connectTimeout = publicNixSettings.connect-timeout;
           redeployHosts = lib.mapAttrs (_: hostAttr) managedHosts;
-          workerMemoryMib = config.local.ci.workerMemoryMiB;
           privateStore = private.store;
           extraSubstituters = map (cache: cache.readUrl) publicCaches;
           extraPublicKeys = map (cache: cache.publicKey) publicCaches;

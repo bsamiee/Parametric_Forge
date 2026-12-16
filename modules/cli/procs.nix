@@ -1,11 +1,6 @@
 {
   flake.modules.homeManager.base =
-    {
-      lib,
-      pkgFor,
-      pkgs,
-      ...
-    }:
+    { lib, pkgs, ... }:
     let
       col = kind: extra: { inherit kind; } // extra;
       separator = col "Separator" { style = "White|BrightBlack"; };
@@ -62,7 +57,7 @@
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      home.packages = [ (pkgFor "procs") ];
+      home.packages = [ pkgs.procs ];
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 

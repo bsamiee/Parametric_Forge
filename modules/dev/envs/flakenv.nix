@@ -124,11 +124,6 @@ in
       # --- [DEFINITIONS]
 
       config.local.redeploy.cleaners = {
-        # Cargo's global cache tracker records last use, where file times record extraction; `-Zgc` opens on stable cargo through RUSTC_BOOTSTRAP
-        cargo-gc = {
-          unlessRunning = "cargo";
-          command = "RUSTC_BOOTSTRAP=1 ${lib.getExe pkgs.cargo} -Zgc clean gc --quiet --max-src-age=7days --max-crate-age=30days --max-git-co-age=30days";
-        };
         flakenv.command = "${lib.getExe pkgs.local.flakenv} prune";
         # Cargo build folders key a unit folder per settings hash and never drop one; a build reads the fingerprint of each unit it plans
         cargo-build-dir = {

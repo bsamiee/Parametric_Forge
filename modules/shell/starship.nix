@@ -3,7 +3,6 @@
     {
       config,
       lib,
-      pkgFor,
       zshInit,
       zshOrder,
       zshTermGuard,
@@ -58,7 +57,6 @@
 
       programs.starship = {
         enable = true;
-        package = pkgFor "starship";
         settings = {
           palette = theme.name;
           palettes.${theme.name} = colors;

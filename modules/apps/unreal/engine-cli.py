@@ -1,6 +1,6 @@
 """Run an Unreal Engine tool from the engine the current project or the newest launcher install selects."""
 
-from configparser import ConfigParser, Error as ConfigError
+import configparser
 from json import loads
 from os import access, execv, X_OK
 from pathlib import Path
@@ -46,7 +46,7 @@ def engine_root(folder: Path, /) -> bool:
 
 def registered_engine(registrations: Path, association: str, /) -> Path | None:
     """Return the source build registered under an association identifier."""
-    config = ConfigParser(interpolation=None, strict=False)
+    config = configparser.ConfigParser(interpolation=None, strict=False)
     config.read(registrations, encoding="utf-8-sig")
     value = next((config[section].get(association) for section in config.sections() if section.lower() == "installations"), None)
     match value:
@@ -98,21 +98,23 @@ def find_engine(launcher: Path, registrations: Path, binary: Path, project: Path
             return next((folder for folder in project.parents if engine_root(folder)), None)
 
 
-def executable_for(config_file: Path, command: str, arguments: list[str], /) -> Path:
-    """Return the tool executable a linked command name selects."""
-    config = loads(config_file.read_text(encoding="utf-8"))
-    binary = Path(config["bins"][command])
-    engine = find_engine(Path(config["launcher"]), Path(config["registrations"]), binary, find_project(arguments))
-    if engine is None or not engine_root(engine):
-        raise ValueError(f"cannot resolve Unreal Engine installation ({engine or 'missing'})")
-    return engine / "Engine" / binary
+def installed(engine: Path | None, /) -> Path:
+    """Return the engine folder when it holds a build."""
+    match engine:
+        case Path() if engine_root(engine):
+            return engine
+        case _:
+            raise ValueError(f"cannot resolve Unreal Engine installation ({engine or 'missing'})")
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_, config_file, command, *arguments = sys.argv
+binary = Path("@binary@")
+epic = Path.home() / "Library/Application Support/Epic"
 try:
-    executable = executable_for(Path(config_file), command, arguments)
-    execv(executable, [str(executable), *arguments])
-except (ConfigError, OSError, ValueError, KeyError) as error:
-    raise SystemExit(f"{command}: {error}") from None
+    project = find_project(sys.argv[1:])
+    engine = installed(find_engine(epic / "UnrealEngineLauncher/LauncherInstalled.dat", epic / "UnrealEngine/Install.ini", binary, project))
+    executable = engine / "Engine" / binary
+    execv(executable, [str(executable), *sys.argv[1:]])
+except (configparser.Error, OSError, ValueError, KeyError) as error:
+    raise SystemExit(f"{Path(sys.argv[0]).name}: {error}") from None

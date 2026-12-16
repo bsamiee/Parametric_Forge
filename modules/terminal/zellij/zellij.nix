@@ -413,7 +413,6 @@ in
 
       # --- [DEFINITIONS]
 
-      config.local.zellij.package = zellijPkg;
       config.local.activationStamps.zellijPluginGrants = {
         key = builtins.toJSON grants;
         existPaths = [ permissionsFile ];
@@ -431,9 +430,12 @@ in
         };
       };
 
-      # --- [PACKAGES]
+      # --- [ZELLIJ]
 
-      config.home.packages = [ zellijPkg ];
+      config.programs.zellij = {
+        enable = true;
+        package = zellijPkg;
+      };
 
       # --- [CONFIG_FILES]
 

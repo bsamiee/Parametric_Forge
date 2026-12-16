@@ -1,15 +1,5 @@
 {
 
-  # --- [WRAPPERS] -----------------------------------------------------------------------
-
-  # Wrapper --set ensures stale session CARAPACE_* values never override managed flags
-  local.wrappers.carapace =
-    { lib, pkgFor, ... }:
-    {
-      package = lib.mkDefault (pkgFor "carapace");
-      env = lib.genAttrs [ "CARAPACE_HIDDEN" "CARAPACE_LENIENT" "CARAPACE_MATCH" ] (_: "1");
-    };
-
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
   flake.modules.homeManager.base =
@@ -23,7 +13,7 @@
     let
       inherit (config.local) theme;
       inherit (theme) roles;
-      carapaceBin = lib.getExe config.programs.carapace.package;
+      carapaceBin = lib.getExe config.programs.carapace.finalPackage;
 
       # --- [ZSH_INIT_SCRIPT]
 
@@ -102,7 +92,11 @@
 
       config.programs.carapace = {
         enable = true;
-        package = pkgs.wrapped.carapace;
+        environment = {
+          CARAPACE_HIDDEN = true;
+          CARAPACE_LENIENT = true;
+          CARAPACE_MATCH = true;
+        };
       };
 
       # --- [CONFIG_FILES]

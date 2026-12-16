@@ -49,7 +49,6 @@ in
           pkgs.file
           pkgs.jdupes
           pkgs.ouch
-          pkgs.parallel
           pkgs.xdg-ninja
 
           # --- [TEXT_AND_DATA]
@@ -72,8 +71,8 @@ in
           pkgs.q
           (pkgFor "single-file-cli")
           pkgs.websocat
-          (pkgFor "wireshark-cli")
-          (pkgFor "xh")
+          pkgs.wireshark-cli
+          pkgs.xh
 
           # --- [CLOUD]
 
@@ -105,7 +104,6 @@ in
 
         programs.jq = {
           enable = true;
-          package = pkgFor "jq";
           colors = {
             null = roles.text.muted.sgr;
             false = roles.state.danger.sgr;
@@ -123,7 +121,6 @@ in
         # Darwin negative cloud-storage globs keep --follow off so ~/OneDrive* and ~/* - Google Drive symlinks never hydrate
         programs.ripgrep = {
           enable = true;
-          package = pkgFor "ripgrep";
           arguments = [
             "--hidden"
             "--glob=!.git"
@@ -154,9 +151,14 @@ in
           ++ lib.optionals isDarwin (map (dir: "**/${dir}/") fileProviderDirectories);
         };
 
-        # --- [CONFIG_FILES]
+        # --- [PARALLEL]
 
-        xdg.configFile."parallel/will-cite".text = "";
+        programs.parallel = {
+          enable = true;
+          package = pkgs.parallel;
+          will-cite = true;
+        };
+        home.file.".parallel/will-cite".target = "${config.xdg.configHome}/parallel/will-cite";
       };
 
     # --- [DARWIN]

@@ -11,7 +11,7 @@
 
       # --- [PATHS] ----------------------------------------------------------------------
 
-      zellij = lib.getExe config.local.zellij.package;
+      zellij = lib.getExe config.programs.zellij.finalPackage;
       ps = lib.getExe' pkgs.unixtools.ps "ps";
 
       # --- [ZELLIJ_AGENT_RESUME] --------------------------------------------------------

@@ -526,7 +526,7 @@
                   failed+=(update)
                 fi
                 sudo ${lib.getExe pkgs.mas} upgrade || failed+=(mas)
-                ${lib.getExe osConfig.local.xcode.installer} || failed+=(xcode)
+                /run/current-system/sw/bin/xcode-latest || failed+=(xcode)
                 (( ! ''${#failed[@]} )) || { printf 'redeploy: upgrade failed: %s\n' "''${failed[*]}" >&2; return 1; }
               }
             ''}

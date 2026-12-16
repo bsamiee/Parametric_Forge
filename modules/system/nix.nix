@@ -10,11 +10,6 @@
 }:
 let
 
-  inherit (lib) mkOption types;
-  option = type: default: mkOption { inherit type default; };
-  nixCfg = config.local.nix;
-  inherit (nixCfg) transfer ci publish;
-
   # --- [SHARED_SETTINGS] ----------------------------------------------------------------
 
   sharedNixSettings = {
@@ -31,14 +26,14 @@ let
     fallback = true;
     keep-build-log = false;
     always-allow-substitutes = true;
-    download-buffer-size = transfer.downloadBufferSize;
-    http-connections = transfer.httpConnections;
-    max-substitution-jobs = transfer.maxSubstitutionJobs;
-    narinfo-cache-negative-ttl = transfer.narinfoCacheNegativeTtl;
-    connect-timeout = transfer.connectTimeout;
-    filetransfer-retry-attempts = transfer.retryAttempts;
-    filetransfer-retry-max-delay = transfer.retryMaxDelay;
-    max-silent-time = transfer.maxSilentTime;
+    download-buffer-size = 128 * 1024 * 1024;
+    http-connections = 64;
+    max-substitution-jobs = 32;
+    narinfo-cache-negative-ttl = 60;
+    connect-timeout = 5;
+    filetransfer-retry-attempts = 3;
+    filetransfer-retry-max-delay = 5000;
+    max-silent-time = 1800;
     builders-use-substitutes = true;
     warn-dirty = false;
   };
@@ -49,7 +44,7 @@ let
     |> lib.filter (cache: !cache.authRead && !cache.workstationOnly);
 
   keyPrefix = key: "${builtins.head (lib.splitString ":" key)}:";
-  defaultSkipKeyPrefixes = lib.unique (
+  skipKeyPrefixes = lib.unique (
     [ "cache.nixos.org-1:" ] ++ map (cache: keyPrefix cache.publicKey) publicCaches
   );
 
@@ -65,8 +60,20 @@ let
   # --- [PUBLISH] ------------------------------------------------------------------------
 
   # Post-build hook stages each queue file beside the watched directory and roots its outputs until the drain retires it
-  publishQueue = publish.queueDir;
-  publishStaging = "${publish.queueDir}.staging";
+  publishHttpConnections = 16;
+  publishQueue = "/nix/var/nix/publish";
+  publishStaging = "${publishQueue}.staging";
+  quarantineDir = "${publishQueue}-failed";
+  excludePatterns = [
+    "-activation-"
+    "-darwin-system-"
+    "-home-manager-generation$"
+    "-etc$"
+    "-unit-"
+    "-X-Restart-Triggers"
+    "-boot\\.json$"
+    "-zsh-comp"
+  ];
   publishRoots = "/nix/var/nix/gcroots/publish";
   publisher =
     pkgs: nixConfig:
@@ -95,8 +102,6 @@ let
         runtimeInputs = [
           nixConfig.nix.package
           pkgs.coreutils
-          pkgs.curl
-          pkgs.gawk
           pkgs.jq
         ];
         runtimeEnv.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
@@ -114,17 +119,16 @@ let
           # Queue files leave with their GC roots, uploaded or quarantined
           retire() { "$@" && rm -rf -- "''${batch[@]/#*\//${publishRoots}/}"; }
           quarantine() {
-            mkdir -p -- ${lib.escapeShellArg publish.quarantineDir}
-            retire mv -f -- "''${batch[@]}" ${lib.escapeShellArg publish.quarantineDir}/
-            printf 'nix-publish: quarantined %d queue files (%s) to %s\n' "''${#batch[@]}" "$1" ${lib.escapeShellArg publish.quarantineDir} >&2
+            mkdir -p -- ${lib.escapeShellArg quarantineDir}
+            retire mv -f -- "''${batch[@]}" ${lib.escapeShellArg quarantineDir}/
+            printf 'nix-publish: quarantined %d queue files (%s) to %s\n' "''${#batch[@]}" "$1" ${lib.escapeShellArg quarantineDir} >&2
           }
 
           # Queued outputs stay rooted, so every path the batch names is valid
-          mapfile -t paths < <(sort -u -- "''${batch[@]}")
-          wait "$!"
+          sort -u -- "''${batch[@]}" >"$work/paths"
 
           # Full closure (-r) puts eval-added source files in the unsigned candidate set
-          nix path-info -r --json --json-format 1 -- "''${paths[@]}" >"$work/info.json" 2>"$work/err" || {
+          nix path-info -r --json --json-format 1 --stdin <"$work/paths" >"$work/info.json" 2>"$work/err" || {
             rc=$?
             err=$(<"$work/err")
             printf '%s\n' "$err" >&2
@@ -133,11 +137,10 @@ let
             exit 0
           }
 
-          # Host-ephemeral paths and their referrers, and paths a trusted cache signed, stay local; the rest probe the public CDN
+          # A referrer of an excluded path would pull it back into the closure.
           jq -r \
-            --arg base ${lib.escapeShellArg private.store} \
-            --argjson skip ${lib.escapeShellArg (builtins.toJSON publish.skipKeyPrefixes)} \
-            --argjson exclude ${lib.escapeShellArg (builtins.toJSON publish.excludePatterns)} '
+            --argjson skip ${lib.escapeShellArg (builtins.toJSON skipKeyPrefixes)} \
+            --argjson exclude ${lib.escapeShellArg (builtins.toJSON excludePatterns)} '
             [to_entries[] | select(.value != null)] as $entries
             | INDEX($entries[].key | . as $path | select(any($exclude[]; . as $pattern | $path | test($pattern))); .) as $seed
             | [$seed, $seed]
@@ -146,32 +149,18 @@ let
                 | ([$entries[] | select($ex[.key] == null and any(.value.references[]?; $ex[.] != null)) | .key] | INDEX(.)) as $more
                 | [$ex + $more, $more])
             | .[0] as $excluded
-            | [$entries[]
-                | select($excluded[.key] == null)
-                | select(any(.value.signatures[]?; startswith($skip[])) | not)
-                | .key]
-            | to_entries[]
-            | (select(.key > 0) | "next"),
-              "url = \"\($base)/\(.value | split("/") | last | split("-")[0]).narinfo\"",
-              "head",
-              "output = \"/dev/null\"",
-              "write-out = \"%{http_code}\\t\(.value)\\n\""
-          ' "$work/info.json" >"$work/curl.cfg"
-          missing=()
-          [[ ! -s $work/curl.cfg ]] || {
-            mapfile -t missing < <(
-              curl -sS --parallel --parallel-max ${toString transfer.httpConnections} \
-                --connect-timeout ${toString transfer.connectTimeout} -K "$work/curl.cfg" | awk -F '\t' '$1 != 200 { print $2 }'
-            )
-            wait "$!"
-          }
+            | $entries[]
+            | select($excluded[.key] == null)
+            | select(any(.value.signatures[]?; startswith($skip[])) | not)
+            | .key
+          ' "$work/info.json" >"$work/candidates"
 
-          # References upload with each missing path, as a binary cache refuses a path lacking one
-          (( ! ''${#missing[@]} )) || {
-            nix copy \
-              --option http-connections ${toString transfer.publishHttpConnections} \
+          # Nix queries the destination for missing paths and copies their references.
+          [[ ! -s $work/candidates ]] || {
+            nix copy --stdin \
+              --option http-connections ${toString publishHttpConnections} \
               --option http3 false \
-              --to ${lib.escapeShellArg writeTarget} -- "''${missing[@]}" 2>"$work/err" || {
+              --to ${lib.escapeShellArg writeTarget} <"$work/candidates" 2>"$work/err" || {
               rc=$?
               err=$(<"$work/err")
               printf '%s\n' "$err" >&2
@@ -179,8 +168,7 @@ let
               quarantine "permanent nix copy error ($rc)"
               exit 0
             }
-            printf 'nix-publish: uploaded %d/%d paths (%s MiB) in %ds\n' "''${#missing[@]}" "''${#paths[@]}" \
-              "''${ jq -r '[.[$ARGS.positional[]].narSize // 0] | ((add // 0) / 1048576 * 10 | round / 10)' "$work/info.json" --args "''${missing[@]}"; }" "$SECONDS"
+            printf 'nix-publish: processed %d queue files in %ds\n' "''${#batch[@]}" "$SECONDS"
           }
           retire rm -f -- "''${batch[@]}"
         '';
@@ -195,71 +183,11 @@ let
     "uid-range"
   ];
 
-  # --- [OPTIONS_DOC] --------------------------------------------------------------------
-
-  # Strip <store>/<hash>-<name>/ prefixes so option docs stay commit-invariant
-  stripStorePrefix =
-    p:
-    let
-      s = builtins.unsafeDiscardStringContext (toString p);
-      m = builtins.match "${lib.escapeRegex builtins.storeDir}/[a-z0-9]{32}-[^/]+/(.*)" s;
-    in
-    builtins.head (lib.defaultTo [ s ] m);
-
-  renderOptionsDoc =
-    pkgs: name: options: transform:
-    pkgs.writeText name (
-      (pkgs.nixosOptionsDoc {
-        options = { inherit (options) local; };
-        transformOptions =
-          option: transform (option // { declarations = map stripStorePrefix option.declarations; });
-      }).optionsNix
-      |> builtins.toJSON
-      |> builtins.unsafeDiscardStringContext
-    );
-
   # --- [NIX_INDEX] ----------------------------------------------------------------------
 
   nixIndexFor = pkgs: import inputs.nix-index-database { inherit pkgs; };
 in
 {
-
-  # --- [OPTIONS] ------------------------------------------------------------------------
-
-  options.local.nix = {
-    transfer = {
-      downloadBufferSize = option types.ints.positive (128 * 1024 * 1024);
-      httpConnections = option types.ints.positive 64;
-      publishHttpConnections = option types.ints.positive 16;
-      maxSubstitutionJobs = option types.ints.positive 32;
-      ciMaxSubstitutionJobs = option types.ints.positive 64;
-      narinfoCacheNegativeTtl = option types.ints.unsigned 60;
-      ciNarinfoCacheNegativeTtl = option types.ints.unsigned 0;
-      connectTimeout = option types.ints.positive 5;
-      retryAttempts = option types.ints.positive 3;
-      retryMaxDelay = option types.ints.positive 5000;
-      maxSilentTime = option types.ints.positive 1800;
-    };
-    ci = {
-      minFree = option types.ints.positive (2 * 1024 * 1024 * 1024);
-      maxFree = option types.ints.positive (6 * 1024 * 1024 * 1024);
-    };
-    publish = {
-      queueDir = option types.str "/nix/var/nix/publish";
-      quarantineDir = option types.str "/nix/var/nix/publish-failed";
-      skipKeyPrefixes = option (types.listOf types.str) defaultSkipKeyPrefixes;
-      excludePatterns = option (types.listOf types.str) [
-        "-activation-"
-        "-darwin-system-"
-        "-home-manager-generation$"
-        "-etc$"
-        "-unit-"
-        "-X-Restart-Triggers"
-        "-boot\\.json$"
-        "-zsh-comp"
-      ];
-    };
-  };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
@@ -272,10 +200,10 @@ in
   config.flake.lib.ciNixConf = {
     base = publicNixSettings // {
       max-jobs = "auto";
-      max-substitution-jobs = transfer.ciMaxSubstitutionJobs;
-      narinfo-cache-negative-ttl = transfer.ciNarinfoCacheNegativeTtl;
-      min-free = ci.minFree;
-      max-free = ci.maxFree;
+      max-substitution-jobs = 64;
+      narinfo-cache-negative-ttl = 0;
+      min-free = 2 * 1024 * 1024 * 1024;
+      max-free = 6 * 1024 * 1024 * 1024;
     };
     strictEval = {
       allow-import-from-derivation = false;
@@ -287,13 +215,8 @@ in
     runnerOs.macOS = darwinSettings;
     # Public read store plus authenticated write store for default-branch publishing
     private = {
-      inherit (config.local.network.caches.private)
-        store
-        readUrl
-        writeStore
-        ;
-      inherit (publish) skipKeyPrefixes;
-      inherit (transfer) httpConnections publishHttpConnections connectTimeout;
+      inherit (config.local.network.caches.private) readUrl writeStore;
+      inherit publishHttpConnections;
     };
   };
 
@@ -303,7 +226,6 @@ in
     {
       config,
       lib,
-      options,
       pkgs,
       ...
     }:
@@ -364,15 +286,6 @@ in
           // {
             defaultText = lib.literalMD "whether a host outside the agent role, unless it builds for peers, has a private write store";
           };
-        # internal/visible=false prevent self-recursion; hosts.nix identity sets defaultText on local.{host,user}
-        optionsDoc = lib.mkOption {
-          internal = true;
-          visible = false;
-          readOnly = true;
-          type = lib.types.package;
-          defaultText = lib.literalMD "generated JSON";
-          default = renderOptionsDoc pkgs "local-system-options.json" options lib.id;
-        };
       };
 
       # --- [NIX]
@@ -510,8 +423,8 @@ in
 
       # launchd starts the drain whenever the queue holds an entry and again until it empties
       config.launchd.daemons.nix-publish = lib.mkIf config.local.nix.publish {
-        command = lib.getExe (publisher pkgs config).drain;
         serviceConfig = {
+          ProgramArguments = [ (lib.getExe (publisher pkgs config).drain) ];
           QueueDirectories = [ publishQueue ];
           ProcessType = "Background";
           ThrottleInterval = 30;
@@ -713,71 +626,39 @@ in
     # --- [DEV]
 
     dev =
+      { config, pkgs, ... }:
       {
-        config,
-        lib,
-        options,
-        osConfig ? { },
-        pkgs,
-        ...
-      }:
-      {
-        # Opt-in only: evaluating nixosOptionsDoc forces full option trees on every Home Manager switch
-        options.local.nix.indexLocalOptions = lib.mkOption {
-          type = lib.types.bool;
-          default = false;
-        };
-        config = {
-          home.packages = [
-            pkgs.deadnix
-            pkgs.nix-diff
-            pkgs.nix-tree
-            pkgs.nix-update
-            pkgs.nixd
-            pkgs.nixf
-            pkgs.nixfmt
-            pkgs.nurl
-            pkgs.statix
-          ];
-          programs = {
-            nix-init = {
-              enable = true;
-              settings.access-tokens."github.com".command = [
-                (lib.getExe config.programs.gh.package)
-                "auth"
-                "token"
+        home.packages = [
+          pkgs.deadnix
+          pkgs.nix-diff
+          pkgs.nix-tree
+          pkgs.nix-update
+          pkgs.nixd
+          pkgs.nixf
+          pkgs.nixfmt
+          pkgs.nurl
+          pkgs.statix
+        ];
+        programs = {
+          nix-init = {
+            enable = true;
+            settings.access-tokens."github.com".command = [
+              (lib.getExe config.programs.gh.package)
+              "auth"
+              "token"
+            ];
+          };
+          nix-search-tv = {
+            enable = true;
+            settings = {
+              indexes = [
+                "nixpkgs"
+                "home-manager"
+                "nixos"
+                "darwin"
+                "noogle"
               ];
-            };
-            nix-search-tv = {
-              enable = true;
-              settings = {
-                indexes = [
-                  "nixpkgs"
-                  "home-manager"
-                  "nixos"
-                  "darwin"
-                  "noogle"
-                ];
-                enable_waiting_message = false;
-                experimental.options_file = lib.mkIf config.local.nix.indexLocalOptions (
-                  {
-                    local-home = "${renderOptionsDoc pkgs "local-home-options.json" options (
-                      option:
-                      let
-                        loc = lib.drop (lib.length options.home.username.loc - 2) option.loc;
-                      in
-                      option
-                      // {
-                        inherit loc;
-                        name = lib.showOption loc;
-                      }
-                    )}";
-                  }
-                  // lib.optionalAttrs (osConfig ? local.nix.optionsDoc) {
-                    local-system = "${osConfig.local.nix.optionsDoc}";
-                  }
-                );
-              };
+              enable_waiting_message = false;
             };
           };
         };

@@ -3,7 +3,7 @@
   # --- [DARWIN] -------------------------------------------------------------------------
 
   flake.modules.darwin.base =
-    { lib, pkgs, ... }:
+    { pkgs, ... }:
     let
       # xcodes --latest skips prereleases and --latest-prerelease skips releases, so Xcode Releases' own order picks the flag
       installer = pkgs.writeShellApplication {
@@ -27,17 +27,7 @@
     in
     {
 
-      # --- [OPTIONS] --------------------------------------------------------------------
-
-      options.local.xcode.installer = lib.mkOption {
-        type = lib.types.package;
-        readOnly = true;
-        default = installer;
-      };
-
-      # --- [PACKAGES] -------------------------------------------------------------------
-
-      config.environment.systemPackages = [ installer ];
+      environment.systemPackages = [ installer ];
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
