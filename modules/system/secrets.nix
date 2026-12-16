@@ -461,7 +461,7 @@ in
               exit 0
             }
 
-            mapfile -d $'\f' -t parts < <(op inject <${pkgs.writeText "session-secrets.tpl" bundleText})
+            mapfile -d $'\f' -t parts < <(op inject --in-file ${pkgs.writeText "session-secrets.tpl" bundleText})
             wait "$!" || {
               printf 'WARNING: op inject failed; %s keeps its previous tokens. After rotating the service-account token, %s.\n' "$cache_file" ${
                 lib.escapeShellArg (
