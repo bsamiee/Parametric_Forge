@@ -207,9 +207,9 @@ let
         done
         # Codex writes its one-time migration marker into each home it starts in, and T3 disables a shadow
         # instance holding its own copy of a shared entry (pingdotgg/t3code#5817). A link placed first stops Codex writing one
-        for home in ${lib.escapeShellArgs shadows}; do
-          link "$HOME/.codex/.sandbox_migration" "$home/.sandbox_migration"
-        done
+        ${lib.concatMapStringsSep "\n" (
+          home: ''link "$HOME/.codex/.sandbox_migration" ${lib.escapeShellArg "${home}/.sandbox_migration"}''
+        ) shadows}
       '';
     };
 in
