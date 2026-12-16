@@ -1052,8 +1052,6 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 self._send_bytes(self.server.theme_css, content_type="text/css; charset=utf-8")
             case "/api/events":
                 self._stream_events()
-            case "/api/status":
-                self._send_json(self.server.telemetry.snapshot_payload())
             case "/api/inventory":
                 try:
                     self._send_json(
@@ -1104,9 +1102,6 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 self._send_text("Not found", status=HTTPStatus.NOT_FOUND)
 
     def _handle_chat(self, body: Mapping[str, Any], /) -> None:
-        if body.get("backend", "gemini") != "gemini":
-            self._send_text("Open the notebook on Colab. This chat bills the Gemini API.", status=HTTPStatus.BAD_REQUEST)
-            return
         try:
             messages = msgspec.convert(body.get("messages"), type=tuple[ChatMessage, ...])
         except (ValueError, msgspec.DecodeError) as exc:
@@ -1179,15 +1174,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                     return
             elapsed = max(time.monotonic() - t0, 0.01)
             output_tokens = (usage.get("candidatesTokenCount") or 0) + (usage.get("thoughtsTokenCount") or 0)
-            self._sse_send({
-                "type": "meta",
-                "slot": f"api:{slot}",
-                "model": model,
-                "promptTokens": usage.get("promptTokenCount"),
-                "outputTokens": output_tokens,
-                "tokPerSec": output_tokens / elapsed,
-                "elapsedSec": round(elapsed, 2),
-            })
+            self._sse_send({"type": "meta", "slot": f"api:{slot}", "model": model, "promptTokens": usage.get("promptTokenCount"), "outputTokens": output_tokens, "tokPerSec": output_tokens / elapsed})
             self._sse_send({"type": "done"})
         except NET_ERRORS:
             with suppress(OSError):
