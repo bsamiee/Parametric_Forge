@@ -1,5 +1,5 @@
 diff --git a/src/run.rs b/src/run.rs
-index 858d2f8..62a0d34 100644
+index 858d2f8..4d254e5 100644
 --- a/src/run.rs
 +++ b/src/run.rs
 @@ -26,12 +26,13 @@
@@ -141,8 +141,16 @@ index 858d2f8..62a0d34 100644
  /// Replaces the process with a command using inherited or newly acquired job capacity.
  pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Result<()> {
      let args: Vec<OsString> = arguments.collect();
-@@ -237,10 +322,21 @@ pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Res
-         inherited::configure(&client, &mut command);
+@@ -232,15 +317,29 @@ pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Res
+     if is_metadata_command(&name, &args) {
+         return Err(command.exec()).context("cannot execute command");
+     }
+-    let inherited = inherited::import()?;
+-    if let Some(client) = inherited {
+-        inherited::configure(&client, &mut command);
++    let inherited = inherited::import();
++    if let Ok(Some(client)) = &inherited {
++        inherited::configure(client, &mut command);
          return Err(command.exec()).context("cannot execute command");
      }
 +    let runtime = Paths::locate()?;
@@ -150,9 +158,12 @@ index 858d2f8..62a0d34 100644
 +    let held: Vec<_> =
 +        env::split_paths(&admitted).filter(|directory| !directory.as_os_str().is_empty()).collect();
 +    // A command its own pool admitted further up the tree runs on that admission, as waiting would never end.
++    // A tool between them can close the jobserver descriptors its build passed down (CMake's compiler checks under
++    // Cargo), which leaves this command without tokens and with no reason to be refused.
 +    if held.contains(&runtime) {
 +        return Err(command.exec()).context("cannot execute command");
 +    }
++    inherited?;
      let allocation = execution_admission::acquire(&env::current_exe()?)?;
 -    let mut flags = OsString::from("-j --jobserver-auth=fifo:");
 -    flags.push(&allocation.fifo);
@@ -166,7 +177,7 @@ index 858d2f8..62a0d34 100644
      Err(command.exec()).context("cannot execute command")
  }
  
-@@ -271,6 +367,10 @@ mod tests {
+@@ -271,6 +370,10 @@ mod tests {
          assert!(is_metadata_command(OsStr::new("make"), &args(&["-C", "dir", "-v"])));
          assert!(is_metadata_command(OsStr::new("make"), &args(&["-h"])));
          assert!(is_metadata_command(OsStr::new("buildbroker"), &args(&["status"])));
@@ -177,7 +188,7 @@ index 858d2f8..62a0d34 100644
      }
  
      #[test]
-@@ -282,5 +382,7 @@ mod tests {
+@@ -282,5 +385,7 @@ mod tests {
          assert!(!is_metadata_command(OsStr::new("ninja"), &args(&["help"])));
          assert!(!is_metadata_command(OsStr::new("make"), &args(&["all"])));
          assert!(!is_metadata_command(OsStr::new("make"), &args(&["-C", "-v", "all"])));
