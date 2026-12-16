@@ -41,9 +41,10 @@ let
       runners =
         lib.filterAttrs (_: runner: runner.enable) config.services.github-runners
         |> lib.mapAttrs (
-          _: runner: {
+          name: runner: {
             inherit (runner) repository extraLabels;
-            tempDir = "${runner.workDir}/_temp";
+            # workDir holds systemd specifiers, which a single-instance runner expands in system cache unit github-runner-<name>
+            tempDir = lib.replaceStrings [ "%C" "%N" ] [ "/var/cache" "github-runner-${name}" ] "${runner.workDir}/_temp";
           }
         );
       services = lib.attrNames (lib.filterAttrs (_: enabled: enabled config) serviceDetectors);
