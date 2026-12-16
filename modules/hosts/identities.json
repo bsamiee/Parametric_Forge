@@ -15,7 +15,7 @@
         "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPZ2rVwRMdjo4LsUyMD0q6TKwHarVk5tiFAutdcLvUd0"
     },
     "windows": {
-        "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBsDM3fRQyfxktMbpAd6TSclc3LCMyDb0SM0zM4023Lu",
-        "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIITBAUFWdGx6cx1zC0f5a4Bi6ZoJVIg0Vwx8yBfGql9D"
+        "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJXlW86z76rXnc0fiinBKgNLJh5+sHM2kiVJPcsNFwUE",
+        "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOZV6ab7tpIsi1NFFsftnwK1Rn/Asty29lClyWmudU5s"
     }
 }
