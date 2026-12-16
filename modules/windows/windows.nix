@@ -176,9 +176,10 @@ in
                     test = "[bool]((dotnet tool list --global) -match '^{id}\\s+{version}\\s')";
                     set = "dotnet tool update --global {id} --version {version} --allow-downgrade";
                   };
+                  # The installer holds its own file past its exit, so the file stays for Storage Sense
                   nightly = {
                     test = "[bool]((dotnet --list-sdks) -match '^{version}\\s')";
-                    set = "$setup = Join-Path $env:TEMP '{id}.exe'; Invoke-WebRequest \"https://ci.dot.net/public/Sdk/{version}/{id}-{version}-$([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier).exe\" -OutFile $setup; $run = Start-Process $setup -Wait -PassThru -ArgumentList '/install /quiet /norestart'; Remove-Item -LiteralPath $setup; $null = $run.ExitCode -in 0, 3010 -or $(throw \"{id} {version} installer exited $($run.ExitCode)\")";
+                    set = "$setup = Join-Path $env:TEMP '{id}.exe'; Invoke-WebRequest \"https://ci.dot.net/public/Sdk/{version}/{id}-{version}-$([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier).exe\" -OutFile $setup; $run = Start-Process $setup -Wait -PassThru -ArgumentList '/install /quiet /norestart'; $null = $run.ExitCode -in 0, 3010 -or $(throw \"{id} {version} installer exited $($run.ExitCode)\")";
                   };
                   cargo = {
                     test = "[bool]((cargo install --list) -match '^{id} v{version}:')";
