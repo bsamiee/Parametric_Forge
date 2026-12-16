@@ -159,7 +159,11 @@ in
               uv.winget = "astral-sh.uv";
               llvm.winget = "LLVM.LLVM";
               cargo-nextest.winget = "nextest.cargo-nextest";
-              dotnet.winget = "Microsoft.DotNet.SDK.{major}";
+              dotnet = {
+                winget = "Microsoft.DotNet.SDK.{major}";
+                # WinGet carries no SDK of a major before its first preview
+                prerelease.nightly = "dotnet-sdk";
+              };
               clangsharp.dotnet = "ClangSharpPInvokeGenerator";
               svg_to_ico.cargo = "svg_to_ico";
             };
@@ -171,6 +175,10 @@ in
                   dotnet = {
                     test = "[bool]((dotnet tool list --global) -match '^{id}\\s+{version}\\s')";
                     set = "dotnet tool update --global {id} --version {version} --allow-downgrade";
+                  };
+                  nightly = {
+                    test = "[bool]((dotnet --list-sdks) -match '^{version}\\s')";
+                    set = "$setup = Join-Path $env:TEMP '{id}.exe'; Invoke-WebRequest \"https://ci.dot.net/public/Sdk/{version}/{id}-{version}-$([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier).exe\" -OutFile $setup; $run = Start-Process $setup -Wait -PassThru -ArgumentList '/install /quiet /norestart'; Remove-Item -LiteralPath $setup; $null = $run.ExitCode -in 0, 3010 -or $(throw \"{id} {version} installer exited $($run.ExitCode)\")";
                   };
                   cargo = {
                     test = "[bool]((cargo install --list) -match '^{id} v{version}:')";
@@ -476,13 +484,14 @@ in
               "nix eval --json ${lib.escapeShellArg "git+file://${config.local.host.devRoot}/${repo}#legacyPackages.${pkgs.stdenv.hostPlatform.system}.windows-toolchain"}"
             )
             |> lib.concatMapStrings (command: "${command}; ");
-          # Toolchain rows expand to one row per version; a row without a manager stops the apply
+          # Toolchain rows expand to one row per version, pre-release versions under their own manager where one is named; a row without a manager stops the apply
           rows = pkgs.writeText "rows.jq" ''
             ${builtins.toJSON packages.toolchain} as $managers
             | reduce inputs as $toolchain ({}; . + $toolchain)
             | [to_entries[] | .key as $row
-              | ($managers[$row] // error("${share}: no manager for toolchain row \($row)") | to_entries[0]) as {key: $manager, value: $pattern}
+              | ($managers[$row] // error("${share}: no manager for toolchain row \($row)")) as $choices
               | (.value | arrays[], strings) as $version
+              | (($choices.prerelease | select(. != null and ($version | contains("-")))) // ($choices | del(.prerelease)) | to_entries[0]) as {key: $manager, value: $pattern}
               | {$manager, id: ($pattern | sub("\\{major\\}"; $version | split(".")[0])), $version}]
           '';
           # One read of the VM yields whether it holds cdrom0 and hdd1, then the share plan: declared shares are added or corrected
