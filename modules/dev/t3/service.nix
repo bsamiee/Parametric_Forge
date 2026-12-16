@@ -155,7 +155,7 @@ in
 
         # --- [BROWSER]
 
-        # T3 downloads chrome-headless-shell for streamed tabs and HTML renders.
+        # T3 downloads chrome-headless-shell for streamed tabs and HTML renders; project shells download Playwright Chromium and Firefox.
         programs.nix-ld.libraries = [
           pkgs.alsa-lib
           pkgs.at-spi2-core
@@ -163,17 +163,24 @@ in
           pkgs.cups
           pkgs.dbus
           pkgs.expat
+          pkgs.fontconfig
+          pkgs.freetype
+          pkgs.gdk-pixbuf
           pkgs.glib
+          pkgs.gtk3
           pkgs.libdrm
           pkgs.libgbm
           pkgs.libx11
           pkgs.libxcb
           pkgs.libxcomposite
+          pkgs.libxcursor
           pkgs.libxdamage
           pkgs.libxext
           pkgs.libxfixes
+          pkgs.libxi
           pkgs.libxkbcommon
           pkgs.libxrandr
+          pkgs.libxrender
           pkgs.nspr
           pkgs.nss
           pkgs.pango
