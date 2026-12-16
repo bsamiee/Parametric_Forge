@@ -114,8 +114,6 @@ let
             );
             defaultText = lib.literalMD "the host serving this route through Traefik";
           };
-          # HTTP path that answers 2xx once the service is ready
-          health = option (types.nullOr types.str) null;
         };
       }
     );
@@ -166,8 +164,8 @@ let
       reverseDns = mkDefault "dev.${config.github.owner}";
       domain = mkDefault "parametric-arsenal.cloud";
       services = {
-        atuin.health = mkDefault "/healthz";
-        nx-cache.health = mkDefault "/health";
+        atuin = { };
+        nx-cache = { };
       };
       github.owner = mkDefault "bsamiee";
       chromeWebStore.publisherId = mkDefault "ead12e33-919c-497e-b162-59d21db1294a";

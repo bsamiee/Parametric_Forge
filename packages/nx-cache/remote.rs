@@ -17,8 +17,7 @@ use aws_sdk_s3::{Client, Config as S3Config};
 use aws_smithy_http_client::tls::rustls_provider::CryptoMode;
 use aws_smithy_http_client::{Builder as HttpClientBuilder, tls};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
-use tokio::sync::{Mutex as AsyncMutex, Semaphore};
-use tokio::time::Instant;
+use tokio::sync::Semaphore;
 
 use crate::config::S3Settings;
 use crate::error::CacheError;
@@ -31,12 +30,6 @@ pub(crate) struct RemoteObject {
     pub(crate) content_length: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct CachedHealth {
-    checked_at: Instant,
-    healthy: bool,
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
@@ -47,15 +40,12 @@ pub(crate) struct RemoteStore {
     stream_buffer_bytes: usize,
     part_concurrency: usize,
     multipart_permits: Arc<Semaphore>,
-    health_cache_ttl: Duration,
-    health_cache: AsyncMutex<Option<CachedHealth>>,
 }
 
 impl RemoteStore {
     pub(crate) fn new(
         settings: &S3Settings,
         stream_buffer_bytes: usize,
-        health_cache_ttl: Duration,
         upload_concurrency: NonZero<usize>,
     ) -> Self {
         let credentials = Credentials::new(
@@ -93,8 +83,6 @@ impl RemoteStore {
             stream_buffer_bytes,
             part_concurrency,
             multipart_permits: Arc::new(Semaphore::new(part_concurrency)),
-            health_cache_ttl,
-            health_cache: AsyncMutex::new(None),
         }
     }
 
@@ -153,30 +141,6 @@ impl RemoteStore {
         } else {
             self.upload_multipart(hash, path, size).await
         }
-    }
-
-    pub(crate) async fn check_health(&self) -> bool {
-        let mut cached = self.health_cache.lock().await;
-        if let Some(entry) = *cached
-            && entry.checked_at.elapsed() < self.health_cache_ttl
-        {
-            return entry.healthy;
-        }
-
-        let healthy = match self.client.head_bucket().bucket(&self.bucket).send().await {
-            Ok(_) => true,
-            Err(err) => {
-                tracing::warn!(bucket = %self.bucket, error = %err, "remote bucket health check failed");
-                false
-            }
-        };
-
-        *cached = Some(CachedHealth {
-            checked_at: Instant::now(),
-            healthy,
-        });
-        drop(cached);
-        healthy
     }
 
     async fn upload_single(

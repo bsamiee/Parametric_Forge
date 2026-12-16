@@ -20,7 +20,6 @@ const DEFAULT_UPLOAD_QUEUE_CAPACITY: &str = "512";
 const DEFAULT_UPLOAD_ENQUEUE_TIMEOUT_SECS: &str = "5";
 const DEFAULT_UPLOAD_MAX_ATTEMPTS: &str = "5";
 const DEFAULT_UPLOAD_INITIAL_BACKOFF_MS: &str = "1000";
-const DEFAULT_HEALTH_CACHE_SECS: &str = "30";
 const DEFAULT_S3_TIMEOUT_SECS: &str = "300";
 const DEFAULT_S3_POOL_IDLE_SECS: &str = "90";
 const DEFAULT_SHUTDOWN_DRAIN_SECS: &str = "120";
@@ -101,8 +100,6 @@ pub(crate) struct Config {
     max_object_bytes: NonZero<u64>,
     #[arg(long, env = "STREAM_BUFFER_BYTES", default_value = DEFAULT_STREAM_BUFFER_BYTES)]
     pub(crate) stream_buffer_bytes: NonZero<usize>,
-    #[arg(long = "health-cache-secs", env = "HEALTH_CACHE_SECS", default_value = DEFAULT_HEALTH_CACHE_SECS, value_parser = parse_secs)]
-    pub(crate) health_cache_ttl: Duration,
     #[arg(long = "shutdown-drain-secs", env = "SHUTDOWN_DRAIN_SECS", default_value = DEFAULT_SHUTDOWN_DRAIN_SECS, value_parser = parse_secs)]
     pub(crate) shutdown_drain_timeout: Duration,
     #[command(flatten)]

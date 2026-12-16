@@ -1,11 +1,4 @@
-{
-  deployBootTimeout,
-  deploySettle,
-  diskUnlock,
-  mkDerived,
-  siteOptions,
-  ...
-}:
+{ mkDerived, siteOptions, ... }:
 {
   flake.modules.homeManager = {
 
@@ -13,7 +6,6 @@
 
     base =
       {
-        activationFailureLabel,
         activationStampDir,
         config,
         lib,
@@ -25,22 +17,9 @@
         inherit (lib) types;
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
         inherit (config.local) host user;
-        inherit (config.local.site) hosts network;
-        inherit (osConfig.nix.settings) connect-timeout;
-        # Seconds a restarting backend gets to answer behind Traefik before rollback
-        probeTimeout = 30;
+        inherit (config.local.site) hosts;
         nh = lib.getExe osConfig.programs.nh.package;
         nhVariables = lib.filterAttrs (name: _: lib.hasPrefix "NH_" name) osConfig.environment.variables;
-        state = "${config.xdg.stateHome}/redeploy";
-        evaluations = "${state}/eval";
-        logDir = "${state}/log";
-        profile = "/nix/var/nix/profiles/system";
-        # Connections share the master of the system client's Host * block, and a dropped activation session ends within 15 seconds
-        sshOpts = [
-          "-oServerAliveInterval=5"
-          "-oBatchMode=yes"
-          "-oConnectTimeout=${toString connect-timeout}"
-        ];
         option = type: default: lib.mkOption { inherit type default; };
 
         # --- [TARGETS]
@@ -48,70 +27,21 @@
         remoteHosts = lib.attrNames (
           removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: peer.deploy)
         );
-        # Systemd transient unit activates NixOS and logs this message id when it ends in success
-        switchUnit = "nixos-rebuild-switch-to-configuration";
-        unitSuccess = "7ad2d189f7e94e70a38c781354912448";
-        # Direct activation serves both the candidate and the rollback, journal takes the seconds since the switch began
-        classes = {
-          darwin = {
-            os = "darwin";
-            activate = "nix build --no-link --profile ${profile} \"$out\" && \"$out\"/activate";
-            stale = "false";
-            landed = "false";
-            journal = "";
-          };
-          nixos = {
-            os = "os";
-            activate = "nix build --no-link --profile ${profile} \"$out\" && systemd-run --unit=${switchUnit} --wait --collect --pipe \"$out\"/bin/switch-to-configuration switch";
-            # Kernel, initrd or modules differ from the booted ones as in auto-upgrade's allowReboot, or the switch since epoch $since ended without success, as on a daemon whose reload cannot apply the change
-            stale = "[[ $(readlink /run/booted-system/{initrd,kernel,kernel-modules}) != $(readlink /run/current-system/{initrd,kernel,kernel-modules}) || ( -n $since && -z $(journalctl --quiet --output=cat --unit=${switchUnit} --since=@\"$since\" MESSAGE_ID=${unitSuccess}) ) ]]";
-            # Switch that reached $out and left no failed unit gets the profile and boot entry after a dropped session or a failed reload
-            landed = "while systemctl is-active --quiet ${switchUnit}; do sleep 1; done; [[ $(readlink -f /run/current-system) == \"$out\" ]] && ${deploySettle} && nix build --no-link --profile ${profile} \"$out\" && \"$out\"/bin/switch-to-configuration boot";
-            # Home Manager activates in its own unit on NixOS, so its output reaches the journal alone
-            journal = "journalctl --quiet --output=cat --unit='home-manager-*' --since=-";
-          };
-        };
-        kexecLoad = "p=$(readlink -f ${profile}) && install -m 0600 \"$p/initrd\" /run/kexec-initrd && { [[ ! -e $p/append-initrd-secrets ]] || \"$p/append-initrd-secrets\" /run/kexec-initrd; } && kexec --load \"$p/kernel\" --initrd=/run/kexec-initrd --append=\"$(<\"$p/kernel-params\") init=$p/init\"";
-        # Failed build roots its derivation and the outputs of derivations it built, read from stdin, in one store file, so the next run resumes from them; pure evaluation reads every store path as absent
-        keepBuilt = ''{ printf '%s\n' "$drv"; xargs -r nix-store --query --outputs; } | nix build --impure --out-link "$root" --arg-from-stdin built kept --expr '{ built }: { kept = let paths = builtins.filter (p: builtins.isString p && p != "" && builtins.pathExists p) (builtins.split "\n" built); in builtins.toFile "redeploy-built" (builtins.appendContext (builtins.concatStringsSep "\n" paths) (builtins.listToAttrs (map (name: { inherit name; value.path = true; }) paths))); }' '';
-        targets = lib.genAttrs ([ host.name ] ++ remoteHosts) (
-          name:
-          let
-            peer = hosts.${name};
-            remote = name != host.name;
-            # Built system, or what a failed build finished, stays rooted until a verified switch or clean drops it
-            candidate = if remote then "/nix/var/nix/gcroots/redeploy-candidate" else "${state}/candidate";
-          in
-          classes.${peer.class}
-          # Host running redeploy never restarts under it
-          // lib.optionalAttrs (!remote) { stale = "false"; }
-          # Host without Home Manager has no activation units to read
-          // lib.optionalAttrs (!peer.homeManager) { journal = ""; }
-          // {
-            inherit candidate;
-            attr = "${peer.class}Configurations.${name}.config.system.build.toplevel";
-            ssh = lib.optionalString remote "root@${peer.fqdn}";
-            unlock = lib.optionalString (remote && peer.encrypted) (diskUnlock name peer);
-            health =
-              network.services
-              |> lib.filterAttrs (_: service: service.health != null && service.owner == name)
-              |> lib.mapAttrsToList (_: service: service.url + service.health)
-              |> toString;
-          }
-        );
-        unlockFunctions = lib.concatMapAttrsStringSep "\n" (
-          name: target:
-          lib.optionalString (target.unlock != "") ''
-            Unlock.${name}() {
-              ${target.unlock}
+        # nh builds and activates a remote host on that host
+        targets = lib.genAttrs ([ host.name ] ++ remoteHosts) (name: {
+          os =
+            {
+              darwin = "darwin";
+              nixos = "os";
             }
-          ''
-        ) targets;
-        # Double quotes with escaped expansions keep shell code literal without single quotes shellcheck flags
-        quote = s: "\"${lib.escape [ "\\" "\"" "$" "`" ] s}\"";
+            .${hosts.${name}.class};
+          remote = lib.optionalString (name != host.name) "root@${hosts.${name}.fqdn}";
+        });
         table =
-          field: lib.concatMapAttrsStringSep " " (name: target: "[${name}]=${quote target.${field}}") targets;
-        nameWidth = lib.foldl' lib.max 0 (map lib.stringLength (lib.attrNames targets));
+          field:
+          lib.concatMapAttrsStringSep " " (
+            name: target: "[${name}]=${lib.escapeShellArg target.${field}}"
+          ) targets;
 
         # --- [CLEANERS]
 
@@ -162,7 +92,7 @@
 
         commands = {
           switch = {
-            description = "Evaluate, build, activate and verify this host or the named hosts";
+            description = "Build and activate this host or the named hosts through nh";
             args = "[--force]${lib.optionalString isDarwin " [--upgrade]"} [HOST...] [-- nh switch args]";
             flags = {
               "--force" = "Clear activation stamps before activating";
@@ -181,25 +111,20 @@
         }
         // lib.optionalAttrs (remoteHosts != [ ]) {
           deploy = {
-            description = "Switch every remote host, or the named ones, in parallel";
-            args = "[HOST...] [-- nh os switch args]";
+            description = "Switch every remote host, or the named ones";
+            args = "[HOST...] [-- nh switch args]";
             completion.positionalany = remoteHosts;
           };
-          health.description = "Probe every endpoint, host unit state, and the private cache";
         };
 
         redeploy = pkgs.writeShellApplication {
           name = "redeploy";
           runtimeInputs = [
             pkgs.coreutils
-            pkgs.curl
             pkgs.findutils
             pkgs.flock
             pkgs.gawk
-            pkgs.gnugrep
             pkgs.jq
-            pkgs.openssh
-            pkgs.rom
             config.programs.fd.package
           ]
           ++ lib.optional (!isDarwin) pkgs.procps;
@@ -213,38 +138,17 @@
               name: value: "export ${name}=\${${name}-${lib.escapeShellArg (toString value)}}"
             ) nhVariables}
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
-            status=0 ${lib.optionalString isDarwin "upgrade=0 "}flake=$NH_FLAKE run=""
-            declare -A os=(${table "os"}) attr=(${table "attr"}) ssh=(${table "ssh"}) activateCmd=(${table "activate"}) \
-              stale=(${table "stale"}) landed=(${table "landed"}) journal=(${table "journal"}) health=(${table "health"}) \
-              candidate=(${table "candidate"}) locks=() \
+            declare -Ar os=(${table "os"}) remote=(${table "remote"}) \
               defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString remoteHosts)})
-            declare -ar order=(${lib.escapeShellArgs (lib.attrNames targets)})
-            declare -a extra=() remove=(rm -rf --) active_pgids=()
-            # Non-interactive shells start background jobs with SIGINT ignored, so Ctrl-C reaches their evaluations and builds through this
-            declare -a Nix=(env --default-signal=INT ${lib.escapeShellArg "NIX_SSHOPTS=${toString sshOpts}"} nix)
+            declare -a remove=(rm -rf --)
 
-            # Runs touching a host hold its lock, taken in table order so overlapping runs wait in place of deadlocking
+            # One run at a time switches or cleans
             lock() {
-              local h fd pairs
-              printf -v pairs '[%q]= ' "$@"
-              local -A want="($pairs)"
-              mkdir -p -- ${lib.escapeShellArg state}
-              for h in "''${order[@]}"; do
-                [[ -v want[$h] && ! -v locks[$h] ]] || continue
-                exec {fd}>>${lib.escapeShellArg state}/"$h.lock"
-                flock -n "$fd" || { printf 'redeploy: waiting for another run on %s\n' "$h" >&2; flock "$fd"; }
-                locks[$h]=$fd
-              done
+              [[ ! -v locked ]] || return 0
+              mkdir -p -- ${lib.escapeShellArg config.xdg.stateHome}
+              exec {locked}>>${lib.escapeShellArg "${config.xdg.stateHome}/redeploy.lock"}
+              flock -n "$locked" || { echo 'redeploy: waiting for another run' >&2; flock "$locked"; }
             }
-
-            cleanup() {
-              local pgid
-              for pgid in "''${active_pgids[@]}"; do kill -TERM -- "-$pgid" 2>/dev/null || :; done
-              (( ! ''${#active_pgids[@]} )) || wait 2>/dev/null || :
-              [[ -z $run ]] || rm -rf -- "$run/roots"
-            }
-
-            ${unlockFunctions}
 
             # --- [CLEAN]
 
@@ -292,207 +196,10 @@
               for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); unset 'jobs[$pid]'; done
             }
 
-            # --- [ROLLOUT]
-
-            on() {
-              local -a via=(env --default-signal=INT sudo --preserve-env=PATH bash -c)
-              [[ -z ''${ssh[$1]} ]] || via=(env --default-signal=INT ssh ${lib.escapeShellArgs sshOpts} "''${ssh[$1]}")
-              "''${via[@]}" "$2"
-            }
-            probe() {
-              local -a urls
-              read -ra urls <<<"$1"
-              (( ! ''${#urls[@]} )) || curl --parallel --fail --silent --show-error --connect-timeout ${toString connect-timeout} \
-                --speed-time ${toString probeTimeout} "''${@:2}" --write-out '%{stderr}%{http_code} %{url}\n' "''${urls[@]}" >/dev/null
-            }
-            # Unreachable host, ssh status 255, is retried until the boot bound, as across a reboot or a tailscaled restart
-            reach() {
-              local deadline=$((SECONDS + ${toString deployBootTimeout})) rc
-              until on "$@"; do
-                rc=$?
-                (( rc == 255 && SECONDS < deadline )) || return "$rc"
-                sleep 1
-              done
-            }
-            # Host stage names the phase in progress, so an interrupted run shows where each host stopped
-            phase() {
-              local h=$1 name=$2 t=$SECONDS rc=0
-              printf '%s interrupted\n' "$name" >"$run/$h.stage"
-              "''${@:3}" || rc=$?
-              printf ' %s=%ds' "$name" $((SECONDS - t)) >>"$run/$h.time"
-              (( ! rc )) || printf '%s failed\n' "$name" >"$run/$h.stage"
-              return "$rc"
-            }
-            # One process evaluates every host, since a second evaluator of a snapshot finds its evaluation cache busy and skips it
-            evaluate() {
-              local key h
-              local -a installables=() paths=()
-              printf -v key '%s+' "$@"
-              key=''${key%+}
-              for h; do installables+=("$flake#''${attr[$h]}"); done
-              # Offline dry run lists derivations, then outputs, in installable order, where path-info sorts them by hash
-              mapfile -t paths < <(
-                "''${Nix[@]}" build --dry-run --json --option substitute false --json-log-path "$run/$key.eval.json" "''${installables[@]}" 2>/dev/null \
-                  | jq -r 'map(.drvPath), map(.outputs.out) | .[]'
-              )
-              wait "$!" || return
-              # Run roots its derivations, so a collection started elsewhere never removes them before their build or copy
-              "''${Nix[@]}" build --out-link "$run/roots/$key" "''${paths[@]::$#}" || return
-              # Evaluation cache replays no warnings, so every run of a snapshot links the log of its first evaluation
-              mkdir -p -- "$memo"
-              cp --link --update=none -- "$run/$key.eval.json" "$memo/"
-              cp --link --force -- "$memo/$key.eval.json" "$run/"
-              for h; do
-                drv[$h]=''${paths[0]} out[$h]=''${paths[$#]}
-                paths=("''${paths[@]:1}")
-              done
-            }
-            realise() {
-              local h=$1
-              if [[ -z ''${ssh[$h]} ]]; then
-                "''${Nix[@]}" build "''${drv[$h]}^*" --out-link "''${candidate[$h]}" --json-log-path "$run/$h.build.json" 2>/dev/null
-              else
-                "''${Nix[@]}" build "''${drv[$h]}^*" --store "ssh-ng://''${ssh[$h]}" --eval-store auto --no-link \
-                  --json-log-path "$run/$h.build.json" 2>/dev/null \
-                  && on "$h" "nix-store --add-root ''${candidate[$h]@Q} --realise ''${out[$h]@Q} >/dev/null"
-              fi || {
-                jq -r 'select(.action == "start" and .type == 105).fields[0]' -- "$run/$h.build.json" \
-                  | on "$h" "drv=''${drv[$h]@Q} root=''${candidate[$h]@Q}; "${quote keepBuilt} || :
-                return 1
-              }
-            }
-            observe() {
-              mapfile -t was < <(on "$1" ${quote ''
-                printf '%s\n' "$(readlink -f /run/current-system 2>/dev/null || :)" \
-                  "$(readlink -f ${profile} 2>/dev/null || :)" "$EPOCHSECONDS"
-              ''})
-              wait "$!"
-            }
-            # Extra nh arguments switch through nh, and a dropped session checks whether the direct switch reached the candidate
-            land() {
-              local h=$1
-              if (( ''${#extra[@]} )); then
-                ${nh} "''${os[$h]}" switch "$flake" -H "$h" ''${ssh[$h]:+--build-host "''${ssh[$h]}" --target-host "''${ssh[$h]}"} "''${extra[@]}"
-              else
-                on "$h" "out=''${out[$h]@Q}; ''${activateCmd[$h]}"
-              fi || reach "$h" "out=''${out[$h]@Q}; ''${landed[$h]}"
-            }
-            # Stale host restarts into the switched system, then must answer from a new boot and settle before probes
-            boot() {
-              local id settled active="[[ /run/current-system -ef ''${3@Q} ]]" ready=true
-              [[ ''${os[$1]} != os ]] || ready=${quote deploySettle}
-              id=$(reach "$1" "since=$2; $active || exit 1; if ''${stale[$1]}; then cat /proc/sys/kernel/random/boot_id; else $ready; fi") || return
-              [[ -n $id ]] || return 0
-              # Kernel loads with the initrd secrets upstream prepare-kexec leaves out, so its already-loaded skip keeps them
-              on "$1" ${quote kexecLoad} || :
-              # kexec.target runs where systemctl kexec finds no boot loader entries, and systemd-shutdown reboots when kexec fails
-              on "$1" 'systemctl start --no-block --job-mode=replace-irreversibly kexec.target' || :
-              # Close the multiplexed master so reach dials the rebooted kernel cleanly
-              [[ -z ''${ssh[$1]} ]] || ssh ${lib.escapeShellArgs sshOpts} -O exit "''${ssh[$1]}" 2>/dev/null || :
-              # Old boot answers as unreachable, so reach dials until the new kernel serves
-              settled="[[ \$(</proc/sys/kernel/random/boot_id) != $id ]] || exit 255; since=; $active && ! { ''${stale[$1]}; } && $ready"
-              # Encrypted host whose Tang and TPM pins stay silent takes its disk key through the initrd sshd
-              reach "$1" "$settled" || { declare -F "Unlock.$1" >/dev/null && "Unlock.$1" && reach "$1" "$settled"; }
-            }
-            # Failed host returns to the system it ran, and restarts into that system's kernel where the candidate's already booted
-            restore() { reach "$1" "out=''${2@Q}; ''${activateCmd[$1]}" && boot "$1" "" "$2"; }
-            # Drop only the candidate root after a verified switch. Profile generations belong to nh clean.
-            activate() {
-              local h=$1 ran="" since failed now="" outcome
-              local -a was=()
-              phase "$h" connect observe "$h" || return
-              since=''${was[2]-}
-              [[ ''${was[0]-} != "''${out[$h]}" || ''${was[1]-} != "''${out[$h]}" ]] || ran=1 since=
-              { [[ -n $ran ]] || phase "$h" activation land "$h"; } \
-                && phase "$h" boot boot "$h" "$since" "''${out[$h]}" \
-                && phase "$h" probe probe "''${health[$h]}" --retry ${toString probeTimeout} --retry-max-time ${toString probeTimeout} --retry-all-errors \
-                && {
-                  # Shared connections opened before the switch keep its old login session
-                  [[ -z ''${ssh[$h]} ]] || ssh -O stop "''${ssh[$h]}" 2>/dev/null || :
-                  phase "$h" retire on "$h" "rm -f -- ''${candidate[$h]@Q}" \
-                    && echo switched >"$run/$h.stage" \
-                    || echo 'switched, retire failed' >"$run/$h.stage"
-                  return 0
-                }
-              failed=$(<"$run/$h.stage")
-              [[ ''${was[0]-} == @(|"''${out[$h]}") ]] || phase "$h" rollback restore "$h" "''${was[0]}" || :
-              now=$(on "$h" 'readlink -f /run/current-system') || :
-              case $now in
-                ''') outcome='host unreachable' ;;
-                "''${out[$h]}") outcome='candidate active' ;;
-                "''${was[0]-}") outcome="previous ''${was[0]##*/} active" ;;
-                *) outcome="running ''${now##*/}" ;;
-              esac
-              printf '%s, %s\n' "$failed" "$outcome" >"$run/$h.stage"
-              return 1
-            }
-            # Home Manager entries that fail keep the switch and print their names, which fail the host here
-            deliver() {
-              local h=$1 t failed
-              phase "$h" build realise "$h" || return 0
-              t=$SECONDS
-              activate "$h" || :
-              [[ -z ''${journal[$h]} ]] || on "$h" "''${journal[$h]}$((SECONDS - t + 1))s"
-              failed=$(grep -o -e ${lib.escapeShellArg "${activationFailureLabel}: "}'.*' -- "$run/$h.log" | tail -n 1) || :
-              [[ -z $failed || $(<"$run/$h.stage") != switched* ]] || printf '%s after switch\n' "$failed" >"$run/$h.stage"
-            }
-            # Each run keeps its own logs, and latest names the newest
-            rollout() {
-              local h memo t=$SECONDS t_eval timings
-              local -A drv=() out=()
-              local -a logs=() pids=()
-              (( $# )) || return 0
-              printf -v run '%s/%(%Y%m%dT%H%M%S)T-%d' ${lib.escapeShellArg logDir} -1 "$$"
-              mkdir -p -- "$run/roots"
-              # Host files fill the run folder before the prefetch, so a concurrent clean finds it in use rather than empty
-              for h; do
-                echo 'prefetch failed' >"$run/$h.stage"
-                : >"$run/$h.time"
-                : >"$run/$h.log"
-                : >"$run/$h.build.json"
-              done
-              ln -sfnT -- "$run" ${lib.escapeShellArg "${state}/latest"}
-              trap cleanup EXIT
-              # One locked snapshot of the tree feeds every evaluation, build and activation of the run
-              flake=$(nix flake prefetch --json --out-link "$run/roots/source" "$flake" | jq -r '"path:\(.storePath)?narHash=\(.hash)"') || return
-              printf -v timings ' prefetch=%ds' $((SECONDS - t))
-              memo=''${flake%%\?*} memo=${lib.escapeShellArg evaluations}/''${memo##*/}
-              for h; do echo 'evaluation failed' >"$run/$h.stage"; done
-              t_eval=$SECONDS
-              # Failed batch evaluates each host alone, so one broken host never holds back the rest
-              evaluate "$@" || (( $# == 1 )) || for h; do evaluate "$h" || :; done
-              timings+=" eval=$((SECONDS - t_eval))s"
-              # Each host builds, activates, verifies and retires on its own, so a fast host never waits on a slow one
-              for h; do
-                [[ -v drv[$h] ]] || continue
-                set -m
-                deliver "$h" </dev/null >>"$run/$h.log" 2>&1 &
-                set +m
-                active_pgids+=("$!")
-                pids+=("--pid=$!")
-                logs+=("$run/$h.build.json")
-              done
-              (( ! ''${#pids[@]} )) || {
-                tail -qn +1 -s 0.1 -f "''${pids[@]}" -- "''${logs[@]}" | rom --json || :
-                wait "''${active_pgids[@]}" || :
-              }
-              active_pgids=()
-              for h; do [[ ! -s $run/$h.log ]] || { printf '\n==> %s\n' "$h"; cat -- "$run/$h.log"; }; done
-              printf '\nredeploy:%s total=%ds\n' "$timings" $((SECONDS - t))
-              for h; do printf '%-${toString nameWidth}s %s%s\n' "$h" "$(<"$run/$h.stage")" "$(<"$run/$h.time")"; done
-              # Every evaluation, build and activation diagnostic once, after the run, where the dry run's error-level listing of paths to build names none
-              jq -nRr --arg log "$run" '
-                [inputs | {json: [fromjson? | select(.action == "msg" and .level <= 1).msg], log: [.]}[input_filename | split(".")[-1]][]
-                  | gsub("\u001b\\[[0-9;?]*[[:alpha:]]"; "") | select(test("(warning|trace|error):"; "i"))]
-                | unique | select(length > 0) | "\nredeploy: \(length) diagnostics, logs in \($log)", .[]
-              ' -- "$run"/*.json "$run"/*.log </dev/null
-              ! grep -qv '^switched' -- "$run"/*.stage
-            }
-
             ${lib.optionalString isDarwin ''
               brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
               Cmd.upgrade() {
-                lock ${host.name}
+                lock
                 local updates installed running
                 local -a ready=() failed=()
                 # Formula and cask upgrades read the index brew update fetches
@@ -533,40 +240,31 @@
             # --- [COMMANDS]
 
             Flag.--force() { rm -rf -- ${lib.escapeShellArg activationStampDir}; }
-            ${lib.optionalString isDarwin "Flag.--upgrade() { upgrade=1; }"}
+            ${lib.optionalString isDarwin "Flag.--upgrade() { upgrade=Cmd.upgrade; }"}
 
             Cmd.help() { printf '%s\n' "$usage"; }
             # Hosts and flags before --, nh arguments after it
             Cmd.switch() {
-              local f
-              local -a picked=() flags=()
-              local -A selected=()
+              local h upgrade=:
+              local -a picked=() failed=()
+              lock
               while (( $# )) && [[ $1 != -- ]]; do
-                if declare -F "Flag.$1" >/dev/null; then
-                  flags+=("$1")
-                elif [[ -v os[$1] ]]; then
-                  [[ -v selected[$1] ]] || picked+=("$1")
-                  selected[$1]=1
-                else
-                  Cmd.help >&2
-                  return 2
-                fi
+                if declare -F "Flag.$1" >/dev/null; then "Flag.$1"; elif [[ -v os[$1] ]]; then picked+=("$1"); else Cmd.help >&2; return 2; fi
                 shift
               done
               (( ! $# )) || shift
-              extra=("$@")
               (( ''${#picked[@]} )) || read -ra picked <<<"''${defaults[$cmd]}"
-              lock "''${picked[@]}"
-              for f in "''${flags[@]}"; do "Flag.$f"; done
-              rollout "''${picked[@]}" || status=1
-              ${lib.optionalString isDarwin ''(( ! upgrade )) || ! grep -qs '^switched' -- "$run/${host.name}.stage" || Cmd.upgrade''}
-              return "$status"
+              for h in "''${picked[@]}"; do
+                ${nh} "''${os[$h]}" switch -H "$h" ''${remote[$h]:+--build-host "''${remote[$h]}" --target-host "''${remote[$h]}"} "$@" || failed+=("$h")
+              done
+              (( ! ''${#failed[@]} )) || { printf 'redeploy: switch failed: %s\n' "''${failed[*]}" >&2; return 1; }
+              "$upgrade"
             }
             Cmd.deploy() { Cmd.switch "$@"; }
             Cmd.clean() {
               local dry=$#
               [[ $# == 0 || $# == 1 && $1 == @(-n|--dry) ]] || { Cmd.help >&2; return 2; }
-              (( dry )) || lock ${host.name}
+              (( dry )) || lock
               (( ! dry )) || remove=(printf 'Would remove %s\n')
               mapfile -t temp < <(realpath -- "''${TMPDIR:-/tmp}" /tmp)
               wait "$!"
@@ -626,28 +324,6 @@
               ${nh} clean all ${osConfig.programs.nh.clean.extraArgs} "$@" || failed+=(nh-clean)
               (( ! ''${#failed[@]} )) || { printf 'redeploy: clean failed: %s\n' "''${failed[*]}" >&2; return 1; }
             }
-            ${lib.optionalString (remoteHosts != [ ]) ''
-              Cmd.health() {
-                local h pid _
-                local -A jobs=()
-                local -a remoteHosts=(${lib.escapeShellArgs remoteHosts}) failed=()
-                probe "''${health[*]}" &
-                jobs[$!]=endpoints
-                # Degraded host names its failed units, since a crash-looping backend can sit behind a healthy router
-                for h in "''${remoteHosts[@]}"; do
-                  ( on "$h" ${lib.escapeShellArg deploySettle} || { printf 'redeploy: %s has failed units\n' "$h" >&2; exit 1; } ) &
-                  jobs[$!]=$h
-                done
-                # Root alone reads a deployed host's cache credentials
-                ${lib.optionalString (!host.deploy) ''
-                  ( AWS_SHARED_CREDENTIALS_FILE=${lib.escapeShellArg osConfig.local.nix.secretFiles.awsCredentials} \
-                    nix store info --store ${lib.escapeShellArg network.caches.private.writeStore} >/dev/null ) &
-                  jobs[$!]=cache
-                ''}
-                for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); unset 'jobs[$pid]'; done
-                (( ''${#failed[@]} == 0 )) || { printf 'redeploy: health checks failed: %s\n' "''${failed[*]}" >&2; return 1; }
-              }
-            ''}
             declare -Ar alias=([-h]=help [--help]=help)
             cmd=''${1:-help} cmd=''${alias[$cmd]-$cmd}
             # Any other word is an nh command for this host
@@ -694,17 +370,6 @@
 
         # --- [DEFINITIONS]
 
-        # Run logs outlive failures for two weeks, first-evaluation logs for one, and clean drops a candidate no switch retired and roots of killed runs
-        config.local.redeploy.cleaners.redeploy = {
-          prune = {
-            ${logDir} = 14;
-            ${evaluations} = 7;
-          };
-          command = ''
-            rm -f -- ${lib.escapeShellArg targets.${host.name}.candidate}
-            for dir in ${lib.escapeShellArg logDir}/*-+([0-9]); do [[ -v alive[''${dir##*-}] ]] || rm -rf -- "$dir/roots"; done
-          '';
-        };
         # Leftovers of killed or crashed tools in temporary folders
         config.local.redeploy.cleaners.temporary.reap = {
           "." = {

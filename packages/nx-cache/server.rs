@@ -11,7 +11,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bytes::Bytes;
 use futures_util::stream::{self, Stream, StreamExt, TryStreamExt};
-use serde::Serialize;
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
 use tokio::sync::{mpsc, watch};
@@ -39,13 +38,6 @@ enum FetchStatus {
     NotFound,
     DirectFallback,
     Failed,
-}
-
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum HealthStatus {
-    Ok,
-    Degraded,
 }
 
 enum TeeMessage {
@@ -121,15 +113,6 @@ pub(crate) struct AppState {
     pub(crate) max_object_bytes: u64,
 }
 
-#[derive(Debug, Serialize)]
-struct HealthBody {
-    status: HealthStatus,
-    disk_ok: bool,
-    remote_ok: bool,
-    disk_bytes: u64,
-    entries: usize,
-}
-
 struct LocalStreamState {
     first: Option<Bytes>,
     reader: ReaderStream<File>,
@@ -148,7 +131,6 @@ pub(crate) fn router(state: AppState) -> Router {
             "/v1/cache/{hash}",
             get(get_artifact).head(head_artifact).put(put_artifact),
         )
-        .route("/health", get(health))
         .route("/stats", get(stats))
         .with_state(state)
 }
@@ -597,27 +579,6 @@ async fn put_artifact(
         .metrics
         .record_latency(LatencyTier::Put, started.elapsed());
     Ok(StatusCode::OK)
-}
-
-async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthBody>) {
-    let (disk_ok, remote_ok) =
-        tokio::join!(state.disk.probe_writable(), state.remote.check_health());
-    let disk_usage = state.disk.stats();
-    let (code, status) = if disk_ok && remote_ok {
-        (StatusCode::OK, HealthStatus::Ok)
-    } else {
-        (StatusCode::SERVICE_UNAVAILABLE, HealthStatus::Degraded)
-    };
-    (
-        code,
-        Json(HealthBody {
-            status,
-            disk_ok,
-            remote_ok,
-            disk_bytes: disk_usage.total_bytes,
-            entries: disk_usage.entries,
-        }),
-    )
 }
 
 async fn stats(

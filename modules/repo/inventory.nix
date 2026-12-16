@@ -88,7 +88,6 @@ in
           inherit (s)
             host
             url
-            health
             owner
             ;
         }) network.services;

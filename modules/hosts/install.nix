@@ -27,10 +27,6 @@ let
 in
 {
 
-  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
-
-  _module.args = { inherit deployBootTimeout deploySettle; };
-
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   local.secrets.refs =

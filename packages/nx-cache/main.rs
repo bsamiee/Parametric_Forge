@@ -57,13 +57,10 @@ async fn run() -> Result<(), CacheError> {
     let stream_buffer_bytes = config.stream_buffer_bytes.get();
     let max_object_bytes = config.max_object_bytes();
 
-    let disk =
-        DiskCache::open_and_hydrate(cache_dir, config.max_disk_bytes, config.health_cache_ttl)
-            .await?;
+    let disk = DiskCache::open_and_hydrate(cache_dir, config.max_disk_bytes).await?;
     let remote = Arc::new(RemoteStore::new(
         &config.s3,
         stream_buffer_bytes,
-        config.health_cache_ttl,
         config.upload.concurrency,
     ));
     let metrics = Arc::new(Metrics::new());

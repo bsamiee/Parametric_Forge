@@ -8,8 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_util::stream::{self, StreamExt};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{Mutex as AsyncMutex, Notify, watch};
-use tokio::time::Instant;
+use tokio::sync::{Notify, watch};
 
 use crate::error::CacheError;
 use crate::hash::CacheHash;
@@ -17,7 +16,6 @@ use crate::hash::CacheHash;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TMP_DIR_NAME: &str = ".tmp";
-const HEALTH_PROBE_PREFIX: &str = ".healthcheck.";
 const EVICT_DELETE_CONCURRENCY: usize = 8;
 const HIGH_WATERMARK_PCT: u64 = 95;
 const LOW_WATERMARK_PCT: u64 = 85;
@@ -52,12 +50,6 @@ struct Entry {
     size: u64,
     seq: u64,
     pins: usize,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct CachedProbe {
-    checked_at: Instant,
-    writable: bool,
 }
 
 #[derive(Debug, Default)]
@@ -235,8 +227,6 @@ pub(crate) struct DiskCache {
     max_bytes: u64,
     high_watermark: u64,
     low_watermark: u64,
-    health_cache_ttl: Duration,
-    health_cache: AsyncMutex<Option<CachedProbe>>,
     index: Mutex<LruIndex>,
     evict_notify: Notify,
     temp_counter: AtomicU64,
@@ -246,7 +236,6 @@ impl DiskCache {
     pub(crate) async fn open_and_hydrate(
         root: PathBuf,
         max_bytes: u64,
-        health_cache_ttl: Duration,
     ) -> Result<Arc<Self>, CacheError> {
         let tmp_dir = root.join(TMP_DIR_NAME);
         fs::create_dir_all(&tmp_dir)
@@ -274,8 +263,6 @@ impl DiskCache {
             max_bytes,
             high_watermark,
             low_watermark,
-            health_cache_ttl,
-            health_cache: AsyncMutex::new(None),
             index: Mutex::new(hydrated),
             evict_notify: Notify::new(),
             temp_counter: AtomicU64::new(0),
@@ -497,47 +484,6 @@ impl DiskCache {
             hash,
         });
         Ok(Some((target, guard)))
-    }
-
-    pub(crate) async fn probe_writable(&self) -> bool {
-        let mut cached = self.health_cache.lock().await;
-        if let Some(probe) = *cached
-            && probe.checked_at.elapsed() < self.health_cache_ttl
-        {
-            return probe.writable;
-        }
-        let writable = self.probe_writable_uncached().await.is_ok();
-        *cached = Some(CachedProbe {
-            checked_at: Instant::now(),
-            writable,
-        });
-        drop(cached);
-        writable
-    }
-
-    async fn probe_writable_uncached(&self) -> Result<(), CacheError> {
-        let id = self.temp_counter.fetch_add(1, Ordering::Relaxed);
-        let path = self.tmp_dir.join(format!("{HEALTH_PROBE_PREFIX}{id}"));
-        let mut file = File::create(&path)
-            .await
-            .map_err(|source| CacheError::Disk {
-                path: path.clone(),
-                source,
-            })?;
-        file.write_all(b"ok")
-            .await
-            .map_err(|source| CacheError::Disk {
-                path: path.clone(),
-                source,
-            })?;
-        file.flush().await.map_err(|source| CacheError::Disk {
-            path: path.clone(),
-            source,
-        })?;
-        drop(file);
-        fs::remove_file(&path)
-            .await
-            .map_err(|source| CacheError::Disk { path, source })
     }
 
     pub(crate) async fn run_evictor(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {

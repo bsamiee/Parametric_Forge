@@ -43,9 +43,6 @@ in
 
       # --- [ENTRY_ISOLATION] ------------------------------------------------------------
 
-      # Redeploy finds failed entries by this label in the activation output
-      failureLabel = "failed activation entries";
-
       # Subshell keeps errexit for the entry while its failure leaves the run going
       isolate = name: body: ''
         set +e
@@ -134,7 +131,7 @@ in
           ) entries
           // {
             reportActivationFailures = lib.hm.dag.entryAfter (lib.attrNames entries) ''
-              [[ ! -v failedActivations ]] || printf 'error: ${failureLabel}: %s\n' "''${failedActivations[*]}" >&2
+              [[ ! -v failedActivations ]] || printf 'error: failed activation entries: %s\n' "''${failedActivations[*]}" >&2
             '';
           };
       };
@@ -143,7 +140,6 @@ in
 
       config._module.args = {
         activationStampDir = stampDir;
-        activationFailureLabel = failureLabel;
 
         pkgFor = packageFor pkgs;
 
