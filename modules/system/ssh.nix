@@ -46,12 +46,6 @@ let
     "Host ${block.pattern}\n"
     + lib.concatMapAttrsStringSep "" (key: value: "  ${key} ${sshValue value}\n") block.settings
   );
-  # Guests with a forwarded port answer only on their launch host's loopback, other peers by tailnet name and uplink
-  sshPeers =
-    source:
-    lib.filterAttrs (
-      name: peer: name != source.name && (peer.sshPort == null || peer.launchHost == source.name)
-    );
   agentHost = peer: lib.elem "agent-host" peer.roles;
   sshClientBlocks =
     { hosts, network, ... }:
@@ -60,6 +54,7 @@ let
       routes =
         peer:
         {
+          # A forwarded port answers on the launch host's loopback alone, so every other host jumps through that host
           true = [
             {
               pattern = peer.name;
@@ -70,6 +65,7 @@ let
                 StrictHostKeyChecking = "no";
                 UserKnownHostsFile = "/dev/null";
               }
+              // lib.optionalAttrs (peer.launchHost != source.name) { ProxyJump = peer.launchHost; }
               // lib.optionalAttrs (!agentHost peer) { ForwardAgent = true; };
             }
           ];
@@ -98,8 +94,12 @@ let
         }
         .${lib.boolToString (peer.sshPort != null)};
     in
-    (sshPeers source hosts |> lib.attrValues |> lib.concatMap routes)
+    (removeAttrs hosts [ source.name ] |> lib.attrValues |> lib.concatMap routes)
     ++ [
+      {
+        pattern = "github.com";
+        settings.User = "git";
+      }
       {
         pattern = "*";
         # Per-user socket path under /tmp needs no directory on any account, root included
@@ -316,8 +316,8 @@ in
         inherit (config.local.site.network.tailnet) magicDnsSuffix;
         publicKey = "ssh/id_ed25519.pub";
         sshDir = "${config.home.homeDirectory}/.ssh";
-        # Agent hosts this host dials by name, forwarded guests only from their launch host
-        agentPeers = sshPeers host hosts |> lib.filterAttrs (_: agentHost);
+        agentPeers = removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: agentHost);
+        ownKey = host.keys.items ? user;
       in
       {
         imports = [ siteOptions ];
@@ -341,8 +341,13 @@ in
           identityFile = lib.mkOption {
             type = lib.types.str;
             readOnly = true;
-            description = "Public key file that selects the user's agent-held key for an SSH client.";
-            default = "${config.xdg.configHome}/${publicKey}";
+            description = "Key file of a host with its own key, or the public key file that selects the user's agent-held one.";
+            default =
+              {
+                true = "${sshDir}/id_ed25519";
+                false = "${config.xdg.configHome}/${publicKey}";
+              }
+              .${lib.boolToString ownKey};
           };
         };
 
@@ -359,7 +364,6 @@ in
           package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
           settings = {
             "github.com" = {
-              User = "git";
               IdentitiesOnly = true;
               IdentityFile = config.local.ssh.identityFile;
               BatchMode = true;
@@ -378,7 +382,7 @@ in
 
         # --- [PUBLIC_KEY]
 
-        config.xdg.configFile.${publicKey}.text = "${user.sshPublicKey}\n";
+        config.xdg.configFile.${publicKey} = lib.mkIf (!ownKey) { text = "${user.sshPublicKey}\n"; };
       };
   };
 }

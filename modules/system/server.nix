@@ -37,7 +37,8 @@
 
       fonts.fontconfig.enable = false;
       xdg.menus.enable = false;
-      programs.starship.enable = true;
+      # Home Manager starts the prompt of the accounts it configures
+      programs.starship.enable = !config.local.host.homeManager;
       environment.systemPackages = [
         pkgs.bat
         pkgs.bottom

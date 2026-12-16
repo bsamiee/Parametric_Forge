@@ -149,7 +149,10 @@ let
         roles = defaultOption (types.listOf (types.enum (roleNames config.class true))) (
           lib.optional config.deploy "server"
         );
-        homeManager = defaultOption types.bool (spec.eval != null && !lib.elem "server" config.roles);
+        # A server agents work on carries the same home as a workstation
+        homeManager = defaultOption types.bool (
+          spec.eval != null && (lib.elem "agent-host" config.roles || !lib.elem "server" config.roles)
+        );
         aspects = listOption (types.enum (selectableAspectsFor config.class config.homeManager));
         iosSimulator =
           defaultOption (if config.class == "darwin" then types.bool else types.enum [ false ]) false
@@ -193,11 +196,12 @@ let
         # Memory and persistent data disk in MiB a guest's launcher allocates, and a guest without a disk keeps no state
         memory = nullable types.ints.positive;
         disk = nullable types.ints.positive;
-        # The identity app generates a deployed host's key, and a NixOS host without Home Manager has no agent to sign with
+        # The identity app generates a deployed host's keys, since neither it nor a host without Home Manager reaches an agent to sign with
         keys =
           let
             generated =
-              lib.optional config.deploy "host" ++ lib.optional (spec.eval != null && !config.homeManager) "user";
+              lib.optional config.deploy "host"
+              ++ lib.optional (spec.eval != null && (config.deploy || !config.homeManager)) "user";
           in
           mkDerived
             (record {

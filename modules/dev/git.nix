@@ -1,32 +1,5 @@
 { pythonFor, ... }:
 {
-  # --- [AGENT_HOST] ---------------------------------------------------------------------
-
-  flake.modules.nixos.role-agent-host =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    let
-      inherit (config.local) host user;
-    in
-    {
-      programs.git = {
-        enable = true;
-        package = pkgs.gitMinimal;
-        config.includeIf."gitdir:${host.devRoot}/".path = pkgs.writeText "git-identity" (
-          lib.generators.toGitINI {
-            user = {
-              name = user.fullName;
-              email = user.personalEmail;
-            };
-          }
-        );
-      };
-    };
-
   flake.modules.homeManager.base =
     {
       config,
@@ -36,10 +9,12 @@
       ...
     }:
     let
-      inherit (config.local) theme user;
+      inherit (config.local) host theme user;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (theme) roles;
       inherit (roles) git;
+      # A host with a key of its own signs with it, and every other host asks its agent
+      ownKey = host.keys.items ? user;
 
       # --- [IDML_TEXT] ------------------------------------------------------------------
 
@@ -103,12 +78,22 @@
           attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
 
           signing = {
-            key = "key::${user.signingKey}";
+            key =
+              {
+                true = config.local.ssh.identityFile;
+                false = "key::${user.signingKey}";
+              }
+              .${lib.boolToString ownKey};
             format = "ssh";
-            allowedSigners = "${user.personalEmail},${user.workEmail} namespaces=\"git\" ${user.signingKey}\n";
+            signByDefault = isDarwin || ownKey;
+            allowedSigners =
+              [ user.signingKey ] ++ lib.mapAttrsToList (_: peer: peer.keys.user) config.local.site.hosts
+              |> lib.uniqueStrings
+              |> lib.concatMapStrings (
+                key: "${user.personalEmail},${user.workEmail} namespaces=\"git\" ${key}\n"
+              );
           }
           // lib.optionalAttrs isDarwin {
-            signByDefault = true;
             signer = "${config.local.applications.onePassword.path}/Contents/MacOS/op-ssh-sign";
           };
 

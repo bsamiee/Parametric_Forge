@@ -36,7 +36,6 @@ let
     max-substitution-jobs = transfer.maxSubstitutionJobs;
     narinfo-cache-negative-ttl = transfer.narinfoCacheNegativeTtl;
     connect-timeout = transfer.connectTimeout;
-    stalled-download-timeout = transfer.stalledDownloadTimeout;
     filetransfer-retry-attempts = transfer.retryAttempts;
     filetransfer-retry-max-delay = transfer.retryMaxDelay;
     max-silent-time = transfer.maxSilentTime;
@@ -237,7 +236,6 @@ in
       narinfoCacheNegativeTtl = option types.ints.unsigned 60;
       ciNarinfoCacheNegativeTtl = option types.ints.unsigned 0;
       connectTimeout = option types.ints.positive 5;
-      stalledDownloadTimeout = option types.ints.positive 30;
       retryAttempts = option types.ints.positive 3;
       retryMaxDelay = option types.ints.positive 5000;
       maxSilentTime = option types.ints.positive 1800;
@@ -327,12 +325,14 @@ in
 
       # --- [PATHS]
 
+      # opnix writes the daemon's credentials on a deployed host
+      secretsRefresh = host.homeManager && !host.deploy;
       secretDir =
         {
           true = "${config.home-manager.users.${user.username}.xdg.stateHome}/op";
           false = "/run/secrets";
         }
-        .${lib.boolToString host.homeManager};
+        .${lib.boolToString secretsRefresh};
       secretFiles = {
         dir = secretDir;
         awsCredentials = "${secretDir}/nix-aws-credentials";
@@ -352,14 +352,14 @@ in
           default = 2;
           description = "Generations to keep in the boot menu and during scheduled or manual nh cleanup.";
         };
-        # Home Manager hosts read the private cache from the file secrets-refresh writes with its credentials, so no daemon queries it without them
+        # Hosts whose secrets-refresh writes the daemon's credentials read the private cache from that file, so no daemon queries it without them
         enrollmentCache =
           mkDerived (lib.types.nullOr lib.types.str)
             {
               true = hostCaches.private.readUrl;
               false = null;
             }
-            .${lib.boolToString (host.homeManager && hostCaches.private.authRead)};
+            .${lib.boolToString (secretsRefresh && hostCaches.private.authRead)};
         secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
         # Guests build through their host or not at all, and a remote builder publishes what it builds for its peers whatever else it runs
         publish =
@@ -609,6 +609,8 @@ in
         systemd.services.nix-publish = lib.mkIf config.local.nix.publish {
           after = [ "network-online.target" ];
           wants = [ "network-online.target" ];
+          # A large build queues outputs faster than the default start limit allows, which would stop the path unit for good
+          startLimitIntervalSec = 0;
           serviceConfig = {
             Type = "oneshot";
             ExecStart = lib.getExe (publisher pkgs config).drain;

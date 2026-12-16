@@ -1,30 +1,5 @@
 { aspects, inputs, ... }:
-let
-  agentsFor = llmAgents: {
-    agy = llmAgents.antigravity-cli;
-    claude = llmAgents.claude-code;
-    inherit (llmAgents) codex;
-  };
-in
 {
-
-  # --- [REMOTE_AGENTS] ------------------------------------------------------------------
-
-  flake.modules.nixos.role-agent-host =
-    { lib, pkgs, ... }:
-    {
-      # T3 installs and updates its own server, and launches these providers from the system profile
-      environment.systemPackages =
-        lib.attrValues (agentsFor inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system})
-        ++ [
-          pkgs.gh
-          pkgs.git-lfs
-          pkgs.local.flakenv
-          pkgs.local.nodejs-slim # T3 runs the Antigravity sign-in flow with Node.
-          pkgs.zellij
-        ];
-    };
-
   flake.modules.homeManager = {
 
     # --- [BASE] -------------------------------------------------------------------------
@@ -65,7 +40,6 @@ in
       let
         inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux system;
         llmAgents = inputs.llm-agents.packages.${system};
-        agents = agentsFor llmAgents;
       in
       {
 
@@ -78,6 +52,7 @@ in
           llmAgents.coderabbit-cli
           llmAgents.mcp-remote
           llmAgents.officecli
+          llmAgents.pi
 
           # --- [BUILD_TOOLS]
 
@@ -110,10 +85,6 @@ in
         ]
         ++ lib.optionals isDarwin [
 
-          # --- [AGENTS]
-
-          llmAgents.pi
-
           # --- [BUILD_TOOLS]
 
           pkgs.local.xcodes
@@ -129,7 +100,12 @@ in
           pkgs.local.openstudio
           pkgs.local.ifcconvert
         ]
-        ++ lib.optionals isLinux (lib.attrValues agents);
+        # Each vendor's own installer keeps these on the Mac
+        ++ lib.optionals isLinux [
+          llmAgents.antigravity-cli
+          llmAgents.claude-code
+          llmAgents.codex
+        ];
 
         # --- [CARGO]
 
@@ -163,5 +139,9 @@ in
     # --- [AGENT_SANDBOX]
 
     role-agent-sandbox.imports = [ aspects.homeManager.dev ];
+
+    # --- [AGENT_HOST]
+
+    role-agent-host.imports = [ aspects.homeManager.dev ];
   };
 }

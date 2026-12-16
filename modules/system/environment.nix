@@ -53,7 +53,6 @@ in
       { config, lib, ... }:
       let
         inherit (config.local) host user;
-        isServer = lib.elem "server" host.roles;
         home = config.home-manager.users.${user.username};
       in
       {
@@ -68,7 +67,7 @@ in
 
           # --- [VERSION_CONTROL]
 
-          GIT_CONFIG_NOSYSTEM = lib.mkIf (!(lib.elem "agent-host" host.roles)) "1";
+          GIT_CONFIG_NOSYSTEM = "1";
 
           # --- [DIAGNOSTICS]
 
@@ -81,7 +80,7 @@ in
           OP_ISO_TIMESTAMPS = "true";
           NO_UPDATE_NOTIFIER = "1";
         }
-        // lib.optionalAttrs (!isServer) {
+        // lib.optionalAttrs host.homeManager {
           GOG_ACCOUNT = "personal";
           GOG_KEYRING_BACKEND = "file";
           GOG_AUTO_JSON = "1";

@@ -159,17 +159,11 @@ in
           cfg = config.local.machineSecrets;
           opnix = config.services.onepassword-secrets;
           inherit (config.local) host user;
-          # Deployed hosts keep the install-placed directory root-only, and others share it with wheel
-          secretDirAccess =
+          # The installer writes the token for opnix's group, and other hosts share the directory with wheel
+          secretDirGroup =
             {
-              true = {
-                mode = "0700";
-                group = "root";
-              };
-              false = {
-                mode = "0750";
-                group = "wheel";
-              };
+              true = "onepassword-secrets";
+              false = "wheel";
             }
             .${lib.boolToString host.deploy};
         in
@@ -186,8 +180,10 @@ in
           config = lib.mkMerge [
             {
               systemd.tmpfiles.settings = {
-                secrets.${cfg.dir}.d = secretDirAccess // {
+                secrets.${cfg.dir}.d = {
+                  mode = "0750";
                   user = "root";
+                  group = secretDirGroup;
                 };
                 ssh."${host.homeDir}/.ssh".d = lib.mkIf (host.keys.items ? user) {
                   user = user.username;
@@ -198,6 +194,8 @@ in
               # One ResolveAll per run, hashes on tmpfs so a boot restarts nothing twice, and a poll picks up rotations
               services.onepassword-secrets = {
                 enable = opnix.secrets != { };
+                # Home Manager's session cache resolves through the same token
+                users = lib.mkIf host.homeManager [ user.username ];
                 # OpenSSH reads a private key only with its closing newline, which 1Password drops
                 secrets.userSshKey = lib.mkIf (host.keys.items ? user) {
                   reference = refs.${host.keys.items.user}.ref;
@@ -279,12 +277,14 @@ in
       }:
       let
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
-        inherit (config.local) user;
+        inherit (config.local) host user;
         inherit (osConfig.local.nix) enrollmentCache secretFiles;
+        writesNixFiles = !host.deploy;
 
         # --- [PATHS]
 
-        opCache = "${secretFiles.dir}/session.sh";
+        secretDir = "${config.xdg.stateHome}/op";
+        opCache = "${secretDir}/session.sh";
         opManifest = "${opCache}.manifest";
         gamDir = "${config.xdg.configHome}/gam";
         gamServiceAccount = "${gamDir}/oauth2service.json";
@@ -304,25 +304,31 @@ in
           "${gamDir}/oauth2.txt" = "GOOGLE_WORKSPACE_GAM_OAUTH2";
           "${gamDir}/client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
           ${gamServiceAccount} = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
-          ${secretFiles.signingKey} = "NIX_CACHE_SIGNING_KEY";
-        };
+        }
+        // lib.optionalAttrs writesNixFiles { ${secretFiles.signingKey} = "NIX_CACHE_SIGNING_KEY"; };
         sessionNames = lib.attrNames (lib.filterAttrs (_: row: row.session) refs);
         tokenNames = sessionNames ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
         inject = name: "{{ ${refs.${name}.ref} }}";
         credentials = nixCredentials inject;
-        # Session values, then the two Nix credential files, then the seeded files, resolved by one op inject
-        bundleText = lib.concatMapStrings (part: part + separator) (
-          map inject sessionNames
-          ++ [
-            credentials.aws
-            (
+        # opnix writes the daemon's credentials on a deployed host
+        nixFiles = lib.optionals writesNixFiles [
+          {
+            path = secretFiles.awsCredentials;
+            text = credentials.aws;
+          }
+          {
+            path = secretFiles.tokens;
+            text =
               credentials.tokens
-              + lib.optionalString (enrollmentCache != null) "extra-substituters = ${enrollmentCache}\n"
-            )
-          ]
-          ++ map inject (lib.attrValues fileRows)
+              + lib.optionalString (enrollmentCache != null) "extra-substituters = ${enrollmentCache}\n";
+          }
+        ];
+        # Session values, then the Nix credential files, then the seeded files, resolved by one op inject
+        bundleText = lib.concatMapStrings (part: part + separator) (
+          map inject sessionNames ++ lib.catAttrs "text" nixFiles ++ map inject (lib.attrValues fileRows)
         );
-        fileIndex = lib.length sessionNames + 2;
+        nixIndex = lib.length sessionNames;
+        fileIndex = nixIndex + lib.length nixFiles;
 
         # --- [SESSION_CACHE]
 
@@ -374,7 +380,7 @@ in
             esac
 
             cache_file=${lib.escapeShellArg opCache}
-            account_file=${lib.escapeShellArg "${secretFiles.dir}/service-account"}
+            account_file=${lib.escapeShellArg "${secretDir}/service-account"}
             token_file=$account_file
             ${
               {
@@ -449,15 +455,18 @@ in
             stamp=''${ sha256sum <<<"$header"$'\n'"$body"; }
 
             rm -f -- ${lib.escapeShellArg opManifest}
-            commit "''${parts[${toString (fileIndex - 2)}]}" ${lib.escapeShellArg secretFiles.awsCredentials}
-            commit "''${parts[${toString (fileIndex - 1)}]}" ${lib.escapeShellArg secretFiles.tokens}
-            (( ! REPLY )) || ${
+            credentialsChanged=0
+            ${lib.concatImapStringsSep "\n" (index: file: ''
+              commit "''${parts[${toString (nixIndex + index - 1)}]}" ${lib.escapeShellArg file.path}
+              (( credentialsChanged |= REPLY )) || :
+            '') nixFiles}
+            (( ! credentialsChanged )) || ${
               {
-                true = "sudo -n /bin/launchctl kickstart -k system/org.nixos.nix-daemon || printf 'secrets-refresh: WARNING: unable to restart nix-daemon; reload manually for updated nix-tokens.conf\\n' >&2";
-                false = "sudo -n systemctl try-restart nix-daemon.service || printf 'secrets-refresh: WARNING: unable to restart nix-daemon; reload manually for updated nix-tokens.conf\\n' >&2";
+                true = "sudo -n /bin/launchctl kickstart -k system/org.nixos.nix-daemon";
+                false = "sudo -n systemctl try-restart nix-daemon.service";
               }
               .${lib.boolToString isDarwin}
-            }
+            } || printf 'secrets-refresh: WARNING: unable to restart nix-daemon; reload manually for updated nix-tokens.conf\n' >&2
             commit "''${header//@stamp@/''${stamp:0:16}}"$'\n'"$body" "$cache_file"
             ${lib.concatImapStringsSep "\n" (index: file: ''
               [[ -s ${lib.escapeShellArg file} ]] || { install -d -m 0700 ${lib.escapeShellArg (dirOf file)} && commit "''${parts[${
@@ -478,8 +487,8 @@ in
             case ''${1-} in
               -h | --help) exec ${lib.getExe secretsRefreshWorker} "$@" ;;
             esac
-            install -d -m 0700 ${lib.escapeShellArg secretFiles.dir}
-            exec flock --close ${lib.escapeShellArg "${secretFiles.dir}/refresh.lock"} ${lib.getExe secretsRefreshWorker} "$@"
+            install -d -m 0700 ${lib.escapeShellArg secretDir}
+            exec flock --close ${lib.escapeShellArg "${secretDir}/refresh.lock"} ${lib.getExe secretsRefreshWorker} "$@"
           '';
         };
       in
@@ -520,10 +529,9 @@ in
                 lib.concatMapStringsSep " && " (path: "-s ${lib.escapeShellArg path}") (
                   [
                     opCache
-                    secretFiles.awsCredentials
-                    secretFiles.tokens
                     opManifest
                   ]
+                  ++ lib.catAttrs "path" nixFiles
                   ++ lib.attrNames fileRows
                 )
               } && $(<${lib.escapeShellArg opManifest}) == ${lib.escapeShellArg manifestHash} ]] || {

@@ -25,7 +25,9 @@
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
         inherit (config.local) host user;
         inherit (config.local.site) hosts network;
-        inherit (osConfig.nix.settings) connect-timeout stalled-download-timeout;
+        inherit (osConfig.nix.settings) connect-timeout;
+        # Seconds a restarting backend gets to answer behind Traefik before rollback
+        probeTimeout = 30;
         nh = lib.getExe osConfig.programs.nh.package;
         nhVariables = lib.filterAttrs (name: _: lib.hasPrefix "NH_" name) osConfig.environment.variables;
         state = "${config.xdg.stateHome}/redeploy";
@@ -43,8 +45,8 @@
         # --- [TARGETS]
 
         remoteHosts = lib.attrNames (
-          lib.optionalAttrs (!lib.elem "server" host.roles && !lib.elem "agent-sandbox" host.roles) (
-            lib.filterAttrs (_: peer: peer.deploy) hosts
+          lib.optionalAttrs (!lib.elem "agent-sandbox" host.roles) (
+            removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: peer.deploy)
           )
         );
         # Systemd transient unit activates NixOS and logs this message id when it ends in success
@@ -297,13 +299,12 @@
               [[ -z ''${ssh[$1]} ]] || via=(env --default-signal=INT ssh ${lib.escapeShellArgs sshOpts} "''${ssh[$1]}")
               "''${via[@]}" "$2"
             }
-            # Probes retry every error until the stall timeout, so a backend restarting behind Traefik answers before rollback
             probe() {
               local -a urls
               read -ra urls <<<"$1"
               (( ! ''${#urls[@]} )) || curl --parallel --fail-early --fail --silent --show-error --connect-timeout ${toString connect-timeout} \
-                --speed-time ${toString stalled-download-timeout} --retry ${toString stalled-download-timeout} \
-                --retry-max-time ${toString stalled-download-timeout} --retry-all-errors \
+                --speed-time ${toString probeTimeout} --retry ${toString probeTimeout} \
+                --retry-max-time ${toString probeTimeout} --retry-all-errors \
                 --write-out '%{stderr}%{http_code} %{url}\n' "''${urls[@]}" >/dev/null
             }
             # Unreachable host, ssh status 255, is retried until the boot bound, as across a reboot or a tailscaled restart
@@ -630,9 +631,12 @@
                   ( on "$h" ${lib.escapeShellArg deploySettle} || { printf 'redeploy: %s has failed units\n' "$h" >&2; exit 1; } ) &
                   jobs[$!]=$h
                 done
-                ( AWS_SHARED_CREDENTIALS_FILE=${lib.escapeShellArg osConfig.local.nix.secretFiles.awsCredentials} \
-                  nix store info --store ${lib.escapeShellArg network.caches.private.writeStore} >/dev/null ) &
-                jobs[$!]=cache
+                # Root alone reads a deployed host's cache credentials
+                ${lib.optionalString (!host.deploy) ''
+                  ( AWS_SHARED_CREDENTIALS_FILE=${lib.escapeShellArg osConfig.local.nix.secretFiles.awsCredentials} \
+                    nix store info --store ${lib.escapeShellArg network.caches.private.writeStore} >/dev/null ) &
+                  jobs[$!]=cache
+                ''}
                 for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); unset 'jobs[$pid]'; done
                 (( ''${#failed[@]} == 0 )) || { printf 'redeploy: health checks failed: %s\n' "''${failed[*]}" >&2; return 1; }
               }
