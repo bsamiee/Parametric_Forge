@@ -12,7 +12,6 @@
     }:
     let
       inherit (config.local) host user;
-      inherit (config.local.site.network) reverseDns;
       inherit (host) homeDir devRoot;
       inherit (config.home-manager.users.${user.username}) xdg home;
       siteApps = config.local.site.applications;
@@ -164,7 +163,6 @@
       config.launchd.daemons.spotlight-exclusions = {
         command = lib.escapeShellArg (lib.getExe spotlightCommand);
         serviceConfig = {
-          Label = "${reverseDns}.spotlight-exclusions";
           ProcessType = "Background";
           StandardOutPath = "/var/log/spotlight-exclusions.log";
           StandardErrorPath = "/var/log/spotlight-exclusions.log";

@@ -1,6 +1,63 @@
 { siteOptions, ... }:
 {
 
+  # --- [DARWIN] -------------------------------------------------------------------------
+
+  flake.modules.darwin.base =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      inherit (config.local.site.network) reverseDns;
+      # Data volume folder, readable before the store volume mounts at boot
+      launcherDir = "/usr/local/libexec/${reverseDns}";
+      launchers = pkgs.linkFarm "launchd-launchers" (
+        config.launchd.daemons
+        |> lib.filterAttrs (name: daemon: daemon.serviceConfig.Program == "${launcherDir}/${name}")
+        |> lib.mapAttrsToList (
+          name: daemon: {
+            inherit name;
+            path = pkgs.writeScript name ''
+              #!/bin/sh
+              exec ${lib.escapeShellArg (lib.head daemon.serviceConfig.ProgramArguments)} "$@"
+            '';
+          }
+        )
+      );
+    in
+    {
+      imports = [ siteOptions ];
+
+      # --- [OPTIONS]
+
+      # macOS names an unsigned background item after the file its Program key starts, so each daemon starts through a launcher named for it, which execs its ProgramArguments
+      options.launchd.daemons = lib.mkOption {
+        type = lib.types.attrsOf (
+          lib.types.submodule (
+            { name, ... }:
+            {
+              config.serviceConfig.Program = lib.mkDefault "${launcherDir}/${name}";
+            }
+          )
+        );
+      };
+
+      # --- [LAUNCHD]
+
+      config.launchd.labelPrefix = reverseDns;
+      # Launchers are copies, as a link into the store is dead until the store volume mounts
+      config.system.activationScripts.launchd.text = lib.mkBefore ''
+        /bin/rm -rf ${lib.escapeShellArg "${launcherDir}.new"}
+        /bin/mkdir -p ${lib.escapeShellArg (dirOf launcherDir)}
+        /bin/cp -RL ${launchers} ${lib.escapeShellArg "${launcherDir}.new"}
+        /bin/rm -rf ${lib.escapeShellArg launcherDir}
+        /bin/mv ${lib.escapeShellArg "${launcherDir}.new"} ${lib.escapeShellArg launcherDir}
+      '';
+    };
+
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
   flake.modules.homeManager.darwin =
@@ -9,6 +66,7 @@
       inherit (config.local.site.network) reverseDns;
       logDir = "${config.local.host.logDir}/launchd";
       muxer = "${config.xdg.binHome}/mcp-muxer";
+      agy = "${config.xdg.binHome}/agy";
       agentBaseEnv = {
         PATH = lib.concatStringsSep ":" config.local.shell.pathEntries;
         NIX_PROFILES = config.local.shell.nixProfiles;
@@ -57,6 +115,22 @@
           ProgramArguments = [ muxer ];
           ProcessType = "Standard";
           KeepAlive.PathState.${muxer} = true;
+        };
+      };
+
+      # agy finds its remote control by this label, and its own installer starts the job through /bin/sh
+      config.launchd.agents.antigravity-cli-daemon = {
+        enable = true;
+        config = {
+          Label = "com.google.antigravity-cli-daemon";
+          ProgramArguments = [
+            agy
+            "remote-control"
+            "serve"
+          ];
+          ProcessType = "Standard";
+          RunAtLoad = true;
+          KeepAlive.SuccessfulExit = false;
         };
       };
     };

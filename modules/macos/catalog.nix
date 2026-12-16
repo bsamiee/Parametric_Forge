@@ -498,14 +498,6 @@ in
             fi
           '';
 
-        # --- [ONEDRIVE]
-
-        # OneDrive log cleanup matches old log files alone, so general.keystore and telemetryCache.otc* stay intact
-        local.redeploy.cleaners.onedrive-logs.reap."\\.(odlgz|odlsent)$" = {
-          age = "14d";
-          dirs = [ "${home}/${onedriveData}/FileProviderLogs" ];
-        };
-
         # --- [CONFIG_FILES]
 
         # Syntax Highlight edits its themes in place, so the theme seeds once

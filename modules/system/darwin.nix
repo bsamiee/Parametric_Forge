@@ -11,9 +11,10 @@
         "kern.maxvnodes" = 1048576;
         "kern.ipc.somaxconn" = 2048;
       };
+      # kern.maxfilesperproc caps every process below an unlimited hard limit
       maxfiles = {
         soft = 65536;
-        hard = 245760;
+        hard = "unlimited";
       };
     in
     {
@@ -89,7 +90,7 @@
             /usr/sbin/sysctl -w ${
               sysctl |> lib.mapAttrsToList (k: v: "${k}=${toString v}") |> lib.escapeShellArgs
             }
-            /bin/launchctl limit maxfiles ${toString maxfiles.soft} ${toString maxfiles.hard}
+            /bin/launchctl limit maxfiles ${toString maxfiles.soft} ${maxfiles.hard}
           ''
         ];
         RunAtLoad = true;

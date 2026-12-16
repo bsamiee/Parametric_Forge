@@ -22,7 +22,6 @@
     }:
     let
       app = config.local.applications.parallels;
-      cfg = config.local.parallels;
       serverSettings = {
         cep = "off";
         verbose-log = "off";
@@ -32,16 +31,6 @@
       };
     in
     {
-      # --- [OPTIONS]
-
-      options.local.parallels = {
-        awakeCheckInterval = lib.mkOption {
-          type = lib.types.ints.positive;
-          default = 300;
-          description = "Periodic interval in seconds to attach caffeinate to a running Parallels VM.";
-        };
-      };
-
       config = {
 
         # --- [PACKAGES]
@@ -64,22 +53,6 @@
             }) serverSettings
           } >/dev/null
         '';
-
-        # --- [LAUNCHD]
-
-        # Lightweight sleep assertion while a VM runs without WatchPaths firing on every guest disk write
-        launchd.agents.parallels-awake = {
-          enable = true;
-          config = {
-            ProgramArguments = [
-              "/bin/sh"
-              "-c"
-              ''while pid=$(/usr/bin/pgrep -ox prl_vm_app); do /usr/bin/caffeinate -i -w "$pid" || break; done''
-            ];
-            RunAtLoad = true;
-            StartInterval = cfg.awakeCheckInterval;
-          };
-        };
 
         # --- [DEFAULTS]
 
