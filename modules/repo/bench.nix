@@ -95,25 +95,16 @@ in
 
       # --- [BENCH_APP]
 
-      # Upstream check suites for these Python 3.15 packages fail on 3.15 or pull pandas
-      python =
-        ((pythonFor pkgs).override {
-          packageOverrides =
-            _: prev:
-            lib.genAttrs [ "anyio" "cyclopts" "httpcore" "markdown-it-py" "rich" ] (
-              name: prev.${name}.overridePythonAttrs { doCheck = false; }
-            );
-        }).withPackages
-          (p: [
-            p.anyio
-            p.cyclopts
-            p.expression
-            p.h2
-            p.httpx
-            p.msgspec
-            p.numpy
-            p.scipy
-          ]);
+      python = (pythonFor pkgs).withPackages (p: [
+        p.anyio
+        p.cyclopts
+        p.expression
+        p.h2
+        p.httpx
+        p.msgspec
+        p.numpy
+        p.scipy
+      ]);
       benchApp =
         pkgs.runCommandLocal "bench"
           {

@@ -939,24 +939,15 @@ async def update_casks(root: Path, cfg: Config, env: Mapping[str, str], pattern:
                         )
                     return ()
                 case LivecheckEntry(status="error", messages=messages):
-                    sys.stderr.write(f"warning: cask {token}: {'; '.join(messages)}\n")
-                    return ()
+                    return (StageFailure(label=f"cask:{token}", detail="; ".join(messages)),)
                 case _:
                     sys.stdout.write(f"cask {token}: {entry.status or 'current'}\n")
                     return ()
 
         async def check_one(token: str) -> tuple[StageFailure, ...]:
             async with limit:
-                raw = (await run("brew", "livecheck", "--json", "--cask", f"{tap}/{token}", env=brew_env, check=False)).strip()
-            if not raw:
-                sys.stderr.write(f"warning: cask {token}: livecheck returned no output\n")
-                return ()
-            try:
-                entries = DECODE_LIVECHECK(raw.encode())
-            except msgspec.DecodeError as error:
-                sys.stderr.write(f"warning: cask {token}: invalid livecheck JSON ({error})\n")
-                return ()
-            return await collect_failures(tuple((f"cask:{token}", partial(bump_entry, token, entry)) for entry in entries))
+                raw = await run("brew", "livecheck", "--json", "--cask", f"{tap}/{token}", env=brew_env, check=False)
+            return await collect_failures(tuple((f"cask:{token}", partial(bump_entry, token, entry)) for entry in DECODE_LIVECHECK(raw.encode())))
 
         def prepare_tap() -> None:
             tap_dir.mkdir(parents=True, exist_ok=True)

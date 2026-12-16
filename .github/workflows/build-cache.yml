@@ -207,31 +207,35 @@ jobs:
                   DOWNSTREAM: ${{ needs.plan.outputs.downstream }}
               run: |
                   SECONDS=0
-                  [[ $TAG =~ ^v1\.[0-9]+\.0$ ]]
+                  [[ $TAG =~ ^v1\.[0-9]+\.0$ ]] || { printf '::error title=Release::%s is not a v1.MINOR.0 tag\n' "$TAG"; exit 1; }
                   tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
                   main_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-                  [[ $tag_sha == "$GITHUB_SHA" && $main_sha == "$GITHUB_SHA" ]]
+                  [[ $tag_sha == "$GITHUB_SHA" && $main_sha == "$GITHUB_SHA" ]] || {
+                    printf '::error title=Release::%s points at %s and main at %s, not this run at %s\n' "$TAG" "$tag_sha" "$main_sha" "$GITHUB_SHA"
+                    exit 1
+                  }
                   gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
                     || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+                  # Repositories without a repository_dispatch workflow receive the event and run nothing
                   dispatched=()
-                  skipped=()
+                  failed=()
                   while IFS= read -r repo; do
-                    if GH_TOKEN=$APP_TOKEN gh api "repos/$OWNER/$repo/contents/.github/workflows/update-pins.yml" >/dev/null 2>&1; then
-                      GH_TOKEN=$APP_TOKEN gh api "repos/$OWNER/$repo/dispatches" \
-                        --raw-field event_type=update-actions --raw-field "client_payload[tag]=$TAG" \
-                        --raw-field "client_payload[revision]=$GITHUB_SHA"
+                    if GH_TOKEN=$APP_TOKEN gh api "repos/$OWNER/$repo/dispatches" \
+                      --raw-field event_type=update-actions --raw-field "client_payload[tag]=$TAG" \
+                      --raw-field "client_payload[revision]=$GITHUB_SHA"; then
                       dispatched+=("$repo")
                     else
-                      skipped+=("$repo")
+                      failed+=("$repo")
+                      printf '::error title=Dispatch %s::repository_dispatch to %s/%s failed\n' "$repo" "$OWNER" "$repo"
                     fi
                   done < <(jq -r '.[]' <<<"$DOWNSTREAM")
                   jq -rn --arg tag "$TAG" --arg sha "${GITHUB_SHA:0:12}" --argjson duration "$SECONDS" \
-                    --arg dispatched "${dispatched[*]:-}" --arg skipped "${skipped[*]:-}" '
-                    ($dispatched | split(" ") | map(select(length > 0) | "`\(.)`") | join(", ")) as $sent
-                    | ($skipped | split(" ") | map(select(length > 0) | "`\(.)`") | join(", ")) as $skip
-                    | "### Release `\($tag)`",
+                    --arg dispatched "${dispatched[*]:-}" --arg failed "${failed[*]:-}" '
+                    def names: split(" ") | map(select(length > 0) | "`\(.)`") | join(", ") | select(length > 0) // "—";
+                    "### Release `\($tag)`",
                       "",
-                      "| Commit | Duration | Downstream Dispatched | Skipped (Local Upgrade) |",
+                      "| Commit | Duration | Dispatched | Failed |",
                       "| :---: | :---: | :--- | :--- |",
-                      "| `\($sha)` | \($duration)s | \($sent | select(length > 0) // "—") | \($skip | select(length > 0) // "—") |"
+                      "| `\($sha)` | \($duration)s | \($dispatched | names) | \($failed | names) |"
                   ' >>"$GITHUB_STEP_SUMMARY"
+                  (( ! ${#failed[@]} ))

@@ -100,7 +100,6 @@ in
     maxWorkers = option types.ints.positive 4;
     workerMemoryGiB = option types.ints.positive 3;
     workerMemoryMiB = mkDerived types.ints.positive (ciCfg.workerMemoryGiB * 1024);
-    buildRetries = option types.ints.unsigned 1;
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
@@ -311,7 +310,6 @@ in
           args=(
             --flake "$flake"
             --skip-cached
-            --retries ${toString ciCfg.buildRetries}
             --eval-workers "$workers"
             --eval-max-memory-size "$mem"
             --max-jobs "$attr_jobs"
@@ -339,10 +337,12 @@ in
 
           if [[ -f $result_file ]]; then
             # Built outputs stream into path-info, as their metadata outgrows one argument on a cold run
+            jq -r '[.results[] | select(.type == "BUILD" and .success) | .outputs | objects[]] | unique[]' "$result_file" >"$dir/built"
+            { [[ ! -s $dir/built ]] || nix path-info --stdin --json --json-format 1 <"$dir/built"; } >"$dir/nar.json"
             mapfile -d "" -t parts < <(
               jq --raw-output0 --arg flake "$flake" --argjson duration "$SECONDS" \
                 --argjson workers "$workers" --argjson mem "$mem" \
-                --slurpfile nar <(jq -r '[.results[] | select(.type == "BUILD" and .success) | .outputs | objects[]] | unique[]' "$result_file" | nix path-info --stdin --json --json-format 1) \
+                --slurpfile nar "$dir/nar.json" \
                 --argjson attrJobs "$attr_jobs" --argjson buildJobs "$build_jobs" --argjson cores "''${ nix config show cores; }" '
                 def rate($c; $n): (select($n > 0) | ($c * 1000 / $n | round / 10)) // 100;
                 (reduce .results[] as $x ({evals: 0, cached: 0, built: [], uploaded: 0, failed: []};
@@ -369,7 +369,7 @@ in
                   ] | join("\n"))
               ' "$result_file"
             )
-            wait "$!" || :
+            wait "$!"
             [[ ''${GITHUB_ACTIONS:-false} != true || -z ''${parts[0]-} ]] || printf '%s\n' "''${parts[0]}"
             [[ -z ''${GITHUB_STEP_SUMMARY:-} || -z ''${parts[1]-} ]] || printf '%s\n' "''${parts[1]}" >>"$GITHUB_STEP_SUMMARY"
           fi

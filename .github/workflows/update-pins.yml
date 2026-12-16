@@ -74,7 +74,7 @@ jobs:
                   # Stages that resolved keep their writes, so the patch carries them beside a failed stage
                   rc=0
                   nix run .#update-pins -- --cadence="${CADENCE}" --actions --packages --pins --tools ${FLAKE:+--flake} || rc=$?
-                  nix fmt
+                  nix fmt || rc=$?
                   git diff --binary >"$RUNNER_TEMP/linux.patch"
                   git status --short | jq -Rs --argjson duration "$SECONDS" --arg cadence "$CADENCE" --arg flake "${FLAKE:-false}" --arg dry "$DRY_RUN" '
                     (split("\n") | map(select(length > 0))) as $files
