@@ -127,10 +127,10 @@ in
           inherit (os.local) disk machineSecrets;
           systemBuild = { inherit (os.system.build) diskoScript toplevel; };
           out = lib.mapAttrs (_: drv: builtins.unsafeDiscardStringContext drv.outPath) systemBuild;
-          # Derivations stay in the installer's closure, so the build realises them without evaluating the flake again
-          derivations = lib.escapeShellArgs (
-            lib.mapAttrsToList (_: drv: "${builtins.unsafeDiscardOutputDependency drv.drvPath}^*") systemBuild
-          );
+          # Flake references keep the hosts' derivations out of the installer, as their closure exceeds a Darwin sandbox profile
+          installables = lib.concatMapStringsSep " " (
+            output: ''"$root#nixosConfigurations.${name}.config.system.build.${output}"''
+          ) (lib.attrNames systemBuild);
           knownHosts = pkgs.writeText "${name}-known-hosts" "${host.address} ${host.keys.host}\n";
           ssh = "ssh ${lib.escapeShellArgs deploySshOpts} -oStrictHostKeyChecking=yes -oUserKnownHostsFile=${knownHosts}";
           booted = "test /run/booted-system -ef ${out.toplevel} -a /run/current-system -ef ${out.toplevel}";
@@ -238,7 +238,7 @@ in
                 ssh root@${fqdn} curl -sf http://127.0.0.1:${self.lib.infrastructure.tangPort}/adv >keys${path} ||
                   die "${fqdn} serves no Tang advertisement; add ${name} to the hosts and deploy it first"
               '') advertisements}
-              rom --platform nix build -- --out-link result ${derivations}
+              rom --platform nix build -- --out-link result ${installables}
               # Auth key expires an hour after minting, so minting follows the build
               tailnet-key ${
                 lib.escapeShellArgs ([ "--description=install ${name}" ] ++ map (tag: "--tags=${tag}") tags)
