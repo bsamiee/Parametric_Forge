@@ -388,7 +388,7 @@ in
             url = "file://${host.flakeRoot}";
           };
         };
-        # Every host offloads to hosts with a builder row, which serve their store to nix-ssh over Tailscale SSH
+        # Root's daemon uses the local host's user key for OpenSSH to remote builders.
         buildMachines =
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (_: peer: peer.builder != null)
@@ -396,6 +396,7 @@ in
             _: peer: {
               hostName = peer.fqdn;
               sshUser = "nix-ssh";
+              sshKey = host.keys.identityFile;
               systems = [ peer.system ];
               protocol = "ssh-ng";
               inherit (peer.builder) speedFactor;
@@ -573,7 +574,7 @@ in
             );
           };
         };
-        # Builders take peers' builds as the trusted nix-ssh user, its forced daemon command covering logins past Tailscale SSH
+        # OpenSSH restricts the trusted nix-ssh account to the daemon command.
         nix.sshServe = lib.mkIf (host.builder != null) {
           enable = true;
           protocol = "ssh-ng";

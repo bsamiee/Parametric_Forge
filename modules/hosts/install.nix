@@ -51,37 +51,56 @@ in
       identityOf =
         name: host:
         let
-          record = kind: source: ''
-            key=''${ ${source} | cut -d' ' -f1-2; }
-            [[ $key == ssh-ed25519\ * ]] || die ${lib.escapeShellArg "${name} answered no Ed25519 ${kind} key"}
-            fields+=(--arg ${kind} "$key")
-          '';
+          items = lib.attrsToList host.keys.items;
+          template = pkgs.writeText "${name}-ssh.tpl" (
+            lib.concatMapStrings (entry: "{{ ${refs.${entry.value}.ref} }}${separator}") items
+          );
+          record =
+            kind: source:
+            ''
+              key=''${ ${source} | cut -d' ' -f1-2; }
+              [[ $key == ssh-ed25519\ * ]] || die ${lib.escapeShellArg "${name} answered no Ed25519 ${kind} key"}
+              fields+=(--arg ${kind} "$key")
+            ''
+            + lib.optionalString (kind == "user") (
+              lib.concatMapStrings
+                (endpoint: ''
+                  registered=''${ gh api --paginate user/${endpoint} --jq '.[].key' | cut -d' ' -f1-2; }
+                  grep -Fxq -- "$key" <<<"$registered" ||
+                    gh api --silent user/${endpoint} -f title=${lib.escapeShellArg name} -f key="$key"
+                '')
+                [
+                  "keys"
+                  "ssh_signing_keys"
+                ]
+            );
         in
         ''
           Identity.${name}() (
             umask 077
             local -a fields=()
-            local keys key staged=""
+            local keys key registered titles staged=""
             keys=''${ mktemp -d; }
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
             trap 'rm -rf -- "$keys"; [[ -z $staged ]] || rm -f -- "$staged"' EXIT
+            titles=''${ op item list --vault ${vault} --format json | jq -r '.[].title'; }
             ${lib.concatMapAttrsStringSep "\n" (kind: title: ''
-              op item get ${title} --vault ${vault} >/dev/null 2>&1 || {
-                ssh-keygen -q -t ed25519 -N "" -C ${title} -f "$keys/${kind}"
-                op item create --vault ${vault} --category "API Credential" --title ${title} "token[concealed]=$(<"$keys/${kind}")" >/dev/null
+              grep -Fxq -- ${lib.escapeShellArg title} <<<"$titles" || {
+                ssh-keygen -q -t ed25519 -N "" -C ${lib.escapeShellArg title} -f "$keys/${kind}"
+                op item create --vault ${vault} --category "API Credential" --title ${lib.escapeShellArg title} "token[concealed]=$(<"$keys/${kind}")" >/dev/null
               }
-              printf '%s\n' "''${ op read ${lib.escapeShellArg refs.${title}.ref}; }" >"$keys/${kind}.key"
-              ${record kind "ssh-keygen -y -f \"$keys/${kind}.key\""}
             '') host.keys.items}
+            mapfile -d $'\f' -t private < <(op inject --in-file ${template})
+            wait "$!"
+            ${lib.concatImapStringsSep "\n" (index: entry: ''
+              printf '%s\n' "''${private[${toString (index - 1)}]}" >"$keys/${entry.name}"
+              ${record entry.name "ssh-keygen -y -f \"$keys/${entry.name}\""}
+            '') items}
             ${lib.optionalString (!host.keys.items ? host) (
               record "host" "ssh-keyscan -q -t ed25519 ${host.fqdn} | cut -d' ' -f2-"
             )}
-            # A guest makes its own user key during setup
-            ${lib.optionalString (host.launchHost != null && !host.keys.items ? user) (
-              record "user" "ssh ${host.fqdn} ssh-keygen -y -f .ssh/id_ed25519"
-            )}
             ${lib.optionalString host.deploy ''
-              op item get ${item name "ROOT_PASSWORD"} --vault ${vault} >/dev/null 2>&1 ||
+              grep -Fxq -- ${item name "ROOT_PASSWORD"} <<<"$titles" ||
                 op item create --vault ${vault} --category password --title ${item name "ROOT_PASSWORD"} --generate-password=32,letters,digits >/dev/null
             ''}
             # Lock the directory across rename so simultaneous hosts merge into the latest registry.
@@ -112,7 +131,9 @@ in
         pkgs._1password-cli
         pkgs.coreutils
         pkgs.flock
+        pkgs.gh
         pkgs.git
+        pkgs.gnugrep
         pkgs.jq
         pkgs.openssh
       ];
@@ -305,7 +326,7 @@ in
             [[ ''${ sha256sum -- "$identities"; } == "$before" ]] ||
               printf 'identity: recorded new keys for %s in %s\n' "$target" "$identities" >&2
           '';
-          meta.description = "Record a host's SSH identities and create its missing 1Password items";
+          meta.description = "Provision SSH keys in 1Password and register the host's login and signing key on GitHub";
         };
       }
       // lib.optionalAttrs (deployHosts != { }) { inherit install; };

@@ -2,10 +2,10 @@
   config,
   renderKnownHosts,
   renderSshConfig,
+  renderSshdConfig,
   sshAuthorizedKeys,
   sshClientBlocks,
   sshKnownHosts,
-  withSystem,
   ...
 }:
 let
@@ -29,7 +29,6 @@ in
       json = pkgs.formats.json { };
       powertoys = import ./_powertoys.nix { inherit lib; };
       prlctl = "${app.path}/Contents/MacOS/prlctl";
-      identity = withSystem pkgs.stdenv.hostPlatform.system ({ config, ... }: config.local.apps.identity);
       # Parallels rows this host launches; each row names its VM, tailnet node, guest account and apply command
       guests = lib.filterAttrs (
         _: row: row.modality == "vm-parallels" && row.launchHost == config.local.host.name
@@ -216,6 +215,17 @@ in
             "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
           ];
           openSshClient = "OpenSSH.Client~~~~0.0.1.0";
+          adminAcl = "/inheritance:r /grant:r Administrators:F SYSTEM:F";
+          sshKeys = {
+            host = {
+              path = "%ProgramData%\\ssh\\ssh_host_ed25519_key";
+              acl = adminAcl;
+            };
+            user = {
+              path = "%USERPROFILE%\\.ssh\\${baseNameOf row.keys.identityFile}";
+              acl = "/inheritance:r /grant:r ${row.user}:F";
+            };
+          };
 
           # --- [CONFIGURATION]
 
@@ -235,6 +245,7 @@ in
               config
               renderKnownHosts
               renderSshConfig
+              renderSshdConfig
               sshAuthorizedKeys
               sshClientBlocks
               sshKnownHosts
@@ -288,20 +299,6 @@ in
                   status = "Running";
                 };
               }
-              # Other hosts know the guest by its own key, since an agent locked in the desktop session leaves SSH waiting
-              (script "ssh-key" [ "Microsoft.OpenSSH.Preview" ] "Test-Path -LiteralPath $HOME\\.ssh\\id_ed25519"
-                "ssh-keygen -q -t ed25519 -N '' -C $env:USERNAME@${row.name} -f $HOME\\.ssh\\id_ed25519"
-              )
-              # 1Password's agent serves the OpenSSH pipe only while no stock agent service holds it
-              {
-                type = "Microsoft.Windows/Service";
-                name = "ssh-agent";
-                dependsOn = [ "Microsoft.OpenSSH.Preview" ];
-                properties = {
-                  name = "ssh-agent";
-                  _exist = false;
-                };
-              }
               # Win32-OpenSSH from WinGet replaces the inbox client; DISM's API refuses the packaged DSC and pwsh
               # (dism_dsc and the DISM cmdlets fail with REGDB_E_CLASSNOTREG), so the capability goes through Dism.exe
               (script "openssh-client" [ "Microsoft.OpenSSH.Preview" ]
@@ -351,10 +348,11 @@ in
           setup = {
             inherit (vm) devDrive hostname;
             inherit state;
-            files = lib.mapAttrs (target: _: builtins.hashString "sha256" target) guest.files;
+            files = lib.mapAttrs (target: _: builtins.hashString "sha256" target) files;
             theme = guest.theme.target;
             restartOnChange = {
               "%ProgramData%\\ssh\\sshd_config" = "sshd";
+              "${sshKeys.host.path}.pub" = "sshd";
               "%ProgramData%\\Tailscale\\tailscaled-env.txt" = "Tailscale";
             };
             merge = powertoys.merge // {
@@ -362,9 +360,7 @@ in
                 guest.terminal;
             };
             pins = [ ];
-            # Win32-OpenSSH reads administrator keys only from a file no other account can write
-            acl."%ProgramData%\\ssh\\administrators_authorized_keys" =
-              "/inheritance:r /grant Administrators:F /grant SYSTEM:F";
+            acl."%ProgramData%\\ssh\\administrators_authorized_keys" = adminAcl;
             inherit (config.local.powershell) inits;
             # Tools whose program resolves take their global settings before the cleaners run
             configure = [
@@ -439,6 +435,12 @@ in
             # Screenshots follow the shared Downloads
             knownFolders."{B7BEDE81-DF94-4682-A7D8-57A52620B86F}" = "shell:Downloads";
           };
+          files =
+            guest.files
+            // lib.mapAttrs' (
+              kind: key:
+              lib.nameValuePair "${key.path}.pub" (pkgs.writeText "${kind}.pub" "${row.keys.${kind}}\n")
+            ) sshKeys;
           crlf = name: lines: pkgs.writeText name (lib.concatMapStrings (line: "${line}\r\n") lines);
           fonts = config.local.theme.fonts.package pkgs;
           payload = pkgs.runCommandLocal "${share}-payload" { nativeBuildInputs = [ pkgs.libarchive ]; } ''
@@ -450,7 +452,7 @@ in
             cp ${guest.theme.source} $out/windows.theme
             ${lib.concatMapAttrsStringSep "\n" (
               target: source: "cp -L ${source} $out/files/${setup.files.${target}}"
-            ) guest.files}
+            ) files}
             bsdtar -xf ${
               pkgs.fetchurl { inherit (manifest.pins.win11debloat) url hash; }
             } -C $out/Win11Debloat --strip-components 1
@@ -537,11 +539,14 @@ in
           separator = builtins.fromJSON ''"\u000c"'';
           # Sync server registers its owner account under the GitHub owner name
           atuinOwner = config.local.site.network.github.owner;
-          atuinTemplate = pkgs.writeText "${share}-atuin.tpl" (
-            lib.concatMapStrings (name: "{{ ${refs.${name}.ref} }}${separator}") [
-              "ATUIN_PASSWORD"
-              "ATUIN_KEY"
-            ]
+          credentials = pkgs.writeText "${share}-credentials.tpl" (
+            lib.concatMapStrings (name: "{{ ${refs.${name}.ref} }}${separator}") (
+              [
+                "ATUIN_PASSWORD"
+                "ATUIN_KEY"
+              ]
+              ++ map (kind: row.keys.items.${kind}) (lib.attrNames sshKeys)
+            )
           );
           expandFolder =
             glob:
@@ -668,6 +673,37 @@ in
             wait "$!"
             printf '%s\n' "''${documents[0]}" >"$stage/configuration.winget"
             printf '%s\n' "''${documents[1]}" >"$stage/scoopfile.json"
+
+            # Only public keys cross the shared folder. Tools writes each private key as its owner before sshd starts.
+            ps_quote() { printf "'%s'" "''${1//\'/\'\'}"; }
+            [[ $entry == plan ]] || {
+              mapfile -d $'\f' -t secrets < <(op inject --in-file ${credentials})
+              wait "$!"
+              ${lib.concatImapStringsSep "\n" (
+                index: kind:
+                let
+                  inherit (sshKeys.${kind}) path acl;
+                in
+                ''
+                  guest ${
+                    lib.optionalString (kind == "user") "--current-user "
+                  }powershell -NoProfile -EncodedCommand "''${ encode "
+                    \$ErrorActionPreference = 'Stop'
+                    \$path = [Environment]::ExpandEnvironmentVariables('${path}')
+                    \$directory = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName(\$path))
+                    \$pending = Join-Path \$directory.FullName ([IO.Path]::GetRandomFileName())
+                    try {
+                      \$null = New-Item -ItemType File -Path \$pending
+                      \$null = icacls.exe \$pending ${acl}
+                      if (\$LASTEXITCODE) { exit \$LASTEXITCODE }
+                      [IO.File]::WriteAllText(\$pending, ''${ ps_quote "''${secrets[${toString (index + 1)}]}"; } + [char]10)
+                      Move-Item -LiteralPath \$pending -Destination \$path -Force
+                    } finally { [IO.File]::Delete(\$pending) }
+                  "; }"
+                ''
+              ) (lib.attrNames sshKeys)}
+            }
+
             # Elevated task in the signed-in session: no consent prompt, no stored password, no window, and it outlives any Tools drop
             guest powershell -NoProfile -EncodedCommand "''${ encode "
               \$ErrorActionPreference = 'Stop'
@@ -703,17 +739,14 @@ in
             # PowerToys starts at sign-in; a second launch would only open its settings window
             guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "\$null = @(Get-Process PowerToys -ErrorAction Ignore).Count -or (Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}')))"; }"
 
-            # Atuin joins the owner's synced history: a session for another account, or none, logs out and
-            # logs in again, with the password and key from one op inject read through atuin's own variables
+            # Atuin joins the owner's synced history with the same credential bundle.
             # PowerShell expands these in the guest
             # shellcheck disable=SC2016
             guest_path=${lib.escapeShellArg machinePath}
-            ps_quote() { printf "'%s'" "''${1//\'/\'\'}"; }
             guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$guest_path; exit [int]((atuin status 2>\$null) -cnotcontains 'Username: ${atuinOwner}')"; }" || {
-              mapfile -d $'\f' -t atuin_creds < <(op inject --in-file ${atuinTemplate})
-              wait "$!"
-              guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$guest_path; \$env:ATUIN_PASSWORD = ''${ ps_quote "''${atuin_creds[0]}"; }; \$env:ATUIN_ENCRYPTION_KEY = ''${ ps_quote "''${atuin_creds[1]}"; }; atuin logout; atuin login --username ${atuinOwner}"; }"
+              guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$guest_path; \$env:ATUIN_PASSWORD = ''${ ps_quote "''${secrets[0]}"; }; \$env:ATUIN_ENCRYPTION_KEY = ''${ ps_quote "''${secrets[1]}"; }; atuin logout; atuin login --username ${atuinOwner}"; }"
             }
+            unset secrets
 
             # --- [TAILNET]
 
@@ -729,11 +762,6 @@ in
             for snap in "''${snaps[@]}"; do
               prl snapshot-delete "$vm" -i "$snap" >/dev/null
             done
-
-            # --- [IDENTITY]
-
-            # Guest OpenSSH makes its own host key, which identity records in the checkout for the next redeploy
-            (cd ${lib.escapeShellArg config.local.host.flakeRoot} && ${lib.getExe identity} ${lib.escapeShellArg row.name})
           '';
         };
     in

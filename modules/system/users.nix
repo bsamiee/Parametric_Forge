@@ -18,10 +18,6 @@ let
         personalEmail = mkOption { type = types.str; };
         workEmail = mkOption { type = types.str; };
         sshPublicKey = mkOption { type = types.str; };
-        onePassword = {
-          sshKeyItem = mkOption { type = types.str; };
-          vault = mkOption { type = types.str; };
-        };
         signingKey = mkDerived types.str (
           config.sshPublicKey
           |> lib.splitString " "
@@ -86,10 +82,6 @@ in
     personalEmail = "b.samiee93@gmail.com";
     workEmail = "b.samiee@mzn-group.com";
     sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ13xqqm/BVTzJNN/V0Cukvk4xAentt3qqE525URRqwS Bardia SSH Key";
-    onePassword = {
-      sshKeyItem = "3mtwmcjq3ywwglpkrdqt25enhe";
-      vault = "Personal";
-    };
     repositories = {
       Parametric_Forge = {
         doppler = {

@@ -9,12 +9,10 @@
       ...
     }:
     let
-      inherit (config.local) host theme user;
+      inherit (config.local) theme user;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (theme) roles;
       inherit (roles) git;
-      # A host with a key of its own signs with it, and every other host asks its agent
-      ownKey = host.keys.items ? user;
 
       # --- [IDML_TEXT] ------------------------------------------------------------------
 
@@ -78,20 +76,12 @@
           attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
 
           signing = {
-            key =
-              {
-                true = config.local.ssh.identityFile;
-                false = "key::${user.signingKey}";
-              }
-              .${lib.boolToString ownKey};
+            key = config.local.ssh.identityFile;
             format = "ssh";
-            signByDefault = isDarwin || ownKey;
+            signByDefault = true;
             allowedSigners = lib.concatMapStrings (
               key: "${user.personalEmail},${user.workEmail} namespaces=\"git\" ${key}\n"
             ) (sshAuthorizedKeys config.local);
-          }
-          // lib.optionalAttrs isDarwin {
-            signer = "${config.local.applications.onePassword.path}/Contents/MacOS/op-ssh-sign";
           };
 
           settings = {
@@ -123,7 +113,6 @@
               reflogExpire = "90.days";
               reflogExpireUnreachable = "30.days";
             };
-            # Auto maintenance repacks after writes; scheduled prefetch over SSH remotes would prompt 1Password
             maintenance.strategy = "geometric";
 
             lfs = {

@@ -558,7 +558,6 @@ in
               PATH = lib.concatStringsSep ":" (prependPath ++ pathEntries);
               SESSION_ENV_STAMP = sessionEnvStamp;
               SESSION_ENV_NAMES = toString (builtins.attrNames resolvedEnv);
-              SSH_AUTH_SOCK = secrets.sshAgentSocket;
               NIX_PROFILES = nixProfiles;
             };
           allRowNames = lib.attrNames rows ++ secrets.cacheNames;

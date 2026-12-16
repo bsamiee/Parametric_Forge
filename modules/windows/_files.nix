@@ -5,6 +5,7 @@
   config,
   renderKnownHosts,
   renderSshConfig,
+  renderSshdConfig,
   sshAuthorizedKeys,
   sshClientBlocks,
   sshKnownHosts,
@@ -97,36 +98,21 @@ in
     };
   };
   files = {
-    "%ProgramData%\\ssh\\sshd_config" = pkgs.writeText "sshd_config" ''
-      PasswordAuthentication no
-      Subsystem sftp sftp-server.exe
-      Match Group administrators
-        AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys
-    '';
+    "%ProgramData%\\ssh\\sshd_config" = pkgs.writeText "sshd_config" (
+      renderSshdConfig config.local.site
+      + ''
+        PasswordAuthentication no
+        Include "${openssh}/sshd_config_default"
+      ''
+    );
     "%ProgramData%\\ssh\\administrators_authorized_keys" = pkgs.writeText "authorized_keys" (
       lib.concatLines (sshAuthorizedKeys config.local)
     );
     "%ProgramData%\\ssh\\ssh_known_hosts" = pkgs.writeText "ssh_known_hosts" (
       renderKnownHosts (sshKnownHosts config.local.site)
     );
-    # Win32-OpenSSH has no connection sharing
     "%ProgramData%\\ssh\\ssh_config" = pkgs.writeText "ssh_config" (
-      sshClientBlocks config.local.site row
-      |> map (
-        block:
-        block
-        // {
-          settings =
-            removeAttrs block.settings [
-              "ControlMaster"
-              "ControlPath"
-              "ControlPersist"
-            ]
-            # Hosts take the guest's own key, and GitHub stays with 1Password's agent
-            // lib.optionalAttrs (block.settings ? HostName) { IdentityAgent = "none"; };
-        }
-      )
-      |> renderSshConfig
+      renderSshConfig (sshClientBlocks config.local.site row)
     );
     # Tailscale logging off, as on the Mac
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" =
@@ -177,10 +163,10 @@ in
     );
     "%USERPROFILE%\\.config\\atuin\\themes\\${theme.name}.toml" =
       toml.generate "atuin-theme.toml" atuin.constructFiles.theme.value;
-    # Guest git signs and pushes through the 1Password agent on the OpenSSH pipe
     "%USERPROFILE%\\.gitconfig" = pkgs.writeText "gitconfig" (
       lib.generators.toGitINI (
         lib.recursiveUpdate (portable (removeAttrs config.programs.git.iniContent [ "alias" ])) {
+          user.signingKey = row.keys.identityFile;
           core = {
             autocrlf = false;
             longpaths = true;
@@ -196,8 +182,6 @@ in
     );
     "%USERPROFILE%\\.config\\git\\ignore" = config.xdg.configFile."git/ignore".source;
     "%USERPROFILE%\\.config\\git\\allowed_signers" = config.xdg.configFile."git/allowed_signers".source;
-    "%LOCALAPPDATA%\\1Password\\config\\ssh\\agent.toml" =
-      config.xdg.configFile."1Password/ssh/agent.toml".source;
     "%DOCUMENTS%\\PowerShell\\profile.ps1" = config.xdg.configFile."powershell/profile.ps1".source;
     "%LOCALAPPDATA%\\Microsoft\\Windows Terminal\\Fragments\\${share}\\theme.json" =
       json.generate "terminal-theme.json"

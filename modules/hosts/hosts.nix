@@ -193,22 +193,21 @@ let
         # Memory and persistent data disk in MiB a guest's launcher allocates, and a guest without a disk keeps no state
         memory = nullable types.ints.positive;
         disk = nullable types.ints.positive;
-        # The identity app generates a deployed host's keys, since neither it nor a host without Home Manager reaches an agent to sign with
+        # macOS keeps the host key that Remote Login generated.
         keys =
           let
-            generated =
-              lib.optional config.deploy "host"
-              ++ lib.optional (spec.eval != null && (config.deploy || !config.homeManager)) "user";
+            generated = [ "user" ] ++ lib.optional (config.deploy || config.class == "windows") "host";
           in
           mkDerived
             (record {
               host = mkOption { type = types.nullOr sshKey; };
-              user = mkOption { type = sshKey; };
+              user = mkOption { type = types.nullOr sshKey; };
               items = mkOption { type = types.attrsOf types.str; };
+              identityFile = mkDerived directory "${config.homeDir}/.ssh/id_ed25519";
             })
             {
               host = identities.${name}.host or null;
-              user = identities.${name}.user or users.${config.user}.signingKey;
+              user = identities.${name}.user or null;
               items = lib.genAttrs generated (kind: "${lib.toUpper name}_SSH_${lib.toUpper kind}_KEY");
             };
         # Root partition LUKS state the install wrote, which only a reinstall changes

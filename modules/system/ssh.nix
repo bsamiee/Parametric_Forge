@@ -1,5 +1,6 @@
 {
   lib,
+  mkDerived,
   portOptions,
   siteOptions,
   ...
@@ -32,10 +33,24 @@ let
   renderKnownHosts = lib.concatMapAttrsStringSep "" (
     name: entry: "${lib.concatStringsSep "," (entry.hostNames or [ name ])} ${entry.publicKey}\n"
   );
-  # Every host's user key beside the agent-held key, so each host reaches every other
   sshAuthorizedKeys =
     { user, site, ... }:
-    lib.unique ([ user.signingKey ] ++ lib.mapAttrsToList (_: peer: peer.keys.user) site.hosts);
+    lib.uniqueStrings (
+      [ user.signingKey ] ++ lib.remove null (lib.mapAttrsToList (_: peer: peer.keys.user) site.hosts)
+    );
+
+  # --- [SERVER_SETTINGS] -----------------------------------------------------------------
+
+  sshdSettings =
+    { network, ... }:
+    {
+      MaxSessions = 64;
+    }
+    // lib.optionalAttrs (network.tailnet.cidrs != [ ]) {
+      PerSourcePenaltyExemptList = lib.concatStringsSep "," network.tailnet.cidrs;
+    };
+  renderSshdConfig =
+    site: lib.concatMapAttrsStringSep "" (key: value: "${key} ${toString value}\n") (sshdSettings site);
 
   # --- [CLIENT_BLOCKS] ------------------------------------------------------------------
 
@@ -46,55 +61,29 @@ let
     "Host ${block.pattern}\n"
     + lib.concatMapAttrsStringSep "" (key: value: "  ${key} ${sshValue value}\n") block.settings
   );
-  agentHost = peer: lib.elem "agent-host" peer.roles;
   sshClientBlocks =
     { hosts, network, ... }:
     source:
     let
-      routes =
-        peer:
-        {
-          # A forwarded port answers on the launch host's loopback alone, so every other host jumps through that host
-          true = [
-            {
-              pattern = peer.name;
-              settings = {
-                HostName = "127.0.0.1";
-                Port = peer.sshPort;
-                User = peer.user;
-                StrictHostKeyChecking = "no";
-                UserKnownHostsFile = "/dev/null";
-              }
-              // lib.optionalAttrs (peer.launchHost != source.name) { ProxyJump = peer.launchHost; }
-              // lib.optionalAttrs (!agentHost peer) { ForwardAgent = true; };
-            }
-          ];
-          false = [
-            {
-              pattern = "${peer.name} ${peer.fqdn}";
-              settings = {
-                HostName = peer.fqdn;
-                User = peer.user;
-              }
-              # Agent hosts and the Simulator Mac keep OpenSSH's default of no agent forwarding
-              // lib.optionalAttrs (!agentHost peer && source.iosSimulatorSsh != peer.name) {
-                ForwardAgent = true;
-              }
-              // lib.optionalAttrs (agentHost peer) { ServerAliveInterval = 15; };
-            }
-          ]
-          ++ lib.optional (peer.address != null) {
-            pattern = "${peer.name}-direct ${peer.name}.${network.domain} ${peer.address}";
-            settings = {
-              HostName = peer.address;
-              User = "root";
-              ControlPath = "none";
-            };
-          };
-        }
-        .${lib.boolToString (peer.sshPort != null)};
+      peers = lib.attrValues (removeAttrs hosts [ source.name ]);
+      # Win32-OpenSSH has no connection sharing.
+      multiplex = lib.optionalAttrs (source.class != "windows");
     in
-    (removeAttrs hosts [ source.name ] |> lib.attrValues |> lib.concatMap routes)
+    map (peer: {
+      pattern = "${peer.name} ${peer.fqdn}";
+      settings = {
+        HostName = peer.fqdn;
+        User = peer.user;
+      };
+    }) peers
+    ++ map (peer: {
+      pattern = "${peer.name}-direct ${peer.name}.${network.domain} ${peer.address}";
+      settings = {
+        HostName = peer.address;
+        User = "root";
+      }
+      // multiplex { ControlPath = "none"; };
+    }) (lib.filter (peer: peer.address != null) peers)
     ++ [
       {
         pattern = "github.com";
@@ -102,12 +91,16 @@ let
       }
       {
         pattern = "*";
-        # Per-user socket path under /tmp needs no directory on any account, root included
         settings = {
+          BatchMode = true;
+          ServerAliveInterval = 15;
+          ExitOnForwardFailure = true;
+          IdentityAgent = "none";
+        }
+        // multiplex {
           ControlMaster = "auto";
           ControlPath = "/tmp/ssh-%i-%C";
           ControlPersist = "10m";
-          ServerAliveInterval = 60;
         };
       }
     ];
@@ -120,6 +113,7 @@ in
     inherit
       renderKnownHosts
       renderSshConfig
+      renderSshdConfig
       sshAuthorizedKeys
       sshClientBlocks
       sshKnownHosts
@@ -142,33 +136,26 @@ in
       {
         imports = [ siteOptions ];
 
-        # --- [OPTIONS]
+        # --- [CLIENT]
 
-        options.local.ssh.remoteBuilds.serverAliveInterval = lib.mkOption {
-          type = lib.types.ints.positive;
-          default = 5;
-        };
+        programs.ssh.knownHosts = sshKnownHosts config.local.site;
+        # NixOS renders extraConfig before its ordered Host blocks.
+        programs.ssh.extraConfig = lib.mkBefore (
+          ''
+            Match sessiontype subsystem
+              ControlPath none
+            Match command "rsync --server*,docker system dial-stdio*,nix-daemon --stdio*,nix-store --serve*"
+              ControlPath none
+          ''
+          + lib.optionalString (builderHosts != [ ]) ''
+            Match localuser root originalhost ${lib.concatStringsSep "," builderHosts}
+              ServerAliveInterval 5
+          ''
+        );
 
-        config = {
+        # --- [REMOTE_LOGIN]
 
-          # --- [KNOWN_HOSTS]
-
-          programs.ssh.knownHosts = sshKnownHosts config.local.site;
-
-          # --- [REMOTE_BUILDS]
-
-          # Root's daemon shares the per-user master of the client blocks, and builders, matched on the name Nix dials before a HostName rewrite, find a dead link sooner
-          programs.ssh.extraConfig = lib.mkBefore (
-            lib.optionalString (builderHosts != [ ]) ''
-              Match localuser root originalhost ${lib.concatStringsSep "," builderHosts}
-                ServerAliveInterval ${toString config.local.ssh.remoteBuilds.serverAliveInterval}
-            ''
-          );
-
-          # --- [REMOTE_LOGIN]
-
-          services.openssh.enable = lib.mkDefault true;
-        };
+        services.openssh.enable = lib.mkDefault true;
       };
 
     # --- [DARWIN] -----------------------------------------------------------------------
@@ -187,10 +174,11 @@ in
 
         # --- [REMOTE_LOGIN]
 
-        services.openssh.extraConfig = ''
-          AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") cidrs}
-          PerSourcePenaltyExemptList ${lib.concatStringsSep "," cidrs}
-        '';
+        services.openssh.extraConfig =
+          renderSshdConfig config.local.site
+          + lib.optionalString (cidrs != [ ]) ''
+            AllowUsers ${lib.concatMapStringsSep " " (cidr: "${user.username}@${cidr}") cidrs}
+          '';
 
         # --- [KEY_EXCHANGE]
 
@@ -200,6 +188,12 @@ in
             (_: {
               text = "KexAlgorithms ^mlkem768x25519-sha256\n";
             });
+      };
+
+    darwin.linux-builder =
+      { config, ... }:
+      {
+        nix.linux-builder.config.services.openssh.settings = sshdSettings config.local.site;
       };
 
     # --- [NIXOS] ------------------------------------------------------------------------
@@ -227,9 +221,10 @@ in
           # Declared keys alone log in, so a key removed from identities.json stops working on the next switch
           services.openssh = {
             authorizedKeysInHomedir = false;
-            settings = {
+            settings = sshdSettings config.local.site // {
               PasswordAuthentication = false;
               KbdInteractiveAuthentication = false;
+              StreamLocalBindUnlink = true;
             };
           };
 
@@ -267,7 +262,7 @@ in
             user = "root";
             group = "root";
           };
-          # Tailscale SSH reads /etc/ssh host keys, so tailnet and public port 22 present the declared identity
+          # Keep the standard OpenSSH paths pointed at the persistent host key.
           environment.etc = lib.genAttrs' [ "" ".pub" ] (
             suffix:
             lib.nameValuePair "ssh/ssh_host_ed25519_key${suffix}" {
@@ -311,13 +306,11 @@ in
         ...
       }:
       let
-        inherit (config.local) host user;
+        inherit (config.local) host;
         inherit (config.local.site) hosts;
         inherit (config.local.site.network.tailnet) magicDnsSuffix;
-        publicKey = "ssh/id_ed25519.pub";
-        sshDir = "${config.home.homeDirectory}/.ssh";
-        agentPeers = removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: agentHost);
-        ownKey = host.keys.items ? user;
+        agentPeers =
+          removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: lib.elem "agent-host" peer.roles);
       in
       {
         imports = [ siteOptions ];
@@ -338,22 +331,12 @@ in
               "main"
             ]);
           };
-          identityFile = lib.mkOption {
-            type = lib.types.str;
-            readOnly = true;
-            description = "Key file of a host with its own key, or the public key file that selects the user's agent-held one.";
-            default =
-              {
-                true = "${sshDir}/id_ed25519";
-                false = "${config.xdg.configHome}/${publicKey}";
-              }
-              .${lib.boolToString ownKey};
-          };
+          identityFile = mkDerived lib.types.str host.keys.identityFile;
         };
 
         # --- [DEFINITIONS]
 
-        config.local.directories."700" = [ sshDir ];
+        config.local.directories."700" = [ (dirOf host.keys.identityFile) ];
 
         # --- [SSH]
 
@@ -362,27 +345,16 @@ in
           enable = true;
           enableDefaultConfig = false;
           package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
-          settings = {
-            "github.com" = {
-              IdentitiesOnly = true;
-              IdentityFile = config.local.ssh.identityFile;
-              BatchMode = true;
-            };
-            "*" = {
-              StrictHostKeyChecking = "accept-new";
-              ConnectTimeout = 10;
-            }
-            // lib.optionalAttrs (magicDnsSuffix != null) {
-              CanonicalizeHostname = true;
-              CanonicalizeMaxDots = 0;
-              CanonicalDomains = [ magicDnsSuffix ];
-            };
+          settings."*" = {
+            StrictHostKeyChecking = "accept-new";
+            ConnectTimeout = 10;
+          }
+          // lib.optionalAttrs (magicDnsSuffix != null) {
+            CanonicalizeHostname = true;
+            CanonicalizeMaxDots = 0;
+            CanonicalDomains = [ magicDnsSuffix ];
           };
         };
-
-        # --- [PUBLIC_KEY]
-
-        config.xdg.configFile.${publicKey} = lib.mkIf (!ownKey) { text = "${user.sshPublicKey}\n"; };
       };
   };
 }

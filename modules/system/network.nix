@@ -146,7 +146,6 @@ let
         tailnet = {
           magicDnsSuffix = option (types.nullOr types.str) null;
           cidrs = option (types.listOf types.str) [ ];
-          # Tailnet policy grants root Tailscale SSH on these tags
           serverTags = option (types.listOf types.str) [ ];
           peerRelayPort = option (types.nullOr types.port) null;
         };

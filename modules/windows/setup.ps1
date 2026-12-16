@@ -69,7 +69,8 @@ $setup.merge.GetEnumerator() | ForEach-Object {
     Merge-Tree $base $_.Value | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $target
 }
 $setup.acl.GetEnumerator().ForEach({ $null = icacls.exe ([Environment]::ExpandEnvironmentVariables($_.Key)) ($_.Value -split ' ') })
-$watched.Where({ (Get-FileHash -LiteralPath $_.Path).Hash -ne $_.Hash }).ForEach({ Restart-Service $_.Service })
+$watched.Where({ (Get-FileHash -LiteralPath $_.Path).Hash -ne $_.Hash }).ForEach({ $_.Service }) |
+    Sort-Object -Unique | ForEach-Object { Restart-Service -Name $_ }
 
 # Machine fonts: copy changed files, register under the full name fonts.json carries, and announce WM_FONTCHANGE once
 $fonts = Join-Path $PSScriptRoot 'fonts'

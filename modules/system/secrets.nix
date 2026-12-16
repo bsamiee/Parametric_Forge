@@ -26,6 +26,25 @@ let
   };
   # ASCII form feed between the values of one op inject bundle, since op strips other control characters
   separator = builtins.fromJSON ''"\u000c"'';
+
+  # --- [GOOGLE] -------------------------------------------------------------------------
+
+  googleFiles = {
+    GOOGLE_ADC = cfg: "${cfg.xdg.configHome}/gcloud/application_default_credentials.json";
+    RCLONE_CONF = cfg: "${cfg.xdg.configHome}/rclone/rclone.conf";
+    ANTIGRAVITY_OAUTH_PERSONAL =
+      cfg: "${cfg.home.homeDirectory}/.gemini/antigravity-cli/antigravity-oauth-token";
+  }
+  // (
+    config.local.google.slots
+    |> lib.filterAttrs (_: slot: slot.colab)
+    |> lib.mapAttrs' (
+      name: _:
+      lib.nameValuePair "GOOGLE_COLAB_ADC_${lib.toUpper name}" (
+        cfg: "${cfg.xdg.stateHome}/colab/${name}/adc.json"
+      )
+    )
+  );
 in
 {
 
@@ -122,6 +141,7 @@ in
           };
         }
       )
+      // lib.mapAttrs (_: _: { field = "notesPlain"; }) googleFiles
       // {
         NIX_CACHE_R2_ACCESS_KEY = {
           item = "NIX_CACHE_R2";
@@ -185,7 +205,7 @@ in
                   user = "root";
                   group = secretDirGroup;
                 };
-                ssh."${host.homeDir}/.ssh".d = lib.mkIf (host.keys.items ? user) {
+                ssh.${dirOf host.keys.identityFile}.d = {
                   user = user.username;
                   group = "users";
                   mode = "0700";
@@ -197,11 +217,9 @@ in
                 # Home Manager's session cache resolves through the same token
                 users = lib.mkIf host.homeManager [ user.username ];
                 # OpenSSH reads a private key only with its closing newline, which 1Password drops
-                secrets.userSshKey = lib.mkIf (host.keys.items ? user) {
-                  reference = refs.${host.keys.items.user}.ref;
-                };
-                templates.userSshKey = lib.mkIf (host.keys.items ? user) {
-                  path = "${host.homeDir}/.ssh/id_ed25519";
+                secrets.userSshKey.reference = refs.${host.keys.items.user}.ref;
+                templates.userSshKey = {
+                  path = host.keys.identityFile;
                   content = "${opnix.placeholder.userSshKey}\n";
                   owner = user.username;
                   group = "users";
@@ -280,7 +298,7 @@ in
       }:
       let
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
-        inherit (config.local) host user;
+        inherit (config.local) host;
         inherit (osConfig.local.nix) enrollmentCache secretFiles;
         writesNixFiles = !host.deploy;
 
@@ -291,23 +309,17 @@ in
         opManifest = "${opCache}.manifest";
         gamDir = "${config.xdg.configHome}/gam";
         gamServiceAccount = "${gamDir}/oauth2service.json";
-        agentDefaults = (pkgs.formats.toml { }).generate "1password-ssh-agent.toml" {
-          ssh-keys = [
-            {
-              item = user.onePassword.sshKeyItem;
-              inherit (user.onePassword) vault;
-            }
-          ];
-        };
 
         # --- [SECRET_BUNDLE]
 
-        # Files seed once and keep later edits, since GAM rewrites its own tokens
+        # Seed missing files once so each client keeps its refreshed credentials.
         fileRows = {
           "${gamDir}/oauth2.txt" = "GOOGLE_WORKSPACE_GAM_OAUTH2";
           "${gamDir}/client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
           ${gamServiceAccount} = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
         }
+        // lib.mapAttrs' (name: path: lib.nameValuePair (path config) name) googleFiles
+        // lib.optionalAttrs isDarwin { ${host.keys.identityFile} = host.keys.items.user; }
         // lib.optionalAttrs writesNixFiles { ${secretFiles.signingKey} = "NIX_CACHE_SIGNING_KEY"; };
         sessionNames = lib.attrNames (lib.filterAttrs (_: row: row.session) refs);
         tokenNames = sessionNames ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
@@ -328,7 +340,11 @@ in
         ];
         # Session values, then the Nix credential files, then the seeded files, resolved by one op inject
         bundleText = lib.concatMapStrings (part: part + separator) (
-          map inject sessionNames ++ lib.catAttrs "text" nixFiles ++ map inject (lib.attrValues fileRows)
+          map inject sessionNames
+          ++ lib.catAttrs "text" nixFiles
+          ++ lib.mapAttrsToList (
+            path: name: inject name + lib.optionalString (path == host.keys.identityFile) "\n"
+          ) fileRows
         );
         nixIndex = lib.length sessionNames;
         fileIndex = nixIndex + lib.length nixFiles;
@@ -511,8 +527,6 @@ in
           sessionCache = mkDerived lib.types.str opCache;
           gamServiceAccount = mkDerived lib.types.str gamServiceAccount;
           cacheNames = mkDerived (lib.types.listOf lib.types.str) (tokenNames ++ [ stampName ]);
-          # Socket of the macOS 1Password app, which the Darwin GUI session exports
-          sshAgentSocket = mkDerived lib.types.str "${config.home.homeDirectory}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock";
         };
 
         # --- [PACKAGES]
@@ -525,10 +539,6 @@ in
         # --- [GAM]
 
         config.home.sessionVariables.GAMCFGDIR = gamDir;
-
-        # --- [CONFIG_FILES]
-
-        config.xdg.configFile."1Password/ssh/agent.toml" = lib.mkIf isDarwin { source = agentDefaults; };
 
         # --- [ACTIVATION]
 

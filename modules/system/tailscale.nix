@@ -35,7 +35,6 @@
               disableUpstreamLogging = lib.mkDefault true;
               # Servers forward exit-node traffic, which policy autoApprovers admit
               useRoutingFeatures = lib.mkIf server (lib.mkDefault "server");
-              # Stable path keeps the unit unchanged, so a prefs change reloads without ending Tailscale SSH sessions
               extraDaemonFlags = [ "--config=/etc/${prefsFile}" ];
             };
           }
@@ -59,7 +58,7 @@
                 Locked = false;
                 # tailscaled programs resolved over D-Bus and answers its MagicDNS zone authoritatively instead of forwarding without upstreams
                 acceptDNS = true;
-                RunSSHServer = server;
+                RunSSHServer = false;
                 AdvertiseRoutes = [ ];
                 AdvertiseExitNode = server;
                 RelayServerPort = relayPort;
@@ -86,13 +85,10 @@
                 };
 
             systemd.services.tailscaled = {
-              # Tailscale SSH sessions live inside tailscaled, so every unit or prefs change reloads the config and a new package waits for the next boot
-              reloadIfChanged = true;
               restartTriggers = [ config.environment.etc.${prefsFile}.source ];
               # Tailscale picks iptables unless told the firewall backend
               environment.TS_DEBUG_FIREWALL_MODE = config.networking.firewall.package.pname;
               serviceConfig = {
-                ExecReload = "${lib.getExe tailscale.package} debug reload-config";
                 # tailscaled exits 0 when networkd closes its TUN device during a switch
                 Restart = "always";
                 MemoryMin = lib.mkDefault "64M";
