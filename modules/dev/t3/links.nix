@@ -43,7 +43,7 @@ let
         name = "t3-pair";
         inherit runtimeInputs;
         text = ''
-          case "''${1-}" in
+          pairing=$(case "''${1-}" in
             ${lib.concatMapAttrsStringSep "\n" (
               name: peer:
               let
@@ -53,7 +53,11 @@ let
               "${name}) ${t3 peer} auth pairing create --json --base-url ${lib.escapeShellArg address} ;;"
             ) environments}
             *) echo 'Usage: t3-pair ${lib.concatStringsSep "|" (lib.attrNames environments)}' >&2; exit 2 ;;
-          esac | jq -er '@uri "t3code://pair?pairingUrl=\(.pairUrl)"' |
+          esac)
+          # The desktop encrypts its saved environments, so only the app knows the machine is saved and refuses a second backend.
+          # That machine takes the pairing through its row: Routes, Add route, with this address and code.
+          jq -er '"Address: \(.pairUrl | sub("/pair#.*"; ""))\nPairing code: \(.credential)"' <<<"$pairing" >&2
+          jq -er '@uri "t3code://pair?pairingUrl=\(.pairUrl)"' <<<"$pairing" |
             xargs -n 1 /usr/bin/open -a ${lib.escapeShellArg config.local.applications.t3Code.path}
         '';
       };
