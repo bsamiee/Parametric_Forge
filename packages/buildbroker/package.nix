@@ -23,7 +23,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     ./darwin-control-socket.patch
     ./darwin-token-count.patch
     ./wrapper-data-home.patch
-    # Pools that only admit take a slot for build subcommands alone, advertise no jobserver, and pass nested runs
+    # Pools that only admit take a slot for builds and Nx runs alone, advertise no jobserver, and pass nested runs
     ./admission-pool.patch
     # Leases end with the admitted process, and participant locks stay out of the servers it leaves running
     ./process-lease.patch

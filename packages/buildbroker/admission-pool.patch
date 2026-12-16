@@ -1,5 +1,5 @@
 diff --git a/src/run.rs b/src/run.rs
-index 8fa983b..5351a6f 100644
+index 858d2f8..62a0d34 100644
 --- a/src/run.rs
 +++ b/src/run.rs
 @@ -26,12 +26,13 @@
@@ -17,7 +17,7 @@ index 8fa983b..5351a6f 100644
  use std::ops::ControlFlow;
  use std::os::unix::fs::PermissionsExt;
  use std::os::unix::process::CommandExt;
-@@ -178,15 +179,59 @@ fn is_flag_metadata<'a>(
+@@ -189,15 +190,89 @@ fn is_flag_metadata<'a>(
      )
  }
  
@@ -29,6 +29,35 @@ index 8fa983b..5351a6f 100644
 +fn is_outside_builds(args: &[&str], builds: &[&str]) -> bool {
 +    args.iter().any(|arg| matches!(*arg, "--help" | "-h" | "-?"))
 +        || !args.iter().find(|arg| !arg.starts_with('-')).is_some_and(|verb| builds.contains(verb))
++}
++
++/// Recognizes Nx commands that run no task, and tasks that serve until someone stops them.
++fn is_outside_nx_runs(args: &[&str]) -> bool {
++    args.iter().any(|arg| {
++        matches!(*arg, "--help" | "--version")
++            || arg.split([':', ',']).any(|part| matches!(part, "serve" | "preview"))
++    }) || args.iter().find(|arg| !arg.starts_with('-')).is_none_or(|verb| {
++        matches!(
++            *verb,
++            "add"
++                | "connect"
++                | "daemon"
++                | "graph"
++                | "import"
++                | "init"
++                | "list"
++                | "login"
++                | "logout"
++                | "migrate"
++                | "report"
++                | "reset"
++                | "show"
++                | "sync"
++                | "sync:check"
++                | "view-logs"
++                | "watch"
++        )
++    })
 +}
 +
 +/// Recognizes invocations that need no slot: metadata, diagnostics, and work outside a tool's builds.
@@ -46,6 +75,7 @@ index 8fa983b..5351a6f 100644
 +            &before_sep,
 +            &["build", "clean", "format", "msbuild", "pack", "publish", "restore", "test"],
 +        ),
++        "nx" => is_outside_nx_runs(&before_sep),
 +        "swift" => is_outside_builds(&before_sep, &["build", "test"]),
 +        "swiftlint" => is_outside_builds(&before_sep, &["analyze"]),
 +        "xcodebuild" => is_flag_metadata(
@@ -81,7 +111,7 @@ index 8fa983b..5351a6f 100644
              &["-v", "--version", "-h", "--help"],
              &[
                  "-C",
-@@ -203,15 +248,25 @@ fn is_metadata_command(name: &OsStr, args: &[OsString]) -> bool {
+@@ -214,15 +289,25 @@ fn is_metadata_command(name: &OsStr, args: &[OsString]) -> bool {
                  "--what-if",
              ],
          ),
@@ -111,7 +141,7 @@ index 8fa983b..5351a6f 100644
  /// Replaces the process with a command using inherited or newly acquired job capacity.
  pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Result<()> {
      let args: Vec<OsString> = arguments.collect();
-@@ -226,10 +281,21 @@ pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Res
+@@ -237,10 +322,21 @@ pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Res
          inherited::configure(&client, &mut command);
          return Err(command.exec()).context("cannot execute command");
      }
@@ -136,3 +166,22 @@ index 8fa983b..5351a6f 100644
      Err(command.exec()).context("cannot execute command")
  }
  
+@@ -271,6 +367,10 @@ mod tests {
+         assert!(is_metadata_command(OsStr::new("make"), &args(&["-C", "dir", "-v"])));
+         assert!(is_metadata_command(OsStr::new("make"), &args(&["-h"])));
+         assert!(is_metadata_command(OsStr::new("buildbroker"), &args(&["status"])));
++        assert!(is_metadata_command(OsStr::new("cargo"), &args(&["fmt", "--all"])));
++        assert!(is_metadata_command(OsStr::new("nx"), &args(&["show", "projects"])));
++        assert!(is_metadata_command(OsStr::new("nx"), &args(&["run-many", "-t", "serve,preview"])));
++        assert!(is_metadata_command(OsStr::new("nx"), &args(&["run", "web:serve"])));
+     }
+ 
+     #[test]
+@@ -282,5 +382,7 @@ mod tests {
+         assert!(!is_metadata_command(OsStr::new("ninja"), &args(&["help"])));
+         assert!(!is_metadata_command(OsStr::new("make"), &args(&["all"])));
+         assert!(!is_metadata_command(OsStr::new("make"), &args(&["-C", "-v", "all"])));
++        assert!(!is_metadata_command(OsStr::new("nx"), &args(&["run-many", "-t", "build", "test"])));
++        assert!(!is_metadata_command(OsStr::new("nx"), &args(&["check", "web"])));
+     }
+ }

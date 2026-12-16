@@ -1,7 +1,7 @@
-diff --git i/src/main.rs w/src/main.rs
-index 55c2b90..a9c2814 100644
---- i/src/main.rs
-+++ w/src/main.rs
+diff --git a/src/main.rs b/src/main.rs
+index 51f9d92..7225c70 100644
+--- a/src/main.rs
++++ b/src/main.rs
 @@ -126,13 +126,13 @@ fn remove_wrapper(_app: Matches, command: Matches) -> Result<i32> {
      Ok(0)
  }
@@ -18,10 +18,10 @@ index 55c2b90..a9c2814 100644
          }
  
          Ok(()) => 0,
-diff --git i/src/run.rs w/src/run.rs
-index 8f44dd9..9b3a7f2 100644
---- i/src/run.rs
-+++ w/src/run.rs
+diff --git a/src/run.rs b/src/run.rs
+index 8f44dd9..858d2f8 100644
+--- a/src/run.rs
++++ b/src/run.rs
 @@ -27,18 +27,34 @@
  //! Shared-budget execution with OS-string argument forwarding.
  
@@ -95,7 +95,7 @@ index 8f44dd9..9b3a7f2 100644
              continue;
          }
          if fs::metadata(&candidate)
-@@ -76,15 +96,132 @@ fn resolve(name: &OsStr) -> Result<PathBuf> {
+@@ -76,15 +96,143 @@ fn resolve(name: &OsStr) -> Result<PathBuf> {
              return Ok(candidate);
          }
      }
@@ -103,7 +103,7 @@ index 8f44dd9..9b3a7f2 100644
 +    Err(CommandNotFound(name.to_os_string()).into())
 +}
 +
-+/// Scans leading Cargo flags and toolchain overrides before matching read-only subcommands.
++/// Scans leading Cargo flags and toolchain overrides before matching subcommands that compile nothing.
 +fn is_cargo_metadata<'a>(mut args: impl Iterator<Item = &'a str>) -> bool {
 +    enum Step<'a> {
 +        Ready,
@@ -145,7 +145,18 @@ index 8f44dd9..9b3a7f2 100644
 +        ControlFlow::Break(metadata) => metadata,
 +        ControlFlow::Continue(Step::Subcommand(subcommand)) => matches!(
 +            subcommand,
-+            "help"
++            "add"
++                | "clean"
++                | "fetch"
++                | "fmt"
++                | "generate-lockfile"
++                | "help"
++                | "init"
++                | "new"
++                | "remove"
++                | "update"
++                | "upgrade"
++                | "vendor"
 +                | "metadata"
 +                | "pkgid"
 +                | "tree"
@@ -221,9 +232,8 @@ index 8f44dd9..9b3a7f2 100644
 -    let inherited = inherited::import()?;
 +    let args: Vec<OsString> = arguments.collect();
      let executable = resolve(&name)?;
--    let mut command = Command::new(executable);
+     let mut command = Command::new(executable);
 -    command.arg0(name).args(arguments);
-+    let mut command = Command::new(executable);
 +    command.arg0(&name).args(&args);
 +    if is_metadata_command(&name, &args) {
 +        return Err(command.exec()).context("cannot execute command");
@@ -232,7 +242,7 @@ index 8f44dd9..9b3a7f2 100644
      if let Some(client) = inherited {
          inherited::configure(&client, &mut command);
          return Err(command.exec()).context("cannot execute command");
-@@ -95,3 +232,44 @@ pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Res
+@@ -95,3 +243,44 @@ pub fn execute(name: OsString, arguments: impl Iterator<Item = OsString>) -> Res
      inherited::flags(&mut command, &flags);
      Err(command.exec()).context("cannot execute command")
  }
@@ -277,14 +287,16 @@ index 8f44dd9..9b3a7f2 100644
 +        assert!(!is_metadata_command(OsStr::new("make"), &args(&["-C", "-v", "all"])));
 +    }
 +}
-diff --git i/tests/suites/wrappers_suite.rs w/tests/suites/wrappers_suite.rs
-index b86e823..7c4d190 100644
---- i/tests/suites/wrappers_suite.rs
-+++ w/tests/suites/wrappers_suite.rs
-@@ -147,5 +147,5 @@ fn test_wrapper_resolution_and_override() {
+diff --git a/tests/suites/wrappers_suite.rs b/tests/suites/wrappers_suite.rs
+index 48dbb27..83371ba 100644
+--- a/tests/suites/wrappers_suite.rs
++++ b/tests/suites/wrappers_suite.rs
+@@ -147,7 +147,7 @@ fn test_scripts_path_order_duplicates_and_explicit_invocation() {
      assert!(output.status.success(), "{output:?}");
      assert_eq!(b"explicit", output.stdout.as_slice());
      service.command().arg("run").arg(bin.join("tool")).assert().code(125);
 -    service.command().env("PATH", &bin).args(["run", "tool"]).assert().code(125);
 +    service.command().env("PATH", &bin).args(["run", "tool"]).assert().code(127);
  }
+ 
+ #[test]
