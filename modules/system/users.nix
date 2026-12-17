@@ -80,7 +80,7 @@ in
     fullName = "Bardia Samiee";
     personalEmail = "b.samiee93@gmail.com";
     workEmail = "b.samiee@mzn-group.com";
-    sshClients.iphone = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBN7GBnJ0Xuh8CmFLeT990tWf4k0xRGLedjCqxXbBduH iphone";
+    sshClients.iphone = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq9rlqfHxwvfkN+Bumgk2V6SW3byhcxg3gV7KyVFkDH iphone";
     repositories = {
       Parametric_Forge = {
         doppler = {
