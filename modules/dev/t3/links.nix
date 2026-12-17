@@ -65,6 +65,12 @@ let
 
       # --- [LINKS] ----------------------------------------------------------------------
 
+      # A new link mints a session on its target and leaves the one it replaces valid, so the newest session's client outlives the rest.
+      superseded = ''
+        map(select(.subject == "mcp-client")) | max_by(.issuedAt) as $new
+        | .[] | select(.subject == $new.subject and .client.label == $new.client.label and .sessionId != $new.sessionId) | .sessionId
+      '';
+
       links = pkgs.writeShellApplication {
         name = "t3-link-renew";
         inherit runtimeInputs;
@@ -74,7 +80,9 @@ let
           lib.concatMapAttrsStringSep "\n" (from: source: ''
             {
               code=$(${t3 target} auth pairing create --json | jq -er .credential) &&
-                ${t3 source} environment link ${lib.escapeShellArg (https target)} --access full-access --pairing-code "$code"
+                ${t3 source} environment link ${lib.escapeShellArg (https target)} --access full-access --pairing-code "$code" &&
+                ${t3 target} auth session list --json | jq -r ${lib.escapeShellArg superseded} |
+                xargs -r -n 1 ${t3 target} auth session revoke
             } || echo ${lib.escapeShellArg "Skipped T3 link from ${from} to ${name}"} >&2
           '') (removeAttrs environments [ name ])
         ) environments;
