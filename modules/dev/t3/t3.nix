@@ -217,8 +217,8 @@ let
               worktreeUnchanged = true;
             };
           };
-          # Rotated logs and browser captures last two weeks.
-          storageCleanup = lib.genAttrs [ "browserArtifactsAfterDays" "logsAfterDays" ] (_: 14);
+          # Rotated logs and browser captures last one week.
+          storageCleanup = lib.genAttrs [ "browserArtifactsAfterDays" "logsAfterDays" ] (_: 7);
           # Credential fields and secret cards read 1Password through the service account, which ignores the sign-in address.
           secretProviders.onepassword = {
             kind = "one_password";
