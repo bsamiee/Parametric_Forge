@@ -53,7 +53,6 @@
           llmAgents.mcp-remote
           llmAgents.officecli
           llmAgents.pi
-          pkgs.herdr-core
 
           # --- [BUILD_TOOLS]
 

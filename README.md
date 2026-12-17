@@ -37,7 +37,7 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 |  [02]   | [`derby`](modules/hosts/derby.nix)     | Services, CI, builds, T3  | `nixosConfigurations.derby`    |
 |  [03]   | [`lucky`](modules/hosts/lucky.nix)     | Remote agent sessions     | `nixosConfigurations.lucky`    |
 
-The [development profile](modules/dev/packages.nix) supplies GitHub CLI, Zellij and Herdr Core on the Mac and the agent hosts. The servers also get Codex, Claude Code and Antigravity from Nix. Lucky can send x86_64 Linux builds to Derby. Derby publishes builds to the private cache.
+The [development profile](modules/dev/packages.nix) supplies GitHub CLI and Zellij on the Mac and the agent hosts. The servers also get Codex, Claude Code and Antigravity from Nix. Lucky can send x86_64 Linux builds to Derby. Derby publishes builds to the private cache.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
@@ -45,7 +45,6 @@ Declare the `server` and `agent-host` roles and enroll the machine under its For
 
 - Run a command with `ssh lucky <command>` or copy files with `rsync` using the same alias.
 - Attach to a terminal with `ssh -t lucky zellij attach --create main`. The WezTerm command palette offers the same connection. Within Zellij, open `zellij action new-tab --layout peers` and press Enter in the pane for the host.
-- For a background terminal, run `hc machine add lucky` once on the calling host after both machines have the profile. Use `hc run --bg --on lucky --cwd <remote-directory> <command>`. [Herdr machines](https://github.com/herdrdev/herdr-core/blob/main/docs/machines.md)
 
 Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. T3 threads stay in their own host's T3 state. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
 
