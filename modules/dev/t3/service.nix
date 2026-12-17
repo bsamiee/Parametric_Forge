@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   mkDerived,
   portOptions,
@@ -6,6 +7,8 @@
   ...
 }:
 let
+  inherit (config.local.secrets) refs;
+
   # --- [PORTS] --------------------------------------------------------------------------
 
   ports =
@@ -136,6 +139,9 @@ in
               ]
             }''
           ) variables}
+          # T3's 1Password provider runs op under the service account this session already holds
+          [[ ! -s ${lib.escapeShellArg config.local.secrets.serviceAccount} ]] ||
+            run --quiet ${python} -m dotenv -f "$HOME/.t3/service.env" -q never set OP_SERVICE_ACCOUNT_TOKEN "$(<${lib.escapeShellArg config.local.secrets.serviceAccount})"
           [[ -f $HOME/Library/LaunchAgents/${plist} ]] ||
             run ${lib.getExe (installer pkgs config.local.shell)}
         '';
@@ -150,8 +156,23 @@ in
         pkgs,
         ...
       }:
+      let
+        opnix = config.services.onepassword-secrets;
+      in
       {
         imports = [ ports ];
+
+        # --- [SECRETS]
+
+        # T3's 1Password provider runs op under the service account; the file outlives a reboot, so the user unit never waits on opnix
+        services.onepassword-secrets = {
+          secrets.opServiceAccountToken.reference = refs.OP_SERVICE_ACCOUNT_TOKEN.ref;
+          templates.t3code = {
+            path = "${config.local.machineSecrets.dir}/t3code.env";
+            content = "OP_SERVICE_ACCOUNT_TOKEN=${opnix.placeholder.opServiceAccountToken}\n";
+            owner = config.local.user.username;
+          };
+        };
 
         # --- [BROWSER]
 
@@ -225,6 +246,7 @@ in
           serviceConfig = {
             OOMScoreAdjust = -900;
             ManagedOOMPreference = "avoid";
+            EnvironmentFile = "-${opnix.templatePaths.t3code}";
           };
           environment =
             lib.mapAttrs (_: _: null) config.systemd.globalEnvironment // environment config.local;
