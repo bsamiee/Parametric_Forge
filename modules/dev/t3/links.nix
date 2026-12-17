@@ -13,6 +13,7 @@ let
       coordinator = lib.findFirst (
         peer: lib.elem "agent-host" peer.roles && lib.elem "server" peer.roles
       ) null (lib.attrValues environments);
+      isCoordinator = host.name == (coordinator.name or null);
       service = peer: self."${peer.class}Configurations".${peer.name}.config.local.t3;
       https =
         peer:
@@ -88,10 +89,16 @@ let
 
       # --- [USER_SERVICES] --------------------------------------------------------------
 
-      programs.t3code.userSettings = lib.optionalAttrs (host.name == (coordinator.name or null)) {
+      programs.t3code.userSettings = lib.optionalAttrs isCoordinator {
         workflowsEnabled = true;
       };
-      systemd.user = lib.mkIf (host.name == (coordinator.name or null)) {
+      # T3 owns its unit file, so the workflow folder of this checkout, which auto-pull keeps on main, reaches it through a drop-in.
+      xdg.configFile = lib.optionalAttrs isCoordinator {
+        "systemd/user/t3code.service.d/workflows.conf".text = lib.generators.toINI { } {
+          Service.Environment = "T3CODE_WORKFLOWS=${host.flakeRoot}/${lib.removePrefix "${self}/" (toString ./workflows)}";
+        };
+      };
+      systemd.user = lib.mkIf isCoordinator {
         services.t3-link-renew = {
           Unit.Description = "Renew full-access T3 environment links";
           Service = {

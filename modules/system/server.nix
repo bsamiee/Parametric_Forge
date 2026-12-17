@@ -2,6 +2,7 @@
   flake.modules.nixos.role-server =
     {
       config,
+      lib,
       modulesPath,
       pkgs,
       ...
@@ -35,7 +36,7 @@
 
       # --- [HEADLESS_AND_TOOLING]
 
-      fonts.fontconfig.enable = false;
+      fonts.fontconfig.enable = lib.mkDefault false;
       xdg.menus.enable = false;
       # Home Manager starts the prompt of the accounts it configures
       programs.starship.enable = !config.local.host.homeManager;

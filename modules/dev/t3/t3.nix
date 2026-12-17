@@ -217,6 +217,18 @@ let
               worktreeUnchanged = true;
             };
           };
+          # Rotated logs and browser captures last two weeks.
+          storageCleanup = lib.genAttrs [ "browserArtifactsAfterDays" "logsAfterDays" ] (_: 14);
+          # Credential fields and secret cards read 1Password through the service account, which ignores the sign-in address.
+          secretProviders.onepassword = {
+            kind = "one_password";
+            label = "1Password";
+            config.account = "my.1password.com";
+          };
+        }
+        // lib.optionalAttrs (host.class == "darwin") {
+          # New worktrees clone the project's cached checkout through APFS.
+          fastWorktreeCheckout = true;
         }
         // lib.optionalAttrs (lib.elem "agent-host" host.roles) {
           # Nobody edits a server's primary checkouts, which seed each worktree's caches

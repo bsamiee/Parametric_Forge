@@ -208,6 +208,11 @@ in
         ];
         # Playwright checks libraries through ldd, which never sees the ones nix-ld supplies.
         environment.variables.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
+        # Headless Chrome draws text only from the fonts fontconfig lists.
+        fonts = {
+          fontconfig.enable = true;
+          enableDefaultPackages = true;
+        };
 
         # --- [MEMORY]
 
