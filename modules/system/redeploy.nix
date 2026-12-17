@@ -81,6 +81,14 @@
           jobs[$!]=${lib.escapeShellArg name}
         '';
 
+        # --- [UPGRADE]
+
+        background =
+          config.local.site.applications
+          |> lib.filterAttrs (_: app: app.id != null && app.backgroundArguments != [ ])
+          |> lib.mapAttrs' (_: app: lib.nameValuePair app.id app.backgroundArguments);
+        signalStops = ''def signalled: .artifacts[].uninstall[]? | select([.on_upgrade] | flatten | index("signal"));'';
+
         # --- [COMMANDS]
 
         commands = {
@@ -100,7 +108,11 @@
           };
         }
         // lib.optionalAttrs isDarwin {
-          upgrade.description = "Upgrade Homebrew packages, App Store apps, and Xcode";
+          upgrade = {
+            description = "Upgrade Homebrew packages, App Store apps, and Xcode";
+            args = "[--unattended]";
+            flags."--unattended" = "Upgrade only casks Homebrew stops by signal";
+          };
         }
         // lib.optionalAttrs (remoteHosts != [ ]) {
           deploy = {
@@ -192,20 +204,30 @@
             ${lib.optionalString isDarwin ''
               brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
               Cmd.upgrade() {
+                local -i unattended=$#
+                [[ $# == 0 || $# == 1 && $1 == --unattended ]] || { Cmd.help >&2; return 2; }
                 lock
                 local -i start=$EPOCHSECONDS
-                local -a failed=() signalled=()
-                { brew update --quiet && brew upgrade --greedy-latest; } || failed+=(brew)
-                mapfile -t signalled < <(
-                  brew info --installed --cask --json=v2 | jq -r --argjson start "$start" '
-                    .casks[] | select(.installed_time >= $start) | .artifacts[].uninstall[]?
-                      | select([.on_upgrade] | flatten | index("signal")) | .signal[]?[1]
+                local -a failed=() scope=() reopen=()
+                brew update --quiet || failed+=(update)
+                (( ! unattended )) || { mapfile -t scope < <(
+                  brew info --installed --cask --json=v2 | jq -r '${signalStops}
+                    .casks[] | select(any(signalled; true) and all(.artifacts[].uninstall[]?; has("quit") | not)) | .full_token
+                  '
+                ) && wait "$!"; } || failed+=(scope)
+                (( unattended && ! ''${#scope[@]} )) || brew upgrade --greedy-latest ''${scope[@]:+--cask} "''${scope[@]}" || failed+=(brew)
+                mapfile -t reopen < <(
+                  brew info --installed --cask --json=v2 | jq -r --argjson start "$start" --argjson background ${lib.escapeShellArg (builtins.toJSON background)} '${signalStops}
+                    .casks[] | select(.installed_time >= $start) | signalled | .signal[]?[1]
+                      | ["-g", "-b", .] + ($background[.] // [] | if . == [] then . else ["--args"] + . end) | @sh
                   '
                 )
                 wait "$!" || failed+=(casks)
-                (( ! ''${#signalled[@]} )) || printf '%s\0' "''${signalled[@]}" | xargs -0 -n 1 /usr/bin/open -g -b || failed+=(reopen)
-                sudo ${lib.getExe pkgs.mas} upgrade || failed+=(mas)
-                /run/current-system/sw/bin/xcode-latest || failed+=(xcode)
+                (( ! ''${#reopen[@]} )) || printf '%s\n' "''${reopen[@]}" | xargs -L 1 /usr/bin/open || failed+=(reopen)
+                (( unattended )) || {
+                  sudo ${lib.getExe pkgs.mas} upgrade || failed+=(mas)
+                  /run/current-system/sw/bin/xcode-latest || failed+=(xcode)
+                }
                 (( ! ''${#failed[@]} )) || { printf 'redeploy: upgrade failed: %s\n' "''${failed[*]}" >&2; return 1; }
               }
             ''}
@@ -422,6 +444,22 @@
 
         # --- [LAUNCHD]
 
+        launchd.agents.redeploy-upgrade = {
+          enable = true;
+          config = {
+            ProgramArguments = [
+              (lib.getExe config.local.redeploy.package)
+              "upgrade"
+              "--unattended"
+            ];
+            StartCalendarInterval = [
+              {
+                Hour = 3;
+                Minute = 0;
+              }
+            ];
+          };
+        };
         launchd.agents.redeploy-clean = {
           enable = true;
           config = {

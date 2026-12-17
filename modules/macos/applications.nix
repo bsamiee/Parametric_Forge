@@ -59,6 +59,10 @@ let
             type = lib.types.attrsOf lib.types.str;
             default = { };
           };
+          backgroundArguments = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+          };
           defaults = lib.mkOption {
             type = lib.types.attrsOf lib.types.anything;
             default = { };

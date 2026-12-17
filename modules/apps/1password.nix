@@ -6,6 +6,7 @@
     id = "com.1password.1password";
     path = "/Applications/1Password.app";
     cask = "1password@nightly";
+    backgroundArguments = [ "--silent" ];
   };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
