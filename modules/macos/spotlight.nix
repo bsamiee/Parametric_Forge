@@ -123,7 +123,6 @@
             mapfile -d "" -C emit -c 1
         '';
       };
-      # launchd runs one instance of the job at a time, and `launchctl kickstart` starts it on demand
       spotlightCommand = pkgs.writeShellApplication {
         name = "spotlight-exclusions";
         text = ''
@@ -158,20 +157,17 @@
     {
       imports = [ siteOptions ];
 
-      # --- [LAUNCHD]
+      # --- [ACTIVATION]
 
-      config.launchd.daemons.spotlight-exclusions = {
-        command = lib.escapeShellArg (lib.getExe spotlightCommand);
-        serviceConfig = {
-          ProcessType = "Background";
-          StandardOutPath = "/var/log/spotlight-exclusions.log";
-          StandardErrorPath = "/var/log/spotlight-exclusions.log";
-          LowPriorityIO = true;
-          LowPriorityBackgroundIO = true;
-          RunAtLoad = true;
-          StartInterval = 6 * 60 * 60;
-          Nice = 15;
-        };
-      };
+      config.system.activationScripts.postActivation.text =
+        let
+          stamp = lib.escapeShellArg "${dirOf stateFile}/applied";
+        in
+        ''
+          [[ -f ${stamp} && $(<${stamp}) == ${spotlightCommand} ]] || {
+            ${lib.getExe spotlightCommand} && printf %s ${spotlightCommand} >${stamp} ||
+              printf '\e[1;31merror: spotlight-exclusions exited %d; the next activation reruns it\e[0m\n' "$?" >&2
+          }
+        '';
     };
 }

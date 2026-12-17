@@ -1,75 +1,28 @@
-{
-  aspects,
-  portOptions,
-  webPorts,
-  ...
-}:
+{ aspects, ... }:
 {
 
   # --- [DARWIN] -------------------------------------------------------------------------
 
-  flake.modules.darwin.linux-builder =
-    { lib, ... }:
-    let
-      loopback = {
-        IPv4 = "127.0.0.1";
-        IPv6 = "::1";
-      };
-      # A socket activation boots the guest on demand. No tunnel holds it awake between requests.
-      sockets = {
-        socket = {
-          args = [
-            "linux-builder"
-            "docker"
-            "system"
-            "dial-stdio"
-          ];
-          listeners.Listeners = {
-            SockPathName = "/var/run/docker.sock";
-            # Property lists take the mode in decimal, 0666 here.
-            SockPathMode = 438;
-          };
-        };
-      }
-      // lib.mapAttrs (_: port: {
-        args = [
-          "-W"
-          "${loopback.IPv4}:${toString port}"
-          "linux-builder"
-        ];
-        listeners = lib.mapAttrs (family: address: {
-          SockFamily = family;
-          SockNodeName = address;
-          SockServiceName = toString port;
-        }) loopback;
-      }) webPorts;
-    in
-    {
-      imports = [ portOptions ];
-      local.ports = lib.concatMapAttrs (
-        name: port:
-        lib.genAttrs (map (address: "${address}:${toString port}") (lib.attrValues loopback)) (
-          _: "docker-${name}"
-        )
-      ) webPorts;
-      launchd.daemons = lib.mapAttrs' (
-        name: socket:
-        lib.nameValuePair "docker-${name}" {
-          serviceConfig = {
-            ProgramArguments = [
-              "/usr/bin/ssh"
-              "-T"
-              "-oConnectionAttempts=30"
-              "-oConnectTimeout=5"
-            ]
-            ++ socket.args;
-            inetdCompatibility.Wait = false;
-            Sockets = socket.listeners;
-            StandardErrorPath = "/var/log/docker-${name}.log";
-          };
-        }
-      ) sockets;
+  # A socket activation boots the guest on demand. No tunnel holds it awake between requests.
+  flake.modules.darwin.linux-builder.launchd.daemons.docker-socket.serviceConfig = {
+    ProgramArguments = [
+      "/usr/bin/ssh"
+      "-T"
+      "-oConnectionAttempts=30"
+      "-oConnectTimeout=5"
+      "linux-builder"
+      "docker"
+      "system"
+      "dial-stdio"
+    ];
+    inetdCompatibility.Wait = false;
+    Sockets.Listeners = {
+      SockPathName = "/var/run/docker.sock";
+      # Property lists take the mode in decimal, 0666 here.
+      SockPathMode = 438;
     };
+    StandardErrorPath = "/var/log/docker-socket.log";
+  };
 
   # --- [NIXOS] --------------------------------------------------------------------------
 

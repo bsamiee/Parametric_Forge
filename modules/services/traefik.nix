@@ -13,10 +13,6 @@ let
 in
 {
 
-  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
-
-  _module.args = { inherit webPorts; };
-
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   # Zone DNS edit token that Pulumi mints for ACME DNS-01
