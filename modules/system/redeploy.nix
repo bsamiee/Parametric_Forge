@@ -81,13 +81,6 @@
           jobs[$!]=${lib.escapeShellArg name}
         '';
 
-        # --- [UPGRADE]
-
-        casks =
-          config.local.site.applications
-          |> lib.filterAttrs (_: app: app.path != null && app.cask != null)
-          |> lib.mapAttrs' (_: app: lib.nameValuePair app.path (baseNameOf (app.cask.name or app.cask)));
-
         # --- [COMMANDS]
 
         commands = {
@@ -200,38 +193,17 @@
               brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
               Cmd.upgrade() {
                 lock
-                local updates installed running
-                local -a ready=() failed=()
-                # Formula and cask upgrades read the index brew update fetches
-                if brew update --quiet; then
-                  brew upgrade --formula || failed+=(formulae)
-                  # Homebrew --no-quit still replaces open bundles and runs service uninstall steps
-                  updates=''${ brew outdated --cask --json=v2; } \
-                    && installed=''${ brew info --installed --cask --json=v2; } \
-                    && running=''${ /bin/ps -Aww -o comm=; } \
-                    && mapfile -t ready < <(
-                  jq -rs --arg running "$running" --argjson casks ${lib.escapeShellArg (builtins.toJSON casks)} '
-                    def app_only:
-                      (keys - ["app","binary","command_wrapper","target","zap","preflight_steps","uninstall"] == [])
-                      and all(.uninstall[]?; keys == ["quit"])
-                      and all(.preflight_steps[]?.steps[]; .type == "set_permissions");
-                    ($running | split("\n") | map(split(".app/")[0] + ".app") | INDEX(.)) as $open |
-                    [.[0].casks[] | select(.pinned | not) | .name] as $updates |
-                    [.[1].casks[] | select(all(.artifacts[]; app_only)) |
-                      [.artifacts[] | select(.app) | .target] as [$path, $extra] |
-                      select($path and ($extra == null) and ($casks[$path] == .token) and ($open[$path] == null)) |
-                      .token] as $eligible |
-                    ($updates - $eligible) as $deferred |
-                    ($deferred | select(length > 0) | "Deferred open or service-managed casks: \(join(", "))\n" | stderr | empty),
-                    ($updates - $deferred)[]
-                  ' <<<"$updates $installed"
-                    ) \
-                    && wait "$!" \
-                    && { (( ''${#ready[@]} == 0 )) || brew upgrade --cask --skip-cask-deps "''${ready[@]}"; } \
-                    || failed+=(casks)
-                else
-                  failed+=(update)
-                fi
+                local -i start=$EPOCHSECONDS
+                local -a failed=() signalled=()
+                { brew update --quiet && brew upgrade --greedy-latest; } || failed+=(brew)
+                mapfile -t signalled < <(
+                  brew info --installed --cask --json=v2 | jq -r --argjson start "$start" '
+                    .casks[] | select(.installed_time >= $start) | .artifacts[].uninstall[]?
+                      | select([.on_upgrade] | flatten | index("signal")) | .signal[]?[1]
+                  '
+                )
+                wait "$!" || failed+=(casks)
+                (( ! ''${#signalled[@]} )) || printf '%s\0' "''${signalled[@]}" | xargs -0 -n 1 /usr/bin/open -g -b || failed+=(reopen)
                 sudo ${lib.getExe pkgs.mas} upgrade || failed+=(mas)
                 /run/current-system/sw/bin/xcode-latest || failed+=(xcode)
                 (( ! ''${#failed[@]} )) || { printf 'redeploy: upgrade failed: %s\n' "''${failed[*]}" >&2; return 1; }

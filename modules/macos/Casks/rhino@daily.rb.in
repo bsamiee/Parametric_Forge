@@ -10,4 +10,6 @@ cask "rhino@daily" do
   depends_on macos: :sequoia
 
   app "Rhino #{version.major}.app"
+
+  uninstall quit: "com.mcneel.rhinoceros.#{version.major}"
 end

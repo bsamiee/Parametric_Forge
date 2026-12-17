@@ -24,6 +24,8 @@ cask "blender@daily" do
     set_permissions "*.app/Contents/Resources", "a-w"
   end
 
+  uninstall quit: "org.blenderfoundation.blender"
+
   zap trash: [
     "~/Library/Application Support/Blender",
     "~/Library/Caches/Blender",

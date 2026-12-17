@@ -6,7 +6,6 @@
     id = "org.blenderfoundation.blender";
     path = "/Applications/Blender.app";
     cask = "blender@daily";
-    greedy = true;
     extensions = [ "blend" ];
     spotlightExclude = [ "Library/Application Support/Blender" ];
   };

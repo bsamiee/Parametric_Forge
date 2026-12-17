@@ -21,7 +21,8 @@ cask "sf-symbols@beta" do
   command_wrapper "sfsymbols",
                   executable: "#{appdir}/SF Symbols Beta.app/Contents/Executables/sfsymbols"
 
-  uninstall pkgutil: "com.apple.pkg.SFSymbols"
+  uninstall quit:    "com.apple.SFSymbols-beta",
+            pkgutil: "com.apple.pkg.SFSymbols"
 
   zap trash: [
     "~/Library/Preferences/com.apple.SFSymbols-beta.plist",

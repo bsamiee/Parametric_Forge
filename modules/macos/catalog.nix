@@ -10,11 +10,6 @@ in
 
     # --- [CORE_APPS]
 
-    onePassword = {
-      id = "com.1password.1password";
-      path = "/Applications/1Password.app";
-      cask = "1password@nightly";
-    };
     cleanshot = {
       id = "pl.maketheweb.cleanshotx";
       path = "/Applications/CleanShot X.app";
@@ -24,7 +19,6 @@ in
       id = "com.github.wez.wezterm";
       path = "/Applications/WezTerm.app";
       cask = "wezterm@nightly";
-      greedy = true;
       extensions = [
         "command"
         "tool"
@@ -385,7 +379,6 @@ in
       id = "com.orcaslicer.OrcaSlicer";
       path = "/Applications/OrcaSlicer.app";
       cask = "orcaslicer@nightly";
-      greedy = true;
       appBins.orca-slicer = "Contents/MacOS/OrcaSlicer";
     };
 
