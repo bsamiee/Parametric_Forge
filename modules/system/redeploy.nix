@@ -81,14 +81,6 @@
           jobs[$!]=${lib.escapeShellArg name}
         '';
 
-        # --- [UPGRADE]
-
-        background =
-          config.local.site.applications
-          |> lib.filterAttrs (_: app: app.id != null && app.backgroundArguments != [ ])
-          |> lib.mapAttrs' (_: app: lib.nameValuePair app.id app.backgroundArguments);
-        signalStops = ''def signalled: .artifacts[].uninstall[]? | select([.on_upgrade] | flatten | index("signal"));'';
-
         # --- [COMMANDS]
 
         commands = {
@@ -98,7 +90,7 @@
             flags = {
               "--force" = "Clear activation stamps before activating";
             }
-            // lib.optionalAttrs isDarwin { "--upgrade" = "Upgrade Homebrew apps after activation"; };
+            // lib.optionalAttrs isDarwin { "--upgrade" = "Upgrade every Homebrew app after activation"; };
             completion.positionalany = lib.attrNames targets;
           };
           clean = {
@@ -108,11 +100,7 @@
           };
         }
         // lib.optionalAttrs isDarwin {
-          upgrade = {
-            description = "Upgrade Homebrew packages, App Store apps, and Xcode";
-            args = "[--unattended]";
-            flags."--unattended" = "Upgrade only casks Homebrew stops by signal";
-          };
+          upgrade.description = "Upgrade Homebrew packages, App Store apps, and Xcode, then clean";
         }
         // lib.optionalAttrs (remoteHosts != [ ]) {
           deploy = {
@@ -122,8 +110,15 @@
           };
         };
 
+        background = lib.concatMapAttrs (
+          _: app: lib.optionalAttrs (app.backgroundArguments != [ ]) { ${app.id} = app.backgroundArguments; }
+        ) config.local.site.applications;
         redeploy = pkgs.writeShellApplication {
           name = "redeploy";
+          excludeShellChecks = [
+            "SC2119"
+            "SC2120"
+          ];
           runtimeInputs = [
             pkgs.coreutils
             pkgs.findutils
@@ -203,44 +198,41 @@
 
             ${lib.optionalString isDarwin ''
               brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
-              Cmd.upgrade() {
-                local -i unattended=$#
-                [[ $# == 0 || $# == 1 && $1 == --unattended ]] || { Cmd.help >&2; return 2; }
-                lock
-                local -i start=$EPOCHSECONDS
-                local -a failed=() scope=() reopen=()
-                brew update --quiet || failed+=(update)
-                (( ! unattended )) || { mapfile -t scope < <(
-                  brew info --installed --cask --json=v2 | jq -r '${signalStops}
-                    .casks[] | select(any(signalled; true) and all(.artifacts[].uninstall[]?; has("quit") | not)) | .full_token
-                  '
-                ) && wait "$!"; } || failed+=(scope)
-                (( unattended && ! ''${#scope[@]} )) || brew upgrade --greedy-latest ''${scope[@]:+--cask} "''${scope[@]}" || failed+=(brew)
+              Casks.upgrade() {
+                local -i start=$EPOCHSECONDS rc=0
+                local -a scope=() reopen=()
+                local signalled='def signalled: .artifacts[].uninstall[]? | select([.on_upgrade] | flatten | index("signal"));'
+                (( ! $# )) || { mapfile -t scope < <(brew info --installed --cask --json=v2 | jq -r "$signalled .casks[] | select($1) | .full_token") && wait "$!"; } || return
+                (( $# && ! ''${#scope[@]} )) || brew upgrade --greedy-latest ''${scope[@]:+--cask} "''${scope[@]}" || rc=$?
                 mapfile -t reopen < <(
-                  brew info --installed --cask --json=v2 | jq -r --argjson start "$start" --argjson background ${lib.escapeShellArg (builtins.toJSON background)} '${signalStops}
+                  brew info --installed --cask --json=v2 | jq -r --argjson start "$start" --argjson background ${lib.escapeShellArg (builtins.toJSON background)} "$signalled"'
                     .casks[] | select(.installed_time >= $start) | signalled | .signal[]?[1]
                       | ["-g", "-b", .] + ($background[.] // [] | if . == [] then . else ["--args"] + . end) | @sh
                   '
                 )
-                wait "$!" || failed+=(casks)
-                (( ! ''${#reopen[@]} )) || printf '%s\n' "''${reopen[@]}" | xargs -L 1 /usr/bin/open || failed+=(reopen)
-                (( unattended )) || {
-                  sudo ${lib.getExe pkgs.mas} upgrade || failed+=(mas)
-                  /run/current-system/sw/bin/xcode-latest || failed+=(xcode)
-                }
+                wait "$!" && { (( ! ''${#reopen[@]} )) || printf '%s\n' "''${reopen[@]}" | xargs -L 1 /usr/bin/open; } && return "$rc"
+              }
+              Cmd.upgrade() {
+                lock
+                local -a failed=()
+                brew update --quiet || failed+=(update)
+                Casks.upgrade || failed+=(casks)
+                sudo ${lib.getExe pkgs.mas} upgrade || failed+=(mas)
+                /run/current-system/sw/bin/xcode-latest || failed+=(xcode)
+                Cmd.clean || failed+=(clean)
                 (( ! ''${#failed[@]} )) || { printf 'redeploy: upgrade failed: %s\n' "''${failed[*]}" >&2; return 1; }
               }
             ''}
             # --- [COMMANDS]
 
             Flag.--force() { rm -rf -- ${lib.escapeShellArg activationStampDir}; }
-            ${lib.optionalString isDarwin "Flag.--upgrade() { upgrade=Cmd.upgrade; }"}
+            ${lib.optionalString isDarwin "Flag.--upgrade() { upgrade=(Cmd.upgrade); }"}
 
             Cmd.help() { printf '%s\n' "$usage"; }
             # Hosts and flags before --, nh arguments after it
             Cmd.switch() {
-              local h upgrade=:
-              local -a picked=() failed=()
+              local h
+              local -a picked=() failed=() upgrade=(${lib.optionalString isDarwin "Casks.upgrade 'any(signalled; true) and all(.artifacts[].uninstall[]?; has(\"quit\") | not)'"})
               lock
               while (( $# )) && [[ $1 != -- ]]; do
                 if declare -F "Flag.$1" >/dev/null; then "Flag.$1"; elif [[ -v os[$1] ]]; then picked+=("$1"); else Cmd.help >&2; return 2; fi
@@ -252,7 +244,7 @@
                 ${nh} "''${os[$h]}" switch -H "$h" ''${remote[$h]:+--build-host "''${remote[$h]}" --target-host "''${remote[$h]}"} "$@" || failed+=("$h")
               done
               (( ! ''${#failed[@]} )) || { printf 'redeploy: switch failed: %s\n' "''${failed[*]}" >&2; return 1; }
-              "$upgrade"
+              [[ " ''${picked[*]} " != *" ${host.name} "* ]] || "''${upgrade[@]}"
             }
             Cmd.deploy() { Cmd.switch "$@"; }
             Cmd.clean() {
@@ -436,47 +428,11 @@
     # --- [DARWIN] -----------------------------------------------------------------------
 
     darwin =
-      { config, lib, ... }:
+      { config, ... }:
       let
         derivedData = "${config.home.homeDirectory}/Library/Developer/Xcode/DerivedData";
       in
       {
-
-        # --- [LAUNCHD]
-
-        launchd.agents.redeploy-upgrade = {
-          enable = true;
-          config = {
-            ProgramArguments = [
-              (lib.getExe config.local.redeploy.package)
-              "upgrade"
-              "--unattended"
-            ];
-            StartCalendarInterval = [
-              {
-                Hour = 3;
-                Minute = 0;
-              }
-            ];
-          };
-        };
-        launchd.agents.redeploy-clean = {
-          enable = true;
-          config = {
-            ProgramArguments = [
-              (lib.getExe config.local.redeploy.package)
-              "clean"
-            ];
-            StartCalendarInterval = [
-              {
-                Hour = 3;
-                Minute = 15;
-              }
-            ];
-            LowPriorityIO = true;
-            LowPriorityBackgroundIO = true;
-          };
-        };
 
         # --- [DEFINITIONS]
 

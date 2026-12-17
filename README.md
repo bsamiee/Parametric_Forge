@@ -104,15 +104,15 @@ Use `redeploy <command> --help` for options on the managed host. [Command defini
 |  [01]   | `redeploy build`            | Build the local host configuration           |
 |  [02]   | `redeploy switch`           | Build and activate the local host            |
 |  [03]   | `redeploy switch --upgrade` | Activate macOS and then update Homebrew apps |
-|  [04]   | `redeploy upgrade`          | Update Homebrew apps on macOS                |
+|  [04]   | `redeploy upgrade`          | Update Homebrew apps on macOS, then clean    |
 |  [05]   | `redeploy clean --dry`      | Preview store, generation, and cache cleanup |
 |  [06]   | `redeploy clean`            | Apply the cleanup                            |
 |  [07]   | `redeploy deploy HOST`      | Build and activate a remote host             |
 |  [08]   | `redeploy repl`             | Inspect the local host configuration         |
 
-`nh` builds, activates and reports each host, prints its package changes and returns its exit code. A remote host builds and activates on itself. A new kernel waits for a restart its owner starts (`ssh root@<host> reboot`), as a switch restarts no machine. `redeploy rollback` returns the local host to its previous generation.
+`nh` builds, activates and reports each host, prints its package changes and returns its exit code. A remote host builds and activates on itself. A new kernel waits for a restart its owner starts (`ssh root@<host> reboot`), as a switch restarts no machine. On the Mac, a switch also upgrades the casks Homebrew stops by signal and reopens their apps in the background. `redeploy rollback` returns the local host to its previous generation.
 
-The NixOS boot menu and `nh` cleanup use `local.nix.keepGenerations`, which defaults to two. Each host with Home Manager runs `redeploy clean` daily, which retires older generations, removes idle tool caches and collects the store. Use `redeploy clean --dry` to preview it. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
+The NixOS boot menu and `nh` cleanup use `local.nix.keepGenerations`, which defaults to two. Each server runs `redeploy clean` daily and the Mac at the end of `redeploy upgrade`, which retires older generations, removes idle tool caches and collects the store. Use `redeploy clean --dry` to preview it. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 
 ## [05]-[CONTRIBUTING]
 
