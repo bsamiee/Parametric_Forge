@@ -24,8 +24,9 @@ let
       access-tokens = github.com=${value "GITHUB_TOKEN"}
     '';
   };
-  # ASCII form feed between the values of one op inject bundle, since op strips other control characters
-  separator = builtins.fromJSON ''"\u000c"'';
+  # One op inject template over many parts, an ASCII form feed after each since op strips other control characters
+  bundle = lib.concatMapStrings (part: part + builtins.fromJSON ''"\u000c"'');
+  inject = name: "{{ ${refs.${name}.ref} }}";
 in
 {
 
@@ -67,6 +68,11 @@ in
       default = { };
     };
   };
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  # Template of item rows that one op inject resolves for two requests, read back with mapfile -d $'\f'
+  config._module.args.injectBundle = names: bundle (map inject names);
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
@@ -296,6 +302,7 @@ in
         opManifest = "${opCache}.manifest";
         gamDir = "${config.xdg.configHome}/gam";
         gamServiceAccount = "${gamDir}/oauth2service.json";
+        serviceAccount = "${secretDir}/service-account";
 
         # --- [SECRET_BUNDLE]
 
@@ -308,7 +315,6 @@ in
         // lib.mapAttrs' (name: path: lib.nameValuePair (path config) name) signIns;
         sessionNames = lib.attrNames (lib.filterAttrs (_: row: row.session) refs);
         tokenNames = sessionNames ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
-        inject = name: "{{ ${refs.${name}.ref} }}";
         credentials = nixCredentials inject;
         # opnix writes the daemon's credentials on a deployed host
         nixFiles = lib.optionals writesNixFiles [
@@ -327,7 +333,7 @@ in
         keys =
           lib.optionalAttrs isDarwin { ${host.keys.identityFile} = "${inject host.keys.items.user}\n"; }
           // lib.optionalAttrs writesNixFiles { ${secretFiles.signingKey} = inject "NIX_CACHE_SIGNING_KEY"; };
-        bundleText = lib.concatMapStrings (part: part + separator) (
+        bundleText = bundle (
           map inject sessionNames ++ lib.catAttrs "text" nixFiles ++ lib.attrValues keys
         );
         nixIndex = lib.length sessionNames;
@@ -389,7 +395,7 @@ in
             esac
 
             cache_file=${lib.escapeShellArg opCache}
-            account_file=${lib.escapeShellArg "${secretDir}/service-account"}
+            account_file=${lib.escapeShellArg serviceAccount}
             token_file=$account_file
             ${
               {
@@ -556,6 +562,7 @@ in
         options.local.secrets = {
           sessionCache = mkDerived lib.types.str opCache;
           gamServiceAccount = mkDerived lib.types.str gamServiceAccount;
+          serviceAccount = mkDerived lib.types.str serviceAccount;
           cacheNames = mkDerived (lib.types.listOf lib.types.str) (tokenNames ++ [ stampName ]);
         };
 

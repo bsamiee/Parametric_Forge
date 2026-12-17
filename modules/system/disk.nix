@@ -1,6 +1,7 @@
 {
   bracket,
   config,
+  injectBundle,
   inputs,
   lib,
   mkDerived,
@@ -17,11 +18,10 @@ let
     name: host:
     let
       port = toString initrdSshPort;
-      # ASCII form feed between op inject bundle values, since op strips other control characters
-      separator = builtins.fromJSON ''"\u000c"'';
-      tpl = "{{ ${refs.${item name "DISK_KEY"}.ref} }}${separator}{{ ${
-        refs.${item name "INITRD_SSH_HOST_KEY"}.ref
-      } }}${separator}";
+      tpl = injectBundle [
+        (item name "DISK_KEY")
+        (item name "INITRD_SSH_HOST_KEY")
+      ];
     in
     lib.concatStringsSep " && " [
       "mapfile -d $'\\f' -t _du < <(printf ${lib.escapeShellArg tpl} | op inject --no-warning)"

@@ -1,5 +1,6 @@
 {
   config,
+  injectBundle,
   renderKnownHosts,
   renderSshConfig,
   renderSshdConfig,
@@ -10,7 +11,6 @@
   ...
 }:
 let
-  inherit (config.local.secrets) refs;
   inherit (config.local) manifest;
 in
 {
@@ -569,11 +569,10 @@ in
             | {configuration: ., scoopfile: {config: $packages.scoop.config, buckets: ($apps | map(.Source) | unique | map({Name: ., Source: "https://github.com/ScoopInstaller/\(.[:1] | ascii_upcase)\(.[1:])"})), apps: $apps}}
             | (.configuration | tojson), (.scoopfile | tojson)
           '';
-          separator = builtins.fromJSON ''"\u000c"'';
           # Sync server registers its owner account under the GitHub owner name
           atuinOwner = config.local.site.network.github.owner;
           credentials = pkgs.writeText "${share}-credentials.tpl" (
-            lib.concatMapStrings (name: "{{ ${refs.${name}.ref} }}${separator}") (
+            injectBundle (
               [
                 "ATUIN_PASSWORD"
                 "ATUIN_KEY"

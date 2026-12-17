@@ -1,6 +1,7 @@
 {
   config,
   diskUnlock,
+  injectBundle,
   lib,
   nixFor,
   self,
@@ -10,8 +11,6 @@ let
   inherit (config.local.secrets) refs vault;
   deployHosts = lib.filterAttrs (_: host: host.deploy) config.local.hosts;
   item = name: suffix: "${lib.toUpper name}_${suffix}";
-  # ASCII form feed between the values of one op inject bundle, since op strips other control characters
-  separator = builtins.fromJSON ''"\u000c"'';
 
   # --- [SSH] ----------------------------------------------------------------------------
 
@@ -48,9 +47,7 @@ in
         name: host:
         let
           items = lib.attrsToList host.keys.items;
-          template = pkgs.writeText "${name}-ssh.tpl" (
-            lib.concatMapStrings (entry: "{{ ${refs.${entry.value}.ref} }}${separator}") items
-          );
+          template = pkgs.writeText "${name}-ssh.tpl" (injectBundle (lib.catAttrs "value" items));
           record =
             kind: source:
             ''
@@ -197,9 +194,7 @@ in
             }
           );
           # Every row resolves in one op inject over a template of refs alone
-          template = pkgs.writeText "${name}-secrets" (
-            lib.concatMapStrings (secret: "{{ ${refs.${secret.name}.ref} }}${separator}") secrets
-          );
+          template = pkgs.writeText "${name}-secrets" (injectBundle (lib.catAttrs "name" secrets));
           # Advertisements come over each server's verified SSH, so the binding trusts no first answer from plain HTTP
           advertisements = lib.optionalAttrs host.encrypted (
             lib.mapAttrs' (peer: lib.nameValuePair config.local.hosts.${peer}.fqdn) disk.advertisements
