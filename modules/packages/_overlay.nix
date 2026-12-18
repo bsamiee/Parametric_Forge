@@ -14,8 +14,9 @@ let
     |> map lib.toInt
     |> lib.foldl' lib.max 0
     |> toString;
+  nodeMajor = newest prev "nodejs_([0-9]+)";
   node = lib.genAttrs [ "nodejs" "nodejs-slim" ] (
-    name: lib.addMetaAttrs { hydraPlatforms = [ ]; } final."${name}_${newest prev "nodejs_([0-9]+)"}"
+    name: lib.addMetaAttrs { hydraPlatforms = [ ]; } final."${name}_${nodeMajor}"
   );
   # Newest CPython release in nixpkgs, so a new minor arrives with the flake update
   python =
@@ -776,6 +777,13 @@ let
   binaryReleases = lib.mapAttrs mkBinaryRelease manifest.packages;
 in
 {
+
+  # --- [UPSTREAM_PACKAGES] --------------------------------------------------------------
+
+  # TextEncoder.encodeInto stops short of a buffer that U+0400-U+07FF fills exactly (nodejs/node#65994), and nodejs builds from this slim release
+  "nodejs-slim_${nodeMajor}" = prev."nodejs-slim_${nodeMajor}".overrideAttrs (old: {
+    patches = old.patches ++ [ ./patches/encode-into-best-fit.patch ];
+  });
 
   # --- [LOCAL_PACKAGES] -----------------------------------------------------------------
 
