@@ -49,7 +49,7 @@ stdenvNoCC.mkDerivation {
   buildPhase = ''
     runHook preBuild
     export DOTNET_CLI_HOME=$TMPDIR
-    unzip -q ${yak} 'rhino.compute/*.dll' 'rhino.compute/rhino.compute.pdb' 'Hops.gha*' 'Serilog*.dll' 'Newtonsoft.Json.dll'
+    unzip -q ${yak} 'rhino.compute/CommandLine.dll' 'rhino.compute/Serilog*.dll' 'rhino.compute/rhino.compute.*' 'Hops.gha*' 'Serilog*.dll' 'Newtonsoft.Json.dll'
     unzip -q ${reference} 'build/.NETFramework/*'
     unzip -q ${rhino} 'lib/net48/*.dll'
     unzip -q ${grasshopper} 'lib/net48/*.dll'

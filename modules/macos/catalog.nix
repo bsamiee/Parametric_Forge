@@ -1,6 +1,4 @@
 { lib, siteOptions, ... }:
-let
-in
 {
 
   # --- [CATALOG] ------------------------------------------------------------------------
@@ -445,7 +443,8 @@ in
         inherit (config.local) theme;
         inherit (pkgs.local) hops;
         home = config.home.homeDirectory;
-        hopsDirectory = "${home}/Library/Application Support/McNeel/Rhinoceros/packages/9.0/Hops";
+        rhinoMajor = lib.versions.major config.local.manifest.pins.rhino-mac.version;
+        hopsDirectory = "${home}/Library/Application Support/McNeel/Rhinoceros/packages/${rhinoMajor}.0/Hops";
       in
       {
 
@@ -456,11 +455,6 @@ in
 
         # --- [RHINO]
 
-        local.activationStamps.hops.paths = [
-          "${hopsDirectory}/manifest.txt"
-          "${hopsDirectory}/${hops.version}/rhino.compute/rhino.compute.dll"
-          "${hopsDirectory}/${hops.version}/Hops.gha"
-        ];
         home.activation.hops =
           let
             replace = path: binary: symbols: ''
