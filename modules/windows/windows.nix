@@ -469,7 +469,6 @@ in
                 "@echo off"
                 "set here=%~dp0"
                 "set \"PATH=${pwsh.dir};%PATH%\""
-                "> ${state}\\exit echo running"
                 "call :apply > ${state}\\setup.log 2>&1"
                 "> ${state}\\exit echo %errorlevel%"
                 "exit /b"
@@ -582,11 +581,11 @@ in
               local status=$?
               (( ! scheduled )) || guest powershell -NoProfile -EncodedCommand "''${ encode "
                 \$ErrorActionPreference = 'Stop'
-                Get-ScheduledTask -TaskName '$share' -ErrorAction Ignore | ForEach-Object {
+                Get-ScheduledTask -TaskName '$share' -ErrorAction SilentlyContinue | ForEach-Object {
                   \$_ | Where-Object State -in Running,Queued | Stop-ScheduledTask
                   \$_ | Unregister-ScheduledTask -Confirm:\$false
                 }
-                Remove-Item -LiteralPath '${state}\exit' -ErrorAction Ignore
+                Remove-Item -LiteralPath '${state}\exit' -ErrorAction SilentlyContinue
               "; }" >/dev/null || status=1
               (( ! attached )) || prl set "$vm" --shf-host-del "$share" >/dev/null || status=1
               rm -rf -- "$stage" || status=1
@@ -687,23 +686,30 @@ in
             ) (lib.attrNames sshKeys)}
 
             scheduled=1
-            guest powershell -NoProfile -EncodedCommand "''${ encode "
+            previous=$(guest powershell -NoProfile -EncodedCommand "''${ encode "
               \$ErrorActionPreference = 'Stop'
               \$null = New-Item -ItemType Directory -Force '${state}'
-              Remove-Item '${state}\exit' -ErrorAction Ignore
-              Register-ScheduledTask -TaskName '$share' -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\setup.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds ${toString timeouts.apply})) | Start-ScheduledTask
-            "; }" >/dev/null
+              Remove-Item -LiteralPath '${state}\exit' -ErrorAction SilentlyContinue
+              \$task = Register-ScheduledTask -TaskName '$share' -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\setup.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds ${toString timeouts.apply}))
+              (\$task | Get-ScheduledTaskInfo).LastRunTime.Ticks
+              \$task | Start-ScheduledTask
+            "; }")
+            previous=''${previous//[[:space:]]/}
+            [[ $previous =~ ^[0-9]+$ ]]
             deadline=$((SECONDS + ${toString timeouts.apply}))
             exited() { code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ $code =~ ^-?[0-9]+$ ]]; }
             ended() {
-              [[ $code == running ]] && guest powershell -NoProfile -EncodedCommand "''${ encode "
-                exit [int]((Get-ScheduledTask -TaskName '$share' -ErrorAction Stop).State -ne 'Ready')
-              "; }" && ! exited
+              result=$(guest powershell -NoProfile -EncodedCommand "''${ encode "
+                \$task = Get-ScheduledTask -TaskName '$share' -ErrorAction Stop
+                \$task | Get-ScheduledTaskInfo |
+                  Where-Object { \$task.State -eq 'Ready' -and \$_.LastRunTime.Ticks -ne $previous } |
+                  Select-Object -ExpandProperty LastTaskResult
+              "; }") && result=''${result//[[:space:]]/} && [[ $result =~ ^-?[0-9]+$ ]] && ! exited
             }
             until exited; do
               ((SECONDS < deadline)) || exit 69
               ! ended || {
-                printf '%s: guest task ended without an exit code; rerun %s\n' "$share" "$share" >&2
+                printf '%s: guest task ended without an exit code (Task Scheduler result %s)\n' "$share" "$result" >&2
                 exit 1
               }
               sleep 5

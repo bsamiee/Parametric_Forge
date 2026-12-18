@@ -111,17 +111,26 @@ in
                   localEnvironmentEnabled = false;
                 };
               }}
+              t3_env="$HOME/.t3/service.env"
+              t3_changed=0
               ${lib.concatMapAttrsStringSep "\n" (
                 name: value:
-                ''run --quiet ${python} -m dotenv -f "$HOME/.t3/service.env" -q never set ${
-                  lib.escapeShellArgs [
-                    name
-                    value
-                  ]
-                }''
+                let
+                  key = lib.escapeShellArg name;
+                  expected = lib.escapeShellArg value;
+                in
+                ''
+                  [[ -f $t3_env && $(${python} -m dotenv -f "$t3_env" get ${key}) == ${expected} ]] || {
+                    run --quiet ${python} -m dotenv -f "$t3_env" -q never set ${key} ${expected}
+                    t3_changed=1
+                  }
+                ''
               ) variables}
-              [[ -f ${lib.escapeShellArg plist} ]] ||
+              if [[ ! -f ${lib.escapeShellArg plist} ]]; then
                 run ${lib.getExe (installer pkgs config.local.shell)}
+              elif (( t3_changed )); then
+                run "$HOME/.local/bin/t3" service restart
+              fi
             '';
       };
 
