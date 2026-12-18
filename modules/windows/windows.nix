@@ -67,7 +67,6 @@ in
               # Agents reach the guest over sshd, Tailscale and Tools after its Space closes
               on-window-close = "keep-running";
               fullscreen-optimize-for-games = "on";
-              fullscreen-gamma-control = "off";
               # Retina pixels with Windows-owned scaling ("More space"), so Parallels Tools stops forcing 200%
               high-resolution = "on";
               high-resolution-in-guest = "on";
@@ -76,7 +75,6 @@ in
               vertical-sync = "on";
               videosize = "auto";
               faster-vm = "on";
-              adaptive-hypervisor = "on";
               disable-winlogo = "on";
               longer-battery-life = "off";
               nested-virt = "off";
