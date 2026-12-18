@@ -726,9 +726,24 @@ in
 
             # shellcheck disable=SC2016
             guest_path=${lib.escapeShellArg machinePath}
-            guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$guest_path; exit [int]((atuin status 2>\$null) -cnotcontains 'Username: ${atuinOwner}')"; }" || {
-              guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$guest_path; \$env:ATUIN_PASSWORD = ''${ ps_quote "''${secrets[0]}"; }; \$env:ATUIN_ENCRYPTION_KEY = ''${ ps_quote "''${secrets[1]}"; }; atuin logout; atuin login --username ${atuinOwner}"; }"
-            }
+            atuin_signed_in=$(guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$guest_path
+              \$env:LC_ALL = 'en-US'
+              [string[]]\$reported = @(atuin status 2>&1)
+              \$signedIn = switch (\$LASTEXITCODE) {
+                0 { \$reported -cmatch '^Username: ' | ForEach-Object { \$_ -ceq 'Username: ${atuinOwner}' } }
+                default {
+                  if (\$reported -match 'You are not logged in to a sync server - cannot show sync status') { \$false }
+                  else { throw (\$reported -join [Environment]::NewLine) }
+                }
+              }
+              ConvertTo-Json -InputObject \$signedIn -Compress
+            "; }")
+            case ''${atuin_signed_in%$'\r'} in
+              true) ;;
+              false)
+                guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$guest_path; \$env:ATUIN_PASSWORD = ''${ ps_quote "''${secrets[0]}"; }; \$env:ATUIN_ENCRYPTION_KEY = ''${ ps_quote "''${secrets[1]}"; }; atuin logout; atuin login --username ${atuinOwner}; exit \$LASTEXITCODE"; }" ;;
+              *) printf '%s: Atuin status did not identify the account\n' "$share" >&2; exit 1 ;;
+            esac
             unset secrets
 
             # --- [TAILNET]
