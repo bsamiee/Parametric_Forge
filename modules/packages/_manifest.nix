@@ -19,6 +19,17 @@ let
     };
   };
 
+  # --- [BLENDER_DAILIES] ----------------------------------------------------------------
+
+  blenderDaily = {
+    kind = "blender-daily";
+    feeds = map (path: "https://builder.blender.org/download/daily/${path}?format=json&v=1") [
+      ""
+      "archive/"
+    ];
+    followPointer = true;
+  };
+
   # --- [POWERSHELL_MODULES] -------------------------------------------------------------
 
   psModules = {
@@ -185,29 +196,13 @@ let
             url
             "${lib.removeSuffix "/archive" (dirOf url)}/archive/${baseNameOf url}"
           ];
-        source = {
-          kind = "blender-daily";
-          feeds = map (path: "https://builder.blender.org/download/daily/${path}?format=json&v=1") [
-            ""
-            "archive/"
-          ];
+        source = blenderDaily // {
           platforms.x86_64-linux = "linux";
-          builds = {
-            darwin = [
-              "arm64"
-              "dmg"
-            ];
-            linux = [
-              "x86_64"
-              "xz"
-            ];
-            windows = [
-              "amd64"
-              "zip"
-            ];
-          };
+          builds.linux = [
+            "x86_64"
+            "xz"
+          ];
           unpack = true;
-          followPointer = true;
         };
       };
       blender-ext = {
@@ -1028,9 +1023,12 @@ let
         pkg = "expression";
         wheel = "py3-none-any.whl";
       };
-      blender-mac = packageDefs.blender-daily-linux.source // {
+      blender-mac = blenderDaily // {
         platforms."" = "darwin";
-        unpack = false;
+        builds.darwin = [
+          "arm64"
+          "dmg"
+        ];
       };
       rhino-mac = rhinoDaily;
       rhino-xcode = rhinoProject;
