@@ -57,11 +57,13 @@ let
     T3CODE_TELEMETRY_ENABLED = "false";
   };
 
+  # The PATH the Mac's LaunchAgent records at install, ahead of the entry T3 appends for its app.
+  servicePath = shell: lib.concatStringsSep ":" (shell.prependPath ++ shell.pathEntries);
+
   installer =
     pkgs: shell:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
-      inherit (shell) prependPath pathEntries;
     in
     pkgs.writeShellApplication {
       name = "t3-install";
@@ -78,8 +80,7 @@ let
       text = ''
         [[ -x $HOME/.local/bin/t3 ]] || curl -fsSL https://t3.codes/install.sh | T3CODE_CHANNEL=nightly sh
         ${lib.optionalString isDarwin ''
-          # T3 records the installer's PATH in the LaunchAgent.
-          export PATH=${lib.escapeShellArg (lib.concatStringsSep ":" (prependPath ++ pathEntries))}
+          export PATH=${lib.escapeShellArg (servicePath shell)}
         ''}
         exec "$HOME/.local/bin/t3" service install
       '';
@@ -107,7 +108,8 @@ in
             ps: [ ps.python-dotenv ] ++ ps.python-dotenv.optional-dependencies.cli
           )
         );
-        plist = "${config.local.applications.t3Code.id}.service.plist";
+        plist = "${config.home.homeDirectory}/Library/LaunchAgents/${config.local.applications.t3Code.id}.service.plist";
+        path = lib.escapeShellArg (servicePath config.local.shell);
       in
       {
         # --- [ENVIRONMENT]
@@ -142,7 +144,9 @@ in
           # T3's 1Password provider runs op under the service account this session already holds
           [[ ! -s ${lib.escapeShellArg config.local.secrets.serviceAccount} ]] ||
             run --quiet ${python} -m dotenv -f "$HOME/.t3/service.env" -q never set OP_SERVICE_ACCOUNT_TOKEN "$(<${lib.escapeShellArg config.local.secrets.serviceAccount})"
-          [[ -f $HOME/Library/LaunchAgents/${plist} ]] ||
+          # A missing service, or one whose recorded PATH predates the session's, installs again
+          recorded=$(/usr/bin/plutil -extract EnvironmentVariables.PATH raw -o - ${lib.escapeShellArg plist} 2>/dev/null) || recorded=
+          [[ $recorded == ${path} || $recorded == ${path}:* ]] ||
             run ${lib.getExe (installer pkgs config.local.shell)}
         '';
       };
