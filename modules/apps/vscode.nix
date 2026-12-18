@@ -156,6 +156,7 @@ in
           "astral-sh.ty"
           "charliermarsh.ruff"
           "ctcuff.font-preview"
+          "dprint.dprint"
           "eugenebokhan.metal-analyzer"
           themeExtension.id
           "jnoortheen.nix-ide"
