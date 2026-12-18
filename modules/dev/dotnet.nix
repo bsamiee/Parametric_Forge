@@ -77,10 +77,18 @@ in
           nuget.command = "[[ ! -d ${lib.escapeShellArg nugetHttpCache} ]] || DOTNET_EnableDiagnostics=0 NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
           # Workload updates leave superseded packs in the user-local install beside the read-only SDK
           workloads.command = "[[ ! -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || DOTNET_EnableDiagnostics=0 DOTNET_CLI_HOME=${lib.escapeShellArg cliHome} ${lib.getExe dotnetSdk} workload clean >/dev/null";
-          testing-pipes.reap."." = {
-            age = "1min";
-            dirs = [ testingPipes ];
-            when = "[[ -S $path && ! -v bound[$path] ]]";
+          testing-pipes.reap = {
+            "." = {
+              age = "1min";
+              dirs = [ testingPipes ];
+              when = "[[ -S $path && ! -v bound[$path] ]]";
+            };
+            # Folder one test run made for its sockets, once no process listens on any of them
+            "^t-" = {
+              age = "1min";
+              dirs = [ testingPipes ];
+              when = ''[[ -d $path && " ''${!bound[*]}" != *" $path/"* ]]'';
+            };
           };
         };
 
