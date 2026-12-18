@@ -51,6 +51,11 @@
         # --- [PROFILES]
 
         profiles = {
+          # Homebrew upgrades the nightly cask, so the app's own update check stays off
+          onepassword-updates = profile "onepassword-updates" "1Password updates through Homebrew" [
+            (forced "com.1password.1password" { "updates.autoUpdate" = false; })
+          ];
+
           unified-log-private-data = profile "logging.private-data" "Unified log private data" [
             {
               name = "system";
