@@ -65,14 +65,14 @@
 
       # --- [CLEANERS]
 
-      renderCleaner = name: cleaner: ''
-        if (( dry )); then
-          printf 'Would run cleaner %s\n' ${lib.escapeShellArg name}
-        else
-          ${pkgs.runtimeShell} -euo pipefail -c ${lib.escapeShellArg cleaner.command} &
-          jobs[$!]=${lib.escapeShellArg name}
-        fi
-      '';
+      cleaners = lib.mapAttrsToList (
+        name: cleaner:
+        pkgs.writeShellApplication {
+          inherit name;
+          text = cleaner.command;
+        }
+        |> lib.getExe
+      ) config.local.redeploy.cleaners;
 
       # --- [COMMANDS]
 
@@ -231,12 +231,22 @@
             (( ! ''${#failed[@]} )) || { printf 'redeploy: switch failed: %s\n' "''${failed[*]}" >&2; return 1; }
           }
           Cmd.clean() {
-            local dry=$# pid
+            local dry=$# pid cleaner name
             local -A jobs=()
             local -a failed=()
             [[ $# == 0 || $# == 1 && $1 == @(-n|--dry) ]] || { Cmd.help >&2; return 2; }
             (( dry )) || lock || return
-            ${lib.concatMapAttrsStringSep "\n" renderCleaner config.local.redeploy.cleaners}
+            for cleaner in ${lib.escapeShellArgs cleaners}; do
+              name=''${cleaner##*/}
+              if (( dry )); then
+                printf 'Would run cleaner %s\n' "$name"
+              else
+                (
+                  "$cleaner" 2>&1 | jq -Rr --unbuffered --arg cleaner "$name" '"[\($cleaner)] \(.)"'
+                ) &
+                jobs[$!]=$name
+              fi
+            done
             for pid in "''${!jobs[@]}"; do
               wait "$pid" || failed+=("''${jobs[$pid]}")
             done

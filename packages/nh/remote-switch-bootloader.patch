@@ -1,0 +1,24 @@
+--- a/crates/nh-nixos/src/nixos.rs
++++ b/crates/nh-nixos/src/nixos.rs
+@@ -626,15 +626,12 @@
+       return Ok(());
+     };
+ 
+-    if let Test | Switch | DryActivate = variant {
+-      let activation_type = match variant {
+-        Test => nh_remote::ActivationType::Test,
+-        Switch => nh_remote::ActivationType::Switch,
+-        DryActivate => nh_remote::ActivationType::DryActivate,
+-        #[expect(clippy::unreachable, reason = "guarded by the enclosing if")]
+-        Boot | Build | BuildVm | BuildIso => unreachable!(),
+-      };
+-
++    let activation_type = match variant {
++      Test | Switch => Some(nh_remote::ActivationType::Test),
++      DryActivate => Some(nh_remote::ActivationType::DryActivate),
++      Boot | Build | BuildVm | BuildIso => None,
++    };
++    if let Some(activation_type) = activation_type {
+       let activation_result = nh_remote::activate_remote(
+         target_host,
+         target_profile,

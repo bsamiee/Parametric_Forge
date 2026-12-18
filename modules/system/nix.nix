@@ -293,6 +293,7 @@ in
 
       config.programs.nh = {
         enable = true;
+        package = pkgs.local.nh;
         flake = lib.mkIf host.homeManager host.flakeRoot;
       };
       config.environment.variables = {

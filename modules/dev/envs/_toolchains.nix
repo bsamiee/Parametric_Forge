@@ -510,6 +510,7 @@ in
             vcpkg = exists "vcpkg.json";
             sccache = null;
             environmentPackages = [ ];
+            environmentIdentity = [ ];
           }
           // spec;
         render =
@@ -524,7 +525,9 @@ in
             ++ lib.optional isLinux (lib.lowPrio pkgs.stdenv.cc)
             ++ lib.optional spec.vcpkg pkgs.local.vcpkg
             ++ lib.optional useSccache pkgs.sccache;
-            environmentId = builtins.hashString "sha256" (toString (cppPackages ++ spec.environmentPackages));
+            environmentId = builtins.hashString "sha256" (
+              toString (cppPackages ++ spec.environmentPackages ++ spec.environmentIdentity)
+            );
             vcpkgCaches = lib.mapAttrs (_: dir: "${cacheRoot}/vcpkg/${dir}") {
               VCPKG_DEFAULT_BINARY_CACHE = "archives";
               VCPKG_DOWNLOADS = "downloads";
@@ -556,7 +559,11 @@ in
                 CMAKE_SYSTEM_ENVIRONMENT_ID =
                   if isDarwin then
                     {
-                      command = ''printf '%s:%s' ${environmentId} "$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version 2>/dev/null)"'';
+                      command = ''
+                        printf '%s:%s:%s' ${environmentId} \
+                          "$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version 2>/dev/null)" \
+                          "''${MACOSX_DEPLOYMENT_TARGET-}"
+                      '';
                     }
                   else
                     environmentId;
