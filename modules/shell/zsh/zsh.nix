@@ -59,6 +59,7 @@ in
         starship = 1050;
         deferredLoader = 1400;
         terminalMarks = 1900;
+        shellfish = 1950;
       };
 
       # --- [TERM_GUARD]

@@ -274,6 +274,11 @@ in
               PasswordAuthentication = false;
               KbdInteractiveAuthentication = false;
               StreamLocalBindUnlink = true;
+              # Locale and terminal identity (ShellFish's LC_TERMINAL) reach the session, as macOS's 100-macos.conf accepts them
+              AcceptEnv = [
+                "LANG"
+                "LC_*"
+              ];
             };
           };
 
