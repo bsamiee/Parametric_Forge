@@ -548,11 +548,12 @@ class Resolver:
 
     async def pin(self, source: SourceBase, version: str, urls: Mapping[str, str], old: Pin | None, /, *, digests: Mapping[str, str] = frozendict()) -> Pin:
         """Build one flat Pin or a per-platform Pin with concurrently hashed assets."""
-        cached = old.cached_assets(version) if old is not None else frozendict()
-        found = await gather_map(tuple((system, partial(self.asset, source, url, cached.get(system), digests.get(url))) for system, url in urls.items()))
-        if (flat := found.get("")) is not None:
+        cached = {asset.url: asset for asset in old.cached_assets(version).values()} if old is not None else {}
+        found = await gather_map(tuple((url, partial(self.asset, source, url, cached.get(url), digests.get(url))) for url in dict.fromkeys(urls.values())))
+        if "" in urls:
+            flat = found[urls[""]]
             return Pin(version=version, url=flat.url, hash=flat.hash)
-        return Pin(version=version, assets=found)
+        return Pin(version=version, assets={system: found[url] for system, url in urls.items()})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -471,14 +471,14 @@
         "version": "24.24.0"
     },
     "grasshopper": {
-        "hash": "sha256-UbB6pdMFdUrYoKArSe/EEQje5dPcRyNnmbPKH7Q+t5M=",
-        "url": "https://api.nuget.org/v3-flatcontainer/grasshopper/9.3.26342.14001-rc/grasshopper.9.3.26342.14001-rc.nupkg",
-        "version": "9.3.26342.14001-rc"
+        "hash": "sha256-tsCZhvmK3gJdq5L/fxXJzxpSRbV7UlIgsNLMRWOnhA4=",
+        "url": "https://api.nuget.org/v3-flatcontainer/grasshopper/9.3.26349.13001-rc/grasshopper.9.3.26349.13001-rc.nupkg",
+        "version": "9.3.26349.13001-rc"
     },
     "grasshopper2": {
-        "hash": "sha256-iGHwhLTPWX4nhYYsV9QcZf48xXqdN3M7XY0WAafZ/74=",
-        "url": "https://api.nuget.org/v3-flatcontainer/grasshopper2/9.3.26342.14001-rc/grasshopper2.9.3.26342.14001-rc.nupkg",
-        "version": "9.3.26342.14001-rc"
+        "hash": "sha256-QOJPpGZNqSGFZzT1GDn1WGfzcAGo+6LAQc20NMvV39U=",
+        "url": "https://api.nuget.org/v3-flatcontainer/grasshopper2/9.3.26349.13001-rc/grasshopper2.9.3.26349.13001-rc.nupkg",
+        "version": "9.3.26349.13001-rc"
     },
     "higgsfield": {
         "assets": {
@@ -740,35 +740,35 @@
         "version": "1.77.0-beta.10908.193e9b5ce"
     },
     "rhino-mac": {
-        "hash": "sha256-H/OItQGxTX72+ywFqUvy1RluPK3AmW7RN0AExQepb6g=",
-        "url": "https://files.mcneel.com/dujour/dmg/rhino_9.4.26348.18002.dmg",
-        "version": "9.4.26348.18002"
+        "hash": "sha256-ePaVoXYsGlybN1UsLqJf1riMUzhsCVERF507mYK4tBk=",
+        "url": "https://files.mcneel.com/dujour/dmg/rhino_9.4.26351.22002.dmg",
+        "version": "9.4.26351.22002"
     },
     "rhino-sdk-cpp": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-JLe5/QdbdA07fVXVbsnFCuxuqfeg6YHcxOGuQRaOnwo=",
-                "url": "https://files.mcneel.com/dujour/exe/202612/rh94sdk_9.4.26348.18001.msi"
+                "hash": "sha256-bi1zZSjQt2XNAMwC05DzefeIjMTdBma0CEolpCvHTHo=",
+                "url": "https://files.mcneel.com/dujour/exe/202612/rh94sdk_9.4.26351.14001.msi"
             }
         },
-        "version": "9.4.26348.18001"
+        "version": "9.4.26351.14001"
     },
     "rhino-sdk-dotnet": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-V6P6d3+O8l/QACVxrW5nNc7HpzI3cZ+NvbzugUd2SEk=",
-                "url": "https://files.mcneel.com/dujour/exe/20261214/rhino_9.4.26348.18001.exe"
+                "hash": "sha256-x95UdQONkBHwDIPwh4ur7Qoxv8/3udOVMwhUpxoVV0A=",
+                "url": "https://files.mcneel.com/dujour/exe/20261217/rhino_9.4.26351.14001.exe"
             },
             "aarch64-linux": {
-                "hash": "sha256-V6P6d3+O8l/QACVxrW5nNc7HpzI3cZ+NvbzugUd2SEk=",
-                "url": "https://files.mcneel.com/dujour/exe/20261214/rhino_9.4.26348.18001.exe"
+                "hash": "sha256-x95UdQONkBHwDIPwh4ur7Qoxv8/3udOVMwhUpxoVV0A=",
+                "url": "https://files.mcneel.com/dujour/exe/20261217/rhino_9.4.26351.14001.exe"
             },
             "x86_64-linux": {
-                "hash": "sha256-V6P6d3+O8l/QACVxrW5nNc7HpzI3cZ+NvbzugUd2SEk=",
-                "url": "https://files.mcneel.com/dujour/exe/20261214/rhino_9.4.26348.18001.exe"
+                "hash": "sha256-x95UdQONkBHwDIPwh4ur7Qoxv8/3udOVMwhUpxoVV0A=",
+                "url": "https://files.mcneel.com/dujour/exe/20261217/rhino_9.4.26351.14001.exe"
             }
         },
-        "version": "9.4.26348.18001"
+        "version": "9.4.26351.14001"
     },
     "rhino-xcode": {
         "hash": "sha256-0q+ZffpWJNhjx8P+FeH06ctaevHrI9PsKi+Z97p+qcI=",
@@ -776,9 +776,9 @@
         "version": "9.2.26342.13001"
     },
     "rhinocommon": {
-        "hash": "sha256-BrwdUxu0ThmgBbtqxPS2ObbG2AMLjETOyDoemTxuqhE=",
-        "url": "https://api.nuget.org/v3-flatcontainer/rhinocommon/9.3.26342.14001-rc/rhinocommon.9.3.26342.14001-rc.nupkg",
-        "version": "9.3.26342.14001-rc"
+        "hash": "sha256-ir7qWGao5lwo70av1NJo1nkV86d8RctS2o10rcfpCfk=",
+        "url": "https://api.nuget.org/v3-flatcontainer/rhinocommon/9.3.26349.13001-rc/rhinocommon.9.3.26349.13001-rc.nupkg",
+        "version": "9.3.26349.13001-rc"
     },
     "rive-cli": {
         "assets": {
@@ -880,15 +880,6 @@
         },
         "version": "0.29.1"
     },
-    "swift-section": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-QHPIM3kHEbTDgcSJ9GtM5jEUTEImCrNN3CG68ExWh6Y=",
-                "url": "https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/releases/download/0.28.0/swift-section-macos-universal.zip"
-            }
-        },
-        "version": "0.28.0"
-    },
     "swift-host-sources": {
         "assets": {
             "ObservationMacros/Availability.swift": {
@@ -909,6 +900,15 @@
             }
         },
         "version": "6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-10-a"
+    },
+    "swift-section": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-QHPIM3kHEbTDgcSJ9GtM5jEUTEImCrNN3CG68ExWh6Y=",
+                "url": "https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/releases/download/0.28.0/swift-section-macos-universal.zip"
+            }
+        },
+        "version": "0.28.0"
     },
     "swift-toolchain": {
         "assets": {
